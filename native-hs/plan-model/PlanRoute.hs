@@ -396,6 +396,9 @@ import WordCaseTree (projectWordCaseTreePlan)
 import IntShift (projectDynShiftLIntPlan, projectDynShiftRAIntPlan, projectDynShiftRLIntPlan)
 import WordShift (projectDynShiftLWordPlan, projectDynShiftRLWordPlan)
 import IntCaseTree (projectIntCaseTreePlan)
+import Int64CaseTree (projectInt64CaseTreePlan)
+import Word64CaseTree (projectWord64CaseTreePlan)
+import SizedIntCaseTree (projectSizedIntCaseTreePlan)
 import IntTailCall (projectIntTailCallPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
@@ -893,24 +896,36 @@ classifyWorker want method docHash srcHash doc =
     isAdmitted (_, LaneAdmitted _) = True
     isAdmitted _ = False
 
--- | Additive typed classifier: the Int and Word case-tree projectors
--- run over the already-decoded 'AstDoc' while every legacy lane
--- classifies the raw document value. A single typed admission with no
--- other admission selects; two typed admissions, or one typed
--- admission alongside any legacy admission, is ambiguous; joint typed
--- refusal defers to the legacy verdict. When the Word projector
--- refuses, the entry reduces exactly to the prior Int-only
--- combination. Decoder failure never reaches this entry (the caller
--- refuses first); there is no fallback.
+-- | Additive typed classifier: the Int, Word, Int64, Word64 and
+-- sized-Int case-tree projectors run over the already-decoded 'AstDoc'
+-- while every legacy lane classifies the raw document value. A single
+-- typed admission with no other admission selects; two typed
+-- admissions, or one typed admission alongside any legacy admission,
+-- is ambiguous; joint typed refusal defers to the legacy verdict.
+-- When every projector except Int refuses, the entry reduces exactly
+-- to the prior Int-only combination. Decoder failure never reaches
+-- this entry (the caller refuses first); there is no fallback.
 classifyWorkerDoc :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> JVal -> LaneVerdict
 classifyWorkerDoc want method docHash srcHash ast doc =
-  case (projectIntCaseTreePlan want method docHash srcHash ast, projectWordCaseTreePlan want method docHash srcHash ast, classifyWorker want method docHash srcHash doc) of
-    (Right _, Right _, _) -> AmbiguousLanes
-    (Right plan, Left _, OutsideNativeIR) -> UniqueAdmitted plan
-    (Left _, Right plan, OutsideNativeIR) -> UniqueAdmitted plan
-    (Right _, Left _, _) -> AmbiguousLanes
-    (Left _, Right _, _) -> AmbiguousLanes
-    (Left _, Left _, legacy) -> legacy
+  case (typedAdmissions, classifyWorker want method docHash srcHash doc) of
+    ([plan], OutsideNativeIR) -> UniqueAdmitted plan
+    ([], legacy) -> legacy
+    _ -> AmbiguousLanes
+  where
+    typedAdmissions = [plan | Right plan <- typedOutcomes]
+    typedOutcomes =
+      [ projectIntCaseTreePlan want method docHash srcHash ast
+      , projectWordCaseTreePlan want method docHash srcHash ast
+      , projectInt64CaseTreePlan want method docHash srcHash ast
+      , projectWord64CaseTreePlan want method docHash srcHash ast
+      , projectSizedIntCaseTreePlan want method docHash srcHash ast
+      ]
+  -- NOTE: the scrutinee above replaces the original two-projector tuple
+  -- match. Arm-for-arm equivalence on the old inputs: two typed admissions
+  -- were and remain AmbiguousLanes; exactly one typed admission with a
+  -- silent legacy (OutsideNativeIR) was and remains UniqueAdmitted; one
+  -- typed admission against an admitted legacy was and remains
+  -- AmbiguousLanes; no typed admission defers to the legacy verdict.
 
 -- | Additive typed tail-call classifier (accepted ADR 0029 amendment):
 -- the tail projector runs over the already-decoded 'AstDoc' with the
