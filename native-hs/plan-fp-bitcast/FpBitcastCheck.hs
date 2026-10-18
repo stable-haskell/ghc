@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+{-# LANGUAGE LambdaCase #-}
 -- | Pure synthetic source/plan checks. No FP materialization is used even in
 -- the oracle: independent Integer word-width laws require every raw bit,
 -- including NaN payload/sign/signaling bits. A separate Int64 stack machine
@@ -114,7 +115,7 @@ positiveChecks = concatMap checks casts
       ,(show cast ++ " maximum top ordinal", accepted (mapTop (\b -> b {binderIdent = topID {identOrdinal = Just 2147483647}}) doc) roundTrip)
       ,(show cast ++ " maximum formal ordinal", accepted (mapBothIDs (\i -> i {identOrdinal = Just 2147483647}) doc) roundTrip)
       ,(show cast ++ " local name not guessed", accepted (mapBothIDs (\i -> i {identName = "different"}) doc) roundTrip)
-      ,(show cast ++ " current context", accepted (mapRhs (\r -> r {closureCcs = "current"}) doc) roundTrip)
+      ,(show cast ++ " current context", accepted (mapRhs (\case r@AstClosure {} -> r {closureCcs = "current"}; _ -> error "closure mutation expected AstClosure") doc) roundTrip)
       ,(show cast ++ " maximum method", case projectFpBitcastPlan wanted (method {msName = "b2147483647"}) docHash sourceHash doc of
           Right p -> roundTrip p; Left _ -> False)
       ,(show cast ++ " uppercase hashes retained", case projectFpBitcastPlan wanted method (replicate 64 'A') (replicate 64 'B') doc of
@@ -155,17 +156,17 @@ refusalChecks = concatMap checks casts
         ,("formal exported",mapFormal (\b -> b {binderExported = Just False}) doc)
         ,("same input/output",mapFormal (\b -> b {binderReps = [AstRep output]}) doc)
         ,("Int masquerade",mapFormal (\b -> b {binderReps = [AstRep "int"]}) doc)
-        ,("zero args",mapRhs (\r -> r {closureArgs = []}) doc)
-        ,("dummy second arg",mapRhs (\r -> r {closureArgs = closureArgs r ++ closureArgs r}) doc)
-        ,("missing closure result",mapRhs (\r -> r {closureTypeReps = Nothing}) doc)
-        ,("wrong closure result",mapRhs (\r -> r {closureTypeReps = Just [AstRep input]}) doc)
-        ,("capture",mapRhs (\r -> r {closureFree = [formalID]}) doc)
-        ,("updatable",mapRhs (\r -> r {closureUpdate = "updatable"}) doc)
-        ,("dead end",mapRhs (\r -> r {closureDeadEnd = Just True}) doc)
-        ,("false dead end",mapRhs (\r -> r {closureDeadEnd = Just False}) doc)
-        ,("CAF",mapRhs (\r -> r {closureCcs = "caf"}) doc)
-        ,("singleton",mapRhs (\r -> r {closureCcs = "singleton"}) doc)
-        ,("unknown context",mapRhs (\r -> r {closureCcs = "unknown"}) doc)
+        ,("zero args",mapRhs (\case r@AstClosure {} -> r {closureArgs = []}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("dummy second arg",mapRhs (\case r@AstClosure {} -> r {closureArgs = closureArgs r ++ closureArgs r}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("missing closure result",mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Nothing}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("wrong closure result",mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep input]}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("capture",mapRhs (\case r@AstClosure {} -> r {closureFree = [formalID]}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("updatable",mapRhs (\case r@AstClosure {} -> r {closureUpdate = "updatable"}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("dead end",mapRhs (\case r@AstClosure {} -> r {closureDeadEnd = Just True}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("false dead end",mapRhs (\case r@AstClosure {} -> r {closureDeadEnd = Just False}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("CAF",mapRhs (\case r@AstClosure {} -> r {closureCcs = "caf"}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("singleton",mapRhs (\case r@AstClosure {} -> r {closureCcs = "singleton"}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("unknown context",mapRhs (\case r@AstClosure {} -> r {closureCcs = "unknown"}; _ -> error "closure mutation expected AstClosure") doc)
         ,("tick",mapBody (AstTick "source") doc)
         ,("call",mapBody (const (AstApp topID [AstVar formalID])) doc)
         ,("let",mapBody (AstLet False []) doc)
