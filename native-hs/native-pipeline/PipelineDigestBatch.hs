@@ -1,23 +1,58 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Batched digest verification consumer: after stage-owned discovery, hash
--- the requested resource paths with the bounded Luna batch digester inside
--- the timed ResourceDigests phase and require exact count/order agreement
--- with the per-file provider verification. Returns the provider snapshots
--- on agreement; every batch refusal, count mismatch, or digest mismatch is
--- a value refusal, never an exception. Nothing is memoized across calls:
--- each invocation launches fresh batches through 'digestPaths'. Old
--- records and signatures elsewhere are unchanged.
+-- | Batch-backed resource digest verification after stage-owned discovery.
+-- The production entry point binds fresh batch results directly to the
+-- discovered requests. A separate legacy comparison entry point retains the
+-- per-file provider as an independent oracle. Nothing is memoized across
+-- calls: each invocation launches fresh batches through 'digestPaths'.
 module PipelineDigestBatch
-  ( verifyBatchedDigests
+  ( verifyResourceDigestsBatched
+  , validateBatchDigests
+  , verifyBatchedDigests
   ) where
 
 import InstalledResources
   ( DigestProvider, DigestSnapshot (..), DiscoveredResources (..)
-  , ResourceRefusal (..), RefusalCode (..), digestRequests, digestPath
+  , DigestRequest (..), ResourceRefusal (..), RefusalCode (..), digestRequests, digestPath
   , snapshotSha256, verifyResourceDigests
   )
 import PipelineTiming (Phase (..), Timing, withPhase)
 import ResourceDigestBatch (digestPaths)
+
+-- | Verify all discovered resources with fresh bounded sha256sum batches.
+-- The batch digester is the production provider; this path does not also run
+-- the legacy per-file provider. Discovery and its ordered request list remain
+-- owned by the caller, and every invocation hashes those paths anew.
+verifyResourceDigestsBatched :: Timing -> FilePath -> FilePath -> Double -> Double
+  -> DiscoveredResources -> IO (Either ResourceRefusal [DigestSnapshot])
+verifyResourceDigestsBatched timing supervisor shaExe timeoutSecs cpuSecs resources =
+  withPhase timing ResourceDigests $ do
+    let requests = digestRequests resources
+    batched <- digestPaths supervisor shaExe timeoutSecs cpuSecs (map digestPath requests)
+    pure $ case batched of
+      Left why -> Left (ResourceRefusal DigestUnavailable "sha256sum batch" why)
+      Right digests -> validateBatchDigests requests digests
+
+-- | Bind ordered batch results to the exact discovered requests. This pure
+-- boundary check makes the cardinality and expected-digest rules explicit
+-- even though 'digestPaths' already checks its own record count and order.
+validateBatchDigests :: [DigestRequest] -> [String]
+  -> Either ResourceRefusal [DigestSnapshot]
+validateBatchDigests requests digests
+  | length requests /= length digests =
+      Left (ResourceRefusal DigestUnavailable "sha256sum batch"
+        "batch digest count mismatch; refusing substitution")
+  | otherwise = sequence (zipWith snapshot requests digests)
+  where
+    snapshot request got
+      | not (isSha got) = Left (ResourceRefusal MalformedResource (digestPath request)
+          "provider returned malformed SHA-256")
+      | otherwise = case expectedSha256 request of
+          Just want | want /= got -> Left (ResourceRefusal DigestMismatch (digestPath request)
+            (digestLabel request ++ " changed; refusing substitution"))
+          _ -> Right (DigestSnapshot request got)
+
+isSha :: String -> Bool
+isSha digest = length digest == 64 && all (`elem` "0123456789abcdef") digest
 
 -- | Run provider verification and one fresh batch digest over the same
 -- discovered request paths, requiring pairwise agreement. The batch runs
