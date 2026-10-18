@@ -145,6 +145,11 @@ families =
   , Family "word-chain" "native-hs/plan-word-chain/fixtures/chain/Main.hs" "rawChainWord" 24
   , Family "word64-arithmetic" "native-hs/plan-word64-arithmetic/fixtures/arithmetic/Main.hs" "rawPlusWord64" 42
   , Family "int8-arithmetic" "native-hs/plan-int8-arithmetic/fixtures/plus-int8/Main.hs" "rawPlusInt8" 12
+  , Family "word8-arithmetic" "native-hs/plan-word8-arithmetic/fixtures/plus-word8/Main.hs" "rawPlusWord8" 12
+  , Family "int16-32-arithmetic" "native-hs/plan-int16-32-arithmetic/fixtures/plus-int16/Main.hs" "rawPlusInt16" 12
+  , Family "word16-32-arithmetic" "native-hs/plan-word16-32-arithmetic/fixtures/plus-word16/Main.hs" "rawPlusWord16" 12
+  , Family "float-add" "native-hs/plan-float-add/fixtures/float-add/Main.hs" "floatAdd#" 13
+  , Family "double-add" "native-hs/plan-double-add/fixtures/double-add/Main.hs" "doubleAdd#" 13
   , Family "word-ordercase" "native-hs/plan-word-ordercase/fixtures/ordercase/Main.hs" "rawLtCaseW" 48
   , Family "word64-bit" "native-hs/plan-word64-bit/fixtures/bit/Main.hs" "rawAndWord64" 36
   , Family "word64-predicate" "native-hs/plan-word64-predicate/fixtures/predicate/Main.hs" "rawLtWord64" 72
