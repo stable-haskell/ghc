@@ -999,3 +999,64 @@ StgToCmm/Prim.hs maps fabs to MO_F32/F64_Fabs. AArch64 emits FABS
 (CodeGen SHA256 `397dd7c3397c9bfba2c9ce663bd499ad5dc28d19e781c0a3985d52b61fab1b08`);
 x86 and current Java families use sign-clear masks. These are source findings,
 not retained native/JVM NaN-bit evidence or a broader compatibility claim.
+
+## Separate FP subtraction source family (BUILD; unchanged v1.4)
+
+After two fresh read-only source/stack assessments, authorize preparation of
+NEW `native-hs/plan-fp-subtract/**` under Goal0029. This is an explicit separate
+source-envelope decision. ADR0028's original Add projectors remain Add-only,
+including their subtraction refusals, fixtures and independent oracles.
+No gate, opcode, carrier, ABI, threshold or existing acceptance meaning changes.
+Muse retains live integration and source-family registration ownership.
+
+Frozen API: `projectFpSubtractPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`. Select one fully qualified original
+lifted top, closed reentrant current/dont-care closure, with two DISTINCT
+ordinal-bearing local formals. Require the original ordered complete-ID VAR
+operands, singleton matching formal/closure/body reps, and exactly
+`minusFloat#` (`float`) or `-##` (`double`). Refuse captures, dead_end,
+ticks, literals, aliases, swapped/repeated operands, calls, cases, lets,
+foreign operations and all other shapes. The caller owes the SAME bounded,
+fully validated original document and exact source/document/target bindings.
+
+Use existing `emitAdmissionV14` and uniform `native-plan-v1.4`, X0/Y1,
+reserved slots0/1, LONG slots2/4/6 and word-bank0 result/RETURN2. Read banks0/1
+into slots2/4. Before converting either operand, emit
+`lload4; ldc_long SIGN; lxor; lstore4`, SIGN2147483648 for Float or
+-9223372036854775808 for Double. Then use the unchanged ordered left/right
+Add conversions, fadd/dadd and return conversion. Float's
+`lload,l2i,int_bits_to_float` adjacency and
+`float_to_raw_int_bits,i2l,ldc_long4294967295,land,lstore6` stay exact.
+Double uses long_bits_to_double and double_to_raw_long_bits/lstore6.
+Both store/reload the right LONG before FP materialization; no swaps,
+FP locals, generic calls or new stack state. Float34/Double29 physical ops,
+one label and eight occupied slots fit existing64-op/16-slot limits.
+This is feature lowering, not a measured performance improvement.
+
+JVMS25 specifies subtraction as equivalent to adding the negated right
+operand ([fsub](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.fsub),
+[dsub](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.dsub)).
+Qualification still requires fresh original compiled Haskell and independent
+native GHC, exact non-NaN bits and NaN-class observations in these NEW
+fixtures only. Cover all four signed-zero pairs, unequal/reversed inputs,
+cancellation, subnormal/normal boundaries, midpoint ties, overflow, infinities,
+and NaNs in either/both positions. No raw NaN sign/payload/signaling
+composition or FP-status equivalence is claimed. Preserve old Add and raw
+bitcast tests unchanged. Discriminate missing/wrong/left sign flips, operand
+reversal, wrong reps/identities, Float mask/conversion and gate/layout mutants.
+
+Freeze two original NOINLINE fixtures before E2E consumption. Family module,
+check and fixtures are author-owned; a separate NEW E2E test is disjoint.
+Shared routing/build/metadata remain integration-owned. Producer shape,
+automatic uniqueness, full method/entry/runMainIO attribution and two copied
+standalone JAR launches per fixture remain BET/UNRUN; do not broaden an
+envelope to accommodate an observed failure. Host holds and limits remain.
+
+Source checks bind pinned primops2c2ebfa8/vendor8ef00edb and Prim.hs a7b483ea
+(original MO_F_Sub W32/W64). Current committed ADR0028 SHA256 is
+`779c7eb30e803443abfea9f441986a94aef8c523ba0ed13a9c068c931862aa5a`.
+The live working adoption-label version is `1e19520a73a375e3ffb24c925723632892b246b3034282b2fc1bfd495a16f6eb`;
+Root verified their delta is title/status/adoption headings only. Preserve
+that operator-owned working edit; this append changes neither ADR blob.
+PlanModel remains `eed2fe4e2a3c8d1badc41187b9e7f2ca3d63d8ab7d5d1469dbf633522c066045`.
+Existing goal status and criteria remain unchanged.
