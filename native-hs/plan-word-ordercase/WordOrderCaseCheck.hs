@@ -214,9 +214,8 @@ positiveChecks =
       [JObj [("kind", JStr "bind"), ("binds", JArr [entryFor "rawLtCaseW" "ltWord#" plusArm minusArm])]])]) roundTrip)
   , ("same short name distinct ordinals", accepted sameName roundTrip)
   , ("key order irrelevant", accepted (reverseObjects base) roundTrip)
-  , ("largest formal ordinal", accepted (alter (rhsPath ++ [Key "args", Index 0, Key "id"])
-      (put "ord" (JNum "2147483647"))
-      (alter (scrutPath ++ [Key "args", Index 0, Key "var"]) (put "ord" (JNum "2147483647")) base)) roundTrip)
+  , ("largest formal ordinal", accepted largestOrd
+      (\plan -> roundTrip plan && largestOrd /= base))
   , ("global ordinal preserved at selection", accepted
       (alter (bindingPath ++ [Key "binder", Key "id"]) (put "ord" (JNum "7")) base) roundTrip)
   , ("case diagnostic names the construct", case project
@@ -229,6 +228,13 @@ positiveChecks =
       (alter (scrutPath ++ [Key "args", Index 1, Key "var"]) (const (local "x" "1"))
       (alter (altsPath ++ [Index 0, Key "rhs", Key "args", Index 1, Key "var"]) (const (local "x" "1"))
       (alter (altsPath ++ [Index 1, Key "rhs", Key "args", Index 1, Key "var"]) (const (local "x" "1")) base)))
+    largestOrd = alter (altsPath ++ [Index 1, Key "rhs", Key "args", Index 0, Key "var"])
+      (put "ord" (JNum "2147483647"))
+      (alter (altsPath ++ [Index 0, Key "rhs", Key "args", Index 0, Key "var"])
+      (put "ord" (JNum "2147483647"))
+      (alter (rhsPath ++ [Key "args", Index 0, Key "id"])
+      (put "ord" (JNum "2147483647"))
+      (alter (scrutPath ++ [Key "args", Index 0, Key "var"]) (put "ord" (JNum "2147483647")) base)))
     reverseArray (JArr values) = JArr (reverse values)
     reverseArray _ = error "expected array"
 
@@ -236,6 +242,13 @@ reverseObjects :: JVal -> JVal
 reverseObjects (JObj fields) = JObj (reverse [(key, reverseObjects value) | (key, value) <- fields])
 reverseObjects (JArr values) = JArr (map reverseObjects values)
 reverseObjects value = value
+
+-- The else alternative carries con {"c": "default"} with no "lit" object,
+-- so a con.lit.value path is absent there and alter would be a no-op.
+-- Retagging the present con.c exercises the intended refusal instead.
+secondTruthDoc :: JVal
+secondTruthDoc = alter (altsPath ++ [Index 1, Key "con", Key "c"])
+  (const (JStr "lit")) base
 
 negativeDocuments :: [(String, JVal)]
 negativeDocuments =
@@ -290,8 +303,7 @@ negativeDocuments =
       (const (JStr "0")) base)
   , ("word truth tag", alter (altsPath ++ [Index 0, Key "con", Key "lit", Key "type"])
       (const (JStr "word")) base)
-  , ("second truth tag", alter (altsPath ++ [Index 1, Key "con", Key "lit", Key "value"])
-      (const (JStr "2")) base)
+  , ("second truth tag", secondTruthDoc)
   , ("three alternatives", alter altsPath
       (const (JArr [alt True plusArm, alt True minusArm, alt False plusArm])) base)
   , ("missing default", alter altsPath (const (JArr [alt True plusArm])) base)
@@ -338,6 +350,7 @@ negativeDocuments =
 
 refusalChecks :: [(String, Bool)]
 refusalChecks = [(name, refused (project doc)) | (name, doc) <- negativeDocuments]
+  ++ [("second truth tag mutation took effect", secondTruthDoc /= base)]
   ++ [("non-comparison scrutinee " ++ name, refused (project
         (alter (scrutPath ++ [Key "op", Key "name"]) (const (JStr name)) base)))
       | name <- ["plusWord#", "minusWord#", "timesWord#", "<#", "and#", "neWord#"]]
