@@ -71,6 +71,7 @@ import PipelineTiming (Phase (SchemaBinding), noTiming, stderrTiming, withPhase)
 import PruneStage (PruneTools (..))
 import SourceToJar
   ( AutoTools (..)
+  , FrontendCheck (..)
   , JarFailure (..)
   , JarRequest (..)
   , renderFailure
@@ -111,6 +112,7 @@ data JarCliOpts = JarCliOpts
   , coPrune :: !Bool
   , coTimings :: !Bool
   , coQuiet :: !Bool
+  , coFrontendChecks :: ![FrontendCheck]
   } deriving (Eq, Show)
 
 -- | Fixed stage caps (1MiB each way), matching the prototype CLI
@@ -138,6 +140,7 @@ usage prog =
   "usage: "
     ++ prog
     ++ " [SRC] [-o OUT] [-O0|-O1] [-v0] [--home H] [--schema S]"
+    ++ " [-dcore-lint] [-dstg-lint] [-dcmm-lint]"
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
     ++ " [--timings] [--help] [--version]\n"
@@ -147,6 +150,7 @@ usage prog =
     ++ "  and its tool records (flags override).\n"
     ++ "  Early demo: --prune enables experimental metadata pruning.\n"
     ++ "  -v0 suppresses routine progress; diagnostics and explicit --timings remain.\n"
+    ++ "  Lint options run pinned GHC checks; Cmm lint checks oracle-native Cmm, not JVM code.\n"
     ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
@@ -170,6 +174,7 @@ parseArgs argv = go argv emptyOpts
         , coPrune = False
         , coTimings = False
         , coQuiet = False
+        , coFrontendChecks = []
         }
     go :: [String] -> JarCliOpts -> Either String JarCliOpts
     go [] opts = finish opts
@@ -182,6 +187,9 @@ parseArgs argv = go argv emptyOpts
     go ("-O0" : rest) opts = go rest (opts {coOpt = "-O0"})
     go ("-O1" : rest) opts = go rest (opts {coOpt = "-O1"})
     go ("-v0" : rest) opts = go rest (opts {coQuiet = True})
+    go ("-dcore-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [CoreLint]})
+    go ("-dstg-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [StgLint]})
+    go ("-dcmm-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [CmmLint]})
     go ("--timeout" : v : rest) opts =
       case readMaybe v of
         Just n | n > 0 -> go rest (opts {coTimeoutSecs = n})
@@ -314,6 +322,7 @@ runJar opts = do
                   , jrSource = src
                   , jrOutput = out
                   , jrOpt = coOpt opts
+                  , jrFrontendChecks = coFrontendChecks opts
                   , jrPrune = coPrune opts
                   }
           -- Real pruning candidate (UNQUALIFIED: no parity/publication

@@ -179,6 +179,7 @@ wrapperChecks owned = do
         , Jar.jrOutput = owned </> "Main.jar"
         , Jar.jrOpt = "invalid-opt"
         , Jar.jrPrune = False
+        , Jar.jrFrontendChecks = []
         }
   autoOld <- Jar.runSourceToJarAutoAnnouncedTimed noTiming ann Jar.AutoTools req
   autoNew <- Jar.runSourceToJarAutoAnnouncedTimedWithVerifier noTiming verifier ann Jar.AutoTools req

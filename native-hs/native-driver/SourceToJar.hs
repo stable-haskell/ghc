@@ -91,7 +91,8 @@
 -- base\/directory\/filepath\/unix plus the committed sibling modules
 -- (imported read-only, never edited).
 module SourceToJar
-  ( JarRequest (..)
+  ( FrontendCheck (..)
+  , JarRequest (..)
   , JarFailure (..)
   , JarSuccess (..)
   , StageCommand (..)
@@ -101,6 +102,7 @@ module SourceToJar
   , freshStageDir
   , compileCommand
   , assembleCommand
+  , pipelineRequest
   , runSourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarAnnouncedTimed
@@ -213,9 +215,21 @@ import System.Posix.IO
   )
 import System.Posix.Types (Fd)
 
+-- | Checks performed by the pinned GHC frontend, not by JVM codegen.
+-- CmmLint checks the oracle-native Cmm stream of the normal producer;
+-- it is unsupported by the separately identified --jstg-only producer.
+data FrontendCheck = CoreLint | StgLint | CmmLint
+  deriving (Eq, Show)
+
+frontendCheckFlag :: FrontendCheck -> String
+frontendCheckFlag CoreLint = "-dcore-lint"
+frontendCheckFlag StgLint = "-dstg-lint"
+frontendCheckFlag CmmLint = "-dcmm-lint"
+
 -- | One source-to-JAR run. The digest provider and schema are
 -- caller-bound; tool paths resolve from the discovered install
 -- layout, except the supervisor (operator-bound, as in 'Pipeline').
+-- Frontend checks are explicit and ordered; existing callers use an empty list.
 data JarRequest = JarRequest
   { jrHome :: !(Maybe FilePath)
   , jrDigestProvider :: !(Maybe DigestProvider)
@@ -228,6 +242,7 @@ data JarRequest = JarRequest
   , jrSource :: !FilePath
   , jrOutput :: !FilePath
   , jrOpt :: !String
+  , jrFrontendChecks :: ![FrontendCheck]
   , jrPrune :: !Bool
   }
 
@@ -373,8 +388,8 @@ runSourceToJarAnnouncedTimed timing ann req = do
 -- JAR passes through supervised prune attestation + filtering before
 -- atomic publication, returning the pruned receipt alongside. The
 -- entry implies pruning ('PruneTools' supplied); the legacy entry
--- keeps its loud 'jrPrune' refusal unchanged. 'JarRequest' shape is
--- untouched for harness compatibility; publication stays atomic and
+-- keeps its loud 'jrPrune' refusal unchanged. Both entries consume the same
+-- 'JarRequest', including its frontend checks; publication stays atomic and
 -- final here, never inside the prune module. Real-Java-Pruner and
 -- Python-oracle legs are owed to qualification before any support
 -- claim; the adapter bound must exceed the tool timeout (enforced
@@ -1320,13 +1335,13 @@ pipelineRequest req layout jstgDir ghcDir jstgFile =
         SupervisedRequest
           (jrSupervisor req)
           (frontendExe layout)
-          [ "--jstg-out", jstgDir
-          , jrOpt req
-          , "-no-link"
+          ([ "--jstg-out", jstgDir, jrOpt req ]
+          ++ map frontendCheckFlag (jrFrontendChecks req)
+          ++ [ "-no-link"
           , "-outputdir", ghcDir
           , "-i" ++ takeDirectory (jrSource req)
           , jrSource req
-          ]
+          ])
           (jrTimeoutSecs req)
           (jrCpuSecs req)
           (jrTimeoutSecs req)
