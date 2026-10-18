@@ -613,3 +613,29 @@ Low8 zero, including high-only input, returns8. Every result bit is defined;
 the original observer prints FULL Word. Final shifted-term-first addition
 keeps the declared stack bound. Wider assessed templates exceed64 ops;
 no wider impossibility, ABI change or performance claim is established.
+
+### Experimental two-method native plan candidate
+
+`--native-plan-pair` opts the installed native command into exactly two
+independent closed return-only workers in one entry document/class. It is
+accepted before or after the source and cannot be combined with `--prune`.
+No flag keeps the existing default route. This candidate does not migrate
+ordinary IO, closures or general control flow out of the Java backend.
+
+Build focused constructor, selector, parser and sidecar checks in one serial
+batch, under the existing resource controller:
+
+```sh
+nix develop -c make native-plan-collection-check-build native-plan-auto-check-build native-cli-plan-pair-check-build native-plan-pair-sidecar-check-build
+```
+
+The resulting sidecar check takes an absolute existing caller-owned output
+parent: `source-to-jar-pair-sidecar-check /owned/output-parent`.
+The Java decoder/replay/refusal target is
+`make compiler-plan-collection-check PAIR_CHECK_OUTPUT_PARENT=/owned/output-parent`.
+These component controls do not qualify a fresh Haskell program or prove
+general atomic-move behavior. The maintained original-program acceptance
+selector is `NativePlanCollectionPipeline.test_two_return_workers` in
+`tests/e2e/test_native_plan_collection_pipeline.py`, with the installed
+candidate command and the existing caller-bound sandbox/one-heavy lease.
+Actual candidate build and source-to-JAR qualification remain UNRUN here.
