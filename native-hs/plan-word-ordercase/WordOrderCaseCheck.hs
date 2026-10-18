@@ -246,9 +246,21 @@ reverseObjects value = value
 -- The else alternative carries con {"c": "default"} with no "lit" object,
 -- so a con.lit.value path is absent there and alter would be a no-op.
 -- Retagging the present con.c exercises the intended refusal instead.
+expectedSecondCon :: JVal
+expectedSecondCon = JObj [("c", JStr "lit"), ("lit", JObj [("l", JStr "number"),
+  ("type", JStr "int"), ("value", JStr "2")])]
+
 secondTruthDoc :: JVal
-secondTruthDoc = alter (altsPath ++ [Index 1, Key "con", Key "c"])
-  (const (JStr "lit")) base
+secondTruthDoc = alter (altsPath ++ [Index 1, Key "con"])
+  (const expectedSecondCon) base
+
+getPath :: [Step] -> JVal -> Maybe JVal
+getPath [] value = Just value
+getPath (Key key : rest) (JObj fields) = lookup key fields >>= getPath rest
+getPath (Index i : rest) (JArr values)
+  | i < length values = getPath rest (values !! i)
+  | otherwise = Nothing
+getPath _ _ = Nothing
 
 negativeDocuments :: [(String, JVal)]
 negativeDocuments =
@@ -350,7 +362,9 @@ negativeDocuments =
 
 refusalChecks :: [(String, Bool)]
 refusalChecks = [(name, refused (project doc)) | (name, doc) <- negativeDocuments]
-  ++ [("second truth tag mutation took effect", secondTruthDoc /= base)]
+  ++ [("second truth tag mutation took effect", secondTruthDoc /= base)
+    , ("second truth con is well-formed lit 2",
+        getPath (altsPath ++ [Index 1, Key "con"]) secondTruthDoc == Just expectedSecondCon)]
   ++ [("non-comparison scrutinee " ++ name, refused (project
         (alter (scrutPath ++ [Key "op", Key "name"]) (const (JStr name)) base)))
       | name <- ["plusWord#", "minusWord#", "timesWord#", "<#", "and#", "neWord#"]]
