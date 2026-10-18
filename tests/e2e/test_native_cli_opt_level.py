@@ -28,6 +28,7 @@ compilation/native/JVM execution is UNRUN until leased.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
@@ -54,6 +55,7 @@ def _load(name, path):
 
 
 tree = _load("tree_helpers_for_cli_opt_level", ROOT / "tests/e2e/test_native_int_case_tree_pipeline.py")
+canonical = _load("canonical_for_cli_opt_level", ROOT / "jstg2/canonical.py")
 shared = tree.shared
 demo, plan_mvp, sandbox = shared.demo, shared.plan_mvp, shared.jvm_sandbox
 UPSTREAM = Path("/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source")
@@ -98,6 +100,20 @@ def _compiled(test, result, jar):
     test.assertEqual(result.stderr, b"", "unexpected compiler diagnostics")
 
 
+def _entry_evidence(test, archive):
+    names = archive.namelist()
+    test.assertEqual(names.count(tree.DOC_PATH), 1, "missing/duplicate actual captured JSTG")
+    raw = archive.read(tree.DOC_PATH)
+    test.assertLessEqual(len(raw), 1048576)
+    document = canonical.parse(raw)
+    test.assertEqual(canonical.render(document), raw)
+    test.assertIsInstance(document, dict)
+    test.assertTrue(shared._same_typed_json(document.get("module"), {"unit": "main", "name": "Main"}))
+    # Actual captured entry/root/reachable runMainIO and exact launcher evidence;
+    # no plan candidate, source-name guess or unrelated runMainIO text suffices.
+    return {"doc_sha256": _sha(raw), **tree._check_entry(test, archive, names, document)}
+
+
 def _setup(test):
     if os.environ.get(ENABLED) != "1":
         test.skipTest(f"NOT ACCEPTANCE: {ENABLED}=1 and actual outer admission required")
@@ -137,7 +153,7 @@ def _setup(test):
                  test=Path(__file__), tree_helper=Path(tree.__file__), shared_helper=Path(shared.__file__),
                  demo_helper=Path(demo.__file__), lease_helper=Path(plan_mvp.__file__),
                  sandbox_helper=ROOT / "scripts/jvm_sandbox.py", procgroup_helper=ROOT / "scripts/procgroup.py",
-                 env_helper=ROOT / "scripts/agent_env.py")
+                 env_helper=ROOT / "scripts/agent_env.py", canonical_helper=ROOT / "jstg2/canonical.py")
     test.assertEqual(shared._file_binding(shared.PINNED_GHC)["sha256"], shared.PINNED_GHC_SHA256)
     for name in ("otool", "pgrep", "bash"):
         tool = shutil.which(name)
@@ -221,8 +237,9 @@ def _run(test):
     bindings["copied_jar"] = shared._file_binding(copied)
     with zipfile.ZipFile(copied) as archive:
         test.assertEqual(len(archive.namelist()), len(set(archive.namelist())))
-        test.assertTrue(shared._same_typed_json(tree._json(archive.read(tree.ENTRY_PATH)), tree.EXPECTED_ENTRY))
-        test.assertIn(b"Main-Class: ghcjvm.rts.JarMain\r\n", archive.read("META-INF/MANIFEST.MF"))
+        record["entry_attribution"] = _entry_evidence(test, archive)
+        (log / "captured.jstg.json").write_bytes(archive.read(tree.DOC_PATH))
+    save()
     shared._check_process_probe(test, copied.name, copy_dir, env)
     for number in (1, 2):
         before, home_before = demo.snapshot_tree(tmp), demo.snapshot_tree(home)
@@ -255,6 +272,71 @@ class NativeCliOptLevel(unittest.TestCase):
 
 
 class PureOptLevel(unittest.TestCase):
+    def evidence_archive(self, document=None):
+        # Partial synthetic evidence only: never source/FullValidation/runtime proof.
+        root_id = copy.deepcopy(tree.ENTRY_ID)
+        wrapper_id = {"entity": "binding", "unit": "main", "module": "Main", "name": "wrapper", "ns": "v"}
+        handler = {"entity": "binding", "unit": "ghc-internal", "module": "GHC.Internal.TopHandler",
+                   "name": "runMainIO", "ns": "v"}
+        def binding(identity, target):
+            return {"kind": "bind", "rec": False, "binds": [{"binder": {"id": identity},
+                    "rhs": {"body": {"e": "app", "fun": copy.deepcopy(target), "args": []}}}]}
+        value = {"module": {"unit": "main", "name": "Main"},
+                 "bindings": [binding(root_id, wrapper_id), binding(wrapper_id, handler)]}
+        if document is not None:
+            value = document
+        files = {tree.DOC_PATH: canonical.render(value), tree.ENTRY_PATH: canonical.render(tree.EXPECTED_ENTRY),
+                 "META-INF/MANIFEST.MF": b"Manifest-Version: 1.0\r\nMain-Class: ghcjvm.rts.JarMain\r\n\r\n",
+                 "ghcjvm/rts/JarMain.class": b"fake launcher; evidence control only"}
+        names = list(files)
+        return value, files, names, SimpleNamespace(read=files.__getitem__, namelist=lambda: names)
+
+    def test_captured_entry_binds_actual_document_and_launcher(self):
+        _, files, _, archive = self.evidence_archive()
+        proof = _entry_evidence(self, archive)
+        self.assertTrue(proof["entry_reachable_runMainIO"])
+        self.assertEqual(proof["doc_sha256"], _sha(files[tree.DOC_PATH]))
+        self.assertEqual(proof["launcher_class_sha256"], _sha(files["ghcjvm/rts/JarMain.class"]))
+
+    def test_missing_duplicate_document_entry_manifest_and_launcher_refuse(self):
+        for path in (tree.DOC_PATH, tree.ENTRY_PATH, "META-INF/MANIFEST.MF", "ghcjvm/rts/JarMain.class"):
+            for duplicate in (False, True):
+                _, _, names, archive = self.evidence_archive()
+                names.append(path) if duplicate else names.remove(path)
+                with self.subTest(path=path, duplicate=duplicate), self.assertRaises(AssertionError):
+                    _entry_evidence(self, archive)
+
+    def test_entry_root_identity_and_reachable_io_are_required(self):
+        original, _, _, _ = self.evidence_archive()
+        missing = copy.deepcopy(original)
+        missing["bindings"].pop(0)
+        duplicate = copy.deepcopy(original)
+        duplicate["bindings"].append(copy.deepcopy(duplicate["bindings"][0]))
+        wrong_identity = copy.deepcopy(original)
+        wrong_identity["bindings"][0]["binds"][0]["binder"]["id"]["ord"] = 0
+        unreachable = copy.deepcopy(original)
+        # The valid runMainIO application remains elsewhere in the document.
+        unreachable["bindings"][0]["binds"][0]["rhs"]["body"]["fun"]["name"] = "absent"
+        for document in (missing, duplicate, wrong_identity, unreachable):
+            _, _, _, archive = self.evidence_archive(document)
+            with self.assertRaises(AssertionError):
+                _entry_evidence(self, archive)
+
+    def test_changed_duplicate_or_folded_manifest_launcher_refuses(self):
+        for manifest in (b"Main-Class: wrong.Main\r\n\r\n",
+                         b"Main-Class: ghcjvm.rts.JarMain\r\nMain-Class: ghcjvm.rts.JarMain\r\n\r\n",
+                         b"Main-Class: ghcjvm.rts.JarMain\r\n suffix\r\n\r\n"):
+            _, files, _, archive = self.evidence_archive()
+            files["META-INF/MANIFEST.MF"] = manifest
+            with self.assertRaises(AssertionError):
+                _entry_evidence(self, archive)
+
+    def test_actual_document_requires_canonical_bytes(self):
+        _, files, _, archive = self.evidence_archive()
+        files[tree.DOC_PATH] = b" " + files[tree.DOC_PATH]
+        with self.assertRaises(canonical.CanonicalError):
+            _entry_evidence(self, archive)
+
     def test_pinned_original_source_declaration_and_golden(self):
         self.assertEqual(_sha(FIXTURE.read_bytes()), SOURCE_SHA)
         self.assertEqual(_sha(GOLDEN.read_bytes()), GOLDEN_SHA)
