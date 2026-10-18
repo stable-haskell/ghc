@@ -1,0 +1,295 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Typed-entry parity controls for plan-auto document admission. Every leg
+-- is pure: the untyped 'decideAuto' entry over the raw document 'JVal' is
+-- compared against the typed 'decideAutoDoc' entry over the 'Ast.readAstDoc'
+-- decoding of the same fixture. Full document validation stays a caller
+-- prerequisite; these legs exercise identity selection only.
+module Main (main) where
+
+import qualified Jstg.Ast as Ast
+import Jstg.Gate (Ident, readIdent)
+import Jstg.Json (JVal (..))
+import NativePlanAuto
+import PlanAdmission (MethodSpec (..))
+import PlanRoute (LaneVerdict (..))
+import System.Exit (exitFailure)
+import System.IO (hPutStrLn, stderr)
+
+expected :: ExpectedBindings
+expected = ExpectedBindings "Main" (replicate 64 'a') (replicate 64 'b')
+
+vid :: String -> String -> JVal
+vid modul name = JObj [("entity", JStr "binding"), ("unit", JStr "main"),
+  ("module", JStr modul), ("name", JStr name), ("ns", JStr "v")]
+
+binder :: JVal -> JVal
+binder ident = JObj [("id", ident), ("reps", JArr [JStr "lifted"]),
+  ("exported", JBool True)]
+
+litBody :: JVal
+litBody = JObj [("e", JStr "lit"), ("lit", JObj [("l", JStr "number"),
+  ("type", JStr "int"), ("value", JStr "0")])]
+
+closure :: JVal
+closure = JObj [("kind", JStr "closure"), ("update", JStr "single-entry"),
+  ("ccs", JStr "caf"), ("free", JArr []), ("args", JArr []), ("body", litBody)]
+
+bind :: JVal -> JVal
+bind ident = JObj [("binder", binder ident), ("rhs", closure)]
+
+group :: Bool -> [JVal] -> JVal
+group rec binds = JObj [("kind", JStr "bind"), ("rec", JBool rec),
+  ("binds", JArr binds)]
+
+stringItem :: JVal -> JVal
+stringItem ident = JObj [("kind", JStr "string"), ("binder", binder ident),
+  ("bytes", JStr "00ff")]
+
+document :: [JVal] -> JVal
+document items = JObj [("format", JStr "jstg"), ("version", JStr "2.2-draft"),
+  ("module", JObj [("unit", JStr "main"), ("name", JStr "Main")]),
+  ("bindings", JArr items), ("constructors", JArr []),
+  ("tycons", JArr []), ("externals", JArr []),
+  -- The six remaining required top-level keys are opaque to the identity
+  -- legs (retained unvalidated in astHeader); presence is what readAstDoc
+  -- demands. Values here are placeholders, never admission evidence.
+  ("interface", JStr ""), ("opt", JStr ""), ("opt_flags", JArr []),
+  ("producer", JStr ""), ("profile", JStr ""), ("requires", JArr [])]
+
+row :: JVal -> Int -> JVal
+row value n = JObj [("worker", value), ("owner", JStr "hs/main/Main"),
+  ("method", JStr ("b" ++ show n)), ("bank_x", JNum "0"), ("bank_y", JNum "1"),
+  ("class", JStr "hs/main/Main.class")]
+
+record :: [JVal] -> JVal
+record rows = JObj [("plan_targets_v", JNum "1"), ("entry_doc", JStr "Main"),
+  ("doc_sha256", JStr (expDocSha expected)), ("targets", JArr rows)]
+
+record2 :: [JVal] -> JVal
+record2 rows = JObj [("plan_targets_v", JNum "2"), ("entry_doc", JStr "Main"),
+  ("doc_sha256", JStr (expDocSha expected)), ("targets", JArr rows)]
+
+marker :: JVal
+marker = JObj [("plan_targets_v", JNum "1"), ("entry_doc", JStr "Main"),
+  ("doc_sha256", JStr (expDocSha expected)),
+  ("outside_auto_budget", JBool True)]
+
+fid :: String -> String -> Maybe String -> JVal
+fid name parent ordinal = JObj
+  ([("entity", JStr "binding"), ("unit", JStr "main"),
+    ("module", JStr "Main"), ("name", JStr name), ("ns", JStr "f"),
+    ("parent", JStr parent)]
+    ++ maybe [] (\o -> [("ord", JNum o)]) ordinal)
+
+tuple :: JVal -> Int -> Maybe (Ident, MethodSpec, LaneVerdict)
+tuple value n = case readIdent "ast-check" value of
+  Right ident -> Just (ident,
+    MethodSpec "hs/main/Main" ("b" ++ show n) 0 1, OutsideNativeIR)
+  Left _ -> Nothing
+
+tuples :: [(JVal, Int)] -> Maybe [(Ident, MethodSpec, LaneVerdict)]
+tuples = mapM (uncurry tuple)
+
+runBoth :: JVal -> JVal -> [(JVal, Int)] -> Maybe (AutoDecision, AutoDecision)
+runBoth doc raw pairs = do
+  decoded <- either (const Nothing) Just (decodeTargetRecord expected raw)
+  classified <- tuples pairs
+  ast <- either (const Nothing) Just (Ast.readAstDoc doc)
+  Just (decideAuto expected doc decoded classified,
+    decideAutoDoc expected ast decoded classified)
+
+isGhost :: AutoDecision -> Bool
+isGhost (RefuseAuto (BadRecord (GhostRow _))) = True
+isGhost _ = False
+
+legParity :: Bool
+legParity = runBoth
+  (document [group False [bind (vid "Main" "w1")]]) (record []) []
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legString :: Bool
+legString = runBoth
+  (document [group False [bind (vid "Main" "w1")], stringItem (vid "Main" "s1")])
+  (record [row (vid "Main" "w1") 7, row (vid "Main" "s1") 8])
+  [(vid "Main" "w1", 7), (vid "Main" "s1", 8)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+-- SYNTHETIC envelope probe only: ":Main" is the root-main binder spelling, not
+-- validated or admitted evidence. The document module stays "Main" while the
+-- binder module is ":Main"; both entries must agree the row is ordinary.
+legMainException :: Bool
+legMainException = runBoth
+  (document [group False [bind (vid ":Main" "wOther")]])
+  (record [row (vid ":Main" "wOther") 7]) [(vid ":Main" "wOther", 7)]
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+legGhost :: Bool
+legGhost = case runBoth
+  (document [group False [bind (vid "Main" "w1")]])
+  (record [row (vid "Main" "ghost") 8]) [(vid "Main" "ghost", 8)] of
+  Just (untyped, typed) -> untyped == typed
+    && isGhost untyped && isGhost typed
+  Nothing -> False
+
+legPartial :: Bool
+legPartial = refused && admitted
+  where
+    partial = JObj [("module", JObj [("unit", JStr "main"),
+      ("name", JStr "Main")]),
+      ("bindings", JArr [group False [bind (vid "Main" "w1")]])]
+    refused = case Ast.readAstDoc partial of
+      Left _ -> True
+      Right _ -> False
+    admitted = case decodeTargetRecord expected (record []) of
+      Right decoded -> decideAuto expected partial decoded []
+        == KeepOrdinary NoEligible
+      Left _ -> False
+
+legDuplicate :: Bool
+legDuplicate = case runBoth dupDoc (record []) [] of
+  Just (untyped, typed) ->
+    untyped == RefuseAuto (BadRecord DuplicateRows)
+      && typed == RefuseAuto (BadRecord DuplicateRows)
+  Nothing -> False
+  where
+    dupDoc = document
+      [group True [bind (vid "Main" "w1"), bind (vid "Main" "w1")]]
+
+-- Ord-absent and ord-"0" field identities coexist: same spelling, same
+-- parent, different ordinals. The typed side runs through readAstDoc on the
+-- same fixture document; neither entry may report DuplicateRows.
+legFieldOrdDistinct :: Bool
+legFieldOrdDistinct = runBoth
+  (document [group True [bind fPlain, bind fOrd]])
+  (record2 [row fPlain 7, row fOrd 8]) []
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+  where
+    fPlain = fid "fld" "R" Nothing
+    fOrd = fid "fld" "R" (Just "0")
+
+-- An empty-string parent is a present parent: accepted for ns "f" on both
+-- entries, with no classified tuples since field rows are never candidates.
+legFieldEmptyParent :: Bool
+legFieldEmptyParent = runBoth
+  (document [group False [bind fe]])
+  (record2 [row fe 7]) []
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+  where
+    fe = fid "fld" "" Nothing
+
+-- A missing parent is not an empty parent: ns "f" without a parent refuses
+-- on the typed read, on the schema2 row decode, and on the untyped decision.
+legFieldMissingParent :: Bool
+legFieldMissingParent = readRefused && rowRefused && untypedRefused
+  where
+    fm = JObj [("entity", JStr "binding"), ("unit", JStr "main"),
+      ("module", JStr "Main"), ("name", JStr "fld"), ("ns", JStr "f")]
+    readRefused = case Ast.readAstDoc
+      (document [group False [bind fm]]) of
+      Left _ -> True
+      Right _ -> False
+    rowRefused = case decodeTargetRecord expected (record2 [row fm 7]) of
+      Left UnparseableRecord -> True
+      _ -> False
+    untypedRefused = case decodeTargetRecord expected (record []) of
+      Right decoded -> decideAuto expected
+        (document [group False [bind fm]]) decoded []
+        == RefuseAuto (BadRecord UnparseableRecord)
+      Left _ -> False
+
+-- Two document binders with no record rows: ordinary with no eligible
+-- worker on both entries. Rows are not required to cover every binder.
+legTwoBindersNoRows :: Bool
+legTwoBindersNoRows = runBoth twoBinderDoc (record []) []
+  == Just (KeepOrdinary NoEligible, KeepOrdinary NoEligible)
+
+-- The outside_auto_budget marker preserves ordinary compilation on both
+-- entries, even with two document binders and no rows.
+legBudget :: Bool
+legBudget = runBoth twoBinderDoc marker []
+  == Just (KeepOrdinary OutOfBudget, KeepOrdinary OutOfBudget)
+
+twoBinderDoc :: JVal
+twoBinderDoc = document
+  [group False [bind (vid "Main" "w1")], group False [bind (vid "Main" "w2")]]
+
+-- Direct AstDoc values exercising docIdentities conversion bounds that
+-- JSON-decodable documents cannot express. Each carries exactly one defect
+-- and must refuse with BadRecord UnparseableRecord through the reused
+-- fullIdent path in decideAutoDoc.
+mkIdent :: Ast.Entity -> Maybe String -> Maybe String -> String -> String
+  -> Maybe String -> Maybe Integer -> Ast.AstIdent
+mkIdent entity unit modul ns name parent ordinal = Ast.AstIdent
+  { Ast.identEntity = entity, Ast.identUnit = unit
+  , Ast.identModule = modul, Ast.identNamespace = ns, Ast.identName = name
+  , Ast.identParent = parent, Ast.identOrdinal = ordinal }
+
+mkDoc :: Ast.AstIdent -> Ast.AstDoc
+mkDoc ident = Ast.AstDoc
+  { Ast.astVersion = "2.2-draft", Ast.astUnit = "main", Ast.astModule = "Main"
+  , Ast.astHeader = []
+  , Ast.astItems = [Ast.AstBindGroup False [Ast.AstBind (mkBinder ident) rhs]]
+  , Ast.astConstructors = [], Ast.astTycons = [], Ast.astExternals = [] }
+  where
+    mkBinder ident_ = Ast.AstBinder
+      { Ast.binderIdent = ident_, Ast.binderReps = [Ast.AstRep "lifted"]
+      , Ast.binderExported = Just True }
+    rhs = Ast.AstClosure "single-entry" "caf" [] []
+      (Ast.AstLit (Ast.NumberLiteral "int" "0")) Nothing Nothing
+
+typedRefused :: Ast.AstIdent -> Bool
+typedRefused ident = case decodeTargetRecord expected (record []) of
+  Right decoded -> decideAutoDoc expected (mkDoc ident) decoded []
+    == RefuseAuto (BadRecord UnparseableRecord)
+  Left _ -> False
+
+legTypedNonBinding :: Bool
+legTypedNonBinding = typedRefused
+  (mkIdent Ast.ConstructorEntity (Just "main") (Just "Main") "d" "C"
+    Nothing Nothing)
+
+legTypedUnqualified :: Bool
+legTypedUnqualified = typedRefused
+  (mkIdent Ast.BindingEntity Nothing Nothing "v" "w1" Nothing Nothing)
+
+legTypedParentOnValue :: Bool
+legTypedParentOnValue = typedRefused
+  (mkIdent Ast.BindingEntity (Just "main") (Just "Main") "v" "w1"
+    (Just "R") Nothing)
+
+legTypedOrdHuge :: Bool
+legTypedOrdHuge = typedRefused
+  (mkIdent Ast.BindingEntity (Just "main") (Just "Main") "v" "w1"
+    Nothing (Just 2147483648))
+
+checks :: [(String, Bool)]
+checks =
+  [ ("parity on a valid document", legParity)
+  , ("string-item parity", legString)
+  , (":Main exception admits foreign binder module", legMainException)
+  , ("ghost-row parity", legGhost)
+  , ("partial-doc refusal", legPartial)
+  , ("duplicate parity", legDuplicate)
+  , ("field ord-absent vs ord-0 distinct parity", legFieldOrdDistinct)
+  , ("field empty-parent parity", legFieldEmptyParent)
+  , ("field missing-parent refusal", legFieldMissingParent)
+  , ("two binders no rows parity", legTwoBindersNoRows)
+  , ("budget marker parity", legBudget)
+  , ("typed non-binding entity refusal", legTypedNonBinding)
+  , ("typed unqualified identity refusal", legTypedUnqualified)
+  , ("typed parent-on-value refusal", legTypedParentOnValue)
+  , ("typed ordinal-2^31 refusal", legTypedOrdHuge)
+  ]
+
+report :: [(String, Bool)] -> IO ()
+report results = do
+  let failures = [name | (name, ok) <- results, not ok]
+  mapM_ (hPutStrLn stderr . ("FAIL " ++)) failures
+  if null failures
+    then putStrLn ("NativePlanAutoAstCheck: "
+      ++ show (length results) ++ " checks passed")
+    else exitFailure
+
+main :: IO ()
+main = report checks
