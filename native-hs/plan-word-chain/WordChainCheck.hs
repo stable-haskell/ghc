@@ -124,9 +124,9 @@ containsRefusal fragment (Left why) = fragment `isInfixOf` why
 containsRefusal _ (Right _) = False
 
 accepted :: JVal -> (Plan -> Bool) -> Bool
-accepted doc predicate = case project doc of
+accepted doc holds = case project doc of
   Left _ -> False
-  Right plan -> validatePlan plan == Right () && predicate plan
+  Right plan -> validatePlan plan == Right () && holds plan
 
 roundTrip :: Plan -> Bool
 roundTrip plan = case parseJson (encodePlan plan) >>= decodePlan of

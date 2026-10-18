@@ -32,7 +32,7 @@ module WordOrderCase (projectWordOrderCasePlan) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import Data.List (foldl', nub)
+import Data.List (nub)
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -164,7 +164,7 @@ scrutOperand (first, second) value = do
 -- always a single lcmp + iflt spine. Equality primops are not order and
 -- refuse; non-primop and non-comparison ops refuse.
 scrutinee :: (Ident, Ident) -> JVal -> Either String ([Op], [Op], Bool)
-scrutinee formals@(first, second) value = do
+scrutinee formals value = do
   fields <- object "rhs.body.scrut" value
   tag <- text "e" fields
   unless (tag == "op") (Left ("scrutinee is not an op: " ++ tag))
