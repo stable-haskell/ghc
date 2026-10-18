@@ -1117,3 +1117,53 @@ or broader compatibility claim follows from source work.
 Bindings: pinned vendor `8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a`
 lines1067–1076; Prim.hs827–834/3579; AArch64CodeGen2217–2234;
 current WordFamily381–389 and unchanged WordBitSlice narrow observers.
+
+## Narrow Word bit-reversal source slice (existing v1.2; BUILD)
+
+Prepare only NEW `native-hs/plan-word-bit-reverse/**` for original
+`bitReverse8#` and `bitReverse16#`, each singleton `word` formal/closure/body
+reps. This separate native-backend source slice leaves existing projectors,
+RTS implementations, protected oracles, goal criteria and status unchanged.
+Muse retains live integration. Shared routing/build remain integration-owned.
+
+API: `projectWordBitReversePlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`. Use the byte-swap family's closed
+nonprofiling reentrant unary envelope: exact original fully qualified lifted
+top, one ordinal-bearing local formal, exact full-ID operand, current/dont-care
+CCS, no capture/tick/dead_end/literal/call/case/let/foreign shape. Require the
+SAME fully validated bounded original document and exact bindings from caller.
+
+Use existing emitAdmissionV12/uniform v1.2, X0/Y1, LONGinput2/result4,
+reserved0/1 and canonical w0/RETURN2 suffix. Starting with the existing
+6-op bank-load prologue, swap groups in slot2 using pairs (d,mask):
+8-bit (1,85),(2,51); 16-bit (1,21845),(2,13107),(4,3855).
+Each intermediate stage is exactly
+`lload2; ldc_int d; lushr; ldc_long mask; land;
+ lload2; ldc_long mask; land; ldc_int d; lshl; lor; lstore2`.
+The first stage clears all high input bits. For the final half-swap, d=4/8
+and mask=15/255, emit `lload2; ldc_int d; lushr; lload2; ldc_long mask;
+land; ldc_int d; lshl; lor; lstore4`.
+The final right term needs no mask because prior stages established the
+low-width invariant. Append the unchanged seven-op result suffix.
+Totals47/59 ops, slots2/4, one label, six occupied locals/peak six JVM stack
+words; no new opcode/gate/ABI, calls, macro, dynamic counts or budget increase.
+Canonical wire is exact. Masked arithmetic-right equivalence is not a
+discriminating numeric mutant; test meaningful mask/count/order/stage mutants.
+
+Pinned vendor8ef00edb lines1078-1083 declares defined_bits8/16; Prim.hs
+a7b483ea835-839/3586 and AArch64 397dd7c32178-2216 confirm original widths.
+Preserve the current JVM zero-upper-bit choice in owned physical models.
+Freeze NEW original NOINLINE programs whose lifted observers mask only
+defined8/16 result bits BEFORE stdout. The raw worker contains its original
+primop. Require exact raw observations versus fresh native FIRST and two
+copied JAR launches, no posthoc normalization/full-native-upper-bit claim.
+Cover exhaustive low inputs where bounded, high-bit inputs, asymmetric values,
+walking/complement bits and involution with an independent bit-list oracle.
+
+Freeze two fixtures before separate E2E consumption. Author owns NEW
+family/check/fixtures; E2E author owns one NEW test. Preserve source/document/
+fullworker/method/recordedentry/runMainIO attribution and refusal controls.
+Actual Haskell controls, capture, auto-selection, native and JAR qualification
+remain UNRUN. BitReverse32/64/full-word are outside this slice: the assessed
+same-template counts71/81 exceed64; no fitting alternative or universal
+impossibility is established. Do not widen the slice to accommodate failure.
