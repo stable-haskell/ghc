@@ -11,9 +11,13 @@
 ## Frozen scope
 
 One Haskell-owned unary Int# caller application in tail position with a
-single saturated tail App, e.g. `use x = divide3 (x +# 2#)` against the
-same-doc Java-lowered exact pure `quotInt# x 3#` leaf. This proves caller
-application lowering only — not native-to-native calls, not a full backend.
+single saturated tail App, e.g. caller `use x = divide3 (x +# 2#)`
+against the same-doc entries for Haskell-owned callee `divide3` whose
+body is exactly `quotInt# <its own formal> <canonical 3#>`. This proves
+caller application lowering only — not native-to-native calls, not a
+full backend. The callee is applied to the caller sum only; `quotInt#`
+itself is never applied to `(caller-sum, 3#)` at the caller (that would
+be oversaturated).
 
 Bounds (all required, all refuse otherwise):
 
@@ -21,9 +25,10 @@ Bounds (all required, all refuse otherwise):
   identity with optional presence; same record owner, bank label, and class.
 - Actual `FUNCTION` closed/reentrant unary `[int] -> [int]`; no captures,
   self/mutual/imported calls, PAPs, or unknown callees.
-- Target re-resolved against the FINAL successful Codegen `entryLabel` plus
-  `BlockSpec` kind, `formalArity`, `wordArgs = 1`, `refArgs = 0` after any
-  retry/renumbering — never the stale target-record label alone.
+- Target re-resolved against the FINAL successful Codegen `BlockSpec`
+  entry map (after any retry/renumbering), yielding the `int infoLabel`,
+  plus `BlockSpec` kind, `formalArity`, `wordArgs = 1`, `refArgs = 0` —
+  never the stale target-record label alone.
 - `CONTINUE = 0`; `RETURN2` unchanged.
 
 ## Frozen template (new separately versioned gate only)
@@ -66,27 +71,45 @@ Two dedicated wire ops (never generic `getfield`/`putfield`):
   {owner, name}, class_entry}`.
 - `put_next` with `{op only}` and no operands.
 
-Haskell surface (in `PlanModel`, following `OI2L` style):
+Haskell surface (in `PlanModel`, following `OI2L` style; no module cycle
+— `PlanAdmission` already imports `PlanModel`, so the binding uses
+`PlanModel`'s existing `MethodRef`, never `MethodSpec`):
 
 - `OGetOwnInfo TargetBinding` / `OPutNext` with `encodeOp`,
   `decodeOpBody`, and `fpOpName` entries for `"get_own_info"` /
   `"put_next"`; the `get_own_info` decoder parses the `target` object
   exactly, key for key.
-- `data TargetBinding = TargetBinding { tbIdent :: Ident, tbMethod ::
-  MethodSpec, tbClassEntry :: String }` where `tbIdent` is the full
-  7-field identity including optional parent and ordinal presence.
-- `lookupTargetBinding :: Ident -> MethodSpec -> [(Ident, String)] ->
-  Either String TargetBinding` resolving by exact full-identity match
-  (name, namespace, unit, module, parent presence and value, ordinal
-  presence and value); the class list is `targetClasses` of the same
-  verified record. Anything less than exact match refuses.
+- `data TargetBinding = TargetBinding { tbEntity :: String, tbUnit ::
+  String, tbModule :: String, tbName :: String, tbNs :: String,
+  tbParent :: Maybe String, tbOrd :: Maybe Integer, tbMethod ::
+  MethodRef, tbClassEntry :: String }`.
+- Opaque resolved lookup adapter in `NativePlanAuto` (already importing
+  `PlanModel` acyclically, never the reverse):
+  `lookupTargetBinding :: TargetRecord -> Ident -> Either Refusal
+  TargetBinding` binding BOTH the method row (converted to `MethodRef`)
+  and the class row (`targetClasses`) by exact full identity from the
+  SAME verified record. Anything less than exact match refuses.
 
-Java surface (in `PlanReplay`, legacy `replay` preserved):
+Wire `target.identity` key rules (enforced at decode, no generic
+receiver/field/index strings taken from the plan):
 
-- `replayResolved(CodeBuilder cb, Plan.PlanData plan, String infoOwner,
-  String entryLabel)` carrying the Codegen-resolved target context:
-  `infoOwner` is the actual owner binary name, `entryLabel` the
-  recorded and final-checked entry label.
+- Required keys exactly `entity`, `unit`, `module`, `name`, `ns`;
+  `entity` is `"binding"`, `ns` is `"v"`, all strings nonempty.
+- `parent` and `ord` are OPTIONAL and OMITTED when absent; `ord`, when
+  present, is a bounded canonical `int` (`0`–`2147483647`, no leading
+  zeros); `parent`, when present, is a nonempty string.
+- Extra, missing, null, or duplicated keys refuse.
+
+Java surface (in `PlanReplay`, legacy `replay` preserved and refusing
+v1.5 plans without context):
+
+- `replayResolved(CodeBuilder cb, Plan.PlanData plan, ResolvedTarget
+  target)` where `ResolvedTarget` carries the concrete resolved-target
+  context: full identity fields, `MethodRef` `{owner, name}`,
+  `classEntry`, actual owner binary name, and `int infoLabel`
+  constructed only after the final Codegen `BlockSpec`/entry-map
+  checks. Replay verifies the context matches the plan-hashed target
+  exactly.
 
 Exact terminal adjacency (only template admitted):
 
@@ -101,10 +124,12 @@ Exact terminal adjacency (only template admitted):
 
 Frozen refusal rules (each refuses loudly, none falls through):
 
-- Caller not unary `[int] -> [int]` closed/reentrant `FUNCTION`.
-- Caller arithmetic not exactly `formal +# 2#` (canonical literal two).
-- Callee outside the whitelist `["quotInt#"]`, or not applied to exactly
-  (caller-sum, canonical literal `3#`).
+- Caller not unary `[int] -> [int]` closed/reentrant `FUNCTION` whose
+  body is exactly a saturated unary App `callee (formal +# 2#)` with
+  canonical literal two.
+- Callee outside the whitelist `["divide3"]`, or not Haskell-owned
+  unary closed/reentrant.
+- Callee body not exactly `quotInt# <its own formal> <canonical 3#>`.
 - Target not re-resolved against the FINAL successful Codegen
   `entryLabel` + `BlockSpec` (`formalArity`, `wordArgs = 1`,
   `refArgs = 0`); stale record label alone never suffices.
