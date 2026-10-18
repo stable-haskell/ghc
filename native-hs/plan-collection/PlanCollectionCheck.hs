@@ -75,7 +75,10 @@ checks =
   ,("numeric b2 before b10",accepted [second,first] ((== [first,second]) . pairPlans))
   ,("reversed input same opaque value",makePlanPair [first,second] == makePlanPair [second,first])
   ,("member exact text and wrapper keys",accepted [first,second] membersExact)
-  ,("distinct class owner allowed as recorded spelling",accepted [newOwner first,newOwner second] membersExact)
+  ,("arbitrary owner outside individual Java plan envelope",refused (makePlanPair [newOwner first,newOwner second]))
+  ,("valid dotted module owner",accepted [dotted first,dotted second] membersExact)
+  ,("same short name different full worker stays distinct",accepted
+      [first,withWorker ((pWorker first) {wNs="default"}) second] membersExact)
   ,("canonical maximum label",accepted [first,second {pMethod=MethodRef "hs/main/Main" "b2147483647"}] membersExact)
   ,("canonical zero label",accepted [first {pMethod=MethodRef "hs/main/Main" "b0"},second] membersExact)
   ,("valid tail member outside pair profile",validatePlan tailPlan == Right ()
@@ -106,6 +109,8 @@ checks =
           && refused (makePlanPair plans))]
   where
     newOwner plan = plan {pMethod=(pMethod plan) {mOwner="hs/actual/Recorded$Class"}}
+    dotted plan = (withWorker ((pWorker plan) {wModule="Main.Nested"}) plan)
+      {pMethod=(pMethod plan) {mOwner="hs/main/Main/Nested"}}
 
 invalidPairs :: [(String,[Plan])]
 invalidPairs =
