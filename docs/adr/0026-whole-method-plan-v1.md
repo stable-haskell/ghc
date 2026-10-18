@@ -216,15 +216,23 @@ The collection is canonical sorted-key JSON with EXACT keys:
 `{"method_plan_collection_schema":1,"plans":[PLAN_TEXT,PLAN_TEXT]}`.
 Each PLAN_TEXT is a JSON STRING whose decoded strict UTF-8 bytes are an
 unchanged individual canonical Plan document, not an embedded object.
-This preserves exact member-byte hashing and existing PlanDecode/PlanVerify
-rather than reserializing their parsed objects. Require exactly two members,
+This preserves exact member-byte hashing and existing PlanDecode/PlanVerify.
+A NEW collection-only lexical canonicality check is also required: the old
+PlanDecode accepts whitespace/alternate escapes and stays unchanged. Reject
+member leading/trailing/inter-token whitespace, -0/alternate number spelling,
+escaped slash/letters and nonminimal control escapes. Use PlanModel encoding:
+raw noncontrol Unicode scalars (including non-BMP), raw slash, quote/backslash
+and b/f/n/r/t short escapes, other controls lowercase four-hex Unicode escape.
+Compare without normalizing accepted bytes; hashing uses the ORIGINAL member. Require exactly two members,
 strict UTF-8 without replacement/unpaired surrogates, and existing per-plan
 decoding, gate, admission, original-document hash and top-binding presence
 checks. The wrapper itself also requires canonical sorted-key encoding.
 
-Both members have the same source/document hashes and method owner. Order
-members by the ascending numeric canonical b<label> method label, not source
-names or guessed labels; recorded final targets determine those labels.
+Both members have the same source/document hashes and method owner. The native
+constructor validates canonical b<label>, then SORTS by ascending numeric label
+(b2 BEFORE b10), independent of full-ID/record order. Java rejects unordered
+WIRE members. Do not sort lexically or guess labels; final recorded targets
+determine them. Reversed native input must construct the same ordered pair.
 Reject duplicate methods, duplicate four-field Plan worker identities and
 any ambiguity introduced by optional ord dropping. The full target-record
 schema2 identities/optional parent/ordinal presence, ALL-row ghost/duplicate
@@ -257,9 +265,14 @@ Use a NEW private `native-hs/plan-collection/PlanCollection.hs` for
 `PlanPair`, `makePlanPair :: [Plan] -> Either String PlanPair`,
 `pairPlans :: PlanPair -> [Plan]`, and
 `encodePlanPair :: PlanPair -> Either String String`. Construction verifies
-the exact two-member return-only/profile/hash/worker/method/order rules and
-each existing validatePlan. Encoding reuses encodePlan for individual bytes
-and renders only the wrapper/JSON string escaping; no handwritten crypto.
+each existing validatePlan and the two-member return-only/profile/hash/worker/
+method rules, sorts by numeric method label, and PREFLIGHTS the entire escaped
+wrapper STRICT UTF-8 byte count <=1MiB before producing opaque PlanPair.
+Use PlanModel/base only, rejecting surrogate Char values and counting actual
+UTF-8 bytes, not Haskell String length/per-member sizes. Store the validated
+ordered members and canonical wrapper so encoding cannot first discover an
+ordinary profile/budget failure after selection. Encoding reuses encodePlan
+for individual bytes and renders only wrapper/string escaping; no crypto.
 
 Reuse the existing NativePlanAuto reconciliation once. The additive API is
 `decideAutoPairDoc :: ExpectedBindings -> AstDoc -> TargetRecord ->
@@ -267,8 +280,14 @@ Reuse the existing NativePlanAuto reconciliation once. The additive API is
 `PairAutoDecision = ExistingAuto AutoDecision | RecompilePair PlanPair`.
 Old decideAuto/decideAutoDoc behavior stays unchanged. Exact-two eligible
 plans can form a pair only after full reconciliation; unsupported profile
-keeps its original MultipleEligible, while invalid existing tuples still
-refuse. There is no second relaxed identity validator. Native SourceToJar
+keeps its original MultipleEligible (all constructor Left outcomes after the
+existing complete reconciliation/validation mean outside collection profile;
+never branch on diagnostic text). Invalid existing tuples/plans still refuse
+BEFORE constructor use. Any unexpected encoding error AFTER RecompilePair is
+fatal. There is no second relaxed identity validator. Optional-ord document
+projection uniqueness is checked at the selector/Java boundary, not claimed
+from [Plan]. Compare BOTH selected exact recorded class-entry keys against
+actual archives; do not substitute owner-derived names for those keys. Native SourceToJar
 gets an additive caller path; do not change old public entry signatures or
 activate it by default before assembled qualification.
 
@@ -292,7 +311,9 @@ empty runtime stderr and owned-process/extracted-asset cleanup.
 
 Focused controls cover zero/one/two/three eligibility, unsupported member,
 full-identity/ordinal collisions, wrong count/order/hash/target, canonical
-encoding, oversized input, dual sidecars, malformed UTF-8, retry state and
+encoding (member whitespace/alternate slash-letter escapes/non-BMP/surrogates),
+b2/b10/reversed-input ordering, escaped aggregate-byte overflow, oversized
+input, dual sidecars, malformed UTF-8, retry state and
 failure of the second member with no partial publication. Carry unchanged
 single-plan/refusal evidence; broader checks run once on the assembled batch.
 

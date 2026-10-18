@@ -1331,3 +1331,8 @@ sole live integration owner; Root prepares isolated shared wiring. The
 retained NativePlanAuto author may receive an explicit exclusive selector
 loan plus NEW plan-collection/** after the candidate contract review. Other
 family writers stay disjoint and one heavy job remains serialized.
+
+Candidate contract correction after independent source review: numeric-label
+normalization, complete escaped UTF-8 budget before selection, and strict
+collection-only member-byte canonicality are explicit in ADR0026. Complete
+old goal criteria remain unchanged; no implementation or execution is claimed.
