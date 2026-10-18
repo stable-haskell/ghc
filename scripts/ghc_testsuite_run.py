@@ -134,6 +134,8 @@ def observed_compiler_arguments(command: str, adapter: str) -> tuple[str, ...]:
             quote = char
         elif char == '#':
             raise Refused('shell comments in observed command are unsupported')
+        elif char in '*?[]{}~':
+            raise Refused('shell word expansion in observed command is unsupported')
         elif char in '<>':
             angles.append((index, char))
     operators = [(i, token) for i, token in enumerate(arguments)

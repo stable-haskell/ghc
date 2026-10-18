@@ -81,6 +81,8 @@ class ObservedCompilerArguments(unittest.TestCase):
         command = self.command('-O0 -O2 "source with spaces.hs" "literal<value"', adapter)
         self.assertEqual(self.check_order(command, adapter)[-2:],
                          ('source with spaces.hs', 'literal<value'))
+        self.assertEqual(self.check_order(self.command('-O0 -O2 "literal*?[{}~"'))[-1],
+                         'literal*?[{}~')
         for tail in ["-O0 '-O2<'", '-O0 "-O2<"', r'-O0 -O2\<']:
             with self.subTest(tail=tail), self.assertRaises(AssertionError):
                 self.check_order(self.command(tail))
@@ -106,6 +108,9 @@ class ObservedCompilerArguments(unittest.TestCase):
     def test_adapter_identity_and_bounded_grammar_refuse(self):
         for command in ['', 'x' * 65537, self.command('-O0 -O2') + '\n',
                         self.command('-O0 -O2 $EXTRA'), self.command('-O0 -O2 `cmd`'),
+                        self.command('-O0 -O2 -O[012]'), self.command('-O0 -O2 *.hs'),
+                        self.command('-O0 -O2 ?'), self.command('-O0 -O2 {-O0,-O2}'),
+                        self.command('-O0 -O2 ~/input'),
                         self.command('-O0 # -O2'), self.command('-O0 -O2 # comment'),
                         self.command('-O0 -O2 "unterminated'),
                         self.command('-O0 -O2').replace(self.ADAPTER, '/wrong/adapter'),
