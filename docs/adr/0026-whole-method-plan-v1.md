@@ -324,3 +324,20 @@ collection module/check, while Root owns Java bridge/Main/Codegen/assembly
 and SourceToJar/build wiring serially. Separate original-program acceptance
 may proceed after fixture/interface freeze. No recursive agents, new
 orchestration, heavy-job overlap, cap increase or push.
+
+### Installed candidate opt-in
+
+The native installed CLI spelling is `--native-plan-pair`, accepted before
+or after the source, default FALSE and never passed to GHC. Help describes
+this experimental two-method route. Repeating it is idempotent; combining it
+with `--prune` refuses clearly before children, since that combined route is
+not implemented. Existing no-flag and pruning behavior remain unchanged.
+
+Root owns JarMain's flag/parser/caller tests and the additive SourceToJar
+entry `runSourceToJarPairAnnouncedTimed`. It preserves old entry signatures;
+its result is `Either JarFailure (JarSuccess, Maybe [AutoApplied])` (IO),
+where Nothing is ordinary, a singleton carries unchanged single selection,
+and exactly two carries the collection. It uses the existing supervised
+staging/validation/assembly/atomic publication path. The acceptance writer
+invokes the real installed command with this exact flag, not a forced-worker
+test driver. Default activation is a separate change after actual acceptance.
