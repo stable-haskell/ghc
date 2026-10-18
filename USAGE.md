@@ -528,3 +528,21 @@ All builds/checks, captures and native/JAR cases are **UNRUN**. Fresh-source
 qualification requires exact non-NaN subtraction bits and NaN classification
 in these new fixtures. No raw NaN composition or FP-status claim follows;
 the separate raw-bitcast family still requires every raw bit to match.
+
+## Word byte-swap native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+```sh
+nix develop -c make native-word-byte-swap-check-build native-word-byte-swap-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-byte-swap-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-byte-swap-route-check +RTS -N1 -M384m -RTS
+```
+
+All builds/checks, fresh captures and native/JAR acceptance remain **UNRUN**.
+The direct byte-swap source family uses existing v1.2 LONG bit operations:
+25/37/61 operations for16/32/64 bits. The machine Word and Word64 cases
+require exact full64 results. Pinned GHC leaves upper result bits undefined
+for16/32; original narrow programs observe only low16/32 bits. Zero upper
+bits are the JVM target choice, not a full-word native compatibility claim.
+No post-run stdout normalization is used.
