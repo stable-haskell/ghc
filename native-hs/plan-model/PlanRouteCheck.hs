@@ -235,10 +235,11 @@ import IntNegate (projectNegatePlan)
 import IntOrderCase (projectOrderCasePlan, projectNeqCasePlan)
 import IntPredicate (projectPredicatePlan)
 import IntPredicateLiteral (projectIntPredicateLiteralPlan)
+import Jstg.Ast
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
 import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
-import PlanRoute (routeWorker)
+import PlanRoute (LaneVerdict (..), classifyWorkerDoc, routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import Int64ToInt (projectInt64ToIntPlan)
@@ -1649,6 +1650,174 @@ docWord64Not =
             ("body", operation), ("type_reps", JArr [JStr "word64"])])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Sized-word-complement worker identity (mirrors
+-- SizedWordComplementCheck entryFor with rep word8).
+wantSizedWordCmpl :: WantedWorker
+wantSizedWordCmpl = WantedWorker "main" "Main" "rawNotWord8" "v"
+
+methodSizedWordCmpl :: MethodSpec
+methodSizedWordCmpl = MethodSpec "hs/main/Main" "b60" 0 1
+
+docSizedWordCmpl :: JVal
+docSizedWordCmpl =
+  let local = JObj [("entity", JStr "binding"), ("name", JStr "x"), ("ns", JStr "v"), ("ord", JNum "0")]
+      global = JObj [("entity", JStr "binding"), ("module", JStr "Main"), ("name", JStr "rawNotWord8"), ("ns", JStr "v"), ("unit", JStr "main")]
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", global), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("kind", JStr "closure"), ("update", JStr "reentrant"), ("ccs", JStr "dont-care"), ("free", JArr []),
+            ("args", JArr [JObj [("id", local), ("reps", JArr [JStr "word8"])]]),
+            ("body", JObj [("e", JStr "op"), ("args", JArr [JObj [("var", local)]]),
+              ("op", JObj [("k", JStr "primop"), ("name", JStr "notWord8#")]),
+              ("result_reps", JArr [JStr "word8"])]),
+            ("type_reps", JArr [JStr "word8"])])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Sized-word-shift worker identity (mirrors SizedWordShiftCheck
+-- documentFor with rep word8 and an int count).
+wantSizedWordShift :: WantedWorker
+wantSizedWordShift = WantedWorker "main" "Main" "rawShiftWord8" "v"
+
+methodSizedWordShift :: MethodSpec
+methodSizedWordShift = MethodSpec "hs/main/Main" "b61" 0 1
+
+docSizedWordShift :: JVal
+docSizedWordShift =
+  let first = JObj [("entity", JStr "binding"), ("name", JStr "x"), ("ns", JStr "v"), ("ord", JNum "0")]
+      second = JObj [("entity", JStr "binding"), ("name", JStr "n"), ("ns", JStr "v"), ("ord", JNum "1")]
+      global = JObj [("entity", JStr "binding"), ("module", JStr "Main"), ("name", JStr "rawShiftWord8"), ("ns", JStr "v"), ("unit", JStr "main")]
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", global), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [JObj [("id", first), ("reps", JArr [JStr "word8"])], JObj [("id", second), ("reps", JArr [JStr "int"])]]),
+            ("body", JObj [("args", JArr [JObj [("var", first)], JObj [("var", second)]]), ("e", JStr "op"),
+              ("op", JObj [("k", JStr "primop"), ("name", JStr "uncheckedShiftLWord8#")]),
+              ("result_reps", JArr [JStr "word8"])]),
+            ("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure"),
+            ("type_reps", JArr [JStr "word8"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Sized-int-shift worker identity (mirrors SizedIntShiftCheck
+-- entryFor with rep int8 and an int count).
+wantSizedIntShift :: WantedWorker
+wantSizedIntShift = WantedWorker "main" "Main" "rawShiftInt8" "v"
+
+methodSizedIntShift :: MethodSpec
+methodSizedIntShift = MethodSpec "hs/main/Main" "b62" 0 1
+
+docSizedIntShift :: JVal
+docSizedIntShift =
+  let first = JObj [("entity", JStr "binding"), ("name", JStr "x"), ("ns", JStr "v"), ("ord", JNum "0")]
+      second = JObj [("entity", JStr "binding"), ("name", JStr "n"), ("ns", JStr "v"), ("ord", JNum "1")]
+      global = JObj [("entity", JStr "binding"), ("module", JStr "Main"), ("name", JStr "rawShiftInt8"), ("ns", JStr "v"), ("unit", JStr "main")]
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", global), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [JObj [("id", first), ("reps", JArr [JStr "int8"])], JObj [("id", second), ("reps", JArr [JStr "int"])]]),
+            ("body", JObj [("args", JArr [JObj [("var", first)], JObj [("var", second)]]), ("e", JStr "op"),
+              ("op", JObj [("k", JStr "primop"), ("name", JStr "uncheckedShiftLInt8#")]),
+              ("result_reps", JArr [JStr "int8"])]),
+            ("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure"),
+            ("type_reps", JArr [JStr "int8"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Dynamic machine-shift documents (mirror IntShiftCheck/WordShiftCheck
+-- entry shapes with banks (0,1): value w[0], count w[1]).
+dynShiftDoc :: String -> String -> String -> JVal
+dynShiftDoc worker operation valueRep =
+  let first = JObj [("entity", JStr "binding"), ("name", JStr "x"), ("ns", JStr "v"), ("ord", JNum "0")]
+      second = JObj [("entity", JStr "binding"), ("name", JStr "n"), ("ns", JStr "v"), ("ord", JNum "1")]
+      global = JObj [("entity", JStr "binding"), ("module", JStr "Main"), ("name", JStr worker), ("ns", JStr "v"), ("unit", JStr "main")]
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", global), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [JObj [("id", first), ("reps", JArr [JStr valueRep])], JObj [("id", second), ("reps", JArr [JStr "int"])]]),
+            ("body", JObj [("args", JArr [JObj [("var", first)], JObj [("var", second)]]), ("e", JStr "op"),
+              ("op", JObj [("k", JStr "primop"), ("name", JStr operation)]),
+              ("result_reps", JArr [JStr valueRep])]),
+            ("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure"),
+            ("type_reps", JArr [JStr valueRep]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+wantDynShiftLInt, wantDynShiftRAInt, wantDynShiftRLInt, wantDynShiftLWord, wantDynShiftRLWord :: WantedWorker
+wantDynShiftLInt = WantedWorker "main" "Main" "rawDynShiftL" "v"
+wantDynShiftRAInt = WantedWorker "main" "Main" "rawDynShiftRA" "v"
+wantDynShiftRLInt = WantedWorker "main" "Main" "rawDynShiftRL" "v"
+wantDynShiftLWord = WantedWorker "main" "Main" "rawDynShiftLWord" "v"
+wantDynShiftRLWord = WantedWorker "main" "Main" "rawDynShiftRLWord" "v"
+
+methodDynShiftLInt, methodDynShiftRAInt, methodDynShiftRLInt, methodDynShiftLWord, methodDynShiftRLWord :: MethodSpec
+methodDynShiftLInt = MethodSpec "hs/main/Main" "b63" 0 1
+methodDynShiftRAInt = MethodSpec "hs/main/Main" "b64" 0 1
+methodDynShiftRLInt = MethodSpec "hs/main/Main" "b65" 0 1
+methodDynShiftLWord = MethodSpec "hs/main/Main" "b66" 0 1
+methodDynShiftRLWord = MethodSpec "hs/main/Main" "b67" 0 1
+
+docDynShiftLInt, docDynShiftRAInt, docDynShiftRLInt, docDynShiftLWord, docDynShiftRLWord :: JVal
+docDynShiftLInt = dynShiftDoc "rawDynShiftL" "uncheckedIShiftL#" "int"
+docDynShiftRAInt = dynShiftDoc "rawDynShiftRA" "uncheckedIShiftRA#" "int"
+docDynShiftRLInt = dynShiftDoc "rawDynShiftRL" "uncheckedIShiftRL#" "int"
+docDynShiftLWord = dynShiftDoc "rawDynShiftLWord" "uncheckedShiftL#" "word"
+docDynShiftRLWord = dynShiftDoc "rawDynShiftRLWord" "uncheckedShiftRL#" "word"
+
+-- | Word case-tree typed document (mirrors WordCaseTreeCheck base:
+-- nested ltWord#/eqWord# over two Word# formals with direct
+-- plusWord#/minusWord#/timesWord# leaves).
+wantWordCaseTree :: WantedWorker
+wantWordCaseTree = WantedWorker "main" "Main" "rawNestedWord" "v"
+
+methodWordCaseTree :: MethodSpec
+methodWordCaseTree = MethodSpec "hs/main/Main" "b68" 0 1
+
+wordCaseTopId :: AstIdent
+wordCaseTopId = AstIdent BindingEntity (Just "main") (Just "Main") "v" "rawNestedWord" Nothing Nothing
+
+wordCaseFirst, wordCaseSecond :: AstIdent
+wordCaseFirst = AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0)
+wordCaseSecond = AstIdent BindingEntity Nothing Nothing "v" "y" Nothing (Just 1)
+
+wordCaseCompare :: String -> AstExpr
+wordCaseCompare name =
+  AstOp (PrimOp name) [AstVar wordCaseFirst, AstVar wordCaseSecond] [AstRep "word"] Nothing
+
+wordCaseLeaf :: String -> AstExpr
+wordCaseLeaf name =
+  AstOp (PrimOp name) [AstVar wordCaseFirst, AstVar wordCaseSecond] [AstRep "word"] Nothing
+
+wordCaseInner :: AstExpr
+wordCaseInner =
+  AstCase (wordCaseCompare "eqWord#")
+    (AstBinder wordCaseTopId [] Nothing)
+    (PrimAlt (AstRep "int"))
+    [ AstAlt (LitAlt (NumberLiteral "int" "1")) [] (wordCaseLeaf "minusWord#")
+    , AstAlt DefaultAlt [] (wordCaseLeaf "timesWord#")
+    ]
+
+wordCaseTree :: AstExpr
+wordCaseTree =
+  AstCase (wordCaseCompare "ltWord#")
+    (AstBinder wordCaseTopId [] Nothing)
+    (PrimAlt (AstRep "int"))
+    [ AstAlt (LitAlt (NumberLiteral "int" "1")) [] (wordCaseLeaf "plusWord#")
+    , AstAlt DefaultAlt [] wordCaseInner
+    ]
+
+astWordCaseTree :: AstDoc
+astWordCaseTree = AstDoc "2.2-draft" "main" "Main" [] [AstBindGroup False [AstBind topBinder topClosure]] [] [] []
+  where
+    topBinder = AstBinder wordCaseTopId [AstRep "lifted"] (Just True)
+    topClosure = AstClosure "reentrant" "dont-care" []
+      [AstBinder wordCaseFirst [AstRep "word"] Nothing, AstBinder wordCaseSecond [AstRep "word"] Nothing]
+      wordCaseTree
+      (Just [AstRep "word"])
+      Nothing
+
+astWordCaseBad :: AstDoc
+astWordCaseBad = AstDoc "2.2-draft" "main" "Main" [] [AstBindGroup False [AstBind topBinder badClosure]] [] [] []
+  where
+    topBinder = AstBinder wordCaseTopId [AstRep "lifted"] (Just True)
+    badClosure = AstClosure "reentrant" "dont-care" []
+      [AstBinder wordCaseFirst [AstRep "word"] Nothing]
+      wordCaseTree
+      (Just [AstRep "word"])
+      Nothing
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -1690,6 +1859,10 @@ isOLAnd OLAnd = True
 isOLAnd _ = False
 isOLShl OLShl = True
 isOLShl _ = False
+isOLShr OLShr = True
+isOLShr _ = False
+isOLUShr OLUShr = True
+isOLUShr _ = False
 isOLdcLong (OLdcLong _) = True
 isOLdcLong _ = False
 isOLXor OLXor = True
@@ -1798,6 +1971,14 @@ main = do
   int8PredPlan <- routedPlan "Int8Predicate document routes" (routeWorker wantInt8Pred methodInt8Pred docHashA docHashB docInt8Pred)
   word1632PredPlan <- routedPlan "Word1632Predicate document routes" (routeWorker wantWord1632Pred methodWord1632Pred docHashA docHashB docWord1632Pred)
   int1632PredPlan <- routedPlan "Int1632Predicate document routes" (routeWorker wantInt1632Pred methodInt1632Pred docHashA docHashB docInt1632Pred)
+  sizedWordCmplPlan <- routedPlan "SizedWordComplement document routes" (routeWorker wantSizedWordCmpl methodSizedWordCmpl docHashA docHashB docSizedWordCmpl)
+  sizedWordShiftPlan <- routedPlan "SizedWordShift document routes" (routeWorker wantSizedWordShift methodSizedWordShift docHashA docHashB docSizedWordShift)
+  sizedIntShiftPlan <- routedPlan "SizedIntShift document routes" (routeWorker wantSizedIntShift methodSizedIntShift docHashA docHashB docSizedIntShift)
+  dynShiftLIntPlan <- routedPlan "DynShiftLInt document routes" (routeWorker wantDynShiftLInt methodDynShiftLInt docHashA docHashB docDynShiftLInt)
+  dynShiftRAIntPlan <- routedPlan "DynShiftRAInt document routes" (routeWorker wantDynShiftRAInt methodDynShiftRAInt docHashA docHashB docDynShiftRAInt)
+  dynShiftRLIntPlan <- routedPlan "DynShiftRLInt document routes" (routeWorker wantDynShiftRLInt methodDynShiftRLInt docHashA docHashB docDynShiftRLInt)
+  dynShiftLWordPlan <- routedPlan "DynShiftLWord document routes" (routeWorker wantDynShiftLWord methodDynShiftLWord docHashA docHashB docDynShiftLWord)
+  dynShiftRLWordPlan <- routedPlan "DynShiftRLWord document routes" (routeWorker wantDynShiftRLWord methodDynShiftRLWord docHashA docHashB docDynShiftRLWord)
   fails <-
     fmap sum
       (sequence
@@ -3807,6 +3988,48 @@ main = do
             (case projectWord64PredicatePlan wantWord64Pred methodWord64Pred docHashA docHashB docInt64Pred of
               Left _ -> True
               Right _ -> False)
+        , check
+            "routed SizedWordComplement plan holds notWord8#"
+            (maybe False (\p -> hasOp isOLXor p && not (hasOp isIfeq p) && not (hasOp isIflt p)) sizedWordCmplPlan)
+        , check
+            "routed SizedWordShift plan holds uncheckedShiftLWord8#"
+            (maybe False (\p -> hasOp isOLShl p && not (hasOp isOLUShr p)) sizedWordShiftPlan)
+        , check
+            "routed SizedIntShift plan holds uncheckedShiftLInt8#"
+            (maybe False (\p -> hasOp isOLShl p && not (hasOp isOLUShr p)) sizedIntShiftPlan)
+        , check
+            "routed DynShiftLInt plan holds dynamic shift-left"
+            (maybe False (\p -> hasOp isOLShl p && not (hasOp isOLShr p) && not (hasOp isOLUShr p)) dynShiftLIntPlan)
+        , check
+            "routed DynShiftRAInt plan holds dynamic shift-right-arithmetic"
+            (maybe False (\p -> hasOp isOLShr p && not (hasOp isOLShl p) && not (hasOp isOLUShr p)) dynShiftRAIntPlan)
+        , check
+            "routed DynShiftRLInt plan holds dynamic shift-right-logical"
+            (maybe False (\p -> hasOp isOLUShr p && not (hasOp isOLShl p) && not (hasOp isOLShr p)) dynShiftRLIntPlan)
+        , check
+            "routed DynShiftLWord plan holds dynamic word shift-left"
+            (maybe False (\p -> hasOp isOLShl p && not (hasOp isOLUShr p)) dynShiftLWordPlan)
+        , check
+            "routed DynShiftRLWord plan holds dynamic word shift-right-logical"
+            (maybe False (\p -> hasOp isOLUShr p && not (hasOp isOLShl p)) dynShiftRLWordPlan)
+        , check
+            "route refuses DynShiftLInt document on wrong count bank"
+            (case routeWorker wantDynShiftLInt (methodDynShiftLInt { msBankY = 2 }) docHashA docHashB docDynShiftLInt of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordCaseTree typed admits nested document with silent legacy"
+            (case classifyWorkerDoc wantWordCaseTree methodWordCaseTree docHashA docHashB astWordCaseTree docBad of
+              UniqueAdmitted plan ->
+                case validatePlan plan of
+                  Right () -> True
+                  Left _ -> False
+              _ -> False)
+        , check
+            "WordCaseTree typed refuses single-formal document"
+            (case classifyWorkerDoc wantWordCaseTree methodWordCaseTree docHashA docHashB astWordCaseBad docBad of
+              OutsideNativeIR -> True
+              _ -> False)
         ])
   if fails /= 0
     then do

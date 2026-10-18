@@ -159,6 +159,10 @@ families =
   , Family "word64-predicate" "native-hs/plan-word64-predicate/fixtures/predicate/Main.hs" "rawLtWord64" 72
   , Family "int64-negate" "native-hs/plan-int64-negate/fixtures/negate/Main.hs" "rawNegateInt64" 9
   , Family "word64-not" "native-hs/plan-word64-not/fixtures/not/Main.hs" "rawNotWord64" 14
+  , Family "word-case-tree" "native-hs/plan-word-case-tree/fixtures/nested/Main.hs" "rawNestedWord" 12
+  , Family "sized-word-complement" "native-hs/plan-sized-word-complement/fixtures/not-word8/Main.hs" "rawNotWord8" 12
+  , Family "sized-word-shift" "native-hs/plan-sized-word-shift/fixtures/shift-l-word8/Main.hs" "rawShiftLWord8" 36
+  , Family "sized-int-shift" "native-hs/plan-sized-int-shift/fixtures/shift-l-int8/Main.hs" "rawShiftLInt8" 44
   ]
 
 pinnedGhc :: FilePath
