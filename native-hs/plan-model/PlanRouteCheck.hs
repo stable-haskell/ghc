@@ -1140,7 +1140,6 @@ methodNarrow32Word = MethodSpec "hs/main/Main" "b29" 0 1
 docNarrow :: String -> String -> String -> JVal
 docNarrow op worker rep =
   let only = intLocal "x"
-      ident = if rep == "int" then only else wordLocal "x"
       arg = if rep == "int" then intArg rep only else wordArg only
       var = if rep == "int" then intVar only else wordVar only
       glob = if rep == "int" then intGlobal worker else word64Global worker
@@ -1837,7 +1836,7 @@ replaceOnce needle repl hay@(c : cs)
 hasOp :: (Op -> Bool) -> Plan -> Bool
 hasOp p plan = any p (pCode plan)
 
-isIfeq, isIflt, isOLSub, isOLCmp, isOLMul, isOLAdd, isOLAnd, isOLShl, isOLdcLong, isOLXor :: Op -> Bool
+isIfeq, isIflt, isOLSub, isOLCmp, isOLMul, isOLAdd, isOLAnd, isOLShl, isOLShr, isOLUShr, isOLdcLong, isOLXor :: Op -> Bool
 isIfeq (OIfeq _) = True
 isIfeq _ = False
 isIflt (OIflt _) = True
@@ -3478,6 +3477,14 @@ main = do
             (maybe False (\p -> hasOp isOLShl p
               && not (hasOp isIfeq p) && not (hasOp isIflt p)) narrow8IntPlan)
         , check
+            "routed IntNarrow16 plan holds lshl and no branch"
+            (maybe False (\p -> hasOp isOLShl p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) narrow16IntPlan)
+        , check
+            "routed IntNarrow32 plan holds lshl and no branch"
+            (maybe False (\p -> hasOp isOLShl p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) narrow32IntPlan)
+        , check
             "route refuses intnarrow8 document on nonzero bank"
             (case routeWorker wantNarrow8Int (methodNarrow8Int { msBankX = 5 }) docHashA docHashB docNarrow8Int of
               Left _ -> True
@@ -3511,6 +3518,14 @@ main = do
             "routed WordNarrow8 plan holds lshl and no branch"
             (maybe False (\p -> hasOp isOLShl p
               && not (hasOp isIfeq p) && not (hasOp isIflt p)) narrow8WordPlan)
+        , check
+            "routed WordNarrow16 plan holds lshl and no branch"
+            (maybe False (\p -> hasOp isOLShl p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) narrow16WordPlan)
+        , check
+            "routed WordNarrow32 plan holds lshl and no branch"
+            (maybe False (\p -> hasOp isOLShl p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) narrow32WordPlan)
         , check
             "route refuses wordnarrow8 document on nonzero bank"
             (case routeWorker wantNarrow8Word (methodNarrow8Word { msBankX = 5 }) docHashA docHashB docNarrow8Word of
