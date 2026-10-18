@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Fifteen separately selectable fresh sized-Int/Word shift pipeline cases.
+"""Twenty separately selectable fresh sized and machine Int/Word shift cases.
 
 Each stages its original family fixture into fresh owned native/CLI directories,
 compiles pinned native GHC -O1 and the actual installed automatic CLI, and checks
@@ -9,8 +9,9 @@ L/RA/RL and unsigned L/RL retain their original reps and dynamic Int# count;
 no forced worker, rewritten JSTG, cached document or Java fallback is evidence.
 The compiler-recorded IO root and reachable runMainIO application are checked.
 Two plain launches of a copied-only JAR must match fresh native stdout (44 signed
-or 36 unsigned canonical numeric rows), exit zero, emit no stderr and clean up.
-Only counts 0,1,N/2,N-1 are used; undefined unchecked counts have no oracle.
+or 36 unsigned sized rows; 60 signed/unsigned machine rows), exit zero, emit no
+stderr and clean up. Sized counts remain 0,1,N/2,N-1; machine counts are exactly
+0,1,31,32,63 on the pinned 64-bit profile. Undefined unchecked counts have no oracle.
 
 Maintained demo/sandbox/procgroup helpers supply bounded process mechanics.
 The admitted external controller must also enforce whole-tree resource caps;
@@ -73,7 +74,7 @@ RECEIPT_KEYS, PLAN_KEYS = cast.RECEIPT_KEYS, cast.PLAN_KEYS
 WORKER_KEYS, ADMISSION_KEYS = cast.WORKER_KEYS, cast.ADMISSION_KEYS
 PINNED_GHC, PINNED_GHC_SHA256 = cast.PINNED_GHC, cast.PINNED_GHC_SHA256
 MAX_CANONICAL_ORDINAL = int64.MAX_CANONICAL_ORDINAL
-CORPUS_COUNT = 15
+CORPUS_COUNT = 20
 
 
 @dataclass(frozen=True)
@@ -81,32 +82,47 @@ class SizedShiftCase:
     direction: str
     width: int
     signed: bool
+    machine: bool = False
 
     @property
     def label(self) -> str:
+        if self.machine:
+            return f"{self.direction.lower()}-machine-{'int' if self.signed else 'word'}"
         return f"{self.direction.lower()}-{'int' if self.signed else 'word'}{self.width}"
 
     @property
     def primitive(self) -> str:
+        if self.machine:
+            return f"unchecked{'I' if self.signed else ''}Shift{self.direction}#"
         return f"uncheckedShift{self.direction}{'Int' if self.signed else 'Word'}{self.width}#"
 
     @property
     def rep(self) -> str:
+        if self.machine:
+            return 'int' if self.signed else 'word'
         return f"{'int' if self.signed else 'word'}{self.width}"
 
     @property
     def fixture(self) -> str:
         family = 'int' if self.signed else 'word'
+        if self.machine:
+            return f"native-hs/plan-{family}-shift/fixtures/direct-{self.direction.lower()}/Main.hs"
         return f"native-hs/plan-sized-{family}-shift/fixtures/shift-{self.label}/Main.hs"
 
     @property
     def observation_count(self) -> int:
+        if self.machine:
+            return 60
         return 44 if self.signed else 36
 
 
-CASES = tuple(SizedShiftCase(direction, width, signed)
+SIZED_CASES = tuple(SizedShiftCase(direction, width, signed)
               for signed in (False, True) for width in (8, 16, 32)
               for direction in (("L", "RA", "RL") if signed else ("L", "RL")))
+MACHINE_CASES = tuple(SizedShiftCase(direction, 64, signed, machine=True)
+                      for signed in (True, False)
+                      for direction in (("L", "RA", "RL") if signed else ("L", "RL")))
+CASES = SIZED_CASES + MACHINE_CASES
 
 
 def _sha(data: bytes) -> str:
@@ -122,15 +138,15 @@ def _expected_code(case: SizedShiftCase) -> list[dict[str, object]]:
     code = [op("label", name="entry", initialized=[0, 1])]
     code += read(0, 2) + read(1, 4) + [op("lload", slot=2)]
     # Signed RL must see the N-bit pattern before a 64-bit logical shift.
-    if case.signed and case.direction == "RL":
+    if not case.machine and case.signed and case.direction == "RL":
         code += [op("ldc_long", value=str((1 << case.width) - 1)), op("land")]
     code += [op("lload", slot=4), op("l2i"),
              op({"L": "lshl", "RA": "lshr", "RL": "lushr"}[case.direction])]
-    if case.signed and case.direction in ("L", "RL"):
+    if not case.machine and case.signed and case.direction in ("L", "RL"):
         amount = 64 - case.width
         code += [op("ldc_int", value=amount), op("lshl"),
                  op("ldc_int", value=amount), op("lshr")]
-    elif not case.signed and case.direction == "L":
+    elif not case.machine and not case.signed and case.direction == "L":
         code += [op("ldc_long", value=str((1 << case.width) - 1)), op("land")]
     code += [op("lstore", slot=6), op("aload", slot=1), cast._getfield(),
              op("ldc_int", value=0), op("lload", slot=6), op("lastore"),
@@ -140,7 +156,7 @@ def _expected_code(case: SizedShiftCase) -> list[dict[str, object]]:
 
 def _plan_is_exact(case: SizedShiftCase, code: object) -> bool:
     lengths = {False: {"L": 25, "RL": 23}, True: {"L": 27, "RA": 23, "RL": 29}}
-    length = lengths[case.signed][case.direction]
+    length = 23 if case.machine else lengths[case.signed][case.direction]
     return (isinstance(code, list) and len(code) == length
             and _same_typed_json(code, _expected_code(case)))
 
@@ -528,9 +544,13 @@ def _fixture_source_controls(case: SizedShiftCase, source: bytes) -> None:
     text = source.decode("utf-8")
     assert text.count("{-# NOINLINE ") == 1, case.fixture
     kind = "Int" if case.signed else "Word"
-    assert f":: {kind}{case.width}# -> Int# -> {kind}{case.width}#" in text
+    primitive_type = kind if case.machine else f"{kind}{case.width}"
+    assert f":: {primitive_type}# -> Int# -> {primitive_type}#" in text
     assert f"= {case.primitive} x n" in text
     assert "main :: IO ()" in text
+    if case.machine:
+        _machine_fixture_source_controls(case, text)
+        return
     input_match = re.search(r"(?m)^inputs = (\[[^\n]+\])$", text)
     count_match = re.search(r"(?m)^counts = (\[[^\n]+\])$", text)
     assert input_match is not None and count_match is not None, case.fixture
@@ -542,6 +562,37 @@ def _fixture_source_controls(case: SizedShiftCase, source: bytes) -> None:
     assert _same_typed_json(counts, [0, 1, case.width // 2, case.width - 1]), case.fixture
     assert all(type(count) is int and 0 <= count < case.width for count in counts)
     assert len(inputs) * len(counts) == case.observation_count
+
+
+def _machine_fixture_source_controls(case: SizedShiftCase, text: str) -> None:
+    """Validate the committed 64-bit input corpus, not expected output."""
+    assert case.machine and case.width == 64
+    input_match = re.search(r"(?ms)^inputs = (\[.*?\])", text)
+    count_match = re.search(r"(?m)^counts = (\[[^\n]+\])$", text)
+    assert input_match is not None and count_match is not None, case.fixture
+    half, modulus = 1 << 63, 1 << 64
+    lower, upper = (-half, half - 1) if case.signed else (0, modulus - 1)
+    constants = {"minBound": lower, "maxBound": upper,
+                 "minBound+1": lower + 1, "maxBound-1": upper - 1}
+    inputs = []
+    for token in input_match[1][1:-1].split(","):
+        token = re.sub(r"\s+", "", token)
+        if token in constants:
+            inputs.append(constants[token])
+        else:
+            assert re.fullmatch(r"(?:0|-[1-9][0-9]*|[1-9][0-9]*)", token), token
+            inputs.append(int(token, 10))
+    expected = ([0, 1, -1, 7, -7, -half, half - 1, 1 - half, half - 2,
+                 -6148914691236517206, 81985529216486895, -81985529216486896]
+                if case.signed else
+                [0, 1, 7, 8, modulus - 1, modulus - 2, half, half - 1, half + 1,
+                 12297829382473034410, 81985529216486895, 18364758544493064720])
+    counts = json.loads(count_match[1])
+    assert _same_typed_json(inputs, expected), case.fixture
+    assert _same_typed_json(counts, [0, 1, 31, 32, 63]), case.fixture
+    assert all(lower <= value <= upper for value in inputs)
+    assert all(type(count) is int and 0 <= count <= 63 for count in counts)
+    assert len(inputs) == 12 and len(inputs) * len(counts) == case.observation_count == 60
 
 
 def _sample_document(case: SizedShiftCase) -> tuple[dict, dict]:
@@ -620,11 +671,14 @@ def _synthetic_archive(case: SizedShiftCase, *, document=None, plan_change=None,
 
 
 def _pure_contract_controls() -> None:
-    assert len(CASES) == CORPUS_COUNT == 15
-    assert len({case.label for case in CASES}) == 15
-    assert len({case.fixture for case in CASES}) == 15
-    assert sum(case.signed for case in CASES) == 9
-    assert sum(not case.signed for case in CASES) == 6
+    assert len(CASES) == CORPUS_COUNT == 20
+    assert len({case.label for case in CASES}) == 20
+    assert len({case.fixture for case in CASES}) == 20
+    assert len(SIZED_CASES) == 15 and len(MACHINE_CASES) == 5
+    assert sum(case.signed for case in SIZED_CASES) == 9
+    assert sum(not case.signed for case in SIZED_CASES) == 6
+    assert sum(case.signed for case in MACHINE_CASES) == 3
+    assert sum(not case.signed for case in MACHINE_CASES) == 2
     test = unittest.TestCase()
     source = b"synthetic evidence-only source\n"
     for value in (True, 1.0, "1", -1, MAX_CANONICAL_ORDINAL + 1):
@@ -641,6 +695,14 @@ def _pure_contract_controls() -> None:
         dynamic = next(index for index, row in enumerate(code) if row["op"] == "l2i")
         assert code[dynamic - 1] == {"op": "lload", "slot": 4}
         assert code[dynamic + 1]["op"] == {"L": "lshl", "RA": "lshr", "RL": "lushr"}[case.direction]
+        if case.machine:
+            assert case.width == 64 and case.rep in ("int", "word")
+            assert len(code) == 23
+            assert not any(row["op"] in ("ldc_long", "land") for row in code)
+            assert sum(row["op"] in ("lshl", "lshr", "lushr") for row in code) == 1
+            narrow = [{"op": "ldc_int", "value": 32}, {"op": "lshl"},
+                      {"op": "ldc_int", "value": 32}, {"op": "lshr"}]
+            assert not _plan_is_exact(case, code[:dynamic + 2] + narrow + code[dynamic + 2:])
         # All source-order, count conversion, init-state and opcode mutations
         # must refuse, independent of whether numeric outputs could coincide.
         replacements = [(0, {"op": "label", "name": "entry", "initialized": [0, 1, 2]}),
@@ -668,11 +730,11 @@ def _pure_contract_controls() -> None:
             lambda rhs: rhs.update(free=[{"capture": True}]),
             lambda rhs: rhs.update(update="updatable"),
             lambda rhs: rhs.update(type_reps=["word" if case.signed else "int"]),
-            lambda rhs: rhs["args"][1].update(reps=[case.rep]),
+            lambda rhs: rhs["args"][1].update(reps=["word" if case.machine and case.signed else case.rep]),
             lambda rhs: rhs["body"].update(e="case"),
             lambda rhs: rhs["body"]["op"].update(k="foreign"),
-            lambda rhs: rhs["body"]["op"].update(name="uncheckedShiftL#"),
-            lambda rhs: rhs["body"].update(result_reps=["int"]),
+            lambda rhs: rhs["body"]["op"].update(name="uncheckedIShiftL#" if case.primitive == "uncheckedShiftL#" else "uncheckedShiftL#"),
+            lambda rhs: rhs["body"].update(result_reps=["word" if case.machine and case.signed else "int"]),
             lambda rhs: rhs["body"]["args"].reverse(),
             lambda rhs: rhs["body"]["args"][1].update(var=rhs["args"][0]["id"]),
             lambda rhs: rhs["body"]["args"][1].update(lit={"l": "number", "type": "int", "value": "1"}),
@@ -725,6 +787,14 @@ def _pure_contract_controls() -> None:
                 _check_receipt(test, archive, source, case)
         rows = [b"-1" if case.signed else b"0"] * case.observation_count
         assert len(_canonical_observations(b"\n".join(rows) + b"\n", case)) == case.observation_count
+        if case.machine:
+            lower, upper = (-(1 << 63), (1 << 63) - 1) if case.signed else (0, (1 << 64) - 1)
+            boundary_rows = [str(lower).encode(), str(upper).encode()] + [b"0"] * 58
+            assert len(_canonical_observations(b"\n".join(boundary_rows) + b"\n", case)) == 60
+            for outside in (lower - 1, upper + 1):
+                malformed_range = (str(outside).encode() + b"\n") * 60
+                with test.assertRaises(ValueError):
+                    _canonical_observations(malformed_range, case)
         for malformed in (b"0\n" * (case.observation_count - 1),
                           b"00\n" * case.observation_count,
                           b"0\r\n" * case.observation_count,
