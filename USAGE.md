@@ -373,3 +373,20 @@ payload and signaling bits. Arithmetic's classification-only convention is
 not sufficient. The four original fixtures observe immediate raw inverse
 casts and unsigned word output; a mismatch remains a failure or unsupported
 result pending a decision. No broader FP or compiler compatibility follows.
+
+## Unary FP absolute-value native-plan checks
+
+The separate `fabsFloat#` / `fabsDouble#` source family uses existing v1.1
+LONG sign-clear masks. With the single heavy-job lease and fresh admission:
+
+```sh
+nix develop -c make native-fp-abs-check-build native-fp-abs-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-abs-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-abs-route-check +RTS -N1 -M384m -RTS
+```
+
+These builds/checks, fresh captures and native/JAR cases are **UNRUN**.
+Non-NaN magnitude bits must match exactly, including both zero signs becoming
++0. NaNs are observed by classification for arithmetic acceptance. This does
+not qualify raw fabs-to-bitcast NaN payload/sign/signaling compositions.
+The separate raw-bitcast family retains its exact-all-bits requirement.
