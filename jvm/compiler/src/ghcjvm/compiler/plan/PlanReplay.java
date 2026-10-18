@@ -157,6 +157,16 @@ public final class PlanReplay {
   }
 
   private static void replayChecked(CodeBuilder cb, Plan.PlanData plan) {
+    for (Plan.Op op : plan.code()) {
+      if (op instanceof Plan.GetOwnInfoOp) {
+        throw new PlanRefused(
+            "get_own_info needs resolved replay with a Codegen target");
+      }
+      if (op instanceof Plan.PutNextOp) {
+        throw new PlanRefused(
+            "put_next needs resolved replay with a Codegen target");
+      }
+    }
     Map<String, java.lang.classfile.Label> labels = new HashMap<>();
     for (Plan.Op op : plan.code()) {
       if (op instanceof Plan.LabelOp label) {

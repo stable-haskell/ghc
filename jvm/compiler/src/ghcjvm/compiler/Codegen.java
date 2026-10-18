@@ -1310,6 +1310,16 @@ final class Codegen {
     if (recursiveTop.contains(calleeKey)) {
       throw new Failure("tail callee is recursive-top");
     }
+    Integer callerLabel = entryLabel.get(caller.key());
+    BlockSpec callerSpec =
+        callerLabel == null ? null : blocks.get(callerLabel);
+    if (callerSpec == null
+        || callerSpec.kind != Abi.FUNCTION
+        || callerSpec.formalArity != 1
+        || callerSpec.wordArgs != 1
+        || callerSpec.refArgs != 0) {
+      throw new Failure("tail caller is not unary FUNCTION wordArgs 1/refArgs 0");
+    }
     Integer calleeLabel = entryLabel.get(calleeKey);
     if (calleeLabel == null) {
       throw new Failure("tail target has no entry block");

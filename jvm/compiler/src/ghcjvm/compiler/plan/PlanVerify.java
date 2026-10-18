@@ -130,8 +130,12 @@ public final class PlanVerify {
       if (puts != 1) {
         refuse("v1.5 code has not exactly one put_next");
       }
-      if (code.size() + 2 * targets.size() > Plan.LIMIT_MAX_INSTRUCTIONS) {
+      int expanded = code.size() + 2 * targets.size();
+      if (expanded > Plan.LIMIT_MAX_INSTRUCTIONS) {
         refuse("code exceeds max_instructions with expanded tail ops");
+      }
+      if (expanded > plan.limits().maxInstructions()) {
+        refuse("expanded tail code exceeds the declared max_instructions");
       }
       int n = code.size();
       boolean shape = n >= 11
