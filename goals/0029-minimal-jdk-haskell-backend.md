@@ -751,3 +751,72 @@ qualification is inherited merely by changing the host compiler. Qualify the
 fresh native binary, focused checks and installed fresh-source/JAR behavior
 before reporting outcomes. Java/backend dependencies may carry only with
 explicit exact bindings and the gates they actually support. No push.
+
+## Upstream GHC testsuite harness integration
+
+Operator direction, 2026-10-18: reuse the pinned upstream harness as the main
+GHC conformance route. This is an implementation milestone under active
+Goal0029; prepare and exercise it now rather than waiting for Goal0017's
+release campaign. Preserve the native compiler direction in Goals0029/0030,
+the current Java25 application profile and useful concurrent source work.
+
+The current pinned GHC source is
+`2c2ebfa8a18a017f023d3681efc98e6731281abd`. Its testsuite already supplies
+compiler selection (`TEST_HC` / `config.compiler`), cross-target configuration,
+`--target-wrapper`, `all.T` discovery/actions, test ways, input/output handling
+and result comparison. Relevant upstream seams are `testsuite/mk/test.mk`,
+`testsuite/ghc-config/ghc-config.hs`, `testsuite/config/ghc` and
+`testsuite/driver/{runtests.py,testlib.py,testglobals.py}`. Reuse those seams
+against the matching pinned sources instead of creating another general
+testsuite framework.
+
+Implementation progression:
+
+1. Reconcile the existing compiler-driver, packaging and testsuite owners.
+   Muse retains shared driver/build integration. Supply the GHC-compatible
+   invocation/probe surface needed by an initial upstream run, including the
+   relevant `--make`, `-o`, `-v0`, compiler/version/capability queries, package
+   information and per-test flags. Use the existing installed compiler pipeline;
+   a thin testsuite-only adapter may bridge conventions while production driver
+   support grows. Never silently discard flags or report the native frontend's
+   host capabilities/packages as proof of JVM-target support.
+2. Configure truthful JVM-target capabilities and an upstream target wrapper
+   that launches the actual produced JAR with `java -jar`. Preserve program
+   arguments, stdin, stdout, stderr, exit status and applicable signal behavior,
+   along with existing bounded supervision and owned cleanup. Preserve the
+   compiler-recorded entry, `runMainIO`, explicit stack, Loader/Linker and
+   shutdown checks. Do not substitute cached programs or generated binding names.
+3. First demonstrate an already covered upstream `compile_and_run` case through
+   the official harness using fresh source and the installed target compiler.
+   Then add a documented root Make target (planned name
+   `ghc-testsuite-check`, not implemented by this note) for bounded upstream
+   selections and the resulting report. Start with the normal way where
+   applicable in `primops/should_run` and `codeGen/should_run` (227 live
+   declarations at this pin), honoring each original action, options and expected
+   behavior rather than forcing every declaration into a simple run recipe.
+4. Account for every declaration in that initial scope, then expand through
+   the remaining upstream directories and applicable ways. Keep upstream
+   expected-pass/expected-fail, unexpected-pass/fail and skip results; also
+   report compile failures, runtime/differential failures, setup failures,
+   unsupported cases and unrun cases with reasons and explicit test/way
+   denominators. Unsupported capabilities need a concrete target rationale;
+   an observed semantic failure is not permission to exclude or weaken a test.
+
+Keep the existing `scripts/testsuite_exec_route.py` and focused regressions
+for independent native-GHC comparison and defect reproduction; they do not
+replace upstream discovery and execution. Preserve protected upstream
+sources, flags, expected results and normalizers. Bind reports to the actual
+compiler, tools, libraries, source revision, JSTG/RTS ABIs, JDK/OS/architecture
+and target profile; historical passes across different builds are not one
+current-profile pass rate. Missing setup or skipped execution cannot satisfy
+an execution milestone.
+
+Use focused checks and one heavy job at a time under existing hard limits;
+source-only adapter/driver preparation can proceed while qualification is
+resource-blocked. Python in the upstream development/test harness is allowed
+and does not restore an installed production-compilation Python dependency.
+Record the reconciled owner, paths, next runnable result and concrete blocker
+in Goal0028's existing CURRENT roster at implementation dispatch. No new goal,
+approval packet or orchestration framework is required. This planning addition
+claims no harness execution or expanded compatibility, changes no existing
+acceptance criterion, and leaves Goals0017/0030 blocked on their real outcomes.
