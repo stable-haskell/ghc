@@ -164,6 +164,18 @@ public final class PlanVerify {
 
     void checkTailTarget(Plan.TailTarget target) {
       Plan.TargetIdent id = target.identity();
+      if (id.entity().isEmpty()
+          || id.unit().isEmpty()
+          || id.module().isEmpty()
+          || id.name().isEmpty()
+          || id.ns().isEmpty()) {
+        refuse("tail target identity has an empty string");
+      }
+      if (target.method().owner().isEmpty()
+          || target.method().name().isEmpty()
+          || target.classEntry().isEmpty()) {
+        refuse("tail target method or class entry has an empty string");
+      }
       if (!"binding".equals(id.entity())) {
         refuse("tail target entity is not binding");
       }
@@ -410,7 +422,13 @@ public final class PlanVerify {
           }
         }
       }
-      if (code.size() >= 2
+      if (Plan.GATE_V15.equals(plan.admission().gate())) {
+        if (code.size() >= 2
+            && !(code.get(code.size() - 2) instanceof Plan.LdcIntOp exit
+                && exit.value() == 0)) {
+          refuse("v1.5 terminal exit must be `ldc_int 0; ireturn`");
+        }
+      } else if (code.size() >= 2
           && !(code.get(code.size() - 2) instanceof Plan.LdcIntOp exit
               && exit.value() == Plan.RETURN_STATUS)) {
         refuse("terminal exit must be `ldc_int 2; ireturn`");

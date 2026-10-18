@@ -143,6 +143,10 @@ public final class PlanDecode {
    * newer ops for manually-built plans that bypass decode.
    */
   private static void gateOps(List<Plan.Op> code, String gate) {
+    if (Plan.GATE_V15.equals(gate)) {
+      return;
+    }
+    rejectTailOps(code);
     if (Plan.GATE_V14.equals(gate)) {
       return;
     }
@@ -175,6 +179,19 @@ public final class PlanDecode {
           || (!bitOk && isBit(simple.op()))) {
         throw new PlanRefused(
             "plan.code[" + i + "] unknown op `" + simple.op() + "`");
+      }
+    }
+  }
+
+  private static void rejectTailOps(List<Plan.Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof Plan.GetOwnInfoOp) {
+        throw new PlanRefused("plan.code[" + i + "] `get_own_info` requires gate `"
+            + Plan.GATE_V15 + "`");
+      }
+      if (code.get(i) instanceof Plan.PutNextOp) {
+        throw new PlanRefused("plan.code[" + i + "] `put_next` requires gate `"
+            + Plan.GATE_V15 + "`");
       }
     }
   }

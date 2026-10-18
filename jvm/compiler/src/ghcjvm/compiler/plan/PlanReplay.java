@@ -113,6 +113,10 @@ public final class PlanReplay {
     if (!resolved.actualOwner().equals(plan.method().owner())) {
       throw new PlanRefused("resolved owner differs from the plan method owner");
     }
+    if (resolved.infoLabel() < 0
+        || !("b" + resolved.infoLabel()).equals(hashed.method().name())) {
+      throw new PlanRefused("resolved info label disagrees with the hashed method name");
+    }
     try {
       replayResolvedChecked(cb, plan, resolved);
     } catch (PlanRefused r) {
