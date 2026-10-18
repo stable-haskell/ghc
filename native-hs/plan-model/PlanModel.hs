@@ -16,6 +16,7 @@
 module PlanModel
   ( WorkerIdent (..)
   , MethodRef (..)
+  , TargetBinding (..)
   , SlotType (..)
   , SlotDecl (..)
   , ReservedSlot (..)
@@ -30,6 +31,7 @@ module PlanModel
   , planGateV12
   , planGateV13
   , planGateV14
+  , planGateV15
   , limitMaxSlots
   , limitMaxInstructions
   , limitMaxLabels
@@ -116,7 +118,26 @@ data Op
   | OGoto String
   | OLabel String [Int]
   | OIReturn
+  | OGetOwnInfo TargetBinding
+  | OPutNext
   deriving (Eq, Show)
+
+-- | Resolved tail-call target for the v1.5 terminal template (accepted
+-- ADR 0029 amendment). @tbParent@ exists only to represent malformed
+-- input for refusal: the decoder never admits a parent (@ns=v@
+-- requires absence) and always builds @Nothing@; a @Just@ value
+-- refuses downstream.
+data TargetBinding = TargetBinding
+  { tbEntity :: String
+  , tbUnit :: String
+  , tbModule :: String
+  , tbName :: String
+  , tbNs :: String
+  , tbParent :: Maybe String
+  , tbOrd :: Maybe Integer
+  , tbMethod :: MethodRef
+  , tbClassEntry :: String
+  } deriving (Eq, Show)
 
 -- | Attached producer assertion with exactly @{worker,
 -- doc_sha256, source_sha256, gate}@. An assertion plus bindings,
@@ -189,6 +210,14 @@ planGateV13 = "native-plan-v1.3"
 -- stay unchanged. The two constrained conversion templates are checked below.
 planGateV14 :: String
 planGateV14 = "native-plan-v1.4"
+
+-- | Accepted ADR 0029 amendment: the v1.4 grammar plus the two
+-- dedicated tail-call ops below, admitted ONLY in the exact terminal
+-- template. Older constants and every older equation stay
+-- byte-identical; older readers refuse v1.5 plans, new readers accept
+-- all five dialects.
+planGateV15 :: String
+planGateV15 = "native-plan-v1.5"
 
 -- | Limit caps: usage above any of these refuses.
 limitMaxSlots :: Int
@@ -365,6 +394,32 @@ encodeOp (OLabel name inited) =
     , ("op", PStr "label")
     ]
 encodeOp OIReturn = PObj [("op", PStr "ireturn")]
+encodeOp (OGetOwnInfo tb) =
+  PObj [("op", PStr "get_own_info"), ("target", encodeTarget tb)]
+encodeOp OPutNext = PObj [("op", PStr "put_next")]
+
+encodeTarget :: TargetBinding -> PJson
+encodeTarget tb =
+  PObj
+    [ ("class_entry", PStr (tbClassEntry tb))
+    , ("identity", encodeTargetIdent tb)
+    , ("method", encodeTargetMethod (tbMethod tb))
+    ]
+
+encodeTargetIdent :: TargetBinding -> PJson
+encodeTargetIdent tb =
+  PObj $
+    [ ("entity", PStr (tbEntity tb))
+    , ("module", PStr (tbModule tb))
+    , ("name", PStr (tbName tb))
+    , ("ns", PStr (tbNs tb))
+    ]
+    ++ [("ord", PInt o) | Just o <- [tbOrd tb]]
+    ++ [("unit", PStr (tbUnit tb))]
+
+encodeTargetMethod :: MethodRef -> PJson
+encodeTargetMethod m =
+  PObj [("name", PStr (mName m)), ("owner", PStr (mOwner m))]
 
 encodeAdmission :: Admission -> PJson
 encodeAdmission a =
@@ -563,7 +618,75 @@ decodeOpBody "label" kvs = do
   inited <- mapM (asInt "code[].initialized[]") raw
   Right (OLabel n (map fromInteger inited))
 decodeOpBody "ireturn" kvs = noOperands kvs >> Right OIReturn
+decodeOpBody "get_own_info" kvs = do
+  exact <- exactKeys "code[]" ["op", "target"] kvs
+  tval <- field "target" exact
+  OGetOwnInfo <$> decodeTarget tval
+decodeOpBody "put_next" kvs = noOperands kvs >> Right OPutNext
 decodeOpBody unknown _ = Left ("unknown op: " ++ unknown)
+
+decodeTarget :: JVal -> Either String TargetBinding
+decodeTarget val = do
+  kvs <- asObj "code[].target" val
+  exact <- exactKeys "code[].target" ["class_entry", "identity", "method"] kvs
+  (entity, unit, modName, name, ns, mord) <-
+    field "identity" exact >>= decodeTargetIdent
+  meth <- field "method" exact >>= decodeTargetMethod
+  cls <- field "class_entry" exact >>= asStr "code[].target.class_entry"
+  if null cls
+    then Left "empty class_entry at code[].target.class_entry"
+    else Right ()
+  Right
+    (TargetBinding entity unit modName name ns Nothing mord meth cls)
+
+decodeTargetIdent
+  :: JVal -> Either String (String, String, String, String, String, Maybe Integer)
+decodeTargetIdent val = do
+  kvs <- asObj "code[].target.identity" val
+  let names = map fst kvs
+  if "parent" `elem` names
+    then Left "parent present on ns=v tail target identity"
+    else Right ()
+  let want = ["entity", "module", "name", "ns", "unit"]
+  exact <-
+    if "ord" `elem` names
+      then exactKeys "code[].target.identity" (want ++ ["ord"]) kvs
+      else exactKeys "code[].target.identity" want kvs
+  entity <- field "entity" exact >>= asStr "code[].target.identity.entity"
+  unit <- field "unit" exact >>= asStr "code[].target.identity.unit"
+  modName <- field "module" exact >>= asStr "code[].target.identity.module"
+  name <- field "name" exact >>= asStr "code[].target.identity.name"
+  ns <- field "ns" exact >>= asStr "code[].target.identity.ns"
+  mapM_ (nonEmpty "code[].target.identity") [entity, unit, modName, name, ns]
+  if entity /= "binding"
+    then Left "tail target identity entity is not binding"
+    else Right ()
+  if ns /= "v"
+    then Left "tail target identity ns is not v"
+    else Right ()
+  mord <- case lookup "ord" exact of
+    Nothing -> Right Nothing
+    Just oval -> do
+      n <- asInt "code[].target.identity.ord" oval
+      if n < 0 || n > 2147483647
+        then Left "tail target identity ord out of int range"
+        else Right (Just n)
+  Right (entity, unit, modName, name, ns, mord)
+
+decodeTargetMethod :: JVal -> Either String MethodRef
+decodeTargetMethod val = do
+  kvs <- asObj "code[].target.method" val
+  exact <- exactKeys "code[].target.method" ["name", "owner"] kvs
+  n <- field "name" exact >>= asStr "code[].target.method.name"
+  o <- field "owner" exact >>= asStr "code[].target.method.owner"
+  mapM_ (nonEmpty "code[].target.method") [n, o]
+  Right (MethodRef o n)
+
+nonEmpty :: String -> String -> Either String ()
+nonEmpty ctx t =
+  if null t
+    then Left ("empty string at " ++ ctx)
+    else Right ()
 
 slotField :: [(String, JVal)] -> Either String Int
 slotField kvs = do
@@ -594,18 +717,26 @@ noOperands kvs = do
 -- manually-built plans that bypass decode.
 checkGateOp :: String -> Op -> Either String ()
 checkGateOp gate op =
-  case fpOpName op of
-    Just name | gate /= planGateV14 -> Left ("unknown op: " ++ name)
+  case tailOpName op of
+    Just name | gate /= planGateV15 -> Left ("unknown op: " ++ name)
     _ ->
-      case bitOpName op of
-        Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 -> Left ("unknown op: " ++ name)
+      case fpOpName op of
+        Just name | gate /= planGateV14 && gate /= planGateV15 -> Left ("unknown op: " ++ name)
         _ ->
-          case shiftOpName op of
-            Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 -> Left ("unknown op: " ++ name)
+          case bitOpName op of
+            Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 -> Left ("unknown op: " ++ name)
             _ ->
-              case convOpName op of
-                Just name | gate /= planGateV13 && gate /= planGateV14 -> Left ("unknown op: " ++ name)
-                _ -> Right ()
+              case shiftOpName op of
+                Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 -> Left ("unknown op: " ++ name)
+                _ ->
+                  case convOpName op of
+                    Just name | gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 -> Left ("unknown op: " ++ name)
+                    _ -> Right ()
+
+tailOpName :: Op -> Maybe String
+tailOpName (OGetOwnInfo _) = Just "get_own_info"
+tailOpName OPutNext = Just "put_next"
+tailOpName _ = Nothing
 
 fpOpName :: Op -> Maybe String
 fpOpName OIntBitsToFloat = Just "int_bits_to_float"
@@ -891,7 +1022,8 @@ checkFlow gate table code = do
   checkBranches labelAt code
   checkReturns code
   checkCmpNext code
-  checkTemplates code
+  checkTailTerminal gate code
+  checkTemplates gate code
   checkShifts gate code
   walk labelAt table code (FlowSt [] [] [])
   checkReachable labelAt code
@@ -961,6 +1093,39 @@ checkCmpNext (_ : rest) = checkCmpNext rest
 -- here. Slot initialization and LONG\/INT typing of the triple ride
 -- the typed dataflow, which independently refuses uninitialized
 -- loads and stack mismatches.
+-- | v1.5 terminal template (accepted ADR 0029 amendment). Under the
+-- v1.5 gate the code ends with exactly @lastore, aload 1, aload 0,
+-- get_own_info, put_next, ldc_int 0, ireturn@ with a single
+-- get_own_info/put_next pair whose target admits no parent. Any other
+-- gate carrying tail ops refuses, so in-memory plans cannot bypass
+-- decode. Budgets count expanded emitted instructions (the single
+-- get_own_info emits three physical instructions) against the
+-- unchanged 64 cap at emission; the plan-level op count cap is
+-- unchanged.
+checkTailTerminal :: String -> [Op] -> Either String ()
+checkTailTerminal gate code = do
+  let infos = [tb | OGetOwnInfo tb <- code]
+      puts = length [() | OPutNext <- code]
+  if gate == planGateV15
+    then do
+      case infos of
+        [tb] ->
+          if tbParent tb == Nothing
+            then Right ()
+            else Left "parent admitted on ns=v tail target"
+        _ -> Left "v1.5 code has not exactly one get_own_info"
+      if puts /= 1
+        then Left "v1.5 code has not exactly one put_next"
+        else Right ()
+      case reverse code of
+        (OIReturn : OLdcInt 0 : OPutNext : OGetOwnInfo _ : OALoad 0 : OALoad 1 : OLAStore : _) ->
+          Right ()
+        _ -> Left "v1.5 terminal template mismatch"
+    else
+      if null infos && puts == 0
+        then Right ()
+        else Left "tail ops without v1.5 gate"
+
 checkShifts :: String -> [Op] -> Either String ()
 checkShifts gate code = go (zip ([0 ..] :: [Int]) code)
   where
@@ -997,20 +1162,29 @@ checkShifts gate code = go (zip ([0 ..] :: [Int]) code)
 
 -- | Every @getfield@ sits in a canonical bank template and every
 -- @laload@\/@lastore@ belongs to one; the single @ireturn@ is
--- preceded by @ldc_int 2@.
-checkTemplates :: [Op] -> Either String ()
-checkTemplates code = do
-  let indexed = zip ([0 ..] :: [Int]) code
+-- preceded by @ldc_int 2@. Under v1.5 only the non-terminal prefix is
+-- covered here: the exact 7-op terminal suffix (with its own lastore
+-- and the @ldc_int 0@ return) is owned by checkTailTerminal, which
+-- runs first.
+checkTemplates :: String -> [Op] -> Either String ()
+checkTemplates gate code = do
+  let body =
+        if gate == planGateV15
+          then take (length code - 7) code
+          else code
+  let indexed = zip ([0 ..] :: [Int]) body
   covered <- fmap concat (mapM coverGet indexed)
   mapM_ (checkStray covered) indexed
-  case reverse code of
-    (OIReturn : OLdcInt 2 : _) -> Right ()
-    _ -> Left "ireturn is not preceded by ldc_int 2"
+  if gate == planGateV15
+    then Right ()
+    else case reverse code of
+      (OIReturn : OLdcInt 2 : _) -> Right ()
+      _ -> Left "ireturn is not preceded by ldc_int 2"
   where
     at i
       | i < 0 = Nothing
       | otherwise =
-          case drop i code of
+          case drop i body of
             (op : _) -> Just op
             [] -> Nothing
     coverGet (i, OGetField) = do
@@ -1142,6 +1316,14 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
       case fStack s of
         [StkInt] -> Right s
         _ -> Left "ireturn stack mismatch"
+    step (OGetOwnInfo _) s =
+      case fStack s of
+        (StkRef : StkRef : rest) -> Right (s {fStack = StkRef : rest})
+        _ -> Left "get_own_info stack mismatch"
+    step OPutNext s =
+      case fStack s of
+        (StkRef : StkRef : rest) -> Right (s {fStack = rest})
+        _ -> Left "put_next stack mismatch"
 
     loadOp n want push s =
       case slotInfo table n of
