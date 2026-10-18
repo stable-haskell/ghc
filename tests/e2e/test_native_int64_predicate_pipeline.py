@@ -50,6 +50,7 @@ plan_mvp = signed_predicate.plan_mvp
 jvm_sandbox = signed_predicate.jvm_sandbox
 _same_typed_json = signed_predicate._same_typed_json
 _is_ordinal = signed_predicate._is_ordinal
+_global_value_identity = signed_predicate._global_value_identity
 _limited = signed_predicate._limited
 _file_binding = signed_predicate._file_binding
 _assert_file_bindings = signed_predicate._assert_file_bindings
@@ -166,25 +167,6 @@ def _local_identity(identity: object) -> bool:
             and bool(identity["name"]) and type(identity.get("ord")) is int
             and _is_ordinal(identity["ord"]) and "unit" not in identity
             and "module" not in identity)
-
-
-def _global_value_identity(identity: object) -> bool:
-    """Validate a full value identity, including optional parent provenance."""
-    if not isinstance(identity, dict):
-        return False
-    allowed = {"entity", "module", "name", "ns", "unit", "ord", "parent"}
-    if (not set(identity) <= allowed or identity.get("entity") != "binding"
-            or identity.get("ns") != "v"
-            or not isinstance(identity.get("unit"), str) or not identity["unit"]
-            or not isinstance(identity.get("module"), str) or not identity["module"]
-            or not isinstance(identity.get("name"), str) or not identity["name"]):
-        return False
-    if "ord" in identity and (type(identity["ord"]) is not int
-                               or not _is_ordinal(identity["ord"])):
-        return False
-    if "parent" in identity and not isinstance(identity["parent"], str):
-        return False
-    return True
 
 
 def _document_items(document: object) -> list[dict]:
@@ -657,13 +639,13 @@ def _pure_contract_controls() -> None:
         assert _eligible_identities(document, case) == [identity]
         worker = {key: identity[key] for key in WORKER_KEYS}
         assert _unique_selected_identity(document, worker, case) == identity
-        parent_identity = copy.deepcopy(document)
-        parent_identity["bindings"][0]["binds"][0]["binder"]["id"]["parent"] = "Parent"
-        parent_worker = {key: parent_identity["bindings"][0]["binds"][0]["binder"]["id"][key]
-                         for key in WORKER_KEYS}
-        parent_full_id = parent_identity["bindings"][0]["binds"][0]["binder"]["id"]
-        assert _eligible_identities(parent_identity, case) == [parent_full_id]
-        assert _unique_selected_identity(parent_identity, parent_worker, case) == parent_full_id
+        for invalid_parent in (None, "", "Parent"):
+            parent_identity = copy.deepcopy(document)
+            parent_identity["bindings"][0]["binds"][0]["binder"]["id"]["parent"] = invalid_parent
+            parent_worker = {key: parent_identity["bindings"][0]["binds"][0]["binder"]["id"][key]
+                             for key in WORKER_KEYS}
+            assert _eligible_identities(parent_identity, case) == []
+            assert _unique_selected_identity(parent_identity, parent_worker, case) is None
         # JSON round-tripping splits object occurrences like a real parsed
         # document. The mutation touches only the second body var, leaving its
         # formal at the valid ordinal 1.
