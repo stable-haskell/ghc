@@ -358,6 +358,9 @@ final class Codegen {
   private final Map<String, Verdict> verdicts;
   private final WorkerBridge.Sub workerSub;
   private final PlanBridge.Selected planSel;
+  private final PlanCollectionBridge.Selected collectionSel;
+  private final Map<PlanBridge.Selected, Ident> usedCollection = new LinkedHashMap<>();
+  private final Set<PlanBridge.Selected> replayedCollection = new LinkedHashSet<>();
   /** The substitution actually emitted (at most one per module). */
   private WorkerBridge.Sub usedSub;
   private PlanBridge.Selected usedPlan;
@@ -435,11 +438,18 @@ final class Codegen {
 
   Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
       WorkerBridge.Sub workerSub, PlanBridge.Selected planSel) {
+    this(admission, doc, verdicts, workerSub, planSel, null);
+  }
+
+  Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
+      WorkerBridge.Sub workerSub, PlanBridge.Selected planSel,
+      PlanCollectionBridge.Selected collectionSel) {
     this.admission = admission;
     this.doc = doc;
     this.verdicts = verdicts;
     this.workerSub = workerSub;
     this.planSel = planSel;
+    this.collectionSel = collectionSel;
     this.className = classNameOf(doc.unit(), doc.module());
     this.thisClass = ClassDesc.ofInternalName(className);
   }
@@ -572,8 +582,12 @@ final class Codegen {
     usedSub = null;
     usedPlan = null;
     usedWorker = null;
-    if (workerSub != null && planSel != null) {
-      throw new Failure("one substitution lane per module: worker and plan sidecars both present");
+    usedCollection.clear();
+    replayedCollection.clear();
+    int lanes = (workerSub == null ? 0 : 1) + (planSel == null ? 0 : 1)
+        + (collectionSel == null ? 0 : 1);
+    if (lanes > 1) {
+      throw new Failure("one substitution lane per module: multiple sidecars present");
     }
     // Entry labels first, so calls between functions resolve in any order.
     for (Item item : doc.bindings()) {
@@ -607,6 +621,11 @@ final class Codegen {
               entryPlan(b.binder().id(), cl);
               continue;
             }
+            PlanBridge.Selected member = PlanCollectionBridge.memberFor(collectionSel, b.binder().id());
+            if (member != null) {
+              entryPlan(b.binder().id(), cl, member, true);
+              continue;
+            }
             WorkerBridge.Sub sub =
                 (workerSub != null && WorkerBridge.matches(workerSub, b.binder().id())) ? workerSub : null;
             entryBlock(b.binder().id(), cl, sub);
@@ -618,11 +637,13 @@ final class Codegen {
         }
       }
     }
+    requireCompleteCollection(false);
     try {
       // D6 / W1.10: refuse oversized method tables before ClassFile.build.
       String ownerPretty = owner == null ? null : owner.pretty();
       ClassLimits.requireMethodCount(ownerPretty, blocks.size() + 3); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
+      requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
       assertBuiltSizes(bytes);
       return bytes;
@@ -1232,7 +1253,15 @@ final class Codegen {
    * here: this lane runs only with an already-supplied plan.
    */
   private void entryPlan(Ident fn, Closure cl) throws Failure {
-    Plan.PlanData plan = planSel.plan();
+    entryPlan(fn, cl, planSel, false);
+  }
+
+  private void entryPlan(Ident fn, Closure cl, PlanBridge.Selected selected,
+      boolean collection) throws Failure {
+    if (collection && usedCollection.containsKey(selected)) {
+      throw new Failure("method plan collection selected the same member more than once");
+    }
+    Plan.PlanData plan = selected.plan();
     Integer label = entryLabel.get(fn.key());
     if (label == null) {
       throw new Failure("method plan for " + fn.pretty() + " has no entry block");
@@ -1260,13 +1289,36 @@ final class Codegen {
       spec.body = cb -> guarded(() -> {
         try {
           PlanReplay.replay(cb, plan);
+          if (collection && !replayedCollection.add(selected)) {
+            throw new Failure("method plan collection replayed a member more than once");
+          }
         } catch (PlanRefused e) {
           throw new Failure("method plan replay refused for " + fn.pretty() + ": " + e.getMessage(), fn);
         }
       });
     }
-    usedPlan = planSel;
-    usedWorker = fn;
+    if (collection) {
+      usedCollection.put(selected, fn);
+    } else {
+      usedPlan = selected;
+      usedWorker = fn;
+    }
+  }
+
+  /** A partial registration/replay is a whole-module refusal, never a retry fallback. */
+  private void requireCompleteCollection(boolean replayed) throws Failure {
+    if (collectionSel == null) return;
+    for (PlanBridge.Selected member : collectionSel.members()) {
+      Ident worker = usedCollection.get(member);
+      Verdict verdict = worker == null ? null : verdicts.get(worker.key());
+      if (verdict == null || verdict.refusal() != null
+          || (replayed && !replayedCollection.contains(member))) {
+        throw new Failure("method plan collection did not consume both selected members");
+      }
+    }
+    if (usedCollection.size() != 2 || (replayed && replayedCollection.size() != 2)) {
+      throw new Failure("method plan collection consumption is not exactly two");
+    }
   }
 
   /**
@@ -1404,9 +1456,25 @@ final class Codegen {
     if (v == null || v.refusal() != null) {
       return null;
     }
-    Plan.PlanData plan = usedPlan.plan();
+    return receiptFor(usedPlan, cls);
+  }
+
+  /** Ordered wrapper of unchanged six-key member receipts, bound to ONE final class. */
+  byte[] planCollectionReceipt(byte[] cls) throws Failure {
+    if (collectionSel == null) return null;
+    requireCompleteCollection(true);
+    StringBuilder out = new StringBuilder("{\"method_plan_collection_receipt_schema\":1,\"receipts\":[");
+    for (int i = 0; i < collectionSel.members().size(); i++) {
+      if (i != 0) out.append(',');
+      out.append(new String(receiptFor(collectionSel.members().get(i), cls), StandardCharsets.UTF_8));
+    }
+    return out.append("]}").toString().getBytes(StandardCharsets.UTF_8);
+  }
+
+  private byte[] receiptFor(PlanBridge.Selected selected, byte[] cls) {
+    Plan.PlanData plan = selected.plan();
     String clsSha = WorkerBridge.sha256HexUnchecked(cls);
-    String planSha = WorkerBridge.sha256HexUnchecked(usedPlan.planBytes());
+    String planSha = WorkerBridge.sha256HexUnchecked(selected.planBytes());
     // Canonical order: keys strictly sorted (the strict reader
     // refuses unsorted objects).
     StringBuilder out = new StringBuilder("{\"class_sha256\":");
