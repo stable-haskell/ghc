@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral/IntComplement/IntPredicateLiteral/IntToInt64/WordPredicateLiteral/Word64ToWord/WordToWord64/IntNarrow8/IntNarrow16/IntNarrow32/WordNarrow8/WordNarrow16/WordNarrow32/WordChain/Int64Arithmetic/Word64Arithmetic/WordOrderCase/Word64Bit/Int64Predicate/Word64Predicate/Int64Negate/Word64Not/Int8Arithmetic/Word8Arithmetic/Int1632Arithmetic/Word1632Arithmetic/FloatAdd/DoubleAdd).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral/IntComplement/IntPredicateLiteral/IntToInt64/WordPredicateLiteral/Word64ToWord/WordToWord64/IntNarrow8/IntNarrow16/IntNarrow32/WordNarrow8/WordNarrow16/WordNarrow32/WordChain/Int64Arithmetic/Word64Arithmetic/WordOrderCase/Word64Bit/Int64Predicate/Word64Predicate/Int64Negate/Word64Not/Int8Arithmetic/Word8Arithmetic/Int1632Arithmetic/Word1632Arithmetic/FloatAdd/DoubleAdd/Word8Predicate/Int8Predicate/Word1632Predicate/Int1632Predicate).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
@@ -208,7 +208,7 @@
 --   @Int#@ result; Int64Negate; Word64Not v1.1 complement) while the
 --   other widths/reps refuse it, the route additionally refuses on
 --   nonzero bank, and 'routeWorker' lowers each to its own
---   already-physical plan; the fifty-one-lane refusal names the lane.
+--   already-physical plan; the fifty-five-lane refusal names the lane.
 --   (Legs below are UNRUN source-only.)
 --
 -- The swap legs guard their own single-occurrence assumption: if the
@@ -273,7 +273,11 @@ import FloatAdd (projectFloatAddPlan)
 import Int1632Arithmetic (projectInt1632ArithmeticPlan)
 import Int8Arithmetic (projectInt8ArithmeticPlan)
 import Word1632Arithmetic (projectWord1632ArithmeticPlan)
+import Word1632Predicate (projectWord1632PredicatePlan)
+import Int1632Predicate (projectInt1632PredicatePlan)
+import Int8Predicate (projectInt8PredicatePlan)
 import Word8Arithmetic (projectWord8ArithmeticPlan)
+import Word8Predicate (projectWord8PredicatePlan)
 
 -- | Bankless ref for the unary lane (route enforces bank 0).
 toRef :: MethodSpec -> MethodRef
@@ -1339,6 +1343,98 @@ docFloatAdd =
           ,("type_reps", JArr [JStr "float"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct Word8 predicate worker identity.
+wantWord8Pred :: WantedWorker
+wantWord8Pred = WantedWorker "main" "Main" "rawLtWord8" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodWord8Pred :: MethodSpec
+methodWord8Pred = MethodSpec "hs/main/Main" "b45" 0 1
+
+-- | Minimal direct ltWord8# worker document. Not a frontend export.
+docWord8Pred :: JVal
+docWord8Pred =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawLtWord8"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "word8" first, intArg "word8" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "ltWord8#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Int8 predicate worker identity.
+wantInt8Pred :: WantedWorker
+wantInt8Pred = WantedWorker "main" "Main" "rawLtInt8" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodInt8Pred :: MethodSpec
+methodInt8Pred = MethodSpec "hs/main/Main" "b46" 0 1
+
+-- | Minimal direct ltInt8# worker document. Not a frontend export.
+docInt8Pred :: JVal
+docInt8Pred =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawLtInt8"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int8" first, intArg "int8" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "ltInt8#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Word16 predicate worker identity (first Word1632Predicate case).
+wantWord1632Pred :: WantedWorker
+wantWord1632Pred = WantedWorker "main" "Main" "rawLtWord16" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodWord1632Pred :: MethodSpec
+methodWord1632Pred = MethodSpec "hs/main/Main" "b47" 0 1
+
+-- | Minimal direct ltWord16# worker document. Not a frontend export.
+docWord1632Pred :: JVal
+docWord1632Pred =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawLtWord16"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "word16" first, intArg "word16" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "ltWord16#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Int16 predicate worker identity (first Int1632Predicate case).
+wantInt1632Pred :: WantedWorker
+wantInt1632Pred = WantedWorker "main" "Main" "rawLtInt16" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodInt1632Pred :: MethodSpec
+methodInt1632Pred = MethodSpec "hs/main/Main" "b48" 0 1
+
+-- | Minimal direct ltInt16# worker document. Not a frontend export.
+docInt1632Pred :: JVal
+docInt1632Pred =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawLtInt16"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int16" first, intArg "int16" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "ltInt16#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 -- | Direct Double addition worker identity (pinned op +##).
 wantDoubleAdd :: WantedWorker
 wantDoubleAdd = WantedWorker "main" "Main" "addD" "v"
@@ -1698,6 +1794,10 @@ main = do
   word1632ArithPlan <- routedPlan "Word1632Arithmetic document routes" (routeWorker wantWord1632Arith methodWord1632Arith docHashA docHashB docWord1632Arith)
   floatAddPlan <- routedPlan "FloatAdd document routes" (routeWorker wantFloatAdd methodFloatAdd docHashA docHashB docFloatAdd)
   doubleAddPlan <- routedPlan "DoubleAdd document routes" (routeWorker wantDoubleAdd methodDoubleAdd docHashA docHashB docDoubleAdd)
+  word8PredPlan <- routedPlan "Word8Predicate document routes" (routeWorker wantWord8Pred methodWord8Pred docHashA docHashB docWord8Pred)
+  int8PredPlan <- routedPlan "Int8Predicate document routes" (routeWorker wantInt8Pred methodInt8Pred docHashA docHashB docInt8Pred)
+  word1632PredPlan <- routedPlan "Word1632Predicate document routes" (routeWorker wantWord1632Pred methodWord1632Pred docHashA docHashB docWord1632Pred)
+  int1632PredPlan <- routedPlan "Int1632Predicate document routes" (routeWorker wantInt1632Pred methodInt1632Pred docHashA docHashB docInt1632Pred)
   fails <-
     fmap sum
       (sequence
@@ -3259,7 +3359,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the WordChain lane"
+            "fifty-five-lane refusal names the WordChain lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "WordChain refused" `isInfixOf` why
               Right _ -> False)
@@ -3277,7 +3377,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Int64Arithmetic lane"
+            "fifty-five-lane refusal names the Int64Arithmetic lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Int64Arithmetic refused" `isInfixOf` why
               Right _ -> False)
@@ -3295,7 +3395,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Word64Arithmetic lane"
+            "fifty-five-lane refusal names the Word64Arithmetic lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word64Arithmetic refused" `isInfixOf` why
               Right _ -> False)
@@ -3313,7 +3413,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the WordOrderCase lane"
+            "fifty-five-lane refusal names the WordOrderCase lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "WordOrderCase refused" `isInfixOf` why
               Right _ -> False)
@@ -3331,7 +3431,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Word64Bit lane"
+            "fifty-five-lane refusal names the Word64Bit lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word64Bit refused" `isInfixOf` why
               Right _ -> False)
@@ -3349,7 +3449,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Int64Predicate lane"
+            "fifty-five-lane refusal names the Int64Predicate lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Int64Predicate refused" `isInfixOf` why
               Right _ -> False)
@@ -3367,7 +3467,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Word64Predicate lane"
+            "fifty-five-lane refusal names the Word64Predicate lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word64Predicate refused" `isInfixOf` why
               Right _ -> False)
@@ -3385,7 +3485,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Int64Negate lane"
+            "fifty-five-lane refusal names the Int64Negate lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Int64Negate refused" `isInfixOf` why
               Right _ -> False)
@@ -3403,7 +3503,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Word64Not lane"
+            "fifty-five-lane refusal names the Word64Not lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word64Not refused" `isInfixOf` why
               Right _ -> False)
@@ -3421,7 +3521,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Int8Arithmetic lane"
+            "fifty-five-lane refusal names the Int8Arithmetic lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Int8Arithmetic refused" `isInfixOf` why
               Right _ -> False)
@@ -3449,7 +3549,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Word8Arithmetic lane"
+            "fifty-five-lane refusal names the Word8Arithmetic lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word8Arithmetic refused" `isInfixOf` why
               Right _ -> False)
@@ -3467,7 +3567,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Int1632Arithmetic lane"
+            "fifty-five-lane refusal names the Int1632Arithmetic lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Int1632Arithmetic refused" `isInfixOf` why
               Right _ -> False)
@@ -3485,7 +3585,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the Word1632Arithmetic lane"
+            "fifty-five-lane refusal names the Word1632Arithmetic lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word1632Arithmetic refused" `isInfixOf` why
               Right _ -> False)
@@ -3503,7 +3603,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the FloatAdd lane"
+            "fifty-five-lane refusal names the FloatAdd lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "FloatAdd refused" `isInfixOf` why
               Right _ -> False)
@@ -3521,7 +3621,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "fifty-one-lane refusal names the DoubleAdd lane"
+            "fifty-five-lane refusal names the DoubleAdd lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "DoubleAdd refused" `isInfixOf` why
               Right _ -> False)
@@ -3573,6 +3673,118 @@ main = do
         , check
             "FloatAdd projector refuses +## document"
             (case projectFloatAddPlan wantFloatAdd methodFloatAdd docHashA docHashB docDoubleAdd of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word8Predicate projector admits direct ltWord8# document"
+            (case projectWord8PredicatePlan wantWord8Pred methodWord8Pred docHashA docHashB docWord8Pred of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Word8Predicate plan holds ltWord8#"
+            (maybe False (\p -> hasOp isIflt p) word8PredPlan)
+        , check
+            "route refuses Word8Predicate document on nonzero bank"
+            (case routeWorker wantWord8Pred (methodWord8Pred { msBankX = 5 }) docHashA docHashB docWord8Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "fifty-five-lane refusal names the Word8Predicate lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Word8Predicate refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Int8Predicate projector admits direct ltInt8# document"
+            (case projectInt8PredicatePlan wantInt8Pred methodInt8Pred docHashA docHashB docInt8Pred of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Int8Predicate plan holds ltInt8#"
+            (maybe False (\p -> hasOp isIflt p) int8PredPlan)
+        , check
+            "route refuses Int8Predicate document on nonzero bank"
+            (case routeWorker wantInt8Pred (methodInt8Pred { msBankX = 5 }) docHashA docHashB docInt8Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "fifty-five-lane refusal names the Int8Predicate lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Int8Predicate refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Word1632Predicate projector admits direct ltWord16# document"
+            (case projectWord1632PredicatePlan wantWord1632Pred methodWord1632Pred docHashA docHashB docWord1632Pred of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Word1632Predicate plan holds ltWord16#"
+            (maybe False (\p -> hasOp isIflt p) word1632PredPlan)
+        , check
+            "route refuses Word1632Predicate document on nonzero bank"
+            (case routeWorker wantWord1632Pred (methodWord1632Pred { msBankX = 5 }) docHashA docHashB docWord1632Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "fifty-five-lane refusal names the Word1632Predicate lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Word1632Predicate refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Int1632Predicate projector admits direct ltInt16# document"
+            (case projectInt1632PredicatePlan wantInt1632Pred methodInt1632Pred docHashA docHashB docInt1632Pred of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Int1632Predicate plan holds ltInt16#"
+            (maybe False (\p -> hasOp isIflt p) int1632PredPlan)
+        , check
+            "route refuses Int1632Predicate document on nonzero bank"
+            (case routeWorker wantInt1632Pred (methodInt1632Pred { msBankX = 5 }) docHashA docHashB docInt1632Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "fifty-five-lane refusal names the Int1632Predicate lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Int1632Predicate refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Word8Predicate projector refuses +## document"
+            (case projectWord8PredicatePlan wantWord8Pred methodWord8Pred docHashA docHashB docDoubleAdd of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "DoubleAdd projector refuses ltWord8# document"
+            (case projectDoubleAddPlan wantDoubleAdd methodDoubleAdd docHashA docHashB docWord8Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int8Predicate projector refuses ltWord8# document"
+            (case projectInt8PredicatePlan wantInt8Pred methodInt8Pred docHashA docHashB docWord8Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word8Predicate projector refuses ltInt8# document"
+            (case projectWord8PredicatePlan wantWord8Pred methodWord8Pred docHashA docHashB docInt8Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word1632Predicate projector refuses ltInt8# document"
+            (case projectWord1632PredicatePlan wantWord1632Pred methodWord1632Pred docHashA docHashB docInt8Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int8Predicate projector refuses ltWord16# document"
+            (case projectInt8PredicatePlan wantInt8Pred methodInt8Pred docHashA docHashB docWord1632Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int1632Predicate projector refuses ltWord16# document"
+            (case projectInt1632PredicatePlan wantInt1632Pred methodInt1632Pred docHashA docHashB docWord1632Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word1632Predicate projector refuses ltInt16# document"
+            (case projectWord1632PredicatePlan wantWord1632Pred methodWord1632Pred docHashA docHashB docInt1632Pred of
               Left _ -> True
               Right _ -> False)
         , check
