@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Exec the pinned official GHC harness using the JVM normal/O0 recipe.
+
+Run ONLY inside the existing admitted complete-tree resource controller:
+  PINNED_PY -B scripts/ghc_testsuite_run.py --work-root ABS_EMPTY_OWNED_DIR
+  PINNED_PY -B scripts/ghc_testsuite_run.py --work-root ABS_EMPTY_OWNED_DIR \
+      --directory primops/should_run --only CmpInt16 --only CmpWord16
+
+Required environment: GHC_JVM_TEST_COMPILER, GHC_JVM_TEST_COMPILER_PROFILE,
+GHC_JVM_TEST_RUNTIME_PROFILE and GHC_JVM_NATIVE_PLAN_LEASED=1. The marker and
+profile existence are prerequisites, NEVER evidence of actual admission.
+The caller must bind all installed resources/tools/profile bytes and owned
+paths, deny network, supervise the complete tree and enforce the existing
+CPU60/RSS4GiB/process24/log32MiB/no-output120/600total+90cleanup-inside caps.
+In particular compiler/native-oracle profiles need readable discovery cwd;
+the compiler and guest profiles must cover the owned tmp/home paths below.
+
+This entry creates discovery/tmp/home, an unchanged upstream timeout copy
+with only its pinned-Python shebang replaced, and run-request.json. It then
+execs official runtests.py OUTSIDE the compiler/guest sandboxes. The existing
+compiler adapter and target wrapper apply their caller-bound sandbox once.
+No pipeline, supervisor, native oracle, result normalizer or outcome counter
+is implemented here. The harness exit/signal and raw streams pass through.
+
+Default: cgrun003, normal, -O0. Explicit names/order/repeats go to --only;
+TEST_HC_OPTS/EXTRA_HC_OPTS stay present for forwarding or explicit adapter
+refusal. No native common lint recipe, package-db or other way is claimed.
+Original all.T actions/options/goldens/normalizers remain upstream-owned.
+config.cleanup=False retains summary/JUnit/compiler/runtime/JAR artifacts
+under work-root; the outer controller retains them before its own cleanup.
+Upstream skip/failure/auxiliary/performance counters remain authoritative:
+a requested name or setup skip is not an executed pass. In the first case,
+normal executes and the upstream g1 extra way is skipped. The separate
+227-entry planning inventory is neither discovered accounting nor a gate.
+Actual qualification of THIS maintained entry is UNRUN until leased.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import sys
+from dataclasses import dataclass
+from types import ModuleType
+from typing import Mapping, Sequence
+
+PINNED_SOURCE = Path('/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source')
+PINNED_REV = '2c2ebfa8a18a017f023d3681efc98e6731281abd'
+PINNED_PYTHON = Path('/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/bin/python3')
+PYTHON_SHA256 = 'd5f14903a8b6e91546cb6928a1b92845ba30369ad37f87a7fd2297eefb457c44'
+LEASE_SELECTOR = 'GHC_JVM_NATIVE_PLAN_LEASED'
+HELPERS = {
+    'scripts/ghc_testsuite_compiler_adapter.py': 'ececa4bc5b64c9036c965615c68998d618376839b8fffa43be4c9d0eb5822e14',
+    'scripts/ghc_testsuite_target_wrapper.py': '56b8a39a9e071baa9a85065d5fe48e3bb36cb680f69d112f3c5a4cffd6d2ffcc',
+    'scripts/agent_env.py': '9da5be44f89722592e82449b6f48022fb6ea2ea60a61d64ce0318c6248e0b97c',
+    'tests/ghc-testsuite/jvm-normal-config.py': '501bc4b99ffc6ea60adbb26e1c6fc40afaf91289b1055b015b7d3bb1d7a0ce65',
+}
+UPSTREAM = {
+    'testsuite/driver/runtests.py': '213f99b423da6be1bee168e134ffdddd4e2185aef738d0b7240607ba8c670013',
+    'testsuite/config/ghc': 'ebcd7e709f6efe0cf149d7fd36fa8a99f4aa3763fd3b28a4015b391c6582ed08',
+    'testsuite/timeout/timeout.py': '937339b90141a3d0450ae4b86d49446c316f3a6d667693dee7d32431e5279d17',
+    'testsuite/tests/codeGen/should_run/all.T': '27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352',
+    'testsuite/tests/primops/should_run/all.T': 'fa26783a2e968ff3aaae431f99b5de9f9865863260ccb62461244526adccecac',
+}
+DIRECTORIES = ('codeGen/should_run', 'primops/should_run')
+
+
+class Refused(ValueError):
+    """Unsupported/missing setup; no test execution or pass is implied."""
+
+
+@dataclass(frozen=True)
+class RunPlan:
+    work: Path
+    discovery: Path
+    source: Path
+    timeout: bytes
+    argv: tuple[str, ...]
+    env: dict[str, str]
+    bindings: dict[str, str]
+    selected: tuple[str, ...]
+
+
+def sha_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1048576), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def canonical_path(raw: str, label: str) -> Path:
+    path = Path(raw)
+    if not raw or not path.is_absolute() or any(c in raw for c in '\0\r\n"\\'):
+        raise Refused(f'{label}: need a safe absolute canonical path')
+    if path.resolve(strict=True) != path:
+        raise Refused(f'{label}: symlink/noncanonical path refused')
+    return path
+
+
+def owned_empty_work(raw: str) -> Path:
+    work = canonical_path(raw, '--work-root')
+    info = work.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() \
+            or info.st_mode & 0o077 or any(work.iterdir()):
+        raise Refused('--work-root must be an empty caller-owned private directory')
+    return work
+
+
+def bound_profile(raw: str, label: str, work: Path) -> Path:
+    path = canonical_path(raw, label)
+    if not path.is_file() or path.stat().st_uid != os.geteuid() or path.is_relative_to(work):
+        raise Refused(f'{label}: need a caller-owned profile outside writable work-root')
+    return path
+
+
+def load_helper(path: Path, name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise Refused(f'cannot load bound helper: {path}')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def plan_run(args: argparse.Namespace, environ: Mapping[str, str],
+             repo: Path | None = None) -> RunPlan:
+    """Read-only validation/argv construction; no directory creation or exec."""
+    if sys.platform != 'darwin' or environ.get(LEASE_SELECTOR) != '1':
+        raise Refused('need Darwin and the existing admitted-controller prerequisite; marker is not proof')
+    if args.directory not in DIRECTORIES:
+        raise Refused('unsupported upstream discovery directory')
+    if Path(sys.executable).resolve(strict=True) != PINNED_PYTHON.resolve(strict=True) \
+            or sha_file(PINNED_PYTHON) != PYTHON_SHA256:
+        raise Refused('run this entry with the exact pinned Python')
+    work = owned_empty_work(args.work_root)
+    compiler_profile = bound_profile(environ.get('GHC_JVM_TEST_COMPILER_PROFILE', ''),
+                                     'GHC_JVM_TEST_COMPILER_PROFILE', work)
+    runtime_profile = bound_profile(environ.get('GHC_JVM_TEST_RUNTIME_PROFILE', ''),
+                                    'GHC_JVM_TEST_RUNTIME_PROFILE', work)
+    root = (Path(__file__).resolve().parents[1] if repo is None else repo)
+    bindings = {}
+    for base, expected in ((root, HELPERS), (PINNED_SOURCE, UPSTREAM)):
+        for relative, wanted in expected.items():
+            path = base / relative
+            if sha_file(path) != wanted:
+                raise Refused(f'bound source/helper mismatch: {path}')
+            bindings[str(path)] = wanted
+    bindings[str(PINNED_PYTHON)] = PYTHON_SHA256
+    # The checked wrapper imports this module by name. Bind that import as
+    # well, rather than inheriting a different cached/PYTHONPATH module.
+    load_helper(root / 'scripts/agent_env.py', 'agent_env')
+    adapter = load_helper(root / 'scripts/ghc_testsuite_compiler_adapter.py', 'ghc_jvm_run_adapter')
+    wrapper = load_helper(root / 'scripts/ghc_testsuite_target_wrapper.py', 'ghc_jvm_run_wrapper')
+    target = adapter.load_target(environ)
+    if target.compiler.is_relative_to(work):
+        raise Refused('installed compiler/resources must be outside writable work-root')
+    selected = tuple(args.only or ['cgrun003'])
+    if not all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name) for name in selected):
+        raise Refused('--only requires an upstream test name, never a path or option')
+    # No catalogue/text screen: unknown names, unsupported actions/options and
+    # ways remain official harness failures/skips, never fabricated admission.
+    source = PINNED_SOURCE / 'testsuite/tests' / args.directory
+    discovery = work / 'discovery'
+    config = root / 'tests/ghc-testsuite/jvm-normal-config.py'
+    timeout = (PINNED_SOURCE / 'testsuite/timeout/timeout.py').read_bytes()
+    timeout = ('#!' + str(PINNED_PYTHON) + '\n').encode('ascii') + timeout.split(b'\n', 1)[1]
+    argv = [str(PINNED_PYTHON), '-B', '-u', str(PINNED_SOURCE / 'testsuite/driver/runtests.py'),
+            '--top', str(PINNED_SOURCE / 'testsuite'), '--config-file', str(config),
+            '--rootdir', 'cases', '--way', 'normal', '--threads', '1']
+    for name in selected:
+        argv += ['--only', name]
+    argv += ['--target-wrapper', shlex.join([str(PINNED_PYTHON), '-B',
+                str(root / 'scripts/ghc_testsuite_target_wrapper.py')]),
+             '--config', 'timeout_prog=' + str(work / 'timeout'),
+             '-e', 'config.timeout=120', '-e', 'config.cleanup=False',
+             '--summary-file', str(work / 'summary.txt'), '--junit', str(work / 'junit.xml'),
+             '--metrics-file', str(work / 'metrics.txt'), '--verbose', '3']
+    clean = wrapper.child_environment(environ)
+    # Preserve semantic test channels (including GHCRTS for wrapper refusal),
+    # while preventing Python startup/module injection into the official tool.
+    clean.pop('PYTHONPATH', None)
+    clean.pop('PYTHONHOME', None)
+    clean.update(HOME=str(work / 'home'), TMPDIR=str(work / 'tmp'))
+    clean['GHC_JVM_TEST_COMPILER'] = str(target.compiler)
+    clean['GHC_JVM_TEST_COMPILER_PROFILE'] = str(compiler_profile)
+    clean['GHC_JVM_TEST_RUNTIME_PROFILE'] = str(runtime_profile)
+    for path in [compiler_profile, runtime_profile, target.compiler,
+                 target.prefix / 'share/ghc-jvm/bootlib.index.json',
+                 target.prefix / 'libexec/ghc-jvm/jdk-home.txt', target.java_home / 'release']:
+        bindings[str(path)] = sha_file(path)
+    return RunPlan(work, discovery, source, timeout, tuple(argv), clean, bindings, selected)
+
+
+def materialize(plan: RunPlan) -> None:
+    """Create only the qualified empty owned subtree; retain everything."""
+    # Refuse reuse/races before any setup. Exclusive mkdir/open below never
+    # overwrite prior evidence. The caller controls access to this private root.
+    owned_empty_work(str(plan.work))
+    for path in [plan.discovery, plan.work / 'tmp', plan.work / 'home']:
+        path.mkdir(mode=0o700)
+    (plan.discovery / 'cases').symlink_to(plan.source, target_is_directory=True)
+    with (plan.work / 'timeout').open('xb') as stream:
+        stream.write(plan.timeout)
+    (plan.work / 'timeout').chmod(0o700)
+    request = {'request_only_not_outcome': True, 'ghc_source': str(PINNED_SOURCE),
+               'ghc_revision': PINNED_REV, 'recipe': 'JVM64/Java25 normal/O0',
+               'selected_requests': plan.selected, 'cwd': str(plan.discovery),
+               'discovery_source': str(plan.source), 'argv': plan.argv,
+               'source_tool_profile_sha256': plan.bindings,
+               'timeout_sha256': hashlib.sha256(plan.timeout).hexdigest(),
+               'admission': 'outer caller must prove; environment marker is not proof',
+               'retention': 'cleanup=False; preserve summary/JUnit/raw outputs/JAR before outer cleanup',
+               'accounting': 'official counters authoritative; skipped/unknown/auxiliary not passes'}
+    with (plan.work / 'run-request.json').open('x', encoding='utf-8') as stream:
+        json.dump(request, stream, indent=2)
+        stream.write('\n')
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    result.add_argument('--work-root', required=True, help='existing empty canonical private owned output directory')
+    result.add_argument('--directory', choices=DIRECTORIES, default=DIRECTORIES[0])
+    result.add_argument('--only', action='append', help='exact upstream test name; repeated requests preserved')
+    return result
+
+
+def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        plan = plan_run(args, os.environ if environ is None else environ)
+        materialize(plan)
+        os.chdir(plan.discovery)
+        # No subprocess/wait/status rewriting. Same process/FDs become the
+        # trusted official controller, outside both child sandbox boundaries.
+        os.execve(str(PINNED_PYTHON), list(plan.argv), plan.env)
+        raise Refused('exec unexpectedly returned')
+    except (Refused, OSError, ValueError) as error:
+        print(f'ghc-testsuite-run: SETUP REFUSED: {error}', file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
