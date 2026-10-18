@@ -368,6 +368,7 @@ import FloatAdd (projectFloatAddPlan)
 import FpCompare (projectFpCompareSpec)
 import FpCompareEmit (emitFpComparePlan)
 import FpNegate (projectFpNegatePlan)
+import FpBitcast (projectFpBitcastPlan)
 import Int1632Predicate (projectInt1632PredicatePlan)
 import Int8Predicate (projectInt8PredicatePlan)
 import Int1632Arithmetic (projectInt1632ArithmeticPlan)
@@ -917,7 +918,7 @@ classifyWorker want method docHash srcHash doc =
 
 -- | Additive typed classifier: the Int, Word, Int64, Word64,
 -- sized-Int, Int-bit, Word-bit, Word64-bit, sized-Word and sized-Word-bit
--- case-tree projectors, plus direct unary FP negation, run over
+-- case-tree projectors, direct unary FP negation and raw FP bitcasts, run over
 -- the already-decoded 'AstDoc'
 -- while every legacy lane classifies the raw document value. A single
 -- typed admission with no other admission selects; two typed
@@ -946,6 +947,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectSizedWordCaseTreePlan want method docHash srcHash ast
       , projectSizedWordBitCaseTreePlan want method docHash srcHash ast
       , projectFpNegatePlan want method docHash srcHash ast
+      , projectFpBitcastPlan want method docHash srcHash ast
       ]
   -- NOTE: the scrutinee above replaces the original two-projector tuple
   -- match. Arm-for-arm equivalence on the old inputs: two typed admissions

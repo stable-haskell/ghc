@@ -350,3 +350,26 @@ do not prove the actual GHC worker shape or successful installed compilation.
 The committed original Float/Double fixtures cover signed zeros, subnormals,
 finite extremes, infinities and NaNs. Non-NaN results require exact bits; NaNs
 are compared by classification, without payload, sign or quieting claims.
+
+
+## Raw FP bitcast native-plan checks
+
+The four direct `Float#`/`Word32#` and `Double#`/`Word64#` bitcasts use
+the existing raw LONG carrier and v1.1 gate. They do not materialize a Java
+float/double or perform numeric conversion. Both 32-bit directions preserve
+the canonical low32 bits; both 64-bit directions preserve all64 bits.
+
+With the existing heavy-job lease and fresh resource admission:
+
+```sh
+nix develop -c make native-fp-bitcast-check-build native-fp-bitcast-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-bitcast-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-bitcast-route-check +RTS -N1 -M384m -RTS
+```
+
+All Haskell builds/checks, original-source captures and native/JAR cases are
+currently **UNRUN**. This family requires exact raw NaN bits, including sign,
+payload and signaling bits. Arithmetic's classification-only convention is
+not sufficient. The four original fixtures observe immediate raw inverse
+casts and unsigned word output; a mismatch remains a failure or unsupported
+result pending a decision. No broader FP or compiler compatibility follows.
