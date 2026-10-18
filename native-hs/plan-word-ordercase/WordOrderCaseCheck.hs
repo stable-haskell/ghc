@@ -245,7 +245,8 @@ reverseObjects value = value
 
 -- The else alternative carries con {"c": "default"} with no "lit" object,
 -- so a con.lit.value path is absent there and alter would be a no-op.
--- Retagging the present con.c exercises the intended refusal instead.
+-- Replacing the whole second con with the well-formed lit-2 con exercises
+-- the intended refusal instead.
 expectedSecondCon :: JVal
 expectedSecondCon = JObj [("c", JStr "lit"), ("lit", JObj [("l", JStr "number"),
   ("type", JStr "int"), ("value", JStr "2")])]
@@ -258,8 +259,10 @@ getPath :: [Step] -> JVal -> Maybe JVal
 getPath [] value = Just value
 getPath (Key key : rest) (JObj fields) = lookup key fields >>= getPath rest
 getPath (Index i : rest) (JArr values)
-  | i < length values = getPath rest (values !! i)
-  | otherwise = Nothing
+  | i < 0 = Nothing
+  | otherwise = case drop i values of
+      value : _ -> getPath rest value
+      [] -> Nothing
 getPath _ _ = Nothing
 
 negativeDocuments :: [(String, JVal)]
