@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Twenty separately selectable fresh sized and machine Int/Word shift cases.
+"""Twenty-five fresh sized, machine and explicit Int64#/Word64# shift cases.
 
 Each stages its original family fixture into fresh owned native/CLI directories,
 compiles pinned native GHC -O1 and the actual installed automatic CLI, and checks
@@ -8,10 +8,10 @@ exact v1.3 plan/source/document/receipt/class/link/full-identity bindings. Signe
 L/RA/RL and unsigned L/RL retain their original reps and dynamic Int# count;
 no forced worker, rewritten JSTG, cached document or Java fallback is evidence.
 The compiler-recorded IO root and reachable runMainIO application are checked.
-Two plain launches of a copied-only JAR must match fresh native stdout (44 signed
-or 36 unsigned sized rows; 60 signed/unsigned machine rows), exit zero, emit no
-stderr and clean up. Sized counts remain 0,1,N/2,N-1; machine counts are exactly
-0,1,31,32,63 on the pinned 64-bit profile. Undefined unchecked counts have no oracle.
+Two plain launches of a copied-only JAR must match fresh native stdout: 44 signed
+or 36 unsigned sized rows, or 60 machine/Int64#/Word64# rows. They must exit zero,
+emit no stderr and clean up. Sized counts remain 0,1,N/2,N-1; the other counts
+are exactly 0,1,31,32,63. Undefined unchecked counts have no oracle.
 
 Maintained demo/sandbox/procgroup helpers supply bounded process mechanics.
 The admitted external controller must also enforce whole-tree resource caps;
@@ -74,7 +74,7 @@ RECEIPT_KEYS, PLAN_KEYS = cast.RECEIPT_KEYS, cast.PLAN_KEYS
 WORKER_KEYS, ADMISSION_KEYS = cast.WORKER_KEYS, cast.ADMISSION_KEYS
 PINNED_GHC, PINNED_GHC_SHA256 = cast.PINNED_GHC, cast.PINNED_GHC_SHA256
 MAX_CANONICAL_ORDINAL = int64.MAX_CANONICAL_ORDINAL
-CORPUS_COUNT = 20
+CORPUS_COUNT = 25
 
 
 @dataclass(frozen=True)
@@ -83,15 +83,20 @@ class SizedShiftCase:
     width: int
     signed: bool
     machine: bool = False
+    fixed64: bool = False
 
     @property
     def label(self) -> str:
+        if self.fixed64:
+            return f"{self.direction.lower()}-{'int64' if self.signed else 'word64'}"
         if self.machine:
             return f"{self.direction.lower()}-machine-{'int' if self.signed else 'word'}"
         return f"{self.direction.lower()}-{'int' if self.signed else 'word'}{self.width}"
 
     @property
     def primitive(self) -> str:
+        if self.fixed64:
+            return f"unchecked{'I' if self.signed else ''}Shift{self.direction}64#"
         if self.machine:
             return f"unchecked{'I' if self.signed else ''}Shift{self.direction}#"
         return f"uncheckedShift{self.direction}{'Int' if self.signed else 'Word'}{self.width}#"
@@ -105,13 +110,15 @@ class SizedShiftCase:
     @property
     def fixture(self) -> str:
         family = 'int' if self.signed else 'word'
+        if self.fixed64:
+            return f"tests/e2e/fixtures/native-int64-word64-shift/{self.rep}-{self.direction.lower()}/Main.hs"
         if self.machine:
             return f"native-hs/plan-{family}-shift/fixtures/direct-{self.direction.lower()}/Main.hs"
         return f"native-hs/plan-sized-{family}-shift/fixtures/shift-{self.label}/Main.hs"
 
     @property
     def observation_count(self) -> int:
-        if self.machine:
+        if self.machine or self.fixed64:
             return 60
         return 44 if self.signed else 36
 
@@ -122,7 +129,10 @@ SIZED_CASES = tuple(SizedShiftCase(direction, width, signed)
 MACHINE_CASES = tuple(SizedShiftCase(direction, 64, signed, machine=True)
                       for signed in (True, False)
                       for direction in (("L", "RA", "RL") if signed else ("L", "RL")))
-CASES = SIZED_CASES + MACHINE_CASES
+FIXED64_CASES = tuple(SizedShiftCase(direction, 64, signed, fixed64=True)
+                      for signed in (True, False)
+                      for direction in (("L", "RA", "RL") if signed else ("L", "RL")))
+CASES = SIZED_CASES + MACHINE_CASES + FIXED64_CASES
 
 
 def _sha(data: bytes) -> str:
@@ -138,15 +148,15 @@ def _expected_code(case: SizedShiftCase) -> list[dict[str, object]]:
     code = [op("label", name="entry", initialized=[0, 1])]
     code += read(0, 2) + read(1, 4) + [op("lload", slot=2)]
     # Signed RL must see the N-bit pattern before a 64-bit logical shift.
-    if not case.machine and case.signed and case.direction == "RL":
+    if not (case.machine or case.fixed64) and case.signed and case.direction == "RL":
         code += [op("ldc_long", value=str((1 << case.width) - 1)), op("land")]
     code += [op("lload", slot=4), op("l2i"),
              op({"L": "lshl", "RA": "lshr", "RL": "lushr"}[case.direction])]
-    if not case.machine and case.signed and case.direction in ("L", "RL"):
+    if not (case.machine or case.fixed64) and case.signed and case.direction in ("L", "RL"):
         amount = 64 - case.width
         code += [op("ldc_int", value=amount), op("lshl"),
                  op("ldc_int", value=amount), op("lshr")]
-    elif not case.machine and not case.signed and case.direction == "L":
+    elif not (case.machine or case.fixed64) and not case.signed and case.direction == "L":
         code += [op("ldc_long", value=str((1 << case.width) - 1)), op("land")]
     code += [op("lstore", slot=6), op("aload", slot=1), cast._getfield(),
              op("ldc_int", value=0), op("lload", slot=6), op("lastore"),
@@ -156,7 +166,7 @@ def _expected_code(case: SizedShiftCase) -> list[dict[str, object]]:
 
 def _plan_is_exact(case: SizedShiftCase, code: object) -> bool:
     lengths = {False: {"L": 25, "RL": 23}, True: {"L": 27, "RA": 23, "RL": 29}}
-    length = 23 if case.machine else lengths[case.signed][case.direction]
+    length = 23 if case.machine or case.fixed64 else lengths[case.signed][case.direction]
     return (isinstance(code, list) and len(code) == length
             and _same_typed_json(code, _expected_code(case)))
 
@@ -548,7 +558,7 @@ def _fixture_source_controls(case: SizedShiftCase, source: bytes) -> None:
     assert f":: {primitive_type}# -> Int# -> {primitive_type}#" in text
     assert f"= {case.primitive} x n" in text
     assert "main :: IO ()" in text
-    if case.machine:
+    if case.machine or case.fixed64:
         _machine_fixture_source_controls(case, text)
         return
     input_match = re.search(r"(?m)^inputs = (\[[^\n]+\])$", text)
@@ -566,7 +576,7 @@ def _fixture_source_controls(case: SizedShiftCase, source: bytes) -> None:
 
 def _machine_fixture_source_controls(case: SizedShiftCase, text: str) -> None:
     """Validate the committed 64-bit input corpus, not expected output."""
-    assert case.machine and case.width == 64
+    assert (case.machine or case.fixed64) and not (case.machine and case.fixed64) and case.width == 64
     input_match = re.search(r"(?ms)^inputs = (\[.*?\])", text)
     count_match = re.search(r"(?m)^counts = (\[[^\n]+\])$", text)
     assert input_match is not None and count_match is not None, case.fixture
@@ -671,14 +681,16 @@ def _synthetic_archive(case: SizedShiftCase, *, document=None, plan_change=None,
 
 
 def _pure_contract_controls() -> None:
-    assert len(CASES) == CORPUS_COUNT == 20
-    assert len({case.label for case in CASES}) == 20
-    assert len({case.fixture for case in CASES}) == 20
-    assert len(SIZED_CASES) == 15 and len(MACHINE_CASES) == 5
+    assert len(CASES) == CORPUS_COUNT == 25
+    assert len({case.label for case in CASES}) == 25
+    assert len({case.fixture for case in CASES}) == 25
+    assert len(SIZED_CASES) == 15 and len(MACHINE_CASES) == 5 and len(FIXED64_CASES) == 5
     assert sum(case.signed for case in SIZED_CASES) == 9
     assert sum(not case.signed for case in SIZED_CASES) == 6
     assert sum(case.signed for case in MACHINE_CASES) == 3
     assert sum(not case.signed for case in MACHINE_CASES) == 2
+    assert sum(case.signed for case in FIXED64_CASES) == 3
+    assert sum(not case.signed for case in FIXED64_CASES) == 2
     test = unittest.TestCase()
     source = b"synthetic evidence-only source\n"
     for value in (True, 1.0, "1", -1, MAX_CANONICAL_ORDINAL + 1):
@@ -695,8 +707,8 @@ def _pure_contract_controls() -> None:
         dynamic = next(index for index, row in enumerate(code) if row["op"] == "l2i")
         assert code[dynamic - 1] == {"op": "lload", "slot": 4}
         assert code[dynamic + 1]["op"] == {"L": "lshl", "RA": "lshr", "RL": "lushr"}[case.direction]
-        if case.machine:
-            assert case.width == 64 and case.rep in ("int", "word")
+        if case.machine or case.fixed64:
+            assert case.width == 64 and case.rep in ("int", "word", "int64", "word64")
             assert len(code) == 23
             assert not any(row["op"] in ("ldc_long", "land") for row in code)
             assert sum(row["op"] in ("lshl", "lshr", "lushr") for row in code) == 1
@@ -787,7 +799,7 @@ def _pure_contract_controls() -> None:
                 _check_receipt(test, archive, source, case)
         rows = [b"-1" if case.signed else b"0"] * case.observation_count
         assert len(_canonical_observations(b"\n".join(rows) + b"\n", case)) == case.observation_count
-        if case.machine:
+        if case.machine or case.fixed64:
             lower, upper = (-(1 << 63), (1 << 63) - 1) if case.signed else (0, (1 << 64) - 1)
             boundary_rows = [str(lower).encode(), str(upper).encode()] + [b"0"] * 58
             assert len(_canonical_observations(b"\n".join(boundary_rows) + b"\n", case)) == 60
