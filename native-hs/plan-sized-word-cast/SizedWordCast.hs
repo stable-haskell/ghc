@@ -121,7 +121,7 @@ formal inputRep value = do
   singleRep inputRep "reps" fields
   ident <- field "id" fields >>= valueIdent "formal.id"
   unless (identUnit ident == Nothing && identModule ident == Nothing
-      && identOrd ident /= Nothing && identNs ident == "v")
+      && identOrd ident /= Nothing && identNs ident == Just "v")
     (Left "formal.id is not an ordinal-bearing local value identity")
   Right ident
 

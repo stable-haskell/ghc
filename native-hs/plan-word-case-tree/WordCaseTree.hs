@@ -210,7 +210,7 @@ emitTree (Branch equality loads index yes no) =
 canonicalMethodName :: String -> Bool
 canonicalMethodName ('b' : digits) = not (null digits) && length digits <= 10
   && all (\c -> c >= '0' && c <= '9') digits
-  && (digits == "0" || head digits /= '0')
+  && (digits == "0" || take 1 digits /= "0")
   && (length digits < 10 || digits <= "2147483647")
 canonicalMethodName _ = False
 

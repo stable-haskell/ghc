@@ -186,7 +186,7 @@ projectIntCaseTreePlan wanted method docHash sourceHash doc = do
   case msName method of
     'b' : digits | not (null digits) && length (take 11 digits) <= 10
       && all (\c -> c >= '0' && c <= '9') digits
-      && (digits == "0" || head digits /= '0')
+      && (digits == "0" || take 1 digits /= "0")
       && (length digits < 10 || digits <= "2147483647") -> Right ()
     _ -> Left "method name must be canonical b<label>"
   (top, rhs) <- selectWorker wanted doc
