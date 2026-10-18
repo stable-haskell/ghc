@@ -1263,3 +1263,45 @@ Prim.hs a7b483ea896-905/3621-3626 and complete rts/prim/ctz.c
 SHA51d9d1f587c2153565bdf38ca4241e663e56f48a9fefe6220e2bd70770a69d73.
 Family/check/fixtures and NEW E2E file have disjoint authors. No existing
 native projector/owner found. All Haskell/capture/auto/native/JAR remain UNRUN.
+
+## Word8 leading-zero source slice (existing v1.2; BUILD)
+
+Prepare only NEW `native-hs/plan-word-clz8/**` and the separate maintained
+`tests/e2e/test_native_word_clz8_pipeline.py`. Private API
+`projectWordClz8Plan :: WantedWorker -> MethodSpec -> String -> String ->
+AstDoc -> Either String Plan`. Muse retains live integration; Root proposes
+shared route/Make changes separately. Existing family guards and APIs stand.
+
+Admit only exact original clz8# with unary word input/word closure/body result,
+closed full-ID nonprofiling reentrant shape and the existing bounded validator
+prerequisite. Every result bit is defined: count0..8 of ORIGINAL low8 bits;
+low8 zero, including high-only input, returns8. No result/observer mask.
+
+Use existing uniform emitAdmissionV12/v1.2, X0/Y1/LONGslots2/4:
+unchanged6-op bank prefix, except mask raw input255 BEFORE lstore2 (+2ops).
+For d=1,2,4 append `lload2;lload2;ldc_int d;lushr;lor;lstore2` (18ops).
+Append `lload2;lload2;ldc_int1;lushr;ldc_long85;land;lsub;lstore2` (8),
+then `lload2;ldc_long51;land;lload2;ldc_int2;lushr;ldc_long51;land;ladd;lstore2` (10).
+Finish `ldc_long8;lload2;ldc_int4;lushr;lload2;ladd;ldc_long15;land;lsub;lstore4` (10),
+then unchanged7-op w0/RETURN2 suffix: exactly61 physical ops/one label,
+six occupied locals/peak six JVM stack words. In the final addition the shifted
+term is FIRST while8 is pending; left-first would exceed the existing peak.
+This is a new private template, not a change to existing popcount ordering.
+No new opcode/ABI/gate/cap, shared helper export or measured speedup claim.
+
+Freeze one NEW original NOINLINE rawClz8 fixture before writing expected tests.
+Print FULL W# result; include zero/high-only, all8 bit positions, widths,
+complements and asymmetric high/low inputs. Independent oracle scans ORIGINAL
+low8 bits from MOST significant until first1 or8, not spread/popcount identity.
+Check masking, spread distances/combine, subtract polarity, count and result
+reps, literal/shape refusals and true stack peak. Retain equivalent arithmetic
+right-shift/order cases as equivalences rather than false numeric mutants.
+Fresh native FIRST, automatic unique exact worker, v1.2 plan/method/class,
+recorded IO entry/runMainIO, two copied JARs and cleanup remain required.
+
+Root and independent prep read exact pinned primops8ef00edb1045–1054,
+StgToCmm/Prim.hs a7b483ea884–893/3614–3618 and complete rts/prim/clz.c
+SHA8e161d7ad42b067a7881f7c9eaa6c38a662f2fdf05133dce78bf2651d646de41.
+Assessed wider spread/SWAR templates exceed64ops; no universal impossibility
+claim or wider admission. Existing Java general backend support is separate.
+All Haskell/capture/auto/native/JAR qualification remains UNRUN.
