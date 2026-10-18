@@ -281,7 +281,8 @@ class ArgumentsAndEnvironmentTests(unittest.TestCase):
 
 class BoundaryTests(unittest.TestCase):
     def test_exact_single_exec_inherits_streams_cwd_group_and_argument_order(self):
-        args = ["", "space value", "'quoted'", "λ", "semi;colon", "--", "+RTS", "-RTS"]
+        args = ["", "space value", "'quoted'", "λ", "semi;colon", "-Xmx8g",
+                "-XX:ActiveProcessorCount=32", "--", "+RTS", "-RTS"]
         # This is the actual pinned simple_run command-prefix convention.
         upstream_command = " ".join(["wrapper", TARGET, "", "", shlex.join(args)])
         self.assertEqual(shlex.split(upstream_command), ["wrapper", TARGET, *args])
@@ -296,7 +297,8 @@ class BoundaryTests(unittest.TestCase):
             with redirect_stdout(stdout), redirect_stderr(stderr), self.assertRaises(ExecWitness):
                 wrapper.main([TARGET, *args], files.env)
             execute.assert_called_once_with(wrapper.SANDBOX_EXEC,
-                [wrapper.SANDBOX_EXEC, "-f", PROFILE, JAVA, "-jar", TARGET, *args], files.env)
+                [wrapper.SANDBOX_EXEC, "-f", PROFILE, JAVA, "-Xmx1g",
+                 "-XX:ActiveProcessorCount=4", "-jar", TARGET, *args], files.env)
             self.assertEqual(events, ["restore"])
             self.assertEqual((stdout.getvalue(), stderr.getvalue()), ("", ""))
 

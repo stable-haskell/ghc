@@ -7,8 +7,9 @@ GHC_JVM_TEST_COMPILER must name the selected installed native
 bin/jvm-unknown-java25-ghc. Its libexec/ghc-jvm/jdk-home.txt alone selects
 Java; neither PATH nor JAVA_HOME is a fallback. Extensionless -o targets work.
 GHC_JVM_TEST_RUNTIME_PROFILE must name an absolute caller-owned runtime.sb.
-The current supported host is Darwin: exec sandbox-exec -f PROFILE Java -jar
-TARGET once, with no unsandboxed fallback or dynamically generated profile.
+The current supported host is Darwin: exec sandbox-exec -f PROFILE Java
+-Xmx1g -XX:ActiveProcessorCount=4 -jar TARGET once, with no unsandboxed
+fallback or dynamically generated profile.
 
 Pinned GHC 2c2ebfa8a18a017f023d3681efc98e6731281abd, testlib.py
 simple_run/runCmd: the driver prefixes this wrapper to the target command,
@@ -18,8 +19,8 @@ execve preserves cwd, PID, process group and the eventual Java status/signal.
 
 The packaged JarMain records/validates entry and runMainIO and uses the normal
 explicit-stack/Loader/shutdown path. Reexec performs its existing genuine exec
-for -Xrs, retaining the default 1GiB heap and four-processor profile. No JVM
-options are accepted here. The current packaged path has no GHC RTS parser:
+for -Xrs. The adapter supplies the fixed 1GiB heap and four-processor test caps;
+no user JVM options are accepted here. The current packaged path has no GHC RTS parser:
 effective RTS controls and nonempty GHCRTS are refused, never silently removed
 or presented to getArgs as if they had taken effect. Markers after '--' are
 ordinary arguments in pinned rts/RtsFlags.c and pass through unchanged.
@@ -202,9 +203,11 @@ def main(argv: Sequence[str] | None = None,
         clean = child_environment(env)
         restore_python_signals()
         # Inherit fd 0/1/2, cwd and process group. Never spawn, pipe, wait,
-        # normalize a status, select an entry, or add program/JVM flags.
+        # normalize a status, select an entry, or add program flags. The fixed
+        # test JVM caps precede -jar and cannot be replaced by program args.
         os.execve(SANDBOX_EXEC,
-                  [SANDBOX_EXEC, "-f", profile, str(java), "-jar", target, *program_args],
+                  [SANDBOX_EXEC, "-f", profile, str(java), "-Xmx1g",
+                   "-XX:ActiveProcessorCount=4", "-jar", target, *program_args],
                   clean)
     except (Refused, OSError, UnicodeError, ValueError) as exc:
         print(f"ghc-testsuite-target-wrapper: UNSUPPORTED: {exc}", file=sys.stderr)
