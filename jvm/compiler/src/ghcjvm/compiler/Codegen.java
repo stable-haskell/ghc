@@ -584,10 +584,11 @@ final class Codegen {
     usedWorker = null;
     usedCollection.clear();
     replayedCollection.clear();
-    int lanes = (workerSub == null ? 0 : 1) + (planSel == null ? 0 : 1)
-        + (collectionSel == null ? 0 : 1);
-    if (lanes > 1) {
-      throw new Failure("one substitution lane per module: multiple sidecars present");
+    if (workerSub != null && planSel != null) {
+      throw new Failure("one substitution lane per module: worker and plan sidecars both present");
+    }
+    if (collectionSel != null && (workerSub != null || planSel != null)) {
+      throw new Failure("one substitution lane per module: collection and another sidecar both present");
     }
     // Entry labels first, so calls between functions resolve in any order.
     for (Item item : doc.bindings()) {
