@@ -415,6 +415,7 @@ import WordCaseTree (projectWordCaseTreePlan)
 import IntShift (projectDynShiftLIntPlan, projectDynShiftRAIntPlan, projectDynShiftRLIntPlan)
 import WordShift (projectDynShiftLWordPlan, projectDynShiftRLWordPlan)
 import IntCaseTree (projectIntCaseTreePlan)
+import IntPrimitiveCase (projectIntPrimitiveCasePlan)
 import Int64CaseTree (projectInt64CaseTreePlan)
 import Word64CaseTree (projectWord64CaseTreePlan)
 import SizedIntCaseTree (projectSizedIntCaseTreePlan)
@@ -925,7 +926,8 @@ classifyWorker want method docHash srcHash doc =
 
 -- | Additive typed classifier: the Int, Word, Int64, Word64,
 -- sized-Int, Int-bit, Word-bit, Word64-bit, sized-Word and sized-Word-bit
--- case-tree projectors, direct unary FP negation and raw FP bitcasts, run over
+-- case-tree projectors, unary primitive Int cases, direct unary FP negation
+-- and raw FP bitcasts, run over
 -- the already-decoded 'AstDoc'
 -- while every legacy lane classifies the raw document value. A single
 -- typed admission with no other admission selects; two typed
@@ -944,6 +946,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
     typedAdmissions = [plan | Right plan <- typedOutcomes]
     typedOutcomes =
       [ projectIntCaseTreePlan want method docHash srcHash ast
+      , projectIntPrimitiveCasePlan want method docHash srcHash ast
       , projectWordCaseTreePlan want method docHash srcHash ast
       , projectInt64CaseTreePlan want method docHash srcHash ast
       , projectWord64CaseTreePlan want method docHash srcHash ast
