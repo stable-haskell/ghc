@@ -80,7 +80,7 @@ entry operation operands = JObj
       ,("op", JObj [("k", JStr "primop"), ("name", JStr operation)])
       ,("result_reps", JArr [JStr "int"])])
     ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
-    ,("type_reps", JArr [JStr "int64"]), ("update", JStr "reentrant")])]
+    ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
 
 document :: String -> [JVal] -> JVal
 document operation operands = JObj [("bindings", JArr [entry operation operands])]
@@ -226,6 +226,8 @@ negativeDocuments =
   , ("zero-width formal", alter formalPath (put "reps" (JArr [])) base)
   , ("multi-rep formal", alter formalPath (put "reps" (JArr [JStr "int64", JStr "int64"])) base)
   , ("missing return representation", alter rhsPath (dropKey "type_reps") base)
+  , ("old int64 closure refuses: StgRhsClosure result is [int]",
+      alter rhsPath (put "type_reps" (JArr [JStr "int64"])) base)
   , ("missing op result representation", alter bodyPath (dropKey "result_reps") base)
   , ("zero-width return", alter rhsPath (put "type_reps" (JArr [])) base)
   , ("multi-rep op result", alter bodyPath (put "result_reps" (JArr [JStr "int", JStr "int"])) base)
@@ -240,7 +242,7 @@ negativeDocuments =
   ++ [("formal rep " ++ rep, alter formalPath (put "reps" (JArr [JStr rep])) base)
       | rep <- ["lifted", "int", "word", "int8", "int32", "word64", "addr", "void", "float", "double"]]
   ++ [("result rep " ++ rep, alter rhsPath (put "type_reps" (JArr [JStr rep])) base)
-      | rep <- ["lifted", "int", "word", "word64", "void"]]
+      | rep <- ["lifted", "int64", "word", "word64", "void"]]
   ++ [("op result rep " ++ rep, alter bodyPath (put "result_reps" (JArr [JStr rep])) base)
       | rep <- ["lifted", "word", "int64", "word64", "void"]]
   ++ [("update " ++ mode, alter rhsPath (put "update" (JStr mode)) base)

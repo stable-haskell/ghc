@@ -174,7 +174,8 @@ projectInt64PredicateLiteralPlan want method docHash sourceHash doc = do
   checkUpdateReentrant rhsValue
   free <- items "free" rhs
   unless (null free) (Left "worker has free variables")
-  int64Rep "type_reps" rhs
+  -- closure type_reps denotes the closure's result type, not its arguments.
+  intRep "type_reps" rhs
   args <- items "args" rhs
   onlyFormal <- case args of
     [a] -> formal a
