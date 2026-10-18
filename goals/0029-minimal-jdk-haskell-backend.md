@@ -751,3 +751,251 @@ qualification is inherited merely by changing the host compiler. Qualify the
 fresh native binary, focused checks and installed fresh-source/JAR behavior
 before reporting outcomes. Java/backend dependencies may carry only with
 explicit exact bindings and the gates they actually support. No push.
+
+## Upstream GHC testsuite harness integration
+
+Operator direction, 2026-10-18: reuse the pinned upstream harness as the main
+GHC conformance route. This is an implementation milestone under active
+Goal0029; prepare and exercise it now rather than waiting for Goal0017's
+release campaign. Preserve the native compiler direction in Goals0029/0030,
+the current Java25 application profile and useful concurrent source work.
+
+The current pinned GHC source is
+`2c2ebfa8a18a017f023d3681efc98e6731281abd`. Its testsuite already supplies
+compiler selection (`TEST_HC` / `config.compiler`), cross-target configuration,
+`--target-wrapper`, `all.T` discovery/actions, test ways, input/output handling
+and result comparison. Relevant upstream seams are `testsuite/mk/test.mk`,
+`testsuite/ghc-config/ghc-config.hs`, `testsuite/config/ghc` and
+`testsuite/driver/{runtests.py,testlib.py,testglobals.py}`. Reuse those seams
+against the matching pinned sources instead of creating another general
+testsuite framework.
+
+Implementation progression:
+
+1. Reconcile the existing compiler-driver, packaging and testsuite owners.
+   Muse retains shared driver/build integration. Supply the GHC-compatible
+   invocation/probe surface needed by an initial upstream run, including the
+   relevant `--make`, `-o`, `-v0`, compiler/version/capability queries, package
+   information and per-test flags. Use the existing installed compiler pipeline;
+   a thin testsuite-only adapter may bridge conventions while production driver
+   support grows. Never silently discard flags or report the native frontend's
+   host capabilities/packages as proof of JVM-target support.
+2. Configure truthful JVM-target capabilities and an upstream target wrapper
+   that launches the actual produced JAR with `java -jar`. Preserve program
+   arguments, stdin, stdout, stderr, exit status and applicable signal behavior,
+   along with existing bounded supervision and owned cleanup. Preserve the
+   compiler-recorded entry, `runMainIO`, explicit stack, Loader/Linker and
+   shutdown checks. Do not substitute cached programs or generated binding names.
+3. First demonstrate an already covered upstream `compile_and_run` case through
+   the official harness using fresh source and the installed target compiler.
+   Then add a documented root Make target (planned name
+   `ghc-testsuite-check`, not implemented by this note) for bounded upstream
+   selections and the resulting report. Start with the normal way where
+   applicable in `primops/should_run` and `codeGen/should_run` (227 live
+   declarations at this pin), honoring each original action, options and expected
+   behavior rather than forcing every declaration into a simple run recipe.
+4. Account for every declaration in that initial scope, then expand through
+   the remaining upstream directories and applicable ways. Keep upstream
+   expected-pass/expected-fail, unexpected-pass/fail and skip results; also
+   report compile failures, runtime/differential failures, setup failures,
+   unsupported cases and unrun cases with reasons and explicit test/way
+   denominators. Unsupported capabilities need a concrete target rationale;
+   an observed semantic failure is not permission to exclude or weaken a test.
+
+Keep the existing `scripts/testsuite_exec_route.py` and focused regressions
+for independent native-GHC comparison and defect reproduction; they do not
+replace upstream discovery and execution. Preserve protected upstream
+sources, flags, expected results and normalizers. Bind reports to the actual
+compiler, tools, libraries, source revision, JSTG/RTS ABIs, JDK/OS/architecture
+and target profile; historical passes across different builds are not one
+current-profile pass rate. Missing setup or skipped execution cannot satisfy
+an execution milestone.
+
+Use focused checks and one heavy job at a time under existing hard limits;
+source-only adapter/driver preparation can proceed while qualification is
+resource-blocked. Python in the upstream development/test harness is allowed
+and does not restore an installed production-compilation Python dependency.
+Record the reconciled owner, paths, next runnable result and concrete blocker
+in Goal0028's existing CURRENT roster at implementation dispatch. No new goal,
+approval packet or orchestration framework is required. This planning addition
+claims no harness execution or expanded compatibility, changes no existing
+acceptance criterion, and leaves Goals0017/0030 blocked on their real outcomes.
+
+### Initial JVM normal-way adapter slice (2026-10-18)
+
+The first upstream-harness case is unchanged codeGen/should_run cgrun003,
+normal way, with the original source, declaration and expected output. Use
+an explicit JVM-target common recipe of `-O0` for this initial configuration.
+This does not qualify GHC's native test.mk/Hadrian lint/diagnostic recipe.
+Every supplied per-test option and TEST_HC_OPTS value must be forwarded with
+its meaning preserved or clearly refused; the adapter must never discard
+unsupported flags. Native-driver lint/diagnostic forwarding remains a
+concrete prerequisite for the broader recipe, not a claimed capability.
+
+The two test-tool boundaries share GHC_JVM_TEST_COMPILER, an absolute
+installed native compiler command. Compiler resource/profile queries and
+the wrapper's JDK come from that same installation, never ambient host
+GHC/package information or JAVA_HOME. The target wrapper receives TARGET
+followed by program arguments and execs the recorded Java 25 on the actual
+produced JAR, preserving streams, process identity and applicable signals.
+The current packaged runtime does not parse RTS controls: effective RTS
+markers or nonempty GHCRTS require an explicit unsupported refusal, not
+silent removal or delivery as ordinary getArgs. Preserve literal arguments
+after the upstream '--' escape. Outer admission, supervision and resource
+limits still apply. The trusted harness/controller stays outside the guest
+sandbox. Compilation requires the caller-bound absolute
+GHC_JVM_TEST_COMPILER_PROFILE; target execution requires
+GHC_JVM_TEST_RUNTIME_PROFILE. Each boundary execs sandbox-exec once with
+its corresponding profile and refuses missing setup. The actual run manifest
+and admission bind profile bytes, owned paths and tools; existence or an
+environment flag alone proves neither admission nor qualification.
+This source preparation is not an executed-harness or
+compatibility claim; the first real run requires an admitted bound cohort.
+
+
+## Additive unary FP negation source family (existing v1.1)
+
+Goal 0029 authorizes an isolated implementation of this separate source
+family, following fresh read-only review by sized_word_shift and source
+assessment by upstream_normal2 on the current cf9b7d69 cohort. Muse retains
+shared-file integration. Goal status and acceptance criteria do not change.
+ADR 0028's addition projectors and all existing gates remain unchanged.
+
+The frozen API in NEW `native-hs/plan-fp-negate/FpNegate.hs` is:
+
+```haskell
+projectFpNegatePlan :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
+```
+
+The projector selects one fully qualified original, closed, reentrant top
+worker with a lifted binder and exactly one ordinal-bearing local formal.
+The formal, closure result and body result must agree on exactly `[float]`
+or `[double]`. The body is exactly the corresponding pinned primitive,
+`negateFloat#` or `negateDouble#`, applied to the same full formal identity.
+Context, captures, dead-end workers, literals, aliases, calls, cases, foreign
+operations and representation mismatches refuse.
+The only admitted nonprofiling closure cost-centre markers are `current`
+and `dont-care`; `caf`, `singleton`, unknown markers and every `AstTick`
+refuse. This restriction applies only to this new source family.
+The caller still owes canonical/schema/header/semantic validation of the same document and exact
+source/document bindings; hashes alone do not establish correct lowering.
+
+Use `MethodSpec`, existing `emitAdmissionV11` and the existing physical LONG
+vocabulary. Fix banks X0/Y1; read w0 into LONG slot 2, compute into LONG slot
+4, store w0 and return RETURN2. Slots 0/1 stay reserved. Float computes
+`(x xor 2147483648) and 4294967295`; Double computes
+`x xor (-9223372036854775808)`. Float's upper 32 bits are zero. The 19/17
+physical-op estimates are size bounds, not performance findings. There are
+no calls, branches, safe points, FP locals, FP/bitcast operations or Java
+stack state. This adds no opcode, gate, carrier, schema or ABI and does not
+broaden an existing source projector. ADR 0027's generic LONG bitwise
+operations and accepted unary Word64Not/SizedWordComplement establish the
+physical seam; the new projector supplies the separate source proof.
+
+The retained author owns only NEW `native-hs/plan-fp-negate/**`, including
+`FpNegateCheck.hs` and `fixtures/{float,double}/Main.hs`. Shared route,
+registration, Java replay, Make, inventory and manifests remain Muse-owned.
+Keep source/refusal tests and actual Haskell fixtures in the repository.
+
+First prove the NOINLINE fixture's actual producer shape; capture and
+unique route eligibility are currently unproven. If the captured source
+shape differs, diagnose it rather than broaden admission. Qualification
+requires actual compiled Haskell and independent native GHC results:
+exact finite, subnormal, maximum finite, infinity and signed-zero bits;
+NaN-class outcomes under the declared convention, retaining raw native/JVM
+observations. No signaling-NaN quieting, payload/sign preservation or raw
+native NaN-bit equivalence is claimed. Source-only work is not qualification.
+
+Review bindings: ADR 0027 `6e6d973ef1d8136801514ea2e635002fa45d11f1c016a73da85e35db66b15883`;
+ADR 0028 `1e19520a73a375e3ffb24c925723632892b246b3034282b2fc1bfd495a16f6eb`;
+PlanModel `eed2fe4e2a3c8d1badc41187b9e7f2ca3d63d8ab7d5d1469dbf633522c066045`.
+Pinned primops are DoubleNegOp at line 1167 and FloatNegOp at line 1345.
+
+
+## Additive source family: raw FP bitcasts (BUILD)
+
+A separate direct-source family may use the existing v1.1 LONG word-bank seam.
+This does not widen ADR 0028's Add-only source projectors, change an IR/ABI,
+or admit Java/FP numeric conversions. The exact pinned operation table is:
+
+| Original primop | Formal rep | Closure/body result rep |
+|---|---|---|
+| `castFloatToWord32#` | `float` | `word32` |
+| `castWord32ToFloat#` | `word32` | `float` |
+| `castDoubleToWord64#` | `double` | `word64` |
+| `castWord64ToDouble#` | `word64` | `double` |
+
+Frozen API: `projectFpBitcastPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`, in NEW `native-hs/plan-fp-bitcast/`.
+Select one fully qualified original lifted top, closed reentrant closure,
+current/dont-care context, one ordinal local and its exact complete-ID VAR
+operand. Require the table's distinct input/result reps and original op.
+Refuse captures, ticks, dead_end, literals, aliases, calls, cases, lets,
+other operations/reps and ambiguous identities. The caller supplies the SAME
+bounded, fully validated original document and exact source/document bindings.
+
+Use uniform `native-plan-v1.1`, fixed X0/Y1, reserved slots0/1, LONG slots2/4,
+word-bank0 input/output and RETURN2. Both 32-bit directions AND4294967295
+(17 physical operations); both 64-bit directions copy the LONG (15).
+Old-ops-only v1.1 retains its gate, as ADR0027 requires. No Java call, floating
+materialization, safepoint or new stack state is introduced.
+
+Require **exact raw bits for every value, including NaN payload, sign and
+signaling bits**. Arithmetic's NaN-class convention does not apply. Fixtures
+must observe immediate raw inverse casts/word output without FP arithmetic,
+comparisons or canonicalizing conversion. Retain any native/JVM mismatch as a
+failure or unsupported result pending a decision; do not normalize it away.
+Each original NOINLINE program requires fresh pinned-GHC capture, automatic
+unique selection, exact plan/source/full-ID/method attribution and native
+differential comparison of two copied standalone JAR runs through runMainIO.
+Actual producer shape, uniqueness and runtime results are BET/UNRUN.
+
+Two read-only source/carrier checks found this table consistent with pinned
+primops2c2ebfa8 (vendor SHA256 `8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a`),
+StgToCmm/Prim.hs (`a7b483ea740c0d9415e865b9b14d7d879608acc176630c26678923690e044110`)
+and the existing raw LONG carriers. They are source findings, not qualification.
+Module/check/fixture paths are family-owned; shared routing, build/install,
+metadata and inventory remain integration-owned. Muse retains live integration.
+Existing goal criteria/status and older source envelopes remain unchanged.
+
+## Additive unary FP absolute-value source family (existing v1.1)
+
+Goal0029 authorizes NEW `native-hs/plan-fp-abs/**` after two fresh read-only
+source/carrier checks. Muse retains live integration. No existing criterion,
+status, gate, source envelope, opcode, carrier or ABI changes.
+
+Frozen API: `projectFpAbsPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`. Select one fully qualified original
+lifted top, closed reentrant closure, current/dont-care context, no captures,
+ticks or dead_end, and one ordinal local formal. Require exact complete-ID
+VAR use, matching singleton formal/closure/body reps and exactly the original
+`fabsFloat#` (`float`) or `fabsDouble#` (`double`). Other shapes refuse;
+do not broaden admission when an actual producer shape differs. The caller
+owes the SAME bounded, fully validated source document and exact bindings.
+
+Use uniform `native-plan-v1.1`, existing `emitAdmissionV11`, X0/Y1,
+reserved slots0/1, LONG slots2/4, word-bank0 input/output and RETURN2.
+Float AND2147483647; Double AND9223372036854775807. Both use 17 physical
+operations, with no FP materialization, calls, branches or new stack state.
+Float upper bits are zero. The model clears the sign and retains remaining
+bits; native arithmetic qualification requires exact non-NaN magnitude bits,
+including both zero signs becoming +0, subnormals, finite limits and infinity.
+Observe NaNs as NaNs under the existing arithmetic convention. This is NOT
+qualification of raw fabs-to-bitcast NaN sign/payload/signaling compositions;
+those require separate exact-bit evidence/decision. Preserve every raw
+bitcast requirement, existing oracle/normalizer and emitter golden.
+
+The author owns only the new family module, check and original
+`fixtures/{float,double}/Main.hs`. Separate E2E ownership may use a NEW
+family test; shared route/build/metadata remain integration-owned. Freeze
+original NOINLINE fixtures before writing the E2E consumer. Fresh capture,
+unique automatic selection, full source/document/worker/method attribution,
+independent native comparison and two copied standalone JAR launches through
+runMainIO remain BET/UNRUN. Source models are not execution qualification.
+
+Pinned primops2c2ebfa8 vendor SHA256
+`8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a`;
+StgToCmm/Prim.hs maps fabs to MO_F32/F64_Fabs. AArch64 emits FABS
+(CodeGen SHA256 `397dd7c3397c9bfba2c9ce663bd499ad5dc28d19e781c0a3985d52b61fab1b08`);
+x86 and current Java families use sign-clear masks. These are source findings,
+not retained native/JVM NaN-bit evidence or a broader compatibility claim.

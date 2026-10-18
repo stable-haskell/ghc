@@ -290,6 +290,125 @@ Rebuilds each positive corpus program with the oracle `ghc` binary and compares
 its output with `oracle/0022/expected/`. `--write` records every output, and
 refuses before writing anything if any of them already exists.
 
+## Upstream GHC testsuite harness
+
+`nix develop -c make ghc-testsuite-adapter-check` runs the pure compiler/config,
+JAR-wrapper and entry controls. It launches no GHC, Java or official harness;
+these controls alone do not qualify compiled Haskell.
+
+The execution milestone is in
+[Goal 0029](goals/0029-minimal-jdk-haskell-backend.md#upstream-ghc-testsuite-harness-integration).
+The first direct official-harness invocation passed the unchanged
+`codeGen/should_run/cgrun003` using fresh source and the installed native
+compiler: stdout `42\n`, empty runtime stderr and exit 0, matching fresh
+native GHC. Upstream reported one normal-way pass and one `g1` skip.
+The 227 declarations in the initial planning pool are not qualified by this
+result. Auxiliary Git-history/uniques checks were skipped; no performance
+qualification is claimed. Goal 0017's broader campaign remains separate.
+
+The maintained entry is `scripts/ghc_testsuite_run.py`. Its Make target
+`ghc-testsuite-check` defaults to that one case, normal way and explicit
+`-O0`. The maintained entry/Make target passed the same one-case check: a
+fresh JVM compilation matched the exact-bound native oracle, with one normal
+pass and one `g1` skip. Two further fresh cases passed through this Make
+entry: `codeGen/should_run/cgrun007` printed `5\n`, and
+`primops/should_run/T21624` printed `True\n`. Both matched fresh native GHC,
+with empty compiler/runtime stderr and exit 0. Their exact common flags
+were `-O0 -v0 -dcore-lint -dstg-lint -dcmm-lint`; all flags, including
+the repeated default/common `-O0`, reached the compiler in order.
+The unchanged `codeGen/should_run/NonNativeSwitch` also passed normal way
+with its original per-test `-O2`, producing 47 stdout bytes, empty runtime
+stderr and exit 0. The observed compiler arguments retain the adapter's
+default `-O0` followed by the original `-O2`; the latter wins. Its fresh
+native oracle and two standalone JAR launches passed separately.
+These are four distinct cases over separately bound recipes, not a
+227-case pass rate. It reuses pinned upstream `runtests.py`, discovery, actions,
+ways, expected outputs and normalizers. Test flags reach the compiler or
+are explicitly refused; setup skips and unsupported requests are not passes.
+
+Run the target only as the single heavy job inside the existing admitted
+complete-tree resource controller, with these caller-bound inputs:
+
+- `GHC_JVM_TEST_COMPILER`: qualified installed native target compiler.
+- `GHC_JVM_TEST_COMPILER_PROFILE` and
+  `GHC_JVM_TEST_RUNTIME_PROFILE`: owned, bound compiler and guest sandbox
+  profiles outside the writable output directory.
+- `GHC_JVM_TEST_WORK_ROOT`: existing empty canonical private owned directory.
+- `GHC_JVM_NATIVE_PLAN_LEASED=1`: required selector, **not proof of admission**.
+
+The admitted job command is:
+
+```sh
+nix develop -c make ghc-testsuite-check
+```
+
+For one different test, set `GHC_JVM_TEST_DIRECTORY` to one of
+`codeGen/should_run` or `primops/should_run`, and `GHC_JVM_TEST_ONLY` to its
+exact upstream name in that admitted job. Both are passed as single quoted
+arguments and validated by the entry. Defaults remain `codeGen/should_run`
+and `cgrun003`; upstream expected results and flags remain unchanged.
+
+The outer controller must bind the installed tools/resources, helper/config/
+profile bytes and owned paths; refresh ownership, lease and host admission;
+deny network; and enforce the existing CPU60, 4GiB tree RSS, 24-process,
+32MiB log, 120-second no-output and 600-second total limits, including the
+90-second cleanup reserve. Profiles must cover the work root's
+`discovery`, `tmp` and `home`; compiler profiles need readable working
+directories. The trusted official controller stays outside the compiler and
+guest sandboxes. The adapter and wrapper sandbox their own children once.
+
+The entry creates only owned discovery/output directories, a copy of the
+upstream timeout tool with its pinned-Python shebang, and a request record.
+It retains raw outputs, JAR, summary and JUnit data for outer cleanup/retention;
+the request record is not an outcome. Relative discovery prevents the
+upstream temporary-output prefix from escaping. No native-oracle execution,
+supervisor, result normalization or outcome counter is added by this entry.
+
+For an explicitly different selection, use the same admitted controller and
+pinned Python, for example:
+
+```sh
+PINNED_PY -B scripts/ghc_testsuite_run.py --work-root ABS_EMPTY_OWNED \
+  --directory primops/should_run --only CmpInt16 --only CmpWord16
+```
+
+The selected source profile is pinned GHC 9.14/base 4.22, Java 25,
+macOS arm64/JVM64, JSTG 2.2-draft and RTS 0.4-draft. The recipe does not claim
+other ways, package databases, profiling, interpreter support or GHC's
+native lint/diagnostic recipe. Upstream Python is test tooling.
+
+The native CLI verbosity slice accepts exact `-v0` while preserving
+diagnostics and explicit `--timings`. Its 28 compiled controls and fresh
+default, quiet, timed-default and timed-quiet copied-JAR pairs passed,
+with syntax/identity/parser refusal checks and cleanup. These results are
+bound to the qualified installation; they are not broad compatibility. Under the admitted controller, its focused
+build target is `native-cli-verbosity-check-build`, and its maintained
+end-to-end selectors are `NativeCliVerbosity.test_auto_default`,
+`test_auto_quiet`, `test_auto_timed_default` and `test_auto_timed_quiet`
+in `tests/e2e/test_native_cli_verbosity.py`. Run only the required mode;
+unchanged accepted evidence need not be repeated. The upstream adapter's
+exact `-v0` and three lint flags were qualified by the two additional
+official cases above. Other requested flags still need their own
+supported implementation or an explicit refusal.
+
+The frontend-check slice forwards exact `-dcore-lint`, `-dstg-lint` and
+`-dcmm-lint` through the pinned producer. Its 42 compiled controls passed;
+fresh Hello with all three flags passed against a native oracle, including
+two standalone launches and a syntax-error refusal. Cmm lint checks GHC's native Cmm,
+not JVM lowering; the JSTG-only producer does not support Cmm lint.
+The focused build target is `native-cli-frontend-checks-check-build`.
+
+`native-cli-opt-level-check-build` builds the focused native `-O0`/`-O1`/`-O2`
+parser and frontend-argv controls with that same strict CLI closure. Its
+output is `.build/native-cli/bin/native-cli-opt-level-check`. The strict build,
+59 optimization controls, 28 verbosity controls and 42 frontend-check controls
+passed before installation. The original upstream `NonNativeSwitch`
+source-to-JAR check then passed against fresh native GHC `-O2`, followed by
+two copied standalone JAR launches. The official harness passed that same
+unchanged case through the maintained Make entry. These results do not
+establish general `-O2` program compatibility; exact bindings and the preserved
+outer-reporting correction are recorded in Goal 0028's CURRENT status.
+
 ## Native driver retirement gaps (provisional, bound results only)
 
 Accepted R stays exactly scoped and unchanged: the normal command

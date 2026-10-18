@@ -57,8 +57,11 @@ Use these queues where concrete dependencies permit:
 - Runtime scheduling, IO, waits and wakeups under 0010/0023.
 - Primitive memory, atomics, SIMD and base support under 0011/0024.
 - Cross-unit linking and profile/artifact ABI work under 0025/0026.
-- Fresh-source upstream tests and current-profile regression/qualification;
-  retain independent native results and explicit pass/failure/unsupported counts.
+- Reuse the pinned upstream GHC testsuite harness under
+  [0029's harness integration milestone](./0029-minimal-jdk-haskell-backend.md#upstream-ghc-testsuite-harness-integration):
+  compiler compatibility, truthful target configuration and a JAR execution
+  wrapper, then expand upstream selections. Retain native differential results
+  and explicit outcomes; broader Goal0017 qualification remains separate.
 - Hosted-base S0 profile and managed-call work under 0031; later fingerprint,
   Handle and completion lanes start only after their concrete interface proofs.
   Current-profile pruning and instrument-first startup work remain independent.
