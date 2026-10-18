@@ -389,6 +389,12 @@ import Int64OrderCase (projectInt64OrderCasePlan)
 import Word64OrderCase (projectWord64OrderCasePlan)
 import SizedWordCast (projectSizedWordCastPlan)
 import SizedIntCast (projectSizedIntCastPlan)
+import SizedWordComplement (projectSizedWordComplementPlan)
+import SizedWordShift (projectSizedWordShiftPlan)
+import SizedIntShift (projectSizedIntShiftPlan)
+import WordCaseTree (projectWordCaseTreePlan)
+import IntShift (projectDynShiftLIntPlan, projectDynShiftRAIntPlan, projectDynShiftRLIntPlan)
+import WordShift (projectDynShiftLWordPlan, projectDynShiftRLWordPlan)
 import IntCaseTree (projectIntCaseTreePlan)
 import IntTailCall (projectIntTailCallPlan)
 
@@ -492,7 +498,15 @@ laneOutcomes want method docHash srcHash doc =
   , ("Int64OrderCase", admitWith Right (int64OrderCaseLane))
   , ("Word64OrderCase", admitWith Right (word64OrderCaseLane))
   , ("SizedWordCast", admitWith Right (sizedWordCastLane))
-  , ("SizedIntCast", admitWith Right (sizedIntCastLane))]
+  , ("SizedIntCast", admitWith Right (sizedIntCastLane))
+  , ("SizedWordComplement", admitWith Right (sizedWordCmplLane))
+  , ("SizedWordShift", admitWith Right (sizedWordShiftLane))
+  , ("SizedIntShift", admitWith Right (sizedIntShiftLane))
+  , ("DynShiftLInt", admitWith Right (dynShiftLIntLane))
+  , ("DynShiftRAInt", admitWith Right (dynShiftRAIntLane))
+  , ("DynShiftRLInt", admitWith Right (dynShiftRLIntLane))
+  , ("DynShiftLWord", admitWith Right (dynShiftLWordLane))
+  , ("DynShiftRLWord", admitWith Right (dynShiftRLWordLane))]
   where
     negateLane = negateLaneFor want method docHash srcHash doc
     complementLane = complementLaneFor want method docHash srcHash doc
@@ -554,6 +568,14 @@ laneOutcomes want method docHash srcHash doc =
     word64OrderCaseLane = projectWord64OrderCasePlan want method docHash srcHash doc
     sizedWordCastLane = sizedWordCastLaneFor want method docHash srcHash doc
     sizedIntCastLane = sizedIntCastLaneFor want method docHash srcHash doc
+    sizedWordCmplLane = projectSizedWordComplementPlan want method docHash srcHash doc
+    sizedWordShiftLane = projectSizedWordShiftPlan want method docHash srcHash doc
+    sizedIntShiftLane = projectSizedIntShiftPlan want method docHash srcHash doc
+    dynShiftLIntLane = dynShiftLaneFor projectDynShiftLIntPlan want method docHash srcHash doc
+    dynShiftRAIntLane = dynShiftLaneFor projectDynShiftRAIntPlan want method docHash srcHash doc
+    dynShiftRLIntLane = dynShiftLaneFor projectDynShiftRLIntPlan want method docHash srcHash doc
+    dynShiftLWordLane = dynShiftLaneFor projectDynShiftLWordPlan want method docHash srcHash doc
+    dynShiftRLWordLane = dynShiftLaneFor projectDynShiftRLWordPlan want method docHash srcHash doc
 
 -- | The unary lane takes a bankless 'MethodRef': one fixed bank
 -- admits no remap, so the route enforces bank 0 here and derives
@@ -838,6 +860,15 @@ sizedIntCastLaneFor want method docHash srcHash doc =
     then Left "sizedintcast lane needs bank 0"
     else projectSizedIntCastPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
 
+-- | Fixed (0,1) bank rule for the dynamic machine-shift lanes: value
+-- w[0], count w[1]. The MethodRef projector API carries no bank
+-- mapping, so the lane proves both banks before conversion.
+dynShiftLaneFor :: (WantedWorker -> MethodRef -> String -> String -> JVal -> Either String Plan) -> WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+dynShiftLaneFor project want method docHash srcHash doc =
+  if msBankX method /= 0 || msBankY method /= 1
+    then Left "dynshift lane needs banks (0,1)"
+    else project want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
 -- | Typed per-worker lane classification for the plan-auto
 -- consumer. Counts are over typed projector outcomes only;
 -- diagnostic strings are logs, never control flow.
@@ -862,18 +893,24 @@ classifyWorker want method docHash srcHash doc =
     isAdmitted (_, LaneAdmitted _) = True
     isAdmitted _ = False
 
--- | Additive typed classifier: the case-tree projector runs over the
--- already-decoded 'AstDoc' while every legacy lane classifies the raw
--- document value. A typed admission with no legacy admission selects; a
--- typed admission alongside any legacy admission is ambiguous; a typed
--- refusal defers to the legacy verdict. Decoder failure never reaches
--- this entry (the caller refuses first); there is no fallback.
+-- | Additive typed classifier: the Int and Word case-tree projectors
+-- run over the already-decoded 'AstDoc' while every legacy lane
+-- classifies the raw document value. A single typed admission with no
+-- other admission selects; two typed admissions, or one typed
+-- admission alongside any legacy admission, is ambiguous; joint typed
+-- refusal defers to the legacy verdict. When the Word projector
+-- refuses, the entry reduces exactly to the prior Int-only
+-- combination. Decoder failure never reaches this entry (the caller
+-- refuses first); there is no fallback.
 classifyWorkerDoc :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> JVal -> LaneVerdict
 classifyWorkerDoc want method docHash srcHash ast doc =
-  case (projectIntCaseTreePlan want method docHash srcHash ast, classifyWorker want method docHash srcHash doc) of
-    (Right plan, OutsideNativeIR) -> UniqueAdmitted plan
-    (Right _, _) -> AmbiguousLanes
-    (Left _, legacy) -> legacy
+  case (projectIntCaseTreePlan want method docHash srcHash ast, projectWordCaseTreePlan want method docHash srcHash ast, classifyWorker want method docHash srcHash doc) of
+    (Right _, Right _, _) -> AmbiguousLanes
+    (Right plan, Left _, OutsideNativeIR) -> UniqueAdmitted plan
+    (Left _, Right plan, OutsideNativeIR) -> UniqueAdmitted plan
+    (Right _, Left _, _) -> AmbiguousLanes
+    (Left _, Right _, _) -> AmbiguousLanes
+    (Left _, Left _, legacy) -> legacy
 
 -- | Additive typed tail-call classifier (accepted ADR 0029 amendment):
 -- the tail projector runs over the already-decoded 'AstDoc' with the
