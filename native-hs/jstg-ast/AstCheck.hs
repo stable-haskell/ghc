@@ -104,6 +104,7 @@ vectors = literalVectors ++ expressionVectors ++ refusalVectors ++ identityVecto
             _ -> False)
      , ("tables-preserve-order-and-optional-fields", tableControl)
      ]
+  ++ autoIdentityVectors
 
 literalVectors :: [(String, Bool)]
 literalVectors =
@@ -236,6 +237,147 @@ boundaryVectors =
     base = document litExpr
     nest :: Int -> JVal
     nest n = foldr (\_ value -> JArr [value]) JNull [1 .. n]
+
+-- Read-only models of NativePlanAutoCheck's identity corpus, not target
+-- record admission. Its document helper intentionally has only module and
+-- partial bindings (no version/header, RHS shape, reps or exported flag).
+-- Such identity-unit inputs MUST NOT silently become typed AST documents.
+--
+-- completeIdentityDocument below supplies the decoder's complete 2.2 wire
+-- envelope. It is still synthetic: duplicate/ghost/ordinal variants violate
+-- full semantic admission deliberately. No FullValidation.Pass is asserted.
+-- The unchanged --actual mode likewise takes FullValidation standing as a
+-- caller precondition; it does not execute FullValidation. No decoded AST
+-- replaces that prerequisite.
+autoValueIdentity :: String -> Maybe String -> JVal
+autoValueIdentity name ordinal = obj
+  ([("entity", JStr "binding"), ("unit", JStr "main"), ("module", JStr "Main")
+    , ("name", JStr name), ("ns", JStr "v")]
+    ++ maybe [] (\value -> [("ord", JNum value)]) ordinal)
+
+autoFieldIdentity :: String -> String -> Maybe String -> JVal
+autoFieldIdentity name parent ordinal = set "ns" (JStr "f")
+  (set "parent" (JStr parent) (autoValueIdentity name ordinal))
+
+autoPartialDocument :: [JVal] -> JVal
+autoPartialDocument identities = obj
+  [("module", obj [("name", JStr "Main"), ("unit", JStr "main")])
+  , ("bindings", JArr [obj [("binder", obj [("id", identity)]), ("rhs", obj [])]
+      | identity <- identities])]
+
+identityTopItem :: JVal -> JVal
+identityTopItem identity = obj
+  [("kind", JStr "bind"), ("rec", JBool False)
+  , ("binds", JArr [set "binder" (set "reps" (texts ["lifted"]) (binder True identity)) binding])]
+
+completeIdentityDocument :: [JVal] -> JVal
+completeIdentityDocument items = set "bindings" (JArr items) (document litExpr)
+
+topIdentityEvidence :: JVal -> Either String [(AstIdent, Maybe Bool, [AstRep])]
+topIdentityEvidence value = do
+  doc <- readAstDoc value
+  Right [(binderIdent top, binderExported top, binderReps top)
+    | item <- astItems doc, top <- tops item]
+  where
+    tops (AstBindGroup _ binds) = [top | AstBind top _ <- binds]
+    tops (AstString top _) = [top]
+
+reverseIdentityKeys :: JVal -> JVal
+reverseIdentityKeys (JObj fields) = JObj [(key, reverseIdentityKeys value) | (key, value) <- reverse fields]
+reverseIdentityKeys (JArr values) = JArr (map reverseIdentityKeys values)
+reverseIdentityKeys value = value
+
+autoIdentityVectors :: [(String, Bool)]
+autoIdentityVectors =
+  [ ("auto-corpus-complete-envelope-keeps-value-and-seven-field-IDs", topIdentityEvidence mixed == Right
+      [(valueExpected, Just False, [AstRep "lifted"])
+      ,(fieldExpected, Just False, [AstRep "lifted"])
+      ,(fieldExpected {identParent = Just "B"}, Just False, [AstRep "lifted"])])
+  , ("auto-corpus-object-key-order-has-no-identity-effect", readAstDoc mixed == readAstDoc (reverseModeledKeys mixed))
+  , ("auto-corpus-global-absence-differs-from-internal-ordinal-zero", case topIdentityEvidence
+      (completeIdentityDocument [identityTopItem value, identityTopItem (set "ord" (JNum "0") value)]) of
+        Right [(a, _, _), (b, _, _)] -> a == valueExpected && b == valueExpected {identOrdinal = Just 0} && a /= b
+        _ -> False)
+  , ("auto-corpus-empty-field-parent-is-present-not-defaulted", topIdentityEvidence
+      (completeIdentityDocument [identityTopItem (autoFieldIdentity "shared" "" Nothing)]) == Right
+        [(fieldExpected {identParent = Just "", identOrdinal = Nothing}, Just False, [AstRep "lifted"])])
+  , ("auto-corpus-string-top-keeps-full-ID-bytes-and-export", case readAstDoc
+      (completeIdentityDocument [identityTopItem value, stringItem]) of
+        Right AstDoc {astItems = [AstBindGroup _ _, AstString top "000aff"]} ->
+          binderIdent top == stringExpected && binderExported top == Just True && binderReps top == [AstRep "addr"]
+        _ -> False)
+  , ("auto-corpus-duplicate-top-ID-is-retained-for-admission", topIdentityEvidence
+      (completeIdentityDocument [identityTopItem field, identityTopItem field]) == Right
+        (replicate 2 (fieldExpected, Just False, [AstRep "lifted"])))
+  , ("auto-corpus-duplicate-string-ID-is-retained-for-admission", case readAstDoc
+      (completeIdentityDocument [stringItem, stringItem]) of
+        Right AstDoc {astItems = [AstString a bytesA, AstString b bytesB]} ->
+          binderIdent a == stringExpected && a == b && bytesA == "000aff" && bytesB == bytesA
+        _ -> False)
+  , ("auto-corpus-parent-ghost-evidence-remains-distinct", ghostEvidence (set "parent" (JStr "B") field)
+      (fieldExpected {identParent = Just "B"}))
+  , ("auto-corpus-ordinal-ghost-evidence-remains-distinct", ghostEvidence (set "ord" (JNum "1") field)
+      (fieldExpected {identOrdinal = Just 1}))
+  , ("auto-corpus-namespace-ghost-evidence-remains-distinct", ghostEvidence (dropKey "parent" (set "ns" (JStr "v") field))
+      (fieldExpected {identNamespace = "v", identParent = Nothing}))
+  , ("auto-corpus-foreign-unit-field-is-preserved-not-resolved", ghostEvidence
+      (set "unit" (JStr "other-unit") field) (fieldExpected {identUnit = Just "other-unit"}))
+  , ("auto-corpus-real-FD-identity-is-not-a-full-document", isLeft (readAstDoc (autoPartialDocument [fdField])))
+  , ("auto-corpus-complete-FD-envelope-keeps-exact-identity", topIdentityEvidence
+      (set "module" (obj [("unit", JStr "ghc-internal"), ("name", JStr "GHC.Internal.IO.FD")])
+        (completeIdentityDocument [identityTopItem fdField])) == Right
+          [(AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.IO.FD") "f" "fdFD" (Just "FD") Nothing,
+            Just False, [AstRep "lifted"])] )
+  , ("auto-corpus-flat-partial-items-refused-in-complete-envelope", isLeft (readAstDoc
+      (set "bindings" (JArr [obj [("binder", obj [("id", value)]), ("rhs", obj [])]]) (document litExpr))))
+  , ("auto-corpus-missing-reps-exported-not-defaulted", isLeft (readAstDoc
+      (set "bindings" (JArr [obj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr
+        [obj [("binder", obj [("id", value)]), ("rhs", closure)]])]]) (document litExpr))))
+  ]
+  ++ [("auto-corpus-partial-document-refused-" ++ name, isLeft (readAstDoc (autoPartialDocument ids)))
+     | (name, ids) <- [("ordinary", [value]), ("fields", [field, otherParent]),
+        ("duplicate", [field, field]), ("ordinal-ghost", [set "ord" (JNum "1") field])]]
+  ++ [("auto-corpus-namespace-kept-" ++ ns, topIdentityEvidence
+      (completeIdentityDocument [identityTopItem (set "ns" (JStr ns) value)]) == Right
+        [(valueExpected {identNamespace = ns}, Just False, [AstRep "lifted"])]) | ns <- ["d", "t", "tv"]]
+  ++ [("auto-corpus-field-identity-refused-" ++ name, isLeft (readAstDoc
+      (completeIdentityDocument [identityTopItem invalid])))
+     | (name, invalid) <- [("missing-parent", dropKey "parent" field), ("null-parent", set "parent" JNull field)
+        , ("numeric-parent", set "parent" (JNum "0") field), ("parent-on-value", set "parent" (JStr "A") value)
+        , ("missing-module", dropKey "module" field), ("unknown-key", set "extra" JNull field)
+        , ("duplicate-parent", case field of JObj fields -> JObj (("parent", JStr "A") : fields); _ -> field)]]
+  ++ [("auto-corpus-field-ordinal-refused-" ++ name, isLeft (readAstDoc
+      (completeIdentityDocument [identityTopItem (set "ord" ordinal field)])))
+     | (name, ordinal) <- [("string", JStr "0"), ("null", JNull), ("negative", JNum "-1")
+        , ("leading-zero", JNum "01"), ("positive-sign", JNum "+0"), ("over-bound", JNum "2147483648")
+        , ("non-ASCII", JNum "٠")]]
+  where
+    value = autoValueIdentity "first worker with spaces" Nothing
+    field = autoFieldIdentity "shared" "A" (Just "0")
+    otherParent = set "parent" (JStr "B") field
+    valueExpected = AstIdent BindingEntity (Just "main") (Just "Main") "v" "first worker with spaces" Nothing Nothing
+    fieldExpected = AstIdent BindingEntity (Just "main") (Just "Main") "f" "shared" (Just "A") (Just 0)
+    mixed = completeIdentityDocument (map identityTopItem [value, field, otherParent])
+    stringID = autoValueIdentity "second\"\\worker" (Just "0")
+    stringExpected = AstIdent BindingEntity (Just "main") (Just "Main") "v" "second\"\\worker" Nothing (Just 0)
+    stringItem = obj [("kind", JStr "string"), ("bytes", JStr "000aff")
+      , ("binder", set "reps" (texts ["addr"]) (set "exported" (JBool True) (binder True stringID)))]
+    -- Copied identity only, from NativePlanAutoCheck.fdField's documented
+    -- pinned GHC.Internal.IO.FD document; no complete-program provenance claim.
+    fdField = obj [("entity", JStr "binding"), ("unit", JStr "ghc-internal")
+      , ("module", JStr "GHC.Internal.IO.FD"), ("name", JStr "fdFD"), ("ns", JStr "f"), ("parent", JStr "FD")]
+    ghostEvidence ghost expected = case readAstDoc (completeIdentityDocument
+      [set "binds" (JArr [set "rhs" (set "body" (obj [("e", JStr "app"), ("fun", ghost), ("args", JArr [])]) closure)
+        (set "binder" (set "reps" (texts ["lifted"]) (binder True field)) binding)]) (identityTopItem field)]) of
+        Right AstDoc {astItems = [AstBindGroup _ [AstBind top AstClosure {closureBody = AstApp target []}]]} ->
+          binderIdent top == fieldExpected && target == expected && target /= binderIdent top
+        _ -> False
+    -- astHeader intentionally retains raw object order. Reverse only modeled
+    -- payloads here, so the claim is identity equivalence, not header sorting.
+    reverseModeledKeys (JObj fields) = JObj
+      [(key, if key `elem` ["bindings", "constructors", "tycons", "externals"]
+        then reverseIdentityKeys value0 else value0) | (key, value0) <- fields]
+    reverseModeledKeys value0 = value0
 
 main :: IO ()
 main = do
