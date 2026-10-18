@@ -63,7 +63,7 @@ tail App; the source shape above is currently a bet, not evidence. Link
 references keep the callee and dispatcher live extents and the
 async/explicit-stack path intact.
 
-## Concrete contract delta (proposal, reviewable — not frozen)
+## Concrete contract delta (adopted SOURCE contract)
 
 New gate `native-plan-v1.5` (`Plan.GATE_V15` alongside `GATE_V14` in
 `PlanBridge`); same plan schema, profile, and existing top keys.
@@ -97,8 +97,17 @@ Haskell surface (in `PlanModel`, following `OI2L` style; no module cycle
   `Refusal`. Binds BOTH the method row (converted to `MethodRef`) and
   the class row (`targetClasses`) by exact full identity from the SAME
   verified record. Anything less than exact match refuses.
-- The SourceToJar/Route callback is `Ident -> Either String
-  TargetBinding`, keeping the Auto→Route→projector→Auto edge acyclic.
+- The SourceToJar/Route callback is `AstIdent -> Either String
+  TargetBinding` — the SAME `AstIdent` type the lookup takes, so no
+  conversion or reconstruction is needed — keeping the
+  Auto→Route→projector→Auto edge acyclic.
+- Family projector API:
+  `projectIntTailCallPlan :: WantedWorker -> MethodSpec -> String ->
+  String -> (AstIdent -> Either String TargetBinding) -> AstDoc ->
+  Either String Plan`.
+- Additive `classifyWorkerDocWithTargets` threads this callback plus the
+  SAME admitted Ast and raw document; legacy `classifyWorkerDoc` is
+  preserved unchanged.
 
 Wire `target.identity` key rules (enforced at decode, no generic
 receiver/field/index strings taken from the plan):
