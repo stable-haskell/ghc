@@ -12,6 +12,7 @@ module NativePlanAuto
   , RecordError (..), KeepReason (..), RefuseReason (..), AutoDecision (..)
   , decodeTargetRecord, decideAuto, decideAutoDoc
   , lookupTargetBinding
+  , PairAutoDecision (..), decideAutoPairDoc
   ) where
 
 import Control.Monad (unless)
@@ -20,6 +21,7 @@ import qualified Jstg.Ast as Ast
 import Jstg.Gate (Ident (..), readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..))
+import PlanCollection (PlanPair, makePlanPair)
 import PlanModel
 import PlanRoute (LaneVerdict (..))
 
@@ -42,6 +44,10 @@ data RefuseReason
 
 data AutoDecision
   = KeepOrdinary KeepReason | RecompileOne WorkerIdent Plan | RefuseAuto RefuseReason
+  deriving (Eq, Show)
+
+-- | Opt-in collection decision. ExistingAuto retains the old decision exactly.
+data PairAutoDecision = ExistingAuto AutoDecision | RecompilePair PlanPair
   deriving (Eq, Show)
 
 -- Constructors stay private: callers cannot bypass strict record decoding.
@@ -339,6 +345,42 @@ decideAuto expected doc record classified =
 decideAutoDoc :: ExpectedBindings -> Ast.AstDoc -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
 decideAutoDoc expected ast record classified =
   decideFromIdentities expected (docIdentities expected ast) record classified
+
+-- | Reuse the complete old reconciliation ONCE before considering the exact
+-- two-member profile. Constructor failures mean outside that profile, never a
+-- diagnostic-based fallback after selection. Invalid old tuples still refuse.
+decideAutoPairDoc :: ExpectedBindings -> Ast.AstDoc -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> PairAutoDecision
+decideAutoPairDoc expected ast record classified =
+  case decideAutoDoc expected ast record classified of
+    old@(KeepOrdinary (MultipleEligible [_, _])) ->
+      case [(ident, plan) | (ident, _, UniqueAdmitted plan) <- classified] of
+        [(first, firstPlan), (second, secondPlan)]
+          | projectionUnique first && projectionUnique second
+          , Just firstClass <- recordedClass first
+          , Just secondClass <- recordedClass second
+          , firstClass == secondClass ->
+              case makePlanPair [firstPlan, secondPlan] of
+                Right pair -> RecompilePair pair
+                Left _ -> ExistingAuto old
+        _ -> ExistingAuto old
+    old -> ExistingAuto old
+  where
+    -- Full Ident equality retains optional ordinal presence in this lookup.
+    recordedClass ident = case [entry | (key, entry) <- targetClasses record, key == ident] of
+      [entry] -> Just entry
+      _ -> Nothing
+    -- Reconciliation has already validated every complete document identity.
+    -- Count all top bindings with this four-field projection, including ones
+    -- without rows. Optional ordinals must never alias the Plan worker key.
+    projectionUnique ident = length
+      [() | binder <- concatMap topBinders (Ast.astItems ast),
+        let key = Ast.binderIdent binder,
+        Ast.identUnit key == identUnit ident,
+        Ast.identModule key == identModule ident,
+        Just (Ast.identName key) == identName ident,
+        Just (Ast.identNamespace key) == identNs ident] == 1
+    topBinders (Ast.AstBindGroup _ binds) = [binder | Ast.AstBind binder _ <- binds]
+    topBinders (Ast.AstString binder _) = [binder]
 
 decideFromIdentities :: ExpectedBindings -> Either RecordError [BindingIdentity] -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
 decideFromIdentities expected identitiesResult (TargetRecord recorded budget rows) classified =
