@@ -579,3 +579,20 @@ literal shifts:45 full-width/47 narrow-input ops. popCnt64# takes word64
 and returns word; all other rows take/return word. Every result bit is defined.
 Original programs print FULL counts without observer/output masks. SWAR uses
 actual modulo64 multiplication; this is feature lowering, not a measured speedup.
+
+## Word trailing-zero native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-ctz-check-build native-word-ctz-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-ctz-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-ctz-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Five original rows use existing v1.2 LONG arithmetic:53 full-width/55 narrow
+ops. ctz64# takes word64 and returns word; other rows take/return word.
+Zero LOW-N input, including high-only narrow inputs, returns N. The narrow
+mask follows (~x)&(x-1); all result bits are defined, with no observer mask.
+An independent oracle scans original low bits. No new ABI or performance claim.
