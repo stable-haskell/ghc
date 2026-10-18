@@ -93,8 +93,10 @@ class AdapterTest(unittest.TestCase):
     def invoke(self, args, env=None):
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr), \
-                mock.patch.object(os, 'execve') as execute:
+                mock.patch.object(os, 'execve') as execute, \
+                mock.patch.object(adapter, 'restore_python_signals') as restore:
             rc = adapter.main(args, self.env if env is None else env)
+        restore.assert_not_called()  # every invocation here is a query or refusal
         return rc, stdout.getvalue(), stderr.getvalue(), execute
 
     def namespace(self):
@@ -231,9 +233,14 @@ class AdapterTest(unittest.TestCase):
                    GHC_JVM_HOME='/ambient')
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr), \
+                mock.patch.object(adapter, 'restore_python_signals') as restore, \
                 mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
+            ordered = mock.Mock()
+            ordered.attach_mock(restore, 'restore')
+            ordered.attach_mock(execute, 'execute')
             with self.assertRaises(Executed):
                 adapter.main(['-o', 'cgrun003', 'cgrun003.hs', '-O0'], env)
+        self.assertEqual([call[0] for call in ordered.mock_calls], ['restore', 'execute'])
         argv, child_env = execute.call_args.args[1:]
         self.assertEqual(execute.call_args.args[0], '/usr/bin/sandbox-exec')
         self.assertEqual(argv, ['/usr/bin/sandbox-exec', '-f', str(self.profile),
@@ -248,8 +255,26 @@ class AdapterTest(unittest.TestCase):
             self.assertNotIn(key, child_env)
 
     def test_exec_error_is_refusal_not_success(self):
-        with redirect_stderr(io.StringIO()), mock.patch.object(os, 'execve', side_effect=OSError('exec refused')):
+        with redirect_stderr(io.StringIO()), mock.patch.object(adapter, 'restore_python_signals'), \
+                mock.patch.object(os, 'execve', side_effect=OSError('exec refused')):
             self.assertEqual(adapter.main(['-o', 'prog', 'Main.hs'], self.env), 2)
+
+    def test_restore_only_python_ignored_signal_cases_without_real_signal_changes(self):
+        with mock.patch.object(adapter.signal, 'SIGXFZ', 10001, create=True), \
+                mock.patch.object(adapter.signal, 'getsignal', return_value=adapter.signal.SIG_IGN), \
+                mock.patch.object(adapter.signal, 'signal') as reset:
+            adapter.restore_python_signals()
+            self.assertEqual(reset.call_args_list, [
+                mock.call(getattr(adapter.signal, name), adapter.signal.SIG_DFL)
+                for name in ('SIGPIPE', 'SIGXFZ', 'SIGXFSZ')])
+
+    def test_restore_preserves_default_and_caller_custom_handlers(self):
+        for handler in (adapter.signal.SIG_DFL, lambda signum, frame: None):
+            with self.subTest(handler=handler), \
+                    mock.patch.object(adapter.signal, 'getsignal', return_value=handler), \
+                    mock.patch.object(adapter.signal, 'signal') as reset:
+                adapter.restore_python_signals()
+                reset.assert_not_called()
 
     def test_registry_credentials_and_case_insensitive_vm_loader_injection_are_removed(self):
         target = adapter.load_target(self.env)

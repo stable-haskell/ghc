@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -216,6 +217,14 @@ def compiler_environment(environ: Mapping[str, str], target: InstalledTarget) ->
     return result
 
 
+def restore_python_signals() -> None:
+    """Only subprocess restore_signals cases; preserve caller-custom handlers."""
+    for name in ('SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):
+        number = getattr(signal, name, None)
+        if number is not None and signal.getsignal(number) == signal.SIG_IGN:
+            signal.signal(number, signal.SIG_DFL)
+
+
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     env = dict(os.environ if environ is None else environ)
@@ -233,8 +242,10 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # Existence is not profile admission. Root binds profile bytes and the
         # owned test root before launch. Exec preserves stdin/stdout/stderr,
         # exit and signal behavior; upstream timeout + outer guard own cleanup.
+        clean = compiler_environment(env, target)
+        restore_python_signals()
         os.execve(SANDBOX, [SANDBOX, '-f', str(profile), str(target.compiler), *forwarded],
-                  compiler_environment(env, target))
+                  clean)
         raise AdapterError('exec unexpectedly returned')
     except (AdapterError, OSError, UnicodeError, json.JSONDecodeError, RecursionError) as error:
         print(f'ghc-testsuite compiler adapter: {error}', file=sys.stderr)
