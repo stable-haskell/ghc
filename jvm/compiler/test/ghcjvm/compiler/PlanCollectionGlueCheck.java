@@ -58,7 +58,7 @@ import java.util.TreeMap;
 public final class PlanCollectionGlueCheck {
   private PlanCollectionGlueCheck() {}
 
-  private static final int DECLARED = 67;
+  private static final int DECLARED = 70;
   private static final String SOURCE = "a".repeat(64); // Component assertion, not source provenance.
   private static final String OWNER = "hs/main/Main";
   private static final String WRONG_SECOND = "method plan targets b9 but the admitted binding resolves to b1";
@@ -175,6 +175,72 @@ public final class PlanCollectionGlueCheck {
     // Literal filename independently checks the bridge's path convention.
     Files.write(dir.resolve("Main.plans.json"), wire);
     return new Fixture(path, bytes, Reader.read(bytes), first, last, wire);
+  }
+
+  private enum ProjectionCase { STRING_SHADOW, CLOSURE_SHADOW, UNRELATED_STRING }
+
+  /** Real Reader input: original selected ord ABSENT, distinct shadow ord0. */
+  private static Fixture projectionFixture(Path root, String name, ProjectionCase kind) throws Exception {
+    Map<String, Object> top = new TreeMap<>(Json.obj(Json.parse(document(true)), "test document"));
+    List<Object> groups = new ArrayList<>(Json.arr(top.get("bindings"), "test bindings"));
+    Map<String, Object> group = Json.obj(groups.get(0), "first group");
+    Map<String, Object> firstBind = new TreeMap<>(Json.obj(Json.arr(group.get("binds"), "first binds").get(0), "first bind"));
+    Map<String, Object> binder = new TreeMap<>(Json.obj(firstBind.get("binder"), "first binder"));
+    Map<String, Object> id = new TreeMap<>(Json.obj(binder.get("id"), "first id"));
+    id.remove("ord");
+    binder.put("id", id);
+    firstBind.put("binder", binder);
+    groups.set(0, Map.of("binds", List.of(firstBind), "kind", "bind", "rec", false));
+    Map<String, Object> shadow = new TreeMap<>(id);
+    shadow.put("ord", 0);
+    if (kind == ProjectionCase.UNRELATED_STRING) shadow.put("name", "unrelatedText");
+    if (kind == ProjectionCase.CLOSURE_SHADOW) {
+      Map<String, Object> closure = new TreeMap<>(firstBind);
+      closure.put("binder", Map.of("exported", false, "id", shadow, "reps", List.of("lifted")));
+      groups.add(Map.of("binds", List.of(closure), "kind", "bind", "rec", false));
+    } else {
+      groups.add(Map.of("binder", Map.of("exported", false, "id", shadow, "reps", List.of("addr")),
+          "bytes", "61", "kind", "string"));
+    }
+    top.put("bindings", groups);
+    byte[] bytes = utf8(Json.render(top));
+    Doc doc = Reader.read(bytes); // Must succeed BEFORE the expected bridge refusal.
+    BindGroup primary = (BindGroup) doc.bindings().get(0);
+    Jstg.Ident selected = primary.binds().get(0).binder().id();
+    Item lastItem = doc.bindings().get(2);
+    Jstg.Ident recordedShadow = switch (lastItem) {
+      case BindGroup closure -> closure.binds().get(0).binder().id();
+      case Jstg.StringItem string -> string.binder().id();
+    };
+    boolean sameProjection = selected.unit().equals(recordedShadow.unit())
+        && selected.module().equals(recordedShadow.module()) && selected.name().equals(recordedShadow.name())
+        && selected.ns().equals(recordedShadow.ns());
+    if (selected.ord() != -1 || recordedShadow.ord() != 0 || selected.key().equals(recordedShadow.key())
+        || sameProjection != (kind != ProjectionCase.UNRELATED_STRING)) {
+      throw new AssertionError("invalid absent-versus-zero projection fixture");
+    }
+    Path dir = Files.createDirectory(root.resolve(name));
+    Path path = dir.resolve("Main.jstg.json");
+    String first = plan(sha(bytes), "rawAdd", "b0", "ladd");
+    String second = plan(sha(bytes), "rawSub", "b1", "lsub");
+    byte[] wire = utf8(Json.render(Map.of("method_plan_collection_schema", 1, "plans", List.of(first, second))));
+    Files.write(path, bytes);
+    Files.write(dir.resolve("Main.plans.json"), wire);
+    return new Fixture(path, bytes, doc, first, second, wire);
+  }
+
+  private static void projectionChecks(Path root) throws Exception {
+    Fixture string = projectionFixture(root, "ordinal string shadow", ProjectionCase.STRING_SHADOW);
+    check("unreferenced StringItem ord0 shadows selected absent ordinal", refuses(
+        () -> PlanCollectionBridge.select(string.path(), string.bytes()), "ambiguous projection across all top-level binders"));
+    Fixture closure = projectionFixture(root, "ordinal closure shadow", ProjectionCase.CLOSURE_SHADOW);
+    check("two closure projections retain legacy ambiguity refusal", refuses(
+        () -> PlanCollectionBridge.select(closure.path(), closure.bytes()), "ambiguous binding main:Main:rawAdd:v"));
+    Fixture unrelated = projectionFixture(root, "unrelated string binder", ProjectionCase.UNRELATED_STRING);
+    PlanCollectionBridge.Selected selection = PlanCollectionBridge.select(unrelated.path(), unrelated.bytes());
+    check("unrelated StringItem permits both original selections", selection != null && selection.members().size() == 2
+        && selection.members().get(0).plan().worker().name().equals("rawAdd")
+        && selection.members().get(1).plan().worker().name().equals("rawSub"));
   }
 
   private record Context(Admission admission, Doc doc, Map<String, Verdict> verdicts) {}
@@ -399,6 +465,7 @@ public final class PlanCollectionGlueCheck {
     check("fresh retry independently consumes both for receipt", Arrays.equals(receipts, retry.planCollectionReceipt(rebuilt)) && retry.planReceipt(rebuilt) == null);
     dualSidecars(good);
     mainRefusals(root, wrong);
+    projectionChecks(root);
   }
 
   private static void removeOwned(Path root) throws Exception {
