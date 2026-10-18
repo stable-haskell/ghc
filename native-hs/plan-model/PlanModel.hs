@@ -225,12 +225,16 @@ planGateV15 :: String
 planGateV15 = "native-plan-v1.5"
 
 -- | Proposed v1.6 FP comparison seam (frozen typed contract Goal29):
--- the v1.5 grammar plus four fixed typed comparison ops @fcmpg@,
+-- the v1.4 grammar plus four fixed typed comparison ops @fcmpg@,
 -- @fcmpl@, @dcmpg@, @dcmpl@, each popping two same-lane stack values
 -- (@F,F@ or @D,D@) and pushing one @I@ strand value (NaN strands to
--- +1 under @g@, to -1 under @l@). Older constants and every older
--- equation stay byte-identical; older readers refuse v1.6 plans, new
--- readers accept all six dialects.
+-- +1 under @g@, to -1 under @l@). Int results return through the
+-- established w0 word-bank store as LONG 0\/1 branch constants (the
+-- Int-predicate convention), keeping @ldc_int 2, ireturn@ and every
+-- template fixed. Tail-transfer ops stay v1.5-only: v1.6 is a closed
+-- comparison dialect, not a v1.5 superset. Older constants and every
+-- older equation stay byte-identical; older readers refuse v1.6
+-- plans.
 planGateV16 :: String
 planGateV16 = "native-plan-v1.6"
 
@@ -930,6 +934,7 @@ checkTop p = do
 -- explicitly on every earlier gate the same way.
 gateVocabulary :: String -> [Op] -> Either String ()
 gateVocabulary gate ops
+  | gate == planGateV16 && any isTailOp ops = Left "tail ops require gate native-plan-v1.5"
   | gate == planGateV16 = Right ()
   | gate == planGateV15 = mapM_ admitV15 ops
   | gate == planGateV14 && any isCmpOp ops = Left "comparison op requires gate native-plan-v1.6"
@@ -946,6 +951,9 @@ gateVocabulary gate ops
       Just _ -> True
       Nothing -> False
     isCmpOp op = case cmpOpName op of
+      Just _ -> True
+      Nothing -> False
+    isTailOp op = case tailOpName op of
       Just _ -> True
       Nothing -> False
     isTailOp op = case tailOpName op of
@@ -1222,14 +1230,14 @@ checkShifts gate code = go (zip ([0 ..] :: [Int]) code)
         (OLLoad _ : _, shift : _)
           | shift == OLShl || shift == OLShr || shift == OLUShr -> Right ()
         (OLLoad _ : _, OIntBitsToFloat : _)
-          | gate == planGateV14 || gate == planGateV15 -> Right ()
-        _ | gate == planGateV14 || gate == planGateV15 ->
+          | gate == planGateV14 || gate == planGateV15 || gate == planGateV16 -> Right ()
+        _ | gate == planGateV14 || gate == planGateV15 || gate == planGateV16 ->
           Left "l2i outside the adjacent lload/l2i/shift or lload/l2i/int_bits_to_float template"
         _ -> Left "l2i outside the adjacent lload/l2i/shift template"
     requireFloatReturn idx =
       case drop (idx - 1) code of
         (OFloatToRawIntBits : OI2L : OLdcLong 4294967295 : OLAnd : OLStore _ : _)
-          | gate == planGateV14 || gate == planGateV15 -> Right ()
+          | gate == planGateV14 || gate == planGateV15 || gate == planGateV16 -> Right ()
         _ -> Left "i2l outside the adjacent float_to_raw_int_bits/i2l/ldc_long 4294967295/land/lstore template"
 
 -- | Every @getfield@ sits in a canonical bank template and every

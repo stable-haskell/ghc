@@ -702,18 +702,22 @@ checkGateV14 old = fmap sum (mapM check vectors)
 -- | Proposed v1.6 FP comparison gate (frozen typed contract Goal29).
 -- Raw/codec and gate-vocabulary controls only; the four strand ops
 -- carry no lowering, writer, or fixture evidence in this slice.
+-- Refusal carriers hold the single op alone, so old-gate diagnostics
+-- name the op itself rather than a prelude load. Valid carriers use
+-- the Int-predicate return convention: cascade arms store LONG 0/1 to
+-- slot 6 through the canonical w0 bank write, ending
+-- @ldc_int 2, ireturn@; multi-test cascades recompute per arm.
 checkGateV16 :: Plan -> IO Int
 checkGateV16 old = fmap sum (mapM check vectors)
   where
     withGate gate p = p {pAdmission = (pAdmission p) {aGate = gate}}
-    slots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+    slots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
     readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
     prefix = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4
+    suffix = [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
     floatLoad slot = [OLLoad slot, OL2I, OIntBitsToFloat]
     doubleLoad slot = [OLLoad slot, OLongBitsToDouble]
-    floatBody op = floatLoad 2 ++ floatLoad 4 ++ [op, OIReturn]
-    doubleBody op = doubleLoad 2 ++ doubleLoad 4 ++ [op, OIReturn]
-    make body = (withGate planGateV16 old) {pSlots = slots, pCode = prefix ++ body}
+    make body = (withGate planGateV16 old) {pSlots = slots, pCode = prefix ++ body ++ suffix}
     raw p = parseJson (encodePlan p) >>= decodePlan
     bare name = "{\"op\":\"" ++ name ++ "\"}"
     rawMutation p needle replacement = case replaceOnce needle replacement (encodePlan p) of
@@ -721,20 +725,22 @@ checkGateV16 old = fmap sum (mapM check vectors)
       Just text -> isLeft (parseJson text >>= decodePlan)
     refused body = isLeft (validatePlan (make body))
     accepted p = isRight (validatePlan p)
-    cmpOps =
-      [ (OFCmpG, "fcmpg", floatBody), (OFCmpL, "fcmpl", floatBody)
-      , (ODCmpG, "dcmpg", doubleBody), (ODCmpL, "dcmpl", doubleBody)
-      ]
+    cmpOps = [OFCmpG, OFCmpL, ODCmpG, ODCmpL]
+    opName OFCmpG = "fcmpg"
+    opName OFCmpL = "fcmpl"
+    opName ODCmpG = "dcmpg"
+    opName ODCmpL = "dcmpl"
+    opName _ = "not-a-cmp-op"
     oldGates = [planGate, planGateV11, planGateV12, planGateV13, planGateV14, planGateV15]
-    perOp (op, name, body) =
-      let carrier = make (body op)
+    perOp op =
+      let name = opName op
+          carrier = make [op]
           encoded = bare name `isInfixOf` encodePlan carrier
       in [ ("v16-bare-codec-" ++ name, encoded && raw carrier == Right carrier)
          , ("v16-extra-operand-" ++ name,
              rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"slot\":2}"))
          , ("v16-duplicate-key-" ++ name,
              rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"op\":\"" ++ name ++ "\"}"))
-         , ("v16-valid-" ++ name, accepted carrier)
          ] ++ concat
            [ [ (gate ++ "-raw-refuses-" ++ name,
                  raw (withGate gate carrier) == Left ("unknown op: " ++ name))
@@ -743,15 +749,71 @@ checkGateV16 old = fmap sum (mapM check vectors)
              ] | gate <- oldGates ]
            ++ [("unknown-raw-refuses-" ++ name,
                  raw (withGate "native-plan-future" carrier) == Left ("unknown op: " ++ name))]
-    badStacks =
-      [ ("fcmpg-double-loads", refused (doubleLoad 2 ++ doubleLoad 4 ++ [OFCmpG, OIReturn]))
-      , ("fcmpl-long-loads", refused ([OLLoad 2, OLLoad 4] ++ [OFCmpL, OIReturn]))
-      , ("dcmpg-float-loads", refused (floatLoad 2 ++ floatLoad 4 ++ [ODCmpG, OIReturn]))
-      , ("dcmpl-single-value", refused (floatLoad 2 ++ [ODCmpL, OIReturn]))
-      , ("fcmpg-no-values", refused [OFCmpG, OIReturn])
+    floatLt = floatLoad 2 ++ floatLoad 4
+      ++ [ OFCmpG, OIflt "lt_t", OLdcLong 0, OLStore 6, OGoto "lt_j"
+         , OLabel "lt_t" [0, 1, 2, 4], OLdcLong 1, OLStore 6
+         , OLabel "lt_j" [0, 1, 2, 4, 6] ]
+    floatLe = floatLoad 2 ++ floatLoad 4 ++ [OFCmpG, OIflt "le_n"]
+      ++ floatLoad 2 ++ floatLoad 4 ++ [OFCmpG, OIfeq "le_z"]
+      ++ [ OLdcLong 0, OLStore 6, OGoto "le_j"
+         , OLabel "le_n" [0, 1, 2, 4], OLdcLong 1, OLStore 6, OGoto "le_j"
+         , OLabel "le_z" [0, 1, 2, 4], OLdcLong 1, OLStore 6
+         , OLabel "le_j" [0, 1, 2, 4, 6] ]
+    floatEq = floatLoad 2 ++ floatLoad 4
+      ++ [ OFCmpG, OIfeq "eq_t", OLdcLong 0, OLStore 6, OGoto "eq_j"
+         , OLabel "eq_t" [0, 1, 2, 4], OLdcLong 1, OLStore 6
+         , OLabel "eq_j" [0, 1, 2, 4, 6] ]
+    doubleNe = doubleLoad 2 ++ doubleLoad 4
+      ++ [ ODCmpG, OIfeq "ne_t", OLdcLong 1, OLStore 6, OGoto "ne_j"
+         , OLabel "ne_t" [0, 1, 2, 4], OLdcLong 0, OLStore 6
+         , OLabel "ne_j" [0, 1, 2, 4, 6] ]
+    doubleGe = doubleLoad 2 ++ doubleLoad 4
+      ++ [ ODCmpL, OIflt "ge_t", OLdcLong 1, OLStore 6, OGoto "ge_j"
+         , OLabel "ge_t" [0, 1, 2, 4], OLdcLong 0, OLStore 6
+         , OLabel "ge_j" [0, 1, 2, 4, 6] ]
+    doubleGt = doubleLoad 2 ++ doubleLoad 4 ++ [ODCmpL, OIflt "gt_n"]
+      ++ doubleLoad 2 ++ doubleLoad 4 ++ [ODCmpL, OIfeq "gt_z"]
+      ++ [ OLdcLong 1, OLStore 6, OGoto "gt_j"
+         , OLabel "gt_n" [0, 1, 2, 4], OLdcLong 0, OLStore 6, OGoto "gt_j"
+         , OLabel "gt_z" [0, 1, 2, 4], OLdcLong 0, OLStore 6
+         , OLabel "gt_j" [0, 1, 2, 4, 6] ]
+    valids =
+      [ ("float-Lt", floatLt), ("float-Le", floatLe), ("float-Eq", floatEq)
+      , ("double-Ne", doubleNe), ("double-Ge", doubleGe), ("double-Gt", doubleGt)
       ]
+    ltArms t =
+      [ OIflt t, OLdcLong 0, OLStore 6, OGoto (t ++ "_j")
+      , OLabel t [0, 1, 2, 4], OLdcLong 1, OLStore 6
+      , OLabel (t ++ "_j") [0, 1, 2, 4, 6] ]
+    badStacks =
+      [ ("fcmpg-double-loads", doubleLoad 2 ++ doubleLoad 4 ++ [OFCmpG] ++ ltArms "x0")
+      , ("fcmpl-long-loads", [OLLoad 2, OLLoad 4, OFCmpL] ++ ltArms "x1")
+      , ("dcmpg-float-loads", floatLoad 2 ++ floatLoad 4 ++ [ODCmpG] ++ ltArms "x2")
+      , ("dcmpl-single-value", floatLoad 2 ++ [ODCmpL] ++ ltArms "x3")
+      , ("fcmpg-no-values", [OFCmpG] ++ ltArms "x4")
+      ]
+    tailWorker = WorkerIdent "main" "Main" "tailcaller" "v"
+    tailMethod = MethodRef "hs/main/Main" "b8"
+    tailOwner = mOwner tailMethod
+    tailTarget = TargetBinding "binding" "main" "Main" "callee" "v" Nothing Nothing
+      (MethodRef tailOwner "b9") (tailOwner ++ ".class")
+    tailPlan = (withGate planGateV16 old)
+      { pWorker = tailWorker
+      , pMethod = tailMethod
+      , pSlots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+      , pCode =
+          [ OLabel "entry" [0, 1]
+          , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
+          , OLLoad 2, OLdcLong 2, OLAdd, OLStore 4
+          , OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore
+          , OALoad 1, OALoad 0, OGetOwnInfo tailTarget, OPutNext, OLdcInt 0, OIReturn
+          ]
+      , pAdmission = (pAdmission old) {aWorker = tailWorker, aGate = planGateV16}
+      }
     vectors = concatMap perOp cmpOps
-      ++ [("v16-bad-stack-" ++ name, verdict) | (name, verdict) <- badStacks]
+      ++ [("v16-valid-" ++ name, accepted (make body)) | (name, body) <- valids]
+      ++ [("v16-bad-stack-" ++ name, verdict) | (name, verdict) <- map (\(n, b) -> (n, refused b)) badStacks]
+      ++ [("v16-tail-refuses", validatePlan tailPlan == Left "tail ops require gate native-plan-v1.5")]
       ++ [("v16-oldops-roundtrip", raw (withGate planGateV16 old) == Right (withGate planGateV16 old))]
     check (label, verdict) =
       if verdict
