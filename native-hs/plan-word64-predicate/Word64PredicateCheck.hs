@@ -177,7 +177,7 @@ negativeDocuments =
   , ("ambiguous top-level binding", JObj [("bindings", JArr
       [entry "ltWord64#" [var first, var second], entry "gtWord64#" [var first, var second]])])
   , ("nested binding cannot select", JObj [("bindings", JArr
-      [JObj [("body", entry "ltWord64#" [var first, var second]])]])])
+      [JObj [("body", entry "ltWord64#" [var first, var second])]])])
   , ("duplicate document key", duplicate "bindings" (JArr []) base)
   , ("duplicate binding rhs", alter bindingPath (duplicate "rhs" (JObj [])) base)
   , ("duplicate identity field", alter (operandPath ++ [Key "var"]) (duplicate "name" (JStr "x")) base)

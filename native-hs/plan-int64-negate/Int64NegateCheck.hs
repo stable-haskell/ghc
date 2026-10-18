@@ -145,9 +145,9 @@ positiveChecks =
   , ("encode decode validate", accepted base roundTrip)
   , ("key order is irrelevant", accepted (reverseObjects base) roundTrip)
   , ("bind group selection", accepted (JObj [("bindings", JArr
-      [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [entry operandVar]])]])]) roundTrip)
+      [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [entry operandVar])]])]) roundTrip)
   , ("literal bind group selection", accepted (JObj [("bindings", JArr
-      [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [entry (operandLit "4")]])]])]) roundTrip)
+      [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [entry (operandLit "4")])]])]) roundTrip)
   , ("consistent renamed local", accepted (changeLocal "name" (JStr "renamed")) roundTrip)
   , ("bounded local ordinal", accepted (changeLocal "ord" (JNum "2147483647")) roundTrip)
   , ("internal global ordinal selectable", accepted
