@@ -171,7 +171,8 @@ public final class PlanCollectionCheck {
     for (String hash : List.of(D, S)) {
       String changed = FIRST.replace(hash, "０".repeat(64));
       check("legacy Unicode hex witness", singleAccepts(changed));
-      check("collection hash spelling is ASCII", refuses(wrapper(changed, SECOND)));
+      check("collection hash spelling is ASCII",
+          refuses(wrapper(changed, SECOND.replace(hash, "０".repeat(64)))));
     }
   }
 
