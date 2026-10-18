@@ -1,0 +1,133 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | The separate Goal0029 unary FP source family, using existing v1.1
+-- LONG bit operations. ADR0028's addition projectors stay unchanged.
+--
+-- Caller prerequisites: the SAME bounded, fully validated typed document,
+-- jvm64 profile, original document/source hashes and compiler-recorded target.
+-- Hashes are assertions, not source proofs. Exactly one closed reentrant
+-- unary Float#/Double# worker is admitted; the original direct absolute value and
+-- complete formal identity must match. No FP conversion or Java call occurs.
+--
+-- Sign clearing gives exact non-NaN magnitude bits, including +0 from both
+-- zero signs. NaNs remain NaNs; raw fabs/bitcast NaN sign/payload/signaling
+-- compositions are NOT qualified. Fresh capture/native/JAR evidence is owed.
+module FpAbs (projectFpAbsPlan) where
+
+import Control.Monad (unless)
+import Jstg.Ast
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
+import PlanLower (emitAdmissionV11)
+import PlanModel
+
+boundedName :: String -> Bool
+boundedName [] = False
+boundedName value = length (take 1048577 value) <= 1048576
+
+ordinal :: Maybe Integer -> Bool
+ordinal Nothing = True
+ordinal (Just n) = n >= 0 && n <= 2147483647
+
+valueIdentity :: Bool -> AstIdent -> Either String ()
+valueIdentity top ident = do
+  unless (identEntity ident == BindingEntity && identNamespace ident == "v"
+      && identParent ident == Nothing && boundedName (identName ident)
+      && ordinal (identOrdinal ident)) (Left "invalid complete value identity")
+  if top
+    then case (identUnit ident, identModule ident) of
+      (Just unit, Just modul) | boundedName unit && boundedName modul -> Right ()
+      _ -> Left "top identity must be fully qualified"
+    else unless (identUnit ident == Nothing && identModule ident == Nothing
+        && identOrdinal ident /= Nothing) (Left "formal must be an ordinal-bearing local")
+
+-- Scan the complete bounded top list, including strings, before selecting.
+-- Do not accept a prefix, erase an ordinal, or hide an ambiguous short key.
+selectWorker :: WantedWorker -> AstDoc -> Either String (AstBinder, AstRhs)
+selectWorker wanted doc = do
+  (_, found) <- items 65537 Nothing (astItems doc)
+  maybe (Left "wanted worker is absent") Right found
+  where
+    matches binder = let ident = binderIdent binder in
+      identUnit ident == Just (wwUnit wanted) && identModule ident == Just (wwModule wanted)
+      && identName ident == wwName wanted && identNamespace ident == wwNs wanted
+    add found binder rhs
+      | not (matches binder) = Right found
+      | otherwise = case (found, rhs) of
+          (Nothing, Just body) -> Right (Just (binder, body))
+          (Nothing, Nothing) -> Left "wanted worker is a string"
+          _ -> Left "wanted qualified worker is ambiguous"
+    items :: Int -> Maybe (AstBinder, AstRhs) -> [AstItem]
+      -> Either String (Int, Maybe (AstBinder, AstRhs))
+    items fuel found [] = Right (fuel, found)
+    items fuel found (item : rest)
+      | fuel <= 0 = Left "typed selection bound exceeded"
+      | otherwise = do
+          (remaining, selected) <- case item of
+            AstString binder _ -> do
+              chosen <- add found binder Nothing
+              Right (fuel - 1, chosen)
+            AstBindGroup recursive binds -> do
+              case (recursive, binds) of
+                (_, []) -> Left "empty top binding group"
+                (False, [_]) -> Right ()
+                (False, _) -> Left "nonrecursive group must be a singleton"
+                (True, _) -> Right ()
+              bindings (fuel - 1) found binds
+          items remaining selected rest
+    bindings :: Int -> Maybe (AstBinder, AstRhs) -> [AstBind]
+      -> Either String (Int, Maybe (AstBinder, AstRhs))
+    bindings fuel found [] = Right (fuel, found)
+    bindings fuel found (AstBind binder rhs : rest)
+      | fuel <= 0 = Left "typed selection bound exceeded"
+      | otherwise = do
+          chosen <- add found binder (Just rhs)
+          bindings (fuel - 1) chosen rest
+
+canonicalMethod :: String -> Bool
+canonicalMethod ('b' : digits) = not (null digits)
+  && length (take 11 digits) <= 10 && all (\c -> c >= '0' && c <= '9') digits
+  && (digits == "0" || take 1 digits /= "0")
+  && (length digits < 10 || digits <= "2147483647")
+canonicalMethod _ = False
+
+-- | One original unary Float#/Double# absolute value, fixed word-bank transport.
+-- MethodSpec keeps the established shared route signature; X0/Y1 is checked
+-- even though no second argument bank is read.
+projectFpAbsPlan
+  :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
+projectFpAbsPlan wanted method docHash sourceHash doc = do
+  let worker = WorkerIdent (wwUnit wanted) (wwModule wanted) (wwName wanted) (wwNs wanted)
+  admission <- emitAdmissionV11 worker docHash sourceHash
+  unless (wwNs wanted == "v") (Left "wanted namespace must be v")
+  unless (astVersion doc == "2.2-draft" && astUnit doc == wwUnit wanted
+      && astModule doc == wwModule wanted) (Left "document identity/version differs")
+  unless (msBankX method == 0 && msBankY method == 1) (Left "banks must be exactly X0/Y1")
+  unless (canonicalMethod (msName method)) (Left "method must be canonical b<label>")
+  (top, rhs) <- selectWorker wanted doc
+  valueIdentity True (binderIdent top)
+  unless (binderReps top == [AstRep "lifted"] && binderExported top /= Nothing)
+    (Left "top binder must be lifted with an exported field")
+  (rep, formal, body) <- case rhs of
+    AstClosure "reentrant" ccs [] [argument] expression (Just [AstRep rep]) Nothing
+      | ccs `elem` ["current", "dont-care"] && rep `elem` ["float", "double"] -> do
+          valueIdentity False (binderIdent argument)
+          unless (binderReps argument == [AstRep rep] && binderExported argument == Nothing)
+            (Left "formal representation/export differs")
+          Right (rep, binderIdent argument, expression)
+    _ -> Left "expected a closed nonprofiling reentrant unary FP closure without dead_end"
+  let original = if rep == "float" then "fabsFloat#" else "fabsDouble#"
+  case body of
+    AstOp (PrimOp name) [AstVar ident] [AstRep result] Nothing -> do
+      valueIdentity False ident
+      unless (name == original && ident == formal && result == rep)
+        (Left "absolute value operation/formal/result differs")
+    _ -> Left "body must be the original direct unary absolute value of its formal"
+  let mask = if rep == "float" then 2147483647 else 9223372036854775807
+      arithmetic = [OLLoad 2, OLdcLong mask, OLAnd, OLStore 4]
+      code = [OLabel "entry" [0, 1], OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2]
+        ++ arithmetic
+        ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+      plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
+        exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
+  validatePlan plan
+  Right plan
