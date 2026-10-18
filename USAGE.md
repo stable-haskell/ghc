@@ -384,6 +384,12 @@ two standalone launches and a syntax-error refusal. Cmm lint checks GHC's native
 not JVM lowering; the JSTG-only producer does not support Cmm lint.
 The focused build target is `native-cli-frontend-checks-check-build`.
 
+`native-cli-opt-level-check-build` builds the focused native `-O0`/`-O1`/`-O2`
+parser and frontend-argv controls with that same strict CLI closure. Its
+output is `.build/native-cli/bin/native-cli-opt-level-check`. This is separate
+from original upstream `NonNativeSwitch` source-to-JAR acceptance and does
+not establish general `-O2` program compatibility.
+
 ## Native driver retirement gaps (provisional, bound results only)
 
 Accepted R stays exactly scoped and unchanged: the normal command
