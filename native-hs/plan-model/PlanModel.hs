@@ -415,6 +415,7 @@ encodeTargetIdent tb =
     , ("ns", PStr (tbNs tb))
     ]
     ++ [("ord", PInt o) | Just o <- [tbOrd tb]]
+    ++ [("parent", PStr p) | Just p <- [tbParent tb]]
     ++ [("unit", PStr (tbUnit tb))]
 
 encodeTargetMethod :: MethodRef -> PJson
@@ -1113,15 +1114,19 @@ checkCmpNext (_ : rest) = checkCmpNext rest
 -- the typed dataflow, which independently refuses uninitialized
 -- loads and stack mismatches.
 -- | v1.5 terminal template (accepted ADR 0029 amendment). Under the
--- v1.5 gate the code ends with exactly @lastore, aload 1, aload 0,
--- get_own_info, put_next, ldc_int 0, ireturn@ with a single
--- get_own_info/put_next pair whose target admits no parent. Any other
--- gate carrying tail ops refuses, so in-memory plans cannot bypass
--- decode. Budgets count expanded emitted instructions (the single
--- get_own_info emits three physical instructions) against the
--- unchanged 64 cap, enforced Haskell-side as serialized length + 2
--- per get_own_info and again at emission; the plan-level op count cap
--- is unchanged.
+-- v1.5 gate the code ends with exactly the complete canonical w0
+-- bank write (@aload 1, getfield w, ldc_int 0, lload of an initialized
+-- LONG, lastore@) followed by @aload 1, aload 0, get_own_info,
+-- put_next, ldc_int 0, ireturn@, with a single get_own_info/put_next
+-- pair whose target admits no parent. Matching the whole write (not
+-- lastore alone) stops a canonical write to another slot from
+-- smuggling the transfer. Slot initialization and types are enforced
+-- by walk; any other gate carrying tail ops refuses, so in-memory
+-- plans cannot bypass decode. Budgets count expanded emitted
+-- instructions (the single get_own_info emits three physical
+-- instructions) against the unchanged 64 cap, enforced Haskell-side
+-- as serialized length + 2 per get_own_info and again at emission;
+-- the plan-level op count cap is unchanged.
 checkTailTerminal :: String -> [Op] -> Either String ()
 checkTailTerminal gate code = do
   let infos = [tb | OGetOwnInfo tb <- code]
@@ -1138,7 +1143,7 @@ checkTailTerminal gate code = do
         then Left "v1.5 code has not exactly one put_next"
         else Right ()
       case reverse code of
-        (OIReturn : OLdcInt 0 : OPutNext : OGetOwnInfo _ : OALoad 0 : OALoad 1 : OLAStore : _) ->
+        (OIReturn : OLdcInt 0 : OPutNext : OGetOwnInfo _ : OALoad 0 : OALoad 1 : OLAStore : OLLoad _ : OLdcInt 0 : OGetField : OALoad 1 : _) ->
           Right ()
         _ -> Left "v1.5 terminal template mismatch"
     else
