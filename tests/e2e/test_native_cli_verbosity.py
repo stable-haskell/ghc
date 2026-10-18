@@ -34,6 +34,8 @@ allowed owned paths and complete tool closure in the actual admission.
 procgroup's 16MiB stream cap is an integrity check, not a hard memory bound;
 the outer controller must enforce whole-tree CPU/RSS/process/log/wall limits.
 Completion capture cannot establish when individual progress lines flushed.
+Flushed harness messages report actual child boundaries on controller stdout;
+they neither alter captured child streams nor replace the outer no-output cap.
 """
 from __future__ import annotations
 
@@ -98,10 +100,17 @@ def _compiler_profile(test):
     return profile
 
 
+def _progress(message):
+    print("[native-cli-verbosity] " + message, flush=True)
+
+
 def _run_compiler(test, log, label, argv, cwd, timeout, env, profile):
     # The CPU shell execs this one sandbox; the trusted controller remains out.
     command = [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *argv]
-    return demo.run_child(test, log, label, _limited(command), cwd, timeout, env)
+    _progress(label + ": starting compiler child")
+    result = demo.run_child(test, log, label, _limited(command), cwd, timeout, env)
+    _progress(label + ": compiler child returned")
+    return result
 
 
 def _timing_phases(test, stderr, *, prune):
@@ -207,6 +216,7 @@ def _copied_runs(test, log, label, jar, java, native_stdout, env, tmp, home, pre
         test.assertEqual(len(names), len(set(names)))
         test.assertTrue(shared._same_typed_json(tree._json(archive.read(tree.ENTRY_PATH)), tree.EXPECTED_ENTRY))
         test.assertIn(b"Main-Class: ghcjvm.rts.JarMain\r\n", archive.read("META-INF/MANIFEST.MF"))
+    _progress(label + ": starting copied JAR launch pair")
     shared._check_process_probe(test, copied.name, copy_dir, env)
     for number in (1, 2):
         before, home_before = demo.snapshot_tree(tmp), demo.snapshot_tree(home)
@@ -218,8 +228,10 @@ def _copied_runs(test, log, label, jar, java, native_stdout, env, tmp, home, pre
         profile.write_text(jvm_sandbox.profile(work=tmp.resolve(), executable=java.resolve(),
             readable=[copied.resolve()], jdk=java.parent.parent.resolve(), literals=(copy_dir.resolve(),)))
         sandboxed = [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *declared]
+        _progress(f"{label}: starting copied JAR launch {number}")
         result = demo.run_child(test, log, f"{label}-jar-{number}", _limited(sandboxed),
                                 copy_dir, demo.RUN_TIMEOUT, env)
+        _progress(f"{label}: copied JAR launch {number} returned")
         test.assertEqual((result.returncode, result.stdout, result.stderr), (0, native_stdout, b""))
         test.assertEqual(result.stdout, demo.HELLO_OUT)
         _clean(test, tmp, before)
@@ -230,6 +242,7 @@ def _copied_runs(test, log, label, jar, java, native_stdout, env, tmp, home, pre
         test.assertEqual(_binding(copied)["sha256"], expected)
         test.assertEqual(_binding(jar)["sha256"], expected)
         test.assertEqual(list(copy_dir.iterdir()), [copied])
+    _progress(label + ": copied JAR pair checks complete")
 
 
 def _run_route(test, *, prune):
@@ -266,8 +279,10 @@ def _run_route(test, *, prune):
     test.assertTrue(native_bin.is_file())
     bindings["native_binary"] = _binding(native_bin)
     native_command = [str(native_bin), "+RTS", "-M384m", "-RTS"]
+    _progress("native-oracle: starting native guest")
     native = jvm_sandbox.launch(native_command, readable=jvm_sandbox.native_inputs(native_bin),
         jdk=None, timeout=float(demo.RUN_TIMEOUT), cpu_seconds=60, env_extra={"HOME": str(home)})
+    _progress("native-oracle: native guest returned")
     demo.write_run_log(log, "native-run", argv=native_command, cwd=native_dir,
                        returncode=native.status, stdout=native.stdout, stderr=native.stderr)
     test.assertIsNone(native.ended)
@@ -325,6 +340,7 @@ def _run_route(test, *, prune):
         _clean(test, tmp, before)
         failures.append(result.returncode)
     test.assertEqual(failures, [1, 1])
+    _progress("syntax-failure: both mode checks complete")
 
     # A deterministic preflight refusal must keep the original source and exact
     # diagnostic bytes. It does not need a frontend compile to prove parity.
@@ -347,6 +363,7 @@ def _run_route(test, *, prune):
         refused.append(result.stderr)
     test.assertEqual(refused[0], refused[1])
     _assert_bindings(test, bindings)
+    _progress("source-identity refusal: both mode checks complete")
     record["runtime_qualification"] = "passed selected route, four modes, two launches each"
     save()
 
@@ -365,6 +382,7 @@ class NativeCliVerbosity(unittest.TestCase):
         tmp, home = demo.fresh_work(self, "verbosity-parser-tmp-"), demo.fresh_work(self, "verbosity-parser-home-")
         demo.install_fixture(self, FIXTURE, work / "Main.hs", demo.HELLO_SRC)
         env, bindings = demo.clean_env(tmpdir=tmp, homedir=home), _bindings(paths)
+        _progress("parser: starting invalid-flag and missing-source checks")
         for flag in INVALID_FLAGS:
             pair = []
             for quiet in (False, True):
@@ -387,6 +405,7 @@ class NativeCliVerbosity(unittest.TestCase):
         self.assertEqual(demo.snapshot_tree(work), {"Main.hs"})
         self.assertEqual(demo.snapshot_tree(tmp), set())
         _assert_bindings(self, bindings)
+        _progress("parser: invalid-flag and missing-source checks complete")
 
 
 class PureVerbosity(unittest.TestCase):
@@ -423,8 +442,12 @@ class PureVerbosity(unittest.TestCase):
         sentinel = object()
         for command in commands:
             original = list(command)
-            with self.subTest(command=command), mock.patch.object(demo, "run_child", return_value=sentinel) as child:
+            events = []
+            with self.subTest(command=command), \
+                    mock.patch.object(demo, "run_child", side_effect=lambda *args: events.append("child") or sentinel) as child, \
+                    mock.patch.object(sys.modules[__name__], "_progress", side_effect=events.append):
                 self.assertIs(_run_compiler(self, log, "compile", command, cwd, 37, env, profile), sentinel)
+                self.assertEqual(events, ["compile: starting compiler child", "child", "compile: compiler child returned"])
                 child.assert_called_once()
                 test, actual_log, label, argv, actual_cwd, timeout, actual_env = child.call_args.args
                 self.assertIs(test, self)
@@ -436,6 +459,16 @@ class PureVerbosity(unittest.TestCase):
                 self.assertEqual(argv[5:], [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *original])
                 self.assertEqual(argv.count(jvm_sandbox.SANDBOX_EXEC), 1)
                 self.assertEqual(command, original)
+
+    def test_progress_is_flushed_without_inventing_child_completion(self):
+        with mock.patch("builtins.print") as output:
+            _progress("native-build: starting compiler child")
+            output.assert_called_once_with("[native-cli-verbosity] native-build: starting compiler child", flush=True)
+        with mock.patch.object(demo, "run_child", side_effect=RuntimeError("child failed to return")), \
+                mock.patch.object(sys.modules[__name__], "_progress") as progress:
+            with self.assertRaisesRegex(RuntimeError, "child failed to return"):
+                _run_compiler(self, Path("/log"), "compile", ["/compiler"], Path("/work"), 37, {}, Path("/compiler.sb"))
+            progress.assert_called_once_with("compile: starting compiler child")
 
     def test_all_compiler_sites_use_the_sandbox_boundary(self):
         # A direct run_child call around /bin/sh bypasses its Java-only SB rule.
