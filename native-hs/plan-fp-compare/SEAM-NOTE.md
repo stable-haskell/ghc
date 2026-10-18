@@ -108,7 +108,16 @@ integrator decision under a later goal/ADR — proposed, not made:
 ## Truth-table coverage (in `FpCompareCheck`, source-UNRUN)
 
 - 12 admission positives (six relations x two lanes) with exact spec
-  equality, plus operand-order swap and same-formal-twice.
+  equality, plus operand-order swap and same-formal-twice, plus the
+  `proposedGate` pin and five extra-dont-care admission pins (formal,
+  rhs, body, binding, op).
+- Strictness pins: single-field literal operand refusal, non-`JNum`
+  ordinal refusal, partial-identity refusal, formal-rep
+  missing/multi/non-list refusal, extended cross-lane op-name refusals
+  (integer `<=#`/`>=#`/`/=#`, `-##`/`*##`/`/##`), and the
+  no-match worker-name refusal. Envelope objects other than operands
+  are lookup-lenient by design (dont-care annotations); only operands
+  demand the exact single-var shape.
 - Envelope refusal mutants: mixed/cross-lane reps, all twelve
   cross-lane spellings, `plusFloat#`/`+##`/integer predicates/invented
   compare names/`fcmp`/`dcmp`/`lcmp`, body tags, captures, arity,

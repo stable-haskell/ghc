@@ -164,6 +164,30 @@ positiveChecks =
           && cmpOpFor FpDouble FpGe == DCmpL && cmpOpFor FpDouble FpGt == DCmpL)
      , ("proposed wire names", map proposedWireOp [FCmpG, FCmpL, DCmpG, DCmpL]
           == ["fcmpg", "fcmpl", "dcmpg", "dcmpl"])
+     -- The proposal gate literal is pinned: v1.5 is the accepted tail-call
+     -- dialect, so a gate-string typo must fail the check, not pass it.
+     , ("proposed gate", proposedGate == "native-plan-v1.6")
+     -- Extra dont-care keys on envelope objects are ignored by the
+     -- lookup-only readers (object dup-checks, field selects): admission
+     -- holds. Only the operand shape is exact (fpOperand demands exactly
+     -- one ordered formal var). This pins the leniency asymmetry
+     -- explicitly; any future strictness change is a deliberate semantic
+     -- change, not a silent tightening.
+     , ("extra formal field admits", accepted projectFloat
+          (alter formalPath (put "note" (JStr "dont-care")) baseFloat)
+          (expected FpFloat FpLt))
+     , ("extra rhs field admits", accepted projectFloat
+          (alter rhsPath (put "note" (JStr "dont-care")) baseFloat)
+          (expected FpFloat FpLt))
+     , ("extra body field admits", accepted projectFloat
+          (alter bodyPath (put "note" (JStr "dont-care")) baseFloat)
+          (expected FpFloat FpLt))
+     , ("extra binding field admits", accepted projectFloat
+          (alter bindingPath (put "note" (JStr "dont-care")) baseFloat)
+          (expected FpFloat FpLt))
+     , ("extra op field admits", accepted projectFloat
+          (alter (bodyPath ++ [Key "op"]) (put "note" (JStr "dont-care")) baseFloat)
+          (expected FpFloat FpLt))
      -- The lane follows the formal reps, not the worker name: double
      -- formals under a float-named worker admit as a double worker.
      , ("lane follows reps not worker name", accepted projectFloat
@@ -199,6 +223,9 @@ negativeDocuments =
   , ("operand has var and lit", alter operandPath (put "lit" (JObj [])) baseFloat)
   , ("operand has extra field", alter operandPath (put "extra" (JBool True)) baseFloat)
   , ("empty operand", alter operandPath (const (JObj [])) baseFloat)
+  -- Single-field non-var operand: the actual float-literal shape the
+  -- projector header claims refuses (literals have no pinned spelling here).
+  , ("literal operand", alter operandPath (const (JObj [("lit", JObj [])])) baseFloat)
   , ("missing operation", alter bodyPath (dropKey "op") baseFloat)
   , ("non-primop", alter (bodyPath ++ [Key "op"]) (put "k" (JStr "foreign")) baseFloat)
   , ("one operation argument", alter bodyPath (put "args" (JArr [var first])) baseFloat)
@@ -233,15 +260,32 @@ negativeDocuments =
       | tag <- ["case", "let", "app", "lit", "let-no-escape", "tick"]]
   ++ [("float refuses " ++ operation,
         refused (projectFloat (floatDoc operation [var first, var second])))
-      | operation <- ["plusFloat#", "+##", "<#", ">#", "==#", "<##", "<=##",
-          "compareFloat#", "cmpFloat#", "fcmp", "dcmp", "lcmp", "gtDouble#", "gtFloat", ""]]
+      | operation <- ["plusFloat#", "+##", "<#", ">#", "==#", "<=#", ">=#", "/=#",
+          "<##", "<=##", "compareFloat#", "cmpFloat#", "fcmp", "dcmp", "lcmp",
+          "gtDouble#", "gtFloat", ""]]
   ++ [("double refuses " ++ operation,
         refused (projectDouble (doubleDoc operation [var first, var second])))
-      | operation <- ["+##", "plusFloat#", ">#", "<#", "==#", "ltFloat#", "leFloat#",
-          "compareDouble#", "cmpDouble#", "fcmp", "dcmp", "lcmp", ">", ""]]
+      | operation <- ["+##", "plusFloat#", ">#", "<#", "==#", "-##", "*##", "/##",
+          "ltFloat#", "leFloat#", "compareDouble#", "cmpDouble#", "fcmp", "dcmp",
+          "lcmp", ">", ""]]
+  -- Binder-rep shapes outside exactly [float]: missing, multi, and non-list
+  -- reps refuse via the repOf/array path (laneOfFormals admits only exact
+  -- matching [float] or [double] pairs).
+  ++ [("formal reps " ++ label, refused (projectFloat
+        (alter formalPath (change (JArr [JStr "float"])) baseFloat)))
+      | (label, change) <- [("missing", const (JObj [])),
+          ("multi", const (JArr [JStr "float", JStr "float", JStr "float"])),
+          ("non-list", const (JStr "float"))]]
 
   ++ [("bad ordinal " ++ ordinal, alter (formalPath ++ [Key "id"]) (put "ord" (JNum ordinal)) baseFloat)
       | ordinal <- ["-1", "01", "2147483648", "1.0", ""]]
+  -- Ordinal as a non-number: the valueIdent catch-all refuses, but every
+  -- existing ordinal mutant is JNum. Partial qualification likewise refuses
+  -- (valueIdent demands absent-absent or full unit+module).
+  ++ [("non-number ordinal", alter (formalPath ++ [Key "id"]) (put "ord" value) baseFloat)
+      | value <- [JStr "0", JBool True, JObj []]]
+  ++ [("partial formal identity", alter (formalPath ++ [Key "id"]) change baseFloat)
+      | change <- [put "unit" (JStr "main"), put "module" (JStr "Main")]]
 
 parameterChecks :: [(String, Bool)]
 parameterChecks =
@@ -253,6 +297,11 @@ parameterChecks =
       | hash <- ["", replicate 63 'a', replicate 65 'a', replicate 64 'z']]
   ++ [("bad source hash", refused (projectFpCompareSpec wantedFloat method docHash "not-a-hash" baseFloat))
      ,("bad method name", refused (projectFpCompareSpec wantedFloat (method {msName = "bnotdigits"}) docHash sourceHash baseFloat))
+     -- No-match worker selection refuses (selectTopWorker admits exactly
+     -- one full-identity match; the existing negatives cover only
+     -- empty/ambiguous binding lists, never a clean miss).
+     ,("unknown worker name", refused (projectFpCompareSpec
+          (wantedFloat {wwName = "noSuchWorker"}) method docHash sourceHash baseFloat))
      ,("unknown namespace", refused (projectFpCompareSpec (wantedFloat {wwNs = "c"}) method docHash sourceHash baseFloat))
      ,("empty wanted identity", refused (projectFpCompareSpec (wantedFloat {wwName = ""}) method docHash sourceHash baseFloat))
      ,("case diagnostic", containsRefusal "not a direct op" (projectFloat (alter bodyPath (put "e" (JStr "case")) baseFloat)))

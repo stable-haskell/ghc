@@ -189,7 +189,7 @@ proposedGate = "native-plan-v1.6"
 -- complement-free tests valid under NaN. Ordered-relation complements
 -- (e.g. LE as NOT-LT with swapped operands, as integer predicates do)
 -- are WRONG for unordered inputs, so each relation gets its own cascade:
--- Lt fires below zero; Le fires below or at zero; Gt/Gt fire only above
+-- Lt fires below zero; Le fires below or at zero; Ge/Gt fire only above
 -- zero (two prefix arms read false); Eq/Ne test zero alone, which is an
 -- exact complement pair under every NaN polarity.
 cascadeFor :: FpRel -> [Arm]
