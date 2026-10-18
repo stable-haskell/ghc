@@ -667,11 +667,12 @@ decodeTargetIdent val = do
     else Right ()
   mord <- case lookup "ord" exact of
     Nothing -> Right Nothing
-    Just oval -> do
-      n <- asInt "code[].target.identity.ord" oval
-      if n < 0 || n > 2147483647
-        then Left "tail target identity ord out of int range"
-        else Right (Just n)
+    Just oval ->
+      case oval of
+        JNum raw -> do
+          n <- checkCanonicalBoundedInt "code[].target.identity.ord" raw
+          Right (Just n)
+        _ -> Left "expected integer at code[].target.identity.ord"
   Right (entity, unit, modName, name, ns, mord)
 
 decodeTargetMethod :: JVal -> Either String MethodRef
@@ -1176,17 +1177,15 @@ checkShifts gate code = go (zip ([0 ..] :: [Int]) code)
       case (drop (idx - 1) code, drop (idx + 1) code) of
         (OLLoad _ : _, shift : _)
           | shift == OLShl || shift == OLShr || shift == OLUShr -> Right ()
-        (OLLoad _ : _, OIntBitsToFloat : _) | gate == planGateV14 -> Right ()
-        (OLLoad _ : _, OIntBitsToFloat : _) | gate == planGateV15 ->
-          Left "l2i/int_bits_to_float conversion excluded from the v1.5 first profile"
-        _ | gate == planGateV14 -> Left "l2i outside the adjacent lload/l2i/shift or lload/l2i/int_bits_to_float template"
+        (OLLoad _ : _, OIntBitsToFloat : _)
+          | gate == planGateV14 || gate == planGateV15 -> Right ()
+        _ | gate == planGateV14 || gate == planGateV15 ->
+          Left "l2i outside the adjacent lload/l2i/shift or lload/l2i/int_bits_to_float template"
         _ -> Left "l2i outside the adjacent lload/l2i/shift template"
     requireFloatReturn idx =
       case drop (idx - 1) code of
         (OFloatToRawIntBits : OI2L : OLdcLong 4294967295 : OLAnd : OLStore _ : _)
-          | gate == planGateV14 -> Right ()
-          | gate == planGateV15 ->
-            Left "float_to_raw_int_bits/i2l conversion excluded from the v1.5 first profile"
+          | gate == planGateV14 || gate == planGateV15 -> Right ()
         _ -> Left "i2l outside the adjacent float_to_raw_int_bits/i2l/ldc_long 4294967295/land/lstore template"
 
 -- | Every @getfield@ sits in a canonical bank template and every
@@ -1451,13 +1450,29 @@ checkTargetBindings p = mapM_ (checkOne (pWorker p) (pMethod p)) tbs
         else Right ()
 
 -- | Exact bounded canonical bank label: @b@ followed by canonical
--- digits (no leading zeros) with an int-range number.
+-- ASCII digits (no leading zeros) with an int-range number.
 checkBankLabel :: String -> String -> Either String ()
 checkBankLabel ctx name =
   case name of
-    'b' : digits
-      | not (null digits) && all isDigit digits && validDigits digits ->
-        case reads digits :: [(Integer, String)] of
-          [(n, "")] | n <= 2147483647 -> Right ()
-          _ -> Left (ctx ++ " bank number out of int range")
+    'b' : digits -> do
+      _ <- checkCanonicalBoundedInt ctx digits
+      Right ()
     _ -> Left (ctx ++ " is not a canonical b<label>")
+
+-- | Canonical ASCII bounded int text: 1..10 ASCII digits, no leading
+-- zeros unless exactly @0@, value @<= 2147483647@. Guards @reads@ and
+-- numeric parsing against huge or non-ASCII input, including synthetic
+-- @JVal@ bypass. Existing @asInt@ behavior is unchanged.
+checkCanonicalBoundedInt :: String -> String -> Either String Integer
+checkCanonicalBoundedInt ctx text = do
+  if null text || length text > 10 || any (not . isAsciiDigit) text
+    then Left (ctx ++ " is not canonical ASCII int text")
+    else Right ()
+  if length text > 1 && head text == '0'
+    then Left (ctx ++ " has leading zeros")
+    else Right ()
+  case reads text :: [(Integer, String)] of
+    [(n, "")] | n <= 2147483647 -> Right n
+    _ -> Left (ctx ++ " out of int range")
+  where
+    isAsciiDigit c = c >= '0' && c <= '9'
