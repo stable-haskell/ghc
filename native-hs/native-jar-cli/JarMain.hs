@@ -110,6 +110,7 @@ data JarCliOpts = JarCliOpts
   , coMaxJstgBytes :: !Integer
   , coPrune :: !Bool
   , coTimings :: !Bool
+  , coQuiet :: !Bool
   } deriving (Eq, Show)
 
 -- | Fixed stage caps (1MiB each way), matching the prototype CLI
@@ -136,7 +137,7 @@ usage :: String -> String
 usage prog =
   "usage: "
     ++ prog
-    ++ " [SRC] [-o OUT] [-O0|-O1] [--home H] [--schema S]"
+    ++ " [SRC] [-o OUT] [-O0|-O1] [-v0] [--home H] [--schema S]"
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
     ++ " [--timings] [--help] [--version]\n"
@@ -145,6 +146,7 @@ usage prog =
     ++ "  supervisor, and sha256sum default to the installed layout\n"
     ++ "  and its tool records (flags override).\n"
     ++ "  Early demo: --prune enables experimental metadata pruning.\n"
+    ++ "  -v0 suppresses routine progress; diagnostics and explicit --timings remain.\n"
     ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
@@ -167,6 +169,7 @@ parseArgs argv = go argv emptyOpts
         , coMaxJstgBytes = 1048576
         , coPrune = False
         , coTimings = False
+        , coQuiet = False
         }
     go :: [String] -> JarCliOpts -> Either String JarCliOpts
     go [] opts = finish opts
@@ -178,6 +181,7 @@ parseArgs argv = go argv emptyOpts
     go ("-o" : []) _ = Left "missing value for -o"
     go ("-O0" : rest) opts = go rest (opts {coOpt = "-O0"})
     go ("-O1" : rest) opts = go rest (opts {coOpt = "-O1"})
+    go ("-v0" : rest) opts = go rest (opts {coQuiet = True})
     go ("--timeout" : v : rest) opts =
       case readMaybe v of
         Just n | n > 0 -> go rest (opts {coTimeoutSecs = n})
@@ -250,6 +254,13 @@ pruneAdapterSecs opts = coTimeoutSecs opts + 30
 -- Other stdout users keep their normal buffering and exact output bytes.
 announceProgress :: String -> IO ()
 announceProgress message = putStrLn message >> hFlush stdout
+
+-- | Suppress only the routine announcement callback. Diagnostics, statuses
+-- and explicitly requested timings use their existing independent paths.
+withVerbosity :: JarCliOpts -> (String -> IO ()) -> String -> IO ()
+withVerbosity opts announce
+  | coQuiet opts = const (pure ())
+  | otherwise = announce
 
 -- | Run one source-to-JAR compilation: discover, bind schema, run the
 -- frozen library, report the receipt.
@@ -328,10 +339,10 @@ runJar opts = do
                 return (ExitFailure 2)
               Right tools -> do
                 outcome <-
-                  runSourceToJarPrunedAnnouncedTimed timing announceProgress tools (pruneAdapterSecs opts) req
+                  runSourceToJarPrunedAnnouncedTimed timing (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
                 report outcome
             else do
-              outcome <- runSourceToJarAutoAnnouncedTimed timing announceProgress AutoTools req
+              outcome <- runSourceToJarAutoAnnouncedTimed timing (withVerbosity opts announceProgress) AutoTools req
               report (fmap fst outcome)
     report outcome =
       case outcome of
@@ -341,7 +352,7 @@ runJar opts = do
             JarUsage _ -> return (ExitFailure 2)
             _ -> return (ExitFailure 1)
         -- The typed receipt stays internal: required stdout is
-        -- exactly the two phase lines from the announcer.
+        -- exactly the two phase lines by default, or empty with -v0.
         Right _ -> return ExitSuccess
 
 -- | Entry point: @--help@\/@--version@ win wherever they appear.
