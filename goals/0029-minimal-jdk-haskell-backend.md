@@ -638,9 +638,9 @@ Original failure recorded: exact original ArithInt8/O0/FE830 capture `o3blhi79/.
 
 Only the adjacent template is admitted: initialized-LONG `lload`, `l2i`, shift — plus the unchanged literal 0..63 form. Every `l2i` belongs to that adjacent triple; arbitrary `iload`-fed counts, stores/reloads, and general conversions refuse. All old gates reject `l2i` in raw decode AND in manual validators via explicit per-gate allowlists (never via the global known-ops set, which would silently widen old raw decode). No `PlanJson` change (`cb.l2i()` exists). Claims stay inside native-defined 0..63 (unchecked out-of-range is GHC-undefined; JVM low-6-bit masking is implementation fact, not compatibility). Goal30 stays blocked. The two-formal Int/Word dynamic-shift writers dispatch only once this seam is implemented and reviewed.
 
-## Proposed v1.4 FP addition seam (ADR 0028; adoption pending)
+## Adopted v1.4 FP addition seam (ADR 0028; adopted and frozen)
 
-Proposed only: additive `native-plan-v1.4` with seven typed operations for
+Adopted: additive `native-plan-v1.4` with seven typed operations for
 Float/Double raw-bit conversion, `fadd`/`dadd`, and added `i2l` alongside the
 constrained use of existing `l2i` for the word representation. The exact
 stack types, fixed JDK member bindings, closed/reentrant Add source-projector
@@ -651,9 +651,33 @@ The proposed shared producer names are `PlanModel.planGateV14` and
 `PlanLower.emitAdmissionV14`; v1.4 retains both the existing dynamic-shift
 `l2i` context and the new Float bit-conversion context.
 Keep old gates, ABI, banks, receipts,
-schema, and plan limits unchanged. Implementation dispatch waits for Muse to
-adopt and freeze the proposal. Qualification requires actual public-path JARs
+schema, and plan limits unchanged. Implementation dispatch for FloatAdd
+(Luna) and DoubleAdd (Muse workflow) is authorized under this frozen seam. Qualification requires actual public-path JARs
 and native-GHC differential evidence over finite boundaries, signed zero,
 subnormals, overflow, infinities and NaNs; no signaling-NaN payload or
 bit-roundtrip identity claim is proposed. This append does not change Goal 29
 status or its existing acceptance criteria.
+
+## Adopted Int# case-tree seam (scoped, no new IR/Java emitter)
+
+Adopted: typed nested Int# case-tree lowering in NEW
+`native-hs/plan-int-case-tree/` over the existing AST with the v1 LONG
+compare/branches/labels/locals physical ops. The old arm gate refuses
+comparison-scrut cases, so the projector REQUIRES a nested comparison and
+admits only <#/==# with exact 1#/DEFAULT plus direct +#/-#/*# leaves over
+original formals/canonical Int64 literals. Fixed two Int# formals on banks
+0,1; slot-6 result; empty-stack joins/forward labels/RETURN2. Refuses
+calls/lets/ticks/heap/captures and cap overflow. Frozen pure API:
+`projectIntCaseTreePlan :: WantedWorker -> MethodSpec -> String -> String
+-> AstDoc -> Either String Plan` (first AstDoc-typed projector).
+SourceToJar passes the already-decoded SAME ast+JVal into an additive
+`classifyWorkerDoc`/typed route; legacy JVal APIs and all-record/provenance
+checks stay unchanged. Existing IR sufficient per fresh read-only
+assessment; capture/native qualification owed. Native retained author owns
+the NEW directory; shared Route/classifier/Make stay integrator-owned.
+Companion bound: the 55-element route tuple stops growing — further lanes
+(incl 15 pending families) join an ordinary local list of named admission
+outcomes preserving admission-vs-lowering distinction (admitted Spec with
+failed lowering STILL counts for ambiguity), all-refusal diagnostic
+ordering, no fallback, exact old behavior. This append does not change
+Goal 29 status or its existing acceptance criteria.
