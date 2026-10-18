@@ -1197,7 +1197,7 @@ native-int64-arithmetic-literal-check-build: ## Strict single-job build of the I
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64arithmeticliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64arithmeticliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-int64-arithmetic-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-arithmetic-literal-check \
 	  native-hs/plan-int64-arithmetic-literal/Int64ArithmeticLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-arithmetic-literal-check"
@@ -1207,7 +1207,7 @@ native-int64-chain-check-build: ## Strict single-job build of the Int64 chain pr
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64chaincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64chain-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-int64-chain -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-int64-chain -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-chain-check \
 	  native-hs/plan-int64-chain/Int64ChainCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-chain-check"
@@ -1217,7 +1217,7 @@ native-int64-equalitycase-check-build: ## Strict single-job build of the Int64 e
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64equalitycasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64equalitycase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-int64-equalitycase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-int64-equalitycase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-equalitycase-check \
 	  native-hs/plan-int64-equalitycase/Int64EqualityCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-equalitycase-check"
@@ -1227,7 +1227,7 @@ native-int64-predicate-literal-check-build: ## Strict single-job build of the In
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64predicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64predicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-int64-to-int -inative-hs/native-hs/plan-int64-predicate -inative-hs/native-hs/plan-int64-predicate-literal -inative-hs/native-hs/plan-int-arithmetic -inative-hs/native-hs/plan-int-bit -inative-hs/native-hs/plan-int-bit-literal -inative-hs/native-hs/plan-int-chain -inative-hs/native-hs/plan-int-chain-three -inative-hs/native-hs/plan-int-negate -inative-hs/native-hs/plan-int-ordercase -inative-hs/native-hs/plan-int-shift-literal -inative-hs/native-hs/plan-word-bit -inative-hs/native-hs/plan-word-bit-literal -inative-hs/native-hs/plan-word-cast -inative-hs/native-hs/plan-word-complement -inative-hs/native-hs/plan-word-equality -inative-hs/native-hs/plan-word-literal -inative-hs/native-hs/plan-word-order -inative-hs/native-hs/plan-word -inative-hs/native-hs/plan-word-shift-literal -inative-hs/native-hs/plan-int-arithmetic-literal -inative-hs/native-hs/plan-int-predicate -inative-hs/native-hs/plan-int-predicate-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-int64-to-int -inative-hs/plan-int64-predicate -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int-arithmetic -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-negate -inative-hs/plan-int-ordercase -inative-hs/plan-int-shift-literal -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-word-cast -inative-hs/plan-word-complement -inative-hs/plan-word-equality -inative-hs/plan-word-literal -inative-hs/plan-word-order -inative-hs/plan-word -inative-hs/plan-word-shift-literal -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-predicate -inative-hs/plan-int-predicate-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-predicate-literal-check \
 	  native-hs/plan-int64-predicate-literal/Int64PredicateLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-predicate-literal-check"
@@ -1237,7 +1237,7 @@ native-int64-shift-check-build: ## Strict single-job build of the Int64 shift pr
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64shiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64shift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-int64-shift -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-int64-shift -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-shift-check \
 	  native-hs/plan-int64-shift/Int64ShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-shift-check"
@@ -1247,7 +1247,7 @@ native-int64-shift-literal-check-build: ## Strict single-job build of the Int64 
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64shiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64shiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-int64-shift-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-int64-shift-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-shift-literal-check \
 	  native-hs/plan-int64-shift-literal/Int64ShiftLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-shift-literal-check"
@@ -1257,7 +1257,7 @@ native-word64-arithmetic-literal-check-build: ## Strict single-job build of the 
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64arithmeticliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64arithmeticliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-word64-arithmetic -inative-hs/native-hs/plan-word64-arithmetic-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-word64-arithmetic -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-arithmetic-literal-check \
 	  native-hs/plan-word64-arithmetic-literal/Word64ArithmeticLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-arithmetic-literal-check"
@@ -1267,7 +1267,7 @@ native-word64-bit-literal-check-build: ## Strict single-job build of the Word64 
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64bitliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64bitliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-word64-arithmetic -inative-hs/native-hs/plan-word64-arithmetic-literal -inative-hs/native-hs/plan-word64-bit -inative-hs/native-hs/plan-word64-bit-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-word64-arithmetic -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit -inative-hs/plan-word64-bit-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-bit-literal-check \
 	  native-hs/plan-word64-bit-literal/Word64BitLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-bit-literal-check"
@@ -1277,7 +1277,7 @@ native-word64-equalitycase-check-build: ## Strict single-job build of the Word64
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64equalitycasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64equalitycase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-word64-equalitycase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-word64-equalitycase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-equalitycase-check \
 	  native-hs/plan-word64-equalitycase/Word64EqualityCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-equalitycase-check"
@@ -1287,7 +1287,7 @@ native-word64-predicate-literal-check-build: ## Strict single-job build of the W
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64predicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64predicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-word64-predicate-literal -inative-hs/native-hs/plan-word64-predicate -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-predicate -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-predicate-literal-check \
 	  native-hs/plan-word64-predicate-literal/Word64PredicateLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-predicate-literal-check"
@@ -1297,7 +1297,7 @@ native-word64-shift-check-build: ## Strict single-job build of the Word64 shift 
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64shiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64shift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-word64-shift -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-word64-shift -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-shift-check \
 	  native-hs/plan-word64-shift/Word64ShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-shift-check"
@@ -1307,7 +1307,7 @@ native-word64-shift-literal-check-build: ## Strict single-job build of the Word6
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64shiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64shiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-word64-shift-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-word64-shift-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-shift-literal-check \
 	  native-hs/plan-word64-shift-literal/Word64ShiftLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-shift-literal-check"
@@ -1317,7 +1317,7 @@ native-int64-ordercase-check-build: ## Strict single-job build of the Int64 orde
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64ordercasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64ordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-int64-ordercase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-int64-ordercase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-ordercase-check \
 	  native-hs/plan-int64-ordercase/Int64OrderCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-ordercase-check"
@@ -1327,7 +1327,7 @@ native-word64-ordercase-check-build: ## Strict single-job build of the Word64 or
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64ordercasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64ordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-word64-ordercase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-word64-ordercase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-ordercase-check \
 	  native-hs/plan-word64-ordercase/Word64OrderCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-ordercase-check"
@@ -1337,7 +1337,7 @@ native-sized-word-cast-check-build: ## Strict single-job build of the sized Word
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordcast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-sized-word-cast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-sized-word-cast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-cast-check \
 	  native-hs/plan-sized-word-cast/SizedWordCastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-cast-check"
@@ -1347,7 +1347,7 @@ native-sized-int-cast-check-build: ## Strict single-job build of the sized Int c
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintcast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-sized-int-cast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-sized-int-cast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-cast-check \
 	  native-hs/plan-sized-int-cast/SizedIntCastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-cast-check"
@@ -1357,7 +1357,7 @@ native-int-case-tree-check-build: ## Strict single-job build of the Int case-tre
 	OUTDIR="$(BUILD_ROOT)/native-cli/intcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-hs/plan-int-case-tree -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan-int-case-tree -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-case-tree-check \
 	  native-hs/plan-int-case-tree/IntCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-case-tree-check"

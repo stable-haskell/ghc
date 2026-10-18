@@ -21,8 +21,9 @@
 --
 -- Operator pin: pinned primops.txt.pp rows 646-651 declare
 -- eqInt64#/geInt64#/gtInt64#/leInt64#/ltInt64#/neInt64#
--- (Int64# -> Int64# -> Int#). Formals and the closure carry the int64 rep;
--- the comparison result carries the int rep (comparisons RETURN Int#, never
+-- (Int64# -> Int64# -> Int#). Formals carry the int64 rep; the closure
+-- carries the int rep (StgRhsClosure result, not formals). The comparison
+-- result carries the int rep (comparisons RETURN Int#, never
 -- relabeled). SIGNED comparison reuses the existing lcmp + branch ops, the
 -- same pattern as the direct Int# predicate lane. Both reps share the
 -- established 64-bit bank discipline (long locals, Fiber.w:[J), so the
