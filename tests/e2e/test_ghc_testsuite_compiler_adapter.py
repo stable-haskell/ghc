@@ -251,6 +251,23 @@ class AdapterTest(unittest.TestCase):
         with redirect_stderr(io.StringIO()), mock.patch.object(os, 'execve', side_effect=OSError('exec refused')):
             self.assertEqual(adapter.main(['-o', 'prog', 'Main.hs'], self.env), 2)
 
+    def test_registry_credentials_and_case_insensitive_vm_loader_injection_are_removed(self):
+        target = adapter.load_target(self.env)
+        names = ('NPM_TOKEN', 'CARGO_REGISTRY_TOKEN', 'CARGO_REGISTRIES_PRIVATE_TOKEN',
+                 'cargo_registries_private_token', 'nix_config', 'NIX_REMOTE',
+                 'JAVA_OPTIONS', 'java_options', 'JDK_ALTERNATE_VM', 'JRE_HOME',
+                 '_JAVA_SR_SIGNUM', '_JAVA_LAUNCHER_DEBUG', 'LD_AUDIT', 'LD_DEBUG',
+                 'LD_PROFILE', 'ld_library_path', 'ld_preload', 'dyld_insert_libraries')
+        env = {name: 'must-not-reach-compiler' for name in names}
+        env.update(BENIGN_TEST_VALUE='preserved', TEST_HC_OPTS='-O0', LANG='C.UTF-8')
+        clean = adapter.compiler_environment(env, target)
+        self.assertEqual({name for name in names if name in clean}, set())
+        self.assertEqual(clean['BENIGN_TEST_VALUE'], 'preserved')
+        self.assertEqual(clean['TEST_HC_OPTS'], '-O0')
+        self.assertEqual(clean['LANG'], 'C.UTF-8')
+        self.assertEqual((clean['GHC_JVM_HOME'], clean['JAVA_HOME'], clean['GHC_ENVIRONMENT']),
+                         (str(self.prefix), str(self.jdk), '-'))
+
     def test_config_is_normal_cross_target_and_never_probes_host(self):
         namespace = self.namespace()
         adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py',

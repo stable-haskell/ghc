@@ -201,12 +201,16 @@ def compiler_environment(environ: Mapping[str, str], target: InstalledTarget) ->
     # Keep benign per-test variables, while reusing the maintained credential
     # deny rules. Also close JVM/native-loader/RTS injection and resource overrides.
     from agent_env import DEFAULT_DENY_PATTERNS, deliberately_excluded, matches_deny
-    excluded = {'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'CLASSPATH',
+    excluded = {'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'JAVA_OPTIONS',
+                'JDK_ALTERNATE_VM', 'JRE_HOME', '_JAVA_SR_SIGNUM', '_JAVA_LAUNCHER_DEBUG', 'CLASSPATH',
                 'GHCRTS', 'GHC_PACKAGE_PATH', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD',
                 'LD_LIBRARY_PATH', 'GHC_JVM_PROFILE', 'GHC_JVM_HOME', 'JAVA_HOME'}
+    credentials = {'NIX_CONFIG', 'NIX_REMOTE', 'NPM_TOKEN', 'CARGO_REGISTRY_TOKEN'}
     result = {k: v for k, v in environ.items()
-              if not matches_deny(k, DEFAULT_DENY_PATTERNS) and not deliberately_excluded(k)
-              and k not in excluded and not k.startswith(('DYLD_', 'GHC_JVM_TEST_'))}
+              if not matches_deny(k, DEFAULT_DENY_PATTERNS) and not deliberately_excluded(k.upper())
+              and k.upper() not in excluded and k.upper() not in credentials
+              and not re.fullmatch(r'CARGO_REGISTRIES_.+_TOKEN', k.upper())
+              and not k.upper().startswith(('DYLD_', 'LD_', 'GHC_JVM_TEST_'))}
     result.update(GHC_JVM_HOME=str(target.prefix), JAVA_HOME=str(target.java_home),
                   GHC_ENVIRONMENT='-')
     return result
