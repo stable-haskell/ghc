@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Nine separately selectable fresh sized Word/Int bitwise cases.
+"""Fifteen separately selectable fresh sized Word/Int bitwise cases.
 
 Each stages its original family fixture into fresh owned native/CLI directories,
 compiles pinned native GHC -O1 and the actual installed automatic CLI, and checks
 exact per-kind gated plan/source/document/receipt/class/link/full-identity
 bindings (native-plan-v1.1 for word bit/complement, native-plan-v1.2 for int
 negate). Binary and/or/xor keep two ordered [wordN] formals and one dynamic rep
-op; unary negate/not keep one ordered formal. The three binary cases are a
-selected and-word8/or-word16/xor-word32 triple, not all nine bit-op/width
+op; unary negate/not keep one ordered formal. The nine binary cases cover
+the full and/or/xor by word8/word16/word32 matrix, all nine bit-op/width
 combinations. No forced worker, rewritten JSTG, cached
 document or Java fallback is evidence. The compiler-recorded IO root and
 reachable runMainIO application are checked. Two plain launches of a copied-only
@@ -76,7 +76,7 @@ RECEIPT_KEYS, PLAN_KEYS = cast.RECEIPT_KEYS, cast.PLAN_KEYS
 WORKER_KEYS, ADMISSION_KEYS = cast.WORKER_KEYS, cast.ADMISSION_KEYS
 PINNED_GHC, PINNED_GHC_SHA256 = cast.PINNED_GHC, cast.PINNED_GHC_SHA256
 MAX_CANONICAL_ORDINAL = int64.MAX_CANONICAL_ORDINAL
-CORPUS_COUNT = 9
+CORPUS_COUNT = 15
 
 
 @dataclass(frozen=True)
@@ -143,6 +143,12 @@ CASES = (
     SizedBitnegateCase("and", 8, False),
     SizedBitnegateCase("or", 16, False),
     SizedBitnegateCase("xor", 32, False),
+    SizedBitnegateCase("and", 16, False),
+    SizedBitnegateCase("and", 32, False),
+    SizedBitnegateCase("or", 8, False),
+    SizedBitnegateCase("or", 32, False),
+    SizedBitnegateCase("xor", 8, False),
+    SizedBitnegateCase("xor", 16, False),
     SizedBitnegateCase("negate", 8, True),
     SizedBitnegateCase("negate", 16, True),
     SizedBitnegateCase("negate", 32, True),
@@ -584,6 +590,24 @@ _BIT_PAIRS: dict[str, list[tuple[int, int]]] = {
                    (4294967295, 1), (1, 4294967295), (2863311530, 1431655765),
                    (1431655765, 2863311530), (4042322160, 252645135),
                    (252645135, 4042322160), (21, 13), (13, 21)],
+    "and-word16": [(0, 0), (0, 1), (1, 0), (65535, 65535), (65535, 1), (1, 65535),
+                  (43690, 21845), (21845, 43690), (61440, 15), (15, 61440),
+                  (21, 13), (13, 21)],
+    "and-word32": [(0, 0), (0, 1), (1, 0), (4294967295, 4294967295),
+                   (4294967295, 1), (1, 4294967295), (2863311530, 1431655765),
+                   (1431655765, 2863311530), (4042322160, 252645135),
+                   (252645135, 4042322160), (21, 13), (13, 21)],
+    "or-word8": [(0, 0), (0, 1), (1, 0), (255, 255), (255, 1), (1, 255),
+                  (170, 85), (85, 170), (240, 15), (15, 240), (21, 13), (13, 21)],
+    "or-word32": [(0, 0), (0, 1), (1, 0), (4294967295, 4294967295),
+                   (4294967295, 1), (1, 4294967295), (2863311530, 1431655765),
+                   (1431655765, 2863311530), (4042322160, 252645135),
+                   (252645135, 4042322160), (21, 13), (13, 21)],
+    "xor-word8": [(0, 0), (0, 1), (1, 0), (255, 255), (255, 1), (1, 255),
+                  (170, 85), (85, 170), (240, 15), (15, 240), (21, 13), (13, 21)],
+    "xor-word16": [(0, 0), (0, 1), (1, 0), (65535, 65535), (65535, 1), (1, 65535),
+                  (43690, 21845), (21845, 43690), (61440, 15), (15, 61440),
+                  (21, 13), (13, 21)],
 }
 
 _NOT_INPUTS: dict[str, list[int]] = {
@@ -709,11 +733,11 @@ def _synthetic_archive(case: SizedBitnegateCase, *, document=None, plan_change=N
 
 
 def _pure_contract_controls() -> None:
-    assert len(CASES) == CORPUS_COUNT == 9
-    assert len({case.label for case in CASES}) == 9
-    assert len({case.fixture for case in CASES}) == 9
-    assert len({case.primitive for case in CASES}) == 9
-    assert sum(case.arity == 2 for case in CASES) == 3
+    assert len(CASES) == CORPUS_COUNT == 15
+    assert len({case.label for case in CASES}) == 15
+    assert len({case.fixture for case in CASES}) == 15
+    assert len({case.primitive for case in CASES}) == 15
+    assert sum(case.arity == 2 for case in CASES) == 9
     assert sum(case.kind == "negate" for case in CASES) == 3
     assert sum(case.kind == "not" for case in CASES) == 3
     assert {case.observation_count for case in CASES} == {9, 12}
@@ -726,10 +750,11 @@ def _pure_contract_controls() -> None:
     for bad_json in (b'{"ord":0,"ord":1}', b'{"value":NaN}', b'{"value":Infinity}'):
         with test.assertRaises(ValueError):
             _parse_json(bad_json)
-    # Truthful labeling: the three binary cases are a selected triple, not
-    # all nine bit-op/width combinations.
+    # Truthful labeling: the nine binary cases cover the full bit-op/width
+    # matrix, all nine and/or/xor by word8/word16/word32 combinations.
     assert sorted(case.label for case in CASES if case.arity == 2) == [
-        "and-word8", "or-word16", "xor-word32"]
+        "and-word16", "and-word32", "and-word8", "or-word16", "or-word32",
+        "or-word8", "xor-word16", "xor-word32", "xor-word8"]
     assert sorted(case.label for case in CASES if case.kind == "negate") == [
         "negate-int16", "negate-int32", "negate-int8"]
     assert sorted(case.label for case in CASES if case.kind == "not") == [
