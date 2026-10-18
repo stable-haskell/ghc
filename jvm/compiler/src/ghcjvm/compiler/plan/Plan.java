@@ -51,6 +51,16 @@ public final class Plan {
    * older validated readers refuse v1.3 plans.
    */
   public static final String GATE_V13 = "native-plan-v1.3";
+  /**
+   * Additive v1.4 wire-dialect tag (frozen FP seam, ADR 0028): the v1.3
+   * grammar plus {@code fadd}/{@code dadd}, the four raw-bit conversion
+   * ops ({@code int_bits_to_float}, {@code float_to_raw_int_bits},
+   * {@code long_bits_to_double}, {@code double_to_raw_long_bits}) and
+   * {@code i2l}, each admitted only in its closed template. The v1
+   * through v1.3 constants are frozen; older validated readers refuse
+   * v1.4 plans.
+   */
+  public static final String GATE_V14 = "native-plan-v1.4";
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
@@ -196,10 +206,14 @@ public final class Plan {
   /** Operand-free ALU/stack op: {@code laload}/{@code lastore}/
    * {@code ladd}/{@code lsub}/{@code lmul}/{@code lcmp}, plus the v1.1
    * {@code land}/{@code lor}/{@code lxor} (admitted only under
-   * {@link Plan#GATE_V11} or {@link Plan#GATE_V12}) and the v1.2
+   * {@link Plan#GATE_V11} or {@link Plan#GATE_V12}), the v1.2
    * {@code lshl}/{@code lshr}/{@code lushr} (admitted only under
    * {@link Plan#GATE_V12}, each with a preceding {@code ldc_int}
-   * 0..63 count). */
+   * 0..63 count), and the v1.4 {@code fadd}/{@code dadd},
+   * {@code int_bits_to_float}/{@code float_to_raw_int_bits},
+   * {@code long_bits_to_double}/{@code double_to_raw_long_bits} and
+   * {@code i2l} (admitted only under {@link Plan#GATE_V14}, each
+   * inside its closed template). */
   public record SimpleOp(String op) implements Op {
     /** Compact constructor canonicalizing null rejection. */
     public SimpleOp {

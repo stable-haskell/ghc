@@ -56,6 +56,8 @@ public final class PlanDecode {
       "aload", "lload", "iload", "lstore", "istore", "ldc_long", "ldc_int",
       "getfield", "laload", "lastore", "ladd", "lsub", "lmul", "lcmp",
       "land", "lor", "lxor", "lshl", "lshr", "lushr", "l2i",
+      "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
+      "long_bits_to_double", "double_to_raw_long_bits", "i2l",
       "ifeq", "iflt", "goto", "label", "ireturn");
 
   /**
@@ -118,21 +120,32 @@ public final class PlanDecode {
 
   /**
    * Per-gate raw opcode vocabulary (accepted ADR26 amendment plus the
-   * frozen v1.2 shift seam and the frozen v1.3 dynamic-count seam):
-   * the v1.1 bitwise ops decode only under the exact v1.1, v1.2, or
-   * v1.3 gate, the v1.2 shift ops only under the exact v1.2 or v1.3
-   * gate, and {@code l2i} only under the exact v1.3 gate (with an
-   * explicit refusal naming it, never the global known-ops set
-   * alone). Any older or unknown gate carrying {@code l2i} refuses
-   * here; older gates carrying the shift/bit families refuse in the
-   * historical unknown-op class; unknown gates with old ops still
-   * decode structurally (their refusal stays at validation,
-   * preserving existing fixtures). Typed verification independently
-   * rejects older gates carrying newer ops for manually-built plans
-   * that bypass decode.
+   * frozen v1.2 shift seam, the frozen v1.3 dynamic-count seam, and
+   * the frozen v1.4 FP seam): the v1.1 bitwise ops decode only under
+   * the exact v1.1, v1.2, v1.3, or v1.4 gate, the v1.2 shift ops only
+   * under the exact v1.2, v1.3, or v1.4 gate, {@code l2i} only under
+   * the exact v1.3 or v1.4 gate (with an explicit refusal naming it,
+   * never the global known-ops set alone), and the seven v1.4 FP ops
+   * only under the exact v1.4 gate. Any older or unknown gate
+   * carrying {@code l2i} refuses here; older gates carrying the
+   * shift/bit/FP families refuse in the historical unknown-op class;
+   * unknown gates with old ops still decode structurally (their
+   * refusal stays at validation, preserving existing fixtures).
+   * Typed verification independently rejects older gates carrying
+   * newer ops for manually-built plans that bypass decode.
    */
   private static void gateOps(List<Plan.Op> code, String gate) {
+    if (Plan.GATE_V14.equals(gate)) {
+      return;
+    }
     if (Plan.GATE_V13.equals(gate)) {
+      for (int i = 0; i < code.size(); i++) {
+        if (code.get(i) instanceof Plan.SimpleOp simple
+            && isFp(simple.op())) {
+          throw new PlanRefused(
+              "plan.code[" + i + "] unknown op `" + simple.op() + "`");
+        }
+      }
       return;
     }
     boolean bitOk = Plan.GATE_V11.equals(gate) || Plan.GATE_V12.equals(gate);
@@ -140,6 +153,10 @@ public final class PlanDecode {
     for (int i = 0; i < code.size(); i++) {
       if (!(code.get(i) instanceof Plan.SimpleOp simple)) {
         continue;
+      }
+      if (isFp(simple.op())) {
+        throw new PlanRefused(
+            "plan.code[" + i + "] unknown op `" + simple.op() + "`");
       }
       if (isL2i(simple.op())) {
         throw new PlanRefused(
@@ -152,6 +169,24 @@ public final class PlanDecode {
             "plan.code[" + i + "] unknown op `" + simple.op() + "`");
       }
     }
+  }
+
+  private static boolean isFp(String op) {
+    return isFloat(op) || isDouble(op) || isI2L(op);
+  }
+
+  private static boolean isFloat(String op) {
+    return "fadd".equals(op) || "int_bits_to_float".equals(op)
+        || "float_to_raw_int_bits".equals(op);
+  }
+
+  private static boolean isDouble(String op) {
+    return "dadd".equals(op) || "long_bits_to_double".equals(op)
+        || "double_to_raw_long_bits".equals(op);
+  }
+
+  private static boolean isI2L(String op) {
+    return "i2l".equals(op);
   }
 
   private static boolean isBit(String op) {
@@ -259,7 +294,9 @@ public final class PlanDecode {
             str(m.get("descriptor"), where + ".descriptor"));
       }
       case "laload", "lastore", "ladd", "lsub", "lmul", "lcmp",
-          "land", "lor", "lxor", "lshl", "lshr", "lushr", "l2i" -> {
+          "land", "lor", "lxor", "lshl", "lshr", "lushr", "l2i",
+          "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
+          "long_bits_to_double", "double_to_raw_long_bits", "i2l" -> {
         exactKeys(m, BARE_KEYS, where);
         yield new Plan.SimpleOp(name);
       }
