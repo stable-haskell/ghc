@@ -341,3 +341,16 @@ and exactly two carries the collection. It uses the existing supervised
 staging/validation/assembly/atomic publication path. The acceptance writer
 invokes the real installed command with this exact flag, not a forced-worker
 test driver. Default activation is a separate change after actual acceptance.
+
+
+Collection validity clarification after fresh source review: generic JSON
+canonicality alone does not establish the existing PlanModel wire. Reject
+schema integer coercion, noncanonical signed-long spellings and non-ASCII
+hex digests at the collection boundary, preserving the old single decoder.
+Native pair construction must also respect the unchanged Java per-plan
+owner envelope (`hs/worker.unit/worker.module`, with module dots replaced
+by slashes). An arbitrary different owner is outside the pair profile.
+This corrects an invalid proposed positive fixture, not the Java verifier.
+The target record's independent `class_entry` still comes from its exact
+full-Ident row; never derive that key from the method owner. All earlier
+goal acceptance and ordinary single-plan behavior remain unchanged.

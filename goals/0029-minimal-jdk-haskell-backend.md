@@ -1336,3 +1336,16 @@ Candidate contract correction after independent source review: numeric-label
 normalization, complete escaped UTF-8 budget before selection, and strict
 collection-only member-byte canonicality are explicit in ADR0026. Complete
 old goal criteria remain unchanged; no implementation or execution is claimed.
+
+
+Collection validity clarification after fresh source review: generic JSON
+canonicality alone does not establish the existing PlanModel wire. Reject
+schema integer coercion, noncanonical signed-long spellings and non-ASCII
+hex digests at the collection boundary, preserving the old single decoder.
+Native pair construction must also respect the unchanged Java per-plan
+owner envelope (`hs/worker.unit/worker.module`, with module dots replaced
+by slashes). An arbitrary different owner is outside the pair profile.
+This corrects an invalid proposed positive fixture, not the Java verifier.
+The target record's independent `class_entry` still comes from its exact
+full-Ident row; never derive that key from the method owner. All earlier
+goal acceptance and ordinary single-plan behavior remain unchanged.
