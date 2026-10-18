@@ -1167,3 +1167,52 @@ Actual Haskell controls, capture, auto-selection, native and JAR qualification
 remain UNRUN. BitReverse32/64/full-word are outside this slice: the assessed
 same-template counts71/81 exceed64; no fitting alternative or universal
 impossibility is established. Do not widen the slice to accommodate failure.
+
+## Word population-count source family (existing v1.2; BUILD)
+
+Prepare NEW `native-hs/plan-word-pop-count/**`, API
+`projectWordPopCountPlan :: WantedWorker -> MethodSpec -> String -> String ->
+AstDoc -> Either String Plan`. Existing guards and all prior projectors stand.
+Muse owns live integration; shared routing/build remain integration-owned.
+
+The ORIGINAL operation fixes (input rep,result rep,input width):
+`popCnt8#` (word,word,8), `popCnt16#` (word,word,16),
+`popCnt32#` (word,word,32), `popCnt64#` (word64,word,64),
+`popCnt#` (word,word,64 on jvm64). Every RESULT bit is defined: count0..N.
+Use the same closed/nonprofiling reentrant unary full-ID source envelope;
+require operation-derived formal/closure/body reps, one exact local operand,
+no capture/tick/dead_end/literal/call/case/let/foreign shape. Caller owes the
+SAME bounded fully validated original document and exact source/target hashes.
+
+Uniform emitAdmissionV12/v1.2, X0/Y1, LONGinput2/result4, reserved0/1,
+canonical w0/RETURN2. Use existing six-op input prefix; for8/16/32 add
+`ldc_long(2^N-1); land` immediately after laload BEFORE initial lstore2.
+Then emit these fixed stages, assigning x=slot2 and result=slot4:
+`x = x - ((x >>> 1) & M1)` (8 ops, left x first);
+`x = (x & M2) + ((x >>> 2) & M2)` (10 ops, left term first);
+`x = (x + (x >>> 4)) & M4` (8 ops, left x first);
+`result = ((x * H) mod 2^64) >>> 56` (6 ops).
+M1=6148914691236517205, M2=3689348814741910323,
+M4=1085102592571150095, H=72340172838076673.
+Append unchanged seven-op result suffix: full45/narrow47 ops, slots2/4,
+one initialized label, six occupied locals/peak six JVM stack words.
+Use actual lsub/ladd/lmul wraparound and literal shifts1/2/4/56; no new
+opcode/gate/ABI, generic call, macro or cap change. This is feature lowering,
+not a performance finding. Pin canonical lushr without inventing a numerical
+arithmetic-right discriminator when masks/invariants make it equivalent.
+
+Freeze all five NEW original NOINLINE fixtures early; print the FULL Word
+result, including narrow rows, with no observer/output mask. For the word64
+input row the raw worker is Word64# -> Word#; the lifted Word observer may
+use wordToWord64# on its INPUT and W# on the raw result. No result64 cast.
+Preserve old tests/oracles. Cover high input bits, all width boundaries,
+zero/max/sign/walking/complement/asymmetric values, modular multiplication,
+and meaningful missing-mask/wrong-mask/count/operation/multiplier/rep mutants
+with an independent bit-list count oracle. Require fresh native FIRST, exact
+raw stdout and two copied standalone JAR launches per original program, full
+worker/method/receipt/class/recordedentry/runMainIO attribution and cleanup.
+
+Pin vendor8ef00edb963-972, Prim.hs a7b483ea848-857/3593-3598 and pinned
+rts/prim/popcnt.c32126005. No existing native projector/owner was found.
+Family/check/fixtures and separate NEW E2E file have disjoint authors.
+All Haskell controls, actual capture/auto/native/JVM/JAR remain UNRUN.
