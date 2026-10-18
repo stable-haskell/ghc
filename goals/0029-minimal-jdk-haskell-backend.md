@@ -820,3 +820,27 @@ in Goal0028's existing CURRENT roster at implementation dispatch. No new goal,
 approval packet or orchestration framework is required. This planning addition
 claims no harness execution or expanded compatibility, changes no existing
 acceptance criterion, and leaves Goals0017/0030 blocked on their real outcomes.
+
+### Initial JVM normal-way adapter slice (2026-10-18)
+
+The first upstream-harness case is unchanged codeGen/should_run cgrun003,
+normal way, with the original source, declaration and expected output. Use
+an explicit JVM-target common recipe of `-O0` for this initial configuration.
+This does not qualify GHC's native test.mk/Hadrian lint/diagnostic recipe.
+Every supplied per-test option and TEST_HC_OPTS value must be forwarded with
+its meaning preserved or clearly refused; the adapter must never discard
+unsupported flags. Native-driver lint/diagnostic forwarding remains a
+concrete prerequisite for the broader recipe, not a claimed capability.
+
+The two test-tool boundaries share GHC_JVM_TEST_COMPILER, an absolute
+installed native compiler command. Compiler resource/profile queries and
+the wrapper's JDK come from that same installation, never ambient host
+GHC/package information or JAVA_HOME. The target wrapper receives TARGET
+followed by program arguments and execs the recorded Java 25 on the actual
+produced JAR, preserving streams, process identity and applicable signals.
+The current packaged runtime does not parse RTS controls: effective RTS
+markers or nonempty GHCRTS require an explicit unsupported refusal, not
+silent removal or delivery as ordinary getArgs. Preserve literal arguments
+after the upstream '--' escape. Outer admission, supervision and resource
+limits still apply. This source preparation is not an executed-harness or
+compatibility claim; the first real run requires an admitted bound cohort.
