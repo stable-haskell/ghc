@@ -75,7 +75,7 @@ parserControls = do
          ["-v00", "Main.hs"], ["-v0=0", "Main.hs"], ["--verbosity=0", "Main.hs"],
          ["-v0", "Main.hs", "Other.hs"], ["-v0", "-o"],
          ["-v0", "--cpu", "0", "Main.hs"], ["-v0", "--timeout", "bad", "Main.hs"],
-         ["-v0", "--max-jstg-bytes", "0", "Main.hs"], ["-v0", "-O2", "Main.hs"]]]
+         ["-v0", "--max-jstg-bytes", "0", "Main.hs"], ["-v0", "-O3", "Main.hs"]]]
 
 callbackControls :: IO [Control]
 callbackControls = do

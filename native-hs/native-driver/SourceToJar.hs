@@ -1263,8 +1263,8 @@ checkUsageCore req
       Left "source path is not absolute; refusing unbound source"
   | not (isAbsolute (jrOutput req)) =
       Left "output path is not absolute; refusing unbound output"
-  | jrOpt req /= "-O0" && jrOpt req /= "-O1" =
-      Left ("unknown opt level (want -O0 or -O1): " ++ jrOpt req)
+  | jrOpt req `notElem` ["-O0", "-O1", "-O2"] =
+      Left ("unknown opt level (want -O0, -O1 or -O2): " ++ jrOpt req)
   | otherwise = Right ()
   where
     isAbsolute :: FilePath -> Bool

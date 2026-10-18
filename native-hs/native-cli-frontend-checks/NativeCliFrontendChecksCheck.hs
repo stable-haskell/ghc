@@ -105,7 +105,7 @@ parserControls = do
        ["-dcore-lints", source], ["-dno-core-lint", source], ["-dlint", source],
        ["--ghc-arg", "-dcore-lint", source], ["--jstg-only", source], ["-fno-code", source],
        ["-odir", "/outside", source], ["-dcmm-lint", "1", source],
-       ["-dcore-lint", "-O2", source], ["-dstg-lint", source, "Other.hs"]]]
+       ["-dcore-lint", "-O3", source], ["-dstg-lint", source, "Other.hs"]]]
 
 argvControls :: IO [Control]
 argvControls = do

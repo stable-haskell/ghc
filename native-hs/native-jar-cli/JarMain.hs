@@ -139,7 +139,7 @@ usage :: String -> String
 usage prog =
   "usage: "
     ++ prog
-    ++ " [SRC] [-o OUT] [-O0|-O1] [-v0] [--home H] [--schema S]"
+    ++ " [SRC] [-o OUT] [-O0|-O1|-O2] [-v0] [--home H] [--schema S]"
     ++ " [-dcore-lint] [-dstg-lint] [-dcmm-lint]"
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
@@ -154,7 +154,8 @@ usage prog =
     ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
--- @-O0@\/@-O1@ like the reference CLI.
+-- @-O0@\/@-O1@\/@-O2@, with the last exact level winning. The default
+-- remains @-O1@; this selects frontend optimisation, not a JVM speed claim.
 parseArgs :: [String] -> Either String JarCliOpts
 parseArgs argv = go argv emptyOpts
   where
@@ -186,6 +187,7 @@ parseArgs argv = go argv emptyOpts
     go ("-o" : []) _ = Left "missing value for -o"
     go ("-O0" : rest) opts = go rest (opts {coOpt = "-O0"})
     go ("-O1" : rest) opts = go rest (opts {coOpt = "-O1"})
+    go ("-O2" : rest) opts = go rest (opts {coOpt = "-O2"})
     go ("-v0" : rest) opts = go rest (opts {coQuiet = True})
     go ("-dcore-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [CoreLint]})
     go ("-dstg-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [StgLint]})
