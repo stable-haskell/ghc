@@ -1,0 +1,328 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Pure adapter/config controls; no compiler, official harness or JAR runs.
+
+The installed files below are in-memory test doubles, never qualification
+receipts. The first real milestone remains official cgrun003(normal), with
+fresh source and actual installed native compiler plus target JAR wrapper.
+"""
+from __future__ import annotations
+
+import ast
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / 'scripts'
+sys.path.insert(0, str(SCRIPTS))
+SPEC = importlib.util.spec_from_file_location('ghc_testsuite_adapter_controls',
+                                           SCRIPTS / 'ghc_testsuite_compiler_adapter.py')
+assert SPEC is not None and SPEC.loader is not None
+adapter = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = adapter
+SPEC.loader.exec_module(adapter)
+CONFIG = ROOT / 'tests/ghc-testsuite/jvm-normal-config.py'
+
+
+class Executed(BaseException):
+    """A mocked successful exec cannot return to Python."""
+
+
+class AdapterTest(unittest.TestCase):
+    def setUp(self):
+        self.prefix = Path('/__jvm_harness_memory__/installed resources')
+        self.compiler = self.prefix / 'bin' / adapter.COMPILER_NAME
+        self.frontend = self.prefix / 'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend'
+        self.index = self.prefix / 'share/ghc-jvm/bootlib.index.json'
+        self.jdk = Path('/__jvm_harness_memory__/jdk25')
+        self.jdk_record = self.prefix / 'libexec/ghc-jvm/jdk-home.txt'
+        self.profile = Path('/__jvm_harness_memory__/compiler.sb')
+        self.files = {
+            str(self.compiler): b'\xcf\xfa\xed\xfe' + b'test native bytes',
+            str(self.frontend): b'test frontend bytes',
+            str(self.jdk_record): (str(self.jdk) + '\n').encode(),
+            str(self.jdk / 'release'): b'JAVA_VERSION="25.0.3"\nOS_ARCH="aarch64"\n',
+            str(self.jdk / 'bin/java'): b'test java bytes',
+            str(self.profile): b'(version 1)\n(deny default)\n',
+        }
+        self.boot = {'schema': 1, 'profile': {
+            'ghc_version': '9.14', 'jstg_abi': 'jstg-2.2-draft',
+            'ghc_src': str(adapter.PINNED_SOURCE),
+            'frontend_sha256': hashlib.sha256(self.files[str(self.frontend)]).hexdigest()},
+            'docs': [{'path': 'docs/Prelude.jstg.json', 'sha256': 'a' * 64}]}
+        self.set_index(self.boot)
+        self.env = {adapter.COMPILER_ENV: str(self.compiler),
+                    adapter.PROFILE_ENV: str(self.profile)}
+        original_open, original_resolve, original_file = Path.open, Path.resolve, Path.is_file
+
+        def memory(path):
+            return str(path).startswith('/__jvm_harness_memory__/')
+
+        def opened(path, mode='r', *args, **kwargs):
+            if not memory(path):
+                return original_open(path, mode, *args, **kwargs)
+            if mode != 'rb':
+                raise AssertionError('test doubles permit reads only')
+            if str(path) not in self.files:
+                raise FileNotFoundError(str(path))
+            return io.BytesIO(self.files[str(path)])
+
+        patches = [mock.patch.object(Path, 'open', opened),
+                   mock.patch.object(Path, 'resolve', lambda p, strict=False:
+                                     p if memory(p) else original_resolve(p, strict=strict)),
+                   mock.patch.object(Path, 'is_file', lambda p:
+                                     str(p) in self.files if memory(p) else original_file(p)),
+                   mock.patch.object(os, 'access', side_effect=lambda p, mode: str(p) in self.files)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def set_index(self, value):
+        self.files[str(self.index)] = json.dumps(value).encode()
+
+    def invoke(self, args, env=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr), \
+                mock.patch.object(os, 'execve') as execute:
+            rc = adapter.main(args, self.env if env is None else env)
+        return rc, stdout.getvalue(), stderr.getvalue(), execute
+
+    def namespace(self):
+        return {'config': SimpleNamespace(speed=1, unregisterised=False),
+                '__name__': 'test_config'}
+
+    def test_target_binding_has_no_host_or_ambient_java_fallback(self):
+        env = dict(self.env, JAVA_HOME='/wrong/jdk', GHC_JVM_HOME='/wrong/prefix')
+        target = adapter.load_target(env)
+        self.assertEqual((target.compiler, target.prefix, target.java_home),
+                         (self.compiler, self.prefix, self.jdk))
+        self.assertEqual((target.ghc_version, target.java_version), ('9.14', '25.0.3'))
+        self.assertEqual(target.compiler_sha256, hashlib.sha256(self.files[str(self.compiler)]).hexdigest())
+        self.assertEqual(target.index_sha256, hashlib.sha256(self.files[str(self.index)]).hexdigest())
+
+    def test_missing_relative_wrong_named_or_non_native_compiler_refuses(self):
+        for path in ('', 'bin/jvm-unknown-java25-ghc', '/x/bin/ghc', '/x/other/' + adapter.COMPILER_NAME):
+            with self.subTest(path=path), self.assertRaises(adapter.AdapterError):
+                adapter.load_target({adapter.COMPILER_ENV: path})
+        self.files[str(self.compiler)] = b'#!/python\nlegacy compiler'
+        with self.assertRaisesRegex(adapter.AdapterError, 'native executable'):
+            adapter.load_target(self.env)
+        with mock.patch.object(os, 'access', return_value=False):
+            with self.assertRaises(adapter.AdapterError):
+                adapter.load_target(self.env)
+
+    def test_schema_and_source_profile_mutations_refuse(self):
+        for field, value in (('ghc_version', '9.12'), ('jstg_abi', 'jstg-2'),
+                             ('ghc_src', '/different/pinned/source')):
+            changed = copy.deepcopy(self.boot)
+            changed['profile'][field] = value
+            self.set_index(changed)
+            with self.subTest(field=field), self.assertRaises(adapter.AdapterError):
+                adapter.load_target(self.env)
+        for schema in (True, 0, 2, '1'):
+            self.set_index(dict(self.boot, schema=schema))
+            with self.subTest(schema=schema), self.assertRaises(adapter.AdapterError):
+                adapter.load_target(self.env)
+
+    def test_frontend_binding_and_nonempty_docs_required(self):
+        for value in ('0' * 64, 'A' * 64, False):
+            changed = copy.deepcopy(self.boot)
+            changed['profile']['frontend_sha256'] = value
+            self.set_index(changed)
+            with self.subTest(hash=value), self.assertRaises(adapter.AdapterError):
+                adapter.load_target(self.env)
+        self.set_index(dict(self.boot, docs=[]))
+        with self.assertRaises(adapter.AdapterError):
+            adapter.load_target(self.env)
+
+    def test_duplicate_invalid_utf8_and_oversize_metadata_refuse(self):
+        for raw in (b'{"schema":1,"schema":1}', b'\xff', b'{"schema":NaN}',
+                    b'x' * (adapter.MAX_METADATA + 1)):
+            self.files[str(self.index)] = raw
+            with self.subTest(size=len(raw)), self.assertRaises((adapter.AdapterError, UnicodeError)):
+                adapter.load_target(self.env)
+
+    def test_recorded_jdk_is_absolute_single_version_and_major25(self):
+        for record in (b'', b'relative/jdk\n', b'/one\n/two'):
+            self.files[str(self.jdk_record)] = record
+            with self.subTest(record=record), self.assertRaises(adapter.AdapterError):
+                adapter.load_target(self.env)
+        self.files[str(self.jdk_record)] = str(self.jdk).encode()
+        for release in (b'JAVA_VERSION="21.0.4"\n', b'JAVA_VERSION="125"\n',
+                        b'JAVA_VERSION="25.0.3"\nJAVA_VERSION="25.0.3"\n', b'no version'):
+            self.files[str(self.jdk / 'release')] = release
+            with self.subTest(release=release), self.assertRaises(adapter.AdapterError):
+                adapter.load_target(self.env)
+
+    def test_queries_are_target_only_and_need_no_sandbox_profile(self):
+        env = {adapter.COMPILER_ENV: str(self.compiler)}
+        for option in ('--numeric-version', '--version', '--info'):
+            rc, out, err, execute = self.invoke([option], env)
+            self.assertEqual((rc, err), (0, ''))
+            execute.assert_not_called()
+            if option == '--numeric-version':
+                self.assertEqual(out, '9.14\n')
+            elif option == '--info':
+                fields = dict(ast.literal_eval(out))
+                self.assertEqual(fields['target platform string'], adapter.TARGET)
+                self.assertEqual(fields['Have native code generator'], 'NO')
+                self.assertNotIn('LibDir', fields)
+                self.assertNotIn('Global Package DB', fields)
+                self.assertNotIn('Host platform', fields)
+            else:
+                self.assertIn('matching frontend GHC 9.14', out)
+                self.assertIn('initial normal/O0 recipe', out)
+
+    def test_package_libdir_unknown_queries_never_proxy_host(self):
+        for option in ('--print-libdir', '--print-global-package-db', '--supported-languages', '--bogus'):
+            rc, out, err, execute = self.invoke([option])
+            self.assertEqual((rc, out), (2, ''))
+            self.assertIn('no host package/libdir fallback', err)
+            execute.assert_not_called()
+
+    def test_link_translation_preserves_output_order_source_and_per_test_opt(self):
+        argv = ['--make', '-o', 'cgrun003', 'cgrun003.hs', '-O0', '-O1']
+        self.assertEqual(adapter.compile_arguments(argv), argv[1:])
+        self.assertEqual(adapter.compile_arguments(['-o', 'has space', 'Main.hs']),
+                         ['-O0', '-o', 'has space', 'Main.hs'])
+
+    def test_supplied_native_lint_diagnostic_rts_quiet_and_unknown_flags_refuse(self):
+        for option in ('-v0', '-dcore-lint', '-dstg-lint', '-dcmm-lint', '-rtsopts',
+                       '-no-user-package-db', '-fshow-warning-groups', '-Werror=compat',
+                       '-dno-debug-output', '-O2', '-c', '-package', '+RTS', '--home'):
+            rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
+            self.assertEqual((rc, out), (2, ''))
+            self.assertIn('unsupported', err)
+            execute.assert_not_called()
+
+    def test_malformed_or_multi_source_invocations_refuse(self):
+        for args in ([], ['Main.hs'], ['-o'], ['-o', '', 'Main.hs'],
+                     ['-o', 'a', 'Main.hs', 'Other.hs'], ['-o', 'a', '-o', 'b', 'Main.hs'],
+                     ['-o', 'a', 'Main.lhs'], ['--make', '--make', '-o', 'a', 'Main.hs']):
+            with self.subTest(args=args):
+                rc, out, err, execute = self.invoke(args)
+                self.assertEqual((rc, out), (2, ''))
+                self.assertTrue(err)
+                execute.assert_not_called()
+
+    def test_missing_compiler_sandbox_fails_closed(self):
+        for profile in ('', 'relative.sb', '/__jvm_harness_memory__/missing.sb'):
+            rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs'],
+                                              dict(self.env, **{adapter.PROFILE_ENV: profile}))
+            self.assertEqual((rc, out), (2, ''))
+            self.assertTrue(err)
+            execute.assert_not_called()
+
+    def test_exec_is_single_sandbox_with_original_fds_status_and_no_output_filter(self):
+        env = dict(self.env, BENIGN_TEST_VALUE='kept', SSH_AUTH_SOCK='/private/agent',
+                   OPENAI_API_KEY='not forwarded', NIX_CONFIG='not forwarded',
+                   JAVA_TOOL_OPTIONS='not forwarded', GHCRTS='not forwarded',
+                   DYLD_INSERT_LIBRARIES='not forwarded', JAVA_HOME='/ambient',
+                   GHC_JVM_HOME='/ambient')
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr), \
+                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
+            with self.assertRaises(Executed):
+                adapter.main(['-o', 'cgrun003', 'cgrun003.hs', '-O0'], env)
+        argv, child_env = execute.call_args.args[1:]
+        self.assertEqual(execute.call_args.args[0], '/usr/bin/sandbox-exec')
+        self.assertEqual(argv, ['/usr/bin/sandbox-exec', '-f', str(self.profile),
+                                str(self.compiler), '-o', 'cgrun003', 'cgrun003.hs', '-O0'])
+        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+        self.assertEqual(child_env['BENIGN_TEST_VALUE'], 'kept')
+        self.assertEqual(child_env['JAVA_HOME'], str(self.jdk))
+        self.assertEqual(child_env['GHC_JVM_HOME'], str(self.prefix))
+        self.assertEqual(child_env['GHC_ENVIRONMENT'], '-')
+        for key in ('SSH_AUTH_SOCK', 'OPENAI_API_KEY', 'NIX_CONFIG', 'JAVA_TOOL_OPTIONS',
+                    'GHCRTS', 'DYLD_INSERT_LIBRARIES', adapter.COMPILER_ENV, adapter.PROFILE_ENV):
+            self.assertNotIn(key, child_env)
+
+    def test_exec_error_is_refusal_not_success(self):
+        with redirect_stderr(io.StringIO()), mock.patch.object(os, 'execve', side_effect=OSError('exec refused')):
+            self.assertEqual(adapter.main(['-o', 'prog', 'Main.hs'], self.env), 2)
+
+    def test_config_is_normal_cross_target_and_never_probes_host(self):
+        namespace = self.namespace()
+        adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py',
+                                  self.env, ['runtests.py', '--way=normal'])
+        config = namespace['config']
+        self.assertEqual((config.platform, config.arch, config.os, config.wordsize),
+                         (adapter.TARGET, 'jvm', 'java', '64'))
+        self.assertTrue(config.cross)
+        self.assertFalse(config.local)
+        self.assertEqual(config.compiler_always_flags, ['-O0'])
+        self.assertEqual((config.compile_ways, config.run_ways, config.cmdline_ways),
+                         (['normal'], ['normal'], ['normal']))
+        self.assertIs(namespace['get_compiler_info'](), config)
+        self.assertEqual(namespace['prof_ways'], ['prof', 'profdyn', 'profdyn_no_auto', 'prof_no_auto', 'profasm',
+                                                'profthreaded', 'prof_hc_hb', 'prof_hb', 'prof_hd',
+                                                'prof_hy', 'prof_hr', 'profllvm', 'profoptllvm',
+                                                'profthreadedllvm', 'ghci-ext-prof', 'nonmoving_prof',
+                                                'nonmoving_thr_prof'])
+        for field in ('have_ncg', 'have_interp', 'have_dynamic', 'have_profiling',
+                      'target_has_smp', 'ghc_has_smp', 'have_RTS_linker', 'have_llvm'):
+            self.assertFalse(getattr(config, field), field)
+
+    def test_config_preserves_all_supplied_common_flags_for_forward_or_refusal(self):
+        for channel in ('ghc_compiler_always_flags', 'TEST_HC_OPTS', 'EXTRA_HC_OPTS'):
+            namespace, env = self.namespace(), dict(self.env)
+            options = '-dcore-lint -O1 -O0 -O1 -rtsopts'
+            (namespace if channel == 'ghc_compiler_always_flags' else env)[channel] = options
+            adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', env, [])
+            flags = namespace['config'].compiler_always_flags
+            self.assertEqual(flags, ['-O0', '-dcore-lint', '-O1', '-O0', '-O1', '-rtsopts'])
+            with self.assertRaisesRegex(adapter.AdapterError, '-dcore-lint'):
+                adapter.compile_arguments(['-o', 'prog', 'Main.hs', *flags])
+
+    def test_ambiguous_expanded_common_flags_refuse_instead_of_guessing(self):
+        for values in (('-O1', '-O1', ''), ('-O1', '', '-O1'), ('', '-O1', '-O1')):
+            namespace = self.namespace()
+            namespace['ghc_compiler_always_flags'] = values[0]
+            env = dict(self.env, TEST_HC_OPTS=values[1], EXTRA_HC_OPTS=values[2])
+            with self.subTest(values=values), self.assertRaisesRegex(adapter.AdapterError, 'ambiguous'):
+                adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', env, [])
+
+    def test_explicit_other_ways_and_invalid_common_flags_refuse(self):
+        for argv in (['--way=optasm'], ['--way', 'ghci'], ['--way']):
+            with self.subTest(argv=argv), self.assertRaises(adapter.AdapterError):
+                adapter.configure_harness(self.namespace(), SCRIPTS / 'ghc_testsuite_compiler_adapter.py',
+                                          self.env, argv)
+        namespace = self.namespace()
+        namespace['ghc_compiler_always_flags'] = ['-O0']
+        with self.assertRaises(adapter.AdapterError):
+            adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', self.env, [])
+
+    def test_config_file_loads_own_tree_despite_runtests_dunder_file(self):
+        for arguments in (['--config-file', str(CONFIG)], ['--config-file=' + str(CONFIG)]):
+            namespace = self.namespace()
+            namespace['__file__'] = str(adapter.PINNED_SOURCE / 'testsuite/driver/runtests.py')
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(sys, 'argv', ['runtests.py', *arguments]):
+                exec(compile(CONFIG.read_bytes(), str(CONFIG), 'exec'), namespace)
+            self.assertIn(str(SCRIPTS / 'ghc_testsuite_compiler_adapter.py'),
+                          namespace['config'].compiler)
+            self.assertEqual(namespace['config'].compiler_always_flags, ['-O0'])
+
+    def test_original_first_case_and_upstream_configuration_binding(self):
+        source = adapter.PINNED_SOURCE / 'testsuite/tests/codeGen/should_run'
+        self.assertEqual(hashlib.sha256((source / 'cgrun003.hs').read_bytes()).hexdigest(),
+                         '834eeb271912e92e4c018eb8d6e3467f93b497016878193ad8fec3db6224e02e')
+        self.assertEqual((source / 'cgrun003.stdout').read_bytes(), b'42\n')
+        self.assertEqual((source / 'all.T').read_text().splitlines()[6],
+                         "test('cgrun003', normal, compile_and_run, [''])")
+        raw = (adapter.PINNED_SOURCE / 'testsuite/config/ghc').read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), adapter.GHC_CONFIG_SHA256)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Thin compiler/config seam for the exact pinned upstream GHC harness.
+
+Initial profile: JVM64/Java25, normal compile_and_run, compiler_always_flags
+['-O0']. This is a target-specific recipe, NOT the native mk/test.mk lint
+recipe. Supplied flags are never discarded: supported options are passed to
+the installed native CLI; all others refuse before exec. --make denotes that
+CLI's existing fresh whole-source/module load and link, not native object
+generation. -c, package queries, -v0, lint, diagnostics and RTS flags remain
+unsupported. There is no quiet-output filter or alternate compiler pipeline.
+
+GHC_JVM_TEST_COMPILER selects one absolute installed bin/jvm-unknown-java25-ghc.
+Metadata checks bind that prefix's frontend/profile and recorded JDK; they do
+not prove an installation qualified, nor interrogate the host GHC. Actual runs
+still require a caller-bound complete installation and the existing admitted
+whole-tree/resource controller. That controller keeps the harness outside SB;
+this adapter execs its caller-bound compiler SB once, preserving FDs/status.
+The separate upstream target wrapper applies the guest SB once.
+
+No executable is run by queries or configuration. Python here is a development
+test tool and is not an installed production compilation dependency.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+PINNED_SOURCE = Path('/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source')
+PINNED_REV = '2c2ebfa8a18a017f023d3681efc98e6731281abd'
+GHC_CONFIG_SHA256 = 'ebcd7e709f6efe0cf149d7fd36fa8a99f4aa3763fd3b28a4015b391c6582ed08'
+COMPILER_ENV = 'GHC_JVM_TEST_COMPILER'
+PROFILE_ENV = 'GHC_JVM_TEST_COMPILER_PROFILE'
+COMPILER_NAME = 'jvm-unknown-java25-ghc'
+SANDBOX = '/usr/bin/sandbox-exec'
+MAX_METADATA = 1048576
+TARGET = 'jvm-unknown-java25'
+
+
+class AdapterError(ValueError):
+    """Unsupported invocation or missing/incompatible setup; never a pass."""
+
+
+@dataclass(frozen=True)
+class InstalledTarget:
+    compiler: Path
+    prefix: Path
+    java_home: Path
+    ghc_version: str
+    compiler_sha256: str
+    index_sha256: str
+    java_version: str
+
+
+def _absolute(raw: str, label: str) -> Path:
+    if not raw or any(c in raw for c in '\0\r\n') or not Path(raw).is_absolute():
+        raise AdapterError(f'{label}: need an absolute path without NUL/newlines')
+    return Path(raw)
+
+
+def _read(path: Path, limit: int = MAX_METADATA) -> bytes:
+    with path.open('rb') as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise AdapterError(f'{path}: metadata exceeds {limit} bytes')
+    return data
+
+
+def _sha_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1048576), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _unique(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise AdapterError(f'duplicate JSON key: {key}')
+        value[key] = item
+    return value
+
+
+def _non_json_constant(value):
+    raise AdapterError(f'non-JSON metadata constant: {value}')
+
+
+def load_target(environ: Mapping[str, str]) -> InstalledTarget:
+    """Read-only structural/byte binding, not a runtime or install receipt."""
+    compiler = _absolute(environ.get(COMPILER_ENV, ''), COMPILER_ENV)
+    if compiler.name != COMPILER_NAME or compiler.parent.name != 'bin':
+        raise AdapterError(f'{COMPILER_ENV}: need installed bin/{COMPILER_NAME}')
+    prefix = compiler.parent.parent.resolve(strict=True)
+    compiler = prefix / 'bin' / COMPILER_NAME
+    if not compiler.is_file() or not os.access(compiler, os.X_OK):
+        raise AdapterError('installed native compiler is not executable')
+    with compiler.open('rb') as stream:
+        magic = stream.read(4)
+    if magic not in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\x7fELF'):
+        raise AdapterError('compiler must be a native executable, not a script/legacy alias')
+    index = prefix / 'share/ghc-jvm/bootlib.index.json'
+    raw = _read(index)
+    value = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique,
+                       parse_constant=_non_json_constant)
+    if not isinstance(value, dict) or type(value.get('schema')) is not int or value['schema'] != 1:
+        raise AdapterError('unsupported boot-library index schema')
+    profile = value.get('profile')
+    if not isinstance(profile, dict) or any(profile.get(k) != v for k, v in (
+            ('ghc_version', '9.14'), ('jstg_abi', 'jstg-2.2-draft'),
+            ('ghc_src', str(PINNED_SOURCE)))):
+        raise AdapterError('installed boot profile does not match pinned GHC9.14/JSTG2.2 source')
+    frontend_sha = profile.get('frontend_sha256')
+    frontend = prefix / 'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend'
+    if not isinstance(frontend_sha, str) or not re.fullmatch('[0-9a-f]{64}', frontend_sha) \
+            or not frontend.is_file() or _sha_file(frontend) != frontend_sha:
+        raise AdapterError('installed frontend hash does not match boot profile')
+    if not isinstance(value.get('docs'), list) or not value['docs']:
+        raise AdapterError('boot-library index has no documents')
+    record = _read(prefix / 'libexec/ghc-jvm/jdk-home.txt', 65536).decode('utf-8').strip()
+    java_home = _absolute(record, 'installed JDK record')
+    release = _read(java_home / 'release', 65536).decode('utf-8')
+    versions = re.findall(r'^JAVA_VERSION="([^"\r\n]+)"$', release, re.MULTILINE)
+    if len(versions) != 1 or not re.fullmatch(r'25(?:\.[0-9]+)*(?:\+[0-9A-Za-z.-]+)?', versions[0]):
+        raise AdapterError('installed recorded JDK must declare Java major25')
+    java = java_home / 'bin/java'
+    if not java.is_file() or not os.access(java, os.X_OK):
+        raise AdapterError('recorded Java executable is unavailable')
+    return InstalledTarget(compiler, prefix, java_home, '9.14', _sha_file(compiler),
+                           hashlib.sha256(raw).hexdigest(), versions[0])
+
+
+def query(option: str, target: InstalledTarget) -> str:
+    if option == '--numeric-version':
+        return target.ghc_version + '\n'
+    if option == '--version':
+        return (f'GHC-JVM testsuite adapter, matching frontend GHC {target.ghc_version}; '
+                f'target {TARGET}; initial normal/O0 recipe\n')
+    if option == '--info':
+        # GHC-style string pairs, deliberately not host ghc-config.hs output.
+        fields = [('Project version', target.ghc_version), ('target platform string', TARGET),
+                  ('target os string', 'java'), ('target arch string', 'jvm'),
+                  ('target word size in bits', '64'), ('Have native code generator', 'NO'),
+                  ('Have interpreter', 'NO'), ('target has RTS linker', 'NO'),
+                  ('cross compiling', 'YES'), ('JSTG ABI', 'jstg-2.2-draft'),
+                  ('JDK declared version', target.java_version),
+                  ('Compiler SHA256', target.compiler_sha256),
+                  ('Boot index SHA256', target.index_sha256),
+                  ('Testsuite recipe', 'initial JVM normal -O0; not native lint recipe')]
+        return '[' + ','.join('(' + json.dumps(k) + ',' + json.dumps(v) + ')'
+                              for k, v in fields) + ']\n'
+    raise AdapterError(f'unsupported target query {option!r}; no host package/libdir fallback')
+
+
+def compile_arguments(argv: list[str]) -> list[str]:
+    """Translate structural link mode only; never drop an explicit GHC flag."""
+    forwarded, sources = [], []
+    output, make_seen, opt_seen = None, False, False
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == '--make':
+            if make_seen:
+                raise AdapterError('duplicate --make')
+            make_seen = True  # native CLI always performs the real whole-source link
+        elif arg == '-o':
+            index += 1
+            if output is not None or index == len(argv) or not argv[index] \
+                    or argv[index].startswith('-'):
+                raise AdapterError('need one nonempty -o output path')
+            output = argv[index]
+            forwarded.extend([arg, output])
+        elif arg in ('-O0', '-O1'):
+            opt_seen = True
+            forwarded.append(arg)  # preserve order: a per-test -O1 follows default -O0
+        elif arg.startswith('-'):
+            raise AdapterError(f'unsupported compiler flag {arg!r}; not dropped or translated')
+        elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):
+            sources.append(arg)
+            forwarded.append(arg)
+        else:
+            raise AdapterError(f'unsupported source/input {arg!r}; initial .hs link profile only')
+        index += 1
+    if len(sources) != 1 or output is None:
+        raise AdapterError('initial link profile needs exactly one .hs source and explicit -o output')
+    if any(c in output for c in '\0\r\n'):
+        raise AdapterError('invalid output path')
+    return forwarded if opt_seen else ['-O0', *forwarded]
+
+
+def compiler_environment(environ: Mapping[str, str], target: InstalledTarget) -> dict[str, str]:
+    # Keep benign per-test variables, while reusing the maintained credential
+    # deny rules. Also close JVM/native-loader/RTS injection and resource overrides.
+    from agent_env import DEFAULT_DENY_PATTERNS, deliberately_excluded, matches_deny
+    excluded = {'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'CLASSPATH',
+                'GHCRTS', 'GHC_PACKAGE_PATH', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD',
+                'LD_LIBRARY_PATH', 'GHC_JVM_PROFILE', 'GHC_JVM_HOME', 'JAVA_HOME'}
+    result = {k: v for k, v in environ.items()
+              if not matches_deny(k, DEFAULT_DENY_PATTERNS) and not deliberately_excluded(k)
+              and k not in excluded and not k.startswith(('DYLD_', 'GHC_JVM_TEST_'))}
+    result.update(GHC_JVM_HOME=str(target.prefix), JAVA_HOME=str(target.java_home),
+                  GHC_ENVIRONMENT='-')
+    return result
+
+
+def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    env = dict(os.environ if environ is None else environ)
+    try:
+        if not args:
+            raise AdapterError('need a target query or .hs link invocation')
+        target = load_target(env)
+        if len(args) == 1 and args[0].startswith('--') and args[0] != '--make':
+            sys.stdout.write(query(args[0], target))
+            return 0
+        forwarded = compile_arguments(args)
+        profile = _absolute(env.get(PROFILE_ENV, ''), PROFILE_ENV)
+        if not profile.is_file():
+            raise AdapterError('compiler sandbox profile is unavailable')
+        # Existence is not profile admission. Root binds profile bytes and the
+        # owned test root before launch. Exec preserves stdin/stdout/stderr,
+        # exit and signal behavior; upstream timeout + outer guard own cleanup.
+        os.execve(SANDBOX, [SANDBOX, '-f', str(profile), str(target.compiler), *forwarded],
+                  compiler_environment(env, target))
+        raise AdapterError('exec unexpectedly returned')
+    except (AdapterError, OSError, UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        print(f'ghc-testsuite compiler adapter: {error}', file=sys.stderr)
+        return 2
+
+
+def common_flags(namespace: dict, environ: Mapping[str, str]) -> list[str]:
+    """Preserve order/repeats in one supplied channel, never expand it twice.
+
+    mk/test.mk's ghc_compiler_always_flags is already TEST_HC_OPTS with
+    EXTRA_HC_OPTS expanded. There is no safe token-deduplication rule: repeated
+    options may be intentional. Mixed nonempty channels therefore refuse as
+    ambiguous instead of silently dropping or repeating supplied options.
+    """
+    supplied = namespace.get('ghc_compiler_always_flags', '')
+    if not isinstance(supplied, str):
+        raise AdapterError('ghc_compiler_always_flags must be a string')
+    channels = [text for text in (supplied, environ.get('TEST_HC_OPTS', ''),
+                                  environ.get('EXTRA_HC_OPTS', '')) if text.strip()]
+    if len(channels) > 1:
+        raise AdapterError('ambiguous expanded common flags; supply one of '
+                           'ghc_compiler_always_flags, TEST_HC_OPTS or EXTRA_HC_OPTS exactly once')
+    return ['-O0', *(shlex.split(channels[0]) if channels else [])]
+
+
+def configure_harness(namespace: dict, adapter: Path, environ: Mapping[str, str],
+                      argv: list[str]) -> None:
+    """Configure official runtests.py; no compiler/SMP/way capability probes."""
+    target = load_target(environ)
+    config = namespace['config']
+    for index, arg in enumerate(argv):
+        if arg == '--way' and (index + 1 == len(argv) or argv[index + 1] != 'normal') \
+                or arg.startswith('--way=') and arg != '--way=normal':
+            raise AdapterError('initial JVM harness configuration supports only --way=normal')
+    flags = common_flags(namespace, environ)
+    config.platform, config.os, config.arch, config.wordsize = TARGET, 'java', 'jvm', '64'
+    config.cross, config.exeext = True, ''
+    config.local = False  # upstream tempfile uses caller-owned TMPDIR, not the source store
+    config.stage = 0  # this adapter has no GHC build-stage classification
+    for field in ('have_ncg', 'have_interp', 'have_llvm', 'ghc_with_threaded_rts',
+                  'have_dynamic', 'have_profiling', 'have_profiling_dynamic',
+                  'have_RTS_linker', 'supports_dynamic_hs', 'supports_dynamic_libs',
+                  'ghc_dynamic', 'compiler_profiled', 'compiler_debugged', 'debug_rts',
+                  'ghc_has_smp', 'target_has_smp', 'have_gdb', 'have_readelf',
+                  'have_process', 'have_fast_bignum', 'in_tree_compiler',
+                  'tables_next_to_code', 'leading_underscore'):
+        setattr(config, field, False)
+    config.have_vanilla = True  # unprofiled JVM mode; not native vanilla .a libraries
+    config.libdir = ''  # no invented GHC target package database/libdir
+    namespace.update(ghc_compiler_always_flags=shlex.join(flags),
+                     ghc_with_native_codegen=False, ghc_with_dynamic_rts=False,
+                     windows=False, darwin=False)
+    upstream = PINNED_SOURCE / 'testsuite/config/ghc'
+    raw = _read(upstream)
+    if hashlib.sha256(raw).hexdigest() != GHC_CONFIG_SHA256:
+        raise AdapterError('pinned upstream config/ghc hash mismatch')
+    # Keep its way definitions/classes for unchanged all.T evaluation. Only
+    # normal is selected; unsupported explicit --way requests refused above.
+    exec(compile(raw, str(upstream), 'exec'), namespace)
+    config.compiler_always_flags = flags
+    config.compile_ways, config.run_ways, config.cmdline_ways = ['normal'], ['normal'], ['normal']
+    config.compiler = shlex.join([sys.executable, '-B', str(adapter.resolve(strict=True))])
+    namespace['get_compiler_info'] = lambda: config  # never call upstream host probes
+    namespace['ghc_jvm_installed_target'] = target
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
