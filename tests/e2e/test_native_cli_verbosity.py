@@ -9,15 +9,18 @@ Actual opt-in, under the existing admitted outer resource controller:
   GHC_JVM_NATIVE_CLI_VERBOSITY=1 GHC_JVM_NATIVE_PLAN_LEASED=1 \
     GHC_JVM_DEMO_CMD=/ABS/PREFIX/bin/jvm-unknown-java25-ghc \
     GHC_JVM_TEST_COMPILER_PROFILE=/ABS/owned/compiler.sb \
-    python3 -B tests/e2e/test_native_cli_verbosity.py NativeCliVerbosity.test_auto -v
-The independent prune selector additionally requires
+    python3 -B tests/e2e/test_native_cli_verbosity.py NativeCliVerbosity.test_auto_timed_quiet NativeCliVerbosity.test_invalid_flags -v
+Each auto mode has its own selector: test_auto_default, test_auto_quiet,
+test_auto_timed_default and test_auto_timed_quiet. Corresponding test_prune_*
+selectors additionally require
 GHC_JVM_NATIVE_CLI_VERBOSITY_PRUNE=1 and an install qualified for --prune:
-  ... python3 -B tests/e2e/test_native_cli_verbosity.py NativeCliVerbosity.test_prune -v
+  ... python3 -B tests/e2e/test_native_cli_verbosity.py NativeCliVerbosity.test_prune_timed_quiet -v
 NativeCliVerbosity.test_invalid_flags checks parser refusals without a build.
 
-Each route builds the unchanged Hello fixture with fresh pinned GHC -O1 once,
-then compiles four fresh copies through the selected installed native command:
-default, -v0, --timings, and -v0 --timings. Every produced JAR is copied alone
+Each mode selector builds the unchanged Hello fixture with fresh pinned GHC
+-O1 once, then compiles one fresh copy through the selected installed native
+command. The original four modes remain default, -v0, --timings and
+-v0 --timings. Every produced JAR is copied alone
 and launched twice. Raw stdout/stderr/status are asserted, never filtered.
 Timing END is an observation of return, not evidence of successful compilation.
 Syntax failures retain complete diagnostics; deterministic identity/argument
@@ -245,7 +248,9 @@ def _copied_runs(test, log, label, jar, java, native_stdout, env, tmp, home, pre
     _progress(label + ": copied JAR pair checks complete")
 
 
-def _run_route(test, *, prune):
+def _run_route(test, *, prune, modes):
+    test.assertEqual(len(modes), 1, "select exactly one original mode per acceptance case")
+    test.assertIn(modes[0], MODES, "only the original frozen modes are selectable")
     # Require the original fixture even before selectors/lease; never synthesize a replacement.
     source = FIXTURE.read_bytes()
     test.assertEqual(source, demo.HELLO_SRC.encode())
@@ -288,7 +293,8 @@ def _run_route(test, *, prune):
     test.assertIsNone(native.ended)
     test.assertEqual((native.status, native.stdout, native.stderr), (0, demo.HELLO_OUT, b""))
     commands = {"native_compile": native_argv, "native_run": native_command}
-    record = {"route": "prune" if prune else "auto", "modes": [m[0] for m in MODES],
+    record = {"route": "prune" if prune else "auto", "modes": [m[0] for m in modes],
+              "planned_copied_jar_launches": 2 * len(modes), "verified_copied_jar_launches": 0,
               "files": bindings, "commands": commands, "fresh_native_sha256": _binding(native_bin)["sha256"],
               "native_heap_MiB": 384, "java_heap_GiB": 1, "cpu_seconds": 60,
               "lease_marker": os.environ.get(plan_mvp.LEASE_VAR), "runtime_qualification": "attempt in progress"}
@@ -296,7 +302,7 @@ def _run_route(test, *, prune):
     def save():
         record_path.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n")
     save()
-    for label, quiet, timings in MODES:
+    for label, quiet, timings in modes:
         work = demo.fresh_work(test, "verbosity-" + label + "-")
         test.assertFalse(work.is_relative_to(prefix))
         demo.install_fixture(test, FIXTURE, work / "Main.hs", demo.HELLO_SRC)
@@ -316,6 +322,8 @@ def _run_route(test, *, prune):
         save()
         _copied_runs(test, log, label, jar, jdk / "bin/java", native.stdout, env, tmp, home, prefix)
         _assert_bindings(test, bindings)
+        record["verified_copied_jar_launches"] += 2
+        save()
 
     # Frontend syntax failure: unchanged original reproducer, complete diagnostics
     # retained. Random stage paths can occur in these bytes, so never normalize
@@ -364,16 +372,35 @@ def _run_route(test, *, prune):
     test.assertEqual(refused[0], refused[1])
     _assert_bindings(test, bindings)
     _progress("source-identity refusal: both mode checks complete")
-    record["runtime_qualification"] = "passed selected route, four modes, two launches each"
+    record["runtime_qualification"] = ("passed selected route, modes=" + ",".join(record["modes"])
+        + ", " + str(record["verified_copied_jar_launches"]) + " verified copied launches; failure checks complete")
     save()
 
 
 class NativeCliVerbosity(unittest.TestCase):
-    def test_auto(self):
-        _run_route(self, prune=False)
+    def test_auto_default(self):
+        _run_route(self, prune=False, modes=(MODES[0],))
 
-    def test_prune(self):
-        _run_route(self, prune=True)
+    def test_auto_quiet(self):
+        _run_route(self, prune=False, modes=(MODES[1],))
+
+    def test_auto_timed_default(self):
+        _run_route(self, prune=False, modes=(MODES[2],))
+
+    def test_auto_timed_quiet(self):
+        _run_route(self, prune=False, modes=(MODES[3],))
+
+    def test_prune_default(self):
+        _run_route(self, prune=True, modes=(MODES[0],))
+
+    def test_prune_quiet(self):
+        _run_route(self, prune=True, modes=(MODES[1],))
+
+    def test_prune_timed_default(self):
+        _run_route(self, prune=True, modes=(MODES[2],))
+
+    def test_prune_timed_quiet(self):
+        _run_route(self, prune=True, modes=(MODES[3],))
 
     def test_invalid_flags(self):
         cli, _prefix, _jdk, paths = _need_install(self)
@@ -412,6 +439,29 @@ class PureVerbosity(unittest.TestCase):
     def test_original_fixture_and_oracle_are_reused(self):
         self.assertEqual(FIXTURE.read_bytes(), demo.HELLO_SRC.encode())
         self.assertEqual(len(demo.HELLO_OUT), 11)
+
+    def test_each_explicit_selector_dispatches_only_its_original_mode(self):
+        rows = (("default", ("default", False, False)), ("quiet", ("quiet", True, False)),
+                ("timed_default", ("timed-default", False, True)),
+                ("timed_quiet", ("timed-quiet", True, True)))
+        names = []
+        for route, prune in (("auto", False), ("prune", True)):
+            for suffix, mode in rows:
+                name = "test_" + route + "_" + suffix
+                names.append(name)
+                case = NativeCliVerbosity(name)
+                with self.subTest(selector=name), mock.patch.object(sys.modules[__name__], "_run_route") as run:
+                    getattr(case, name)()
+                    run.assert_called_once_with(case, prune=prune, modes=(mode,))
+        self.assertEqual(sorted(unittest.defaultTestLoader.getTestCaseNames(NativeCliVerbosity)),
+                         sorted(names + ["test_invalid_flags"]))
+
+    def test_aggregate_or_invented_selection_refuses_before_fixture_io(self):
+        for modes in ((), MODES, (("invented", False, False),), (("default", True, True),)):
+            with self.subTest(modes=modes), mock.patch.object(Path, "read_bytes") as read:
+                with self.assertRaises(AssertionError):
+                    _run_route(self, prune=False, modes=modes)
+                read.assert_not_called()
 
     def test_compiler_profile_required_and_resolved(self):
         for value in ("", "relative.sb", "/owned/bad\n.sb", "/owned/bad\r.sb", "/owned/bad\0.sb"):
