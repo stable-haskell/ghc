@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Upstream GHC testsuite execution route: 4 bounded cases, real plumbing,
-plus five opt-in batches of 4 and five of 2 pinned-but-UNRUN cases.
+plus five opt-in batches of 4 and six of 2 pinned-but-UNRUN cases.
 
 Status: RED-UNVERIFIED. Leased native+JVM execution stays integrator-owned.
 Without selectors every execution leg SKIPS LOUDLY (a skip is NOT
@@ -24,6 +24,7 @@ Selectors (absolute paths; missing setup SKIPS, NOT ACCEPTANCE):
     "normal6" selects only cgrun031/cgrun032, also UNRUN (denominator 2).
     "normal7" selects only cgrun033/cgrun037, also UNRUN (denominator 2).
     "normal8" selects only cgrun039/cgrun040, also UNRUN (denominator 2).
+    "normal9" selects only CmpInt16/CmpWord16, also UNRUN (denominator 2).
     "primops8" selects only CmpInt8/CmpWord8, also UNRUN (denominator 2).
     "primops8arith" selects only ArithInt8/ArithWord8, also UNRUN (denominator 2).
     Results stay separate by selected batch and actual installed profile.
@@ -136,7 +137,7 @@ class InventorySelfTest(unittest.TestCase):
 
     def test_provisional_classified_unrun(self) -> None:
         summary = route.summarize(route.inventory(), [])
-        self.assertEqual(summary["pinned-unrun"], 30)
+        self.assertEqual(summary["pinned-unrun"], 32)
         unrun = summary["unrun-outcomes"]
         self.assertEqual(set(unrun), {"T7689", "cgrun001", "cgrun002", "cgrun004",
                                       "cgrun005", "cgrun006", "cgrun008", "cgrun009",
@@ -145,7 +146,7 @@ class InventorySelfTest(unittest.TestCase):
                                       "cgrun020", "cgrun024", "cgrun027", "cgrun028",
                                       "cgrun031", "cgrun032", "CmpInt8", "CmpWord8",
                                       "ArithInt8", "ArithWord8", "cgrun033", "cgrun037",
-                                      "cgrun039", "cgrun040"})
+                                      "cgrun039", "cgrun040", "CmpInt16", "CmpWord16"})
         self.assertTrue(all(v == "unrun" for v in unrun.values()))
         # Provisional names never leak into executed outcomes; not-run
         # still covers all 223 unselected (provisionals stay inside it).
@@ -322,7 +323,7 @@ class BatchSelectorTest(unittest.TestCase):
         self.assertEqual(default["cases_total"], 4)
         self.assertEqual(set(default["case-outcomes"]),
                          {"T6026", "T21624", "cgrun003", "cgrun007"})
-        self.assertEqual(default["pinned-unrun"], 30)
+        self.assertEqual(default["pinned-unrun"], 32)
 
     def test_provisional_denominators_reflect_selected_batch(self) -> None:
         summary = route.summarize(route.inventory(), [],
@@ -336,9 +337,9 @@ class BatchSelectorTest(unittest.TestCase):
         # Active batch is recorded under case-outcomes, never as pass:
         # The other opt-in batches remain pinned-unrun, inside the 223 outside
         # the active batch (which also includes the original 4).
-        self.assertEqual(summary["pinned-unrun"], 26)
+        self.assertEqual(summary["pinned-unrun"], 28)
         self.assertEqual(summary["unrun-outcomes"],
-                         {c.name: "unrun" for c in route.NORMAL2_CASES + route.NORMAL3_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES})
+                         {c.name: "unrun" for c in route.NORMAL2_CASES + route.NORMAL3_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES})
         self.assertEqual(summary["not-run"], 223)
         self.assertFalse(set(summary["case-outcomes"]) & {"T6026", "T21624",
                                                           "cgrun003", "cgrun007"})
@@ -351,11 +352,11 @@ class BatchSelectorTest(unittest.TestCase):
         self.assertEqual(summary["cases_pass"], 0)
         self.assertEqual(summary["attempted"], 0)
         self.assertEqual(summary["not-run"], 223)
-        self.assertEqual(summary["pinned-unrun"], 26)
+        self.assertEqual(summary["pinned-unrun"], 28)
         self.assertEqual(summary["case-outcomes"],
                          {c.name: "not-run" for c in route.NORMAL2_CASES})
         self.assertEqual(summary["unrun-outcomes"],
-                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL3_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES})
+                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL3_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES})
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
 
     def test_normal3_denominators_and_unrun_are_disjoint(self) -> None:
@@ -367,13 +368,20 @@ class BatchSelectorTest(unittest.TestCase):
         self.assertEqual(summary["attempted"], 0)
         self.assertEqual(summary["unsupported"], 0)
         self.assertEqual(summary["not-run"], 223)
-        self.assertEqual(summary["pinned-unrun"], 26)
+        self.assertEqual(summary["pinned-unrun"], 28)
         self.assertEqual(summary["case-outcomes"],
                          {c.name: "not-run" for c in route.NORMAL3_CASES})
         self.assertEqual(summary["unrun-outcomes"],
-                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL2_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES})
+                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL2_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES})
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
 
+
+    def test_opt_in_selects_exactly_normal9_two(self) -> None:
+        self.assertIs(route.resolve_cases("normal9"), route.NORMAL9_CASES)
+        with mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "normal9"}):
+            self.assertIs(route.resolve_cases(), route.NORMAL9_CASES)
+        self.assertEqual([c.name for c in route.NORMAL9_CASES],
+                         ["CmpInt16", "CmpWord16"])
 
     def test_normal4_denominators_and_unrun_are_disjoint(self) -> None:
         summary = route.summarize(route.inventory(), [], cases=route.NORMAL4_CASES)
@@ -384,11 +392,11 @@ class BatchSelectorTest(unittest.TestCase):
         self.assertEqual(summary["attempted"], 0)
         self.assertEqual(summary["unsupported"], 0)
         self.assertEqual(summary["not-run"], 223)
-        self.assertEqual(summary["pinned-unrun"], 26)
+        self.assertEqual(summary["pinned-unrun"], 28)
         self.assertEqual(summary["case-outcomes"],
                          {c.name: "not-run" for c in route.NORMAL4_CASES})
         self.assertEqual(summary["unrun-outcomes"],
-                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL2_CASES + route.NORMAL3_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES})
+                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL2_CASES + route.NORMAL3_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES})
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
 
 
@@ -409,7 +417,7 @@ class SummarizeExecutionLabelTest(unittest.TestCase):
                         f"empty batch must stay RED-UNVERIFIED: {execution}")
         self.assertIn("0/4 cases pass", execution)
         self.assertIn("not-run=4", execution)
-        self.assertIn("pinned-unrun=30", execution)
+        self.assertIn("pinned-unrun=32", execution)
         self.assertIn("leased native+JVM runs integrator-owned", execution)
         self.assertEqual(summary["cases_total"], 4)
         self.assertEqual(summary["cases_pass"], 0)
@@ -491,7 +499,7 @@ class SummarizeExecutionLabelTest(unittest.TestCase):
         execution = str(summary["execution"])
         self.assertTrue(execution.startswith("RED-UNVERIFIED"), execution)
         self.assertIn("0/4 cases pass", execution)
-        self.assertIn("pinned-unrun=26", execution)
+        self.assertIn("pinned-unrun=28", execution)
 
     def test_normal2_mixed_outcomes_are_selected_cases_only(self) -> None:
         names = [c.name for c in route.NORMAL2_CASES]
@@ -1068,6 +1076,27 @@ class ExecRoute(unittest.TestCase):
     def test_normal8_cgrun040(self) -> None:
         self._paired_normal8("cgrun040")
 
+    def _paired_normal9(self, name: str) -> None:
+        """Explicit two-case opt-in; unchanged native-first source/JAR legs."""
+        try:
+            active = route.resolve_cases()
+        except ValueError as e:
+            loud_skip(self, f"batch refused (fail closed): {e}")
+            return
+        if active is not route.NORMAL9_CASES:
+            loud_skip(self, f"{route.EXEC_BATCH_ENV} != {route.NORMAL9_BATCH!r}: "
+                            "normal9 stays UNRUN until the opt-in leased batch (never pass)")
+            return
+        route.normal9_declarations_exact(route.inventory())
+        route.verify_case_hashes(route.NORMAL9_CASES)
+        self._paired_case(name, pool=route.NORMAL9_CASES)
+
+    def test_normal9_CmpInt16(self) -> None:
+        self._paired_normal9("CmpInt16")
+
+    def test_normal9_CmpWord16(self) -> None:
+        self._paired_normal9("CmpWord16")
+
 class Normal2EntryPointTest(unittest.TestCase):
     """Pure entrypoint/gate probes; run_case is never executed here."""
 
@@ -1297,8 +1326,8 @@ class Normal5ContractTest(unittest.TestCase):
         self.assertEqual(summary["unrun-outcomes"], {
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
-                                     + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 26)
+                                     + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 28)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -1481,8 +1510,8 @@ class Normal6ContractTest(unittest.TestCase):
         self.assertEqual(summary["unrun-outcomes"], {
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
-                                     + route.NORMAL5_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 28)
+                                     + route.NORMAL5_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 30)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -1657,8 +1686,8 @@ class Primops8ContractTest(unittest.TestCase):
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
-                                     + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 28)
+                                     + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 30)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -1924,8 +1953,8 @@ class Primops8ArithContractTest(unittest.TestCase):
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
-                                     + route.PRIMOPS8_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 28)
+                                     + route.PRIMOPS8_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 30)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -2141,8 +2170,8 @@ class Normal7ContractTest(unittest.TestCase):
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
-                                     + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL8_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 28)
+                                     + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 30)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -2377,8 +2406,8 @@ class Normal8ContractTest(unittest.TestCase):
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
-                                     + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 28)
+                                     + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL9_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 30)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -2486,5 +2515,239 @@ class Normal8EntryPointTest(unittest.TestCase):
                     else:
                         installed.assert_called_once_with()
             run.assert_not_called()
+
+
+class Normal9ContractTest(unittest.TestCase):
+    """Pure two-case pins and refusal probes; not Haskell qualification.
+
+    Route distinction (execution-route vs conformance-import screening):
+    this batch lives ONLY on the execution route
+    (``scripts/testsuite_exec_route.py``: fresh-source native oracle first,
+    then installed ``-O0`` JAR, byte-compared against the upstream
+    ``.stdout`` golden). ``scripts/conformance_import_ghc_testsuite.py``
+    is a separate text-screening import whose ``DIFFERENTIAL_PIPELINE_READY``
+    stays False (``pipeline-not-implemented``): its ``text_screen`` is
+    diagnostic-only, never admission, and screening output is never
+    presented as qualification here. These cases are source-UNRUN, never
+    passes: retained fresh -O0 JSTG plus plan/receipt evidence stays
+    required after a coherent install, and no new case-tree selection is
+    claimed (derived Eq/Ord Boolean shapes may ordinary-fallback).
+    """
+
+    def test_exact_source_oracle_declarations_and_file_pairs(self) -> None:
+        inv = route.inventory()
+        route.normal9_declarations_exact(inv)
+        route.verify_case_hashes(route.NORMAL9_CASES)
+        self.assertEqual(inv.total, 227)
+        self.assertEqual({c.name: c.expected for c in route.NORMAL9_CASES}, {
+            "CmpInt16": b"Pass: (==)\nPass: (/=)\nPass: (<)\nPass: (>)\nPass: (<=)\nPass: (>=)\n",
+            "CmpWord16": b"Pass: (==)\nPass: (/=)\nPass: (<)\nPass: (>)\nPass: (<=)\nPass: (>=)\n",
+        })
+        lines = route.PRIMOPS_ALL_T.read_text().splitlines()
+        for case, lineno in zip(route.NORMAL9_CASES, (30, 31)):
+            self.assertEqual(lines[lineno - 1],
+                             f"test('{case.name}', normal, compile_and_run, [''])")
+            self.assertEqual(case.subdir, "primops/should_run")
+            self.assertNotIn(case.name, inv.noncanonical)
+            self.assertEqual({p.name for p in route.case_dir(case).glob(case.name + "*")},
+                             {case.name + ".hs", case.name + ".stdout"})
+
+    def test_original_language_pragmas_base_imports_and_no_harness_inputs(self) -> None:
+        for case in route.NORMAL9_CASES:
+            with self.subTest(case=case.name):
+                source = (route.case_dir(case) / (case.name + ".hs")).read_text()
+                self.assertNotIn("OPTIONS_GHC", source)
+                self.assertNotIn("NOINLINE", source)
+                self.assertEqual([line for line in source.splitlines()
+                                  if line.startswith("{-# LANGUAGE")], [
+                    "{-# LANGUAGE BangPatterns #-}", "{-# LANGUAGE MagicHash #-}"])
+                imports = [line for line in source.splitlines() if line.startswith("import ")]
+                expected = (["import Data.Int"] if case.name == "CmpInt16" else
+                            ["import Data.Word"])
+                self.assertEqual(imports, expected + ["import Data.List (findIndex)", "import GHC.Exts"])
+                self.assertIn("deriving (Eq, Ord)", source)
+        setup = route._parse_all_t(route.PRIMOPS_ALL_T)[2]
+        self.assertEqual(setup, [])
+
+    def test_hashes_expected_bytes_and_wrong_declaration_location_refused(self) -> None:
+        for case in route.NORMAL9_CASES:
+            for field in ("hs_sha256", "stdout_sha256", "expected"):
+                with self.subTest(case=case.name, field=field):
+                    value = b"not golden\n" if field == "expected" else "0" * 64
+                    with self.assertRaises(ValueError):
+                        route.verify_case_hashes((replace(case, **{field: value}),))
+            with self.assertRaises(ValueError):
+                route.selected_declarations_exact(
+                    route.inventory(), (replace(case, subdir="codeGen/should_run"),))
+
+    def test_changed_flags_missing_or_duplicate_declaration_refused(self) -> None:
+        case = route.NORMAL9_CASES[0]
+        original = route.PRIMOPS_ALL_T.read_text()
+        line = f"test('{case.name}', normal, compile_and_run, [''])"
+        with tempfile.TemporaryDirectory(prefix="normal9-declarations-") as raw:
+            altered = Path(raw) / "all.T"
+            for replacement in (
+                    line.replace("normal,", "extra_hc_opts('-O2'),"),
+                    line.replace("['']", "['-O2']"),
+                    "# " + line, line + "\n" + line):
+                with self.subTest(replacement=replacement):
+                    altered.write_text(original.replace(line, replacement, 1))
+                    with mock.patch.object(route, "PRIMOPS_ALL_T", altered):
+                        with self.assertRaises(ValueError):
+                            route.normal9_declarations_exact(route.inventory())
+
+    def test_overlap_duplicate_selection_and_companion_input_refused(self) -> None:
+        inv = route.inventory()
+        for earlier in (route.CASES, route.PROVISIONAL_CASES, route.NORMAL2_CASES,
+                        route.NORMAL3_CASES, route.NORMAL4_CASES, route.NORMAL5_CASES,
+                        route.NORMAL6_CASES, route.NORMAL7_CASES, route.NORMAL8_CASES,
+                        route.PRIMOPS8_CASES, route.PRIMOPS8_ARITH_CASES):
+            with self.subTest(earlier=earlier[0].name), \
+                    mock.patch.object(route, "NORMAL9_CASES", (earlier[0],)):
+                with self.assertRaisesRegex(ValueError, "overlaps"):
+                    route.normal9_declarations_exact(inv)
+        with mock.patch.object(route, "NORMAL9_CASES", (route.NORMAL9_CASES[0],) * 2):
+            with self.assertRaisesRegex(ValueError, "duplicates"):
+                route.normal9_declarations_exact(inv)
+        with tempfile.TemporaryDirectory(prefix="normal9-companion-") as raw:
+            directory = Path(raw)
+            for case in route.NORMAL9_CASES:
+                for suffix in (".hs", ".stdout"):
+                    (directory / (case.name + suffix)).touch()
+            (directory / "CmpInt16.stdin").write_bytes(b"unexpected input")
+            with mock.patch.object(route, "case_dir", return_value=directory):
+                with self.assertRaisesRegex(ValueError, "companion/input"):
+                    route.normal9_declarations_exact(inv)
+
+    def test_selector_and_two_case_denominator_do_not_promote_history(self) -> None:
+        self.assertIs(route.resolve_cases("normal9"), route.NORMAL9_CASES)
+        with mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "normal9"}):
+            self.assertIs(route.resolve_cases(), route.NORMAL9_CASES)
+        summary = route.summarize(route.inventory(), [], cases=route.NORMAL9_CASES)
+        self.assertEqual((summary["scanned-all.T"], summary["cases_total"],
+                          summary["cases_pass"], summary["attempted"],
+                          summary["not-run"], summary["unsupported"]),
+                         (227, 2, 0, 0, 225, 0))
+        self.assertEqual(summary["case-outcomes"],
+                         {c.name: "not-run" for c in route.NORMAL9_CASES})
+        self.assertEqual(summary["unrun-outcomes"], {
+            c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
+                                     + route.NORMAL3_CASES + route.NORMAL4_CASES
+                                     + route.NORMAL5_CASES + route.NORMAL6_CASES
+                                     + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES
+                                     + route.NORMAL8_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 30)
+        self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
+        self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
+
+    def test_pair_required_and_failure_classes_remain_distinct(self) -> None:
+        names = [c.name for c in route.NORMAL9_CASES]
+        one = [route.CaseReport(names[0], route.NATIVE_WAY, "pass")]
+        summary = route.summarize(route.inventory(), one, cases=route.NORMAL9_CASES)
+        self.assertEqual(summary["cases_pass"], 0)
+        self.assertEqual(summary["case-outcomes"][names[0]], "red-unverified")
+        pair = one + [route.CaseReport(names[0], route.INSTALLED_LEG, "pass")]
+        for status in ("compile-fail", "runtime-diff-fail", "unsupported"):
+            reports = pair + [route.CaseReport(names[1], route.NATIVE_WAY, status)]
+            summary = route.summarize(route.inventory(), reports, cases=route.NORMAL9_CASES)
+            self.assertEqual(summary["case-outcomes"],
+                             {names[0]: "pass", names[1]: status})
+            self.assertEqual((summary["cases_total"], summary["cases_pass"]), (2, 1))
+            prefix = "UNSUPPORTED" if status == "unsupported" else "FAIL"
+            self.assertTrue(summary["execution"].startswith(prefix))
+        reports = pair + [route.CaseReport(names[1], leg, "pass")
+                          for leg in (route.NATIVE_WAY, route.INSTALLED_LEG)]
+        summary = route.summarize(route.inventory(), reports, cases=route.NORMAL9_CASES)
+        self.assertTrue(summary["execution"].startswith("PASS (2/2"))
+
+    def test_exact_bytes_not_lengths_and_no_extra_newline_status_or_stderr(self) -> None:
+        for case in route.NORMAL9_CASES:
+            with self.subTest(case=case.name):
+                def compare(value, err=b"", status=0):
+                    return route.compare_case_legs(
+                        case, case.expected, value, b"", err, 0, status)[0]
+                self.assertTrue(compare(case.expected))
+                self.assertFalse(compare(b"0" + case.expected[1:]))
+                self.assertFalse(compare(case.expected + b"\n"))
+                self.assertFalse(compare(case.expected[:-1]))
+                self.assertFalse(compare(case.expected, err=b"diagnostic"))
+                self.assertFalse(compare(case.expected, status=1))
+
+    def test_execution_route_only_conformance_screening_never_qualifies(self) -> None:
+        # The conformance-import screener stays pipeline-not-implemented;
+        # its text screen is diagnostic-only, never admission or proof.
+        screen_path = ROOT / "scripts" / "conformance_import_ghc_testsuite.py"
+        screen_text = screen_path.read_text(encoding="utf-8")
+        self.assertIn("DIFFERENTIAL_PIPELINE_READY = False", screen_text)
+        self.assertIn("pipeline-not-implemented", screen_text)
+        # This batch is source-UNRUN on the execution route: selected and
+        # pinned, but with no executed leg it can never read as a pass.
+        summary = route.summarize(route.inventory(), [], cases=route.NORMAL9_CASES)
+        self.assertEqual(summary["cases_pass"], 0)
+        self.assertEqual(set(summary["case-outcomes"]), {"CmpInt16", "CmpWord16"})
+        self.assertTrue(all(v == "not-run" for v in summary["case-outcomes"].values()))
+        self.assertEqual(summary["unrun-outcomes"].get("CmpInt16"), None)
+        default = route.summarize(route.inventory(), [])
+        self.assertEqual(default["unrun-outcomes"]["CmpInt16"], "unrun")
+        self.assertEqual(default["unrun-outcomes"]["CmpWord16"], "unrun")
+
+
+class Normal9EntryPointTest(unittest.TestCase):
+    """Pure existing-route dispatch probes; never execute a worker/tool."""
+
+    def test_opt_in_routes_two_entries_to_existing_pair(self) -> None:
+        with mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "normal9"}):
+            for case in route.NORMAL9_CASES:
+                test = ExecRoute(f"test_normal9_{case.name}")
+                with mock.patch.object(test, "_paired_case") as paired:
+                    getattr(test, test._testMethodName)()
+                    paired.assert_called_once_with(case.name, pool=route.NORMAL9_CASES)
+
+    def test_declaration_or_pin_refusal_prevents_execution(self) -> None:
+        with mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "normal9"}), \
+                mock.patch.object(route, "run_case") as run:
+            for check in ("normal9_declarations_exact", "verify_case_hashes"):
+                test = ExecRoute("test_normal9_CmpInt16")
+                with self.subTest(check=check), \
+                        mock.patch.object(route, check, side_effect=ValueError("pin drift")), \
+                        mock.patch.object(test, "_paired_case") as paired:
+                    with self.assertRaisesRegex(ValueError, "pin drift"):
+                        test.test_normal9_CmpInt16()
+                    paired.assert_not_called()
+            run.assert_not_called()
+
+    def test_missing_or_unknown_opt_in_loud_skips_without_execution(self) -> None:
+        for batch in ("original", "all"):
+            with self.subTest(batch=batch), \
+                    mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: batch}), \
+                    mock.patch.object(route, "run_case") as run:
+                test = ExecRoute("test_normal9_CmpInt16")
+                with self.assertRaises(unittest.SkipTest):
+                    test.test_normal9_CmpInt16()
+                run.assert_not_called()
+
+    def test_missing_runtime_selectors_loud_skip_without_execution(self) -> None:
+        with mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "normal9"}), \
+                mock.patch.object(route, "run_case") as run:
+            for missing in ("native", "installed"):
+                test = ExecRoute("test_normal9_CmpInt16")
+                with self.subTest(missing=missing), \
+                        mock.patch.object(route, "resolve_native_ghc",
+                                          return_value=None if missing == "native" else Path("/unused/ghc")) as native, \
+                        mock.patch.object(route, "resolve_demo_cmd",
+                                          return_value=None if missing == "installed" else Path("/unused/jvm-ghc")) as installed:
+                    with self.assertRaises(unittest.SkipTest) as skipped:
+                        test.test_normal9_CmpInt16()
+                    selector = (route.NATIVE_GHC_ENV if missing == "native"
+                                else route.EXEC_INSTALL_HOME_ENV)
+                    self.assertIn(f"{selector} absent:", str(skipped.exception))
+                    native.assert_called_once_with()
+                    if missing == "native":
+                        installed.assert_not_called()
+                    else:
+                        installed.assert_called_once_with()
+            run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
