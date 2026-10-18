@@ -238,7 +238,7 @@ import IntPredicateLiteral (projectIntPredicateLiteralPlan)
 import Jstg.Ast
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
-import PlanModel (MethodRef (..), Op (..), Plan (..), validatePlan)
+import PlanModel (Admission (..), MethodRef (..), Op (..), Plan (..), planGateV16, validatePlan)
 import PlanRoute (LaneVerdict (..), classifyWorkerDoc, routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -271,6 +271,7 @@ import Int64Negate (projectInt64NegatePlan)
 import Word64Not (projectWord64NotPlan)
 import DoubleAdd (projectDoubleAddPlan)
 import FloatAdd (projectFloatAddPlan)
+import FpCompare (projectFpCompareSpec)
 import Int1632Arithmetic (projectInt1632ArithmeticPlan)
 import Int8Arithmetic (projectInt8ArithmeticPlan)
 import Word1632Arithmetic (projectWord1632ArithmeticPlan)
@@ -1458,6 +1459,52 @@ docDoubleAdd =
           ,("type_reps", JArr [JStr "double"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct Float comparison worker identity (pinned op ltFloat#).
+wantFpCompare :: WantedWorker
+wantFpCompare = WantedWorker "main" "Main" "fltLt" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodFpCompare :: MethodSpec
+methodFpCompare = MethodSpec "hs/main/Main" "b69" 0 1
+
+-- | Minimal direct ltFloat# worker document. Not a frontend export.
+docFpCompare :: JVal
+docFpCompare =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "fltLt"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "float" first, intArg "float" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "ltFloat#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Double comparison worker identity (pinned op >##).
+wantFpCompareD :: WantedWorker
+wantFpCompareD = WantedWorker "main" "Main" "dblGt" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodFpCompareD :: MethodSpec
+methodFpCompareD = MethodSpec "hs/main/Main" "b70" 0 1
+
+-- | Minimal direct >## worker document. Not a frontend export.
+docFpCompareD :: JVal
+docFpCompareD =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "dblGt"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "double" first, intArg "double" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr ">##")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 -- | Direct Word64 arithmetic worker identity (mirrors the
 -- Word64ArithmeticCheck rawPlusWord64 shape).
 wantWord64Arith :: WantedWorker
@@ -1976,6 +2023,8 @@ main = do
   word1632ArithPlan <- routedPlan "Word1632Arithmetic document routes" (routeWorker wantWord1632Arith methodWord1632Arith docHashA docHashB docWord1632Arith)
   floatAddPlan <- routedPlan "FloatAdd document routes" (routeWorker wantFloatAdd methodFloatAdd docHashA docHashB docFloatAdd)
   doubleAddPlan <- routedPlan "DoubleAdd document routes" (routeWorker wantDoubleAdd methodDoubleAdd docHashA docHashB docDoubleAdd)
+  fpComparePlan <- routedPlan "FpCompare document routes" (routeWorker wantFpCompare methodFpCompare docHashA docHashB docFpCompare)
+  fpCompareDPlan <- routedPlan "FpCompareD document routes" (routeWorker wantFpCompareD methodFpCompareD docHashA docHashB docFpCompareD)
   word8PredPlan <- routedPlan "Word8Predicate document routes" (routeWorker wantWord8Pred methodWord8Pred docHashA docHashB docWord8Pred)
   int8PredPlan <- routedPlan "Int8Predicate document routes" (routeWorker wantInt8Pred methodInt8Pred docHashA docHashB docInt8Pred)
   word1632PredPlan <- routedPlan "Word1632Predicate document routes" (routeWorker wantWord1632Pred methodWord1632Pred docHashA docHashB docWord1632Pred)
@@ -3836,6 +3885,27 @@ main = do
             "fifty-five-lane refusal names the DoubleAdd lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "DoubleAdd refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "FpCompare projector admits direct ltFloat# document"
+            (case projectFpCompareSpec wantFpCompare methodFpCompare docHashA docHashB docFpCompare of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed FpCompare plan holds fcmpg under v16"
+            (maybe False (\p -> hasOp (== OFCmpG) p && aGate (pAdmission p) == planGateV16) fpComparePlan)
+        , check
+            "routed FpCompareD plan holds dcmpl under v16"
+            (maybe False (\p -> hasOp (== ODCmpL) p && aGate (pAdmission p) == planGateV16) fpCompareDPlan)
+        , check
+            "route refuses FpCompare document on nonzero bank"
+            (case routeWorker wantFpCompare (methodFpCompare { msBankX = 5 }) docHashA docHashB docFpCompare of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "fifty-five-lane refusal names the FpCompare lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "FpCompare refused" `isInfixOf` why
               Right _ -> False)
         , check
             "Word8Arithmetic projector refuses plusInt8# document"
