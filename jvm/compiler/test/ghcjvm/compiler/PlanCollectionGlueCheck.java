@@ -13,6 +13,7 @@ import ghcjvm.rts.Json;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
 import java.lang.classfile.Instruction;
@@ -292,8 +293,7 @@ public final class PlanCollectionGlueCheck {
     Class<?> define(byte[] bytes) { return defineClass(null, bytes, 0, bytes.length); }
   }
 
-  private static void runMethods(byte[] bytes) throws Exception {
-    Class<?> cls = new BytesLoader().define(bytes);
+  private static void runMethods(Class<?> cls) throws Exception {
     Object self = cls.getConstructor(Info[].class, Object[].class, Info[].class)
         .newInstance(new Info[0], new Object[0], new Info[0]);
     for (int label = 0; label < 2; label++) {
@@ -417,7 +417,13 @@ public final class PlanCollectionGlueCheck {
     check("receipt before either replay refuses", refuses(() -> cg.planCollectionReceipt(new byte[0]), "consume both"));
     byte[] cls = cg.compile();
     check("actual emitted class magic", cls.length > 4 && cls[0] == (byte) 0xca && cls[1] == (byte) 0xfe && cls[2] == (byte) 0xba && cls[3] == (byte) 0xbe);
-    check("actual ClassFile verifier accepts", ClassFile.of().verify(cls).isEmpty());
+    // Resolve this generated class through the same loader used for execution.
+    BytesLoader loader = new BytesLoader();
+    Class<?> generated = loader.define(cls);
+    var verificationErrors = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+        ClassHierarchyResolver.ofClassLoading(loader))).verify(cls);
+    for (var error : verificationErrors) System.err.println("ClassFile verification: " + error);
+    check("actual ClassFile verifier accepts", verificationErrors.isEmpty());
     check("no old single-plan receipt", cg.planReceipt(cls) == null);
     check("both selected methods emitted exactly once", methodCount(cls, "b0") == 1 && methodCount(cls, "b1") == 1);
     check("first actual plan arithmetic emitted once", opcodeCount(cls, "b0", Opcode.LADD) == 1);
@@ -434,7 +440,7 @@ public final class PlanCollectionGlueCheck {
           && List.of("int").equals(row.get("result_reps")));
     }
     byte[] receipts = checkReceipts(cg, cls, good);
-    runMethods(cls);
+    runMethods(generated);
 
     Fixture wrong = fixture(root, "wrong second", true, "b9");
     PlanCollectionBridge.Selected badSelection = PlanCollectionBridge.select(wrong.path(), wrong.bytes());
