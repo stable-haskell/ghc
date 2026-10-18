@@ -326,3 +326,27 @@ stale historical `42bc` provenance (retained while actual
 | No-Python denial | 4+2 PASS + audit (`170` only) | alias/Goal still gated |
 | Auto ONE/ZERO/MULTIPLE (combined 3/3) | product CLI `8e56` / compiler `da22` / prefix `656`: ONE 9-row receipt, ZERO exact Hello, MULTIPLE 1/1 | closed-NoPython proof still owed |
 | Goal29 whole backend | 9 plan lanes + checks wired, scoped family actuals | actuals beyond scoped families, closed proof |
+
+
+## Unary floating-point native-plan checks
+
+The separate unary source family handles the original direct `negateFloat#`
+and `negateDouble#` workers with the existing v1.1 LONG bit-operation gate.
+It preserves the explicit Haskell stack and word-bank transport. It does not
+extend ADR 0028's addition-only source envelope.
+
+After acquiring the existing single heavy-job lease and passing fresh resource
+admission, build and run the focused checks with the pinned environment:
+
+```sh
+nix develop -c make native-fp-negate-check-build native-fp-negate-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-negate-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-negate-route-check +RTS -N1 -M384m -RTS
+```
+
+These commands and the fresh-source native/JAR acceptance cases are currently
+**UNRUN** under the host resource hold. Synthetic routing and arithmetic checks
+do not prove the actual GHC worker shape or successful installed compilation.
+The committed original Float/Double fixtures cover signed zeros, subnormals,
+finite extremes, infinities and NaNs. Non-NaN results require exact bits; NaNs
+are compared by classification, without payload, sign or quieting claims.
