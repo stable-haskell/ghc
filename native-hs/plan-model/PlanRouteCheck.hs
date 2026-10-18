@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral/IntComplement/IntPredicateLiteral/IntToInt64/WordPredicateLiteral/Word64ToWord/WordToWord64/IntNarrow8/IntNarrow16/IntNarrow32/WordNarrow8/WordNarrow16/WordNarrow32/WordChain/Int64Arithmetic/Word64Arithmetic/WordOrderCase/Word64Bit/Int64Predicate/Word64Predicate/Int64Negate/Word64Not).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral/IntComplement/IntPredicateLiteral/IntToInt64/WordPredicateLiteral/Word64ToWord/WordToWord64/IntNarrow8/IntNarrow16/IntNarrow32/WordNarrow8/WordNarrow16/WordNarrow32/WordChain/Int64Arithmetic/Word64Arithmetic/WordOrderCase/Word64Bit/Int64Predicate/Word64Predicate/Int64Negate/Word64Not/Int8Arithmetic).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
@@ -208,7 +208,7 @@
 --   @Int#@ result; Int64Negate; Word64Not v1.1 complement) while the
 --   other widths/reps refuse it, the route additionally refuses on
 --   nonzero bank, and 'routeWorker' lowers each to its own
---   already-physical plan; the forty-five-lane refusal names the lane.
+--   already-physical plan; the forty-six-lane refusal names the lane.
 --   (Legs below are UNRUN source-only.)
 --
 -- The swap legs guard their own single-occurrence assumption: if the
@@ -268,6 +268,7 @@ import Int64Predicate (projectInt64PredicatePlan)
 import Word64Predicate (projectWord64PredicatePlan)
 import Int64Negate (projectInt64NegatePlan)
 import Word64Not (projectWord64NotPlan)
+import Int8Arithmetic (projectInt8ArithmeticPlan)
 
 -- | Bankless ref for the unary lane (route enforces bank 0).
 toRef :: MethodSpec -> MethodRef
@@ -1217,6 +1218,30 @@ docInt64Arith =
           ,("type_reps", JArr [JStr "int64"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct Int8 arithmetic worker identity (mirrors the
+-- Int8ArithmeticCheck rawPlusInt8 shape).
+wantInt8Arith :: WantedWorker
+wantInt8Arith = WantedWorker "main" "Main" "rawPlusInt8" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodInt8Arith :: MethodSpec
+methodInt8Arith = MethodSpec "hs/main/Main" "b39" 0 1
+
+-- | Minimal direct plusInt8# worker document. Not a frontend export.
+docInt8Arith :: JVal
+docInt8Arith =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawPlusInt8"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int8" first, intArg "int8" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "plusInt8#")])
+            ,("result_reps", JArr [JStr "int8"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int8"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
 -- | Direct Word64 arithmetic worker identity (mirrors the
 -- Word64ArithmeticCheck rawPlusWord64 shape).
 wantWord64Arith :: WantedWorker
@@ -1542,6 +1567,7 @@ main = do
   word64PredPlan <- routedPlan "Word64Predicate document routes" (routeWorker wantWord64Pred methodWord64Pred docHashA docHashB docWord64Pred)
   int64NegPlan <- routedPlan "Int64Negate document routes" (routeWorker wantInt64Neg methodInt64Neg docHashA docHashB docInt64Neg)
   word64NotPlan <- routedPlan "Word64Not document routes" (routeWorker wantWord64Not methodWord64Not docHashA docHashB docWord64Not)
+  int8ArithPlan <- routedPlan "Int8Arithmetic document routes" (routeWorker wantInt8Arith methodInt8Arith docHashA docHashB docInt8Arith)
   fails <-
     fmap sum
       (sequence
@@ -3103,7 +3129,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "forty-five-lane refusal names the WordChain lane"
+            "forty-six-lane refusal names the WordChain lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "WordChain refused" `isInfixOf` why
               Right _ -> False)
@@ -3121,7 +3147,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "forty-five-lane refusal names the Int64Arithmetic lane"
+            "forty-six-lane refusal names the Int64Arithmetic lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Int64Arithmetic refused" `isInfixOf` why
               Right _ -> False)
@@ -3139,7 +3165,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "forty-five-lane refusal names the Word64Arithmetic lane"
+            "forty-six-lane refusal names the Word64Arithmetic lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word64Arithmetic refused" `isInfixOf` why
               Right _ -> False)
@@ -3157,7 +3183,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "forty-five-lane refusal names the WordOrderCase lane"
+            "forty-six-lane refusal names the WordOrderCase lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "WordOrderCase refused" `isInfixOf` why
               Right _ -> False)
@@ -3175,7 +3201,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "forty-five-lane refusal names the Word64Bit lane"
+            "forty-six-lane refusal names the Word64Bit lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word64Bit refused" `isInfixOf` why
               Right _ -> False)
@@ -3193,7 +3219,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "forty-five-lane refusal names the Int64Predicate lane"
+            "forty-six-lane refusal names the Int64Predicate lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Int64Predicate refused" `isInfixOf` why
               Right _ -> False)
@@ -3211,7 +3237,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "forty-five-lane refusal names the Word64Predicate lane"
+            "forty-six-lane refusal names the Word64Predicate lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word64Predicate refused" `isInfixOf` why
               Right _ -> False)
@@ -3229,7 +3255,7 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "forty-five-lane refusal names the Int64Negate lane"
+            "forty-six-lane refusal names the Int64Negate lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Int64Negate refused" `isInfixOf` why
               Right _ -> False)
@@ -3247,9 +3273,37 @@ main = do
               Left _ -> True
               Right _ -> False)
         , check
-            "forty-five-lane refusal names the Word64Not lane"
+            "forty-six-lane refusal names the Word64Not lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "Word64Not refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Int8Arithmetic projector admits direct plusInt8# document"
+            (case projectInt8ArithmeticPlan wantInt8Arith methodInt8Arith docHashA docHashB docInt8Arith of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Int8Arithmetic plan holds plusInt8#"
+            (maybe False (\p -> hasOp isOLAdd p && not (hasOp isIfeq p) && not (hasOp isIflt p)) int8ArithPlan)
+        , check
+            "route refuses Int8Arithmetic document on nonzero bank"
+            (case routeWorker wantInt8Arith (methodInt8Arith { msBankX = 5 }) docHashA docHashB docInt8Arith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-six-lane refusal names the Int8Arithmetic lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Int8Arithmetic refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Int8Arithmetic projector refuses plusInt64# document"
+            (case projectInt8ArithmeticPlan wantInt8Arith methodInt8Arith docHashA docHashB docInt64Arith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int64Arithmetic projector refuses plusInt8# document"
+            (case projectInt64ArithmeticPlan wantInt64Arith methodInt64Arith docHashA docHashB docInt8Arith of
+              Left _ -> True
               Right _ -> False)
         , check
             "Int64Arithmetic projector refuses plusWord64# document"
