@@ -910,3 +910,50 @@ Review bindings: ADR 0027 `6e6d973ef1d8136801514ea2e635002fa45d11f1c016a73da85e3
 ADR 0028 `1e19520a73a375e3ffb24c925723632892b246b3034282b2fc1bfd495a16f6eb`;
 PlanModel `eed2fe4e2a3c8d1badc41187b9e7f2ca3d63d8ab7d5d1469dbf633522c066045`.
 Pinned primops are DoubleNegOp at line 1167 and FloatNegOp at line 1345.
+
+
+## Additive source family: raw FP bitcasts (BUILD)
+
+A separate direct-source family may use the existing v1.1 LONG word-bank seam.
+This does not widen ADR 0028's Add-only source projectors, change an IR/ABI,
+or admit Java/FP numeric conversions. The exact pinned operation table is:
+
+| Original primop | Formal rep | Closure/body result rep |
+|---|---|---|
+| `castFloatToWord32#` | `float` | `word32` |
+| `castWord32ToFloat#` | `word32` | `float` |
+| `castDoubleToWord64#` | `double` | `word64` |
+| `castWord64ToDouble#` | `word64` | `double` |
+
+Frozen API: `projectFpBitcastPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`, in NEW `native-hs/plan-fp-bitcast/`.
+Select one fully qualified original lifted top, closed reentrant closure,
+current/dont-care context, one ordinal local and its exact complete-ID VAR
+operand. Require the table's distinct input/result reps and original op.
+Refuse captures, ticks, dead_end, literals, aliases, calls, cases, lets,
+other operations/reps and ambiguous identities. The caller supplies the SAME
+bounded, fully validated original document and exact source/document bindings.
+
+Use uniform `native-plan-v1.1`, fixed X0/Y1, reserved slots0/1, LONG slots2/4,
+word-bank0 input/output and RETURN2. Both 32-bit directions AND4294967295
+(17 physical operations); both 64-bit directions copy the LONG (15).
+Old-ops-only v1.1 retains its gate, as ADR0027 requires. No Java call, floating
+materialization, safepoint or new stack state is introduced.
+
+Require **exact raw bits for every value, including NaN payload, sign and
+signaling bits**. Arithmetic's NaN-class convention does not apply. Fixtures
+must observe immediate raw inverse casts/word output without FP arithmetic,
+comparisons or canonicalizing conversion. Retain any native/JVM mismatch as a
+failure or unsupported result pending a decision; do not normalize it away.
+Each original NOINLINE program requires fresh pinned-GHC capture, automatic
+unique selection, exact plan/source/full-ID/method attribution and native
+differential comparison of two copied standalone JAR runs through runMainIO.
+Actual producer shape, uniqueness and runtime results are BET/UNRUN.
+
+Two read-only source/carrier checks found this table consistent with pinned
+primops2c2ebfa8 (vendor SHA256 `8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a`),
+StgToCmm/Prim.hs (`a7b483ea740c0d9415e865b9b14d7d879608acc176630c26678923690e044110`)
+and the existing raw LONG carriers. They are source findings, not qualification.
+Module/check/fixture paths are family-owned; shared routing, build/install,
+metadata and inventory remain integration-owned. Muse retains live integration.
+Existing goal criteria/status and older source envelopes remain unchanged.
