@@ -371,6 +371,23 @@ import Int64Predicate (projectInt64PredicatePlan)
 import Word64Predicate (projectWord64PredicatePlan)
 import Int64Negate (projectInt64NegatePlan)
 import Word64Not (projectWord64NotPlan)
+import Int64ArithmeticLiteral (projectInt64ArithmeticLiteralPlan)
+import Int64Chain (projectChainInt64Plan)
+import Int64EqualityCase (projectInt64EqualityCasePlan)
+import Int64PredicateLiteral (projectInt64PredicateLiteralPlan)
+import Int64Shift (projectInt64ShiftPlan)
+import Int64ShiftLiteral (projectInt64ShiftLiteralPlan)
+import Word64ArithmeticLiteral (projectWord64ArithmeticLiteralPlan)
+import Word64BitLiteral (projectWord64BitLiteralPlan)
+import Word64EqualityCase (projectWord64EqualityCasePlan)
+import Word64PredicateLiteral (projectWord64PredicateLiteralPlan)
+import Word64Shift (projectWord64ShiftPlan)
+import Word64ShiftLiteral (projectWord64ShiftLiteralPlan)
+import Int64Word64Cast (projectInt64ToWord64Plan, projectWord64ToInt64Plan)
+import Int64OrderCase (projectInt64OrderCasePlan)
+import Word64OrderCase (projectWord64OrderCasePlan)
+import SizedWordCast (projectSizedWordCastPlan)
+import SizedIntCast (projectSizedIntCastPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -454,7 +471,25 @@ laneOutcomes want method docHash srcHash doc =
   , ("Word8Predicate", admitWith Right (word8PredLane))
   , ("Int8Predicate", admitWith Right (int8PredLane))
   , ("Word1632Predicate", admitWith Right (word1632PredLane))
-  , ("Int1632Predicate", admitWith Right (int1632PredLane))]
+  , ("Int1632Predicate", admitWith Right (int1632PredLane))
+  , ("Int64ArithmeticLiteral", admitWith Right (int64ArithLitLane))
+  , ("Int64Chain", admitWith Right (int64ChainLane))
+  , ("Int64EqualityCase", admitWith Right (int64EqualityCaseLane))
+  , ("Int64PredicateLiteral", admitWith Right (int64PredLitLane))
+  , ("Int64Shift", admitWith Right (int64ShiftLane))
+  , ("Int64ShiftLiteral", admitWith Right (int64ShiftLitLane))
+  , ("Word64ArithmeticLiteral", admitWith Right (word64ArithLitLane))
+  , ("Word64BitLiteral", admitWith Right (word64BitLitLane))
+  , ("Word64EqualityCase", admitWith Right (word64EqualityCaseLane))
+  , ("Word64PredicateLiteral", admitWith Right (word64PredLitLane))
+  , ("Word64Shift", admitWith Right (word64ShiftLane))
+  , ("Word64ShiftLiteral", admitWith Right (word64ShiftLitLane))
+  , ("Int64ToWord64", admitWith Right (int64ToWord64Lane))
+  , ("Word64ToInt64", admitWith Right (word64ToInt64Lane))
+  , ("Int64OrderCase", admitWith Right (int64OrderCaseLane))
+  , ("Word64OrderCase", admitWith Right (word64OrderCaseLane))
+  , ("SizedWordCast", admitWith Right (sizedWordCastLane))
+  , ("SizedIntCast", admitWith Right (sizedIntCastLane))]
   where
     negateLane = negateLaneFor want method docHash srcHash doc
     complementLane = complementLaneFor want method docHash srcHash doc
@@ -498,6 +533,24 @@ laneOutcomes want method docHash srcHash doc =
     int8PredLane = projectInt8PredicatePlan want method docHash srcHash doc
     word1632PredLane = projectWord1632PredicatePlan want method docHash srcHash doc
     int1632PredLane = projectInt1632PredicatePlan want method docHash srcHash doc
+    int64ArithLitLane = int64ArithLitLaneFor want method docHash srcHash doc
+    int64ChainLane = projectChainInt64Plan want method docHash srcHash doc
+    int64EqualityCaseLane = projectInt64EqualityCasePlan want method docHash srcHash doc
+    int64PredLitLane = int64PredLitLaneFor want method docHash srcHash doc
+    int64ShiftLane = projectInt64ShiftPlan want method docHash srcHash doc
+    int64ShiftLitLane = int64ShiftLitLaneFor want method docHash srcHash doc
+    word64ArithLitLane = word64ArithLitLaneFor want method docHash srcHash doc
+    word64BitLitLane = word64BitLitLaneFor want method docHash srcHash doc
+    word64EqualityCaseLane = projectWord64EqualityCasePlan want method docHash srcHash doc
+    word64PredLitLane = word64PredLitLaneFor want method docHash srcHash doc
+    word64ShiftLane = projectWord64ShiftPlan want method docHash srcHash doc
+    word64ShiftLitLane = word64ShiftLitLaneFor want method docHash srcHash doc
+    int64ToWord64Lane = int64ToWord64LaneFor want method docHash srcHash doc
+    word64ToInt64Lane = word64ToInt64LaneFor want method docHash srcHash doc
+    int64OrderCaseLane = projectInt64OrderCasePlan want method docHash srcHash doc
+    word64OrderCaseLane = projectWord64OrderCasePlan want method docHash srcHash doc
+    sizedWordCastLane = sizedWordCastLaneFor want method docHash srcHash doc
+    sizedIntCastLane = sizedIntCastLaneFor want method docHash srcHash doc
 
 -- | The unary lane takes a bankless 'MethodRef': one fixed bank
 -- admits no remap, so the route enforces bank 0 here and derives
@@ -697,6 +750,90 @@ wordNarrow32LaneFor want method docHash srcHash doc =
   if msBankX method /= 0
     then Left "wordnarrow32 lane needs bank 0"
     else projectNarrow32WordPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the int64-arithmetic-literal lane:
+-- two-formal Int64 arithmetic workers never enter Int64ArithmeticLiteral.
+int64ArithLitLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+int64ArithLitLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "int64arithmeticliteral lane needs bank 0"
+    else projectInt64ArithmeticLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the int64-predicate-literal lane:
+-- two-formal Int64 predicate workers never enter Int64PredicateLiteral.
+int64PredLitLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+int64PredLitLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "int64predicateliteral lane needs bank 0"
+    else projectInt64PredicateLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the int64-shift-literal lane:
+-- two-operand-var Int64 shift workers never enter Int64ShiftLiteral.
+int64ShiftLitLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+int64ShiftLitLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "int64shiftliteral lane needs bank 0"
+    else projectInt64ShiftLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the word64-arithmetic-literal lane:
+-- two-formal Word64 arithmetic workers never enter Word64ArithmeticLiteral.
+word64ArithLitLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+word64ArithLitLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "word64arithmeticliteral lane needs bank 0"
+    else projectWord64ArithmeticLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the word64-bit-literal lane:
+-- two-formal Word64 bit workers never enter Word64BitLiteral.
+word64BitLitLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+word64BitLitLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "word64bitliteral lane needs bank 0"
+    else projectWord64BitLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the word64-predicate-literal lane:
+-- two-formal Word64 predicate workers never enter Word64PredicateLiteral.
+word64PredLitLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+word64PredLitLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "word64predicateliteral lane needs bank 0"
+    else projectWord64PredicateLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the word64-shift-literal lane:
+-- two-operand-var Word64 shift workers never enter Word64ShiftLiteral.
+word64ShiftLitLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+word64ShiftLitLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "word64shiftliteral lane needs bank 0"
+    else projectWord64ShiftLiteralPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the int64-to-word64 lane.
+int64ToWord64LaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+int64ToWord64LaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "int64toword64 lane needs bank 0"
+    else projectInt64ToWord64Plan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the word64-to-int64 lane.
+word64ToInt64LaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+word64ToInt64LaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "word64toint64 lane needs bank 0"
+    else projectWord64ToInt64Plan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the sized-word-cast lane.
+sizedWordCastLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+sizedWordCastLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "sizedwordcast lane needs bank 0"
+    else projectSizedWordCastPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule for the sized-int-cast lane.
+sizedIntCastLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+sizedIntCastLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "sizedintcast lane needs bank 0"
+    else projectSizedIntCastPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
 
 -- | Typed per-worker lane classification for the plan-auto
 -- consumer. Counts are over typed projector outcomes only;

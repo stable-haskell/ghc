@@ -8,7 +8,7 @@
 -- or semantic proof. Parent routing enforces unary bank0.
 --
 -- Select one qualified closed/reentrant top[lifted] closure with ONE
--- ordinal local [int64] formal, rhs.type_reps[int64], result_reps[int],
+-- ordinal local [int64] formal, rhs.type_reps[int], result_reps[int],
 -- and a direct ORIGINAL eqInt64#/geInt64#/gtInt64#/leInt64#/ltInt64# or
 -- neInt64# operation. Exactly one leaf is the sole full-identity formal
 -- variable and the other is a canonical signed ASCII int64 number literal;
