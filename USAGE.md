@@ -330,6 +330,12 @@ The admitted job command is:
 nix develop -c make ghc-testsuite-check
 ```
 
+For one different test, set `GHC_JVM_TEST_DIRECTORY` to one of
+`codeGen/should_run` or `primops/should_run`, and `GHC_JVM_TEST_ONLY` to its
+exact upstream name in that admitted job. Both are passed as single quoted
+arguments and validated by the entry. Defaults remain `codeGen/should_run`
+and `cgrun003`; upstream expected results and flags remain unchanged.
+
 The outer controller must bind the installed tools/resources, helper/config/
 profile bytes and owned paths; refresh ownership, lease and host admission;
 deny network; and enforce the existing CPU60, 4GiB tree RSS, 24-process,
@@ -373,7 +379,8 @@ supported flag set stays separate until deliberately qualified.
 
 The frontend-check slice forwards exact `-dcore-lint`, `-dstg-lint` and
 `-dcmm-lint` through the pinned producer. Its 42 compiled controls passed;
-actual GHC/JAR flag acceptance is unrun. Cmm lint checks GHC's native Cmm,
+fresh Hello with all three flags passed against a native oracle, including
+two standalone launches and a syntax-error refusal. Cmm lint checks GHC's native Cmm,
 not JVM lowering; the JSTG-only producer does not support Cmm lint.
 The focused build target is `native-cli-frontend-checks-check-build`.
 
