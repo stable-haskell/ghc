@@ -211,7 +211,7 @@ positiveChecks =
       && pMethod plan == MethodRef "hs/main/Main" "b7"
       && pAdmission plan == Admission (pWorker plan) docHash sourceHash planGate))
   , ("bind group", accepted (JObj [("bindings", JArr
-      [JObj [("kind", JStr "bind"), ("binds", JArr [entryFor "rawLtCaseW" "ltWord#" plusArm minusArm]])]) roundTrip)
+      [JObj [("kind", JStr "bind"), ("binds", JArr [entryFor "rawLtCaseW" "ltWord#" plusArm minusArm])]])]) roundTrip)
   , ("same short name distinct ordinals", accepted sameName roundTrip)
   , ("key order irrelevant", accepted (reverseObjects base) roundTrip)
   , ("largest formal ordinal", accepted (alter (rhsPath ++ [Key "args", Index 0, Key "id"])
