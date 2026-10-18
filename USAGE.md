@@ -316,7 +316,12 @@ entry: `codeGen/should_run/cgrun007` printed `5\n`, and
 with empty compiler/runtime stderr and exit 0. Their exact common flags
 were `-O0 -v0 -dcore-lint -dstg-lint -dcmm-lint`; all flags, including
 the repeated default/common `-O0`, reached the compiler in order.
-These are three distinct cases over separately bound recipes, not a
+The unchanged `codeGen/should_run/NonNativeSwitch` also passed normal way
+with its original per-test `-O2`, producing 47 stdout bytes, empty runtime
+stderr and exit 0. The observed compiler arguments retain the adapter's
+default `-O0` followed by the original `-O2`; the latter wins. Its fresh
+native oracle and two standalone JAR launches passed separately.
+These are four distinct cases over separately bound recipes, not a
 227-case pass rate. It reuses pinned upstream `runtests.py`, discovery, actions,
 ways, expected outputs and normalizers. Test flags reach the compiler or
 are explicitly refused; setup skips and unsupported requests are not passes.
@@ -395,9 +400,14 @@ The focused build target is `native-cli-frontend-checks-check-build`.
 
 `native-cli-opt-level-check-build` builds the focused native `-O0`/`-O1`/`-O2`
 parser and frontend-argv controls with that same strict CLI closure. Its
-output is `.build/native-cli/bin/native-cli-opt-level-check`. This is separate
-from original upstream `NonNativeSwitch` source-to-JAR acceptance and does
-not establish general `-O2` program compatibility.
+output is `.build/native-cli/bin/native-cli-opt-level-check`. The strict build,
+59 optimization controls, 28 verbosity controls and 42 frontend-check controls
+passed before installation. The original upstream `NonNativeSwitch`
+source-to-JAR check then passed against fresh native GHC `-O2`, followed by
+two copied standalone JAR launches. The official harness passed that same
+unchanged case through the maintained Make entry. These results do not
+establish general `-O2` program compatibility; exact bindings and the preserved
+outer-reporting correction are recorded in Goal 0028's CURRENT status.
 
 ## Native driver retirement gaps (provisional, bound results only)
 
