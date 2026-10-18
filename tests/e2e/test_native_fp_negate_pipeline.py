@@ -100,6 +100,29 @@ def _run_compiler(test, log, label, argv, cwd, timeout, env, profile):
     return result
 
 
+def _run_native_oracle(test, log, argv, native_bin, native_home):
+    context = []
+
+    def started(proc, actual_work):
+        test.assertEqual(context, [], "native started callback ran more than once")
+        test.assertIsInstance(actual_work, Path)
+        test.assertTrue(actual_work.is_absolute())
+        test.assertIsInstance(proc.args, (list, tuple))
+        test.assertTrue(proc.args and all(isinstance(arg, str) for arg in proc.args))
+        context.append((list(proc.args), actual_work))
+
+    native = jvm_sandbox.launch(argv, readable=jvm_sandbox.native_inputs(native_bin),
+        jdk=None, timeout=float(demo.RUN_TIMEOUT), cpu_seconds=60,
+        env_extra={"HOME": str(native_home)}, started=started)
+    test.assertEqual(len(context), 1, "native launch did not report its actual run context")
+    actual_argv, actual_cwd = context[0]
+    # launch removes its private run/work directory before returning. Record
+    # the context observed while the process existed, never the compile cwd.
+    demo.write_run_log(log, "native-run", argv=actual_argv, cwd=actual_cwd,
+                       returncode=native.status, stdout=native.stdout, stderr=native.stderr)
+    return native
+
+
 @dataclass(frozen=True)
 class FpCase:
     label: str
@@ -418,6 +441,7 @@ def _run_case(test, case):
     }
     (log / "inputs.json").write_text(json.dumps({"files": bindings, "commands": commands,
         "corpus_count": CORPUS_COUNT, "selected_count": 1, "case": case.label, "observations": PROBE_COUNT, "GHCRTS": "absent",
+        "native_compile_cwd": str(work["native"]), "native_run_context": "observed in native-run.command.txt",
         "native_heap_MiB": 384, "java_heap_GiB": 1, "cpu_seconds": 60}, sort_keys=True, indent=2) + "\n")
     compiled = _run_compiler(test, log, "native-compile", commands["native_compile"],
                               work["native"], COMPILE_TIMEOUT, native_env, compiler_profile)
@@ -425,10 +449,7 @@ def _run_case(test, case):
     test.assertEqual(compiled.returncode, 0, f"fresh pinned native compile failed: {log}")
     test.assertTrue(native_bin.is_file())
     print("[fp-negate] native oracle: starting", flush=True)
-    native = jvm_sandbox.launch(commands["native_run"], readable=jvm_sandbox.native_inputs(native_bin),
-        jdk=None, timeout=float(demo.RUN_TIMEOUT), cpu_seconds=60, env_extra={"HOME": str(work["native-home"])})
-    demo.write_run_log(log, "native-run", argv=commands["native_run"], cwd=work["native"],
-                       returncode=native.status, stdout=native.stdout, stderr=native.stderr)
+    native = _run_native_oracle(test, log, commands["native_run"], native_bin, work["native-home"])
     test.assertIsNone(native.ended)
     test.assertEqual(native.status, 0)
     test.assertEqual(native.stderr, b"")
@@ -595,6 +616,44 @@ class FpNegateEvidenceChecks(unittest.TestCase):
                   and n.func.value.id == "demo" and n.func.attr == "run_child"]
         self.assertEqual(len(direct), 1)  # The copied-JAR guest site only.
         self.assertIn('"compiler_profile": compiler_profile', ast.get_source_segment(Path(__file__).read_text(), function))
+
+    def test_native_log_uses_observed_guest_context_and_requires_one_callback(self):
+        from types import SimpleNamespace
+        native_bin = Path("/owned/compile/native")
+        actual_work = Path("/owned/ghc-jvm-run-new/work")
+        self.assertNotEqual(actual_work, native_bin.parent)
+        argv = [str(native_bin), "+RTS", "-M384m", "-RTS"]
+        effective = [jvm_sandbox.SANDBOX_EXEC, "-f", "/owned/ghc-jvm-run-new/profile.sb", *argv]
+        record = SimpleNamespace(status=0, stdout=b"raw observations\n", stderr=b"", ended=None)
+
+        def launched(command, **kwargs):
+            self.assertEqual(command, argv)
+            if "started" in kwargs:
+                kwargs["started"](SimpleNamespace(args=effective), actual_work)
+            return record
+
+        with mock.patch.object(jvm_sandbox, "native_inputs", return_value=[native_bin]), \
+                mock.patch.object(jvm_sandbox, "launch", side_effect=launched) as launch, \
+                mock.patch.object(demo, "write_run_log") as logged:
+            result = _run_native_oracle(self, Path("/log"), argv, native_bin, Path("/home"))
+            self.assertIs(result, record)
+            launch.assert_called_once()
+            logged.assert_called_once()
+            self.assertEqual(logged.call_args.kwargs["cwd"], actual_work)
+            self.assertEqual(logged.call_args.kwargs["argv"], effective)
+            self.assertEqual(logged.call_args.kwargs["stdout"], record.stdout)
+            self.assertEqual(logged.call_args.kwargs["stderr"], record.stderr)
+        for callbacks in (0, 2):
+            def missing_or_repeated(_command, **kwargs):
+                for _ in range(callbacks):
+                    kwargs["started"](SimpleNamespace(args=effective), actual_work)
+                return record
+            with self.subTest(callbacks=callbacks), \
+                    mock.patch.object(jvm_sandbox, "native_inputs", return_value=[native_bin]), \
+                    mock.patch.object(jvm_sandbox, "launch", side_effect=missing_or_repeated), \
+                    mock.patch.object(demo, "write_run_log") as logged, self.assertRaises(AssertionError):
+                _run_native_oracle(self, Path("/log"), argv, native_bin, Path("/home"))
+            logged.assert_not_called()
 
     def test_rehashed_source_shape_mutants_refuse(self):
         for case in CASES:
