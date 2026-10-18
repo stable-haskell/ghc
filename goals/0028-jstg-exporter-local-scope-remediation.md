@@ -2341,3 +2341,20 @@ new/changed modules; admitted JVM replay/verify run; fresh
 installed Hello. Owed: RouteCheck/TargetAccept coverage for the
 new lanes; WordShift Check correction (author-owned); dyn-shift
 check-build targets. 5 operator blobs staged; sequencer intact.
+
+## RouteCheck/TargetAccept/dyn-shift targets + v1.5 contract checks: intaken, UNRUN
+`a1990c34`: RouteCheck legs for lanes 56-74 (8 op-presence, 1
+count-bank refusal, 2 typed wordcase verdicts), 4 TargetAccept
+Family rows, new `native-int-shift-check-build` /
+`native-word-shift-check-build` with verified closures.
+`67d845ac`: PlanBridge admits `GATE_V15` additively (hash/binding
+checks unchanged). `dc5591ba`: exact-byte intakes
+`PlanTailCallCheck.java` (`61bd6072`) and
+`NativePlanTargetLookupCheck.hs` (`d7856e30`) plus
+`native-plan-target-lookup-check-build` and `plan-tailcall-check`
+targets (`make -n` clean). Late-Java findings confirmed present:
+expanded-vs-declared limits, legacy pre-mutation V15 refusal,
+unary caller/callee final resolution. Still owed: admitted strict
+build (Root running, immutable `a1990c34` snapshot); WordShift
+Check correction (author-owned); admitted JVM run; fresh
+installed Hello. 5 operator blobs staged; sequencer intact.
