@@ -340,7 +340,7 @@ negativeDocuments =
   ++ [("typed ordinal " ++ show path ++ " " ++ show value, alter path (put "ord" value) base)
       | path <- identityPaths, value <- [JNum "-1", JNum "01", JNum "1.0", JNum "2147483648", JStr "0", JBool True]]
   ++ [("missing local/operand identity " ++ name ++ " " ++ show path, alter path (dropKey name) base)
-      | path <- tail identityPaths, name <- ["ord", "entity", "name", "ns"]]
+      | path <- drop 1 identityPaths, name <- ["ord", "entity", "name", "ns"]]
   ++ [("full operand mismatch " ++ show path ++ " " ++ key, alter path (put key value) base)
       | path <- [operandPath ++ [Key "var"], countOperandPath ++ [Key "var"]]
       , (key, value) <- [("ord", JNum "4"), ("name", JStr "decoy")]]
@@ -349,7 +349,7 @@ negativeDocuments =
       | value <- [JNum "01", JNum "1.0", JNum "2147483648", JStr "0"]]
   ++ [("qualified local/operand " ++ show path, alter path
         (put "unit" (JStr "main") . put "module" (JStr "Main")) base)
-      | path <- tail identityPaths]
+      | path <- drop 1 identityPaths]
   ++ [("wrong update " ++ mode, alter rhsPath (put "update" (JStr mode)) base)
       | mode <- ["updatable", "single-shot", "unknown"]]
   ++ [("nested body " ++ tag, alter bodyPath (put "e" (JStr tag)) base)
@@ -402,7 +402,9 @@ layoutAndGateChecks = concat
             (map (\op -> if op == OLLoad 2 then OLLoad 3 else op) (pCode plan)))))
          ,(name ++ " uninitialized count", refused (validatePlan (changed (filter (/= OLStore 4) (pCode plan)))))
          ,(name ++ " uninitialized result", refused (validatePlan (changed (filter (/= OLStore 6) (pCode plan)))))
-         ,(name ++ " malformed return", refused (validatePlan (changed (init (pCode plan) ++ [OLdcInt 0, OIReturn]))))
+         ,(name ++ " malformed return", case reverse (pCode plan) of
+            [] -> False -- Unexpected empty code must fail this control.
+            _ : prefix -> refused (validatePlan (changed (reverse prefix ++ [OLdcInt 0, OIReturn]))))
          ,(name ++ " instruction cap", refused (validatePlan (changed (pCode plan ++ replicate limitMaxInstructions OIReturn))))
          ,(name ++ " label cap", refused (validatePlan (changed
             ([OLabel ("extra" ++ show i) [] | i <- [0 .. limitMaxLabels]] ++ pCode plan))))
