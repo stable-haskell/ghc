@@ -2355,6 +2355,7 @@ checks unchanged). `dc5591ba`: exact-byte intakes
 targets (`make -n` clean). Late-Java findings confirmed present:
 expanded-vs-declared limits, legacy pre-mutation V15 refusal,
 unary caller/callee final resolution. Still owed: admitted strict
-build (Root running, immutable `a1990c34` snapshot); WordShift
-Check correction (author-owned); admitted JVM run; fresh
-installed Hello. 5 operator blobs staged; sequencer intact.
+build (Root running, retry job); admitted JVM run; fresh
+installed Hello. WordShift correction already integrated via
+`1ec7d3dd`; 20-case shift E2E intaken as `44b0a7db` (`1db1f496`).
+5 operator blobs staged; sequencer intact.
