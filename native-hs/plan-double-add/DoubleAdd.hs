@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Closed Double# addition under the adopted ADR0026 v1.4 gate.
+-- | Closed Double# addition under the adopted ADR0026 v1.4 gate, per the ADR 0028 FP amendment.
 --
 -- This source projector admits only a top-level, closed, reentrant worker
 -- with two ordered [double] formals and one direct +## operation. It
