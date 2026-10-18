@@ -124,6 +124,7 @@ baseReq src out =
     , jrOutput = out
     , jrOpt = "-O0"
     , jrPrune = False
+    , jrFrontendChecks = []
     }
 
 -- | Installed layout with fixed probe paths.
