@@ -509,3 +509,22 @@ Non-NaN magnitude bits must match exactly, including both zero signs becoming
 +0. NaNs are observed by classification for arithmetic acceptance. This does
 not qualify raw fabs-to-bitcast NaN payload/sign/signaling compositions.
 The separate raw-bitcast family retains its exact-all-bits requirement.
+
+## FP subtraction native-plan checks
+
+The separate direct `minusFloat#` / `-##` family uses existing v1.4 operations.
+It flips the right raw LONG sign, then uses the established ordered FP-add
+conversions. Existing Add projectors and tests remain unchanged.
+
+With the single heavy-job lease and fresh resource admission:
+
+```sh
+nix develop -c make native-fp-subtract-check-build native-fp-subtract-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-subtract-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-subtract-route-check +RTS -N1 -M384m -RTS
+```
+
+All builds/checks, captures and native/JAR cases are **UNRUN**. Fresh-source
+qualification requires exact non-NaN subtraction bits and NaN classification
+in these new fixtures. No raw NaN composition or FP-status claim follows;
+the separate raw-bitcast family still requires every raw bit to match.
