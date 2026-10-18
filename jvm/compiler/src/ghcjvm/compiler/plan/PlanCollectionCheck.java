@@ -139,6 +139,42 @@ public final class PlanCollectionCheck {
             + "{\"op\":\"put_next\"},{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}");
   }
 
+  private static String constantMember(String literal) {
+    return FIRST.replace("{\"op\":\"lload\",\"slot\":2}",
+        "{\"op\":\"ldc_long\",\"value\":" + string(literal) + "}");
+  }
+
+  private static void spellingChecks() {
+    for (String schema : List.of("4294967297", "-4294967295")) {
+      String changed = FIRST.replace("\"plan_schema\":1", "\"plan_schema\":" + schema);
+      check("legacy schema cast witness " + schema, singleAccepts(changed));
+      check("collection refuses schema cast " + schema, refuses(wrapper(changed, SECOND)));
+    }
+    for (String schema : List.of("2147483647", "2147483648", "-2147483648", "-2147483649")) {
+      check("schema Int32 boundary " + schema, refuses(wrapper(FIRST.replace(
+          "\"plan_schema\":1", "\"plan_schema\":" + schema), SECOND)));
+    }
+    for (String literal : List.of("-9223372036854775808", "-1", "0", "1", "9223372036854775807")) {
+      check("canonical Int64 constant " + literal, exactMembers(constantMember(literal), SECOND));
+    }
+    for (String literal : List.of("-0", "+0", "+1", "00", "-00", "０", "١", "1２",
+        "9223372036854775808", "-9223372036854775809")) {
+      check("noncanonical Int64 constant " + literal, refuses(wrapper(constantMember(literal), SECOND)));
+    }
+    for (String literal : List.of("-0", "０", "١", "1２")) {
+      check("legacy long spelling witness " + literal, singleAccepts(constantMember(literal)));
+      check("worker string is not a numeric field " + literal,
+          exactMembers(plan(string(literal), "b2"), SECOND));
+    }
+    check("ASCII uppercase hashes", exactMembers(FIRST.replace(D, D.toUpperCase())
+        .replace(S, S.toUpperCase()), SECOND.replace(D, D.toUpperCase()).replace(S, S.toUpperCase())));
+    for (String hash : List.of(D, S)) {
+      String changed = FIRST.replace(hash, "０".repeat(64));
+      check("legacy Unicode hex witness", singleAccepts(changed));
+      check("collection hash spelling is ASCII", refuses(wrapper(changed, SECOND)));
+    }
+  }
+
   /** Run only under the caller's admitted bounded native/JVM test controller. */
   public static void main(String[] args) {
     check("fixed ASCII member bytes", exactMembers(FIRST, SECOND));
@@ -175,7 +211,14 @@ public final class PlanCollectionCheck {
     check("duplicate method", refuses(wrapper(FIRST, plan("\"second\"", "b2"))));
     check("duplicate full worker", refuses(wrapper(FIRST, plan("\"first\"", "b10"))));
     check("same name different full ID", exactMembers(FIRST,
-        plan("\"first\"", "b10").replace("\"unit\":\"main\"", "\"unit\":\"other\"")));
+        plan("\"first\"", "b10").replace("\"ns\":\"v\"", "\"ns\":\"default\"")));
+    check("changed unit with unchanged owner refused", refuses(wrapper(FIRST,
+        plan("\"first\"", "b10").replace("\"unit\":\"main\"", "\"unit\":\"other\""))));
+    check("valid dotted module owner", exactMembers(
+        FIRST.replace("\"module\":\"Main\"", "\"module\":\"Main.Nested\"")
+            .replace("hs/main/Main", "hs/main/Main/Nested"),
+        SECOND.replace("\"module\":\"Main\"", "\"module\":\"Main.Nested\"")
+            .replace("hs/main/Main", "hs/main/Main/Nested")));
     check("owner mismatch", refuses(wrapper(FIRST, SECOND.replace("hs/main/Main", "hs/other/Main"))));
     check("doc mismatch", refuses(wrapper(FIRST, SECOND.replace(D, "c".repeat(64)))));
     check("source mismatch", refuses(wrapper(FIRST, SECOND.replace(S, "c".repeat(64)))));
@@ -208,6 +251,7 @@ public final class PlanCollectionCheck {
     }
     check("empty input", refuses(new byte[0]));
     check("total byte cap before parse", refuses(new byte[PlanDecode.MAX_BYTES + 1]));
+    spellingChecks();
     boundaryChecks();
     immutableChecks();
     if (failures != 0) throw new AssertionError(failures + " of " + checks + " collection checks failed");
@@ -227,10 +271,16 @@ public final class PlanCollectionCheck {
         && PlanCollection.decode(bytes(at)).plans().size() == 2);
     check("two bytes beyond cap", refuses(wrapper(plan("\"" + "x".repeat(length + 1) + "\"", "b2"), second)));
     String large = plan("\"" + "\\\\".repeat(90000) + "\"", "b2");
+    String largeSecond = plan("\"" + "\\\\".repeat(90000) + "x\"", "b10");
     check("escaped aggregate bound", bytes(large).length < PlanDecode.MAX_BYTES
-        && refuses(wrapper(large, large.replace("\"b2\"", "\"b10\""))));
-    String unicode = plan("\"" + "😀".repeat(140000) + "\"", "b2");
-    check("UTF-8 bytes not UTF-16 length", unicode.length() < PlanDecode.MAX_BYTES
-        && refuses(wrapper(unicode, SECOND)));
+        && bytes(largeSecond).length < PlanDecode.MAX_BYTES
+        && bytes(wrapper(large, largeSecond)).length > PlanDecode.MAX_BYTES
+        && refuses(wrapper(large, largeSecond)));
+    String unicode = plan("\"" + "😀".repeat(70000) + "\"", "b2");
+    String unicodeSecond = plan("\"" + "😀".repeat(70000) + "x\"", "b10");
+    String unicodeWire = wrapper(unicode, unicodeSecond);
+    check("UTF-8 bytes not UTF-16 length", unicodeWire.length() < PlanDecode.MAX_BYTES
+        && bytes(unicode).length < PlanDecode.MAX_BYTES && bytes(unicodeSecond).length < PlanDecode.MAX_BYTES
+        && bytes(unicodeWire).length > PlanDecode.MAX_BYTES && refuses(unicodeWire));
   }
 }

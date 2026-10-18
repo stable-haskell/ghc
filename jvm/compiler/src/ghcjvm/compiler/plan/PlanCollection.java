@@ -168,6 +168,11 @@ public final class PlanCollection {
     if (value instanceof String string) {
       quote(string, out);
     } else if (value instanceof Long integer) {
+      // Every numeric JSON field in PlanModel is an Int32. Int64 constants
+      // are decimal STRINGS. Do not let old decoder casts change the value.
+      if (integer.longValue() < Integer.MIN_VALUE || integer.longValue() > Integer.MAX_VALUE) {
+        throw new PlanRefused("collection JSON integer exceeds the plan Int32 encoding");
+      }
       out.append(integer.longValue());
     } else if (value instanceof Boolean bool) {
       out.append(bool.booleanValue());
@@ -181,6 +186,7 @@ public final class PlanCollection {
       }
       out.append(']');
     } else if (value instanceof Map<?, ?> map) {
+      requirePlanSpellings(map);
       Map<String, Object> sorted = new TreeMap<>();
       for (Map.Entry<?, ?> entry : map.entrySet()) {
         if (!(entry.getKey() instanceof String key)) {
@@ -200,6 +206,35 @@ public final class PlanCollection {
       out.append('}');
     } else {
       throw new PlanRefused("collection JSON number/type is not canonical");
+    }
+  }
+
+  // Guard typed spellings before the legacy decoder can coerce them. Other
+  // strings (including worker names) have no numeric or ASCII restriction.
+  private static void requirePlanSpellings(Map<?, ?> map) {
+    if ("ldc_long".equals(map.get("op"))) {
+      if (!(map.get("value") instanceof String literal)) {
+        throw new PlanRefused("collection ldc_long requires a decimal string");
+      }
+      try {
+        if (!Long.toString(Long.parseLong(literal)).equals(literal)) {
+          throw new PlanRefused("collection ldc_long spelling is not canonical Int64");
+        }
+      } catch (NumberFormatException failure) {
+        throw new PlanRefused("collection ldc_long is outside canonical Int64");
+      }
+    }
+    for (String key : List.of("doc_sha256", "source_sha256")) {
+      if (!map.containsKey(key)) continue;
+      if (!(map.get(key) instanceof String hash) || hash.length() != 64) {
+        throw new PlanRefused("collection hash requires 64 ASCII hex characters");
+      }
+      for (int i = 0; i < hash.length(); i++) {
+        char c = hash.charAt(i);
+        if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F')) {
+          throw new PlanRefused("collection hash is not ASCII hex");
+        }
+      }
     }
   }
 
