@@ -562,3 +562,20 @@ Only original bitReverse8#/16# word-to-word source rows use existing v1.2
 LONG stages,47/59 ops,slots2/4. Original observers mask only defined low8/16
 bits before stdout; JVM zero upper bits are a separate target choice.
 32/64/full-word reversals remain outside this slice; no cap/ABI/gate changes.
+
+## Word population-count native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-pop-count-check-build native-word-pop-count-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-pop-count-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-pop-count-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Five original population-count rows use existing v1.2 LONG arithmetic and
+literal shifts:45 full-width/47 narrow-input ops. popCnt64# takes word64
+and returns word; all other rows take/return word. Every result bit is defined.
+Original programs print FULL counts without observer/output masks. SWAR uses
+actual modulo64 multiplication; this is feature lowering, not a measured speedup.
