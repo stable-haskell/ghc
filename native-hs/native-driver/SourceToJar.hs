@@ -65,11 +65,16 @@
 --   compiler-owned archive helper (see the auto section below). A
 --   selection never falls back to ordinary output.
 -- * This module is a prototype slice, not the installed compiler: no
---   version binding beyond the Java probe, no timings record, no
+--   version binding beyond the Java probe, no durable timings record, no
 --   boot-index revalidation beyond 'Pipeline' admission. Discovery
 --   runs once here for install paths plus once inside 'Pipeline' for
 --   its stage (read-only both; the pipeline's own admission stays
 --   authoritative for its stage).
+-- * Existing entries are timing-free. The additive @...AnnouncedTimed@
+--   entries accept an explicit observation sink; events never attest a
+--   phase's semantic success or replace its typed receipt. Sibling-validation
+--   timing includes its bounded input reads; main-validation timing covers
+--   the verdict decision, excluding later refusal-message rendering.
 --
 -- Staging is output-adjacent and always removed afterwards: root
 -- allocation, subdirectory setup, and the stages sit under one mask
@@ -98,10 +103,13 @@ module SourceToJar
   , assembleCommand
   , runSourceToJar
   , runSourceToJarAnnounced
+  , runSourceToJarAnnouncedTimed
   , runSourceToJarPruned
   , runSourceToJarPrunedAnnounced
+  , runSourceToJarPrunedAnnouncedTimed
   , runSourceToJarAuto
   , runSourceToJarAutoAnnounced
+  , runSourceToJarAutoAnnouncedTimed
   , AutoTools (..)
   , AutoApplied (..)
   , compileRecordCommand
@@ -157,8 +165,9 @@ import Pipeline
   ( PipelineFailure (..)
   , PipelineRequest (..)
   , PipelineSuccess (..)
-  , runPipeline
+  , runPipelineTimed
   )
+import PipelineTiming (Phase (..), Timing, noTiming, withPhase)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel (Plan, WorkerIdent (..), encodePlan)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
@@ -333,7 +342,7 @@ silentAnnouncer _ = return ()
 
 runSourceToJar :: JarRequest -> IO (Either JarFailure JarSuccess)
 runSourceToJar req = do
-  outcome <- entryWith Nothing silentAnnouncer req
+  outcome <- entryWith noTiming Nothing silentAnnouncer req
   case outcome of
     Left failure -> return (Left failure)
     Right (success, _) -> return (Right success)
@@ -345,8 +354,12 @@ runSourceToJar req = do
 -- receipts and raw bytes are unchanged, so this stays compatible
 -- with the additive pruning consumer shape.
 runSourceToJarAnnounced :: Announcer -> JarRequest -> IO (Either JarFailure JarSuccess)
-runSourceToJarAnnounced ann req = do
-  outcome <- entryWith Nothing ann req
+runSourceToJarAnnounced = runSourceToJarAnnouncedTimed noTiming
+
+-- | Explicit opt-in timing; announcements and typed outcomes are unchanged.
+runSourceToJarAnnouncedTimed :: Timing -> Announcer -> JarRequest -> IO (Either JarFailure JarSuccess)
+runSourceToJarAnnouncedTimed timing ann req = do
+  outcome <- entryWith timing Nothing ann req
   case outcome of
     Left failure -> return (Left failure)
     Right (success, _) -> return (Right success)
@@ -371,8 +384,11 @@ runSourceToJarPruned tools adapterSecs =
 -- preserved on pruned runs; typed receipts and raw bytes are
 -- unchanged.
 runSourceToJarPrunedAnnounced :: Announcer -> PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
-runSourceToJarPrunedAnnounced ann tools adapterSecs req = do
-  outcome <- entryWith (Just (tools, adapterSecs)) ann req
+runSourceToJarPrunedAnnounced = runSourceToJarPrunedAnnouncedTimed noTiming
+
+runSourceToJarPrunedAnnouncedTimed :: Timing -> Announcer -> PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
+runSourceToJarPrunedAnnouncedTimed timing ann tools adapterSecs req = do
+  outcome <- entryWith timing (Just (tools, adapterSecs)) ann req
   case outcome of
     Left failure -> return (Left failure)
     Right (success, Just pruned) -> return (Right (success, pruned))
@@ -384,15 +400,15 @@ runSourceToJarPrunedAnnounced ann tools adapterSecs req = do
 -- The pruned entry uses the prune-aware preflight (usage core plus
 -- identity, WITHOUT the legacy prune refusal); the legacy entry
 -- keeps the full refusal.
-entryWith :: Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-entryWith spec ann req = do
+entryWith :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+entryWith timing spec ann req = do
   result <- try (do
     pre <- case spec of
       Nothing -> preflight req
       Just _ -> preflightPruned req
     case pre of
       Left failure -> return (Left failure)
-      Right () -> maskedRun spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
+      Right () -> maskedRun timing spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
   case result of
     Right outcome -> return outcome
     Left err
@@ -406,8 +422,8 @@ entryWith spec ann req = do
 -- successfully allocated root on every path (normal exit, sync
 -- failure, async cancel, or a subdirectory-setup failure after the
 -- root exists). A removal failure never masks the run outcome.
-maskedRun :: Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-maskedRun spec ann req =
+maskedRun :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+maskedRun timing spec ann req =
   mask $ \restore -> do
     fresh <- freshStageDir (jrOutput req)
     case fresh of
@@ -416,7 +432,7 @@ maskedRun spec ann req =
         (do
           createDirectoryIfMissing True (stage </> "jstg")
           createDirectoryIfMissing True (stage </> "ghc")
-          restore (runStages spec ann req stage))
+          restore (runStages timing spec ann req stage))
         `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
   where
     ignoreIO :: IOException -> IO ()
@@ -483,8 +499,8 @@ entryDocFile jstgDir = jstgDir </> "Main.jstg.json"
 
 -- | The stages in order, inside caller-owned staging; the first
 -- refusal wins.
-runStages :: Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-runStages spec ann req stage = do
+runStages :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+runStages timing spec ann req stage = do
   disco <- discoverInstalledResources (jrHome req)
   case disco of
     Left refusal -> return (Left (JarDiscovery (show refusal)))
@@ -493,7 +509,7 @@ runStages spec ann req stage = do
       case javaExeOf resources of
         Left why -> return (Left (JarDiscovery why))
         Right java -> do
-          probe <- checkJava25 req java
+          probe <- withPhase timing JdkProbe (checkJava25 req java)
           case probe of
             Left why -> return (Left (JarJdk why))
             Right () -> do
@@ -508,7 +524,7 @@ runStages spec ann req stage = do
                   sup = jrSupervisor req
                   cp = buildClasspath layout
               ann ("Compiling " ++ takeFileName (jrSource req))
-              jstg <- runPipeline (pipelineRequest req layout jstgDir ghcDir jstgFile)
+              jstg <- runPipelineTimed timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
               case jstg of
                 Left failure -> return (Left (JarJSTG failure))
                 Right got -> do
@@ -522,22 +538,25 @@ runStages spec ann req stage = do
                       | psPublish got `notElem` files ->
                           return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
                       | otherwise -> do
-                          extra <- validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
+                          extra <- withPhase timing SiblingValidation $
+                            validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
                           case extra of
                             Left failure -> return (Left failure)
                             Right () -> do
                               let cc = compileCommand java cp programJar (bootPaths resources ++ files)
                               ann ("Linking " ++ takeFileName (jrOutput req))
-                              compiled <- runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
+                              compiled <- withPhase timing JvmEmission $
+                                runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
                               case compiled of
                                 Left why -> return (Left (JarCompile why))
                                 Right () -> do
                                   let ac = assembleCommand java layout programJar buildingJar
-                                  assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+                                  assembled <- withPhase timing Assembly $
+                                    runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
                                   case assembled of
                                     Left why -> return (Left (JarAssemble why))
                                     Right () ->
-                                      finishAssembly spec req stage got cc ac buildingJar sup timeout cpu caps
+                                      finishAssembly timing spec req stage got cc ac buildingJar sup timeout cpu caps
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then publish
@@ -546,24 +565,24 @@ runStages spec ann req stage = do
 -- filtering first and the STAGED output is what gets sized and
 -- published; without one the assembled JAR publishes directly, so
 -- the legacy path is byte-for-byte the old behavior.
-finishAssembly :: Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-finishAssembly Nothing req _ got cc ac buildingJar _ _ _ _ = do
+finishAssembly :: Timing -> Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+finishAssembly timing Nothing req _ got cc ac buildingJar _ _ _ _ = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
     Right n -> do
-      published <- tryPublish (jrOutput req) buildingJar
+      published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
       case published of
         Left why -> return (Left (JarPublish why))
         Right () ->
           return
             (Right
               (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Nothing))
-finishAssembly (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps =
+finishAssembly timing (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps =
   case jrDigestProvider req of
     Nothing -> return (Left (JarUsage "prune needs a digest provider; refusing"))
     Just digest -> do
-      pruned <-
+      pruned <- withPhase timing Pruning $
         runPruneStage
           (PruneRequest
             { prTools = tools
@@ -583,7 +602,7 @@ finishAssembly (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup t
           case staged of
             Left why -> return (Left (JarPublish why))
             Right n -> do
-              published <- tryPublish (jrOutput req) (psStagedJar ps)
+              published <- withPhase timing Publication (tryPublish (jrOutput req) (psStagedJar ps))
               case published of
                 Left why -> return (Left (JarPublish why))
                 Right () ->
@@ -649,8 +668,11 @@ runSourceToJarAuto tools = runSourceToJarAutoAnnounced silentAnnouncer tools
 
 -- | 'runSourceToJarAuto' with stage announcements.
 runSourceToJarAutoAnnounced :: Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-runSourceToJarAutoAnnounced ann tools req = do
-  outcome <- entryAuto tools ann req
+runSourceToJarAutoAnnounced = runSourceToJarAutoAnnouncedTimed noTiming
+
+runSourceToJarAutoAnnouncedTimed :: Timing -> Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+runSourceToJarAutoAnnouncedTimed timing ann tools req = do
+  outcome <- entryAuto timing tools ann req
   case outcome of
     Left failure -> return (Left failure)
     Right (success, applied) -> return (Right (success, applied))
@@ -659,13 +681,13 @@ runSourceToJarAutoAnnounced ann tools req = do
 -- (including the prune refusal -- auto does not prune either),
 -- identity checks, masked staging, and genuine-async propagation are
 -- identical to every other consumer.
-entryAuto :: AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-entryAuto tools ann req = do
+entryAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+entryAuto timing tools ann req = do
   result <- try (do
     pre <- preflight req
     case pre of
       Left failure -> return (Left failure)
-      Right () -> maskedRunAuto tools ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe AutoApplied)))
+      Right () -> maskedRunAuto timing tools ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe AutoApplied)))
   case result of
     Right outcome -> return outcome
     Left err
@@ -677,8 +699,8 @@ entryAuto tools ann req = do
 -- 'maskedRun' (fresh exclusively-owned root under one mask, always
 -- removed). Duplicated rather than generalized so the shared legacy
 -- path stays byte-identical in source.
-maskedRunAuto :: AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-maskedRunAuto tools ann req =
+maskedRunAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+maskedRunAuto timing tools ann req =
   mask $ \restore -> do
     fresh <- freshStageDir (jrOutput req)
     case fresh of
@@ -687,7 +709,7 @@ maskedRunAuto tools ann req =
         (do
           createDirectoryIfMissing True (stage </> "jstg")
           createDirectoryIfMissing True (stage </> "ghc")
-          restore (runStagesAuto tools ann req stage))
+          restore (runStagesAuto timing tools ann req stage))
         `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
   where
     ignoreIO :: IOException -> IO ()
@@ -698,8 +720,8 @@ maskedRunAuto tools ann req =
 -- the legacy path; only the compile step carries @--record-targets@
 -- and the continuation decides ordinary finish versus selected
 -- recompile. The first refusal wins.
-runStagesAuto :: AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-runStagesAuto _tools ann req stage = do
+runStagesAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+runStagesAuto timing _tools ann req stage = do
   disco <- discoverInstalledResources (jrHome req)
   case disco of
     Left refusal -> return (Left (JarDiscovery (show refusal)))
@@ -708,7 +730,7 @@ runStagesAuto _tools ann req stage = do
       case javaExeOf resources of
         Left why -> return (Left (JarDiscovery why))
         Right java -> do
-          probe <- checkJava25 req java
+          probe <- withPhase timing JdkProbe (checkJava25 req java)
           case probe of
             Left why -> return (Left (JarJdk why))
             Right () -> do
@@ -722,12 +744,12 @@ runStagesAuto _tools ann req stage = do
               -- bytes the frontend actually reads. A digest taken only
               -- after the frontend would attest bytes swapped in
               -- mid-build that the writer and helper never read.
-              pre <- digestSource req
+              pre <- withPhase timing SourceDigest (digestSource req)
               case pre of
                 Left failure -> return (Left failure)
                 Right srcPre -> do
                   ann ("Compiling " ++ takeFileName (jrSource req))
-                  jstg <- runPipeline (pipelineRequest req layout jstgDir ghcDir jstgFile)
+                  jstg <- runPipelineTimed timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
                   case jstg of
                     Left failure -> return (Left (JarJSTG failure))
                     Right got -> do
@@ -741,10 +763,11 @@ runStagesAuto _tools ann req stage = do
                           | psPublish got `notElem` files ->
                               return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
                           | otherwise -> do
-                              extra <- validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
+                              extra <- withPhase timing SiblingValidation $
+                                validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
                               case extra of
                                 Left failure -> return (Left failure)
-                                Right () -> autoAfterDocs ann req resources java jstgFile got files programJar buildingJar recordFile srcPre
+                                Right () -> autoAfterDocs timing ann req resources java jstgFile got files programJar buildingJar recordFile srcPre
 
 -- | Post-JSTG auto continuation: ExpectedBindings, one record
 -- compile, decode\/classify\/decide, then the ordinary finish or the
@@ -752,15 +775,15 @@ runStagesAuto _tools ann req stage = do
 -- distinct owned staging paths (the compiler additionally rejects
 -- aliases before mutation); a record failure fails the compile stage
 -- and never reaches publication.
-autoAfterDocs :: Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-autoAfterDocs ann req resources java jstgFile got files programJar buildingJar recordFile srcPre = do
+autoAfterDocs :: Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+autoAfterDocs timing ann req resources java jstgFile got files programJar buildingJar recordFile srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
       timeout = jrTimeoutSecs req
       cpu = jrCpuSecs req
       sup = jrSupervisor req
-  stable <- checkSourceStable req srcPre
+  stable <- withPhase timing SourceDigest (checkSourceStable req srcPre)
   case stable of
     Left failure -> return (Left failure)
     Right () -> do
@@ -770,7 +793,8 @@ autoAfterDocs ann req resources java jstgFile got files programJar buildingJar r
         Right expected -> do
           let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
           ann ("Linking " ++ takeFileName (jrOutput req))
-          compiled <- runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
+          compiled <- withPhase timing JvmEmission $
+            runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
           case compiled of
             Left why -> return (Left (JarCompile why))
             Right () -> do
@@ -779,29 +803,30 @@ autoAfterDocs ann req resources java jstgFile got files programJar buildingJar r
                 Left failure -> return (Left failure)
                 Right (Auto.KeepOrdinary _, _) -> do
                   let ac = assembleCommand java layout programJar buildingJar
-                  assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+                  assembled <- withPhase timing Assembly $
+                    runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
                   case assembled of
                     Left why -> return (Left (JarAssemble why))
-                    Right () -> finishOrdinaryAuto req got cc ac buildingJar srcPre
+                    Right () -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre
                 Right (Auto.RefuseAuto reason, _) ->
                   return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
                 Right (Auto.RecompileOne worker plan, decoded) ->
-                  recompileAuto req resources java jstgFile got files programJar buildingJar recordFile decoded worker plan srcPre
+                  recompileAuto timing req resources java jstgFile got files programJar buildingJar recordFile decoded worker plan srcPre
 
 -- | Ordinary finish for the auto entry: size, source-stability
 -- recheck, then atomic publish -- exactly the legacy product shape,
 -- with no applied worker.
-finishOrdinaryAuto :: JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-finishOrdinaryAuto req got cc ac buildingJar srcPre = do
+finishOrdinaryAuto :: Timing -> JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+finishOrdinaryAuto timing req got cc ac buildingJar srcPre = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
     Right n -> do
-      stable <- checkSourceStable req srcPre
+      stable <- withPhase timing SourceDigest (checkSourceStable req srcPre)
       case stable of
         Left failure -> return (Left failure)
         Right () -> do
-          published <- tryPublish (jrOutput req) buildingJar
+          published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
           case published of
             Left why -> return (Left (JarPublish why))
             Right () ->
@@ -935,8 +960,8 @@ wantedOf ident =
 -- to ordinary output: a missing\/failing helper, a sidecar write
 -- failure, a recompile failure, a revalidation failure, an assembly
 -- failure, or a publish failure all end here.
-recompileAuto :: JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> WorkerIdent -> Plan -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-recompileAuto req resources java entryDoc got files programJar buildingJar recordFile decoded worker plan srcPre = do
+recompileAuto :: Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> WorkerIdent -> Plan -> String -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+recompileAuto timing req resources java entryDoc got files programJar buildingJar recordFile decoded worker plan srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -945,7 +970,7 @@ recompileAuto req resources java entryDoc got files programJar buildingJar recor
       sup = jrSupervisor req
       stageDir = takeDirectory programJar
       programAuto = stageDir </> "program-auto.jar"
-  bound <- bindArchive sup java cp timeout cpu caps recordFile programJar
+  bound <- bindArchive timing sup java cp timeout cpu caps recordFile programJar
   case bound of
     Left failure -> return (Left failure)
     Right () ->
@@ -957,17 +982,19 @@ recompileAuto req resources java entryDoc got files programJar buildingJar recor
             Left why -> return (Left (JarAuto why))
             Right () -> do
               let rc = compileCommand java cp programAuto (bootPaths resources ++ files)
-              recompiled <- runStage sup (scTool rc) (scArgs rc) timeout cpu caps "compiler"
+              recompiled <- withPhase timing JvmReEmission $
+                runStage sup (scTool rc) (scArgs rc) timeout cpu caps "compiler"
               case recompiled of
                 Left why ->
                   return (Left (JarAuto ("automatic recompile refused with no fallback: " ++ why)))
                 Right () -> do
-                  recheck <- bindArchive sup java cp timeout cpu caps recordFile programAuto
+                  recheck <- bindArchive timing sup java cp timeout cpu caps recordFile programAuto
                   case recheck of
                     Left failure -> return (Left failure)
                     Right () -> do
                       let ac = assembleCommand java layout programAuto buildingJar
-                      assembled <- runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+                      assembled <- withPhase timing Assembly $
+                        runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
                       case assembled of
                         Left why -> return (Left (JarAssemble why))
                         Right () -> do
@@ -975,11 +1002,11 @@ recompileAuto req resources java entryDoc got files programJar buildingJar recor
                           case staged of
                             Left why -> return (Left (JarPublish why))
                             Right n -> do
-                              stable <- checkSourceStable req srcPre
+                              stable <- withPhase timing SourceDigest (checkSourceStable req srcPre)
                               case stable of
                                 Left failure -> return (Left failure)
                                 Right () -> do
-                                  published <- tryPublish (jrOutput req) buildingJar
+                                  published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
                                   case published of
                                     Left why -> return (Left (JarPublish why))
                                     Right () ->
@@ -1008,10 +1035,11 @@ recompileAuto req resources java entryDoc got files programJar buildingJar recor
 -- entries at most 16MiB, link manifests at most 1MiB. Budget-marker
 -- records refuse (the decision layer turns budget into ordinary
 -- before the helper ever runs).
-bindArchive :: FilePath -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> FilePath -> FilePath -> IO (Either JarFailure ())
-bindArchive sup java cp timeout cpu caps recordFile jarFile = do
+bindArchive :: Timing -> FilePath -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> FilePath -> FilePath -> IO (Either JarFailure ())
+bindArchive timing sup java cp timeout cpu caps recordFile jarFile = do
   let hc = autoArchiveCommand java cp recordFile jarFile
-  checked <- runStage sup (scTool hc) (scArgs hc) timeout cpu caps "archive-helper"
+  checked <- withPhase timing ArchiveBinding $
+    runStage sup (scTool hc) (scArgs hc) timeout cpu caps "archive-helper"
   case checked of
     Left why ->
       return (Left (JarAuto ("archive binding refused with no fallback: " ++ why)))

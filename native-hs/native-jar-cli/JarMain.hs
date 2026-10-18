@@ -44,8 +44,8 @@
 --   are mandatory before any support claim, and the installed 334
 --   binary stays bound until a new candidate passes. The legacy
 --   library entry keeps its loud refusal for direct API callers;
--- * no timings record, no per-stage diagnostics beyond refusal
---   evidence, fixed 1MiB stage caps;
+-- * optional --timings emits monotonic phase observations; these are
+--   not semantic receipts. Per-stage diagnostic caps remain 1MiB;
 -- * validation is native 'FullValidation' where the reference uses
 --   the installed Python @jstg2@ lane -- Python-validator parity
 --   stays outstanding, so equivalence is NOT demonstrated here and
@@ -67,14 +67,15 @@ import InstalledResources
   , JavaBinding (..)
   , discoverInstalledResources
   )
+import PipelineTiming (Phase (SchemaBinding), noTiming, stderrTiming, withPhase)
 import PruneStage (PruneTools (..))
 import SourceToJar
   ( AutoTools (..)
   , JarFailure (..)
   , JarRequest (..)
   , renderFailure
-  , runSourceToJarAutoAnnounced
-  , runSourceToJarPrunedAnnounced
+  , runSourceToJarAutoAnnouncedTimed
+  , runSourceToJarPrunedAnnouncedTimed
   )
 import SupervisedCapture (CaptureCaps (..))
 import System.Directory (getCurrentDirectory)
@@ -108,6 +109,7 @@ data JarCliOpts = JarCliOpts
   , coCpuSecs :: !Double
   , coMaxJstgBytes :: !Integer
   , coPrune :: !Bool
+  , coTimings :: !Bool
   } deriving (Eq, Show)
 
 -- | Fixed stage caps (1MiB each way), matching the prototype CLI
@@ -137,13 +139,13 @@ usage prog =
     ++ " [SRC] [-o OUT] [-O0|-O1] [--home H] [--schema S]"
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
-    ++ " [--help] [--version]\n"
+    ++ " [--timings] [--help] [--version]\n"
     ++ "  exactly one source file is required; OUT defaults to\n"
     ++ "  <Base>.jar beside the working directory; home, schema,\n"
     ++ "  supervisor, and sha256sum default to the installed layout\n"
     ++ "  and its tool records (flags override).\n"
     ++ "  Early demo: --prune enables experimental metadata pruning.\n"
-    ++ "  Per-stage diagnostic cap: 1 MiB; timings unavailable."
+    ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
 -- @-O0@\/@-O1@ like the reference CLI.
@@ -164,6 +166,7 @@ parseArgs argv = go argv emptyOpts
         , coCpuSecs = 60
         , coMaxJstgBytes = 1048576
         , coPrune = False
+        , coTimings = False
         }
     go :: [String] -> JarCliOpts -> Either String JarCliOpts
     go [] opts = finish opts
@@ -188,6 +191,7 @@ parseArgs argv = go argv emptyOpts
         Just n | n > 0 -> go rest (opts {coMaxJstgBytes = n})
         _ -> Left ("--max-jstg-bytes needs a positive integer, got: " ++ v)
     go ("--prune" : rest) opts = go rest (opts {coPrune = True})
+    go ("--timings" : rest) opts = go rest (opts {coTimings = True})
     go (arg : rest) opts
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
       | null (coSource opts) = go rest (opts {coSource = arg})
@@ -266,13 +270,15 @@ runJar opts = do
               return (ExitFailure 2)
             Right sha -> runWith sup sha resources
   where
+    timing = if coTimings opts then stderrTiming else noTiming
     runWith sup sha resources = do
       let provider = shaProvider sup sha (coTimeoutSecs opts) (coCpuSecs opts)
           installed = installedSchemaOf resources
           schemaPath = case coSchema opts of
             Just given -> given
             Nothing -> installed
-      schema <- bindSchemaFile (coMaxJstgBytes opts) schemaPath provider installed
+      schema <- withPhase timing SchemaBinding $
+        bindSchemaFile (coMaxJstgBytes opts) schemaPath provider installed
       case schema of
         Left why -> do
           hPutStrLn stderr why
@@ -317,10 +323,10 @@ runJar opts = do
                 return (ExitFailure 2)
               Right tools -> do
                 outcome <-
-                  runSourceToJarPrunedAnnounced putStrLn tools (pruneAdapterSecs opts) req
+                  runSourceToJarPrunedAnnouncedTimed timing putStrLn tools (pruneAdapterSecs opts) req
                 report outcome
             else do
-              outcome <- runSourceToJarAutoAnnounced putStrLn AutoTools req
+              outcome <- runSourceToJarAutoAnnouncedTimed timing putStrLn AutoTools req
               report (fmap fst outcome)
     report outcome =
       case outcome of

@@ -54,6 +54,9 @@
 --    observers see old or complete bytes, never partial; a publish
 --    failure leaves any previous output intact.
 --
+-- Optional 'runPipelineTimed' observations do not change these stages or
+-- attest their success. 'runPipeline' keeps timing disabled; the timed
+-- validation interval forces the same verdict needed by the case below.
 -- Failure discipline: every SYNCHRONOUS failure becomes a
 -- 'PipelineFailure'; genuine async cancels propagate (a killed
 -- caller stays killed) after owned cleanup.
@@ -74,6 +77,7 @@ module Pipeline
   , PipelineSuccess (..)
   , defaultMaxJstgBytes
   , runPipeline
+  , runPipelineTimed
   , bindTool
   ) where
 
@@ -85,6 +89,7 @@ import Control.Exception
   , IOException
   , SomeException
   , catch
+  , evaluate
   , fromException
   , throwIO
   , try
@@ -106,6 +111,7 @@ import ProcAdapter
   , buildSupervisorArgv
   )
 import qualified ResourceAdmission
+import PipelineTiming (Phase (..), Timing, noTiming, withPhase)
 import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured)
 import System.Directory (canonicalizePath, doesFileExist)
 import Validate (Verdict (..))
@@ -165,8 +171,12 @@ fromAsync = fromException
 -- | Run the full pipeline: sync failures to values, async intent
 -- preserved.
 runPipeline :: PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
-runPipeline req = do
-  result <- try (runStages req) :: IO (Either SomeException (Either PipelineFailure PipelineSuccess))
+runPipeline = runPipelineTimed noTiming
+
+-- | Optional observations only; the existing entry remains timing-free.
+runPipelineTimed :: Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runPipelineTimed timing req = do
+  result <- try (runStages timing req) :: IO (Either SomeException (Either PipelineFailure PipelineSuccess))
   case result of
     Right outcome -> return outcome
     Left err -> case fromAsync err of
@@ -175,13 +185,14 @@ runPipeline req = do
         return (Left (PublishFailed (plPublish req) ("pipeline internal failure: " ++ show err)))
 
 -- | The nine stages in order; the first refusal wins.
-runStages :: PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
-runStages req = do
+runStages :: Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runStages timing req = do
   discovered <- discoverInstalledResources (plHome req)
   case discovered of
     Left refusal -> return (Left (DiscoveryFailed refusal))
     Right disco -> do
-      snapshots <- verifyResourceDigests (plDigestProvider req) disco
+      snapshots <- withPhase timing ResourceDigests $
+        verifyResourceDigests (plDigestProvider req) disco
       case snapshots of
         Left refusal -> return (Left (IntegrityFailed refusal))
         Right snaps -> case ResourceAdmission.admitResources disco snaps of
@@ -195,7 +206,8 @@ runStages req = do
                 case fresh of
                   Left why -> return (Left (JstgNotFresh (plJstgOut req) why))
                   Right () -> do
-                    captured <- runCaptured (plFrontend req) (plCaps req)
+                    captured <- withPhase timing Frontend $
+                      runCaptured (plFrontend req) (plCaps req)
                     case coProc captured of
                       ProcOk -> do
                         -- Migration-blocking read transport: the frozen
@@ -208,11 +220,13 @@ runStages req = do
                         case input of
                           Left failure ->
                             return (Left (JstgUnreadable (plJstgOut req) (show failure)))
-                          Right bounded ->
+                          Right bounded -> do
                             let content = decodedText bounded
                                 nBytes = byteCount bounded
                                 bytes = rawBytes bounded
-                             in case FullValidation.validatePipeline (plSchema req) content of
+                            verdict <- withPhase timing FullValidation $
+                              evaluate (FullValidation.validatePipeline (plSchema req) content)
+                            case verdict of
                                   Pass -> case buildSupervisorArgv (plFrontend req) of
                                     -- Unreachable in practice: the same
                                     -- pure builder already succeeded
@@ -221,7 +235,8 @@ runStages req = do
                                     -- outcome stands, receipt or not.
                                     Left _ -> return (Left (FrontendFailed captured))
                                     Right argv -> do
-                                      published <- tryPublish (plPublish req) bytes
+                                      published <- withPhase timing JstgPublication $
+                                        tryPublish (plPublish req) bytes
                                       case published of
                                         Left why -> return (Left (PublishFailed (plPublish req) why))
                                         Right () ->
@@ -237,8 +252,8 @@ runStages req = do
                                                     (plPublish req)
                                                 )
                                             )
-                                  verdict ->
-                                    return (Left (ValidationFailed (refusingStage (plSchema req) content) verdict))
+                                  refused ->
+                                    return (Left (ValidationFailed (refusingStage (plSchema req) content) refused))
                       _ -> return (Left (FrontendFailed captured))
 
 -- | Bind the requested tool to the EXACT discovered qualified
