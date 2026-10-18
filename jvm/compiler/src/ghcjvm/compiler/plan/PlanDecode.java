@@ -66,6 +66,7 @@ public final class PlanDecode {
       "land", "lor", "lxor", "lshl", "lshr", "lushr", "l2i",
       "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
       "long_bits_to_double", "double_to_raw_long_bits", "i2l",
+      "fcmpg", "fcmpl", "dcmpg", "dcmpl",
       "ifeq", "iflt", "goto", "label", "ireturn", "get_own_info", "put_next");
 
   /**
@@ -143,10 +144,15 @@ public final class PlanDecode {
    * newer ops for manually-built plans that bypass decode.
    */
   private static void gateOps(List<Plan.Op> code, String gate) {
+    if (Plan.GATE_V16.equals(gate)) {
+      return;
+    }
     if (Plan.GATE_V15.equals(gate)) {
+      rejectCmpOps(code);
       return;
     }
     rejectTailOps(code);
+    rejectCmpOps(code);
     if (Plan.GATE_V14.equals(gate)) {
       return;
     }
@@ -224,6 +230,19 @@ public final class PlanDecode {
 
   private static boolean isL2i(String op) {
     return "l2i".equals(op);
+  }
+
+  private static void rejectCmpOps(List<Plan.Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof Plan.SimpleOp simple && isCmp(simple.op())) {
+        throw new PlanRefused("plan.code[" + i + "] `" + simple.op() + "` requires gate `"
+            + Plan.GATE_V16 + "`");
+      }
+    }
+  }
+
+  private static boolean isCmp(String op) {
+    return "fcmpg".equals(op) || "fcmpl".equals(op) || "dcmpg".equals(op) || "dcmpl".equals(op);
   }
 
   private static Plan.Worker worker(Map<String, Object> m, String what) {
@@ -373,7 +392,8 @@ public final class PlanDecode {
       case "laload", "lastore", "ladd", "lsub", "lmul", "lcmp",
           "land", "lor", "lxor", "lshl", "lshr", "lushr", "l2i",
           "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
-          "long_bits_to_double", "double_to_raw_long_bits", "i2l" -> {
+          "long_bits_to_double", "double_to_raw_long_bits", "i2l",
+          "fcmpg", "fcmpl", "dcmpg", "dcmpl" -> {
         exactKeys(m, BARE_KEYS, where);
         yield new Plan.SimpleOp(name);
       }

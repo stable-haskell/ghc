@@ -68,6 +68,13 @@ public final class Plan {
    * constants are frozen; older validated readers refuse v1.5 plans.
    */
   public static final String GATE_V15 = "native-plan-v1.5";
+  /**
+   * Proposed v1.6 wire-dialect tag (frozen typed FP comparison contract
+   * Goal29): the v1.5 grammar plus {@code fcmpg}/{@code fcmpl}/
+   * {@code dcmpg}/{@code dcmpl}, each popping two same-lane stack values
+   * and pushing one strand {@code int}. Older readers refuse v1.6 plans.
+   */
+  public static final String GATE_V16 = "native-plan-v1.6";
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";

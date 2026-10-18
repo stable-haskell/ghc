@@ -229,6 +229,10 @@ public final class PlanReplay {
           case "fadd" -> cb.fadd();
           case "dadd" -> cb.dadd();
           case "i2l" -> cb.i2l();
+          case "fcmpg" -> cb.fcmpg();
+          case "fcmpl" -> cb.fcmpl();
+          case "dcmpg" -> cb.dcmpg();
+          case "dcmpl" -> cb.dcmpl();
           default -> throw new PlanRefused("replay unknown op " + simple.op());
         }
       } else if (op instanceof Plan.BranchOp branch) {
