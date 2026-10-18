@@ -771,6 +771,10 @@ checkGateV16 old = fmap sum (mapM check vectors)
       ++ [ ODCmpL, OIflt "ge_t", OLdcLong 1, OLStore 6, OGoto "ge_j"
          , OLabel "ge_t" [0, 1, 2, 4], OLdcLong 0, OLStore 6
          , OLabel "ge_j" [0, 1, 2, 4, 6] ]
+    floatGe = floatLoad 2 ++ floatLoad 4
+      ++ [ OFCmpL, OIflt "fge_t", OLdcLong 1, OLStore 6, OGoto "fge_j"
+         , OLabel "fge_t" [0, 1, 2, 4], OLdcLong 0, OLStore 6
+         , OLabel "fge_j" [0, 1, 2, 4, 6] ]
     doubleGt = doubleLoad 2 ++ doubleLoad 4 ++ [ODCmpL, OIflt "gt_n"]
       ++ doubleLoad 2 ++ doubleLoad 4 ++ [ODCmpL, OIfeq "gt_z"]
       ++ [ OLdcLong 1, OLStore 6, OGoto "gt_j"
@@ -779,6 +783,7 @@ checkGateV16 old = fmap sum (mapM check vectors)
          , OLabel "gt_j" [0, 1, 2, 4, 6] ]
     valids =
       [ ("float-Lt", floatLt), ("float-Le", floatLe), ("float-Eq", floatEq)
+      , ("float-Ge", floatGe)
       , ("double-Ne", doubleNe), ("double-Ge", doubleGe), ("double-Gt", doubleGt)
       ]
     ltArms t =
@@ -814,6 +819,7 @@ checkGateV16 old = fmap sum (mapM check vectors)
       ++ [("v16-valid-" ++ name, accepted (make body)) | (name, body) <- valids]
       ++ [("v16-bad-stack-" ++ name, verdict) | (name, verdict) <- map (\(n, b) -> (n, refused b)) badStacks]
       ++ [("v16-tail-refuses", validatePlan tailPlan == Left "tail ops require gate native-plan-v1.5")]
+      ++ [("v16-tail-raw-refuses", raw (withGate planGateV16 tailPlan) == Left "unknown op: get_own_info")]
       ++ [("v16-oldops-roundtrip", raw (withGate planGateV16 old) == Right (withGate planGateV16 old))]
     check (label, verdict) =
       if verdict

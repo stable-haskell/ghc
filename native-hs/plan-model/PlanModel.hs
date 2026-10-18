@@ -749,7 +749,7 @@ noOperands kvs = do
 checkGateOp :: String -> Op -> Either String ()
 checkGateOp gate op =
   case tailOpName op of
-    Just name | gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
+    Just name | gate /= planGateV15 -> Left ("unknown op: " ++ name)
     _ ->
       case fpOpName op of
         Just name | gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
