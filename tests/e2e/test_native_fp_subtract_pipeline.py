@@ -58,7 +58,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("generic_fp_acceptance_for_abs",
+SPEC = importlib.util.spec_from_file_location("generic_fp_acceptance_for_subtract",
     ROOT / "tests/e2e/test_native_fp_negate_pipeline.py")
 assert SPEC is not None and SPEC.loader is not None
 common = importlib.util.module_from_spec(SPEC)
@@ -621,6 +621,22 @@ class FpSubtractEvidenceChecks(unittest.TestCase):
         self.assertIs(_run_compiler, common._run_compiler)
         self.assertIs(_compiler_profile, common._compiler_profile)
         module = ast.parse(Path(__file__).read_text())
+        def private_helper_key(parsed):
+            keys = [n.args[0].value for n in ast.walk(parsed)
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr == "spec_from_file_location"
+                    and isinstance(n.args[0], ast.Constant)]
+            self.assertEqual(len(keys), 1)
+            return keys[0]
+        key = private_helper_key(module)
+        sibling_source = (ROOT / "tests/e2e/test_native_fp_abs_pipeline.py").read_text()
+        sibling_spec = next(line for line in sibling_source.splitlines()
+                            if line.startswith("SPEC = importlib.util.spec_from_file_location("))
+        self.assertTrue(sibling_spec.endswith(","))
+        sibling = ast.parse(sibling_spec + " None)")
+        self.assertNotEqual(key, private_helper_key(sibling), "batch imports must not overwrite a sibling's private helper")
+        self.assertEqual(key, SPEC.name)
+        self.assertIs(sys.modules[key], common)
         function = next(n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == "_run_case")
         calls = [n for n in ast.walk(function) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
         compilers = [n for n in calls if n.func.id == "_run_compiler"]
