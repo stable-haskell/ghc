@@ -39,6 +39,89 @@ ENV = {'GHC_JVM_NATIVE_PLAN_LEASED': '1', 'GHC_JVM_TEST_COMPILER': str(COMPILER)
        'TEST_HC_OPTS': '-O1 -O0', 'BENIGN': 'kept', 'NPM_TOKEN': 'private'}
 
 
+class ObservedCompilerArguments(unittest.TestCase):
+    ADAPTER = '/owned/source/scripts/ghc_testsuite_compiler_adapter.py'
+
+    def command(self, tail, adapter=None):
+        return 'cd "/owned/test   spaces" && ' + shlex.join([
+            '/bound/python', '-B', self.ADAPTER if adapter is None else adapter,
+            '-o', 'NonNativeSwitch', 'NonNativeSwitch.hs']) + ' ' + tail
+
+    def check_order(self, command, adapter=None):
+        arguments = run.observed_compiler_arguments(
+            command, self.ADAPTER if adapter is None else adapter)
+        # Preserve the original outcome controller's independent predicate.
+        flags = [t for t in arguments if t in ('-O0', '-O1', '-O2')]
+        self.assertEqual(flags, ['-O0', '-O2'])
+        return arguments
+
+    def test_original_attached_redirect_reporting_failure(self):
+        # Exact retained line from original outer RED at execute.py:78.
+        # The official harness itself passed; no compiler or oracle is replayed.
+        root = '/private/tmp/jvm-ghc-official-o2-prepared-20261019-3wcpuhso'
+        adapter = root + '/source/scripts/ghc_testsuite_compiler_adapter.py'
+        original = ('cd "' + root + '/scratch/harness-NonNativeSwitch/tmp/'
+                    'ghctest-3_k9hthb/test   spaces/cases/NonNativeSwitch.run" &&  '
+                    + str(run.PINNED_PYTHON) + ' -B ' + adapter
+                    + ' -o NonNativeSwitch NonNativeSwitch.hs -O0  -O2< ')
+        old = [t for t in shlex.split(original) if t in ('-O0', '-O1', '-O2')]
+        self.assertEqual(old, ['-O0'])
+        self.assertEqual(self.check_order(original, adapter),
+                         ('-o', 'NonNativeSwitch', 'NonNativeSwitch.hs', '-O0', '-O2'))
+
+    def test_bare_and_named_input_redirects_preserve_arguments(self):
+        for tail in ['-O0 -O2< ', '-O0 -O2 < ', '-O0 -O2</dev/null',
+                     '-O0 -O2 < "/owned/input with spaces"', "'-O0' '-O2'< ",
+                     '-O0 -O2']:
+            with self.subTest(tail=tail):
+                self.assertEqual(self.check_order(self.command(tail))[-2:], ('-O0', '-O2'))
+
+    def test_quoted_paths_and_literal_angles_are_not_rewritten(self):
+        adapter = '/owned/source with spaces/scripts/ghc_testsuite_compiler_adapter.py'
+        command = self.command('-O0 -O2 "source with spaces.hs" "literal<value"', adapter)
+        self.assertEqual(self.check_order(command, adapter)[-2:],
+                         ('source with spaces.hs', 'literal<value'))
+        for tail in ["-O0 '-O2<'", '-O0 "-O2<"', r'-O0 -O2\<']:
+            with self.subTest(tail=tail), self.assertRaises(AssertionError):
+                self.check_order(self.command(tail))
+        for tail in ["-O0 -O2 '<' input", '-O0 -O2 "<" input', r'-O0 -O2 \< input']:
+            with self.subTest(tail=tail), self.assertRaises(run.Refused):
+                self.check_order(self.command(tail))
+
+    def test_other_operators_and_redirect_operands_refuse(self):
+        for tail in ['-O0 -O2;cmd', '-O0 -O2|cmd', '-O0 -O2&&cmd',
+                     '-O0 -O2||cmd', '-O0 -O2&cmd', '-O0 -O2(cmd)',
+                     '-O0 -O2 << EOF', '-O0 -O2 >> output', '-O0 -O2 <> input',
+                     '-O0 > -O2', '-O0 < -O2', '-O0 -O2 < input extra',
+                     '-O0 -O2 < input;cmd']:
+            with self.subTest(tail=tail), self.assertRaises(run.Refused):
+                self.check_order(self.command(tail))
+
+    def test_missing_repeated_and_reversed_flags_do_not_pass(self):
+        for tail in ['-O0', '-O2', '-O2 -O0', '-O0 -O1', '-O0 -O2 -O2',
+                     '-O0 -O1 -O2', '-O0 "-O2<"']:
+            with self.subTest(tail=tail), self.assertRaises(AssertionError):
+                self.check_order(self.command(tail))
+
+    def test_adapter_identity_and_bounded_grammar_refuse(self):
+        for command in ['', 'x' * 65537, self.command('-O0 -O2') + '\n',
+                        self.command('-O0 -O2 $EXTRA'), self.command('-O0 -O2 `cmd`'),
+                        self.command('-O0 # -O2'), self.command('-O0 -O2 # comment'),
+                        self.command('-O0 -O2 "unterminated'),
+                        self.command('-O0 -O2').replace(self.ADAPTER, '/wrong/adapter'),
+                        self.command('-O0 -O2 ' + self.ADAPTER),
+                        '< input ' + self.command('-O0 -O2')]:
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                self.check_order(command)
+
+    def test_inspection_has_no_process_or_filesystem_boundary(self):
+        with patch.object(run.os, 'execve') as execute, patch.object(run.os, 'system') as shell, \
+                patch.object(Path, 'open') as opened, patch.object(Path, 'stat') as checked:
+            self.check_order(self.command('-O0 -O2< '))
+        for boundary in [execute, shell, opened, checked]:
+            boundary.assert_not_called()
+
+
 class RunEntry(unittest.TestCase):
     def arguments(self, *extra):
         return run.parser().parse_args(['--work-root', str(WORK), *extra])

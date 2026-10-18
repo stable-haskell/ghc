@@ -97,6 +97,62 @@ def sha_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def observed_compiler_arguments(command: str, adapter: str) -> tuple[str, ...]:
+    """Inspect one retained upstream printed command; never execute shell text.
+
+    This is bounded to the printed compiler-command grammar, not a general
+    shell parser or proof of execution. A sole trailing stdin redirect may
+    have no displayed filename (upstream prints ``-O2< `` for stdin=None).
+    Quoted/escaped angle brackets are never silently stripped; ambiguous
+    shell syntax refuses. Callers retain their exact flag/order assertions.
+    """
+    if not isinstance(command, str) or not 0 < len(command) <= 65536 \
+            or not isinstance(adapter, str) or not adapter \
+            or any(c in command for c in '\0\r\n'):
+        raise Refused('unsupported observed compiler command')
+    lexer = shlex.shlex(command, posix=True, punctuation_chars='<>;&|()')
+    lexer.whitespace_split = True
+    lexer.commenters = ''
+    tokens = list(lexer)
+    if tokens.count(adapter) != 1 or command.count(adapter) != 1:
+        raise Refused('missing/ambiguous observed adapter')
+    arguments = tokens[tokens.index(adapter) + 1:]
+    # shlex removes quote provenance from a standalone quoted '<'. Confirm
+    # actual unquoted punctuation before treating any token as redirection.
+    angles, quote, escaped = [], None, False
+    for index, char in enumerate(command):
+        if escaped:
+            escaped = False
+        elif char == '\\' and quote != "'":
+            escaped = True
+        elif char in '$`' and quote != "'":
+            raise Refused('shell expansion in observed command is unsupported')
+        elif quote is not None:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char == '#':
+            raise Refused('shell comments in observed command are unsupported')
+        elif char in '<>':
+            angles.append((index, char))
+    operators = [(i, token) for i, token in enumerate(arguments)
+                 if re.fullmatch(r'[<>;&|()]+', token)]
+    if not operators:
+        if angles:
+            raise Refused('redirection outside observed compiler arguments')
+        return tuple(arguments)
+    if len(operators) != 1 or operators[0][1] != '<' \
+            or len(angles) != 1 or angles[0][1] != '<' \
+            or angles[0][0] < command.index(adapter) + len(adapter):
+        raise Refused('unsupported/ambiguous observed shell operator')
+    index = operators[0][0]
+    target = arguments[index + 1:]
+    if target and (len(target) != 1 or target[0].startswith('-')):
+        raise Refused('unsupported observed input redirect')
+    return tuple(arguments[:index])
+
+
 def canonical_path(raw: str, label: str) -> Path:
     path = Path(raw)
     if not raw or not path.is_absolute() or any(c in raw for c in '\0\r\n"\\'):
