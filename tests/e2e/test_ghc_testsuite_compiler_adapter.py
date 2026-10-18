@@ -3,8 +3,8 @@
 """Pure adapter/config controls; no compiler, official harness or JAR runs.
 
 The installed files below are in-memory test doubles, never qualification
-receipts. The first real milestone remains official cgrun003(normal), with
-fresh source and actual installed native compiler plus target JAR wrapper.
+receipts. O2's real milestone is original NonNativeSwitch(normal, -O2), with
+the qualified native compiler cohort, fresh source and actual target JAR.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import shlex
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -199,6 +200,85 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(adapter.compile_arguments(['-o', 'has space', 'Main.hs']),
                          ['-O0', '-o', 'has space', 'Main.hs'])
 
+    def test_exact_O2_preserves_every_optimization_order_and_repeat(self):
+        for levels in product(('-O0', '-O1', '-O2'), repeat=3):
+            args = ['--make', levels[0], '-o', 'NonNativeSwitch',
+                    'NonNativeSwitch.hs', levels[1], '-v0', levels[2]]
+            with self.subTest(levels=levels):
+                self.assertEqual(adapter.compile_arguments(args), args[1:])
+        for args in (['-O2', 'NonNativeSwitch.hs', '-o', 'NonNativeSwitch'],
+                     ['NonNativeSwitch.hs', '-o', 'NonNativeSwitch', '-O2']):
+            self.assertEqual(adapter.compile_arguments(args), args)
+        self.assertEqual(adapter.compile_arguments(['Main.hs', '-o', 'program']),
+                         ['-O0', 'Main.hs', '-o', 'program'])
+
+    def test_O2_variants_and_missing_inputs_refuse_before_exec(self):
+        for option in ('-O', '-O3', '-O02', '-O20', '-O2=1', '-O2 ', '-O2\n',
+                       '--opt-level=2', '-O2 -O0', '-O2\t-O0'):
+            with self.subTest(option=option):
+                rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
+                self.assertEqual((rc, out), (2, ''))
+                self.assertIn('unsupported compiler flag', err)
+                execute.assert_not_called()
+        for args in (['-O2'], ['-O2', 'Main.hs'], ['-O2', '-o', 'prog'],
+                     ['-O2', '-o', 'prog', 'Main.hs', 'Other.hs']):
+            with self.subTest(args=args):
+                rc, out, err, execute = self.invoke(args)
+                self.assertEqual((rc, out), (2, ''))
+                self.assertTrue(err)
+                execute.assert_not_called()
+
+    def test_O2_common_channels_and_original_per_test_flag_survive_shell_join(self):
+        options = ['-O2', '-v0', '-dcore-lint', '-O0', '-dstg-lint',
+                   '-O1', '-dcmm-lint', '-O2', '-dcore-lint']
+        for channel in ('ghc_compiler_always_flags', 'TEST_HC_OPTS', 'EXTRA_HC_OPTS'):
+            namespace, env = self.namespace(), dict(self.env)
+            (namespace if channel == 'ghc_compiler_always_flags' else env)[channel] = shlex.join(options)
+            adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', env, [])
+            config = namespace['config']
+            # Keep testlib.simple_build's actual shell join and the original
+            # all.T per-test -O2 after all common flags; no shell is executed.
+            command = (config.compiler + ' -o NonNativeSwitch NonNativeSwitch.hs '
+                       + ' '.join(config.compiler_always_flags) + ' -O2')
+            args = shlex.split(command)[3:]
+            self.assertEqual(args, ['-o', 'NonNativeSwitch', 'NonNativeSwitch.hs',
+                                    '-O0', *options, '-O2'])
+            self.assertEqual(adapter.compile_arguments(args), args)
+        for token in ('-O2 -O0', '-O2\t-O1', '-O2;true'):
+            namespace = self.namespace()
+            namespace['ghc_compiler_always_flags'] = shlex.join([token])
+            adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', self.env, [])
+            flags = shlex.split(' '.join(namespace['config'].compiler_always_flags))
+            self.assertEqual(flags, ['-O0', token])
+            with self.assertRaisesRegex(adapter.AdapterError, 'unsupported compiler flag'):
+                adapter.compile_arguments(['Main.hs', '-o', 'program', *flags])
+
+    def test_O2_reaches_exactly_one_sandbox_exec_with_no_stream_filter(self):
+        args = ['-O0', '-v0', 'NonNativeSwitch.hs', '-o', 'NonNativeSwitch',
+                '-dcore-lint', '-O2', '-dstg-lint', '-dcmm-lint', '-O2']
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr), \
+                mock.patch.object(adapter, 'restore_python_signals') as restore, \
+                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
+            with self.assertRaises(Executed):
+                adapter.main(args, self.env)
+        restore.assert_called_once_with()
+        execute.assert_called_once()
+        self.assertEqual(execute.call_args.args[:2],
+                         (adapter.SANDBOX, [adapter.SANDBOX, '-f', str(self.profile),
+                                            str(self.compiler), *args]))
+        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+
+    def test_original_O2_source_action_and_golden_remain_upstream_owned(self):
+        source = adapter.PINNED_SOURCE / 'testsuite/tests/primops/should_run'
+        for name, expected in (
+                ('NonNativeSwitch.hs', '509f2dafac2ca010aeb7cc61ab38a4b32e8429fc9b912a5ce81ce3ac567f0a03'),
+                ('NonNativeSwitch.stdout', '73e484792cd59913f3a7f87c7165efa3cfddfbde18dc949b38c0ebe6e1e385c2'),
+                ('all.T', 'fa26783a2e968ff3aaae431f99b5de9f9865863260ccb62461244526adccecac')):
+            self.assertEqual(hashlib.sha256((source / name).read_bytes()).hexdigest(), expected)
+        self.assertIn("test('NonNativeSwitch', normal, compile_and_run, ['-O2'])",
+                      (source / 'all.T').read_text().splitlines())
+
     def test_exact_quiet_forwarding_preserves_order_repeats_and_default_opt(self):
         argv = ['-v0', '-O0', 'Main.hs', '-v0', '-o', 'program with spaces', '-O1', '-v0']
         self.assertEqual(adapter.compile_arguments(argv), argv)
@@ -267,7 +347,7 @@ class AdapterTest(unittest.TestCase):
     def test_supplied_native_diagnostic_rts_and_unknown_flags_refuse(self):
         for option in ('-rtsopts',
                        '-no-user-package-db', '-fshow-warning-groups', '-Werror=compat',
-                       '-dno-debug-output', '-O2', '-c', '-package', '+RTS', '--home'):
+                       '-dno-debug-output', '-O3', '-c', '-package', '+RTS', '--home'):
             rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
             self.assertEqual((rc, out), (2, ''))
             self.assertIn('unsupported', err)

@@ -8,8 +8,12 @@ Initial profile: JVM64/Java25, normal compile_and_run, compiler_always_flags
 recipe. Supplied flags are never discarded: supported options are passed to
 the installed native CLI; all others refuse before exec. --make denotes that
 CLI's existing fresh whole-source/module load and link, not native object
-generation. Exact -v0 and -dcore-lint/-dstg-lint/-dcmm-lint reach the qualified
-native CLI unchanged. The lint options check GHC's producer/oracle-native
+generation. Exact -O0/-O1/-O2 preserve their order and repeats, so original
+per-test options follow the explicit default -O0. O2 forwarding is source
+support; activation requires the selected native cohort's original-source
+native/JAR qualification. No O2 compatibility result is implied here.
+Exact -v0 and -dcore-lint/-dstg-lint/-dcmm-lint reach the qualified native CLI
+unchanged. The lint options check GHC's producer/oracle-native
 stages; Cmm lint does not validate JVM lowering. -c, package queries, other
 diagnostics and RTS flags remain unsupported. There is no quiet-output filter
 or alternate compiler pipeline; the default recipe remains normal/-O0.
@@ -183,9 +187,9 @@ def compile_arguments(argv: list[str]) -> list[str]:
                 raise AdapterError('need one nonempty -o output path')
             output = argv[index]
             forwarded.extend([arg, output])
-        elif arg in ('-O0', '-O1'):
+        elif arg in ('-O0', '-O1', '-O2'):
             opt_seen = True
-            forwarded.append(arg)  # preserve order: a per-test -O1 follows default -O0
+            forwarded.append(arg)  # preserve order: per-test levels follow default -O0
         elif arg in ('-v0', '-dcore-lint', '-dstg-lint', '-dcmm-lint'):
             forwarded.append(arg)  # exact native options, including order/repeats
         elif arg.startswith('-'):
