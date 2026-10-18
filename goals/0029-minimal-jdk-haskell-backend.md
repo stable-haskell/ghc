@@ -637,3 +637,23 @@ Original failure recorded: exact original ArithInt8/O0/FE830 capture `o3blhi79/.
 ## Frozen v1.3 dynamic-count shift seam (Demo final review; minimal, no writer yet)
 
 Only the adjacent template is admitted: initialized-LONG `lload`, `l2i`, shift — plus the unchanged literal 0..63 form. Every `l2i` belongs to that adjacent triple; arbitrary `iload`-fed counts, stores/reloads, and general conversions refuse. All old gates reject `l2i` in raw decode AND in manual validators via explicit per-gate allowlists (never via the global known-ops set, which would silently widen old raw decode). No `PlanJson` change (`cb.l2i()` exists). Claims stay inside native-defined 0..63 (unchecked out-of-range is GHC-undefined; JVM low-6-bit masking is implementation fact, not compatibility). Goal30 stays blocked. The two-formal Int/Word dynamic-shift writers dispatch only once this seam is implemented and reviewed.
+
+## Proposed v1.4 FP addition seam (ADR 0028; adoption pending)
+
+Proposed only: additive `native-plan-v1.4` with seven typed operations for
+Float/Double raw-bit conversion, `fadd`/`dadd`, and added `i2l` alongside the
+constrained use of existing `l2i` for the word representation. The exact
+stack types, fixed JDK member bindings, closed/reentrant Add source-projector
+shape, physical order, and refusal rules are in
+`docs/adr/0028-amend-0026-v1-4-fp.md`. The first independent examples are
+actual `+##` (`DoubleAddOp`) and `plusFloat#` workers (`Double+`/`Float+`).
+The proposed shared producer names are `PlanModel.planGateV14` and
+`PlanLower.emitAdmissionV14`; v1.4 retains both the existing dynamic-shift
+`l2i` context and the new Float bit-conversion context.
+Keep old gates, ABI, banks, receipts,
+schema, and plan limits unchanged. Implementation dispatch waits for Muse to
+adopt and freeze the proposal. Qualification requires actual public-path JARs
+and native-GHC differential evidence over finite boundaries, signed zero,
+subnormals, overflow, infinities and NaNs; no signaling-NaN payload or
+bit-roundtrip identity claim is proposed. This append does not change Goal 29
+status or its existing acceptance criteria.
