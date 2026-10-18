@@ -308,8 +308,9 @@ qualification is claimed. Goal 0017's broader campaign remains separate.
 
 The maintained entry is `scripts/ghc_testsuite_run.py`. Its Make target
 `ghc-testsuite-check` defaults to that one case, normal way and explicit
-`-O0`. Actual execution through the new entry/Make target is not yet
-qualified. It reuses pinned upstream `runtests.py`, discovery, actions,
+`-O0`. The maintained entry/Make target passed the same one-case check: a
+fresh JVM compilation matched the exact-bound native oracle, with one normal
+pass and one `g1` skip. It reuses pinned upstream `runtests.py`, discovery, actions,
 ways, expected outputs and normalizers. Test flags reach the compiler or
 are explicitly refused; setup skips and unsupported requests are not passes.
 
