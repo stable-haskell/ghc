@@ -10,11 +10,12 @@
 module NativePlanAuto
   ( ExpectedBindings (..), TargetRecord, targetRows, targetClasses
   , RecordError (..), KeepReason (..), RefuseReason (..), AutoDecision (..)
-  , decodeTargetRecord, decideAuto
+  , decodeTargetRecord, decideAuto, decideAutoDoc
   ) where
 
 import Control.Monad (unless)
 import Data.List (isInfixOf, isSuffixOf, nub)
+import qualified Jstg.Ast as Ast
 import Jstg.Gate (Ident (..), readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..))
@@ -247,12 +248,54 @@ checkExpected expected recorded = do
   unless (expDocSha expected == expDocSha recorded) (Left StaleDocSha)
   unless (expected == recorded) bad
 
+-- | Typed document identities: the exact 'BindingIdentity' list 'documentIds'
+-- yields, converted from an already-decoded 'Ast.AstDoc'. Bind groups and
+-- string items flatten in document order. Binder module is NOT matched
+-- against the document module (the :Main root-main exception). Field checks
+-- stay single-sourced through 'fullIdent' over a synthetic row object, so a
+-- non-binding entity, unqualified identity, out-of-range ordinal, or a
+-- parent outside namespace f refuses exactly as on the 'JVal' path.
+docIdentities :: ExpectedBindings -> Ast.AstDoc -> Either RecordError [BindingIdentity]
+docIdentities expected doc = do
+  unless (Ast.astModule doc == expEntryDoc expected && not (null (Ast.astUnit doc))) bad
+  identities <- mapM toIdentity (concatMap topBinders (Ast.astItems doc))
+  unless (length identities == length (nub identities)) (Left DuplicateRows)
+  Right identities
+  where
+    topBinders (Ast.AstBindGroup _ binds) = [binder | Ast.AstBind binder _ <- binds]
+    topBinders (Ast.AstString binder _) = [binder]
+    toIdentity binder = do
+      let ident = Ast.binderIdent binder
+      unless (Ast.identEntity ident == Ast.BindingEntity) bad
+      unit <- maybe bad Right (Ast.identUnit ident)
+      modul <- maybe bad Right (Ast.identModule ident)
+      let row = JObj ([("entity", JStr "binding"), ("unit", JStr unit),
+            ("module", JStr modul), ("name", JStr (Ast.identName ident)),
+            ("ns", JStr (Ast.identNamespace ident))]
+            ++ maybe [] ((: []) . (,) "ord" . JNum . show) (Ast.identOrdinal ident)
+            ++ maybe [] ((: []) . (,) "parent" . JStr) (Ast.identParent ident))
+      fullIdent row
+
 -- | Decide only after exact record/doc/tuple reconciliation. Every record row
 -- is matched against the full original binding keys, including parent. Only
 -- candidate rows require classification; non-values cannot be admitted through
 -- the six-field native API. Only UniqueAdmitted VALID plans count as eligible.
 decideAuto :: ExpectedBindings -> JVal -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
-decideAuto expected doc (TargetRecord recorded budget rows) classified =
+decideAuto expected doc record classified =
+  decideFromIdentities expected (documentIds expected doc) record classified
+
+-- | Typed-entry decision: the identical contract to 'decideAuto', reconciling
+-- the identities converted from an already-decoded, already-FullValidated
+-- 'Ast.AstDoc' instead of the raw document 'JVal'. Deliberately partial
+-- regression inputs keep using 'decideAuto'; a typed document that fails
+-- 'Ast.readAstDoc' never reaches this entry. One shared worker below; there
+-- is no second semantic decider.
+decideAutoDoc :: ExpectedBindings -> Ast.AstDoc -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
+decideAutoDoc expected ast record classified =
+  decideFromIdentities expected (docIdentities expected ast) record classified
+
+decideFromIdentities :: ExpectedBindings -> Either RecordError [BindingIdentity] -> TargetRecord -> [(Ident,MethodSpec,LaneVerdict)] -> AutoDecision
+decideFromIdentities expected identitiesResult (TargetRecord recorded budget rows) classified =
   case reconcile of
     Left reason -> RefuseAuto reason
     Right () | budget -> KeepOrdinary OutOfBudget
@@ -264,7 +307,7 @@ decideAuto expected doc (TargetRecord recorded budget rows) classified =
     asRecord = either (Left . BadRecord) Right
     reconcile = do
       asRecord (checkExpected expected recorded)
-      identities <- asRecord (documentIds expected doc)
+      identities <- asRecord identitiesResult
       mapM_ (checkRow identities) rows
       unless (length classified == length nativeRows) (Left (BadRecord UnparseableRecord))
       let classifiedIds = [ident | (ident,_,_) <- classified]

@@ -161,6 +161,7 @@ import InstalledResources
   , JavaBinding (..)
   , discoverInstalledResources
   )
+import qualified Jstg.Ast as Ast
 import Jstg.Gate (Ident (..))
 import Jstg.Json (JVal (..), parseJson)
 import Pipeline
@@ -951,10 +952,12 @@ autoBindings req entryDoc srcPre =
         Right doc -> return (Right (Auto.ExpectedBindings autoEntryModule doc srcPre))
 
 -- | Bounded record read plus entry-document reread, strict decode,
--- per-row classification, and the frozen 'decideAuto'. Returns the
--- decision with the decoded record (the recompile path binds the
--- selection against it). Every failure is a refusal value; nothing
--- here executes a plan or touches output.
+-- per-row classification, and the typed 'Auto.decideAutoDoc' entry over the
+-- 'Ast.AstDoc' decoded from the SAME reread document value. A decoder
+-- failure is an explicit 'JarAuto' refusal: no 'JVal'-entry fallback, no
+-- re-rendered hashes. Returns the decision with the decoded record (the
+-- recompile path binds the selection against it). Every failure is a refusal
+-- value; nothing here executes a plan or touches output.
 decideAutoFor :: JarRequest -> Auto.ExpectedBindings -> FilePath -> FilePath -> IO (Either JarFailure (Auto.AutoDecision, Auto.TargetRecord))
 decideAutoFor req expected recordFile entryDoc = do
   record <- readBoundedInput targetRecordCap recordFile
@@ -977,12 +980,16 @@ decideAutoFor req expected recordFile entryDoc = do
                     Left why ->
                       return (Left (JarAuto ("entry document reparse refused: " ++ why)))
                     Right docVal ->
-                      case classifyRows expected decoded docVal of
-                        Left why -> return (Left (JarAuto why))
-                        Right classified ->
-                          return
-                            (Right
-                              (Auto.decideAuto expected docVal decoded classified, decoded))
+                      case Ast.readAstDoc docVal of
+                        Left why ->
+                          return (Left (JarAuto ("entry document AST refused: " ++ why)))
+                        Right ast ->
+                          case classifyRows expected decoded docVal of
+                            Left why -> return (Left (JarAuto why))
+                            Right classified ->
+                              return
+                                (Right
+                                  (Auto.decideAutoDoc expected ast decoded classified, decoded))
 
 -- | Classify every recorded row over the actual entry document: the
 -- row's own full identity selects the wanted worker and its recorded
