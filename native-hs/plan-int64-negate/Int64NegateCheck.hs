@@ -111,7 +111,7 @@ roundTrip plan = case parseJson (encodePlan plan) >>= decodePlan of
 
 -- Exact unary ABI: no bank 1 access and no fictitious second formal. The
 -- variable case is the 17-op Int# negate shape with int64 reps; a literal
--- operand adds exactly one constant load.
+-- operand replaces the formal load at identical length (17 ops both).
 expectedCode :: [Op] -> [Op]
 expectedCode load =
   [ OLabel "entry" [0, 1]
@@ -123,8 +123,8 @@ positiveChecks :: [(String, Bool)]
 positiveChecks =
   [ ("exact 17-op unary var method", accepted base
       (\plan -> pCode plan == expectedCode [OLLoad 2] && length (pCode plan) == 17))
-  , ("exact 18-op unary literal method", accepted (litBase "7")
-      (\plan -> pCode plan == expectedCode [OLdcLong 7] && length (pCode plan) == 18))
+  , ("exact 17-op unary literal method", accepted (litBase "7")
+      (\plan -> pCode plan == expectedCode [OLdcLong 7] && length (pCode plan) == 17))
   , ("literal minBound edge", accepted (litBase "-9223372036854775808")
       (\plan -> pCode plan == expectedCode [OLdcLong (-9223372036854775808)]))
   , ("literal maxBound edge", accepted (litBase "9223372036854775807")
