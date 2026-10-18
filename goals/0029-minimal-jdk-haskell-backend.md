@@ -873,8 +873,11 @@ The formal, closure result and body result must agree on exactly `[float]`
 or `[double]`. The body is exactly the corresponding pinned primitive,
 `negateFloat#` or `negateDouble#`, applied to the same full formal identity.
 Context, captures, dead-end workers, literals, aliases, calls, cases, foreign
-operations and representation mismatches refuse. The caller still owes
-canonical/schema/header/semantic validation of the same document and exact
+operations and representation mismatches refuse.
+The only admitted nonprofiling closure cost-centre markers are `current`
+and `dont-care`; `caf`, `singleton`, unknown markers and every `AstTick`
+refuse. This restriction applies only to this new source family.
+The caller still owes canonical/schema/header/semantic validation of the same document and exact
 source/document bindings; hashes alone do not establish correct lowering.
 
 Use `MethodSpec`, existing `emitAdmissionV11` and the existing physical LONG
