@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Focused lane-pairing regression for 'PlanRoute'
--- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral/IntComplement/IntPredicateLiteral/IntToInt64/WordPredicateLiteral/Word64ToWord/WordToWord64).
+-- (LT/Eq/Arithmetic/Predicate/Chain/ChainThree/OrderCase/NeqCase/Negate/Word/Complement/Literal/Word2Int/Int2Word/WordBit/WordBitLiteral/IntBit/IntBitLiteral/Int64ToInt/IntShiftLiteral/WordShiftLiteral/WordEquality/WordOrder/IntArithmeticLiteral/IntComplement/IntPredicateLiteral/IntToInt64/WordPredicateLiteral/Word64ToWord/WordToWord64/IntNarrow8/IntNarrow16/IntNarrow32/WordNarrow8/WordNarrow16/WordNarrow32/WordChain/Int64Arithmetic/Word64Arithmetic/WordOrderCase/Word64Bit/Int64Predicate/Word64Predicate/Int64Negate/Word64Not).
 --
 -- Run from @native-hs/plan-model@ (fixtures resolve relatively):
 --
@@ -187,6 +187,30 @@
 --   arithmetic and no branch; the thirty-lane refusal names the
 --   WordToWord64 lane. (Legs below are UNRUN source-only.)
 --
+-- * the IntNarrow8/16/32 projectors each admit one strict direct
+--   narrow worker document with one @Int#@ formal-var while the other
+--   widths refuse it, the route additionally refuses on nonzero bank,
+--   and 'routeWorker' lowers each to a plan holding @lshl@ with no
+--   branch; the thirty-six-lane refusal names the lane. (Legs below
+--   are UNRUN source-only.)
+-- * the WordNarrow8/16/32 projectors each admit one strict direct
+--   narrow worker document with one @Word#@ formal-var while the
+--   other widths refuse it, the route additionally refuses on nonzero
+--   bank, and 'routeWorker' lowers each to a plan holding @lshl@ with
+--   no branch; the thirty-six-lane refusal names the lane. (Legs below
+--   are UNRUN source-only.)
+
+-- * the nine 64-bit/chain/order families each admit exactly their own
+--   strict direct worker document (WordChain arithmetic chain;
+--   Int64Arithmetic/Word64Arithmetic direct binary ops; WordOrderCase
+--   unsigned comparison case; Word64Bit v1.1 bitwise ops;
+--   Int64Predicate signed and Word64Predicate unsigned comparisons with
+--   @Int#@ result; Int64Negate; Word64Not v1.1 complement) while the
+--   other widths/reps refuse it, the route additionally refuses on
+--   nonzero bank, and 'routeWorker' lowers each to its own
+--   already-physical plan; the forty-five-lane refusal names the lane.
+--   (Legs below are UNRUN source-only.)
+--
 -- The swap legs guard their own single-occurrence assumption: if the
 -- fixture ever gains another @==#@, setup fails loudly asking for an
 -- update instead of testing a half-swapped document. Exit non-zero on
@@ -233,6 +257,17 @@ import WordComplement (projectWordComplementPlan)
 import WordLiteral (projectWordLiteralPlan)
 import WordProject (projectWordPlan)
 import Word64Cast (projectWord64ToWordPlan, projectWordToWord64Plan)
+import IntNarrow (projectNarrow8IntPlan, projectNarrow16IntPlan, projectNarrow32IntPlan)
+import WordNarrow (projectNarrow8WordPlan, projectNarrow16WordPlan, projectNarrow32WordPlan)
+import WordChain (projectChainWordPlan)
+import Int64Arithmetic (projectInt64ArithmeticPlan)
+import Word64Arithmetic (projectWord64ArithmeticPlan)
+import WordOrderCase (projectWordOrderCasePlan)
+import Word64Bit (projectWord64BitPlan)
+import Int64Predicate (projectInt64PredicatePlan)
+import Word64Predicate (projectWord64PredicatePlan)
+import Int64Negate (projectInt64NegatePlan)
+import Word64Not (projectWord64NotPlan)
 
 -- | Bankless ref for the unary lane (route enforces bank 0).
 toRef :: MethodSpec -> MethodRef
@@ -1048,6 +1083,331 @@ docWordToWord64 =
           ,("type_reps", JArr [JStr "word64"]), ("update", JStr "reentrant")])]
   in JObj [("bindings", JArr [entry])]
 
+-- | Direct narrow worker identities (mirror the IntNarrowCheck
+-- rawNarrow8/16/32Int and WordNarrowCheck rawNarrow8/16/32Word
+-- shapes).
+wantNarrow8Int :: WantedWorker
+wantNarrow8Int = WantedWorker "main" "Main" "rawNarrow8Int" "v"
+
+wantNarrow16Int :: WantedWorker
+wantNarrow16Int = WantedWorker "main" "Main" "rawNarrow16Int" "v"
+
+wantNarrow32Int :: WantedWorker
+wantNarrow32Int = WantedWorker "main" "Main" "rawNarrow32Int" "v"
+
+wantNarrow8Word :: WantedWorker
+wantNarrow8Word = WantedWorker "main" "Main" "rawNarrow8Word" "v"
+
+wantNarrow16Word :: WantedWorker
+wantNarrow16Word = WantedWorker "main" "Main" "rawNarrow16Word" "v"
+
+wantNarrow32Word :: WantedWorker
+wantNarrow32Word = WantedWorker "main" "Main" "rawNarrow32Word" "v"
+
+-- | Carried method bindings: bank 0 fixed by the unary lanes (route
+-- enforces, projectors take a bankless ref).
+methodNarrow8Int :: MethodSpec
+methodNarrow8Int = MethodSpec "hs/main/Main" "b24" 0 1
+
+methodNarrow16Int :: MethodSpec
+methodNarrow16Int = MethodSpec "hs/main/Main" "b25" 0 1
+
+methodNarrow32Int :: MethodSpec
+methodNarrow32Int = MethodSpec "hs/main/Main" "b26" 0 1
+
+methodNarrow8Word :: MethodSpec
+methodNarrow8Word = MethodSpec "hs/main/Main" "b27" 0 1
+
+methodNarrow16Word :: MethodSpec
+methodNarrow16Word = MethodSpec "hs/main/Main" "b28" 0 1
+
+methodNarrow32Word :: MethodSpec
+methodNarrow32Word = MethodSpec "hs/main/Main" "b29" 0 1
+
+-- | Minimal direct narrow worker document with one formal-var: the
+-- shapes the narrow projectors admit. Not a frontend export.
+docNarrow :: String -> String -> String -> JVal
+docNarrow op worker rep =
+  let only = intLocal "x"
+      ident = if rep == "int" then only else wordLocal "x"
+      arg = if rep == "int" then intArg rep only else wordArg only
+      var = if rep == "int" then intVar only else wordVar only
+      glob = if rep == "int" then intGlobal worker else word64Global worker
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", glob), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [arg]), ("body", JObj
+            [("args", JArr [var]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr op)])
+            ,("result_reps", JArr [JStr rep])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr rep]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+docNarrow8Int :: JVal
+docNarrow8Int = docNarrow "narrow8Int#" "rawNarrow8Int" "int"
+
+docNarrow16Int :: JVal
+docNarrow16Int = docNarrow "narrow16Int#" "rawNarrow16Int" "int"
+
+docNarrow32Int :: JVal
+docNarrow32Int = docNarrow "narrow32Int#" "rawNarrow32Int" "int"
+
+docNarrow8Word :: JVal
+docNarrow8Word = docNarrow "narrow8Word#" "rawNarrow8Word" "word"
+
+docNarrow16Word :: JVal
+docNarrow16Word = docNarrow "narrow16Word#" "rawNarrow16Word" "word"
+
+docNarrow32Word :: JVal
+docNarrow32Word = docNarrow "narrow32Word#" "rawNarrow32Word" "word"
+
+-- | Direct arithmetic-chain worker identity (mirrors the WordChainCheck
+-- rawChainWord shape).
+wantWordChain :: WantedWorker
+wantWordChain = WantedWorker "main" "Main" "rawChainWord" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodWordChain :: MethodSpec
+methodWordChain = MethodSpec "hs/main/Main" "b30" 0 1
+
+-- | Minimal strict arithmetic-chain document: timesWord# scrutinee plus one
+-- direct minusWord# tail. Not a frontend export.
+docWordChain :: JVal
+docWordChain =
+  let first = wordLocal "x"
+      second = wordLocal "y"
+      sat = JObj [("entity", JStr "binding"), ("name", JStr "$wplanWorker_sat"),
+        ("ns", JStr "v"), ("ord", JNum "1")]
+      binary name operands = JObj [("e", JStr "op"), ("args", JArr operands),
+        ("op", JObj [("k", JStr "primop"), ("name", JStr name)]), ("result_reps", JArr [JStr "word"])]
+      lit3 = JObj [("lit", JObj [("l", JStr "number"), ("type", JStr "word"), ("value", JStr "3")])]
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", word64Global "rawChainWord"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [wordArg first, wordArg second]), ("body", JObj
+            [("e", JStr "case"), ("scrut", binary "timesWord#" [JObj [("var", first)], lit3])
+            ,("binder", JObj [("id", sat), ("reps", JArr [JStr "word"])])
+            ,("alt_type", JObj [("t", JStr "prim"), ("rep", JStr "word")])
+            ,("alts", JArr [JObj [("con", JObj [("c", JStr "default")]), ("binders", JArr [])
+              ,("rhs", binary "minusWord#" [JObj [("var", sat)], JObj [("var", second)]])]])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Int64 arithmetic worker identity (mirrors the
+-- Int64ArithmeticCheck rawPlusInt64 shape).
+wantInt64Arith :: WantedWorker
+wantInt64Arith = WantedWorker "main" "Main" "rawPlusInt64" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodInt64Arith :: MethodSpec
+methodInt64Arith = MethodSpec "hs/main/Main" "b31" 0 1
+
+-- | Minimal direct plusInt64# worker document. Not a frontend export.
+docInt64Arith :: JVal
+docInt64Arith =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawPlusInt64"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int64" first, intArg "int64" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "plusInt64#")])
+            ,("result_reps", JArr [JStr "int64"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int64"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Word64 arithmetic worker identity (mirrors the
+-- Word64ArithmeticCheck rawPlusWord64 shape).
+wantWord64Arith :: WantedWorker
+wantWord64Arith = WantedWorker "main" "Main" "rawPlusWord64" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodWord64Arith :: MethodSpec
+methodWord64Arith = MethodSpec "hs/main/Main" "b32" 0 1
+
+-- | Minimal direct plusWord64# worker document. Not a frontend export.
+docWord64Arith :: JVal
+docWord64Arith =
+  let first = word64Local "x"
+      second = word64Local "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", word64Global "rawPlusWord64"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [word64Arg "word64" first, word64Arg "word64" second]), ("body", JObj
+            [("args", JArr [word64Var first, word64Var second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "plusWord64#")])
+            ,("result_reps", JArr [JStr "word64"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word64"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Word order-case worker identity (mirrors the WordOrderCaseCheck
+-- rawOrderCaseLT shape).
+wantOrderCase :: WantedWorker
+wantOrderCase = WantedWorker "main" "Main" "rawOrderCaseLT" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodOrderCase :: MethodSpec
+methodOrderCase = MethodSpec "hs/main/Main" "b33" 0 1
+
+-- | Minimal unsigned ltWord# case document with two direct Word#
+-- arithmetic arms. Not a frontend export.
+docOrderCase :: JVal
+docOrderCase =
+  let first = wordLocal "x"
+      second = wordLocal "y"
+      binderId = wordLocal "c"
+      var ident = JObj [("var", ident)]
+      formal ident = JObj [("id", ident), ("reps", JArr [JStr "word"])]
+      scrut name left right = JObj [("e", JStr "op"), ("op", JObj
+        [("k", JStr "primop"), ("name", JStr name)]), ("args", JArr [left, right]),
+        ("result_reps", JArr [JStr "int"])]
+      arm name left right = JObj [("e", JStr "op"), ("op", JObj
+        [("k", JStr "primop"), ("name", JStr name)]), ("args", JArr [left, right]),
+        ("result_reps", JArr [JStr "word"])]
+      alt truth armBody = JObj [("con", if truth then JObj
+        [("c", JStr "lit"), ("lit", JObj [("l", JStr "number"),
+          ("type", JStr "int"), ("value", JStr "1")])]
+        else JObj [("c", JStr "default")]), ("binders", JArr []), ("rhs", armBody)]
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", word64Global "rawOrderCaseLT"),
+          ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [formal first, formal second]), ("body", JObj
+            [("e", JStr "case"), ("scrut", scrut "ltWord#" (var first) (var second)),
+             ("binder", JObj [("id", binderId), ("reps", JArr [JStr "int"])]),
+             ("alt_type", JObj [("t", JStr "prim"), ("rep", JStr "int")]),
+             ("alts", JArr [alt True (arm "plusWord#" (var first) (var second)),
+                             alt False (arm "minusWord#" (var first) (var second))])]),
+          ("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure"),
+          ("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Word64 bit worker identity (mirrors the Word64BitCheck
+-- rawAndWord64 shape).
+wantWord64Bit :: WantedWorker
+wantWord64Bit = WantedWorker "main" "Main" "rawAndWord64" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodWord64Bit :: MethodSpec
+methodWord64Bit = MethodSpec "hs/main/Main" "b34" 0 1
+
+-- | Minimal direct and64# worker document. Not a frontend export.
+docWord64Bit :: JVal
+docWord64Bit =
+  let first = word64Local "x"
+      second = word64Local "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", word64Global "rawAndWord64"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [word64Arg "word64" first, word64Arg "word64" second]), ("body", JObj
+            [("args", JArr [word64Var first, word64Var second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "and64#")])
+            ,("result_reps", JArr [JStr "word64"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word64"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Int64 predicate worker identity (mirrors the
+-- Int64PredicateCheck rawLtInt64 shape).
+wantInt64Pred :: WantedWorker
+wantInt64Pred = WantedWorker "main" "Main" "rawLtInt64" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodInt64Pred :: MethodSpec
+methodInt64Pred = MethodSpec "hs/main/Main" "b35" 0 1
+
+-- | Minimal direct ltInt64# worker document. Not a frontend export.
+docInt64Pred :: JVal
+docInt64Pred =
+  let first = intLocal "x"
+      second = intLocal "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", intGlobal "rawLtInt64"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [intArg "int64" first, intArg "int64" second]), ("body", JObj
+            [("args", JArr [intVar first, intVar second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "ltInt64#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int64"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Word64 predicate worker identity (mirrors the
+-- Word64PredicateCheck rawLtWord64 shape).
+wantWord64Pred :: WantedWorker
+wantWord64Pred = WantedWorker "main" "Main" "rawLtWord64" "v"
+
+-- | Carried method binding: banks exactly (0,1) enforced by the lane.
+methodWord64Pred :: MethodSpec
+methodWord64Pred = MethodSpec "hs/main/Main" "b36" 0 1
+
+-- | Minimal direct ltWord64# worker document. Not a frontend export.
+docWord64Pred :: JVal
+docWord64Pred =
+  let first = word64Local "x"
+      second = word64Local "y"
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", word64Global "rawLtWord64"), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [word64Arg "word64" first, word64Arg "word64" second]), ("body", JObj
+            [("args", JArr [word64Var first, word64Var second]), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr "ltWord64#")])
+            ,("result_reps", JArr [JStr "int"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "int"]), ("update", JStr "reentrant")])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Int64 negate worker identity (mirrors the Int64NegateCheck
+-- rawNegateInt64 shape).
+wantInt64Neg :: WantedWorker
+wantInt64Neg = WantedWorker "main" "Main" "rawNegateInt64" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane.
+methodInt64Neg :: MethodSpec
+methodInt64Neg = MethodSpec "hs/main/Main" "b37" 0 1
+
+-- | Minimal direct negateInt64# worker document. Not a frontend export.
+docInt64Neg :: JVal
+docInt64Neg =
+  let local = JObj [("entity", JStr "binding"), ("name", JStr "x"),
+        ("ns", JStr "v"), ("ord", JNum "0")]
+      global = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+        ("name", JStr "rawNegateInt64"), ("ns", JStr "v"), ("unit", JStr "main")]
+      argument = JObj [("id", local), ("reps", JArr [JStr "int64"])]
+      operation = JObj [("e", JStr "op"), ("args", JArr [JObj [("var", local)]]),
+        ("op", JObj [("k", JStr "primop"), ("name", JStr "negateInt64#")]),
+        ("result_reps", JArr [JStr "int64"])]
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", global), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("kind", JStr "closure"), ("update", JStr "reentrant"),
+            ("ccs", JStr "dont-care"), ("free", JArr []), ("args", JArr [argument]),
+            ("body", operation), ("type_reps", JArr [JStr "int64"])])]
+  in JObj [("bindings", JArr [entry])]
+
+-- | Direct Word64 complement worker identity (mirrors the Word64NotCheck
+-- rawNotWord64 shape).
+wantWord64Not :: WantedWorker
+wantWord64Not = WantedWorker "main" "Main" "rawNotWord64" "v"
+
+-- | Carried method binding: bank 0 fixed by the unary lane.
+methodWord64Not :: MethodSpec
+methodWord64Not = MethodSpec "hs/main/Main" "b38" 0 1
+
+-- | Minimal direct not64# worker document. Not a frontend export.
+docWord64Not :: JVal
+docWord64Not =
+  let local = JObj [("entity", JStr "binding"), ("name", JStr "x"),
+        ("ns", JStr "v"), ("ord", JNum "0")]
+      global = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+        ("name", JStr "rawNotWord64"), ("ns", JStr "v"), ("unit", JStr "main")]
+      argument = JObj [("id", local), ("reps", JArr [JStr "word64"])]
+      operation = JObj [("e", JStr "op"), ("args", JArr [JObj [("var", local)]]),
+        ("op", JObj [("k", JStr "primop"), ("name", JStr "not64#")]),
+        ("result_reps", JArr [JStr "word64"])]
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", global), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("kind", JStr "closure"), ("update", JStr "reentrant"),
+            ("ccs", JStr "dont-care"), ("free", JArr []), ("args", JArr [argument]),
+            ("body", operation), ("type_reps", JArr [JStr "word64"])])]
+  in JObj [("bindings", JArr [entry])]
+
 docHashA, docHashB :: String
 docHashA = replicate 64 'a'
 docHashB = replicate 64 'b'
@@ -1067,7 +1427,7 @@ replaceOnce needle repl hay@(c : cs)
 hasOp :: (Op -> Bool) -> Plan -> Bool
 hasOp p plan = any p (pCode plan)
 
-isIfeq, isIflt, isOLSub, isOLCmp, isOLMul, isOLAdd, isOLAnd, isOLShl, isOLdcLong :: Op -> Bool
+isIfeq, isIflt, isOLSub, isOLCmp, isOLMul, isOLAdd, isOLAnd, isOLShl, isOLdcLong, isOLXor :: Op -> Bool
 isIfeq (OIfeq _) = True
 isIfeq _ = False
 isIflt (OIflt _) = True
@@ -1086,6 +1446,8 @@ isOLShl OLShl = True
 isOLShl _ = False
 isOLdcLong (OLdcLong _) = True
 isOLdcLong _ = False
+isOLXor OLXor = True
+isOLXor _ = False
 
 check :: String -> Bool -> IO Int
 check name True = putStrLn ("PASS " ++ name) >> return 0
@@ -1165,6 +1527,21 @@ main = do
   wordPredLitPlan <- routedPlan "WordPredicateLiteral document routes" (routeWorker wantWordPredLit methodWordPredLit docHashA docHashB docWordPredLit)
   word64ToWordPlan <- routedPlan "Word64ToWord document routes" (routeWorker wantWord64ToWord methodWord64ToWord docHashA docHashB docWord64ToWord)
   wordToWord64Plan <- routedPlan "WordToWord64 document routes" (routeWorker wantWordToWord64 methodWordToWord64 docHashA docHashB docWordToWord64)
+  narrow8IntPlan <- routedPlan "IntNarrow8 document routes" (routeWorker wantNarrow8Int methodNarrow8Int docHashA docHashB docNarrow8Int)
+  narrow16IntPlan <- routedPlan "IntNarrow16 document routes" (routeWorker wantNarrow16Int methodNarrow16Int docHashA docHashB docNarrow16Int)
+  narrow32IntPlan <- routedPlan "IntNarrow32 document routes" (routeWorker wantNarrow32Int methodNarrow32Int docHashA docHashB docNarrow32Int)
+  narrow8WordPlan <- routedPlan "WordNarrow8 document routes" (routeWorker wantNarrow8Word methodNarrow8Word docHashA docHashB docNarrow8Word)
+  narrow16WordPlan <- routedPlan "WordNarrow16 document routes" (routeWorker wantNarrow16Word methodNarrow16Word docHashA docHashB docNarrow16Word)
+  narrow32WordPlan <- routedPlan "WordNarrow32 document routes" (routeWorker wantNarrow32Word methodNarrow32Word docHashA docHashB docNarrow32Word)
+  wordChainPlan <- routedPlan "WordChain document routes" (routeWorker wantWordChain methodWordChain docHashA docHashB docWordChain)
+  int64ArithPlan <- routedPlan "Int64Arithmetic document routes" (routeWorker wantInt64Arith methodInt64Arith docHashA docHashB docInt64Arith)
+  word64ArithPlan <- routedPlan "Word64Arithmetic document routes" (routeWorker wantWord64Arith methodWord64Arith docHashA docHashB docWord64Arith)
+  orderCasePlan <- routedPlan "WordOrderCase document routes" (routeWorker wantOrderCase methodOrderCase docHashA docHashB docOrderCase)
+  word64BitPlan <- routedPlan "Word64Bit document routes" (routeWorker wantWord64Bit methodWord64Bit docHashA docHashB docWord64Bit)
+  int64PredPlan <- routedPlan "Int64Predicate document routes" (routeWorker wantInt64Pred methodInt64Pred docHashA docHashB docInt64Pred)
+  word64PredPlan <- routedPlan "Word64Predicate document routes" (routeWorker wantWord64Pred methodWord64Pred docHashA docHashB docWord64Pred)
+  int64NegPlan <- routedPlan "Int64Negate document routes" (routeWorker wantInt64Neg methodInt64Neg docHashA docHashB docInt64Neg)
+  word64NotPlan <- routedPlan "Word64Not document routes" (routeWorker wantWord64Not methodWord64Not docHashA docHashB docWord64Not)
   fails <-
     fmap sum
       (sequence
@@ -2633,6 +3010,266 @@ main = do
             "thirty-lane refusal names the WordToWord64 lane"
             (case routeWorker wantEq methodEq docHashA docHashB docBad of
               Left why -> "WordToWord64 refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "IntNarrow8 projector admits direct narrow8Int# document"
+            (case projectNarrow8IntPlan wantNarrow8Int (toRef methodNarrow8Int) docHashA docHashB docNarrow8Int of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "IntNarrow16 projector refuses direct narrow8Int# document"
+            (case projectNarrow16IntPlan wantNarrow8Int (toRef methodNarrow16Int) docHashA docHashB docNarrow8Int of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntNarrow32 projector refuses direct narrow8Int# document"
+            (case projectNarrow32IntPlan wantNarrow8Int (toRef methodNarrow32Int) docHashA docHashB docNarrow8Int of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "IntNarrow16 projector admits direct narrow16Int# document"
+            (case projectNarrow16IntPlan wantNarrow16Int (toRef methodNarrow16Int) docHashA docHashB docNarrow16Int of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "IntNarrow32 projector admits direct narrow32Int# document"
+            (case projectNarrow32IntPlan wantNarrow32Int (toRef methodNarrow32Int) docHashA docHashB docNarrow32Int of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed IntNarrow8 plan holds lshl and no branch"
+            (maybe False (\p -> hasOp isOLShl p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) narrow8IntPlan)
+        , check
+            "route refuses intnarrow8 document on nonzero bank"
+            (case routeWorker wantNarrow8Int (methodNarrow8Int { msBankX = 5 }) docHashA docHashB docNarrow8Int of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordNarrow8 projector admits direct narrow8Word# document"
+            (case projectNarrow8WordPlan wantNarrow8Word (toRef methodNarrow8Word) docHashA docHashB docNarrow8Word of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "WordNarrow16 projector refuses direct narrow8Word# document"
+            (case projectNarrow16WordPlan wantNarrow8Word (toRef methodNarrow16Word) docHashA docHashB docNarrow8Word of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordNarrow32 projector refuses direct narrow8Word# document"
+            (case projectNarrow32WordPlan wantNarrow8Word (toRef methodNarrow32Word) docHashA docHashB docNarrow8Word of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "WordNarrow16 projector admits direct narrow16Word# document"
+            (case projectNarrow16WordPlan wantNarrow16Word (toRef methodNarrow16Word) docHashA docHashB docNarrow16Word of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "WordNarrow32 projector admits direct narrow32Word# document"
+            (case projectNarrow32WordPlan wantNarrow32Word (toRef methodNarrow32Word) docHashA docHashB docNarrow32Word of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed WordNarrow8 plan holds lshl and no branch"
+            (maybe False (\p -> hasOp isOLShl p
+              && not (hasOp isIfeq p) && not (hasOp isIflt p)) narrow8WordPlan)
+        , check
+            "route refuses wordnarrow8 document on nonzero bank"
+            (case routeWorker wantNarrow8Word (methodNarrow8Word { msBankX = 5 }) docHashA docHashB docNarrow8Word of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "thirty-six-lane refusal names the IntNarrow8 lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "IntNarrow8 refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "thirty-six-lane refusal names the WordNarrow8 lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "WordNarrow8 refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "WordChain projector admits direct arithmetic-chain document"
+            (case projectChainWordPlan wantWordChain methodWordChain docHashA docHashB docWordChain of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed WordChain plan holds arithmetic-chain"
+            (maybe False (\p -> hasOp isOLMul p && not (hasOp isIfeq p) && not (hasOp isIflt p)) wordChainPlan)
+        , check
+            "route refuses WordChain document on nonzero bank"
+            (case routeWorker wantWordChain (methodWordChain { msBankX = 5 }) docHashA docHashB docWordChain of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-five-lane refusal names the WordChain lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "WordChain refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Int64Arithmetic projector admits direct plusInt64# document"
+            (case projectInt64ArithmeticPlan wantInt64Arith methodInt64Arith docHashA docHashB docInt64Arith of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Int64Arithmetic plan holds plusInt64#"
+            (maybe False (\p -> hasOp isOLAdd p && not (hasOp isIfeq p) && not (hasOp isIflt p)) int64ArithPlan)
+        , check
+            "route refuses Int64Arithmetic document on nonzero bank"
+            (case routeWorker wantInt64Arith (methodInt64Arith { msBankX = 5 }) docHashA docHashB docInt64Arith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-five-lane refusal names the Int64Arithmetic lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Int64Arithmetic refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Word64Arithmetic projector admits direct plusWord64# document"
+            (case projectWord64ArithmeticPlan wantWord64Arith methodWord64Arith docHashA docHashB docWord64Arith of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Word64Arithmetic plan holds plusWord64#"
+            (maybe False (\p -> hasOp isOLAdd p && not (hasOp isIfeq p) && not (hasOp isIflt p)) word64ArithPlan)
+        , check
+            "route refuses Word64Arithmetic document on nonzero bank"
+            (case routeWorker wantWord64Arith (methodWord64Arith { msBankX = 5 }) docHashA docHashB docWord64Arith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-five-lane refusal names the Word64Arithmetic lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Word64Arithmetic refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "WordOrderCase projector admits direct ltWord# case document"
+            (case projectWordOrderCasePlan wantOrderCase methodOrderCase docHashA docHashB docOrderCase of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed WordOrderCase plan holds ltWord# case"
+            (maybe False (\p -> hasOp isOLCmp p) orderCasePlan)
+        , check
+            "route refuses WordOrderCase document on nonzero bank"
+            (case routeWorker wantOrderCase (methodOrderCase { msBankX = 5 }) docHashA docHashB docOrderCase of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-five-lane refusal names the WordOrderCase lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "WordOrderCase refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Word64Bit projector admits direct and64# document"
+            (case projectWord64BitPlan wantWord64Bit methodWord64Bit docHashA docHashB docWord64Bit of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Word64Bit plan holds and64#"
+            (maybe False (\p -> hasOp isOLAnd p && not (hasOp isIfeq p) && not (hasOp isIflt p)) word64BitPlan)
+        , check
+            "route refuses Word64Bit document on nonzero bank"
+            (case routeWorker wantWord64Bit (methodWord64Bit { msBankX = 5 }) docHashA docHashB docWord64Bit of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-five-lane refusal names the Word64Bit lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Word64Bit refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Int64Predicate projector admits direct ltInt64# document"
+            (case projectInt64PredicatePlan wantInt64Pred methodInt64Pred docHashA docHashB docInt64Pred of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Int64Predicate plan holds ltInt64#"
+            (maybe False (\p -> hasOp isOLCmp p) int64PredPlan)
+        , check
+            "route refuses Int64Predicate document on nonzero bank"
+            (case routeWorker wantInt64Pred (methodInt64Pred { msBankX = 5 }) docHashA docHashB docInt64Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-five-lane refusal names the Int64Predicate lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Int64Predicate refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Word64Predicate projector admits direct ltWord64# document"
+            (case projectWord64PredicatePlan wantWord64Pred methodWord64Pred docHashA docHashB docWord64Pred of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Word64Predicate plan holds ltWord64#"
+            (maybe False (\p -> hasOp isOLCmp p) word64PredPlan)
+        , check
+            "route refuses Word64Predicate document on nonzero bank"
+            (case routeWorker wantWord64Pred (methodWord64Pred { msBankX = 5 }) docHashA docHashB docWord64Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-five-lane refusal names the Word64Predicate lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Word64Predicate refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Int64Negate projector admits direct negateInt64# document"
+            (case projectInt64NegatePlan wantInt64Neg methodInt64Neg docHashA docHashB docInt64Neg of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Int64Negate plan holds negateInt64#"
+            (maybe False (\p -> hasOp isOLSub p && not (hasOp isIfeq p) && not (hasOp isIflt p)) int64NegPlan)
+        , check
+            "route refuses Int64Negate document on nonzero bank"
+            (case routeWorker wantInt64Neg (methodInt64Neg { msBankX = 5 }) docHashA docHashB docInt64Neg of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-five-lane refusal names the Int64Negate lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Int64Negate refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Word64Not projector admits direct not64# document"
+            (case projectWord64NotPlan wantWord64Not methodWord64Not docHashA docHashB docWord64Not of
+              Left _ -> False
+              Right _ -> True)
+        , check
+            "routed Word64Not plan holds not64#"
+            (maybe False (\p -> hasOp isOLXor p && not (hasOp isIfeq p) && not (hasOp isIflt p)) word64NotPlan)
+        , check
+            "route refuses Word64Not document on nonzero bank"
+            (case routeWorker wantWord64Not (methodWord64Not { msBankX = 5 }) docHashA docHashB docWord64Not of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "forty-five-lane refusal names the Word64Not lane"
+            (case routeWorker wantEq methodEq docHashA docHashB docBad of
+              Left why -> "Word64Not refused" `isInfixOf` why
+              Right _ -> False)
+        , check
+            "Int64Arithmetic projector refuses plusWord64# document"
+            (case projectInt64ArithmeticPlan wantInt64Arith methodInt64Arith docHashA docHashB docWord64Arith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word64Arithmetic projector refuses plusInt64# document"
+            (case projectWord64ArithmeticPlan wantWord64Arith methodWord64Arith docHashA docHashB docInt64Arith of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Int64Predicate projector refuses ltWord64# document"
+            (case projectInt64PredicatePlan wantInt64Pred methodInt64Pred docHashA docHashB docWord64Pred of
+              Left _ -> True
+              Right _ -> False)
+        , check
+            "Word64Predicate projector refuses ltInt64# document"
+            (case projectWord64PredicatePlan wantWord64Pred methodWord64Pred docHashA docHashB docInt64Pred of
+              Left _ -> True
               Right _ -> False)
         ])
   if fails /= 0

@@ -136,6 +136,19 @@ families =
   , Family "int-to-int64" "native-hs/plan-int-to-int64/fixtures/cast/Main.hs" "rawIntToInt64" 12
   , Family "word64-to-word" "native-hs/plan-word64-cast/fixtures/word64cast/Main.hs" "rawWord64ToWord" 10
   , Family "word-to-word64" "native-hs/plan-word64-cast/fixtures/word64cast/Main.hs" "rawWordToWord64" 10
+  , Family "int-narrow-8" "native-hs/plan-int-narrow/fixtures/narrow/Main.hs" "rawNarrow8Int" 12
+  , Family "int-narrow-16" "native-hs/plan-int-narrow/fixtures/narrow/Main.hs" "rawNarrow16Int" 12
+  , Family "int-narrow-32" "native-hs/plan-int-narrow/fixtures/narrow/Main.hs" "rawNarrow32Int" 12
+  , Family "word-narrow-8" "native-hs/plan-word-narrow/fixtures/narrow/Main.hs" "rawNarrow8Word" 14
+  , Family "word-narrow-16" "native-hs/plan-word-narrow/fixtures/narrow/Main.hs" "rawNarrow16Word" 14
+  , Family "word-narrow-32" "native-hs/plan-word-narrow/fixtures/narrow/Main.hs" "rawNarrow32Word" 14
+  , Family "word-chain" "native-hs/plan-word-chain/fixtures/chain/Main.hs" "rawChainWord" 24
+  , Family "word64-arithmetic" "native-hs/plan-word64-arithmetic/fixtures/arithmetic/Main.hs" "rawPlusWord64" 42
+  , Family "word-ordercase" "native-hs/plan-word-ordercase/fixtures/ordercase/Main.hs" "rawLtCaseW" 48
+  , Family "word64-bit" "native-hs/plan-word64-bit/fixtures/bit/Main.hs" "rawAndWord64" 36
+  , Family "word64-predicate" "native-hs/plan-word64-predicate/fixtures/predicate/Main.hs" "rawLtWord64" 72
+  , Family "int64-negate" "native-hs/plan-int64-negate/fixtures/negate/Main.hs" "rawNegateInt64" 9
+  , Family "word64-not" "native-hs/plan-word64-not/fixtures/not/Main.hs" "rawNotWord64" 14
   ]
 
 pinnedGhc :: FilePath
