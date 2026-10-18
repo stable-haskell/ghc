@@ -182,3 +182,124 @@ T1 cannot cover branch/sub/mul and stays untouched), and
   several primops; native/JAR legs on both branches, distinct
   inputs, overflow; malformed label/type/cat-2-interval/
   member/descriptor/source-binding refusals.
+
+## Additive BUILD candidate: two-method collection transport
+
+**Candidate decision (2026-10-19).** The accepted single-plan contract above,
+all individual Plan versions/gates and the six-key receipt remain unchanged.
+This extension is prepared in an isolated candidate for Muse's live adoption;
+it establishes no compiled qualification or Goal0029 completion. A fresh
+read-only source review precedes dependent candidate implementation.
+
+The first collection profile is exactly TWO independently admitted,
+closed, return-only methods in the SAME validated entry document and generated
+class. This is a migration slice, not a general Haskell backend. Zero/one
+eligible methods keep their existing behavior; more than two keep ordinary
+`MultipleEligible`. A valid plan outside this collection profile also keeps
+ordinary compilation. Invalid bindings/plans/router ambiguity retain hard
+refusal. Never select a subset of an oversized or unsupported eligible set.
+No CAF, capture, scheduler, continuation/frame or coupled tail-call admission
+is added. A member may use an existing accepted return-only gate, excluding
+v1.5 own-info/put-next transport; it must retain terminal RETURN2.
+
+### Collection wire and bindings
+
+A distinct per-document sidecar replaces suffix `.jstg.json` with
+`.plans.json` (otherwise appends `.plans.json`). A single-plan and collection
+sidecar may never coexist. Confirmed absence preserves ordinary compilation;
+a present invalid/symlink/unreadable/over-budget sidecar fails closed.
+Read at most 1MiB TOTAL bytes, the existing single-plan decoder byte bound,
+before parsing or allocation beyond that bound. Individual plan limits
+remain16slots/64physical instructions/16labels; no host cap changes.
+
+The collection is canonical sorted-key JSON with EXACT keys:
+`{"method_plan_collection_schema":1,"plans":[PLAN_TEXT,PLAN_TEXT]}`.
+Each PLAN_TEXT is a JSON STRING whose decoded strict UTF-8 bytes are an
+unchanged individual canonical Plan document, not an embedded object.
+This preserves exact member-byte hashing and existing PlanDecode/PlanVerify
+rather than reserializing their parsed objects. Require exactly two members,
+strict UTF-8 without replacement/unpaired surrogates, and existing per-plan
+decoding, gate, admission, original-document hash and top-binding presence
+checks. The wrapper itself also requires canonical sorted-key encoding.
+
+Both members have the same source/document hashes and method owner. Order
+members by the ascending numeric canonical b<label> method label, not source
+names or guessed labels; recorded final targets determine those labels.
+Reject duplicate methods, duplicate four-field Plan worker identities and
+any ambiguity introduced by optional ord dropping. The full target-record
+schema2 identities/optional parent/ordinal presence, ALL-row ghost/duplicate
+coverage and archive/link-map checks remain authoritative and unfiltered.
+Each plan binds its own actual recorded worker and method; shared source/doc
+hashes alone are not semantic proof.
+
+Embed exact collection bytes at
+`META-INF/ghcjvm/method-plan-collection.json` and one canonical receipt wrapper
+at `META-INF/ghcjvm/method-plan-collection-receipt.json`:
+`{"method_plan_collection_receipt_schema":1,"receipts":[RECEIPT,RECEIPT]}`.
+Each RECEIPT is the EXISTING six-key receipt object, in member order; its
+plan_sha256 hashes that member's decoded exact Plan UTF-8 bytes, and its
+class_sha256 hashes the same final emitted class. No single-plan resource
+is emitted for this profile; the assembler preserves only these two
+additional exact resource names. Existing single-plan archives stay unchanged.
+
+All members validate before emission. Every Codegen attempt/retry resets
+its consumed-member state; BOTH recorded targets must resolve uniquely to
+their final entry blocks and replay exactly once in the successful class.
+Reject missing/duplicate/mismatched targets, failed member replay, partial
+consumption and member/resource collision. Preserve the all-target archive
+check before substitution and after recompile. Any post-selection error
+fails the whole compilation and preserves atomic publication; never publish
+a partial collection or fall back to an ordinary successful JAR.
+
+### Native ownership and implementation boundary
+
+Use a NEW private `native-hs/plan-collection/PlanCollection.hs` for
+`PlanPair`, `makePlanPair :: [Plan] -> Either String PlanPair`,
+`pairPlans :: PlanPair -> [Plan]`, and
+`encodePlanPair :: PlanPair -> Either String String`. Construction verifies
+the exact two-member return-only/profile/hash/worker/method/order rules and
+each existing validatePlan. Encoding reuses encodePlan for individual bytes
+and renders only the wrapper/JSON string escaping; no handwritten crypto.
+
+Reuse the existing NativePlanAuto reconciliation once. The additive API is
+`decideAutoPairDoc :: ExpectedBindings -> AstDoc -> TargetRecord ->
+[(Ident,MethodSpec,LaneVerdict)] -> PairAutoDecision`, with
+`PairAutoDecision = ExistingAuto AutoDecision | RecompilePair PlanPair`.
+Old decideAuto/decideAutoDoc behavior stays unchanged. Exact-two eligible
+plans can form a pair only after full reconciliation; unsupported profile
+keeps its original MultipleEligible, while invalid existing tuples still
+refuse. There is no second relaxed identity validator. Native SourceToJar
+gets an additive caller path; do not change old public entry signatures or
+activate it by default before assembled qualification.
+
+The Java collection bridge may call an extracted SAME per-plan validator
+from PlanBridge. PlanReplay/individual PlanModel/gates stay unchanged.
+The adapter selects/replays checked plans and validates member resolution;
+it does not inspect JSTG bodies to choose instructions or slots. General
+ordinary program lowering remains Java and is not counted as migrated.
+
+### Runnable evidence and ownership
+
+Use one new original NOINLINE +#/-# two-worker Haskell source, frozen before
+its expected tests. Both workers must survive fresh pinned compilation,
+be the exact two eligible full IDs in the record and be reached by main;
+do not guess names/labels or replace the source with a hand-built document.
+Fresh native differential observations include asymmetric inputs, signs and
+overflow. Check both exact embedded plans/receipts/emitted methods, original
+doc/source bindings, compiler-recorded IO entry and runMainIO reachability.
+Run two copied-only standalone JARs, requiring exact raw output/status,
+empty runtime stderr and owned-process/extracted-asset cleanup.
+
+Focused controls cover zero/one/two/three eligibility, unsupported member,
+full-identity/ordinal collisions, wrong count/order/hash/target, canonical
+encoding, oversized input, dual sidecars, malformed UTF-8, retry state and
+failure of the second member with no partial publication. Carry unchanged
+single-plan/refusal evidence; broader checks run once on the assembled batch.
+
+Retain original native selector/driver authors for corrections. Root only
+prepares isolated shared edits; Muse retains live shared integration. A
+bounded native writer owns the explicitly loaned selector/check plus NEW
+collection module/check, while Root owns Java bridge/Main/Codegen/assembly
+and SourceToJar/build wiring serially. Separate original-program acceptance
+may proceed after fixture/interface freeze. No recursive agents, new
+orchestration, heavy-job overlap, cap increase or push.

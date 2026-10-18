@@ -1305,3 +1305,29 @@ SHA8e161d7ad42b067a7881f7c9eaa6c38a662f2fdf05133dce78bf2651d646de41.
 Assessed wider spread/SWAR templates exceed64ops; no universal impossibility
 claim or wider admission. Existing Java general backend support is separate.
 All Haskell/capture/auto/native/JAR qualification remains UNRUN.
+
+## Two-method collection migration slice (BUILD candidate)
+
+The earlier single-worker auto restriction stays the default until this
+additive candidate is implemented and qualified. Prepare exactly two
+independently admitted return-only methods from the same entry document/class
+using the distinct collection transport in ADR0026's appended
+"Additive BUILD candidate: two-method collection transport" section.
+Per-plan schemas/gates/caps, full-record validation, explicit Haskell banks
+and stacks, entry/runMainIO, CAF/shutdown and atomic publication stay intact.
+Zero/one behavior and >2 ordinary MultipleEligible remain unchanged. No
+selected failure may fall back or publish a partial collection.
+
+Next runnable result: one freshly compiled original +#/-# two-worker source,
+both actual plans/methods/receipts bound to the same final class, native
+differential output and two copied standalone JAR launches. Fresh source
+shape/unique eligibility and all actual execution remain UNRUN/BET.
+This does not migrate IO/closures/general control flow out of Java and does
+not complete Goal0029. The full native compiler acceptance above is unchanged.
+
+No current owner/delivery reserves this collection seam after Root's live
+CURRENT/history reconciliation and independent source map. Muse remains
+sole live integration owner; Root prepares isolated shared wiring. The
+retained NativePlanAuto author may receive an explicit exclusive selector
+loan plus NEW plan-collection/** after the candidate contract review. Other
+family writers stay disjoint and one heavy job remains serialized.
