@@ -225,6 +225,20 @@ public final class PlanGlueCheck {
     check("b9 shape selects (exact label is Codegen's job)",
         sel9 != null && sel9.plan().method().name().equals("b9"));
 
+    // v1.4 gate acceptance (ADR 0028): a v1.4 plan for the same
+    // binding selects, while a v1 plan carrying an FP op refuses.
+    String v14 = good.replace("native-plan-v1", "native-plan-v1.4");
+    Files.write(side, v14.getBytes(StandardCharsets.UTF_8));
+    PlanBridge.Selected sel14 = PlanBridge.select(doc, docBytes);
+    check("v1.4 gate selects",
+        sel14 != null
+            && Plan.GATE_V14.equals(sel14.plan().admission().gate())
+            && sel14.plan().worker().name().equals("wplus"));
+    String v1fp = good.replace("{\"op\":\"ladd\"}", "{\"op\":\"fadd\"}");
+    Files.write(side, v1fp.getBytes(StandardCharsets.UTF_8));
+    check("v1 fadd sidecar refuses", refused(doc, docBytes));
+    Files.write(side, good.getBytes(StandardCharsets.UTF_8));
+
     // Target method context: owner AND name bind the emitted class.
     // A plan for another module's block refuses even with a right-shaped name.
     boolean ownerRefused = false;

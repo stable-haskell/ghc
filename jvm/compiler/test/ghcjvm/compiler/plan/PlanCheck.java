@@ -15,8 +15,8 @@ import java.util.Map;
 
 /**
  * Checks for the whole-method plan v1 slice (ADR 0026), the v1.1
- * bitwise-op amendment, and the v1.2 shift seam: decode, verify,
- * and replay.
+ * bitwise-op amendment, the v1.2 shift seam, and the v1.4 FP seam
+ * (ADR 0028): decode, verify, and replay.
  *
  * <p>Positive legs decode, verify, and replay a closed linear worker
  * ({@code w[1]+w[1]} into {@code w[0]}) plus a forward-branch worker
@@ -141,6 +141,38 @@ public final class PlanCheck {
     return L0 + "," + READ1 + "," + LD2 + ","
         + "{\"op\":\"ldc_int\",\"value\":" + count + "},"
         + "{\"op\":\"" + op + "\"}," + ST2 + "," + EXIT;
+  }
+
+  private static final String LD6 = "{\"op\":\"lload\",\"slot\":6}";
+  private static final String ST6 = "{\"op\":\"lstore\",\"slot\":6}";
+  private static final String L2I = "{\"op\":\"l2i\"}";
+  private static final String I2F = "{\"op\":\"int_bits_to_float\"}";
+  private static final String F2I = "{\"op\":\"float_to_raw_int_bits\"}";
+  private static final String L2D = "{\"op\":\"long_bits_to_double\"}";
+  private static final String D2L = "{\"op\":\"double_to_raw_long_bits\"}";
+  private static final String FADD = "{\"op\":\"fadd\"}";
+  private static final String DADD = "{\"op\":\"dadd\"}";
+  private static final String I2L = "{\"op\":\"i2l\"}";
+  private static final String MASK32 =
+      "{\"op\":\"ldc_long\",\"value\":\"4294967295\"}";
+  private static final String LAND = "{\"op\":\"land\"}";
+  private static final String SLOTS3 = SLOTS2
+      + ",{\"cat\":2,\"start\":6,\"type\":\"long\"}";
+  private static final String EXIT6 = A1 + "," + GET + "," + LDC0 + ","
+      + LD6 + "," + LASTORE + "," + LDC2 + ",{\"op\":\"ireturn\"}";
+
+  private static String doubleBody() {
+    return L0 + "," + READ1 + "," + READ2 + ","
+        + LD2 + "," + L2D + "," + LD4 + "," + L2D + ","
+        + DADD + "," + D2L + "," + ST6 + "," + EXIT6;
+  }
+
+  private static String floatBody() {
+    return L0 + "," + READ1 + "," + READ2 + ","
+        + LD2 + "," + L2I + "," + I2F + ","
+        + LD4 + "," + L2I + "," + I2F + ","
+        + FADD + "," + F2I + "," + I2L + ","
+        + MASK32 + "," + LAND + "," + ST6 + "," + EXIT6;
   }
 
   private static String doc(String code, String... kv) {
@@ -655,6 +687,180 @@ public final class PlanCheck {
         Long.valueOf(4611686018427387900L).equals(runWorkerDoc(
             doc(shiftBody("lushr", 2), "%%ADMISSION%%", v12Admission),
             -16L, 0L)));
+
+    // v1.4 gate legs (frozen FP seam, ADR 0028): per-gate opcode
+    // vocabulary, FLOAT/DOUBLE dataflow, the lload/l2i/int_bits_to_float
+    // conversion context, and the exact float-return i2l template.
+    // Older gates carrying any of the seven FP ops refuse at decode in
+    // the historical unknown-op class; v1.4 accepts, verifies, replays,
+    // and executes; unknown gates refuse FP ops at decode; v1.4
+    // old-ops-only, bitwise, and shift plans keep working.
+    String v14Admission =
+        ADMISSION.replace("native-plan-v1", "native-plan-v1.4");
+    List<String> fpOps = List.of("fadd", "dadd", "int_bits_to_float",
+        "float_to_raw_int_bits", "long_bits_to_double",
+        "double_to_raw_long_bits", "i2l");
+    for (String fpOp : fpOps) {
+      String v1FpJson = doc(
+          LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"" + fpOp + "\"}"));
+      boolean v1DecodeRefused = false;
+      try {
+        PlanDecode.decode(v1FpJson);
+      } catch (PlanRefused expected) {
+        v1DecodeRefused = true;
+      }
+      check("v1 " + fpOp + " decode refuses", v1DecodeRefused);
+      expectRefused("v1 " + fpOp + " refuses", v1FpJson);
+      expectRefused("v1.3 " + fpOp + " decode refuses",
+          v1FpJson.replace("native-plan-v1", "native-plan-v1.3"));
+    }
+    String v1FaddJson =
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"fadd\"}"));
+    expectRefused("v1.1 fadd decode refuses",
+        v1FaddJson.replace("native-plan-v1", "native-plan-v1.1"));
+    expectRefused("v1.2 fadd decode refuses",
+        v1FaddJson.replace("native-plan-v1", "native-plan-v1.2"));
+    boolean v9FaddDecodeRefused = false;
+    try {
+      PlanDecode.decode(
+          v1FaddJson.replace("native-plan-v1", "native-plan-v9"));
+    } catch (PlanRefused expected) {
+      v9FaddDecodeRefused = true;
+    }
+    check("v9 fadd decode refuses", v9FaddDecodeRefused);
+    Plan.PlanData v14linear = PlanDecode.decode(
+        doc(LINEAR, "%%ADMISSION%%", v14Admission));
+    PlanVerify.verify(v14linear);
+    check("v1.4 old-ops plan verifies", true);
+    check("v1.4 old-ops plan retains gate",
+        Plan.GATE_V14.equals(v14linear.admission().gate()));
+    PlanVerify.verify(PlanDecode.decode(doc(
+        LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"land\"}"),
+        "%%ADMISSION%%", v14Admission)));
+    check("v1.4 land verifies", true);
+    PlanVerify.verify(PlanDecode.decode(
+        doc(shiftBody("lshl", 3), "%%ADMISSION%%", v14Admission)));
+    check("v1.4 lshl count 3 verifies", true);
+    PlanVerify.verify(PlanDecode.decode(doc(
+        L0 + "," + READ1 + "," + READ2 + "," + LD2 + "," + LD4 + ","
+            + L2I + ",{\"op\":\"lshl\"}," + ST2 + "," + EXIT,
+        "%%SLOTS%%", SLOTS2, "%%ADMISSION%%", v14Admission)));
+    check("v1.4 dynamic l2i/shift verifies", true);
+    Plan.PlanData typedDouble = PlanDecode.decode(
+        doc(doubleBody(), "%%SLOTS%%", SLOTS3, "%%ADMISSION%%",
+            v14Admission));
+    PlanVerify.verify(typedDouble);
+    check("v1.4 double body verifies", true);
+    Plan.PlanData typedFloat = PlanDecode.decode(
+        doc(floatBody(), "%%SLOTS%%", SLOTS3, "%%ADMISSION%%",
+            v14Admission));
+    PlanVerify.verify(typedFloat);
+    check("v1.4 float body verifies", true);
+    check("v1.4 dadd replays 1.5+2.25=3.75",
+        Long.valueOf(Double.doubleToRawLongBits(3.75)).equals(runWorkerDoc(
+            doc(doubleBody(), "%%SLOTS%%", SLOTS3, "%%ADMISSION%%",
+                v14Admission),
+            Double.doubleToRawLongBits(1.5),
+            Double.doubleToRawLongBits(2.25))));
+    long f15 = Float.floatToRawIntBits(1.5f) & 0xFFFFFFFFL;
+    long f225 = Float.floatToRawIntBits(2.25f) & 0xFFFFFFFFL;
+    long f375 = Float.floatToRawIntBits(3.75f) & 0xFFFFFFFFL;
+    check("v1.4 fadd replays 1.5+2.25=3.75",
+        Long.valueOf(f375).equals(runWorkerDoc(
+            doc(floatBody(), "%%SLOTS%%", SLOTS3, "%%ADMISSION%%",
+                v14Admission),
+            f15, f225)));
+    long fNeg15 = Float.floatToRawIntBits(-1.5f) & 0xFFFFFFFFL;
+    long f075 = Float.floatToRawIntBits(0.75f) & 0xFFFFFFFFL;
+    check("v1.4 fadd replays -1.5+2.25=0.75 through the mask",
+        Long.valueOf(f075).equals(runWorkerDoc(
+            doc(floatBody(), "%%SLOTS%%", SLOTS3, "%%ADMISSION%%",
+                v14Admission),
+            fNeg15, f225)));
+
+    // Manually-built plans bypass decode: typed verification still
+    // refuses an older gate carrying newer ops.
+    boolean typedV1DaddRefused = false;
+    try {
+      PlanVerify.verify(new Plan.PlanData(
+          typedDouble.planSchema(), typedDouble.worker(),
+          typedDouble.method(), typedDouble.sourceSha256(),
+          typedDouble.docSha256(), typedDouble.profile(),
+          typedDouble.descriptor(), typedDouble.reserved(),
+          typedDouble.slots(), typedDouble.code(),
+          new Plan.Admission(typedDouble.admission().worker(),
+              typedDouble.admission().docSha256(),
+              typedDouble.admission().sourceSha256(), Plan.GATE),
+          typedDouble.limits()));
+    } catch (PlanRefused expected) {
+      typedV1DaddRefused = true;
+    }
+    check("typed v1 dadd refuses", typedV1DaddRefused);
+    boolean typedV1I2lRefused = false;
+    try {
+      PlanVerify.verify(new Plan.PlanData(
+          typedFloat.planSchema(), typedFloat.worker(),
+          typedFloat.method(), typedFloat.sourceSha256(),
+          typedFloat.docSha256(), typedFloat.profile(),
+          typedFloat.descriptor(), typedFloat.reserved(),
+          typedFloat.slots(), typedFloat.code(),
+          new Plan.Admission(typedFloat.admission().worker(),
+              typedFloat.admission().docSha256(),
+              typedFloat.admission().sourceSha256(), Plan.GATE),
+          typedFloat.limits()));
+    } catch (PlanRefused expected) {
+      typedV1I2lRefused = true;
+    }
+    check("typed v1 i2l refuses", typedV1I2lRefused);
+    boolean typedV13L2iFloatRefused = false;
+    try {
+      PlanVerify.verify(new Plan.PlanData(
+          typedFloat.planSchema(), typedFloat.worker(),
+          typedFloat.method(), typedFloat.sourceSha256(),
+          typedFloat.docSha256(), typedFloat.profile(),
+          typedFloat.descriptor(), typedFloat.reserved(),
+          typedFloat.slots(), typedFloat.code(),
+          new Plan.Admission(typedFloat.admission().worker(),
+              typedFloat.admission().docSha256(),
+              typedFloat.admission().sourceSha256(), Plan.GATE_V13),
+          typedFloat.limits()));
+    } catch (PlanRefused expected) {
+      typedV13L2iFloatRefused = true;
+    }
+    check("typed v1.3 l2i/int_bits_to_float refuses",
+        typedV13L2iFloatRefused);
+
+    // Template and stack refusals under the v1.4 gate.
+    expectRefused("v1.4 i2l outside float return refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"i2l\"}"),
+            "%%ADMISSION%%", v14Admission));
+    expectRefused("v1.4 mask mutation refuses",
+        doc(floatBody().replace(
+                "{\"op\":\"ldc_long\",\"value\":\"4294967295\"}",
+                "{\"op\":\"ldc_long\",\"value\":\"4294967294\"}"),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v14Admission));
+    expectRefused("v1.4 return land swap refuses",
+        doc(floatBody().replace(
+                "{\"op\":\"land\"}", "{\"op\":\"lor\"}"),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v14Admission));
+    expectRefused("v1.4 missing float_to_raw refuses",
+        doc(floatBody().replace(",{\"op\":\"float_to_raw_int_bits\"}", ""),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v14Admission));
+    expectRefused("v1.4 fadd int operands refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"fadd\"}"),
+            "%%ADMISSION%%", v14Admission));
+    expectRefused("v1.4 dadd stack underflow refuses",
+        doc(L0 + "," + READ1 + "," + LD2 + "," + DADD + "," + ST2 + ","
+            + EXIT,
+            "%%ADMISSION%%", v14Admission));
+    expectRefused("v1.4 double_to_raw on long refuses",
+        doc(L0 + "," + READ1 + "," + LD2 + "," + D2L + "," + ST2 + ","
+            + EXIT,
+            "%%ADMISSION%%", v14Admission));
+    expectRefused("v1.4 float slot refuses",
+        doc(LINEAR, "%%SLOTS%%",
+            "{\"cat\":1,\"start\":2,\"type\":\"float\"}",
+            "%%ADMISSION%%", v14Admission));
 
     // Replay of a refused plan fails too.
     boolean replayRefused = false;

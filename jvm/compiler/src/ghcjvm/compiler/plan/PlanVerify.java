@@ -26,7 +26,11 @@ import java.util.Set;
  * intersection with an empty operand stack at every label; per-load
  * initialization and typing; reserved-slot immutability; and the
  * exit requirement that every reachable path stored the result word
- * to {@code w[0]} before the contract-fixed status.
+ * to {@code w[0]} before the contract-fixed status; and the v1.4 FP
+ * seam (ADR 0028: {@code FLOAT}/{@code DOUBLE} operand-stack types,
+ * seven exact-gate dataflow arms, the {@code lload}/{@code l2i}/
+ * {@code int_bits_to_float} conversion context, and the exact
+ * float-return {@code i2l} template).
  *
  * <p>Java selects nothing: this class never interprets JSTG, chooses
  * opcodes, or allocates slots. It only accepts or refuses.
@@ -50,7 +54,13 @@ public final class PlanVerify {
 
   private enum Kind { READ, WRITE }
 
-  private enum Type { INT, LONG, REF }
+  /**
+   * Operand-stack computational types. {@code FLOAT} (category 1) and
+   * {@code DOUBLE} (category 2) exist only on the operand stack under
+   * the v1.4 gate (ADR 0028): there are no float/double locals, slots,
+   * or banks, so no load/store arm ever produces them.
+   */
+  private enum Type { INT, LONG, REF, FLOAT, DOUBLE }
 
   private static final class State {
     final Set<Integer> init = new HashSet<>();
@@ -87,6 +97,17 @@ public final class PlanVerify {
 
     void refuse(String reason) {
       throw new PlanRefused(reason);
+    }
+
+    /**
+     * Demands the exact v1.4 gate for a typed FP op. Manually-built
+     * plans bypass decode, so every FP dataflow arm enforces its own
+     * gate here in addition to the raw per-gate vocabulary.
+     */
+    void requireV14(String op, String where) {
+      if (!Plan.GATE_V14.equals(plan.admission().gate())) {
+        refuse(op + " requires gate `" + Plan.GATE_V14 + "` at " + where);
+      }
     }
 
     // ---- scalar bindings ----
@@ -141,10 +162,11 @@ public final class PlanVerify {
       if (!Plan.GATE.equals(admission.gate())
           && !Plan.GATE_V11.equals(admission.gate())
           && !Plan.GATE_V12.equals(admission.gate())
-          && !Plan.GATE_V13.equals(admission.gate())) {
+          && !Plan.GATE_V13.equals(admission.gate())
+          && !Plan.GATE_V14.equals(admission.gate())) {
         refuse("admission.gate must be `" + Plan.GATE + "`, `"
-            + Plan.GATE_V11 + "`, `" + Plan.GATE_V12 + "`, or `"
-            + Plan.GATE_V13 + "`");
+            + Plan.GATE_V11 + "`, `" + Plan.GATE_V12 + "`, `"
+            + Plan.GATE_V13 + "`, or `" + Plan.GATE_V14 + "`");
       }
     }
 
@@ -381,13 +403,50 @@ public final class PlanVerify {
           boolean before =
               i >= 1 && code.get(i - 1) instanceof Plan.LoadOp load
                   && "lload".equals(load.op());
-          boolean after = i + 1 < code.size()
+          boolean shiftAfter = i + 1 < code.size()
               && code.get(i + 1) instanceof Plan.SimpleOp next
               && ("lshl".equals(next.op()) || "lshr".equals(next.op())
                   || "lushr".equals(next.op()));
-          if (!before || !after) {
+          // Frozen v1.4 conversion context (ADR 0028): the word lane
+          // also feeds `int_bits_to_float` through the same adjacent
+          // `lload`/`l2i` pair. Older gates keep the shift-only shape.
+          boolean floatAfter =
+              Plan.GATE_V14.equals(plan.admission().gate())
+                  && i + 1 < code.size()
+                  && code.get(i + 1) instanceof Plan.SimpleOp convNext
+                  && "int_bits_to_float".equals(convNext.op());
+          if (!before || !(shiftAfter || floatAfter)) {
+            if (Plan.GATE_V14.equals(plan.admission().gate())) {
+              refuse("`l2i` outside the adjacent lload/l2i/shift"
+                  + " or lload/l2i/int_bits_to_float template at index "
+                  + i);
+            }
             refuse("`l2i` outside the adjacent lload/l2i/shift template"
                 + " at index " + i);
+          }
+        }
+        if (code.get(i) instanceof Plan.SimpleOp narrow
+            && "i2l".equals(narrow.op())) {
+          // Frozen v1.4 float-return context (ADR 0028): `i2l` is
+          // allowed only in the exact zero-extending return sequence
+          // `float_to_raw_int_bits, i2l, ldc_long 4294967295, land,
+          // lstore`. Anything else — including a bare or reordered
+          // conversion — refuses here, on every gate.
+          boolean shape = Plan.GATE_V14.equals(plan.admission().gate())
+              && i >= 1
+              && code.get(i - 1) instanceof Plan.SimpleOp prev
+              && "float_to_raw_int_bits".equals(prev.op())
+              && i + 3 < code.size()
+              && code.get(i + 1) instanceof Plan.LdcLongOp mask
+              && mask.value() == 4294967295L
+              && code.get(i + 2) instanceof Plan.SimpleOp and
+              && "land".equals(and.op())
+              && code.get(i + 3) instanceof Plan.StoreOp store
+              && "lstore".equals(store.op());
+          if (!shape) {
+            refuse("`i2l` outside the adjacent float_to_raw_int_bits/i2l/"
+                + "ldc_long 4294967295/land/lstore template at index "
+                + i);
           }
         }
       }
@@ -605,7 +664,8 @@ public final class PlanVerify {
           case "land", "lor", "lxor" -> {
             if (!Plan.GATE_V11.equals(plan.admission().gate())
                 && !Plan.GATE_V12.equals(plan.admission().gate())
-                && !Plan.GATE_V13.equals(plan.admission().gate())) {
+                && !Plan.GATE_V13.equals(plan.admission().gate())
+                && !Plan.GATE_V14.equals(plan.admission().gate())) {
               refuse("bitwise op requires gate `" + Plan.GATE_V11
                   + "`, `" + Plan.GATE_V12 + "`, or `" + Plan.GATE_V13
                   + "` at " + where);
@@ -616,7 +676,8 @@ public final class PlanVerify {
           }
           case "lshl", "lshr", "lushr" -> {
             if (!Plan.GATE_V12.equals(plan.admission().gate())
-                && !Plan.GATE_V13.equals(plan.admission().gate())) {
+                && !Plan.GATE_V13.equals(plan.admission().gate())
+                && !Plan.GATE_V14.equals(plan.admission().gate())) {
               refuse("shift op requires gate `" + Plan.GATE_V12 + "` or `"
                   + Plan.GATE_V13 + "` at " + where);
             }
@@ -625,12 +686,50 @@ public final class PlanVerify {
             cur.stack.push(Type.LONG);
           }
           case "l2i" -> {
-            if (!Plan.GATE_V13.equals(plan.admission().gate())) {
+            if (!Plan.GATE_V13.equals(plan.admission().gate())
+                && !Plan.GATE_V14.equals(plan.admission().gate())) {
               refuse("`l2i` requires gate `" + Plan.GATE_V13 + "` at "
                   + where);
             }
             pop(cur, Type.LONG, where);
             cur.stack.push(Type.INT);
+          }
+          case "int_bits_to_float" -> {
+            requireV14("`int_bits_to_float`", where);
+            pop(cur, Type.INT, where);
+            cur.stack.push(Type.FLOAT);
+          }
+          case "float_to_raw_int_bits" -> {
+            requireV14("`float_to_raw_int_bits`", where);
+            pop(cur, Type.FLOAT, where);
+            cur.stack.push(Type.INT);
+          }
+          case "long_bits_to_double" -> {
+            requireV14("`long_bits_to_double`", where);
+            pop(cur, Type.LONG, where);
+            cur.stack.push(Type.DOUBLE);
+          }
+          case "double_to_raw_long_bits" -> {
+            requireV14("`double_to_raw_long_bits`", where);
+            pop(cur, Type.DOUBLE, where);
+            cur.stack.push(Type.LONG);
+          }
+          case "fadd" -> {
+            requireV14("`fadd`", where);
+            pop(cur, Type.FLOAT, where);
+            pop(cur, Type.FLOAT, where);
+            cur.stack.push(Type.FLOAT);
+          }
+          case "dadd" -> {
+            requireV14("`dadd`", where);
+            pop(cur, Type.DOUBLE, where);
+            pop(cur, Type.DOUBLE, where);
+            cur.stack.push(Type.DOUBLE);
+          }
+          case "i2l" -> {
+            requireV14("`i2l`", where);
+            pop(cur, Type.INT, where);
+            cur.stack.push(Type.LONG);
           }
           case "lcmp" -> {
             pop(cur, Type.LONG, where);

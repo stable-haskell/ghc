@@ -1,14 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler.plan;
 
+import static java.lang.constant.ConstantDescs.CD_Double;
+import static java.lang.constant.ConstantDescs.CD_Float;
+import static java.lang.constant.ConstantDescs.CD_double;
+import static java.lang.constant.ConstantDescs.CD_float;
+import static java.lang.constant.ConstantDescs.CD_int;
+import static java.lang.constant.ConstantDescs.CD_long;
+
 import java.lang.classfile.CodeBuilder;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Replays a checked whole-method plan v1 or v1.1 to Class-File API calls.
+ * Replays a checked whole-method plan v1 through v1.4 to Class-File
+ * API calls.
  *
  * <p>Mechanical replay only: labels, scopes, hierarchy, and bytes are
  * the adapter's job, while slots, opcodes, immediates, and order are
@@ -17,11 +26,29 @@ import java.util.Map;
  * never interprets JSTG, chooses opcodes, allocates slots, or invents
  * lowering: it re-verifies the plan first and refuses unverified
  * input the same way.
+ *
+ * <p>The v1.4 FP ops replay as one fixed call each (ADR 0028): the
+ * four raw-bit conversions name only their frozen {@code java.lang}
+ * owner/name/descriptor, {@code fadd}/{@code dadd}/{@code i2l} map to
+ * the matching builder call. No generic invocation exists.
  */
 public final class PlanReplay {
   private PlanReplay() {}
 
   private static final ClassDesc CD_FIBER = ClassDesc.of("ghcjvm.rts.Fiber");
+
+  /** Fixed ADR 0028 descriptor for {@code Float.intBitsToFloat(I)F}. */
+  private static final MethodTypeDesc I_F =
+      MethodTypeDesc.of(CD_float, CD_int);
+  /** Fixed ADR 0028 descriptor for {@code Float.floatToRawIntBits(F)I}. */
+  private static final MethodTypeDesc F_I =
+      MethodTypeDesc.of(CD_int, CD_float);
+  /** Fixed ADR 0028 descriptor for {@code Double.longBitsToDouble(J)D}. */
+  private static final MethodTypeDesc J_D =
+      MethodTypeDesc.of(CD_double, CD_long);
+  /** Fixed ADR 0028 descriptor for {@code Double.doubleToRawLongBits(D)J}. */
+  private static final MethodTypeDesc D_J =
+      MethodTypeDesc.of(CD_long, CD_double);
 
   /**
    * Verifies {@code plan} and replays it into {@code cb} in array order.
@@ -89,6 +116,17 @@ public final class PlanReplay {
           case "lshr" -> cb.lshr();
           case "lushr" -> cb.lushr();
           case "l2i" -> cb.l2i();
+          case "int_bits_to_float" ->
+              cb.invokestatic(CD_Float, "intBitsToFloat", I_F);
+          case "float_to_raw_int_bits" ->
+              cb.invokestatic(CD_Float, "floatToRawIntBits", F_I);
+          case "long_bits_to_double" ->
+              cb.invokestatic(CD_Double, "longBitsToDouble", J_D);
+          case "double_to_raw_long_bits" ->
+              cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
+          case "fadd" -> cb.fadd();
+          case "dadd" -> cb.dadd();
+          case "i2l" -> cb.i2l();
           default -> throw new PlanRefused("replay unknown op " + simple.op());
         }
       } else if (op instanceof Plan.BranchOp branch) {
