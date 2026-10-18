@@ -259,6 +259,14 @@
 --   formal-vars routes its own projector ONLY into its own
 --   already-physical plan (the DoubleAdd lane; banks exactly (0,1)).
 --   Other widths never enter (wrong op);
+-- * an actual direct @ltFloat#@/@leFloat#@/@eqFloat#@/@neFloat#@/
+--   @geFloat#@/@gtFloat#@ or @<##@/@<=##@/@==##@/@/=##@/@>=##@/@>##@
+--   worker with exactly two @Float#@/@Double#@ formal-vars and an @Int#@
+--   result routes the admitted comparison spec through the emitter ONLY
+--   into its own already-physical plan (the FpCompare lane; banks
+--   exactly (0,1); the spec carries no provenance, so projection and
+--   emission share the one original document). Other widths, invented
+--   compare names, and literals never enter (wrong op);
 -- * an actual direct @ltWord8#@ worker with exactly two @Word8#@
 --   formal-vars and an @Int#@ result routes its own projector ONLY into
 --   its own already-physical plan (the Word8Predicate lane; banks
@@ -357,6 +365,8 @@ import WordChain (projectChainWordPlan)
 import Int64Arithmetic (projectInt64ArithmeticPlan)
 import DoubleAdd (projectDoubleAddPlan)
 import FloatAdd (projectFloatAddPlan)
+import FpCompare (projectFpCompareSpec)
+import FpCompareEmit (emitFpComparePlan)
 import Int1632Predicate (projectInt1632PredicatePlan)
 import Int8Predicate (projectInt8PredicatePlan)
 import Int1632Arithmetic (projectInt1632ArithmeticPlan)
@@ -485,6 +495,7 @@ laneOutcomes want method docHash srcHash doc =
   , ("Word1632Arithmetic", admitWith Right (word1632ArithLane))
   , ("FloatAdd", admitWith Right (floatAddLane))
   , ("DoubleAdd", admitWith Right (doubleAddLane))
+  , ("FpCompare", fpCompareLane)
   , ("Word8Predicate", admitWith Right (word8PredLane))
   , ("Int8Predicate", admitWith Right (int8PredLane))
   , ("Word1632Predicate", admitWith Right (word1632PredLane))
@@ -554,6 +565,8 @@ laneOutcomes want method docHash srcHash doc =
     word1632ArithLane = projectWord1632ArithmeticPlan want method docHash srcHash doc
     floatAddLane = projectFloatAddPlan want method docHash srcHash doc
     doubleAddLane = projectDoubleAddPlan want method docHash srcHash doc
+    fpCompareLane = admitWith (emitFpComparePlan want method docHash srcHash)
+      (projectFpCompareSpec want method docHash srcHash doc)
     word8PredLane = projectWord8PredicatePlan want method docHash srcHash doc
     int8PredLane = projectInt8PredicatePlan want method docHash srcHash doc
     word1632PredLane = projectWord1632PredicatePlan want method docHash srcHash doc
