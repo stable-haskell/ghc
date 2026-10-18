@@ -289,14 +289,22 @@ mutationChecks = case project (document original) of
       ,("wrong LONG lane",edit 6 (OALoad 2) p),("underflow",edit 6 OLCmp p)
       ,("wrong return code",edit 30 (OLdcInt 0) p),("backward branch",edit 20 (OGoto "entry") p)
       ,("missing target",edit 9 (OIfeq "absent") p)]]
+    ++ [("wrong first target is structurally refused",validatePlan (edit 9 (OIfeq "caseB") p)
+          ==Left "initialized mismatch at label: caseA")
+       ,("wrong second target is structurally refused",validatePlan (edit 13 (OIfeq "caseA") p)
+          ==Left "initialized mismatch at label: caseB")]
     ++ [("semantic "++name,validatePlan changed==Right () && any (\x -> physical changed x /= Just (fromInteger (reference original (toInteger x)),4)) inputs)
       | (name,changed) <- [("first tag",edit 7 (OLdcLong 2) p),("second tag",edit 11 (OLdcLong 3) p)
           ,("first equality to less",edit 9 (OIflt "caseA") p),("second equality to less",edit 13 (OIflt "caseB") p)
-          ,("wrong first target",edit 9 (OIfeq "caseB") p),("wrong second target",edit 13 (OIfeq "caseA") p)
+          ,("both targets swapped",edit 13 (OIfeq "caseA") (edit 9 (OIfeq "caseB") p))
           ,("default result",edit 14 (OLdcLong 99) p),("first result",edit 18 (OLdcLong 99) p)
           ,("second result",edit 22 (OLdcLong 99) p)
           ,("first arm falls through",p {pCode=take 20 (pCode p)++drop 21 (pCode p)})]]
-    ++ [("unknown raw gate",isLeft (parseJson (encodePlan (p {pAdmission=(pAdmission p) {aGate="future"}})) >>= decodePlan))]
+    ++ [("unknown raw gate rejected at validation",let changed=p {pAdmission=(pAdmission p) {aGate="future"}}
+          in case parseJson (encodePlan changed) >>= decodePlan of
+            Right decoded -> decoded==changed && validatePlan decoded==Left
+              "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, native-plan-v1.4, native-plan-v1.5, or native-plan-v1.6"
+            Left _ -> False)]
   where edit index op p=p {pCode=replaceAt index op (pCode p)}
 
 main :: IO ()
