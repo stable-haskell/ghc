@@ -473,9 +473,14 @@ pairChecks =
       [tuple first 10 (UniqueAdmitted (plan first 10)),tuple shadow 2 (UniqueAdmitted (plan shadow 2))])
   ,("pair unrecorded ordinal shadow blocks projection",preserves [first,second,shadow] pairRecord pairTuples)
   ,("pair unrelated unrecorded binding allowed",isPair (runPair [first,second,third] pairRecord pairTuples))
-  ,("pair same short name different module stays distinct",isPair (runPair [first,otherModule]
-      (record [row first 10,row otherModule 2])
-      [tuple first 10 (UniqueAdmitted (plan first 10)),tuple otherModule 2 (UniqueAdmitted (plan otherModule 2))]))
+  ,("pair cross-module worker with unchanged owner preserves MultipleEligible",
+      let values = [first,otherModule]
+          raw = record [row first 10,row otherModule 2]
+          classified = [tuple first 10 (UniqueAdmitted (plan first 10)),
+            tuple otherModule 2 (UniqueAdmitted (plan otherModule 2))]
+      in case run expected (document values) raw classified of
+        old@(KeepOrdinary (MultipleEligible [_,_])) -> runPair values raw classified == ExistingAuto old
+        _ -> False)
   ,("pair different actual classes stays ordinary",preserves [first,second]
       (record [row first 10,put "class" (JStr "archive/Another.class") (row second 2)]) pairTuples)
   ,("pair exact independent recorded class allowed",isPair (runPair [first,second]

@@ -39,6 +39,12 @@ makePlanPair _ = Left "collection requires exactly two plans"
 member :: Plan -> Either String Integer
 member plan = do
   validatePlan plan
+  -- Match the existing Java PlanVerify method envelope. This is plan
+  -- validity, never a derivation of the separately recorded class_entry.
+  let worker = pWorker plan
+      owner = "hs/" ++ wUnit worker ++ "/" ++ map moduleChar (wModule worker)
+  unless (mOwner (pMethod plan) == owner)
+    (Left "collection method owner does not match its worker unit/module")
   unless (aGate (pAdmission plan) `elem`
       [planGate, planGateV11, planGateV12, planGateV13, planGateV14, planGateV16])
     (Left "collection member is not in a return-only gate")
@@ -49,6 +55,8 @@ member plan = do
       | canonicalLabel digits -> Right (foldl digit 0 digits)
     _ -> Left "collection method is not a canonical bounded b<label>"
   where
+    moduleChar '.' = '/'
+    moduleChar c = c
     digit total c = total * 10 + toInteger (ord c - ord '0')
     tailOp (OGetOwnInfo _) = True
     tailOp OPutNext = True
