@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import os
 import signal
+import stat
 import subprocess
 import time
 from dataclasses import dataclass
@@ -455,6 +456,56 @@ def _normalize_complete_tree_sample(
     return sample
 
 
+def _progress_output_stat(path: Path) -> os.stat_result:
+    try:
+        info = path.lstat()
+        if (not path.is_absolute() or path.resolve(strict=True) != path
+                or not stat.S_ISREG(info.st_mode)):
+            raise ValueError("expected a canonical regular output file")
+        return info
+    except (OSError, RuntimeError, ValueError) as error:
+        raise SupervisorStop("output-path-error", str(error)) from error
+
+
+class _ProgressOutputs:
+    """Stat only explicitly bound, precreated tool sinks; never read their data."""
+
+    def __init__(self, paths: Sequence[Path], outer_paths: Sequence[Path]):
+        if not paths:
+            raise SupervisorStop("output-path-error", "empty progress output paths")
+        identities = set()
+        for path in outer_paths:
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                raise SupervisorStop("output-path-error", str(error)) from error
+            if not stat.S_ISREG(info.st_mode):
+                raise SupervisorStop("output-path-error", "nonregular outer output")
+            identities.add((info.st_dev, info.st_ino))
+        self.files = []
+        for path in paths:
+            info = _progress_output_stat(path)
+            identity = (info.st_dev, info.st_ino)
+            if identity in identities:
+                raise SupervisorStop("output-path-error", "aliased output files")
+            identities.add(identity)
+            self.files.append((path, identity, info.st_size))
+
+    def sample(self) -> tuple[int, bool]:
+        updated = []
+        grew = False
+        for path, identity, previous_size in self.files:
+            info = _progress_output_stat(path)
+            if (info.st_dev, info.st_ino) != identity or info.st_size < previous_size:
+                raise SupervisorStop("output-path-error", "output replaced or shrank")
+            grew = grew or info.st_size > previous_size
+            updated.append((path, identity, info.st_size))
+        self.files = updated
+        return sum(size for _, _, size in updated), grew
+
+
 def _run_supervised_client_pgid_only(
     argv: Sequence[str],
     cwd: Path,
@@ -469,13 +520,21 @@ def _run_supervised_client_pgid_only(
     on_child_started: Callable[[int], None] | None = None,
     process_cap_metric: str = "client_pgid_only",
     process_cap_observer: ProcessCapObserver | None = None,
+    progress_output_paths: Sequence[Path] | None = None,
 ) -> SupervisorResult:
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
+    # Bind before opening outer streams: an invalid alias must not truncate raw.
+    progress = (_ProgressOutputs(progress_output_paths, (stdout_path, stderr_path))
+                if progress_output_paths is not None else None)
     started = time.monotonic()
     last_output = started
     last_size = 0
     max_seen = 1
     with stdout_path.open("wb") as out_f, stderr_path.open("wb") as err_f:
+        if progress is not None:
+            last_size, _ = progress.sample()
+            if last_size > max_log_bytes:
+                raise SupervisorStop("log-cap", "preexisting output exceeds log cap")
         proc = subprocess.Popen(
             list(argv),
             cwd=str(cwd),
@@ -495,9 +554,21 @@ def _run_supervised_client_pgid_only(
                 now = time.monotonic()
                 wall = now - started
                 size = stdout_path.stat().st_size + stderr_path.stat().st_size
-                if size > last_size:
-                    last_output = now
+                if progress is None:
+                    if size > last_size:
+                        last_output = now
+                        last_size = size
+                else:
+                    try:
+                        raw_size, grew = progress.sample()
+                    except SupervisorStop as error:
+                        stop_reason = error.code
+                        terminate_process_group(proc.pid)
+                        break
+                    size += raw_size
                     last_size = size
+                    if grew:
+                        last_output = now
                 if process_cap_metric == "complete_tree":
                     sample = _sample_complete_tree(
                         process_cap_observer,
@@ -579,6 +650,17 @@ def _run_supervised_client_pgid_only(
             proc.poll()
     wall = time.monotonic() - started
     log_bytes = stdout_path.stat().st_size + stderr_path.stat().st_size
+    if progress is not None:
+        try:
+            raw_size, _ = progress.sample()
+            log_bytes += raw_size
+            if log_bytes > max_log_bytes and stop_reason is None:
+                stop_reason = "log-cap"
+        except SupervisorStop as error:
+            # Keep the first stop and the last complete byte count; never accept
+            # a terminal identity/stat failure as successful output capture.
+            stop_reason = stop_reason or error.code
+            log_bytes = last_size
     return SupervisorResult(
         group_cleanup_proven=group_cleanup_proven,
         exit_code=proc.returncode,
@@ -636,13 +718,32 @@ def run_supervised(
     supervision_timeline: object | None = None,
     monotonic_now: Callable[[], float] | None = None,
     session_identity_verifier: object | None = None,
+    progress_output_paths: Sequence[Path] | None = None,
 ) -> SupervisorResult:
+    """Bound a tool job, optionally watching exact precreated raw output sinks.
+
+    None preserves the existing stdout/stderr inactivity clock. Explicit paths
+    replace those streams as progress evidence, so controller status/heartbeats
+    cannot keep a silent tool alive. The caller must own and precreate canonical
+    regular sinks before launch, then append without replacing/truncating them.
+    Initial bytes are budgeted but are not new progress. Every sample checks
+    identity and nondecreasing size; missing, changed or unreadable paths refuse.
+    No glob, dynamic path discovery, data reads or progress callbacks are used.
+
+    The log cap includes outer streams plus each distinct raw sink once. If the
+    controller copies tool bytes into its outer streams, both physical copies
+    count conservatively. Separate controller diagnostic logs are not progress;
+    callers that create them must include them in their existing overall cap.
+    This option applies only to the client-pgid cleanup implementation.
+    """
     _validate_process_cap_metric(process_cap_metric)
     resolved_policy = _validate_supervision_cleanup_policy(
         cleanup_policy,
         process_cap_metric=process_cap_metric,
     )
     if resolved_policy == STABLE_OWNED_CLIENT_CLEANUP_POLICY:
+        if progress_output_paths is not None:
+            raise SupervisorStop("output-path-error", "raw progress unsupported for stable policy")
         resolved_observer = _resolve_complete_tree_process_cap_observer(
             process_cap_observer
         )
@@ -678,6 +779,7 @@ def run_supervised(
         on_child_started=on_child_started,
         process_cap_metric=process_cap_metric,
         process_cap_observer=process_cap_observer,
+        progress_output_paths=progress_output_paths,
     )
 
 

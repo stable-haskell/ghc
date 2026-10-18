@@ -404,5 +404,219 @@ run_supervised(
             self.assertFalse(process_group_alive(result.child_pid))
 
 
+class RawOutputProgressTests(unittest.TestCase):
+    """Use a deterministic clock and owned regular files; launch no tool."""
+
+    def invoke(self, action=None, *, initial=b"", finish=5, limit=1024,
+               watch=True, wall=30, process_cap=24, observer=None, on_stop=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw = [root / "compiler.stdout", root / "compiler.stderr"]
+            for path in raw:
+                path.write_bytes(initial)
+            out, err = root / "outer.stdout", root / "outer.stderr"
+            clock = [0.0]
+            child = mock.Mock(pid=424242, returncode=None)
+
+            def poll():
+                if child.returncode is None and clock[0] >= finish:
+                    child.returncode = 0
+                return child.returncode
+
+            def stop(_pid):
+                child.returncode = -15
+                if on_stop:
+                    on_stop(raw)
+
+            def sleep(_seconds):
+                clock[0] += 1
+                if action:
+                    action(int(clock[0]), raw, out, err)
+
+            child.poll.side_effect = poll
+            with mock.patch("agent_supervisor.subprocess.Popen", return_value=child):
+                with mock.patch("agent_supervisor.time.monotonic", side_effect=lambda: clock[0]):
+                    with mock.patch("agent_supervisor.time.sleep", side_effect=sleep):
+                        with mock.patch("agent_supervisor._descendant_count", return_value=1):
+                            with mock.patch("agent_supervisor.process_group_members", return_value=[]):
+                                with mock.patch("agent_supervisor.terminate_process_group", side_effect=stop):
+                                    kwargs = {"progress_output_paths": raw} if watch else {}
+                                    if observer is not None:
+                                        kwargs.update(process_cap_metric="complete_tree",
+                                                      process_cap_observer=observer)
+                                    return run_supervised(
+                                        ["/owned/fake-tool"], root, {}, out, err,
+                                        wall_seconds=wall, no_output_seconds=1.5,
+                                        max_processes=process_cap, max_log_bytes=limit,
+                                        poll_seconds=1, **kwargs,
+                                    )
+
+    @staticmethod
+    def append(path, data=b"x"):
+        with path.open("ab") as handle:
+            handle.write(data)
+
+    def test_raw_only_growth_prevents_original_false_no_output(self):
+        def grow(step, raw, _out, _err):
+            self.append(raw[step % 2])
+        result = self.invoke(grow)
+        self.assertIsNone(result.stop_reason)
+        self.assertEqual((result.exit_code, result.log_bytes), (0, 5))
+
+    def test_stalled_raw_and_outer_still_stop(self):
+        self.assertEqual(self.invoke(finish=10).stop_reason, "no-output")
+
+    def test_old_bytes_and_repeated_sampling_are_not_progress(self):
+        result = self.invoke(initial=b"existing", finish=10)
+        self.assertEqual((result.stop_reason, result.wall_seconds), ("no-output", 2))
+        self.assertEqual(result.log_bytes, 16)
+
+    def test_growth_then_stall_stops_from_last_growth(self):
+        def once(step, raw, _out, _err):
+            if step == 1:
+                self.append(raw[0])
+        result = self.invoke(once, finish=10)
+        self.assertEqual((result.stop_reason, result.wall_seconds), ("no-output", 3))
+
+    def test_controller_heartbeat_does_not_reset_explicit_raw_clock(self):
+        def heartbeat(_step, _raw, out, err):
+            self.append(out, b"poll")
+            self.append(err, b"status")
+        result = self.invoke(heartbeat, finish=10)
+        self.assertEqual((result.stop_reason, result.wall_seconds), ("no-output", 2))
+        self.assertEqual(result.log_bytes, 20)
+
+    def test_default_outer_progress_behavior_is_unchanged(self):
+        def grow(_step, _raw, out, _err):
+            self.append(out)
+        self.assertIsNone(self.invoke(grow, watch=False).stop_reason)
+
+    def test_raw_and_outer_bytes_both_count_against_same_cap(self):
+        def grow(_step, raw, out, _err):
+            self.append(raw[0], b"123")
+            self.append(out, b"45")
+        result = self.invoke(grow, limit=4)
+        self.assertEqual((result.stop_reason, result.log_bytes), ("log-cap", 5))
+
+    def test_final_raw_growth_cannot_escape_log_cap_on_exit(self):
+        def grow(step, raw, _out, _err):
+            if step == 5:
+                self.append(raw[0], b"oversized")
+            else:
+                self.append(raw[0])
+        self.assertEqual(self.invoke(grow, limit=10).stop_reason, "log-cap")
+
+    def test_raw_growth_does_not_bypass_wall_or_process_caps(self):
+        def grow(_step, raw, _out, _err):
+            self.append(raw[0])
+        self.assertEqual(self.invoke(grow, wall=1).stop_reason, "timeout")
+        self.assertEqual(self.invoke(grow, process_cap=0).stop_reason, "process-cap")
+
+    def test_raw_progress_keeps_complete_tree_unknown_refusal(self):
+        from agent_supervisor import ProcessCapSample
+        def unknown(_pid):
+            return ProcessCapSample(count=1, stop_reason="attribution-error")
+        result = self.invoke(observer=unknown)
+        self.assertEqual(result.stop_reason, "attribution-error")
+        self.assertTrue(result.group_cleanup_proven)
+
+    def test_final_identity_error_does_not_replace_first_stop(self):
+        def remove(raw):
+            raw[0].unlink()
+        self.assertEqual(self.invoke(finish=10, on_stop=remove).stop_reason, "no-output")
+
+    def test_identity_change_at_normal_exit_is_not_accepted(self):
+        def replace(step, raw, _out, _err):
+            if step == 1:
+                raw[0].unlink()
+        self.assertEqual(self.invoke(replace, finish=1).stop_reason, "output-path-error")
+
+    def test_raw_shrink_refuses(self):
+        def shrink(_step, raw, _out, _err):
+            raw[0].write_bytes(b"")
+        self.assertEqual(self.invoke(shrink, initial=b"old").stop_reason,
+                         "output-path-error")
+
+    def test_raw_disappearance_refuses(self):
+        def remove(_step, raw, _out, _err):
+            raw[0].unlink()
+        self.assertEqual(self.invoke(remove).stop_reason, "output-path-error")
+
+    def test_raw_symlink_replacement_refuses(self):
+        def replace(_step, raw, _out, _err):
+            raw[0].unlink()
+            raw[0].symlink_to(raw[1])
+        self.assertEqual(self.invoke(replace).stop_reason, "output-path-error")
+
+    def test_raw_regular_identity_replacement_refuses(self):
+        def replace(_step, raw, _out, _err):
+            replacement = raw[0].with_suffix(".replacement")
+            replacement.write_bytes(b"fresh")
+            replacement.replace(raw[0])
+        self.assertEqual(self.invoke(replace).stop_reason, "output-path-error")
+
+    def test_raw_stat_error_refuses(self):
+        original = Path.lstat
+        def fail(path, *args, **kwargs):
+            if path.name == "compiler.stderr" and path.stat().st_size:
+                raise PermissionError("owned raw unavailable")
+            return original(path, *args, **kwargs)
+        def grow(_step, raw, _out, _err):
+            self.append(raw[1])
+        with mock.patch.object(Path, "lstat", fail):
+            self.assertEqual(self.invoke(grow).stop_reason, "output-path-error")
+
+    def test_invalid_admission_never_launches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            a, b = root / "raw", root / "other"
+            a.write_bytes(b"")
+            b.symlink_to(a)
+            variants = [[], [root / "absent"], [b], [root], [Path("relative")],
+                        [a, a], [a, b]]
+            hardlink = root / "hardlink"
+            os.link(a, hardlink)
+            variants.append([a, hardlink])
+            for paths in variants:
+                with self.subTest(paths=paths):
+                    with mock.patch("agent_supervisor.subprocess.Popen") as launch:
+                        with self.assertRaises(SupervisorStop) as caught:
+                            run_supervised(["fake"], root, {}, root / "out", root / "err",
+                                           30, 10, 24, 1024,
+                                           progress_output_paths=paths)
+                        self.assertEqual(caught.exception.code, "output-path-error")
+                        launch.assert_not_called()
+
+    def test_outer_hardlink_alias_refuses_without_truncating_raw(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw, out = root / "raw", root / "out"
+            raw.write_bytes(b"preserve")
+            os.link(raw, out)
+            with mock.patch("agent_supervisor.subprocess.Popen") as launch:
+                with self.assertRaises(SupervisorStop):
+                    run_supervised(["fake"], root, {}, out, root / "err",
+                                   30, 10, 24, 1024, progress_output_paths=[raw])
+                launch.assert_not_called()
+            self.assertEqual(raw.read_bytes(), b"preserve")
+
+    def test_outer_alias_and_stable_policy_are_refused_before_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            raw = root / "raw"
+            raw.touch()
+            for options in [
+                {"progress_output_paths": [root / "out"]},
+                {"progress_output_paths": [raw], "cleanup_policy": "stable_owned_client",
+                 "process_cap_metric": "complete_tree"},
+            ]:
+                with self.subTest(options=options):
+                    with mock.patch("agent_supervisor.subprocess.Popen") as launch:
+                        with self.assertRaises(SupervisorStop):
+                            run_supervised(["fake"], root, {}, root / "out", root / "err",
+                                           30, 10, 24, 1024, **options)
+                        launch.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
