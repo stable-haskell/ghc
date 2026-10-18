@@ -234,7 +234,7 @@ negativeDocuments =
   , ("missing free-variable annotation", alter rhsPath (dropKey "free") base)
   , ("different global ordinals still ambiguous", JObj [("bindings", JArr
       [entry "eqWord64#" [var first, lit "1"], alter [Key "binder", Key "id"]
-        (put "ord" (JNum "1")) (entry "eqWord64#" [var first, lit "1"])]))])
+        (put "ord" (JNum "1")) (entry "eqWord64#" [var first, lit "1"])])])
   , ("global ordinal is canonical", alter (bindingPath ++ [Key "binder", Key "id"])
       (put "ord" (JNum "01")) base)
   , ("noncanonical literal on left", document "neWord64#" [lit "00", var first])
