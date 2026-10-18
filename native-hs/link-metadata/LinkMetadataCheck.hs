@@ -239,6 +239,15 @@ missingBindings :: String
 missingBindings =
   "{\"class\":\"c\",\"constructors\":[],\"format\":\"ghc-jvm-link\",\"imports\":[],\"module\":\"M\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\",\"version\":2}"
 
+-- | Total trailing-character drop for mutant vectors that splice an extra
+-- key by removing the closing brace of a builder document. On every
+-- non-empty input this keeps the exact 'init' bytes; the unexpected empty
+-- input maps to @""@, which fails 'parseCanonical' so 'checkRefuseDoc'
+-- reports a broken vector (a loud refusal) instead of crashing.
+dropTrailing :: String -> String
+dropTrailing [] = []
+dropTrailing xs = take (length xs - 1) xs
+
 -- ------------------------------------------------------------ vectors
 
 -- | Model refuse vectors. Each must be canonically framed (so it reaches
@@ -254,9 +263,9 @@ negDocs =
   , ("binding-missing-refs", mkDoc "u" "M" ("{\"id\":" ++ sIdent ++ ",\"kind\":\"static\"}") "" "" "")
   , ("duplicate-binding", mkDoc "u" "M" (staticBinding ++ "," ++ staticBinding) "" "" "")
   , ("ctor-conflict", ctorConflictBytes)
-  , ("unknown-top-key", init (mkDoc "u" "M" "" "" "" "") ++ ",\"zzz\":1}")
+  , ("unknown-top-key", dropTrailing (mkDoc "u" "M" "" "" "" "") ++ ",\"zzz\":1}")
   , ("unknown-binding-key", mkDoc "u" "M" ("{\"id\":" ++ sIdent ++ ",\"kind\":\"static\",\"refs\":[],\"zzz\":1}") "" "" "")
-  , ("unknown-identity-key", mkDoc "u" "M" ("{\"id\":" ++ init sIdent ++ ",\"zzz\":\"v\"}" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
+  , ("unknown-identity-key", mkDoc "u" "M" ("{\"id\":" ++ dropTrailing sIdent ++ ",\"zzz\":\"v\"}" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
   , ("identity-parent-number", mkDoc "u" "M" ("{\"id\":" ++ badParentIdent ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
   , ("identity-ord-string", mkDoc "u" "M" ("{\"id\":" ++ badOrdIdent ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
   , ("identity-parent-plus-unknown-key", mkDoc "u" "M" ("{\"id\":" ++ parentUnknownIdent ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
