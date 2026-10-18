@@ -42,30 +42,30 @@ cmpGtF32 :: Float# -> Float# -> Int#
 cmpGtF32 x# y# = gtFloat# x# y#
 
 {-# NOINLINE cmpF32 #-}
-cmpF32 :: (Float# -> Float# -> Int#) -> Word# -> Word# -> Int#
-cmpF32 op x# y# = op
+cmpF32 :: (Float# -> Float# -> Int#) -> Word -> Word -> Int#
+cmpF32 op (W# x#) (W# y#) = op
   (castWord32ToFloat# (wordToWord32# x#))
   (castWord32ToFloat# (wordToWord32# y#))
 
 -- (left bits, right bits): NaN in each position, NaN vs NaN,
 -- signaling-NaN vs normal (outcome only), signed zeros both orders,
 -- infinities, denormal/normal boundaries, normals both orders, equal.
-probes32 :: [(Word#, Word#)]
+probes32 :: [(Word, Word)]
 probes32 =
-  [ (0x7fc12345##, 0x3f800000##) -- quiet NaN vs 1.0
-  , (0x3f800000##, 0x7fc12345##) -- 1.0 vs quiet NaN
-  , (0x7fc12345##, 0x7ff67890##) -- NaN vs NaN, distinct payloads
-  , (0x7f812345##, 0x3f800000##) -- signaling NaN vs 1.0, outcome only
-  , (0x00000000##, 0x80000000##) -- +0 vs -0
-  , (0x80000000##, 0x00000000##) -- -0 vs +0
-  , (0x7f800000##, 0xff800000##) -- +inf vs -inf
-  , (0x7f800000##, 0x7f7fffff##) -- +inf vs max normal
-  , (0xff800000##, 0xff7fffff##) -- -inf vs min normal
-  , (0x00000001##, 0x3f800000##) -- min denormal vs 1.0
-  , (0x007fffff##, 0x00800000##) -- max denormal vs min normal
-  , (0x3f800000##, 0x40000000##) -- 1.0 vs 2.0
-  , (0x40000000##, 0x3f800000##) -- 2.0 vs 1.0
-  , (0x40490fdb##, 0x40490fdb##) -- equal normals
+  [ (0x7fc12345, 0x3f800000) -- quiet NaN vs 1.0
+  , (0x3f800000, 0x7fc12345) -- 1.0 vs quiet NaN
+  , (0x7fc12345, 0x7ff67890) -- NaN vs NaN, distinct payloads
+  , (0x7f812345, 0x3f800000) -- signaling NaN vs 1.0, outcome only
+  , (0x00000000, 0x80000000) -- +0 vs -0
+  , (0x80000000, 0x00000000) -- -0 vs +0
+  , (0x7f800000, 0xff800000) -- +inf vs -inf
+  , (0x7f800000, 0x7f7fffff) -- +inf vs max normal
+  , (0xff800000, 0xff7fffff) -- -inf vs min normal
+  , (0x00000001, 0x3f800000) -- min denormal vs 1.0
+  , (0x007fffff, 0x00800000) -- max denormal vs min normal
+  , (0x3f800000, 0x40000000) -- 1.0 vs 2.0
+  , (0x40000000, 0x3f800000) -- 2.0 vs 1.0
+  , (0x40490fdb, 0x40490fdb) -- equal normals
   ]
 
 {-# NOINLINE cmpLtF64 #-}
@@ -93,27 +93,27 @@ cmpGtF64 :: Double# -> Double# -> Int#
 cmpGtF64 x# y# = x# >## y#
 
 {-# NOINLINE cmpF64 #-}
-cmpF64 :: (Double# -> Double# -> Int#) -> Word# -> Word# -> Int#
-cmpF64 op x# y# = op
+cmpF64 :: (Double# -> Double# -> Int#) -> Word -> Word -> Int#
+cmpF64 op (W# x#) (W# y#) = op
   (castWord64ToDouble# (wordToWord64# x#))
   (castWord64ToDouble# (wordToWord64# y#))
 
-probes64 :: [(Word#, Word#)]
+probes64 :: [(Word, Word)]
 probes64 =
-  [ (0x7ff8000000000001##, 0x3ff0000000000000##) -- quiet NaN vs 1.0
-  , (0x3ff0000000000000##, 0x7ff8000000000001##) -- 1.0 vs quiet NaN
-  , (0x7ff8000000000001##, 0x7ff4000000000000##) -- NaN vs NaN, distinct payloads
-  , (0x7ff0000000000001##, 0x3ff0000000000000##) -- signaling NaN vs 1.0, outcome only
-  , (0x0000000000000000##, 0x8000000000000000##) -- +0 vs -0
-  , (0x8000000000000000##, 0x0000000000000000##) -- -0 vs +0
-  , (0x7ff0000000000000##, 0xfff0000000000000##) -- +inf vs -inf
-  , (0x7ff0000000000000##, 0x7fefffffffffffff##) -- +inf vs max normal
-  , (0xfff0000000000000##, 0xffefffffffffffff##) -- -inf vs min normal
-  , (0x0000000000000001##, 0x3ff0000000000000##) -- min denormal vs 1.0
-  , (0x000fffffffffffff##, 0x0010000000000000##) -- max denormal vs min normal
-  , (0x3ff0000000000000##, 0x4000000000000000##) -- 1.0 vs 2.0
-  , (0x4000000000000000##, 0x3ff0000000000000##) -- 2.0 vs 1.0
-  , (0x400921fb54442d18##, 0x400921fb54442d18##) -- equal normals
+  [ (0x7ff8000000000001, 0x3ff0000000000000) -- quiet NaN vs 1.0
+  , (0x3ff0000000000000, 0x7ff8000000000001) -- 1.0 vs quiet NaN
+  , (0x7ff8000000000001, 0x7ff4000000000000) -- NaN vs NaN, distinct payloads
+  , (0x7ff0000000000001, 0x3ff0000000000000) -- signaling NaN vs 1.0, outcome only
+  , (0x0000000000000000, 0x8000000000000000) -- +0 vs -0
+  , (0x8000000000000000, 0x0000000000000000) -- -0 vs +0
+  , (0x7ff0000000000000, 0xfff0000000000000) -- +inf vs -inf
+  , (0x7ff0000000000000, 0x7fefffffffffffff) -- +inf vs max normal
+  , (0xfff0000000000000, 0xffefffffffffffff) -- -inf vs min normal
+  , (0x0000000000000001, 0x3ff0000000000000) -- min denormal vs 1.0
+  , (0x000fffffffffffff, 0x0010000000000000) -- max denormal vs min normal
+  , (0x3ff0000000000000, 0x4000000000000000) -- 1.0 vs 2.0
+  , (0x4000000000000000, 0x3ff0000000000000) -- 2.0 vs 1.0
+  , (0x400921fb54442d18, 0x400921fb54442d18) -- equal normals
   ]
 
 main :: IO ()
