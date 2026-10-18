@@ -1,7 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Separate direct Word byte-swap source family, existing v1.2 LONG ops.
--- This first slice admits only the two fully defined 64-bit source rows.
+-- The original op fixes Word/Word64 representations and byte width.
+-- Narrow rows choose zero upper result bits, matching the existing JVM
+-- emitter. GHC defines only their low16/32 bits; NEW fixture observers mask
+-- those bits before stdout. Full-word native equality is NOT claimed there.
 -- Caller owes the SAME bounded fully validated original typed document,
 -- jvm64 profile, original hash bindings and compiler-recorded method/banks.
 -- Hashes assert provenance, not correct lowering or fresh source capture.
@@ -89,6 +92,8 @@ canonicalMethod _ = False
 row :: String -> Either String (Integer, String)
 row "byteSwap#" = Right (64, "word")
 row "byteSwap64#" = Right (64, "word64")
+row "byteSwap16#" = Right (16, "word")
+row "byteSwap32#" = Right (32, "word")
 row _ = Left "unsupported original byte-swap operation"
 
 -- Each term is five explicit ops; OR immediately after every later term.

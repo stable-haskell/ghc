@@ -2,7 +2,8 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Synthetic source and whole LONG-plan checks, not capture oracles.
 -- Strict pinned GHC needs base and family/model/AST/reader/lowerer/encoder.
--- Initial source slice covers the two fully defined 64-bit rows only.
+-- Narrow owned models assert the JVM zero-upper-bit choice. Their NEW native
+-- fixture observers compare only defined low bits; no native upper-bit claim.
 -- All Haskell execution and original native/JAR qualification remain UNRUN.
 module Main (main) where
 
@@ -18,16 +19,20 @@ import PlanModel
 import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 
-data Lane = WordLane | Word64Lane deriving (Eq, Show)
+data Lane = WordLane | Word64Lane | Word16Lane | Word32Lane deriving (Eq, Show)
 
 lanes :: [Lane]
-lanes = [WordLane, Word64Lane]
+lanes = [WordLane, Word64Lane, Word16Lane, Word32Lane]
 representation :: Lane -> String
 representation WordLane = "word"
 representation Word64Lane = "word64"
+representation Word16Lane = "word"
+representation Word32Lane = "word"
 operation :: Lane -> String
 operation WordLane = "byteSwap#"
 operation Word64Lane = "byteSwap64#"
+operation Word16Lane = "byteSwap16#"
+operation Word32Lane = "byteSwap32#"
 wanted :: WantedWorker
 wanted = WantedWorker "main" "Main" "rawSwap" "v"
 method :: MethodSpec
@@ -87,6 +92,8 @@ changeBothIDs change = mapRhs transform
     transform other = other
 
 width :: Lane -> Int
+width Word16Lane = 16
+width Word32Lane = 32
 width _ = 64
 
 -- Fixed independent canonical op vectors. Numeric expectations below use
@@ -288,6 +295,17 @@ modelChecks =
         Nothing -> False))
     | lane <- lanes,word <- samples lane]
 
+-- These are owned target-choice assertions, NOT full-word native oracles.
+targetChoiceChecks :: [(String,Bool)]
+targetChoiceChecks = concat
+  [[(show lane ++ " JVM zero upper bits",accepted (document lane) (\p -> all (\word ->
+       case physical p word of Just result -> result <= resultMask lane; Nothing -> False) fixtureInputs))
+    ,(show lane ++ " high input bytes ignored",accepted (document lane) (\p -> all (\word ->
+       case physical p word of
+         Just result -> physical p ((.&.) word (resultMask lane)) == Just result
+         Nothing -> False) fixtureInputs))]
+    | lane <- [Word16Lane,Word32Lane]]
+
 mutationChecks :: [(String,Bool)]
 mutationChecks = concatMap checks lanes
   where
@@ -312,7 +330,7 @@ mutationChecks = concatMap checks lanes
               && physical (p {pCode = filter (/=OLOr) (pCode p)}) 0 == Nothing)
            ,(show lane ++ " wrong AND combine",discriminates lane (change (\o -> if o == OLOr then OLAnd else o) p))
            -- Destination masking makes arithmetic-right-shift equivalent.
-           -- Pin canonical lushr via exactCode; never call this a numeric mutant.
+           -- Pin canonical lushr via expectedCode; never call this a numeric mutant.
            ,(show lane ++ " postmask arithmetic shift equivalent",let q = change (\o -> if o == OLUShr then OLShr else o) p
                in pCode q /= expectedCode lane && validatePlan q == Right ()
                  && all (\word -> physical q word == Just (reference lane word)) fixtureInputs)]
@@ -323,7 +341,7 @@ mutationChecks = concatMap checks lanes
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
-  let checks = positiveChecks ++ refusalChecks ++ modelChecks ++ mutationChecks
+  let checks = positiveChecks ++ refusalChecks ++ modelChecks ++ mutationChecks ++ targetChoiceChecks
   mapM_ (\(name, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ name)) checks
   if and (map snd checks)
     then putStrLn ("Word byte swap: " ++ show (length checks) ++ " controls passed")
