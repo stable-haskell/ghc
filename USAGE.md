@@ -638,4 +638,28 @@ general atomic-move behavior. The maintained original-program acceptance
 selector is `NativePlanCollectionPipeline.test_two_return_workers` in
 `tests/e2e/test_native_plan_collection_pipeline.py`, with the installed
 candidate command and the existing caller-bound sandbox/one-heavy lease.
-Actual candidate build and source-to-JAR qualification remain UNRUN here.
+Run that original-source regression through the maintained Make driver inside
+the existing admitted controller, with `GHC_JVM_DEMO_CMD`,
+`GHC_JVM_TEST_COMPILER_PROFILE` and `GHC_JVM_NATIVE_PLAN_LEASED=1` bound by
+that controller:
+
+```sh
+nix develop -c make native-plan-collection-pipeline-check
+```
+
+These environment values select the already admitted run; setting them alone
+does not establish admission. The target refuses missing setup and adds a
+390-second wall bound.
+
+The original two-worker program passed on 2026-10-19: fresh pinned GHC
+compilation, 32 full signed arithmetic observations, both native-lowered
+methods in the same final class, and two copied-JAR launches with identical
+native/JVM stdout, empty runtime stderr and exit 0. Recorded entry and
+`runMainIO` reachability, process cleanup and extracted-asset cleanup passed.
+The demonstrated profile is pinned GHC source `2c2ebfa8`, JSTG `2.2-draft`,
+RTS `0.4-draft`, Java 25.0.3, macOS/aarch64 and the 64-bit native profile.
+Goal0028's CURRENT roster records the exact source/tool/artifact bindings.
+This is a focused two-method result; ordinary IO and general closure/control
+flow lowering still use the Java backend. The Make target uses the same
+qualified test selector; its wiring was checked without replaying unchanged
+compiled-program evidence.
