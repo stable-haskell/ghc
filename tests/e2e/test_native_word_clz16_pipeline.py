@@ -144,25 +144,35 @@ def _check_receipt(test, jar, source):
         document = canonical.parse(doc_bytes)
         test.assertEqual(set(plan), shared.PLAN_KEYS)
         test.assertEqual(set(receipt), shared.RECEIPT_KEYS)
+        test.assertIs(type(plan.get("plan_schema")), int)
+        test.assertEqual(plan.get("plan_schema"), 1)
+        test.assertIs(type(receipt.get("plan_receipt_schema")), int)
+        test.assertEqual(receipt.get("plan_receipt_schema"), 1)
         test.assertEqual(plan.get("profile"), "mplan-blockInt-v1")
         test.assertEqual(plan.get("descriptor"), "(Lghcjvm/rts/Fiber;)I")
-        test.assertEqual(plan.get("limits"), {"max_slots": 16, "max_instructions": 64, "max_labels": 16})
-        test.assertEqual(plan.get("reserved"), [
+        test.assertTrue(common._same(plan.get("limits"), {"max_slots": 16, "max_instructions": 64, "max_labels": 16}))
+        test.assertTrue(common._same(plan.get("reserved"), [
             {"slot": 0, "cat": 1, "type": "ref", "role": "receiver"},
-            {"slot": 1, "cat": 1, "type": "ref", "role": "fiber"}])
-        test.assertEqual(plan.get("slots"), [
-            {"start": 2, "cat": 2, "type": "long"}, {"start": 4, "cat": 2, "type": "long"}])
+            {"slot": 1, "cat": 1, "type": "ref", "role": "fiber"}]))
+        test.assertTrue(common._same(plan.get("slots"), [
+            {"start": 2, "cat": 2, "type": "long"}, {"start": 4, "cat": 2, "type": "long"}]))
         test.assertEqual(plan.get("regions"), [])
         test.assertEqual(plan.get("source_meta"), {})
-        test.assertEqual(plan.get("code"), _expected_code())
+        test.assertTrue(common._same(plan.get("code"), _expected_code()))
         test.assertEqual(len(plan["code"]), 46)
         test.assertEqual(_stack_peak_words(plan["code"]), 5)
         test.assertEqual(sum(op["op"] == "label" for op in plan["code"]), 1)
-        test.assertEqual(plan["admission"].get("gate"), "native-plan-v1.4")
+        admission = plan.get("admission")
+        test.assertEqual(set(admission), shared.ADMISSION_KEYS)
+        test.assertEqual(admission.get("gate"), "native-plan-v1.4")
         worker = plan.get("worker")
         test.assertEqual(set(worker), shared.WORKER_KEYS)
+        test.assertTrue(all(isinstance(worker.get(k), str) and worker[k] for k in shared.WORKER_KEYS))
         test.assertEqual((worker["unit"], worker["module"], worker["name"], worker["ns"]),
                          ("main", "Main", "rawClz16", "v"))
+        test.assertEqual(document.get("format"), "jstg")
+        test.assertEqual(document.get("version"), "2.2-draft")
+        test.assertTrue(common._same(document.get("module"), {"unit": "main", "name": "Main"}))
         identity = next(e["binder"]["id"] for e in tree_helpers._top_entries(document)
                         if e["binder"]["id"].get("unit") == "main"
                         and e["binder"]["id"].get("module") == "Main"
@@ -170,17 +180,18 @@ def _check_receipt(test, jar, source):
                         and e["binder"]["id"].get("ns") == "v")
         test.assertTrue(common._identity(identity), "selected worker identity is incomplete")
         test.assertTrue(all(common._same(identity.get(k), worker[k]) for k in shared.WORKER_KEYS))
+        test.assertTrue(common._same(admission.get("worker"), worker), "admission worker must equal selected plan worker")
         entries = [e for e in tree_helpers._top_entries(document)
                    if all(common._same(e["binder"]["id"].get(k), worker[k]) for k in shared.WORKER_KEYS)]
         test.assertEqual(len(entries), 1, "selected full worker identity must be unique")
         rhs = entries[0]["rhs"]
         formal = rhs["args"][0]
-        test.assertEqual(formal["reps"], ["word"])
+        test.assertTrue(common._same(formal["reps"], ["word"]))
         test.assertTrue(common._ordinal(formal["id"].get("ord")))
-        test.assertEqual(rhs["type_reps"], ["word"])
-        test.assertEqual(rhs["body"]["result_reps"], ["word"])
-        test.assertEqual(rhs["body"]["op"], {"k": "primop", "name": "clz16#"})
-        test.assertEqual(rhs["body"]["args"], [{"var": formal["id"]}])
+        test.assertTrue(common._same(rhs["type_reps"], ["word"]))
+        test.assertTrue(common._same(rhs["body"]["result_reps"], ["word"]))
+        test.assertTrue(common._same(rhs["body"]["op"], {"k": "primop", "name": "clz16#"}))
+        test.assertTrue(common._same(rhs["body"]["args"], [{"var": formal["id"]}]))
         test.assertEqual(rhs["free"], [])
         test.assertEqual(rhs["update"], "reentrant")
         test.assertIn(rhs["ccs"], ("current", "dont-care"))
@@ -194,6 +205,8 @@ def _check_receipt(test, jar, source):
         test.assertEqual(set(method), {"owner", "name"})
         test.assertEqual(method["owner"], "hs/main/Main")
         test.assertRegex(method["name"], r"^b(?:0|[1-9][0-9]*)$")
+        test.assertLessEqual(len(method["name"]), 11)
+        test.assertLessEqual(int(method["name"][1:]), 2147483647)
         emitted = receipt.get("emitted_class")
         test.assertEqual(emitted, method["owner"] + ".class")
         link_path = method["owner"] + ".link.json"
@@ -202,19 +215,24 @@ def _check_receipt(test, jar, source):
         class_bytes = archive.read(emitted)
         test.assertTrue(class_bytes.startswith(b"\xca\xfe\xba\xbe"))
         test.assertEqual(receipt.get("class_sha256"), _sha(class_bytes))
-        link = json.loads(archive.read(link_path))
+        link = common._json(archive.read(link_path))
         test.assertEqual((link.get("format"), link.get("version"), link.get("rts_abi")),
                          ("ghc-jvm-link", 2, "ghc-jvm-rts-0.4-draft"))
+        test.assertIs(type(link.get("version")), int)
         test.assertEqual((link.get("unit"), link.get("module"), link.get("class")),
                          ("main", "Main", method["owner"]))
         selected = [b for b in link.get("bindings", []) if isinstance(b, dict)
                     and all(common._same(b.get("id", {}).get(k), worker[k]) for k in shared.WORKER_KEYS)]
         test.assertEqual(len(selected), 1)
-        test.assertEqual(selected[0].get("id"), identity)
+        test.assertTrue(common._same(selected[0].get("id"), identity))
         test.assertEqual(selected[0].get("kind"), "function")
+        test.assertNotIn("refusal", selected[0])
+        test.assertIs(type(selected[0].get("arity")), int)
         test.assertEqual(selected[0].get("arity"), 1)
-        test.assertEqual(selected[0].get("arg_reps"), ["word"])
-        test.assertEqual(selected[0].get("result_reps"), ["word"])
+        test.assertTrue(common._same(selected[0].get("arg_reps"), ["word"]))
+        test.assertTrue(common._same(selected[0].get("result_reps"), ["word"]))
+        test.assertTrue(common._ordinal(selected[0].get("label")))
+        test.assertLessEqual(selected[0]["label"], 2147483647)
         test.assertEqual("b" + str(selected[0].get("label")), method["name"])
         entry = tree_helpers._check_entry(test, archive, names, document)
         common._require_reachable(test, document, identity)
@@ -268,8 +286,12 @@ def _run_case(test):
         "native_cli": cli, "java": java, "jdk_record": jdk_record, "jdk_release": release,
         "test": Path(__file__),
         "generic_helper": Path(common.__file__), "tree_helper": Path(tree_helpers.__file__),
-        "canonical_helper": Path(canonical.__file__), "sandbox_helper": Path(jvm_sandbox.__file__),
+        "canonical_helper": Path(canonical.__file__), "signed_helper": Path(shared.__file__),
+        "demo_helper": Path(demo.__file__), "plan_helper": Path(plan_mvp.__file__),
+        "sandbox_helper": Path(jvm_sandbox.__file__),
         "procgroup_helper": ROOT / "scripts/procgroup.py", "env_helper": ROOT / "scripts/agent_env.py",
+        "cpu_shell": Path("/bin/sh"), "sandbox_exec": Path(jvm_sandbox.SANDBOX_EXEC),
+        "probe_sleep": Path("/bin/sleep"),
     }.items()}
     commands = {
         "native_compile": [str(PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)],
@@ -339,7 +361,8 @@ class NativeWordClz16Pipeline(unittest.TestCase):
 class WordClz16EvidenceChecks(unittest.TestCase):
     source = b"synthetic receipt source; never native evidence\n"
 
-    def _archive(self, *, plan_change=None, document_change=None, entry_change=None, receipt_change=None):
+    def _archive(self, *, plan_change=None, document_change=None, entry_change=None,
+                 receipt_change=None, link_bytes=None):
         document = tree_helpers._sample_document()
         raw = document["bindings"][0]["binds"][0]
         identity = raw["binder"]["id"]
@@ -386,7 +409,7 @@ class WordClz16EvidenceChecks(unittest.TestCase):
             entry_change(entry)
         values = {PLAN_PATH: plan_bytes, RECEIPT_PATH: canonical.render(receipt), DOC_PATH: doc_bytes,
                   method["owner"] + ".class": class_bytes,
-                  method["owner"] + ".link.json": json.dumps(link).encode(),
+                  method["owner"] + ".link.json": link_bytes if link_bytes is not None else json.dumps(link).encode(),
                   tree_helpers.ENTRY_PATH: canonical.render(entry),
                   "ghcjvm/rts/JarMain.class": b"synthetic launcher",
                   "META-INF/MANIFEST.MF": b"Manifest-Version: 1.0\r\nMain-Class: ghcjvm.rts.JarMain\r\n\r\n"}
@@ -421,6 +444,9 @@ class WordClz16EvidenceChecks(unittest.TestCase):
             lambda p: p["code"][5].update(value="65536"),
             lambda p: p["slots"][1].update(start=6),
             lambda p: p["worker"].update(name="notRawClz16"),
+            lambda p: p["admission"]["worker"].update(name="notRawClz16"),
+            lambda p: p.update(plan_schema=True),
+            lambda p: p["code"][3].update(value=False),
             lambda p: p["method"].update(name="b07"),
         ]
         for mutate in mutations:
@@ -433,6 +459,15 @@ class WordClz16EvidenceChecks(unittest.TestCase):
         with self.assertRaises(AssertionError):
             _check_receipt(self, self._archive(document_change=lambda doc:
                 doc["bindings"][0]["binds"][0]["rhs"]["body"]["args"][0]["var"].update(ord=1)), self.source)
+        for mutate in (lambda doc: doc.update(format="other"), lambda doc: doc.update(version="2.1"),
+                       lambda doc: doc["module"].update(name="Other")):
+            with self.assertRaises(AssertionError):
+                _check_receipt(self, self._archive(document_change=mutate), self.source)
+        with self.assertRaises((AssertionError, ValueError)):
+            _check_receipt(self, self._archive(receipt_change=lambda receipt:
+                receipt.update(plan_receipt_schema=True)), self.source)
+        with self.assertRaises(ValueError):
+            _check_receipt(self, self._archive(link_bytes=b'{"format":"ghc-jvm-link","format":"mutant"}'), self.source)
 
     def test_exact_plan_and_mutations(self):
         code = _expected_code()
