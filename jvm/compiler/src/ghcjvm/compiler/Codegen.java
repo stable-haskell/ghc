@@ -363,6 +363,7 @@ final class Codegen {
   private final WorkerBridge.Sub workerSub;
   private final PlanBridge.Selected planSel;
   private final PlanCollectionBridge.Selected collectionSel;
+  private final FrameBridge.Selected frameSel;
   private final Map<PlanBridge.Selected, Ident> usedCollection = new LinkedHashMap<>();
   private final Set<PlanBridge.Selected> replayedCollection = new LinkedHashSet<>();
   /** The substitution actually emitted (at most one per module). */
@@ -457,12 +458,19 @@ final class Codegen {
   Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
       WorkerBridge.Sub workerSub, PlanBridge.Selected planSel,
       PlanCollectionBridge.Selected collectionSel) {
+    this(admission, doc, verdicts, workerSub, planSel, collectionSel, null);
+  }
+
+  Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
+      WorkerBridge.Sub workerSub, PlanBridge.Selected planSel,
+      PlanCollectionBridge.Selected collectionSel, FrameBridge.Selected frameSel) {
     this.admission = admission;
     this.doc = doc;
     this.verdicts = verdicts;
     this.workerSub = workerSub;
     this.planSel = planSel;
     this.collectionSel = collectionSel;
+    this.frameSel = frameSel;
     this.className = classNameOf(doc.unit(), doc.module());
     this.thisClass = ClassDesc.ofInternalName(className);
   }
@@ -600,7 +608,10 @@ final class Codegen {
     if (workerSub != null && planSel != null) {
       throw new Failure("one substitution lane per module: worker and plan sidecars both present");
     }
-    if (collectionSel != null && (workerSub != null || planSel != null)) {
+    if (frameSel != null && (workerSub != null || planSel != null)) {
+      throw new Failure("one substitution lane per module: frame and another sidecar both present");
+    }
+    if (collectionSel != null && (workerSub != null || planSel != null || frameSel != null)) {
       throw new Failure("one substitution lane per module: collection and another sidecar both present");
     }
     // Entry labels first, so calls between functions resolve in any order.
@@ -633,6 +644,11 @@ final class Codegen {
           if (v.refusal() == null && b.rhs() instanceof Closure cl) {
             if (planSel != null && PlanBridge.matches(planSel, b.binder().id())) {
               entryPlan(b.binder().id(), cl);
+              continue;
+            }
+            if (frameSel != null && FrameBridge.matches(frameSel, b.binder().id())) {
+              entryFrame(b.binder().id(), cl,
+                  new String(frameSel.frameBytes(), StandardCharsets.UTF_8));
               continue;
             }
             PlanBridge.Selected member = PlanCollectionBridge.memberFor(collectionSel, b.binder().id());

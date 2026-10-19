@@ -207,5 +207,76 @@ class ReceiptSchema(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
 
+class RouteSelectionWired(unittest.TestCase):
+    BRIDGE = ROOT / "jvm/compiler/src/ghcjvm/compiler/FrameBridge.java"
+    MAIN = ROOT / "jvm/compiler/src/ghcjvm/compiler/Main.java"
+    PLAN_AUTO = ROOT / "native-hs/plan-auto/NativePlanAuto.hs"
+    SOURCE_TO_JAR = ROOT / "native-hs/native-driver/SourceToJar.hs"
+    MAKEFILE = ROOT / "Makefile"
+
+    def test_frame_bridge_selection(self) -> None:
+        bridge = self.BRIDGE.read_text()
+        self.assertIn(
+            'FRAME_PATH = "META-INF/ghcjvm/non-tail-frame-plan.json"', bridge
+        )
+        self.assertIn(
+            'FRAME_RECEIPT_PATH = "META-INF/ghcjvm/non-tail-frame-plan-receipt.json"',
+            bridge,
+        )
+        self.assertIn(' + ".frame.json"', bridge)
+        self.assertIn("PlanFrame111.decode(", bridge)
+        self.assertIn("PlanFrame111.verify(pair)", bridge)
+        self.assertIn("doc hash mismatch (stale sidecar)", bridge)
+        self.assertIn("requireOneBinding(docBytes,", bridge)
+        self.assertIn("public static boolean matches(Selected sel,", bridge)
+
+    def test_codegen_dispatches_frame_lane(self) -> None:
+        codegen = CODEGEN.read_text()
+        self.assertIn("FrameBridge.matches(frameSel,", codegen)
+        self.assertIn("entryFrame(b.binder().id(), cl,", codegen)
+        self.assertIn("frameSel.frameBytes()", codegen)
+        self.assertIn("frame and another sidecar both present", codegen)
+        self.assertIn("collection and another sidecar both present", codegen)
+        self.assertIn("FrameBridge.Selected frameSel", codegen)
+
+    def test_main_embeds_frame_receipt(self) -> None:
+        main = self.MAIN.read_text()
+        self.assertIn("FrameBridge.select(docPath, docBytes)", main)
+        self.assertIn("cg.frameReceipt(cls)", main)
+        self.assertIn("FrameBridge.FRAME_RECEIPT_PATH", main)
+        self.assertIn("FrameBridge.FRAME_PATH", main)
+        self.assertIn("frameSel.frameBytes()", main)
+        self.assertIn("frame receipt without a frame selection", main)
+        self.assertIn("but no substitution was emitted", main)
+        self.assertIn("(frameReceipt == null ? 0 : 1)", main)
+
+    def test_haskell_frame_decision(self) -> None:
+        auto = self.PLAN_AUTO.read_text()
+        self.assertIn("FrameDecision", auto)
+        self.assertIn("FrameSelected WorkerIdent String", auto)
+        self.assertIn("decideFrameDoc ::", auto)
+        self.assertIn("attemptFrameSidecar ::", auto)
+        self.assertIn("projectIntNonTailCallFrameSidecar", auto)
+        self.assertIn("decodeNonTailCallPlan", auto)
+        self.assertIn("[OutsideNativeIR] -> FrameSelected", auto)
+
+    def test_haskell_frame_production_flow(self) -> None:
+        source = self.SOURCE_TO_JAR.read_text()
+        self.assertIn("SelectedFrame WorkerIdent String", source)
+        self.assertIn("frameSidecarFor :: FilePath -> FilePath", source)
+        self.assertIn('++ ".frame.json"', source)
+        self.assertIn("writeFrameSidecar :: FilePath -> String", source)
+        self.assertIn("single-plan and frame sidecars cannot coexist", source)
+        self.assertIn("collection and frame sidecars cannot coexist", source)
+        self.assertIn("Auto.FrameSelected worker sidecar", source)
+        self.assertIn("automatic frame selection refused", source)
+        self.assertIn("frame lane conflicts with the selected lane", source)
+
+    def test_make_closures_reach_frame_modules(self) -> None:
+        make = self.MAKEFILE.read_text()
+        self.assertIn("-inative-hs/plan-int-nontail-frame", make)
+        self.assertIn("-inative-hs/plan-int-nontail-call", make)
+
+
 if __name__ == "__main__":
     unittest.main()
