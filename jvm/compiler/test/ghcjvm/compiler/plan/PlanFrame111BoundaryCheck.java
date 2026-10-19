@@ -352,7 +352,22 @@ public final class PlanFrame111BoundaryCheck {
     Info[] infos = (Info[]) infosField.get(owner);
     Code ownerCode = (Code) owner;
     infos[9] = Info.blockWithFormal(ownerCode, 9, Abi.FUNCTION, "callee", 1, 0, 1, 0, 0);
-    infos[3] = Info.blockWithFormal(ownerCode, 3, Abi.FUNCTION, "resume", 0, 0, 0, 0, 0);
+    // The pushed resume Info is built FROM the supplied Haskell-owned
+    // resume descriptor (RETURN_POINT, arity 1, incoming W1/R0, saved
+    // W1/R0) -- never a zero-arity FUNCTION placeholder.
+    PlanFrame111.InfoDescriptor resume = pair.resumeInfo();
+    check("supplied resume descriptor is RETURN_POINT arity 1",
+        "RETURN_POINT".equals(resume.kind()) && resume.arity() == 1);
+    check("supplied resume descriptor carries W1/R0 lanes and W1/R0 slots",
+        resume.words() == 1 && resume.refs() == 0
+            && resume.savedWords() == 1 && resume.savedRefs() == 0);
+    infos[3] = Info.blockWithFormal(ownerCode, 3, Abi.RETURN_POINT, "resume",
+        resume.words(), resume.refs(), resume.arity(),
+        resume.savedWords(), resume.savedRefs());
+    check("synthetic resume Info pins kind/arity/lanes/slots",
+        infos[3].kind == Abi.RETURN_POINT && infos[3].formalArity == 1
+            && infos[3].wordArgs == 1 && infos[3].refArgs == 0
+            && infos[3].wordSlots == 1 && infos[3].refSlots == 0);
     Fiber capped = new Fiber(1024, 1, false);
     capped.w[0] = 5;
     capped.w[1] = 7;
@@ -391,7 +406,21 @@ public final class PlanFrame111BoundaryCheck {
     Info[] infos = (Info[]) infosField.get(owner);
     Code ownerCode = (Code) owner;
     infos[9] = Info.blockWithFormal(ownerCode, 9, Abi.FUNCTION, "callee", 1, 0, 1, 0, 0);
-    infos[3] = Info.blockWithFormal(ownerCode, 3, Abi.FUNCTION, "resume", 0, 0, 0, 0, 0);
+    // Same supplied-descriptor provenance as the failure path: the pushed
+    // resume Info mirrors pair.resumeInfo(), never a FUNCTION placeholder.
+    PlanFrame111.InfoDescriptor resume = pair.resumeInfo();
+    check("success supplied resume descriptor is RETURN_POINT arity 1",
+        "RETURN_POINT".equals(resume.kind()) && resume.arity() == 1);
+    check("success supplied resume descriptor carries W1/R0 lanes and W1/R0 slots",
+        resume.words() == 1 && resume.refs() == 0
+            && resume.savedWords() == 1 && resume.savedRefs() == 0);
+    infos[3] = Info.blockWithFormal(ownerCode, 3, Abi.RETURN_POINT, "resume",
+        resume.words(), resume.refs(), resume.arity(),
+        resume.savedWords(), resume.savedRefs());
+    check("success synthetic resume Info pins kind/arity/lanes/slots",
+        infos[3].kind == Abi.RETURN_POINT && infos[3].formalArity == 1
+            && infos[3].wordArgs == 1 && infos[3].refArgs == 0
+            && infos[3].wordSlots == 1 && infos[3].refSlots == 0);
     Fiber fiber = new Fiber(1024, Abi.DEFAULT_STACK_LIMIT, false);
     fiber.w[0] = 5;
     fiber.w[1] = 7;
