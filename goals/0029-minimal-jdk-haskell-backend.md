@@ -1251,6 +1251,37 @@ new owned outputs, same 120 / CPU60 / 240 incl 60 / query5 /
 owned clean-env guest profile / fresh admission. Root
 executes; no GHC/JVM by Muse/children yet.
 
+Current-source strict batch RESULT — all THREE builds PASS in
+one serial Make (141 CLI + 138 verifier + 12 batch stages,
+101.389961584s, peak 699547648B, max 8 proc, no STOP); native
+binary SHA 82c62e0f5c577195252e302ea2dfc3c0be2955d074eb375e1f4f11d1f32bcfb4.
+Ledger now 253.43527379166335 charged / 166.56472620833665
+remain of 420 — no more GHC needed for the current
+candidate. Install first attempt RED 0.326s on test-x of the
+frozen supervisor (host 755/X_OK/hash e403 unchanged; same-cwd
+shell test-x rc1 vs exact supervisor process-exec literal rc0 —
+fixture, not product/oracle); continuation c44h3hve reused all
+3 binary hashes with no GHC: install PASS 0.178448875s,
+verifier/pair 18/18 PASS 0.30298s, batch binding 9/9 PASS
+0.17546s, empty err. Terminal 6d7323b8 CLEAN 05:16:12Z (5
+IDs / 5 groups, 5783 stable, queries closed 0 failed). Owned
+prefix .../jvm-ghc-native-batch-install-corrected-20261019-c44h3hve/build/installed
+(656 receipt
+e936660793245fc5011ddb1c3b1efed594f9447c78a5b67b708d7ea55b23ad98);
+original RZM untouched. Strict+integrity+install ONLY — not
+runtime or perf.
+Current-default Hello cohort ACTIVE Root26567
+(.../jvm-ghc-current-batch-default-hello-20261019-6ygk1are):
+3654 inputs, 11-file exact acceptance closure, 656 prefix
+verified, candidate 5783 post-rehashed. Installed native
+Main.hs with NO --timings to fresh Main.jar to copied-only
+Java25 -jar; CPU60/compile300/390 leg/600 incl 90/query5
+actual deadline/caps/fresh admission; no rebuild. Required
+unqualified default path, not cached Hello; two-launch
+125779 PASS carried separately. Default wall alone is not a
+phase finding; speedup UNMEASURED until the separate timers
+comparison.
+
 ONE named current-source assembled strict cohort (for Root
 preparation AFTER the source fixes below; do NOT execute from
 this record): strict GHC0 `native-jar-build` of the current
