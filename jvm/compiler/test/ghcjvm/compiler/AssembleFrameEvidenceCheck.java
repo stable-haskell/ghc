@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -10,6 +11,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.zip.CRC32;
 
 /**
  * Contract checks for {@link AssembleExecutable} frame-evidence extraction:
@@ -104,12 +106,20 @@ final class AssembleFrameEvidenceCheck {
       byte[] first = "frame-first".getBytes(StandardCharsets.UTF_8);
       byte[] second = "frame-second".getBytes(StandardCharsets.UTF_8);
       Path dup = work.resolve("dup.jar");
-      try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(dup))) {
-        writeEntry(out, "com/example/Foo.class", classBytes);
-        writeEntry(out, FrameBridge.FRAME_PATH, first);
-        writeEntry(out, FrameBridge.FRAME_PATH, second);
-        writeEntry(out, FrameBridge.FRAME_RECEIPT_PATH, receiptBytes);
-      }
+      // Truthful duplicate-name ZIP: JarOutputStream.putNextEntry rejects a
+      // second entry with the same name (ZipException) during fixture setup,
+      // before the real extraction path runs. The raw STORED writer below
+      // emits both same-name locals plus central-directory records instead,
+      // so extraction actually observes the duplicate.
+      writeRawZip(
+          dup,
+          new String[] {
+            "com/example/Foo.class",
+            FrameBridge.FRAME_PATH,
+            FrameBridge.FRAME_PATH,
+            FrameBridge.FRAME_RECEIPT_PATH
+          },
+          new byte[][] {classBytes, first, second, receiptBytes});
       Path dupStage = work.resolve("stage-dup");
       Files.createDirectories(dupStage);
       boolean dupThrew = false;
@@ -157,6 +167,86 @@ final class AssembleFrameEvidenceCheck {
     out.putNextEntry(new JarEntry(name));
     out.write(bytes);
     out.closeEntry();
+  }
+
+  /**
+   * Test-only raw ZIP writer (STORED, no compression) that permits the same
+   * entry name twice: hand-rolled local headers plus one central-directory
+   * record per payload. Existing behavior is preserved -- the duplicate check
+   * below still accepts either a refusal or exactly one intact payload.
+   */
+  private static void writeRawZip(Path jar, String[] names, byte[][] payloads)
+      throws IOException {
+    if (names.length != payloads.length) {
+      throw new IllegalArgumentException("names/payloads length mismatch");
+    }
+    ByteArrayOutputStream zip = new ByteArrayOutputStream();
+    long[] offset = new long[names.length];
+    long[] crc = new long[names.length];
+    byte[][] nameBytes = new byte[names.length][];
+    for (int i = 0; i < names.length; i++) {
+      nameBytes[i] = names[i].getBytes(StandardCharsets.UTF_8);
+      CRC32 c = new CRC32();
+      c.update(payloads[i]);
+      crc[i] = c.getValue();
+      offset[i] = zip.size();
+      leInt(zip, 0x04034b50L); // local file header signature
+      leShort(zip, 20); // version needed
+      leShort(zip, 0); // flags
+      leShort(zip, 0); // method STORED
+      leShort(zip, 0); // mod time
+      leShort(zip, 0x21); // mod date (1980-01-01)
+      leInt(zip, crc[i]);
+      leInt(zip, payloads[i].length);
+      leInt(zip, payloads[i].length);
+      leShort(zip, nameBytes[i].length);
+      leShort(zip, 0); // extra length
+      zip.write(nameBytes[i], 0, nameBytes[i].length);
+      zip.write(payloads[i], 0, payloads[i].length);
+    }
+    long centralStart = zip.size();
+    for (int i = 0; i < names.length; i++) {
+      leInt(zip, 0x02014b50L); // central directory signature
+      leShort(zip, 20); // version made by
+      leShort(zip, 20); // version needed
+      leShort(zip, 0); // flags
+      leShort(zip, 0); // method STORED
+      leShort(zip, 0); // mod time
+      leShort(zip, 0x21); // mod date
+      leInt(zip, crc[i]);
+      leInt(zip, payloads[i].length);
+      leInt(zip, payloads[i].length);
+      leShort(zip, nameBytes[i].length);
+      leShort(zip, 0); // extra length
+      leShort(zip, 0); // comment length
+      leShort(zip, 0); // disk number
+      leShort(zip, 0); // internal attributes
+      leInt(zip, 0); // external attributes
+      leInt(zip, offset[i]);
+      zip.write(nameBytes[i], 0, nameBytes[i].length);
+    }
+    long centralSize = zip.size() - centralStart;
+    leInt(zip, 0x06054b50L); // end of central directory
+    leShort(zip, 0); // disk number
+    leShort(zip, 0); // central-directory start disk
+    leShort(zip, names.length); // entries on this disk
+    leShort(zip, names.length); // total entries
+    leInt(zip, centralSize);
+    leInt(zip, centralStart);
+    leShort(zip, 0); // comment length
+    Files.write(jar, zip.toByteArray());
+  }
+
+  private static void leInt(ByteArrayOutputStream out, long v) {
+    out.write((int) (v & 0xFF));
+    out.write((int) ((v >>> 8) & 0xFF));
+    out.write((int) ((v >>> 16) & 0xFF));
+    out.write((int) ((v >>> 24) & 0xFF));
+  }
+
+  private static void leShort(ByteArrayOutputStream out, int v) {
+    out.write(v & 0xFF);
+    out.write((v >>> 8) & 0xFF);
   }
 
   private static void deleteTree(Path root) throws Exception {

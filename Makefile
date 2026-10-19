@@ -2694,23 +2694,26 @@ plan-tailcall-check: ## Run PlanTailCallCheck v1.5 tail-call controls over the c
 	@$(MAKE) --no-print-directory compiler-test-build
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanTailCallCheck
 
-# Frame evidence checks (Goal 0029 v1.11): compile the four real Java frame
-# checks with the existing fast driver and run each main ONCE, serial, over
-# the real selection/extraction/boundary/consumer paths: FrameBridgeCheck
-# (bounded selection), AssembleFrameEvidenceCheck (real extractProgram),
-# PlanFrame111BoundaryCheck (pair fixture), PlanFrame111EntryConsumerCheck
-# (entry consumer). No new framework and no whole-CompilerAbiCheck
-# prerequisite before the actual source-JAR run. Heavy Java: Root owns the
-# SINGLE assembled new-Java/nativeCLI/install/source-native/JAR run under an
-# owned lease, never concurrent with another heavy job. Actual runs UNRUN
-# until then.
+# Frame evidence checks (Goal 0029 v1.11): compile ONLY the compiler-test
+# module once via the existing compiler-test-build-fast driver (which fails
+# loud unless already-built rts/compiler classes are present -- Root runs
+# compiler-build-fast first in the same batch) and run each real main ONCE,
+# serial, over the real selection/extraction/boundary/consumer paths:
+# FrameBridgeCheck (bounded selection), AssembleFrameEvidenceCheck (real
+# extractProgram), PlanFrame111BoundaryCheck (pair fixture),
+# PlanFrame111EntryConsumerCheck (entry consumer). No core RTS/validator
+# rebuild here, no new framework, no whole-CompilerAbiCheck prerequisite.
+# Every java run carries explicit -Xmx256m -XX:ActiveProcessorCount=4 bounds.
+# Heavy Java: Root owns the SINGLE assembled
+# new-Java/nativeCLI/install/source-native/JAR run under an owned lease,
+# never concurrent with another heavy job. Actual runs UNRUN until then.
 .PHONY: frame-evidence-checks
-frame-evidence-checks: ## FrameBridgeCheck + AssembleFrameEvidenceCheck + PlanFrame111BoundaryCheck + PlanFrame111EntryConsumerCheck (existing fast-driver build; heavy, run batched under owned lease)
-	@$(MAKE) --no-print-directory rts-build-fast validator-build-fast compiler-build-fast compiler-test-build-fast
-	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.FrameBridgeCheck
-	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.AssembleFrameEvidenceCheck
-	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111BoundaryCheck
-	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111EntryConsumerCheck
+frame-evidence-checks: compiler-test-build-fast ## FrameBridgeCheck + AssembleFrameEvidenceCheck + PlanFrame111BoundaryCheck + PlanFrame111EntryConsumerCheck (existing fast-driver build; heavy, run batched under owned lease)
+	@test -d "$(BUILD_ROOT)/jvm/rts" -a -d "$(BUILD_ROOT)/jvm/compiler" -a -d "$(BUILD_ROOT)/jvm/compiler-test" || (echo "frame-evidence-checks: missing built classes under $(BUILD_ROOT)/jvm (need rts, compiler, compiler-test); run make compiler-build-fast first" >&2; exit 2)
+	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.FrameBridgeCheck
+	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.AssembleFrameEvidenceCheck
+	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111BoundaryCheck
+	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111EntryConsumerCheck
 
 jstg-build: ## JSTG validator is pure Python; nothing to build
 	@true
