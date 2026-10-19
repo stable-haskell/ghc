@@ -744,6 +744,31 @@ credential-sanitized. Remote supervision, deadlines and owned cleanup must
 remain effective if the SSH connection is lost; do not leave unbounded work.
 Refresh ownership, leases, host resources and cleanup for actual execution.
 
+Narrow local exception (no acceptance weakened, no cap increased, no retry
+of anything RED): permit EXACTLY ONE first-local run of
+`native-int-join-check-build` plus the `int-join-check` 868-core binary
+ONLY, on the fixed committed 11-module/179814-byte source cohort, using
+the already-declared flake host GHC0 `fddf91` 9.8.4 via explicit
+`PINNED_GHC`, with fresh owned outputs and no cache or old-artifact
+qualification inheritance. Matching 9.14 frontend/oracle, base 4.22,
+Java 25, and all protected expectations stay unchanged; this covers no
+Route16/Auto/CLI/fresh-source capture/native oracle/JAR, no old
+Int/Word retry, and no transport/fetch. The same existing guards apply
+as actually enforced: 600s total/90s cleanup reserve, 420s per compile
+phase, CPU 60s, 4GiB observed RSS, 24 procs, 32MiB logs, 120s no-output,
+one Make job, at most four cores; check-binary runtime 30s wall/CPU60
+with heap 384MiB -N1; full 2s census + 1s cleanup with unknown-STOP;
+one heavy globally; all host hardcaps. Root may narrow its own
+self-imposed local hold ONLY for this cohort after new fresh
+host/swap/disk/ownership/FREE-CAS admission; successful 97s Nix census
+samples are NOT future stability or admission proof, and all earlier
+REDs stay immutable. ANY failure stops for investigation with no
+automatic retry. Root freezes the snapshot/controller and reviews the
+complete changed delta plus bindings before GO. Rationale: the minimum
+11 base-only modules need no JDK/provisioning, the local pinned host is
+already available, and the user prefers local. Uses the existing Make
+targets and guards; no new framework, goal, or approval packet.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
