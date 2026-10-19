@@ -18,9 +18,11 @@ import java.util.Set;
  * <p>One worker payload owns TWO Haskell-planned bodies (entry plus the
  * symbolic {@code return_point} resume), carried as one {@code
  * non-tail-call-frame-v1} wrapper holding two canonical plan objects
- * ({@code entry} plus {@code resume}, keys sorted). This class decodes
- * the wrapper (wire shape only), verifies every frozen contract rule,
- * and replays both checked bodies to Class-File API calls.
+ * plus the two Haskell-owned Info descriptors ({@code entry}, {@code
+ * entry_info}, {@code kind}, {@code resume}, {@code resume_info}, keys
+ * sorted). This class decodes the wrapper (wire shape only), verifies
+ * every frozen contract rule, and replays both checked bodies to
+ * Class-File API calls.
  *
  * <p>Shape note: the pair bodies are NOT {@link Plan.PlanData}. The
  * parent-owned {@link Plan}, {@link PlanDecode}, {@link PlanVerify},
@@ -116,13 +118,43 @@ public final class PlanFrame111 {
   }
 
   /** The two checked halves of one non-tail-call frame payload. */
-  public record FramePair(Body entry, Body resume) {
+  public record FramePair(
+      Body entry, InfoDescriptor entryInfo, Body resume, InfoDescriptor resumeInfo) {
     /** Compact constructor canonicalizing null rejection. */
     public FramePair {
       Objects.requireNonNull(entry, "frame.entry");
+      Objects.requireNonNull(entryInfo, "frame.entry_info");
       Objects.requireNonNull(resume, "frame.resume");
+      Objects.requireNonNull(resumeInfo, "frame.resume_info");
     }
   }
+
+  /**
+   * Haskell-owned Info descriptor (Goal29 v1.11 amendment-1): the exact
+   * RTS {@code Info} the replay consumer must build for each planned
+   * body, attested by the producer and bound here -- never inferred
+   * from roles, op shapes, or the {@code (Fiber)I} block-method
+   * descriptor (that text is the block method signature, not Info
+   * metadata). {@code words}/{@code refs} are the incoming lane counts,
+   * {@code savedWords}/{@code savedRefs} the frame slots the return
+   * point preserves, excluding the Info itself. The extra return-Info
+   * reference stays accounted by the frozen {@code reserve} request.
+   */
+  public record InfoDescriptor(
+      String kind, int arity, int words, int refs, int savedWords, int savedRefs) {
+    /** Compact constructor canonicalizing null rejection. */
+    public InfoDescriptor {
+      Objects.requireNonNull(kind, "info.kind");
+    }
+  }
+
+  /** Frozen entry descriptor: FUNCTION, arity 2, incoming W2/R0. */
+  public static final InfoDescriptor ENTRY_INFO =
+      new InfoDescriptor("FUNCTION", 2, 2, 0, 0, 0);
+
+  /** Frozen resume descriptor: RETURN_POINT, arity 1, incoming W1/R0, saved W1/R0. */
+  public static final InfoDescriptor RESUME_INFO =
+      new InfoDescriptor("RETURN_POINT", 1, 1, 0, 1, 0);
 
   /** Closed v1.11 code grammar: the frozen shared ops plus 8 frame ops. */
   public sealed interface FrameOp
@@ -231,7 +263,9 @@ public final class PlanFrame111 {
   // ---- decode (wire shape only; every contract rule lives in verify) ----
 
   private static final Set<String> WRAPPER_KEYS =
-      Set.of("entry", "kind", "resume");
+      Set.of("entry", "entry_info", "kind", "resume", "resume_info");
+  private static final Set<String> INFO_KEYS = Set.of(
+      "arity", "kind", "refs", "saved_refs", "saved_words", "words");
   private static final Set<String> BODY_KEYS = Set.of(
       "admission", "code", "descriptor", "doc_sha256", "limits", "method",
       "plan_schema", "profile", "regions", "reserved", "slots",
@@ -273,8 +307,10 @@ public final class PlanFrame111 {
 
   /**
    * Decodes one frame wrapper document; refuses every wire-shape deviation.
-   * Checks exact wrapper keys ({@code entry}, {@code kind}, {@code
-   * resume}), kind equality, and both halves as canonical plan objects.
+   * Checks exact wrapper keys ({@code entry}, {@code entry_info},
+   * {@code kind}, {@code resume}, {@code resume_info}), kind equality,
+   * both halves as canonical plan objects, and both Haskell-owned Info
+   * descriptors as well-formed records.
    * Contract rules (gates, headers, templates, linkage) are verified by
    * {@link #verify}, not here, except the vocabulary gate: a body
    * carrying frame ops under any other gate refuses at decode, mirroring
@@ -318,10 +354,46 @@ public final class PlanFrame111 {
       throw new PlanRefused("frame kind mismatch");
     }
     Body entry = decodeBody(obj(root.get("entry"), "frame.entry"), "frame.entry");
+    InfoDescriptor entryInfo =
+        infoDescriptor(root.get("entry_info"), "frame.entry_info");
     Body resume = decodeBody(obj(root.get("resume"), "frame.resume"), "frame.resume");
+    InfoDescriptor resumeInfo =
+        infoDescriptor(root.get("resume_info"), "frame.resume_info");
     gateVocabulary(entry, "frame.entry");
     gateVocabulary(resume, "frame.resume");
-    return new FramePair(entry, resume);
+    return new FramePair(entry, entryInfo, resume, resumeInfo);
+  }
+
+  /**
+   * Decodes one Haskell-owned Info descriptor: exact keys, exact kind
+   * text, and every count range-checked (0..64) BEFORE narrowing to
+   * {@code int}, so negative and oversized wire values refuse here
+   * rather than wrapping. The frozen field values are pinned by {@link
+   * #verify}, not here: decode admits any well-formed descriptor and
+   * verification refuses mutation.
+   */
+  private static InfoDescriptor infoDescriptor(Object v, String what) {
+    Map<String, Object> m = obj(v, what);
+    exactKeys(m, INFO_KEYS, what);
+    String kind = str(m.get("kind"), what + ".kind");
+    if (!"FUNCTION".equals(kind) && !"RETURN_POINT".equals(kind)) {
+      throw new PlanRefused(what + ".kind must be `FUNCTION` or `RETURN_POINT`");
+    }
+    return new InfoDescriptor(kind,
+        infoCount(m.get("arity"), what + ".arity"),
+        infoCount(m.get("words"), what + ".words"),
+        infoCount(m.get("refs"), what + ".refs"),
+        infoCount(m.get("saved_words"), what + ".saved_words"),
+        infoCount(m.get("saved_refs"), what + ".saved_refs"));
+  }
+
+  /** One bounded descriptor count: 0..64, range-checked BEFORE narrowing. */
+  private static int infoCount(Object v, String what) {
+    long n = longVal(v, what);
+    if (n < 0 || n > 64) {
+      throw new PlanRefused(what + " out of info descriptor range");
+    }
+    return (int) n;
   }
 
   /**
@@ -373,7 +445,7 @@ public final class PlanFrame111 {
 
   private static Body decodeBody(Map<String, Object> m, String where) {
     exactKeys(m, BODY_KEYS, where);
-    int schema = (int) longVal(m.get("plan_schema"), where + ".plan_schema");
+    int schema = schemaInt(m.get("plan_schema"), where + ".plan_schema");
     Plan.Worker worker =
         worker(obj(m.get("worker"), where + ".worker"), where + ".worker");
     Plan.MethodBind method = method(obj(m.get("method"), where + ".method"));
@@ -664,12 +736,14 @@ public final class PlanFrame111 {
    * Verifies a decoded pair; refuses the payload whole on any violation.
    * Checks the v1.11 gate on both bodies, the shared worker/method/hash/
    * admission headers, the exact scalar bindings, the frozen slot decls,
-   * the declared limits, both frozen body templates op-for-op, the
-   * reserve-(1,1) first-mutation rule, and the pair linkage (exactly one
-   * entry callee binding, zero in resume, the resume reference equal to
-   * the resume lead label, and the full frame-callee binding rules).
-   * Any non-v1.11 gate refuses here, and the frozen {@code PlanVerify}
-   * still refuses v1.11 ops carried anywhere else.
+   * the supplied Info descriptors against their frozen values, the
+   * declared limits against the expanded emission count, both frozen
+   * body templates op-for-op, the reserve-(1,1) first-mutation rule,
+   * and the pair linkage (exactly one entry callee binding, zero in
+   * resume, the resume reference equal to the resume lead label, and
+   * the full frame-callee binding rules). Any non-v1.11 gate refuses
+   * here, and the frozen {@code PlanVerify} still refuses v1.11 ops
+   * carried anywhere else.
    *
    * @param pair the decoded pair to verify
    */
@@ -680,12 +754,29 @@ public final class PlanFrame111 {
     try {
       verifyBody(pair.entry(), true);
       verifyBody(pair.resume(), false);
+      descriptors(pair);
       sharedHeaders(pair);
       linkage(pair);
     } catch (PlanRefused r) {
       throw r;
     } catch (RuntimeException e) {
       throw new PlanRefused("frame verify internal refusal: " + e);
+    }
+  }
+
+  /**
+   * Pins the supplied Haskell-owned descriptors to their frozen
+   * values: any mutation refuses. The consumer builds the RTS {@code
+   * Info} objects from these supplied values, never by inference.
+   */
+  private static void descriptors(FramePair pair) {
+    if (!ENTRY_INFO.equals(pair.entryInfo())) {
+      throw new PlanRefused(
+          "frame entry info differs from frozen FUNCTION arity2/W2/R0");
+    }
+    if (!RESUME_INFO.equals(pair.resumeInfo())) {
+      throw new PlanRefused("frame resume info differs from frozen "
+          + "RETURN_POINT incomingW1/R0 savedW1/R0");
     }
   }
 
@@ -773,6 +864,28 @@ public final class PlanFrame111 {
     }
   }
 
+  /**
+   * Emitted-instruction expansion of one body (charged identically to
+   * the Haskell {@code expandedEmissions}): every op emits exactly
+   * one instruction, except {@code get_callee_info} and {@code
+   * resume_info} (three each: {@code getfield}, {@code ldc}, {@code
+   * aaload}) and {@code pop_info} (two: {@code popR}, {@code pop}).
+   * {@code reserve} emits only the consuming {@code invokevirtual}.
+   * The frozen entry (40 ops) expands to 44, the frozen resume (20
+   * ops) to 21.
+   */
+  static int emissionCount(List<FrameOp> code) {
+    int extra = 0;
+    for (FrameOp op : code) {
+      if (op instanceof GetCalleeInfoOp || op instanceof ResumeInfoOp) {
+        extra += 2;
+      } else if (op instanceof PopInfoOp) {
+        extra += 1;
+      }
+    }
+    return code.size() + extra;
+  }
+
   private static void limits(Body body) {
     Plan.Limits declared = body.limits();
     if (declared.maxSlots() > Plan.LIMIT_MAX_SLOTS
@@ -787,9 +900,14 @@ public final class PlanFrame111 {
     if (occupancy > declared.maxSlots()) {
       throw new PlanRefused("slot occupancy exceeds limits.max_slots");
     }
-    if (body.code().size() > declared.maxInstructions()) {
+    int expanded = emissionCount(body.code());
+    if (expanded > declared.maxInstructions()) {
       throw new PlanRefused(
-          "instruction count exceeds limits.max_instructions");
+          "expanded emission count exceeds limits.max_instructions");
+    }
+    if (expanded > Plan.LIMIT_MAX_INSTRUCTIONS) {
+      throw new PlanRefused(
+          "expanded emission count exceeds the v1 envelope {16, 64, 16}");
     }
     int labels = 0;
     for (FrameOp op : body.code()) {
@@ -1334,14 +1452,16 @@ public final class PlanFrame111 {
       cb.ireturn();
     } else if (op instanceof FramePutNextOp) {
       cb.putfield(CD_FIBER, "next", CD_INFO);
-    } else if (op instanceof ReserveOp reserve) {
+    } else if (op instanceof ReserveOp) {
       // Reserve BEFORE any push/bank/next mutation, mirroring the
       // Codegen.call prologue; the checked template's ifeq/goto pair
       // steers the failure arm, which returns reserveFailed() with no
-      // frame or transfer mutation.
-      cb.aload(1);
-      cb.ldc(Integer.valueOf(reserve.words()));
-      cb.ldc(Integer.valueOf(reserve.refs()));
+      // frame or transfer mutation. The Fiber receiver plus the word
+      // and reference counts are the explicit plan ops before this
+      // one (aload 1, ldc, ldc) and are already on the stack: emit
+      // ONLY the consuming invoke. Pushing them again would leave
+      // garbage under the boolean result and break the maxStack and
+      // label contracts.
       cb.invokevirtual(CD_FIBER, "reserve", MT_RESERVE);
     } else if (op instanceof ReserveFailedOp) {
       cb.invokevirtual(CD_FIBER, "reserveFailed", MT_INT);
@@ -1535,6 +1655,20 @@ public final class PlanFrame111 {
       return n;
     }
     throw new PlanRefused(what + " must be a JSON integer");
+  }
+
+  /**
+   * {@code plan_schema} range-checked BEFORE the narrowing cast, so a
+   * 2^32-scale wire value (e.g. 4294967297, which truncates to 1)
+   * refuses here instead of passing the {@code == 1} check in {@link
+   * #verify}. The exact-value rule itself stays in {@code verify}.
+   */
+  private static int schemaInt(Object v, String what) {
+    long n = longVal(v, what);
+    if (n < 0 || n > Integer.MAX_VALUE) {
+      throw new PlanRefused(what + " out of int range");
+    }
+    return (int) n;
   }
 
   private static int slotInt(Object v, String what) {

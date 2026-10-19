@@ -7,6 +7,12 @@ import ghcjvm.rts.Fiber;
 import ghcjvm.rts.Info;
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.CodeModel;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
@@ -14,17 +20,24 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Focused offline boundary checks for the Goal29 v1.11 non-tail-call frame
  * adapter ({@link PlanFrame111}).
  *
- * <p>Covers the frozen seam only: malformed wrapper documents, non-v1.11
- * gates, reserve requests other than exactly (1,1), missing or duplicated
- * callee bindings, resume-label mismatches, descriptor mismatches, and the
- * reserve-failure replay path (which must return {@code reserveFailed()}
- * with no frame or bank mutation). The valid document below is built inline
- * from the frozen entry/resume templates; no lane fixtures are reused.
+ * <p>Covers the frozen seam only: malformed wrapper documents (including
+ * the legacy 3-key shape and descriptor mutations), non-v1.11 gates,
+ * narrowing wrap-arounds ({@code plan_schema} 4294967297, oversized
+ * counts), reserve requests other than exactly (1,1), missing or
+ * duplicated callee bindings, resume-label mismatches, descriptor
+ * mismatches, declared-limit accounting against the expanded emission
+ * count, real emitted load/constant/maxStack tallies, and both replay
+ * paths executed against a real {@code Fiber} (failure returns {@code
+ * reserveFailed()} with no frame or bank mutation; success pushes one
+ * word and one Info, writes bank w0, sets next, and returns CONTINUE).
+ * The valid document below is built inline from the frozen
+ * entry/resume templates; no lane fixtures are reused.
  */
 public final class PlanFrame111BoundaryCheck {
   private PlanFrame111BoundaryCheck() {}
@@ -101,6 +114,12 @@ public final class PlanFrame111BoundaryCheck {
           + "{\"op\":\"ldc_int\",\"value\":2},{\"op\":\"ireturn\"}";
   private static final String ENTRY_BODY = body(ENTRY_SLOTS, ENTRY_CODE);
   private static final String RESUME_BODY = body(RESUME_SLOTS, RESUME_CODE);
+  private static final String ENTRY_INFO =
+      "{\"arity\":2,\"kind\":\"FUNCTION\",\"refs\":0,\"saved_refs\":0,"
+          + "\"saved_words\":0,\"words\":2}";
+  private static final String RESUME_INFO =
+      "{\"arity\":1,\"kind\":\"RETURN_POINT\",\"refs\":0,\"saved_refs\":0,"
+          + "\"saved_words\":1,\"words\":1}";
   private static final String GOOD = wrap(ENTRY_BODY, RESUME_BODY);
 
   private static String body(String slots, String code) {
@@ -114,6 +133,12 @@ public final class PlanFrame111BoundaryCheck {
   }
 
   private static String wrap(String entry, String resume) {
+    return "{\"entry\":" + entry + ",\"entry_info\":" + ENTRY_INFO
+        + ",\"kind\":\"" + PlanFrame111.KIND + "\",\"resume\":" + resume
+        + ",\"resume_info\":" + RESUME_INFO + "}";
+  }
+
+  private static String wrapBare(String entry, String resume) {
     return "{\"entry\":" + entry + ",\"kind\":\"" + PlanFrame111.KIND
         + "\",\"resume\":" + resume + "}";
   }
@@ -140,6 +165,21 @@ public final class PlanFrame111BoundaryCheck {
   private static boolean decodeRefuses(String json) {
     try {
       PlanFrame111.decode(json);
+      return false;
+    } catch (PlanRefused expected) {
+      return true;
+    }
+  }
+
+  private static boolean decodesButVerifyRefuses(String json) {
+    PlanFrame111.FramePair pair;
+    try {
+      pair = PlanFrame111.decode(json);
+    } catch (PlanRefused unexpected) {
+      return false;
+    }
+    try {
+      PlanFrame111.verify(pair);
       return false;
     } catch (PlanRefused expected) {
       return true;
@@ -229,10 +269,13 @@ public final class PlanFrame111BoundaryCheck {
     }
   }
 
-  private static void reserveFailurePath() throws Exception {
-    PlanFrame111.FramePair pair = PlanFrame111.decode(GOOD);
-    Plan.ResolvedTarget callee =
-        new Plan.ResolvedTarget(entryCallee(pair), "hs/main/Main", 9);
+  /**
+   * Replays the valid pair into real owner/resume classes and returns
+   * the entry owner bytes. Both halves are real emitted bodies (not
+   * template text): the emission counts below pin the J2 fix.
+   */
+  private static byte[] replayBytes(
+      PlanFrame111.FramePair pair, Plan.ResolvedTarget callee) {
     ClassDesc self = ClassDesc.of("hs.main.Main");
     ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
     ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
@@ -240,7 +283,7 @@ public final class PlanFrame111BoundaryCheck {
     ClassDesc infoArray = info.arrayType();
     MethodTypeDesc block = MethodTypeDesc.of(ConstantDescs.CD_int, fiber);
     ClassDesc resumeSelf = ClassDesc.of("frame111.FrameResume");
-    byte[] entryBytes = ClassFile.of().build(self, clb -> {
+    return ClassFile.of().build(self, clb -> {
       clb.withSuperclass(code);
       clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
       clb.withField("infos", infoArray, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
@@ -257,6 +300,50 @@ public final class PlanFrame111BoundaryCheck {
                     PlanFrame111.FRAME_RESUME_LABEL, 3));
           }));
     });
+  }
+
+  /**
+   * Counts real emitted loads and int-constant pushes in one replayed
+   * method: returns {@code [loads, consts]}. The frozen entry emits 10
+   * aload + 2 lload (12 loads) and 8 int-constant pushes (6
+   * {@code ldc_int} plus the {@code get_callee_info} and {@code
+   * resume_info} table indices). Constants count every {@code
+   * ConstantInstruction} (not only {@code LoadConstantInstruction}),
+   * so {@code iconst}/{@code bipush} folding of small ints cannot skew
+   * the tally. Replaying the reserve operands again (the J2 defect)
+   * would read 13 loads and 10 constants.
+   */
+  private static int[] emissionStats(byte[] entryBytes, String method) {
+    int loads = 0;
+    int consts = 0;
+    ClassModel model = ClassFile.of().parse(entryBytes);
+    for (MethodModel m : model.methods()) {
+      if (!m.methodName().stringValue().equals(method)) {
+        continue;
+      }
+      Optional<CodeModel> code = m.code();
+      if (code.isEmpty()) {
+        continue;
+      }
+      for (CodeElement e : code.get().elementStream().toList()) {
+        if (e instanceof LoadInstruction) {
+          loads++;
+        } else if (e instanceof ConstantInstruction) {
+          consts++;
+        }
+      }
+    }
+    return new int[] {loads, consts};
+  }
+
+  private static void reserveFailurePath() throws Exception {
+    PlanFrame111.FramePair pair = PlanFrame111.decode(GOOD);
+    Plan.ResolvedTarget callee =
+        new Plan.ResolvedTarget(entryCallee(pair), "hs/main/Main", 9);
+    byte[] entryBytes = replayBytes(pair, callee);
+    int[] stats = emissionStats(entryBytes, "b7");
+    check("replayed entry emits 12 loads and 8 constants",
+        stats[0] == 12 && stats[1] == 8);
     Class<?> cls = new BytesLoader().define(entryBytes);
     Constructor<?> ctor = cls.getConstructor(Info[].class);
     Object owner = ctor.newInstance((Object) new Info[10]);
@@ -285,6 +372,43 @@ public final class PlanFrame111BoundaryCheck {
     check("failed reserve raises stack overflow", capped.raised != null);
   }
 
+  /**
+   * Success-path execution of the real replayed entry: reserve admits,
+   * saved x is pushed, the bound resume Info is pushed, bank w0 takes
+   * y, next takes the callee Info, and the body returns CONTINUE with
+   * no overflow raised.
+   */
+  private static void reserveSuccessPath() throws Exception {
+    PlanFrame111.FramePair pair = PlanFrame111.decode(GOOD);
+    Plan.ResolvedTarget callee =
+        new Plan.ResolvedTarget(entryCallee(pair), "hs/main/Main", 9);
+    byte[] entryBytes = replayBytes(pair, callee);
+    Class<?> cls = new BytesLoader().define(entryBytes);
+    Constructor<?> ctor = cls.getConstructor(Info[].class);
+    Object owner = ctor.newInstance((Object) new Info[10]);
+    Field infosField = cls.getDeclaredField("infos");
+    infosField.setAccessible(true);
+    Info[] infos = (Info[]) infosField.get(owner);
+    Code ownerCode = (Code) owner;
+    infos[9] = Info.blockWithFormal(ownerCode, 9, Abi.FUNCTION, "callee", 1, 0, 1, 0, 0);
+    infos[3] = Info.blockWithFormal(ownerCode, 3, Abi.FUNCTION, "resume", 0, 0, 0, 0, 0);
+    Fiber fiber = new Fiber(1024, Abi.DEFAULT_STACK_LIMIT, false);
+    fiber.w[0] = 5;
+    fiber.w[1] = 7;
+    int wordsBefore = fiber.stackDepthWords();
+    int refsBefore = fiber.stackDepthRefs();
+    Method b7 = cls.getDeclaredMethod("b7", Fiber.class);
+    b7.setAccessible(true);
+    Object result = b7.invoke(owner, fiber);
+    check("reserve success returns CONTINUE", result.equals(Abi.CONTINUE));
+    check("reserve success sets next to the callee Info", fiber.next == infos[9]);
+    check("reserve success writes bank w0 with y", fiber.w[0] == 7);
+    check("reserve success pushes one word and one Info",
+        fiber.stackDepthWords() == wordsBefore + 1
+            && fiber.stackDepthRefs() == refsBefore + 1);
+    check("reserve success raises no overflow", fiber.raised == null);
+  }
+
   public static void main(String[] args) throws Exception {
     PlanFrame111.FramePair good = PlanFrame111.decode(GOOD);
     PlanFrame111.verify(good);
@@ -306,11 +430,45 @@ public final class PlanFrame111BoundaryCheck {
     check("wrapper with a wrong kind refuses",
         decodeRefuses(replaceOnce(GOOD, PlanFrame111.KIND, "non-tail-call-frame-v0")));
     check("wrapper with a duplicate key refuses",
-        decodeRefuses("{\"entry\":" + ENTRY_BODY + ",\"kind\":\"" + PlanFrame111.KIND
-            + "\",\"kind\":\"" + PlanFrame111.KIND + "\",\"resume\":" + RESUME_BODY + "}"));
+        decodeRefuses("{\"entry\":" + ENTRY_BODY + ",\"entry_info\":" + ENTRY_INFO
+            + ",\"kind\":\"" + PlanFrame111.KIND + "\",\"kind\":\"" + PlanFrame111.KIND
+            + "\",\"resume\":" + RESUME_BODY + ",\"resume_info\":" + RESUME_INFO + "}"));
+    check("legacy 3-key wrapper without descriptors refuses",
+        decodeRefuses(wrapBare(ENTRY_BODY, RESUME_BODY)));
+    check("wrapper missing entry_info refuses",
+        decodeRefuses(replaceOnce(GOOD,
+            ",\"entry_info\":" + ENTRY_INFO, "")));
     check("wrapper with unsorted keys refuses",
-        decodeRefuses("{\"resume\":" + RESUME_BODY + ",\"entry\":" + ENTRY_BODY
+        decodeRefuses("{\"resume\":" + RESUME_BODY + ",\"resume_info\":" + RESUME_INFO
+            + ",\"entry\":" + ENTRY_BODY + ",\"entry_info\":" + ENTRY_INFO
             + ",\"kind\":\"" + PlanFrame111.KIND + "\"}"));
+    check("plan_schema 4294967297 refuses at decode before narrowing",
+        decodeRefuses(GOOD.replace("\"plan_schema\":1", "\"plan_schema\":4294967297")));
+    check("plan_schema 2 decodes but verify refuses",
+        decodesButVerifyRefuses(GOOD.replace("\"plan_schema\":1", "\"plan_schema\":2")));
+    check("mutated entry_info arity refuses",
+        refuses(replaceOnce(GOOD, "\"arity\":2", "\"arity\":3")));
+    check("mutated resume_info kind refuses",
+        refuses(replaceOnce(GOOD, "\"kind\":\"RETURN_POINT\"", "\"kind\":\"FUNCTION\"")));
+    check("unknown descriptor kind refuses at decode",
+        decodeRefuses(replaceOnce(GOOD, "\"kind\":\"RETURN_POINT\"", "\"kind\":\"OTHER\"")));
+    check("negative descriptor count refuses at decode",
+        decodeRefuses(replaceOnce(GOOD, "\"words\":2", "\"words\":-1")));
+    check("oversized descriptor count refuses at decode",
+        decodeRefuses(replaceOnce(GOOD,
+            "\"words\":2", "\"words\":18446744073709551617")));
+    check("supplied descriptors equal the frozen Haskell-owned pair",
+        good.entryInfo().equals(PlanFrame111.ENTRY_INFO)
+            && good.resumeInfo().equals(PlanFrame111.RESUME_INFO));
+    check("expanded emissions are 44 entry / 21 resume",
+        PlanFrame111.emissionCount(good.entry().code()) == 44
+            && PlanFrame111.emissionCount(good.resume().code()) == 21);
+    check("declared max_instructions 40 refuses the 44-wide entry",
+        refuses(GOOD.replace("\"max_instructions\":64", "\"max_instructions\":40")));
+    check("declared max_instructions 44 accepts both bodies",
+        !refuses(GOOD.replace("\"max_instructions\":64", "\"max_instructions\":44")));
+    check("declared max_instructions 65 refuses the hard envelope",
+        refuses(GOOD.replace("\"max_instructions\":64", "\"max_instructions\":65")));
 
     for (String gate : List.of(Plan.GATE_V110, Plan.GATE_V15)) {
       check("frame ops refuse at decode under " + gate,
@@ -326,7 +484,8 @@ public final class PlanFrame111BoundaryCheck {
         entry.code(), staleGate, entry.limits());
     boolean staleRefused = false;
     try {
-      PlanFrame111.verify(new PlanFrame111.FramePair(staleEntry, good.resume()));
+      PlanFrame111.verify(new PlanFrame111.FramePair(
+          staleEntry, good.entryInfo(), good.resume(), good.resumeInfo()));
     } catch (PlanRefused expected) {
       staleRefused = true;
     }
@@ -354,6 +513,7 @@ public final class PlanFrame111BoundaryCheck {
         refuses(GOOD.replace(Plan.DESCRIPTOR, "(Lghcjvm/rts/Fiber;)J")));
 
     reserveFailurePath();
+    reserveSuccessPath();
 
     System.out.println("checks=" + checks + " failures=" + failures);
     if (failures != 0) { System.exit(1); }
