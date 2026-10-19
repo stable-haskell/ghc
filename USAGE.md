@@ -816,11 +816,20 @@ and refusal selectors), under the same existing controller setup plus
 `GHC_JVM_METADATA_PRUNE_CLASSPATH` (JSON array of absolute JARs).
 Phase timings are a default-off private helper diagnostic: with
 `GHC_JVM_METADATA_PRUNE_TIMINGS=1` the helper emits bounded flushed
-START/END lines per fine phase (read, outer_parse, inner_parse,
-reachability_filter, render_output, publish) to stderr; normal runs stay
-quiet, and the lines are not part of installed prune completion.
-Filtered link fields stay lazy until rendering, so phase bytes record
-outcomes, not allocation. The focused build target
+START/END lines per fine phase (read, outer_parse, one
+`inner_doc_<document>_<stage>` line per embedded document in archive
+order, reachability_filter, render_output, publish) to stderr; normal
+runs stay quiet, and the lines are not part of installed prune
+completion. The entry document reports `inner_doc_entry_decode_size`,
+`unpack_parse`, `roundtrip`, and `validate_entry`; each link reports
+`inner_doc_linkN_decode_size`, `unpack_parse`, and `roundtrip` with N
+the zero-based archive ordinal. The outcome label carries a completed
+document count (`ok_completed_docs=`/`refused_completed_docs=`, bumped
+by entry validation and each link roundtrip) and the byte size measured
+at that point. Entry decode moved out of the old outer phase into the
+first inner document stage, so old outer timings are not comparable as
+identical work. Filtered link fields stay lazy until rendering, so
+phase bytes record outcomes, not allocation. The focused build target
 `native-metadata-prune-timing-check-build` compiles the existing
 `MetadataPruneTimingCheck` family checker only; run the checker binary
 separately inside the existing admitted one-heavy controller.
