@@ -33,6 +33,7 @@ module WordOrderCase (projectWordOrderCasePlan) where
 import Control.Monad (unless)
 import Data.Char (ord)
 import Data.List (nub)
+import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -135,7 +136,7 @@ wordLiteral value = do
   digits <- text "value" fields
   unless (length digits <= 20 && canonical digits)
     (Left "word literal is not bounded canonical unsigned ASCII decimal")
-  let number = foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
   unless (number <= 18446744073709551615) (Left "word literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807 then number else number - 18446744073709551616)
   where

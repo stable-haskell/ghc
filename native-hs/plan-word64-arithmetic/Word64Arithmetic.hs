@@ -35,6 +35,7 @@ module Word64Arithmetic (projectWord64ArithmeticPlan) where
 import Control.Monad (unless)
 import Data.Char (ord)
 import Data.List (nub)
+import qualified Data.List (foldl')
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -130,7 +131,7 @@ word64Literal value = do
   digits <- text "value" literalFields
   unless (length digits <= 20 && canonical digits)
     (Left "word64 literal is not bounded canonical unsigned ASCII decimal")
-  let number = foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = Data.List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
   unless (number <= 18446744073709551615) (Left "word64 literal exceeds 2^64-1")
   Right (if number <= 9223372036854775807 then number else number - 18446744073709551616)
   where
