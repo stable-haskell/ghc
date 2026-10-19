@@ -999,17 +999,24 @@ stands separately, as does the first-60s RED.
 NEXT named assembled batch (new source/cohort after integrated
 WordJoin + 18 imports + new guard — NOT a reopen of old
 Int/Word infra-retry-1, the 5th copy, or the qsk1 RED, which stays
-immutable): (a) build the current committed native CLI with the
-declared GHC0 fddf91 9.8.4 via the existing Make targets
-`native-int-join-check-build`, `native-int-join-route-check-build`,
-`native-word-join-check-build`, `native-word-join-route-check-build`;
-(b) qualify the 18 qualified-foldl imports inside that closure;
-(c) run the NEW WordJoin 876 core and the FIRST Int/Word Route 16
-each on the assembled routing as needed; (d) install the new
-native CLI into a fresh owned COPY of the validated existing
-prefix (boot/frontend/Java resources and exact bindings preserved);
-(e) ONE fresh default Main.hs compile plus copy-only-JAR runtime
-via `native-installed-hello-check`. Matching frontend/oracle
+immutable): (a) FIRST build the actual native CLI with the declared
+GHC0 fddf91 9.8.4 via the existing `native-jar-build` target
+(outputs `$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native`);
+the four Int/WordJoin check/route targets stay OPTIONAL
+qualification legs as time permits — the check targets build CHECK
+binaries, not the installed compiler, and must never serve as CLI
+proof; (b) record exactly which corrected modules the actual
+compiled CLI/check closure covers, with any absent pruning helper
+explicitly UNRUN — no blanket 18-import claim from source or from
+the unrelated 11-module core; (c) run the NEW WordJoin 876 core
+and the FIRST Int/Word Route 16 each on the assembled routing as
+needed; (d) install the new native CLI into a fresh owned COPY of
+the validated existing prefix via `install-native-cli`
+(boot/frontend/Java resources and exact bindings preserved);
+(e) prioritize the actual fresh installed Hello — ONE fresh
+default Main.hs compile plus copy-only-JAR runtime via
+`native-installed-hello-check` — right after the strict CLI build
+and owned-prefix install. Matching frontend/oracle
 9.14, base 4.22, Java 25, and installed entry/runMainIO stay;
 all existing semantic oracles and cleanup are preserved; no
 cached-program substitution, no full-JVM-compatibility claim, no
