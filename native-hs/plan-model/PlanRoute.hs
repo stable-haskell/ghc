@@ -367,6 +367,8 @@ import DoubleAdd (projectDoubleAddPlan)
 import FloatAdd (projectFloatAddPlan)
 import DoubleMul (projectDoubleMulPlan)
 import FloatMul (projectFloatMulPlan)
+import DoubleDiv (projectDoubleDivPlan)
+import FloatDiv (projectFloatDivPlan)
 import FpCompare (projectFpCompareSpec)
 import FpCompareEmit (emitFpComparePlan)
 import FpNegate (projectFpNegatePlan)
@@ -512,6 +514,8 @@ laneOutcomes want method docHash srcHash doc =
   , ("DoubleAdd", admitWith Right (doubleAddLane))
   , ("FloatMul", admitWith Right (floatMulLane))
   , ("DoubleMul", admitWith Right (doubleMulLane))
+  , ("FloatDiv", admitWith Right (floatDivLane))
+  , ("DoubleDiv", admitWith Right (doubleDivLane))
   , ("FpCompare", fpCompareLane)
   , ("Word8Predicate", admitWith Right (word8PredLane))
   , ("Int8Predicate", admitWith Right (int8PredLane))
@@ -584,6 +588,8 @@ laneOutcomes want method docHash srcHash doc =
     doubleAddLane = projectDoubleAddPlan want method docHash srcHash doc
     floatMulLane = projectFloatMulPlan want method docHash srcHash doc
     doubleMulLane = projectDoubleMulPlan want method docHash srcHash doc
+    floatDivLane = projectFloatDivPlan want method docHash srcHash doc
+    doubleDivLane = projectDoubleDivPlan want method docHash srcHash doc
     fpCompareLane = admitWith (emitFpComparePlan want method docHash srcHash)
       (projectFpCompareSpec want method docHash srcHash doc)
     word8PredLane = projectWord8PredicatePlan want method docHash srcHash doc
