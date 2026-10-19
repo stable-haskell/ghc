@@ -113,17 +113,22 @@ public final class LibcStdioCheck {
     check("native.range-errno", DeviceErrno.get() == 73,
         "range refusal changed errno to " + DeviceErrno.get());
 
+    int zero = LibcStdioOps.putchar(0L);
     int low = LibcStdioOps.putchar(-128L);
     int minusOne = LibcStdioOps.putchar(-1L);
     int high = LibcStdioOps.putchar(127L);
-    check("native.full-int-results", low == 128 && minusOne == 255 && high == 127,
-        "results=" + low + "," + minusOne + "," + high);
+    check("native.full-int-results",
+        zero == 0 && low == 128 && minusOne == 255 && high == 127,
+        "results=" + zero + "," + low + "," + minusOne + "," + high);
     check("native.success-errno", DeviceErrno.get() == 73,
         "successful putchar changed errno to " + DeviceErrno.get());
     int flush = LibcStdioOps.flushAllForProcessExit();
     check("native.flush-result", flush == 0, "fflush(NULL) returned " + flush);
     check("native.flush-errno", DeviceErrno.get() == 73,
         "flush changed DeviceErrno to " + DeviceErrno.get());
+    int close = PosixFdOps.close(1L);
+    check("native.close-stdout-after-flush", close == 0,
+        "close(1) returned " + close);
     System.err.println("native-bytes-ok");
   }
 
@@ -177,7 +182,7 @@ public final class LibcStdioCheck {
 
     Child bytes = runChild("--native-bytes", true);
     check("native.stdout-exact",
-        Arrays.equals(bytes.stdout(), new byte[] {(byte) 0x80, (byte) 0xff, (byte) 0x7f}),
+        Arrays.equals(bytes.stdout(), new byte[] {0, (byte) 0x80, (byte) 0xff, (byte) 0x7f}),
         Arrays.toString(bytes.stdout()));
     check("native.stderr-marker",
         new String(bytes.stderr(), StandardCharsets.UTF_8).contains("native-bytes-ok"),
