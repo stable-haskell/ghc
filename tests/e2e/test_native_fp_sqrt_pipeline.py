@@ -553,9 +553,15 @@ class FpSqrtFixtureChecks(unittest.TestCase):
                 with self.assertRaises((AssertionError, ValueError)):
                     _check_receipt(self, case, _evidence_archive(case, self.source,
                         document_change=duplicate_worker_with_ineligible_rhs), self.source)
+                float_ordinal = _evidence_archive(case, self.source,
+                    link_change=lambda link: link["bindings"][0]["id"].update(ord=7.0))
                 with self.assertRaises((AssertionError, ValueError)):
-                    _check_receipt(self, case, _evidence_archive(case, self.source,
-                        link_change=lambda link: link["bindings"][0]["id"].update(ord=True)), self.source)
+                    _check_receipt(self, case, float_ordinal, self.source)
+                # Prove this mutant distinguishes typed equality from Python's
+                # ordinary numeric equality using the same fully rebound archive.
+                with mock.patch(__name__ + "._same", side_effect=lambda left, right: left == right):
+                    accepted = _check_receipt(self, case, float_ordinal, self.source)
+                self.assertEqual(accepted["identity"]["ord"], 7)
                 for change in (
                     lambda doc: doc.update(version="2.1"),
                     lambda doc: doc["module"].update(name="Other"),
