@@ -717,6 +717,14 @@ compiled-simd-integer-smoke-check: ## Run the compiled Int8X16 pack/add/unpack v
 	  { echo "compiled-simd-integer-smoke-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_compiled_simd_integer_smoke.py CompiledSimdIntegerSmoke.test_pack_add_unpack -v
 
+.PHONY: compiled-simd-fma-smoke-check
+compiled-simd-fma-smoke-check: ## Run the compiled FloatX4 fmadd vs scalar-reference singleton inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "compiled-simd-fma-smoke-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_compiled_simd_fma_smoke.py CompiledSimdFmaSmoke.test_float_x4_fmadd -v
+
 .PHONY: official-smoke-check
 official-smoke-check: ## Run the one official pinned-GHC-harness cgrun003 case through the installed adapters inside an admitted controller
 	@set -eu; \
