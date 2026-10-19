@@ -217,9 +217,12 @@ class NativeNoPythonPipeline(unittest.TestCase):
         elsewhere_a = demo.fresh_work(self, "native-no-python-run-a-")
         elsewhere_b = demo.fresh_work(self, "native-no-python-run-b-")
         copied_a, copied_b = elsewhere_a / "Main.jar", elsewhere_b / "Main.jar"
+        probe_code = "print('must-run')"
         commands = {
-            "counterfactual_python": [jvm_sandbox.SANDBOX_EXEC, "-f", str(restricted),
-                                      str(python.interpreter), "-B", "-c", "print('must-not-run')"],
+            "python_base_control": [jvm_sandbox.SANDBOX_EXEC, "-f", str(parent_profile),
+                                    str(python.interpreter), "-B", "-c", probe_code],
+            "python_denied_control": [jvm_sandbox.SANDBOX_EXEC, "-f", str(restricted),
+                                      str(python.interpreter), "-B", "-c", probe_code],
             "compile": [str(pro.cli), "Main.hs"],
             "run_a": [str(pro.java), "-jar", str(copied_a)],
             "run_b": [str(pro.java), "-jar", str(copied_b)],
@@ -234,18 +237,29 @@ class NativeNoPythonPipeline(unittest.TestCase):
             "python_exec_denied": [str(path) for path in python.executables],
             "python_runtime_and_recorded_library_roots_denied": [str(path) for path in python.roots],
             "installed_and_checkout_python_helpers_denied": [str(path) for path in python.helpers],
-            "counterfactual": "attempt recorded interpreter under the exact compiler-child profile; nonzero required",
+            "counterfactual": "same recorded interpreter and code must succeed under caller profile and fail under derived no-Python profile",
             "metadata_pruning": "outside this test",
         }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
+        # Establish that this exact interpreter, code, cwd and environment work
+        # under the caller policy before testing the appended denial.
+        base_probe = demo.run_child(self, pro.logdir, "python-base-control",
+                                    basics._limited(commands["python_base_control"]), work, 30, pro.env,
+                                    tee_output=True)
+        self.assertEqual(base_probe.returncode, 0,
+                         f"recorded Python interpreter did not run under caller profile\n"
+                         f"stderr={base_probe.stderr!r}\nlog: {pro.logdir}")
+        self.assertEqual(base_probe.stdout, b"must-run\n")
+        self.assertEqual(base_probe.stderr, b"")
+
         # This intentionally failing invocation is the profile control: the
-        # exact interpreter bound by the installed receipt must not execute.
+        # same interpreter and code must not execute after the exact denies.
         probe = demo.run_child(self, pro.logdir, "python-denied-control",
-                               basics._limited(commands["counterfactual_python"]), work, 30, pro.env,
+                               basics._limited(commands["python_denied_control"]), work, 30, pro.env,
                                tee_output=True)
         self.assertNotEqual(probe.returncode, 0,
                             "recorded Python interpreter unexpectedly ran in no-Python profile")
-        self.assertNotIn(b"must-not-run", probe.stdout,
+        self.assertNotIn(b"must-run\n", probe.stdout,
                          "counterfactual Python code executed despite profile denies")
 
         tmp_before, home_before = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
@@ -293,6 +307,8 @@ class NoPythonPureControls(unittest.TestCase):
         source = ast.get_source_segment(Path(__file__).read_text(encoding="utf-8"), method)
         assert source is not None
         self.assertIn("python-denied-control", source)
+        self.assertIn("python-base-control", source)
+        self.assertIn("base_probe.stdout, b\"must-run\\n\"", source)
         self.assertIn("_restricted_profile", source)
         self.assertIn("_python_bindings", source)
         self.assertIn("basics._compile", source)
