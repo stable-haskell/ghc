@@ -336,9 +336,13 @@ class NativeInstalledCliBasics(unittest.TestCase):
         logdir = pro.logdir
         work = demo.fresh_work(self, "native-cli-hello-")
         (work / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
+        # Copy dir pre-created so the recorded run command names the
+        # copied jar and matches the actual run argv below.
+        elsewhere = demo.fresh_work(self, "native-cli-hello-run-")
+        copied = elsewhere / "Main.jar"
         commands = {
             "compile": [str(pro.cli), "Main.hs"],
-            "run": [str(pro.java), "-jar", str(work / "Main.jar")],
+            "run": [str(pro.java), "-jar", str(copied)],
         }
         bindings = _record_inputs(self, logdir, files=_stable_files(pro),
                                   commands=commands)
@@ -348,9 +352,8 @@ class NativeInstalledCliBasics(unittest.TestCase):
                          f"compile rc={cpl.returncode}\nlog: {logdir}")
         jar = work / "Main.jar"
         self.assertTrue(jar.is_file(), f"Main.jar missing after rc 0\nlog: {logdir}")
-        elsewhere, copied = _copy_only_jar(self, pro, jar, "hello")
-        run = _run_jar(self, pro, "run", [str(pro.java), "-jar", str(copied)],
-                       elsewhere)
+        _place_only_jar(self, pro, jar, copied)
+        run = _run_jar(self, pro, "run", commands["run"], elsewhere)
         self.assertEqual(run.returncode, 0, f"run rc={run.returncode}\nlog: {logdir}")
         self.assertEqual(run.stdout, HELLO_OUT, f"stdout={run.stdout!r}\nlog: {logdir}")
         self.assertEqual(len(run.stdout), 11)
@@ -383,6 +386,8 @@ class NativeInstalledCliBasics(unittest.TestCase):
         _place_only_jar(self, pro, work / "Main.jar", copied1)
         run1 = _run_jar(self, pro, "run-1", commands["run-1"], elsewhere1)
         self.assertEqual((run1.returncode, run1.stdout), (0, HELLO_OUT))
+        self.assertEqual(run1.stderr, b"",
+                         f"run-1 stderr={run1.stderr!r}\nlog: {logdir}")
         (work / "Main.hs").write_text(
             HELLO_SRC.replace("Hello JVM!", CHANGED_GREETING), encoding="utf-8")
         c2 = _compile(self, pro, "compile-2", commands["compile-2"], work)
@@ -395,6 +400,8 @@ class NativeInstalledCliBasics(unittest.TestCase):
         self.assertEqual(run2.returncode, 0, f"run-2 rc={run2.returncode}\nlog: {logdir}")
         self.assertEqual(run2.stdout, CHANGED_OUT,
                          f"changed run output={run2.stdout!r}\nlog: {logdir}")
+        self.assertEqual(run2.stderr, b"",
+                         f"run-2 stderr={run2.stderr!r}\nlog: {logdir}")
         self.assertNotEqual(run1.stdout, run2.stdout,
                             "RUN OUTPUT did not change after recompile")
         _assert_file_bindings(self, bindings)
@@ -405,19 +412,21 @@ class NativeInstalledCliBasics(unittest.TestCase):
         logdir = pro.logdir
         work = demo.fresh_work(self, "native-cli-args-")
         (work / "Main.hs").write_text(ARGS_SRC, encoding="utf-8")
+        # Copy dir pre-created so the recorded run command names the
+        # copied jar and matches the actual run argv below.
+        elsewhere = demo.fresh_work(self, "native-cli-args-run-")
+        copied = elsewhere / "Main.jar"
         commands = {
             "compile": [str(pro.cli), "Main.hs"],
-            "run": [str(pro.java), "-jar", str(work / "Main.jar"), *ARGS_ARGV],
+            "run": [str(pro.java), "-jar", str(copied), *ARGS_ARGV],
         }
         bindings = _record_inputs(self, logdir, files=_stable_files(pro),
                                   commands=commands)
         cpl = _compile(self, pro, "compile", commands["compile"], work)
         demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
-        elsewhere, copied = _copy_only_jar(self, pro, work / "Main.jar", "args")
-        run = _run_jar(self, pro, "run",
-                       [str(pro.java), "-jar", str(copied), *ARGS_ARGV],
-                       elsewhere)
+        _place_only_jar(self, pro, work / "Main.jar", copied)
+        run = _run_jar(self, pro, "run", commands["run"], elsewhere)
         self.assertEqual(run.returncode, 0, f"rc={run.returncode}\nlog: {logdir}")
         self.assertEqual(run.stdout, ARGS_OUT,
                          f"stdout={run.stdout!r}\nlog: {logdir}")
@@ -432,9 +441,13 @@ class NativeInstalledCliBasics(unittest.TestCase):
         work = demo.fresh_work(self, "native-cli-local-")
         (work / "Main.hs").write_text(LOCAL_MAIN_SRC, encoding="utf-8")
         (work / "Greeting.hs").write_text(LOCAL_GREETING_SRC, encoding="utf-8")
+        # Copy dir pre-created so the recorded run command names the
+        # copied jar and matches the actual run argv below.
+        elsewhere = demo.fresh_work(self, "native-cli-local-run-")
+        copied = elsewhere / "Main.jar"
         commands = {
             "compile": [str(pro.cli), "Main.hs"],
-            "run": [str(pro.java), "-jar", str(work / "Main.jar")],
+            "run": [str(pro.java), "-jar", str(copied)],
         }
         bindings = _record_inputs(self, logdir, files=_stable_files(pro),
                                   commands=commands)
@@ -442,9 +455,8 @@ class NativeInstalledCliBasics(unittest.TestCase):
         demo.retain_build(logdir, "compile", work / "Main.hs",
                           work / "Greeting.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
-        elsewhere, copied = _copy_only_jar(self, pro, work / "Main.jar", "local")
-        run = _run_jar(self, pro, "run", [str(pro.java), "-jar", str(copied)],
-                       elsewhere)
+        _place_only_jar(self, pro, work / "Main.jar", copied)
+        run = _run_jar(self, pro, "run", commands["run"], elsewhere)
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, LOCAL_OUT, b""), f"log: {logdir}")
         _assert_file_bindings(self, bindings)
@@ -458,9 +470,13 @@ class NativeInstalledCliBasics(unittest.TestCase):
         work = base / "my dir"
         work.mkdir()
         (work / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
+        # Copy dir pre-created so the recorded run command names the
+        # copied jar and matches the actual run argv below.
+        elsewhere = demo.fresh_work(self, "native-cli-sp-run-")
+        copied = elsewhere / "spaced name.jar"
         commands = {
             "compile": [str(pro.cli), "-o", "spaced name.jar", "Main.hs"],
-            "run": [str(pro.java), "-jar", "spaced name.jar"],
+            "run": [str(pro.java), "-jar", str(copied)],
         }
         bindings = _record_inputs(self, logdir, files=_stable_files(pro),
                                   commands=commands)
@@ -470,9 +486,8 @@ class NativeInstalledCliBasics(unittest.TestCase):
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
         jar = work / "spaced name.jar"
         self.assertTrue(jar.is_file(), f"spaced program missing\nlog: {logdir}")
-        elsewhere, copied = _copy_only_jar(self, pro, jar, "sp")
-        run = _run_jar(self, pro, "run", [str(pro.java), "-jar", str(copied)],
-                       elsewhere)
+        _place_only_jar(self, pro, jar, copied)
+        run = _run_jar(self, pro, "run", commands["run"], elsewhere)
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, HELLO_OUT, b""), f"log: {logdir}")
         _assert_file_bindings(self, bindings)
@@ -484,9 +499,13 @@ class NativeInstalledCliBasics(unittest.TestCase):
         logdir = pro.logdir
         work = demo.fresh_work(self, "native-cli-default-")
         (work / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
+        # Copy dir pre-created so the recorded run command names the
+        # copied jar and matches the actual run argv below.
+        elsewhere = demo.fresh_work(self, "native-cli-default-run-")
+        copied = elsewhere / "Main.jar"
         commands = {
             "compile": [str(pro.cli), "Main.hs"],
-            "run": [str(pro.java), "-jar", str(work / "Main.jar")],
+            "run": [str(pro.java), "-jar", str(copied)],
         }
         bindings = _record_inputs(self, logdir, files=_stable_files(pro),
                                   commands=commands)
@@ -496,9 +515,8 @@ class NativeInstalledCliBasics(unittest.TestCase):
         jar = work / "Main.jar"
         self.assertTrue(jar.is_file(),
                         f"default Main.jar missing after rc 0\nlog: {logdir}")
-        elsewhere, copied = _copy_only_jar(self, pro, jar, "default")
-        run = _run_jar(self, pro, "run", [str(pro.java), "-jar", str(copied)],
-                       elsewhere)
+        _place_only_jar(self, pro, jar, copied)
+        run = _run_jar(self, pro, "run", commands["run"], elsewhere)
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, HELLO_OUT, b""), f"log: {logdir}")
         _assert_file_bindings(self, bindings)
