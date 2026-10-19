@@ -10,9 +10,14 @@ import Control.Exception
   ( IOException, SomeAsyncException, SomeException, bracketOnError, catch
   , displayException, evaluate, finally, fromException, throwIO, try )
 import qualified Data.ByteString as BS
+import LinkMetadata (JVal (..))
+import MetadataPruneEnvelope (EnvelopeValue)
 import MetadataPruneTransport
-  ( decodeTransportOuter, decodeTransportInner, planTransportReachability
-  , renderTransportPlan, forceTransportOuter, forceTransportParsed
+  ( TransportOuter, TransportParsed
+  , decodeTransportOuter, transportLinkValues, transportEntrySized
+  , transportLinkSized, transportParseDocument, transportCheckRoundTrip
+  , transportValidateEntry, transportFinishInner, planTransportReachability
+  , renderTransportPlan, forceTransportOuter
   , forceTransportPlanned, forceTransportBytes
   , planMetadataTransport, transportFileCap )
 import MetadataPruneTiming
@@ -80,8 +85,7 @@ runTimedPlan timing bytes = do
   case outer of
     Left why -> pure (Left why)
     Right outerValue -> do
-      parsed <- timedPhase (Just timing) "inner_parse" inputSize classifyParsed
-        (forceStage forceTransportParsed (pure (decodeTransportInner outerValue)))
+      parsed <- runTimedInner timing inputSize outerValue
       case parsed of
         Left why -> pure (Left why)
         Right parsedValue -> do
@@ -95,11 +99,93 @@ runTimedPlan timing bytes = do
                 (pure (renderTransportPlan plannedValue)))
   where
     classifyOuter result = stageOutcome "parsed" result
-    classifyParsed result = stageOutcome "validated" result
     classifyPlanned result = stageOutcome "planned" result
     classifyBytes result = case result of
       Left _ -> ("refused", 0)
       Right output -> ("rendered", toInteger (BS.length output))
+
+-- | Time each embedded document without changing the pure transport path.
+-- Envelope documents stay opaque until their original per-document decode
+-- point, and links are processed one at a time in archive order.
+runTimedInner
+  :: TimingLog -> Integer -> TransportOuter -> IO (Either String TransportParsed)
+runTimedInner timing archiveBytes outer = do
+  entrySized <- timedDocumentStage timing archiveBytes "entry" "decode_size"
+    0 0 snd (pure (transportEntrySized outer))
+  case entrySized of
+    Left why -> pure (Left why)
+    Right (entryText, entrySize) -> do
+      entryValue <- timedDocumentStage timing entrySize "entry" "unpack_parse"
+        0 0 forceJVal (pure (transportParseDocument "entry.json" entryText))
+      case entryValue of
+        Left why -> pure (Left why)
+        Right parsedEntry -> do
+          checkedEntry <- timedDocumentStage timing entrySize "entry" "roundtrip"
+            0 0 forceJVal
+            (pure (transportCheckRoundTrip "entry.json" entryText parsedEntry))
+          case checkedEntry of
+            Left why -> pure (Left why)
+            Right canonicalEntry -> do
+              validatedEntry <- timedDocumentStage timing entrySize "entry" "validate_entry"
+                0 1 (const 0) $ pure $ do
+                  transportValidateEntry canonicalEntry
+                  pure canonicalEntry
+              case validatedEntry of
+                Left why -> pure (Left why)
+                Right validEntry -> case transportLinkValues outer of
+                  Left why -> pure (Left why)
+                  Right rawLinks -> processLinks entrySize validEntry rawLinks 0 1 [] [] []
+  where
+    processLinks
+      :: Integer -> JVal -> [EnvelopeValue] -> Integer -> Integer
+      -> [String] -> [JVal] -> [Integer] -> IO (Either String TransportParsed)
+    processLinks entrySize entry rawLinks ordinal completed paths docs sizes = case rawLinks of
+      [] -> pure (transportFinishInner outer entrySize
+        (reverse paths) entry (reverse docs) (reverse sizes))
+      rawLink : rest -> do
+        let label = "link" ++ show ordinal
+            linkCompleted = completed
+        sized <- timedDocumentStage timing archiveBytes label "decode_size"
+          linkCompleted linkCompleted (\(_, _, size) -> size)
+          (pure (transportLinkSized rawLink))
+        case sized of
+          Left why -> pure (Left why)
+          Right (path, linkText, linkSize) -> do
+            parsed <- timedDocumentStage timing linkSize label "unpack_parse"
+              linkCompleted linkCompleted forceJVal
+              (pure (transportParseDocument ("link " ++ path) linkText))
+            case parsed of
+              Left why -> pure (Left why)
+              Right linkValue -> do
+                checked <- timedDocumentStage timing linkSize label "roundtrip"
+                  linkCompleted (linkCompleted + 1) forceJVal
+                  (pure (transportCheckRoundTrip ("link " ++ path) linkText linkValue))
+                case checked of
+                  Left why -> pure (Left why)
+                  Right link -> processLinks entrySize entry rest (ordinal + 1)
+                    (linkCompleted + 1) (path : paths) (link : docs) (linkSize : sizes)
+
+timedDocumentStage
+  :: TimingLog -> Integer -> String -> String -> Integer -> Integer -> (a -> Integer)
+  -> IO (Either String a) -> IO (Either String a)
+timedDocumentStage timing inputBytes document stage completedBefore completedAfter outputSize action =
+  timedPhase (Just timing) ("inner_doc_" ++ document ++ "_" ++ stage) inputBytes classify
+    (forceStage measureDocument action)
+  where
+    classify result = case result of
+      Left _ -> ("refused_completed_docs=" ++ show completedBefore, 0)
+      Right value -> ("ok_completed_docs=" ++ show completedAfter, outputSize value)
+    measureDocument result = case result of
+      Left why -> toInteger (length why)
+      Right value -> outputSize value
+
+forceJVal :: JVal -> Integer
+forceJVal value = case value of
+  JObj _ -> 0
+  JArr _ -> 0
+  JStr _ -> 0
+  JNum _ -> 0
+  JBool _ -> 0
 
 stageOutcome :: String -> Either String a -> (String, Integer)
 stageOutcome success result = case result of

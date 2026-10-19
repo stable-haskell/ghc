@@ -11,6 +11,13 @@ module MetadataPruneTransport
   , TransportPlanned
   , decodeTransportOuter
   , decodeTransportInner
+  , transportLinkValues
+  , transportEntrySized
+  , transportLinkSized
+  , transportParseDocument
+  , transportCheckRoundTrip
+  , transportValidateEntry
+  , transportFinishInner
   , planTransportReachability
   , renderTransportPlan
   , forceTransportOuter
@@ -84,10 +91,10 @@ planMetadataTransport raw = do
   renderTransportPlan planned
 
 -- | Private typed boundaries shared by the pure API and opt-in CLI timers.
--- Fields intentionally retain the same parsed values passed between the
--- original sequential stages; the timing path does not rerun the planner.
+-- The outer value retains opaque payload lexemes until their original inner
+-- decode point; timers split the same pure operations and never rerun planning.
 data TransportOuter = TransportOuter
-  String Text.Text (Maybe EnvelopeValue) Integer
+  String (Maybe EnvelopeValue) (Maybe EnvelopeValue)
 
 data TransportParsed = TransportParsed
   String [String] JVal [JVal]
@@ -107,20 +114,74 @@ decodeTransportOuter raw = do
     (lookup "format" exportFields)
   requireEnvelopeVersion "export" (lookup "version" exportFields)
   programSha <- envelopeShaField "export program_sha256" (lookup "program_sha256" exportFields)
-  entryText <- envelopeTextField "export entry" (lookup "entry" exportFields)
-  entrySize <- utf8SizeText entryText
-  validateDecodedDocumentSizes [entrySize]
-  pure (TransportOuter programSha entryText (lookup "links" exportFields) entrySize)
+  -- Keep the entry lexeme opaque until the first inner-document step. The
+  -- composed public API still decodes/checks its size immediately after this
+  -- complete outer/schema/SHA validation and before entry parsing or links.
+  pure (TransportOuter programSha (lookup "entry" exportFields) (lookup "links" exportFields))
 
 decodeTransportInner :: TransportOuter -> Either String TransportParsed
-decodeTransportInner (TransportOuter programSha entryText rawLinksValue entrySize) = do
+decodeTransportInner outer = do
   -- Keep entry validation before link-array validation, as in the original
   -- sequential implementation.
-  entry <- parseInner "entry.json" (Text.unpack entryText)
-  validateExecutableEntry entry
+  (entryText, entrySize) <- transportEntrySized outer
+  entryValue <- transportParseDocument "entry.json" entryText
+  entry <- transportCheckRoundTrip "entry.json" entryText entryValue
+  transportValidateEntry entry
+  rawLinks <- transportLinkValues outer
+  (paths, links, docSizes) <- parseLinks rawLinks
+  transportFinishInner outer entrySize paths entry links docSizes
+
+transportLinkValues :: TransportOuter -> Either String [EnvelopeValue]
+transportLinkValues (TransportOuter _ _ rawLinksValue) = do
   rawLinks <- envelopeArrayField "export links" rawLinksValue
   validateLinkDocumentCount (toInteger (length rawLinks))
-  (paths, links, docSizes) <- parseLinks rawLinks
+  pure rawLinks
+
+transportEntrySized :: TransportOuter -> Either String (Text.Text, Integer)
+transportEntrySized (TransportOuter _ entrySource _) = do
+  (text, size) <- transportDocumentText "export entry" entrySource
+  validateDecodedDocumentSizes [size]
+  pure (text, size)
+
+transportLinkSized :: EnvelopeValue -> Either String (String, Text.Text, Integer)
+transportLinkSized value = do
+  (path, metadataSource) <- transportLinkSource value
+  (text, size) <- transportDocumentText "export link metadata" metadataSource
+  unless (size <= decodedDocumentCap)
+    (Left "canonical link document exceeds 32 MiB")
+  pure (path, text, size)
+
+transportDocumentText :: String -> Maybe EnvelopeValue -> Either String (Text.Text, Integer)
+transportDocumentText what source = do
+  text <- envelopeTextField what source
+  size <- utf8SizeText text
+  pure (text, size)
+
+transportParseDocument :: String -> Text.Text -> Either String JVal
+transportParseDocument what text =
+  either (Left . ((what ++ ": ") ++)) Right (parseCanonical (Text.unpack text))
+
+transportCheckRoundTrip :: String -> Text.Text -> JVal -> Either String JVal
+transportCheckRoundTrip what text value = do
+  unless (renderCanonical value == Text.unpack text)
+    (Left (what ++ ": canonical round trip changed document"))
+  pure value
+
+transportValidateEntry :: JVal -> Either String ()
+transportValidateEntry = validateExecutableEntry
+
+transportLinkSource :: EnvelopeValue -> Either String (String, Maybe EnvelopeValue)
+transportLinkSource value = do
+  fields <- exactEnvelopeObject "export link" value ["metadata", "path"]
+  pathText <- envelopeTextField "export link path" (lookup "path" fields)
+  let path = Text.unpack pathText
+  unless (safeLinkPath path) (Left "export link path is unsafe or not a .link.json name")
+  pure (path, lookup "metadata" fields)
+
+transportFinishInner
+  :: TransportOuter -> Integer -> [String] -> JVal -> [JVal] -> [Integer]
+  -> Either String TransportParsed
+transportFinishInner (TransportOuter programSha _ _) entrySize paths entry links docSizes = do
   validateDecodedDocumentSizes (entrySize : docSizes)
   ensureUniquePaths paths
   pure (TransportParsed programSha paths entry links)
@@ -192,30 +253,16 @@ parseLinks values = do
   pure (reverse paths, reverse docs, reverse sizes)
   where
     add (paths, docs, sizes) value = do
-      fields <- exactEnvelopeObject "export link" value ["metadata", "path"]
-      pathText <- envelopeTextField "export link path" (lookup "path" fields)
-      let path = Text.unpack pathText
-      unless (safeLinkPath path) (Left "export link path is unsafe or not a .link.json name")
-      metadataText <- envelopeTextField "export link metadata" (lookup "metadata" fields)
-      size <- utf8SizeText metadataText
-      whenSizeExceeded size
-      metadata <- parseInner ("link " ++ path) (Text.unpack metadataText)
+      (path, metadataText, size) <- transportLinkSized value
+      metadataValue <- transportParseDocument ("link " ++ path) metadataText
+      metadata <- transportCheckRoundTrip ("link " ++ path) metadataText metadataValue
       pure (path : paths, metadata : docs, size : sizes)
-    whenSizeExceeded size =
-      unless (size <= decodedDocumentCap) (Left "canonical link document exceeds 32 MiB")
 
 renderLink :: String -> JVal -> Either String (JVal, Integer)
 renderLink path metadata = do
   size <- canonicalSize metadata
   unless (size <= decodedDocumentCap) (Left "filtered canonical link exceeds 32 MiB")
   pure (JObj [("metadata", JStr (renderCanonical metadata)), ("path", JStr path)], size)
-
-parseInner :: String -> String -> Either String JVal
-parseInner what text = do
-  value <- either (Left . ((what ++ ": ") ++)) Right (parseCanonical text)
-  unless (renderCanonical value == text)
-    (Left (what ++ ": canonical round trip changed document"))
-  pure value
 
 validateExecutableEntry :: JVal -> Either String ()
 validateExecutableEntry value = do

@@ -6,6 +6,7 @@ module Main (main) where
 import Control.Exception (IOException, catch, finally, try)
 import Control.Monad (unless)
 import qualified Data.ByteString as BS
+import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
@@ -23,6 +24,7 @@ main = do
   orderedCoverage
   malformedRefusals
   stagedValidationOrder
+  documentStageParityAndOrdering
   outerParserParity
   exactSizeBoundaries
   canonicalCounts
@@ -144,6 +146,78 @@ stagedValidationOrder = do
               Right stagedParsed -> case planTransportReachability stagedParsed of
                 Left _ -> False
                 Right stagedPlan -> renderTransportPlan stagedPlan == Right bytesOut)
+  where
+    refusedAs expected result = case result of
+      Left why -> why == expected
+      Right _ -> False
+    replaceField name replacement (JObj fields) =
+      JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
+    replaceField _ _ value = value
+
+documentStageParityAndOrdering :: IO ()
+documentStageParityAndOrdering = do
+  let validBytes = encode (validExport defaultEntry
+        [("hs/main/Main.link.json", renderCanonical mainLink)])
+  outer <- case decodeTransportOuter validBytes of
+    Left why -> ioError (userError ("valid outer export refused: " ++ why))
+    Right value -> pure value
+  let composed = do
+        (entryText, entrySize) <- transportEntrySized outer
+        entryValue <- transportParseDocument "entry.json" entryText
+        entry <- transportCheckRoundTrip "entry.json" entryText entryValue
+        transportValidateEntry entry
+        rawLinks <- transportLinkValues outer
+        case rawLinks of
+          [rawLink] -> do
+            (path, linkText, linkSize) <- transportLinkSized rawLink
+            linkValue <- transportParseDocument ("link " ++ path) linkText
+            link <- transportCheckRoundTrip ("link " ++ path) linkText linkValue
+            transportFinishInner outer entrySize [path] entry [link] [linkSize]
+          _ -> Left "test fixture link coverage changed"
+  assert "per-document pure steps match the existing composed inner decoder"
+    (composed == decodeTransportInner outer)
+  let badEntry = validExport (entryValue (JBool True)) []
+      badEntryRaw = encode badEntry
+      formatFirst = encode (replaceField "format" (JStr "wrong") badEntry)
+      shaFirst = encode (replaceField "program_sha256" (JStr "bad") badEntry)
+      versionFirst = encode (replaceField "version" (JBool True) badEntry)
+      malformedOuterLater = BS.snoc badEntryRaw 32
+      badInnerAndLinks = encode (replaceField "links" (JNum 0)
+        (replaceField "entry" (JStr " ") (validExport defaultEntry [])))
+  assert "format refusal remains before entry field type"
+    (refusedAs "export format: unexpected or missing value"
+      (planMetadataTransport formatFirst))
+  assert "entry type refusal keeps its original diagnostic"
+    (refusedAs "export entry: expected a string" (planMetadataTransport badEntryRaw))
+  assert "SHA refusal remains before entry field type"
+    (refusedAs "export program_sha256: expected 64 lowercase hexadecimal characters"
+      (planMetadataTransport shaFirst))
+  assert "version refusal remains before entry field type"
+    (refusedAs "export: version must be numeric 1" (planMetadataTransport versionFirst))
+  assert "complete outer parse remains before entry field type"
+    (case planMetadataTransport malformedOuterLater of
+      Left why -> "trailing input" `isInfixOf` why && not ("entry.json" `isInfixOf` why)
+      Right _ -> False)
+  assert "entry parse remains before malformed link schema/count"
+    (case planMetadataTransport badInnerAndLinks of
+      Left why -> "entry.json:" `isPrefixOf` why && not ("export links:" `isInfixOf` why)
+      Right _ -> False)
+  let oversizedEntry = BS.concat
+        [ encodeText "{\"entry\":\""
+        , BS.replicate (fromInteger decodedDocumentCap + 1) 32
+        , encodeText ("\",\"format\":\"ghc-jvm-metadata-prune-export\",\"links\":[]"
+            ++ ",\"program_sha256\":\"" ++ programSha ++ "\",\"version\":1}")
+        ]
+      oversizedEntryLaterMalformed = BS.snoc oversizedEntry 120
+  assert "entry decode-size stage still refuses above the document cap"
+    (case planMetadataTransport oversizedEntry of
+      Left why -> "canonical document exceeds 32 MiB" `isInfixOf` why
+      Right _ -> False)
+  assert "complete outer parse remains before oversized entry size refusal"
+    (case planMetadataTransport oversizedEntryLaterMalformed of
+      Left why -> "trailing input" `isInfixOf` why
+        && not ("32 MiB" `isInfixOf` why)
+      Right _ -> False)
   where
     refusedAs expected result = case result of
       Left why -> why == expected
@@ -355,9 +429,6 @@ replaceOnce needle replacement source = case breakOn needle source of
       | otherwise = do
           (before, after) <- breakOn patternText rest
           pure (first : before, after)
-    isPrefixOf [] _ = True
-    isPrefixOf _ [] = False
-    isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
 
 programSha :: String
 programSha = replicate 64 'a'
