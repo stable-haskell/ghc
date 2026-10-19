@@ -238,6 +238,13 @@ def _check_receipt(test, case: SqrtCase, jar, source: bytes):
         test.assertEqual(set(admission), shared.ADMISSION_KEYS)
         test.assertEqual(admission.get("gate"), "native-plan-v1.10")
         test.assertTrue(_same(admission.get("worker"), worker))
+        matching_workers = [entry for entry in _top_entries(document)
+                            if isinstance(entry.get("binder"), dict)
+                            and isinstance(entry["binder"].get("id"), dict)
+                            and all(_same(entry["binder"]["id"].get(key), worker[key])
+                                    for key in shared.WORKER_KEYS)]
+        test.assertEqual(len(matching_workers), 1,
+                         "four-field worker identity must be unique across every top-level RHS")
         candidates = _candidates(document, case)
         test.assertEqual(len(candidates), 1, "expected one exact original direct sqrt worker/formal")
         identity, formal = candidates[0]
@@ -269,7 +276,8 @@ def _check_receipt(test, case: SqrtCase, jar, source: bytes):
                   and all(_same(value["id"].get(k), worker[k]) for k in shared.WORKER_KEYS)]
         test.assertEqual(len(linked), 1)
         binding = linked[0]
-        test.assertEqual(binding.get("id"), identity)
+        test.assertTrue(_same(binding.get("id"), identity),
+                        "link identity must match with type-sensitive JSON equality")
         test.assertEqual(binding.get("kind"), "function")
         test.assertNotIn("refusal", binding)
         test.assertIs(type(binding.get("arity")), int)
@@ -288,7 +296,7 @@ def _check_receipt(test, case: SqrtCase, jar, source: bytes):
 
 def _evidence_archive(case: SqrtCase, source: bytes, *, plan_change=None,
                       document_change=None, receipt_change=None, entry_change=None,
-                      link_bytes=None):
+                      link_change=None, link_bytes=None):
     """Synthetic protocol control; fake classes are never loaded or executed."""
     document = tree_helpers._sample_document()
     raw = document["bindings"][0]["binds"][0]
@@ -329,6 +337,8 @@ def _evidence_archive(case: SqrtCase, source: bytes, *, plan_change=None,
             "unit": "main", "module": "Main", "class": owner,
             "bindings": [{"id": copy.deepcopy(identity), "kind": "function", "label": 7,
                           "arity": 1, "arg_reps": [case.rep], "result_reps": [case.rep]}]}
+    if link_change:
+        link_change(link)
     entry = copy.deepcopy(tree_helpers.EXPECTED_ENTRY)
     if entry_change:
         entry_change(entry)
@@ -534,6 +544,18 @@ class FpSqrtFixtureChecks(unittest.TestCase):
                 for mutate in mutations:
                     with self.subTest(mutation=mutate), self.assertRaises((AssertionError, ValueError)):
                         _check_receipt(self, case, _evidence_archive(case, self.source, plan_change=mutate), self.source)
+                def duplicate_worker_with_ineligible_rhs(doc):
+                    duplicate = copy.deepcopy(doc["bindings"][0])
+                    duplicate["binds"][0]["binder"]["id"]["ord"] = 99
+                    duplicate["binds"][0]["rhs"]["body"]["op"]["name"] = "notSqrt#"
+                    doc["bindings"].append(duplicate)
+
+                with self.assertRaises((AssertionError, ValueError)):
+                    _check_receipt(self, case, _evidence_archive(case, self.source,
+                        document_change=duplicate_worker_with_ineligible_rhs), self.source)
+                with self.assertRaises((AssertionError, ValueError)):
+                    _check_receipt(self, case, _evidence_archive(case, self.source,
+                        link_change=lambda link: link["bindings"][0]["id"].update(ord=True)), self.source)
                 for change in (
                     lambda doc: doc.update(version="2.1"),
                     lambda doc: doc["module"].update(name="Other"),
