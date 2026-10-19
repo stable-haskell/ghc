@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import sys
@@ -99,6 +100,7 @@ SCHED_SRC = (
 )
 SCHED_OUT = b"sched:start\nsched:child\nsched:parent\nsched:done\n"
 assert len(SCHED_OUT) == 48
+SCHED_SOURCE_SHA256 = "d999d42779ced194011265eeb89af07b65811714e78fb9bd8f0f28af0755e7a1"
 
 # Retained raw W1 corpus, native-all order (sched, timer, stdin, wakeup,
 # handoff, leftover); see tests/primops/fixtures/scheduling-accept/README.md.
@@ -113,6 +115,177 @@ W1_LITERALS = (
     '"handoff:ok\\n"#',
     '"leftover:ok\\n"#',
 )
+
+
+def _load_helper(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+cli_basics = _load_helper(
+    "cli_basics_for_native_scheduling_acceptance",
+    ROOT / "tests/e2e/test_native_installed_cli_basics.py",
+)
+fp_negate = _load_helper(
+    "fp_negate_for_native_scheduling_acceptance",
+    ROOT / "tests/e2e/test_native_fp_negate_pipeline.py",
+)
+native_demo = cli_basics.demo
+
+
+class NativePackagedHaskellScheduling(unittest.TestCase):
+    """Native GHC oracle first, then installed CLI and copied-only JARs."""
+
+    maxDiff = 4096
+
+    def test_fixture_pin_and_exact_output(self) -> None:
+        source = SCHED_FIXTURE.read_bytes()
+        self.assertEqual(hashlib.sha256(source).hexdigest(), SCHED_SOURCE_SHA256)
+        self.assertEqual(source.decode("utf-8"), SCHED_SRC)
+        self.assertEqual(SCHED_OUT, b"sched:start\nsched:child\nsched:parent\nsched:done\n")
+        self.assertEqual(len(SCHED_OUT), 48)
+
+    def test_scheduling_native_first_installed_cli_copied_jar_twice(self) -> None:
+        source = SCHED_FIXTURE.read_bytes()
+        self.assertEqual(hashlib.sha256(source).hexdigest(), SCHED_SOURCE_SHA256,
+                         "the original scheduling fixture changed")
+        self.assertEqual(source.decode("utf-8"), SCHED_SRC,
+                         "the fixture no longer matches its maintained source")
+
+        pro = cli_basics._prologue(self, "scheduling-native-first")
+        log = pro.logdir
+        work = {
+            name: native_demo.fresh_work(self, f"scheduling-native-first-{name}-")
+            for name in ("native", "installed", "native-tmp", "native-home",
+                         "jar-run-1", "jar-run-2")
+        }
+        native_source = work["native"] / "Main.hs"
+        installed_source = work["installed"] / "Main.hs"
+        native_source.write_bytes(source)
+        installed_source.write_bytes(source)
+        self.assertEqual(native_source.read_bytes(), source)
+        self.assertEqual(installed_source.read_bytes(), source)
+
+        native_env = native_demo.clean_env(tmpdir=work["native-tmp"],
+                                           homedir=work["native-home"])
+        native_env.pop("GHCRTS", None)
+        installed_env = pro.env
+        installed_env.pop("GHCRTS", None)
+        self.assertNotIn("GHCRTS", native_env)
+        self.assertNotIn("GHCRTS", installed_env)
+
+        self.assertTrue(fp_negate.PINNED_GHC.is_file(), "pinned native GHC is missing")
+        native_ghc_sha256 = hashlib.sha256(fp_negate.PINNED_GHC.read_bytes()).hexdigest()
+        self.assertEqual(native_ghc_sha256, fp_negate.PINNED_GHC_SHA256,
+                         "pinned native GHC changed")
+
+        native_bin = work["native"] / "scheduling-native"
+        jar = work["installed"] / "Scheduling.jar"
+        copied_1 = work["jar-run-1"] / "Scheduling.jar"
+        copied_2 = work["jar-run-2"] / "Scheduling.jar"
+        commands = {
+            "native_compile": [
+                str(fp_negate.PINNED_GHC), "+RTS", "-M384m", "-RTS",
+                "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin),
+            ],
+            "native_run": [str(native_bin), "+RTS", "-M384m", "-RTS"],
+            "installed_compile": [
+                str(pro.cli), "+RTS", "-M384m", "-RTS", "-O1", "Main.hs",
+                "-o", str(jar),
+            ],
+            "java_run_1": [str(pro.java), "-jar", str(copied_1)],
+            "java_run_2": [str(pro.java), "-jar", str(copied_2)],
+        }
+        files = cli_basics._stable_files(pro)
+        files.update({
+            "test": Path(__file__),
+            "fixture": SCHED_FIXTURE,
+            "native_oracle_pipeline": Path(fp_negate.__file__),
+            "installed_cli_pipeline": Path(cli_basics.__file__),
+            "demo_helpers": Path(native_demo.__file__),
+            "native_oracle_sandbox": ROOT / "scripts/jvm_sandbox.py",
+            "process_group_helper": ROOT / "scripts/procgroup.py",
+            "environment_helper": ROOT / "scripts/agent_env.py",
+            "native_source": native_source,
+            "installed_source": installed_source,
+            "native_ghc": fp_negate.PINNED_GHC,
+        })
+        bindings = cli_basics._record_inputs(self, log, files=files, commands=commands)
+
+        # The independent native GHC oracle sees this original fixture first.
+        native_compile = fp_negate._run_compiler(
+            self, log, "native-compile", commands["native_compile"],
+            work["native"], fp_negate.COMPILE_TIMEOUT, native_env, pro.profile,
+        )
+        native_demo.retain_build(log, "native", native_source, native_bin)
+        self.assertEqual(native_compile.returncode, 0,
+                         f"fresh pinned native GHC compile failed\nlog: {log}")
+        self.assertTrue(native_bin.is_file(), "native oracle executable was not produced")
+        native_binary_sha256 = hashlib.sha256(native_bin.read_bytes()).hexdigest()
+        native = fp_negate._run_native_oracle(
+            self, log, commands["native_run"], native_bin, work["native-home"])
+        self.assertIsNone(native.ended, f"native run ended: {native.ended}\nlog: {log}")
+        self.assertEqual((native.status, native.stdout, native.stderr),
+                         (0, SCHED_OUT, b""),
+                         f"pinned native scheduling oracle differs\nlog: {log}")
+        self.assertEqual(hashlib.sha256(native_bin.read_bytes()).hexdigest(),
+                         native_binary_sha256,
+                         "native oracle binary changed during execution")
+        (log / "native-oracle.json").write_text(json.dumps({
+            "fixture_sha256": SCHED_SOURCE_SHA256,
+            "native_ghc_sha256": native_ghc_sha256,
+            "native_binary_sha256_before_run": native_binary_sha256,
+            "native_binary_sha256_after_run": hashlib.sha256(native_bin.read_bytes()).hexdigest(),
+            "status": native.status,
+            "stdout_sha256": hashlib.sha256(native.stdout).hexdigest(),
+            "stderr_sha256": hashlib.sha256(native.stderr).hexdigest(),
+        }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+        installed = cli_basics._compile(
+            self, pro, "installed-compile", commands["installed_compile"],
+            work["installed"],
+        )
+        native_demo.retain_build(log, "installed", installed_source, jar)
+        self.assertEqual(installed.returncode, 0,
+                         f"installed native compiler failed\nlog: {log}")
+        self.assertTrue(jar.is_file(), "installed compiler did not produce Scheduling.jar")
+
+        cli_basics._place_only_jar(self, pro, jar, copied_1)
+        cli_basics._place_only_jar(self, pro, jar, copied_2)
+        for index, copied in enumerate((copied_1, copied_2), start=1):
+            self.assertEqual(list(copied.parent.iterdir()), [copied],
+                             "copied-JAR directory must contain only Scheduling.jar")
+            before_tmp = native_demo.snapshot_tree(pro.tmp)
+            before_home = native_demo.snapshot_tree(pro.home)
+            run = cli_basics._run_jar(
+                self, pro, f"copied-jar-{index}", commands[f"java_run_{index}"],
+                copied.parent,
+            )
+            self.assertEqual((run.returncode, run.stdout, run.stderr),
+                             (0, native.stdout, b""),
+                             f"copied JAR {index} differs from native oracle\nlog: {log}")
+            self.assertEqual(run.stdout, SCHED_OUT)
+            fp_negate.shared._check_process_probe(
+                self, copied.name, copied.parent, installed_env)
+            self.assertEqual(list(copied.parent.iterdir()), [copied],
+                             "copied-JAR run left extra files")
+            tmp_delta = native_demo.without_jvm_admin(
+                native_demo.snapshot_tree(pro.tmp) - before_tmp)
+            home_delta = sorted(native_demo.snapshot_tree(pro.home) - before_home)
+            self.assertEqual((tmp_delta, home_delta), ([], []),
+                             f"copied-JAR run {index} left temp/home files")
+
+        native_assets = sorted(
+            path for path in native_demo.snapshot_tree(pro.tmp)
+            if Path(path).name.startswith(native_demo.NATIVE_DIR_STEM)
+        )
+        self.assertEqual(native_assets, [],
+                         f"JVM run left extracted native assets: {native_assets}")
+        cli_basics._assert_file_bindings(self, bindings)
 
 
 class InstalledPackagedHaskellScheduling(unittest.TestCase):
