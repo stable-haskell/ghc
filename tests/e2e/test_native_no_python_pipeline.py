@@ -228,6 +228,8 @@ class NativeNoPythonPipeline(unittest.TestCase):
             "run_b": [str(pro.java), "-jar", str(copied_b)],
         }
         files = basics._stable_files(pro)
+        files["no_python_test_module"] = Path(__file__).resolve(strict=True)
+        files["generated_main_source"] = source
         files["parent_compiler_profile"] = parent_profile
         files["no_python_profile"] = restricted
         files.update(python.files)
@@ -311,6 +313,8 @@ class NoPythonPureControls(unittest.TestCase):
         self.assertIn("base_probe.stdout, b\"must-run\\n\"", source)
         self.assertIn("_restricted_profile", source)
         self.assertIn("_python_bindings", source)
+        self.assertIn('files["no_python_test_module"]', source)
+        self.assertIn('files["generated_main_source"]', source)
         self.assertIn("basics._compile", source)
         self.assertIn("basics._run_jar", source)
         self.assertIn("metadata_pruning", source)
