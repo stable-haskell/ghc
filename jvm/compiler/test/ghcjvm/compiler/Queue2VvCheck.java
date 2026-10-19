@@ -5,6 +5,7 @@ import ghcjvm.rts.Abi;
 import ghcjvm.rts.AsyncHarness;
 import ghcjvm.rts.AsyncReq;
 import ghcjvm.rts.Code;
+import ghcjvm.rts.Con;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.HsException;
@@ -33,7 +34,10 @@ import java.util.Map;
  *
  * <p>Legs run through the compiled path only (no direct helper calls, no
  * Java loop, no two immediate apply calls): tail local, non-tail local
- * (case scrutinee, resumes to 7), two-global-voids (the CAF-mirror emission
+ * (case scrutinee, resumes to 7; the scrutinee value must be a genuine
+ * closure since the poly dispatch ENTERs it, plus a fail-closed leg
+ * pinning the ENTER fault for a non-closure scrutinee result),
+ * two-global-voids (the CAF-mirror emission
  * shape with global actuals), top-level function-valued THUNK admission
  * (compile only; the runtime CAF value belongs to the {@code multi} case of
  * {@code tests/e2e/test_void_apply.py}), residual (formal-3 leaves
@@ -61,6 +65,7 @@ public final class Queue2VvCheck {
     execTailGlobal(work);
     execTail(work);
     execNonTail(work);
+    execNonTailNonClosure(work);
     execResidual(work);
     execOverapp(work);
     execPap(work);
@@ -122,10 +127,14 @@ public final class Queue2VvCheck {
   }
 
   private static void execNonTail(Path work) throws Exception {
+    // The poly case ENTERs its scrutinee, so the formal-2 target must return
+    // a genuine evaluated closure (V2c returns a Con); a bare non-closure
+    // value faults at that ENTER by design (next leg pins it). This mirrors
+    // the single-void precedent, whose non-tail leg uses a Con target.
     Map<String, byte[]> files = Main.compile(List.of(writeDoc(work, localDoc("VVCase", 2, true))));
     Info link = new Linker(files).link("VVCase", "entry", 3, List.of("lifted"), List.of("int"));
     List<String> order = new ArrayList<>();
-    V2f v = new V2f(order);
+    V2c v = new V2c(order);
     Fiber f = vvStart(link, 32);
     f.r[0] = v.self;
     int status = Dispatcher.run(f);
@@ -134,6 +143,26 @@ public final class Queue2VvCheck {
     check("vv non-tail runs the target once", v.calls == 1 && order.equals(List.of("v2")));
     check("vv non-tail empties explicit stack",
         f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
+  }
+
+  private static void execNonTailNonClosure(Path work) throws Exception {
+    // Fail-closed witness preserving the original VVCase/V2f reproducer: a
+    // formal-2 target returning a bare non-closure value still saturates
+    // through both void steps and runs once, then faults loudly at the case
+    // ENTER instead of silently resuming. Guards against widening ENTER.
+    Map<String, byte[]> files = Main.compile(List.of(writeDoc(work, localDoc("VVCaseBad", 2, true))));
+    Info link = new Linker(files).link("VVCaseBad", "entry", 3, List.of("lifted"), List.of("int"));
+    List<String> order = new ArrayList<>();
+    V2f v = new V2f(order);
+    Fiber f = vvStart(link, 32);
+    f.r[0] = v.self;
+    int status = Dispatcher.run(f);
+    check("vv non-tail non-closure scrutinee faults ENTER status=" + status
+        + " fault=" + f.faultMessage(),
+        status == Abi.FAULT && f.faultMessage() != null
+            && f.faultMessage().contains("ENTER of non-closure"));
+    check("vv non-tail non-closure scrutinee ran the target once",
+        v.calls == 1 && order.equals(List.of("v2")));
   }
 
   private static void execResidual(Path work) throws Exception {
@@ -546,6 +575,34 @@ public final class Queue2VvCheck {
       calls++;
       order.add("v2");
       f.r[0] = SENTINEL;
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * Formal-2 target returning a genuine evaluated closure (a Con), for the
+   * non-tail leg: the poly case ENTERs the VV scrutinee, so only a real
+   * closure resumes to the default arm. Bare sentinels stay tail-only.
+   */
+  private static final class V2c extends Code {
+    private final List<String> order;
+    int calls;
+    private final Info self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "vvv2c", 0, 0, 2, 0, 0);
+
+    V2c(List<String> order) {
+      this.order = order;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      calls++;
+      order.add("v2");
+      f.r[0] = Con.make(Info.constructor("I#", 1, new byte[] {Abi.REP_INT}), new long[] {42}, new Object[0]);
       return Abi.RETURN;
     }
 
