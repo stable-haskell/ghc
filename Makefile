@@ -2763,3 +2763,27 @@ native-word-join-pipeline-check: ## Run the original captured Word-join Haskell/
 	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
 	  { echo "native-word-join-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_join_pipeline.py NativeWordJoinPipeline.test_join -v
+
+.PHONY: native-metadata-prune-transport-check-build native-metadata-prune-transport-cli-build
+.NOTPARALLEL: native-metadata-prune-transport-check-build native-metadata-prune-transport-cli-build
+native-metadata-prune-transport-check-build: ## Strict metadata-prune-transport focused checks (no fixture or JVM execution)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransport-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-check \
+	  -main-is Main \
+	  native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-check"
+
+native-metadata-prune-transport-cli-build: ## Strict metadata-prune-transport helper CLI (no fixture or JVM execution)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-cli \
+	  -main-is MetadataPruneMain \
+	  native-hs/metadata-prune-transport/MetadataPruneMain.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-cli"
