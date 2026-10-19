@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Recognize seven pinned upstream golden inputs, never captured outputs.
+"""Recognize nine pinned upstream golden inputs, never captured outputs.
 
 The macOS cgrun003/004 normal-way recipes discover a symlinked source directory;
 pinned testlib then symlinks its inputs into the owned test directory. The
 retained multi-case runner uses its separate closed layout for cgrun005/006
-and cgrun008/009/010.
+and cgrun008/009/010/011/012.
 Only each case's two roles resolving to its exact immutable oracle qualify.
 Copies, other tests and run.stdout/run.stderr remain subject to the caller's
 unchanged strict output checks. This predicate neither reads nor filters output.
@@ -40,12 +40,19 @@ CGRUN009_ORACLE_BYTES = 2
 CGRUN010_ORACLE = ORACLE.with_name('cgrun010.stdout')
 CGRUN010_ORACLE_SHA256 = '10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58'
 CGRUN010_ORACLE_BYTES = 2
+CGRUN011_ORACLE = ORACLE.with_name('cgrun011.stdout')
+CGRUN011_ORACLE_SHA256 = '084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0'
+CGRUN011_ORACLE_BYTES = 3
+CGRUN012_ORACLE = ORACLE.with_name('cgrun012.stdout')
+CGRUN012_ORACLE_SHA256 = '084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0'
+CGRUN012_ORACLE_BYTES = 3
 
 
 def _role(parts: tuple[str, ...], case: str) -> bool:
     if case in ('cgrun003', 'cgrun004'):
         prefix, directory = 'official-' + case, 'codeGen'
-    elif case in ('cgrun005', 'cgrun006', 'cgrun008', 'cgrun009', 'cgrun010'):
+    elif case in ('cgrun005', 'cgrun006', 'cgrun008', 'cgrun009', 'cgrun010',
+                  'cgrun011', 'cgrun012'):
         prefix, directory = 'official-cases-codeGen', 'cases'
     else:
         return False
@@ -65,7 +72,7 @@ def _snapshot(info: os.stat_result) -> tuple[int, ...]:
 
 def is_bound_expected_input(path: Path, owned_tmp: Path, oracle: Path,
                             expected_sha256: str) -> bool:
-    """True only for exact roles of a bound cgrun003–006 or cgrun008–010 input.
+    """True only for exact roles of a bound cgrun003–006 or cgrun008–012 input.
 
     False means *not excluded*: the caller must still apply its normal raw
     capture validation and accounting. This is a classification observation,
@@ -86,6 +93,10 @@ def is_bound_expected_input(path: Path, owned_tmp: Path, oracle: Path,
         case, expected_bytes = 'cgrun009', CGRUN009_ORACLE_BYTES
     elif oracle == CGRUN010_ORACLE and expected_sha256 == CGRUN010_ORACLE_SHA256:
         case, expected_bytes = 'cgrun010', CGRUN010_ORACLE_BYTES
+    elif oracle == CGRUN011_ORACLE and expected_sha256 == CGRUN011_ORACLE_SHA256:
+        case, expected_bytes = 'cgrun011', CGRUN011_ORACLE_BYTES
+    elif oracle == CGRUN012_ORACLE and expected_sha256 == CGRUN012_ORACLE_SHA256:
+        case, expected_bytes = 'cgrun012', CGRUN012_ORACLE_BYTES
     else:
         return False
     if not path.is_absolute() or not owned_tmp.is_absolute() or '..' in path.parts:
@@ -145,6 +156,10 @@ def is_bound_retained_expected_input(path: Path, retained_tmp: Path,
         case = 'cgrun009'
     elif oracle == CGRUN010_ORACLE and expected_sha256 == CGRUN010_ORACLE_SHA256:
         case = 'cgrun010'
+    elif oracle == CGRUN011_ORACLE and expected_sha256 == CGRUN011_ORACLE_SHA256:
+        case = 'cgrun011'
+    elif oracle == CGRUN012_ORACLE and expected_sha256 == CGRUN012_ORACLE_SHA256:
+        case = 'cgrun012'
     else:
         return False
     if any(not q.is_absolute() or '..' in q.parts

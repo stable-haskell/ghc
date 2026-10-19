@@ -697,5 +697,70 @@ class NextBatchCrossPairControls(_MemoryFiles, unittest.TestCase):
         self.assertEqual(self.read_sizes, [])
 
 
+class Cgrun011CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun011'
+    oracle = inputs.ORACLE.with_name('cgrun011.stdout')
+    oracle_sha256 = '084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0'
+    payload_bytes = b'42\n'
+
+
+class Cgrun011RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun011'
+    oracle = inputs.ORACLE.with_name('cgrun011.stdout')
+    oracle_sha256 = '084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0'
+    payload_bytes = b'42\n'
+
+
+class Cgrun012CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun012'
+    oracle = inputs.ORACLE.with_name('cgrun012.stdout')
+    oracle_sha256 = '084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0'
+    payload_bytes = b'42\n'
+
+
+class Cgrun012RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun012'
+    oracle = inputs.ORACLE.with_name('cgrun012.stdout')
+    oracle_sha256 = '084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0'
+    payload_bytes = b'42\n'
+
+
+class EqualGoldenPathControls(_MemoryFiles, unittest.TestCase):
+    # Three different pinned paths share 42LF. The digest alone grants no role.
+    work_prefix = 'official-cases-codeGen'
+    directory_alias = 'cases'
+    case = 'cgrun011'
+    oracle = inputs.ORACLE.with_name('cgrun011.stdout')
+    oracle_sha256 = '084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0'
+    payload_bytes = b'42\n'
+
+    def test_equal_goldens_still_require_the_exact_case_path_and_role(self):
+        self.assertEqual(inputs.CGRUN011_ORACLE_SHA256,
+                         inputs.CGRUN012_ORACLE_SHA256)
+        self.assertEqual(inputs.CGRUN011_ORACLE_SHA256, inputs.ORACLE_SHA256)
+        for foreign in (inputs.CGRUN012_ORACLE, inputs.ORACLE):
+            with self.subTest(oracle=foreign):
+                self.assertNotEqual(self.oracle, foreign)
+                self.assertFalse(self.bound(self.discovery, oracle=foreign))
+                # Even the correct foreign role cannot point at our equal-byte oracle.
+                path = self.discovery.with_name(foreign.name)
+                self.node(path, stat.S_IFLNK | 0o777)
+                self.resolved[path] = self.oracle
+                self.assertFalse(self.bound(path, oracle=foreign))
+        self.assertEqual(self.read_sizes, [])
+
+    def test_adjacent_unselected_roles_and_raw_output_links_stay_captured(self):
+        for name in ('cgrun007', 'cgrun013', 'cgrun014'):
+            path = self.discovery.with_name(name + '.stdout')
+            self.node(path, stat.S_IFLNK | 0o777)
+            self.resolved[path] = self.oracle
+            self.assertFalse(self.bound(path, oracle=self.oracle.with_name(name + '.stdout')))
+        for path in self.raws:
+            self.node(path, stat.S_IFLNK | 0o777)
+            self.resolved[path] = inputs.CGRUN012_ORACLE
+            self.assertFalse(self.bound(path, oracle=inputs.CGRUN012_ORACLE))
+        self.assertEqual(self.read_sizes, [])
+
+
 if __name__ == '__main__':
     unittest.main()
