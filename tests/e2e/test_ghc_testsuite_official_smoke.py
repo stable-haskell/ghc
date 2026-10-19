@@ -64,7 +64,7 @@ ADAPTER_PATH = ROOT / 'scripts/ghc_testsuite_compiler_adapter.py'
 CONFIG_PATH = ROOT / 'tests/ghc-testsuite/jvm-normal-config.py'
 WRAPPER_PATH = ROOT / 'scripts/ghc_testsuite_target_wrapper.py'
 ADAPTER_PINS = {
-    ADAPTER_PATH: 'ececa4bc5b64c9036c965615c68998d618376839b8fffa43be4c9d0eb5822e14',
+    ADAPTER_PATH: '7baf111e77c5110a5587e186ae0e24540892506e07499e634dd1ec194ab9f5a2',
     CONFIG_PATH: '501bc4b99ffc6ea60adbb26e1c6fc40afaf91289b1055b015b7d3bb1d7a0ce65',
     WRAPPER_PATH: '56b8a39a9e071baa9a85065d5fe48e3bb36cb680f69d112f3c5a4cffd6d2ffcc',
 }

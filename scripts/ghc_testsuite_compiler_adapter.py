@@ -8,8 +8,10 @@ Initial profile: JVM64/Java25, normal compile_and_run, compiler_always_flags
 recipe. Supplied flags are never discarded: supported options are passed to
 the installed native CLI; all others refuse before exec. --make denotes that
 CLI's existing fresh whole-source/module load and link, not native object
-generation. -c, package queries, -v0, lint, diagnostics and RTS flags remain
-unsupported. There is no quiet-output filter or alternate compiler pipeline.
+generation. Exact -v0 is forwarded to the native CLI's routine-progress control;
+native diagnostics remain unchanged. -c, package queries,
+other verbosity, lint, diagnostics and RTS flags remain unsupported. There is
+no output filter or alternate compiler pipeline.
 
 GHC_JVM_TEST_COMPILER selects one absolute installed bin/jvm-unknown-java25-ghc.
 Metadata checks bind that prefix's frontend/profile and recorded JDK; they do
@@ -183,6 +185,8 @@ def compile_arguments(argv: list[str]) -> list[str]:
         elif arg in ('-O0', '-O1'):
             opt_seen = True
             forwarded.append(arg)  # preserve order: a per-test -O1 follows default -O0
+        elif arg == '-v0':
+            forwarded.append(arg)  # native progress control, preserving order and repeats
         elif arg.startswith('-'):
             raise AdapterError(f'unsupported compiler flag {arg!r}; not dropped or translated')
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):
