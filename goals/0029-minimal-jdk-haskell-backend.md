@@ -1039,6 +1039,56 @@ new actual Hello after a failure must be explicitly named before
 execution; no automatic retry. Root owns the next heavy turn
 and binds actuals from the prior qsk packet; Muse runs nothing.
 
+Assembled-batch RESULT — actual source RED, Root 31900 EXIT1,
+lease FREE 04:00:37Z (NOT a sampler failure): strict
+`native-jar-build` under declared GHC0 9.8.4 exited 2 after
+83.258227917s (peak 317014016B, max 6 proc, log 26571B); the ONLY
+stderr is the duplicate ProcAdapter.hs:368 discarded-`Any`
+`-Wunused-do-bind`/`-Werror` diagnostic — the one-line `_ <-`
+fix (`a12a936e`) landed after the frozen snapshot, so no CLI
+binary/link/install/Hello exists and the fresh Hello is
+explicitly UNRUN. GHC printed 132 module attempts including the
+failed ProcAdapter and left 131 complete .o/.hi pairs (last
+PlanRoute/NativePlanAuto); `MetadataReachability`/`PrunePlan`
+are NOT in the actual compiled closure — no 18-qualified claim;
+precise coverage is the logged/built modules only. Terminal
+dd9f1fde CLEAN: 266 IDs/3 groups absent, 6059 bindings stable,
+scratch clean, within 600, 0 failed queries; 340 guard queries
+0 errors, max elapsed 1.899128s — AGAIN all under 2s, so NO
+claim the 5s guard cleared the stall and no host-cause /
+reliability / speedup claim. All partial objects preserved as
+diagnostic evidence; no success claim.
+
+ONE corrected-source cohort (changed committed source, not an
+infra-retry launder): exactly ONE actual corrected native-CLI
+compile plus manual forward step (owned install via
+`install-native-cli`, fresh Hello via `native-installed-hello-check`
+only if the full 390 leg fits remaining work, else queue it and
+carry the strict build without repeating) after the one-line fix.
+Fresh 600 window AFTER full prep/review on fresh admission, 90s
+cleanup inside; SAME cumulative 420 compiler ceiling charged
+83.258227917, so the corrected compile gets at most
+336.741772083s — no compute reset. CPU60/4GiB/24proc/32MiB
+cumulative old+new physical+phase/deadline logs/nooutput120/one
+Make job with at most 4 cores/one heavy/full-5s-per-call under
+b922. All old windows/failures/allowances immutable, no silent
+extension; the old source window ended/closed and this explicit
+new window is for the CHANGED committed source only. Any failure
+STOPS, no automatic retry. Carry hash-bound complete 131
+GHC-9.8 dependency .o/.hi preimages ONLY where original module
+bytes/tool/flags match; old outputs immutable in a fresh owned
+copy; exclude the failed ProcAdapter/Main; GHC may legitimately
+recompile — NO cache/speedup claim. Clear the mutable copied-cache
+map only AFTER a successful build and before install/runtime,
+keeping original preimage bindings immutable. The validated
+RZM656 prefix copy/resources/supervisor stay unchanged; install
+the new exact built binary via Make and fully bind the new owned
+prefix after install; the old prefix is never modified. Routes
+and the new 876 stay queued behind Hello. No old Int/Word
+retry-1, no 5th GHC copy, no oracle/profile/acceptance changes,
+no new goal/packet/framework/review-clock. Root prepares in
+parallel and owns the turn; the wall starts at admission.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
