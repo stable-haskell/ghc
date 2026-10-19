@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Native installed runtime basics: exceptions, exit status, fairness, delay.
+"""Native installed runtime basics: exceptions, exit status, completion, delay.
 
 Prep-only, UNRUN until the admitted heavy window owned by Root runs it:
 this file was written without any GHC/java/JVM/sandbox-exec execution.
@@ -12,20 +12,43 @@ GHC_JVM_TEST_COMPILER_PROFILE); a skip is NOT acceptance.
 
 Route under test (all legs): the native installed compiler path -- the
 installed `jvm-unknown-java25-ghc` compiles a freshly generated Main.hs
-(at compiler-default optimization) into a JAR, and the JAR runs
-standalone under the install's recorded JDK via the Goal 0005 sandbox.
-All Haskell sources are generated at runtime in owned temporary
-directories OUTSIDE the checkout; this suite owns no fixture files.
+(at compiler-default optimization) into a JAR, and a copy of ONLY that
+JAR runs standalone from an unrelated owned cwd under the install's
+recorded JDK via jvm_sandbox.launch (Goal 0005 sandbox, JDK/cpu_seconds
+signal-launcher semantics). All Haskell sources are generated at runtime
+in owned temporary directories OUTSIDE the checkout (demo.fresh_work);
+this suite owns no fixture files.
+
+Compiler children run inside the caller-bound sandbox exactly once via
+common._run_compiler (the maintained frozen helper contract, never bare
+procgroup); compile envs come from demo.clean_env (owned TMPDIR/HOME,
+GHCRTS absent, no dev overrides). Every leg records caller-bound file
+bindings (native CLI, compiler profile, pinned GHC, recorded java/JDK,
+sources) in inputs.json and re-asserts them after the runs; exact
+source/tool/JAR/logs are retained via demo.retain_build plus per-run logs
+BEFORE cleanup.
+
+Fresh pinned-GHC native oracles (common._run_native_oracle, same
+flags/source) back the deterministic legs (caught/exit-7/completion/
+timer): copied-JAR stdout must byte-match fresh native stdout with the
+same status. The uncaught leg keeps explicit independent criteria only
+(nonzero status plus nonempty stderr): uncaught crash rendering is
+implementation-defined, so no native byte-differential is claimed there
+and no observation is normalized. Protected expectations (status codes,
+exact markers, timer 50 ms sleep / 40 ms bound) are asserted in addition
+to -- never replaced by -- the differential.
 
 Gap reconciliation against the three installed packaged suites read
 before authoring (no leg duplicates them):
 
 * test_packaged_haskell_scheduling.py asserts one deterministic
   MVar-gated marker ORDER (exact 48B, rc 0). It never contends the
-  scheduler, so `test_scheduling_fairness_all_workers_run` observes
-  FAIRNESS instead: eight racing workers whose completion multiset must
-  be complete regardless of interleaving (a starved worker parks the
-  parent in takeMVar and trips the run timeout).
+  scheduler, so `test_scheduling_all_workers_complete` observes
+  COMPLETION instead: eight one-shot workers whose completion multiset
+  must be complete. This proves all-workers-complete, NOT contention
+  fairness: each worker performs a single non-blocking putMVar with no
+  shared contended resource, so no starvation or interleaving
+  discrimination is claimed and the name says completion.
 * test_packaged_haskell_clock.py asserts the raw delay# path (20 ms,
   >= 17 ms bound) plus Double-API bracketing. It never touches the
   high-level timer API, so `test_timer_delay_elapsed_lower_bound`
@@ -45,34 +68,43 @@ before authoring (no leg duplicates them):
   `error` ends nonzero with a nonempty stderr diagnostic (no
   existing leg runs an uncaught exception).
 
-Only scripts/procgroup.py (owned child process groups for the
-compile step) and scripts/jvm_sandbox.py (sandboxed JAR execution)
-are reused, read-only; both stay unmodified.
+Only the maintained helpers are reused, read-only, via the frozen
+import-spec contract: common._compiler_profile/_run_compiler/
+_run_native_oracle, COMPILE_TIMEOUT=300, plan_mvp.need_leased,
+PINNED_GHC hash check, demo.clean_env/fresh_work/case_log/retain_build,
+_file_binding inputs log, copy-ONLY-jar to an unrelated cwd with hash
+equality plus exactly-one-file, all still unmodified.
 """
 from __future__ import annotations
 
-import hashlib
+import importlib.util
+import json
 import os
 import shutil
 import sys
-import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
-
-import jvm_sandbox  # noqa: E402 -- scripts dir added above, no demo import
-import procgroup  # noqa: E402 -- owned process groups for compilation
-
-LEASE_VAR = "GHC_JVM_NATIVE_PLAN_LEASED"
-CMD_VAR = "GHC_JVM_DEMO_CMD"
-PROFILE_VAR = "GHC_JVM_TEST_COMPILER_PROFILE"
+SPEC = importlib.util.spec_from_file_location(
+    "common_for_runtime_basics",
+    ROOT / "tests/e2e/test_native_fp_negate_pipeline.py",
+)
+assert SPEC is not None and SPEC.loader is not None
+common = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = common
+SPEC.loader.exec_module(common)
+demo, plan_mvp, jvm_sandbox = common.demo, common.plan_mvp, common.jvm_sandbox
+PINNED_GHC, PINNED_GHC_SHA256 = common.PINNED_GHC, common.PINNED_GHC_SHA256
+_file_binding, _assert_file_bindings = common._file_binding, common._assert_file_bindings
+_compiler_profile, _run_compiler = common._compiler_profile, common._run_compiler
+_run_native_oracle = common._run_native_oracle
+_sha = common._sha
 
 COMPILE_TIMEOUT = 300
 RUN_TIMEOUT = 120
 CPU_SECONDS = 60
-FAIR_WORKERS = 8
 
 CAUGHT_SRC = """-- SPDX-License-Identifier: Apache-2.0
 module Main where
@@ -157,150 +189,277 @@ assert len(TIMER_OUT) == 13
 class NativeInstalledRuntimeBasics(unittest.TestCase):
     """Compiled-Haskell runtime behavior via the native installed path.
 
-    See the module docstring for the admission gate and the per-leg
-    gap rationale. The admitted heavy window owns all execution.
+    See the module docstring for the admission gate, the per-leg gap
+    rationale, and the native-oracle limit on the uncaught leg. The
+    admitted heavy window owns all execution.
     """
 
     maxDiff = 4096
 
-    def _admitted(self) -> tuple[Path, str, Path]:
-        """Admitted-controller gate; LOUD skip (never acceptance)."""
-        lease = os.environ.get(LEASE_VAR)
-        raw_cmd = os.environ.get(CMD_VAR)
-        profile = os.environ.get(PROFILE_VAR)
-        if lease != "1" or not raw_cmd or not profile:
-            self.skipTest(
-                "SKIP (NOT ACCEPTANCE): this suite runs only inside the "
-                f"admitted heavy window with {LEASE_VAR}=1, an absolute "
-                f"installed command in {CMD_VAR}, and the caller-bound "
-                f"compiler profile in {PROFILE_VAR}"
-            )
-        assert raw_cmd is not None and profile is not None
-        cmd = Path(raw_cmd).resolve()
-        self.assertTrue(cmd.is_file(), f"installed command missing: {cmd}")
+    def _admitted(self) -> tuple[Path, Path, Path, Path, dict]:
+        """Gate plus native prefix qualification; LOUD skip (never acceptance)."""
+        command = plan_mvp.need_leased(self)
+        profile = _compiler_profile(self)
         self.assertTrue(
-            Path(profile).is_absolute(),
-            f"compiler profile must be an absolute caller-bound path: {profile}",
+            Path(command).is_absolute(),
+            "installed native CLI path must be absolute",
         )
-        home = cmd.parent.parent
-        libexec = home / "libexec" / "ghc-jvm"
-        driver = libexec / "ghc_jvm.py"
-        self.assertTrue(driver.is_file(), f"missing installed driver: {driver}")
+        cli = Path(command).resolve(strict=True)
+        self.assertTrue(
+            cli.is_file() and os.access(cli, os.X_OK),
+            f"installed command not executable: {cli}",
+        )
+        with cli.open("rb") as stream:
+            self.assertIn(
+                stream.read(4),
+                (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\x7fELF"),
+                "installed command must be a native executable",
+            )
+        self.assertTrue(PINNED_GHC.is_file(), f"pinned native GHC is absent: {PINNED_GHC}")
         self.assertEqual(
-            hashlib.sha256(driver.read_bytes()).digest(),
-            hashlib.sha256((ROOT / "scripts" / "ghc_jvm.py").read_bytes()).digest(),
-            "prepared install driver is stale relative to this source tree",
+            _sha(PINNED_GHC.read_bytes()),
+            PINNED_GHC_SHA256,
+            "pinned GHC sha mismatch",
         )
-        jdk_home = (libexec / "jdk-home.txt").read_text(encoding="utf-8").strip()
-        java = str(Path(jdk_home) / "bin" / "java")
-        self.assertTrue(Path(java).is_file(), f"missing installed java: {java}")
-        return home, java, Path(jdk_home)
-
-    def _owned_dir(self, prefix: str) -> Path:
-        owned = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
-        self.assertTrue(owned.is_absolute())
-        self.addCleanup(shutil.rmtree, owned, True)
-        return owned
-
-    def _compile_env(self, home: Path, tmp: Path, owned_home: Path) -> dict[str, str]:
-        profile = os.environ[PROFILE_VAR]
-        return {
-            "PATH": "/usr/bin:/bin",
-            "LC_ALL": "C",
-            "HOME": str(owned_home),
-            "TMPDIR": str(tmp),
-            "GHC_JVM_HOME": str(home),
-            PROFILE_VAR: profile,
+        jdk_record = cli.parent.parent / "libexec/ghc-jvm/jdk-home.txt"
+        self.assertTrue(jdk_record.is_file(), "installed JDK resource record is missing")
+        recorded_jdk = Path(jdk_record.read_text(encoding="utf-8").strip())
+        self.assertTrue(recorded_jdk.is_absolute(), "installed JDK record must be absolute")
+        java = (recorded_jdk / "bin/java").resolve(strict=True)
+        self.assertTrue(
+            java.is_file() and os.access(java, os.X_OK),
+            f"missing installed java: {java}",
+        )
+        release = recorded_jdk / "release"
+        self.assertTrue(release.is_file(), "installed JDK release file is missing")
+        self.assertRegex(
+            release.read_text(encoding="utf-8"),
+            r'(?m)^JAVA_VERSION="25(?:\.|")',
+        )
+        prefix = {
+            name: _file_binding(path)
+            for name, path in {
+                "native_cli": cli,
+                "compiler_profile": profile,
+                "native_ghc": PINNED_GHC,
+                "java": java,
+                "jdk_record": jdk_record,
+                "jdk_release": release,
+                "test": Path(__file__).resolve(),
+            }.items()
         }
+        return cli, java, recorded_jdk, profile, prefix
 
-    def _build_jar(self, home: Path, cmd: Path, source: str, tag: str) -> Path:
-        work = self._owned_dir(f"rtb-{tag}-src-")
-        tmp = self._owned_dir(f"rtb-{tag}-tmp-")
-        owned_home = self._owned_dir(f"rtb-{tag}-home-")
-        (work / "Main.hs").write_text(source, encoding="utf-8")
-        jar = work / "Rtb.jar"
-        done = procgroup.run(
-            [str(cmd), "Main.hs", "-o", str(jar)],
-            timeout=COMPILE_TIMEOUT,
-            cwd=str(work),
-            env=self._compile_env(home, tmp, owned_home),
-            text=False,
+    def _compile_env(self, tmp: Path, owned_home: Path) -> dict[str, str]:
+        env = demo.clean_env(tmpdir=tmp, homedir=owned_home)
+        env.pop("GHCRTS", None)
+        self.assertNotIn("GHCRTS", env)
+        return env
+
+    def _run_case(self, tag: str, source: str, *, oracle: bool):
+        """Compile fresh, run the copied JAR, optionally diff against native."""
+        cli, java, jdk_home, profile, bindings = self._admitted()
+        log = demo.case_log(self)
+        work = {
+            name: demo.fresh_work(self, f"rtb-{tag}-{name}-")
+            for name in (
+                "native",
+                "installed",
+                "copy",
+                "native-tmp",
+                "native-home",
+                "java-tmp",
+                "java-home",
+            )
+        }
+        installed_src = work["installed"] / "Main.hs"
+        installed_src.write_bytes(source.encode("utf-8"))
+        self.assertEqual(installed_src.read_bytes(), source.encode("utf-8"))
+        bindings["installed_source"] = _file_binding(installed_src)
+        native_env = self._compile_env(work["native-tmp"], work["native-home"])
+        installed_env = self._compile_env(work["java-tmp"], work["java-home"])
+        jar = work["installed"] / "Rtb.jar"
+        copied = work["copy"] / f"{tag}-{uuid.uuid4().hex}.jar"
+        commands = {
+            "installed_compile": [str(cli), "Main.hs", "-o", str(jar)],
+            "java_run": [str(java), "-jar", str(copied)],
+        }
+        native_bin = work["native"] / "native"
+        if oracle:
+            native_src = work["native"] / "Main.hs"
+            native_src.write_bytes(source.encode("utf-8"))
+            self.assertEqual(native_src.read_bytes(), source.encode("utf-8"))
+            bindings["native_source"] = _file_binding(native_src)
+            commands["native_compile"] = [str(PINNED_GHC), "Main.hs", "-o", str(native_bin)]
+            commands["native_run"] = [str(native_bin)]
+        (log / "inputs.json").write_text(
+            json.dumps(
+                {
+                    "files": bindings,
+                    "commands": commands,
+                    "case": tag,
+                    "GHCRTS": "absent",
+                    "cpu_seconds": CPU_SECONDS,
+                    "oracle": oracle,
+                    "installed_compile_cwd": str(work["installed"]),
+                    "native_compile_cwd": str(work["native"]) if oracle else None,
+                    "native_run_context": "observed in native-run.command.txt"
+                    if oracle
+                    else None,
+                    "jar_run_cwd": str(work["copy"]),
+                },
+                sort_keys=True,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
         )
-        self.assertEqual(done.returncode, 0, f"compile rc={done.returncode}")
+        native = None
+        if oracle:
+            compiled_native = _run_compiler(
+                self,
+                log,
+                f"{tag}-native-compile",
+                commands["native_compile"],
+                work["native"],
+                COMPILE_TIMEOUT,
+                native_env,
+                profile,
+            )
+            self.assertEqual(
+                compiled_native.returncode, 0, f"fresh pinned native compile failed: {log}"
+            )
+            self.assertTrue(native_bin.is_file(), "native oracle binary missing after rc 0")
+            demo.retain_build(log, f"{tag}-native", native_src, native_bin)
+        compiled = _run_compiler(
+            self,
+            log,
+            f"{tag}-installed-compile",
+            commands["installed_compile"],
+            work["installed"],
+            COMPILE_TIMEOUT,
+            installed_env,
+            profile,
+        )
+        self.assertEqual(
+            compiled.returncode, 0, f"fresh automatic installed compile failed: {log}"
+        )
         self.assertTrue(jar.is_file(), "Rtb.jar missing after rc 0")
-        self._stage[tag] = (tmp, owned_home)
-        return jar
-
-    def setUp(self) -> None:
-        super().setUp()
-        self._stage: dict[str, tuple[Path, Path]] = {}
-
-    def _run_jar(
-        self, java: str, jdk: Path, jar: Path, tag: str
-    ) -> jvm_sandbox.Record:
-        owned_home = self._stage[tag][1]
-        return jvm_sandbox.launch(
-            [java, "-jar", str(jar)],
-            readable=[jar.resolve()],
-            jdk=jdk,
+        demo.retain_build(log, f"{tag}-installed", installed_src, jar)
+        if oracle:
+            native = _run_native_oracle(
+                self, log, commands["native_run"], native_bin, work["native-home"]
+            )
+            self.assertIsNone(native.ended, f"native run ended: {native.ended}")
+        prefix = cli.parent.parent
+        self.assertFalse(
+            copied.is_relative_to(prefix),
+            f"run copy inside install prefix: {copied}",
+        )
+        shutil.copy2(jar, copied)
+        jar_hash = _sha(jar.read_bytes())
+        self.assertEqual(_sha(copied.read_bytes()), jar_hash, "copied JAR hash mismatch")
+        self.assertEqual(
+            list(work["copy"].iterdir()), [copied], "run dir must hold only the copied JAR"
+        )
+        rec = jvm_sandbox.launch(
+            [str(java), "-jar", str(copied)],
+            readable=[copied.resolve()],
+            jdk=jdk_home,
             timeout=float(RUN_TIMEOUT),
             cpu_seconds=CPU_SECONDS,
-            env_extra={"HOME": str(owned_home)},
+            env_extra={"HOME": str(work["java-home"])},
         )
+        demo.write_run_log(
+            log,
+            f"{tag}-jar",
+            argv=[str(java), "-jar", str(copied)],
+            cwd=work["copy"],
+            returncode=rec.status,
+            stdout=rec.stdout,
+            stderr=rec.stderr,
+        )
+        attribution: dict[str, object] = {
+            "source_sha256": _sha(source.encode("utf-8")),
+            "jar_sha256": jar_hash,
+            "jar_status": rec.status,
+            "jar_stdout_sha256": _sha(rec.stdout),
+            "jar_stderr_sha256": _sha(rec.stderr),
+            "case": tag,
+            "oracle": oracle,
+        }
+        if native is not None:
+            attribution["native_status"] = native.status
+            attribution["native_stdout_sha256"] = _sha(native.stdout)
+            attribution["native_stderr_sha256"] = _sha(native.stderr)
+        (log / "attribution.json").write_text(
+            json.dumps(attribution, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+        )
+        _assert_file_bindings(self, bindings)
+        return rec, native
 
     def test_caught_exception_exit_code_3(self) -> None:
         """Caught `error` mapped to `exitWith (ExitFailure 3)`: rc 3."""
-        home, java, jdk = self._admitted()
-        raw_cmd = Path(os.environ[CMD_VAR]).resolve()
-        jar = self._build_jar(home, raw_cmd, CAUGHT_SRC, "caught")
-        rec = self._run_jar(java, jdk, jar, "caught")
+        rec, native = self._run_case("caught", CAUGHT_SRC, oracle=True)
+        assert native is not None
         self.assertIsNone(rec.ended, f"run ended: {rec.ended}")
         self.assertEqual(rec.status, 3, f"status={rec.status}")
         self.assertEqual(rec.stdout, CAUGHT_OUT, f"stdout={rec.stdout!r}")
         self.assertEqual(rec.stderr, b"", f"stderr={rec.stderr!r}")
+        self.assertEqual(rec.stdout, native.stdout, "copied JAR differs from fresh native GHC")
+        self.assertEqual(rec.status, native.status, "copied JAR status differs from fresh native")
 
     def test_uncaught_exception_nonzero_status(self) -> None:
-        """Uncaught `error`: nonzero status plus a stderr diagnostic."""
-        home, java, jdk = self._admitted()
-        raw_cmd = Path(os.environ[CMD_VAR]).resolve()
-        jar = self._build_jar(home, raw_cmd, UNCAUGHT_SRC, "uncaught")
-        rec = self._run_jar(java, jdk, jar, "uncaught")
+        """Uncaught `error`: nonzero status plus a stderr diagnostic.
+
+        Independent criteria only (no native byte-differential): uncaught
+        crash rendering is implementation-defined, so only status and
+        stderr nonemptiness are asserted and nothing is normalized.
+        """
+        rec, native = self._run_case("uncaught", UNCAUGHT_SRC, oracle=False)
+        self.assertIsNone(native)
         self.assertIsNone(rec.ended, f"run ended: {rec.ended}")
         self.assertNotEqual(rec.status, 0, "uncaught error exited 0")
         self.assertNotEqual(rec.stderr, b"", "uncaught error left empty stderr")
 
     def test_exit_code_7_propagates(self) -> None:
         """Bare `exitWith (ExitFailure 7)` propagates unchanged: rc 7."""
-        home, java, jdk = self._admitted()
-        raw_cmd = Path(os.environ[CMD_VAR]).resolve()
-        jar = self._build_jar(home, raw_cmd, EXIT7_SRC, "exit7")
-        rec = self._run_jar(java, jdk, jar, "exit7")
+        rec, native = self._run_case("exit7", EXIT7_SRC, oracle=True)
+        assert native is not None
         self.assertIsNone(rec.ended, f"run ended: {rec.ended}")
         self.assertEqual(rec.status, 7, f"status={rec.status}")
         self.assertEqual(rec.stdout, b"", f"stdout={rec.stdout!r}")
         self.assertEqual(rec.stderr, b"", f"stderr={rec.stderr!r}")
+        self.assertEqual(rec.stdout, native.stdout, "copied JAR differs from fresh native GHC")
+        self.assertEqual(rec.status, native.status, "copied JAR status differs from fresh native")
 
-    def test_scheduling_fairness_all_workers_run(self) -> None:
-        """Eight racing workers: the completion multiset is complete."""
-        home, java, jdk = self._admitted()
-        raw_cmd = Path(os.environ[CMD_VAR]).resolve()
-        jar = self._build_jar(home, raw_cmd, FAIR_SRC, "fair")
-        rec = self._run_jar(java, jdk, jar, "fair")
+    def test_scheduling_all_workers_complete(self) -> None:
+        """Eight one-shot workers: the completion multiset is complete.
+
+        Proves all-workers-complete, NOT contention fairness: each
+        worker performs a single non-blocking putMVar with no shared
+        contended resource, so no starvation or interleaving
+        discrimination is claimed.
+        """
+        rec, native = self._run_case("complete", FAIR_SRC, oracle=True)
+        assert native is not None
         self.assertIsNone(rec.ended, f"run ended: {rec.ended}")
         self.assertEqual(rec.status, 0, f"status={rec.status}")
         self.assertEqual(rec.stdout, FAIR_OUT, f"stdout={rec.stdout!r}")
         self.assertEqual(rec.stderr, b"", f"stderr={rec.stderr!r}")
+        self.assertEqual(rec.stdout, native.stdout, "copied JAR differs from fresh native GHC")
+        self.assertEqual(rec.status, native.status, "copied JAR status differs from fresh native")
 
     def test_timer_delay_elapsed_lower_bound(self) -> None:
         """`threadDelay` 50 ms advances the monotonic clock by >= 40 ms."""
-        home, java, jdk = self._admitted()
-        raw_cmd = Path(os.environ[CMD_VAR]).resolve()
-        jar = self._build_jar(home, raw_cmd, TIMER_SRC, "timer")
-        rec = self._run_jar(java, jdk, jar, "timer")
+        rec, native = self._run_case("timer", TIMER_SRC, oracle=True)
+        assert native is not None
         self.assertIsNone(rec.ended, f"run ended: {rec.ended}")
         self.assertEqual(rec.status, 0, f"status={rec.status}")
         self.assertEqual(rec.stdout, TIMER_OUT, f"stdout={rec.stdout!r}")
         self.assertEqual(rec.stderr, b"", f"stderr={rec.stderr!r}")
+        self.assertEqual(rec.stdout, native.stdout, "copied JAR differs from fresh native GHC")
+        self.assertEqual(rec.status, native.status, "copied JAR status differs from fresh native")
 
 
 if __name__ == "__main__":
