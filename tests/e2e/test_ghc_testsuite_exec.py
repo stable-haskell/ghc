@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Upstream GHC testsuite execution route: 4 bounded cases, real plumbing,
-plus five opt-in batches of 4 and seven of 2 pinned-but-UNRUN cases.
+plus five opt-in batches of 4, seven of 2, and one stdio singleton,
+all pinned-but-UNRUN cases.
 
 Status: RED-UNVERIFIED. Leased native+JVM execution stays integrator-owned.
 Without selectors every execution leg SKIPS LOUDLY (a skip is NOT
@@ -28,6 +29,8 @@ Selectors (absolute paths; missing setup SKIPS, NOT ACCEPTANCE):
     "normal10" selects only CmpInt32/CmpWord32, also UNRUN (denominator 2).
     "primops8" selects only CmpInt8/CmpWord8, also UNRUN (denominator 2).
     "primops8arith" selects only ArithInt8/ArithWord8, also UNRUN (denominator 2).
+    "stdio" selects only cgrun015, also UNRUN (denominator 1), with an
+    independent positive native leg required before the installed leg starts.
     Results stay separate by selected batch and actual installed profile.
     Anything else fails closed.
 
@@ -138,7 +141,7 @@ class InventorySelfTest(unittest.TestCase):
 
     def test_provisional_classified_unrun(self) -> None:
         summary = route.summarize(route.inventory(), [])
-        self.assertEqual(summary["pinned-unrun"], 34)
+        self.assertEqual(summary["pinned-unrun"], 35)
         unrun = summary["unrun-outcomes"]
         self.assertEqual(set(unrun), {"T7689", "cgrun001", "cgrun002", "cgrun004",
                                       "cgrun005", "cgrun006", "cgrun008", "cgrun009",
@@ -148,7 +151,7 @@ class InventorySelfTest(unittest.TestCase):
                                       "cgrun031", "cgrun032", "CmpInt8", "CmpWord8",
                                       "ArithInt8", "ArithWord8", "cgrun033", "cgrun037",
                                       "cgrun039", "cgrun040", "CmpInt16", "CmpWord16",
-                                      "CmpInt32", "CmpWord32"})
+                                      "CmpInt32", "CmpWord32", "cgrun015"})
         self.assertTrue(all(v == "unrun" for v in unrun.values()))
         # Provisional names never leak into executed outcomes; not-run
         # still covers all 223 unselected (provisionals stay inside it).
@@ -325,7 +328,7 @@ class BatchSelectorTest(unittest.TestCase):
         self.assertEqual(default["cases_total"], 4)
         self.assertEqual(set(default["case-outcomes"]),
                          {"T6026", "T21624", "cgrun003", "cgrun007"})
-        self.assertEqual(default["pinned-unrun"], 34)
+        self.assertEqual(default["pinned-unrun"], 35)
 
     def test_provisional_denominators_reflect_selected_batch(self) -> None:
         summary = route.summarize(route.inventory(), [],
@@ -339,9 +342,9 @@ class BatchSelectorTest(unittest.TestCase):
         # Active batch is recorded under case-outcomes, never as pass:
         # The other opt-in batches remain pinned-unrun, inside the 223 outside
         # the active batch (which also includes the original 4).
-        self.assertEqual(summary["pinned-unrun"], 30)
+        self.assertEqual(summary["pinned-unrun"], 31)
         self.assertEqual(summary["unrun-outcomes"],
-                         {c.name: "unrun" for c in route.NORMAL2_CASES + route.NORMAL3_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES})
+                         {c.name: "unrun" for c in route.NORMAL2_CASES + route.NORMAL3_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES})
         self.assertEqual(summary["not-run"], 223)
         self.assertFalse(set(summary["case-outcomes"]) & {"T6026", "T21624",
                                                           "cgrun003", "cgrun007"})
@@ -354,11 +357,11 @@ class BatchSelectorTest(unittest.TestCase):
         self.assertEqual(summary["cases_pass"], 0)
         self.assertEqual(summary["attempted"], 0)
         self.assertEqual(summary["not-run"], 223)
-        self.assertEqual(summary["pinned-unrun"], 30)
+        self.assertEqual(summary["pinned-unrun"], 31)
         self.assertEqual(summary["case-outcomes"],
                          {c.name: "not-run" for c in route.NORMAL2_CASES})
         self.assertEqual(summary["unrun-outcomes"],
-                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL3_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES})
+                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL3_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES})
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
 
     def test_normal3_denominators_and_unrun_are_disjoint(self) -> None:
@@ -370,11 +373,11 @@ class BatchSelectorTest(unittest.TestCase):
         self.assertEqual(summary["attempted"], 0)
         self.assertEqual(summary["unsupported"], 0)
         self.assertEqual(summary["not-run"], 223)
-        self.assertEqual(summary["pinned-unrun"], 30)
+        self.assertEqual(summary["pinned-unrun"], 31)
         self.assertEqual(summary["case-outcomes"],
                          {c.name: "not-run" for c in route.NORMAL3_CASES})
         self.assertEqual(summary["unrun-outcomes"],
-                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL2_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES})
+                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL2_CASES + route.NORMAL4_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES})
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
 
 
@@ -394,11 +397,11 @@ class BatchSelectorTest(unittest.TestCase):
         self.assertEqual(summary["attempted"], 0)
         self.assertEqual(summary["unsupported"], 0)
         self.assertEqual(summary["not-run"], 223)
-        self.assertEqual(summary["pinned-unrun"], 30)
+        self.assertEqual(summary["pinned-unrun"], 31)
         self.assertEqual(summary["case-outcomes"],
                          {c.name: "not-run" for c in route.NORMAL4_CASES})
         self.assertEqual(summary["unrun-outcomes"],
-                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL2_CASES + route.NORMAL3_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES})
+                         {c.name: "unrun" for c in route.PROVISIONAL_CASES + route.NORMAL2_CASES + route.NORMAL3_CASES + route.NORMAL5_CASES + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES})
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
 
 
@@ -419,7 +422,7 @@ class SummarizeExecutionLabelTest(unittest.TestCase):
                         f"empty batch must stay RED-UNVERIFIED: {execution}")
         self.assertIn("0/4 cases pass", execution)
         self.assertIn("not-run=4", execution)
-        self.assertIn("pinned-unrun=34", execution)
+        self.assertIn("pinned-unrun=35", execution)
         self.assertIn("leased native+JVM runs integrator-owned", execution)
         self.assertEqual(summary["cases_total"], 4)
         self.assertEqual(summary["cases_pass"], 0)
@@ -501,7 +504,7 @@ class SummarizeExecutionLabelTest(unittest.TestCase):
         execution = str(summary["execution"])
         self.assertTrue(execution.startswith("RED-UNVERIFIED"), execution)
         self.assertIn("0/4 cases pass", execution)
-        self.assertIn("pinned-unrun=30", execution)
+        self.assertIn("pinned-unrun=31", execution)
 
     def test_normal2_mixed_outcomes_are_selected_cases_only(self) -> None:
         names = [c.name for c in route.NORMAL2_CASES]
@@ -783,8 +786,29 @@ class ExecRoute(unittest.TestCase):
             self.assertFalse(sorted(rdir.glob(f"{rep.name}-{rep.leg}-jdk.json")),
                              f"{rep.name} {rep.leg}: unexpected jdk.json for native leg")
 
+    def _check_native_before_installed(self, rep: route.CaseReport,
+                                       case: route.Case, ghc: Path, rdir: Path) -> None:
+        """Require the stdio singleton's independent positive native evidence."""
+        self.assertEqual((rep.name, rep.leg), (case.name, route.NATIVE_WAY))
+        self.assertEqual(set(rep.stages), {"compile", "run"})
+        self._check_report(rep, case, rdir, expect_jdk=False)
+        compile_ev, run_ev = rep.stages["compile"], rep.stages["run"]
+        binary = str(Path(compile_ev.cwd) / "prog")
+        self.assertEqual(compile_ev.argv, [str(ghc), *route.NATIVE_COMMON_FLAGS,
+            "-outputdir", "out", "-o", binary, case.name + ".hs"])
+        self.assertEqual(rep.stage_extra.get("compile"), {
+            "native_ghc": str(ghc), "native_ghc_sha256": route.NATIVE_GHC_SHA256})
+        self.assertEqual(run_ev.argv, [binary])
+        self.assertEqual(run_ev.stdin_sha256, route.EMPTY_SHA256)
+        self.assertEqual(rep.native_bytes, len(case.expected))
+        for stage in (compile_ev, run_ev):
+            self.assertIsNone(stage.ended)
+            self.assertIsNone(stage.fatal)
+            self.assertFalse(stage.stdout_truncated or stage.stderr_truncated)
+
     def _paired_case(self, name: str,
-                     pool: tuple[route.Case, ...] | None = None) -> None:
+                     pool: tuple[route.Case, ...] | None = None, *,
+                     native_first: bool = False) -> None:
         """One paired test per case: native first (required), then JVM.
 
         The native leg must pass independently BEFORE the JVM leg can
@@ -802,9 +826,16 @@ class ExecRoute(unittest.TestCase):
         if cmd is None:
             return
         rdir = self._resultdir()
-        reports = route.run_case(case, demo_cmd=cmd, native_ghc=ghc,
-                                 legs=("native", "installed"),
-                                 resultdir=rdir)
+        if native_first:
+            reports = route.run_case(case, demo_cmd=cmd, native_ghc=ghc,
+                                     legs=("native",), resultdir=rdir)
+            self.assertEqual(len(reports), 1, f"{name}: native report missing/ambiguous")
+            self._check_native_before_installed(reports[0], case, ghc, rdir)
+            reports += route.run_case(case, demo_cmd=cmd, native_ghc=ghc,
+                                      legs=("installed",), resultdir=rdir)
+        else:
+            reports = route.run_case(case, demo_cmd=cmd, native_ghc=ghc,
+                                     legs=("native", "installed"), resultdir=rdir)
         by_leg = {r.leg: r for r in reports}
         native = by_leg.get(route.NATIVE_WAY)
         jvm = by_leg.get(route.INSTALLED_LEG)
@@ -1120,6 +1151,22 @@ class ExecRoute(unittest.TestCase):
     def test_normal10_CmpWord32(self) -> None:
         self._paired_normal10("CmpWord32")
 
+    def test_stdio_cgrun015(self) -> None:
+        """Candidate paired tooling only; the official harness stays separate."""
+        try:
+            active = route.resolve_cases()
+        except ValueError as e:
+            loud_skip(self, f"batch refused (fail closed): {e}")
+            return
+        if active is not route.STDIO_CASES:
+            loud_skip(self, f"{route.EXEC_BATCH_ENV} != {route.STDIO_BATCH!r}: "
+                            "stdio stays UNRUN until the opt-in leased singleton")
+            return
+        route.stdio_declarations_exact(route.inventory())
+        route.verify_case_hashes(active)
+        self._paired_case("cgrun015", pool=active, native_first=True)
+
+
 class Normal2EntryPointTest(unittest.TestCase):
     """Pure entrypoint/gate probes; run_case is never executed here."""
 
@@ -1349,8 +1396,8 @@ class Normal5ContractTest(unittest.TestCase):
         self.assertEqual(summary["unrun-outcomes"], {
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
-                                     + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 30)
+                                     + route.NORMAL6_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 31)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -1533,8 +1580,8 @@ class Normal6ContractTest(unittest.TestCase):
         self.assertEqual(summary["unrun-outcomes"], {
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
-                                     + route.NORMAL5_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 32)
+                                     + route.NORMAL5_CASES + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 33)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -1709,8 +1756,8 @@ class Primops8ContractTest(unittest.TestCase):
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
-                                     + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 32)
+                                     + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 33)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -1976,8 +2023,8 @@ class Primops8ArithContractTest(unittest.TestCase):
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
-                                     + route.PRIMOPS8_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 32)
+                                     + route.PRIMOPS8_CASES + route.NORMAL7_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 33)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -2193,8 +2240,8 @@ class Normal7ContractTest(unittest.TestCase):
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
-                                     + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 32)
+                                     + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL8_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 33)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -2429,8 +2476,8 @@ class Normal8ContractTest(unittest.TestCase):
             c.name: "unrun" for c in (route.PROVISIONAL_CASES + route.NORMAL2_CASES
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
-                                     + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 32)
+                                     + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES + route.NORMAL9_CASES + route.NORMAL10_CASES + route.STDIO_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 33)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -2658,8 +2705,8 @@ class Normal9ContractTest(unittest.TestCase):
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
                                      + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES
-                                     + route.NORMAL8_CASES + route.NORMAL10_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 32)
+                                     + route.NORMAL8_CASES + route.NORMAL10_CASES + route.STDIO_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 33)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -2936,8 +2983,8 @@ class Normal10ContractTest(unittest.TestCase):
                                      + route.NORMAL3_CASES + route.NORMAL4_CASES
                                      + route.NORMAL5_CASES + route.NORMAL6_CASES
                                      + route.PRIMOPS8_CASES + route.PRIMOPS8_ARITH_CASES + route.NORMAL7_CASES
-                                     + route.NORMAL8_CASES + route.NORMAL9_CASES)})
-        self.assertEqual(summary["pinned-unrun"], 32)
+                                     + route.NORMAL8_CASES + route.NORMAL9_CASES + route.STDIO_CASES)})
+        self.assertEqual(summary["pinned-unrun"], 33)
         self.assertFalse(set(summary["case-outcomes"]) & set(summary["unrun-outcomes"]))
         self.assertTrue(summary["execution"].startswith("RED-UNVERIFIED"))
 
@@ -2991,6 +3038,168 @@ class Normal10ContractTest(unittest.TestCase):
         default = route.summarize(route.inventory(), [])
         self.assertEqual(default["unrun-outcomes"]["CmpInt32"], "unrun")
         self.assertEqual(default["unrun-outcomes"]["CmpWord32"], "unrun")
+
+
+class StdioContractTest(unittest.TestCase):
+    """Singleton registration/control evidence only; no target execution."""
+
+    def test_explicit_stdio_selector_is_only_original_cgrun015(self) -> None:
+        self.assertEqual([case.name for case in route.resolve_cases("stdio")],
+                         ["cgrun015"])
+        with mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "stdio"}):
+            self.assertIs(route.resolve_cases(), route.STDIO_CASES)
+        route.stdio_declarations_exact(route.inventory())
+        route.verify_case_hashes(route.STDIO_CASES)
+        case, = route.STDIO_CASES
+        self.assertEqual((case.subdir, case.hs_sha256, case.stdout_sha256, case.expected),
+            ("codeGen/should_run",
+             "dafce2b5380dc25d387e79543c193066d4b7eb6a6b385559dff1985aedfedba9",
+             "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd", b"A"))
+        self.assertEqual((route.case_dir(case) / "cgrun015.hs").stat().st_size, 707)
+        self.assertEqual(route.CODEGEN_ALL_T.read_text().splitlines()[18],
+                         "test('cgrun015', normal, compile_and_run, [''])")
+        self.assertEqual(route._parse_all_t(route.CODEGEN_ALL_T)[2], [
+            "setTestOpts(unless(fast(), [ extra_ways(['g1']), omit_ways(['nonmoving', 'nonmoving_thr', 'nonmoving_thr_ghc'])]))"])
+        self.assertEqual([c.name for c in route.NORMAL4_CASES],
+                         ["cgrun014", "cgrun017", "cgrun018", "cgrun019"])
+
+    def test_source_golden_declaration_and_companion_drift_refuse(self) -> None:
+        case, = route.STDIO_CASES
+        for field, value in (("hs_sha256", "0" * 64), ("stdout_sha256", "0" * 64),
+                             ("expected", b"A\n")):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                route.verify_case_hashes((replace(case, **{field: value}),))
+        original = route.CODEGEN_ALL_T.read_text()
+        line = "test('cgrun015', normal, compile_and_run, [''])"
+        with tempfile.TemporaryDirectory(prefix="stdio-declaration-") as raw:
+            directory = Path(raw)
+            altered = directory / "all.T"
+            for replacement in (line.replace("normal,", "extra_hc_opts('-O2'),"),
+                                line.replace("['']", "['-O2']"), "# " + line,
+                                line + "\n" + line):
+                altered.write_text(original.replace(line, replacement, 1))
+                with mock.patch.object(route, "CODEGEN_ALL_T", altered), \
+                        self.assertRaises(ValueError):
+                    route.stdio_declarations_exact(route.inventory())
+            for suffix in (".hs", ".stdout", ".stdin"):
+                (directory / (case.name + suffix)).touch()
+            with mock.patch.object(route, "case_dir", return_value=directory), \
+                    self.assertRaisesRegex(ValueError, "companion/input"):
+                route.stdio_declarations_exact(route.inventory())
+
+    def test_singleton_unrun_counts_and_exact_bytes_never_promote_history(self) -> None:
+        case, = route.STDIO_CASES
+        summary = route.summarize(route.inventory(), [], cases=route.STDIO_CASES)
+        self.assertEqual((summary["cases_total"], summary["cases_pass"], summary["attempted"],
+                          summary["not-run"], summary["pinned-unrun"]), (1, 0, 0, 226, 34))
+        self.assertEqual(summary["case-outcomes"], {"cgrun015": "not-run"})
+        default = route.summarize(route.inventory(), [])
+        self.assertEqual((default["cases_total"], default["not-run"], default["pinned-unrun"]),
+                         (4, 223, 35))
+        self.assertEqual(default["unrun-outcomes"]["cgrun015"], "unrun")
+        one = [route.CaseReport(case.name, route.NATIVE_WAY, "pass")]
+        self.assertEqual(route.summarize(route.inventory(), one, cases=route.STDIO_CASES)
+                         ["case-outcomes"], {case.name: "red-unverified"})
+        for out, err, status in ((b"A", b"", 0), (b"A\n", b"", 0),
+                                 (b"B", b"", 0), (b"A", b"error", 0), (b"A", b"", 1)):
+            self.assertEqual(route.compare_case_legs(case, b"A", out, b"", err, 0, status)[0],
+                             (out, err, status) == (b"A", b"", 0))
+
+    def test_opt_in_and_both_selectors_required_before_dispatch(self) -> None:
+        for batch, native, installed in (("original", Path("/unused/ghc"), Path("/unused/cli")),
+                                         ("all", Path("/unused/ghc"), Path("/unused/cli")),
+                                         ("stdio", None, Path("/unused/cli")),
+                                         ("stdio", Path("/unused/ghc"), None)):
+            test = ExecRoute("test_stdio_cgrun015")
+            with self.subTest(batch=batch, native=native, installed=installed), \
+                    mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: batch}), \
+                    mock.patch.object(route, "resolve_native_ghc", return_value=native), \
+                    mock.patch.object(route, "resolve_demo_cmd", return_value=installed), \
+                    mock.patch.object(route, "run_case") as run:
+                with self.assertRaises(unittest.SkipTest):
+                    test.test_stdio_cgrun015()
+                run.assert_not_called()
+
+    @staticmethod
+    def _native_report(work: Path, ghc: Path) -> route.CaseReport:
+        case, = route.STDIO_CASES
+        binary = str(work / "prog")
+        return route.CaseReport(case.name, route.NATIVE_WAY, "pass", native_bytes=1,
+            cleanup_owned=True, stages={
+                "compile": route.StageEvidence(argv=[str(ghc), *route.NATIVE_COMMON_FLAGS,
+                    "-outputdir", "out", "-o", binary, case.name + ".hs"],
+                    cwd=str(work), source_sha256=case.hs_sha256, returncode=0),
+                "run": route.StageEvidence(argv=[binary], stdin_sha256=route.EMPTY_SHA256,
+                    returncode=0, stdout=b"A")}, stage_extra={"compile": {
+                        "native_ghc": str(ghc), "native_ghc_sha256": route.NATIVE_GHC_SHA256}})
+
+    def test_missing_or_fabricated_native_provenance_cannot_start_installed(self) -> None:
+        ghc = Path("/unused/pinned-native-ghc")
+        mutations = (
+            lambda r: setattr(r, "status", "runtime-diff-fail"),
+            lambda r: setattr(r, "cleanup_owned", False),
+            lambda r: r.stages.clear(),
+            lambda r: r.stage_extra.clear(),
+            lambda r: r.stage_extra["compile"].update(native_ghc_sha256="0" * 64),
+            lambda r: setattr(r.stages["compile"], "source_sha256", "0" * 64),
+            lambda r: r.stages["compile"].argv.append("-O2"),
+            lambda r: setattr(r.stages["run"], "stdin_sha256", None),
+            lambda r: setattr(r.stages["run"], "stdout", b"A\n"),
+            lambda r: setattr(r.stages["run"], "stdout_truncated", True),
+        )
+        with tempfile.TemporaryDirectory(prefix="stdio-provenance-") as raw:
+            rdir = Path(raw)
+            for mutate in (None, *mutations):
+                report = self._native_report(rdir, ghc)
+                reports = [] if mutate is None else [report]
+                if mutate is not None:
+                    mutate(report)
+                for stage, evidence in report.stages.items():
+                    route._persist_stage(rdir, report.name, report.leg, stage, evidence)
+                test = ExecRoute("test_stdio_cgrun015")
+                with self.subTest(mutation=mutate), \
+                        mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "stdio"}), \
+                        mock.patch.object(test, "_native_ghc", return_value=ghc), \
+                        mock.patch.object(test, "_demo_cmd", return_value=Path("/unused/install")), \
+                        mock.patch.object(test, "_resultdir", return_value=rdir), \
+                        mock.patch.object(route, "run_case", return_value=reports) as run:
+                    with self.assertRaises(AssertionError):
+                        test.test_stdio_cgrun015()
+                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual(run.call_args.kwargs["legs"], ("native",))
+
+    def test_real_run_case_requires_positive_native_before_installed_setup(self) -> None:
+        # Native compile/run adapters are mocked; run_case's source,
+        # persistence, outcome and cleanup paths, then the new gate, are real.
+        ghc = Path("/unused/pinned-native-ghc")
+        for output in (b"A", b"B"):
+            def compile_native(case, hs, work, selected):
+                self.assertEqual(route._sha256(hs), case.hs_sha256)
+                (work / "prog").write_bytes(b"mock native artifact; never executed")
+                return work / "prog", self._native_report(work, selected).stages["compile"]
+
+            def run_native(case, binary, work):
+                ev = self._native_report(work, ghc).stages["run"]
+                return output, b"", replace(ev, stdout=output)
+
+            test = ExecRoute("test_stdio_cgrun015")
+            self.addCleanup(test.doCleanups)
+            with self.subTest(output=output), \
+                    mock.patch.dict(os.environ, {route.EXEC_BATCH_ENV: "stdio"}), \
+                    mock.patch.object(test, "_native_ghc", return_value=ghc), \
+                    mock.patch.object(test, "_demo_cmd", return_value=Path("/unused/install")), \
+                    mock.patch.object(route, "compile_native", side_effect=compile_native), \
+                    mock.patch.object(route, "run_native_binary", side_effect=run_native), \
+                    mock.patch.object(route, "resolve_install_jdk",
+                                      side_effect=RuntimeError("installed setup reached")) as installed:
+                if output == b"A":
+                    with self.assertRaisesRegex(RuntimeError, "installed setup reached"):
+                        test.test_stdio_cgrun015()
+                    installed.assert_called_once()
+                else:
+                    with self.assertRaises(AssertionError):
+                        test.test_stdio_cgrun015()
+                    installed.assert_not_called()
 
 
 class Normal10EntryPointTest(unittest.TestCase):

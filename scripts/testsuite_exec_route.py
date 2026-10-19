@@ -12,6 +12,13 @@ This module is REAL execution plumbing, not a boolean/text-screen claim:
 the maintained pins/sandbox/resource utilities read-only (``jvm_sandbox``,
 ``procgroup``, ``agent_env``) and never shells out through a string.
 
+Separate stdio singleton (PINNED but UNRUN): ``GHC_JVM_EXEC_BATCH=stdio``
+selects only original cgrun015 through the same execution legs. Its paired
+entry requires positive native provenance before the installed leg starts.
+The exact golden is A without LF. This is additional paired tooling, not
+official-harness acceptance; the original all.T directory g1/nonmoving setup
+is preserved and is not a JVM capability claim.
+
 Status: RED-UNVERIFIED. Leased native+JVM execution stays integrator-owned;
 until the leased window runs, every leg reports ``red-unverified`` and no
 acceptance is claimed. No official whole-testsuite invocation claim and no
@@ -67,7 +74,7 @@ cgrun017, cgrun018 and cgrun019. Explicit ``GHC_JVM_EXEC_BATCH=normal4``
 selects these four via the same legs and unchanged flags. They exercise
 Float/Double printing, cyclic default methods and unboxed Float fields.
 cgrun015 uses C putchar and cgrun016 expects exit 1/stderr, so neither is
-selected. cgrun014's golden includes printed quotes and a literal backslash-n;
+selected by normal4. cgrun014's golden includes printed quotes and a literal backslash-n;
 cgrun017's golden has no trailing newline. No companions or per-test flags.
 
 Fifth normal batch (PINNED but UNRUN): codeGen/should_run cgrun020,
@@ -244,7 +251,7 @@ EXEC_INSTALL_HOME_ENV = "GHC_JVM_EXEC_INSTALL_HOME"
 NATIVE_GHC_ENV = "GHC_JVM_EXEC_NATIVE_GHC"
 #: Batch selector: default run is exactly the original 4 (CASES) with
 #: unchanged active denominators; opt-in "provisional", "normal2", "normal3",
-#: "normal4", "normal5", "normal6", "normal7", "normal8", "normal9", "normal10", "primops8" or "primops8arith" routes
+#: "normal4", "normal5", "normal6", "normal7", "normal8", "normal9", "normal10", "primops8", "primops8arith" or "stdio" routes
 #: the SAME real run_case legs at the respective pinned batch. Any other
 #: value fails closed (never silent acceptance, never keyword screening).
 EXEC_BATCH_ENV = "GHC_JVM_EXEC_BATCH"
@@ -261,6 +268,7 @@ NORMAL9_BATCH = "normal9"
 NORMAL10_BATCH = "normal10"
 PRIMOPS8_BATCH = "primops8"
 PRIMOPS8_ARITH_BATCH = "primops8arith"
+STDIO_BATCH = "stdio"
 DEMO_PROG = "jvm-unknown-java25-ghc"
 
 # Bounded execution (borrowed magnitudes from the maintained utilities).
@@ -409,6 +417,17 @@ NORMAL4_CASES: tuple[Case, ...] = (
          "d8802dfef77c7c1e7345ea57146eeb40947f6772ff70815f82fe8bc3b1cfc985",
          b"123400.0\n"),
 )
+
+#: Separate stdio singleton: PINNED but UNRUN. Original normal4 is unchanged.
+#: This paired tooling is not official-harness acceptance or g1 qualification;
+#: the pinned all.T directory setup and source/oracle bytes stay untouched.
+STDIO_CASES: tuple[Case, ...] = (
+    Case("cgrun015", "codeGen/should_run",
+         "dafce2b5380dc25d387e79543c193066d4b7eb6a6b385559dff1985aedfedba9",
+         "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+         b"A"),
+)
+
 
 #: Prospective normal5 selection, before execution. Shared pins and normal
 #: flags apply; cgrun026's unavailable array-package dependency is excluded.
@@ -899,6 +918,23 @@ def normal10_declarations_exact(inv: Inventory) -> None:
             raise ValueError(f"{case.name}: unexpected companion/input files: {files!r}")
 
 
+def stdio_declarations_exact(inv: Inventory) -> None:
+    """One disjoint original normal declaration, with source/golden only."""
+    previous = {c.name for c in CASES + PROVISIONAL_CASES + NORMAL2_CASES
+                + NORMAL3_CASES + NORMAL4_CASES + NORMAL5_CASES + NORMAL6_CASES
+                + PRIMOPS8_CASES + PRIMOPS8_ARITH_CASES + NORMAL7_CASES
+                + NORMAL8_CASES + NORMAL9_CASES + NORMAL10_CASES}
+    if len(STDIO_CASES) != 1:
+        raise ValueError("stdio requires exactly one selected case")
+    if previous & {c.name for c in STDIO_CASES}:
+        raise ValueError("stdio overlaps an existing batch")
+    selected_declarations_exact(inv, STDIO_CASES)
+    for case in STDIO_CASES:
+        files = {p.name for p in case_dir(case).glob(f"{case.name}*")}
+        if files != {f"{case.name}.hs", f"{case.name}.stdout"}:
+            raise ValueError(f"{case.name}: unexpected companion/input files: {files!r}")
+
+
 # ------------------------------------------------ selectors (missing => SKIP)
 
 def resolve_demo_cmd(explicit_home: str | None = None) -> Path | None:
@@ -931,7 +967,7 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
 
     ``batch`` overrides; otherwise ``GHC_JVM_EXEC_BATCH`` is read
     (absent means ``original``). ``provisional``, ``normal2``, ``normal3``,
-    ``normal4``, ``normal5``, ``normal6``, ``normal7``, ``normal8``, ``normal9``, ``normal10``, ``primops8`` and ``primops8arith`` select
+    ``normal4``, ``normal5``, ``normal6``, ``normal7``, ``normal8``, ``normal9``, ``normal10``, ``primops8``, ``primops8arith`` and ``stdio`` select
     their respective pinned batches; anything else raises ValueError
     (fail closed). The returned batch runs through the SAME real
     :func:`run_case` legs and the SAME
@@ -965,11 +1001,13 @@ def resolve_cases(batch: str | None = None) -> tuple[Case, ...]:
         return PRIMOPS8_CASES
     if want == PRIMOPS8_ARITH_BATCH:
         return PRIMOPS8_ARITH_CASES
+    if want == STDIO_BATCH:
+        return STDIO_CASES
     raise ValueError(
         f"unknown {EXEC_BATCH_ENV}={want!r}; want {ORIGINAL_BATCH!r}, "
         f"{PROVISIONAL_BATCH!r}, {NORMAL2_BATCH!r}, {NORMAL3_BATCH!r}, "
         f"{NORMAL4_BATCH!r}, {NORMAL5_BATCH!r}, {NORMAL6_BATCH!r}, {NORMAL7_BATCH!r}, {NORMAL8_BATCH!r}, {NORMAL9_BATCH!r}, {NORMAL10_BATCH!r}, "
-        f"{PRIMOPS8_BATCH!r} or {PRIMOPS8_ARITH_BATCH!r}; refusing")
+        f"{PRIMOPS8_BATCH!r}, {PRIMOPS8_ARITH_BATCH!r} or {STDIO_BATCH!r}; refusing")
 
 
 # ------------------------------------------------ execution plumbing (leased)
@@ -1764,8 +1802,9 @@ def summarize(inv: Inventory, reports: list[CaseReport],
     every declaration outside the active batch, never overlapping
     ``unsupported``. ``pinned-unrun``/``unrun-outcomes`` name the
     pinned opt-in cases NOT in the active batch: under the default batch
-    that is all 34 (a subset of not-run, kept inside that count); under
-    a four-case opt-in batch it is the other 30, or 32 for a two-case batch
+    that is all 35 (a subset of not-run, kept inside that count); under
+    a four-case opt-in batch it is the other 31, 33 for a two-case batch,
+    or 34 for the stdio singleton
     (the active batch is recorded
     under ``case-outcomes`` instead). ``unrun`` never becomes
     ``pass`` without a leased native+JAR qualification. ``execution``
@@ -1784,7 +1823,7 @@ def summarize(inv: Inventory, reports: list[CaseReport],
                       for case in (PROVISIONAL_CASES + NORMAL2_CASES + NORMAL3_CASES
                                    + NORMAL4_CASES + NORMAL5_CASES + NORMAL6_CASES
                                    + PRIMOPS8_CASES + PRIMOPS8_ARITH_CASES + NORMAL7_CASES + NORMAL8_CASES
-                                   + NORMAL9_CASES + NORMAL10_CASES)
+                                   + NORMAL9_CASES + NORMAL10_CASES + STDIO_CASES)
                       if case.name not in active}
     summary: dict[str, object] = {
         "scanned-all.T": inv.total,
