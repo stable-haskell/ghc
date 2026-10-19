@@ -21,8 +21,20 @@ packages consume; it is **not** yet a complete expansion of every
 | Vector/`VECTOR` tokens inside `primop` bodies | Left as written in the source type (no SIMD expansion) |
 | Unknown top-level tokens | **Fail closed** (including future bare directives) |
 
-Expected rows: **765** = 585 explicit `primop` lines + 180 AccessOps expansions.
-Distinct external names: **762**.
+Generation recipe unchanged (explicit `primop` lines + 180 AccessOps
+expansions, SIMD templates left unexpanded per the table above).
+Checked-in table (`generated/table.jsonl`, `table.meta.json` schema 1):
+**1521** declaration rows, **1518** distinct external names,
+**1491** marked implemented = 735 scalar + 756 `SIMD Vectors`
+section rows (SIMD: 180 ByteArray + 48 INTDIV + 114 ARITH +
+84 FMAMINMAX + 150 STRUCT + 180 OFFADDR per `families/`;
+30 unmarked rows are generic SIMD templates / already-scalar
+aliases, not missing families). `implemented-names.txt`
+(1491 lines, SHA `1567f0ef…`) and `implemented-specs.tsv`
+(SHA `6dcb7073…`) match the table marks. Counts are registry
+inventory only: no per-name qualification receipts, no 1491
+compatibility claim. Pin 2c2ebfa8 / primops `8ef00edb…`
+unchanged; source table hash `f7a583e9…`.
 
 ## Layout
 
@@ -31,7 +43,7 @@ Distinct external names: **762**.
 | `PIN.json` | Flake/manifest pin, sha256, expected row counts, how to obtain the source |
 | `vendor/primops.txt.pp` | Checked-in copy of the pinned file (offline regen) |
 | `target_defined.json` | D5 target-defined marker names (D5-01..D5-11) plus R-8 array/sized edges |
-| `implemented-names.txt` | The 382 names currently in `Primops.java` |
+| `implemented-names.txt` | The 1491 marked names (registry marks, not Java/production parity) |
 | `implemented-specs.tsv` | `name arity results` dumped from `Primops.Spec` |
 | `generated/` | Table, stubs, skeletons, doc rows (checked in) |
 
@@ -73,8 +85,9 @@ python3 scripts/check_primops.py
 
 `Admission` / `Primops.java` are **not** rewritten in this work package.
 `generated/compiler-stubs/` and `generated/rts-stubs/` are refusing skeletons
-for a future dual-read. The 382 implemented names are gated to match
-`Primops.java` exactly (CompilerAbiCheck AR-6 names gate). Vector ByteArray
+for a future dual-read. The table's 1491 marks are registry inventory
+(the old 382-`Primops.java` gate text is superseded; AR-6 matching by
+row/`vector` attribute still applies as below). Vector ByteArray
 rows that share external names with Array# (`indexArray#` / `readArray#` /
 `writeArray#`) stay unimplemented **and** not `target_defined` in the table
 (AR-6 / TA-4: match by row/`vector` attribute, not by name alone).
