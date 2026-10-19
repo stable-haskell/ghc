@@ -1282,6 +1282,23 @@ unqualified default path, not cached Hello; two-launch
 phase finding; speedup UNMEASURED until the separate timers
 comparison.
 
+Default-source-path RESULT — PASS Root26567 (source 651 /
+native 82c): installed native Main.hs with NO --timings
+freshly compiled f905 to JAR 12577983; copied-only Java25
+-jar from unrelated cwd gave exact 11B Hello JVM! LF
+(SHA78ef7c87), empty runtime err, exit 0, no assets. Whole
+singleton 64.993025500s, peak 1252982784B, max 8 proc, no
+STOP; terminal 8fdf23ac CLEAN 05:18:30Z (31 IDs / 15 groups
+absent, 3662 inputs post-rehashed stable, 319 queries 0
+failed). User-visible default native compilation now
+qualified for THIS source/profile. Prior CPU/swap REDs
+unchanged; no broad compatibility/new-primop/speedup claim.
+Timings-singleton comparison against same 651/82c/e936
+prefix under original CPU60/300/390/600/query5 bounds is the
+required post-change measurement (old 35.127556s vs new
+phases unknown); no causal/startup/warming claim from the
+default wall. Root owns the heavy turn.
+
 ONE named current-source assembled strict cohort (for Root
 preparation AFTER the source fixes below; do NOT execute from
 this record): strict GHC0 `native-jar-build` of the current
