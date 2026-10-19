@@ -177,9 +177,28 @@ class PlusAddrAdmission(unittest.TestCase):
     def test_void_arg_refused(self) -> None:
         # Zero-width binder reps (the document encoding of State#; the
         # Reader has no "void" token) refuse at the lane check.
+        # Both the formal (bump args) and the actual (entry_sat local
+        # binder) go zero-width so the caller/callee consistency gate
+        # agrees and the lane check is the one that fires.
         doc = _load("plusaddr-O0.jstg.json")
         bump = _bump_binding(doc)
         bump["rhs"]["args"][0]["reps"] = []
+
+        def zero_sat(node: object) -> None:
+            if isinstance(node, dict):
+                binder = node.get("binder")
+                if (
+                    isinstance(binder, dict)
+                    and binder.get("id", {}).get("name") == "entry_sat"
+                ):
+                    binder["reps"] = []
+                for value in node.values():
+                    zero_sat(value)
+            elif isinstance(node, list):
+                for value in node:
+                    zero_sat(value)
+
+        zero_sat(doc)
         proc = _run(doc)
         self.assertIn(
             "plusAddr# argument 0 is zero-width", proc.stderr)
