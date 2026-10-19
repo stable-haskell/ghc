@@ -676,6 +676,23 @@ native-installed-hello-check: ## Run the fresh native-installed Hello source/com
 	  { echo "native-installed-hello-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_basics.py NativeInstalledCliBasics.test_01_fresh_hello_outside_checkout -v
 
+.PHONY: native-installed-cli-timings-check
+native-installed-cli-timings-check: ## Run the fresh native-installed --timings Hello compile/copied-JAR leg inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-installed-cli-timings-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_timings.py NativeInstalledCliTimings.test_fresh_hello_with_timings -v
+
+.PHONY: official-smoke-check
+official-smoke-check: ## Run the one official pinned-GHC-harness cgrun003 case through the installed adapters inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_TEST_COMPILER:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" && \
+	  test -n "$${GHC_JVM_TEST_RUNTIME_PROFILE:-}" || \
+	  { echo "official-smoke-check: requires the installed compiler, caller-bound compiler/runtime sandboxes and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_ghc_testsuite_official_smoke.py GhcTestsuiteOfficialSmoke.test_cgrun003_normal -v
+
 .PHONY: packaged-stdin-data-wakeup-check
 packaged-stdin-data-wakeup-check: ## Prove compiled Haskell fd0 wakeup and exit before EOF inside an admitted native controller
 	@set -eu; \
