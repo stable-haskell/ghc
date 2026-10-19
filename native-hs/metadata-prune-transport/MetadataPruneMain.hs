@@ -66,7 +66,8 @@ outputAbsent path = do
 -- | Atomically publish a staged file as a hard link. Unlike rename, link
 -- creation fails if another process creates the destination after the
 -- initial absence check, so the winner is never replaced. The staging file
--- must share the destination directory/filesystem and is always cleaned up.
+-- must share the destination directory/filesystem; cleanup attempts to unlink
+-- it and ignores unlink I/O failures.
 publishStagedNoReplace :: FilePath -> FilePath -> IO ()
 publishStagedNoReplace staging destination =
   createLink staging destination `finally` removeStage

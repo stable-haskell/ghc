@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Focused pure controls for the private metadata transport contract.
+-- | Focused planner, boundary, and owned-file publication controls.
 module Main (main) where
 
 import Control.Exception (IOException, catch, finally, try)
@@ -24,7 +24,7 @@ main = do
   exactSizeBoundaries
   canonicalCounts
   noClobberPublication
-  putStrLn "MetadataPruneTransportCheck: focused pure checks passed"
+  putStrLn "MetadataPruneTransportCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
 assert label condition = unless condition (ioError (userError label))
