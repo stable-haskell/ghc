@@ -688,3 +688,21 @@ target is `native-word-primitive-case-pipeline-check`, under the same existing
 controller setup. It preserves unsigned source values and the existing signed
 LONG wire representation. Fresh capture/native/JAR qualification is pending;
 the CURRENT roster records the demonstrated scope.
+
+The stronger parked-input regression is `packaged-stdin-data-wakeup-check`.
+Inside the admitted one-heavy controller, it uses the existing
+`GHC_JVM_WAKEUP_COMPILER=native`, `GHC_JVM_WAKEUP_INSTALL_HOME`,
+`GHC_JVM_WAKEUP_NATIVE_GHC` and `GHC_JVM_WAKEUP_COMPILER_PROFILE` selectors,
+plus the same `GHC_JVM_NATIVE_PLAN_LEASED=1` admission marker. These values
+select an admitted run; they do not establish admission. Run:
+
+```sh
+nix develop -c make packaged-stdin-data-wakeup-check
+```
+
+The native oracle and copied JAR must observe the park marker with empty
+stdout, then print the exact wakeup result and exit successfully while stdin
+remains open. The controller closes stdin only after exit. This tests
+data-triggered wakeup before EOF; it does not assert byte consumption.
+The original protected wakeup test and Haskell source remain unchanged.
+Fresh native/compiler/JAR qualification of this stronger assertion is pending.

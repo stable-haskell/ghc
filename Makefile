@@ -668,6 +668,17 @@ native-word-primitive-case-pipeline-check: ## Run the original full-Word Haskell
 	  { echo "native-word-primitive-case-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_primitive_case_pipeline.py NativeWordPrimitiveCasePipeline.test_choose -v
 
+.PHONY: packaged-stdin-data-wakeup-check
+packaged-stdin-data-wakeup-check: ## Prove compiled Haskell fd0 wakeup and exit before EOF inside an admitted native controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test "$${GHC_JVM_WAKEUP_COMPILER:-}" = native && \
+	  test -n "$${GHC_JVM_WAKEUP_INSTALL_HOME:-}" && \
+	  test -n "$${GHC_JVM_WAKEUP_NATIVE_GHC:-}" && \
+	  test -n "$${GHC_JVM_WAKEUP_COMPILER_PROFILE:-}" || \
+	  { echo "packaged-stdin-data-wakeup-check: requires qualified native install, pinned GHC, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_packaged_stdin_data_wakeup.py PackagedStdinDataWakeup.test_data_wakeup_before_eof -v
+
 native-jar-build: ## Strict single-job build of the experimental native source-to-JAR CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
