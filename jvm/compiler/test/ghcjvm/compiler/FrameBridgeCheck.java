@@ -2,6 +2,8 @@
 package ghcjvm.compiler;
 
 import java.lang.reflect.Field;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -155,6 +157,81 @@ public final class FrameBridgeCheck {
     }
   }
 
+  /** The bounded reader consumes at most one byte beyond its configured cap. */
+  private static void boundedReaderConsumption() throws Exception {
+    int max = PlanFrame111.MAX_BYTES;
+    try (CountingInputStream exact = new CountingInputStream(max)) {
+      byte[] read = FrameBridge.readBounded(Path.of("exact.frame.json"), exact, max);
+      check("bounded reader accepts exactly MAX_BYTES",
+          read.length == max && exact.bytesRead() == max);
+      check("bounded reader leaves input ownership with its caller", !exact.wasClosed());
+    }
+
+    try (CountingInputStream oversized = new CountingInputStream(max + 100)) {
+      String refusal;
+      try {
+        FrameBridge.readBounded(Path.of("oversized.frame.json"), oversized, max);
+        refusal = null;
+      } catch (IOException e) {
+        refusal = e.getMessage();
+      }
+      check("bounded reader refuses after consuming only MAX_BYTES + 1",
+          refusal != null && refusal.contains("exceeds " + max + " bytes")
+              && oversized.bytesRead() == max + 1);
+      check("bounded reader leaves refused input ownership with its caller",
+          !oversized.wasClosed());
+    }
+  }
+
+  /** Generates a bounded number of bytes without retaining a large fixture. */
+  private static final class CountingInputStream extends InputStream {
+    private int remaining;
+    private int bytesRead;
+    private boolean closed;
+
+    CountingInputStream(int length) {
+      remaining = length;
+    }
+
+    @Override
+    public int read() {
+      if (remaining == 0) {
+        return -1;
+      }
+      remaining--;
+      bytesRead++;
+      return ' ';
+    }
+
+    @Override
+    public int read(byte[] buffer, int offset, int length) {
+      if (length == 0) {
+        return 0;
+      }
+      if (remaining == 0) {
+        return -1;
+      }
+      int count = Math.min(remaining, length);
+      Arrays.fill(buffer, offset, offset + count, (byte) ' ');
+      remaining -= count;
+      bytesRead += count;
+      return count;
+    }
+
+    @Override
+    public void close() {
+      closed = true;
+    }
+
+    int bytesRead() {
+      return bytesRead;
+    }
+
+    boolean wasClosed() {
+      return closed;
+    }
+  }
+
   /** Strict UTF-8 rejects malformed payload bytes rather than replacing them. */
   private static void malformedUtf8() throws Exception {
     Path dir = Files.createTempDirectory("framebridge-utf8");
@@ -275,6 +352,7 @@ public final class FrameBridgeCheck {
     absentSidecar();
     validSelection();
     exactSizeBoundary();
+    boundedReaderConsumption();
     malformedUtf8();
     changedDocumentRefuses();
     symlinkSidecar();
