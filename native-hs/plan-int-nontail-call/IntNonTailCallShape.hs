@@ -117,8 +117,7 @@ matchIntNonTailCallShape wanted doc = do
             AstCase (AstApp target [AstVar actual]) resultBinder
                 (PrimAlt (AstRep "int"))
                 [AstAlt DefaultAlt [] continuation] -> do
-              localBinder resultBinder
-              let resultID = binderIdent resultBinder
+              resultID <- localBinder resultBinder
               unless (actual == callID) (Left "callee argument must be the second caller formal")
               unless (resultID /= firstID && resultID /= callID)
                 (Left "case result local must differ from both caller formals")
