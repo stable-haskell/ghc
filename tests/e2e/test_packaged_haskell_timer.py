@@ -392,6 +392,8 @@ class NativePackagedHaskellTimer(unittest.TestCase):
         for index, copied in enumerate((copied_1, copied_2), start=1):
             self.assertEqual(list(copied.parent.iterdir()), [copied],
                              "copied-JAR directory must contain only Timer.jar")
+            before_tmp = native_demo.snapshot_tree(pro.tmp)
+            before_home = native_demo.snapshot_tree(pro.home)
             run = cli_basics._run_jar(
                 self, pro, f"copied-jar-{index}", commands[f"java_run_{index}"],
                 copied.parent,
@@ -404,6 +406,12 @@ class NativePackagedHaskellTimer(unittest.TestCase):
                 self, copied.name, copied.parent, installed_env)
             self.assertEqual(list(copied.parent.iterdir()), [copied],
                              "copied-JAR run left extra files")
+            tmp_delta = native_demo.without_jvm_admin(
+                native_demo.snapshot_tree(pro.tmp) - before_tmp)
+            home_delta = sorted(native_demo.snapshot_tree(pro.home) - before_home)
+            self.assertEqual((tmp_delta, home_delta), ([], []),
+                             f"copied-JAR run {index} left temp/home files: "
+                             f"{(tmp_delta, home_delta)!r}")
 
         native_assets = sorted(
             path for path in native_demo.snapshot_tree(pro.tmp)
