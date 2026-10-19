@@ -105,3 +105,88 @@ def is_bound_expected_input(path: Path, owned_tmp: Path, oracle: Path,
                 and path.resolve(strict=True) == oracle)
     except (OSError, RuntimeError, ValueError):
         return False
+
+
+def is_bound_retained_expected_input(path: Path, retained_tmp: Path,
+                                     original_tmp: Path, oracle: Path,
+                                     expected_sha256: str) -> bool:
+    """Identify exact cgrun005/006 input-link provenance after owned cleanup.
+
+    This is NOT an output-cap exclusion: the caller must still account for
+    the preserved symlink payload. The live classifier above is unchanged.
+    Only the closed staged role may point back to its removed original
+    discovery path; the retained discovery alias must independently prove
+    the exact pinned oracle. This observation never follows a dangling link
+    or authorizes a filesystem write, signal, cleanup, or admission.
+    """
+    if oracle == CGRUN005_ORACLE and expected_sha256 == CGRUN005_ORACLE_SHA256:
+        case = 'cgrun005'
+    elif oracle == CGRUN006_ORACLE and expected_sha256 == CGRUN006_ORACLE_SHA256:
+        case = 'cgrun006'
+    else:
+        return False
+    if any(not q.is_absolute() or '..' in q.parts
+           for q in (path, retained_tmp, original_tmp)):
+        return False
+    if retained_tmp.name != 'tmp' or retained_tmp.parent.name != 'retained-scratch':
+        return False
+    capsule = retained_tmp.parent.parent
+    if original_tmp != capsule / 'scratch/tmp':
+        return False
+    try:
+        parts = path.relative_to(retained_tmp).parts
+        if len(parts) != 7 or not _role(parts, case):
+            return False
+        expected_target = original_tmp / parts[0] / 'discovery/cases' / (case + '.stdout')
+        alias = retained_tmp / parts[0] / 'discovery/cases'
+        counterpart = alias / (case + '.stdout')
+
+        def directory_snapshot(q):
+            info = q.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                    or q.resolve(strict=True) != q):
+                raise ValueError('retained parent is not canonical caller-owned directory')
+            return _snapshot(info) + (info.st_uid,)
+
+        def link_snapshot(q, target):
+            info = q.lstat()
+            if (not stat.S_ISLNK(info.st_mode) or info.st_uid != os.geteuid()
+                    or os.readlink(q) != target):
+                raise ValueError('retained input link spelling/ownership changed')
+            return _snapshot(info) + (info.st_uid,)
+
+        def original_target_absent():
+            # Every still-existing old parent must also be real and owned;
+            # an absent parent proves this exact old target is absent now.
+            parent = capsule / 'scratch'
+            for component in ('tmp', parts[0], 'discovery', 'cases'):
+                try:
+                    directory_snapshot(parent)
+                except FileNotFoundError:
+                    return True
+                parent = parent / component
+            try:
+                directory_snapshot(parent)
+                expected_target.lstat()
+            except FileNotFoundError:
+                return True
+            return False
+
+        parents = [capsule, retained_tmp.parent, retained_tmp, alias.parent]
+        parent = retained_tmp
+        for component in parts[:-1]:
+            parent = parent / component
+            parents.append(parent)
+        before_parents = {q: directory_snapshot(q) for q in parents}
+        before_link = link_snapshot(path, str(expected_target))
+        before_alias = link_snapshot(alias, str(oracle.parent))
+        if not original_target_absent():
+            return False
+        if not is_bound_expected_input(counterpart, retained_tmp, oracle, expected_sha256):
+            return False
+        return (before_link == link_snapshot(path, str(expected_target))
+                and before_alias == link_snapshot(alias, str(oracle.parent))
+                and all(before_parents[q] == directory_snapshot(q) for q in parents)
+                and original_target_absent())
+    except (OSError, RuntimeError, ValueError):
+        return False

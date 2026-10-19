@@ -18,6 +18,7 @@ import ghc_testsuite_capture_inputs as inputs
 
 
 class _MemoryFiles:
+    tmp_root = Path('/__official_capture_memory__/owned/tmp')
     case = 'cgrun003'
     work_prefix = None
     directory_alias = 'codeGen'
@@ -26,7 +27,7 @@ class _MemoryFiles:
     payload_bytes = b'42\n'
 
     def setUp(self):
-        self.tmp = Path('/__official_capture_memory__/owned/tmp')
+        self.tmp = self.tmp_root
         prefix = self.work_prefix or f'official-{self.case}'
         self.work = self.tmp / f'{prefix}-a1_b2'
         self.discovery = self.work / f'discovery/{self.directory_alias}/{self.case}.stdout'
@@ -454,6 +455,180 @@ class Cgrun006CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
     case = 'cgrun006'
     oracle = inputs.ORACLE.with_name('cgrun006.stdout')
     oracle_sha256 = '1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17'
+    payload_bytes = b'13\n'
+
+
+class _RetainedInputControls(_MemoryFiles):
+    tmp_root = Path('/__official_capture_memory__/capsule/retained-scratch/tmp')
+    work_prefix = 'official-cases-codeGen'
+    directory_alias = 'cases'
+
+    def setUp(self):
+        super().setUp()
+        self.capsule = self.tmp.parent.parent
+        self.original_tmp = self.capsule / 'scratch/tmp'
+        self.original_target = (self.original_tmp / self.work.name
+                                / 'discovery/cases' / (self.case + '.stdout'))
+        for q in (self.capsule, self.tmp.parent, self.capsule / 'scratch'):
+            self.node(q, stat.S_IFDIR | 0o700)
+        self.resolved[self.staged] = FileNotFoundError('original scratch was cleaned')
+        self.links = {self.staged: str(self.original_target),
+                      self.discovery.parent: str(self.oracle.parent)}
+        def readlink(q):
+            value = self.links.get(q, FileNotFoundError(str(q)))
+            if isinstance(value, BaseException):
+                raise value
+            return value
+        patch = mock.patch.object(os, 'readlink', readlink)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def retained(self, path=None, *, tmp=None, original=None, oracle=None, sha=None):
+        return inputs.is_bound_retained_expected_input(
+            self.staged if path is None else path, self.tmp if tmp is None else tmp,
+            self.original_tmp if original is None else original,
+            self.oracle if oracle is None else oracle,
+            self.oracle_sha256 if sha is None else sha)
+
+    def test_positive_retained_link_proves_pinned_counterpart_and_counts_payload(self):
+        self.assertFalse(self.bound(self.staged))
+        self.assertTrue(self.retained())
+        self.assertEqual(self.links[self.staged], str(self.original_target))
+        self.assertGreater(len(os.fsencode(self.links[self.staged])), 0)
+        self.assertEqual(self.read_sizes, [len(self.payload_bytes) + 1])
+
+    def test_actual_outputs_copies_discovery_and_other_cases_never_qualify(self):
+        for q in (*self.raws, self.discovery,
+                  self.staged.with_name('cgrun004.stdout'),
+                  self.staged.with_name(self.case + '.stdout.bin')):
+            self.assertFalse(self.retained(q))
+        self.node(self.staged, stat.S_IFREG | 0o600, len(self.payload_bytes))
+        self.assertFalse(self.retained())
+        self.assertEqual(self.read_sizes, [])
+
+    def test_only_exact_same_capsule_original_mapping_is_proven(self):
+        for original in (Path('relative/tmp'), Path('/elsewhere/scratch/tmp'),
+                         self.capsule / 'other/tmp', self.original_tmp / '..' / 'tmp'):
+            self.assertFalse(self.retained(original=original))
+        for tmp in (Path('relative/tmp'), self.capsule / 'retained-other/tmp',
+                    self.tmp / '..' / 'tmp'):
+            self.assertFalse(self.retained(tmp=tmp))
+        self.assertEqual(self.read_sizes, [])
+
+    def test_original_link_spelling_is_exact_not_normalized(self):
+        for target in (str(self.oracle), str(self.discovery),
+                       str(self.original_target).replace('/discovery/', '/other/'),
+                       str(self.original_target).replace('/discovery/', '/discovery/../discovery/'),
+                       str(self.original_target).replace('/discovery/', '//discovery/'),
+                       str(self.original_target.relative_to(self.capsule)),
+                       str(self.original_target.with_name('cgrun004.stdout'))):
+            self.links[self.staged] = target
+            self.assertFalse(self.retained())
+        self.assertEqual(self.read_sizes, [])
+
+    def test_wrong_oracle_hash_and_unrelated_closed_pairs_refuse(self):
+        other = Cgrun006RetainedInputTest if self.case == 'cgrun005' else Cgrun005RetainedInputTest
+        for oracle, sha in ((self.oracle, '0' * 64), (self.oracle, self.oracle_sha256.upper()),
+                            (other.oracle, other.oracle_sha256),
+                            (inputs.ORACLE, inputs.ORACLE_SHA256)):
+            self.assertFalse(self.retained(oracle=oracle, sha=sha))
+        self.assertEqual(self.read_sizes, [])
+
+    def test_retained_roots_and_staged_parents_must_be_real_and_owned(self):
+        parents = (self.capsule, self.tmp.parent, self.tmp, self.work,
+                   self.staged.parent, self.staged.parent.parent)
+        for q in parents:
+            before = self.nodes[q]
+            for mode, uid in ((stat.S_IFLNK | 0o777, os.geteuid()),
+                              (stat.S_IFDIR | 0o700, os.geteuid() + 1)):
+                self.node(q, mode, uid=uid)
+                self.assertFalse(self.retained())
+            self.nodes[q] = before
+        self.node(self.staged, stat.S_IFLNK | 0o777, uid=os.geteuid() + 1)
+        self.assertFalse(self.retained())
+        self.assertEqual(self.read_sizes, [])
+
+    def test_discovery_alias_must_be_exact_pinned_directory_symlink(self):
+        alias = self.discovery.parent
+        before = self.nodes[alias]
+        self.node(alias, stat.S_IFDIR | 0o700)
+        self.assertFalse(self.retained())
+        self.nodes[alias] = before
+        for target in ('/elsewhere', str(self.oracle.parent) + '/.',
+                       str(self.oracle.parent) + '/other/..'):
+            self.links[alias] = target
+            self.assertFalse(self.retained())
+        self.links[alias] = str(self.oracle.parent)
+        self.resolved[alias] = Path('/elsewhere')
+        self.assertFalse(self.retained())
+
+    def test_live_original_target_and_aliased_original_tree_refuse(self):
+        parent = self.capsule / 'scratch'
+        for component in self.original_target.relative_to(parent).parts[:-1]:
+            parent = parent / component
+            self.node(parent, stat.S_IFDIR | 0o700)
+        self.node(self.original_target, stat.S_IFREG | 0o444, len(self.payload_bytes))
+        self.assertFalse(self.retained())
+        del self.nodes[self.original_target]
+        self.node(self.original_tmp, stat.S_IFLNK | 0o777)
+        self.assertFalse(self.retained())
+        self.assertEqual(self.read_sizes, [])
+
+    def test_link_text_identity_uid_or_parent_repoint_during_read_refuses(self):
+        mutations = (
+            lambda: self.links.update({self.staged: str(self.oracle)}),
+            lambda: setattr(self.nodes[self.staged], 'st_ctime_ns', 789),
+            lambda: setattr(self.nodes[self.staged], 'st_uid', os.geteuid() + 1),
+            lambda: setattr(self.nodes[self.staged.parent], 'st_ino', 999),
+            lambda: self.links.update({self.discovery.parent: '/elsewhere'}),
+            lambda: self.resolved.update({self.work: Path('/elsewhere')}),
+        )
+        for mutate in mutations:
+            with self.subTest(mutation=mutate):
+                nodes = {q: SimpleNamespace(**vars(v)) for q, v in self.nodes.items()}
+                resolved, links = dict(self.resolved), dict(self.links)
+                self.after_read = mutate
+                self.assertFalse(self.retained())
+                self.nodes, self.resolved, self.links = nodes, resolved, links
+
+    def test_changed_or_missing_counterpart_and_hash_bytes_refuse(self):
+        self.payload = b'x' * len(self.payload_bytes)
+        self.assertFalse(self.retained())
+        self.payload = self.payload_bytes
+        self.resolved[self.discovery] = FileNotFoundError('missing retained counterpart')
+        self.assertFalse(self.retained())
+        self.resolved[self.discovery] = self.oracle
+        self.node(self.oracle, stat.S_IFREG | 0o444, 1 << 60)
+        self.assertFalse(self.retained())
+
+    def test_missing_cyclic_or_unreadable_retained_provenance_refuses(self):
+        for error in (FileNotFoundError('missing link'), PermissionError('unreadable link'),
+                      RuntimeError('cycle')):
+            self.links[self.staged] = error
+            self.assertFalse(self.retained())
+        self.assertEqual(self.read_sizes, [])
+
+    def test_success_never_identifies_arbitrary_dangling_input_roles(self):
+        for q in (self.tmp / self.staged.relative_to(self.tmp).with_name('cgrun007.stdout'),
+                  self.tmp / 'nested' / self.staged.relative_to(self.tmp),
+                  self.tmp / '..' / self.staged.relative_to(self.tmp),
+                  self.staged.with_name(self.case + '.run.stdout')):
+            self.assertFalse(self.retained(q))
+        self.assertFalse(self.retained(Path(str(self.staged.relative_to(self.tmp)))))
+        self.assertEqual(self.read_sizes, [])
+
+
+class Cgrun005RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun005'
+    oracle = inputs.CGRUN005_ORACLE
+    oracle_sha256 = inputs.CGRUN005_ORACLE_SHA256
+    payload_bytes = b'196596\n'
+
+
+class Cgrun006RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun006'
+    oracle = inputs.CGRUN006_ORACLE
+    oracle_sha256 = inputs.CGRUN006_ORACLE_SHA256
     payload_bytes = b'13\n'
 
 
