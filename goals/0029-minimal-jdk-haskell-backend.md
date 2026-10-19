@@ -1124,6 +1124,44 @@ stay mandatory. Root prepares/reviews the changed controller
 delta and executes the one heavy job after this named scope;
 Muse and children do source-only work while Root owns it.
 
+Standalone fresh-Hello RESULT — actual functional CPU failure,
+Root exec32240 EXIT1, heavy FREE 04:23:27Z (NOT a sampler issue):
+the maintained test compiled a fresh Main.hs but source-to-jar
+refused with compiler ProcExit152; the supervisor tool-terminal
+carries si_code2 si_status24 = SIGXCPU. Fresh Main.jar ABSENT —
+no runtime/Hello claim. Leg 87.609174166s, peak 1,089,732,608B,
+max 8 proc, stop_reason None, no swapping; 340 census queries
+0 errors, max 1.420116s. Terminal 77d00d68 CLEAN: 314 IDs /
+134 groups absent, 3647 bindings stable, scratch clean, within
+600, FREE. Original CPU60 shell and all diagnostics preserved.
+Foreign/coercion refusal lines in the retained stderr precede the
+signal but are NOT proven causes — not labeled as missing Hello
+dependencies. No blind retry, no CPU raise.
+
+ONE existing-timers diagnostic cohort (measurement after a
+concrete CPU failure, not a retry or optimization): ONE fresh
+--timings source compile under the ORIGINAL bounds (CPU60 /
+compile300 / 390 leg / 600 total incl 90 cleanup) with reviewed
+query5 and a real cutoff, using the already-committed
+PipelineTiming/JarMain --timings and SourceToJar JvmEmission
+timers (RZM JarMain e3316d6f / SourceToJar ee3d3861 /
+PipelineTiming e7dfbee4 match the RZM source receipt; the native
+binary contains --timings; compiler JAR a7ed contains
+--trace-phases but native --timings does NOT currently forward
+it — no new instrumentation needed for initial phase
+measurement; the maintained new timing singleton may be used
+when delivered). Same unchanged RZM compiler/656 prefix
+read-only; owned fresh source/streams; matching frontend/JDK; no
+compiler rebuild/install; no default-acceptance expectation
+change; no CPU raise. Partial/incomplete phase records remain
+measured observations, never a pass. Pin the failing compiler
+stage and recorded native-C supervisor semantics before any fix;
+no optimized change from code-reading or call counts alone. The
+a12/a835 warning fixes still need their own strict build but
+must not displace this diagnosis. Prior GHC0 charge stays
+152.0453 of 420, no reset. Root owns preparation/execution; no
+GHC/JVM by Muse/children until Root announces release.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
