@@ -769,6 +769,36 @@ complete changed delta plus bindings before GO. Rationale: the minimum
 already available, and the user prefers local. Uses the existing Make
 targets and guards; no new framework, goal, or approval packet.
 
+Continuation revision (same cohort, diagnosed phase-budget failure, not
+a repeat full default and not a new goal/gate): the first-local run
+STOPPED RED at 63.141215083s on the 60s phase timeout during [11 of 12]
+with no source/type/warning diagnostic (host 9.8.4 version check passed;
+peak 187203584B/6proc/log2204B; runtime 868 UNRUN; terminal 74f3e538
+CLEAN; originals immutable). Authorize EXACTLY ONE continuation
+(infraretry1) for the SAME cohort, charged against the SAME 420s
+cumulative compile ceiling: at most 356.858785s of further compile
+remain (420 minus 63.141215083). Whole window stays the ORIGINAL
+02:54:34.547836Z to 03:04:34.547836Z with the SAME work cutoff
+03:03:04.547836Z and 90s reserve; NO deadline or budget reset, no other
+retry/fetch/Hello/Route/JAR reopened. All actual CPU60/RSS4GiB/24proc/
+32MiB-log/120s-no-output, fixed 2s+1s cleanup with unknown-STOP, host
+hardcaps, and one-heavy stay unchanged. Fresh NEW dynamic admission
+plus FREE lease and root ownership are required; Root may use
+MIN(remaining cumulative compile, remaining original work time), and
+the original deadlines stay binding — preserve shutdown/cleanup
+reserves and stop if the continuation cannot fit. Source, flags, and
+tool cohort stay IDENTICAL with fresh owned roots for continuation
+outputs; carry ONLY hash-bound complete .o/.hi preimages from the
+initial owned build with exact source/tool/flag binding while the
+originals never mutate; Make may recompile as needed with no cache
+benefit claimed. No inherited 868 pass or binary qualification exists;
+the passed host-version check may carry its exact binding with no
+repeated version probe. Root freezes the minimal controller data,
+deadline, and sequence delta, completes changed-delta review plus the
+66-binding recheck, then GO. ANY further failure stops with no further
+automatic attempt. If the original window expires before freeze and
+admission, DO NOT reset it; report the continuation unrun.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
