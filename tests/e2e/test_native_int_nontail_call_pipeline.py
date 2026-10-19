@@ -44,6 +44,19 @@ CASES = {
         ),
         "rows": (-(1 << 63), -(1 << 63), -1, 1),
     },
+    "input-matrix": {
+        "sha256": "61acedd2bbabac53522ca722d76014350bace06f500283717b5d611d0b31ecb4",
+        "inputs": (
+            (20, 21),
+            (7, -9),
+            (-7, 9),
+            ((1 << 63) - 1, 0),
+            (0, (1 << 63) - 1),
+            (-(1 << 63), 0),
+            (-(1 << 63), -(1 << 63)),
+        ),
+        "rows": (42, -1, 3, -(1 << 63), -(1 << 63), -(1 << 63) + 1, 1),
+    },
 }
 ORIGINAL_SOURCE_SHA256 = "c331f0d5b423b5c4ecf9e288543e50e147cc2f96d8457b9f5760352c73a02aed"
 WORKER_SOURCE = (
@@ -87,9 +100,13 @@ class NonTailSourcePreparation(unittest.TestCase):
                 self.assertEqual(text.count("{-# NOINLINE rawCallee #-}"), 1)
                 self.assertEqual(text.count("{-# NOINLINE rawCaller #-}"), 1)
                 self.assertEqual(text.count(WORKER_SOURCE), 1)
-                for x, y in case["inputs"]:
-                    self.assertIn(f"rawCaller {_literal(x)} {_literal(y)}", text)
-                self.assertEqual(text.count("print (I# (rawCaller "), len(case["inputs"]))
+                if name == "input-matrix":
+                    self.assertIn("emit (I# x, I# y) = print (I# (rawCaller x y))", text)
+                    self.assertIn("main = mapM_ emit inputs", text)
+                else:
+                    for x, y in case["inputs"]:
+                        self.assertIn(f"rawCaller {_literal(x)} {_literal(y)}", text)
+                    self.assertEqual(text.count("print (I# (rawCaller "), len(case["inputs"]))
 
     def test_independent_signed_word_reference_vectors(self) -> None:
         for name, case in CASES.items():
@@ -100,6 +117,18 @@ class NonTailSourcePreparation(unittest.TestCase):
         self.assertEqual(CASES["left-negative"]["rows"], (-5, -24, -1))
         self.assertEqual(CASES["right-negative"]["rows"], (-1, 26, 1))
         self.assertEqual(CASES["overflow"]["rows"], (-(1 << 63), -(1 << 63), -1, 1))
+
+    def test_input_matrix_fixture_preserves_workers_and_vector_order(self) -> None:
+        case = CASES["input-matrix"]
+        source = (FIXTURE_ROOT / "input-matrix/Main.hs").read_bytes()
+        self.assertEqual(_sha(source), case["sha256"])
+        text = source.decode("utf-8", errors="strict")
+        self.assertEqual(text.count(WORKER_SOURCE), 1)
+        self.assertIn("inputs :: [(Int, Int)]", text)
+        vector_positions = [text.index(f"({x}, {y})") for x, y in case["inputs"]]
+        self.assertEqual(vector_positions, sorted(vector_positions))
+        self.assertEqual(text.count("  , ("), len(case["inputs"]) - 1)
+        self.assertIn("main = mapM_ emit inputs", text)
 
 
 def _literal(value: int) -> str:
