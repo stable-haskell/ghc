@@ -77,6 +77,13 @@ public final class Plan {
    * v1.6 plans.
    */
   public static final String GATE_V16 = "native-plan-v1.6";
+  /**
+   * Additive v1.7 wire-dialect tag (multiply seam Goal29): the v1.6
+   * grammar plus {@code fmul}/{@code dmul}, each popping two same-lane
+   * stack values and pushing one same-lane value. Tail-transfer stays
+   * v1.5-only; older validated readers refuse v1.7 plans.
+   */
+  public static final String GATE_V17 = "native-plan-v1.7";
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";

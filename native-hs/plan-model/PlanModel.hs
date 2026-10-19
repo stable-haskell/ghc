@@ -33,6 +33,7 @@ module PlanModel
   , planGateV14
   , planGateV15
   , planGateV16
+  , planGateV17
   , limitMaxSlots
   , limitMaxInstructions
   , limitMaxLabels
@@ -241,6 +242,15 @@ planGateV15 = "native-plan-v1.5"
 -- plans.
 planGateV16 :: String
 planGateV16 = "native-plan-v1.6"
+
+-- | Additive v1.7 multiply seam: the v1.6 grammar plus the two fixed
+-- typed multiply ops @fmul@, @dmul@, each popping two same-lane stack
+-- values (@F,F@ or @D,D@) and pushing one same-lane value through the
+-- shared name-generic FP transition. Tail-transfer stays v1.5-only;
+-- every older constant and equation stays byte-identical; older
+-- readers refuse v1.7 plans.
+planGateV17 :: String
+planGateV17 = "native-plan-v1.7"
 
 -- | Limit caps: usage above any of these refuses.
 limitMaxSlots :: Int
@@ -753,25 +763,43 @@ noOperands kvs = do
 -- validators independently reject older gates carrying newer ops for
 -- manually-built plans that bypass decode.
 checkGateOp :: String -> Op -> Either String ()
-checkGateOp gate op =
-  case tailOpName op of
-    Just name | gate /= planGateV15 -> Left ("unknown op: " ++ name)
-    _ ->
-      case fpOpName op of
-        Just name | gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
+checkGateOp gate op
+  -- Multiply ops are refused on every gate below v1.7 before any
+  -- broader family branch below can admit them. fpOpName keeps its
+  -- fmul/dmul entries so the v1-v1.3 fallthrough still reports the
+  -- historical FP refusal for manually-built plans.
+  | Just name <- mulOpName op, gate /= planGateV17 =
+      Left ("unknown op: " ++ name)
+  | otherwise =
+      -- v1.7 admits the full v1.6 vocabulary plus multiply; every
+      -- legacy family branch below therefore lists v1.7. Refusals for
+      -- legacy gates are unchanged. Tail-transfer stays v1.5-only.
+      case tailOpName op of
+        Just name | gate /= planGateV15 -> Left ("unknown op: " ++ name)
         _ ->
-          case bitOpName op of
-            Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
+          case fpOpName op of
+            Just name | gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 -> Left ("unknown op: " ++ name)
             _ ->
-              case shiftOpName op of
-                Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
+              case bitOpName op of
+                Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 -> Left ("unknown op: " ++ name)
                 _ ->
-                  case convOpName op of
-                    Just name | gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 -> Left ("unknown op: " ++ name)
+                  case shiftOpName op of
+                    Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 -> Left ("unknown op: " ++ name)
                     _ ->
-                      case cmpOpName op of
-                        Just name | gate /= planGateV16 -> Left ("unknown op: " ++ name)
-                        _ -> Right ()
+                      case convOpName op of
+                        Just name | gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 -> Left ("unknown op: " ++ name)
+                        _ ->
+                          case cmpOpName op of
+                            Just name | gate /= planGateV16 && gate /= planGateV17 -> Left ("unknown op: " ++ name)
+                            _ -> Right ()
+
+-- | Multiply vocabulary: the two fixed typed multiply ops, admitted
+-- ONLY under gate v1.7. Kept separate from 'fpOpName' so legacy
+-- family branches cannot admit them.
+mulOpName :: Op -> Maybe String
+mulOpName OFMul = Just "fmul"
+mulOpName ODMul = Just "dmul"
+mulOpName _ = Nothing
 
 tailOpName :: Op -> Maybe String
 tailOpName (OGetOwnInfo _) = Just "get_own_info"
@@ -918,7 +946,9 @@ checkTop p = do
     then Left "reserved is not exactly [receiver 0, fiber 1]"
     else Right ()
   let a = pAdmission p
-  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15 && aGate a /= planGateV16
+  -- v1.7 is admitted below; the message text stays byte-identical
+  -- because four protected checks assert it exactly.
+  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15 && aGate a /= planGateV16 && aGate a /= planGateV17
     then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, native-plan-v1.4, native-plan-v1.5, or native-plan-v1.6"
     else Right ()
   gateVocabulary (aGate a) (pCode p)
@@ -944,9 +974,14 @@ checkTop p = do
 -- explicitly on every earlier gate the same way.
 gateVocabulary :: String -> [Op] -> Either String ()
 gateVocabulary gate ops
+  | gate == planGateV17 && any isTailOp ops = Left "tail ops require gate native-plan-v1.5"
+  | gate == planGateV17 = Right ()
+  | gate == planGateV16 && any isMulOp ops = Left "multiply op requires gate native-plan-v1.7"
   | gate == planGateV16 && any isTailOp ops = Left "tail ops require gate native-plan-v1.5"
   | gate == planGateV16 = Right ()
+  | gate == planGateV15 && any isMulOp ops = Left "multiply op requires gate native-plan-v1.7"
   | gate == planGateV15 = mapM_ admitV15 ops
+  | gate == planGateV14 && any isMulOp ops = Left "multiply op requires gate native-plan-v1.7"
   | gate == planGateV14 && any isCmpOp ops = Left "comparison op requires gate native-plan-v1.6"
   | gate == planGateV14 = Right ()
   | any isFpOp ops = Left "FP op requires gate native-plan-v1.4"
@@ -957,6 +992,9 @@ gateVocabulary gate ops
   | gate == planGate = mapM_ admitV1 ops
   | otherwise = Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, or native-plan-v1.4"
   where
+    isMulOp op = case mulOpName op of
+      Just _ -> True
+      Nothing -> False
     isFpOp op = case fpOpName op of
       Just _ -> True
       Nothing -> False
@@ -1237,14 +1275,14 @@ checkShifts gate code = go (zip ([0 ..] :: [Int]) code)
         (OLLoad _ : _, shift : _)
           | shift == OLShl || shift == OLShr || shift == OLUShr -> Right ()
         (OLLoad _ : _, OIntBitsToFloat : _)
-          | gate == planGateV14 || gate == planGateV15 || gate == planGateV16 -> Right ()
-        _ | gate == planGateV14 || gate == planGateV15 || gate == planGateV16 ->
+          | gate == planGateV14 || gate == planGateV15 || gate == planGateV16 || gate == planGateV17 -> Right ()
+        _ | gate == planGateV14 || gate == planGateV15 || gate == planGateV16 || gate == planGateV17 ->
           Left "l2i outside the adjacent lload/l2i/shift or lload/l2i/int_bits_to_float template"
         _ -> Left "l2i outside the adjacent lload/l2i/shift template"
     requireFloatReturn idx =
       case drop (idx - 1) code of
         (OFloatToRawIntBits : OI2L : OLdcLong 4294967295 : OLAnd : OLStore _ : _)
-          | gate == planGateV14 || gate == planGateV15 || gate == planGateV16 -> Right ()
+          | gate == planGateV14 || gate == planGateV15 || gate == planGateV16 || gate == planGateV17 -> Right ()
         _ -> Left "i2l outside the adjacent float_to_raw_int_bits/i2l/ldc_long 4294967295/land/lstore template"
 
 -- | Every @getfield@ sits in a canonical bank template and every

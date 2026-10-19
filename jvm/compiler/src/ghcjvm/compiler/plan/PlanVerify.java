@@ -248,13 +248,21 @@ public final class PlanVerify {
     void requireV14(String op, String where) {
       if (!Plan.GATE_V14.equals(plan.admission().gate())
           && !Plan.GATE_V15.equals(plan.admission().gate())
-          && !Plan.GATE_V16.equals(plan.admission().gate())) {
+          && !Plan.GATE_V16.equals(plan.admission().gate())
+          && !Plan.GATE_V17.equals(plan.admission().gate())) {
         refuse(op + " requires gate `" + Plan.GATE_V14 + "` at " + where);
       }
     }
 
+    void requireV17(String op, String where) {
+      if (!Plan.GATE_V17.equals(plan.admission().gate())) {
+        refuse(op + " requires gate `" + Plan.GATE_V17 + "` at " + where);
+      }
+    }
+
     void requireV16(String op, String where) {
-      if (!Plan.GATE_V16.equals(plan.admission().gate())) {
+      if (!Plan.GATE_V16.equals(plan.admission().gate())
+          && !Plan.GATE_V17.equals(plan.admission().gate())) {
         refuse(op + " requires gate `" + Plan.GATE_V16 + "` at " + where);
       }
     }
@@ -314,11 +322,13 @@ public final class PlanVerify {
           && !Plan.GATE_V13.equals(admission.gate())
           && !Plan.GATE_V14.equals(admission.gate())
           && !Plan.GATE_V15.equals(admission.gate())
-          && !Plan.GATE_V16.equals(admission.gate())) {
+          && !Plan.GATE_V16.equals(admission.gate())
+          && !Plan.GATE_V17.equals(admission.gate())) {
         refuse("admission.gate must be `" + Plan.GATE + "`, `"
             + Plan.GATE_V11 + "`, `" + Plan.GATE_V12 + "`, `"
             + Plan.GATE_V13 + "`, `" + Plan.GATE_V14 + "`, `"
-            + Plan.GATE_V15 + "`, or `" + Plan.GATE_V16 + "`");
+            + Plan.GATE_V15 + "`, `" + Plan.GATE_V16 + "`, or `"
+            + Plan.GATE_V17 + "`");
       }
     }
 
@@ -571,14 +581,16 @@ public final class PlanVerify {
           boolean floatAfter =
               (Plan.GATE_V14.equals(plan.admission().gate())
                   || Plan.GATE_V15.equals(plan.admission().gate())
-                  || Plan.GATE_V16.equals(plan.admission().gate()))
+                  || Plan.GATE_V16.equals(plan.admission().gate())
+                  || Plan.GATE_V17.equals(plan.admission().gate()))
                   && i + 1 < code.size()
                   && code.get(i + 1) instanceof Plan.SimpleOp convNext
                   && "int_bits_to_float".equals(convNext.op());
           if (!before || !(shiftAfter || floatAfter)) {
             if (Plan.GATE_V14.equals(plan.admission().gate())
                 || Plan.GATE_V15.equals(plan.admission().gate())
-                || Plan.GATE_V16.equals(plan.admission().gate())) {
+                || Plan.GATE_V16.equals(plan.admission().gate())
+                || Plan.GATE_V17.equals(plan.admission().gate())) {
               refuse("`l2i` outside the adjacent lload/l2i/shift"
                   + " or lload/l2i/int_bits_to_float template at index "
                   + i);
@@ -596,7 +608,8 @@ public final class PlanVerify {
           // conversion — refuses here, on every gate.
           boolean shape = (Plan.GATE_V14.equals(plan.admission().gate())
               || Plan.GATE_V15.equals(plan.admission().gate())
-              || Plan.GATE_V16.equals(plan.admission().gate()))
+              || Plan.GATE_V16.equals(plan.admission().gate())
+              || Plan.GATE_V17.equals(plan.admission().gate()))
               && i >= 1
               && code.get(i - 1) instanceof Plan.SimpleOp prev
               && "float_to_raw_int_bits".equals(prev.op())
@@ -831,7 +844,8 @@ public final class PlanVerify {
                 && !Plan.GATE_V13.equals(plan.admission().gate())
                 && !Plan.GATE_V14.equals(plan.admission().gate())
                 && !Plan.GATE_V15.equals(plan.admission().gate())
-                && !Plan.GATE_V16.equals(plan.admission().gate())) {
+                && !Plan.GATE_V16.equals(plan.admission().gate())
+                && !Plan.GATE_V17.equals(plan.admission().gate())) {
               refuse("bitwise op requires gate `" + Plan.GATE_V11
                   + "`, `" + Plan.GATE_V12 + "`, or `" + Plan.GATE_V13
                   + "` at " + where);
@@ -845,7 +859,8 @@ public final class PlanVerify {
                 && !Plan.GATE_V13.equals(plan.admission().gate())
                 && !Plan.GATE_V14.equals(plan.admission().gate())
                 && !Plan.GATE_V15.equals(plan.admission().gate())
-                && !Plan.GATE_V16.equals(plan.admission().gate())) {
+                && !Plan.GATE_V16.equals(plan.admission().gate())
+                && !Plan.GATE_V17.equals(plan.admission().gate())) {
               refuse("shift op requires gate `" + Plan.GATE_V12 + "` or `"
                   + Plan.GATE_V13 + "` at " + where);
             }
@@ -857,7 +872,8 @@ public final class PlanVerify {
             if (!Plan.GATE_V13.equals(plan.admission().gate())
                 && !Plan.GATE_V14.equals(plan.admission().gate())
                 && !Plan.GATE_V15.equals(plan.admission().gate())
-                && !Plan.GATE_V16.equals(plan.admission().gate())) {
+                && !Plan.GATE_V16.equals(plan.admission().gate())
+                && !Plan.GATE_V17.equals(plan.admission().gate())) {
               refuse("`l2i` requires gate `" + Plan.GATE_V13 + "` at "
                   + where);
             }
@@ -892,6 +908,18 @@ public final class PlanVerify {
           }
           case "dadd" -> {
             requireV14("`dadd`", where);
+            pop(cur, Type.DOUBLE, where);
+            pop(cur, Type.DOUBLE, where);
+            cur.stack.push(Type.DOUBLE);
+          }
+          case "fmul" -> {
+            requireV17("`fmul`", where);
+            pop(cur, Type.FLOAT, where);
+            pop(cur, Type.FLOAT, where);
+            cur.stack.push(Type.FLOAT);
+          }
+          case "dmul" -> {
+            requireV17("`dmul`", where);
             pop(cur, Type.DOUBLE, where);
             pop(cur, Type.DOUBLE, where);
             cur.stack.push(Type.DOUBLE);

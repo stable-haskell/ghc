@@ -152,6 +152,8 @@ public final class PlanCheck {
   private static final String D2L = "{\"op\":\"double_to_raw_long_bits\"}";
   private static final String FADD = "{\"op\":\"fadd\"}";
   private static final String DADD = "{\"op\":\"dadd\"}";
+  private static final String FMUL = "{\"op\":\"fmul\"}";
+  private static final String DMUL = "{\"op\":\"dmul\"}";
   private static final String I2L = "{\"op\":\"i2l\"}";
   private static final String MASK32 =
       "{\"op\":\"ldc_long\",\"value\":\"4294967295\"}";
@@ -880,6 +882,86 @@ public final class PlanCheck {
         doc(LINEAR, "%%SLOTS%%",
             "{\"cat\":1,\"start\":2,\"type\":\"float\"}",
             "%%ADMISSION%%", v14Admission));
+
+    // Additive v1.7 multiply seam: older gates refuse fmul/dmul at
+    // decode; v1.7 decodes, verifies with typed pop2/push1 transitions,
+    // and replays exact products. Manually-built plans bypassing decode
+    // still refuse at typed verification. All execution is UNRUN here
+    // until an admitted JVM build runs this check.
+    String v17Admission =
+        ADMISSION.replace("native-plan-v1", "native-plan-v1.7");
+    for (String mulOp : List.of("fmul", "dmul")) {
+      String mulJson =
+          doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"" + mulOp + "\"}"));
+      expectRefused("v1 " + mulOp + " decode refuses", mulJson);
+      expectRefused("v1.3 " + mulOp + " decode refuses",
+          mulJson.replace("native-plan-v1\"", "native-plan-v1.3\""));
+      expectRefused("v1.4 " + mulOp + " decode refuses",
+          mulJson.replace("native-plan-v1\"", "native-plan-v1.4\""));
+      expectRefused("v1.5 " + mulOp + " decode refuses",
+          mulJson.replace("native-plan-v1\"", "native-plan-v1.5\""));
+      expectRefused("v1.6 " + mulOp + " decode refuses",
+          mulJson.replace("native-plan-v1\"", "native-plan-v1.6\""));
+    }
+    Plan.PlanData typedFmul = PlanDecode.decode(doc(
+        floatBody().replace(FADD, FMUL),
+        "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v17Admission));
+    PlanVerify.verify(typedFmul);
+    check("v1.7 float mul body verifies", true);
+    Plan.PlanData typedDmul = PlanDecode.decode(doc(
+        doubleBody().replace(DADD, DMUL),
+        "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v17Admission));
+    PlanVerify.verify(typedDmul);
+    check("v1.7 double mul body verifies", true);
+    long f3375 = Float.floatToRawIntBits(3.375f) & 0xFFFFFFFFL;
+    check("v1.7 fmul replays 1.5*2.25=3.375",
+        Long.valueOf(f3375).equals(runWorkerDoc(
+            doc(floatBody().replace(FADD, FMUL),
+                "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v17Admission),
+            f15, f225)));
+    long fNeg3375 = Float.floatToRawIntBits(-3.375f) & 0xFFFFFFFFL;
+    check("v1.7 fmul replays -1.5*2.25=-3.375 through the mask",
+        Long.valueOf(fNeg3375).equals(runWorkerDoc(
+            doc(floatBody().replace(FADD, FMUL),
+                "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v17Admission),
+            fNeg15, f225)));
+    check("v1.7 dmul replays 1.5*2.25=3.375",
+        Long.valueOf(Double.doubleToRawLongBits(3.375)).equals(runWorkerDoc(
+            doc(doubleBody().replace(DADD, DMUL),
+                "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v17Admission),
+            Double.doubleToRawLongBits(1.5),
+            Double.doubleToRawLongBits(2.25))));
+    for (String v14v16 : List.of("native-plan-v1.4", "native-plan-v1.6")) {
+      boolean typedOldMulRefused = false;
+      try {
+        PlanVerify.verify(new Plan.PlanData(
+            typedFmul.planSchema(), typedFmul.worker(),
+            typedFmul.method(), typedFmul.sourceSha256(),
+            typedFmul.docSha256(), typedFmul.profile(),
+            typedFmul.descriptor(), typedFmul.reserved(),
+            typedFmul.slots(), typedFmul.code(),
+            new Plan.Admission(typedFmul.admission().worker(),
+                typedFmul.admission().docSha256(),
+                typedFmul.admission().sourceSha256(), v14v16),
+            typedFmul.limits()));
+      } catch (PlanRefused expected) {
+        typedOldMulRefused = true;
+      }
+      check("typed " + v14v16 + " fmul body refuses", typedOldMulRefused);
+    }
+    expectRefused("v1.7 fmul int operands refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", FMUL),
+            "%%ADMISSION%%", v17Admission));
+    expectRefused("v1.7 dmul stack underflow refuses",
+        doc(L0 + "," + READ1 + "," + LD2 + "," + DMUL + "," + ST2 + ","
+            + EXIT,
+            "%%ADMISSION%%", v17Admission));
+    expectRefused("v1.7 dmul float operands refuses",
+        doc(floatBody().replace(FADD, DMUL),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v17Admission));
+    expectRefused("v1.7 fmul double operands refuses",
+        doc(doubleBody().replace(DADD, FMUL),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v17Admission));
 
     // Replay of a refused plan fails too.
     boolean replayRefused = false;

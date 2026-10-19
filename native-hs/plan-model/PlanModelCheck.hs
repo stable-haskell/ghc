@@ -79,6 +79,7 @@ main = do
          , checkGateV14 plan
          , checkGateV15 plan
          , checkGateV16 plan
+         , checkGateV17 plan
          ])
   if fails /= 0
     then do
@@ -825,6 +826,101 @@ checkGateV16 old = fmap sum (mapM check vectors)
       if verdict
         then putStrLn ("PASS gate-v16 " ++ label) >> return 0
         else hPutStrLn stderr ("FAIL gate-v16 " ++ label) >> return 1
+
+-- | Additive v1.7 multiply seam (Goal29 step5): the v1.6 grammar
+-- plus @fmul@/@dmul@. Failing-first on the pre-seam parent: on
+-- 4dfa55e57 the v14/v15/v16 raw and typed legs below FAIL because
+-- multiply is admitted under legacy gates; after the vocabulary
+-- guards they PASS. Refusal carriers hold the single op alone, so
+-- old-gate diagnostics name the op itself. Valid carriers mirror the
+-- v1.4 FP bodies. All execution is UNRUN here.
+checkGateV17 :: Plan -> IO Int
+checkGateV17 old = fmap sum (mapM check vectors)
+  where
+    withGate gate p = p {pAdmission = (pAdmission p) {aGate = gate}}
+    slots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
+    readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
+    prefix = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4
+    suffix = [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+    floatLoad slot = [OLLoad slot, OL2I, OIntBitsToFloat]
+    doubleLoad slot = [OLLoad slot, OLongBitsToDouble]
+    make body = (withGate planGateV17 old) {pSlots = slots, pCode = prefix ++ body ++ suffix}
+    raw p = parseJson (encodePlan p) >>= decodePlan
+    bare name = "{\"op\":\"" ++ name ++ "\"}"
+    rawMutation p needle replacement = case replaceOnce needle replacement (encodePlan p) of
+      Nothing -> False
+      Just text -> isLeft (parseJson text >>= decodePlan)
+    refused body = isLeft (validatePlan (make body))
+    accepted p = isRight (validatePlan p)
+    mulOps = [(OFMul, "fmul"), (ODMul, "dmul")]
+    oldGates = [planGate, planGateV11, planGateV12, planGateV13]
+    midGates = [planGateV14, planGateV15, planGateV16]
+    perOp (op, name) =
+      let carrier = make [op]
+          encoded = bare name `isInfixOf` encodePlan carrier
+      in [ ("v17-bare-codec-" ++ name, encoded && raw carrier == Right carrier)
+         , ("v17-extra-operand-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"slot\":2}"))
+         , ("v17-duplicate-key-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"op\":\"" ++ name ++ "\"}"))
+         ] ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "FP op requires gate native-plan-v1.4")
+             ] | gate <- oldGates ]
+           ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "multiply op requires gate native-plan-v1.7")
+             ] | gate <- midGates ]
+           ++ [("unknown-raw-refuses-" ++ name,
+                 raw (withGate "native-plan-future" carrier) == Left ("unknown op: " ++ name))]
+    floatInputs = floatLoad 2 ++ floatLoad 4
+    doubleInputs = doubleLoad 2 ++ doubleLoad 4
+    floatReturn = [OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OLStore 6]
+    floatMulBody = floatInputs ++ [OFMul] ++ floatReturn
+    doubleMulBody = doubleInputs ++ [ODMul, ODoubleToRawLongBits, OLStore 6]
+    floatMulPlan = make floatMulBody
+    doubleMulPlan = make doubleMulBody
+    badStacks =
+      [ ("fmul-double-category2", doubleInputs ++ [OFMul] ++ floatReturn)
+      , ("dmul-float-category1", floatInputs ++ [ODMul, ODoubleToRawLongBits, OLStore 6])
+      , ("fmul-one-value", floatLoad 2 ++ [OFMul] ++ floatReturn)
+      , ("dmul-one-value", doubleLoad 2 ++ [ODMul, ODoubleToRawLongBits, OLStore 6])
+      ]
+    tailWorker = WorkerIdent "main" "Main" "tailcaller" "v"
+    tailMethod = MethodRef "hs/main/Main" "b8"
+    tailOwner = mOwner tailMethod
+    tailTarget = TargetBinding "binding" "main" "Main" "callee" "v" Nothing Nothing
+      (MethodRef tailOwner "b9") (tailOwner ++ ".class")
+    tailPlan = (withGate planGateV17 old)
+      { pWorker = tailWorker
+      , pMethod = tailMethod
+      , pSlots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+      , pCode =
+          [ OLabel "entry" [0, 1]
+          , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
+          , OLLoad 2, OLdcLong 2, OLAdd, OLStore 4
+          , OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore
+          , OALoad 1, OALoad 0, OGetOwnInfo tailTarget, OPutNext, OLdcInt 0, OIReturn
+          ]
+      , pAdmission = (pAdmission old) {aWorker = tailWorker, aGate = planGateV17}
+      }
+    vectors = concatMap perOp mulOps
+      ++ [("v17-valid-float-mul", accepted floatMulPlan)]
+      ++ [("v17-valid-double-mul", accepted doubleMulPlan)]
+      ++ [("v17-roundtrip-float-mul", raw floatMulPlan == Right floatMulPlan)]
+      ++ [("v17-roundtrip-double-mul", raw doubleMulPlan == Right doubleMulPlan)]
+      ++ [("v17-bad-stack-" ++ name, refused body) | (name, body) <- badStacks]
+      ++ [("v17-tail-refuses", validatePlan tailPlan == Left "tail ops require gate native-plan-v1.5")]
+      ++ [("v17-tail-raw-refuses", raw (withGate planGateV17 tailPlan) == Left "unknown op: get_own_info")]
+      ++ [("v17-oldops-roundtrip", raw (withGate planGateV17 old) == Right (withGate planGateV17 old))]
+    check (label, verdict) =
+      if verdict
+        then putStrLn ("PASS gate-v17 " ++ label) >> return 0
+        else hPutStrLn stderr ("FAIL gate-v17 " ++ label) >> return 1
 
 -- | ADR 0029 v1.5's single saturated tail-transfer model. These are
 -- serialization and plan-validation controls only; the target binding is

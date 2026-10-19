@@ -228,6 +228,8 @@ public final class PlanReplay {
               cb.invokestatic(CD_Double, "doubleToRawLongBits", D_J);
           case "fadd" -> cb.fadd();
           case "dadd" -> cb.dadd();
+          case "fmul" -> cb.fmul();
+          case "dmul" -> cb.dmul();
           case "i2l" -> cb.i2l();
           case "fcmpg" -> cb.fcmpg();
           case "fcmpl" -> cb.fcmpl();
