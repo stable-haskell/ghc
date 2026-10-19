@@ -22,8 +22,10 @@ the cap, ``CaptureTruncatedError.timed_out`` is set (I2-11).
 from __future__ import annotations
 
 import os
+import selectors
 import signal
 import subprocess
+import time
 
 # Seconds allowed for the post-kill drain. Distinct from the caller's timeout.
 CLEANUP_TIMEOUT = 2.0
@@ -99,8 +101,132 @@ def _bounded_wait(proc: subprocess.Popen) -> None:
         raise ProcessGroupNotReapedError(proc.pid) from e
 
 
-def run(argv, *, timeout, cwd=None, env=None, text=True, capture_output=True):
-    """Like `subprocess.run(argv, capture_output=..., text=..., timeout=...)`."""
+def _run_observed(argv, *, timeout, cwd, env, text, output_callback):
+    """Observe raw chunks without a reader thread or changing capture semantics.
+
+    The synchronous callback must not block. Its elapsed time counts toward
+    the command deadline when it returns. A callback failure kills the owned
+    group, drains without further callbacks, reaps, then raises that failure.
+    """
+    selector = selectors.DefaultSelector()
+    try:
+        proc = subprocess.Popen(
+            argv, cwd=cwd, env=env, text=text, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, start_new_session=True
+        )
+    except BaseException:
+        selector.close()
+        raise
+    captured = {"stdout": bytearray(), "stderr": bytearray()}
+    deadline = None if timeout is None else time.monotonic() + timeout
+    callback_failure = None
+
+    def remaining(until):
+        if until is None:
+            return None
+        left = until - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return left
+
+    def pump(until, callback):
+        nonlocal callback_failure
+        while selector.get_map():
+            left = remaining(until)
+            for key, _ in selector.select(.1 if left is None else min(.1, left)):
+                try:
+                    chunk = os.read(key.fd, 65536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                captured[key.data].extend(chunk)
+                if callback is not None:
+                    try:
+                        callback(key.data, chunk)
+                    except BaseException as error:
+                        callback_failure = error
+                        raise
+
+    def kill_group():
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def accepted(name, *, timed_out=False, translated=True):
+        raw = bytes(captured[name])
+        if text and translated:
+            # Match Popen's completed text communicate, including its chosen
+            # encoding/errors and universal-newline conversion. An incomplete
+            # timeout drain instead has raw TimeoutExpired bytes, as before.
+            raw = raw.decode(proc.encoding, proc.errors or "strict").replace("\r\n", "\n").replace("\r", "\n")
+        return _accept(raw, text=text, stream=name, timed_out=timed_out)
+
+    try:
+        for name in ("stdout", "stderr"):
+            stream = getattr(proc, name)
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ, name)
+        try:
+            pump(deadline, output_callback)
+            proc.wait(timeout=remaining(deadline))
+        except BaseException as error:
+            kill_group()
+            drained = False
+            try:
+                pump(time.monotonic() + CLEANUP_TIMEOUT, None)
+                drained = True
+            except (subprocess.TimeoutExpired, OSError):
+                # An escaped pipe holder must not make cleanup unbounded.
+                pass
+            _bounded_wait(proc)
+            if callback_failure is not None:
+                raise callback_failure
+            if isinstance(error, subprocess.TimeoutExpired):
+                raise subprocess.TimeoutExpired(
+                    argv, timeout,
+                    output=accepted("stdout", timed_out=True, translated=drained),
+                    stderr=accepted("stderr", timed_out=True, translated=drained),
+                ) from None
+            raise
+
+        return subprocess.CompletedProcess(argv, proc.returncode,
+                                           accepted("stdout"), accepted("stderr"))
+    finally:
+        try:
+            if proc.poll() is None:
+                kill_group()
+                _bounded_wait(proc)
+        finally:
+            try:
+                selector.close()
+            finally:
+                for stream in (proc.stdout, proc.stderr):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
+
+
+def run(argv, *, timeout, cwd=None, env=None, text=True, capture_output=True,
+        output_callback=None):
+    """Like subprocess.run; optionally observe (stream_name, raw_bytes).
+
+    Only nonempty actual child chunks are observed, before decoding. Callback
+    order within each stream is preserved; cross-stream order is unspecified.
+    Capture remains exact and bounded by the existing integrity checks. The
+    capture-only default below is unchanged.
+    """
+    if output_callback is not None:
+        if not callable(output_callback):
+            raise TypeError("output_callback must be callable")
+        if not capture_output:
+            raise ValueError("output_callback requires capture_output=True")
+        return _run_observed(argv, timeout=timeout, cwd=cwd, env=env, text=text,
+                             output_callback=output_callback)
     pipe = subprocess.PIPE if capture_output else None
     proc = subprocess.Popen(
         argv, cwd=cwd, env=env, text=text, stdout=pipe, stderr=pipe, start_new_session=True
