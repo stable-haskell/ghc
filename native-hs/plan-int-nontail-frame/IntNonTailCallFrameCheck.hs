@@ -101,6 +101,19 @@ decodeText text = case parseJson text of
   Left why -> Left ("frame JSON parse failed: " ++ why)
   Right val -> decodeNonTailCallPlan val
 
+decodePlanText :: String -> Either String Plan
+decodePlanText text = case parseJson text of
+  Left why -> Left ("plan JSON parse failed: " ++ why)
+  Right val -> decodePlan val
+
+frozenEntryInfoText :: String
+frozenEntryInfoText =
+  "{\"arity\":2,\"kind\":\"FUNCTION\",\"refs\":0,\"saved_refs\":0,\"saved_words\":0,\"words\":2}"
+
+frozenResumeInfoText :: String
+frozenResumeInfoText =
+  "{\"arity\":1,\"kind\":\"RETURN_POINT\",\"refs\":0,\"saved_refs\":0,\"saved_words\":1,\"words\":1}"
+
 positives :: NonTailCallPlan -> String -> [(String, Bool)]
 positives plan encoded =
   [ ("projection carries the resolved callee at gate native-plan-v1.11",
@@ -112,6 +125,16 @@ positives plan encoded =
   , ("pair linkage validates", validateNonTailCallPlan plan == Right ())
   , ("per-body plans validate",
       validatePlan (fEntry plan) == Right () && validatePlan (fResume plan) == Right ())
+  , ("produced entry decodes (v1.11 put_next arm)",
+      decodePlanText (encodePlan (fEntry plan)) == Right (fEntry plan))
+  , ("descriptors are the frozen Haskell-owned pair",
+      fEntryInfo plan == entryInfoDescriptor && fResumeInfo plan == resumeInfoDescriptor)
+  , ("descriptor JSON is the frozen canonical text",
+      encodeInfoDescriptor (fEntryInfo plan) == frozenEntryInfoText
+        && encodeInfoDescriptor (fResumeInfo plan) == frozenResumeInfoText)
+  , ("expanded emissions are 44 entry / 21 resume",
+      expandedEmissions (pCode (fEntry plan)) == 44
+        && expandedEmissions (pCode (fResume plan)) == 21)
   , ("wrapper round-trips byte-identically",
       decodeText encoded == Right plan && encodeNonTailCallPlan plan == encoded)
   , ("wrapper leads with the exact entry key",
@@ -158,6 +181,26 @@ negatives doc plan encoded =
       (let downgraded = (fEntry plan)
             {pAdmission = (fAdmission plan) {aGate = planGateV110}}
         in decodeText (encodeNonTailCallPlan (plan {fEntry = downgraded}))))
+  , ("produced entry under v1.10 still refuses put_next", isLeft
+      (decodePlanText
+        (replaceFirst "native-plan-v1.11" "native-plan-v1.10" (encodePlan (fEntry plan)))))
+  , ("mutated entry_info arity refuses", isLeft
+      (decodeText (replaceFirst "\"arity\":2" "\"arity\":3" encoded)))
+  , ("mutated resume_info kind refuses", isLeft
+      (decodeText (replaceFirst "RETURN_POINT" "FUNCTION" encoded)))
+  , ("mutated entry descriptor value refuses pair validation", isLeft
+      (validateNonTailCallPlan (plan {fEntryInfo = entryInfoDescriptor {idWords = 3}})))
+  , ("negative descriptor count refuses before narrowing", isLeft
+      (decodeText (replaceFirst "\"words\":2" "\"words\":-1" encoded)))
+  , ("oversized descriptor count refuses before narrowing", isLeft
+      (decodeText
+        (replaceFirst "\"words\":2" "\"words\":18446744073709551617" encoded)))
+  , ("missing entry_info refuses", isLeft
+      (decodeText (replaceFirst (",\"entry_info\":" ++ frozenEntryInfoText) "" encoded)))
+  , ("legacy 3-key wrapper refuses", isLeft
+      (decodeText
+        (replaceFirst (",\"entry_info\":" ++ frozenEntryInfoText) ""
+          (replaceFirst (",\"resume_info\":" ++ frozenResumeInfoText) "" encoded))))
   ]
 
 main :: IO ()

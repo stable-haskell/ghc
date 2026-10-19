@@ -43,6 +43,7 @@ module PlanModel
   , limitMaxLabels
   , exactReserved
   , checkCanonicalInt64
+  , expandedEmissions
   , encodePlan
   , decodePlan
   , validatePlan
@@ -753,7 +754,12 @@ decodeOpBody "reserve" kvs = do
   exact <- exactKeys "code[]" ["op", "refs", "words"] kvs
   r <- field "refs" exact >>= asInt "code[].refs"
   w <- field "words" exact >>= asInt "code[].words"
-  Right (OReserve (fromInteger w) (fromInteger r))
+  -- The exact frozen (1,1) request, checked on @Integer@ BEFORE
+  -- narrowing: negative and oversized counts in either field refuse
+  -- here instead of wrapping through 'fromInteger'.
+  if w == 1 && r == 1
+    then Right (OReserve 1 1)
+    else Left "reserve is not exactly the frozen (1,1) request"
 decodeOpBody "reserve_failed" kvs = noOperands kvs >> Right OReserveFailed
 decodeOpBody "push_w" kvs = noOperands kvs >> Right OPushW
 decodeOpBody "push_info" kvs = noOperands kvs >> Right OPushInfo
@@ -898,6 +904,11 @@ checkGateOp gate op
       -- of the frozen v1.11 entry body, whose position is locked by
       -- the frame template check.
       case tailOpName op of
+        -- Frozen v1.11 entry transfer: the single @put_next@ of the
+        -- frozen entry body decodes successfully here. Without this
+        -- arm it falls through to the generic v1.5-only gate below
+        -- and refuses a valid produced entry.
+        Just "put_next" | gate == planGateV111 -> Right ()
         Just "put_next" | gate /= planGateV15 && gate /= planGateV111 ->
           Left "unknown op: put_next"
         Just name | gate /= planGateV15 -> Left ("unknown op: " ++ name)
@@ -1329,6 +1340,21 @@ fallsThrough (OGoto _) = False
 fallsThrough OIReturn = False
 fallsThrough _ = True
 
+-- | Emitted-instruction expansion of one body under the Java replay:
+-- every op emits exactly one instruction, except @get_callee_info@
+-- and @resume_info@ (three each: @getfield@, @ldc@, @aaload@) and
+-- @pop_info@ (two: @popR@, @pop@). @reserve@ emits only the
+-- consuming @invokevirtual@: its @Fiber@, word, and reference
+-- operands are the explicit plan ops before it. Older gates carry
+-- no frame ops, so their count is the raw length. The frozen entry
+-- (40 ops) expands to 44 and the frozen resume (20 ops) to 21.
+expandedEmissions :: [Op] -> Int
+expandedEmissions code =
+  length code
+    + 2 * length [() | OGetCalleeInfo _ <- code]
+    + 2 * length [() | OResumeInfo _ <- code]
+    + length [() | OPopInfo <- code]
+
 -- | Full control\/data-flow validation: entry-first, single
 -- terminal @ireturn@, forward-only branches, canonical bank
 -- templates, @lcmp@-then-branch pairing, empty stack at every
@@ -1342,8 +1368,7 @@ checkFlow gate table code = do
   if length code > limitMaxInstructions
     then Left "code exceeds max_instructions"
     else Right ()
-  let expanded = length code + 2 * length [() | OGetOwnInfo _ <- code]
-        + 3 * length [() | OGetCalleeInfo _ <- code]
+  let expanded = expandedEmissions code + 2 * length [() | OGetOwnInfo _ <- code]
   if expanded > limitMaxInstructions
     then Left "code exceeds max_instructions with expanded tail ops"
     else Right ()
@@ -1737,7 +1762,12 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
       Right s {fIncoming = addIncoming t (fInit s) (fIncoming s)}
     step OIReturn s =
       case fStack s of
-        [StkInt] -> Right s
+        -- The returned strand is consumed and the path terminates:
+        -- no successor may observe it. Older gates carry exactly one
+        -- terminal @ireturn@, so their behaviour is unchanged; the
+        -- v1.11 reserve-failed arm can now precede its join label,
+        -- which requires the empty stack.
+        [StkInt] -> Right (s {fStack = []})
         _ -> Left "ireturn stack mismatch"
     step (OGetOwnInfo _) s =
       case fStack s of

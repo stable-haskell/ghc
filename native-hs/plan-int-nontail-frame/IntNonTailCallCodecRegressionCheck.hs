@@ -10,7 +10,7 @@ module IntNonTailCallCodecRegressionCheck (main) where
 import Control.Monad (unless)
 import Data.Either (isLeft, isRight)
 import IntNonTailCallFrame
-import Jstg.Ast (AstIdent (..), AstDoc, readAstDoc)
+import Jstg.Ast (AstIdent (..), AstDoc, Entity (..), readAstDoc)
 import Jstg.Json (parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel
