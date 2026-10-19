@@ -10,6 +10,11 @@
 -- one case subdirectory inside it, remove it on completion (pass or
 -- fail), and never touch anything else. Compilation/execution of
 -- the product is UNRUN here.
+-- Finish-path atomicity (export refusal preserves prior output AND a
+-- later publication failure still surfaces) is a source-ordering
+-- property of finishOrdinaryAuto, explicitly UNQUALIFIED by these
+-- controls: the export-failure-preserves-prior-jar leg covers the
+-- first half only. The second half needs admitted execution.
 module NativeCliSaveJstgCheck (main) where
 
 import Control.Exception (bracket, try)
@@ -92,17 +97,17 @@ refusalControls = do
       doc = BS.pack [1, 2, 3]
   absent <- exportMainJstg base "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
   relative <- exportMainJstg (asked {jrSaveMainJstg = Just "relative/dir"}) "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
-  preexisting <- exportMainJstg (asked {jrDigestProvider = stubProvider, jrSaveMainJstg = Just "/"}) "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
+  preexisting <- exportMainJstg (asked {jrDigestProvider = Just stubProvider, jrSaveMainJstg = Just "/"}) "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
   noprovider <- exportMainJstg (asked {jrSaveMainJstg = Just "/definitely/absent/owned-export"}) "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
   return
     [ ("absent-option-is-noop-success", absent == Right ())
     , ("relative-directory-refused-before-io", case relative of
         Left (JarUsage _) -> True
         _ -> False)
-    , ("preexisting-root-refused-without-overwrite", case preexisting of
-        -- / always exists, so exclusive creation fails on every host
-        -- with no mutation; the stub provider is never reached.
-        Left (JarStage _) -> True
+    , ("foreign-owned-root-parent-refused-before-io", case preexisting of
+        -- / is owned by root, so under required nonroot execution the
+        -- caller-ownership check refuses before any filesystem touch.
+        Left (JarUsage _) -> True
         _ -> False)
     , ("missing-provider-refused-before-touch", case noprovider of
         Left (JarUsage _) -> True
@@ -139,10 +144,24 @@ positiveControls owned = bracket
     good <- exportMainJstg (asked {jrSaveMainJstg = Just (casedir ++ "/export"), jrOutput = priorJar}) jstgFile doc buildingJar srcPre
     savedDoc <- try (BS.readFile (casedir ++ "/export/Main.jstg.json")) :: IO (Either IOError BS.ByteString)
     savedReceipt <- try (BS.readFile (casedir ++ "/export/receipt.json")) :: IO (Either IOError BS.ByteString)
-    -- Changed document refuses and creates nothing.
+    -- Changed document refuses before any payload write. The helper
+    -- creates the empty changed/ directory first; that empty
+    -- diagnostic directory is permitted, so only payload absence is
+    -- asserted here.
     BS.writeFile jstgFile other
     changed <- exportMainJstg (asked {jrSaveMainJstg = Just (casedir ++ "/changed")}) jstgFile doc buildingJar srcPre
-    changedExists <- try (BS.readFile (casedir ++ "/changed/Main.jstg.json")) :: IO (Either IOError BS.ByteString)
+    changedMain <- try (BS.readFile (casedir ++ "/changed/Main.jstg.json")) :: IO (Either IOError BS.ByteString)
+    changedReceipt <- try (BS.readFile (casedir ++ "/changed/receipt.json")) :: IO (Either IOError BS.ByteString)
+    -- Preexisting file and directory targets refuse with JarStage and
+    -- are never overwritten.
+    BS.writeFile jstgFile doc
+    let existsFile = casedir ++ "/exists-file"
+        existsDir = casedir ++ "/exists-dir"
+    BS.writeFile existsFile (BSC.pack "original-bytes")
+    createDirectory existsDir
+    preFile <- exportMainJstg (asked {jrSaveMainJstg = Just existsFile}) jstgFile doc buildingJar srcPre
+    preDir <- exportMainJstg (asked {jrSaveMainJstg = Just existsDir}) jstgFile doc buildingJar srcPre
+    preFileBytes <- try (BS.readFile existsFile) :: IO (Either IOError BS.ByteString)
     -- Export failure leaves the prior output byte-identical.
     BS.writeFile jstgFile other
     priorBefore <- BS.readFile priorJar
@@ -159,9 +178,15 @@ positiveControls owned = bracket
       , ("changed-doc-refuses-without-export", case changed of
           Left (JarJSTG _) -> True
           _ -> False)
-      , ("changed-doc-creates-nothing", case changedExists of
-          Left err -> isDoesNotExistError err
-          Right _ -> False)
+      , ("changed-doc-writes-no-payload-files", case (changedMain, changedReceipt) of
+          (Left m, Left r) -> isDoesNotExistError m && isDoesNotExistError r
+          _ -> False)
+      , ("preexisting-file-refused-without-overwrite", case preFile of
+          Left (JarStage _) -> preFileBytes == Right (BSC.pack "original-bytes")
+          _ -> False)
+      , ("preexisting-dir-refused", case preDir of
+          Left (JarStage _) -> True
+          _ -> False)
       , ("export-failure-preserves-prior-jar", priorBefore == BSC.pack "prior-output-bytes"
           && priorAfter == priorBefore)
       , ("dangling-target-refuses-without-overwrite", case dangling of
@@ -175,7 +200,7 @@ main = do
   args <- getArgs
   owned <- case args of
     [dir] -> return dir
-    _ -> ioError (userError "usage: native-cli-save-jstg-check OWNED_FIXTURE_DIR")
+    _ -> ioError (userError "usage: native-cli-save-jstg-check OWNED_FIXTURE_DIR (must already be canonical: /private/tmp/... on macOS, since the export refuses non-canonical parents)")
   parser <- parserControls
   refusedLegs <- refusalControls
   positive <- positiveControls owned
