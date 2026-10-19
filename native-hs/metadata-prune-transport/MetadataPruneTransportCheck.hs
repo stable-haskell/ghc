@@ -5,6 +5,7 @@ module Main (main) where
 
 import Control.Exception (IOException, catch, finally, try)
 import Control.Monad (unless)
+import Data.Char (chr)
 import qualified Data.ByteString as BS
 import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Text as Text
@@ -25,6 +26,7 @@ main = do
   malformedRefusals
   stagedValidationOrder
   documentStageParityAndOrdering
+  utf8SizeBoundaries
   outerParserParity
   exactSizeBoundaries
   canonicalCounts
@@ -228,6 +230,42 @@ documentStageParityAndOrdering = do
     replaceField name replacement (JObj fields) =
       JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
     replaceField _ _ value = value
+
+utf8SizeBoundaries :: IO ()
+utf8SizeBoundaries = do
+  let boundaries = [(0x7F, 1), (0x80, 2), (0x7FF, 2), (0x800, 3), (0xFFFF, 3), (0x10000, 4)]
+  mapM_ checkScalar boundaries
+  let combined = Text.pack (map (chr . fst) boundaries)
+      combinedInner = renderCanonical (JStr (Text.unpack combined))
+  assertEntryAndLinkSize "combined UTF-8 widths" (Text.unpack combined) combinedInner 17
+  where
+    checkScalar (codepoint, payloadBytes) = do
+      let scalar = Text.singleton (chr codepoint)
+          inner = renderCanonical (JStr (Text.unpack scalar))
+          expectedBytes = toInteger (payloadBytes + 2) -- canonical JSON quotes
+      assertEntryAndLinkSize ("UTF-8 scalar U+" ++ show codepoint) (Text.unpack scalar) inner expectedBytes
+
+    assertEntryAndLinkSize label scalar inner expectedBytes = do
+      entryOuter <- decodedOuter (validExport (JStr scalar) [])
+      (_, entryBytes) <- case transportEntrySized entryOuter of
+        Left why -> ioError (userError (label ++ ": entry size stage refused: " ++ why))
+        Right value -> pure value
+      assert (label ++ ": entry UTF-8 byte count") (entryBytes == expectedBytes)
+
+      linkOuter <- decodedOuter (validExport defaultEntry [("hs/main/Main.link.json", inner)])
+      links <- case transportLinkValues linkOuter of
+        Left why -> ioError (userError (label ++ ": link extraction refused: " ++ why))
+        Right values -> pure values
+      case links of
+        [rawLink] -> case transportLinkSized rawLink of
+          Left why -> ioError (userError (label ++ ": link size stage refused: " ++ why))
+          Right (_, _, linkBytes) ->
+            assert (label ++ ": link UTF-8 byte count") (linkBytes == expectedBytes)
+        _ -> ioError (userError (label ++ ": link fixture coverage changed"))
+
+    decodedOuter value = case decodeTransportOuter (encode value) of
+      Left why -> ioError (userError ("size-only envelope fixture refused: " ++ why))
+      Right outer -> pure outer
 
 outerParserParity :: IO ()
 outerParserParity = do
