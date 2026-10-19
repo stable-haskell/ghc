@@ -919,6 +919,31 @@ native-prune-stage-java-check-build: ## Strict single-job build of the real-tool
 	  native-hs/prune-stage/PruneStageJavaCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-java-check"
 
+# No documented fresh-build port exists for the 19-module production
+# closure below: native-full-validation-check-build consumes ONLY a
+# caller-bound read-only FULLVAL_REUSE_OBJDIR and never rebuilds it,
+# and no other target emits those 19 .hi/.o (old 9.14 fresh-fullval-obj
+# is stale canonical+schema and must NOT be relabelled 9.8.4). This
+# target fills exactly that gap: fresh --make -no-link of the
+# FullValidation production closure into an owned dir Root seals
+# read-only. Static closure verified from current imports: FullValidation
+# -> Canonical/Composer/External/Feature/Header/Literal/Metadata/Schema/
+# Table/Validate/Jstg.Json; Composer -> Binder/Case/Expr/Free/Let/Scope/
+# Tick/Validate/Jstg.Json; every other closure module -> Validate/
+# Jstg.Json/base only; Jstg.Json -> base only. Exactly the fixed 19 link
+# objects, no Main/program/CLI/install/JVM/full123 module build.
+.PHONY: native-full-validation-core-build
+.NOTPARALLEL: native-full-validation-core-build
+native-full-validation-core-build: ## Fresh --make -no-link of the 19-module FullValidation production closure into owned obj/dumps for Root sealing (no Main/link; caller binds host bootstrap via PINNED_GHC; then FULLVAL_REUSE_OBJDIR=<objdir> make native-full-validation-check-build)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/full-validation-core-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/full-validation-core-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR"; \
+	timeout -k 60 120 "$(PINNED_GHC)" --make -no-link -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -i -inative-hs/jstg-validate -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix full-validation-core \
+	  native-hs/jstg-validate/FullValidation.hs \
+	  -outputdir "$$OUTDIR"
+
 # Reuse input FULLVAL_REUSE_OBJDIR (caller-bound read-only dir holding the 19
 # verified bound .hi/.o; sibling .hi resolve the check's imports). The 19
 # relative names below are fixed: each is readability-gated and appended

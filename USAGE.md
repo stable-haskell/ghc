@@ -447,6 +447,27 @@ stale historical `42bc` provenance (retained while actual
 | Goal29 whole backend | 9 plan lanes + checks wired, scoped family actuals | actuals beyond scoped families, closed proof |
 
 
+### FullValidation parity component build (qualification only, not normal user flow)
+
+The `Validation parity` row above is qualified in two steps under the
+admitted one-heavy controller. First fresh-build the 19-module
+production closure from current source, then link the checker against
+the sealed objects; the old GHC 9.14 `fresh-fullval-obj` tree is stale
+and is never relabelled:
+
+```sh
+make native-full-validation-core-build
+make native-full-validation-check-build FULLVAL_REUSE_OBJDIR=.build/native-cli/full-validation-core-obj
+.build/native-cli/bin/full-validation-check SCHEMA DOC...
+```
+
+`tests/e2e/test_native_full_validation_parity.py` compares current
+native verdicts against the unchanged independent Python oracle with
+explicit case/stage/category denominators (UNSUPPORTED/UNCOVERED kept
+separate). No full-schema/Python-retirement claim follows from these
+focused cases.
+
+
 ## Unary floating-point native-plan checks
 
 The separate unary source family handles the original direct `negateFloat#`
