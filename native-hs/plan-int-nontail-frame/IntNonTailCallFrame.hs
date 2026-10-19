@@ -25,6 +25,7 @@
 -- before any replay.
 module IntNonTailCallFrame
   ( NonTailCallPlan (..)
+  , InfoDescriptor (..)
   , frameKind
   , frameEntryLabel
   , frameResumeLabel
@@ -32,10 +33,14 @@ module IntNonTailCallFrame
   , frameReserveRefs
   , frameReturnContinue
   , frameReturnDone
+  , entryInfoDescriptor
+  , resumeInfoDescriptor
   , projectIntNonTailCallFrame
   , validateNonTailCallPlan
   , encodeNonTailCallPlan
   , decodeNonTailCallPlan
+  , encodeInfoDescriptor
+  , decodeInfoDescriptor
   ) where
 
 import Control.Monad (unless)
@@ -56,9 +61,41 @@ data NonTailCallPlan = NonTailCallPlan
   , fSrcHash :: String
   , fCallee :: TargetBinding
   , fEntry :: Plan
+  , fEntryInfo :: InfoDescriptor
   , fResume :: Plan
+  , fResumeInfo :: InfoDescriptor
   , fAdmission :: Admission
   } deriving (Eq, Show)
+
+-- | Haskell-owned Info descriptor (Goal29 v1.11 amendment): the exact
+-- RTS @Info@ the Java side must build for each planned body, attested
+-- by the producer and bound by the consumer -- never inferred from
+-- roles, op shapes, or the @(Fiber)I@ method descriptor (that text is
+-- the block method signature, not Info metadata, and stays unchanged).
+-- @idWords@\/@idRefs@ are the incoming lane counts (@wordArgs@\/
+-- @refArgs@); @idSavedWords@\/@idSavedRefs@ are the frame slots the
+-- return point preserves, excluding the Info itself. The extra return
+-- Info reference (one ref) is accounted by the frozen @reserve@
+-- request, reserved separately from either descriptor.
+data InfoDescriptor = InfoDescriptor
+  { idKind :: String
+  , idArity :: Int
+  , idWords :: Int
+  , idRefs :: Int
+  , idSavedWords :: Int
+  , idSavedRefs :: Int
+  } deriving (Eq, Show)
+
+-- | Frozen entry descriptor: @FUNCTION@, arity 2, two incoming words
+-- (x, y), no refs, no saved frame slots.
+entryInfoDescriptor :: InfoDescriptor
+entryInfoDescriptor = InfoDescriptor "FUNCTION" 2 2 0 0 0
+
+-- | Frozen resume descriptor: @RETURN_POINT@, arity 1, one incoming
+-- word (the call result), no incoming refs, one saved word (x), no
+-- saved refs.
+resumeInfoDescriptor :: InfoDescriptor
+resumeInfoDescriptor = InfoDescriptor "RETURN_POINT" 1 1 0 1 0
 
 -- | Exact wrapper @kind@ literal.
 frameKind :: String
@@ -201,7 +238,8 @@ projectIntNonTailCallFrame wanted method docHash sourceHash resolve doc = do
       resume = Plan worker bound docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 6 2 TyLong]
         resumeCode admission
-      plan = NonTailCallPlan worker bound docHash sourceHash target entry resume admission
+      plan = NonTailCallPlan worker bound docHash sourceHash target
+        entry entryInfoDescriptor resume resumeInfoDescriptor admission
   validateNonTailCallPlan plan
   Right plan
 
@@ -219,6 +257,10 @@ validateNonTailCallPlan plan = do
     (Left "frame admission hashes differ")
   mapM_ (checkHalf (fWorker plan) (fMethod plan)
     (fDocHash plan) (fSrcHash plan) admission) [fEntry plan, fResume plan]
+  unless (fEntryInfo plan == entryInfoDescriptor)
+    (Left "frame entry info descriptor differs from frozen FUNCTION arity2/W2/R0")
+  unless (fResumeInfo plan == resumeInfoDescriptor)
+    (Left "frame resume info descriptor differs from frozen RETURN_POINT incomingW1/R0 savedW1/R0")
   case [tb | OGetCalleeInfo tb <- pCode (fEntry plan)] of
     [found] ->
       unless (found == fCallee plan) (Left "frame entry callee differs from resolved callee")
@@ -243,16 +285,21 @@ validateNonTailCallPlan plan = do
       unless (pAdmission half == admission) (Left "frame body admission differs")
 
 -- | Canonical wrapper JSON text. Key order is sorted by
--- construction (@entry@, @kind@, @resume@); both halves are
--- canonical 'encodePlan' outputs.
+-- construction (@entry@, @entry_info@, @kind@, @resume@,
+-- @resume_info@); both halves are canonical 'encodePlan' outputs and
+-- both descriptors are canonical 'encodeInfoDescriptor' outputs.
 encodeNonTailCallPlan :: NonTailCallPlan -> String
 encodeNonTailCallPlan plan =
   "{\"entry\":" ++ encodePlan (fEntry plan)
+    ++ ",\"entry_info\":" ++ encodeInfoDescriptor (fEntryInfo plan)
     ++ ",\"kind\":\"" ++ frameKind
-    ++ "\",\"resume\":" ++ encodePlan (fResume plan) ++ "}"
+    ++ "\",\"resume\":" ++ encodePlan (fResume plan)
+    ++ ",\"resume_info\":" ++ encodeInfoDescriptor (fResumeInfo plan) ++ "}"
 
 -- | Strict wrapper decode: exact keys, exact kind, both halves via
--- 'decodePlan', then full pair linkage. Anything else refuses.
+-- 'decodePlan', both descriptors via 'decodeInfoDescriptor', then
+-- full pair linkage (which pins both descriptors to their frozen
+-- values). Anything else refuses.
 decodeNonTailCallPlan :: JVal -> Either String NonTailCallPlan
 decodeNonTailCallPlan val = do
   kvs <- case val of
@@ -260,10 +307,14 @@ decodeNonTailCallPlan val = do
     _ -> Left "expected object for non-tail-call frame"
   let names = map fst kvs
   unless (length (nub names) == length names) (Left "duplicated key in frame wrapper")
-  unless (sort names == ["entry", "kind", "resume"]) (Left "key mismatch in frame wrapper")
+  unless (sort names == ["entry", "entry_info", "kind", "resume", "resume_info"])
+    (Left "key mismatch in frame wrapper")
   entry <- case lookup "entry" kvs of
     Just found -> decodePlan found
     Nothing -> Left "missing field: entry"
+  entryInfo <- case lookup "entry_info" kvs of
+    Just found -> decodeInfoDescriptor "frame.entry_info" found
+    Nothing -> Left "missing field: entry_info"
   case lookup "kind" kvs of
     Just (JStr found) ->
       unless (found == frameKind) (Left "frame kind mismatch")
@@ -271,10 +322,85 @@ decodeNonTailCallPlan val = do
   resume <- case lookup "resume" kvs of
     Just found -> decodePlan found
     Nothing -> Left "missing field: resume"
+  resumeInfo <- case lookup "resume_info" kvs of
+    Just found -> decodeInfoDescriptor "frame.resume_info" found
+    Nothing -> Left "missing field: resume_info"
   callee <- case [tb | OGetCalleeInfo tb <- pCode entry] of
     [found] -> Right found
     _ -> Left "frame entry has not exactly one callee binding"
   let plan = NonTailCallPlan (pWorker entry) (pMethod entry)
-        (pDocHash entry) (pSrcHash entry) callee entry resume (pAdmission entry)
+        (pDocHash entry) (pSrcHash entry) callee entry entryInfo
+        resume resumeInfo (pAdmission entry)
   validateNonTailCallPlan plan
   Right plan
+
+-- | Canonical descriptor JSON text. Key order is sorted by
+-- construction (@arity@, @kind@, @refs@, @saved_refs@,
+-- @saved_words@, @words@); every count renders as a bare integer.
+encodeInfoDescriptor :: InfoDescriptor -> String
+encodeInfoDescriptor d =
+  "{\"arity\":" ++ show (idArity d)
+    ++ ",\"kind\":\"" ++ idKind d
+    ++ "\",\"refs\":" ++ show (idRefs d)
+    ++ ",\"saved_refs\":" ++ show (idSavedRefs d)
+    ++ ",\"saved_words\":" ++ show (idSavedWords d)
+    ++ ",\"words\":" ++ show (idWords d) ++ "}"
+
+-- | Strict descriptor decode: exact keys, exact kind text, and every
+-- count range-checked (0..64) BEFORE narrowing to @Int@, so negative
+-- and oversized wire values refuse here rather than wrapping. The
+-- frozen field values themselves are pinned by
+-- 'validateNonTailCallPlan', not here: decode admits any
+-- well-formed descriptor and validation refuses mutation.
+decodeInfoDescriptor :: String -> JVal -> Either String InfoDescriptor
+decodeInfoDescriptor ctx val = do
+  kvs <- case val of
+    JObj entries -> Right entries
+    _ -> Left ("expected object at " ++ ctx)
+  let names = map fst kvs
+  unless (length (nub names) == length names) (Left ("duplicated key at " ++ ctx))
+  unless (sort names == ["arity", "kind", "refs", "saved_refs", "saved_words", "words"])
+    (Left ("key mismatch at " ++ ctx))
+  kind <- case lookup "kind" kvs of
+    Just (JStr found)
+      | found == "FUNCTION" || found == "RETURN_POINT" -> Right found
+      | otherwise -> Left ("unknown info kind at " ++ ctx)
+    _ -> Left ("info kind is not a string at " ++ ctx)
+  arity <- decodeInfoCount (ctx ++ ".arity") kvs "arity"
+  wordCount <- decodeInfoCount (ctx ++ ".words") kvs "words"
+  refCount <- decodeInfoCount (ctx ++ ".refs") kvs "refs"
+  savedWords <- decodeInfoCount (ctx ++ ".saved_words") kvs "saved_words"
+  savedRefs <- decodeInfoCount (ctx ++ ".saved_refs") kvs "saved_refs"
+  Right (InfoDescriptor kind arity wordCount refCount savedWords savedRefs)
+
+-- | One bounded descriptor count: plain JSON integer syntax, then the
+-- 0..64 frame-scale range check on @Integer@ BEFORE 'fromInteger',
+-- so negative or 2^64-scale wire values refuse instead of narrowing.
+decodeInfoCount :: String -> [(String, JVal)] -> String -> Either String Int
+decodeInfoCount ctx kvs name =
+  case lookup name kvs of
+    Just (JNum raw)
+      | validInfoIntText raw ->
+          let n = read raw :: Integer
+          in if n >= 0 && n <= 64
+            then Right (fromInteger n)
+            else Left ("info count out of range at " ++ ctx)
+      | otherwise -> Left ("malformed integer at " ++ ctx ++ ": " ++ raw)
+    Just _ -> Left ("expected integer at " ++ ctx)
+    Nothing -> Left ("missing field: " ++ name)
+
+-- | Plain JSON integer syntax (no fraction, exponent, or leading
+-- zeros): @-?(0|[1-9][0-9]*)@. Local restatement of the plan-model
+-- rule so this module needs no new shared import.
+validInfoIntText :: String -> Bool
+validInfoIntText [] = False
+validInfoIntText ('-' : rest) = validInfoDigits rest
+validInfoIntText text = validInfoDigits text
+
+validInfoDigits :: String -> Bool
+validInfoDigits [] = False
+validInfoDigits "0" = True
+validInfoDigits (c : rest) = c >= '1' && c <= '9' && all isInfoDigit rest
+
+isInfoDigit :: Char -> Bool
+isInfoDigit c = c >= '0' && c <= '9'
