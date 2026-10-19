@@ -11,7 +11,6 @@ module WordPrimitiveCase (projectWordPrimitiveCasePlan) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import Data.List (foldl')
 import Jstg.Ast
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmission)
