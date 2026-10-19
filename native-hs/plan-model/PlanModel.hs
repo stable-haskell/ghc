@@ -113,6 +113,8 @@ data Op
   | ODoubleToRawLongBits
   | OFAdd
   | ODAdd
+  | OFMul
+  | ODMul
   | OI2L
   | OFCmpG
   | OFCmpL
@@ -404,6 +406,8 @@ encodeOp OLongBitsToDouble = PObj [("op", PStr "long_bits_to_double")]
 encodeOp ODoubleToRawLongBits = PObj [("op", PStr "double_to_raw_long_bits")]
 encodeOp OFAdd = PObj [("op", PStr "fadd")]
 encodeOp ODAdd = PObj [("op", PStr "dadd")]
+encodeOp OFMul = PObj [("op", PStr "fmul")]
+encodeOp ODMul = PObj [("op", PStr "dmul")]
 encodeOp OI2L = PObj [("op", PStr "i2l")]
 encodeOp OFCmpG = PObj [("op", PStr "fcmpg")]
 encodeOp OFCmpL = PObj [("op", PStr "fcmpl")]
@@ -633,6 +637,8 @@ decodeOpBody "long_bits_to_double" kvs = noOperands kvs >> Right OLongBitsToDoub
 decodeOpBody "double_to_raw_long_bits" kvs = noOperands kvs >> Right ODoubleToRawLongBits
 decodeOpBody "fadd" kvs = noOperands kvs >> Right OFAdd
 decodeOpBody "dadd" kvs = noOperands kvs >> Right ODAdd
+decodeOpBody "fmul" kvs = noOperands kvs >> Right OFMul
+decodeOpBody "dmul" kvs = noOperands kvs >> Right ODMul
 decodeOpBody "i2l" kvs = noOperands kvs >> Right OI2L
 decodeOpBody "fcmpg" kvs = noOperands kvs >> Right OFCmpG
 decodeOpBody "fcmpl" kvs = noOperands kvs >> Right OFCmpL
@@ -779,6 +785,8 @@ fpOpName OLongBitsToDouble = Just "long_bits_to_double"
 fpOpName ODoubleToRawLongBits = Just "double_to_raw_long_bits"
 fpOpName OFAdd = Just "fadd"
 fpOpName ODAdd = Just "dadd"
+fpOpName OFMul = Just "fmul"
+fpOpName ODMul = Just "dmul"
 fpOpName OI2L = Just "i2l"
 fpOpName _ = Nothing
 
@@ -1381,6 +1389,8 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
     step ODoubleToRawLongBits s = convertOp "double_to_raw_long_bits" StkDouble StkLong s
     step OFAdd s = fpAdd "fadd" StkFloat s
     step ODAdd s = fpAdd "dadd" StkDouble s
+    step OFMul s = fpAdd "fmul" StkFloat s
+    step ODMul s = fpAdd "dmul" StkDouble s
     step OI2L s = convertOp "i2l" StkInt StkLong s
     step OFCmpG s = fpCmp "fcmpg" StkFloat s
     step OFCmpL s = fpCmp "fcmpl" StkFloat s
