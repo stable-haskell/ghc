@@ -299,7 +299,7 @@ captureChild sup argv outR outW errR errW ctlR ctlW =
       if outW == stdOutput then return () else closeFd outW
       if errW == stdError then return () else closeFd errW
       if ctlR == stdInput then return () else closeFd ctlR
-      case argv of
+      _ <- case argv of
         [] -> exitImmediately (ExitFailure supervisorExitError)
         (_ : rest) -> executeFile sup False rest Nothing
       exitImmediately (ExitFailure supervisorExitError)

@@ -353,7 +353,7 @@ psSeesSleeper dir = do
             fd <- openFd out WriteOnly (defaultFileFlags {trunc = True})
             _ <- dupTo fd stdOutput
             if fd == stdOutput then return () else closeFd fd
-            executeFile "/bin/ps" False ["-ax", "-o", "command="] Nothing
+            _ <- executeFile "/bin/ps" False ["-ax", "-o", "command="] Nothing
             exitImmediately (ExitFailure 1)
         )
         (\(_ :: SomeException) -> exitImmediately (ExitFailure 1))
