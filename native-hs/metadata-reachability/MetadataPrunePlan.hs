@@ -11,6 +11,7 @@ module MetadataPrunePlan
   ) where
 
 import Control.Monad (filterM, foldM)
+import qualified Data.List (foldl')
 import qualified Data.Set as Set
 import LinkMetadata (JVal (..), renderCanonical)
 import MetadataReachability (Reachability (..), analyzeReachability)
@@ -54,7 +55,7 @@ addCounts a b = PruneCounts
   (keptStaticDefs a + keptStaticDefs b)
 
 count :: [a] -> Integer
-count = foldl' (\ !n _ -> n + 1) 0
+count = Data.List.foldl' (\ !n _ -> n + 1) 0
 
 oneLink :: Set.Set String -> ([JVal], PruneCounts) -> JVal
         -> Either String ([JVal], PruneCounts)
