@@ -8,11 +8,13 @@ import BoundedInput
   ( BoundedInput (..), InputFailure, readBoundedInput )
 import Control.Exception
   ( IOException, SomeAsyncException, SomeException, bracketOnError, catch
-  , displayException, finally, fromException, throwIO, try )
+  , displayException, evaluate, finally, fromException, throwIO, try )
 import qualified Data.ByteString as BS
 import MetadataPruneTransport (planMetadataTransport, transportFileCap)
+import MetadataPruneTiming
+  ( TimingLog, newTimingLog, parseTimingFlag, emitTiming, timedPhase )
 import System.Directory (removeFile)
-import System.Environment (getArgs)
+import System.Environment (getArgs, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (takeDirectory, takeFileName, (<.>))
 import System.IO (hClose, hPutStrLn, openBinaryTempFile, stderr)
@@ -30,29 +32,57 @@ main = do
 
 runExport :: FilePath -> FilePath -> IO ()
 runExport exportPath outputPath = do
-  outcome <- try (execute exportPath outputPath)
+  timingEnv <- lookupEnv "GHC_JVM_METADATA_PRUNE_TIMINGS"
+  timing <- if parseTimingFlag timingEnv then Just <$> newTimingLog else pure Nothing
+  outcome <- try (execute timing exportPath outputPath)
     :: IO (Either SomeException (Either String ()))
   case outcome of
     Left exception -> case fromException exception :: Maybe SomeAsyncException of
       Just asyncException -> throwIO asyncException
-      Nothing -> refuse (displayException exception)
-    Right (Left why) -> refuse why
-    Right (Right ()) -> pure ()
+      Nothing -> emitTiming timing >> refuse (displayException exception)
+    Right (Left why) -> emitTiming timing >> refuse why
+    Right (Right ()) -> emitTiming timing
 
-execute :: FilePath -> FilePath -> IO (Either String ())
-execute exportPath outputPath = do
+execute :: Maybe TimingLog -> FilePath -> FilePath -> IO (Either String ())
+execute timing exportPath outputPath = do
   fresh <- outputAbsent outputPath
   case fresh of
     Left why -> pure (Left why)
     Right () -> do
-      input <- readBoundedInput transportFileCap exportPath
+      input <- timedPhase timing "read" 0 classifyRead
+        (readBoundedInput transportFileCap exportPath)
       case input of
         Left failure -> pure (Left (renderInputFailure failure))
-        Right (BoundedInput bytes _ _) -> case planMetadataTransport bytes of
-          Left why -> pure (Left why)
-          Right planBytes -> do
-            writeFreshNoReplace outputPath planBytes
-            pure (Right ())
+        Right (BoundedInput bytes _ _) -> do
+          let planAction = case timing of
+                Nothing -> pure (planMetadataTransport bytes)
+                Just _ -> forcePlan bytes
+          planned <- timedPhase timing "plan_encode" (toInteger (BS.length bytes)) classifyPlan
+            planAction
+          case planned of
+            Left why -> pure (Left why)
+            Right planBytes -> do
+              let byteCount = toInteger (BS.length planBytes)
+              _ <- timedPhase timing "publish" byteCount (const ("published", byteCount))
+                (writeFreshNoReplace outputPath planBytes)
+              pure (Right ())
+  where
+    classifyRead result = case result of
+      Left _ -> ("refused", 0)
+      Right (BoundedInput bytes _ _) -> ("ok", toInteger (BS.length bytes))
+    classifyPlan result = case result of
+      Left _ -> ("refused", 0)
+      Right bytes -> ("ok", toInteger (BS.length bytes))
+
+-- Strict ByteString output is fully materialized by evaluating its length;
+-- force the diagnostic string on refusal as well so the plan interval covers
+-- all pure work before either returning or publishing.
+forcePlan :: BS.ByteString -> IO (Either String BS.ByteString)
+forcePlan bytes = do
+  result <- evaluate (planMetadataTransport bytes)
+  case result of
+    Left why -> evaluate (length why) >> pure (Left why)
+    Right planBytes -> evaluate (BS.length planBytes) >> pure (Right planBytes)
 
 outputAbsent :: FilePath -> IO (Either String ())
 outputAbsent path = do
