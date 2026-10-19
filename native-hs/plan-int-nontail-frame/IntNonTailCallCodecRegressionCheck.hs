@@ -83,13 +83,13 @@ occurrences needle = count
       | take (length needle) text == needle = 1 + count (drop (length needle) text)
       | otherwise = count rest
 
-oversizedReserveDecode :: Bool
-oversizedReserveDecode =
+reserveCountRefuses :: String -> String -> Bool
+reserveCountRefuses key value =
   let encoded = encodePlan countPlan
-      marker = "\"words\":1"
-      oversized = "\"words\":18446744073709551617"
+      marker = "\"" ++ key ++ "\":1"
+      replacement = "\"" ++ key ++ "\":" ++ value
   in occurrences marker encoded == 1
-      && case replaceOnce marker oversized encoded of
+      && case replaceOnce marker replacement encoded of
         Nothing -> False
         Just changed -> isLeft (decodeEncodedPlan changed)
 
@@ -128,7 +128,12 @@ main = do
           else [("retained capture byte length matches", False)]
       countChecks =
         [ ("canonical reserve count decodes", decodeEncodedPlan (encodePlan countPlan) == Right countPlan)
-        , ("oversized reserve count refuses before Int narrowing", oversizedReserveDecode)
+        , ("negative reserve words refuse during decode", reserveCountRefuses "words" "-1")
+        , ("negative reserve refs refuse during decode", reserveCountRefuses "refs" "-1")
+        , ("oversized reserve words refuse before Int narrowing",
+            reserveCountRefuses "words" "18446744073709551617")
+        , ("oversized reserve refs refuse before Int narrowing",
+            reserveCountRefuses "refs" "18446744073709551617")
         ]
       allChecks = parseChecks ++ countChecks
       failed = [name | (name, ok) <- allChecks, not ok]
