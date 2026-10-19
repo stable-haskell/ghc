@@ -71,8 +71,30 @@ public final class Pruner {
   private static final String FLUSH_MODULE = "GHC.Internal.TopHandler";
   private static final String FLUSH_NAME = "flushStdHandles";
 
+  /**
+   * Bounded archive-allocation profile. The default prune path uses
+   * {@link #UNBOUNDED} (historical behavior, bit-for-bit); new bounded
+   * routes pass explicit caps. Same-class seam for the metadata-archive
+   * transport (Goal 0029 V1 record).
+   */
+  static final class ArchiveCaps {
+    final int maxEntries;
+    final long maxPayloadBytes;
+    final long maxTotalBytes;
+
+    ArchiveCaps(int maxEntries, long maxPayloadBytes, long maxTotalBytes) {
+      this.maxEntries = maxEntries;
+      this.maxPayloadBytes = maxPayloadBytes;
+      this.maxTotalBytes = maxTotalBytes;
+    }
+  }
+
+  /** Unbounded profile: preserves the historical default path exactly. */
+  static final ArchiveCaps UNBOUNDED =
+      new ArchiveCaps(Integer.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE);
+
   /** Binding record: defining manifest module plus its parsed binding object. */
-  private static final class Binding {
+  static final class Binding {
     final String module;
     final Map<String, Object> body;
 
@@ -83,7 +105,7 @@ public final class Pruner {
   }
 
   /** One ZIP entry's preserved layout plus its (possibly filtered) payload. */
-  private static final class Entry {
+  static final class Entry {
     final String name;
     final int method;
     final long time;
@@ -285,7 +307,7 @@ public final class Pruner {
    * resolved and the remainder is appended, so parent-dir aliases are still
    * detected before the same-file guard.
    */
-  private static Path resolveIdentity(Path path) throws IOException {
+  static Path resolveIdentity(Path path) throws IOException {
     try {
       return path.toRealPath();
     } catch (IOException e) {
@@ -310,7 +332,11 @@ public final class Pruner {
    * {@code ghcjvm.rts.PrePruneValidate} snapshot discipline: validation and
    * the attested SHA both derive from the same bytes the caller snapshotted.
    */
-  private static Program readProgram(byte[] snapshot) throws IOException {
+  static Program readProgram(byte[] snapshot) throws IOException {
+    return readProgram(snapshot, UNBOUNDED);
+  }
+
+  static Program readProgram(byte[] snapshot, ArchiveCaps caps) throws IOException {
     Path tmp = null;
     try {
       tmp = Files.createTempFile("ghcjvm-prune-", ".jar");
@@ -320,7 +346,7 @@ public final class Pruner {
         // Best effort on non-POSIX filesystems.
       }
       Files.write(tmp, snapshot);
-      return readArchive(tmp);
+      return readArchive(tmp, caps);
     } finally {
       if (tmp != null) {
         try {
@@ -333,6 +359,10 @@ public final class Pruner {
   }
 
   private static Program readArchive(Path tmp) throws IOException {
+    return readArchive(tmp, UNBOUNDED);
+  }
+
+  static Program readArchive(Path tmp, ArchiveCaps caps) throws IOException {
     List<Entry> order = new ArrayList<>();
     Map<String, byte[]> contents = new LinkedHashMap<>();
     String archiveComment;
@@ -342,17 +372,30 @@ public final class Pruner {
       while (entries.hasMoreElements()) {
         names.add(entries.nextElement().getName());
       }
+      if (names.size() > caps.maxEntries) {
+        throw new PruneError(
+            "program JAR exceeds " + caps.maxEntries + " archive entries");
+      }
       if (new HashSet<>(names).size() != names.size()) {
         throw new PruneError("program JAR has duplicate ZIP entry names");
       }
       for (String name : names) {
         safeName(name);
       }
+      long totalUncompressed = 0;
       entries = archive.entries();
       while (entries.hasMoreElements()) {
         ZipEntry info = entries.nextElement();
         order.add(new Entry(info.getName(), info.getMethod(), info.getTime(),
             info.getComment(), info.isDirectory()));
+        // Declared sizes refuse early in the safe direction only; the
+        // accounted bytes below are authoritative (declared sizes alone
+        // are never trusted).
+        if (!info.isDirectory() && info.getSize() != -1
+            && (info.getSize() > caps.maxPayloadBytes
+                || info.getSize() > caps.maxTotalBytes - totalUncompressed)) {
+          throw new PruneError("program JAR payload exceeds bounded profile: " + info.getName());
+        }
         // Per-entry integrity, mirroring the oracle's archive.testzip(): the
         // JDK's ZipFile does not itself verify stored CRCs, so check the CRC32
         // AND the uncompressed size of EVERY original entry — directories
@@ -363,10 +406,12 @@ public final class Pruner {
           payload = new byte[0];
         } else {
           try (InputStream in = archive.getInputStream(info)) {
-            payload = readFully(in);
+            payload = readFully(in, caps.maxPayloadBytes, info.getName());
           } catch (ZipException e) {
             throw new PruneError("corrupt ZIP payload: " + info.getName(), e);
           }
+          totalUncompressed = addCapped(
+              totalUncompressed, payload.length, caps.maxTotalBytes, info.getName());
         }
         CRC32 crc = new CRC32();
         crc.update(payload);
@@ -486,13 +531,34 @@ public final class Pruner {
   }
 
   private static byte[] readFully(InputStream in) throws IOException {
+    return readFully(in, Long.MAX_VALUE, "payload");
+  }
+
+  static byte[] readFully(InputStream in, long budget, String what) throws IOException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     byte[] buffer = new byte[8192];
+    long total = 0;
     int n;
     while ((n = in.read(buffer)) >= 0) {
+      if (n > budget - total) {
+        throw new PruneError(what + " exceeds bounded allocation profile");
+      }
       out.write(buffer, 0, n);
+      total += n;
     }
     return out.toByteArray();
+  }
+
+  /**
+   * Overflow-safe capped addition for byte accounting: refuses instead of
+   * wrapping, so cap checks precede allocation and never accept a
+   * truncated sum.
+   */
+  static long addCapped(long total, long addend, long cap, String what) {
+    if (total < 0 || addend < 0 || total > cap || addend > cap || addend > cap - total) {
+      throw new PruneError(what + " exceeds bounded allocation profile");
+    }
+    return total + addend;
   }
 
   /**
@@ -501,7 +567,7 @@ public final class Pruner {
    * library archive) is refused, so full-export libraries pass through
    * unchanged by never entering this tool.
    */
-  private static String entryRoot(Map<String, Object> entryDoc) {
+  static String entryRoot(Map<String, Object> entryDoc) {
     Set<String> keys = entryDoc.keySet();
     if (!keys.equals(Set.of("declaring_module", "entry", "io", "schema"))) {
       throw new PruneError(ENTRY_PATH + ": unsupported executable-entry record");
@@ -660,7 +726,7 @@ public final class Pruner {
   }
 
   /** Parsed program: entry order, payloads, manifests, bindings, roots. */
-  private static final class Program {
+  static final class Program {
     final List<Entry> order;
     final Map<String, byte[]> contents;
     final Map<String, Map<String, Object>> manifests;
@@ -689,14 +755,14 @@ public final class Pruner {
   }
 
   @SuppressWarnings("unchecked")
-  private static List<Object> arr(Object value, String what) {
+  static List<Object> arr(Object value, String what) {
     if (!(value instanceof List<?> list)) {
       throw new PruneError(what + " must be an array");
     }
     return (List<Object>) list;
   }
 
-  private static String sha256Hex(byte[] bytes) {
+  static String sha256Hex(byte[] bytes) {
     try {
       byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
       StringBuilder sb = new StringBuilder(64);
@@ -722,7 +788,7 @@ public final class Pruner {
    * which reads entries through the JAR API, and both are pinned by the parity
    * checklist in the lane README.
    */
-  private static void writeJar(Path temporary, List<Entry> order,
+  static void writeJar(Path temporary, List<Entry> order,
       Map<String, byte[]> outputs, String archiveComment) throws IOException {
     try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(temporary))) {
       if (archiveComment != null) {
@@ -754,7 +820,7 @@ public final class Pruner {
   }
 
   /** Re-read the staged JAR: entry order, archive comment, and payloads verify. */
-  private static void verifyJar(Path temporary, List<Entry> order,
+  static void verifyJar(Path temporary, List<Entry> order,
       Map<String, byte[]> outputs, String archiveComment) throws IOException {
     try (ZipFile check = new ZipFile(temporary.toFile())) {
       List<String> names = new ArrayList<>();
