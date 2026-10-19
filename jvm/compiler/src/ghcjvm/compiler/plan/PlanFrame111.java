@@ -1336,6 +1336,99 @@ public final class PlanFrame111 {
           "frame replay needs entry/resume builders, a pair, a callee,"
               + " and a resume label");
     }
+    checkContext(pair, callee, resumeLabel, resumeInfoLabel);
+    try {
+      replayBody(cbEntry, pair.entry(), callee, resumeLabel, resumeInfoLabel);
+      replayBody(cbResume, pair.resume(), callee, resumeLabel, resumeInfoLabel);
+    } catch (PlanRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new PlanRefused("frame replay internal refusal: " + e);
+    }
+  }
+
+  /**
+   * Returns the entry-carried callee target after full pair verification.
+   * The compile route resolves this hashed target against the final
+   * Codegen entry map; a stale target-record label alone never suffices.
+   *
+   * @param pair the decoded pair to read
+   * @return the exactly-one entry {@code get_callee_info} target
+   */
+  public static Plan.TailTarget entryTarget(FramePair pair) {
+    if (pair == null) {
+      throw new PlanRefused("null frame pair");
+    }
+    verify(pair);
+    return entryCallee(pair.entry());
+  }
+
+  /**
+   * Verifies {@code pair} and replays only the entry half into {@code
+   * cb}. The caller-owned Codegen block emission drives this for the
+   * entry method while the resume half goes to its own fresh {@code
+   * RETURN_POINT} block method via {@link #replayResume}; both halves
+   * verify the whole pair, so a single-half call never weakens the
+   * reserve-once, hard-64, linkage, or descriptor checks. Never a
+   * {@code Codegen.returnBlock} lowering.
+   *
+   * @param cb the entry method body builder owned by the caller
+   * @param pair the decoded pair whose entry half replays here
+   * @param callee the Codegen-resolved callee target context
+   * @param resumeInfoLabel the caller-allocated infos-table index holding
+   *     the resume block's Info
+   */
+  public static void replayEntry(
+      CodeBuilder cb, FramePair pair, Plan.ResolvedTarget callee, int resumeInfoLabel) {
+    if (cb == null || pair == null || callee == null) {
+      throw new PlanRefused(
+          "frame entry replay needs a builder, a pair, and a callee");
+    }
+    checkContext(pair, callee, FRAME_RESUME_LABEL, resumeInfoLabel);
+    try {
+      replayBody(cb, pair.entry(), callee, FRAME_RESUME_LABEL, resumeInfoLabel);
+    } catch (PlanRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new PlanRefused("frame entry replay internal refusal: " + e);
+    }
+  }
+
+  /**
+   * Verifies {@code pair} and replays only the resume half into {@code
+   * cb}. See {@link #replayEntry} for the two-block contract.
+   *
+   * @param cb the resume method body builder owned by the caller
+   * @param pair the decoded pair whose resume half replays here
+   * @param callee the Codegen-resolved callee target context
+   * @param resumeInfoLabel the caller-allocated infos-table index holding
+   *     the resume block's Info
+   */
+  public static void replayResume(
+      CodeBuilder cb, FramePair pair, Plan.ResolvedTarget callee, int resumeInfoLabel) {
+    if (cb == null || pair == null || callee == null) {
+      throw new PlanRefused(
+          "frame resume replay needs a builder, a pair, and a callee");
+    }
+    checkContext(pair, callee, FRAME_RESUME_LABEL, resumeInfoLabel);
+    try {
+      replayBody(cb, pair.resume(), callee, FRAME_RESUME_LABEL, resumeInfoLabel);
+    } catch (PlanRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new PlanRefused("frame resume replay internal refusal: " + e);
+    }
+  }
+
+  /**
+   * Shared resolved-context guard for every replay entry point: whole-pair
+   * verification, the frozen symbolic resume label, the non-negative
+   * caller-allocated resume infos-table index, and the exact callee
+   * context (identity, method, class entry, owner, and {@code bN}
+   * agreement with the final info label).
+   */
+  private static void checkContext(
+      FramePair pair, Plan.ResolvedTarget callee, String resumeLabel, int resumeInfoLabel) {
     verify(pair);
     if (!FRAME_RESUME_LABEL.equals(resumeLabel)) {
       throw new PlanRefused(
@@ -1357,14 +1450,6 @@ public final class PlanFrame111 {
         || !("b" + callee.infoLabel()).equals(hashed.method().name())) {
       throw new PlanRefused(
           "resolved info label disagrees with the hashed method name");
-    }
-    try {
-      replayBody(cbEntry, pair.entry(), callee, resumeLabel, resumeInfoLabel);
-      replayBody(cbResume, pair.resume(), callee, resumeLabel, resumeInfoLabel);
-    } catch (PlanRefused r) {
-      throw r;
-    } catch (RuntimeException e) {
-      throw new PlanRefused("frame replay internal refusal: " + e);
     }
   }
 
