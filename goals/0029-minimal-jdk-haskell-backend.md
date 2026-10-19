@@ -1939,6 +1939,58 @@ automatic unique exact worker, v1.4 plan/method/class, recorded IO
 entry/runMainIO, two copied JARs and cleanup remain required. All
 Haskell/capture/auto/native/JAR qualification remains UNRUN.
 
+## Word64 leading-zero source slice (existing v1.4; BUILD)
+
+Adopted family, source-only UNRUN. Luna DELIVERED, Muse INTAKEN
+author-preserving (commits `be424c5f6`/`bfa7f64`, base `dc82e3969`
+confirmed): ONLY 4 NEW files `native-hs/plan-word-clz64/{WordClz64.hs,
+WordClz64Check.hs, WordClz64RouteCheck.hs, fixtures/word64/Main.hs}` (SHAs
+`066b3051`/`d4483206`/`a1a99d9a`/`a02991a1`). Independent upstream complete
+4-file review found ONLY the bare-`W#` import defect, fixed by importing
+`Word (W#)` from `GHC.Word` (raw worker/observer/all inputs unchanged).
+Private API `projectWordClz64Plan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`, same shape as the clz32 projector.
+Muse retains live integration; Root owns the disjoint new Clz64 E2E
+acceptance authoring after this wiring per seam agreement, and the Clz64 E2E
+is not yet written — do NOT duplicate Root Upstream until ownership is
+reconciled. Existing family guards and APIs stand.
+
+Admit only exact original clz64# with mixed `Word64#` formal/`Word#` result,
+closed full-ID nonprofiling reentrant shape and the existing bounded
+validator prerequisite. Every result bit is defined: full-Word count 0..64
+of the ORIGINAL 64 bits; zero returns 64. No result/observer/input mask.
+
+Use existing uniform emitAdmissionV14/v1.4, X0/Y1, LONG slots 2/4/6, method
+`b7`, owner law: high12 (`>>> 52`, nonzero) selects base 982 else low52
+(mask 4503599627370495) selects base 1034; Double normalize at magic
+4607182418800017408 with delta via raw -4616189618054758400,
+exponent-derived count clamped to 64 on the zero path; exponent stored
+before the base load (avoids peak 6); unchanged w0/RETURN2 suffix: exactly
+54 physical ops incl 4 labels, modeled peak 4. No new opcode/ABI/gate/
+carrier/count claim, shared helper export or measured speedup claim.
+
+Freeze one NEW original NOINLINE rawClz64 fixture before writing expected
+tests. Print FULL W# result; 25 fixed inputs plus the 64 one-hot walk
+(FIRST 89 inputs). Independent integer bit-scan oracle plus binary64/bitcast
+exponent model; author 69765 pure vectors + token stack model PASS and
+independent upstream 16580 vectors PASS are author-declared only. Refusals:
+adjacent widths (clz8#/clz16#/clz32#/clz#/ctz64#), wrong reps/identity/
+closure shape, wanted-identity/method/banks/owner/hashes. Route: legacy
+classifier leaves clz64# outside; typed route admits exactly the validated
+54-op plan; wrong primitive/representation and malformed source stay
+outside. 7 core + 3 route checks DECLARED-UNRUN. Fresh native FIRST,
+capture, native, JVM qualification remains UNRUN.
+
+CURRENT: source INTAKEN author-preserving (`c3bd852bc`/`65979dc6d`);
+PlanRoute import + typed-outcome entry wired; `-inative-hs/plan-word-clz64`
+in all 37 `-i` closures; new `native-word-clz64-check-build` (lean 6-root)
++ `native-word-clz64-route-check-build` (full closure); verified `git diff
+--check` + `make -n` on both new targets only (no heavy). GHC/core/route/
+capture/native/JVM all UNRUN — Root heavy owns all execution. New-family
+qualification needs a new candidate, not current 651; no compatibility or
+completion claim. Luna retained for actual compile findings; no duplicate
+Clz64 writer.
+
 ## Two-method collection migration slice (BUILD candidate)
 
 The earlier single-worker auto restriction stays the default until this
