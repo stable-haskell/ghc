@@ -46,7 +46,7 @@ member plan = do
   unless (mOwner (pMethod plan) == owner)
     (Left "collection method owner does not match its worker unit/module")
   unless (aGate (pAdmission plan) `elem`
-      [planGate, planGateV11, planGateV12, planGateV13, planGateV14, planGateV16, planGateV17])
+      [planGate, planGateV11, planGateV12, planGateV13, planGateV14, planGateV16, planGateV17, planGateV18])
     (Left "collection member is not in a return-only gate")
   unless (reverse (take 2 (reverse (pCode plan))) == [OLdcInt 2, OIReturn]
       && not (any tailOp (pCode plan))) (Left "collection member is not RETURN2")

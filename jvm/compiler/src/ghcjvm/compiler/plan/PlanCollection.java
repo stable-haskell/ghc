@@ -25,7 +25,7 @@ public final class PlanCollection {
       Set.of("method_plan_collection_schema", "plans");
   private static final Set<String> RETURN_GATES = Set.of(
       Plan.GATE, Plan.GATE_V11, Plan.GATE_V12, Plan.GATE_V13,
-      Plan.GATE_V14, Plan.GATE_V16, Plan.GATE_V17);
+      Plan.GATE_V14, Plan.GATE_V16, Plan.GATE_V17, Plan.GATE_V18);
 
   /** Immutable decoded pair, retaining exact original member/wrapper bytes. */
   public static final class Pair {

@@ -80,6 +80,7 @@ main = do
          , checkGateV15 plan
          , checkGateV16 plan
          , checkGateV17 plan
+         , checkGateV18 plan
          ])
   if fails /= 0
     then do
@@ -826,6 +827,102 @@ checkGateV16 old = fmap sum (mapM check vectors)
       if verdict
         then putStrLn ("PASS gate-v16 " ++ label) >> return 0
         else hPutStrLn stderr ("FAIL gate-v16 " ++ label) >> return 1
+
+-- | Additive v1.8 division seam (Goal29 step5): the v1.7 grammar
+-- plus @fdiv@/@ddiv@. Failing-first on the pre-seam parent: without
+-- the division guards, the v14/v15/v16/v17 raw and typed legs below
+-- FAIL because division is admitted wherever the FP family passes;
+-- after the guards they PASS. Refusal carriers hold the single op
+-- alone, so old-gate diagnostics name the op itself. Valid carriers
+-- mirror the v1.4 FP bodies. All execution is UNRUN here.
+checkGateV18 :: Plan -> IO Int
+checkGateV18 old = fmap sum (mapM check vectors)
+  where
+    withGate gate p = p {pAdmission = (pAdmission p) {aGate = gate}}
+    slots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
+    readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
+    prefix = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4
+    suffix = [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+    floatLoad slot = [OLLoad slot, OL2I, OIntBitsToFloat]
+    doubleLoad slot = [OLLoad slot, OLongBitsToDouble]
+    make body = (withGate planGateV18 old) {pSlots = slots, pCode = prefix ++ body ++ suffix}
+    raw p = parseJson (encodePlan p) >>= decodePlan
+    bare name = "{\"op\":\"" ++ name ++ "\"}"
+    rawMutation p needle replacement = case replaceOnce needle replacement (encodePlan p) of
+      Nothing -> False
+      Just text -> isLeft (parseJson text >>= decodePlan)
+    refused body = isLeft (validatePlan (make body))
+    accepted p = isRight (validatePlan p)
+    divOps = [(OFDiv, "fdiv"), (ODDiv, "ddiv")]
+    oldGates = [planGate, planGateV11, planGateV12, planGateV13]
+    midGates = [planGateV14, planGateV15, planGateV16, planGateV17]
+    perOp (op, name) =
+      let carrier = make [op]
+          encoded = bare name `isInfixOf` encodePlan carrier
+      in [ ("v18-bare-codec-" ++ name, encoded && raw carrier == Right carrier)
+         , ("v18-extra-operand-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"slot\":2}"))
+         , ("v18-duplicate-key-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"op\":\"" ++ name ++ "\"}"))
+         ] ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "FP op requires gate native-plan-v1.4")
+             ] | gate <- oldGates ]
+           ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "division op requires gate native-plan-v1.8")
+             ] | gate <- midGates ]
+           ++ [("unknown-raw-refuses-" ++ name,
+                 raw (withGate "native-plan-future" carrier) == Left ("unknown op: " ++ name))]
+    floatInputs = floatLoad 2 ++ floatLoad 4
+    doubleInputs = doubleLoad 2 ++ doubleLoad 4
+    floatReturn = [OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OLStore 6]
+    floatDivBody = floatInputs ++ [OFDiv] ++ floatReturn
+    doubleDivBody = doubleInputs ++ [ODDiv, ODoubleToRawLongBits, OLStore 6]
+    floatDivPlan = make floatDivBody
+    doubleDivPlan = make doubleDivBody
+    badStacks =
+      [ ("fdiv-double-category2", doubleInputs ++ [OFDiv] ++ floatReturn)
+      , ("ddiv-float-category1", floatInputs ++ [ODDiv, ODoubleToRawLongBits, OLStore 6])
+      , ("fdiv-one-value", floatLoad 2 ++ [OFDiv] ++ floatReturn)
+      , ("ddiv-one-value", doubleLoad 2 ++ [ODDiv, ODoubleToRawLongBits, OLStore 6])
+      ]
+    tailWorker = WorkerIdent "main" "Main" "tailcaller" "v"
+    tailMethod = MethodRef "hs/main/Main" "b7"
+    tailOwner = mOwner tailMethod
+    tailTarget = TargetBinding "binding" "main" "Main" "callee" "v" Nothing Nothing
+      (MethodRef tailOwner "b9") (tailOwner ++ ".class")
+    tailPlan = (withGate planGateV18 old)
+      { pWorker = tailWorker
+      , pMethod = tailMethod
+      , pSlots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+      , pCode =
+          [ OLabel "entry" [0, 1]
+          , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
+          , OLLoad 2, OLdcLong 2, OLAdd, OLStore 4
+          , OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore
+          , OALoad 1, OALoad 0, OGetOwnInfo tailTarget, OPutNext, OLdcInt 0, OIReturn
+          ]
+      , pAdmission = (pAdmission old) {aWorker = tailWorker, aGate = planGateV18}
+      }
+    vectors = concatMap perOp divOps
+      ++ [("v18-valid-float-div", accepted floatDivPlan)]
+      ++ [("v18-valid-double-div", accepted doubleDivPlan)]
+      ++ [("v18-roundtrip-float-div", raw floatDivPlan == Right floatDivPlan)]
+      ++ [("v18-roundtrip-double-div", raw doubleDivPlan == Right doubleDivPlan)]
+      ++ [("v18-bad-stack-" ++ name, refused body) | (name, body) <- badStacks]
+      ++ [("v18-tail-refuses", validatePlan tailPlan == Left "tail ops require gate native-plan-v1.5")]
+      ++ [("v18-tail-raw-refuses", raw (withGate planGateV18 tailPlan) == Left "unknown op: get_own_info")]
+      ++ [("v18-oldops-roundtrip", raw (withGate planGateV18 old) == Right (withGate planGateV18 old))]
+      ++ [("v18-mul-still-valid", validatePlan (make (floatLoad 2 ++ floatLoad 4 ++ [OFMul] ++ floatReturn)) == Right ())]
+    check (label, verdict) =
+      if verdict
+        then putStrLn ("PASS gate-v18 " ++ label) >> return 0
+        else hPutStrLn stderr ("FAIL gate-v18 " ++ label) >> return 1
 
 -- | Additive v1.7 multiply seam (Goal29 step5): the v1.6 grammar
 -- plus @fmul@/@dmul@. Failing-first on the pre-seam parent: on

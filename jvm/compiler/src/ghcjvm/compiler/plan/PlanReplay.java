@@ -230,6 +230,8 @@ public final class PlanReplay {
           case "dadd" -> cb.dadd();
           case "fmul" -> cb.fmul();
           case "dmul" -> cb.dmul();
+          case "fdiv" -> cb.fdiv();
+          case "ddiv" -> cb.ddiv();
           case "i2l" -> cb.i2l();
           case "fcmpg" -> cb.fcmpg();
           case "fcmpl" -> cb.fcmpl();

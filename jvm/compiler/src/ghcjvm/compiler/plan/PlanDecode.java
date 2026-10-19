@@ -66,7 +66,7 @@ public final class PlanDecode {
       "land", "lor", "lxor", "lshl", "lshr", "lushr", "l2i",
       "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
       "long_bits_to_double", "double_to_raw_long_bits", "i2l",
-      "fcmpg", "fcmpl", "dcmpg", "dcmpl", "fmul", "dmul",
+      "fcmpg", "fcmpl", "dcmpg", "dcmpl", "fmul", "dmul", "fdiv", "ddiv",
       "ifeq", "iflt", "goto", "label", "ireturn", "get_own_info", "put_next");
 
   /**
@@ -144,23 +144,31 @@ public final class PlanDecode {
    * newer ops for manually-built plans that bypass decode.
    */
   private static void gateOps(List<Plan.Op> code, String gate) {
+    if (Plan.GATE_V18.equals(gate)) {
+      rejectTailOps(code);
+      return;
+    }
     if (Plan.GATE_V17.equals(gate)) {
       rejectTailOps(code);
+      rejectDivOps(code);
       return;
     }
     if (Plan.GATE_V16.equals(gate)) {
       rejectTailOps(code);
       rejectMulOps(code);
+      rejectDivOps(code);
       return;
     }
     if (Plan.GATE_V15.equals(gate)) {
       rejectCmpOps(code);
       rejectMulOps(code);
+      rejectDivOps(code);
       return;
     }
     rejectTailOps(code);
     rejectCmpOps(code);
     rejectMulOps(code);
+    rejectDivOps(code);
     if (Plan.GATE_V14.equals(gate)) {
       return;
     }
@@ -216,12 +224,27 @@ public final class PlanDecode {
 
   private static boolean isFloat(String op) {
     return "fadd".equals(op) || "int_bits_to_float".equals(op)
-        || "float_to_raw_int_bits".equals(op) || "fmul".equals(op);
+        || "float_to_raw_int_bits".equals(op) || "fmul".equals(op)
+        || "fdiv".equals(op);
   }
 
   private static boolean isDouble(String op) {
     return "dadd".equals(op) || "long_bits_to_double".equals(op)
-        || "double_to_raw_long_bits".equals(op) || "dmul".equals(op);
+        || "double_to_raw_long_bits".equals(op) || "dmul".equals(op)
+        || "ddiv".equals(op);
+  }
+
+  private static void rejectDivOps(List<Plan.Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof Plan.SimpleOp simple && isDiv(simple.op())) {
+        throw new PlanRefused("plan.code[" + i + "] `" + simple.op() + "` requires gate `"
+            + Plan.GATE_V18 + "`");
+      }
+    }
+  }
+
+  private static boolean isDiv(String op) {
+    return "fdiv".equals(op) || "ddiv".equals(op);
   }
 
   private static void rejectMulOps(List<Plan.Op> code) {
@@ -414,7 +437,7 @@ public final class PlanDecode {
           "land", "lor", "lxor", "lshl", "lshr", "lushr", "l2i",
           "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
           "long_bits_to_double", "double_to_raw_long_bits", "i2l",
-          "fcmpg", "fcmpl", "dcmpg", "dcmpl", "fmul", "dmul" -> {
+          "fcmpg", "fcmpl", "dcmpg", "dcmpl", "fmul", "dmul", "fdiv", "ddiv" -> {
         exactKeys(m, BARE_KEYS, where);
         yield new Plan.SimpleOp(name);
       }

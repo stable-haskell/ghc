@@ -154,6 +154,8 @@ public final class PlanCheck {
   private static final String DADD = "{\"op\":\"dadd\"}";
   private static final String FMUL = "{\"op\":\"fmul\"}";
   private static final String DMUL = "{\"op\":\"dmul\"}";
+  private static final String FDIV = "{\"op\":\"fdiv\"}";
+  private static final String DDIV = "{\"op\":\"ddiv\"}";
   private static final String I2L = "{\"op\":\"i2l\"}";
   private static final String MASK32 =
       "{\"op\":\"ldc_long\",\"value\":\"4294967295\"}";
@@ -962,6 +964,89 @@ public final class PlanCheck {
     expectRefused("v1.7 fmul double operands refuses",
         doc(doubleBody().replace(DADD, FMUL),
             "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v17Admission));
+
+    // Additive v1.8 division seam: older gates (including v1.7)
+    // refuse fdiv/ddiv at decode; v1.8 decodes, verifies with typed
+    // pop2/push1 transitions, and replays exact quotients. Only finite
+    // exact cases are replayed here; division edge semantics stay with
+    // the scalar oracle. All execution is UNRUN here until an admitted
+    // JVM build runs this check.
+    String v18Admission =
+        ADMISSION.replace("native-plan-v1", "native-plan-v1.8");
+    for (String divOp : List.of("fdiv", "ddiv")) {
+      String divJson =
+          doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"" + divOp + "\"}"));
+      expectRefused("v1 " + divOp + " decode refuses", divJson);
+      expectRefused("v1.3 " + divOp + " decode refuses",
+          divJson.replace("native-plan-v1\"", "native-plan-v1.3\""));
+      expectRefused("v1.4 " + divOp + " decode refuses",
+          divJson.replace("native-plan-v1\"", "native-plan-v1.4\""));
+      expectRefused("v1.5 " + divOp + " decode refuses",
+          divJson.replace("native-plan-v1\"", "native-plan-v1.5\""));
+      expectRefused("v1.6 " + divOp + " decode refuses",
+          divJson.replace("native-plan-v1\"", "native-plan-v1.6\""));
+      expectRefused("v1.7 " + divOp + " decode refuses",
+          divJson.replace("native-plan-v1\"", "native-plan-v1.7\""));
+    }
+    Plan.PlanData typedFdiv = PlanDecode.decode(doc(
+        floatBody().replace(FADD, FDIV),
+        "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v18Admission));
+    PlanVerify.verify(typedFdiv);
+    check("v1.8 float div body verifies", true);
+    Plan.PlanData typedDdiv = PlanDecode.decode(doc(
+        doubleBody().replace(DADD, DDIV),
+        "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v18Admission));
+    PlanVerify.verify(typedDdiv);
+    check("v1.8 double div body verifies", true);
+    long f35 = Float.floatToRawIntBits(3.5f) & 0xFFFFFFFFL;
+    check("v1.8 fdiv replays 7.0/2.0=3.5",
+        Long.valueOf(f35).equals(runWorkerDoc(
+            doc(floatBody().replace(FADD, FDIV),
+                "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v18Admission),
+            Float.floatToRawIntBits(7.0f) & 0xFFFFFFFFL,
+            Float.floatToRawIntBits(2.0f) & 0xFFFFFFFFL)));
+    check("v1.8 ddiv replays 7.0/2.0=3.5",
+        Long.valueOf(Double.doubleToRawLongBits(3.5)).equals(runWorkerDoc(
+            doc(doubleBody().replace(DADD, DDIV),
+                "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v18Admission),
+            Double.doubleToRawLongBits(7.0),
+            Double.doubleToRawLongBits(2.0))));
+    for (String oldGate : List.of("native-plan-v1.4", "native-plan-v1.7")) {
+      boolean typedOldDivRefused = false;
+      try {
+        PlanVerify.verify(new Plan.PlanData(
+            typedFdiv.planSchema(), typedFdiv.worker(),
+            typedFdiv.method(), typedFdiv.sourceSha256(),
+            typedFdiv.docSha256(), typedFdiv.profile(),
+            typedFdiv.descriptor(), typedFdiv.reserved(),
+            typedFdiv.slots(), typedFdiv.code(),
+            new Plan.Admission(typedFdiv.admission().worker(),
+                typedFdiv.admission().docSha256(),
+                typedFdiv.admission().sourceSha256(), oldGate),
+            typedFdiv.limits()));
+      } catch (PlanRefused expected) {
+        typedOldDivRefused = true;
+      }
+      check("typed " + oldGate + " fdiv body refuses", typedOldDivRefused);
+    }
+    expectRefused("v1.8 fdiv int operands refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", FDIV),
+            "%%ADMISSION%%", v18Admission));
+    expectRefused("v1.8 ddiv stack underflow refuses",
+        doc(L0 + "," + READ1 + "," + LD2 + "," + DDIV + "," + ST2 + ","
+            + EXIT,
+            "%%ADMISSION%%", v18Admission));
+    expectRefused("v1.8 ddiv float operands refuses",
+        doc(floatBody().replace(FADD, DDIV),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v18Admission));
+    expectRefused("v1.8 fdiv double operands refuses",
+        doc(doubleBody().replace(DADD, FDIV),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v18Admission));
+    check("v1.8 fmul body still verifies",
+        runWorkerDoc(
+            doc(floatBody().replace(FADD, FMUL),
+                "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v18Admission),
+            f15, f225).equals(Long.valueOf(f3375)));
 
     // Replay of a refused plan fails too.
     boolean replayRefused = false;
