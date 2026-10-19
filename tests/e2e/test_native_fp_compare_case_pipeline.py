@@ -8,12 +8,21 @@ Run each original source separately from tests/e2e with pinned Python -B:
   -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_Double
   -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_FloatEq
   -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_DoubleEq
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_FloatLe
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_FloatGt
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_FloatGe
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_FloatNe
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_DoubleLe
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_DoubleGt
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_DoubleGe
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_DoubleNe
 
 Each selector compiles and observes fresh pinned native GHC first, then the
 installed automatic native compiler, checks its recorded v1.6 plan and
 reachable runMainIO entry, and launches the JAR twice after copying it outside
-the installation. NaNs and signed zeros are included in both operand
-positions for less-than and equality. The source pins are not stored stdout oracles. Actual GHC/JVM
+the installation. NaNs, signed zeros, infinities and subnormals cover all six
+supported comparison predicates. The source pins are not stored stdout oracles.
+Actual GHC/JVM
 qualification remains UNRUN until this case has an integrated typed route and
 an admitted caller-bound environment.
 """
@@ -102,6 +111,66 @@ CASES = (
          (0x7ff8000000000001,0x3ff0000000000000),(0x3ff0000000000000,0x7ff8000000000001),
          (0xfff0000000000000,0x7ff0000000000000),(0x0000000000000001,0x0000000000000000),
          (0xbff0000000000000,0x0000000000000000),(0x7ff0000000000000,0x7ff0000000000000)), "eq"),
+    CompareCase("FloatLe", "float", "float", "leFloat#", "rawFloatLeCase",
+        "native-hs/plan-fp-compare-case/fixtures/float-le/Main.hs",
+        "31ed0de58e2cfd9133ddd75391fa3598034da35ae87308f6f3178ca7583bd265",
+        ((0x00000000,0x3f800000),(0x3f800000,0x00000000),(0x80000000,0x00000000),
+         (0x00000000,0x80000000),(0x7fc12345,0x3f800000),(0x3f800000,0x7fc12345),
+         (0xff800000,0x7f800000),(0x00000001,0x00000000),(0xbf800000,0x00000000),
+         (0x7f800000,0x7f800000)), "le"),
+    CompareCase("FloatGt", "float", "float", "gtFloat#", "rawFloatGtCase",
+        "native-hs/plan-fp-compare-case/fixtures/float-gt/Main.hs",
+        "0d931a1f8505c750ee151f8fa92197e97c5a597f08475555c3cdc61ba55066f7",
+        ((0x00000000,0x3f800000),(0x3f800000,0x00000000),(0x80000000,0x00000000),
+         (0x00000000,0x80000000),(0x7fc12345,0x3f800000),(0x3f800000,0x7fc12345),
+         (0xff800000,0x7f800000),(0x00000001,0x00000000),(0xbf800000,0x00000000),
+         (0x7f800000,0x7f800000)), "gt"),
+    CompareCase("FloatGe", "float", "float", "geFloat#", "rawFloatGeCase",
+        "native-hs/plan-fp-compare-case/fixtures/float-ge/Main.hs",
+        "57959c5a273f290336c56d83d9a2dd9915711f4fdf7d69d49d25d2d361d283b8",
+        ((0x00000000,0x3f800000),(0x3f800000,0x00000000),(0x80000000,0x00000000),
+         (0x00000000,0x80000000),(0x7fc12345,0x3f800000),(0x3f800000,0x7fc12345),
+         (0xff800000,0x7f800000),(0x00000001,0x00000000),(0xbf800000,0x00000000),
+         (0x7f800000,0x7f800000)), "ge"),
+    CompareCase("FloatNe", "float", "float", "neFloat#", "rawFloatNeCase",
+        "native-hs/plan-fp-compare-case/fixtures/float-ne/Main.hs",
+        "31c3d370ce552218714056612bd772458373617c283301779f0c54a15b8ed444",
+        ((0x00000000,0x3f800000),(0x3f800000,0x00000000),(0x80000000,0x00000000),
+         (0x00000000,0x80000000),(0x7fc12345,0x3f800000),(0x3f800000,0x7fc12345),
+         (0xff800000,0x7f800000),(0x00000001,0x00000000),(0xbf800000,0x00000000),
+         (0x7f800000,0x7f800000)), "ne"),
+    CompareCase("DoubleLe", "double", "double", "<=##", "rawDoubleLeCase",
+        "native-hs/plan-fp-compare-case/fixtures/double-le/Main.hs",
+        "07f73e91de659010607d0375b747945ee512729454860087f35254388a560bf3",
+        ((0x0000000000000000,0x3ff0000000000000),(0x3ff0000000000000,0x0000000000000000),
+         (0x8000000000000000,0x0000000000000000),(0x0000000000000000,0x8000000000000000),
+         (0x7ff8000000000001,0x3ff0000000000000),(0x3ff0000000000000,0x7ff8000000000001),
+         (0xfff0000000000000,0x7ff0000000000000),(0x0000000000000001,0x0000000000000000),
+         (0xbff0000000000000,0x0000000000000000),(0x7ff0000000000000,0x7ff0000000000000)), "le"),
+    CompareCase("DoubleGt", "double", "double", ">##", "rawDoubleGtCase",
+        "native-hs/plan-fp-compare-case/fixtures/double-gt/Main.hs",
+        "8efae3e18357c7575317ab3d18e340cf8f3bbf0b5f585ddcf0b4672f01c076c1",
+        ((0x0000000000000000,0x3ff0000000000000),(0x3ff0000000000000,0x0000000000000000),
+         (0x8000000000000000,0x0000000000000000),(0x0000000000000000,0x8000000000000000),
+         (0x7ff8000000000001,0x3ff0000000000000),(0x3ff0000000000000,0x7ff8000000000001),
+         (0xfff0000000000000,0x7ff0000000000000),(0x0000000000000001,0x0000000000000000),
+         (0xbff0000000000000,0x0000000000000000),(0x7ff0000000000000,0x7ff0000000000000)), "gt"),
+    CompareCase("DoubleGe", "double", "double", ">=##", "rawDoubleGeCase",
+        "native-hs/plan-fp-compare-case/fixtures/double-ge/Main.hs",
+        "3c7a1e9fd46a4bda4010c5210ca47d7f3d7da1207b748191d3493bc3996b5a82",
+        ((0x0000000000000000,0x3ff0000000000000),(0x3ff0000000000000,0x0000000000000000),
+         (0x8000000000000000,0x0000000000000000),(0x0000000000000000,0x8000000000000000),
+         (0x7ff8000000000001,0x3ff0000000000000),(0x3ff0000000000000,0x7ff8000000000001),
+         (0xfff0000000000000,0x7ff0000000000000),(0x0000000000000001,0x0000000000000000),
+         (0xbff0000000000000,0x0000000000000000),(0x7ff0000000000000,0x7ff0000000000000)), "ge"),
+    CompareCase("DoubleNe", "double", "double", "/=##", "rawDoubleNeCase",
+        "native-hs/plan-fp-compare-case/fixtures/double-ne/Main.hs",
+        "3b414dd907b9e37e27d2ee127895d5f5b9c58131d1e25774574ca147b1bf807b",
+        ((0x0000000000000000,0x3ff0000000000000),(0x3ff0000000000000,0x0000000000000000),
+         (0x8000000000000000,0x0000000000000000),(0x0000000000000000,0x8000000000000000),
+         (0x7ff8000000000001,0x3ff0000000000000),(0x3ff0000000000000,0x7ff8000000000001),
+         (0xfff0000000000000,0x7ff0000000000000),(0x0000000000000001,0x0000000000000000),
+         (0xbff0000000000000,0x0000000000000000),(0x7ff0000000000000,0x7ff0000000000000)), "ne"),
 )
 
 
@@ -118,11 +187,17 @@ def _as_float(bits: int, lane: str) -> float:
 def _expected_values(case: CompareCase) -> tuple[int, ...]:
     # Independent host IEEE facts supplement, never replace, the separately
     # compiled native GHC oracle; NaN is unordered, including equality.
-    if case.predicate == "eq":
-        return tuple(17 if _as_float(left, case.lane) == _as_float(right, case.lane) else 29
-                     for left, right in case.pairs)
-    return tuple(17 if _as_float(left, case.lane) < _as_float(right, case.lane) else 29
-                 for left, right in case.pairs)
+    def compare(left: int, right: int) -> bool:
+        x, y = _as_float(left, case.lane), _as_float(right, case.lane)
+        return {
+            "lt": lambda: x < y,
+            "le": lambda: x <= y,
+            "gt": lambda: x > y,
+            "ge": lambda: x >= y,
+            "eq": lambda: x == y,
+            "ne": lambda: x != y,
+        }[case.predicate]()
+    return tuple(17 if compare(left, right) else 29 for left, right in case.pairs)
 
 
 def _check_output(test, case: CompareCase, data: bytes) -> tuple[int, ...]:
@@ -152,8 +227,7 @@ def _fixture_source(test, case: CompareCase) -> bytes:
         worker += f"{case.primitive} x# y# of"
         table = "floatPairs"
     else:
-        comparison = (f"x# {case.primitive} y#" if case.primitive in ("<##", "==##")
-                      else f"{case.primitive} x# y#")
+        comparison = f"x# {case.primitive} y#"
         worker = (f"{case.worker} :: Double# -> Double# -> Int#\n"
                   f"{case.worker} x# y# = case {comparison} of")
         table = "doublePairs"
@@ -181,12 +255,27 @@ def _expected_code(case: CompareCase) -> list[dict]:
             code += [op("l2i"), op("int_bits_to_float")]
         else:
             code.append(op("long_bits_to_double"))
-    code += [op("fcmpg" if case.lane == "float" else "dcmpg"),
-             op("ifeq" if case.predicate == "eq" else "iflt", target="case_true"), op("ldc_long", value="29"),
-             op("lstore", slot=6), op("goto", target="case_join"),
-             op("label", name="case_true", initialized=[0, 1, 2, 4]),
-             op("ldc_long", value="17"), op("lstore", slot=6),
-             op("label", name="case_join", initialized=[0, 1, 2, 4, 6]),
+    cmp = ("fcmpl" if case.lane == "float" else "dcmpl") if case.predicate in ("gt", "ge") else \
+          ("fcmpg" if case.lane == "float" else "dcmpg")
+    branch_target = "case_true" if case.predicate in ("lt", "le", "eq") else "case_false"
+    branches = {
+        "lt": [op("iflt", target=branch_target)],
+        "le": [op("iflt", target=branch_target), op("ifeq", target=branch_target)],
+        "gt": [op("iflt", target=branch_target), op("ifeq", target=branch_target)],
+        "ge": [op("iflt", target=branch_target)],
+        "eq": [op("ifeq", target=branch_target)],
+        "ne": [op("ifeq", target=branch_target)],
+    }[case.predicate]
+    code += [op(cmp)] + branches
+    if case.predicate in ("lt", "le", "eq"):
+        code += [op("ldc_long", value="29"), op("lstore", slot=6), op("goto", target="case_join"),
+                 op("label", name="case_true", initialized=[0, 1, 2, 4]),
+                 op("ldc_long", value="17"), op("lstore", slot=6)]
+    else:
+        code += [op("ldc_long", value="17"), op("lstore", slot=6), op("goto", target="case_join"),
+                 op("label", name="case_false", initialized=[0, 1, 2, 4]),
+                 op("ldc_long", value="29"), op("lstore", slot=6)]
+    code += [op("label", name="case_join", initialized=[0, 1, 2, 4, 6]),
              op("aload", slot=1), get, op("ldc_int", value=0), op("lload", slot=6),
              op("lastore"), op("ldc_int", value=2), op("ireturn")]
     return code
@@ -276,7 +365,8 @@ def _check_plan(test, plan: dict, case: CompareCase, source: bytes, doc_bytes: b
     test.assertEqual((plan.get("worker", {}).get("unit"), plan.get("worker", {}).get("module"),
                       plan.get("worker", {}).get("ns")), ("main", "Main", "v"))
     test.assertTrue(_same(plan.get("code"), _expected_code(case)), "exact v1.6 physical plan differs")
-    test.assertEqual(len(plan["code"]), 33 if case.lane == "float" else 31)
+    test.assertEqual(len(plan["code"]), (33 if case.lane == "float" else 31)
+                     + (1 if case.predicate in ("le", "gt") else 0))
     for site in (plan, plan.get("admission")):
         test.assertIsInstance(site, dict)
         test.assertEqual(site.get("doc_sha256"), _sha(doc_bytes))
@@ -491,6 +581,30 @@ class NativeFpCompareCasePipeline(unittest.TestCase):
     def test_DoubleEq(self):
         _run_case(self, CASES[3])
 
+    def test_FloatLe(self):
+        _run_case(self, CASES[4])
+
+    def test_FloatGt(self):
+        _run_case(self, CASES[5])
+
+    def test_FloatGe(self):
+        _run_case(self, CASES[6])
+
+    def test_FloatNe(self):
+        _run_case(self, CASES[7])
+
+    def test_DoubleLe(self):
+        _run_case(self, CASES[8])
+
+    def test_DoubleGt(self):
+        _run_case(self, CASES[9])
+
+    def test_DoubleGe(self):
+        _run_case(self, CASES[10])
+
+    def test_DoubleNe(self):
+        _run_case(self, CASES[11])
+
 
 def _synthetic_document(case: CompareCase):
     def ident(name, ordinal, qualified=False):
@@ -520,12 +634,18 @@ def _synthetic_document(case: CompareCase):
 class FpCompareCasePureChecks(unittest.TestCase):
     """Source, result-format and exact-case controls; no compiler/JVM launch."""
     def test_original_sources_and_edge_facts(self):
+        expected = {
+            "lt": (17,29,29,29,29,29,17,29,17,29),
+            "le": (17,29,17,17,29,29,17,29,17,17),
+            "gt": (29,17,29,29,29,29,29,17,29,29),
+            "ge": (29,17,17,17,29,29,29,17,29,17),
+            "eq": (29,29,17,17,29,29,29,29,29,17),
+            "ne": (17,17,29,29,17,17,17,17,17,29),
+        }
         for case in CASES:
             with self.subTest(case=case.label):
                 _fixture_source(self, case)
-                expected = ((29,29,17,17,29,29,29,29,29,17) if case.predicate == "eq"
-                            else (17,29,29,29,29,29,17,29,17))
-                self.assertEqual(_expected_values(case), expected)
+                self.assertEqual(_expected_values(case), expected[case.predicate][:len(case.pairs)])
                 rows = b"".join(str(x).encode() + b"\n" for x in _expected_values(case))
                 self.assertEqual(_check_output(self, case, rows), _expected_values(case))
 
@@ -534,7 +654,7 @@ class FpCompareCasePureChecks(unittest.TestCase):
             baseline = _synthetic_document(case)
             self.assertEqual(_worker_candidate(baseline, case)["name"], case.worker)
             mutations = (
-                lambda d: d["bindings"][0]["binds"][0]["rhs"]["body"]["scrut"]["op"].update(name="leFloat#"),
+                lambda d: d["bindings"][0]["binds"][0]["rhs"]["body"]["scrut"]["op"].update(name="unsupportedFloatCompare#"),
                 lambda d: d["bindings"][0]["binds"][0]["rhs"]["body"]["scrut"]["args"].reverse(),
                 lambda d: d["bindings"][0]["binds"][0]["rhs"]["body"]["alts"].pop(),
                 lambda d: d["bindings"][0]["binds"][0]["rhs"].update(free=[{"var": d["bindings"][0]["binds"][0]["rhs"]["args"][0]["id"]}]),

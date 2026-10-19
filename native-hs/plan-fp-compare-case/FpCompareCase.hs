@@ -1,9 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Narrow v1.6 lowering for Float#/Double# less-than or equality primops
--- whose Int# result selects two literal-return arms. This is not a floating
--- literal-pattern lowering. fcmpg/dcmpg makes unordered NaN positive, so
--- iflt and ifeq both leave NaNs in DEFAULT; signed zeros compare equal.
+-- | Narrow v1.6 lowering for Float#/Double# comparison primops whose Int#
+-- result selects two literal-return arms. This is not a floating
+-- literal-pattern lowering. Compare mode and branch polarity preserve the
+-- source NaN behavior; both signed zeros compare equal.
 -- Hashes are producer assertions; callers still require validated source,
 -- exact worker selection and compiler-recorded method/bank bindings.
 module FpCompareCase (projectFpCompareCasePlan) where
@@ -108,9 +108,17 @@ checkCase lane left right
       caseBinder (PrimAlt (AstRep "int")) alternatives) = do
   predicate <- case (lane, operation) of
     (FpFloat, "ltFloat#") -> Right FpLess
+    (FpFloat, "leFloat#") -> Right FpLessEq
+    (FpFloat, "gtFloat#") -> Right FpGreater
+    (FpFloat, "geFloat#") -> Right FpGreaterEq
     (FpFloat, "eqFloat#") -> Right FpEqual
+    (FpFloat, "neFloat#") -> Right FpNotEqual
     (FpDouble, "<##") -> Right FpLess
+    (FpDouble, "<=##") -> Right FpLessEq
+    (FpDouble, ">##") -> Right FpGreater
+    (FpDouble, ">=##") -> Right FpGreaterEq
     (FpDouble, "==##") -> Right FpEqual
+    (FpDouble, "/=##") -> Right FpNotEqual
     _ -> Left "case comparison operator is outside the exact lane whitelist"
   unless (x == left && y == right) (Left "comparison operands differ in full ordered identities")
   valueIdentity False x
@@ -127,7 +135,8 @@ checkCase lane left right
 checkCase _ _ _ _ = Left "body must be a direct supported FP comparison case over both formals"
 
 data FpLane = FpFloat | FpDouble deriving (Eq, Show)
-data FpPredicate = FpLess | FpEqual deriving (Eq, Show)
+data FpPredicate = FpLess | FpLessEq | FpGreater | FpGreaterEq | FpEqual | FpNotEqual
+  deriving (Eq, Show)
 
 projectFpCompareCasePlan
   :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
@@ -159,20 +168,36 @@ projectFpCompareCasePlan wanted method docHash sourceHash doc = do
           Right (lane, leftID, rightID, body)
     _ -> Left "expected closed nonprofiling reentrant two-FP-formal Int# closure without dead_end"
   (predicate, defaultValue, trueValue) <- checkCase lane left right caseBody
-  let cmp = case lane of FpFloat -> OFCmpG; FpDouble -> ODCmpG
-      branch = case predicate of
-        FpLess -> OIflt "case_true"
-        FpEqual -> OIfeq "case_true"
+  -- v1.6 has only iflt/ifeq integer branches, so <= and > use both tests;
+  -- >= and /= branch to the false arm and let the true result fall through.
+  -- This keeps the selected cmpg/cmpl NaN polarity visible in the plan.
+  let cmp = case (lane, predicate) of
+        (FpFloat, FpGreater) -> OFCmpL
+        (FpDouble, FpGreater) -> ODCmpL
+        (FpFloat, FpGreaterEq) -> OFCmpL
+        (FpDouble, FpGreaterEq) -> ODCmpL
+        (FpFloat, _) -> OFCmpG
+        (FpDouble, _) -> ODCmpG
+      (branches, trueBranch) = case predicate of
+        FpLess -> ([OIflt "case_true"], True)
+        FpLessEq -> ([OIflt "case_true", OIfeq "case_true"], True)
+        FpGreater -> ([OIflt "case_false", OIfeq "case_false"], False)
+        FpGreaterEq -> ([OIflt "case_false"], False)
+        FpEqual -> ([OIfeq "case_true"], True)
+        FpNotEqual -> ([OIfeq "case_false"], False)
       loadFP slot = case lane of
         FpFloat -> [OLLoad slot, OL2I, OIntBitsToFloat]
         FpDouble -> [OLLoad slot, OLongBitsToDouble]
       bankRead index slot = [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore slot]
       code = [OLabel "entry" [0,1]]
         ++ bankRead 0 2 ++ bankRead 1 4
-        ++ loadFP 2 ++ loadFP 4 ++ [cmp, branch]
-        ++ [OLdcLong defaultValue, OLStore 6, OGoto "case_join"
-           ,OLabel "case_true" [0,1,2,4], OLdcLong trueValue, OLStore 6
-           ,OLabel "case_join" [0,1,2,4,6]
+        ++ loadFP 2 ++ loadFP 4 ++ [cmp] ++ branches
+        ++ (if trueBranch
+              then [OLdcLong defaultValue, OLStore 6, OGoto "case_join"
+                   ,OLabel "case_true" [0,1,2,4], OLdcLong trueValue, OLStore 6]
+              else [OLdcLong trueValue, OLStore 6, OGoto "case_join"
+                   ,OLabel "case_false" [0,1,2,4], OLdcLong defaultValue, OLStore 6])
+        ++ [OLabel "case_join" [0,1,2,4,6]
            ,OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]

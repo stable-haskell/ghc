@@ -17,18 +17,39 @@ import System.IO (hPutStrLn, stderr)
 import FpCompareCase (projectFpCompareCasePlan)
 
 wantedF, wantedD, wantedEF, wantedED :: WantedWorker
+wantedFLe, wantedFGt, wantedFGe, wantedFNe :: WantedWorker
+wantedDLe, wantedDGt, wantedDGe, wantedDNe :: WantedWorker
 wantedF = WantedWorker "main" "Main" "rawFloatLtCase" "v"
 wantedD = WantedWorker "main" "Main" "rawDoubleLtCase" "v"
 wantedEF = WantedWorker "main" "Main" "rawFloatEqCase" "v"
 wantedED = WantedWorker "main" "Main" "rawDoubleEqCase" "v"
+wantedFLe = WantedWorker "main" "Main" "rawFloatLeCase" "v"
+wantedFGt = WantedWorker "main" "Main" "rawFloatGtCase" "v"
+wantedFGe = WantedWorker "main" "Main" "rawFloatGeCase" "v"
+wantedFNe = WantedWorker "main" "Main" "rawFloatNeCase" "v"
+wantedDLe = WantedWorker "main" "Main" "rawDoubleLeCase" "v"
+wantedDGt = WantedWorker "main" "Main" "rawDoubleGtCase" "v"
+wantedDGe = WantedWorker "main" "Main" "rawDoubleGeCase" "v"
+wantedDNe = WantedWorker "main" "Main" "rawDoubleNeCase" "v"
 methodF, methodD, methodEF, methodED :: MethodSpec
+methodFLe, methodFGt, methodFGe, methodFNe :: MethodSpec
+methodDLe, methodDGt, methodDGe, methodDNe :: MethodSpec
 methodF = MethodSpec "hs/main/Main" "b71" 0 1
 methodD = MethodSpec "hs/main/Main" "b72" 0 1
 methodEF = MethodSpec "hs/main/Main" "b73" 0 1
 methodED = MethodSpec "hs/main/Main" "b74" 0 1
+methodFLe = MethodSpec "hs/main/Main" "b75" 0 1
+methodFGt = MethodSpec "hs/main/Main" "b76" 0 1
+methodFGe = MethodSpec "hs/main/Main" "b77" 0 1
+methodFNe = MethodSpec "hs/main/Main" "b78" 0 1
+methodDLe = MethodSpec "hs/main/Main" "b79" 0 1
+methodDGt = MethodSpec "hs/main/Main" "b80" 0 1
+methodDGe = MethodSpec "hs/main/Main" "b81" 0 1
+methodDNe = MethodSpec "hs/main/Main" "b82" 0 1
 -- Kept local so the production projector exports only its public entry point.
 data FpLane = FpFloat | FpDouble deriving (Eq, Show)
-data FpPredicate = FpLess | FpEqual deriving (Eq, Show)
+data FpPredicate = FpLess | FpLessEq | FpGreater | FpGreaterEq | FpEqual | FpNotEqual
+  deriving (Eq, Show)
 
 docHash, sourceHash :: String
 docHash = replicate 64 'a'
@@ -53,6 +74,14 @@ operation FpFloat FpLess = "ltFloat#"
 operation FpDouble FpLess = "<##"
 operation FpFloat FpEqual = "eqFloat#"
 operation FpDouble FpEqual = "==##"
+operation FpFloat FpLessEq = "leFloat#"
+operation FpFloat FpGreater = "gtFloat#"
+operation FpFloat FpGreaterEq = "geFloat#"
+operation FpFloat FpNotEqual = "neFloat#"
+operation FpDouble FpLessEq = "<=##"
+operation FpDouble FpGreater = ">##"
+operation FpDouble FpGreaterEq = ">=##"
+operation FpDouble FpNotEqual = "/=##"
 
 body :: FpLane -> FpPredicate -> AstExpr
 body lane predicate = AstCase
@@ -72,6 +101,14 @@ document lane predicate = AstDoc "2.2-draft" "main" "Main" []
       (FpDouble, FpLess) -> wwName wantedD
       (FpFloat, FpEqual) -> wwName wantedEF
       (FpDouble, FpEqual) -> wwName wantedED
+      (FpFloat, FpLessEq) -> wwName wantedFLe
+      (FpFloat, FpGreater) -> wwName wantedFGt
+      (FpFloat, FpGreaterEq) -> wwName wantedFGe
+      (FpFloat, FpNotEqual) -> wwName wantedFNe
+      (FpDouble, FpLessEq) -> wwName wantedDLe
+      (FpDouble, FpGreater) -> wwName wantedDGt
+      (FpDouble, FpGreaterEq) -> wwName wantedDGe
+      (FpDouble, FpNotEqual) -> wwName wantedDNe
     rep = laneRep lane
 
 projectF, projectD, projectEF, projectED :: AstDoc -> Either String Plan
@@ -92,15 +129,34 @@ physicalCode lane predicate =
   ,OALoad 1,OGetField,OLdcInt 0,OLALoad,OLStore 2
   ,OALoad 1,OGetField,OLdcInt 1,OLALoad,OLStore 4]
   ++ (case lane of
-        FpFloat -> [OLLoad 2,OL2I,OIntBitsToFloat,OLLoad 4,OL2I,OIntBitsToFloat,OFCmpG]
-        FpDouble -> [OLLoad 2,OLongBitsToDouble,OLLoad 4,OLongBitsToDouble,ODCmpG])
-  ++ [ (case predicate of
-          FpLess -> OIflt "case_true"
-          FpEqual -> OIfeq "case_true")
-     , OLdcLong 29, OLStore 6, OGoto "case_join"
-     , OLabel "case_true" [0,1,2,4], OLdcLong 17, OLStore 6
-     , OLabel "case_join" [0,1,2,4,6]
-     , OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn ]
+        FpFloat -> [OLLoad 2,OL2I,OIntBitsToFloat,OLLoad 4,OL2I,OIntBitsToFloat]
+        FpDouble -> [OLLoad 2,OLongBitsToDouble,OLLoad 4,OLongBitsToDouble])
+  ++ (cmpCode lane predicate)
+  ++ (if trueBranch predicate
+        then [OLdcLong 29, OLStore 6, OGoto "case_join"
+             ,OLabel "case_true" [0,1,2,4], OLdcLong 17, OLStore 6]
+        else [OLdcLong 17, OLStore 6, OGoto "case_join"
+             ,OLabel "case_false" [0,1,2,4], OLdcLong 29, OLStore 6])
+  ++ [OLabel "case_join" [0,1,2,4,6]
+     ,OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+  where
+    trueBranch pred = pred `elem` [FpLess, FpLessEq, FpEqual]
+    cmpCode lane pred =
+      let cmp = case (lane, pred) of
+            (FpFloat, FpGreater) -> OFCmpL
+            (FpDouble, FpGreater) -> ODCmpL
+            (FpFloat, FpGreaterEq) -> OFCmpL
+            (FpDouble, FpGreaterEq) -> ODCmpL
+            (FpFloat, _) -> OFCmpG
+            (FpDouble, _) -> ODCmpG
+          branches = case pred of
+            FpLess -> [OIflt "case_true"]
+            FpLessEq -> [OIflt "case_true", OIfeq "case_true"]
+            FpGreater -> [OIflt "case_false", OIfeq "case_false"]
+            FpGreaterEq -> [OIflt "case_false"]
+            FpEqual -> [OIfeq "case_true"]
+            FpNotEqual -> [OIfeq "case_false"]
+      in [cmp] ++ branches
 
 accepted :: Either String Plan -> FpLane -> FpPredicate -> String -> Bool
 accepted result lane predicate name = case result of
@@ -113,6 +169,7 @@ accepted result lane predicate name = case result of
     && pSlots plan == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
     && pCode plan == physicalCode lane predicate
     && length (pCode plan) == (if lane == FpFloat then 33 else 31)
+      + (if predicate `elem` [FpLessEq, FpGreater] then 1 else 0)
     && roundTrip plan
   Left _ -> False
   where
@@ -123,6 +180,14 @@ methodName FpFloat FpLess = "b71"
 methodName FpDouble FpLess = "b72"
 methodName FpFloat FpEqual = "b73"
 methodName FpDouble FpEqual = "b74"
+methodName FpFloat FpLessEq = "b75"
+methodName FpFloat FpGreater = "b76"
+methodName FpFloat FpGreaterEq = "b77"
+methodName FpFloat FpNotEqual = "b78"
+methodName FpDouble FpLessEq = "b79"
+methodName FpDouble FpGreater = "b80"
+methodName FpDouble FpGreaterEq = "b81"
+methodName FpDouble FpNotEqual = "b82"
 
 renameWorker :: String -> Maybe Integer -> AstDoc -> AstDoc
 renameWorker name ordinalValue doc = doc {astItems = map renameItem (astItems doc)}
@@ -149,7 +214,7 @@ refusals =
   , ("unsupported comparison operation", isLeft (projectF (setBody
       (\expr -> case expr of
         AstCase (AstOp _ args reps tycon) binder tag alts ->
-          AstCase (AstOp (PrimOp "leFloat#") args reps tycon) binder tag alts
+          AstCase (AstOp (PrimOp "unsupportedFloatCompare#") args reps tycon) binder tag alts
         other -> other) floatDoc)))
   , ("operator does not match formal lane", isLeft (projectF (setBody
       (const (body FpDouble FpEqual)) floatDoc)))
@@ -191,32 +256,48 @@ floatWords =
   [(0x00000000,0x3f800000),(0x3f800000,0x00000000),(0x80000000,0x00000000)
   ,(0x00000000,0x80000000),(0x7fc12345,0x3f800000),(0x3f800000,0x7fc12345)
   ,(0xff800000,0x7f800000),(0x00000001,0x00000000),(0xbf800000,0x00000000)]
-floatEqWords = floatWords ++ [(0x7f800000,0x7f800000)]
+  ++ [(0x7f800000,0x7f800000)]
+floatEqWords = floatWords
 doubleWords, doubleEqWords :: [(Word64,Word64)]
 doubleWords =
   [(0x0000000000000000,0x3ff0000000000000),(0x3ff0000000000000,0x0000000000000000)
   ,(0x8000000000000000,0x0000000000000000),(0x0000000000000000,0x8000000000000000)
   ,(0x7ff8000000000001,0x3ff0000000000000),(0x3ff0000000000000,0x7ff8000000000001)
   ,(0xfff0000000000000,0x7ff0000000000000),(0x0000000000000001,0x0000000000000000)
-  ,(0xbff0000000000000,0x0000000000000000)]
-doubleEqWords = doubleWords ++ [(0x7ff0000000000000,0x7ff0000000000000)]
+  ,(0xbff0000000000000,0x0000000000000000),(0x7ff0000000000000,0x7ff0000000000000)]
+doubleEqWords = doubleWords
 
 edgeChecks :: [(String,Bool)]
 edgeChecks =
-  [ ("Float NaN and signed-zero edges are non-less", map floatResult floatWords == [17,29,29,29,29,29,17,29,17])
-  , ("Double NaN and signed-zero edges are non-less", map doubleResult doubleWords == [17,29,29,29,29,29,17,29,17])
-  , ("Float equality NaN and signed-zero edges", map floatEqual floatEqWords == [29,29,17,17,29,29,29,29,29,17])
-  , ("Double equality NaN and signed-zero edges", map doubleEqual doubleEqWords == [29,29,17,17,29,29,29,29,29,17])
+  [ ("Float NaN and signed-zero edges are non-less", map floatResult floatWords == [17,29,29,29,29,29,17,29,17,29])
+  , ("Double NaN and signed-zero edges are non-less", map doubleResult doubleWords == [17,29,29,29,29,29,17,29,17,29])
+  , ("Float <=, NaN and signed-zero edges", map (floatResultFor FpLessEq) floatWords == [17,29,17,17,29,29,17,29,17,17])
+  , ("Double <=, NaN and signed-zero edges", map (doubleResultFor FpLessEq) doubleWords == [17,29,17,17,29,29,17,29,17,17])
+  , ("Float >, NaN and signed-zero edges", map (floatResultFor FpGreater) floatWords == [29,17,29,29,29,29,29,17,29,29])
+  , ("Double >, NaN and signed-zero edges", map (doubleResultFor FpGreater) doubleWords == [29,17,29,29,29,29,29,17,29,29])
+  , ("Float >=, NaN and signed-zero edges", map (floatResultFor FpGreaterEq) floatWords == [29,17,17,17,29,29,29,17,29,17])
+  , ("Double >=, NaN and signed-zero edges", map (doubleResultFor FpGreaterEq) doubleWords == [29,17,17,17,29,29,29,17,29,17])
+  , ("Float ==, NaN and signed-zero edges", map (floatResultFor FpEqual) floatEqWords == [29,29,17,17,29,29,29,29,29,17])
+  , ("Double ==, NaN and signed-zero edges", map (doubleResultFor FpEqual) doubleEqWords == [29,29,17,17,29,29,29,29,29,17])
+  , ("Float /=, NaN and signed-zero edges", map (floatResultFor FpNotEqual) floatWords == [17,17,29,29,17,17,17,17,17,29])
+  , ("Double /=, NaN and signed-zero edges", map (doubleResultFor FpNotEqual) doubleWords == [17,17,29,29,17,17,17,17,17,29])
   ]
   where
     floatResult :: (Word32,Word32) -> Int
     floatResult (x,y) = if castWord32ToFloat x < castWord32ToFloat y then 17 else 29
     doubleResult :: (Word64,Word64) -> Int
     doubleResult (x,y) = if castWord64ToDouble x < castWord64ToDouble y then 17 else 29
-    floatEqual :: (Word32,Word32) -> Int
-    floatEqual (x,y) = if castWord32ToFloat x == castWord32ToFloat y then 17 else 29
-    doubleEqual :: (Word64,Word64) -> Int
-    doubleEqual (x,y) = if castWord64ToDouble x == castWord64ToDouble y then 17 else 29
+    floatResultFor :: FpPredicate -> (Word32,Word32) -> Int
+    floatResultFor predicate (x,y) = if test predicate (castWord32ToFloat x) (castWord32ToFloat y) then 17 else 29
+    doubleResultFor :: FpPredicate -> (Word64,Word64) -> Int
+    doubleResultFor predicate (x,y) = if test predicate (castWord64ToDouble x) (castWord64ToDouble y) then 17 else 29
+    test :: Ord a => FpPredicate -> a -> a -> Bool
+    test FpLess x y = x < y
+    test FpLessEq x y = x <= y
+    test FpGreater x y = x > y
+    test FpGreaterEq x y = x >= y
+    test FpEqual x y = x == y
+    test FpNotEqual x y = x /= y
 
 checks :: [(String,Bool)]
 checks =
@@ -236,6 +317,30 @@ checks =
   , ("Double equality accepts arbitrary ordinal-bearing identity",
       accepted (projectFpCompareCasePlan (wantedED {wwName="renamedDoubleEqual"}) methodED docHash sourceHash
         (renameWorker "renamedDoubleEqual" (Just 10) doubleEqDoc)) FpDouble FpEqual "renamedDoubleEqual")
+  , ("Float <= exact v1.6 plan", accepted
+      (projectFpCompareCasePlan wantedFLe methodFLe docHash sourceHash (document FpFloat FpLessEq))
+      FpFloat FpLessEq (wwName wantedFLe))
+  , ("Float > exact v1.6 plan", accepted
+      (projectFpCompareCasePlan wantedFGt methodFGt docHash sourceHash (document FpFloat FpGreater))
+      FpFloat FpGreater (wwName wantedFGt))
+  , ("Float >= exact v1.6 plan", accepted
+      (projectFpCompareCasePlan wantedFGe methodFGe docHash sourceHash (document FpFloat FpGreaterEq))
+      FpFloat FpGreaterEq (wwName wantedFGe))
+  , ("Float /= exact v1.6 plan", accepted
+      (projectFpCompareCasePlan wantedFNe methodFNe docHash sourceHash (document FpFloat FpNotEqual))
+      FpFloat FpNotEqual (wwName wantedFNe))
+  , ("Double <= exact v1.6 plan", accepted
+      (projectFpCompareCasePlan wantedDLe methodDLe docHash sourceHash (document FpDouble FpLessEq))
+      FpDouble FpLessEq (wwName wantedDLe))
+  , ("Double > exact v1.6 plan", accepted
+      (projectFpCompareCasePlan wantedDGt methodDGt docHash sourceHash (document FpDouble FpGreater))
+      FpDouble FpGreater (wwName wantedDGt))
+  , ("Double >= exact v1.6 plan", accepted
+      (projectFpCompareCasePlan wantedDGe methodDGe docHash sourceHash (document FpDouble FpGreaterEq))
+      FpDouble FpGreaterEq (wwName wantedDGe))
+  , ("Double /= exact v1.6 plan", accepted
+      (projectFpCompareCasePlan wantedDNe methodDNe docHash sourceHash (document FpDouble FpNotEqual))
+      FpDouble FpNotEqual (wwName wantedDNe))
   , ("Float and Double cases reject unsupported shapes", all snd refusals)
   ] ++ edgeChecks
 
