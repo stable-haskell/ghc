@@ -196,29 +196,54 @@ def _junit(raw):
     if root.tag != 'testsuites' or len(root) != 1 or root[0].tag != 'testsuite':
         raise SmokeFailure('harness', 'exactly one official JUnit suite required')
     suite = root[0]
-    if (suite.get('tests'), suite.get('failures'), suite.get('errors')) != ('1', '0', '0'):
-        raise SmokeFailure('runtime-or-differential', 'JUnit contains nonpassing results')
-    if (len(suite) != 1 or suite[0].tag != 'testcase' or len(suite[0]) != 0
-            or suite[0].get('classname') != 'normal' or suite[0].get('name') != 'cgrun003(normal)'):
-        raise SmokeFailure('runtime-or-differential', 'missing/extra/failed/skipped normal result')
+    for key in ('tests', 'failures', 'errors'):
+        if re.fullmatch(r'(?:0|[1-9][0-9]{0,9})', suite.get(key, '')) is None:
+            raise SmokeFailure('harness', 'invalid official JUnit counter: ' + key)
+    return suite
 
 
 def _check_result(returncode, summary, junit, compile_output, stdout, stderr):
+    def refuse(phase, detail):
+        raise SmokeFailure(phase, f'{detail}; original harness status {returncode}')
     for data in (compile_output, stderr):
         if data and re.search(rb'(?m)^(?:ghc-testsuite compiler adapter:|ghc-testsuite-target-wrapper: UNSUPPORTED:)', data):
-            raise SmokeFailure('unsupported', 'adapter refused supplied options/setup; see raw diagnostics')
+            refuse('unsupported', 'adapter refused supplied options/setup; see raw diagnostics')
     if summary is None or junit is None:
-        raise SmokeFailure('harness/setup', 'official summary/JUnit missing; no acceptance')
+        refuse('incomplete-evidence', 'official summary/JUnit missing; no acceptance')
     counters = _summary(summary)
+    suite = _junit(junit)
+    if (counters['caused framework failures'] or counters['caused framework warnings']
+            or suite.get('errors') != '0' or list(suite.iter('error'))):
+        refuse('harness/setup', 'official framework failure/warning/error')
+    if (suite.get('tests') != '1' or len(suite) != 1 or suite[0].tag != 'testcase'
+            or suite[0].get('classname') != 'normal' or suite[0].get('name') != 'cgrun003(normal)'):
+        refuse('incomplete-evidence', 'missing/extra/wrong-way normal result')
+    failures = list(suite[0])
+    if failures:
+        failed_counts = dict(SUMMARY, **{'expected passes': 0, 'unexpected failures': 1})
+        if (returncode != 1 or counters != failed_counts or suite.get('failures') != '1'
+                or len(failures) != 1 or failures[0].tag != 'failure'
+                or failures[0].get('type') != 'unexpected failure'):
+            refuse('incomplete-evidence', 'inconsistent or unsupported official failure record')
+        # Pinned testlib.simple_build returns this exact reason; simple_run
+        # returns bad stdout/stderr or format_bad_exit_code_message(). JUnit
+        # preserves tr.reason in message. Do not infer a phase from CLI prose.
+        reason = failures[0].get('message', '')
+        if reason == 'exit code non-0':
+            if compile_output is not None and stdout is None and stderr is None:
+                refuse('compile', 'official simple_build failure')
+        elif (reason in ('bad stdout', 'bad stderr')
+              or re.fullmatch(r'bad exit code \((?:0|[1-9][0-9]*|-[1-9][0-9]*)\)', reason)
+              or reason == 'bad exit code (99): test timeout'):
+            if compile_output is not None and stdout is not None and stderr is not None:
+                refuse('runtime-or-differential', 'official simple_run failure: ' + reason)
+        refuse('incomplete-evidence', 'unrecognized reason or missing/contradictory phase artifacts')
     if compile_output is None or stdout is None or stderr is None:
-        raise SmokeFailure('compile-or-invocation', 'fresh compile/run artifacts incomplete')
-    if returncode != 0:
-        raise SmokeFailure('harness', f'original harness status {returncode}; never normalized')
-    if counters != SUMMARY:
-        raise SmokeFailure('harness', 'official counters differ: ' + repr(counters))
-    _junit(junit)
+        refuse('incomplete-evidence', 'fresh compile/run artifacts incomplete')
+    if returncode != 0 or counters != SUMMARY or suite.get('failures') != '0':
+        refuse('harness', 'status/counters disagree with the passing normal result')
     if stdout != EXPECTED_STDOUT or stderr != b'':
-        raise SmokeFailure('runtime-or-differential', 'raw stdout/stderr differs from protected upstream oracle')
+        refuse('runtime-or-differential', 'raw stdout/stderr differs from protected upstream oracle')
     return {'selected_declarations': 1, 'candidate_ways': 2, 'normal_expected_passes': 1,
             'g1_skips': 1, 'planning_pool_declarations': PLANNING_POOL,
             'planning_pool_is_not_an_execution_count': True, 'harness_returncode': returncode,
@@ -235,6 +260,23 @@ def _unique_output(work, filename):
     return path
 
 
+def _report_path(work, filename):
+    path = work / 'results' / filename
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    if (path.is_symlink() or not path.is_file() or path.resolve(strict=True) != path
+            or not path.resolve(strict=True).is_relative_to(work / 'results')):
+        raise SmokeFailure('harness/setup', 'report must be a canonical owned regular file: ' + filename)
+    return path
+
+
+def _read_report(work, filename):
+    path = _report_path(work, filename)
+    return path.read_bytes() if path is not None else None
+
+
 def _retain(work, log):
     """Only produced raw names; upstream's golden .stdout symlink is not a log."""
     retained = {}
@@ -248,9 +290,11 @@ def _retain(work, log):
             shutil.copy2(path, dest)
             retained[name].append(common._file_binding(dest))
     for name in ('summary.txt', 'junit.xml'):
-        path = work / 'results' / name
-        if path.is_file() and not path.is_symlink():
+        path = _report_path(work, name)
+        retained[name] = None
+        if path is not None:
             shutil.copy2(path, log / name)
+            retained[name] = common._file_binding(log / name)
     (log / 'retained-artifacts.json').write_text(json.dumps(retained, indent=2) + '\n')
 
 
@@ -310,8 +354,6 @@ class GhcTestsuiteOfficialSmoke(unittest.TestCase):
         try:
             process = demo.run_child(self, log, 'official-harness', common._limited(argv),
                                      work / 'discovery', HARNESS_WALL, env, tee_output=True)
-            def read_optional(path):
-                return path.read_bytes() if path.is_file() else None
             outputs = {}
             for name in ('cgrun003.comp.stderr', 'cgrun003.run.stdout', 'cgrun003.run.stderr'):
                 try:
@@ -319,7 +361,7 @@ class GhcTestsuiteOfficialSmoke(unittest.TestCase):
                 except SmokeFailure:
                     outputs[name] = None
             outcome = _check_result(process.returncode,
-                read_optional(work / 'results/summary.txt'), read_optional(work / 'results/junit.xml'),
+                _read_report(work, 'summary.txt'), _read_report(work, 'junit.xml'),
                 outputs['cgrun003.comp.stderr'], outputs['cgrun003.run.stdout'], outputs['cgrun003.run.stderr'])
             jar = _unique_output(work, SELECTED)
             wrapper.check_target(str(jar))
@@ -354,6 +396,19 @@ class OfficialSmokeControls(unittest.TestCase):
                       compile_output=b'Compiling cgrun003.hs\nLinking cgrun003\n', stdout=EXPECTED_STDOUT, stderr=b'')
         values.update(changes)
         return _check_result(**values)
+
+    def failed(self, reason, *, framework=False, **changes):
+        """Pinned junit.py preserves the official failure reason/error kind."""
+        root = ET.fromstring(self.junit)
+        suite = root[0]
+        suite.set('errors' if framework else 'failures', '1')
+        ET.SubElement(suite[0], 'error' if framework else 'failure',
+                      type='framework failure' if framework else 'unexpected failure', message=reason)
+        counters = dict(SUMMARY)
+        counters['expected passes'] = 0
+        counters['caused framework failures' if framework else 'unexpected failures'] = 1
+        summary = '\n'.join(f'{value:8} {name}' for name, value in counters.items()).encode() + b'\n'
+        return self.result(returncode=1, summary=summary, junit=ET.tostring(root), **changes)
 
     def test_exact_pinned_original_action_source_golden_and_adapters(self):
         _check_pins(self)
@@ -415,8 +470,34 @@ class OfficialSmokeControls(unittest.TestCase):
                 self.result(returncode=1, compile_output=diagnostic)
             self.assertEqual(failure.exception.phase, 'unsupported')
         with self.assertRaises(SmokeFailure) as failure:
+            self.failed('exit code non-0', stdout=None, stderr=None, compile_output=b'syntax error\n')
+        self.assertEqual(failure.exception.phase, 'compile')
+        self.assertIn('original harness status 1', str(failure.exception))
+        with self.assertRaises(SmokeFailure) as failure:
             self.result(returncode=1, stdout=None, stderr=None)
-        self.assertEqual(failure.exception.phase, 'compile-or-invocation')
+        self.assertEqual(failure.exception.phase, 'incomplete-evidence')
+
+    def test_official_rc1_runtime_exit_and_differential_vs_framework_signals(self):
+        for reason, changes in (('bad stdout', {'stdout': b'43\n'}),
+                                ('bad stderr', {'stderr': b'warning\n'}),
+                                ('bad exit code (139)', {}), ('bad exit code (99): test timeout', {})):
+            with self.subTest(reason=reason), self.assertRaises(SmokeFailure) as failure:
+                self.failed(reason, **changes)
+            self.assertEqual(failure.exception.phase, 'runtime-or-differential')
+            self.assertIn('original harness status 1', str(failure.exception))
+        with self.assertRaises(SmokeFailure) as failure:
+            self.failed('exception while scanning all.T', framework=True,
+                        compile_output=None, stdout=None, stderr=None)
+        self.assertEqual(failure.exception.phase, 'harness/setup')
+        for reason, changes in (('bad stdout', {'stdout': None}),
+                                ('exit code non-0', {}), ('unknown reason', {})):
+            with self.subTest(reason=reason), self.assertRaises(SmokeFailure) as failure:
+                self.failed(reason, **changes)
+            self.assertEqual(failure.exception.phase, 'incomplete-evidence')
+        source = (UPSTREAM / 'driver/testlib.py').read_text()
+        for exact in ("return failBecause('exit code non-0'", "return failBecause('bad stdout'",
+                      "return failBecause('bad stderr'", "return 'bad exit code (%d)' % exit_code"):
+            self.assertIn(exact, source)
 
     def test_missing_summary_duplicate_counters_and_nonpassing_counts_refuse(self):
         for changes in ({'summary': None}, {'junit': None}, {'returncode': -15},
@@ -485,12 +566,42 @@ class OfficialSmokeControls(unittest.TestCase):
 
     def test_retention_error_never_masks_prior_harness_failure(self):
         original = SmokeFailure('harness', 'original status -15')
-        with mock.patch(__name__ + '._retain', side_effect=OSError('retention refused')):
-            _retain_preserving_failure(Path('/owned'), Path('/logs'), original)
-            self.assertIn('retention refused', original.__notes__[0])
-            with self.assertRaises(OSError):
-                _retain_preserving_failure(Path('/owned'), Path('/logs'), None)
+        for error in (OSError('retention refused'), SmokeFailure('harness/setup', 'report symlink refused')):
+            with mock.patch(__name__ + '._retain', side_effect=error):
+                _retain_preserving_failure(Path('/owned'), Path('/logs'), original)
+                self.assertIn(str(error), original.__notes__[-1])
+                with self.assertRaises(type(error)):
+                    _retain_preserving_failure(Path('/owned'), Path('/logs'), None)
         self.assertEqual(original.phase, 'harness')
+
+    def test_summary_junit_paths_refuse_links_directories_parent_escape_before_read_or_copy(self):
+        work = Path('/owned')
+        for name in ('summary.txt', 'junit.xml'):
+            with mock.patch.object(Path, 'lstat', side_effect=FileNotFoundError), \
+                    mock.patch.object(Path, 'read_bytes') as read:
+                self.assertIsNone(_read_report(work, name))
+                read.assert_not_called()
+            for symlink, regular, escaped in ((True, True, False), (False, False, False), (False, True, True)):
+                with mock.patch.object(Path, 'lstat', return_value=object()), \
+                        mock.patch.object(Path, 'is_symlink', return_value=symlink), \
+                        mock.patch.object(Path, 'is_file', return_value=regular), \
+                        mock.patch.object(Path, 'resolve', lambda p, **kw: Path('/outside/report') if escaped else p), \
+                        mock.patch.object(Path, 'read_bytes') as read, \
+                        mock.patch.object(Path, 'rglob', return_value=[]), \
+                        mock.patch.object(shutil, 'copy2') as copy_file:
+                    with self.assertRaises(SmokeFailure):
+                        _read_report(work, name)
+                    with self.assertRaises(SmokeFailure):
+                        _retain(work, Path('/logs'))
+                    read.assert_not_called()
+                    copy_file.assert_not_called()
+            with mock.patch.object(Path, 'lstat', return_value=object()), \
+                    mock.patch.object(Path, 'is_symlink', return_value=False), \
+                    mock.patch.object(Path, 'is_file', return_value=True), \
+                    mock.patch.object(Path, 'resolve', lambda p, **kw: p), \
+                    mock.patch.object(Path, 'read_bytes', return_value=b'raw report') as read:
+                self.assertEqual(_read_report(work, name), b'raw report')
+                read.assert_called_once()
 
     def test_harness_uses_real_existing_bounded_child_once_outside_sandbox(self):
         code = ast.parse(Path(__file__).read_text())
