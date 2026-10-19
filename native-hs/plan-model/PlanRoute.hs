@@ -365,6 +365,8 @@ import WordChain (projectChainWordPlan)
 import Int64Arithmetic (projectInt64ArithmeticPlan)
 import DoubleAdd (projectDoubleAddPlan)
 import FloatAdd (projectFloatAddPlan)
+import DoubleMul (projectDoubleMulPlan)
+import FloatMul (projectFloatMulPlan)
 import FpCompare (projectFpCompareSpec)
 import FpCompareEmit (emitFpComparePlan)
 import FpNegate (projectFpNegatePlan)
@@ -508,6 +510,8 @@ laneOutcomes want method docHash srcHash doc =
   , ("Word1632Arithmetic", admitWith Right (word1632ArithLane))
   , ("FloatAdd", admitWith Right (floatAddLane))
   , ("DoubleAdd", admitWith Right (doubleAddLane))
+  , ("FloatMul", admitWith Right (floatMulLane))
+  , ("DoubleMul", admitWith Right (doubleMulLane))
   , ("FpCompare", fpCompareLane)
   , ("Word8Predicate", admitWith Right (word8PredLane))
   , ("Int8Predicate", admitWith Right (int8PredLane))
@@ -578,6 +582,8 @@ laneOutcomes want method docHash srcHash doc =
     word1632ArithLane = projectWord1632ArithmeticPlan want method docHash srcHash doc
     floatAddLane = projectFloatAddPlan want method docHash srcHash doc
     doubleAddLane = projectDoubleAddPlan want method docHash srcHash doc
+    floatMulLane = projectFloatMulPlan want method docHash srcHash doc
+    doubleMulLane = projectDoubleMulPlan want method docHash srcHash doc
     fpCompareLane = admitWith (emitFpComparePlan want method docHash srcHash)
       (projectFpCompareSpec want method docHash srcHash doc)
     word8PredLane = projectWord8PredicatePlan want method docHash srcHash doc
