@@ -718,6 +718,18 @@ installed family; the old RZM compiler cannot qualify JOIN. Fresh
 capture/native/JAR qualification is pending; the CURRENT roster records
 the demonstrated scope.
 
+The captured `Word#` local-join slice is analogous: one original
+24-probe unsigned source with a jumped-to same-method join over
+`plusWord#`/`minusWord#`/`eqWord#` and machine64 wrap. Its focused
+build targets are `native-word-join-check-build` and
+`native-word-join-route-check-build`; its original-source acceptance
+target is `native-word-join-pipeline-check`, under the same existing
+controller setup. It needs a newly built installed family; the old
+RZM compiler cannot qualify WordJoin, and the installed IntJoin
+compiler does not qualify it either. Fresh capture, unsigned native
+observations, and the two JAR launches are pending; the CURRENT roster
+records the demonstrated scope.
+
 The stronger parked-input regression is `packaged-stdin-data-wakeup-check`.
 Inside the admitted one-heavy controller, it uses the existing
 `GHC_JVM_WAKEUP_COMPILER=native`, `GHC_JVM_WAKEUP_INSTALL_HOME`,
