@@ -790,6 +790,51 @@ class Cgrun014RetainedInputTest(_RetainedInputControls, unittest.TestCase):
     payload_bytes = b'"-42.0 -42.0\\n"\n'
 
 
+class Cgrun015CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun015'
+    oracle = inputs.ORACLE.with_name('cgrun015.stdout')
+    oracle_sha256 = '559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd'
+    payload_bytes = b'A'
+
+    def test_exact_a_has_no_newline_and_reads_at_most_two_bytes(self):
+        self.assertTrue(self.bound(self.discovery))
+        for payload in (b'', b'B', b'A\n', b'A\0', b'Aextra'):
+            self.payload = payload
+            self.assertFalse(self.bound(self.discovery))
+        self.assertEqual(self.read_sizes, [2] * 6)
+
+    def test_source_path_cannot_supply_golden_input_provenance(self):
+        source_role = self.staged.with_suffix('.hs')
+        self.node(source_role, stat.S_IFLNK | 0o777)
+        self.resolved[source_role] = self.oracle
+        self.assertFalse(self.bound(source_role))
+        self.resolved[self.staged] = self.oracle.with_suffix('.hs')
+        self.assertFalse(self.bound(self.staged))
+        self.assertEqual(self.read_sizes, [])
+
+    def test_adjacent_case_and_previous_golden_pairs_stay_distinct(self):
+        for row in (Cgrun013CaptureInputsTest, Cgrun014CaptureInputsTest):
+            self.assertFalse(self.bound(self.discovery, oracle=row.oracle,
+                                        sha=row.oracle_sha256))
+            self.assertFalse(self.bound(self.discovery, sha=row.oracle_sha256))
+        foreign = self.oracle.with_name('cgrun016.stdout')
+        self.assertFalse(self.bound(self.discovery.with_name(foreign.name),
+                                    oracle=foreign))
+        self.assertEqual(self.read_sizes, [])
+
+
+class Cgrun015RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun015'
+    oracle = inputs.ORACLE.with_name('cgrun015.stdout')
+    oracle_sha256 = '559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd'
+    payload_bytes = b'A'
+
+    def test_source_counterpart_is_not_retained_golden_provenance(self):
+        self.resolved[self.discovery] = self.oracle.with_suffix('.hs')
+        self.assertFalse(self.retained())
+        self.assertEqual(self.read_sizes, [])
+
+
 class QuotedGoldenBoundaryControls(_MemoryFiles, unittest.TestCase):
     work_prefix = 'official-cases-codeGen'
     directory_alias = 'cases'

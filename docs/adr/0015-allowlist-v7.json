@@ -393,7 +393,7 @@
       "test": "jvm/rts/test/ghcjvm/rts/MonotonicClockCheck.java (monotonic/elapsed predicates, rollover, cross-thread epoch, errno canary, seam) plus jvm/compiler/test/ghcjvm/compiler/ClockAdmissionCheck.java (Ok admit+lower+link, Result + 9 mutation refusals, data-label gate fixture); packaged Haskell clock e2e PASS 2026-10-16 (test_packaged_haskell_clock.py: native O0/O1 + JVM O1 3/3 43.6s, JVM O0 1/1 40.9s; exact 9B/empty/0; scope in clock fixture README; no TM startup claim)",
       "test_note": "elapsed predicates only, never absolute origins (upstream T23687 is the independent clock oracle); args [VOID token], results [WORD64]; strict-next refusals reported honestly",
       "version_added": 6,
-      "carried": true,
+      "carried": false,
       "errno_mapping": "DeviceErrno-neutral by behavioral canary: System.nanoTime is a host intrinsic call, so neutrality is proven, not assumed (MonotonicClockCheck plants a sentinel, reads the clock, asserts the cell unchanged, restores prior). Emitted calls access neither DeviceErrno nor FdWrite.errno."
     },
     {
@@ -409,7 +409,7 @@
       "java_behaviour": "Write one canonical signed C char promoted to C int through putchar; return the full C int result (a successful -1 char returns 255, EOF stays -1). Synchronous, no park, no fiber interaction; confined per-call errno capture. Input outside [-128,127] refuses before any downcall and preserves the DeviceErrno cell; successful calls preserve it under the established target policy; only EOF records the captured errno. Stream lifetime is owned by libc: never exposes a FILE*, never closes a stream, never changes buffering. Selection is a one-way transition after PosixFdOps native-profile selection.",
       "jstg_label": "putchar",
       "jstg_label_status": "pinned (ADR 0015 version 7)",
-      "test": "jvm/rts/test/ghcjvm/rts/LibcStdioCheck.java (pure-profile refusals, native 00/80/ff/7f bytes, fflush(NULL) result, EBADF EOF with buffered drain, errno preservation) plus jvm/compiler/test/ghcjvm/compiler/FFIAdmissionCheck.java stdioPutchar (Ok admit+lower+link to LibcStdioOps.putchar (IJ)I, Result plus 8 mutation refusals over conv/safety/target/function/label/arity/reps, independent fixtures); upstream cgrun015 stays the oracle/acceptance (ordinary capture Main.jstg.json aaeaf4e8); JVM putchar execution and packaged e2e owed",
+      "test": "jvm/rts/test/ghcjvm/rts/LibcStdioCheck.java (pure-profile refusals, native 00/80/ff/7f bytes, fflush(NULL) result, EBADF EOF with buffered drain, errno preservation) plus jvm/compiler/test/ghcjvm/compiler/FFIAdmissionCheck.java stdioPutchar (Ok admit+lower+link to LibcStdioOps.putchar (J)I, Result plus 8 mutation refusals over conv/safety/target/function/label/arity/reps, independent fixtures); upstream cgrun015 stays the oracle/acceptance (ordinary capture Main.jstg.json aaeaf4e8); JVM putchar execution and packaged e2e owed",
       "test_note": "Lease-scoped checks only in this batch (UNRUN until Root/Luna actuals); args [INT8, VOID token], results [INT32]; cgrun015 goldens independent and unchanged",
       "version_added": 7,
       "carried": false,

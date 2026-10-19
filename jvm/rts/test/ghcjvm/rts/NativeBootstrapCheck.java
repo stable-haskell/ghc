@@ -20,8 +20,8 @@ import java.util.List;
  * (every lane unbound, {@link NativeBootstrap#isNativeSelected} false);
  * phase 1b asserts the explicit signal pair's pure default and its loud
  * refusal without {@code -Dghcjvm.posi.lib}; phase 2 performs the one
- * ordered four-lane selection; phase 3 asserts every lane bound, the
- * preselected AND true, a reselect no-op, and that the four-lane selection
+ * ordered five-lane selection; phase 3 asserts every lane bound, the
+ * preselected AND true, a reselect no-op, and that the five-lane selection
  * left the signal lanes pure (explicit-pair separation). With-lib signal
  * selection is covered by {@code PosixSignalNativeCheck}, not here.
  */
@@ -43,6 +43,7 @@ public final class NativeBootstrapCheck {
   public static void main(String[] argv) {
     // Phase 1: pure default in a fresh JVM — nothing selected yet.
     check("phase1.fd-pure", !PosixFdOps.isNativeProfile(), "already native");
+    check("phase1.stdio-pure", !LibcStdioOps.isNativeProfile(), "already native");
     check("phase1.term-pure", !PosixTermOps.isNativeProfile(), "already native");
     check("phase1.iconv-pure", !IconvOps.isNativeProfile(), "already native");
     check("phase1.math-pure", !NativeMath.isNativeProfile(), "already native");
@@ -83,14 +84,15 @@ public final class NativeBootstrapCheck {
 
     // Phase 3: every lane bound, preselected AND true, reselect a no-op.
     check("phase3.fd-native", PosixFdOps.isNativeProfile(), "not selected");
+    check("phase3.stdio-native", LibcStdioOps.isNativeProfile(), "not selected");
     check("phase3.term-native", PosixTermOps.isNativeProfile(), "not selected");
     check("phase3.iconv-native", IconvOps.isNativeProfile(), "not selected");
     check("phase3.math-native", NativeMath.isNativeProfile(), "not selected");
     check("phase3.preselected", NativeBootstrap.isNativeSelected(), "AND is false");
-    check("phase3.signal-still-pure", !PosixSignalOps.isNativeProfile(), "four-lane bound signal");
-    check("phase3.drain-still-pure", !SignalIngressDrain.isNativeProfile(), "four-lane bound drain");
+    check("phase3.signal-still-pure", !PosixSignalOps.isNativeProfile(), "five-lane bound signal");
+    check("phase3.drain-still-pure", !SignalIngressDrain.isNativeProfile(), "five-lane bound drain");
     check("phase3.signal-preselected-still-false", !NativeBootstrap.isSignalSelected(),
-        "four-lane selected signal");
+        "five-lane selected signal");
     try {
       NativeBootstrap.selectNative();
       check("phase3.reselect-idempotent", NativeBootstrap.isNativeSelected(),

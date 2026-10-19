@@ -560,7 +560,7 @@ public final class FFIAdmissionCheck {
         "stdio-putchar ok lowers to LibcStdioOps.putchar",
         blob.contains("ghcjvm/rts/LibcStdioOps")
             && blob.contains("putchar")
-            && blob.contains("(IJ)I"),
+            && blob.contains("(J)I"),
         "missing runtime target/descriptor");
     Object entry = new Linker(jar).link("PutcharStdioOk", "entry", 1, List.of("int8"), List.of("lifted"));
     check("stdio-putchar ok links", entry != null, "entry is null");

@@ -52,7 +52,7 @@ package ghcjvm.rts;
  * defeat pure-profile refusal.
  *
  * <p>Signal selection is an EXPLICIT second pair ({@link #selectSignalNative},
- * {@link #isSignalSelected}), not a fifth/sixth lane of {@link #selectNative}:
+ * {@link #isSignalSelected}), not a sixth/seventh lane of {@link #selectNative}:
  * {@link PosixSignalOps} selection needs {@code -Dghcjvm.posi.lib=<absolute
  * libposixsignal path>} (the just-built C library), a prerequisite the five
  * libc/libm lanes do not share; folding it in would break the five-lane

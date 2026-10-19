@@ -588,7 +588,7 @@ ALLOWLIST_V6_PIN = (
 ALLOWLIST_V7_PATH = ROOT / "docs/adr/0015-allowlist-v7.json"
 # 2026-10-20: Goal 0029 (putchar-row v7 admission). Recomputed, never copied.
 ALLOWLIST_V7_PIN = (
-    "d0f4bb8bbf8e331e9e957f730209e8a8c9114645863ca16d0aeac7de29beafb6"
+    "9ea58ff46edf6fa19ce7e780de7a4b95163b06610e723e2682d58bece810ce7e"
 )
 
 
