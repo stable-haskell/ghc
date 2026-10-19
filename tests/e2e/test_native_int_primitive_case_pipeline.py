@@ -15,6 +15,11 @@ they do not prove admission. Trusted controllers stay outside the sandbox;
 both compiler sites use the existing exactly-once boundary, guests their own
 sandbox. No worker selector, cached program, source rewrite or output normalizer.
 
+Optional GHC_JVM_TEST_COMPILER_TIMINGS=1 requests existing --timings only for
+the installed compilation. It records a diagnostic qualification mode; default
+compiler flags and native-GHC/runtime oracle bytes stay unchanged. Any other
+explicit value refuses before children. This marker is not lease admission.
+
 Pure fake archives below test evidence refusal, never classfile validity,
 capture or execution. Haskell/native/frontend/JVM acceptance remains UNRUN until
 the new family is integrated, rebuilt, installed and admitted by the controller.
@@ -70,6 +75,20 @@ class OriginalCase:
 
 
 CASE = OriginalCase()
+
+
+def _compiler_timings(environment):
+    name = "GHC_JVM_TEST_COMPILER_TIMINGS"
+    if name not in environment:
+        return False
+    if environment[name] != "1":
+        raise ValueError(f"{name} must be absent or exactly 1")
+    return True
+
+
+def _installed_compile_argv(cli, jar, timings):
+    return [str(cli), "+RTS", "-M384m", "-RTS", "-O1",
+            *(["--timings"] if timings else []), "Main.hs", "-o", str(jar)]
 
 
 def _reference(value):
@@ -316,6 +335,7 @@ def _check_receipt(test, case, jar, source):
                 "case": case.label, **entry}
 
 def _run_case(test, case):
+    compiler_timings = _compiler_timings(os.environ)
     fixture = ROOT / case.fixture
     source = _fixture_source(test, case)  # Missing source fails before the lease.
     label = case.label
@@ -366,11 +386,13 @@ def _run_case(test, case):
     copied = work["copy"] / f"{label}-{uuid.uuid4().hex}.jar"
     commands = {
         "native_compile": [str(PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)],
-        "installed_compile": [str(cli), "+RTS", "-M384m", "-RTS", "-O1", "Main.hs", "-o", str(jar)],
+        "installed_compile": _installed_compile_argv(cli, jar, compiler_timings),
         "native_run": [str(native_bin), "+RTS", "-M384m", "-RTS"],
         "java_run": [str(java), "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
     }
     (log / "inputs.json").write_text(json.dumps({"files": bindings, "commands": commands,
+        "compiler_timings": compiler_timings,
+        "qualification_mode": "diagnostic-explicit-compiler-timings" if compiler_timings else "default-compiler-output",
         "corpus_count": CORPUS_COUNT, "selected_count": 1, "case": case.label, "observations": PROBE_COUNT, "GHCRTS": "absent",
         "native_compile_cwd": str(work["native"]), "native_run_context": "observed in native-run.command.txt",
         "native_heap_MiB": 384, "java_heap_GiB": 1, "cpu_seconds": 60}, sort_keys=True, indent=2) + "\n")
@@ -425,6 +447,8 @@ def _run_case(test, case):
     test.assertEqual(assets, [])
     _assert_file_bindings(test, bindings)
     (log / "attribution.json").write_text(json.dumps({"source_sha256": _sha(source),
+        "compiler_timings": compiler_timings,
+        "qualification_mode": "diagnostic-explicit-compiler-timings" if compiler_timings else "default-compiler-output",
         "native_stdout_sha256": _sha(native.stdout), "jar_stdout_sha256": [_sha(out) for out in outputs],
         "jar_sha256": jar_hash, "selected_count": 1, "corpus_count": CORPUS_COUNT,
         "native_observations": PROBE_COUNT, "copied_launches": len(outputs), "gate": "native-plan-v1", "selected": attribution}, sort_keys=True, indent=2) + "\n")
@@ -435,6 +459,48 @@ class NativeIntPrimitiveCasePipeline(unittest.TestCase):
     """One original program; never a cached-program or worker-selector test."""
     def test_choose(self):
         _run_case(self, CASE)
+
+
+class CompilerTimingsChecks(unittest.TestCase):
+    def test_default_and_explicit_diagnostic_commands(self):
+        default = ["/bound/compiler", "+RTS", "-M384m", "-RTS", "-O1", "Main.hs", "-o", "/owned/program.jar"]
+        self.assertFalse(_compiler_timings({}))
+        self.assertEqual(_installed_compile_argv(default[0], default[-1], False), default)
+        self.assertTrue(_compiler_timings({"GHC_JVM_TEST_COMPILER_TIMINGS": "1"}))
+        diagnostic = _installed_compile_argv(default[0], default[-1], True)
+        self.assertEqual(diagnostic, default[:5] + ["--timings"] + default[5:])
+        self.assertEqual(diagnostic.count("--timings"), 1)
+
+    def test_malformed_modes_refuse_before_fixture_lease_or_children(self):
+        for value in ("", "0", "true", "01", " 1", "1\n", "--timings", None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                _compiler_timings({"GHC_JVM_TEST_COMPILER_TIMINGS": value})
+        with mock.patch.dict(os.environ, {"GHC_JVM_TEST_COMPILER_TIMINGS": "invalid"}), \
+                mock.patch(__name__ + "._fixture_source") as fixture, \
+                mock.patch.object(plan_mvp, "need_leased") as leased, \
+                mock.patch.object(demo, "run_child") as child:
+            with self.assertRaises(ValueError):
+                _run_case(self, CASE)
+            fixture.assert_not_called()
+            leased.assert_not_called()
+            child.assert_not_called()
+
+    def test_mode_is_recorded_and_native_compile_stays_original(self):
+        source = Path(__file__).read_text()
+        tree = ast.parse(source)
+        runtime = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_run_case")
+        command_dict = next(node.value for node in runtime.body if isinstance(node, ast.Assign)
+                            and any(isinstance(target, ast.Name) and target.id == "commands" for target in node.targets))
+        commands = {key.value: value for key, value in zip(command_dict.keys, command_dict.values)}
+        native = commands["native_compile"]
+        self.assertIsInstance(native, ast.List)
+        self.assertEqual([node.value for node in native.elts if isinstance(node, ast.Constant)],
+                         ["+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o"])
+        self.assertEqual(ast.get_source_segment(source, commands["installed_compile"]),
+                         "_installed_compile_argv(cli, jar, compiler_timings)")
+        segment = ast.get_source_segment(source, runtime)
+        self.assertEqual(segment.count('"compiler_timings": compiler_timings'), 2)
+        self.assertEqual(segment.count('"qualification_mode": "diagnostic-explicit-compiler-timings"'), 2)
 
 
 def _literal(value):
