@@ -632,5 +632,70 @@ class Cgrun006RetainedInputTest(_RetainedInputControls, unittest.TestCase):
     payload_bytes = b'13\n'
 
 
+class Cgrun008CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun008'
+    oracle = inputs.ORACLE.with_name('cgrun008.stdout')
+    oracle_sha256 = 'a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164'
+    payload_bytes = b'12\n'
+
+
+class Cgrun008RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun008'
+    oracle = inputs.ORACLE.with_name('cgrun008.stdout')
+    oracle_sha256 = 'a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164'
+    payload_bytes = b'12\n'
+
+
+class Cgrun009CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun009'
+    oracle = inputs.ORACLE.with_name('cgrun009.stdout')
+    oracle_sha256 = 'f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06'
+    payload_bytes = b'5\n'
+
+
+class Cgrun009RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun009'
+    oracle = inputs.ORACLE.with_name('cgrun009.stdout')
+    oracle_sha256 = 'f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06'
+    payload_bytes = b'5\n'
+
+
+class Cgrun010CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun010'
+    oracle = inputs.ORACLE.with_name('cgrun010.stdout')
+    oracle_sha256 = '10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58'
+    payload_bytes = b'7\n'
+
+
+class Cgrun010RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun010'
+    oracle = inputs.ORACLE.with_name('cgrun010.stdout')
+    oracle_sha256 = '10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58'
+    payload_bytes = b'7\n'
+
+
+class NextBatchCrossPairControls(_MemoryFiles, unittest.TestCase):
+    case = 'cgrun008'
+    work_prefix = 'official-cases-codeGen'
+    directory_alias = 'cases'
+    oracle = inputs.ORACLE.with_name('cgrun008.stdout')
+    oracle_sha256 = 'a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164'
+    payload_bytes = b'12\n'
+
+    def test_new_batch_oracle_hash_role_cross_products_refuse_before_read(self):
+        rows = (Cgrun008CaptureInputsTest, Cgrun009CaptureInputsTest,
+                Cgrun010CaptureInputsTest)
+        for role in rows:
+            path = self.discovery.with_name(role.case + '.stdout')
+            for oracle in rows:
+                for sha in rows:
+                    if role is oracle and oracle is sha:
+                        continue
+                    with self.subTest(role=role.case, oracle=oracle.case, sha=sha.case):
+                        self.assertFalse(self.bound(path, oracle=oracle.oracle,
+                                                    sha=sha.oracle_sha256))
+        self.assertEqual(self.read_sizes, [])
+
+
 if __name__ == '__main__':
     unittest.main()

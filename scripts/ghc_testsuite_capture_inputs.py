@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Recognize four pinned upstream golden inputs, never captured outputs.
+"""Recognize seven pinned upstream golden inputs, never captured outputs.
 
 The macOS cgrun003/004 normal-way recipes discover a symlinked source directory;
 pinned testlib then symlinks its inputs into the owned test directory. The
-retained multi-case runner uses its separate closed layout for cgrun005/006.
+retained multi-case runner uses its separate closed layout for cgrun005/006
+and cgrun008/009/010.
 Only each case's two roles resolving to its exact immutable oracle qualify.
 Copies, other tests and run.stdout/run.stderr remain subject to the caller's
 unchanged strict output checks. This predicate neither reads nor filters output.
@@ -30,12 +31,21 @@ CGRUN005_ORACLE_BYTES = 7
 CGRUN006_ORACLE = ORACLE.with_name('cgrun006.stdout')
 CGRUN006_ORACLE_SHA256 = '1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17'
 CGRUN006_ORACLE_BYTES = 3
+CGRUN008_ORACLE = ORACLE.with_name('cgrun008.stdout')
+CGRUN008_ORACLE_SHA256 = 'a1fb50e6c86fae1679ef3351296fd6713411a08cf8dd1790a4fd05fae8688164'
+CGRUN008_ORACLE_BYTES = 3
+CGRUN009_ORACLE = ORACLE.with_name('cgrun009.stdout')
+CGRUN009_ORACLE_SHA256 = 'f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06'
+CGRUN009_ORACLE_BYTES = 2
+CGRUN010_ORACLE = ORACLE.with_name('cgrun010.stdout')
+CGRUN010_ORACLE_SHA256 = '10159baf262b43a92d95db59dae1f72c645127301661e0a3ce4e38b295a97c58'
+CGRUN010_ORACLE_BYTES = 2
 
 
 def _role(parts: tuple[str, ...], case: str) -> bool:
     if case in ('cgrun003', 'cgrun004'):
         prefix, directory = 'official-' + case, 'codeGen'
-    elif case in ('cgrun005', 'cgrun006'):
+    elif case in ('cgrun005', 'cgrun006', 'cgrun008', 'cgrun009', 'cgrun010'):
         prefix, directory = 'official-cases-codeGen', 'cases'
     else:
         return False
@@ -55,7 +65,7 @@ def _snapshot(info: os.stat_result) -> tuple[int, ...]:
 
 def is_bound_expected_input(path: Path, owned_tmp: Path, oracle: Path,
                             expected_sha256: str) -> bool:
-    """True only for the two roles of an exactly bound cgrun003–006 input.
+    """True only for exact roles of a bound cgrun003–006 or cgrun008–010 input.
 
     False means *not excluded*: the caller must still apply its normal raw
     capture validation and accounting. This is a classification observation,
@@ -70,6 +80,12 @@ def is_bound_expected_input(path: Path, owned_tmp: Path, oracle: Path,
         case, expected_bytes = 'cgrun005', CGRUN005_ORACLE_BYTES
     elif oracle == CGRUN006_ORACLE and expected_sha256 == CGRUN006_ORACLE_SHA256:
         case, expected_bytes = 'cgrun006', CGRUN006_ORACLE_BYTES
+    elif oracle == CGRUN008_ORACLE and expected_sha256 == CGRUN008_ORACLE_SHA256:
+        case, expected_bytes = 'cgrun008', CGRUN008_ORACLE_BYTES
+    elif oracle == CGRUN009_ORACLE and expected_sha256 == CGRUN009_ORACLE_SHA256:
+        case, expected_bytes = 'cgrun009', CGRUN009_ORACLE_BYTES
+    elif oracle == CGRUN010_ORACLE and expected_sha256 == CGRUN010_ORACLE_SHA256:
+        case, expected_bytes = 'cgrun010', CGRUN010_ORACLE_BYTES
     else:
         return False
     if not path.is_absolute() or not owned_tmp.is_absolute() or '..' in path.parts:
@@ -110,10 +126,10 @@ def is_bound_expected_input(path: Path, owned_tmp: Path, oracle: Path,
 def is_bound_retained_expected_input(path: Path, retained_tmp: Path,
                                      original_tmp: Path, oracle: Path,
                                      expected_sha256: str) -> bool:
-    """Identify exact cgrun005/006 input-link provenance after owned cleanup.
+    """Identify exact closed multi-case input-link provenance after owned cleanup.
 
     This is NOT an output-cap exclusion: the caller must still account for
-    the preserved symlink payload. The live classifier above is unchanged.
+    the preserved symlink payload. Live classification remains separate.
     Only the closed staged role may point back to its removed original
     discovery path; the retained discovery alias must independently prove
     the exact pinned oracle. This observation never follows a dangling link
@@ -123,6 +139,12 @@ def is_bound_retained_expected_input(path: Path, retained_tmp: Path,
         case = 'cgrun005'
     elif oracle == CGRUN006_ORACLE and expected_sha256 == CGRUN006_ORACLE_SHA256:
         case = 'cgrun006'
+    elif oracle == CGRUN008_ORACLE and expected_sha256 == CGRUN008_ORACLE_SHA256:
+        case = 'cgrun008'
+    elif oracle == CGRUN009_ORACLE and expected_sha256 == CGRUN009_ORACLE_SHA256:
+        case = 'cgrun009'
+    elif oracle == CGRUN010_ORACLE and expected_sha256 == CGRUN010_ORACLE_SHA256:
+        case = 'cgrun010'
     else:
         return False
     if any(not q.is_absolute() or '..' in q.parts
