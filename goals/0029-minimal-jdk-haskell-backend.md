@@ -799,6 +799,44 @@ deadline, and sequence delta, completes changed-delta review plus the
 automatic attempt. If the original window expires before freeze and
 admission, DO NOT reset it; report the continuation unrun.
 
+Reschedule revision (one unused continuation, not a new attempt): the
+original 600s window has EXPIRED with the manual continuation UNRUN —
+its READY.GO=false candidate correctly refused launch at
+remaining-work <= 25s with no GHC/native process, no admission, and no
+lease, so there is NO second actual failure or second build to report.
+Reschedule ONLY that unused continuation into ONE additional 480s wall
+window that begins ONLY at new fresh dynamic admission AFTER packet
+freeze and review, with the 90s reserve INSIDE the 480s. This is an
+EXPLICIT additional wall allowance, not a claim the old deadline moved:
+the old 600s window and its outcome stay immutable. The cumulative
+compile ceiling is STILL 420s with 63.141215083s charged, so at most
+356.858785s of further compile remain (the actual job is also bounded
+by the new work time). CPU60/RSS4GiB/24proc/32MiB-physical-logs-
+CUMULATIVE-old+new/120s-no-output, full 2s+1s cleanup with
+unknown-STOP, host hardcaps, one-heavy, and check-binary runtime
+30s-wall/CPU60/heap-384MiB-N1 all stay unchanged. NO actual build
+attempt beyond the ONE unused manual continuation, no further
+automatic retry; all Int/Word/Hello/4-transfers stay CLOSED/RED. Same
+11 modules/179814B, same source/flags/tool host 9.8; exactly the 20
+complete .o + .hi of the 10 finished deps (Main EXCLUDED — the
+sequential GHC pass finished them before Main started) may carry as
+hash+mtime preimages while the original objects never mutate, GHC
+decides recompilation, and no cache benefit or pass is claimed. The
+passed host-version 9.8.4 check may carry its bound
+stdout/tool/package/source/terminal without replay. No Route/Auto/CLI/
+capture/oracle/JAR/fetch, no full-Goal29 completion or primop counts.
+Root prepares a new owned root with minimal return to standard bounded
+admission 480 instead of 600; full source/code/profiles normalize
+unchanged except deadline calc/data plus the ALREADY-reviewed immutable
+logs cumulative and the mutable cache-map clear. Root completes
+changed-delta bindings before GO plus fresh actual
+ownership/host/swap/disk/FREE-CAS. No more deadline pressure from
+preparation consuming the window: the 480s begin AFTER all review.
+Root owns the avoidable error frankly: the copied 60s RZM subphase was
+narrower than the existing 420s ceiling, and control
+preparation/review then consumed the remaining original time — the
+initial 63s RED and the manual UNRUN are recorded separately.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
