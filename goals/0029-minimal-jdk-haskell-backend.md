@@ -887,6 +887,26 @@ user-goal functional Hello stays OUTSTANDING; the host-compiler helper
 are intaken with 0 primop names and are not qualified by this 11-file
 build.
 
+Scheduling carry-over (one unused allowance, not a new attempt): the
+bgey runtime candidate stayed GO=false with no admission, job, or
+lease, and the original 03:14:59 work cutoff EXPIRED — it is UNRUN,
+not another failed runtime, and the old deadlines are NOT extended.
+Carry the SAME unused run-only allowance from the paragraph above
+into ONE new 480-second wall window that begins ONLY on fresh
+admission after complete prepared-input review, with the same 90s
+cleanup reserve INSIDE the 480s. Same runtime30/CPU60/heap384MiB-N1/
+RSS4GiB/24proc/cumulative-32MiB-old+new-logs/nooutput120/full-2s+1s-
+census/unknown-STOP/host-hardcaps/single-heavy; ZERO build/version
+attempts; carry the exact 386a7d7a binary and receipt; same ONLY two
+literal GMP/libffi reads already approved; exact 868 oracle with
+final empty-err-0. Preserve the original first-60s RED, the qualified
+16.342s build, the dyld RED, and both old-window unrun preparations
+separately. This schedules an unused allowance: no additional runtime
+count and no automatic retry, and no old allowance reopens. Any
+actual failure STOPS. Same accepted guards and complete changed-delta
+review apply, with no broad rereview, approval packet, new goal, or
+framework.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
