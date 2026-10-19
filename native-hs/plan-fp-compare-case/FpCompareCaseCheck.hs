@@ -140,19 +140,19 @@ physicalCode lane predicate =
   ++ [OLabel "case_join" [0,1,2,4,6]
      ,OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
   where
-    trueBranch pred = pred `elem` [FpLess, FpLessEq, FpEqual]
-    cmpCode lane pred =
-      let cmp = case (lane, pred) of
+    trueBranch selectedPredicate = selectedPredicate `elem` [FpLess, FpLessEq, FpEqual]
+    cmpCode selectedLane selectedPredicate =
+      let cmp = case (selectedLane, selectedPredicate) of
             (FpFloat, FpGreater) -> OFCmpL
             (FpDouble, FpGreater) -> ODCmpL
             (FpFloat, FpGreaterEq) -> OFCmpL
             (FpDouble, FpGreaterEq) -> ODCmpL
             (FpFloat, _) -> OFCmpG
             (FpDouble, _) -> ODCmpG
-          reloadCompare = case lane of
+          reloadCompare = case selectedLane of
             FpFloat -> [OLLoad 2, OL2I, OIntBitsToFloat, OLLoad 4, OL2I, OIntBitsToFloat, cmp]
             FpDouble -> [OLLoad 2, OLongBitsToDouble, OLLoad 4, OLongBitsToDouble, cmp]
-          branches = case pred of
+          branches = case selectedPredicate of
             FpLess -> [cmp, OIflt "case_true"]
             FpLessEq -> [cmp, OIflt "case_true"] ++ reloadCompare ++ [OIfeq "case_true"]
             FpGreater -> [cmp, OIflt "case_false"] ++ reloadCompare ++ [OIfeq "case_false"]
