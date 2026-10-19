@@ -370,11 +370,8 @@ public final class Pruner {
       List<String> names = new ArrayList<>();
       Enumeration<? extends ZipEntry> entries = archive.entries();
       while (entries.hasMoreElements()) {
+        requireEntryBudget(names.size(), caps);
         names.add(entries.nextElement().getName());
-      }
-      if (names.size() > caps.maxEntries) {
-        throw new PruneError(
-            "program JAR exceeds " + caps.maxEntries + " archive entries");
       }
       if (new HashSet<>(names).size() != names.size()) {
         throw new PruneError("program JAR has duplicate ZIP entry names");
@@ -405,10 +402,23 @@ public final class Pruner {
         if (info.isDirectory()) {
           payload = new byte[0];
         } else {
+          // Bounded read against the tighter of the per-entry cap and the
+          // remaining total budget, plus one probe byte: declared sizes are
+          // never trusted, so actual bytes are metered as they stream. The
+          // probe detects a spill past an exactly-consumed budget while the
+          // allocation never passes budget+1. Fully unbounded profiles keep
+          // the old behavior exactly.
+          long remaining = caps.maxTotalBytes - totalUncompressed;
+          long budget = Math.min(caps.maxPayloadBytes, remaining);
+          long probe = budget == Long.MAX_VALUE ? budget : budget + 1;
           try (InputStream in = archive.getInputStream(info)) {
-            payload = readFully(in, caps.maxPayloadBytes, info.getName());
+            payload = readFully(in, probe, info.getName());
           } catch (ZipException e) {
             throw new PruneError("corrupt ZIP payload: " + info.getName(), e);
+          }
+          if (payload.length > budget) {
+            throw new PruneError(
+                "program JAR payload exceeds bounded profile: " + info.getName());
           }
           totalUncompressed = addCapped(
               totalUncompressed, payload.length, caps.maxTotalBytes, info.getName());
@@ -559,6 +569,19 @@ public final class Pruner {
       throw new PruneError(what + " exceeds bounded allocation profile");
     }
     return total + addend;
+  }
+
+  /**
+   * Archive-entry budget enforced DURING enumeration, before the (size+1)-th
+   * name is collected: the over-cap entry is refused instead of accumulating
+   * every name first. Unbounded profiles never fire (an int size is always
+   * below {@code Integer.MAX_VALUE}).
+   */
+  static void requireEntryBudget(int size, ArchiveCaps caps) {
+    if (size >= caps.maxEntries) {
+      throw new PruneError(
+          "program JAR exceeds " + caps.maxEntries + " archive entries");
+    }
   }
 
   /**

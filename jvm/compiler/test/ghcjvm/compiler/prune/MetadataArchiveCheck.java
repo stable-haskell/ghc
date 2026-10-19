@@ -32,6 +32,15 @@ import java.util.zip.ZipOutputStream;
  * the mandatory production Linker postvalidation downstream must refuse
  * it. Success-path stdout/stderr emptiness and copied-JAR launches
  * belong to acceptance, not to these legs.
+ *
+ * <p>Correction legs pin the four review findings: guaranteed atomic
+ * create-if-absent publication (post-preparation winner, dangling alias,
+ * staged-JAR winner), the entry budget enforced during enumeration
+ * (unit boundaries plus a 65537-entry JAR), the bounded read metering
+ * actual bytes against the remaining budget under lied central-directory
+ * sizes (10 and 0, per-entry and total, with an unbounded control), exact
+ * UTF-8/rendered pre-measurement against the real encoder and renderer,
+ * and the export-path 4096/4097 link-count boundary.
  */
 public final class MetadataArchiveCheck {
   private MetadataArchiveCheck() {}
@@ -108,6 +117,12 @@ public final class MetadataArchiveCheck {
     runLeg("byte guards", MetadataArchiveCheck::byteGuards);
     runLeg("depth pre-scan", MetadataArchiveCheck::depthPreScan);
     runLeg("link-count cap", MetadataArchiveCheck::linkCountCap);
+    runLeg("publish no-clobber", MetadataArchiveCheck::publishNoClobber);
+    runLeg("staged winner refuses", MetadataArchiveCheck::stagedWinnerRefuses);
+    runLeg("entry budget during enumeration", MetadataArchiveCheck::entryBudgetDuringEnumeration);
+    runLeg("bounded read actual bytes", MetadataArchiveCheck::boundedReadActualBytes);
+    runLeg("size premeasurement", MetadataArchiveCheck::sizePremeasurement);
+    runLeg("export link-count boundary", MetadataArchiveCheck::exportLinkCountBoundary);
     return FAILURES.size();
   }
 
@@ -676,5 +691,363 @@ public final class MetadataArchiveCheck {
         + "\"program_sha256\":\"" + sha + "\",\"version\":1}";
     check("4097 links refuse", runApply(dir, source, sha, plan, "capped.jar") == 1, "");
     check("4097 links write nothing", !Files.exists(dir.resolve("capped.jar")), "");
+  }
+
+  private static void publishNoClobber() throws Exception {
+    Path dir = scratch("ghcjvm-archive-publish-");
+    // Direct primitive: the first publication wins with exact bytes and the
+    // staging name is unlinked.
+    Path stage = dir.resolve("stage.tmp");
+    Files.write(stage, "winner".getBytes(StandardCharsets.UTF_8));
+    Path dst = dir.resolve("out.json");
+    MetadataArchive.publishFresh(stage, dst, "test");
+    check("publish creates destination",
+        "winner".equals(Files.readString(dst)), Files.readString(dst));
+    check("publish unlinks staging", !Files.exists(stage), "");
+    // A second publication onto the winner refuses; winner bytes unchanged.
+    Path stage2 = dir.resolve("stage2.tmp");
+    Files.write(stage2, "loser".getBytes(StandardCharsets.UTF_8));
+    boolean refused = false;
+    try {
+      MetadataArchive.publishFresh(stage2, dst, "test");
+    } catch (PruneError e) {
+      refused = true;
+    }
+    check("second publish refuses", refused, "");
+    check("winner bytes unchanged",
+        "winner".equals(Files.readString(dst)), Files.readString(dst));
+    Files.deleteIfExists(stage2);
+    // Winner created after fresh-output preparation but before commit (the
+    // exact TOCTOU window the old atomic-move publication lost): writeFresh
+    // must refuse, leave the winner intact, and clean its own staging.
+    Path dst2 = dir.resolve("out2.json");
+    MetadataArchive.freshOutput(dst2, "test");
+    Files.writeString(dst2, "racer");
+    boolean raceRefused = false;
+    try {
+      MetadataArchive.writeFresh("late".getBytes(StandardCharsets.UTF_8), dst2, "test");
+    } catch (PruneError e) {
+      raceRefused = true;
+    }
+    check("post-preparation winner refuses", raceRefused, "");
+    check("racer bytes unchanged",
+        "racer".equals(Files.readString(dst2)), Files.readString(dst2));
+    try (var listed = Files.list(dir)) {
+      check("refusal cleans staging",
+          listed.map(p -> p.getFileName().toString()).sorted().toList()
+              .equals(List.of("out.json", "out2.json")),
+          "");
+    }
+    // A dangling output alias refuses at preparation: nothing is ever
+    // published through a symlink.
+    Path dangling = dir.resolve("dangling.json");
+    Files.createSymbolicLink(dangling, Path.of("nowhere.json"));
+    boolean danglingRefused = false;
+    try {
+      MetadataArchive.freshOutput(dangling, "test");
+    } catch (PruneError e) {
+      danglingRefused = true;
+    }
+    check("dangling output alias refuses", danglingRefused, "");
+  }
+
+  private static void stagedWinnerRefuses() throws Exception {
+    // End-to-end staged-JAR winner: the second apply onto a published
+    // staged JAR refuses with the winner byte-identical.
+    Path dir = scratch("ghcjvm-archive-stagedwinner-");
+    Path source = writeFixture(dir, "program.jar", ENTRY_JSON);
+    String sha = sha256Hex(Files.readAllBytes(source));
+    Map<String, String> metadata =
+        planMetadata(true, false, false, false, false, false, false);
+    String plan = planJson(sha, metadata, "2", "5", "4", "2", "2", false, false, false);
+    check("first stage exits 0", runApply(dir, source, sha, plan, "staged.jar") == 0, "");
+    byte[] winner = Files.readAllBytes(dir.resolve("staged.jar"));
+    check("second stage refuses", runApply(dir, source, sha, plan, "staged.jar") == 1, "");
+    check("staged winner unchanged",
+        java.util.Arrays.equals(winner, Files.readAllBytes(dir.resolve("staged.jar"))), "");
+  }
+
+  private static void entryBudgetDuringEnumeration() throws Exception {
+    Pruner.ArchiveCaps tiny = new Pruner.ArchiveCaps(2, Long.MAX_VALUE, Long.MAX_VALUE);
+    boolean belowOk = true;
+    try {
+      Pruner.requireEntryBudget(0, tiny);
+      Pruner.requireEntryBudget(1, tiny);
+    } catch (PruneError e) {
+      belowOk = false;
+    }
+    check("budget below cap passes", belowOk, "");
+    boolean atCapRefused = false;
+    try {
+      Pruner.requireEntryBudget(2, tiny);
+    } catch (PruneError e) {
+      atCapRefused = true;
+    }
+    check("budget at cap refuses before collecting", atCapRefused, "");
+    boolean unboundedOk = true;
+    try {
+      Pruner.requireEntryBudget(Integer.MAX_VALUE - 1, Pruner.UNBOUNDED);
+    } catch (PruneError e) {
+      unboundedOk = false;
+    }
+    check("unbounded budget never fires", unboundedOk, "");
+    // Integration: the 65537th entry refuses DURING enumeration instead of
+    // after accumulating every name.
+    Path dir = scratch("ghcjvm-archive-entrybudget-");
+    Path jar = dir.resolve("many.jar");
+    try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(jar))) {
+      for (int i = 0; i < 65537; i++) {
+        writeEntry(out, "e" + i, new byte[0], ZipEntry.STORED);
+      }
+    }
+    boolean manyRefused = false;
+    String message = "";
+    try {
+      Pruner.readProgram(Files.readAllBytes(jar), MetadataArchive.ARCHIVE_CAPS);
+    } catch (PruneError e) {
+      manyRefused = true;
+      message = e.getMessage();
+    }
+    check("65537 entries refuse", manyRefused, message);
+    check("refusal names the entry cap", message.contains("65536"), message);
+  }
+
+  private static int zipU16(byte[] raw, int at) {
+    return (raw[at] & 0xFF) | ((raw[at + 1] & 0xFF) << 8);
+  }
+
+  private static long zipU32(byte[] raw, int at) {
+    return ((long) zipU16(raw, at)) | ((long) zipU16(raw, at + 2) << 16);
+  }
+
+  /**
+   * Rewrite one central-directory uncompressed-size field: the declared
+   * size lies while the local data, CRC, and actual bytes stay intact, so
+   * declared sizes are never trusted by the bounded read.
+   */
+  private static byte[] withPatchedSize(byte[] jar, String target, long fakeSize) {
+    int eocd = -1;
+    for (int i = jar.length - 22; i >= 0 && i >= jar.length - 22 - 65557; i--) {
+      if (jar[i] == 0x50 && jar[i + 1] == 0x4b && jar[i + 2] == 0x05 && jar[i + 3] == 0x06) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd < 0) {
+      throw new PruneError("no end-of-central-directory");
+    }
+    int count = zipU16(jar, eocd + 10);
+    int central = (int) zipU32(jar, eocd + 16);
+    byte[] out = jar.clone();
+    int p = central;
+    for (int i = 0; i < count; i++) {
+      if (!(out[p] == 0x50 && out[p + 1] == 0x4b && out[p + 2] == 0x01 && out[p + 3] == 0x02)) {
+        throw new PruneError("bad central header");
+      }
+      int nameLen = zipU16(out, p + 28);
+      int extraLen = zipU16(out, p + 30);
+      int commentLen = zipU16(out, p + 32);
+      String name = new String(out, p + 46, nameLen, StandardCharsets.UTF_8);
+      if (name.equals(target)) {
+        out[p + 24] = (byte) fakeSize;
+        out[p + 25] = (byte) (fakeSize >>> 8);
+        out[p + 26] = (byte) (fakeSize >>> 16);
+        out[p + 27] = (byte) (fakeSize >>> 24);
+        return out;
+      }
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+    throw new PruneError("entry not found: " + target);
+  }
+
+  private static void boundedReadActualBytes() throws Exception {
+    Path dir = scratch("ghcjvm-archive-boundedread-");
+    // Big DEFLATED native payload: 20000 real bytes (the inflater ignores
+    // the central-directory size, so a patched declaration exercises the
+    // actual-bytes-vs-remaining path).
+    byte[] big = new byte[20000];
+    for (int i = 0; i < big.length; i++) {
+      big[i] = (byte) ('a' + (i % 26));
+    }
+    Path jar = dir.resolve("program.jar");
+    try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(jar))) {
+      writeEntry(out, Pruner.ENTRY_PATH,
+          ENTRY_JSON.getBytes(StandardCharsets.UTF_8), ZipEntry.DEFLATED);
+      writeEntry(out, "hs/main/Main.class",
+          MAIN_CLASS_PAYLOAD.getBytes(StandardCharsets.UTF_8), ZipEntry.STORED);
+      writeEntry(out, "hs/main/Main.link.json",
+          MAIN_LINK_JSON.getBytes(StandardCharsets.UTF_8), ZipEntry.DEFLATED);
+      writeEntry(out, "hs/other/Other.link.json",
+          OTHER_LINK_JSON.getBytes(StandardCharsets.UTF_8), ZipEntry.DEFLATED);
+      writeEntry(out, "NATIVE/native.json", big, ZipEntry.DEFLATED);
+    }
+    byte[] honest = Files.readAllBytes(jar);
+    long prefix = ENTRY_JSON.getBytes(StandardCharsets.UTF_8).length
+        + MAIN_CLASS_PAYLOAD.getBytes(StandardCharsets.UTF_8).length
+        + MAIN_LINK_JSON.getBytes(StandardCharsets.UTF_8).length
+        + OTHER_LINK_JSON.getBytes(StandardCharsets.UTF_8).length;
+    for (long fakeSize : new long[] {10, 0}) {
+      byte[] lied = withPatchedSize(honest, "NATIVE/native.json", fakeSize);
+      try (ZipFile check = new ZipFile(
+          Files.write(dir.resolve("lied" + fakeSize + ".jar"), lied).toFile())) {
+        check("declared size lies: " + fakeSize,
+            check.getEntry("NATIVE/native.json").getSize() == fakeSize, "");
+      }
+      // Remaining budget covers the honest prefix plus 50 bytes: the 20000
+      // actual bytes refuse, naming the understated entry.
+      Pruner.ArchiveCaps totalCaps = new Pruner.ArchiveCaps(
+          Integer.MAX_VALUE, Long.MAX_VALUE, prefix + 50);
+      String totalMessage = refuseMessage(lied, totalCaps);
+      check("understated size refuses against remaining: " + fakeSize,
+          totalMessage.contains("NATIVE/native.json")
+              && totalMessage.contains("bounded profile"),
+          totalMessage);
+      // Per-entry budget above every honest payload: the declared 10/0
+      // passes the early check, then the streaming read refuses on the
+      // 20000 actual bytes, naming the understated entry.
+      long maxHonest = Math.max(
+          ENTRY_JSON.getBytes(StandardCharsets.UTF_8).length,
+          Math.max(MAIN_CLASS_PAYLOAD.getBytes(StandardCharsets.UTF_8).length,
+              Math.max(MAIN_LINK_JSON.getBytes(StandardCharsets.UTF_8).length,
+                  OTHER_LINK_JSON.getBytes(StandardCharsets.UTF_8).length)));
+      Pruner.ArchiveCaps entryCaps = new Pruner.ArchiveCaps(
+          Integer.MAX_VALUE, maxHonest + 50, Long.MAX_VALUE);
+      String entryMessage = refuseMessage(lied, entryCaps);
+      check("understated size refuses against per-entry budget: " + fakeSize,
+          entryMessage.contains("NATIVE/native.json")
+              && entryMessage.contains("bounded profile"),
+          entryMessage);
+      // Control: the same lied JAR under UNBOUNDED reads fully (CRC intact)
+      // and then refuses on the size mismatch, proving the fixture is
+      // otherwise valid.
+      String unboundedMessage = refuseMessage(lied, Pruner.UNBOUNDED);
+      check("unbounded detects the size lie: " + fakeSize,
+          unboundedMessage.contains("NATIVE/native.json")
+              && unboundedMessage.contains("corrupt ZIP payload"),
+          unboundedMessage);
+    }
+    // Small profiles against the honest standard fixture: the honestly
+    // declared entry.json refuses against a 32-byte per-entry cap and
+    // against a 60-byte total budget.
+    Path std = writeFixture(dir, "std.jar", ENTRY_JSON);
+    byte[] stdBytes = Files.readAllBytes(std);
+    String perEntryMessage = refuseMessage(stdBytes,
+        new Pruner.ArchiveCaps(Integer.MAX_VALUE, 32, Long.MAX_VALUE));
+    check("honest payload refuses small per-entry cap",
+        perEntryMessage.contains(Pruner.ENTRY_PATH), perEntryMessage);
+    String totalMessage = refuseMessage(stdBytes,
+        new Pruner.ArchiveCaps(Integer.MAX_VALUE, Long.MAX_VALUE, 60));
+    check("honest payload refuses small total budget",
+        totalMessage.contains(Pruner.ENTRY_PATH), totalMessage);
+  }
+
+  private static String refuseMessage(byte[] jar, Pruner.ArchiveCaps caps) {
+    try {
+      Pruner.readProgram(jar, caps);
+    } catch (PruneError e) {
+      return e.getMessage();
+    } catch (Exception e) {
+      return "unexpected: " + e;
+    }
+    return "accepted";
+  }
+
+  private static String printable(String s) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c >= 0x20 && c < 0x7F) {
+        sb.append(c);
+      } else {
+        sb.append(String.format("\\u%04x", (int) c));
+      }
+    }
+    return sb.toString();
+  }
+
+  private static void sizePremeasurement() {
+    // utf8Length is exact for every code-point class, measured against the
+    // real encoder, so the check itself cannot drift from the product.
+    for (String s : new String[] {"abc", "é", "€", "𝄞", "\ud800", "\udc00", "a\ud800b\udc00c𝄞€é"}) {
+      long predicted = MetadataArchive.utf8Length(s);
+      long actual = s.getBytes(StandardCharsets.UTF_8).length;
+      check("utf8Length exact: " + printable(s), predicted == actual,
+          predicted + " vs " + actual);
+    }
+    // escapedUtf8Size is exact against the real renderer (plus 2 quotes).
+    for (String s : new String[] {"abc", "a\"b\\c", "a\nb\tc", "€𝄞", "\u007f", "\u0000", ""}) {
+      long predicted =
+          2 + MetadataArchive.escapedUtf8Size(s.getBytes(StandardCharsets.UTF_8));
+      long actual =
+          CanonicalJson.render(s).getBytes(StandardCharsets.UTF_8).length;
+      check("escapedUtf8Size exact: " + printable(s), predicted == actual,
+          predicted + " vs " + actual);
+    }
+    // Decoded-document, aggregate, and outer-output caps: exact acceptance
+    // with +1 refusal, using the factored cap helpers (no allocation).
+    check("decoded doc exact accepted",
+        acceptsBytes(MetadataArchive.DECODED_DOC_MAX, MetadataArchive.DECODED_DOC_MAX), "");
+    check("decoded doc +1 refuses",
+        refusesBytes(MetadataArchive.DECODED_DOC_MAX + 1, MetadataArchive.DECODED_DOC_MAX), "");
+    check("aggregate exact accepted",
+        Pruner.addCapped(MetadataArchive.DECODED_SUM_MAX - 1, 1,
+            MetadataArchive.DECODED_SUM_MAX, "s") == MetadataArchive.DECODED_SUM_MAX,
+        "");
+    check("aggregate +1 refuses",
+        refusesSum(MetadataArchive.DECODED_SUM_MAX, 1, MetadataArchive.DECODED_SUM_MAX), "");
+    check("outer output exact accepted",
+        acceptsBytes(MetadataArchive.TRANSPORT_FILE_MAX, MetadataArchive.TRANSPORT_FILE_MAX), "");
+    check("outer output +1 refuses",
+        refusesBytes(MetadataArchive.TRANSPORT_FILE_MAX + 1, MetadataArchive.TRANSPORT_FILE_MAX),
+        "");
+  }
+
+  private static boolean acceptsBytes(long size, long cap) {
+    try {
+      MetadataArchive.requireBytes(size, cap, "b");
+      return true;
+    } catch (PruneError e) {
+      return false;
+    }
+  }
+
+  private static boolean refusesBytes(long size, long cap) {
+    return !acceptsBytes(size, cap);
+  }
+
+  private static boolean refusesSum(long total, long addend, long cap) {
+    try {
+      Pruner.addCapped(total, addend, cap, "s");
+      return false;
+    } catch (PruneError e) {
+      return true;
+    }
+  }
+
+  private static void exportLinkCountBoundary() throws Exception {
+    // Export-path link count: exactly 4096 tiny links export, the 4097th
+    // refuses before any metadata string is collected.
+    for (int count : new int[] {4096, 4097}) {
+      Path dir = scratch("ghcjvm-archive-exportlinks-");
+      Path jar = dir.resolve("program.jar");
+      try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(jar))) {
+        writeEntry(out, Pruner.ENTRY_PATH,
+            ENTRY_JSON.getBytes(StandardCharsets.UTF_8), ZipEntry.DEFLATED);
+        for (int i = 0; i < count; i++) {
+          writeEntry(out, "hs/m" + i + ".link.json",
+              "{}".getBytes(StandardCharsets.UTF_8), ZipEntry.DEFLATED);
+        }
+      }
+      String sha = sha256Hex(Files.readAllBytes(jar));
+      Path out = dir.resolve("export.json");
+      int code = MetadataArchive.run(new String[] {"export", "--program", jar.toString(),
+          "--validated-sha256", sha, "--out", out.toString()});
+      if (count == 4096) {
+        check("4096 links export exits 0", code == 0, "code " + code);
+      } else {
+        check("4097 links export refuses", code == 1, "code " + code);
+        check("4097 links export writes nothing", !Files.exists(out), "");
+      }
+    }
   }
 }

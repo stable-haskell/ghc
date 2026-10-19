@@ -5,12 +5,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -229,9 +227,35 @@ public final class MetadataArchive {
   }
 
   /**
+   * Publish a staged temp file under its destination name with guaranteed
+   * atomic create-if-absent semantics: a same-directory hard link is
+   * created onto the staging inode, then the staging name is unlinked.
+   * {@code Files.move(..., ATOMIC_MOVE)} has no guaranteed refuse-if-present
+   * semantics (POSIX may overwrite a winner created after the fresh-output
+   * preparation), while {@code createLink} fails when the destination
+   * already exists, so a racy winner can never be clobbered. The temp file
+   * is deleted on any failure; a post-publish unlink failure is reported
+   * fail-closed (the destination is already valid).
+   */
+  static void publishFresh(Path temporary, Path dstAbs, String what) throws IOException {
+    try {
+      Files.createLink(dstAbs, temporary);
+    } catch (FileAlreadyExistsException e) {
+      throw new PruneError(what + " output already exists: " + dstAbs, e);
+    } catch (UnsupportedOperationException e) {
+      throw new PruneError(what + " output hard-link publication is not supported", e);
+    }
+    try {
+      Files.delete(temporary);
+    } catch (IOException e) {
+      throw new PruneError(what + " staging cleanup failed: " + temporary, e);
+    }
+  }
+
+  /**
    * Write bytes to a fresh path with no partial publication and no
-   * clobber: temp file in the same directory, atomic move without
-   * replace, temp deleted on any failure.
+   * clobber: temp file in the same directory, guaranteed atomic
+   * create-if-absent publication, temp deleted on any failure.
    */
   static void writeFresh(byte[] rendered, Path dstAbs, String what) throws IOException {
     Path stageDir = dstAbs.getParent() != null
@@ -241,13 +265,7 @@ public final class MetadataArchive {
         stageDir, "." + dstAbs.getFileName() + ".", ".tmp");
     try {
       Files.write(temporary, rendered);
-      try {
-        Files.move(temporary, dstAbs, StandardCopyOption.ATOMIC_MOVE);
-      } catch (AtomicMoveNotSupportedException e) {
-        throw new PruneError(what + " output move is not atomic", e);
-      } catch (FileAlreadyExistsException e) {
-        throw new PruneError(what + " output already exists: " + dstAbs, e);
-      }
+      publishFresh(temporary, dstAbs, what);
     } catch (IOException | RuntimeException e) {
       try {
         Files.deleteIfExists(temporary);
@@ -266,6 +284,58 @@ public final class MetadataArchive {
     if (size < 0 || size > cap) {
       throw new PruneError(what + " exceeds bounded profile");
     }
+  }
+
+  /**
+   * Exact {@code StandardCharsets.UTF_8} encoder output length of {@code s}
+   * without encoding: ASCII 1, below 0x800 2, other BMP 3, a surrogate pair
+   * 4, a lone surrogate 1 (the encoder's {@code '?'} replacement). Lets the
+   * 32 MiB document cap fire before the byte array is allocated.
+   */
+  static long utf8Length(String s) {
+    long n = 0;
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c < 0x80) {
+        n += 1;
+      } else if (c < 0x800) {
+        n += 2;
+      } else if (Character.isHighSurrogate(c)
+          && i + 1 < s.length()
+          && Character.isLowSurrogate(s.charAt(i + 1))) {
+        n += 4;
+        i++;
+      } else if (Character.isSurrogate(c)) {
+        n += 1;
+      } else {
+        n += 3;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Exact UTF-8 byte length of the canonical rendering of the JSON string
+   * whose valid-UTF-8 raw bytes are {@code raw}, without decoding or
+   * rendering: every byte travels (1), except {@code "} and {@code \} (2
+   * each) and C0 controls (6 each for the {@code \u00XX} escape). Multibyte
+   * sequences pass through byte-identical because canonical payloads are
+   * valid UTF-8 and the renderer emits non-ASCII units raw. Lets the
+   * 64 MiB export-document cap fire before the document is collected.
+   */
+  static long escapedUtf8Size(byte[] raw) {
+    long n = 0;
+    for (byte b : raw) {
+      int c = b & 0xFF;
+      if (c == '"' || c == '\\') {
+        n += 2;
+      } else if (c < 0x20) {
+        n += 6;
+      } else {
+        n += 1;
+      }
+    }
+    return n;
   }
 
   /**
@@ -340,7 +410,22 @@ public final class MetadataArchive {
     Map<String, Object> entryDoc = requireDoc(
         parseBounded(entryPayload, "export entry"), "export entry");
     Pruner.entryRoot(entryDoc);
-    List<Object> links = new ArrayList<>();
+    // Link count before collection: no list growth past the cap.
+    long linkCount = 0;
+    for (Pruner.Entry entry : parsed.order) {
+      if (!entry.directory && entry.name.endsWith(".link.json")) {
+        linkCount++;
+      }
+    }
+    requireBytes(linkCount, MAX_LINKS, "export document links");
+    // Decoded entry plus decoded link metadata share one overflow-safe
+    // 64 MiB budget, each document capped at 32 MiB first. Byte lengths
+    // equal decoded UTF-8 lengths, so every refusal below fires before any
+    // String is decoded or collected.
+    requireBytes(entryPayload.length, DECODED_DOC_MAX, "decoded export entry");
+    long decodedSum = entryPayload.length;
+    List<byte[]> linkPayloads = new ArrayList<>();
+    List<String> linkNames = new ArrayList<>();
     for (Pruner.Entry entry : parsed.order) {
       if (entry.directory || !entry.name.endsWith(".link.json")) {
         continue;
@@ -349,9 +434,50 @@ public final class MetadataArchive {
       if (payload == null) {
         throw new PruneError("export: missing payload for " + entry.name);
       }
+      requireBytes(payload.length, DECODED_DOC_MAX, "decoded export metadata for " + entry.name);
+      decodedSum = Pruner.addCapped(decodedSum, payload.length, DECODED_SUM_MAX,
+          "decoded export metadata");
+      linkPayloads.add(payload);
+      linkNames.add(entry.name);
+    }
+    // Predicted rendered size before rendering: the skeleton carries the
+    // same keys (hence the same order and punctuation) with empty strings
+    // and an empty link list; each "" (2 bytes) is replaced by its exact
+    // escaped UTF-8 size, and each link adds its object punctuation (25)
+    // plus one comma separator except the first. Path names are already
+    // resident as Strings, so their transient byte forms add no new
+    // allocation class. Exact for valid UTF-8 (the entry proof precedes
+    // this point; a malformed link payload fails closed at the assert
+    // after rendering, which also nets any counter drift).
+    Map<String, Object> skeleton = new LinkedHashMap<>();
+    skeleton.put("format", "ghc-jvm-metadata-prune-export");
+    skeleton.put("version", BigInteger.ONE);
+    skeleton.put("program_sha256", "");
+    skeleton.put("entry", "");
+    skeleton.put("links", List.of());
+    long skeletonSize =
+        CanonicalJson.render(skeleton).getBytes(StandardCharsets.UTF_8).length;
+    byte[] shaBytes = snap.sha256.getBytes(StandardCharsets.UTF_8);
+    long predicted = skeletonSize
+        + (escapedUtf8Size(shaBytes) - 2)
+        + (escapedUtf8Size(entryPayload) - 2);
+    for (int i = 0; i < linkPayloads.size(); i++) {
+      long linkSize = 25
+          + escapedUtf8Size(linkNames.get(i).getBytes(StandardCharsets.UTF_8))
+          + escapedUtf8Size(linkPayloads.get(i));
+      predicted = Pruner.addCapped(predicted, linkSize, TRANSPORT_FILE_MAX,
+          "export document");
+    }
+    if (!linkPayloads.isEmpty()) {
+      predicted = Pruner.addCapped(predicted, linkPayloads.size() - 1, TRANSPORT_FILE_MAX,
+          "export document");
+    }
+    requireBytes(predicted, TRANSPORT_FILE_MAX, "export document");
+    List<Object> links = new ArrayList<>(linkPayloads.size());
+    for (int i = 0; i < linkPayloads.size(); i++) {
       Map<String, Object> link = new LinkedHashMap<>();
-      link.put("path", entry.name);
-      link.put("metadata", new String(payload, StandardCharsets.UTF_8));
+      link.put("path", linkNames.get(i));
+      link.put("metadata", new String(linkPayloads.get(i), StandardCharsets.UTF_8));
       links.add(link);
     }
     Map<String, Object> doc = new LinkedHashMap<>();
@@ -361,6 +487,9 @@ public final class MetadataArchive {
     doc.put("entry", new String(entryPayload, StandardCharsets.UTF_8));
     doc.put("links", links);
     byte[] rendered = CanonicalJson.render(doc).getBytes(StandardCharsets.UTF_8);
+    if (rendered.length != predicted) {
+      throw new PruneError("export size prediction mismatch");
+    }
     requireBytes(rendered.length, TRANSPORT_FILE_MAX, "export document");
     writeFresh(rendered, freshOutput(out, "export"), "export");
   }
@@ -475,10 +604,18 @@ public final class MetadataArchive {
       if (!seenPaths.add(ps)) {
         throw new PruneError("plan links duplicate path " + ps);
       }
-      byte[] decoded = ms.getBytes(StandardCharsets.UTF_8);
-      requireBytes(decoded.length, DECODED_DOC_MAX, "decoded plan metadata for " + ps);
-      decodedSum = Pruner.addCapped(decodedSum, decoded.length, DECODED_SUM_MAX,
+      // Pre-measured UTF-8 length (exact for every code point, including
+      // surrogate pairs and lone surrogates) so the 32 MiB cap fires
+      // before the byte array is allocated; the assert fails closed on any
+      // encoder drift.
+      long measured = utf8Length(ms);
+      requireBytes(measured, DECODED_DOC_MAX, "decoded plan metadata for " + ps);
+      decodedSum = Pruner.addCapped(decodedSum, measured, DECODED_SUM_MAX,
           "decoded plan metadata");
+      byte[] decoded = ms.getBytes(StandardCharsets.UTF_8);
+      if (decoded.length != measured) {
+        throw new PruneError("UTF-8 length miscount for " + ps);
+      }
       planPaths.add(ps);
       links.add(new PlanLink(ps, decoded));
     }
@@ -639,13 +776,7 @@ public final class MetadataArchive {
     try {
       Pruner.writeJar(temporary, parsed.order, outputs, parsed.archiveComment);
       Pruner.verifyJar(temporary, parsed.order, outputs, parsed.archiveComment);
-      try {
-        Files.move(temporary, dstAbs, StandardCopyOption.ATOMIC_MOVE);
-      } catch (AtomicMoveNotSupportedException e) {
-        throw new PruneError("staged output move is not atomic", e);
-      } catch (FileAlreadyExistsException e) {
-        throw new PruneError("staged output already exists: " + dstAbs, e);
-      }
+      publishFresh(temporary, dstAbs, "staged");
     } catch (IOException | RuntimeException e) {
       try {
         Files.deleteIfExists(temporary);
