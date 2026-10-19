@@ -945,6 +945,37 @@ on record (not adopted): caller-side full-query elision supervised
 from the numeric census. Core ran the exact old helper, so nothing
 here claims new instrumentation repaired anything.
 
+Bounded operational-guard qualification cohort (named per the amendment
+above — the ONLY use of the changed guard; no generic retry permission):
+exactly ONE actual 5s-guard run of the SAME carried built 386a7d7a
+core-868 binary only (from the strict 9.8 build, 16.342s; NO
+build/version/oracle/capture/Route/CLI/JAR), with the same approved
+GMP/ffi literal reads, fresh owned root/outputs, and the new committed
+helper only. This tests the amended 5s full-query behavior; old
+local/Hello/Int/Word/transport REDs and exhausted allowances stay
+immutable/closed. Any failure STOPS with no automatic second. ONE 480s
+wall window begins ONLY after prepared-input review on fresh admission,
+with 90s cleanup INSIDE; core runtime30/CPU60/heap384MiB-N1/RSS4GiB/
+24proc/cumulative-old+new-32MiB-log/nooutput120/host-hardcaps/one-heavy.
+ONLY the full query opts into 5s on EACH explicit caller, with the 1s
+cleanup, full-complete-fresh-rows, unknown-STOP, ownership, frequency,
+no-cache, and no-retry semantics preserved; numeric default stays 2s.
+A mandatory real absolute cutoff bounds every call, never past the
+work cut; the terminal census uses the hard end with its cleanup
+reserve. The outer job hard deadline stays effective even under
+Popen/callback latency; per-row selected/effective cuts and the
+existing default-off phase timers are enabled for THIS cohort
+(metadata only, no host args). Admission itself gets a bounded fresh
+deadline; all ownership/leases/8-new-host-swap-samples/disk/FREE-CAS
+are refreshed, with no future-stability inference. Exact 868 PASS with
+final empty-err-0 is required; the old 231 PASS is not qualification.
+Nothing here establishes that 5s clears the true host stall — a new
+5s expiry remains a `TimeoutExpired` STOP. No memory/CPU/disk/process/
+log cap increase, no frequency elision, no unknown-ignore, no new
+framework. Root completes the changed-controller delta plus all
+source/tool/original-terminal/binary/profile bindings before GO and
+then owns the turn; the wall does not start until actual admission.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
