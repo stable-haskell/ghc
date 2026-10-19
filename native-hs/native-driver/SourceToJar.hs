@@ -126,6 +126,7 @@ module SourceToJar
   , writeBytesExclusive
   , digestSource
   , checkSourceStable
+  , exportMainJstg
   , Announcer
   , renderFailure
   , renderPrune
@@ -206,7 +207,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.FilePath ((</>), takeDirectory, takeFileName)
+import System.FilePath ((</>), isAbsolute, takeDirectory, takeFileName)
 import System.IO (hClose)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files (deviceID, fileID, getFileStatus, getSymbolicLinkStatus)
@@ -250,6 +251,7 @@ data JarRequest = JarRequest
   , jrOpt :: !String
   , jrFrontendChecks :: ![FrontendCheck]
   , jrPrune :: !Bool
+  , jrSaveMainJstg :: !(Maybe FilePath)
   }
 
 -- | Exactly which stage refused, with that stage's own evidence.
@@ -870,7 +872,14 @@ runStagesAutoWorker mode pack verifier timing _tools ann req stage = do
                                 validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
                               case extra of
                                 Left failure -> return (Left failure)
-                                Right () -> autoAfterDocs mode pack timing ann req resources java jstgFile got files programJar buildingJar recordFile srcPre
+                                Right () -> do
+                                  -- Bind the exact validated Main document
+                                  -- before emission; finish sites re-read
+                                  -- and compare before any export.
+                                  boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
+                                  case boundDoc of
+                                    Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
+                                    Right gotDoc -> autoAfterDocs mode pack timing ann req resources java jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre
 
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
@@ -882,8 +891,8 @@ runBoundPipeline (Just verifier) = \timing -> runPipelineTimedWithVerifier timin
 -- distinct owned staging paths (the compiler additionally rejects
 -- aliases before mutation); a record failure fails the compile stage
 -- and never reaches publication.
-autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
-autoAfterDocs mode pack timing ann req resources java jstgFile got files programJar buildingJar recordFile srcPre = do
+autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
+autoAfterDocs mode pack timing ann req resources java jstgFile docBound got files programJar buildingJar recordFile srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -917,19 +926,77 @@ autoAfterDocs mode pack timing ann req resources java jstgFile got files program
                     runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
                   case assembled of
                     Left why -> return (Left (JarAssemble why))
-                    Right () -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre
+                    Right () -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound
                 Right (Auto.ExistingAuto (Auto.RefuseAuto reason), _) ->
                   return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
                 Right (Auto.ExistingAuto (Auto.RecompileOne worker plan), decoded) ->
-                  recompileAuto pack timing req resources java jstgFile got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre
+                  recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre
                 Right (Auto.RecompilePair pair, decoded) ->
-                  recompileAuto pack timing req resources java jstgFile got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre
+                  recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre
+
+-- | DEFAULT-OFF diagnostic export of the exact validated Main document
+-- actually supplied to emission, plus an assembly-only receipt. Absent
+-- @jrSaveMainJstg@ this is a no-op and every stream is unchanged. When
+-- set, the directory must be absolute and fresh: 'createDirectory'
+-- refuses any preexisting object including a dangling symlink, and
+-- both files use exclusive creation with no overwrite. The bound
+-- document bytes are re-read and compared before anything is written,
+-- so a document changed after assembly refuses instead of exporting
+-- stale bytes. Digests go through the caller digest provider (no hash
+-- is computed in Haskell). The export runs before publication, so an
+-- export refusal preserves the prior output and a publication failure
+-- remains a failure. The receipt claims assembly ONLY.
+exportMainJstg :: JarRequest -> FilePath -> BS.ByteString -> FilePath -> String -> IO (Either JarFailure ())
+exportMainJstg req jstgFile bound buildingJar srcPre =
+  case jrSaveMainJstg req of
+    Nothing -> return (Right ())
+    Just dir
+      | not (isAbsolute dir) ->
+          return (Left (JarUsage ("--save-main-jstg needs an absolute fresh directory, got: " ++ dir)))
+      | otherwise -> case jrDigestProvider req of
+          -- Provider first: refuse before any filesystem touch so a
+          -- missing provider leaves no empty directory behind.
+          Nothing ->
+            return (Left (JarUsage "--save-main-jstg needs a digest provider; refusing"))
+          Just provider -> do
+            created <- try (createDirectory dir) :: IO (Either IOException ())
+            case created of
+              Left _ ->
+                return (Left (JarStage ("--save-main-jstg directory already exists or cannot be created: " ++ dir)))
+              Right () -> do
+                fresh <- readBoundedInput (jrMaxJstgBytes req) jstgFile
+                case fresh of
+                  Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
+                  Right got
+                    | rawBytes got /= bound ->
+                        return (Left (JarJSTG (JstgUnreadable jstgFile "Main document changed after assembly; refusing export")))
+                    | otherwise -> do
+                        saved <- writeBytesExclusive (dir </> "Main.jstg.json") bound
+                        case saved of
+                          Left why -> return (Left (JarStage why))
+                          Right () -> do
+                            jstgSha <- provider (dir </> "Main.jstg.json")
+                            case jstgSha of
+                              Left why -> return (Left (JarAuto ("Main document digest refused: " ++ why)))
+                              Right jsha -> do
+                                jarSha <- provider buildingJar
+                                case jarSha of
+                                  Left why -> return (Left (JarAuto ("assembled JAR digest refused: " ++ why)))
+                                  Right asha -> do
+                                    let receipt = Encoding.encodeUtf8 (Text.pack
+                                          ("{\"schema_version\":1,\"phase\":\"assembled\",\"source_sha256\":\"" ++ srcPre
+                                           ++ "\",\"jstg_sha256\":\"" ++ jsha
+                                           ++ "\",\"jar_sha256\":\"" ++ asha ++ "\"}\n"))
+                                    written <- writeBytesExclusive (dir </> "receipt.json") receipt
+                                    case written of
+                                      Left why -> return (Left (JarStage why))
+                                      Right () -> return (Right ())
 
 -- | Ordinary finish for the auto entry: size, source-stability
--- recheck, then atomic publish -- exactly the legacy product shape,
--- with no applied worker.
-finishOrdinaryAuto :: Timing -> JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
-finishOrdinaryAuto timing req got cc ac buildingJar srcPre = do
+-- recheck, diagnostic export, then atomic publish -- exactly the
+-- legacy product shape, with no applied worker.
+finishOrdinaryAuto :: Timing -> JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> String -> FilePath -> BS.ByteString -> IO (Either JarFailure (JarSuccess, Maybe applied))
+finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
@@ -938,13 +1005,17 @@ finishOrdinaryAuto timing req got cc ac buildingJar srcPre = do
       case stable of
         Left failure -> return (Left failure)
         Right () -> do
-          published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
-          case published of
-            Left why -> return (Left (JarPublish why))
-            Right () ->
-              return
-                (Right
-                  (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Nothing))
+          exported <- exportMainJstg req jstgFile docBound buildingJar srcPre
+          case exported of
+            Left failure -> return (Left failure)
+            Right () -> do
+              published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
+              case published of
+                Left why -> return (Left (JarPublish why))
+                Right () ->
+                  return
+                    (Right
+                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Nothing))
 
 -- | Entry module named in ExpectedBindings: the slice entry contract
 -- shared with 'entryDocFile' (this slice runs @Main.main@), never a
@@ -1086,8 +1157,8 @@ wantedOf ident =
 -- to ordinary output: a missing\/failing helper, a sidecar write
 -- failure, a recompile failure, a revalidation failure, an assembly
 -- failure, or a publish failure all end here.
-recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
-recompileAuto pack timing req resources java entryDoc got files programJar buildingJar recordFile decoded selected srcPre = do
+recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
+recompileAuto pack timing req resources java entryDoc docBound got files programJar buildingJar recordFile decoded selected srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -1132,14 +1203,18 @@ recompileAuto pack timing req resources java entryDoc got files programJar build
                               case stable of
                                 Left failure -> return (Left failure)
                                 Right () -> do
-                                  published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
-                                  case published of
-                                    Left why -> return (Left (JarPublish why))
-                                    Right () ->
-                                      return
-                                        (Right
-                                          (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac),
-                                            Just applied))
+                                  exported <- exportMainJstg req entryDoc docBound buildingJar srcPre
+                                  case exported of
+                                    Left failure -> return (Left failure)
+                                    Right () -> do
+                                      published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
+                                      case published of
+                                        Left why -> return (Left (JarPublish why))
+                                        Right () ->
+                                          return
+                                            (Right
+                                              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac),
+                                                Just applied))
 
 selectedApplied :: Auto.TargetRecord -> SelectedPlans -> Either String [AutoApplied]
 selectedApplied decoded (SelectedOne worker _) = do

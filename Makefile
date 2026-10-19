@@ -709,6 +709,14 @@ native-installed-cli-atomicity-check: ## Run the installed-CLI failed-build atom
 	  { echo "native-installed-cli-atomicity-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_basics.py -f -v NativeInstalledCliBasics.test_07_failed_fresh_build_no_partials NativeInstalledCliBasics.test_08_failed_rebuild_preserves_artifact
 
+.PHONY: compiled-simd-integer-smoke-check
+compiled-simd-integer-smoke-check: ## Run the compiled Int8X16 pack/add/unpack vs scalar-reference singleton inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "compiled-simd-integer-smoke-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_compiled_simd_integer_smoke.py CompiledSimdIntegerSmoke.test_pack_add_unpack -v
+
 .PHONY: official-smoke-check
 official-smoke-check: ## Run the one official pinned-GHC-harness cgrun003 case through the installed adapters inside an admitted controller
 	@set -eu; \
@@ -763,6 +771,25 @@ native-cli-verbosity-check-build: ## Build the native CLI parser/verbosity callb
 	  -main-is NativeCliVerbosityCheck native-hs/native-cli-verbosity/NativeCliVerbosityCheck.hs \
 	  native-hs/native-jar-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-verbosity-check"
+
+.PHONY: native-cli-save-jstg-check-build
+.NOTPARALLEL: native-cli-save-jstg-check-build
+native-cli-save-jstg-check-build: ## Build the native CLI --save-main-jstg parser/export-refusal regression with the existing CLI closure and caps; source checks only, no source-to-JAR acceptance
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/savejstg-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/savejstg-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/native-pipeline -inative-hs/driver-slice \
+	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate \
+	  -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
+	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
+	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/resource-digest-batch \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-save-jstg \
+	  -main-is NativeCliSaveJstgCheck native-hs/native-jar-cli/NativeCliSaveJstgCheck.hs \
+	  native-hs/native-jar-cli/JarMain.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-cli-save-jstg-check"
 
 .PHONY: native-cli-frontend-checks-check-build
 .NOTPARALLEL: native-cli-frontend-checks-check-build

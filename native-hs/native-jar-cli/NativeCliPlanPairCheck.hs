@@ -35,6 +35,7 @@ request opts = JarRequest (Just "/owned/install") Nothing (JStr "bound-schema-pl
   (Cli.coMaxJstgBytes opts) "/bound/supervisor" (Cli.coTimeoutSecs opts)
   (Cli.coCpuSecs opts) Cli.jarCaps source "/owned/output/program.jar"
   (Cli.coOpt opts) (Cli.coFrontendChecks opts) (Cli.coPrune opts)
+  (Cli.coSaveMainJstg opts)
 
 frontend :: Cli.JarCliOpts -> SupervisedRequest
 frontend opts = plFrontend (pipelineRequest (request opts) (installLayout "/owned/install")

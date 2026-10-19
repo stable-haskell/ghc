@@ -180,6 +180,7 @@ wrapperChecks owned = do
         , Jar.jrOpt = "invalid-opt"
         , Jar.jrPrune = False
         , Jar.jrFrontendChecks = []
+        , Jar.jrSaveMainJstg = Nothing
         }
   autoOld <- Jar.runSourceToJarAutoAnnouncedTimed noTiming ann Jar.AutoTools req
   autoNew <- Jar.runSourceToJarAutoAnnouncedTimedWithVerifier noTiming verifier ann Jar.AutoTools req

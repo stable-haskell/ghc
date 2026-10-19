@@ -49,6 +49,7 @@ request opts = JarRequest
   , jrOpt = Cli.coOpt opts
   , jrFrontendChecks = Cli.coFrontendChecks opts
   , jrPrune = Cli.coPrune opts
+  , jrSaveMainJstg = Cli.coSaveMainJstg opts
   }
 
 pipeline :: JarRequest -> PipelineRequest

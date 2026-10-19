@@ -714,6 +714,13 @@ no settled-state claim). `native-installed-hello-check` stays the
 user-facing evidence; normal installed use is still `compiler
 Main.hs` + `java -jar`, with no test-environment knowledge.
 The native `--timings` flag is default-off measurement tooling.
+The native `--save-main-jstg DIR` flag is default-off diagnostics:
+DIR must be absolute and fresh (any preexisting object refuses);
+it receives the exact validated `Main.jstg.json` supplied to
+emission plus a `receipt.json` attesting assembly only
+(`schema_version: 1`, actual source/JSTG/JAR hashes). Absent,
+behavior and streams are unchanged; `--prune` refuses the
+combination. Check with `native-cli-save-jstg-check-build`.
 Three maintained follow-on groups use the same caller admission:
 `native-installed-cli-recompile-args-check` (changed greeting,
 program args), `native-installed-cli-paths-modules-check` (local

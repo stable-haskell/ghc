@@ -116,6 +116,7 @@ data JarCliOpts = JarCliOpts
   , coQuiet :: !Bool
   , coFrontendChecks :: ![FrontendCheck]
   , coNativePlanPair :: !Bool
+  , coSaveMainJstg :: !(Maybe FilePath)
   } deriving (Eq, Show)
 
 -- | Fixed stage caps (1MiB each way), matching the prototype CLI
@@ -146,7 +147,8 @@ usage prog =
     ++ " [-dcore-lint] [-dstg-lint] [-dcmm-lint]"
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
-    ++ " [--native-plan-pair] [--timings] [--help] [--version]\n"
+    ++ " [--native-plan-pair] [--timings] [--save-main-jstg DIR]"
+    ++ " [--help] [--version]\n"
     ++ "  exactly one source file is required; OUT defaults to\n"
     ++ "  <Base>.jar beside the working directory; home, schema,\n"
     ++ "  supervisor, and sha256sum default to the installed layout\n"
@@ -155,7 +157,11 @@ usage prog =
     ++ "  --native-plan-pair is an experimental opt-in for two return-only methods; default off, incompatible with --prune.\n"
     ++ "  -v0 suppresses routine progress; diagnostics and explicit --timings remain.\n"
     ++ "  Lint options run pinned GHC checks; Cmm lint checks oracle-native Cmm, not JVM code.\n"
-    ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr."
+    ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr.\n"
+    ++ "  --save-main-jstg DIR is default-off diagnostics: DIR must be absolute and\\n"
+    ++ "  fresh (any preexisting object refuses); DIR/Main.jstg.json carries the\\n"
+    ++ "  exact validated Main document supplied to emission and DIR/receipt.json\\n"
+    ++ "  attests assembly only. Absent, behavior and streams are unchanged."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
 -- @-O0@\/@-O1@\/@-O2@, with the last exact level winning. The default
@@ -181,6 +187,7 @@ parseArgs argv = go argv emptyOpts
         , coQuiet = False
         , coFrontendChecks = []
         , coNativePlanPair = False
+        , coSaveMainJstg = Nothing
         }
     go :: [String] -> JarCliOpts -> Either String JarCliOpts
     go [] opts = finish opts
@@ -212,6 +219,8 @@ parseArgs argv = go argv emptyOpts
     go ("--prune" : rest) opts = go rest (opts {coPrune = True})
     go ("--native-plan-pair" : rest) opts = go rest (opts {coNativePlanPair = True})
     go ("--timings" : rest) opts = go rest (opts {coTimings = True})
+    go ("--save-main-jstg" : v : rest) opts = go rest (opts {coSaveMainJstg = Just v})
+    go ("--save-main-jstg" : []) _ = Left "missing value for --save-main-jstg"
     go (arg : rest) opts
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
       | null (coSource opts) = go rest (opts {coSource = arg})
@@ -220,6 +229,7 @@ parseArgs argv = go argv emptyOpts
     finish opts
       | null (coSource opts) = Left "missing source file"
       | coNativePlanPair opts && coPrune opts = Left "--native-plan-pair is incompatible with --prune"
+      | coPrune opts && coSaveMainJstg opts /= Nothing = Left "--save-main-jstg applies to the automatic entry; refusing with --prune"
       | otherwise = Right opts
 
 -- | Resolve the source spelling against the working directory (the
@@ -341,6 +351,7 @@ runJar opts = do
                   , jrOpt = coOpt opts
                   , jrFrontendChecks = coFrontendChecks opts
                   , jrPrune = coPrune opts
+                  , jrSaveMainJstg = coSaveMainJstg opts
                   }
           -- Real pruning candidate (UNQUALIFIED: no parity/publication
           -- acceptance yet, so no support claim): the pruned announced
