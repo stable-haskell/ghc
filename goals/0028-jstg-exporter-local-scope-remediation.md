@@ -2318,6 +2318,15 @@ and method identity from shared context/native naming; Java
 replays mechanically (no `m.alloc`, no JSTG lowering). Native
 oracle `0194bdef` (3 native PASS) preserved and carried.
 
+## CURRENT delta 2026-10-20 (Muse integration; routine BUILD, no new framework)
+
+- Implementation (Muse, isolated WT `jvm-ghc-muse-fp-compare-route-20261020`): FP compare extension 12 files integrated FF-only into LIVE tip `ab8c35001` (author-preserving cherry-picks `bd92851a→5ddbc4f7`; SHAs helper `bbdf3054`/check `b8639488`/route `c7e54521`/E2E `033a0b9d`; 4 pure controls PASS; Haskell/native/JVM UNRUN). Goal29 v1.11 non-tail frame seam contract FROZEN (source-only record; code UNRUN).
+- Integration (Muse, LIVE): FF-only from CLEAN `1ed70fc77`; W/index clean; no push.
+- Qualification: Root5272 old-scope CLOSED (600 cum 85.131662; unused 514.868338 not reused); Root43117 capture CLOSED (fresh DOC re-verified `05eb6b06`/8713B); new FP extension + frame seam UNQUALIFIED (official 015 + no-Python regression UNRUN; Root qualifies through current prefix while frames implement; ONE new current native CLI/Java assembled build after FP+frame batch, no per-slice builds).
+- Research: seam read-only review COMPLETE (Codegen.call:2773/returnBlock:3960, Fiber.reserve:328/reserveFailed:739, Dispatcher:76); Luna Shape matcher ACTIVE isolated (Root-dispatched; `plan-int-nontail-call/IntNonTailCallShape*.hs` Luna-only, not duplicated).
+- Queued: parent Haskell frame API (`plan-int-nontail-frame/`, v1.11) → then ≤3 disjoint consumer writers (Java adapter / Java boundary-test / Haskell E2E) iff capacity allows; withheld this turn (host load ~4.4/10, ~73MB free pages).
+- Completed: FP old `<,==` scope; non-tail capture; heavy ops CLOSED/FREE. Active writers 3/6 (Root coord + Muse + Luna). S1 PENDING/no GO; native-save420/prune CLOSED (not rerun).
+
 ## Fan-out complete: case + let + exec-route intaken and committed
 One owner, three concurrent isolated agents, no synthesis child.
 Case slice (50/50 pinned-verified) and let slice (24/24 pinned,
