@@ -290,6 +290,125 @@ Rebuilds each positive corpus program with the oracle `ghc` binary and compares
 its output with `oracle/0022/expected/`. `--write` records every output, and
 refuses before writing anything if any of them already exists.
 
+## Upstream GHC testsuite harness
+
+`nix develop -c make ghc-testsuite-adapter-check` runs the pure compiler/config,
+JAR-wrapper and entry controls. It launches no GHC, Java or official harness;
+these controls alone do not qualify compiled Haskell.
+
+The execution milestone is in
+[Goal 0029](goals/0029-minimal-jdk-haskell-backend.md#upstream-ghc-testsuite-harness-integration).
+The first direct official-harness invocation passed the unchanged
+`codeGen/should_run/cgrun003` using fresh source and the installed native
+compiler: stdout `42\n`, empty runtime stderr and exit 0, matching fresh
+native GHC. Upstream reported one normal-way pass and one `g1` skip.
+The 227 declarations in the initial planning pool are not qualified by this
+result. Auxiliary Git-history/uniques checks were skipped; no performance
+qualification is claimed. Goal 0017's broader campaign remains separate.
+
+The maintained entry is `scripts/ghc_testsuite_run.py`. Its Make target
+`ghc-testsuite-check` defaults to that one case, normal way and explicit
+`-O0`. The maintained entry/Make target passed the same one-case check: a
+fresh JVM compilation matched the exact-bound native oracle, with one normal
+pass and one `g1` skip. Two further fresh cases passed through this Make
+entry: `codeGen/should_run/cgrun007` printed `5\n`, and
+`primops/should_run/T21624` printed `True\n`. Both matched fresh native GHC,
+with empty compiler/runtime stderr and exit 0. Their exact common flags
+were `-O0 -v0 -dcore-lint -dstg-lint -dcmm-lint`; all flags, including
+the repeated default/common `-O0`, reached the compiler in order.
+The unchanged `codeGen/should_run/NonNativeSwitch` also passed normal way
+with its original per-test `-O2`, producing 47 stdout bytes, empty runtime
+stderr and exit 0. The observed compiler arguments retain the adapter's
+default `-O0` followed by the original `-O2`; the latter wins. Its fresh
+native oracle and two standalone JAR launches passed separately.
+These are four distinct cases over separately bound recipes, not a
+227-case pass rate. It reuses pinned upstream `runtests.py`, discovery, actions,
+ways, expected outputs and normalizers. Test flags reach the compiler or
+are explicitly refused; setup skips and unsupported requests are not passes.
+
+Run the target only as the single heavy job inside the existing admitted
+complete-tree resource controller, with these caller-bound inputs:
+
+- `GHC_JVM_TEST_COMPILER`: qualified installed native target compiler.
+- `GHC_JVM_TEST_COMPILER_PROFILE` and
+  `GHC_JVM_TEST_RUNTIME_PROFILE`: owned, bound compiler and guest sandbox
+  profiles outside the writable output directory.
+- `GHC_JVM_TEST_WORK_ROOT`: existing empty canonical private owned directory.
+- `GHC_JVM_NATIVE_PLAN_LEASED=1`: required selector, **not proof of admission**.
+
+The admitted job command is:
+
+```sh
+nix develop -c make ghc-testsuite-check
+```
+
+For one different test, set `GHC_JVM_TEST_DIRECTORY` to one of
+`codeGen/should_run` or `primops/should_run`, and `GHC_JVM_TEST_ONLY` to its
+exact upstream name in that admitted job. Both are passed as single quoted
+arguments and validated by the entry. Defaults remain `codeGen/should_run`
+and `cgrun003`; upstream expected results and flags remain unchanged.
+
+The outer controller must bind the installed tools/resources, helper/config/
+profile bytes and owned paths; refresh ownership, lease and host admission;
+deny network; and enforce the existing CPU60, 4GiB tree RSS, 24-process,
+32MiB log, 120-second no-output and 600-second total limits, including the
+90-second cleanup reserve. Profiles must cover the work root's
+`discovery`, `tmp` and `home`; compiler profiles need readable working
+directories. The trusted official controller stays outside the compiler and
+guest sandboxes. The adapter and wrapper sandbox their own children once.
+
+The entry creates only owned discovery/output directories, a copy of the
+upstream timeout tool with its pinned-Python shebang, and a request record.
+It retains raw outputs, JAR, summary and JUnit data for outer cleanup/retention;
+the request record is not an outcome. Relative discovery prevents the
+upstream temporary-output prefix from escaping. No native-oracle execution,
+supervisor, result normalization or outcome counter is added by this entry.
+
+For an explicitly different selection, use the same admitted controller and
+pinned Python, for example:
+
+```sh
+PINNED_PY -B scripts/ghc_testsuite_run.py --work-root ABS_EMPTY_OWNED \
+  --directory primops/should_run --only CmpInt16 --only CmpWord16
+```
+
+The selected source profile is pinned GHC 9.14/base 4.22, Java 25,
+macOS arm64/JVM64, JSTG 2.2-draft and RTS 0.4-draft. The recipe does not claim
+other ways, package databases, profiling, interpreter support or GHC's
+native lint/diagnostic recipe. Upstream Python is test tooling.
+
+The native CLI verbosity slice accepts exact `-v0` while preserving
+diagnostics and explicit `--timings`. Its 28 compiled controls and fresh
+default, quiet, timed-default and timed-quiet copied-JAR pairs passed,
+with syntax/identity/parser refusal checks and cleanup. These results are
+bound to the qualified installation; they are not broad compatibility. Under the admitted controller, its focused
+build target is `native-cli-verbosity-check-build`, and its maintained
+end-to-end selectors are `NativeCliVerbosity.test_auto_default`,
+`test_auto_quiet`, `test_auto_timed_default` and `test_auto_timed_quiet`
+in `tests/e2e/test_native_cli_verbosity.py`. Run only the required mode;
+unchanged accepted evidence need not be repeated. The upstream adapter's
+exact `-v0` and three lint flags were qualified by the two additional
+official cases above. Other requested flags still need their own
+supported implementation or an explicit refusal.
+
+The frontend-check slice forwards exact `-dcore-lint`, `-dstg-lint` and
+`-dcmm-lint` through the pinned producer. Its 42 compiled controls passed;
+fresh Hello with all three flags passed against a native oracle, including
+two standalone launches and a syntax-error refusal. Cmm lint checks GHC's native Cmm,
+not JVM lowering; the JSTG-only producer does not support Cmm lint.
+The focused build target is `native-cli-frontend-checks-check-build`.
+
+`native-cli-opt-level-check-build` builds the focused native `-O0`/`-O1`/`-O2`
+parser and frontend-argv controls with that same strict CLI closure. Its
+output is `.build/native-cli/bin/native-cli-opt-level-check`. The strict build,
+59 optimization controls, 28 verbosity controls and 42 frontend-check controls
+passed before installation. The original upstream `NonNativeSwitch`
+source-to-JAR check then passed against fresh native GHC `-O2`, followed by
+two copied standalone JAR launches. The official harness passed that same
+unchanged case through the maintained Make entry. These results do not
+establish general `-O2` program compatibility; exact bindings and the preserved
+outer-reporting correction are recorded in Goal 0028's CURRENT status.
+
 ## Native driver retirement gaps (provisional, bound results only)
 
 Accepted R stays exactly scoped and unchanged: the normal command
@@ -326,3 +445,264 @@ stale historical `42bc` provenance (retained while actual
 | No-Python denial | 4+2 PASS + audit (`170` only) | alias/Goal still gated |
 | Auto ONE/ZERO/MULTIPLE (combined 3/3) | product CLI `8e56` / compiler `da22` / prefix `656`: ONE 9-row receipt, ZERO exact Hello, MULTIPLE 1/1 | closed-NoPython proof still owed |
 | Goal29 whole backend | 9 plan lanes + checks wired, scoped family actuals | actuals beyond scoped families, closed proof |
+
+
+## Unary floating-point native-plan checks
+
+The separate unary source family handles the original direct `negateFloat#`
+and `negateDouble#` workers with the existing v1.1 LONG bit-operation gate.
+It preserves the explicit Haskell stack and word-bank transport. It does not
+extend ADR 0028's addition-only source envelope.
+
+After acquiring the existing single heavy-job lease and passing fresh resource
+admission, build and run the focused checks with the pinned environment:
+
+```sh
+nix develop -c make native-fp-negate-check-build native-fp-negate-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-negate-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-negate-route-check +RTS -N1 -M384m -RTS
+```
+
+These commands and the fresh-source native/JAR acceptance cases are currently
+**UNRUN** under the host resource hold. Synthetic routing and arithmetic checks
+do not prove the actual GHC worker shape or successful installed compilation.
+The committed original Float/Double fixtures cover signed zeros, subnormals,
+finite extremes, infinities and NaNs. Non-NaN results require exact bits; NaNs
+are compared by classification, without payload, sign or quieting claims.
+
+
+## Raw FP bitcast native-plan checks
+
+The four direct `Float#`/`Word32#` and `Double#`/`Word64#` bitcasts use
+the existing raw LONG carrier and v1.1 gate. They do not materialize a Java
+float/double or perform numeric conversion. Both 32-bit directions preserve
+the canonical low32 bits; both 64-bit directions preserve all64 bits.
+
+With the existing heavy-job lease and fresh resource admission:
+
+```sh
+nix develop -c make native-fp-bitcast-check-build native-fp-bitcast-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-bitcast-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-bitcast-route-check +RTS -N1 -M384m -RTS
+```
+
+All Haskell builds/checks, original-source captures and native/JAR cases are
+currently **UNRUN**. This family requires exact raw NaN bits, including sign,
+payload and signaling bits. Arithmetic's classification-only convention is
+not sufficient. The four original fixtures observe immediate raw inverse
+casts and unsigned word output; a mismatch remains a failure or unsupported
+result pending a decision. No broader FP or compiler compatibility follows.
+
+## Unary FP absolute-value native-plan checks
+
+The separate `fabsFloat#` / `fabsDouble#` source family uses existing v1.1
+LONG sign-clear masks. With the single heavy-job lease and fresh admission:
+
+```sh
+nix develop -c make native-fp-abs-check-build native-fp-abs-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-abs-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-abs-route-check +RTS -N1 -M384m -RTS
+```
+
+These builds/checks, fresh captures and native/JAR cases are **UNRUN**.
+Non-NaN magnitude bits must match exactly, including both zero signs becoming
++0. NaNs are observed by classification for arithmetic acceptance. This does
+not qualify raw fabs-to-bitcast NaN payload/sign/signaling compositions.
+The separate raw-bitcast family retains its exact-all-bits requirement.
+
+## FP subtraction native-plan checks
+
+The separate direct `minusFloat#` / `-##` family uses existing v1.4 operations.
+It flips the right raw LONG sign, then uses the established ordered FP-add
+conversions. Existing Add projectors and tests remain unchanged.
+
+With the single heavy-job lease and fresh resource admission:
+
+```sh
+nix develop -c make native-fp-subtract-check-build native-fp-subtract-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-subtract-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/fp-subtract-route-check +RTS -N1 -M384m -RTS
+```
+
+All builds/checks, captures and native/JAR cases are **UNRUN**. Fresh-source
+qualification requires exact non-NaN subtraction bits and NaN classification
+in these new fixtures. No raw NaN composition or FP-status claim follows;
+the separate raw-bitcast family still requires every raw bit to match.
+
+## Word byte-swap native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+```sh
+nix develop -c make native-word-byte-swap-check-build native-word-byte-swap-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-byte-swap-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-byte-swap-route-check +RTS -N1 -M384m -RTS
+```
+
+All builds/checks, fresh captures and native/JAR acceptance remain **UNRUN**.
+The direct byte-swap source family uses existing v1.2 LONG bit operations:
+25/37/61 operations for16/32/64 bits. The machine Word and Word64 cases
+require exact full64 results. Pinned GHC leaves upper result bits undefined
+for16/32; original narrow programs observe only low16/32 bits. Zero upper
+bits are the JVM target choice, not a full-word native compatibility claim.
+No post-run stdout normalization is used.
+
+## Narrow Word bit-reversal native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-bit-reverse-check-build native-word-bit-reverse-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-bit-reverse-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-bit-reverse-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Only original bitReverse8#/16# word-to-word source rows use existing v1.2
+LONG stages,47/59 ops,slots2/4. Original observers mask only defined low8/16
+bits before stdout; JVM zero upper bits are a separate target choice.
+32/64/full-word reversals remain outside this slice; no cap/ABI/gate changes.
+
+## Word population-count native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-pop-count-check-build native-word-pop-count-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-pop-count-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-pop-count-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Five original population-count rows use existing v1.2 LONG arithmetic and
+literal shifts:45 full-width/47 narrow-input ops. popCnt64# takes word64
+and returns word; all other rows take/return word. Every result bit is defined.
+Original programs print FULL counts without observer/output masks. SWAR uses
+actual modulo64 multiplication; this is feature lowering, not a measured speedup.
+
+## Word trailing-zero native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-ctz-check-build native-word-ctz-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-ctz-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-ctz-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Five original rows use existing v1.2 LONG arithmetic:53 full-width/55 narrow
+ops. ctz64# takes word64 and returns word; other rows take/return word.
+Zero LOW-N input, including high-only narrow inputs, returns N. The narrow
+mask follows (~x)&(x-1); all result bits are defined, with no observer mask.
+An independent oracle scans original low bits. No new ABI or performance claim.
+
+## Word8 leading-zero native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-clz8-check-build native-word-clz8-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-clz8-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-clz8-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Only original clz8#word->word is admitted:61 existing v1.2 ops/peak6 words.
+Low8 zero, including high-only input, returns8. Every result bit is defined;
+the original observer prints FULL Word. Final shifted-term-first addition
+keeps the declared stack bound. Wider assessed templates exceed64 ops;
+no wider impossibility, ABI change or performance claim is established.
+
+### Experimental two-method native plan candidate
+
+`--native-plan-pair` opts the installed native command into exactly two
+independent closed return-only workers in one entry document/class. It is
+accepted before or after the source and cannot be combined with `--prune`.
+No flag keeps the existing default route. This candidate does not migrate
+ordinary IO, closures or general control flow out of the Java backend.
+
+Build focused constructor, selector, parser and sidecar checks in one serial
+batch, under the existing resource controller:
+
+```sh
+nix develop -c make native-plan-collection-check-build native-plan-auto-check-build native-cli-plan-pair-check-build native-plan-pair-sidecar-check-build
+```
+
+The resulting sidecar check takes an absolute existing caller-owned output
+parent: `source-to-jar-pair-sidecar-check /owned/output-parent`.
+The Java decoder/replay/refusal target is
+`make compiler-plan-collection-check PAIR_CHECK_OUTPUT_PARENT=/owned/output-parent`.
+These component controls do not qualify a fresh Haskell program or prove
+general atomic-move behavior. The maintained original-program acceptance
+selector is `NativePlanCollectionPipeline.test_two_return_workers` in
+`tests/e2e/test_native_plan_collection_pipeline.py`, with the installed
+candidate command and the existing caller-bound sandbox/one-heavy lease.
+Run that original-source regression through the maintained Make driver inside
+the existing admitted controller, with `GHC_JVM_DEMO_CMD`,
+`GHC_JVM_TEST_COMPILER_PROFILE` and `GHC_JVM_NATIVE_PLAN_LEASED=1` bound by
+that controller:
+
+```sh
+nix develop -c make native-plan-collection-pipeline-check
+```
+
+These environment values select the already admitted run; setting them alone
+does not establish admission. The target refuses missing setup and adds a
+390-second wall bound.
+
+The original two-worker program passed on 2026-10-19: fresh pinned GHC
+compilation, 32 full signed arithmetic observations, both native-lowered
+methods in the same final class, and two copied-JAR launches with identical
+native/JVM stdout, empty runtime stderr and exit 0. Recorded entry and
+`runMainIO` reachability, process cleanup and extracted-asset cleanup passed.
+The demonstrated profile is pinned GHC source `2c2ebfa8`, JSTG `2.2-draft`,
+RTS `0.4-draft`, Java 25.0.3, macOS/aarch64 and the 64-bit native profile.
+Goal0028's CURRENT roster records the exact source/tool/artifact bindings.
+This is a focused two-method result; ordinary IO and general closure/control
+flow lowering still use the Java backend. The Make target uses the same
+qualified test selector; its wiring was checked without replaying unchanged
+compiled-program evidence.
+
+The unary primitive `Int#` case slice uses one original Haskell source with
+24 signed inputs, both literal alternatives and the default branch. It uses
+the existing v1 plan and automatic worker selection. Build its focused checks
+with `native-int-primitive-case-check-build` and
+`native-int-primitive-case-route-check-build`. Inside the existing admitted
+controller, with the same three environment selectors described above, run:
+
+```sh
+nix develop -c make native-int-primitive-case-pipeline-check
+```
+
+This target requires an installed candidate containing the new family. An
+older qualified compiler does not qualify this slice. Its fresh native-GHC,
+source-capture and copied-JAR acceptance results are still pending; Goal0028's
+CURRENT roster records their status and bindings.
+
+The corresponding full-width `Word#` case slice uses zero and `maxWord` tags
+with `maxWord` and high-bit return values. Its focused build targets are
+`native-word-primitive-case-check-build` and
+`native-word-primitive-case-route-check-build`; its original-source acceptance
+target is `native-word-primitive-case-pipeline-check`, under the same existing
+controller setup. It preserves unsigned source values and the existing signed
+LONG wire representation. Fresh capture/native/JAR qualification is pending;
+the CURRENT roster records the demonstrated scope.
+
+The stronger parked-input regression is `packaged-stdin-data-wakeup-check`.
+Inside the admitted one-heavy controller, it uses the existing
+`GHC_JVM_WAKEUP_COMPILER=native`, `GHC_JVM_WAKEUP_INSTALL_HOME`,
+`GHC_JVM_WAKEUP_NATIVE_GHC` and `GHC_JVM_WAKEUP_COMPILER_PROFILE` selectors,
+plus the same `GHC_JVM_NATIVE_PLAN_LEASED=1` admission marker. These values
+select an admitted run; they do not establish admission. Run:
+
+```sh
+nix develop -c make packaged-stdin-data-wakeup-check
+```
+
+The native oracle and copied JAR must observe the park marker with empty
+stdout, then print the exact wakeup result and exit successfully while stdin
+remains open. The controller closes stdin only after exit. This tests
+data-triggered wakeup before EOF; it does not assert byte consumption.
+The original protected wakeup test and Haskell source remain unchanged.
+Fresh native/compiler/JAR qualification of this stronger assertion is pending.

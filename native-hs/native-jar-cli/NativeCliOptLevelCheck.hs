@@ -1,0 +1,146 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Actual native CLI parser, library usage and frontend argv controls.
+-- Compile with JarMain.hs, the existing native-jar-build import/package
+-- closure and -main-is NativeCliOptLevelCheck in separate owned output dirs.
+-- This checker launches no compiler/frontend/JVM. Compilation/execution is
+-- UNRUN until leased; the old parser's O2 refusal remains historical evidence.
+module NativeCliOptLevelCheck (main) where
+
+import Control.Monad (forM_, unless)
+import Data.List (isInfixOf)
+import InstalledResources (installLayout)
+import Jstg.Json (JVal (..))
+import qualified Main as Cli
+import Pipeline (PipelineRequest (..))
+import ProcAdapter (SupervisedRequest (..))
+import SourceToJar (FrontendCheck (..), JarRequest (..), checkUsage, pipelineRequest)
+import SupervisedCapture (CaptureCaps (..))
+import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
+
+type Control = (String, Bool)
+
+source :: String
+source = "/owned/source/NonNativeSwitch.hs"
+
+levels :: [String]
+levels = ["-O0", "-O1", "-O2"]
+
+parsed :: [String] -> IO Cli.JarCliOpts
+parsed = either (ioError . userError) pure . Cli.parseArgs
+
+refused :: [String] -> Bool
+refused args = case Cli.parseArgs args of
+  Left _ -> True
+  Right _ -> False
+
+request :: Cli.JarCliOpts -> JarRequest
+request opts = JarRequest
+  { jrHome = Just "/owned/install"
+  , jrDigestProvider = Nothing
+  , jrSchema = JStr "bound-schema-placeholder"
+  , jrMaxJstgBytes = Cli.coMaxJstgBytes opts
+  , jrSupervisor = "/bound/supervisor"
+  , jrTimeoutSecs = Cli.coTimeoutSecs opts
+  , jrCpuSecs = Cli.coCpuSecs opts
+  , jrCaps = Cli.jarCaps
+  , jrSource = Cli.coSource opts
+  , jrOutput = "/owned/output/program.jar"
+  , jrOpt = Cli.coOpt opts
+  , jrFrontendChecks = Cli.coFrontendChecks opts
+  , jrPrune = Cli.coPrune opts
+  }
+
+pipeline :: JarRequest -> PipelineRequest
+pipeline req = pipelineRequest req (installLayout "/owned/install")
+  "/owned/jstg" "/owned/ghc" "/owned/jstg/Main.jstg.json"
+
+arguments :: JarRequest -> [String]
+arguments = srToolArgs . plFrontend . pipeline
+
+expectedArgs :: String -> [String] -> [String]
+expectedArgs level flags = ["--jstg-out", "/owned/jstg", level] ++ flags
+  ++ ["-no-link", "-outputdir", "/owned/ghc", "-i/owned/source", source]
+
+parserControls :: IO [Control]
+parserControls = do
+  defaults <- parsed [source]
+  optimized <- parsed ["-O2", source]
+  after <- parsed [source, "-O2"]
+  repeated <- parsed ["-O2", source, "-O2"]
+  let oldFlags = ["--home", "/owned/install", "--schema", "/bound/schema",
+        "--supervisor", "/bound/supervisor", "--sha256sum", "/bound/sha256sum",
+        "--timeout", "17", "--cpu", "9", "--max-jstg-bytes", "8192",
+        "--prune", "--timings", "-v0", "-dcore-lint", "-dstg-lint", "-dcmm-lint",
+        "-o", "/owned/output/result", source]
+  old <- parsed oldFlags
+  configured <- parsed ("-O2" : oldFlags)
+  singles <- mapM (\level -> do
+    opts <- parsed [level, source]
+    pure ("exact-level-" ++ level, Cli.coOpt opts == level)) levels
+  pairs <- mapM (\(first, final) -> do
+    opts <- parsed [first, source, final]
+    pure ("last-wins-" ++ first ++ "-" ++ final, Cli.coOpt opts == final))
+    [(first, final) | first <- levels, final <- levels]
+  pure $
+    [ ("native-default-stays-O1", Cli.coOpt defaults == "-O1")
+    , ("O2-before-or-after-source", optimized == after)
+    , ("O2-repeat-idempotent", optimized == repeated)
+    , ("O2-preserves-every-other-option", configured {Cli.coOpt = "-O1"} == old)
+    , ("O2-quiet-lint-prune-timing-combination", Cli.coQuiet configured && Cli.coPrune configured
+        && Cli.coTimings configured && Cli.coFrontendChecks configured == [CoreLint, StgLint, CmmLint])
+    , ("resource-defaults-unchanged", Cli.coTimeoutSecs optimized == 600
+        && Cli.coCpuSecs optimized == 60 && Cli.coMaxJstgBytes optimized == 1048576)
+    , ("usage-names-three-exact-levels", "[-O0|-O1|-O2]" `isInfixOf` Cli.usage "native-cli")
+    ] ++ singles ++ pairs ++
+    [("unsupported-" ++ show args, refused args) | args <-
+      [["-O2"], ["-O", source], ["-O3", source], ["-O02", source], ["-O20", source],
+       ["-O2=1", source], ["--opt-level=2", source], ["-O2", source, "Other.hs"],
+       ["-O2", "-o"], ["-O2", "--cpu", "0", source], ["-O2", "--timeout", "bad", source],
+       ["-O2", "--max-jstg-bytes", "0", source], ["-O2", "--ghc-arg", "-O3", source],
+       ["-O2", "--jstg-only", source], ["-O2", "-dcmm-lint=1", source]]]
+
+argvControls :: IO [Control]
+argvControls = do
+  perLevel <- mapM (\level -> do
+    req <- request <$> parsed [level, source]
+    pure [("usage-accepts-" ++ level, checkUsage req == Right ())
+         ,("actual-frontend-argv-" ++ level, arguments req == expectedArgs level [])]) levels
+  defaults <- request <$> parsed [source]
+  configured <- request <$> parsed ["-O2", "--prune", "-v0", "--timings", "-dstg-lint",
+    "--timeout", "17", "--cpu", "9", "--max-jstg-bytes", "8192", "-dcore-lint", "-dstg-lint", source]
+  let actual = pipeline configured
+      child = plFrontend actual
+  pure $ concat perLevel ++
+    [ ("old-default-frontend-argv-exact", arguments defaults == expectedArgs "-O1" [])
+    , ("O2-before-ordered-repeated-checks", arguments configured == expectedArgs "-O2"
+        ["-dstg-lint", "-dcore-lint", "-dstg-lint"])
+    , ("auto-prune-share-frontend-argv", arguments configured == arguments (configured {jrPrune = False}))
+    , ("tool-supervisor-bindings-unchanged", srTool child == "/owned/install/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend"
+        && srSupervisor child == "/bound/supervisor")
+    , ("cpu-wall-adapter-bounds-unchanged", srTimeoutSecs child == 17 && srCpuSecs child == 9 && srAdapterSecs child == 17)
+    , ("stream-caps-unchanged", plCaps actual == CaptureCaps 1048576 1048576 1048576 1048576)
+    , ("schema-input-cap-unchanged", plSchema actual == jrSchema configured && plMaxJstgBytes actual == 8192)
+    , ("entry-publication-paths-unchanged", plJstgOut actual == "/owned/jstg/Main.jstg.json" && plPublish actual == plJstgOut actual)
+    , ("legacy-direct-prune-refusal-kept", case checkUsage configured of
+        Left why -> "prune not yet migrated" `isInfixOf` why
+        Right () -> False)
+    , ("relative-source-still-refused", case checkUsage (defaults {jrSource = "NonNativeSwitch.hs"}) of
+        Left _ -> True
+        Right () -> False)
+    , ("relative-output-still-refused", case checkUsage (defaults {jrOutput = "program.jar"}) of
+        Left _ -> True
+        Right () -> False)
+    ] ++ [("library-unknown-opt-" ++ show level, case checkUsage (defaults {jrOpt = level}) of
+            Left _ -> True
+            Right () -> False)
+         | level <- ["O2", "-O", "-O3", "-O02", "-O2 ", "-O2\n", "", "--ghc-arg"]]
+
+main :: IO ()
+main = do
+  hSetBuffering stdout LineBuffering
+  controls <- (++) <$> parserControls <*> argvControls
+  forM_ controls $ \(label, ok) -> do
+    unless ok (ioError (userError ("FAIL: " ++ label)))
+    putStrLn ("PASS: " ++ label)
+  putStrLn ("native CLI opt levels: " ++ show (length controls) ++ " controls passed")

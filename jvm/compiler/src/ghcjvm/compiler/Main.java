@@ -242,6 +242,13 @@ public final class Main {
               throw new Json.Refused(d.module() + ": duplicate emitted entry " + name);
             }
           }
+          boolean collectionPresent = entries.containsKey(PlanCollectionBridge.PLAN_PATH)
+              || emitted.containsKey(PlanCollectionBridge.PLAN_PATH);
+          boolean singlePresent = entries.containsKey(PlanBridge.PLAN_PATH)
+              || emitted.containsKey(PlanBridge.PLAN_PATH);
+          if (collectionPresent && singlePresent) {
+            throw new Json.Refused(d.module() + ": single and collection plan resources cannot coexist");
+          }
           entries.putAll(emitted);
         } finally {
           end(merging);
@@ -598,9 +605,16 @@ public final class Main {
     // sidecar; at most one substitution lane runs per module.
     WorkerBridge.Sub workerSub = null;
     PlanBridge.Selected planSel = null;
+    PlanCollectionBridge.Selected collectionSel = null;
     if (docPath != null && docBytes != null) {
+      collectionSel = PlanCollectionBridge.select(docPath, docBytes);
       workerSub = WorkerBridge.select(docPath, docBytes);
       planSel = PlanBridge.select(docPath, docBytes);
+      // Recheck presence after reading: a concurrent single sidecar must not
+      // turn a selected collection into a mixed or silently ignored lane.
+      if (collectionSel != null) {
+        PlanCollectionBridge.requireSingleAbsent(docPath);
+      }
     }
     Codegen cg;
     byte[] cls;
@@ -609,7 +623,7 @@ public final class Main {
       attempt++;
       Phase constructing = trace == null ? null : trace.begin("codegen-construct", identity(d), attempt);
       try {
-        cg = new Codegen(admission, d, verdicts, workerSub, planSel);
+        cg = new Codegen(admission, d, verdicts, workerSub, planSel, collectionSel);
       } finally {
         end(constructing);
       }
@@ -691,8 +705,11 @@ public final class Main {
       entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));
       byte[] receipt = cg.loweringReceipt(cls);
       byte[] planReceipt = cg.planReceipt(cls);
-      if (receipt != null && planReceipt != null) {
-        throw new Json.Refused(d.module() + ": both worker and plan substitutions emitted");
+      byte[] collectionReceipt = cg.planCollectionReceipt(cls);
+      int emittedLanes = (receipt == null ? 0 : 1) + (planReceipt == null ? 0 : 1)
+          + (collectionReceipt == null ? 0 : 1);
+      if (emittedLanes > 1) {
+        throw new Json.Refused(d.module() + ": multiple substitution lanes emitted");
       }
       if (receipt != null) {
         entries.put(WorkerBridge.RECEIPT_PATH, receipt);
@@ -713,6 +730,18 @@ public final class Main {
           throw new Json.Refused(d.module() + ": duplicate lowering evidence entry");
         }
         entries.put(WorkerBridge.JSTG_PATH, docBytes);
+      } else if (collectionReceipt != null) {
+        if (collectionSel == null) {
+          throw new Json.Refused(d.module() + ": collection receipt without a selection");
+        }
+        PlanCollectionBridge.requireSingleAbsent(docPath);
+        entries.put(PlanCollectionBridge.RECEIPT_PATH, collectionReceipt);
+        entries.put(PlanCollectionBridge.PLAN_PATH, collectionSel.collection().collectionBytes());
+        if (entries.putIfAbsent(WorkerBridge.JSTG_PATH, docBytes) != null) {
+          throw new Json.Refused(d.module() + ": duplicate lowering evidence entry");
+        }
+      } else if (collectionSel != null) {
+        throw new Codegen.Failure("method plan collection selected but no substitution was emitted");
       } else if (workerSub != null) {
         // A present sidecar selected a worker but nothing was
         // substituted: exact-one substitution or whole-module

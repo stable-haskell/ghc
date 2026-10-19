@@ -71,10 +71,12 @@ import PipelineTiming (Phase (SchemaBinding), noTiming, stderrTiming, withPhase)
 import PruneStage (PruneTools (..))
 import SourceToJar
   ( AutoTools (..)
+  , FrontendCheck (..)
   , JarFailure (..)
   , JarRequest (..)
   , renderFailure
   , runSourceToJarAutoAnnouncedTimed
+  , runSourceToJarPairAnnouncedTimed
   , runSourceToJarPrunedAnnouncedTimed
   )
 import SupervisedCapture (CaptureCaps (..))
@@ -110,6 +112,9 @@ data JarCliOpts = JarCliOpts
   , coMaxJstgBytes :: !Integer
   , coPrune :: !Bool
   , coTimings :: !Bool
+  , coQuiet :: !Bool
+  , coFrontendChecks :: ![FrontendCheck]
+  , coNativePlanPair :: !Bool
   } deriving (Eq, Show)
 
 -- | Fixed stage caps (1MiB each way), matching the prototype CLI
@@ -136,19 +141,24 @@ usage :: String -> String
 usage prog =
   "usage: "
     ++ prog
-    ++ " [SRC] [-o OUT] [-O0|-O1] [--home H] [--schema S]"
+    ++ " [SRC] [-o OUT] [-O0|-O1|-O2] [-v0] [--home H] [--schema S]"
+    ++ " [-dcore-lint] [-dstg-lint] [-dcmm-lint]"
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
-    ++ " [--timings] [--help] [--version]\n"
+    ++ " [--native-plan-pair] [--timings] [--help] [--version]\n"
     ++ "  exactly one source file is required; OUT defaults to\n"
     ++ "  <Base>.jar beside the working directory; home, schema,\n"
     ++ "  supervisor, and sha256sum default to the installed layout\n"
     ++ "  and its tool records (flags override).\n"
     ++ "  Early demo: --prune enables experimental metadata pruning.\n"
+    ++ "  --native-plan-pair is an experimental opt-in for two return-only methods; default off, incompatible with --prune.\n"
+    ++ "  -v0 suppresses routine progress; diagnostics and explicit --timings remain.\n"
+    ++ "  Lint options run pinned GHC checks; Cmm lint checks oracle-native Cmm, not JVM code.\n"
     ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
--- @-O0@\/@-O1@ like the reference CLI.
+-- @-O0@\/@-O1@\/@-O2@, with the last exact level winning. The default
+-- remains @-O1@; this selects frontend optimisation, not a JVM speed claim.
 parseArgs :: [String] -> Either String JarCliOpts
 parseArgs argv = go argv emptyOpts
   where
@@ -167,6 +177,9 @@ parseArgs argv = go argv emptyOpts
         , coMaxJstgBytes = 1048576
         , coPrune = False
         , coTimings = False
+        , coQuiet = False
+        , coFrontendChecks = []
+        , coNativePlanPair = False
         }
     go :: [String] -> JarCliOpts -> Either String JarCliOpts
     go [] opts = finish opts
@@ -178,6 +191,11 @@ parseArgs argv = go argv emptyOpts
     go ("-o" : []) _ = Left "missing value for -o"
     go ("-O0" : rest) opts = go rest (opts {coOpt = "-O0"})
     go ("-O1" : rest) opts = go rest (opts {coOpt = "-O1"})
+    go ("-O2" : rest) opts = go rest (opts {coOpt = "-O2"})
+    go ("-v0" : rest) opts = go rest (opts {coQuiet = True})
+    go ("-dcore-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [CoreLint]})
+    go ("-dstg-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [StgLint]})
+    go ("-dcmm-lint" : rest) opts = go rest (opts {coFrontendChecks = coFrontendChecks opts ++ [CmmLint]})
     go ("--timeout" : v : rest) opts =
       case readMaybe v of
         Just n | n > 0 -> go rest (opts {coTimeoutSecs = n})
@@ -191,6 +209,7 @@ parseArgs argv = go argv emptyOpts
         Just n | n > 0 -> go rest (opts {coMaxJstgBytes = n})
         _ -> Left ("--max-jstg-bytes needs a positive integer, got: " ++ v)
     go ("--prune" : rest) opts = go rest (opts {coPrune = True})
+    go ("--native-plan-pair" : rest) opts = go rest (opts {coNativePlanPair = True})
     go ("--timings" : rest) opts = go rest (opts {coTimings = True})
     go (arg : rest) opts
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
@@ -199,6 +218,7 @@ parseArgs argv = go argv emptyOpts
     finish :: JarCliOpts -> Either String JarCliOpts
     finish opts
       | null (coSource opts) = Left "missing source file"
+      | coNativePlanPair opts && coPrune opts = Left "--native-plan-pair is incompatible with --prune"
       | otherwise = Right opts
 
 -- | Resolve the source spelling against the working directory (the
@@ -251,9 +271,19 @@ pruneAdapterSecs opts = coTimeoutSecs opts + 30
 announceProgress :: String -> IO ()
 announceProgress message = putStrLn message >> hFlush stdout
 
+-- | Suppress only the routine announcement callback. Diagnostics, statuses
+-- and explicitly requested timings use their existing independent paths.
+withVerbosity :: JarCliOpts -> (String -> IO ()) -> String -> IO ()
+withVerbosity opts announce
+  | coQuiet opts = const (pure ())
+  | otherwise = announce
+
 -- | Run one source-to-JAR compilation: discover, bind schema, run the
 -- frozen library, report the receipt.
 runJar :: JarCliOpts -> IO ExitCode
+runJar opts | coNativePlanPair opts && coPrune opts = do
+  hPutStrLn stderr "--native-plan-pair is incompatible with --prune"
+  return (ExitFailure 2)
 runJar opts = do
   disco <- discoverInstalledResources (coHome opts)
   case disco of
@@ -303,6 +333,7 @@ runJar opts = do
                   , jrSource = src
                   , jrOutput = out
                   , jrOpt = coOpt opts
+                  , jrFrontendChecks = coFrontendChecks opts
                   , jrPrune = coPrune opts
                   }
           -- Real pruning candidate (UNQUALIFIED: no parity/publication
@@ -319,8 +350,9 @@ runJar opts = do
           -- same two phase lines and returns the ordinary product
           -- unless exactly one worker selects a native plan. The
           -- legacy 'runSourceToJar' functions stay available in the
-          -- library for API callers; no new flag, worker guess, or
-          -- protocol is added here.
+          -- library for API callers. The separate --native-plan-pair
+          -- opt-in permits the frozen exact-two profile; the default
+          -- remains single-worker auto, with no worker-name selector.
           if coPrune opts
             then case pruneTools resources of
               Left why -> do
@@ -328,11 +360,16 @@ runJar opts = do
                 return (ExitFailure 2)
               Right tools -> do
                 outcome <-
-                  runSourceToJarPrunedAnnouncedTimed timing announceProgress tools (pruneAdapterSecs opts) req
+                  runSourceToJarPrunedAnnouncedTimed timing (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
                 report outcome
             else do
-              outcome <- runSourceToJarAutoAnnouncedTimed timing announceProgress AutoTools req
-              report (fmap fst outcome)
+              if coNativePlanPair opts
+                then do
+                  outcome <- runSourceToJarPairAnnouncedTimed timing (withVerbosity opts announceProgress) AutoTools req
+                  report (fmap fst outcome)
+                else do
+                  outcome <- runSourceToJarAutoAnnouncedTimed timing (withVerbosity opts announceProgress) AutoTools req
+                  report (fmap fst outcome)
     report outcome =
       case outcome of
         Left failure -> do
@@ -341,7 +378,7 @@ runJar opts = do
             JarUsage _ -> return (ExitFailure 2)
             _ -> return (ExitFailure 1)
         -- The typed receipt stays internal: required stdout is
-        -- exactly the two phase lines from the announcer.
+        -- exactly the two phase lines by default, or empty with -v0.
         Right _ -> return ExitSuccess
 
 -- | Entry point: @--help@\/@--version@ win wherever they appear.

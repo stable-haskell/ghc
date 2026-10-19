@@ -751,3 +751,711 @@ qualification is inherited merely by changing the host compiler. Qualify the
 fresh native binary, focused checks and installed fresh-source/JAR behavior
 before reporting outcomes. Java/backend dependencies may carry only with
 explicit exact bindings and the gates they actually support. No push.
+
+## Upstream GHC testsuite harness integration
+
+Operator direction, 2026-10-18: reuse the pinned upstream harness as the main
+GHC conformance route. This is an implementation milestone under active
+Goal0029; prepare and exercise it now rather than waiting for Goal0017's
+release campaign. Preserve the native compiler direction in Goals0029/0030,
+the current Java25 application profile and useful concurrent source work.
+
+The current pinned GHC source is
+`2c2ebfa8a18a017f023d3681efc98e6731281abd`. Its testsuite already supplies
+compiler selection (`TEST_HC` / `config.compiler`), cross-target configuration,
+`--target-wrapper`, `all.T` discovery/actions, test ways, input/output handling
+and result comparison. Relevant upstream seams are `testsuite/mk/test.mk`,
+`testsuite/ghc-config/ghc-config.hs`, `testsuite/config/ghc` and
+`testsuite/driver/{runtests.py,testlib.py,testglobals.py}`. Reuse those seams
+against the matching pinned sources instead of creating another general
+testsuite framework.
+
+Implementation progression:
+
+1. Reconcile the existing compiler-driver, packaging and testsuite owners.
+   Muse retains shared driver/build integration. Supply the GHC-compatible
+   invocation/probe surface needed by an initial upstream run, including the
+   relevant `--make`, `-o`, `-v0`, compiler/version/capability queries, package
+   information and per-test flags. Use the existing installed compiler pipeline;
+   a thin testsuite-only adapter may bridge conventions while production driver
+   support grows. Never silently discard flags or report the native frontend's
+   host capabilities/packages as proof of JVM-target support.
+2. Configure truthful JVM-target capabilities and an upstream target wrapper
+   that launches the actual produced JAR with `java -jar`. Preserve program
+   arguments, stdin, stdout, stderr, exit status and applicable signal behavior,
+   along with existing bounded supervision and owned cleanup. Preserve the
+   compiler-recorded entry, `runMainIO`, explicit stack, Loader/Linker and
+   shutdown checks. Do not substitute cached programs or generated binding names.
+3. First demonstrate an already covered upstream `compile_and_run` case through
+   the official harness using fresh source and the installed target compiler.
+   Then add a documented root Make target (planned name
+   `ghc-testsuite-check`, not implemented by this note) for bounded upstream
+   selections and the resulting report. Start with the normal way where
+   applicable in `primops/should_run` and `codeGen/should_run` (227 live
+   declarations at this pin), honoring each original action, options and expected
+   behavior rather than forcing every declaration into a simple run recipe.
+4. Account for every declaration in that initial scope, then expand through
+   the remaining upstream directories and applicable ways. Keep upstream
+   expected-pass/expected-fail, unexpected-pass/fail and skip results; also
+   report compile failures, runtime/differential failures, setup failures,
+   unsupported cases and unrun cases with reasons and explicit test/way
+   denominators. Unsupported capabilities need a concrete target rationale;
+   an observed semantic failure is not permission to exclude or weaken a test.
+
+Keep the existing `scripts/testsuite_exec_route.py` and focused regressions
+for independent native-GHC comparison and defect reproduction; they do not
+replace upstream discovery and execution. Preserve protected upstream
+sources, flags, expected results and normalizers. Bind reports to the actual
+compiler, tools, libraries, source revision, JSTG/RTS ABIs, JDK/OS/architecture
+and target profile; historical passes across different builds are not one
+current-profile pass rate. Missing setup or skipped execution cannot satisfy
+an execution milestone.
+
+Use focused checks and one heavy job at a time under existing hard limits;
+source-only adapter/driver preparation can proceed while qualification is
+resource-blocked. Python in the upstream development/test harness is allowed
+and does not restore an installed production-compilation Python dependency.
+Record the reconciled owner, paths, next runnable result and concrete blocker
+in Goal0028's existing CURRENT roster at implementation dispatch. No new goal,
+approval packet or orchestration framework is required. This planning addition
+claims no harness execution or expanded compatibility, changes no existing
+acceptance criterion, and leaves Goals0017/0030 blocked on their real outcomes.
+
+### Initial JVM normal-way adapter slice (2026-10-18)
+
+The first upstream-harness case is unchanged codeGen/should_run cgrun003,
+normal way, with the original source, declaration and expected output. Use
+an explicit JVM-target common recipe of `-O0` for this initial configuration.
+This does not qualify GHC's native test.mk/Hadrian lint/diagnostic recipe.
+Every supplied per-test option and TEST_HC_OPTS value must be forwarded with
+its meaning preserved or clearly refused; the adapter must never discard
+unsupported flags. Native-driver lint/diagnostic forwarding remains a
+concrete prerequisite for the broader recipe, not a claimed capability.
+
+The two test-tool boundaries share GHC_JVM_TEST_COMPILER, an absolute
+installed native compiler command. Compiler resource/profile queries and
+the wrapper's JDK come from that same installation, never ambient host
+GHC/package information or JAVA_HOME. The target wrapper receives TARGET
+followed by program arguments and execs the recorded Java 25 on the actual
+produced JAR, preserving streams, process identity and applicable signals.
+The current packaged runtime does not parse RTS controls: effective RTS
+markers or nonempty GHCRTS require an explicit unsupported refusal, not
+silent removal or delivery as ordinary getArgs. Preserve literal arguments
+after the upstream '--' escape. Outer admission, supervision and resource
+limits still apply. The trusted harness/controller stays outside the guest
+sandbox. Compilation requires the caller-bound absolute
+GHC_JVM_TEST_COMPILER_PROFILE; target execution requires
+GHC_JVM_TEST_RUNTIME_PROFILE. Each boundary execs sandbox-exec once with
+its corresponding profile and refuses missing setup. The actual run manifest
+and admission bind profile bytes, owned paths and tools; existence or an
+environment flag alone proves neither admission nor qualification.
+This source preparation is not an executed-harness or
+compatibility claim; the first real run requires an admitted bound cohort.
+
+
+## Additive unary FP negation source family (existing v1.1)
+
+Goal 0029 authorizes an isolated implementation of this separate source
+family, following fresh read-only review by sized_word_shift and source
+assessment by upstream_normal2 on the current cf9b7d69 cohort. Muse retains
+shared-file integration. Goal status and acceptance criteria do not change.
+ADR 0028's addition projectors and all existing gates remain unchanged.
+
+The frozen API in NEW `native-hs/plan-fp-negate/FpNegate.hs` is:
+
+```haskell
+projectFpNegatePlan :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
+```
+
+The projector selects one fully qualified original, closed, reentrant top
+worker with a lifted binder and exactly one ordinal-bearing local formal.
+The formal, closure result and body result must agree on exactly `[float]`
+or `[double]`. The body is exactly the corresponding pinned primitive,
+`negateFloat#` or `negateDouble#`, applied to the same full formal identity.
+Context, captures, dead-end workers, literals, aliases, calls, cases, foreign
+operations and representation mismatches refuse.
+The only admitted nonprofiling closure cost-centre markers are `current`
+and `dont-care`; `caf`, `singleton`, unknown markers and every `AstTick`
+refuse. This restriction applies only to this new source family.
+The caller still owes canonical/schema/header/semantic validation of the same document and exact
+source/document bindings; hashes alone do not establish correct lowering.
+
+Use `MethodSpec`, existing `emitAdmissionV11` and the existing physical LONG
+vocabulary. Fix banks X0/Y1; read w0 into LONG slot 2, compute into LONG slot
+4, store w0 and return RETURN2. Slots 0/1 stay reserved. Float computes
+`(x xor 2147483648) and 4294967295`; Double computes
+`x xor (-9223372036854775808)`. Float's upper 32 bits are zero. The 19/17
+physical-op estimates are size bounds, not performance findings. There are
+no calls, branches, safe points, FP locals, FP/bitcast operations or Java
+stack state. This adds no opcode, gate, carrier, schema or ABI and does not
+broaden an existing source projector. ADR 0027's generic LONG bitwise
+operations and accepted unary Word64Not/SizedWordComplement establish the
+physical seam; the new projector supplies the separate source proof.
+
+The retained author owns only NEW `native-hs/plan-fp-negate/**`, including
+`FpNegateCheck.hs` and `fixtures/{float,double}/Main.hs`. Shared route,
+registration, Java replay, Make, inventory and manifests remain Muse-owned.
+Keep source/refusal tests and actual Haskell fixtures in the repository.
+
+First prove the NOINLINE fixture's actual producer shape; capture and
+unique route eligibility are currently unproven. If the captured source
+shape differs, diagnose it rather than broaden admission. Qualification
+requires actual compiled Haskell and independent native GHC results:
+exact finite, subnormal, maximum finite, infinity and signed-zero bits;
+NaN-class outcomes under the declared convention, retaining raw native/JVM
+observations. No signaling-NaN quieting, payload/sign preservation or raw
+native NaN-bit equivalence is claimed. Source-only work is not qualification.
+
+Review bindings: ADR 0027 `6e6d973ef1d8136801514ea2e635002fa45d11f1c016a73da85e35db66b15883`;
+ADR 0028 `1e19520a73a375e3ffb24c925723632892b246b3034282b2fc1bfd495a16f6eb`;
+PlanModel `eed2fe4e2a3c8d1badc41187b9e7f2ca3d63d8ab7d5d1469dbf633522c066045`.
+Pinned primops are DoubleNegOp at line 1167 and FloatNegOp at line 1345.
+
+
+## Additive source family: raw FP bitcasts (BUILD)
+
+A separate direct-source family may use the existing v1.1 LONG word-bank seam.
+This does not widen ADR 0028's Add-only source projectors, change an IR/ABI,
+or admit Java/FP numeric conversions. The exact pinned operation table is:
+
+| Original primop | Formal rep | Closure/body result rep |
+|---|---|---|
+| `castFloatToWord32#` | `float` | `word32` |
+| `castWord32ToFloat#` | `word32` | `float` |
+| `castDoubleToWord64#` | `double` | `word64` |
+| `castWord64ToDouble#` | `word64` | `double` |
+
+Frozen API: `projectFpBitcastPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`, in NEW `native-hs/plan-fp-bitcast/`.
+Select one fully qualified original lifted top, closed reentrant closure,
+current/dont-care context, one ordinal local and its exact complete-ID VAR
+operand. Require the table's distinct input/result reps and original op.
+Refuse captures, ticks, dead_end, literals, aliases, calls, cases, lets,
+other operations/reps and ambiguous identities. The caller supplies the SAME
+bounded, fully validated original document and exact source/document bindings.
+
+Use uniform `native-plan-v1.1`, fixed X0/Y1, reserved slots0/1, LONG slots2/4,
+word-bank0 input/output and RETURN2. Both 32-bit directions AND4294967295
+(17 physical operations); both 64-bit directions copy the LONG (15).
+Old-ops-only v1.1 retains its gate, as ADR0027 requires. No Java call, floating
+materialization, safepoint or new stack state is introduced.
+
+Require **exact raw bits for every value, including NaN payload, sign and
+signaling bits**. Arithmetic's NaN-class convention does not apply. Fixtures
+must observe immediate raw inverse casts/word output without FP arithmetic,
+comparisons or canonicalizing conversion. Retain any native/JVM mismatch as a
+failure or unsupported result pending a decision; do not normalize it away.
+Each original NOINLINE program requires fresh pinned-GHC capture, automatic
+unique selection, exact plan/source/full-ID/method attribution and native
+differential comparison of two copied standalone JAR runs through runMainIO.
+Actual producer shape, uniqueness and runtime results are BET/UNRUN.
+
+Two read-only source/carrier checks found this table consistent with pinned
+primops2c2ebfa8 (vendor SHA256 `8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a`),
+StgToCmm/Prim.hs (`a7b483ea740c0d9415e865b9b14d7d879608acc176630c26678923690e044110`)
+and the existing raw LONG carriers. They are source findings, not qualification.
+Module/check/fixture paths are family-owned; shared routing, build/install,
+metadata and inventory remain integration-owned. Muse retains live integration.
+Existing goal criteria/status and older source envelopes remain unchanged.
+
+## Additive unary FP absolute-value source family (existing v1.1)
+
+Goal0029 authorizes NEW `native-hs/plan-fp-abs/**` after two fresh read-only
+source/carrier checks. Muse retains live integration. No existing criterion,
+status, gate, source envelope, opcode, carrier or ABI changes.
+
+Frozen API: `projectFpAbsPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`. Select one fully qualified original
+lifted top, closed reentrant closure, current/dont-care context, no captures,
+ticks or dead_end, and one ordinal local formal. Require exact complete-ID
+VAR use, matching singleton formal/closure/body reps and exactly the original
+`fabsFloat#` (`float`) or `fabsDouble#` (`double`). Other shapes refuse;
+do not broaden admission when an actual producer shape differs. The caller
+owes the SAME bounded, fully validated source document and exact bindings.
+
+Use uniform `native-plan-v1.1`, existing `emitAdmissionV11`, X0/Y1,
+reserved slots0/1, LONG slots2/4, word-bank0 input/output and RETURN2.
+Float AND2147483647; Double AND9223372036854775807. Both use 17 physical
+operations, with no FP materialization, calls, branches or new stack state.
+Float upper bits are zero. The model clears the sign and retains remaining
+bits; native arithmetic qualification requires exact non-NaN magnitude bits,
+including both zero signs becoming +0, subnormals, finite limits and infinity.
+Observe NaNs as NaNs under the existing arithmetic convention. This is NOT
+qualification of raw fabs-to-bitcast NaN sign/payload/signaling compositions;
+those require separate exact-bit evidence/decision. Preserve every raw
+bitcast requirement, existing oracle/normalizer and emitter golden.
+
+The author owns only the new family module, check and original
+`fixtures/{float,double}/Main.hs`. Separate E2E ownership may use a NEW
+family test; shared route/build/metadata remain integration-owned. Freeze
+original NOINLINE fixtures before writing the E2E consumer. Fresh capture,
+unique automatic selection, full source/document/worker/method attribution,
+independent native comparison and two copied standalone JAR launches through
+runMainIO remain BET/UNRUN. Source models are not execution qualification.
+
+Pinned primops2c2ebfa8 vendor SHA256
+`8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a`;
+StgToCmm/Prim.hs maps fabs to MO_F32/F64_Fabs. AArch64 emits FABS
+(CodeGen SHA256 `397dd7c3397c9bfba2c9ce663bd499ad5dc28d19e781c0a3985d52b61fab1b08`);
+x86 and current Java families use sign-clear masks. These are source findings,
+not retained native/JVM NaN-bit evidence or a broader compatibility claim.
+
+## Separate FP subtraction source family (BUILD; unchanged v1.4)
+
+After two fresh read-only source/stack assessments, authorize preparation of
+NEW `native-hs/plan-fp-subtract/**` under Goal0029. This is an explicit separate
+source-envelope decision. ADR0028's original Add projectors remain Add-only,
+including their subtraction refusals, fixtures and independent oracles.
+No gate, opcode, carrier, ABI, threshold or existing acceptance meaning changes.
+Muse retains live integration and source-family registration ownership.
+
+Frozen API: `projectFpSubtractPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`. Select one fully qualified original
+lifted top, closed reentrant current/dont-care closure, with two DISTINCT
+ordinal-bearing local formals. Require the original ordered complete-ID VAR
+operands, singleton matching formal/closure/body reps, and exactly
+`minusFloat#` (`float`) or `-##` (`double`). Refuse captures, dead_end,
+ticks, literals, aliases, swapped/repeated operands, calls, cases, lets,
+foreign operations and all other shapes. The caller owes the SAME bounded,
+fully validated original document and exact source/document/target bindings.
+
+Use existing `emitAdmissionV14` and uniform `native-plan-v1.4`, X0/Y1,
+reserved slots0/1, LONG slots2/4/6 and word-bank0 result/RETURN2. Read banks0/1
+into slots2/4. Before converting either operand, emit
+`lload4; ldc_long SIGN; lxor; lstore4`, SIGN2147483648 for Float or
+-9223372036854775808 for Double. Then use the unchanged ordered left/right
+Add conversions, fadd/dadd and return conversion. Float's
+`lload,l2i,int_bits_to_float` adjacency and
+`float_to_raw_int_bits,i2l,ldc_long4294967295,land,lstore6` stay exact.
+Double uses long_bits_to_double and double_to_raw_long_bits/lstore6.
+Both store/reload the right LONG before FP materialization; no swaps,
+FP locals, generic calls or new stack state. Float34/Double29 physical ops,
+one label and eight occupied slots fit existing64-op/16-slot limits.
+This is feature lowering, not a measured performance improvement.
+
+JVMS25 specifies subtraction as equivalent to adding the negated right
+operand ([fsub](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.fsub),
+[dsub](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.dsub)).
+Qualification still requires fresh original compiled Haskell and independent
+native GHC, exact non-NaN bits and NaN-class observations in these NEW
+fixtures only. Cover all four signed-zero pairs, unequal/reversed inputs,
+cancellation, subnormal/normal boundaries, midpoint ties, overflow, infinities,
+and NaNs in either/both positions. No raw NaN sign/payload/signaling
+composition or FP-status equivalence is claimed. Preserve old Add and raw
+bitcast tests unchanged. Discriminate missing/wrong/left sign flips, operand
+reversal, wrong reps/identities, Float mask/conversion and gate/layout mutants.
+
+Freeze two original NOINLINE fixtures before E2E consumption. Family module,
+check and fixtures are author-owned; a separate NEW E2E test is disjoint.
+Shared routing/build/metadata remain integration-owned. Producer shape,
+automatic uniqueness, full method/entry/runMainIO attribution and two copied
+standalone JAR launches per fixture remain BET/UNRUN; do not broaden an
+envelope to accommodate an observed failure. Host holds and limits remain.
+
+Source checks bind pinned primops2c2ebfa8/vendor8ef00edb and Prim.hs a7b483ea
+(original MO_F_Sub W32/W64). Current committed ADR0028 SHA256 is
+`779c7eb30e803443abfea9f441986a94aef8c523ba0ed13a9c068c931862aa5a`.
+The live working adoption-label version is `1e19520a73a375e3ffb24c925723632892b246b3034282b2fc1bfd495a16f6eb`;
+Root verified their delta is title/status/adoption headings only. Preserve
+that operator-owned working edit; this append changes neither ADR blob.
+PlanModel remains `eed2fe4e2a3c8d1badc41187b9e7f2ca3d63d8ab7d5d1469dbf633522c066045`.
+Existing goal status and criteria remain unchanged.
+
+## Unary Word byte-swap source family (existing v1.2; BUILD)
+
+Authorize NEW `native-hs/plan-word-byte-swap/**` after two fresh read-only
+source/physical assessments and Root's pinned-source check. This is separate
+source authorization, not a widening of old projectors or an IR/ABI change.
+Muse retains live integration. Prior goal criteria/status and oracles stand.
+
+Frozen API: `projectWordByteSwapPlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`. The original op fixes this table:
+
+| Original | Formal/closure/body rep | Width | Native result obligation |
+|---|---|---|---|
+| `byteSwap#` | `word` | 64 on jvm64 | All64 bits |
+| `byteSwap64#` | `word64` | 64 | All64 bits |
+| `byteSwap16#` | `word` | 16 | Only low16 bits |
+| `byteSwap32#` | `word` | 32 | Only low32 bits |
+
+Select one original fully qualified lifted top, closed reentrant
+current/dont-care closure, one ordinal local formal and its exact full-ID
+VAR operand, matching singleton reps. Reject captures/ticks/dead_end,
+aliases/literals/calls/cases/lets/foreign operations and other shapes/reps.
+Caller owes the SAME bounded fully validated original document, jvm64
+profile and exact source/document/target bindings.
+
+Use existing `emitAdmissionV12` and uniform `native-plan-v1.2`, X0/Y1,
+LONGinput2/result4, reserved0/1, w0/RETURN2. For N bits, n=N/8 bytes,
+i=0..n-1, s=8i, t=N-8-s and d=t-s: if d>0, emit
+`lload2,ldc_long(255<<s),land,ldc_int(d),lshl`; otherwise emit
+`lload2,ldc_int(-d),lushr,ldc_long(255<<t),land`. OR each subsequent
+term into the accumulator; lstore4 and the canonical7-op result suffix.
+Including label/bank prologue6: 25/37/61 ops, one label, six occupied slots,
+peak six JVM stack words. Counts8/24/40/56 satisfy existing literal-shift
+constraints; no macro/spill/call or new gate. Canonical lushr is pinned;
+post-mask arithmetic shift is equivalent here, not a discriminating numeric
+mutant. Wrong byte masks/counts/order or missing OR must discriminate.
+
+Pinned narrow declarations explicitly leave upper result bits undefined.
+Keep the existing JVM target choice of zero upper bits in source/physical
+checks. Do NOT require full-word native equality for16/32: pinned AArch64
+REV16 W32 can retain upper bytes. Freeze separate original narrow programs
+whose lifted observer masks only declared low16/32 bits; the raw NOINLINE
+worker still contains exactly its original primop. This is source semantics
+chosen BEFORE execution, not stdout normalization. Preserve raw stdout and
+all older tests. Full64 programs require exact unsigned bits.
+Freeze all four fixtures early; implement fully defined64 rows first,
+then narrow rows as a separate small slice. Retain the author through fixes.
+
+Require independent byte-list reversal, zero/max/sign/walking-byte/complement/
+asymmetric/high-input/narrow-boundary/involution checks and fresh native
+FIRST versus two copied standalone JAR launches. Actual original capture,
+unique automatic selection, full plan/worker/recordedentry/runMainIO
+attribution and qualification remain BET/UNRUN. No registry-name addition
+or broader compatibility claim follows from source work.
+Bindings: pinned vendor `8ef00edb593dbc98139489c69d3f8f7d05286a3a7d2efcccaceb925911ace79a`
+lines1067–1076; Prim.hs827–834/3579; AArch64CodeGen2217–2234;
+current WordFamily381–389 and unchanged WordBitSlice narrow observers.
+
+## Narrow Word bit-reversal source slice (existing v1.2; BUILD)
+
+Prepare only NEW `native-hs/plan-word-bit-reverse/**` for original
+`bitReverse8#` and `bitReverse16#`, each singleton `word` formal/closure/body
+reps. This separate native-backend source slice leaves existing projectors,
+RTS implementations, protected oracles, goal criteria and status unchanged.
+Muse retains live integration. Shared routing/build remain integration-owned.
+
+API: `projectWordBitReversePlan :: WantedWorker -> MethodSpec -> String ->
+String -> AstDoc -> Either String Plan`. Use the byte-swap family's closed
+nonprofiling reentrant unary envelope: exact original fully qualified lifted
+top, one ordinal-bearing local formal, exact full-ID operand, current/dont-care
+CCS, no capture/tick/dead_end/literal/call/case/let/foreign shape. Require the
+SAME fully validated bounded original document and exact bindings from caller.
+
+Use existing emitAdmissionV12/uniform v1.2, X0/Y1, LONGinput2/result4,
+reserved0/1 and canonical w0/RETURN2 suffix. Starting with the existing
+6-op bank-load prologue, swap groups in slot2 using pairs (d,mask):
+8-bit (1,85),(2,51); 16-bit (1,21845),(2,13107),(4,3855).
+Each intermediate stage is exactly
+`lload2; ldc_int d; lushr; ldc_long mask; land;
+ lload2; ldc_long mask; land; ldc_int d; lshl; lor; lstore2`.
+The first stage clears all high input bits. For the final half-swap, d=4/8
+and mask=15/255, emit `lload2; ldc_int d; lushr; lload2; ldc_long mask;
+land; ldc_int d; lshl; lor; lstore4`.
+The final right term needs no mask because prior stages established the
+low-width invariant. Append the unchanged seven-op result suffix.
+Totals47/59 ops, slots2/4, one label, six occupied locals/peak six JVM stack
+words; no new opcode/gate/ABI, calls, macro, dynamic counts or budget increase.
+Canonical wire is exact. Masked arithmetic-right equivalence is not a
+discriminating numeric mutant; test meaningful mask/count/order/stage mutants.
+
+Pinned vendor8ef00edb lines1078-1083 declares defined_bits8/16; Prim.hs
+a7b483ea835-839/3586 and AArch64 397dd7c32178-2216 confirm original widths.
+Preserve the current JVM zero-upper-bit choice in owned physical models.
+Freeze NEW original NOINLINE programs whose lifted observers mask only
+defined8/16 result bits BEFORE stdout. The raw worker contains its original
+primop. Require exact raw observations versus fresh native FIRST and two
+copied JAR launches, no posthoc normalization/full-native-upper-bit claim.
+Cover exhaustive low inputs where bounded, high-bit inputs, asymmetric values,
+walking/complement bits and involution with an independent bit-list oracle.
+
+Freeze two fixtures before separate E2E consumption. Author owns NEW
+family/check/fixtures; E2E author owns one NEW test. Preserve source/document/
+fullworker/method/recordedentry/runMainIO attribution and refusal controls.
+Actual Haskell controls, capture, auto-selection, native and JAR qualification
+remain UNRUN. BitReverse32/64/full-word are outside this slice: the assessed
+same-template counts71/81 exceed64; no fitting alternative or universal
+impossibility is established. Do not widen the slice to accommodate failure.
+
+## Word population-count source family (existing v1.2; BUILD)
+
+Prepare NEW `native-hs/plan-word-pop-count/**`, API
+`projectWordPopCountPlan :: WantedWorker -> MethodSpec -> String -> String ->
+AstDoc -> Either String Plan`. Existing guards and all prior projectors stand.
+Muse owns live integration; shared routing/build remain integration-owned.
+
+The ORIGINAL operation fixes (input rep,result rep,input width):
+`popCnt8#` (word,word,8), `popCnt16#` (word,word,16),
+`popCnt32#` (word,word,32), `popCnt64#` (word64,word,64),
+`popCnt#` (word,word,64 on jvm64). Every RESULT bit is defined: count0..N.
+Use the same closed/nonprofiling reentrant unary full-ID source envelope;
+require operation-derived formal/closure/body reps, one exact local operand,
+no capture/tick/dead_end/literal/call/case/let/foreign shape. Caller owes the
+SAME bounded fully validated original document and exact source/target hashes.
+
+Uniform emitAdmissionV12/v1.2, X0/Y1, LONGinput2/result4, reserved0/1,
+canonical w0/RETURN2. Use existing six-op input prefix; for8/16/32 add
+`ldc_long(2^N-1); land` immediately after laload BEFORE initial lstore2.
+Then emit these fixed stages, assigning x=slot2 and result=slot4:
+`x = x - ((x >>> 1) & M1)` (8 ops, left x first);
+`x = (x & M2) + ((x >>> 2) & M2)` (10 ops, left term first);
+`x = (x + (x >>> 4)) & M4` (8 ops, left x first);
+`result = ((x * H) mod 2^64) >>> 56` (6 ops).
+M1=6148914691236517205, M2=3689348814741910323,
+M4=1085102592571150095, H=72340172838076673.
+Append unchanged seven-op result suffix: full45/narrow47 ops, slots2/4,
+one initialized label, six occupied locals/peak six JVM stack words.
+Use actual lsub/ladd/lmul wraparound and literal shifts1/2/4/56; no new
+opcode/gate/ABI, generic call, macro or cap change. This is feature lowering,
+not a performance finding. Pin canonical lushr without inventing a numerical
+arithmetic-right discriminator when masks/invariants make it equivalent.
+
+Freeze all five NEW original NOINLINE fixtures early; print the FULL Word
+result, including narrow rows, with no observer/output mask. For the word64
+input row the raw worker is Word64# -> Word#; the lifted Word observer may
+use wordToWord64# on its INPUT and W# on the raw result. No result64 cast.
+Preserve old tests/oracles. Cover high input bits, all width boundaries,
+zero/max/sign/walking/complement/asymmetric values, modular multiplication,
+and meaningful missing-mask/wrong-mask/count/operation/multiplier/rep mutants
+with an independent bit-list count oracle. Require fresh native FIRST, exact
+raw stdout and two copied standalone JAR launches per original program, full
+worker/method/receipt/class/recordedentry/runMainIO attribution and cleanup.
+
+Pin vendor8ef00edb963-972, Prim.hs a7b483ea848-857/3593-3598 and pinned
+rts/prim/popcnt.c32126005. No existing native projector/owner was found.
+Family/check/fixtures and separate NEW E2E file have disjoint authors.
+All Haskell controls, actual capture/auto/native/JVM/JAR remain UNRUN.
+
+## Word trailing-zero source family (existing v1.2; BUILD)
+
+Prepare only NEW `native-hs/plan-word-ctz/**`, private API
+`projectWordCtzPlan :: WantedWorker -> MethodSpec -> String -> String ->
+AstDoc -> Either String Plan`. Existing projectors/oracles/goal criteria stand.
+Muse retains live integration; shared routing/build remain integration-owned.
+Original ctz8#/16#/32# have word input/word result, ctz64# word64 input/word
+result, ctz# word input/word result64profile. EVERY result bit is defined;
+zero LOW-N input returns N, including high-only inputs in narrow rows.
+
+Use the same bounded/full-ID/closed nonprofiling reentrant unary source
+envelope as population count, operation-derived input rep and singleton word
+closure/body results. No capture/tick/dead_end/alias/literal/call/case/let/foreign
+shape. Caller owes SAME fully validated bounded original document/exact hashes.
+
+Uniform existing emitAdmissionV12/v1.2, X0/Y1, reserved0/1, LONGslots2/4.
+Start with the unchanged6-op bank prefix storing ORIGINAL raw input slot2.
+Emit exactly `lload2; ldc_long(-1); lxor; lload2; ldc_long1; lsub; land;`
+then ONLY for8/16/32 `ldc_long(2^N-1); land;`, finally `lstore2`.
+The narrow mask is AFTER this transform: masking only before it would
+incorrectly return64 for low-zero input. Subtraction wraps modulo64.
+Append the exact32-op LEFT-first SWAR population-count stages from15724cbd
+(M1=6148914691236517205,M2=3689348814741910323,
+M4=1085102592571150095,H=72340172838076673,mod64mul,shifts1/2/4/56),
+then unchanged7-op w0/RETURN2 suffix. Total53full/55narrow ops,one label,
+six occupied locals/peak six JVM stack words. No newopcode/gate/ABI/cap,
+call/macro/dynamic count or performance claim. Keep helpers family-owned;
+do not change/export population-count internals as an unfrozen shared seam.
+
+Freeze five NEW original NOINLINE rawCtz fixtures early, with FULL W#result
+observations/no observer-output mask; word64 INPUT conversion only. Include
+zero/high-only values, all width boundaries, walking/complement/asymmetric
+inputs, subtraction wrap and count0..N. Independent oracle scans original
+low bits from least significant until the first1, returningN if absent;
+do not use the lowering's popcount identity as its sole oracle. Discriminate
+missing complement/wrong subtraction/OR combine/missing postmask/pre-mask-only,
+width/result reps and meaningful SWAR mutants. Preserve canonical wire without
+claiming arithmetic-right differences when masks/invariants make them equivalent.
+Fresh native FIRST, exact raw stdout, unique auto/full worker-plan-method-class-
+recordedentry/runMainIO attribution, two copied JARs and cleanup are required.
+
+Root and independent source prep read pinned vendor8ef00edb1056-1065,
+Prim.hs a7b483ea896-905/3621-3626 and complete rts/prim/ctz.c
+SHA51d9d1f587c2153565bdf38ca4241e663e56f48a9fefe6220e2bd70770a69d73.
+Family/check/fixtures and NEW E2E file have disjoint authors. No existing
+native projector/owner found. All Haskell/capture/auto/native/JAR remain UNRUN.
+
+## Word8 leading-zero source slice (existing v1.2; BUILD)
+
+Prepare only NEW `native-hs/plan-word-clz8/**` and the separate maintained
+`tests/e2e/test_native_word_clz8_pipeline.py`. Private API
+`projectWordClz8Plan :: WantedWorker -> MethodSpec -> String -> String ->
+AstDoc -> Either String Plan`. Muse retains live integration; Root proposes
+shared route/Make changes separately. Existing family guards and APIs stand.
+
+Admit only exact original clz8# with unary word input/word closure/body result,
+closed full-ID nonprofiling reentrant shape and the existing bounded validator
+prerequisite. Every result bit is defined: count0..8 of ORIGINAL low8 bits;
+low8 zero, including high-only input, returns8. No result/observer mask.
+
+Use existing uniform emitAdmissionV12/v1.2, X0/Y1/LONGslots2/4:
+unchanged6-op bank prefix, except mask raw input255 BEFORE lstore2 (+2ops).
+For d=1,2,4 append `lload2;lload2;ldc_int d;lushr;lor;lstore2` (18ops).
+Append `lload2;lload2;ldc_int1;lushr;ldc_long85;land;lsub;lstore2` (8),
+then `lload2;ldc_long51;land;lload2;ldc_int2;lushr;ldc_long51;land;ladd;lstore2` (10).
+Finish `ldc_long8;lload2;ldc_int4;lushr;lload2;ladd;ldc_long15;land;lsub;lstore4` (10),
+then unchanged7-op w0/RETURN2 suffix: exactly61 physical ops/one label,
+six occupied locals/peak six JVM stack words. In the final addition the shifted
+term is FIRST while8 is pending; left-first would exceed the existing peak.
+This is a new private template, not a change to existing popcount ordering.
+No new opcode/ABI/gate/cap, shared helper export or measured speedup claim.
+
+Freeze one NEW original NOINLINE rawClz8 fixture before writing expected tests.
+Print FULL W# result; include zero/high-only, all8 bit positions, widths,
+complements and asymmetric high/low inputs. Independent oracle scans ORIGINAL
+low8 bits from MOST significant until first1 or8, not spread/popcount identity.
+Check masking, spread distances/combine, subtract polarity, count and result
+reps, literal/shape refusals and true stack peak. Retain equivalent arithmetic
+right-shift/order cases as equivalences rather than false numeric mutants.
+Fresh native FIRST, automatic unique exact worker, v1.2 plan/method/class,
+recorded IO entry/runMainIO, two copied JARs and cleanup remain required.
+
+Root and independent prep read exact pinned primops8ef00edb1045–1054,
+StgToCmm/Prim.hs a7b483ea884–893/3614–3618 and complete rts/prim/clz.c
+SHA8e161d7ad42b067a7881f7c9eaa6c38a662f2fdf05133dce78bf2651d646de41.
+Assessed wider spread/SWAR templates exceed64ops; no universal impossibility
+claim or wider admission. Existing Java general backend support is separate.
+All Haskell/capture/auto/native/JAR qualification remains UNRUN.
+
+## Two-method collection migration slice (BUILD candidate)
+
+The earlier single-worker auto restriction stays the default until this
+additive candidate is implemented and qualified. Prepare exactly two
+independently admitted return-only methods from the same entry document/class
+using the distinct collection transport in ADR0026's appended
+"Additive BUILD candidate: two-method collection transport" section.
+Per-plan schemas/gates/caps, full-record validation, explicit Haskell banks
+and stacks, entry/runMainIO, CAF/shutdown and atomic publication stay intact.
+Zero/one behavior and >2 ordinary MultipleEligible remain unchanged. No
+selected failure may fall back or publish a partial collection.
+
+Next runnable result: one freshly compiled original +#/-# two-worker source,
+both actual plans/methods/receipts bound to the same final class, native
+differential output and two copied standalone JAR launches. Fresh source
+shape/unique eligibility and all actual execution remain UNRUN/BET.
+This does not migrate IO/closures/general control flow out of Java and does
+not complete Goal0029. The full native compiler acceptance above is unchanged.
+
+No current owner/delivery reserves this collection seam after Root's live
+CURRENT/history reconciliation and independent source map. Muse remains
+sole live integration owner; Root prepares isolated shared wiring. The
+retained NativePlanAuto author may receive an explicit exclusive selector
+loan plus NEW plan-collection/** after the candidate contract review. Other
+family writers stay disjoint and one heavy job remains serialized.
+
+Candidate contract correction after independent source review: numeric-label
+normalization, complete escaped UTF-8 budget before selection, and strict
+collection-only member-byte canonicality are explicit in ADR0026. Complete
+old goal criteria remain unchanged; no implementation or execution is claimed.
+
+
+Collection validity clarification after fresh source review: generic JSON
+canonicality alone does not establish the existing PlanModel wire. Reject
+schema integer coercion, noncanonical signed-long spellings and non-ASCII
+hex digests at the collection boundary, preserving the old single decoder.
+Native pair construction must also respect the unchanged Java per-plan
+owner envelope (`hs/worker.unit/worker.module`, with module dots replaced
+by slashes). An arbitrary different owner is outside the pair profile.
+This corrects an invalid proposed positive fixture, not the Java verifier.
+The target record's independent `class_entry` still comes from its exact
+full-Ident row; never derive that key from the method owner. All earlier
+goal acceptance and ordinary single-plan behavior remain unchanged.
+
+## Additive native source family: unary primitive Int# case
+
+Goal0029 step 5 now includes this bounded control-flow slice. It moves the
+primitive-literal comparison/dispatch currently performed by Java Codegen
+into Haskell lowering. Existing goal acceptance, default routes, gates,
+JSTG/RTS ABIs and protected oracles remain unchanged.
+
+The stable pure API in NEW `native-hs/plan-int-primitive-case/IntPrimitiveCase.hs`
+is `projectIntPrimitiveCasePlan :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan`.
+The caller supplies the same fully validated, canonical and source/document/
+target-record-bound current AST as existing projectors; hashes are assertions,
+not a source-semantics proof. Select the unique qualified original worker
+across all top bindings and strings, refusing projection collisions including
+absent/present ordinals. Keep existing bounded traversal, complete value IDs,
+canonical compiler-recorded b<label>, owner law and argument banks X0/Y1.
+
+The worker is a closed, reentrant, nonprofiling closure with one ordinal-bearing
+original local Int# formal, an Int# result and no dead_end/free variables.
+Only current/dont-care cost-centre markers qualify. Its body is exactly
+`AstCase (AstApp formal []) freshBinder (PrimAlt int) alternatives`, matching
+the full original formal identity. The fresh unused local case binder has
+[int] reps, no exported field and a full identity distinct from the formal.
+Require exactly [DEFAULT, literal-A, literal-B], no alternative binders, two
+distinct canonical signed-64 Int# tags and three canonical signed-64 Int#
+literal returns. Preserve the relative literal order. JSTG-V2 V6.4 requires
+DEFAULT first; Java's permissive extraction does not broaden this envelope.
+Bound literal text before parsing and refuse -0, leading zeros, Unicode
+numerals, out-of-range numbers, other literal types, ticks and other shapes.
+
+Use the existing v1 LONG vocabulary only: read w0 into slot2; compare against
+both tags using lcmp/ifeq; each of the three arms stores its literal in slot4;
+join and write w0, then RETURN2. The first taken arm must jump over the second
+arm. The fixed template has 32 ops, four forward labels, LONG locals2/4,
+six physical local slots and peak stack4. Taken labels initialize[0,1,2];
+the join initializes[0,1,2,4]. Validate the final plan with existing limits.
+No call, allocation, safe point, tail target, gate or representation is added.
+The local-App scrutinee/literal-return shape is disjoint from existing
+comparison-Op case trees and legacy arithmetic/predicate routes.
+
+Retained author sized_word_shift owns only NEW plan-int-primitive-case/**,
+including focused positive/refusal/edge/physical-model checks and an original
+NOINLINE rawChoose fixture. Root owns private shared PlanRoute/build/acceptance
+wiring; Muse remains the sole live integrator. Keep independent worktree
+ownership and the single heavy lease. Fresh read-only assessment by
+upstream_normal2 confirmed the existing geometry and identified the normative
+DEFAULT ordering above; Root read the AST, source projector, Model and V6.4.
+These are source decisions, not executed-Haskell or compatibility evidence.
+
+The first runnable result is that original fixture through the installed
+compiler and a copied executable JAR, exercising all three arms and signed
+boundaries against fresh pinned native GHC. Actual producer shape, unique
+auto eligibility, strict compilation and JVM qualification remain UNRUN/BET.
+Diagnose a different capture shape instead of silently widening this contract.
+
+## Additive native source family: unary primitive Word# case
+
+This BUILD slice extends the existing native compiler family scope. It does
+not alter prior criteria, library exports, compatibility claims or the v1 ABI.
+Root read the typed AST/model, V6.4/V7.2/V8.1 and existing Word literal/case
+lowering after Sized's source map and Upstream's fresh read-only adversarial
+review. The reviewed decision is unsigned literal equality over the existing
+LONG carrier; an unsigned ordering operation is not needed.
+
+Interface and ownership:
+
+- New family-only path: `native-hs/plan-word-primitive-case/**`.
+- Function: `projectWordPrimitiveCasePlan :: WantedWorker -> MethodSpec ->
+  String -> String -> AstDoc -> Either String Plan`.
+- Sized owns that module, focused checks, route checks and original fixture.
+- Upstream owns only new `tests/e2e/test_native_word_primitive_case_pipeline.py`.
+- Root owns private shared PlanRoute/Make wiring; Muse owns live integration.
+  No writer changes the model, ABI, registration, carrier, or existing oracles.
+
+Frozen accepted envelope:
+
+- One closed reentrant current/dont-care closure, no free variables, tick or
+  dead_end field; one original ordinal-bearing local [word] formal and
+  exactly [word] result. Inherit complete identity, bounded all-top selection
+  including strings and projection collisions, exact source/document binding,
+  owner law, canonical b<label> and X0/Y1 checks from the Int primitive slice.
+- Body is exactly a direct AstCase of AstApp SAME_FULL_FORMAL [] with a fresh
+  unused local [word] case binder and PrimAlt word. Exactly three binder-free
+  alternatives: DEFAULT first, then two distinct number/word literal tags.
+  Each arm returns one original number/word literal. Other reps stay outside.
+- Parse bounded canonical ASCII decimal 0..18446744073709551615 before
+  conversion; reject overflow, signs, leading zeroes, Unicode and other types.
+  Privately map BOTH tags and returns to u when u<2^63, otherwise u-2^64.
+  This bijection preserves equality across the entire unsigned range; never
+  truncate modulo 2^63, accept overflow modulo 2^64, or add an ordering bias.
+- Emit the existing v1 32-op Int-case layout with four forward labels, LONG
+  locals 2/4 (six physical slots), peak stack four and canonical w0 RETURN2.
+  Keep the first taken arm's jump past the second arm. No call, allocation,
+  safe point, tail target, new gate or IR extension is introduced.
+
+The old WordCaseTree requires binary comparison-Op scrutinees, PrimAlt int,
+two formals and arithmetic leaves, so this direct unary Word case is disjoint.
+Unexpected capture shapes must be diagnosed without silently widening scope.
+
+First runnable result: an original NOINLINE Word# worker dispatches tag zero
+to maxWord, tag maxWord to 2^63, and DEFAULT to one. Observe through W#/show
+with 24 full unsigned inputs spanning zero, high-bit boundaries and maxWord.
+Freeze that source before capture. Prove exact selected worker/plan/compiled
+method/recorded entry/runMainIO and two copied-JAR launches against fresh
+matching native GHC plus an independent unsigned piecewise oracle; retain
+empty runtime stderr, exit 0, process and extracted-asset cleanup checks.
+Focused controls include high-bit tags AND returns, overflow-before-mapping
+refusals, wrong-bank, branch-target and missing-join witnesses.
+Source capture, unique auto eligibility, native/JVM execution and qualification
+are BET/UNRUN until measured. This adds no registry primop name by itself.

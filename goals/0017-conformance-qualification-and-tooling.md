@@ -16,6 +16,19 @@ Feature implementation is not a release claim. The project needs a frozen, class
 
 Run a reproducible, independently reviewed conformance campaign for the named profile, close discovered defects, and generate the authoritative support/known-limit matrix and tooling diagnostics.
 
+## Upstream harness direction (operator 2026-10-18)
+
+Use the pinned GHC testsuite's own `runtests.py`, `all.T` declarations,
+test actions, ways, capability conditions, expected results and normalizers
+as the main upstream conformance route. Its configurable compiler and cross-target
+execution wrapper are the integration seams. Goal0029 owns the
+[early driver/configuration/JAR-wrapper milestone](./0029-minimal-jdk-haskell-backend.md#upstream-ghc-testsuite-harness-integration);
+that BUILD work and early upstream runs proceed before this release campaign.
+The existing selected-case differential runner remains useful regression and
+independent native-oracle tooling. Extending its hand-picked case lists alone
+does not deliver full upstream-harness integration. This direction changes no
+status, prerequisite, protected oracle or acceptance criterion of Goal0017.
+
 ## Hypotheses or required outcomes
 
 - GHC testsuite classification and frozen qualification manifest.

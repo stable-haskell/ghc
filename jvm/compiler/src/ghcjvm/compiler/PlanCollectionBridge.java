@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler;
+
+import ghcjvm.compiler.plan.PlanCollection;
+import ghcjvm.compiler.plan.PlanDecode;
+import ghcjvm.compiler.plan.PlanRefused;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The additive two-method sidecar boundary. Collection parsing validates the
+ * transport; the unchanged per-member bridge binds each plan to the original
+ * document. Final method resolution and complete consumption belong to Codegen.
+ * No JSTG body lowering or instruction selection occurs here.
+ */
+public final class PlanCollectionBridge {
+  public static final String PLAN_PATH = "META-INF/ghcjvm/method-plan-collection.json";
+  public static final String RECEIPT_PATH = "META-INF/ghcjvm/method-plan-collection-receipt.json";
+
+  public record Selected(PlanCollection.Pair collection, List<PlanBridge.Selected> members) {
+    public Selected {
+      members = List.copyOf(members);
+      if (members.size() != 2) {
+        throw new IllegalArgumentException("a collection must select exactly two members");
+      }
+    }
+  }
+
+  private PlanCollectionBridge() {}
+
+  public static Path sidecarFor(Path doc) {
+    String name = String.valueOf(doc.getFileName());
+    String suffix = ".jstg.json";
+    String side = name.endsWith(suffix)
+        ? name.substring(0, name.length() - suffix.length()) + ".plans.json"
+        : name + ".plans.json";
+    Path parent = doc.toAbsolutePath().getParent();
+    return parent == null ? Path.of(side) : parent.resolve(side);
+  }
+
+  /** Only confirmed absence returns null; every present failure refuses. */
+  public static Selected select(Path doc, byte[] originalBytes) throws Codegen.Failure {
+    Path side = sidecarFor(doc);
+    try {
+      BasicFileAttributes attrs = Files.readAttributes(
+          side, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      if (!attrs.isRegularFile()) {
+        throw failure(side, "not a regular file");
+      }
+      if (attrs.size() > PlanDecode.MAX_BYTES) {
+        throw failure(side, "collection exceeds " + PlanDecode.MAX_BYTES + " bytes");
+      }
+    } catch (NoSuchFileException absent) {
+      return null;
+    } catch (IOException error) {
+      throw failure(side, "unreadable (" + error.getMessage() + ")");
+    }
+
+    byte[] raw;
+    try (var input = Files.newInputStream(side, LinkOption.NOFOLLOW_LINKS)) {
+      // Bound the actual read even if the file grows after the attribute check.
+      raw = input.readNBytes(PlanDecode.MAX_BYTES + 1);
+      if (raw.length > PlanDecode.MAX_BYTES) {
+        throw failure(side, "collection exceeds " + PlanDecode.MAX_BYTES + " bytes");
+      }
+    } catch (IOException error) {
+      throw failure(side, "unreadable (" + error.getMessage() + ")");
+    }
+    requireSingleAbsent(doc);
+    PlanCollection.Pair pair;
+    try {
+      pair = PlanCollection.decode(raw);
+    } catch (PlanRefused refused) {
+      throw failure(side, refused.getMessage());
+    }
+    Jstg.Doc document;
+    try {
+      document = Reader.read(originalBytes);
+    } catch (ghcjvm.rts.Json.Refused refused) {
+      throw failure(side, "document does not parse (" + refused.getMessage() + ")");
+    }
+    List<PlanBridge.Selected> members = new ArrayList<>();
+    for (byte[] member : pair.planBytes()) {
+      PlanBridge.Selected selected = PlanBridge.validateBytes(side, member, originalBytes);
+      int projections = 0;
+      for (Jstg.Item item : document.bindings()) {
+        if (item instanceof Jstg.BindGroup group) {
+          for (Jstg.Bind binding : group.binds()) {
+            if (PlanBridge.matches(selected, binding.binder().id())) projections++;
+          }
+        } else if (item instanceof Jstg.StringItem string) {
+          if (PlanBridge.matches(selected, string.binder().id())) projections++;
+        }
+      }
+      if (projections != 1) {
+        throw failure(side, "ambiguous projection across all top-level binders");
+      }
+      members.add(selected);
+    }
+    return new Selected(pair, members);
+  }
+
+  /** Fail closed on ANY single-sidecar object, including a dangling symlink. */
+  static void requireSingleAbsent(Path doc) throws Codegen.Failure {
+    Path single = PlanBridge.sidecarFor(doc);
+    try {
+      Files.readAttributes(single, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    } catch (NoSuchFileException absent) {
+      return;
+    } catch (IOException error) {
+      throw failure(single, "cannot confirm single-sidecar absence (" + error.getMessage() + ")");
+    }
+    throw failure(single, "single and collection sidecars cannot coexist");
+  }
+
+  static PlanBridge.Selected memberFor(Selected selection, Jstg.Ident id) {
+    if (selection != null) {
+      for (PlanBridge.Selected member : selection.members()) {
+        if (PlanBridge.matches(member, id)) {
+          return member;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static Codegen.Failure failure(Path side, String reason) {
+    return new Codegen.Failure("method plan collection " + side + " refused: " + reason);
+  }
+}

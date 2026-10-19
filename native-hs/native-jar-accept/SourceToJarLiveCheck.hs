@@ -110,7 +110,7 @@ check home supervisor sha fixtures owned = do
         , jrSchema = schema, jrMaxJstgBytes = defaultMaxJstgBytes
         , jrSupervisor = supervisor, jrTimeoutSecs = 120, jrCpuSecs = 60
         , jrCaps = CaptureCaps 1048576 4194304 1048576 4194304
-        , jrSource = source, jrOutput = out, jrOpt = "-O1", jrPrune = False }
+        , jrSource = source, jrOutput = out, jrOpt = "-O1", jrPrune = False, jrFrontendChecks = [] }
       run name request = do
         before <- readIORef count
         start <- getMonotonicTime

@@ -1,0 +1,141 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Actual CLI parser and frontend-request controls, with no tool execution.
+-- Compile with JarMain.hs and the existing native-jar-build strict closure,
+-- -main-is NativeCliFrontendChecksCheck, and separate owned output dirs.
+-- Compiled controls are UNRUN until admitted. The old CLI refusal is a
+-- regression to execute later, not an observed failing-first result.
+module NativeCliFrontendChecksCheck (main) where
+
+import Control.Monad (forM_, unless)
+import Data.List (permutations)
+import InstalledResources (InstalledLayout (..))
+import Jstg.Json (JVal (..))
+import qualified Main as Cli
+import Pipeline (PipelineRequest (..))
+import ProcAdapter (SupervisedRequest (..))
+import SourceToJar (FrontendCheck (..), JarRequest (..), pipelineRequest)
+import SupervisedCapture (CaptureCaps (..))
+import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
+
+type Control = (String, Bool)
+
+source :: String
+source = "/owned/source/Main.hs"
+
+checks :: [(String, FrontendCheck)]
+checks = [("-dcore-lint", CoreLint), ("-dstg-lint", StgLint), ("-dcmm-lint", CmmLint)]
+
+parsed :: [String] -> IO Cli.JarCliOpts
+parsed = either (ioError . userError) pure . Cli.parseArgs
+
+refused :: [String] -> Bool
+refused args = case Cli.parseArgs args of
+  Left _ -> True
+  Right _ -> False
+
+request :: Cli.JarCliOpts -> JarRequest
+request opts = JarRequest
+  { jrHome = Just "/owned/install"
+  , jrDigestProvider = Nothing
+  , jrSchema = JStr "bound-schema-placeholder"
+  , jrMaxJstgBytes = Cli.coMaxJstgBytes opts
+  , jrSupervisor = "/bound/supervisor"
+  , jrTimeoutSecs = Cli.coTimeoutSecs opts
+  , jrCpuSecs = Cli.coCpuSecs opts
+  , jrCaps = CaptureCaps 1048576 1048576 1048576 1048576
+  , jrSource = Cli.coSource opts
+  , jrOutput = "/owned/output/program.jar"
+  , jrOpt = Cli.coOpt opts
+  , jrFrontendChecks = Cli.coFrontendChecks opts
+  , jrPrune = Cli.coPrune opts
+  }
+
+layout :: InstalledLayout
+layout = InstalledLayout
+  { installHome = "/owned/install"
+  , frontendExe = "/bound/frontend"
+  , compilerJar = "/bound/compiler.jar"
+  , rtsJar = "/bound/rts.jar"
+  , bcprovJar = "/bound/provider.jar"
+  , rtsClasses = "/bound/rts"
+  , nativeDir = "/bound/native"
+  , licensesDir = "/bound/licenses"
+  , validatorSchema = "/bound/schema"
+  , bootlibIndex = "/bound/index"
+  , jdkRecord = "/bound/jdk-record"
+  , frontendToolsRecord = "/bound/tools-record"
+  }
+
+pipeline :: JarRequest -> PipelineRequest
+pipeline req = pipelineRequest req layout "/owned/jstg" "/owned/ghc" "/owned/jstg/Main.jstg.json"
+
+arguments :: JarRequest -> [String]
+arguments = srToolArgs . plFrontend . pipeline
+
+expectedArgs :: String -> [String] -> [String]
+expectedArgs opt flags = ["--jstg-out", "/owned/jstg", opt] ++ flags
+  ++ ["-no-link", "-outputdir", "/owned/ghc", "-i/owned/source", source]
+
+parserControls :: IO [Control]
+parserControls = do
+  defaults <- parsed [source]
+  let existing = ["-v0", "--timings", "--prune", "-O0", "-o", "/owned/output/result",
+                  "--home", "/bound/home", "--schema", "/bound/schema", "--supervisor", "/bound/supervisor",
+                  "--sha256sum", "/bound/sha256sum", "--timeout", "17", "--cpu", "9",
+                  "--max-jstg-bytes", "8192", source]
+  before <- parsed (map fst checks ++ existing)
+  original <- parsed existing
+  after <- parsed (existing ++ map fst checks)
+  repeated <- parsed ["-dstg-lint", source, "-dcore-lint", "-dstg-lint", "-dcmm-lint", "-dcore-lint"]
+  singles <- mapM (\(flag, kind) -> do
+    opts <- parsed [source, flag]
+    pure ("single-exact-flag-" ++ flag, Cli.coFrontendChecks opts == [kind])) checks
+  orders <- mapM (\ordered -> do
+    opts <- parsed (map fst ordered ++ [source])
+    pure ("parser-order-" ++ show (map fst ordered), Cli.coFrontendChecks opts == map snd ordered)) (permutations checks)
+  pure $
+    [ ("default-empty", null (Cli.coFrontendChecks defaults))
+    , ("flags-anywhere", before == after)
+    , ("all-existing-fields-preserved", before {Cli.coFrontendChecks = []} == original)
+    , ("repeats-preserved", Cli.coFrontendChecks repeated == [StgLint, CoreLint, StgLint, CmmLint, CoreLint])
+    ] ++ singles ++ orders ++
+    [("unsupported-" ++ show args, refused args) | args <-
+      [["-dcore-lint"], ["-dcore-lint=1", source], ["-dstg-lint=0", source], ["-dcmm-lint=1", source],
+       ["-dcore-lints", source], ["-dno-core-lint", source], ["-dlint", source],
+       ["--ghc-arg", "-dcore-lint", source], ["--jstg-only", source], ["-fno-code", source],
+       ["-odir", "/outside", source], ["-dcmm-lint", "1", source],
+       ["-dcore-lint", "-O3", source], ["-dstg-lint", source, "Other.hs"]]]
+
+argvControls :: IO [Control]
+argvControls = do
+  defaults <- request <$> parsed [source]
+  orderedControls <- mapM (\ordered -> do
+    req <- request <$> parsed (map fst ordered ++ [source])
+    pure ("actual-argv-order-" ++ show (map fst ordered), arguments req == expectedArgs "-O1" (map fst ordered))) (permutations checks)
+  repeated <- request <$> parsed ["-dstg-lint", "-dcore-lint", "-dstg-lint", source]
+  let allFlags = map fst checks
+  configured <- request <$> parsed (["-O0", "--timeout", "17", "--cpu", "9", "--max-jstg-bytes", "8192"] ++ allFlags ++ [source])
+  pruned <- request <$> parsed (["--prune"] ++ allFlags ++ [source])
+  let actual = pipeline configured
+      child = plFrontend actual
+  pure $
+    [ ("old-default-argv-byte-exact", arguments defaults == expectedArgs "-O1" [])
+    , ("actual-argv-repeats", arguments repeated == expectedArgs "-O1" ["-dstg-lint", "-dcore-lint", "-dstg-lint"])
+    , ("actual-argv-opt-before-checks", arguments configured == expectedArgs "-O0" allFlags)
+    , ("auto-prune-share-frontend-argv", arguments pruned == arguments (pruned {jrPrune = False}))
+    , ("bound-tool-and-supervisor", srTool child == "/bound/frontend" && srSupervisor child == "/bound/supervisor")
+    , ("cpu-wall-adapter-caps-preserved", srTimeoutSecs child == 17 && srCpuSecs child == 9 && srAdapterSecs child == 17)
+    , ("stream-caps-preserved", plCaps actual == CaptureCaps 1048576 1048576 1048576 1048576)
+    , ("schema-and-input-limit-preserved", plSchema actual == jrSchema configured && plMaxJstgBytes actual == 8192)
+    , ("owned-publication-preserved", plJstgOut actual == "/owned/jstg/Main.jstg.json" && plPublish actual == plJstgOut actual)
+    ] ++ orderedControls
+
+main :: IO ()
+main = do
+  hSetBuffering stdout LineBuffering
+  controls <- (++) <$> parserControls <*> argvControls
+  forM_ controls $ \(label, ok) -> do
+    unless ok (ioError (userError ("FAIL: " ++ label)))
+    putStrLn ("PASS: " ++ label)
+  putStrLn ("native CLI frontend checks: " ++ show (length controls) ++ " controls passed")

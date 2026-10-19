@@ -239,13 +239,19 @@ decide rel left right
 -- (+0/-0 give 0) and the stranded value for NaN operands; the cascade
 -- then runs first-match-wins. Must agree with 'truthTable' cell by cell.
 simulate :: FpRel -> FpClass -> FpClass -> Int
-simulate rel left right = runCascade (cascadeFor rel) cmpInt
+simulate rel left right = case runCascade (cascadeFor rel) cmpInt of
+  -- Arm payloads use the physical LONG's Integer representation. Convert
+  -- only the Boolean-result domain, without narrowing arbitrary Integers.
+  0 -> 0
+  1 -> 1
+  _ -> error "simulate: cascade result is not 0/1"
   where
     cmpInt
       | left == CNaN || right == CNaN = case cmpKindFor rel of
           KStrandedHigh -> 1
           KStrandedLow -> -1
       | otherwise = signum (classRank left - classRank right)
+    runCascade :: [Arm] -> Int -> Integer
     runCascade [] _ = error "simulate: cascade has no fallthrough arm"
     runCascade (Arm Nothing value : _) _ = value
     runCascade (Arm (Just IsZero) value : rest) n

@@ -6,10 +6,12 @@
 -- and validator. No fixture/oracle is changed and no replay I/O is simulated.
 module Main (main) where
 
+import qualified Jstg.Ast as Ast
 import Jstg.Gate (Ident (..), readIdent)
 import Jstg.Json (JVal (..), parseJson)
 import NativePlanAuto
 import PlanAdmission (MethodSpec (..))
+import PlanCollection (pairPlans)
 import PlanLower
 import PlanModel
 import PlanRoute (LaneVerdict (..))
@@ -421,6 +423,101 @@ hasField (JObj fields) = case lookup "bindings" fields of
     bindingField _ = False
 hasField _ = False
 
+-- Typed identity models only: these do not claim real producer admission.
+-- The old partial-JVal fixtures and all their expectations stay unchanged.
+typedDocument :: [JVal] -> Ast.AstDoc
+typedDocument values = Ast.AstDoc "2.2-draft" "main" "Main" []
+  [Ast.AstString (Ast.AstBinder (toAst (ident value)) [Ast.AstRep "addr"] Nothing) ""
+  | value <- values] [] [] []
+  where
+    toAst i = Ast.AstIdent Ast.BindingEntity (identUnit i) (identModule i)
+      (required (identNs i)) (required (identName i)) Nothing (fmap read (identOrd i))
+    required = maybe (error "missing test identity") id
+
+runPair :: [JVal] -> JVal -> [(Ident,MethodSpec,LaneVerdict)] -> PairAutoDecision
+runPair values raw classified = case decodeTargetRecord expected raw of
+  Left why -> ExistingAuto (RefuseAuto (BadRecord why))
+  Right decoded -> decideAutoPairDoc expected (typedDocument values) decoded classified
+
+pairChecks :: [(String,Bool)]
+pairChecks =
+  [("pair zero preserves old",runPair [first] (record []) [] == ExistingAuto (KeepOrdinary NoEligible))
+  ,("pair one preserves old",runPair [first] baseRecord [tuple first 7 (UniqueAdmitted (plan first 7))]
+      == ExistingAuto (RecompileOne (worker first) (plan first 7)))
+  ,("pair two numeric target order",case runPair [first,second] pairRecord pairTuples of
+      RecompilePair pair -> pairPlans pair == [plan second 2,plan first 10]
+      _ -> False)
+  ,("pair reversed classified order",runPair [first,second] pairRecord pairTuples
+      == runPair [first,second] pairRecord (reverse pairTuples))
+  ,("pair two plus unsupported row",isPair (runPair [first,second,third]
+      (record [row first 10,row second 2,row third 11]) (pairTuples ++ [tuple third 11 OutsideNativeIR])))
+  ,("pair two plus limit refusal",isPair (runPair [first,second,third]
+      (record [row first 10,row second 2,row third 11]) (pairTuples ++ [tuple third 11 LaneLowerRefused])))
+  ,("pair three never selects subset",preserves [first,second,third]
+      (record [row first 10,row second 2,row third 11])
+      (pairTuples ++ [tuple third 11 (UniqueAdmitted (plan third 11))]))
+  ,("pair no eligible preserves outside limits",preserves [first] baseRecord [tuple first 7 LaneLowerRefused])
+  ,("pair budget preserves old",preserves [first] marker [])
+  ,("pair invalid tuple hard refusal",isPairRefused (runPair [first,second] pairRecord
+      [tuple first 10 (UniqueAdmitted (plan first 10)),tuple second 3 (UniqueAdmitted (plan second 2))]))
+  ,("pair invalid admitted hash hard refusal",isPairRefused (runPair [first,second] pairRecord
+      [tuple first 10 (UniqueAdmitted ((plan first 10) {pDocHash=replicate 64 'c'})),
+       tuple second 2 (UniqueAdmitted (plan second 2))]))
+  ,("pair ambiguous tuple hard refusal",isPairRefused (runPair [first,second] pairRecord
+      [tuple first 10 AmbiguousLanes,tuple second 2 (UniqueAdmitted (plan second 2))]))
+  ,("pair ghost row hard refusal",isPairRefused (runPair [first] pairRecord pairTuples))
+  ,("pair missing tuple hard refusal",isPairRefused (runPair [first,second] pairRecord
+      [tuple first 10 (UniqueAdmitted (plan first 10))]))
+  ,("pair optional ord absent versus zero cannot alias",preserves [first,shadow]
+      (record [row first 10,row shadow 2])
+      [tuple first 10 (UniqueAdmitted (plan first 10)),tuple shadow 2 (UniqueAdmitted (plan shadow 2))])
+  ,("pair unrecorded ordinal shadow blocks projection",preserves [first,second,shadow] pairRecord pairTuples)
+  ,("pair unrelated unrecorded binding allowed",isPair (runPair [first,second,third] pairRecord pairTuples))
+  ,("pair cross-module worker with unchanged owner preserves MultipleEligible",
+      let values = [first,otherModule]
+          raw = record [row first 10,row otherModule 2]
+          classified = [tuple first 10 (UniqueAdmitted (plan first 10)),
+            tuple otherModule 2 (UniqueAdmitted (plan otherModule 2))]
+      in case run expected (document values) raw classified of
+        old@(KeepOrdinary (MultipleEligible [_,_])) -> runPair values raw classified == ExistingAuto old
+        _ -> False)
+  ,("pair different actual classes stays ordinary",preserves [first,second]
+      (record [row first 10,put "class" (JStr "archive/Another.class") (row second 2)]) pairTuples)
+  ,("pair exact independent recorded class allowed",isPair (runPair [first,second]
+      (record [put "class" (JStr "archive/Actual Class.class") (row first 10),
+       put "class" (JStr "archive/Actual Class.class") (row second 2)]) pairTuples))
+  ,("pair different owners stays ordinary",preserves [first,second]
+      (record [row first 10,put "owner" (JStr "hs/other/Class") (row second 2)])
+      [tuple first 10 (UniqueAdmitted (plan first 10)),
+       (ident second,(method 2) {msOwner="hs/other/Class"},
+        UniqueAdmitted ((plan second 2) {pMethod=MethodRef "hs/other/Class" "b2"}))])
+  ,("pair valid tail member preserves MultipleEligible",validatePlan tailMember == Right ()
+      && preserves [first,second] pairRecord
+        [tuple first 10 (UniqueAdmitted tailMember),tuple second 2 (UniqueAdmitted (plan second 2))])
+  ,("pair aggregate byte budget preserves MultipleEligible",preserves [huge,second]
+      (record [row huge 10,row second 2])
+      [tuple huge 10 (UniqueAdmitted (plan huge 10)),tuple second 2 (UniqueAdmitted (plan second 2))])]
+  where
+    third = identity "third" Nothing
+    shadow = identity "first worker with spaces" (Just "0")
+    otherModule = put "module" (JStr "Other") first
+    huge = identity (replicate 270000 '\\') Nothing
+    pairRecord = record [row first 10,row second 2]
+    pairTuples = [tuple first 10 (UniqueAdmitted (plan first 10)),
+      tuple second 2 (UniqueAdmitted (plan second 2))]
+    preserves values raw classified = runPair values raw classified
+      == ExistingAuto (run expected (document values) raw classified)
+    isPair (RecompilePair _) = True
+    isPair _ = False
+    isPairRefused (ExistingAuto (RefuseAuto _)) = True
+    isPairRefused _ = False
+    tailMember = let p = plan first 10
+                     target = TargetBinding "binding" "main" "Main" "callee" "v" Nothing Nothing
+                       (MethodRef "hs/main/Main" "b99") "hs/main/Main.class"
+                 in p {pAdmission=(pAdmission p) {aGate=planGateV15},
+                   pCode=take (length (pCode p) - 2) (pCode p)
+                     ++ [OALoad 1,OALoad 0,OGetOwnInfo target,OPutNext,OLdcInt 0,OIReturn]}
+
 report :: [(String,Bool)] -> IO ()
 report checks = do
   let failures = [name | (name,ok) <- checks, not ok]
@@ -433,7 +530,7 @@ main = do
   args <- getArgs
   case args of
     [] -> report (positiveChecks ++ [("decode " ++ name,isDecodeRefused raw) | (name,raw) <- badRecords]
-      ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks)
+      ++ decisionChecks ++ fieldEvidenceChecks ++ schema2Checks ++ pairChecks)
     ["--field-document-only",path,docSha] -> do
       raw <- readFile path
       case parseJson raw of

@@ -367,6 +367,15 @@ import DoubleAdd (projectDoubleAddPlan)
 import FloatAdd (projectFloatAddPlan)
 import FpCompare (projectFpCompareSpec)
 import FpCompareEmit (emitFpComparePlan)
+import FpNegate (projectFpNegatePlan)
+import FpBitcast (projectFpBitcastPlan)
+import FpAbs (projectFpAbsPlan)
+import FpSubtract (projectFpSubtractPlan)
+import WordByteSwap (projectWordByteSwapPlan)
+import WordBitReverse (projectWordBitReversePlan)
+import WordPopCount (projectWordPopCountPlan)
+import WordCtz (projectWordCtzPlan)
+import WordClz8 (projectWordClz8Plan)
 import Int1632Predicate (projectInt1632PredicatePlan)
 import Int8Predicate (projectInt8PredicatePlan)
 import Int1632Arithmetic (projectInt1632ArithmeticPlan)
@@ -406,6 +415,8 @@ import WordCaseTree (projectWordCaseTreePlan)
 import IntShift (projectDynShiftLIntPlan, projectDynShiftRAIntPlan, projectDynShiftRLIntPlan)
 import WordShift (projectDynShiftLWordPlan, projectDynShiftRLWordPlan)
 import IntCaseTree (projectIntCaseTreePlan)
+import IntPrimitiveCase (projectIntPrimitiveCasePlan)
+import WordPrimitiveCase (projectWordPrimitiveCasePlan)
 import Int64CaseTree (projectInt64CaseTreePlan)
 import Word64CaseTree (projectWord64CaseTreePlan)
 import SizedIntCaseTree (projectSizedIntCaseTreePlan)
@@ -915,7 +926,9 @@ classifyWorker want method docHash srcHash doc =
     isAdmitted _ = False
 
 -- | Additive typed classifier: the Int, Word, Int64, Word64,
--- sized-Int, Int-bit, Word-bit, Word64-bit, sized-Word and sized-Word-bit case-tree projectors run over
+-- sized-Int, Int-bit, Word-bit, Word64-bit, sized-Word and sized-Word-bit
+-- case-tree projectors, unary primitive Int/Word cases, direct unary FP negation
+-- and raw FP bitcasts, run over
 -- the already-decoded 'AstDoc'
 -- while every legacy lane classifies the raw document value. A single
 -- typed admission with no other admission selects; two typed
@@ -934,6 +947,8 @@ classifyWorkerDoc want method docHash srcHash ast doc =
     typedAdmissions = [plan | Right plan <- typedOutcomes]
     typedOutcomes =
       [ projectIntCaseTreePlan want method docHash srcHash ast
+      , projectIntPrimitiveCasePlan want method docHash srcHash ast
+      , projectWordPrimitiveCasePlan want method docHash srcHash ast
       , projectWordCaseTreePlan want method docHash srcHash ast
       , projectInt64CaseTreePlan want method docHash srcHash ast
       , projectWord64CaseTreePlan want method docHash srcHash ast
@@ -943,6 +958,15 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectWord64BitCaseTreePlan want method docHash srcHash ast
       , projectSizedWordCaseTreePlan want method docHash srcHash ast
       , projectSizedWordBitCaseTreePlan want method docHash srcHash ast
+      , projectFpNegatePlan want method docHash srcHash ast
+      , projectFpBitcastPlan want method docHash srcHash ast
+      , projectFpAbsPlan want method docHash srcHash ast
+      , projectFpSubtractPlan want method docHash srcHash ast
+      , projectWordByteSwapPlan want method docHash srcHash ast
+      , projectWordBitReversePlan want method docHash srcHash ast
+      , projectWordPopCountPlan want method docHash srcHash ast
+      , projectWordCtzPlan want method docHash srcHash ast
+      , projectWordClz8Plan want method docHash srcHash ast
       ]
   -- NOTE: the scrutinee above replaces the original two-projector tuple
   -- match. Arm-for-arm equivalence on the old inputs: two typed admissions

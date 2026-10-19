@@ -1,0 +1,715 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Two independent fresh-source unary fabs acceptance cases (UNRUN).
+
+Under an admitted controller, from tests/e2e with pinned Python -B select
+  -m unittest test_native_fp_abs_pipeline.NativeFpAbsPipeline.test_Float
+or .test_Double separately. Each qualifies1/2 original programs, eighteen
+native observations and two copied-only standalone JAR launches.
+
+GHC_JVM_DEMO_CMD must name the absolute installed native CLI;
+GHC_JVM_NATIVE_PLAN_LEASED=1 and an absolute caller-byte-bound
+GHC_JVM_TEST_COMPILER_PROFILE are required. These prerequisites are NOT
+admission. The outer controller binds tools/resources/source/profile/owned
+paths, denies network and supervises the complete process tree with the
+unchanged CPU60/RSS4GiB/process24/log32MiB/no-output120/600total including
+90cleanup caps. Raw .stdout.bin/.stderr.bin and controller copies count
+cumulatively. Native/compiler heaps384MiB, Java1GiB/four active processors.
+
+Freeze original rawAbs fixtures before use. Fresh pinned GHC -O1 native
+oracle runs BEFORE installed native automatic compilation. Actual original
+operation/formal/full-ID/reps and unique eligibility must survive capture;
+canonical actual DOC/exact17op v1.1/source/method/receipt/class/link bindings,
+recorded IO entry/runMainIO and reachable selected worker are mandatory.
+No forced worker, cached program/document, synthetic substitution or fallback
+attribution. Both copied-only JARs must match every native byte/status with
+empty runtime stderr and owned process/assets/TMP/HOME cleanup. The native
+run log retains callback-observed actual cwd/effective argv, not compilecwd.
+
+Require exact non-NaN magnitude bits: both zero signs become+0; subnormals,
+finite limits and infinities retain magnitude. NaNs are observed as NaNs by
+the original fixtures. This is NOT qualification of raw fabs-to-bitcast NaN
+sign/payload/signaling compositions; no raw-bitcast requirement is weakened.
+There is no output normalization or replacement of observed native failures.
+Only generic sandbox/logging/native-context helpers are reused from maintained
+FP-negate acceptance; its CASES/arithmetic oracle/parser are untouched.
+Missing fixtures fail; absent setup loudly skips NOT ACCEPTANCE. Pure partial
+DOC/fake-class controls are evidence checks, never capture/valid-class proof.
+Actual GHC/frontend/native/CLI/JVM acceptance remains BET/UNRUN until wiring,
+installation and host admission. No registry additions or broad claim.
+"""
+from __future__ import annotations
+
+import ast
+import copy
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import unittest
+import uuid
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("generic_fp_acceptance_for_abs",
+    ROOT / "tests/e2e/test_native_fp_negate_pipeline.py")
+assert SPEC is not None and SPEC.loader is not None
+common = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = common
+SPEC.loader.exec_module(common)
+tree_helpers, canonical, shared = common.tree_helpers, common.canonical, common.shared
+demo, plan_mvp, jvm_sandbox = common.demo, common.plan_mvp, common.jvm_sandbox
+PINNED_GHC, PINNED_GHC_SHA256 = common.PINNED_GHC, common.PINNED_GHC_SHA256
+_limited, _same = common._limited, common._same
+_file_binding, _assert_file_bindings = common._file_binding, common._assert_file_bindings
+_identity, _local, _ordinal = common._identity, common._local, common._ordinal
+_json, _top_entries, _sha = common._json, common._top_entries, common._sha
+_compiler_profile, _run_compiler = common._compiler_profile, common._run_compiler
+_run_native_oracle, _require_reachable = common._run_native_oracle, common._require_reachable
+PLAN_PATH, RECEIPT_PATH, DOC_PATH = common.PLAN_PATH, common.RECEIPT_PATH, common.DOC_PATH
+COMPILE_TIMEOUT, PROBE_COUNT, CORPUS_COUNT = 300, 18, 2
+
+# The frozen fabs edge pools, not another family's arithmetic oracle/table.
+POOLS = {
+    32: (0,0x80000000,1,0x80000001,0x007fffff,0x807fffff,0x00800000,0x80800000,
+         0x3f800000,0xbf800000,0x7f7fffff,0xff7fffff,0x7f800000,0xff800000,
+         0x7fc12345,0xffc12345,0x7f800001,0xff800001),
+    64: (0,0x8000000000000000,1,0x8000000000000001,0x000fffffffffffff,0x800fffffffffffff,
+         0x0010000000000000,0x8010000000000000,0x3ff0000000000000,0xbff0000000000000,
+         0x7fefffffffffffff,0xffefffffffffffff,0x7ff0000000000000,0xfff0000000000000,
+         0x7ff8123456789abc,0xfff8123456789abc,0x7ff0000000000001,0xfff0000000000001),
+}
+
+
+@dataclass(frozen=True)
+class AbsCase:
+    label: str
+    width: int
+    primitive: str
+    rep: str
+    fixture: str
+    source_sha256: str
+
+    @property
+    def probes(self):
+        return POOLS[self.width]
+
+
+CASES = (
+    AbsCase("Float", 32, "fabsFloat#", "float",
+        "native-hs/plan-fp-abs/fixtures/float/Main.hs",
+        "992a024bc8802642650c6995b8a973bef6275a0ca38e99043d3b108b2bd73157"),
+    AbsCase("Double", 64, "fabsDouble#", "double",
+        "native-hs/plan-fp-abs/fixtures/double/Main.hs",
+        "98fc67078813c5cfddf099b1929c431557daddaa46347d6cca896ea8cac66f3b"),
+)
+
+
+def _is_nan(case, bits):
+    fraction, exponent = (23, 8) if case.width == 32 else (52, 11)
+    return (bits >> fraction) & ((1 << exponent) - 1) == (1 << exponent) - 1 \
+        and bits & ((1 << fraction) - 1) != 0
+
+
+def _check_exact(test, case, data):
+    test.assertEqual(len(case.probes), PROBE_COUNT)
+    rows = data.split(b"\n")
+    if len(rows) != PROBE_COUNT + 1 or rows[-1] != b"":
+        raise ValueError("expected eighteen raw observations and one final LF")
+    mask = (1 << (case.width - 1)) - 1
+    for index, (row, bits) in enumerate(zip(rows[:-1], case.probes)):
+        if _is_nan(case, bits):
+            test.assertEqual(row, b"NaN", f"{case.label} NaN classification {index}")
+        else:
+            if len(row) > 20 or re.fullmatch(rb"(?:0|[1-9][0-9]*)", row) is None:
+                raise ValueError("not canonical unsigned magnitude bits")
+            test.assertEqual(int(row), bits & mask, f"{case.label} non-NaN magnitude bits {index}")
+    return rows[:-1]
+
+
+def _fixture_source(test, case):
+    path = ROOT / case.fixture
+    test.assertTrue(path.is_file(), f"missing original fixture {path}; no cached substitute")
+    source = path.read_bytes()
+    test.assertEqual(_sha(source), case.source_sha256, "committed original source changed")
+    return source
+
+
+def _expected_code(case):
+    def op(opcode, **fields):
+        return {"op": opcode, **fields}
+    mask = "2147483647" if case.width == 32 else "9223372036854775807"
+    return [op("label", name="entry", initialized=[0, 1]),
+            op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("laload"), op("lstore", slot=2),
+            op("lload", slot=2), op("ldc_long", value=mask), op("land"), op("lstore", slot=4),
+            op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("lload", slot=4), op("lastore"),
+            op("ldc_int", value=2), op("ireturn")]
+
+
+def _candidates(document):
+    found, keys = [], set()
+    entries = _top_entries(document)
+    for group in document["bindings"]:
+        if group.get("kind") == "bind" and (type(group.get("rec")) is not bool
+                or not group["rec"] and len(group["binds"]) != 1):
+            raise ValueError("malformed top binding group")
+    for item in entries:
+        binder, rhs = item["binder"], item.get("rhs")
+        identity = binder["id"]
+        key = canonical.render(identity)
+        if key in keys:
+            raise ValueError("duplicate complete top identity")
+        keys.add(key)
+        if (set(binder) != {"id", "reps", "exported"} or not _identity(identity)
+                or binder.get("reps") != ["lifted"] or type(binder.get("exported")) is not bool):
+            continue
+        if (not isinstance(rhs, dict)
+                or set(rhs) != {"kind", "update", "ccs", "free", "args", "body", "type_reps"}
+                or rhs.get("kind") != "closure" or rhs.get("update") != "reentrant"
+                or rhs.get("ccs") not in ("current", "dont-care") or rhs.get("free") != []):
+            continue
+        args, body = rhs.get("args"), rhs.get("body")
+        if (not isinstance(args, list) or len(args) != 1 or not isinstance(body, dict)
+                or set(body) != {"e", "op", "args", "result_reps"} or body.get("e") != "op"):
+            continue
+        formal = args[0]
+        if (not isinstance(formal, dict) or set(formal) != {"id", "reps"}
+                or not _local(formal.get("id"))):
+            continue
+        operands = body.get("args")
+        if (not isinstance(operands, list) or len(operands) != 1
+                or not isinstance(operands[0], dict) or set(operands[0]) != {"var"}
+                or not _same(operands[0]["var"], formal["id"])):
+            continue
+        for case in CASES:
+            if (_same(formal["reps"], [case.rep]) and _same(rhs.get("type_reps"), [case.rep])
+                    and _same(body.get("result_reps"), [case.rep])
+                    and _same(body.get("op"), {"k": "primop", "name": case.primitive})):
+                found.append((identity, case.label))
+    return found
+
+
+def _check_receipt(test, case, jar, source):
+    with zipfile.ZipFile(jar) as archive:
+        names = archive.namelist()
+        for path in (PLAN_PATH, RECEIPT_PATH, DOC_PATH):
+            test.assertEqual(names.count(path), 1, f"missing/duplicate {path}; ordinary fallback is not fabs-plan acceptance")
+        receipt, plan_bytes = _json(archive.read(RECEIPT_PATH)), archive.read(PLAN_PATH)
+        test.assertIsInstance(receipt, dict)
+        test.assertEqual(set(receipt), shared.RECEIPT_KEYS)
+        test.assertIs(type(receipt.get("plan_receipt_schema")), int)
+        test.assertEqual(receipt["plan_receipt_schema"], 1)
+        test.assertEqual(receipt["source_sha256"], _sha(source))
+        test.assertEqual(receipt["plan_sha256"], _sha(plan_bytes))
+        plan = _json(plan_bytes)
+        test.assertIsInstance(plan, dict)
+        test.assertEqual(set(plan), shared.PLAN_KEYS)
+        worker = plan.get("worker")
+        test.assertIsInstance(worker, dict)
+        test.assertEqual(set(worker), shared.WORKER_KEYS)
+        test.assertTrue(all(isinstance(worker.get(k), str) and worker[k] for k in shared.WORKER_KEYS))
+        test.assertEqual(worker.get("ns"), "v")
+        test.assertEqual((worker["unit"], worker["module"]), ("main", "Main"),
+                         "selected worker must belong to the original document module")
+        test.assertTrue(_same(receipt.get("worker"), worker))
+        test.assertIs(type(plan.get("plan_schema")), int)
+        test.assertEqual(plan["plan_schema"], 1)
+        test.assertEqual(plan.get("profile"), "mplan-blockInt-v1")
+        test.assertEqual(plan.get("descriptor"), "(Lghcjvm/rts/Fiber;)I")
+        for name, expected in (
+            ("limits", {"max_slots": 16, "max_instructions": 64, "max_labels": 16}),
+            ("reserved", [{"slot": 0, "cat": 1, "type": "ref", "role": "receiver"}, {"slot": 1, "cat": 1, "type": "ref", "role": "fiber"}]),
+            ("slots", [{"start": 2, "cat": 2, "type": "long"}, {"start": 4, "cat": 2, "type": "long"}]),
+            ("regions", []), ("source_meta", {}), ("code", _expected_code(case)),
+        ):
+            test.assertTrue(_same(plan.get(name), expected), f"exact typed v1.1 {name} differs")
+        document_bytes = archive.read(DOC_PATH)
+        document = canonical.parse(document_bytes)
+        test.assertIsInstance(document, dict)
+        test.assertEqual(document.get("format"), "jstg")
+        test.assertEqual(document.get("version"), "2.2-draft")
+        test.assertTrue(_same(document.get("module"), {"unit": "main", "name": "Main"}))
+        for site in (plan, plan.get("admission")):
+            test.assertIsInstance(site, dict)
+            test.assertEqual(site.get("doc_sha256"), _sha(document_bytes))
+            test.assertEqual(site.get("source_sha256"), _sha(source))
+        admission = plan["admission"]
+        test.assertEqual(set(admission), shared.ADMISSION_KEYS)
+        test.assertEqual(admission.get("gate"), "native-plan-v1.1")
+        test.assertTrue(_same(admission.get("worker"), worker))
+        candidates = _candidates(document)
+        test.assertEqual(len(candidates), 1, "expected exactly one original direct fabs candidate")
+        identity, label = candidates[0]
+        test.assertEqual(label, case.label)
+        test.assertTrue(all(_same(identity.get(k), worker[k]) for k in shared.WORKER_KEYS))
+        matching = [e for e in _top_entries(document)
+                    if all(_same(e["binder"]["id"].get(k), worker[k]) for k in shared.WORKER_KEYS)]
+        test.assertEqual(len(matching), 1, "ambiguous/ghost four-field worker projection")
+        method = plan.get("method")
+        test.assertIsInstance(method, dict)
+        test.assertEqual(set(method), {"owner", "name"})
+        owner, name = method.get("owner"), method.get("name")
+        test.assertIsInstance(owner, str)
+        test.assertTrue(owner.startswith("hs/") and "." not in owner and "\\" not in owner
+                        and all(part not in ("", ".", "..") for part in owner.split("/")))
+        test.assertIsInstance(name, str)
+        test.assertRegex(name, r"^b(?:0|[1-9][0-9]*)$")
+        test.assertLessEqual(len(name), 11)
+        test.assertLessEqual(int(name[1:]), 2147483647)
+        emitted, link_path = owner + ".class", owner + ".link.json"
+        test.assertEqual(receipt.get("emitted_class"), emitted)
+        for path in (emitted, link_path):
+            test.assertEqual(names.count(path), 1, f"missing/duplicate {path}")
+        test.assertEqual(receipt.get("class_sha256"), _sha(archive.read(emitted)))
+        test.assertTrue(archive.read(emitted).startswith(b"\xca\xfe\xba\xbe"), "class magic differs")
+        link = _json(archive.read(link_path))
+        test.assertIsInstance(link, dict)
+        test.assertEqual((link.get("format"), link.get("version"), link.get("rts_abi")),
+                         ("ghc-jvm-link", 2, "ghc-jvm-rts-0.4-draft"))
+        test.assertIs(type(link.get("version")), int)
+        test.assertEqual((link.get("unit"), link.get("module"), link.get("class")), ("main", "Main", owner))
+        bindings = link.get("bindings")
+        test.assertIsInstance(bindings, list)
+        linked = [b for b in bindings if isinstance(b, dict) and isinstance(b.get("id"), dict)
+                  and all(_same(b["id"].get(k), worker[k]) for k in shared.WORKER_KEYS)]
+        test.assertEqual(len(linked), 1, "link must uniquely bind selected worker")
+        binding = linked[0]
+        test.assertTrue(_same(binding.get("id"), identity), "link lost full ord/identity presence")
+        test.assertEqual(binding.get("kind"), "function")
+        test.assertNotIn("refusal", binding)
+        test.assertIs(type(binding.get("arity")), int)
+        test.assertEqual(binding["arity"], 1)
+        test.assertTrue(_same(binding.get("arg_reps"), [case.rep]))
+        test.assertTrue(_same(binding.get("result_reps"), [case.rep]))
+        test.assertTrue(_ordinal(binding.get("label")))
+        test.assertEqual("b" + str(binding["label"]), name)
+        entry = tree_helpers._check_entry(test, archive, names, document)
+        _require_reachable(test, document, identity)
+        return {"identity": identity, "method": method, "linked_binding": binding,
+                "doc_sha256": _sha(document_bytes), "source_sha256": _sha(source),
+                "plan_sha256": _sha(plan_bytes), "class_sha256": receipt["class_sha256"],
+                "receipt_sha256": _sha(archive.read(RECEIPT_PATH)), "link_sha256": _sha(archive.read(link_path)),
+                "case": case.label, **entry}
+
+
+def _run_case(test, case):
+    fixture = ROOT / case.fixture
+    source = _fixture_source(test, case)  # Missing source fails before the lease.
+    label = case.label
+    command = plan_mvp.need_leased(test)
+    compiler_profile = _compiler_profile(test)
+    test.assertTrue(Path(command).is_absolute(), "installed native CLI path must be absolute")
+    cli = Path(command).resolve(strict=True)
+    test.assertTrue(cli.is_file() and os.access(cli, os.X_OK))
+    with cli.open("rb") as stream:
+        test.assertIn(stream.read(4), (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\x7fELF"),
+                      "installed command must be a native executable")
+    test.assertTrue(PINNED_GHC.is_file())
+    test.assertEqual(_sha(PINNED_GHC.read_bytes()), PINNED_GHC_SHA256)
+    jdk_record = cli.parent.parent / "libexec/ghc-jvm/jdk-home.txt"
+    test.assertTrue(jdk_record.is_file(), "installed JDK resource record is missing")
+    recorded_jdk = Path(jdk_record.read_text(encoding="utf-8").strip())
+    test.assertTrue(recorded_jdk.is_absolute(), "installed JDK record must be absolute")
+    java = (recorded_jdk / "bin/java").resolve(strict=True)
+    test.assertTrue(java.is_file() and os.access(java, os.X_OK))
+    log = demo.case_log(test)
+    work = {name: demo.fresh_work(test, f"fp-abs-{label}-{name}-")
+            for name in ("native", "installed", "copy", "native-tmp", "native-home", "java-tmp", "java-home")}
+    for name in ("native", "installed"):
+        (work[name] / "Main.hs").write_bytes(source)
+        test.assertEqual((work[name] / "Main.hs").read_bytes(), source)
+    native_env = demo.clean_env(tmpdir=work["native-tmp"], homedir=work["native-home"])
+    installed_env = demo.clean_env(tmpdir=work["java-tmp"], homedir=work["java-home"])
+    for env in (native_env, installed_env):
+        env.pop("GHCRTS", None)
+        test.assertNotIn("GHCRTS", env)
+    jdk = demo.cached_jdk_home(str(java), log, installed_env)
+    test.assertIsNotNone(jdk)
+    assert jdk is not None
+    release = jdk / "release"
+    test.assertRegex(release.read_text(), r'(?m)^JAVA_VERSION="25(?:\.|\")')
+    bindings = {name: _file_binding(path) for name, path in {
+        "fixture": fixture, "compiler_profile": compiler_profile,
+        "native_source": work["native"] / "Main.hs",
+        "installed_source": work["installed"] / "Main.hs", "native_ghc": PINNED_GHC,
+        "native_cli": cli, "java": java, "jdk_record": jdk_record, "jdk_release": release, "test": Path(__file__),
+        "generic_helper": Path(common.__file__), "tree_helper": Path(tree_helpers.__file__), "canonical_helper": Path(canonical.__file__), "signed_helper": Path(shared.__file__),
+        "demo_helper": Path(demo.__file__), "plan_helper": Path(plan_mvp.__file__),
+        "sandbox_helper": Path(jvm_sandbox.__file__), "procgroup_helper": ROOT / "scripts/procgroup.py",
+        "env_helper": ROOT / "scripts/agent_env.py", "cpu_shell": Path("/bin/sh"),
+        "sandbox_exec": Path(jvm_sandbox.SANDBOX_EXEC), "probe_sleep": Path("/bin/sleep"),
+    }.items()}
+    native_bin, jar = work["native"] / "native", work["installed"] / "program.jar"
+    copied = work["copy"] / f"{label}-{uuid.uuid4().hex}.jar"
+    commands = {
+        "native_compile": [str(PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)],
+        "installed_compile": [str(cli), "+RTS", "-M384m", "-RTS", "-O1", "Main.hs", "-o", str(jar)],
+        "native_run": [str(native_bin), "+RTS", "-M384m", "-RTS"],
+        "java_run": [str(java), "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
+    }
+    (log / "inputs.json").write_text(json.dumps({"files": bindings, "commands": commands,
+        "corpus_count": CORPUS_COUNT, "selected_count": 1, "case": case.label, "observations": PROBE_COUNT, "GHCRTS": "absent",
+        "native_compile_cwd": str(work["native"]), "native_run_context": "observed in native-run.command.txt",
+        "native_heap_MiB": 384, "java_heap_GiB": 1, "cpu_seconds": 60}, sort_keys=True, indent=2) + "\n")
+    compiled = _run_compiler(test, log, "native-compile", commands["native_compile"],
+                              work["native"], COMPILE_TIMEOUT, native_env, compiler_profile)
+    demo.retain_build(log, "native", work["native"] / "Main.hs", native_bin)
+    test.assertEqual(compiled.returncode, 0, f"fresh pinned native compile failed: {log}")
+    test.assertTrue(native_bin.is_file())
+    print("[fp-abs] native oracle: starting", flush=True)
+    native = _run_native_oracle(test, log, commands["native_run"], native_bin, work["native-home"])
+    test.assertIsNone(native.ended)
+    test.assertEqual(native.status, 0)
+    test.assertEqual(native.stderr, b"")
+    _check_exact(test, case, native.stdout)
+    print("[fp-abs] native oracle: returned with eighteen observations", flush=True)
+    installed = _run_compiler(test, log, "installed-compile", commands["installed_compile"],
+                               work["installed"], COMPILE_TIMEOUT, installed_env, compiler_profile)
+    demo.retain_build(log, "installed", work["installed"] / "Main.hs", jar)
+    test.assertEqual(installed.returncode, 0, f"fresh automatic installed compile failed: {log}")
+    test.assertTrue(jar.is_file())
+    attribution = _check_receipt(test, case, jar, source)
+    test.assertFalse(copied.is_relative_to(cli.parent.parent))
+    shutil.copy2(jar, copied)
+    jar_hash = _sha(jar.read_bytes())
+    test.assertEqual(_sha(copied.read_bytes()), jar_hash)
+    test.assertEqual(list(work["copy"].iterdir()), [copied])
+    shared._check_process_probe(test, copied.name, work["copy"], installed_env)
+    outputs = []
+    for number in (1, 2):
+        print(f"[fp-abs] copied JAR {number}: starting", flush=True)
+        before_tmp, before_home = demo.snapshot_tree(work["java-tmp"]), demo.snapshot_tree(work["java-home"])
+        sandboxed = demo.sandboxed_argv(test, log, f"jar-{number}", commands["java_run"], work["copy"], installed_env)
+        launched = demo.run_child(test, log, f"jar-{number}", _limited(sandboxed),
+                                  work["copy"], demo.RUN_TIMEOUT, installed_env)
+        test.assertEqual(launched.returncode, 0)
+        test.assertEqual(launched.stderr, b"")
+        _check_exact(test, case, launched.stdout)
+        test.assertEqual(launched.stdout, native.stdout, "copied JAR differs from fresh native GHC")
+        outputs.append(launched.stdout)
+        delta = {"tmp": demo.without_jvm_admin(demo.snapshot_tree(work["java-tmp"]) - before_tmp),
+                 "home": sorted(demo.snapshot_tree(work["java-home"]) - before_home)}
+        test.assertEqual(delta, {"tmp": [], "home": []})
+        probe_ok, pids = demo.pgrep_marker(copied.name)
+        test.assertTrue(probe_ok, f"owned marker probe failed: {pids}")
+        test.assertEqual(pids, [])
+        test.assertEqual(_sha(copied.read_bytes()), jar_hash)
+        test.assertEqual(_sha(jar.read_bytes()), jar_hash)
+        print(f"[fp-abs] copied JAR {number}: returned and cleanup checked", flush=True)
+    test.assertEqual(outputs[0], outputs[1])
+    test.assertEqual(list(work["copy"].iterdir()), [copied])
+    assets = sorted(p for p in demo.snapshot_tree(work["java-tmp"]) if Path(p).name.startswith(demo.NATIVE_DIR_STEM))
+    test.assertEqual(assets, [])
+    _assert_file_bindings(test, bindings)
+    (log / "attribution.json").write_text(json.dumps({"source_sha256": _sha(source),
+        "native_stdout_sha256": _sha(native.stdout), "jar_stdout_sha256": [_sha(out) for out in outputs],
+        "jar_sha256": jar_hash, "selected_count": 1, "corpus_count": CORPUS_COUNT,
+        "native_observations": PROBE_COUNT, "copied_launches": len(outputs), "gate": "native-plan-v1.1", "selected": attribution}, sort_keys=True, indent=2) + "\n")
+
+
+class NativeFpAbsPipeline(unittest.TestCase):
+    """Each selector qualifies one original program, never both by proxy."""
+    def test_Float(self):
+        _run_case(self, CASES[0])
+
+    def test_Double(self):
+        _run_case(self, CASES[1])
+
+
+def _sample_document(case):
+    # Partial evidence controls, never submitted to a frontend/compiler.
+    document = tree_helpers._sample_document()
+    raw = document["bindings"][0]["binds"][0]
+    rhs = raw["rhs"]
+    rhs["args"] = rhs["args"][:1]
+    rhs["args"][0]["reps"] = [case.rep]
+    rhs["type_reps"] = [case.rep]
+    rhs["ccs"] = "current"
+    rhs["body"] = {"e": "op", "op": {"k": "primop", "name": case.primitive},
+                   "args": [{"var": copy.deepcopy(rhs["args"][0]["id"])}], "result_reps": [case.rep]}
+    document["bindings"][2]["binds"][0]["rhs"]["body"]["args"] = [{"var": copy.deepcopy(raw["binder"]["id"])}]
+    return document
+
+
+class FpAbsEvidenceChecks(unittest.TestCase):
+    """In-memory evidence refusals only, not compiled/captured qualification."""
+    source = b"synthetic evidence source; never a native oracle\n"
+    maxDiff = None
+
+    def archive(self, case, *, document=None, plan_change=None, receipt_change=None,
+                link_change=None, entry_change=None, raw_document=None, manifest=None,
+                class_bytes=b"\xca\xfe\xba\xbefake evidence; never loaded", missing=(), extra=()):
+        document = copy.deepcopy(_sample_document(case) if document is None else document)
+        identity = document["bindings"][0]["binds"][0]["binder"]["id"]
+        worker = {key: identity[key] for key in shared.WORKER_KEYS}
+        doc_bytes = canonical.render(document) if raw_document is None else raw_document
+        plan = {"plan_schema": 1, "profile": "mplan-blockInt-v1", "descriptor": "(Lghcjvm/rts/Fiber;)I",
+                "worker": worker, "method": {"owner": "hs/main/Main", "name": "b23"},
+                "doc_sha256": _sha(doc_bytes), "source_sha256": _sha(self.source),
+                "limits": {"max_slots": 16, "max_instructions": 64, "max_labels": 16},
+                "reserved": [{"slot": 0, "cat": 1, "type": "ref", "role": "receiver"},
+                             {"slot": 1, "cat": 1, "type": "ref", "role": "fiber"}],
+                "slots": [{"start": 2, "cat": 2, "type": "long"}, {"start": 4, "cat": 2, "type": "long"}],
+                "regions": [], "source_meta": {}, "code": _expected_code(case),
+                "admission": {"worker": copy.deepcopy(worker), "gate": "native-plan-v1.1",
+                              "doc_sha256": _sha(doc_bytes), "source_sha256": _sha(self.source)}}
+        if plan_change:
+            plan_change(plan)
+        plan_bytes = canonical.render(plan)
+        emitted = "hs/main/Main.class"
+        receipt = {"plan_receipt_schema": 1, "worker": copy.deepcopy(worker), "source_sha256": _sha(self.source),
+                   "plan_sha256": _sha(plan_bytes), "emitted_class": emitted, "class_sha256": _sha(class_bytes)}
+        link = {"format": "ghc-jvm-link", "version": 2, "rts_abi": "ghc-jvm-rts-0.4-draft",
+                "unit": "main", "module": "Main", "class": "hs/main/Main",
+                "bindings": [{"id": copy.deepcopy(identity), "kind": "function", "label": 23,
+                              "arity": 1, "arg_reps": [case.rep], "result_reps": [case.rep]}]}
+        entry = copy.deepcopy(tree_helpers.EXPECTED_ENTRY)
+        for change, value in ((receipt_change, receipt), (link_change, link), (entry_change, entry)):
+            if change:
+                change(value)
+        values = {PLAN_PATH: plan_bytes, RECEIPT_PATH: canonical.render(receipt), DOC_PATH: doc_bytes,
+                  # Link JSON is not the canonical JSTG dialect: permit a
+                  # deliberate float mutant to reach the typed label check.
+                  emitted: class_bytes, "hs/main/Main.link.json": json.dumps(link, allow_nan=False).encode(),
+                  tree_helpers.ENTRY_PATH: canonical.render(entry), "ghcjvm/rts/JarMain.class": b"fake launcher",
+                  "META-INF/MANIFEST.MF": manifest if manifest is not None else b"Manifest-Version: 1.0\r\nMain-Class: ghcjvm.rts.JarMain\r\n\r\n"}
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            for name, data in values.items():
+                if name not in missing:
+                    archive.writestr(name, data)
+            for name, data in extra:
+                archive.writestr(name, data)
+        stream.seek(0)
+        return stream
+
+    def test_both_exact_fabs_evidence_baselines(self):
+        for case in CASES:
+            result = _check_receipt(self, case, self.archive(case), self.source)
+            self.assertEqual(result["case"], case.label)
+            self.assertTrue(result["entry_reachable_runMainIO"])
+            self.assertEqual(len(_expected_code(case)), 17)
+            self.assertEqual(_expected_code(case)[7]["value"],
+                             "2147483647" if case.width == 32 else "9223372036854775807")
+
+    def test_generic_boundary_helpers_reused_without_oracle_rebinding(self):
+        self.assertIs(_run_native_oracle, common._run_native_oracle)
+        self.assertIs(_run_compiler, common._run_compiler)
+        self.assertIs(_compiler_profile, common._compiler_profile)
+        module = ast.parse(Path(__file__).read_text())
+        function = next(n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == "_run_case")
+        calls = [n for n in ast.walk(function) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+        compilers = [n for n in calls if n.func.id == "_run_compiler"]
+        self.assertEqual(len(compilers), 2)
+        self.assertEqual({n.args[2].value for n in compilers}, {"native-compile", "installed-compile"})
+        self.assertTrue(all(isinstance(n.args[-1], ast.Name) and n.args[-1].id == "compiler_profile" for n in compilers))
+        self.assertEqual(len([n for n in calls if n.func.id == "_run_native_oracle"]), 1)
+        self.assertNotIn("_run_native_oracle", {n.name for n in module.body if isinstance(n, ast.FunctionDef)})
+        # No generic helper's globals/CASES/oracles are patched to change family.
+        self.assertFalse(any(isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+                             and n.value.id == "common" and n.attr in ("CASES", "_check_exact", "_run_case", "_check_receipt")
+                             for n in ast.walk(function)))
+        self.assertIn('"generic_helper": Path(common.__file__)', ast.get_source_segment(Path(__file__).read_text(), function))
+
+    def test_rehashed_source_shape_mutants_refuse(self):
+        for case in CASES:
+            changes = [
+                lambda r: r.update(free=[r["args"][0]["id"]]),
+                lambda r: r.update(update="updatable"), lambda r: r.update(ccs="caf"),
+                lambda r: r.update(dead_end=False), lambda r: r.update(type_reps=["int"]),
+                lambda r: r["args"].append(copy.deepcopy(r["args"][0])),
+                lambda r: r["args"][0].update(reps=["int"]),
+                lambda r: r["args"][0].update(exported=False),
+                lambda r: r["body"].update(result_reps=["int"]),
+                lambda r: r["body"].update(context="foreign"),
+                lambda r: r["body"]["op"].update(k="foreign"),
+                lambda r: r["body"]["op"].update(name="plusFloat#"),
+                lambda r: r["body"].update(args=[]),
+                lambda r: r["body"]["args"][0]["var"].update(ord=9),
+                lambda r: r["body"]["args"][0]["var"].update(parent=""),
+                lambda r: r["body"]["args"][0]["var"].update(entity="tycon"),
+            ]
+            for index, change in enumerate(changes):
+                document = _sample_document(case)
+                change(document["bindings"][0]["binds"][0]["rhs"])
+                with self.subTest(case=case.label, change=index), self.assertRaises((AssertionError, ValueError)):
+                    _check_receipt(self, case, self.archive(case, document=document), self.source)
+
+    def test_full_identity_boundaries_and_consistent_rename(self):
+        case = CASES[0]
+        for ordinal in (None, 0, 2147483647):
+            document = _sample_document(case)
+            identity = document["bindings"][0]["binds"][0]["binder"]["id"]
+            identity.pop("ord", None)
+            if ordinal is not None:
+                identity["ord"] = ordinal
+            document["bindings"][2]["binds"][0]["rhs"]["body"]["args"] = [{"var": copy.deepcopy(identity)}]
+            result = _check_receipt(self, case, self.archive(case, document=document), self.source)
+            self.assertEqual(result["identity"], identity)
+            with self.assertRaises(AssertionError):
+                _check_receipt(self, case, self.archive(case, document=document,
+                    link_change=lambda link: link["bindings"][0]["id"].update(ord=1)), self.source)
+        document = _sample_document(case)
+        rhs = document["bindings"][0]["binds"][0]["rhs"]
+        for identity in (rhs["args"][0]["id"], rhs["body"]["args"][0]["var"]):
+            identity["name"] = "freshConsistentName"
+        _check_receipt(self, case, self.archive(case, document=document), self.source)
+        for ordinal in (True, -1, 2147483648):
+            document = _sample_document(case)
+            rhs = document["bindings"][0]["binds"][0]["rhs"]
+            for identity in (rhs["args"][0]["id"], rhs["body"]["args"][0]["var"]):
+                identity["ord"] = ordinal
+            with self.subTest(ordinal=ordinal), self.assertRaises((AssertionError, ValueError)):
+                _check_receipt(self, case, self.archive(case, document=document), self.source)
+
+    def test_duplicate_ghost_worker_and_entry_reachability_refuse(self):
+        for kind in ("duplicate", "ordinal ghost", "unreachable", "wrong runMainIO", "group"):
+            document = _sample_document(CASES[0])
+            if kind in ("duplicate", "ordinal ghost"):
+                extra = copy.deepcopy(document["bindings"][0])
+                if kind == "ordinal ghost":
+                    extra["binds"][0]["binder"]["id"]["ord"] = 0
+                document["bindings"].append(extra)
+            elif kind == "unreachable":
+                document["bindings"][2]["binds"][0]["rhs"]["body"]["args"] = []
+            elif kind == "group":
+                document["bindings"][0]["binds"].append(document["bindings"].pop()["binds"][0])
+            else:
+                document["bindings"][2]["binds"][0]["rhs"]["body"]["fun"]["name"] = "notRunMainIO"
+            with self.subTest(kind=kind), self.assertRaises((AssertionError, ValueError)):
+                _check_receipt(self, CASES[0], self.archive(CASES[0], document=document), self.source)
+
+    def test_rehashed_gate_layout_mask_and_return_mutants_refuse(self):
+        for case in CASES:
+            changes = [lambda p: p["admission"].update(gate="native-plan-v1"),
+                       lambda p: p["admission"].update(gate="native-plan-v1.4"),
+                       lambda p: p.update(plan_schema=True), lambda p: p.update(regions=[{}]),
+                       lambda p: p.update(source_meta={"extra": 0}),
+                       lambda p: p["limits"].update(max_slots=17),
+                       lambda p: p["slots"][1].update(start=6),
+                       lambda p: p["code"][0].update(initialized=[0, 1, 2]),
+                       lambda p: p["code"][3].update(value=1),
+                       lambda p: p["code"][3].update(value=False),
+                       lambda p: p["code"][6].update(slot=4),
+                       lambda p: p["code"][7].update(value="4294967295"),
+                       lambda p: p["code"][8].update(op="lxor"), lambda p: p["code"].pop(8),
+                       lambda p: p["code"][-2].update(value=0),
+                       lambda p: p["method"].update(name="b023"),
+                       lambda p: p["worker"].update(unit="ghost")]
+            for index, change in enumerate(changes):
+                with self.subTest(case=case.label, mutation=index), self.assertRaises((AssertionError, ValueError)):
+                    _check_receipt(self, case, self.archive(case, plan_change=change), self.source)
+
+    def test_receipt_link_class_and_recorded_entry_mutants_refuse(self):
+        case = CASES[0]
+        for change in (lambda r: r.update(source_sha256="0" * 64), lambda r: r.update(plan_sha256="0" * 64),
+                       lambda r: r.update(class_sha256="0" * 64), lambda r: r.update(plan_receipt_schema=True),
+                       lambda r: r.update(emitted_class="hs/main/Ghost.class")):
+            with self.assertRaises(AssertionError):
+                _check_receipt(self, case, self.archive(case, receipt_change=change), self.source)
+        for change in (lambda l: l.update(module="Other"), lambda l: l.update(rts_abi="old"),
+                       lambda l: l["bindings"][0].update(label=True), lambda l: l["bindings"][0].update(label=23.0),
+                       lambda l: l["bindings"][0].update(label=24), lambda l: l["bindings"][0].update(arity=2),
+                       lambda l: l["bindings"][0].update(arg_reps=["int"]),
+                       lambda l: l["bindings"][0].update(result_reps=["int"]),
+                       lambda l: l["bindings"][0]["id"].update(parent="")):
+            with self.assertRaises(AssertionError):
+                _check_receipt(self, case, self.archive(case, link_change=change), self.source)
+        for change in (lambda e: e.update(io=False), lambda e: e["entry"].update(name="other")):
+            with self.assertRaises(AssertionError):
+                _check_receipt(self, case, self.archive(case, entry_change=change), self.source)
+        for missing in (PLAN_PATH, RECEIPT_PATH, DOC_PATH, "hs/main/Main.class", "hs/main/Main.link.json", tree_helpers.ENTRY_PATH):
+            with self.subTest(missing=missing), self.assertRaises(AssertionError):
+                _check_receipt(self, case, self.archive(case, missing=(missing,)), self.source)
+        with self.assertRaises(AssertionError):
+            _check_receipt(self, case, self.archive(case, class_bytes=b"not class bytes, rehashed"), self.source)
+
+    def test_canonical_actual_doc_and_duplicate_archive_paths_refuse(self):
+        case = CASES[0]
+        data = canonical.render(_sample_document(case))
+        for raw in (b" " + data, data + b"\n", data[:-1] + b',"version":"2.2-draft"}'):
+            with self.assertRaises(ValueError):
+                _check_receipt(self, case, self.archive(case, raw_document=raw), self.source)
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            for path in (PLAN_PATH, RECEIPT_PATH, DOC_PATH, "hs/main/Main.class", tree_helpers.ENTRY_PATH):
+                with self.subTest(path=path), self.assertRaises(AssertionError):
+                    _check_receipt(self, case, self.archive(case, extra=((path, b"{}"),)), self.source)
+
+
+class FpAbsFixtureChecks(unittest.TestCase):
+    """Frozen originals and independent magnitude model; no execution."""
+    def test_two_original_programs_and_input_bits(self):
+        self.assertEqual(len(CASES), CORPUS_COUNT)
+        for case in CASES:
+            source = _fixture_source(self, case).decode()
+            raw = "Float#" if case.width == 32 else "Double#"
+            self.assertEqual(source.count("{-# NOINLINE rawAbs #-}"), 1)
+            self.assertIn(f"rawAbs :: {raw} -> {raw}", source)
+            self.assertIn(f"rawAbs x = {case.primitive} x", source)
+            self.assertIn("main = mapM_ (putStrLn . observe)", source)
+            self.assertIn('then "NaN"', source)
+            cells = re.search(r"\[([^\]]+)\]\s*$", source)
+            self.assertIsNotNone(cells)
+            self.assertEqual(tuple(ast.literal_eval("[" + cells[1] + "]")), case.probes)
+            self.assertEqual(len(case.probes), PROBE_COUNT)
+            self.assertEqual(sum(_is_nan(case, n) for n in case.probes), 4)
+
+    def test_non_nan_bits_match_independent_ieee_absolute_value(self):
+        import math
+        import struct
+        for case in CASES:
+            fmt = ">f" if case.width == 32 else ">d"
+            for bits in case.probes:
+                value = struct.unpack(fmt, bits.to_bytes(case.width // 8, "big"))[0]
+                self.assertEqual(math.isnan(value), _is_nan(case, bits))
+                if not math.isnan(value):
+                    actual = int.from_bytes(struct.pack(fmt, abs(value)), "big")
+                    self.assertEqual(actual, bits & ((1 << (case.width - 1)) - 1))
+
+    def test_raw_observations_and_nan_scope_are_not_normalized(self):
+        for case in CASES:
+            rows = [b"NaN" if _is_nan(case, n) else str(n & ((1 << (case.width - 1)) - 1)).encode() for n in case.probes]
+            data = b"\n".join(rows) + b"\n"
+            self.assertEqual(_check_exact(self, case, data), rows)
+            self.assertEqual(rows[:2], [b"0", b"0"])
+            mutants = [data[:-1], data + b"\n", data.replace(b"\n", b"\r\n"),
+                       data.replace(b"\n", "\u2028".encode()), data.replace(b"NaN", b"nan", 1),
+                       data.replace(b"NaN", b"0", 1), b"00\n" + data.split(b"\n", 1)[1]]
+            for index in (0, 1, 3, 13):
+                changed = list(rows)
+                changed[index] = str(1 << (case.width - 1)).encode()
+                mutants.append(b"\n".join(changed) + b"\n")
+            for changed in mutants:
+                with self.assertRaises((AssertionError, ValueError)):
+                    _check_exact(self, case, changed)
+
+    def test_two_selectors_and_missing_setup_refuse_before_children(self):
+        for case in CASES:
+            method = getattr(NativeFpAbsPipeline, "test_" + case.label)
+            self.assertFalse(getattr(method, "__unittest_skip__", False))
+            test = NativeFpAbsPipeline("test_" + case.label)
+            with mock.patch(__name__ + "._run_case") as run:
+                method(test)
+                run.assert_called_once_with(test, case)
+        with mock.patch.object(plan_mvp, "need_leased", side_effect=unittest.SkipTest("not admitted")), \
+                mock.patch.object(demo, "fresh_work") as fresh, mock.patch.object(demo, "run_child") as child:
+            with self.assertRaises(unittest.SkipTest):
+                _run_case(self, CASES[0])
+            fresh.assert_not_called()
+            child.assert_not_called()
+        with mock.patch.object(Path, "is_file", return_value=False), mock.patch.object(plan_mvp, "need_leased") as leased:
+            with self.assertRaises(AssertionError):
+                _run_case(self, CASES[0])
+            leased.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

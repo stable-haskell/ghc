@@ -96,6 +96,11 @@ public final class PlanBridge {
     } catch (java.io.IOException e) {
       throw new Codegen.Failure("method plan sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
     }
+    return validateBytes(side, raw, docBytes);
+  }
+
+  /** The same single-member validation, also used by the collection boundary. */
+  static Selected validateBytes(Path side, byte[] raw, byte[] docBytes) throws Codegen.Failure {
     Plan.PlanData plan;
     try {
       plan = PlanDecode.decode(new String(raw, StandardCharsets.UTF_8));
