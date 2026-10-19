@@ -680,6 +680,18 @@ older qualified compiler does not qualify this slice. Its fresh native-GHC,
 source-capture and copied-JAR acceptance results are still pending; Goal0028's
 CURRENT roster records their status and bindings.
 
+The Queue2 void checks pin the single-void and exact-two-void unknown-apply
+lowering. Run the existing `Queue2VoidCheck` then the new `Queue2VvCheck`
+in one serial job through the normal `compiler-test-build` route (heavy
+Java; run under an owned lease):
+
+```sh
+nix develop -c make queue2-void-checks
+```
+
+The broader `compiler-test` gate stays unchanged. Actual runs are UNRUN
+until a legitimate admitted cohort.
+
 The corresponding full-width `Word#` case slice uses zero and `maxWord` tags
 with `maxWord` and high-bit return values. Its focused build targets are
 `native-word-primitive-case-check-build` and

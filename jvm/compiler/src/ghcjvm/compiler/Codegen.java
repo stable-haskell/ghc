@@ -2710,20 +2710,6 @@ final class Codegen {
   }
 
   /**
-   * Single-void call of a top-level THUNK/CAF value through
-   * {@link ghcjvm.rts.Apply#applyVoid} (HELLO-VOID-APPLY, CT-1): the static
-   * is the CAF's Thunk; applyVoid enters it behind a marker-only void frame,
-   * then applies the void to the value (ADR 0018 S1, RTS-owned). Tail calls
-   * transfer directly; non-tail calls push the return frame first, exactly
-   * like {@link #genericApply} (no surplus frames: the one void actual
-   * carries no value). No Haskell state lives only in Java locals across
-   * the transfer (INV-STACK-003 holds as for the applyRef/Word path).
-   *
-   * <p>Scoped to THUNK targets on purpose: a local unknown applied to a
-   * single void ({@code th void#}) is void-arg S2's flip (S1-VK pins its
-   * refusal), so {@code genericApply} is untouched and keeps refusing it.
-   */
-  /**
    * Unknown exact two-void call of a function-valued reference (VV, Goal
    * 0024 revision 2026-10-19): V1 applies now through the existing
    * Queue2VoidApply exact-one contract, V2 later through one pushed
@@ -2755,6 +2741,20 @@ final class Codegen {
     cb.ireturn();
   }
 
+  /**
+   * Single-void call of a top-level THUNK/CAF value through
+   * {@link ghcjvm.rts.Apply#applyVoid} (HELLO-VOID-APPLY, CT-1): the static
+   * is the CAF's Thunk; applyVoid enters it behind a marker-only void frame,
+   * then applies the void to the value (ADR 0018 S1, RTS-owned). Tail calls
+   * transfer directly; non-tail calls push the return frame first, exactly
+   * like {@link #genericApply} (no surplus frames: the one void actual
+   * carries no value). No Haskell state lives only in Java locals across
+   * the transfer (INV-STACK-003 holds as for the applyRef/Word path).
+   *
+   * <p>Scoped to THUNK targets on purpose: a local unknown applied to a
+   * single void ({@code th void#}) is void-arg S2's flip (S1-VK pins its
+   * refusal), so {@code genericApply} is untouched and keeps refusing it.
+   */
   private void thunkApplyVoid(Val target, Cont k, Method m) throws Failure {
     // HVA-2: the non-tail prologue is pushReturnFrameIfNeeded (a no-op on
     // Tail, so the tail branch merges into the same code). Behaviour

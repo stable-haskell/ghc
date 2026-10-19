@@ -2,6 +2,8 @@
 package ghcjvm.compiler;
 
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.AsyncHarness;
+import ghcjvm.rts.AsyncReq;
 import ghcjvm.rts.Code;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
@@ -37,10 +39,13 @@ import java.util.Map;
  * {@code tests/e2e/test_void_apply.py}), residual (formal-3 leaves
  * PAP arityLeft 1, nothing runs), overapplication (formal-1 saturates V1
  * now, the pushed V2 step faults non-function), retained PAP target,
- * thunk enter, async unwind through the VV region (uncaught identity, empty
- * stack), stack-limit reserve failure (STACK_OVERFLOW, nothing runs), and
- * the word-typed local target compile refusal. Block-park/wake across the
- * VV frame needs a scheduler harness and is owed there, not invented here.
+ * thunk enter, synchronous unwind plus a genuine pending-async witness
+ * across live VV markers (request and exception identity, empty stack),
+ * stack-limit boundaries (tail VV reserve at limit 1, continuation limit
+ * at non-tail limit 1, VV reserve at non-tail limit 2), and the
+ * word-typed local target manifest plus link refusal. Block-park/wake
+ * across the VV frame needs a scheduler harness and is owed there, not
+ * invented here.
  */
 public final class Queue2VvCheck {
   private Queue2VvCheck() {}
@@ -60,7 +65,8 @@ public final class Queue2VvCheck {
     execOverapp(work);
     execPap(work);
     execThunk(work);
-    execAsync(work);
+    execSyncRaise(work);
+    execAsyncPending(work);
     execStackLimit(work);
     invalidWordTarget(work);
     System.out.println("Queue2VvCheck: " + checks + " checks passed");
@@ -200,10 +206,12 @@ public final class Queue2VvCheck {
         f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
   }
 
-  private static void execAsync(Path work) throws Exception {
-    // The raising formal-2 runs once through the pushed V2 step, then the
-    // raise unwinds through the saved continuation to uncaught: the
-    // exception identity survives and the stack empties.
+  private static void execSyncRaise(Path work) throws Exception {
+    // Synchronous unwind, honestly labeled: the raising formal-2 runs
+    // inside the V2 step after the pushed marker was already consumed, so
+    // the raise unwinds through the saved continuation only (not through
+    // live VV markers). The exception identity survives to uncaught and
+    // the stack empties. The genuine pending-async witness is the next leg.
     Map<String, byte[]> files = Main.compile(List.of(writeDoc(work, localDoc("VVRaise", 2, true))));
     Info link = new Linker(files).link("VVRaise", "entry", 3, List.of("lifted"), List.of("int"));
     HsException kill = new HsException(HsException.USER, "vv-raise");
@@ -212,17 +220,52 @@ public final class Queue2VvCheck {
     Fiber f = vvStart(link, 32);
     f.r[0] = v.self;
     int status = Dispatcher.run(f);
-    check("vv raise unwinds to uncaught status=" + status + " fault=" + f.faultMessage(),
+    check("vv sync raise unwinds to uncaught status=" + status + " fault=" + f.faultMessage(),
         status == Abi.FAULT && f.faultMessage() != null && f.faultMessage().contains("uncaught"));
-    check("vv raise keeps the exception identity", f.raised == kill);
-    check("vv raise ran the target once", v.calls == 1 && order.equals(List.of("raise")));
-    check("vv raise empties explicit stack",
+    check("vv sync raise keeps the exception identity", f.raised == kill);
+    check("vv sync raise ran the target once", v.calls == 1 && order.equals(List.of("raise")));
+    check("vv sync raise empties explicit stack",
+        f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
+  }
+
+  private static void execAsyncPending(Path work) throws Exception {
+    // Genuine pending async across live VV markers: the compiled VV entry
+    // targets a test thunk, so the V2 marker (pushed by the entry) and the
+    // V1 marker (pushed by the enter step) sit explicitly below the update
+    // frame when the body runs. The body observes both markers live, then
+    // enqueues a throwTo against its own fiber through the existing public
+    // AsyncHarness and returns CONTINUE to repeat. The next dispatcher poll
+    // delivers the pending request before any repeat: real async unwind
+    // through the VV markers and the update frame to uncaught, with exact
+    // request and exception identity. No RTS API was changed for this leg;
+    // no replay beyond the carried ApStack contract is claimed.
+    Map<String, byte[]> files = Main.compile(List.of(writeDoc(work, localDoc("VVPend", 2, false))));
+    Info link = new Linker(files).link("VVPend", "entry", 3, List.of("lifted"), List.of("lifted"));
+    HsException kill = new HsException(HsException.USER, "vv-pending");
+    AsyncHarness harness = new AsyncHarness();
+    List<String> order = new ArrayList<>();
+    PendingThunk body = new PendingThunk(harness, kill, order);
+    Thunk thunk = new Thunk(body.self);
+    Fiber f = vvStart(link, 32);
+    f.asyncHarness = harness;
+    f.r[0] = thunk;
+    int status = Dispatcher.run(f);
+    check("vv pending async unwinds to uncaught status=" + status + " fault=" + f.faultMessage(),
+        status == Abi.FAULT && f.faultMessage() != null && f.faultMessage().contains("uncaught"));
+    check("vv pending async observed both void markers live",
+        body.seenRefs == 5 && body.seenWords == 0, "refs=" + body.seenRefs + " words=" + body.seenWords);
+    check("vv pending async keeps the request identity", harness.lastRaised() == body.req);
+    check("vv pending async keeps the exception identity", f.raised == kill);
+    check("vv pending async ran the thunk body once (delivery preempts repeat)",
+        body.calls == 1 && order.equals(List.of("pending")));
+    check("vv pending async empties explicit stack",
         f.stackDepthRefs() == 0 && f.stackDepthWords() == 0);
   }
 
   private static void execStackLimit(Path work) throws Exception {
-    // The VV reserve(0,1) fails under a one-slot limit exactly like the
-    // single-void reserve: STACK_OVERFLOW, nothing runs, stack unwinds.
+    // Tail limit 1 isolates the VV reserve: only the stop frame is live,
+    // so reserve(0,1) fails exactly like the single-void reserve:
+    // STACK_OVERFLOW, nothing runs, stack unwinds.
     Map<String, byte[]> tailFiles = Main.compile(List.of(writeDoc(work, localDoc("VVLimT", 2, false))));
     Info tailLink = new Linker(tailFiles).link("VVLimT", "entry", 3, List.of("lifted"), List.of("lifted"));
     List<String> orderT = new ArrayList<>();
@@ -237,6 +280,8 @@ public final class Queue2VvCheck {
     check("vv tail limit 1 unwinds the stack",
         ft.stackDepthRefs() == 0 && ft.stackDepthWords() == 0);
 
+    // Non-tail limit 1 fails earlier, at the saved-continuation reserve:
+    // this is a continuation-limit control, not the VV reserve.
     Map<String, byte[]> caseFiles = Main.compile(List.of(writeDoc(work, localDoc("VVLimC", 2, true))));
     Info caseLink = new Linker(caseFiles).link("VVLimC", "entry", 3, List.of("lifted"), List.of("int"));
     List<String> orderC = new ArrayList<>();
@@ -250,19 +295,40 @@ public final class Queue2VvCheck {
     check("vv non-tail limit 1 runs nothing", vc.calls == 0 && orderC.isEmpty());
     check("vv non-tail limit 1 unwinds the stack",
         fc.stackDepthRefs() == 0 && fc.stackDepthWords() == 0);
+
+    // Non-tail limit 2 fits the stop frame plus the one-slot saved
+    // continuation, so the failure lands exactly on the VV reserve(0,1):
+    // STACK_OVERFLOW, the target never runs, the stack unwinds.
+    List<String> orderC2 = new ArrayList<>();
+    V2f vc2 = new V2f(orderC2);
+    Fiber fc2 = vvStart(caseLink, 2);
+    fc2.r[0] = vc2.self;
+    int sc2 = Dispatcher.run(fc2);
+    check("vv non-tail limit 2 fails the VV reserve status=" + sc2 + " fault=" + fc2.faultMessage(),
+        sc2 == Abi.FAULT && fc2.raised != null
+            && HsException.STACK_OVERFLOW.equals(fc2.raised.tag()));
+    check("vv non-tail limit 2 runs nothing", vc2.calls == 0 && orderC2.isEmpty());
+    check("vv non-tail limit 2 unwinds the stack",
+        fc2.stackDepthRefs() == 0 && fc2.stackDepthWords() == 0);
   }
 
   private static void invalidWordTarget(Path work) throws Exception {
-    // A word-typed local is not a function-valued reference: the compile
-    // fails closed with the owned refusal.
+    // A word-typed local is not a function-valued reference: admission
+    // leaves the binding open and codegen fails closed. Main.compileModule
+    // records the owned refusal row and finishes the document, so the
+    // verdict is a manifest refusal plus a link refusal, not a throw.
+    Map<String, byte[]> files = Main.compile(List.of(writeDoc(work, wordDoc("VVWord"))));
+    assertRefused(files, "VVWord", "entry", "word-typed local target with VV");
+    boolean refused = false;
+    String msg = "";
     try {
-      Main.compile(List.of(writeDoc(work, wordDoc("VVWord"))));
-      check("word-typed local target with VV refused", false, "compiled");
-    } catch (Codegen.Failure failed) {
-      check("word-typed local target with VV refused",
-          failed.getMessage() != null && failed.getMessage().contains(REFUSAL),
-          String.valueOf(failed.getMessage()));
+      new Linker(files).link("VVWord", "entry", 3, List.of("lifted"), List.of("lifted"));
+    } catch (Linker.Refused r) {
+      refused = true;
+      msg = r.getMessage();
     }
+    check("word-typed local target with VV refuses the link",
+        refused && msg.contains(REFUSAL), msg);
   }
 
   // ------------------------------------------------------------- documents
@@ -279,6 +345,16 @@ public final class Queue2VvCheck {
     Map<String, Object> row = selectUnique(files, expectedModule, binding, what);
     check(what + " admits " + binding,
         "function".equals(row.get("kind")), Json.render(row));
+  }
+
+  private static void assertRefused(
+      Map<String, byte[]> files, String expectedModule, String binding, String what) throws Exception {
+    Map<String, Object> row = selectUnique(files, expectedModule, binding, what);
+    check(what + " refuses " + binding,
+        "refused".equals(row.get("kind")), Json.render(row));
+    Object refusal = row.get("refusal");
+    check(what + " refusal is verbatim",
+        refusal instanceof String s && s.contains(REFUSAL), String.valueOf(refusal));
   }
 
   private static Map<String, Object> selectUnique(
@@ -542,6 +618,49 @@ public final class Queue2VvCheck {
       calls++;
       order.add("raise");
       return f.raise(kill);
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * Thunk body for the pending-async witness: observes the live explicit
+   * stack (both VV markers below the update frame), enqueues one throwTo
+   * against its own fiber, and returns CONTINUE to repeat. The dispatcher
+   * poll delivers the pending request before any repeat, so a second entry
+   * faults loudly instead of silently succeeding.
+   */
+  private static final class PendingThunk extends Code {
+    private final AsyncHarness harness;
+    private final HsException kill;
+    private final List<String> order;
+    int calls;
+    int seenRefs = -1;
+    int seenWords = -1;
+    AsyncReq req;
+    private final Info self = Info.thunk(this, 0, "vvpending");
+
+    PendingThunk(AsyncHarness harness, HsException kill, List<String> order) {
+      this.harness = harness;
+      this.kill = kill;
+      this.order = order;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      calls++;
+      order.add("pending");
+      if (req != null) {
+        return f.fault("vv pending thunk body repeated after delivery");
+      }
+      seenRefs = f.stackDepthRefs();
+      seenWords = f.stackDepthWords();
+      req = harness.throwTo(f, kill, "vv-pending");
+      f.next = self;
+      return Abi.CONTINUE;
     }
 
     @Override

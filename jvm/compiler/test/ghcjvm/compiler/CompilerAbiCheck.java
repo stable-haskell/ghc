@@ -2868,9 +2868,9 @@ public final class CompilerAbiCheck {
    * leg: the void-deepest plus rightmost-first frame structure and the
    * left-to-right order argument are lane-kind agnostic, matching the
    * uniform {@code genericApply} rule, and Hello205 production (Handle
-   * {@code flushWriteBuffer/newBuffer/seek}) requires it. Multi all-void
-   * unknown apply keeps the owned refusal (Queue2VoidCheck {@code entryTwo}
-   * pins it).
+   * {@code flushWriteBuffer/newBuffer/seek}) requires it. Three-or-more
+   * all-void unknown apply keeps the owned refusal (Queue2VoidCheck pins
+   * the three-void row; Queue2VvCheck owns the exact-two legs).
    */
   private static void s1VoidArityProofs() {
     try {
@@ -3176,8 +3176,10 @@ public final class CompilerAbiCheck {
    * delivery plus void-last). The {@code [W,V]} scope pin (S6X {@code w1})
    * migrates to admitted: the frame structure and left-to-right order
    * argument are lane-kind agnostic, and Hello205 production requires the
-   * uniform rule. Every other mixed shape (VOID-first/middle, extra/lone
-   * VOID, all-VOID) keeps its owned refusal.
+   * uniform rule. The Goal 0024 revision migrates {@code v2} (unknown REF
+   * applied to exactly two global voids) to admitted through the shared VV
+   * shape. Every other mixed shape (VOID-first/middle, extra/lone VOID,
+   * three-or-more all-VOID) keeps its owned refusal.
    */
   private static void s6ExtendedMultiRefVoid() {
     try {
@@ -3207,17 +3209,16 @@ public final class CompilerAbiCheck {
                 && manifest.contains("is not lowered (void arity, ADR pending)"),
             manifest);
       }
-      check("S6X: v2 keeps the all-void refusal",
-          manifest.contains("\"name\":\"v2\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"refused\"")
-              && manifest.contains("unknown apply passes only zero-width arguments"),
+      check("S6X: v2 migrates to admitted under VV",
+          manifest.contains("\"name\":\"v2\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\""),
           manifest);
+      Info v2 = new Linker(jarFiles).link("FMultiVoid", "v2", 1,
+          List.of("lifted"), List.of("lifted"));
+      check("S6X: v2 links", v2 != null, "");
       checkLinkRefused(jarFiles, "FMultiVoid", "v1", 2, List.of("lifted", "lifted"),
           List.of("lifted"), "is not lowered (void arity, ADR pending)", "S6X: v1 link refused");
       checkLinkRefused(jarFiles, "FMultiVoid", "rvv", 2, List.of("lifted", "lifted"),
           List.of("lifted"), "is not lowered (void arity, ADR pending)", "S6X: rvv link refused");
-      checkLinkRefused(jarFiles, "FMultiVoid", "v2", 1, List.of("lifted"),
-          List.of("lifted"), "unknown apply passes only zero-width arguments",
-          "S6X: v2 link refused");
     } catch (Throwable t) {
       check("S6X: multi-ref void applications", false, t.toString());
     }

@@ -2436,6 +2436,14 @@ compiler-test: ## W0.8 CompilerAbiCheck (compiles jvm/compiler/test)
 	@$(MAKE) --no-print-directory compiler-test-build
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.CompilerAbiCheck
 
+# Queue2 void checks (Goal 0024 VV): run the existing Queue2VoidCheck then
+# the new Queue2VvCheck in one serial job through the normal
+# compiler-test-build route. Heavy Java: run under an owned lease; the
+# broader compiler-test gate stays unchanged. Actual runs UNRUN until then.
+queue2-void-checks: compiler-test-build ## Queue2VoidCheck + Queue2VvCheck, serial, one job
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Queue2VoidCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Queue2VvCheck
+
 # PlanTargetRecordCheck: TEST ONLY structured target-record seam over supplied
 # REAL pinned-producer documents (default-off identity, byte-identical program
 # JARs, full row/classfile/link bindings, failure publication). Built by the
