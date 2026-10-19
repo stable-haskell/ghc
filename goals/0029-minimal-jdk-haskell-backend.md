@@ -2199,3 +2199,148 @@ refusal expectation to the positive expectation in
 tests/e2e/test_void_apply.py with byte-identical native oracle bytes;
 no new JVM registry names, no new family, no compatibility claim. All
 compiler/capture/native/JVM execution remains UNRUN under host hold.
+
+## Frozen record 2026-10-19: metadata-prune-transport interface + ownership (V1)
+
+Native compiler ownership parity for the prune-transport lane: a NEW
+bounded private export/apply route beside the existing Java
+Pruner/PrePruneValidate default. No new pruning algorithm, DCE,
+size/startup claim, pipeline, or approval framework. The planner API
+and algorithm are preserved; the independent Python oracle is
+unchanged; no replacement with older PruneCore.
+
+Transport files (canonical JSON, strict UTF-8, canonical key order,
+code-point ordering, duplicate-key and type checks; LinkMetadata JVal,
+NOT Jstg.Json; each INNER document parsed independently at existing
+depth128 so the wrapper adds no depth penalty):
+
+- EXPORT exact keys: `{format:"ghc-jvm-metadata-prune-export",
+  version:1, program_sha256:<64 lower hex>,
+  entry:<STRING original canonical entry.json>,
+  links:[{path:<original ZIP entry name>,
+  metadata:<STRING original canonical .link.json>}, ...]}`.
+  Links preserve ARCHIVE order, unique paths, one per actual link
+  document. ENTRY IS UNCHANGED, not a guessed name.
+- PLAN exact keys: `{format:"ghc-jvm-metadata-prune-plan",
+  version:1, program_sha256:<same>,
+  links:[{path:<same ordered path>,
+  metadata:<STRING filtered canonical link>}, ...],
+  counts:{modules, original_bindings, kept_bindings,
+  original_static_defs, kept_static_defs}}`.
+  Counts are exact canonical non-negative decimal strings (`0` or
+  `[1-9][0-9]*`) within `0..2^64-1` (existing LinkMetadata/
+  JavaCanonicalJson 31-bit JSON-number grammar is not widened).
+  Wrapper version MUST be numeric `1`, not `true`.
+- Metadata is STRING deliberately. The transport boundary requires
+  entry schema JNum1 and io JBoolTrue (the exact existing entry
+  shape); the historical pure port accepts `schema:true` via Python
+  bool-int equivalence, so it is rejected HERE without editing the
+  historical port or oracle.
+- Caps (checked BEFORE unbounded allocation/return/write; UTF-8 BYTES
+  not character counts; no unchecked sum overflow, no truncated
+  accept): each transport file <= 64 MiB; each decoded canonical
+  document <= 32 MiB; decoded entry+links sum <= 64 MiB; <= 4096
+  links. Cap refusals are explicit, never compatibility claims.
+
+Adapter allocation profile (NEW bounded private route only; existing
+default Java Pruner/PrePruneValidate acceptance unchanged): source
+JAR <= 128 MiB, <= 65536 archive entries, any single uncompressed
+payload <= 64 MiB, actual total uncompressed <= 256 MiB. Enforced
+while reading and BEFORE growing buffers; declared ZIP sizes alone
+are not trusted. Every original CRC/size check is preserved,
+including unused payloads and directories. The bounded snapshot uses
+the SAME bytes for hashing and archive parsing. No handwritten
+crypto/ZIP codec/new dependency: SHA via existing JDK
+MessageDigest, archives via existing java.util.zip, native UTF-8 via
+existing pinned bytestring/text.
+
+Frozen CLI (Muse-owned Java adapter):
+
+```text
+java ... ghcjvm.compiler.prune.MetadataArchive export --program JAR --validated-sha256 SHA --out EXPORT
+java ... ghcjvm.compiler.prune.MetadataArchive apply --program JAR --validated-sha256 SHA --plan PLAN --out STAGED
+```
+
+Success has empty stdout/stderr (data in owned files), exit 0;
+closed argv, usage 2 / refusal 1 with a useful diagnostic. Existing
+output/alias/symlink collisions are refused; no final-user
+publication. Each invocation reads ONE bounded immutable original
+snapshot, hashes and compares the prevalidated SHA first, and
+derives all checks and data from that snapshot. Complete ordered
+link-path coverage and SHA must match. Apply mechanically verifies
+replacement metadata: every other field and opaque value preserved;
+ONLY ordered-subsequence deletion of bindings and ARRAY static_defs
+permitted; inserted/changed/reordered rows and ANY unkeyable-static
+deletion (multiplicity/order included) refused; non-array
+static_defs preserved verbatim; exact mechanical counts recomputed
+and verified. ENTRY original bytes unchanged; all class/resource/
+native/license bytes and existing archive order/method/time/comments
+guarantees retained. Existing ZIP-extra/Unix-attr normalization
+stays documented, never claimed lossless.
+
+Structural deletion is not semantic proof. Mandatory original
+production PrePruneValidate before use, and mandatory production
+Linker postvalidation of STAGED output before usable/published. The
+S1 tool is stage-only; apply success never means executable
+qualification. New acceptance composition MUST include
+postvalidation; a root-drop plan must fail there. Later PruneStage/
+SourceToJar integration keeps this postvalidation and exposes ALL
+extra phase argv/captures/transport digests in the receipt (the
+current 2-call PrunedStage cannot conceal extra phases).
+
+S1 first runnable result: original attestation -> export -> native
+Haskell plan -> apply -> staged postvalidate, unchanged Python
+oracle metadata/counts/payload/layout compare, two copied JAR
+launches. Runtime native assets/licenses preserved; owned
+process/extraction cleanup; original JAR preserved on every failure.
+S2 afterwards: integrate into production PruneStage/SourceToJar and
+truthful installed CLI only after matching parity evidence; keep all
+phase receipts and atomic publication. No second pipeline, no
+default/library change now.
+
+Input-size evidence (Root measured): authoritative `6ygk1are`
+outcome and retained JAR bind the SAME Hello JAR, 14,037,130 bytes,
+SHA256 `1257798333b9b43be0faaef238b58035a445665b25a4735b29d1ade776100b1c`.
+The earlier 12,577,983-byte claim was a mistaken SHA prefix and is
+retracted/corrected here. Retained path:
+`/private/tmp/jvm-ghc-current-batch-default-hello-20261019-6ygk1are/retained-scratch/tmp/demo-e2e-e4tizl6a/NativeInstalledCliBasics.test_01_fresh_hello_outside_checkout/compile.retained-Main.jar`
+with 6673 entries / 81,359,280 total uncompressed bytes / 208 links /
+47,016,011 metadata bytes / largest 17,387,977; streamed prospective
+export 56,261,096 B. It fits the selected file caps. Haskell heap
+fit, startup, and performance are UNQUALIFIED: no fits-384MiB claim.
+
+Ownership (disjoint; Root releases writers from this record's tip):
+
+- Luna owns ONLY NEW
+  `native-hs/metadata-prune-transport/{MetadataPruneTransport.hs,
+  MetadataPruneTransportCheck.hs, MetadataPruneMain.hs,
+  fixtures/**}`. Pure public API
+  `planMetadataTransport :: ByteString -> Either String ByteString`
+  delegating to planMetadataPrune; fixed caps exported as needed. IO
+  entry reads bounded `--export FILE --out FILE`, strict UTF-8,
+  fresh output via existing owned atomic-output conventions, no
+  partial publication, empty stdout/stderr on success. No hashes,
+  ZIP, Java, process, driver, or shared edits.
+- Upstream owns ONLY NEW
+  `tests/e2e/test_native_metadata_prune_transport.py` plus NEW
+  `tests/e2e/fixtures/metadata-prune-transport/**` if needed.
+  Existing oracles and expected fixtures protected; existing
+  drivers/helper controls used.
+- Muse owns `jvm/compiler/src/ghcjvm/compiler/prune/
+  MetadataArchive.java` (CLI/API) plus the focused check, and
+  retains ALL shared Goal/Make/USAGE/PruneStage/SourceToJar/Pruner/
+  build/install/receipt/manifest/inventory integration. Muse alone
+  may factor existing Pruner private Program/readArchive/writeJar/
+  verifyJar/SHA plumbing to package-private or same-class bounded
+  seams. Existing ZIP/CRC/path/writer implementation is REUSED, not
+  duplicated or forked. Old pruneProgramJar roots/reachability/
+  default behavior unchanged. The new export/apply path MUST NOT
+  call the old Java graph as a fallback. Missing sources are not
+  wired before delivery; the reference route stays runnable.
+  Authors kept through fixes; no duplicate writers.
+
+Capacity: max 6 ALL writers incl Root/integrator/descendants, no
+recursion; Root runtime 4 slots incl 1 pending-init leaves Root +
+two writers available; Muse remains integration owner; one heavy
+NONE under host hold. This record is the release gate; no separate
+approval.
