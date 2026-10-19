@@ -1900,6 +1900,45 @@ Assessed wider spread/SWAR templates exceed64ops; no universal impossibility
 claim or wider admission. Existing Java general backend support is separate.
 All Haskell/capture/auto/native/JAR qualification remains UNRUN.
 
+## Word32 leading-zero source slice (existing v1.4; BUILD)
+
+Adopted family, source-only UNRUN. Luna DELIVERED, Muse INTAKEN
+author-preserving (commits `fbeb768b`/`5008e13`/`22db3a9`, base `bd89cca4`
+confirmed): ONLY 4 NEW files `native-hs/plan-word-clz32/{WordClz32.hs,
+WordClz32Check.hs, WordClz32RouteCheck.hs, fixtures/word32/Main.hs}` (SHAs
+`2b85dad4`/`336219b0`/`8ea9e232`/`46ce8f1a`). Private API
+`projectWordClz32Plan :: WantedWorker -> MethodSpec -> String -> String ->
+AstDoc -> Either String Plan`, same shape as the clz16 projector. Muse retains
+live integration; Root owns the disjoint new Clz32 E2E acceptance authoring
+after this wiring per seam agreement. Existing family guards and APIs stand.
+
+Admit only exact original clz32# with unary word input/word closure/body result,
+closed full-ID nonprofiling reentrant shape and the existing bounded validator
+prerequisite. Every result bit is defined: count0..32 of ORIGINAL low32 bits;
+low32 zero returns32; high Word bits ignored. No result/observer mask.
+
+Use existing uniform emitAdmissionV14/v1.4, X0/Y1, LONG slots2/4/6: mask raw
+input low32 BEFORE the 16-bit-half select; nonzero high half selects base119
+else low half selects base135; Float normalize at 0x3f800000, exponent-derived
+count clamped to32 on the zero path; unchanged w0/RETURN2 suffix: exactly64
+physical ops incl4 labels, modeled peak5. No new opcode/ABI/gate/carrier/count
+claim, shared helper export or measured speedup claim.
+
+Freeze one NEW original NOINLINE rawClz32 fixture before writing expected tests.
+Print FULL W# result; include zero/high-only, all32 bit positions, widths,
+complements and asymmetric high/low inputs. Independent integer bit-scan oracle
+plus IEEE Float/bitcast exponent model; author-declared probes cover all low16,
+all nonzero-high16 cross pairs and upper-mask edges. Refusals: adjacent widths
+(clz8#/clz16#/clz64#/clz#/ctz32#), wrong reps/identity/closure shape,
+wanted-identity/ambiguity/method/banks/owner/hashes, plus the joined-done
+initialized-state regression (valid plan with done mutated to omit slot6
+refuses; positive projector still validates). Route: legacy classifier leaves
+clz32# outside; typed route admits exactly the validated 64-op plan; wrong
+primitive/result and malformed source stay outside. Fresh native FIRST,
+automatic unique exact worker, v1.4 plan/method/class, recorded IO
+entry/runMainIO, two copied JARs and cleanup remain required. All
+Haskell/capture/auto/native/JAR qualification remains UNRUN.
+
 ## Two-method collection migration slice (BUILD candidate)
 
 The earlier single-worker auto restriction stays the default until this

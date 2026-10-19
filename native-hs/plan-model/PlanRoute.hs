@@ -383,6 +383,7 @@ import WordPopCount (projectWordPopCountPlan)
 import WordCtz (projectWordCtzPlan)
 import WordClz8 (projectWordClz8Plan)
 import WordClz16 (projectWordClz16Plan)
+import WordClz32 (projectWordClz32Plan)
 import Int1632Predicate (projectInt1632PredicatePlan)
 import Int8Predicate (projectInt8PredicatePlan)
 import Int1632Arithmetic (projectInt1632ArithmeticPlan)
@@ -986,6 +987,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectWordCtzPlan want method docHash srcHash ast
       , projectWordClz8Plan want method docHash srcHash ast
       , projectWordClz16Plan want method docHash srcHash ast
+      , projectWordClz32Plan want method docHash srcHash ast
       , projectIntJoinPlan want method docHash srcHash ast
       , projectWordJoinPlan want method docHash srcHash ast
       , projectFloatConvertPlan want method docHash srcHash ast
