@@ -58,7 +58,10 @@ class EntryFrameWired(unittest.TestCase):
         self.assertIn("PlanFrame111.entryTarget(pair)", region)
         self.assertIn("PlanFrame111.replayEntry(", region)
         self.assertIn("PlanFrame111.replayResume(", region)
-        self.assertIn("newBlock(Abi.RETURN_POINT", region)
+        # Corrected consumer: the resume kind maps mechanically from the
+        # supplied resume Info and the block is explicitly caller-owned.
+        self.assertIn("newBlock(resumeKind", region)
+        self.assertIn('return>", fn)', region)
 
     def test_entryFrame_never_returnBlock_for_resume(self) -> None:
         self.assertNotIn("returnBlock", _entry_frame_region())
