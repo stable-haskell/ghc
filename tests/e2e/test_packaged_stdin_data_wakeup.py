@@ -28,12 +28,15 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import resource
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROTECTED = Path(__file__).with_name("test_packaged_stdin_wakeup.py")
 PROTECTED_SHA256 = "1a56a5244d38d5544169e3019c399db935250c36dda2027f73284d39812529e9"
@@ -127,6 +130,26 @@ def _verify_drained(test, proc, out_tap, err_tap, pumps_stopped):
     test.assertIn(base.RDY_NEEDLE, err_tap.snapshot())
 
 
+def _close_output_streams(proc, pumps_stopped):
+    """Close captured output only after the reaped child's pumps release it."""
+    if not pumps_stopped:
+        return "skipped-pump-active"
+    if proc.poll() is None:
+        return "skipped-child-live"
+    streams = (proc.stdout, proc.stderr)
+    for stream in streams:
+        if stream is None or stream.closed:
+            continue
+        try:
+            stream.close()
+        except (OSError, ValueError):
+            # Keep collecting both pipe closes and preserve an existing
+            # protocol/cleanup failure for the owner to report.
+            pass
+    return ("closed" if all(stream is None or stream.closed for stream in streams)
+            else "close-failed")
+
+
 class PackagedStdinDataWakeup(unittest.TestCase):
     maxDiff = 4096
 
@@ -163,9 +186,14 @@ class PackagedStdinDataWakeup(unittest.TestCase):
                 for thread in pumps:
                     thread.join(timeout=base.procgroup.CLEANUP_TIMEOUT)
                 observed["pumps_stopped"] = all(not thread.is_alive() for thread in pumps)
+                observed["output_stream_close"] = _close_output_streams(
+                    proc, observed["pumps_stopped"])
+                note("output-streams", observed["output_stream_close"])
                 try:
                     if observed.get("data_and_exit_before_eof") and observed.get("input_cleanup_completed"):
                         _verify_drained(self, proc, out_tap, err_tap, observed["pumps_stopped"])
+                        self.assertEqual(observed["output_stream_close"], "closed",
+                                         "owned output streams did not close after drain")
                         observed["complete"] = True
                 finally:
                     base.write_run_log(logdir, "run", argv=exec_argv, cwd=elsewhere,
@@ -314,6 +342,158 @@ class DataWakeupProtocolCheck(unittest.TestCase):
         self.assertEqual(unittest.defaultTestLoader.getTestCaseNames(PackagedStdinDataWakeup),
                          ["test_data_wakeup_before_eof"])
         self.assertEqual(base.FIXTURE_SHA256, "b825eb1bcf3cfaa1541bca155fd7c0f1a13fb667ba0d4d032561573a9015fd9f")
+
+
+class _OwnedOutputStream:
+    def __init__(self, *, fail_close=False):
+        self.closed = False
+        self.close_calls = 0
+        self.fail_close = fail_close
+
+    def close(self):
+        self.close_calls += 1
+        if self.fail_close:
+            raise OSError("owned output close failed")
+        self.closed = True
+
+
+class _OwnedOutputProcess:
+    def __init__(self, *, status=0, fail_stdout_close=False):
+        self.status = status
+        self.stdin = _OwnedOutputStream()
+        self.stdout = _OwnedOutputStream(fail_close=fail_stdout_close)
+        self.stderr = _OwnedOutputStream()
+
+    def poll(self):
+        return self.status
+
+
+class _UnstoppedPumpThread:
+    def __init__(self, *, target, args, daemon):
+        self.target = target
+        self.args = args
+        self.daemon = daemon
+
+    def start(self):
+        pass
+
+    def join(self, timeout):
+        pass
+
+    def is_alive(self):
+        return True
+
+
+class OutputPipeCleanupCheck(unittest.TestCase):
+    def test_reaped_child_and_stopped_pumps_close_both_owned_streams(self):
+        proc = _OwnedOutputProcess()
+        self.assertEqual(_close_output_streams(proc, True), "closed")
+        self.assertTrue(proc.stdout.closed)
+        self.assertTrue(proc.stderr.closed)
+        self.assertEqual((proc.stdout.close_calls, proc.stderr.close_calls), (1, 1))
+
+    def test_pump_stop_failure_skips_close_without_cleanup_error(self):
+        proc = _OwnedOutputProcess()
+        self.assertEqual(_close_output_streams(proc, False), "skipped-pump-active")
+        self.assertFalse(proc.stdout.closed)
+        self.assertFalse(proc.stderr.closed)
+        self.assertEqual((proc.stdout.close_calls, proc.stderr.close_calls), (0, 0))
+
+    def test_live_child_skips_close_even_if_pumps_report_stopped(self):
+        proc = _OwnedOutputProcess(status=None)
+        self.assertEqual(_close_output_streams(proc, True), "skipped-child-live")
+        self.assertEqual((proc.stdout.close_calls, proc.stderr.close_calls), (0, 0))
+
+    def test_close_failure_still_attempts_both_and_returns_status(self):
+        proc = _OwnedOutputProcess(fail_stdout_close=True)
+        self.assertEqual(_close_output_streams(proc, True), "close-failed")
+        self.assertEqual((proc.stdout.close_calls, proc.stderr.close_calls), (1, 1))
+        self.assertFalse(proc.stdout.closed)
+        self.assertTrue(proc.stderr.closed)
+
+    def test_protocol_error_is_preserved_and_final_log_records_unstopped_pumps(self):
+        proc = _OwnedOutputProcess(status=7)
+        runner = PackagedStdinDataWakeup("test_data_wakeup_before_eof")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            logdir = root / "run"
+            with patch(__name__ + ".subprocess.Popen", return_value=proc), \
+                    patch(__name__ + ".threading.Thread", _UnstoppedPumpThread), \
+                    patch(__name__ + "._data_protocol", side_effect=RuntimeError("primary protocol failure")):
+                with self.assertRaisesRegex(RuntimeError, "primary protocol failure"):
+                    runner._live_pipe_run(logdir, ["stub"], root, {}, [], time.monotonic())
+            self.assertTrue(proc.stdin.closed)
+            self.assertFalse(proc.stdout.closed)
+            self.assertFalse(proc.stderr.closed)
+            self.assertTrue((logdir / "run.command.txt").is_file())
+            self.assertTrue((logdir / "run.stdout.bin").is_file())
+            self.assertTrue((logdir / "run.stderr.bin").is_file())
+            evidence = json.loads((logdir / "run.stdin-protocol.json").read_text())
+            self.assertFalse(evidence["pumps_stopped"])
+            self.assertEqual(evidence["output_stream_close"], "skipped-pump-active")
+            self.assertFalse(evidence["complete"])
+            runner.doCleanups()
+
+    def test_live_pipe_runner_closes_streams_after_real_stub_eof(self):
+        import jvm_sandbox
+
+        python = Path(sys.executable).resolve()
+        self.assertEqual(python, Path("/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/bin/python3").resolve())
+        stub = (
+            "import sys;"
+            "sys.stderr.buffer.write(b'RDY\\n');sys.stderr.buffer.flush();"
+            "data=sys.stdin.buffer.read(1);"
+            "sys.exit(3) if data!=b'x' else None;"
+            "sys.stdout.buffer.write(b'wakeup:ok\\n');sys.stdout.buffer.flush()"
+        )
+        runner = PackagedStdinDataWakeup("test_data_wakeup_before_eof")
+        actual_processes = []
+        real_popen = subprocess.Popen
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            work = root / "work"
+            work.mkdir()
+            logdir = root / "logs"
+            child_argv = [str(python), "-I", "-S", "-c", stub]
+            run_env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(work)}
+            if Path(jvm_sandbox.SANDBOX_EXEC).is_file():
+                profile = jvm_sandbox.profile(
+                    work, python, jvm_sandbox.native_inputs(python), None,
+                    literals=(root,))
+                profile_path = root / "stub.sb"
+                profile_path.write_text(profile, encoding="utf-8")
+                child_argv = [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile_path), *child_argv]
+
+            def bounded_popen(*argv, **kwargs):
+                kwargs["preexec_fn"] = lambda: resource.setrlimit(resource.RLIMIT_CPU, (3, 3))
+                proc = real_popen(*argv, **kwargs)
+                actual_processes.append(proc)
+                return proc
+
+            actual_protocol = _data_protocol
+
+            def bounded_protocol(test, proc, out_tap, err_tap, observed, note):
+                return actual_protocol(test, proc, out_tap, err_tap, observed, note,
+                                       marker_timeout=5, exit_timeout=5)
+
+            with patch(__name__ + ".subprocess.Popen", side_effect=bounded_popen), \
+                    patch(__name__ + "._data_protocol", side_effect=bounded_protocol), \
+                    patch.object(base.procgroup, "CLEANUP_TIMEOUT", 2):
+                output, error = runner._live_pipe_run(
+                    logdir, child_argv, root, run_env, [], time.monotonic())
+
+            self.assertEqual(output, base.WAKEUP_OUT)
+            self.assertEqual(error, base.RDY_NEEDLE)
+            self.assertEqual(len(actual_processes), 1)
+            proc = actual_processes[0]
+            self.assertEqual(proc.returncode, 0)
+            self.assertTrue(proc.stdin.closed)
+            self.assertTrue(proc.stdout.closed)
+            self.assertTrue(proc.stderr.closed)
+            self.assertEqual((logdir / "run.stdout.bin").read_bytes(), base.WAKEUP_OUT)
+            self.assertEqual((logdir / "run.stderr.bin").read_bytes(), base.RDY_NEEDLE)
+            runner.doCleanups()
 
 
 if __name__ == "__main__":
