@@ -95,7 +95,8 @@ def _run_compiler(test, log, label, argv, cwd, timeout, env, profile):
     # one compiler sandbox; the trusted controller and guest wrappers stay out.
     command = [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *argv]
     print("[fp-negate] " + label + ": starting compiler child", flush=True)
-    result = demo.run_child(test, log, label, _limited(command), cwd, timeout, env)
+    result = demo.run_child(test, log, label, _limited(command), cwd, timeout, env,
+                            tee_output=True)
     print("[fp-negate] " + label + ": compiler child returned", flush=True)
     return result
 

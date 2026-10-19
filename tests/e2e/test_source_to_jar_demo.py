@@ -68,6 +68,7 @@ fresh mkdtemp dirs.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 import os
 import re
 import shutil
@@ -297,23 +298,52 @@ def sandboxed_argv(test: unittest.TestCase, logdir: Path, name: str,
     return [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile_path), *argv]
 
 
+def _write_raw(sink, raw: bytes) -> None:
+    """Write all actual bytes or fail; a short write must never hide output."""
+    pending = memoryview(raw)
+    while pending:
+        count = sink.write(pending)
+        if not isinstance(count, int) or count <= 0 or count > len(pending):
+            raise OSError("compiler output sink made no valid progress")
+        pending = pending[count:]
+    sink.flush()
+
+
 def run_child(test: unittest.TestCase, logdir: Path, name: str,
               argv: list[str], cwd: Path, timeout: int,
-              env: dict[str, str]) -> subprocess.CompletedProcess:
+              env: dict[str, str], *, tee_output: bool = False) -> subprocess.CompletedProcess:
     """One owned, reaped, logged child run (procgroup: timeout kills the group).
 
     `java -jar ...` runs (generated programs) are prefixed with a
     deny-default sandbox-exec profile (see `sandboxed_argv`); every
     other child (demo-cmd compiles, pgrep, java probes) runs on bare
     procgroup exactly as before. The run log records the effective
-    argv (identical to argv for non-jar children).
+    argv (identical to argv for non-jar children). Compiler acceptance can
+    opt in to forwarding actual raw bytes and flushing their retained files
+    before exit. This emits no status messages or synthetic progress.
     """
     exec_argv = argv
     if is_java_jar_run(argv):
         exec_argv = sandboxed_argv(test, logdir, name, argv, cwd, env)
     try:
-        proc = procgroup.run(exec_argv, timeout=timeout, cwd=str(cwd),
-                             env=env, text=False, capture_output=True)
+        with ExitStack() as stack:
+            options = {}
+            if tee_output:
+                logdir.mkdir(parents=True, exist_ok=True)
+                retained = {stream: stack.enter_context((logdir / f"{name}.{stream}.bin").open("wb"))
+                            for stream in ("stdout", "stderr")}
+
+                def observed(stream, raw):
+                    # Retain first: a failed outer sink still leaves the exact
+                    # received prefix. procgroup kills/reaps on callback failure.
+                    _write_raw(retained[stream], raw)
+                    target = sys.stdout if stream == "stdout" else sys.stderr
+                    target.flush()
+                    _write_raw(target.buffer, raw)
+
+                options["output_callback"] = observed
+            proc = procgroup.run(exec_argv, timeout=timeout, cwd=str(cwd),
+                                 env=env, text=False, capture_output=True, **options)
     except subprocess.TimeoutExpired as exc:
         out = exc.output if isinstance(exc.output, bytes) else b""
         err = exc.stderr if isinstance(exc.stderr, bytes) else b""
