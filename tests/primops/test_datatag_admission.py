@@ -163,9 +163,20 @@ class DataTagAdmission(unittest.TestCase):
     def test_void_arg_refused(self) -> None:
         # Zero-width binder reps (the document encoding of State#; the
         # Reader has no "void" token) refuse at the poly-lane check.
+        # Both the formal (tag args) and the actual (entry_sat local
+        # binder) go zero-width so the caller/callee consistency gate
+        # agrees and the poly-lane check is the one that fires.
         doc = _load("datatag-small-O0.jstg.json")
         tag = _tag_binding(doc)
         tag["rhs"]["args"][0]["reps"] = []
+        for b in doc["bindings"]:
+            if b.get("kind") != "bind":
+                continue
+            for x in b["binds"]:
+                if x["binder"]["id"]["name"] == "entry":
+                    for let in x["rhs"]["body"].get("binds", []):
+                        if let["binder"]["id"]["name"] == "entry_sat":
+                            let["binder"]["reps"] = []
         proc = _run(doc)
         self.assertIn(
             "dataToTagSmall# argument 0 is zero-width", proc.stderr)
