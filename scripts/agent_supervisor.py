@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import signal
 import stat
@@ -125,8 +126,10 @@ def _query_process_census(
     argv: tuple[str, ...],
     *, diagnostic_callback: Callable[[CensusQueryDiagnostic], None] | None = None,
     phase_callback: Callable[[CensusPhaseDiagnostic], None] | None = None,
+    _full_deadline_monotonic: float | None = None,
+    _timeout_selected: Callable[[float], None] | None = None,
 ) -> bytes:
-    """Return one complete, successful fixed ps query, with a two-second cap.
+    """Return one complete fixed query; default communicate cap is two seconds.
 
     Additive opt-in helper; existing supervision callers are unchanged. Never
     retry or return partial/cached rows. On any failure, kill only this owned
@@ -137,6 +140,10 @@ def _query_process_census(
     """
     if argv not in (PROCESS_CENSUS_ARGV, FULL_PROCESS_CENSUS_ARGV):
         raise ValueError("only the two fixed census queries are permitted")
+    if (_full_deadline_monotonic is None) != (_timeout_selected is None):
+        raise ValueError("full-query deadline and selection telemetry must be paired")
+    if _full_deadline_monotonic is not None and argv != FULL_PROCESS_CENSUS_ARGV:
+        raise ValueError("only the full query may opt into a different deadline")
     started = time.monotonic()
     proc: subprocess.Popen[bytes] | None = None
     stdout, stderr = b"", b""
@@ -171,13 +178,28 @@ def _query_process_census(
                 stderr = error.stderr
 
     try:
+        if _full_deadline_monotonic is not None and time.monotonic() >= _full_deadline_monotonic:
+            raise subprocess.TimeoutExpired(list(argv), 0.0)
         with phase("popen_seconds"):
             proc = subprocess.Popen(
                 list(argv), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
         with phase("communicate_seconds"):
-            stdout, stderr = proc.communicate(timeout=2.0)
+            if _full_deadline_monotonic is None:
+                stdout, stderr = proc.communicate(timeout=2.0)
+            else:
+                # Charge spawn latency to the caller's absolute query/job cut.
+                # The independent whole-job supervisor still owns that cutoff.
+                remaining = max(0.0, min(5.0, _full_deadline_monotonic - time.monotonic()))
+                _timeout_selected(remaining)
+                if remaining == 0.0:
+                    raise subprocess.TimeoutExpired(list(argv), 0.0)
+                stdout, stderr = proc.communicate(timeout=remaining)
+                if time.monotonic() > _full_deadline_monotonic:
+                    # A delayed wakeup delivering exit 0 cannot extend the cut.
+                    raise subprocess.TimeoutExpired(list(argv), remaining,
+                                                    output=stdout, stderr=stderr)
         complete = True
         if proc.returncode != 0:
             raise subprocess.CalledProcessError(
@@ -291,9 +313,21 @@ class FullCensusQueryDiagnostic:
     cleanup_errors: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class FullCensusDeadlineQueryDiagnostic(FullCensusQueryDiagnostic):
+    """Opt-in-only fields; the legacy/default diagnostic shape stays unchanged."""
+
+    requested_timeout_seconds: float
+    effective_timeout_seconds: float | None  # None if spawn was never completed.
+    query_deadline_monotonic: float
+    job_deadline_monotonic: float
+
+
 def query_full_process_census(
     *, diagnostic_callback: Callable[[FullCensusQueryDiagnostic], None] | None = None,
     phase_callback: Callable[[CensusPhaseDiagnostic], None] | None = None,
+    timeout_seconds: float | None = None,
+    deadline_monotonic: float | None = None,
 ) -> bytes:
     """Run the exact old full query for per-poll argument/path discovery.
 
@@ -306,7 +340,39 @@ def query_full_process_census(
     This entry point does not adopt a different observer or change the numeric API.
     Optional phase metadata is default-off and emitted after cleanup and the
     existing diagnostic callback; its total excludes the phase callback itself.
+
+    A caller may explicitly select timeout_seconds=5.0 with an absolute
+    monotonic job cutoff and a diagnostic sink. Only that path emits the
+    additive deadline diagnostic. Its query cut is min(now+5, job cutoff);
+    spawn time consumes that budget. A timeout still stops, with the SAME
+    separate one-second owned-child cleanup. The caller must keep its outer
+    hard deadline/cleanup reserve effective; this helper does not supervise it.
     """
+    query_deadline = None
+    effective_timeout = None
+    if timeout_seconds is None:
+        if deadline_monotonic is not None:
+            raise ValueError("a job cutoff requires an explicit full-query opt-in")
+    else:
+        if type(timeout_seconds) not in (int, float) or timeout_seconds != 5.0:
+            raise ValueError("the only full-query opt-in budget is 5 seconds")
+        if type(deadline_monotonic) not in (int, float) or not callable(diagnostic_callback):
+            raise ValueError("full-query opt-in requires a finite job cutoff and diagnostic sink")
+        try:
+            deadline_monotonic = float(deadline_monotonic)
+        except OverflowError as error:
+            raise ValueError("job cutoff must be finite") from error
+        if not math.isfinite(deadline_monotonic):
+            raise ValueError("job cutoff must be finite")
+        selected_at = time.monotonic()
+        if deadline_monotonic <= selected_at:
+            raise ValueError("job cutoff has already expired")
+        query_deadline = min(selected_at + 5.0, deadline_monotonic)
+
+    def selected(seconds: float) -> None:
+        nonlocal effective_timeout
+        effective_timeout = seconds
+
     def completed(record: CensusQueryDiagnostic) -> None:
         rows = record.stdout.splitlines()
         numeric_rows = 0
@@ -351,6 +417,13 @@ def query_full_process_census(
                 handles_closed=record.handles_closed, error=error,
                 cleanup_errors=tuple(detail.split(":", 1)[0] for detail in record.cleanup_errors),
             )
+            if query_deadline is not None:
+                diagnostic = FullCensusDeadlineQueryDiagnostic(
+                    **vars(diagnostic), requested_timeout_seconds=5.0,
+                    effective_timeout_seconds=effective_timeout,
+                    query_deadline_monotonic=query_deadline,
+                    job_deadline_monotonic=deadline_monotonic,
+                )
             try:
                 diagnostic_callback(diagnostic)
             except BaseException as failure:
@@ -360,8 +433,13 @@ def query_full_process_census(
         if row_failure is not None:
             raise row_failure
 
-    return _query_process_census(FULL_PROCESS_CENSUS_ARGV, diagnostic_callback=completed,
-                                 phase_callback=phase_callback)
+    if query_deadline is None:
+        return _query_process_census(FULL_PROCESS_CENSUS_ARGV, diagnostic_callback=completed,
+                                     phase_callback=phase_callback)
+    return _query_process_census(
+        FULL_PROCESS_CENSUS_ARGV, diagnostic_callback=completed, phase_callback=phase_callback,
+        _full_deadline_monotonic=query_deadline, _timeout_selected=selected,
+    )
 
 
 def _descendant_count(pid: int) -> int:
