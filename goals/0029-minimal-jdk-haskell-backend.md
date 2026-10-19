@@ -837,6 +837,56 @@ narrower than the existing 420s ceiling, and control
 preparation/review then consumed the remaining original time — the
 initial 63s RED and the manual UNRUN are recorded separately.
 
+Run-only correction permission (diagnosed test-profile fixture
+failure, not an automatic retry and not rewriting the first RED):
+the rescheduled build PASSED in 16.342472166754s (peak 288161792B,
+8proc, empty compiler diagnostics except normal progress; all 10
+copied dependency objects RECOMPILED with Flags-changed, NO cache
+benefit claimed; fresh binary SHA
+386a7d7a9e9054f3e1b416626015c135e68b770230db9b2ab9447919b3b61656 and
+receipt built-int-join-core.json). Cumulative build is
+63.141215083 + 16.342472167 = 79.483687250s against the 420s ceiling;
+NO MORE BUILD or recompile for the next step. The runtime attempt ran
+0.437126s and exited -6 BEFORE Haskell main because the dyld sandbox
+blocked GMP; the 868 core is UNRUN; terminal 76752d34 is CLEAN with 0
+failed census queries. Concrete read-only Mach-O diagnosis (no child,
+no program run): the exact compiled binary loads System lib, iconv
+(already allowed), and the pinned GMP plus libffi — both ALREADY in
+the exact declared GHC0 bootstrap 48-closure, while the copied old-14
+native sandbox profile omitted their read rules. Exact literals:
+GMP /nix/store/xm36788bm9i0s7fd2x24ny6r215mf59p-gmp-with-cxx-6.3.0/lib/libgmp.10.dylib
+SHA e548527653f190c901c8941b05c6f0aac062d5cd76910723e9834e619d1e6d84,
+and libffi /nix/store/yakc89h1xr3jzzrlffybpywh3qm0m0mc-libffi-40/lib/libffi.7.dylib
+SHA 0ad37f73f209fee12510177b58e94fce172de6d929a32da6ba68da84e563ccb0;
+both paths resolve identically with no aliases and load ONLY
+/usr/lib/libSystem.B.dylib. No new unapproved library, provenance,
+crypto code, or foreign semantics. Permit EXACTLY ONE manual runtime
+attempt inside the SAME 03:08:29.871957Z to 03:16:29.871957Z window
+(cutoff 03:14:59.871957Z, 90s reserve), with NO reset, NO new wall,
+and NO build attempt. Root may add ONLY those two exact read-literal
+allow rules for the hash-bound declared libs; fork/network DENY and
+all other sandbox guards stay unchanged. Fresh owned root plus the
+EXACT 386a7d7a compiled-binary copy with strict build receipt,
+source/tool/old-terminal bindings; no rebuild, no repeated
+version/source checks. Expected result is exact 868 PASS with final
+empty-err-0 under the same oracle. Runtime bounds stay:
+30s-wall/CPU60/heap-384MiB-N1/RSS4GiB/24proc/cumulative-old+new-32MiB-
+log/120s-no-output, full 2s+1s cleanup with unknown-STOP, host
+hardcaps, one-heavy; fresh ownership/host/swap/disk/FREE-CAS
+admission required. Include ALL prior physical raw/controller logs in
+the 32MiB and bind old preimages immutable. ANY failure stops with no
+more automatic attempt. Root freezes and reviews the full two-read-rule
+plus run-only sequence/deadline/data and bindings before GO, carried
+by the same accepted guards under exact normalization. BUILD spec
+permits this repair-harmless sandbox-fixture fix preserving expected
+product behavior, and the explicit bounded count honors the older
+one-retry cap. Root owns the avoidable old-profile host mismatch and
+corrects it directly, not as a new general profile supervisor. The
+user-goal functional Hello stays OUTSTANDING; the host-compiler helper
+868 run is not JVM compatibility. Source fixes (2 slices, 18 files)
+are intaken with 0 primop names and are not qualified by this 11-file
+build.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
