@@ -980,8 +980,9 @@ native-full-validation-check-build: ## Strict two-step build of FullValidationCh
 # the fixed bound .o for its verified import closure; no --make, no
 # imported-source or core rebuild. Static closures verified from current
 # module headers: SchemaValidateCheck -> SchemaValidate/Jstg.Json/Validate
-# (3 objects); CanonicalValidateCheck -> CanonicalValidate/Validate
-# (2 objects). Same qualified PINNED_GHC flags/packages as
+# (3 objects); CanonicalValidateCheck -> CanonicalValidate/Validate/Jstg.Json
+# (3 objects: Validate and CanonicalValidate both import Jstg.Json).
+# Same qualified PINNED_GHC flags/packages as
 # native-full-validation-check-build; each phase bounded <= 30s.
 .PHONY: native-schema-validation-check-build native-canonical-validation-check-build
 .NOTPARALLEL: native-schema-validation-check-build native-canonical-validation-check-build
@@ -1006,7 +1007,7 @@ native-schema-validation-check-build: ## Strict two-step build of SchemaValidate
 	  "$$OUTDIR/Main.o" "$$@" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/schema-validation-check"
 
-native-canonical-validation-check-build: ## Strict two-step build of CanonicalValidateCheck (ghc -c ONLY the Main against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of Main.o + CanonicalValidate/Validate bound .o; no --make/rebuild; same qualified packages/SDK/threaded/rtsopts, link-only -with-rtsopts=-M384m)
+native-canonical-validation-check-build: ## Strict two-step build of CanonicalValidateCheck (ghc -c ONLY the Main against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of Main.o + CanonicalValidate/Validate/Jstg.Json bound .o; no --make/rebuild; same qualified packages/SDK/threaded/rtsopts, link-only -with-rtsopts=-M384m)
 	@set -eu; \
 	: "$${FULLVAL_REUSE_OBJDIR:?caller must supply FULLVAL_REUSE_OBJDIR}"; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/canonical-validation-check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/canonical-validation-check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
@@ -1017,7 +1018,7 @@ native-canonical-validation-check-build: ## Strict two-step build of CanonicalVa
 	  native-hs/jstg-validate/CanonicalValidateCheck.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi" -o "$$OUTDIR/Main.o"; \
 	set --; \
-	for obj in CanonicalValidate.o Validate.o; do \
+	for obj in CanonicalValidate.o Validate.o "Jstg/Json.o"; do \
 	  test -r "$$FULLVAL_REUSE_OBJDIR/$$obj"; \
 	  set -- "$$@" "$$FULLVAL_REUSE_OBJDIR/$$obj"; \
 	done; \
