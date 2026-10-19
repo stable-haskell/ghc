@@ -632,6 +632,25 @@ Its original-source acceptance target is `native-word-clz32-pipeline-check`
 controller setup. It needs a newly built installed family CLI; the current
 651 binary cannot qualify this family.
 
+## Word64 leading-zero native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-clz64-check-build native-word-clz64-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-clz64-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-clz64-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Only original clz64# with mixed Word64# formal/Word result is admitted: 54
+existing v1.4 ops/peak-4 words, FULL Word observer, no mask. Its
+original-source acceptance target is `native-word-clz64-pipeline-check`
+(selector `NativeWordClz64Pipeline.test_Word64` in
+`tests/e2e/test_native_word_clz64_pipeline.py`), under the same existing
+controller setup. It needs a newly built installed family CLI; the current
+651 binary cannot qualify this family.
+
 ### Experimental two-method native plan candidate
 
 `--native-plan-pair` opts the installed native command into exactly two
