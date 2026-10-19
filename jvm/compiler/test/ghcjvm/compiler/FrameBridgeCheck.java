@@ -1,22 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Comparator;
+import ghcjvm.compiler.plan.PlanFrame111;
+import ghcjvm.compiler.plan.PlanFrame111BoundaryCheck;
 
 /**
  * Focused refusal checks for the Goal29 v1.11 frame selection bridge
  * ({@link FrameBridge}), against the stable selection contract only:
  * sidecar path naming, caller-identity matching, and fail-closed
  * selection (absent sidecar takes the reference route; any present but
- * unreadable or undecodable sidecar fails the module loudly). Never
- * interprets JSTG and never touches pair internals: those belong to
- * the boundary and entry-consumer checks.
+ * unreadable or undecodable sidecar fails the module loudly), including
+ * the one-MiB byte boundary, strict UTF-8, exact document/sidecar bindings,
+ * and no-follow path distinctions. The valid pair comes from the existing
+ * separately verified boundary fixture so its op template is not copied.
  */
 public final class FrameBridgeCheck {
   private FrameBridgeCheck() {}
+
+  private static final String DOC_HASH_PLACEHOLDER = "d".repeat(64);
+  private static final String SOURCE_HASH = "e".repeat(64);
+  private static final byte[] CALLER_DOC = ("{\"bindings\":[{\"binder\":{\"id\":{"
+      + "\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"caller\","
+      + "\"ns\":\"v\",\"unit\":\"main\"}},\"rhs\":{}}]}")
+      .getBytes(StandardCharsets.UTF_8);
 
   private static int checks;
   private static int failures;
@@ -83,6 +95,130 @@ public final class FrameBridgeCheck {
     }
   }
 
+  /** A valid pair and binding preserve their exact producer byte bindings. */
+  private static void validSelection() throws Exception {
+    Path dir = Files.createTempDirectory("framebridge-valid");
+    try {
+      Path doc = dir.resolve("mod.jstg.json");
+      Path side = FrameBridge.sidecarFor(doc);
+      byte[] frameBytes = validSidecar(CALLER_DOC).getBytes(StandardCharsets.UTF_8);
+      Files.write(doc, CALLER_DOC);
+      Files.write(side, frameBytes);
+
+      FrameBridge.Selected selected = FrameBridge.select(doc, CALLER_DOC);
+      check("valid Haskell-equivalent frame selects its caller",
+          selected != null && selected.caller().equals(
+              new ghcjvm.compiler.plan.Plan.Worker("main", "Main", "caller", "v")));
+      check("selection preserves exact frame sidecar bytes",
+          selected != null && Arrays.equals(selected.frameBytes(), frameBytes));
+      check("selection preserves exact document bytes",
+          selected != null && Arrays.equals(selected.docBytes(), CALLER_DOC));
+      check("selection binds the producer document hash",
+          selected != null && selected.docSha256().equals(sha256(CALLER_DOC)));
+      check("selection preserves the attested source hash",
+          selected != null && selected.sourceSha256().equals(SOURCE_HASH));
+      check("both supplied Info records remain selected",
+          selected != null
+              && selected.pair().entryInfo().equals(PlanFrame111.ENTRY_INFO)
+              && selected.pair().resumeInfo().equals(PlanFrame111.RESUME_INFO));
+    } finally {
+      deleteRecursively(dir);
+    }
+  }
+
+  /** The real bounded selection path accepts MAX_BYTES and refuses MAX+1. */
+  private static void exactSizeBoundary() throws Exception {
+    Path dir = Files.createTempDirectory("framebridge-size");
+    try {
+      Path doc = dir.resolve("mod.jstg.json");
+      Path side = FrameBridge.sidecarFor(doc);
+      Files.write(doc, CALLER_DOC);
+      byte[] valid = validSidecar(CALLER_DOC).getBytes(StandardCharsets.UTF_8);
+      int max = PlanFrame111.MAX_BYTES;
+      check("valid fixture fits below the frozen one-MiB cap", valid.length < max);
+
+      byte[] exact = Arrays.copyOf(valid, max);
+      Arrays.fill(exact, valid.length, exact.length, (byte) ' ');
+      Files.write(side, exact);
+      FrameBridge.Selected selected = FrameBridge.select(doc, CALLER_DOC);
+      check("select accepts a valid sidecar of exactly MAX_BYTES",
+          selected != null && Arrays.equals(selected.frameBytes(), exact));
+
+      byte[] over = Arrays.copyOf(valid, max + 1);
+      Arrays.fill(over, valid.length, over.length, (byte) ' ');
+      Files.write(side, over);
+      String refusal = selectRefusal(doc, CALLER_DOC);
+      check("select refuses MAX_BYTES + 1 before decoding",
+          refusal != null && refusal.contains("exceeds " + max + " bytes"));
+    } finally {
+      deleteRecursively(dir);
+    }
+  }
+
+  /** Strict UTF-8 rejects malformed payload bytes rather than replacing them. */
+  private static void malformedUtf8() throws Exception {
+    Path dir = Files.createTempDirectory("framebridge-utf8");
+    try {
+      Path doc = dir.resolve("mod.jstg.json");
+      Files.write(doc, CALLER_DOC);
+      Files.write(FrameBridge.sidecarFor(doc), new byte[] {'{', (byte) 0xc3, 0x28, '}'});
+      String refusal = selectRefusal(doc, CALLER_DOC);
+      check("malformed UTF-8 sidecar refuses", refusal != null
+          && refusal.contains("malformed UTF-8"));
+    } finally {
+      deleteRecursively(dir);
+    }
+  }
+
+  /** The frame hash is checked against the exact admitted document bytes. */
+  private static void changedDocumentRefuses() throws Exception {
+    byte[] frameBytes = validSidecar(CALLER_DOC).getBytes(StandardCharsets.UTF_8);
+    byte[] changed = (new String(CALLER_DOC, StandardCharsets.UTF_8) + " ")
+        .getBytes(StandardCharsets.UTF_8);
+    String refusal;
+    try {
+      FrameBridge.validateBytes(Path.of("mod.frame.json"), frameBytes, changed);
+      refusal = null;
+    } catch (Codegen.Failure f) {
+      refusal = f.getMessage();
+    }
+    check("validateBytes refuses a document whose exact bytes changed",
+        refusal != null && refusal.contains("doc hash mismatch"));
+  }
+
+  /** A symlink at the sidecar path is refused without following its target. */
+  private static void symlinkSidecar() throws Exception {
+    Path dir = Files.createTempDirectory("framebridge-symlink");
+    try {
+      Path doc = dir.resolve("mod.jstg.json");
+      Path target = dir.resolve("valid-frame.json");
+      Files.write(doc, CALLER_DOC);
+      Files.write(target, validSidecar(CALLER_DOC).getBytes(StandardCharsets.UTF_8));
+      Files.createSymbolicLink(FrameBridge.sidecarFor(doc), target.getFileName());
+      String refusal = selectRefusal(doc, CALLER_DOC);
+      check("symlink sidecar refuses without following target",
+          refusal != null && refusal.contains("not a regular file"));
+    } finally {
+      deleteRecursively(dir);
+    }
+  }
+
+  /** Reuse the existing fully verified pair fixture instead of copying its ops. */
+  private static String validSidecar(byte[] docBytes) throws Exception {
+    Field field = PlanFrame111BoundaryCheck.class.getDeclaredField("GOOD");
+    field.setAccessible(true);
+    String template = (String) field.get(null);
+    String bound = template.replace(DOC_HASH_PLACEHOLDER, sha256(docBytes));
+    if (bound.equals(template) || bound.contains(DOC_HASH_PLACEHOLDER)) {
+      throw new IllegalStateException("valid pair template document hash was not rebound");
+    }
+    return bound;
+  }
+
+  private static String sha256(byte[] bytes) throws Codegen.Failure {
+    return WorkerBridge.sha256Hex(bytes);
+  }
+
   /** Present-but-garbage sidecars fail closed. */
   private static void garbageSidecar() throws Exception {
     Path dir = Files.createTempDirectory("framebridge-garbage");
@@ -137,6 +273,11 @@ public final class FrameBridgeCheck {
     matchesIdentity();
     sidecarNaming();
     absentSidecar();
+    validSelection();
+    exactSizeBoundary();
+    malformedUtf8();
+    changedDocumentRefuses();
+    symlinkSidecar();
     garbageSidecar();
     directorySidecar();
 
