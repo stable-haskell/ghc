@@ -2694,6 +2694,24 @@ plan-tailcall-check: ## Run PlanTailCallCheck v1.5 tail-call controls over the c
 	@$(MAKE) --no-print-directory compiler-test-build
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanTailCallCheck
 
+# Frame evidence checks (Goal 0029 v1.11): compile the four real Java frame
+# checks with the existing fast driver and run each main ONCE, serial, over
+# the real selection/extraction/boundary/consumer paths: FrameBridgeCheck
+# (bounded selection), AssembleFrameEvidenceCheck (real extractProgram),
+# PlanFrame111BoundaryCheck (pair fixture), PlanFrame111EntryConsumerCheck
+# (entry consumer). No new framework and no whole-CompilerAbiCheck
+# prerequisite before the actual source-JAR run. Heavy Java: Root owns the
+# SINGLE assembled new-Java/nativeCLI/install/source-native/JAR run under an
+# owned lease, never concurrent with another heavy job. Actual runs UNRUN
+# until then.
+.PHONY: frame-evidence-checks
+frame-evidence-checks: ## FrameBridgeCheck + AssembleFrameEvidenceCheck + PlanFrame111BoundaryCheck + PlanFrame111EntryConsumerCheck (existing fast-driver build; heavy, run batched under owned lease)
+	@$(MAKE) --no-print-directory rts-build-fast validator-build-fast compiler-build-fast compiler-test-build-fast
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.FrameBridgeCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.AssembleFrameEvidenceCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111BoundaryCheck
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111EntryConsumerCheck
+
 jstg-build: ## JSTG validator is pure Python; nothing to build
 	@true
 
