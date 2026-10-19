@@ -1162,6 +1162,56 @@ must not displace this diagnosis. Prior GHC0 charge stays
 152.0453 of 420, no reset. Root owns preparation/execution; no
 GHC/JVM by Muse/children until Root announces release.
 
+Timing-measurement RESULT — Root 32603 EXIT1, heavy FREE
+04:42:59Z: fresh compilation SUCCEEDED and published Main.jar
+(compile-timings.json rc0, issues[], 13 COMPLETE phases;
+retained JAR 14,037,130B SHA
+1257798333b9b43be0faaef238b58035a445665b25a4735b29d1ade776100b1c;
+fresh original Main.hs unchanged). The maintained singleton
+then STOPPED at 101.992832125s on sustained-bidirectional-swap
+under the unchanged host guard, BEFORE any retained runtime
+result — no observed -jar child identity, no run streams, no
+Hello verdict. Peak 1,197,817,856B, max 8 proc, log 2567B,
+exit-15; no RSS-cap or sampler failure. Terminal 4a522fe6
+CLEAN: 354 IDs / 146 groups absent, 3661 bindings stable,
+scratch clean, within 600, FREE; 497 query records 0 errors.
+Original 8c CPU RED and this whole-cohort RED preserved. No
+claim the timing flag fixed the CPU failure or gives speedup;
+no code optimization occurred; prior CPU variation unexplained.
+Measured phase JSON
+ab838e7c0108a7a07ae61b212c7588e59d35de5ccf5d8d047bace19e30ed3af0:
+resource-digests 35.127556s, jvm-emission 28.425892s, assembly
+16.425186s, frontend 0.614694s, native-full-validation
+0.014071s, schema 0.164294s, jdk-probe 0.161380s, three
+source-digest 0.161386/0.156677/0.158814s, publication
+0.026569s — all actual returned records, not proof each phase
+is semantically successful alone; the compiler command record
+plus JAR are the independent proof. Runtime signal/cleanup
+qualification outstanding. Default no---timings installed
+compile still NOT qualified — this is not substituted for it.
+
+ONE bounded runtime-only cohort (next functional milestone):
+run THIS newly freshly compiled JAR (SHA 12577983 above) in an
+unrelated owned directory using the exact recorded Java25
+`-jar Main.jar`, clean env, existing deny-default guest
+profile, with NO checkout/compiler/prefix/cache/frontend
+access and automatic native/signal options. Carry exact
+source/tool/JAR/entry bindings; do NOT recompile merely to
+reach runtime. Runtime<=120 / CPU60 / RSS4GiB / 24proc /
+32MiB / noout120; total 240 incl 60 cleanup; reviewed query5
+with actual deadline; lease + fresh ownership/resources/
+cleanup. Root checks host recovery and fresh dynamic
+admission first, preserves all hard caps, local preferred;
+runner1 (exact Java25 present) is fallback for the runtime
+artifact ONLY — distinct from the four CLOSED GHC-closure
+transports, no Nix provisioning/fetch/reset. This is not a
+cached-Hello demonstration: the source compiled freshly in
+this attempt and all raw source/command/phase/tool receipts
+stay bound; compiler default acceptance still owed. One
+copied-JAR launch is next; second launch/signals/args stay
+later explicit acceptance. Root prepares and executes; no
+execution by Muse/children.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
