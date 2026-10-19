@@ -365,7 +365,7 @@ supervisorChild sup argv pipeR pipeW = catch childBody childFailed
       closeFd pipeW
       _ <- dupTo pipeR stdInput
       if pipeR == stdInput then return () else closeFd pipeR
-      case argv of
+      _ <- case argv of
         [] -> exitImmediately (ExitFailure supervisorExitError)
         (_ : rest) -> executeFile sup False rest Nothing
       exitImmediately (ExitFailure supervisorExitError)
