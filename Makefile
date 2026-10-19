@@ -1430,6 +1430,30 @@ native-fp-convert-route-check-build: ## Strict Float<->Double conversion and exi
 	  native-hs/plan-fp-convert/FpConvertRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-convert-route-check"
 
+
+.PHONY: native-fp-sqrt-check-build native-fp-sqrt-route-check-build
+.NOTPARALLEL: native-fp-sqrt-check-build native-fp-sqrt-route-check-build
+native-fp-sqrt-check-build: ## Strict Float/Double sqrt projector/model/refusal checks (exact -i closure plan-fp-sqrt, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder; no fixture or JVM execution)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/fpsqrtcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsqrt-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-fp-sqrt -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-sqrt-check \
+	  native-hs/plan-fp-sqrt/FpSqrtCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-sqrt-check"
+
+native-fp-sqrt-route-check-build: ## Strict Float/Double sqrt lane and existing-lane classifier controls
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/fpsqrtroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsqrtroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
+	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-sqrt-route-check \
+	  native-hs/plan-fp-sqrt/FpSqrtRouteCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-sqrt-route-check"
+
 native-fp-compare-check-build: ## Strict single-job build of the Float#/Double# comparison projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-fp-compare, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcompare-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
