@@ -156,6 +156,8 @@ public final class PlanCheck {
   private static final String DMUL = "{\"op\":\"dmul\"}";
   private static final String FDIV = "{\"op\":\"fdiv\"}";
   private static final String DDIV = "{\"op\":\"ddiv\"}";
+  private static final String F2D = "{\"op\":\"f2d\"}";
+  private static final String D2F = "{\"op\":\"d2f\"}";
   private static final String I2L = "{\"op\":\"i2l\"}";
   private static final String MASK32 =
       "{\"op\":\"ldc_long\",\"value\":\"4294967295\"}";
@@ -1047,6 +1049,125 @@ public final class PlanCheck {
             doc(floatBody().replace(FADD, FMUL),
                 "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v18Admission),
             f15, f225).equals(Long.valueOf(f3375)));
+
+    // Additive v1.9 conversion seam: older gates (including v1.8)
+    // refuse f2d/d2f at decode; v1.9 decodes, verifies with typed
+    // pop1/push1 cross-lane transitions, and replays exact
+    // conversions. Widening is exact for every finite binary32 input;
+    // narrowing replays exactly-representable values, one RNE halfway
+    // case, overflow to infinity, and underflow to zero. NaN payloads
+    // and the remaining edge semantics stay with the scalar oracle.
+    // All execution is UNRUN here until an admitted JVM build runs
+    // this check.
+    String v19Admission =
+        ADMISSION.replace("native-plan-v1", "native-plan-v1.9");
+    String f2dBody = L0 + "," + READ1 + "," + READ2 + ","
+        + LD2 + "," + L2I + "," + I2F + ","
+        + F2D + "," + D2L + "," + ST6 + "," + EXIT6;
+    String d2fBody = L0 + "," + READ1 + "," + READ2 + ","
+        + LD2 + "," + L2D + ","
+        + D2F + "," + F2I + "," + I2L + ","
+        + MASK32 + "," + LAND + "," + ST6 + "," + EXIT6;
+    for (String convOp : List.of("f2d", "d2f")) {
+      String convJson =
+          doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"" + convOp + "\"}"));
+      expectRefused("v1 " + convOp + " decode refuses", convJson);
+      expectRefused("v1.3 " + convOp + " decode refuses",
+          convJson.replace("native-plan-v1\"", "native-plan-v1.3\""));
+      expectRefused("v1.4 " + convOp + " decode refuses",
+          convJson.replace("native-plan-v1\"", "native-plan-v1.4\""));
+      expectRefused("v1.5 " + convOp + " decode refuses",
+          convJson.replace("native-plan-v1\"", "native-plan-v1.5\""));
+      expectRefused("v1.6 " + convOp + " decode refuses",
+          convJson.replace("native-plan-v1\"", "native-plan-v1.6\""));
+      expectRefused("v1.7 " + convOp + " decode refuses",
+          convJson.replace("native-plan-v1\"", "native-plan-v1.7\""));
+      expectRefused("v1.8 " + convOp + " decode refuses",
+          convJson.replace("native-plan-v1\"", "native-plan-v1.8\""));
+      expectRefused("future gate " + convOp + " decode refuses",
+          convJson.replace("native-plan-v1\"", "native-plan-future\""));
+    }
+    Plan.PlanData typedF2d = PlanDecode.decode(doc(
+        f2dBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission));
+    PlanVerify.verify(typedF2d);
+    check("v1.9 float convert body verifies", true);
+    Plan.PlanData typedD2f = PlanDecode.decode(doc(
+        d2fBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission));
+    PlanVerify.verify(typedD2f);
+    check("v1.9 double convert body verifies", true);
+    check("v1.9 f2d replays 1.5f widening",
+        Long.valueOf(Double.doubleToRawLongBits(1.5)).equals(runWorkerDoc(
+            doc(f2dBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission),
+            Float.floatToRawIntBits(1.5f) & 0xFFFFFFFFL, 0L)));
+    check("v1.9 f2d replays 0.1f widening",
+        Long.valueOf(Double.doubleToRawLongBits((double) 0.1f)).equals(runWorkerDoc(
+            doc(f2dBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission),
+            Float.floatToRawIntBits(0.1f) & 0xFFFFFFFFL, 0L)));
+    check("v1.9 f2d replays minus-zero widening",
+        Long.valueOf(Double.doubleToRawLongBits(-0.0)).equals(runWorkerDoc(
+            doc(f2dBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission),
+            Float.floatToRawIntBits(-0.0f) & 0xFFFFFFFFL, 0L)));
+    check("v1.9 f2d replays min-subnormal widening",
+        Long.valueOf(Double.doubleToRawLongBits(
+            (double) Float.intBitsToFloat(1))).equals(runWorkerDoc(
+            doc(f2dBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission),
+            1L, 0L)));
+    check("v1.9 d2f replays 1.5 narrowing",
+        Long.valueOf(Float.floatToRawIntBits(1.5f) & 0xFFFFFFFFL).equals(runWorkerDoc(
+            doc(d2fBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission),
+            Double.doubleToRawLongBits(1.5), 0L)));
+    check("v1.9 d2f replays halfway rounds to even 1.0f",
+        Long.valueOf(Float.floatToRawIntBits(1.0f) & 0xFFFFFFFFL).equals(runWorkerDoc(
+            doc(d2fBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission),
+            Double.doubleToRawLongBits(1.0 + Math.scalb(1.0, -24)), 0L)));
+    check("v1.9 d2f replays max-double overflow to infinity",
+        Long.valueOf(Float.floatToRawIntBits(
+            Float.POSITIVE_INFINITY) & 0xFFFFFFFFL).equals(runWorkerDoc(
+            doc(d2fBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission),
+            Double.doubleToRawLongBits(Double.MAX_VALUE), 0L)));
+    check("v1.9 d2f replays min-subnormal underflow to zero",
+        Long.valueOf(Float.floatToRawIntBits(0.0f) & 0xFFFFFFFFL).equals(runWorkerDoc(
+            doc(d2fBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission),
+            Double.doubleToRawLongBits(Double.MIN_VALUE), 0L)));
+    for (String oldGate : List.of("native-plan-v1.4", "native-plan-v1.5",
+        "native-plan-v1.6", "native-plan-v1.7", "native-plan-v1.8")) {
+      boolean typedOldConvRefused = false;
+      try {
+        PlanVerify.verify(new Plan.PlanData(
+            typedF2d.planSchema(), typedF2d.worker(),
+            typedF2d.method(), typedF2d.sourceSha256(),
+            typedF2d.docSha256(), typedF2d.profile(),
+            typedF2d.descriptor(), typedF2d.reserved(),
+            typedF2d.slots(), typedF2d.code(),
+            new Plan.Admission(typedF2d.admission().worker(),
+                typedF2d.admission().docSha256(),
+                typedF2d.admission().sourceSha256(), oldGate),
+            typedF2d.limits()));
+      } catch (PlanRefused expected) {
+        typedOldConvRefused = true;
+      }
+      check("typed " + oldGate + " f2d body refuses", typedOldConvRefused);
+    }
+    expectRefused("v1.9 f2d double operands refuses",
+        doc(doubleBody().replace(DADD, F2D),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission));
+    expectRefused("v1.9 d2f float operands refuses",
+        doc(floatBody().replace(FADD, D2F),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission));
+    expectRefused("v1.9 f2d stack underflow refuses",
+        doc(L0 + "," + READ1 + "," + F2D + "," + D2L + "," + ST6 + ","
+            + EXIT6,
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission));
+    expectRefused("v1.9 d2f int operands refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", D2F),
+            "%%ADMISSION%%", v19Admission));
+    check("v1.9 fdiv body still verifies",
+        runWorkerDoc(
+            doc(floatBody().replace(FADD, FDIV),
+                "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v19Admission),
+            Float.floatToRawIntBits(7.0f) & 0xFFFFFFFFL,
+            Float.floatToRawIntBits(2.0f) & 0xFFFFFFFFL)
+            .equals(Long.valueOf(f35)));
 
     // Replay of a refused plan fails too.
     boolean replayRefused = false;

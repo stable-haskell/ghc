@@ -81,6 +81,7 @@ main = do
          , checkGateV16 plan
          , checkGateV17 plan
          , checkGateV18 plan
+         , checkGateV19 plan
          ])
   if fails /= 0
     then do
@@ -923,6 +924,88 @@ checkGateV18 old = fmap sum (mapM check vectors)
       if verdict
         then putStrLn ("PASS gate-v18 " ++ label) >> return 0
         else hPutStrLn stderr ("FAIL gate-v18 " ++ label) >> return 1
+
+-- | Additive v1.9 conversion seam (Goal29 step5): the v1.8 grammar
+-- plus @f2d@/@d2f@. Failing-first on the pre-seam parent: without
+-- the conversion guards, the v14-v18 raw and typed legs below FAIL
+-- because conversions decode wherever the FP family passes; after
+-- the guards they PASS. Refusal carriers hold the single op alone,
+-- so old-gate diagnostics name the op itself. Valid carriers mirror
+-- the v1.4 FP bodies; the D2F carrier reuses the floatmask return
+-- template, which additionally proves the l2i/i2l template allowlist
+-- admits v1.9. Transition-level boundaries only: value-level RNE,
+-- signed-zero, subnormal, and overflow semantics are NOT proven here;
+-- they are owed to capture/native qualification, still UNRUN.
+checkGateV19 :: Plan -> IO Int
+checkGateV19 old = fmap sum (mapM check vectors)
+  where
+    withGate gate p = p {pAdmission = (pAdmission p) {aGate = gate}}
+    slots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
+    readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
+    prefix = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4
+    suffix = [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+    floatLoad slot = [OLLoad slot, OL2I, OIntBitsToFloat]
+    doubleLoad slot = [OLLoad slot, OLongBitsToDouble]
+    make body = (withGate planGateV19 old) {pSlots = slots, pCode = prefix ++ body ++ suffix}
+    raw p = parseJson (encodePlan p) >>= decodePlan
+    bare name = "{\"op\":\"" ++ name ++ "\"}"
+    rawMutation p needle replacement = case replaceOnce needle replacement (encodePlan p) of
+      Nothing -> False
+      Just text -> isLeft (parseJson text >>= decodePlan)
+    refused body = isLeft (validatePlan (make body))
+    accepted p = isRight (validatePlan p)
+    convOps = [(OFF2d, "f2d"), (OD2f, "d2f")]
+    oldGates = [planGate, planGateV11, planGateV12, planGateV13]
+    midGates = [planGateV14, planGateV15, planGateV16, planGateV17, planGateV18]
+    perOp (op, name) =
+      let carrier = make [op]
+          encoded = bare name `isInfixOf` encodePlan carrier
+      in [ ("v19-bare-codec-" ++ name, encoded && raw carrier == Right carrier)
+         , ("v19-extra-operand-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"slot\":2}"))
+         , ("v19-duplicate-key-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"op\":\"" ++ name ++ "\"}"))
+         ] ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "FP op requires gate native-plan-v1.4")
+             ] | gate <- oldGates ]
+           ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "conversion op requires gate native-plan-v1.9")
+             ] | gate <- midGates ]
+           ++ [("unknown-raw-refuses-" ++ name,
+                 raw (withGate "native-plan-future" carrier) == Left ("unknown op: " ++ name))]
+    floatInputs = floatLoad 2 ++ floatLoad 4
+    doubleInputs = doubleLoad 2 ++ doubleLoad 4
+    floatReturn = [OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OLStore 6]
+    doubleReturn = [ODoubleToRawLongBits, OLStore 6]
+    floatConvBody = floatLoad 2 ++ [OFF2d] ++ doubleReturn
+    doubleConvBody = doubleLoad 2 ++ [OD2f] ++ floatReturn
+    floatConvPlan = make floatConvBody
+    doubleConvPlan = make doubleConvBody
+    badStacks =
+      [ ("f2d-double-category", doubleInputs ++ [OFF2d] ++ doubleReturn)
+      , ("d2f-float-category", floatInputs ++ [OD2f] ++ floatReturn)
+      , ("f2d-underflow", [OFF2d] ++ doubleReturn)
+      , ("d2f-underflow", [OD2f] ++ floatReturn)
+      ]
+    vectors = concatMap perOp convOps
+      ++ [("v19-valid-f2d", accepted floatConvPlan)]
+      ++ [("v19-valid-d2f", accepted doubleConvPlan)]
+      ++ [("v19-roundtrip-f2d", raw floatConvPlan == Right floatConvPlan)]
+      ++ [("v19-roundtrip-d2f", raw doubleConvPlan == Right doubleConvPlan)]
+      ++ [("v19-bad-stack-" ++ name, refused body) | (name, body) <- badStacks]
+      ++ [("v19-div-still-valid", validatePlan (make (floatInputs ++ [OFDiv] ++ floatReturn)) == Right ())]
+      ++ [("v19-mul-still-valid", validatePlan (make (floatInputs ++ [OFMul] ++ floatReturn)) == Right ())]
+      ++ [("v19-oldops-roundtrip", raw (withGate planGateV19 old) == Right (withGate planGateV19 old))]
+    check (label, verdict) =
+      if verdict
+        then putStrLn ("PASS gate-v19 " ++ label) >> return 0
+        else hPutStrLn stderr ("FAIL gate-v19 " ++ label) >> return 1
 
 -- | Additive v1.7 multiply seam (Goal29 step5): the v1.6 grammar
 -- plus @fmul@/@dmul@. Failing-first on the pre-seam parent: on
