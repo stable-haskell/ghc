@@ -12,9 +12,11 @@ and is not broad non-tail-call or compatibility qualification.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import sys
 import unittest
@@ -126,6 +128,36 @@ def _assert_json_equal(test: unittest.TestCase, actual, expected, what: str) -> 
         test.assertEqual(actual, expected, f"{what}: value differs")
 
 
+def _assert_frame_receipt_metadata(
+    test: unittest.TestCase, receipt: dict, frame: dict,
+    entry_method: dict, frame_bytes: bytes,
+) -> None:
+    """Check receipt-only evidence against its supplied frame and method."""
+    test.assertEqual(set(receipt), {
+        "class_sha256", "emitted_class", "entry_info",
+        "non-tail-call-replay-receipt-v1", "plan_sha256", "replay", "resume_info",
+    })
+    _assert_json_equal(test, receipt["entry_info"], frame["entry_info"],
+                       "receipt entry Info")
+    _assert_json_equal(test, receipt["resume_info"], frame["resume_info"],
+                       "receipt resume Info")
+    test.assertEqual(receipt["plan_sha256"], hashlib.sha256(frame_bytes).hexdigest(),
+                     "receipt does not bind frame sidecar bytes")
+    test.assertEqual(set(receipt["replay"]), {"entry_block", "resume_block"})
+    entry_block = receipt["replay"]["entry_block"]
+    resume_block = receipt["replay"]["resume_block"]
+    test.assertIs(type(entry_block), int, "entry block id is not an integer")
+    test.assertIs(type(resume_block), int, "resume block id is not an integer")
+    test.assertGreaterEqual(entry_block, 0)
+    test.assertGreaterEqual(resume_block, 0)
+    test.assertNotEqual(entry_block, resume_block)
+    test.assertEqual(set(entry_method), {"name", "owner"})
+    test.assertIsInstance(entry_method["name"], str)
+    test.assertIsNotNone(re.fullmatch(r"b(?:0|[1-9][0-9]*)", entry_method["name"]))
+    test.assertEqual(entry_method["name"], f"b{entry_block}",
+                     "recorded entry method does not match replay entry block")
+
+
 def _assert_frame_jar(test: unittest.TestCase, jar: Path, source: bytes) -> dict:
     """Bind both Haskell bodies and actual Codegen replay to this JAR."""
     with zipfile.ZipFile(jar) as archive:
@@ -184,10 +216,7 @@ def _assert_frame_jar(test: unittest.TestCase, jar: Path, source: bytes) -> dict
             "gate": "native-plan-v1.11",
         }, "entry admission")
 
-        test.assertEqual(set(receipt), {
-            "class_sha256", "emitted_class", "non-tail-call-replay-receipt-v1",
-            "plan_sha256", "replay",
-        })
+        _assert_frame_receipt_metadata(test, receipt, frame, entry["method"], frame_bytes)
         ownership = receipt["non-tail-call-replay-receipt-v1"]
         test.assertEqual(set(ownership), {
             "callee", "docHash", "gate", "kind", "method", "reserve", "resume",
@@ -204,8 +233,6 @@ def _assert_frame_jar(test: unittest.TestCase, jar: Path, source: bytes) -> dict
                            "frame reserve")
         _assert_json_equal(test, ownership["resume"], {"label": "return_point", "result": 2},
                            "resume receipt")
-        test.assertEqual(hashlib.sha256(frame_bytes).hexdigest(), receipt["plan_sha256"])
-
         emitted_class = receipt["emitted_class"]
         test.assertIsInstance(emitted_class, str)
         test.assertTrue(emitted_class.endswith(".class"))
@@ -254,11 +281,6 @@ def _assert_frame_jar(test: unittest.TestCase, jar: Path, source: bytes) -> dict
                            "callee full identity in embedded JSTG")
 
         replay = receipt["replay"]
-        test.assertEqual(set(replay), {"entry_block", "resume_block"})
-        for label in ("entry_block", "resume_block"):
-            test.assertIs(type(replay[label]), int)
-            test.assertGreaterEqual(replay[label], 0)
-        test.assertNotEqual(replay["entry_block"], replay["resume_block"])
         test.assertTrue(any(op.get("op") == "put_next" for op in entry["code"]))
         test.assertTrue(any(op.get("op") == "pop_w" for op in resume["code"]))
         test.assertTrue(any(op.get("op") == "ladd" for op in resume["code"]))
@@ -335,6 +357,57 @@ class NonTailSourcePreparation(unittest.TestCase):
         self.assertEqual(vector_positions, sorted(vector_positions))
         self.assertEqual(text.count("  , ("), len(case["inputs"]) - 1)
         self.assertIn("main = mapM_ emit inputs", text)
+
+
+class FrameReceiptControls(unittest.TestCase):
+    """Small controls for the newly supplied receipt metadata contract."""
+
+    def setUp(self) -> None:
+        self.frame_bytes = b"frozen frame sidecar bytes"
+        self.frame = {
+            "entry_info": {
+                "kind": "FUNCTION", "arity": 2, "words": 2, "refs": 0,
+                "saved_words": 0, "saved_refs": 0,
+            },
+            "resume_info": {
+                "kind": "RETURN_POINT", "arity": 1, "words": 1, "refs": 0,
+                "saved_words": 1, "saved_refs": 0,
+            },
+        }
+        self.receipt = {
+            "class_sha256": "a" * 64,
+            "emitted_class": "Main.class",
+            "entry_info": copy.deepcopy(self.frame["entry_info"]),
+            "non-tail-call-replay-receipt-v1": {},
+            "plan_sha256": _sha(self.frame_bytes),
+            "replay": {"entry_block": 1, "resume_block": 2},
+            "resume_info": copy.deepcopy(self.frame["resume_info"]),
+        }
+        self.entry_method = {"name": "b1", "owner": "Main"}
+
+    def test_receipt_metadata_matches_supplied_infos_and_entry_method(self) -> None:
+        _assert_frame_receipt_metadata(
+            self, self.receipt, self.frame, self.entry_method, self.frame_bytes)
+
+    def test_receipt_metadata_mutants_refuse(self) -> None:
+        mutants = []
+        missing_info = copy.deepcopy(self.receipt)
+        del missing_info["resume_info"]
+        mutants.append(("missing resume Info", missing_info, self.entry_method))
+        wrong_hash = copy.deepcopy(self.receipt)
+        wrong_hash["plan_sha256"] = "0" * 64
+        mutants.append(("wrong sidecar hash", wrong_hash, self.entry_method))
+        bool_block = copy.deepcopy(self.receipt)
+        bool_block["replay"]["entry_block"] = True
+        mutants.append(("boolean block id", bool_block, {"name": "b1", "owner": "Main"}))
+        wrong_info = copy.deepcopy(self.receipt)
+        wrong_info["entry_info"]["words"] = True
+        mutants.append(("wrong entry Info", wrong_info, self.entry_method))
+        for label, receipt, method in mutants:
+            with self.subTest(mutant=label):
+                with self.assertRaises(AssertionError):
+                    _assert_frame_receipt_metadata(
+                        self, receipt, self.frame, method, self.frame_bytes)
 
 
 class NativeIntNonTailCallPipeline(unittest.TestCase):
