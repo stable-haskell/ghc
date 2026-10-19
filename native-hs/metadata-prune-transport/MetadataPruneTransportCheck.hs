@@ -167,6 +167,13 @@ outerParserParity = do
         , "\"plain text\""
         , "\"quote: \\\" slash: \\\\ nul: \\u0000\""
         , "{\"a\\u0001\":0,\"a0\":1}"
+        , "{\"\\u0001\":0,\"a\":1}"
+        , renderCanonical (JObj
+            [ ("\SOH", JNum 0), ("a", JNum 1), ("a\"", JNum 2)
+            , ("a0", JNum 3), ("a\\b", JNum 4), ("a\\u0001", JNum 5)
+            , ("a😀", JNum 6)
+            ])
+        , renderCanonical (JObj [("a\\b", JNum 0), ("a\\b", JNum 1)])
         , "{\"a\":[],\"b\":{\"x\":false}}"
         , "[[],{},\"λ😀\"]"
         , "{\"a\":1,\"a\":2}"
@@ -203,9 +210,8 @@ outerParserParity = do
       EnvelopeNumber number -> Right (JNum number)
       EnvelopeBoolean boolean -> Right (JBool boolean)
     objectField (key, value) = do
-      decodedKey <- Text.unpack <$> decodeEnvelopeString key
       decodedValue <- envelopeToJVal value
-      pure (decodedKey, decodedValue)
+      pure (Text.unpack key, decodedValue)
 
 exactSizeBoundaries :: IO ()
 exactSizeBoundaries = do

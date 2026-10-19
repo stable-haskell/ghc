@@ -84,7 +84,7 @@ parseString cursor = case nextChar cursor of
   Just ('"', afterQuote@(Cursor startText startOffset)) -> scan startText startOffset afterQuote
   _ -> Left "V1.1: expected a key"
   where
-    scan startText startOffset current@(Cursor input offset) = case nextChar current of
+    scan startText startOffset current@(Cursor _ offset) = case nextChar current of
       Nothing -> Left "V1.1: unterminated string"
       Just ('"', afterQuote) ->
         Right (Text.take (offset - startOffset) startText, afterQuote)
