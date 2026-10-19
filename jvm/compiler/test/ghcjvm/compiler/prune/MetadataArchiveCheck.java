@@ -288,7 +288,8 @@ public final class MetadataArchiveCheck {
         new String(entryRaw, StandardCharsets.UTF_8).equals(doc.get("entry")), "");
     Object linksRaw = doc.get("links");
     List<String> paths = new ArrayList<>();
-    boolean contentsOk = linksRaw instanceof List<?> links && links.size() == 2;
+    boolean contentsOk = linksRaw instanceof List<?> && ((List<?>) linksRaw).size() == 2;
+    List<?> links = contentsOk ? (List<?>) linksRaw : List.of();
     if (contentsOk) {
       for (Object linkRaw : links) {
         if (!(linkRaw instanceof Map<?, ?> link)) {
@@ -1069,7 +1070,7 @@ public final class MetadataArchiveCheck {
         "{\"declaring_module\":\"Main\",\"entry\":{},\"io\":true,\"schema\":1}";
     checkExportPrediction("no links", sha, entry, List.of());
     checkExportPrediction("one tricky link", sha, entry,
-        List.of(new String[] {"hs/a.link.json", "q\"b\\c\n€"}));
+        List.<String[]>of(new String[] {"hs/a.link.json", "q\"b\\c\n€"}));
     checkExportPrediction("two links incl empty metadata", sha, entry,
         List.of(new String[] {"hs/a.link.json", "{\"bindings\":[]}"},
             new String[] {"hs/b.link.json", ""}));
