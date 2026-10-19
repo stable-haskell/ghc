@@ -657,12 +657,15 @@ class NativeVsWrapperRefusal(unittest.TestCase):
         env = {"GHC_JVM_NATIVE_PLAN_LEASED": "1",
                "GHC_JVM_TEST_COMPILER_PROFILE": str(profile)}
         with mock.patch.dict(os.environ, env), \
-             mock.patch.object(demo, "DEMO_CMD", str(wrapper)), \
+             mock.patch.object(plan_mvp.demo, "DEMO_CMD", str(wrapper)), \
              mock.patch.object(demo, "cached_jdk_home") as probe, \
              mock.patch.object(common, "_run_compiler") as compiler, \
              mock.patch.object(demo, "run_child") as child:
-            with self.assertRaises(AssertionError):
-                _prologue(self, "refusal-probe")
+            try:
+                with self.assertRaises(AssertionError):
+                    _prologue(self, "refusal-probe")
+            except unittest.SkipTest as skipped:
+                self.fail(f"control must REFUSE via AssertionError, never skip: {skipped}")
             probe.assert_not_called()
             compiler.assert_not_called()
             child.assert_not_called()
