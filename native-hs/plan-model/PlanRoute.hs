@@ -417,6 +417,7 @@ import WordShift (projectDynShiftLWordPlan, projectDynShiftRLWordPlan)
 import IntCaseTree (projectIntCaseTreePlan)
 import IntPrimitiveCase (projectIntPrimitiveCasePlan)
 import WordPrimitiveCase (projectWordPrimitiveCasePlan)
+import IntJoin (projectIntJoinPlan)
 import Int64CaseTree (projectInt64CaseTreePlan)
 import Word64CaseTree (projectWord64CaseTreePlan)
 import SizedIntCaseTree (projectSizedIntCaseTreePlan)
@@ -927,8 +928,8 @@ classifyWorker want method docHash srcHash doc =
 
 -- | Additive typed classifier: the Int, Word, Int64, Word64,
 -- sized-Int, Int-bit, Word-bit, Word64-bit, sized-Word and sized-Word-bit
--- case-tree projectors, unary primitive Int/Word cases, direct unary FP negation
--- and raw FP bitcasts, run over
+-- case-tree projectors, unary primitive Int/Word cases, direct unary FP negation,
+-- raw FP bitcasts and the captured Int local join, run over
 -- the already-decoded 'AstDoc'
 -- while every legacy lane classifies the raw document value. A single
 -- typed admission with no other admission selects; two typed
@@ -967,6 +968,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectWordPopCountPlan want method docHash srcHash ast
       , projectWordCtzPlan want method docHash srcHash ast
       , projectWordClz8Plan want method docHash srcHash ast
+      , projectIntJoinPlan want method docHash srcHash ast
       ]
   -- NOTE: the scrutinee above replaces the original two-projector tuple
   -- match. Arm-for-arm equivalence on the old inputs: two typed admissions

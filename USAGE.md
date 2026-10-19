@@ -692,11 +692,14 @@ the CURRENT roster records the demonstrated scope.
 The fresh native-installed Hello leg compiles one generated `Main.hs`
 outside the checkout with the installed native command at default flags
 (no `--timings`), expects the default `Main.jar`, copies ONLY the jar to
-an unrelated owned dir, and runs it: exact 11-byte `Hello JVM!`
-stdout, empty stderr, exit 0. Native-command provenance, the
-caller-bound compiler profile record and the installed JDK are
-auto-discovered from the install itself. Inside the existing admitted
-controller, with the same three environment selectors described above, run:
+an unrelated owned dir, and runs it: exact 11-byte `Hello JVM!\n`
+stdout including the trailing LF, empty stderr, exit 0. The native
+command is checked (absolute, resolved, executable, native magic) and
+reported; the compiler profile comes from the caller's
+`GHC_JVM_TEST_COMPILER_PROFILE`, never from install discovery; the
+installed JDK is discovered from the install's own record. Inside the
+existing admitted controller, with the same three environment selectors
+described above, run:
 
 ```sh
 nix develop -c make native-installed-hello-check
@@ -705,6 +708,15 @@ nix develop -c make native-installed-hello-check
 Missing inputs refuse with exit 2 before any child runs; the selectors
 mark an already admitted run and do not establish admission. This single
 leg is still UNRUN; Goal0028's CURRENT roster records its status.
+
+The captured `Int#` local-join slice uses one original 24-pair source
+with a jumped-to same-method join. Its focused build targets are
+`native-int-join-check-build` and `native-int-join-route-check-build`;
+its original-source acceptance target is `native-int-join-pipeline-check`,
+under the same existing controller setup. It needs a newly built
+installed family; the old RZM compiler cannot qualify JOIN. Fresh
+capture/native/JAR qualification is pending; the CURRENT roster records
+the demonstrated scope.
 
 The stronger parked-input regression is `packaged-stdin-data-wakeup-check`.
 Inside the admitted one-heavy controller, it uses the existing
