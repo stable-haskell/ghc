@@ -28,13 +28,10 @@ module MetadataPruneTransport
 
 import Control.Monad (foldM, unless, zipWithM)
 import qualified Data.ByteString as BS
-import Data.Char (ord)
-import Data.List (foldl')
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
-import MetadataReachability (reachableKeys, rootKeys)
 import MetadataPrunePlan
   ( PruneCounts (..), PrunePlan (..), planMetadataPrune )
 
@@ -89,10 +86,10 @@ data TransportOuter = TransportOuter
   String String (Maybe JVal) Integer
 
 data TransportParsed = TransportParsed
-  String [String] JVal [JVal] Integer
+  String [String] JVal [JVal]
 
 data TransportPlanned = TransportPlanned
-  String [String] PrunePlan Integer
+  String [String] PrunePlan
 
 decodeTransportOuter :: BS.ByteString -> Either String TransportOuter
 decodeTransportOuter raw = do
@@ -122,18 +119,18 @@ decodeTransportInner (TransportOuter programSha entryText rawLinksValue entrySiz
   (paths, links, docSizes) <- parseLinks rawLinks
   validateDecodedDocumentSizes (entrySize : docSizes)
   ensureUniquePaths paths
-  pure (TransportParsed programSha paths entry links (sum (entrySize : docSizes)))
+  pure (TransportParsed programSha paths entry links)
 
 planTransportReachability :: TransportParsed -> Either String TransportPlanned
-planTransportReachability (TransportParsed programSha paths entry links documentBytes) = do
+planTransportReachability (TransportParsed programSha paths entry links) = do
   planned <- either (Left . ("metadata plan refused: " ++)) Right
     (planMetadataPrune entry links)
   unless (length paths == length (prunedLinks planned))
     (Left "metadata planner changed link coverage")
-  pure (TransportPlanned programSha paths planned documentBytes)
+  pure (TransportPlanned programSha paths planned)
 
 renderTransportPlan :: TransportPlanned -> Either String BS.ByteString
-renderTransportPlan (TransportPlanned programSha paths planned _documentBytes) = do
+renderTransportPlan (TransportPlanned programSha paths planned) = do
   renderedLinks <- zipWithM renderLink paths (prunedLinks planned)
   let outputLinks = map fst renderedLinks
       outputDocSizes = map snd renderedLinks
@@ -153,66 +150,37 @@ renderTransportPlan (TransportPlanned programSha paths planned _documentBytes) =
     (Left "canonical plan byte-count mismatch")
   pure encoded
 
--- | Force each stage's already-computed result for opt-in phase timing. The
--- default pure API does not call these traversals. Returning an Integer makes
--- the complete traversal observable to 'evaluate' in the CLI.
-forceTransportOuter :: Either String TransportOuter -> Integer
+-- | Force only work needed to establish each stage boundary in the opt-in
+-- path. Parsing/validation already traverses its inputs; do not walk their
+-- decoded strings a second time. The default pure API calls none of these.
+forceTransportOuter :: Either String TransportOuter -> ()
 forceTransportOuter result = case result of
-  Left why -> forceString why
-  Right (TransportOuter programSha entryText rawLinks entrySize) ->
-    forceString programSha + forceString entryText + maybe 0 forceJVal rawLinks + entrySize
+  Left why -> forceDiagnostic why `seq` ()
+  Right _ -> ()
 
-forceTransportParsed :: Either String TransportParsed -> Integer
+forceTransportParsed :: Either String TransportParsed -> ()
 forceTransportParsed result = case result of
-  Left why -> forceString why
-  Right (TransportParsed programSha paths _entry _links documentBytes) ->
-    forceString programSha + forceStrings paths + documentBytes
+  Left why -> forceDiagnostic why `seq` ()
+  Right _ -> ()
 
 forceTransportPlanned :: Either String TransportPlanned -> Integer
 forceTransportPlanned result = case result of
-  Left why -> forceString why
-  Right (TransportPlanned _programSha paths planned documentBytes) ->
-    forceStrings paths + forceLinkSpine (prunedLinks planned)
-      + forceCounts (pruneCounts planned)
-      + forceStrings (rootKeys (planReachability planned))
-      + forceStrings (reachableKeys (planReachability planned))
-      + documentBytes
+  Left why -> forceDiagnostic why
+  -- The counts consume each binding/static filter result. The transformed
+  -- link fields stay lazy and are materialized by canonical rendering.
+  Right (TransportPlanned _programSha _paths planned) -> forceCounts (pruneCounts planned)
 
 forceTransportBytes :: Either String BS.ByteString -> Integer
 forceTransportBytes result = case result of
-  Left why -> forceString why
+  Left why -> forceDiagnostic why
   Right bytes -> toInteger (BS.length bytes)
+
+forceDiagnostic :: String -> Integer
+forceDiagnostic = toInteger . length
 
 forceCounts :: PruneCounts -> Integer
 forceCounts counts = moduleCount counts + originalBindings counts
   + keptBindings counts + originalStaticDefs counts + keptStaticDefs counts
-
-forceLinkSpine :: [JVal] -> Integer
-forceLinkSpine [] = 0
-forceLinkSpine (value : rest) = forceConstructor value + forceLinkSpine rest
-  where
-    forceConstructor (JObj _) = 1
-    forceConstructor (JArr _) = 1
-    forceConstructor (JStr _) = 1
-    forceConstructor (JNum _) = 1
-    forceConstructor (JBool _) = 1
-
-forceJVals :: [JVal] -> Integer
-forceJVals = foldl' (\total value -> total + forceJVal value) 0
-
-forceJVal :: JVal -> Integer
-forceJVal value = case value of
-  JObj fields -> foldl' (\total (key, item) -> total + forceString key + forceJVal item) 0 fields
-  JArr values -> forceJVals values
-  JStr text -> forceString text
-  JNum number -> toInteger number
-  JBool boolean -> if boolean then 1 else 0
-
-forceStrings :: [String] -> Integer
-forceStrings = foldl' (\total value -> total + forceString value) 0
-
-forceString :: String -> Integer
-forceString = foldl' (\total character -> total + toInteger (ord character)) 0
 
 parseLinks :: [JVal] -> Either String ([String], [JVal], [Integer])
 parseLinks values = do

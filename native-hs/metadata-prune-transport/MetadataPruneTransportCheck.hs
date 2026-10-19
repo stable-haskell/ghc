@@ -126,6 +126,10 @@ stagedValidationOrder = do
       expected = "entry.json: schema must be numeric 1"
   assert "inner-stage validation keeps entry-before-links error order"
     (refusedAs expected innerResult && refusedAs expected fullResult)
+  assert "outer timing boundary does not traverse decoded payloads"
+    (forceTransportOuter (Right undefined) == ())
+  assert "inner timing boundary does not traverse already-validated payloads"
+    (forceTransportParsed (Right undefined) == ())
   assert "typed stage composition produces the public plan bytes"
     (case planMetadataTransport (encode (validExport defaultEntry
       [("hs/main/Main.link.json", renderCanonical mainLink)])) of

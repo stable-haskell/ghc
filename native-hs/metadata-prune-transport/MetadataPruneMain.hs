@@ -108,7 +108,7 @@ stageOutcome success result = case result of
 
 -- Force only in the opt-in timed path. The pure public API and default CLI
 -- continue to use the same unfurled stage composition.
-forceStage :: (Either String a -> Integer) -> IO (Either String a) -> IO (Either String a)
+forceStage :: (Either String a -> b) -> IO (Either String a) -> IO (Either String a)
 forceStage measure action = do
   result <- action
   _ <- evaluate (measure result)

@@ -2,8 +2,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Opt-in monotonic phase timing for the private metadata-prune helper CLI.
--- The plan_encode phase intentionally includes parsing, reachability planning,
--- and canonical rendering; it does not provide an internal breakdown.
+-- Its internal phases separate outer parsing, inner canonical validation,
+-- reachability/filter counts, and output rendering. The parser checks the
+-- complete outer input; inner round trips validate complete embedded docs.
+-- Filtered link fields remain lazy until rendering, and timing does not walk
+-- decoded strings or identity keys a second time.
 module MetadataPruneTiming
   ( TimingLog
   , TimingEvent (..)

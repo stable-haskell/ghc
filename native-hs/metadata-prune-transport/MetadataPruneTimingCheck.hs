@@ -31,11 +31,11 @@ main = do
   output <- newIORef []
   actionSawStart <- newIORef False
   let capture line = modifyIORef' output (\linesWritten -> linesWritten ++ [line])
-  encoded <- timedPhaseWith capture (Just logValue) "plan_encode" 12
+  encoded <- timedPhaseWith capture (Just logValue) "reachability_filter" 12
     classifyInt $ do
       beforeAction <- readIORef output
       writeIORef actionSawStart (case beforeAction of
-        [startLine] -> "event=start phase=plan_encode" `isInfixOf` startLine
+        [startLine] -> "event=start phase=reachability_filter" `isInfixOf` startLine
         _ -> False)
       pure (Right 34)
   events <- readTimingEvents logValue
@@ -43,15 +43,15 @@ main = do
   sawStart <- readIORef actionSawStart
   check "enabled phase records bounded byte/outcome facts"
     (encoded == Right 34 && case events of
-      [event] -> phase event == "plan_encode" && outcome event == "planned"
+      [event] -> phase event == "reachability_filter" && outcome event == "planned"
         && elapsedNanoseconds event >= 0 && inputBytes event == 12 && outputBytes event == 34
       _ -> False)
   check "phase start is emitted before end with explicit start marker"
     (sawStart && (case linesWritten of
-      [startLine, endLine] -> "event=start phase=plan_encode" `isInfixOf` startLine
-        && "phase=plan_encode event=end" `isInfixOf` endLine
+      [startLine, endLine] -> "event=start phase=reachability_filter" `isInfixOf` startLine
+        && "phase=reachability_filter event=end" `isInfixOf` endLine
       _ -> False))
-  refused <- timedPhaseWith capture (Just logValue) "plan_encode" 12
+  refused <- timedPhaseWith capture (Just logValue) "reachability_filter" 12
     classifyInt (pure (Left "bad export"))
   refusedEvents <- readTimingEvents logValue
   refusalLines <- readIORef output
@@ -61,7 +61,7 @@ main = do
       [] -> False)
   check "failure still has a start and refused end record"
     (case refusalLines of
-      [_, _, startLine, endLine] -> "event=start phase=plan_encode" `isInfixOf` startLine
+      [_, _, startLine, endLine] -> "event=start phase=reachability_filter" `isInfixOf` startLine
         && "outcome=refused" `isInfixOf` endLine
       _ -> False)
   syncFailure <- try (timedPhaseWith capture (Just logValue) "publish" 34
