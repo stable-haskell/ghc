@@ -43,6 +43,7 @@ class PutcharCase:
     fixture: str
     source_sha256: str
     expected: bytes
+    expected_exit_status: int = 0
 
 
 CASES = (
@@ -52,6 +53,9 @@ CASES = (
     PutcharCase("signed-byte", "tests/fixtures/libc-stdio/signed-byte/Main.hs",
                 "7360577ece3c532344aebc29ca7f454ab7431883d0f9f1084abbd08b3401229c",
                 b"\xff"),
+    PutcharCase("exit-status", "tests/fixtures/libc-stdio/exit-status/Main.hs",
+                "b719f7e067650c348c360d8af64a39525545419ef802d769a99422c3d9c50915",
+                b"A", 7),
 )
 
 
@@ -120,7 +124,7 @@ def _run_case(test: unittest.TestCase, case: PutcharCase) -> None:
     native = fp_negate._run_native_oracle(
         test, log, commands["native_run"], native_bin, work["native-home"])
     test.assertEqual((native.status, native.stdout, native.stderr),
-                     (0, case.expected, b""),
+                     (case.expected_exit_status, case.expected, b""),
                      f"fresh native GHC oracle differs for {case.label}\nlog: {log}")
     test.assertEqual(hashlib.sha256(native_bin.read_bytes()).hexdigest(),
                      native_binary_sha256, "native oracle binary changed during execution")
@@ -143,7 +147,7 @@ def _run_case(test: unittest.TestCase, case: PutcharCase) -> None:
     cli_basics._place_only_jar(test, pro, jar, copied_jar)
     launched = cli_basics._run_jar(test, pro, "copied-jar", commands["java_run"], work["copy"])
     test.assertEqual((launched.returncode, launched.stdout, launched.stderr),
-                     (0, native.stdout, b""),
+                     (case.expected_exit_status, native.stdout, b""),
                      f"copied JAR differs from independent native GHC for {case.label}\nlog: {log}")
     test.assertEqual(launched.stdout, case.expected)
     fp_negate.shared._check_process_probe(test, copied_jar.name, work["copy"], installed_env)
@@ -167,3 +171,6 @@ class LibcStdioPipeline(unittest.TestCase):
 
     def test_putchar_signed_cchar_minus_one(self) -> None:
         _run_case(self, CASES[1])
+
+    def test_putchar_flush_preserves_nonzero_exit_status(self) -> None:
+        _run_case(self, CASES[2])
