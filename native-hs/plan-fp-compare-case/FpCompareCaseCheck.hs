@@ -124,6 +124,16 @@ methodName FpDouble FpLess = "b72"
 methodName FpFloat FpEqual = "b73"
 methodName FpDouble FpEqual = "b74"
 
+renameWorker :: String -> Maybe Integer -> AstDoc -> AstDoc
+renameWorker name ordinalValue doc = doc {astItems = map renameItem (astItems doc)}
+  where
+    renameItem (AstBindGroup recursive binds) = AstBindGroup recursive (map renameBind binds)
+    renameItem item = item
+    renameBind (AstBind binder rhs) =
+      let ident = binderIdent binder
+          renamed = binder {binderIdent = ident {identName = name, identOrdinal = ordinalValue}}
+      in AstBind renamed rhs
+
 setBody :: (AstExpr -> AstExpr) -> AstDoc -> AstDoc
 setBody change doc = doc {astItems = map changeItem (astItems doc)}
   where
@@ -136,8 +146,13 @@ setBody change doc = doc {astItems = map changeItem (astItems doc)}
 refusals :: [(String, Bool)]
 refusals =
   [ ("wrong lane operation", isLeft (projectF (setBody (const (body FpDouble FpLess)) floatDoc)))
-  , ("less-than worker rejects equality operator", isLeft (projectF (setBody (const (body FpFloat FpEqual)) floatDoc)))
-  , ("equality worker rejects less-than operator", isLeft (projectEF (setBody (const (body FpFloat FpLess)) floatEqDoc)))
+  , ("unsupported comparison operation", isLeft (projectF (setBody
+      (\expr -> case expr of
+        AstCase (AstOp _ args reps tycon) binder tag alts ->
+          AstCase (AstOp (PrimOp "leFloat#") args reps tycon) binder tag alts
+        other -> other) floatDoc)))
+  , ("operator does not match formal lane", isLeft (projectF (setBody
+      (const (body FpDouble FpEqual)) floatDoc)))
   , ("mixed formal reps", isLeft (projectF (floatDoc
       {astItems = case astItems floatDoc of
         [AstBindGroup rec [AstBind b r@AstClosure {closureArgs = [x,y]}]] ->
@@ -162,6 +177,8 @@ refusals =
   , ("changed worker identity refuses", isLeft (projectFpCompareCasePlan
       (wantedF {wwName="other"}) methodF docHash sourceHash floatDoc)
       && isLeft (projectFpCompareCasePlan (wantedEF {wwName="rawFloatLtCase"}) methodEF docHash sourceHash floatEqDoc))
+  , ("duplicate selected full identity refuses", isLeft (projectF
+      (floatDoc {astItems = astItems floatDoc ++ astItems floatDoc})))
   , ("method bank and hash mismatches refuse",
       isLeft (projectFpCompareCasePlan wantedF (methodF {msBankX=3}) docHash sourceHash floatDoc)
       && isLeft (projectF (floatDoc {astVersion="2.1"})))
@@ -204,9 +221,21 @@ edgeChecks =
 checks :: [(String,Bool)]
 checks =
   [ ("Float exact v1.6 plan", accepted (projectF floatDoc) FpFloat FpLess (wwName wantedF))
+  , ("Float less accepts arbitrary ordinal-bearing identity",
+      accepted (projectFpCompareCasePlan (wantedF {wwName="renamedFloatLess"}) methodF docHash sourceHash
+        (renameWorker "renamedFloatLess" (Just 7) floatDoc)) FpFloat FpLess "renamedFloatLess")
   , ("Double exact v1.6 plan", accepted (projectD doubleDoc) FpDouble FpLess (wwName wantedD))
+  , ("Double less accepts arbitrary ordinal-bearing identity",
+      accepted (projectFpCompareCasePlan (wantedD {wwName="renamedDoubleLess"}) methodD docHash sourceHash
+        (renameWorker "renamedDoubleLess" (Just 8) doubleDoc)) FpDouble FpLess "renamedDoubleLess")
   , ("Float equality exact v1.6 plan", accepted (projectEF floatEqDoc) FpFloat FpEqual (wwName wantedEF))
+  , ("Float equality accepts arbitrary ordinal-bearing identity",
+      accepted (projectFpCompareCasePlan (wantedEF {wwName="renamedFloatEqual"}) methodEF docHash sourceHash
+        (renameWorker "renamedFloatEqual" (Just 9) floatEqDoc)) FpFloat FpEqual "renamedFloatEqual")
   , ("Double equality exact v1.6 plan", accepted (projectED doubleEqDoc) FpDouble FpEqual (wwName wantedED))
+  , ("Double equality accepts arbitrary ordinal-bearing identity",
+      accepted (projectFpCompareCasePlan (wantedED {wwName="renamedDoubleEqual"}) methodED docHash sourceHash
+        (renameWorker "renamedDoubleEqual" (Just 10) doubleEqDoc)) FpDouble FpEqual "renamedDoubleEqual")
   , ("Float and Double cases reject unsupported shapes", all snd refusals)
   ] ++ edgeChecks
 
