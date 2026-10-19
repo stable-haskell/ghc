@@ -70,7 +70,7 @@ caseBody op = JObj
   ,("alts",JArr [alt defaultCon (JObj [("e",JStr "lit"),("lit",number "29")])
       ,alt trueCon (JObj [("e",JStr "lit"),("lit",number "17")])])]
 
-fixture :: String -> String -> JVal
+fixture :: String -> String -> String -> JVal
 fixture worker rep op = JObj
   [("format",JStr "jstg"),("version",JStr "2.2-draft")
   ,("module",JObj [("unit",JStr "main"),("name",JStr "Main")])
