@@ -76,11 +76,8 @@ import SourceToJar
   , JarFailure (..)
   , JarRequest (..)
   , renderFailure
-  , runSourceToJarAutoAnnouncedTimed
   , runSourceToJarAutoAnnouncedTimedWithVerifier
-  , runSourceToJarPairAnnouncedTimed
   , runSourceToJarPairAnnouncedTimedWithVerifier
-  , runSourceToJarPrunedAnnouncedTimed
   , runSourceToJarPrunedAnnouncedTimedWithVerifier
   )
 import SupervisedCapture (CaptureCaps (..))

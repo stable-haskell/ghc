@@ -1251,6 +1251,24 @@ new owned outputs, same 120 / CPU60 / 240 incl 60 / query5 /
 owned clean-env guest profile / fresh admission. Root
 executes; no GHC/JVM by Muse/children yet.
 
+ONE named current-source assembled strict cohort (for Root
+preparation AFTER the source fixes below; do NOT execute from
+this record): strict GHC0 `native-jar-build` of the current
+committed source (warning fixes a12/a835 + batched-verifier
+pair wiring + unused-import removal + pair parity checks),
+then the batched-verifier/pair focused checks plus the owned
+install candidate. SAME cumulative 420 compiler ledger:
+152.04531220812351 charged, 267.9546877918765 remaining — no
+reset, no cap increase. Current full-query5 with actual
+deadline and all existing bounds (CPU60/4GiB/24proc/32MiB/
+nooutput120/one Make job ≤4 cores/one heavy). After it, the
+default fresh-source Hello plus a --timings comparison is the
+next functional compiler result; the prior --timings compile
+success is NOT default-compile qualification. Keep the
+required second JAR runtime separate from any recompile or
+candidate build. No throughput/speedup claim before
+same-profile measurement.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
