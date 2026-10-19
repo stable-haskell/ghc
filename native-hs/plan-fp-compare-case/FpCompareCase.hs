@@ -1,10 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Narrow v1.6 lowering for a Float#/Double# less-than primop whose
--- Int# result selects two literal-return arms. This is not a floating
--- literal-pattern lowering. NaNs and signed zero follow the comparison
--- primop: fcmpg/dcmpg makes only ordered less-than negative, so iflt
--- chooses the 1# arm and every other value reaches DEFAULT.
+-- | Narrow v1.6 lowering for Float#/Double# less-than or equality primops
+-- whose Int# result selects two literal-return arms. This is not a floating
+-- literal-pattern lowering. fcmpg/dcmpg makes unordered NaN positive, so
+-- iflt and ifeq both leave NaNs in DEFAULT; signed zeros compare equal.
 -- Hashes are producer assertions; callers still require validated source,
 -- exact worker selection and compiler-recorded method/bank bindings.
 module FpCompareCase (projectFpCompareCasePlan) where
@@ -100,16 +99,18 @@ literalReturn :: AstExpr -> Either String Integer
 literalReturn (AstLit literal) = intLiteral literal
 literalReturn _ = Left "case arm must return one Int# literal"
 
--- Exact source shape: a direct two-formal FP less-than primop is the
+-- Exact source shape: a direct two-formal FP comparison primop is the
 -- scrutinee, with DEFAULT and 1# alternatives and distinct Int# returns.
-checkCase :: FpLane -> AstIdent -> AstIdent -> AstExpr
+checkCase :: FpLane -> FpPredicate -> AstIdent -> AstIdent -> AstExpr
   -> Either String (Integer, Integer)
-checkCase lane left right
+checkCase lane predicate left right
     (AstCase (AstOp (PrimOp operation) [AstVar x, AstVar y] [AstRep "int"] Nothing)
       caseBinder (PrimAlt (AstRep "int")) alternatives) = do
-  let expectedOp = case lane of
-        FpFloat -> "ltFloat#"
-        FpDouble -> "<##"
+  let expectedOp = case (lane, predicate) of
+        (FpFloat, FpLess) -> "ltFloat#"
+        (FpDouble, FpLess) -> "<##"
+        (FpFloat, FpEqual) -> "eqFloat#"
+        (FpDouble, FpEqual) -> "==##"
   unless (operation == expectedOp) (Left "case comparison operator differs from FP lane")
   unless (x == left && y == right) (Left "comparison operands differ in full ordered identities")
   valueIdentity False x
@@ -123,9 +124,18 @@ checkCase lane left right
       unless (defaultValue /= trueValue) (Left "case arms must return distinct Int# literals")
       Right (defaultValue, trueValue)
     _ -> Left "case requires DEFAULT and exactly the 1# Int# alternative, without binders"
-checkCase _ _ _ _ = Left "body must be a direct FP less-than case over both formals"
+checkCase _ _ _ _ _ = Left "body must be a direct supported FP comparison case over both formals"
 
 data FpLane = FpFloat | FpDouble deriving (Eq, Show)
+data FpPredicate = FpLess | FpEqual deriving (Eq, Show)
+
+workerShape :: WantedWorker -> Either String (FpLane, FpPredicate)
+workerShape wanted = case wwName wanted of
+  "rawFloatLtCase" -> Right (FpFloat, FpLess)
+  "rawDoubleLtCase" -> Right (FpDouble, FpLess)
+  "rawFloatEqCase" -> Right (FpFloat, FpEqual)
+  "rawDoubleEqCase" -> Right (FpDouble, FpEqual)
+  _ -> Left "wanted worker is outside the exact FP compare-case family"
 
 projectFpCompareCasePlan
   :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
@@ -140,6 +150,7 @@ projectFpCompareCasePlan wanted method docHash sourceHash doc = do
       ++ map (\c -> if c == '.' then '/' else c) (wwModule wanted))
     (Left "method owner differs from exact worker unit/module law")
   unless (canonicalMethod (msName method)) (Left "method must be canonical b<label>")
+  (expectedLane, predicate) <- workerShape wanted
   (top, rhs) <- selectWorker wanted doc
   valueIdentity True (binderIdent top)
   unless (binderReps top == [AstRep "lifted"] && binderExported top /= Nothing)
@@ -153,17 +164,22 @@ projectFpCompareCasePlan wanted method docHash sourceHash doc = do
           leftID <- localBinder [AstRep leftRep] argX
           rightID <- localBinder [AstRep rightRep] argY
           unless (leftID /= rightID) (Left "FP formal identities must be distinct")
-          Right (if leftRep == "float" then FpFloat else FpDouble, leftID, rightID, body)
+          let lane = if leftRep == "float" then FpFloat else FpDouble
+          unless (lane == expectedLane) (Left "worker name and FP formal lane differ")
+          Right (lane, leftID, rightID, body)
     _ -> Left "expected closed nonprofiling reentrant two-FP-formal Int# closure without dead_end"
-  (defaultValue, trueValue) <- checkCase lane left right caseBody
+  (defaultValue, trueValue) <- checkCase lane predicate left right caseBody
   let cmp = case lane of FpFloat -> OFCmpG; FpDouble -> ODCmpG
+      branch = case predicate of
+        FpLess -> OIflt "case_true"
+        FpEqual -> OIfeq "case_true"
       loadFP slot = case lane of
         FpFloat -> [OLLoad slot, OL2I, OIntBitsToFloat]
         FpDouble -> [OLLoad slot, OLongBitsToDouble]
       bankRead index slot = [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore slot]
       code = [OLabel "entry" [0,1]]
         ++ bankRead 0 2 ++ bankRead 1 4
-        ++ loadFP 2 ++ loadFP 4 ++ [cmp, OIflt "case_true"]
+        ++ loadFP 2 ++ loadFP 4 ++ [cmp, branch]
         ++ [OLdcLong defaultValue, OLStore 6, OGoto "case_join"
            ,OLabel "case_true" [0,1,2,4], OLdcLong trueValue, OLStore 6
            ,OLabel "case_join" [0,1,2,4,6]

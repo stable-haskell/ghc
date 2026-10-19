@@ -6,12 +6,14 @@ Run each original source separately from tests/e2e with pinned Python -B:
 
   -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_Float
   -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_Double
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_FloatEq
+  -m unittest test_native_fp_compare_case_pipeline.NativeFpCompareCasePipeline.test_DoubleEq
 
 Each selector compiles and observes fresh pinned native GHC first, then the
 installed automatic native compiler, checks its recorded v1.6 plan and
 reachable runMainIO entry, and launches the JAR twice after copying it outside
 the installation. NaNs and signed zeros are included in both operand
-positions. The source pins are not stored stdout oracles. Actual GHC/JVM
+positions for less-than and equality. The source pins are not stored stdout oracles. Actual GHC/JVM
 qualification remains UNRUN until this case has an integrated typed route and
 an admitted caller-bound environment.
 """
@@ -52,7 +54,6 @@ _compiler_profile, _run_compiler = common._compiler_profile, common._run_compile
 _run_native_oracle, _require_reachable = common._run_native_oracle, common._require_reachable
 PLAN_PATH, RECEIPT_PATH, DOC_PATH = shared.PLAN_PATH, shared.RECEIPT_PATH, shared.DOC_PATH
 COMPILE_TIMEOUT = 300
-OBSERVATIONS = 9
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ class CompareCase:
     fixture: str
     source_sha256: str
     pairs: tuple[tuple[int, int], ...]
+    predicate: str = "lt"
 
 
 CASES = (
@@ -84,6 +86,22 @@ CASES = (
          (0x7ff8000000000001,0x3ff0000000000000),(0x3ff0000000000000,0x7ff8000000000001),
          (0xfff0000000000000,0x7ff0000000000000),(0x0000000000000001,0x0000000000000000),
          (0xbff0000000000000,0x0000000000000000))),
+    CompareCase("FloatEq", "float", "float", "eqFloat#", "rawFloatEqCase",
+        "native-hs/plan-fp-compare-case/fixtures/float-equality/Main.hs",
+        "7cca9ce2eab46f2f3c68fbd5f384d18f7c97a69d9d2139d1b24393849a58b6a8",
+        ((0x00000000,0x3f800000),(0x3f800000,0x00000000),
+         (0x80000000,0x00000000),(0x00000000,0x80000000),
+         (0x7fc12345,0x3f800000),(0x3f800000,0x7fc12345),
+         (0xff800000,0x7f800000),(0x00000001,0x00000000),
+         (0xbf800000,0x00000000),(0x7f800000,0x7f800000)), "eq"),
+    CompareCase("DoubleEq", "double", "double", "==##", "rawDoubleEqCase",
+        "native-hs/plan-fp-compare-case/fixtures/double-equality/Main.hs",
+        "b33996b626429bdd570e04a3d98bf03d7851e30954d62ae00a39c444b27caffd",
+        ((0x0000000000000000,0x3ff0000000000000),(0x3ff0000000000000,0x0000000000000000),
+         (0x8000000000000000,0x0000000000000000),(0x0000000000000000,0x8000000000000000),
+         (0x7ff8000000000001,0x3ff0000000000000),(0x3ff0000000000000,0x7ff8000000000001),
+         (0xfff0000000000000,0x7ff0000000000000),(0x0000000000000001,0x0000000000000000),
+         (0xbff0000000000000,0x0000000000000000),(0x7ff0000000000000,0x7ff0000000000000)), "eq"),
 )
 
 
@@ -98,18 +116,21 @@ def _as_float(bits: int, lane: str) -> float:
 
 
 def _expected_values(case: CompareCase) -> tuple[int, ...]:
-    # Independent host IEEE comparison facts supplement, never replace, the
-    # separately compiled native GHC oracle. Python also treats NaN < x as false.
+    # Independent host IEEE facts supplement, never replace, the separately
+    # compiled native GHC oracle; NaN is unordered, including equality.
+    if case.predicate == "eq":
+        return tuple(17 if _as_float(left, case.lane) == _as_float(right, case.lane) else 29
+                     for left, right in case.pairs)
     return tuple(17 if _as_float(left, case.lane) < _as_float(right, case.lane) else 29
                  for left, right in case.pairs)
 
 
 def _check_output(test, case: CompareCase, data: bytes) -> tuple[int, ...]:
-    if len(case.pairs) != OBSERVATIONS:
+    if len(case.pairs) == 0:
         raise ValueError("case observation table changed")
     rows = data.split(b"\n")
-    if len(rows) != OBSERVATIONS + 1 or rows[-1] != b"":
-        raise ValueError("expected nine canonical Int# observations and one final LF")
+    if len(rows) != len(case.pairs) + 1 or rows[-1] != b"":
+        raise ValueError(f"expected {len(case.pairs)} canonical Int# observations and one final LF")
     values = []
     for row in rows[:-1]:
         if re.fullmatch(rb"(?:0|[1-9][0-9]*)", row) is None:
@@ -127,10 +148,14 @@ def _fixture_source(test, case: CompareCase) -> bytes:
     test.assertEqual(_sha(source), case.source_sha256, "original source pin changed")
     text = source.decode("utf-8")
     if case.lane == "float":
-        worker = "rawFloatLtCase :: Float# -> Float# -> Int#\nrawFloatLtCase x# y# = case ltFloat# x# y# of"
+        worker = f"{case.worker} :: Float# -> Float# -> Int#\n{case.worker} x# y# = case "
+        worker += f"{case.primitive} x# y# of"
         table = "floatPairs"
     else:
-        worker = "rawDoubleLtCase :: Double# -> Double# -> Int#\nrawDoubleLtCase x# y# = case x# <## y# of"
+        comparison = (f"x# {case.primitive} y#" if case.primitive in ("<##", "==##")
+                      else f"{case.primitive} x# y#")
+        worker = (f"{case.worker} :: Double# -> Double# -> Int#\n"
+                  f"{case.worker} x# y# = case {comparison} of")
         table = "doublePairs"
     test.assertIn("{-# NOINLINE " + case.worker + " #-}\n" + worker, text)
     table_text = text.split(table + " =", 1)
@@ -139,7 +164,7 @@ def _fixture_source(test, case: CompareCase) -> bytes:
     found = tuple((int(a, 16), int(b, 16)) for a, b in re.findall(
         r"\(0x([0-9a-fA-F]+),\s*0x([0-9a-fA-F]+)\)", table_text))
     test.assertEqual(found, case.pairs, "fresh fixture operands differ from the pinned edge table")
-    test.assertEqual(text.count("raw" + ("Float" if case.lane == "float" else "Double") + "LtCase x# y# = case"), 1)
+    test.assertEqual(text.count(case.worker + " x# y# = case"), 1)
     return source
 
 
@@ -157,7 +182,7 @@ def _expected_code(case: CompareCase) -> list[dict]:
         else:
             code.append(op("long_bits_to_double"))
     code += [op("fcmpg" if case.lane == "float" else "dcmpg"),
-             op("iflt", target="case_true"), op("ldc_long", value="29"),
+             op("ifeq" if case.predicate == "eq" else "iflt", target="case_true"), op("ldc_long", value="29"),
              op("lstore", slot=6), op("goto", target="case_join"),
              op("label", name="case_true", initialized=[0, 1, 2, 4]),
              op("ldc_long", value="17"), op("lstore", slot=6),
@@ -209,6 +234,8 @@ def _worker_candidate(document: dict, case: CompareCase) -> dict:
             or case_binder.get("reps") != ["int"]
             or body.get("alt_type") != {"t": "prim", "rep": "int"}):
         raise ValueError("body is not a primitive Int# case")
+    if any(_same(case_binder["id"], formal_id) for formal_id in ids):
+        raise ValueError("case binder collides with a formal identity")
     scrut = body["scrut"]
     if (not isinstance(scrut, dict) or set(scrut) != {"e", "op", "args", "result_reps"}
             or scrut.get("e") != "op" or scrut.get("op") != {"k": "primop", "name": case.primitive}
@@ -393,7 +420,7 @@ def _run_case(test, case: CompareCase):
         "java_run": [str(java), "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
     }
     (log / "inputs.json").write_text(json.dumps({"files": bindings, "commands": commands,
-        "case": case.label, "observations": OBSERVATIONS, "GHCRTS": "absent",
+        "case": case.label, "observations": len(case.pairs), "GHCRTS": "absent",
         "native_heap_MiB": 384, "java_heap_GiB": 1, "cpu_seconds": 60}, sort_keys=True, indent=2) + "\n")
 
     # Fresh pinned native GHC is always the first executable oracle.
@@ -446,7 +473,7 @@ def _run_case(test, case: CompareCase):
     (log / "attribution.json").write_text(json.dumps({"case": case.label,
         "source_sha256": _sha(source), "native_stdout_sha256": _sha(native.stdout),
         "jar_stdout_sha256": [_sha(out) for out in outputs], "jar_sha256": jar_hash,
-        "observations": OBSERVATIONS, "copied_launches": len(outputs),
+        "observations": len(case.pairs), "copied_launches": len(outputs),
         "gate": "native-plan-v1.6", "selected": attribution}, sort_keys=True, indent=2) + "\n")
 
 
@@ -457,6 +484,12 @@ class NativeFpCompareCasePipeline(unittest.TestCase):
 
     def test_Double(self):
         _run_case(self, CASES[1])
+
+    def test_FloatEq(self):
+        _run_case(self, CASES[2])
+
+    def test_DoubleEq(self):
+        _run_case(self, CASES[3])
 
 
 def _synthetic_document(case: CompareCase):
@@ -490,7 +523,9 @@ class FpCompareCasePureChecks(unittest.TestCase):
         for case in CASES:
             with self.subTest(case=case.label):
                 _fixture_source(self, case)
-                self.assertEqual(_expected_values(case), (17, 29, 29, 29, 29, 29, 17, 29, 17))
+                expected = ((29,29,17,17,29,29,29,29,29,17) if case.predicate == "eq"
+                            else (17,29,29,29,29,29,17,29,17))
+                self.assertEqual(_expected_values(case), expected)
                 rows = b"".join(str(x).encode() + b"\n" for x in _expected_values(case))
                 self.assertEqual(_check_output(self, case, rows), _expected_values(case))
 

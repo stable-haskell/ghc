@@ -15,12 +15,16 @@ import FpCompareCase (projectFpCompareCasePlan)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
-wantedF, wantedD :: WantedWorker
+wantedF, wantedD, wantedEF, wantedED :: WantedWorker
 wantedF = WantedWorker "main" "Main" "rawFloatLtCase" "v"
 wantedD = WantedWorker "main" "Main" "rawDoubleLtCase" "v"
-methodF, methodD :: MethodSpec
+wantedEF = WantedWorker "main" "Main" "rawFloatEqCase" "v"
+wantedED = WantedWorker "main" "Main" "rawDoubleEqCase" "v"
+methodF, methodD, methodEF, methodED :: MethodSpec
 methodF = MethodSpec "hs/main/Main" "b71" 0 1
 methodD = MethodSpec "hs/main/Main" "b72" 0 1
+methodEF = MethodSpec "hs/main/Main" "b73" 0 1
+methodED = MethodSpec "hs/main/Main" "b74" 0 1
 docHash, sourceHash :: String
 docHash = replicate 64 'a'
 sourceHash = replicate 64 'b'
@@ -34,12 +38,14 @@ identity name ns entity unit modul = JObj
         then [("ord",JNum (if name == "x" then "0" else if name == "y" then "1" else "2"))]
         else [])
 
-localX, localY, localCase, topFloat, topDouble :: JVal
+localX, localY, localCase, topFloat, topDouble, topFloatEq, topDoubleEq :: JVal
 localX = identity "x" "v" "binding" Nothing Nothing
 localY = identity "y" "v" "binding" Nothing Nothing
 localCase = identity "scrut" "v" "binding" Nothing Nothing
 topFloat = identity "rawFloatLtCase" "v" "binding" (Just "main") (Just "Main")
 topDouble = identity "rawDoubleLtCase" "v" "binding" (Just "main") (Just "Main")
+topFloatEq = identity "rawFloatEqCase" "v" "binding" (Just "main") (Just "Main")
+topDoubleEq = identity "rawDoubleEqCase" "v" "binding" (Just "main") (Just "Main")
 
 arg :: String -> JVal -> JVal
 arg rep ident = JObj [("id",ident),("reps",JArr [JStr rep])]
@@ -73,7 +79,11 @@ fixture worker rep op = JObj
   ,("constructors",JArr []),("tycons",JArr []),("externals",JArr [])
   ,("bindings",JArr [JObj [("kind",JStr "bind"),("rec",JBool False)
     ,("binds",JArr [JObj
-      [("binder",JObj [("id",if worker == "rawFloatLtCase" then topFloat else topDouble)
+      [("binder",JObj [("id",case worker of
+            "rawFloatLtCase" -> topFloat
+            "rawDoubleLtCase" -> topDouble
+            "rawFloatEqCase" -> topFloatEq
+            _ -> topDoubleEq)
         ,("reps",JArr [JStr "lifted"]),("exported",JBool True)])
       ,("rhs",JObj [("kind",JStr "closure"),("update",JStr "reentrant")
         ,("ccs",JStr "dont-care"),("free",JArr [])
@@ -93,15 +103,21 @@ routed wanted method source = case readAstDoc source of
       && pWorker plan == WorkerIdent "main" "Main" (wwName wanted) "v"
       && pMethod plan == MethodRef (msOwner method) (msName method)
       && pAdmission plan == Admission (pWorker plan) docHash sourceHash planGateV16
-      && length (pCode plan) == (if wwName wanted == "rawFloatLtCase" then 33 else 31)
-      && OIflt "case_true" `elem` pCode plan
-      && (if wwName wanted == "rawFloatLtCase" then OFCmpG `elem` pCode plan else ODCmpG `elem` pCode plan)
+      && length (pCode plan) == (if floatWorker (wwName wanted) then 33 else 31)
+      && branchOp (wwName wanted) `elem` pCode plan
+      && (if floatWorker (wwName wanted) then OFCmpG `elem` pCode plan else ODCmpG `elem` pCode plan)
     _ -> False
+  where
+    floatWorker name = name == "rawFloatLtCase" || name == "rawFloatEqCase"
+    branchOp name = if name == "rawFloatEqCase" || name == "rawDoubleEqCase"
+      then OIfeq "case_true" else OIflt "case_true"
 
 checks :: [(String,Bool)]
 checks =
   [ ("Float compare-case typed route admits exact Float# source", routed wantedF methodF (fixture "rawFloatLtCase" "float" "ltFloat#"))
   , ("Double compare-case typed route admits exact Double# source", routed wantedD methodD (fixture "rawDoubleLtCase" "double" "<##"))
+  , ("Float equality-case typed route admits exact Float# source", routed wantedEF methodEF (fixture "rawFloatEqCase" "float" "eqFloat#"))
+  , ("Double equality-case typed route admits exact Double# source", routed wantedED methodED (fixture "rawDoubleEqCase" "double" "==##"))
   , ("raw classifier does not admit a new ad hoc case", outside
       (classifyWorker wantedF methodF docHash sourceHash (fixture "rawFloatLtCase" "float" "ltFloat#")))
   , ("wrong operator remains outside", case readAstDoc (fixture "rawFloatLtCase" "float" "leFloat#") of
