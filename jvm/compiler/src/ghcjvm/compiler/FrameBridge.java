@@ -4,8 +4,14 @@ package ghcjvm.compiler;
 import ghcjvm.compiler.plan.Plan;
 import ghcjvm.compiler.plan.PlanFrame111;
 import ghcjvm.compiler.plan.PlanRefused;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
 /**
@@ -78,29 +84,56 @@ public final class FrameBridge {
     try {
       java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(
           side, java.nio.file.attribute.BasicFileAttributes.class,
-          java.nio.file.LinkOption.NOFOLLOW_LINKS);
+          LinkOption.NOFOLLOW_LINKS);
       if (!attrs.isRegularFile()) {
         throw new Codegen.Failure("frame sidecar " + side + " refused: not a regular file");
       }
     } catch (java.nio.file.NoSuchFileException e) {
       return null;
-    } catch (java.io.IOException e) {
+    } catch (IOException e) {
       throw new Codegen.Failure("frame sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
     }
+    // Bounded read BEFORE any decode: at most MAX_BYTES + 1 so an
+    // oversized sidecar refuses without allocating it whole. The
+    // handle opens with NOFOLLOW_LINKS and closes via
+    // try-with-resources; the pre-check above stays fail-closed for
+    // directories/symlinks.
     byte[] raw;
-    try {
-      raw = Files.readAllBytes(side);
-    } catch (java.io.IOException e) {
+    try (InputStream in = Files.newInputStream(side, LinkOption.NOFOLLOW_LINKS)) {
+      raw = readBounded(side, in, PlanFrame111.MAX_BYTES);
+    } catch (java.nio.file.NoSuchFileException e) {
+      throw new Codegen.Failure("frame sidecar " + side + " refused: unreadable (vanished)");
+    } catch (IOException e) {
       throw new Codegen.Failure("frame sidecar " + side + " refused: unreadable (" + e.getMessage() + ")");
     }
     return validateBytes(side, raw, docBytes);
+  }
+
+  /** Bounded read: at most {@code maxBytes + 1}; refuses when exceeded. */
+  static byte[] readBounded(Path side, InputStream in, int maxBytes) throws IOException {
+    try (java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+      byte[] buf = new byte[8192];
+      int total = 0;
+      while (true) {
+        int n = in.read(buf, 0, (int) Math.min(buf.length, (long) (maxBytes + 1) - total));
+        if (n < 0) {
+          break;
+        }
+        out.write(buf, 0, n);
+        total += n;
+        if (total > maxBytes) {
+          throw new IOException("frame sidecar " + side + " refused: exceeds " + maxBytes + " bytes");
+        }
+      }
+      return out.toByteArray();
+    }
   }
 
   /** The same single-module validation, also used by boundary checks. */
   static Selected validateBytes(Path side, byte[] raw, byte[] docBytes) throws Codegen.Failure {
     PlanFrame111.FramePair pair;
     try {
-      pair = PlanFrame111.decode(new String(raw, StandardCharsets.UTF_8));
+      pair = PlanFrame111.decode(decodeStrict(side, raw));
       PlanFrame111.verify(pair);
     } catch (PlanRefused e) {
       throw new Codegen.Failure("frame sidecar " + side + " refused: " + e.getMessage());
@@ -134,6 +167,20 @@ public final class FrameBridge {
       }
     }
     return new Selected(pair, pair.entry().worker(), raw, docSha, sourceSha, docBytes);
+  }
+
+  /** Strict UTF-8 decode: malformed bytes refuse, never replaced. */
+  static String decodeStrict(Path side, byte[] raw) throws Codegen.Failure {
+    try {
+      return StandardCharsets.UTF_8
+          .newDecoder()
+          .onMalformedInput(CodingErrorAction.REPORT)
+          .onUnmappableCharacter(CodingErrorAction.REPORT)
+          .decode(ByteBuffer.wrap(raw))
+          .toString();
+    } catch (CharacterCodingException e) {
+      throw new Codegen.Failure("frame sidecar " + side + " refused: malformed UTF-8");
+    }
   }
 
   /** True when the frame selects this binding identity (all four caller fields). */

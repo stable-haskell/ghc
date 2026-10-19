@@ -100,7 +100,7 @@ evidence. The compile route records a NEW receipt only after a real
 replay through `replayNonTailFrame`:
 
 - Top-level object (keys sorted, bare integers, no extra keys):
-  `class_sha256`, `emitted_class`,
+  `class_sha256`, `emitted_class`, `entry_info`,
   `non-tail-call-replay-receipt-v1` (nested exact `PlanFrame111.receipt`
   text covering BOTH Haskell-owned bodies: `callee{classEntry,method,
   owner}`, `docHash`, `gate` = `native-plan-v1.11`, `kind` =
@@ -108,7 +108,11 @@ replay through `replayNonTailFrame`:
   words:1}`, `resume{label:return_point,result:2}`, `srcHash`,
   `worker{module,name,ns,unit}`), `plan_sha256` (exact sidecar bytes
   the assembler embeds, same binding rule as `planReceipt`),
-  `replay{entry_block,resume_block}` (both integers).
+  `replay{entry_block,resume_block}` (both integers), `resume_info`.
+  `entry_info`/`resume_info` are the exact supplied Haskell-owned
+  descriptors the consumer built the block metadata from (frozen
+  `Codegen.frameReceipt` 7-key schema, owned by the Goal29 E2E author
+  from here on).
 - `Codegen.frameReceipt(cls)` returns non-null only after BOTH halves
   replayed through `Codegen.entryFrame` (entry into the caller entry
   block, resume into the fresh RETURN_POINT block); single-body or

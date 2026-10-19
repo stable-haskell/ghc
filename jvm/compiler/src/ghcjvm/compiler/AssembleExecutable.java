@@ -129,7 +129,9 @@ public final class AssembleExecutable {
    * evidence resources ({@link PlanBridge#PLAN_PATH} and {@link
    * PlanBridge#PLAN_RECEIPT_PATH}) and the additive collection's two exact
    * resources ({@link PlanCollectionBridge#PLAN_PATH} and {@link
-   * PlanCollectionBridge#RECEIPT_PATH}): the assembled manifest and the
+   * PlanCollectionBridge#RECEIPT_PATH}), and the additive frame's two exact
+   * resources ({@link FrameBridge#FRAME_PATH} and {@link
+   * FrameBridge#FRAME_RECEIPT_PATH}): the assembled manifest and the
    * re-validated entry record come from {@link JarAsm}, never by
    * copying the program jar's other metadata entries (which would
    * collide at assembly). The whitelisted evidence entries pass
@@ -149,7 +151,9 @@ public final class AssembleExecutable {
                 && !name.equals(PlanBridge.PLAN_PATH)
                 && !name.equals(PlanBridge.PLAN_RECEIPT_PATH)
                 && !name.equals(PlanCollectionBridge.PLAN_PATH)
-                && !name.equals(PlanCollectionBridge.RECEIPT_PATH))) {
+                && !name.equals(PlanCollectionBridge.RECEIPT_PATH)
+                && !name.equals(FrameBridge.FRAME_PATH)
+                && !name.equals(FrameBridge.FRAME_RECEIPT_PATH))) {
           continue;
         }
         if (name.contains("..") || name.startsWith("/")) {

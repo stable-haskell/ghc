@@ -935,6 +935,18 @@ autoAfterDocs mode pack timing ann req resources java jstgFile docBound got file
                   return (Left (JarAuto ("automatic frame selection refused: " ++ show reason)))
                 (SingleAuto, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), decoded, Auto.FrameSelected worker sidecar)) ->
                   recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame worker sidecar) srcPre
+                -- One frame caller beside one legacy plan callee: the
+                -- retained input-matrix shape (rawCallee y=y+#1 admits as
+                -- IntArithmeticLiteral/RecompileOne while rawCaller selects
+                -- the frame). The frame recompile covers both bodies, so
+                -- the distinct-worker pair takes the frame route. A shared
+                -- worker falls through to the loud frame-lane refusal
+                -- below (genuine ambiguity); budget/foreign-lane refusals
+                -- are unchanged (an outside-budget record carries no rows,
+                -- hence NoFrame).
+                (SingleAuto, Right (Auto.ExistingAuto (Auto.RecompileOne legacyWorker _), decoded, Auto.FrameSelected frameWorker sidecar))
+                  | legacyWorker /= frameWorker ->
+                      recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame frameWorker sidecar) srcPre
                 (_, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), _, Auto.NoFrame)) -> do
                   let ac = assembleCommand java layout programJar buildingJar
                   assembled <- withPhase timing Assembly $
