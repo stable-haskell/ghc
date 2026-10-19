@@ -381,6 +381,7 @@ import WordBitReverse (projectWordBitReversePlan)
 import WordPopCount (projectWordPopCountPlan)
 import WordCtz (projectWordCtzPlan)
 import WordClz8 (projectWordClz8Plan)
+import WordClz16 (projectWordClz16Plan)
 import Int1632Predicate (projectInt1632PredicatePlan)
 import Int8Predicate (projectInt8PredicatePlan)
 import Int1632Arithmetic (projectInt1632ArithmeticPlan)
@@ -943,8 +944,9 @@ classifyWorker want method docHash srcHash doc =
 -- | Additive typed classifier: the Int, Word, Int64, Word64,
 -- sized-Int, Int-bit, Word-bit, Word64-bit, sized-Word and sized-Word-bit
 -- case-tree projectors, unary primitive Int/Word cases, direct unary FP negation,
--- raw FP bitcasts, the captured Int/Word local joins and the Float/Double
--- conversions, run over the already-decoded 'AstDoc'
+-- raw FP bitcasts, the captured Int/Word local joins, the Float/Double
+-- conversions and the Word16 leading-zero normalization, run over
+-- the already-decoded 'AstDoc'
 -- while every legacy lane classifies the raw document value. A single
 -- typed admission with no other admission selects; two typed
 -- admissions, or one typed admission alongside any legacy admission,
@@ -982,6 +984,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectWordPopCountPlan want method docHash srcHash ast
       , projectWordCtzPlan want method docHash srcHash ast
       , projectWordClz8Plan want method docHash srcHash ast
+      , projectWordClz16Plan want method docHash srcHash ast
       , projectIntJoinPlan want method docHash srcHash ast
       , projectWordJoinPlan want method docHash srcHash ast
       , projectFloatConvertPlan want method docHash srcHash ast
