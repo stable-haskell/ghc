@@ -2703,17 +2703,19 @@ plan-tailcall-check: ## Run PlanTailCallCheck v1.5 tail-call controls over the c
 # extractProgram), PlanFrame111BoundaryCheck (pair fixture),
 # PlanFrame111EntryConsumerCheck (entry consumer). No core RTS/validator
 # rebuild here, no new framework, no whole-CompilerAbiCheck prerequisite.
-# Every java run carries explicit -Xmx256m -XX:ActiveProcessorCount=4 bounds.
+# Every java run carries explicit -Xmx256m -XX:ActiveProcessorCount=4 bounds
+# plus -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" (owned tmpdir; JVM ignores TMPDIR).
 # Heavy Java: Root owns the SINGLE assembled
 # new-Java/nativeCLI/install/source-native/JAR run under an owned lease,
 # never concurrent with another heavy job. Actual runs UNRUN until then.
 .PHONY: frame-evidence-checks
 frame-evidence-checks: compiler-test-build-fast ## FrameBridgeCheck + AssembleFrameEvidenceCheck + PlanFrame111BoundaryCheck + PlanFrame111EntryConsumerCheck (existing fast-driver build; heavy, run batched under owned lease)
 	@test -d "$(BUILD_ROOT)/jvm/rts" -a -d "$(BUILD_ROOT)/jvm/compiler" -a -d "$(BUILD_ROOT)/jvm/compiler-test" || (echo "frame-evidence-checks: missing built classes under $(BUILD_ROOT)/jvm (need rts, compiler, compiler-test); run make compiler-build-fast first" >&2; exit 2)
-	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.FrameBridgeCheck
-	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.AssembleFrameEvidenceCheck
-	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111BoundaryCheck
-	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111EntryConsumerCheck
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.FrameBridgeCheck
+	@java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.AssembleFrameEvidenceCheck
+	@java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111BoundaryCheck
+	@java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111EntryConsumerCheck
 
 jstg-build: ## JSTG validator is pure Python; nothing to build
 	@true
