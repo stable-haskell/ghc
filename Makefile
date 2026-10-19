@@ -2756,6 +2756,14 @@ native-word-clz16-pipeline-check: ## Run the original Word16 clz Haskell/native/
 	  { echo "native-word-clz16-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_clz16_pipeline.py NativeWordClz16Pipeline.test_Word16 -v
 
+.PHONY: native-word-clz32-pipeline-check
+native-word-clz32-pipeline-check: ## Run the original Word32 clz Haskell/native/copied-JAR regression inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-word-clz32-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_clz32_pipeline.py NativeWordClz32Pipeline.test_Word32 -v
+
 .PHONY: native-word-join-check-build native-word-join-route-check-build
 .NOTPARALLEL: native-word-join-check-build native-word-join-route-check-build
 native-word-join-check-build: ## Strict captured Word local-join source/model/refusal checks (no fixture or JVM execution)

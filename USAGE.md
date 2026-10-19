@@ -614,6 +614,24 @@ the original observer prints FULL Word. Final shifted-term-first addition
 keeps the declared stack bound. Wider assessed templates exceed64 ops;
 no wider impossibility, ABI change or performance claim is established.
 
+## Word32 leading-zero native-plan checks
+
+With the single heavy-job lease and fresh resource admission:
+
+~~~sh
+nix develop -c make native-word-clz32-check-build native-word-clz32-route-check-build
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-clz32-check +RTS -N1 -M384m -RTS
+nix develop -c timeout -k 10 60 .build/native-cli/bin/word-clz32-route-check +RTS -N1 -M384m -RTS
+~~~
+
+All builds/checks, captures and native/JAR acceptance remain **UNRUN**.
+Only original clz32# word->word is admitted: 64 existing v1.4 ops/peak-5 words.
+Its original-source acceptance target is `native-word-clz32-pipeline-check`
+(selector `NativeWordClz32Pipeline.test_Word32` in
+`tests/e2e/test_native_word_clz32_pipeline.py`), under the same existing
+controller setup. It needs a newly built installed family CLI; the current
+651 binary cannot qualify this family.
+
 ### Experimental two-method native plan candidate
 
 `--native-plan-pair` opts the installed native command into exactly two
