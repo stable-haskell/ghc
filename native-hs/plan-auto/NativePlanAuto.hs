@@ -13,14 +13,17 @@ module NativePlanAuto
   , decodeTargetRecord, decideAuto, decideAutoDoc
   , lookupTargetBinding
   , PairAutoDecision (..), decideAutoPairDoc
+  , FrameDecision (..), decideFrameDoc, attemptFrameSidecar
   ) where
 
 import Control.Monad (unless)
 import Data.List (isInfixOf, isSuffixOf, nub)
+import IntNonTailCallFrame (NonTailCallPlan (..), decodeNonTailCallPlan)
+import IntNonTailCallFrameFamily (projectIntNonTailCallFrameSidecar)
 import qualified Jstg.Ast as Ast
 import Jstg.Gate (Ident (..), readIdent)
-import Jstg.Json (JVal (..))
-import PlanAdmission (MethodSpec (..))
+import Jstg.Json (JVal (..), parseJson)
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanCollection (PlanPair, makePlanPair)
 import PlanModel
 import PlanRoute (LaneVerdict (..))
@@ -420,3 +423,63 @@ decideFromIdentities expected identitiesResult (TargetRecord recorded budget row
     admitted = [(ident,plan) | (ident,_,UniqueAdmitted plan) <- classified]
     lowerRefused (_,_,LaneLowerRefused) = True
     lowerRefused _ = False
+
+-- | Additive v1.11 non-tail frame selection (Goal29 production route).
+-- Runs the frozen Haskell-owned sidecar projector per recorded native
+-- row, over the same expected hashes and already-decoded AST the
+-- legacy lanes classified. A projector refusal is not a frame
+-- candidate; a projector success still re-validates the sidecar text
+-- (parse, strict wrapper decode, and the exact worker/method/hash
+-- binding the legacy 'checkTuple' enforces for plans) before it can
+-- select. Exactly one validated frame candidate alongside a silent
+-- legacy lane selects; next to any other admission it refuses with
+-- the existing 'RefuseReason' language; two candidates refuse.
+-- There is no fallback: validation failure is 'LaneRefused'.
+data FrameDecision
+  = NoFrame
+  | FrameSelected WorkerIdent String
+  | FrameRefused RefuseReason
+  deriving (Eq, Show)
+
+-- | Attempt the frozen frame sidecar for one recorded row. Callee
+-- lookup resolves against the SAME verified record, requiring the
+-- row itself to carry no parent (via 'lookupTargetBinding', exactly
+-- as the tail lane).
+attemptFrameSidecar :: TargetRecord -> ExpectedBindings -> Ast.AstDoc -> (Ident, MethodSpec) -> Either String String
+attemptFrameSidecar record expected ast (ident, method) = do
+  want <- case (identUnit ident, identModule ident, identName ident, identNs ident) of
+    (Just unit, Just modul, Just name, Just ns) -> Right (WantedWorker unit modul name ns)
+    _ -> Left "frame worker lacks a full qualified identity"
+  projectIntNonTailCallFrameSidecar want method (expDocSha expected) (expSrcSha expected) resolve ast
+  where
+    resolve aid = case lookupTargetBinding record aid of
+      Left err -> Left (show err)
+      Right binding -> Right binding
+
+-- | Frame decision over already-classified rows. The legacy
+-- reconciliation in 'decideFromIdentities' stays authoritative for
+-- record/doc agreement; this only adds the frame lane on top.
+decideFrameDoc :: ExpectedBindings -> Ast.AstDoc -> TargetRecord -> [(Ident, MethodSpec, LaneVerdict)] -> FrameDecision
+decideFrameDoc expected ast record classified =
+  case mapM validate (targetRows record) of
+    Left reason -> FrameRefused reason
+    Right attempts -> case [found | Just found <- attempts] of
+      [] -> NoFrame
+      [(ident, sidecar)] -> select ident sidecar
+      ((ident, _) : _) -> FrameRefused (RouterAmbiguous (workerOf ident))
+  where
+    validate (ident, method) =
+      case attemptFrameSidecar record expected ast (ident, method) of
+        Left _ -> Right Nothing
+        Right sidecar -> case parseJson sidecar >>= decodeNonTailCallPlan of
+          Left _ -> Left (LaneRefused (workerOf ident))
+          Right plan
+            | fWorker plan == workerOf ident
+            , fMethod plan == MethodRef (msOwner method) (msName method)
+            , fDocHash plan == expDocSha expected
+            , fSrcHash plan == expSrcSha expected -> Right (Just (ident, sidecar))
+            | otherwise -> Left (LaneRefused (workerOf ident))
+    select ident sidecar =
+      case [verdict | (key, _, verdict) <- classified, key == ident] of
+        [OutsideNativeIR] -> FrameSelected (workerOf ident) sidecar
+        _ -> FrameRefused (RouterAmbiguous (workerOf ident))

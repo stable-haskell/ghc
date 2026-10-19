@@ -37,11 +37,13 @@ module PlanModel
   , planGateV18
   , planGateV19
   , planGateV110
+  , planGateV111
   , limitMaxSlots
   , limitMaxInstructions
   , limitMaxLabels
   , exactReserved
   , checkCanonicalInt64
+  , expandedEmissions
   , encodePlan
   , decodePlan
   , validatePlan
@@ -136,6 +138,14 @@ data Op
   | OIReturn
   | OGetOwnInfo TargetBinding
   | OPutNext
+  | OReserve Int Int
+  | OReserveFailed
+  | OPushW
+  | OPushInfo
+  | OPopInfo
+  | OPopW
+  | OGetCalleeInfo TargetBinding
+  | OResumeInfo String
   deriving (Eq, Show)
 
 -- | Resolved tail-call target for the v1.5 terminal template (accepted
@@ -285,6 +295,18 @@ planGateV19 = "native-plan-v1.9"
 -- byte-identical; older readers refuse v1.10 plans.
 planGateV110 :: String
 planGateV110 = "native-plan-v1.10"
+
+-- | Additive v1.11 single-word non-tail frame seam (Goal29): the v1.10
+-- word vocabulary plus the eight fixed frame ops below, admitted ONLY
+-- in the exact frozen entry/resume bodies owned by
+-- 'IntNonTailCallFrame' (one reserve/push/transfer body plus one
+-- pop/compute/return body sharing the symbolic @return_point@
+-- label). No generic invoke, no arbitrary frames, no new carrier:
+-- every older constant and equation stays byte-identical; older
+-- readers refuse v1.11 plans, and the Java adapter replays only the
+-- checked frozen bodies after binding the symbolic labels.
+planGateV111 :: String
+planGateV111 = "native-plan-v1.11"
 
 -- | Limit caps: usage above any of these refuses.
 limitMaxSlots :: Int
@@ -475,6 +497,21 @@ encodeOp OIReturn = PObj [("op", PStr "ireturn")]
 encodeOp (OGetOwnInfo tb) =
   PObj [("op", PStr "get_own_info"), ("target", encodeTarget tb)]
 encodeOp OPutNext = PObj [("op", PStr "put_next")]
+encodeOp (OReserve w r) =
+  PObj
+    [ ("op", PStr "reserve")
+    , ("refs", PInt (toInteger r))
+    , ("words", PInt (toInteger w))
+    ]
+encodeOp OReserveFailed = PObj [("op", PStr "reserve_failed")]
+encodeOp OPushW = PObj [("op", PStr "push_w")]
+encodeOp OPushInfo = PObj [("op", PStr "push_info")]
+encodeOp OPopInfo = PObj [("op", PStr "pop_info")]
+encodeOp OPopW = PObj [("op", PStr "pop_w")]
+encodeOp (OGetCalleeInfo tb) =
+  PObj [("op", PStr "get_callee_info"), ("target", encodeTarget tb)]
+encodeOp (OResumeInfo name) =
+  PObj [("label", PStr name), ("op", PStr "resume_info")]
 
 encodeTarget :: TargetBinding -> PJson
 encodeTarget tb =
@@ -713,6 +750,31 @@ decodeOpBody "get_own_info" kvs = do
   tval <- field "target" exact
   OGetOwnInfo <$> decodeTarget tval
 decodeOpBody "put_next" kvs = noOperands kvs >> Right OPutNext
+decodeOpBody "reserve" kvs = do
+  exact <- exactKeys "code[]" ["op", "refs", "words"] kvs
+  r <- field "refs" exact >>= asInt "code[].refs"
+  w <- field "words" exact >>= asInt "code[].words"
+  -- The exact frozen (1,1) request, checked on @Integer@ BEFORE
+  -- narrowing: negative and oversized counts in either field refuse
+  -- here instead of wrapping through 'fromInteger'.
+  if w == 1 && r == 1
+    then Right (OReserve 1 1)
+    else Left "reserve is not exactly the frozen (1,1) request"
+decodeOpBody "reserve_failed" kvs = noOperands kvs >> Right OReserveFailed
+decodeOpBody "push_w" kvs = noOperands kvs >> Right OPushW
+decodeOpBody "push_info" kvs = noOperands kvs >> Right OPushInfo
+decodeOpBody "pop_info" kvs = noOperands kvs >> Right OPopInfo
+decodeOpBody "pop_w" kvs = noOperands kvs >> Right OPopW
+decodeOpBody "get_callee_info" kvs = do
+  exact <- exactKeys "code[]" ["op", "target"] kvs
+  tval <- field "target" exact
+  OGetCalleeInfo <$> decodeTarget tval
+decodeOpBody "resume_info" kvs = do
+  exact <- exactKeys "code[]" ["label", "op"] kvs
+  name <- field "label" exact >>= asStr "code[].label"
+  if null name
+    then Left "resume_info has an empty label"
+    else Right (OResumeInfo name)
 decodeOpBody unknown _ = Left ("unknown op: " ++ unknown)
 
 decodeTarget :: JVal -> Either String TargetBinding
@@ -808,6 +870,10 @@ noOperands kvs = do
 -- manually-built plans that bypass decode.
 checkGateOp :: String -> Op -> Either String ()
 checkGateOp gate op
+  -- Frame ops are refused on every gate except exact v1.11 before any
+  -- broader family branch below can admit them.
+  | Just name <- frameOpName op, gate /= planGateV111 =
+      Left ("unknown op: " ++ name)
   -- Multiply ops are refused on every gate below v1.7 before any
   -- broader family branch below can admit them. fpOpName keeps its
   -- fmul/dmul entries so the v1-v1.3 fallthrough still reports the
@@ -834,8 +900,17 @@ checkGateOp gate op
       -- adds division, v1.9 adds conversions, and v1.10 adds sqrt;
       -- every legacy family branch below therefore lists v1.7, v1.8,
       -- v1.9, and v1.10. Refusals for legacy gates are unchanged.
-      -- Tail-transfer stays v1.5-only.
+      -- Tail-transfer stays v1.5-only, except the single @put_next@
+      -- of the frozen v1.11 entry body, whose position is locked by
+      -- the frame template check.
       case tailOpName op of
+        -- Frozen v1.11 entry transfer: the single @put_next@ of the
+        -- frozen entry body decodes successfully here. Without this
+        -- arm it falls through to the generic v1.5-only gate below
+        -- and refuses a valid produced entry.
+        Just "put_next" | gate == planGateV111 -> Right ()
+        Just "put_next" | gate /= planGateV15 && gate /= planGateV111 ->
+          Left "unknown op: put_next"
         Just name | gate /= planGateV15 -> Left ("unknown op: " ++ name)
         _ ->
           case fpOpName op of
@@ -889,6 +964,20 @@ tailOpName :: Op -> Maybe String
 tailOpName (OGetOwnInfo _) = Just "get_own_info"
 tailOpName OPutNext = Just "put_next"
 tailOpName _ = Nothing
+
+-- | Frame vocabulary: the eight fixed non-tail frame ops, admitted
+-- ONLY under gate v1.11. Kept separate so every older family branch
+-- keeps refusing them.
+frameOpName :: Op -> Maybe String
+frameOpName (OReserve _ _) = Just "reserve"
+frameOpName OReserveFailed = Just "reserve_failed"
+frameOpName OPushW = Just "push_w"
+frameOpName OPushInfo = Just "push_info"
+frameOpName OPopInfo = Just "pop_info"
+frameOpName OPopW = Just "pop_w"
+frameOpName (OGetCalleeInfo _) = Just "get_callee_info"
+frameOpName (OResumeInfo _) = Just "resume_info"
+frameOpName _ = Nothing
 
 fpOpName :: Op -> Maybe String
 fpOpName OIntBitsToFloat = Just "int_bits_to_float"
@@ -1035,10 +1124,10 @@ checkTop p = do
     then Left "reserved is not exactly [receiver 0, fiber 1]"
     else Right ()
   let a = pAdmission p
-  -- v1.7, v1.8, v1.9, and v1.10 are admitted below; the message
-  -- text stays byte-identical because four protected checks assert
-  -- it exactly.
-  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15 && aGate a /= planGateV16 && aGate a /= planGateV17 && aGate a /= planGateV18 && aGate a /= planGateV19 && aGate a /= planGateV110
+  -- v1.7, v1.8, v1.9, v1.10, and v1.11 are admitted below; the
+  -- message text stays byte-identical because four protected checks
+  -- assert it exactly.
+  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15 && aGate a /= planGateV16 && aGate a /= planGateV17 && aGate a /= planGateV18 && aGate a /= planGateV19 && aGate a /= planGateV110 && aGate a /= planGateV111
     then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, native-plan-v1.4, native-plan-v1.5, or native-plan-v1.6"
     else Right ()
   gateVocabulary (aGate a) (pCode p)
@@ -1069,6 +1158,15 @@ checkTop p = do
 -- earlier gate the same way.
 gateVocabulary :: String -> [Op] -> Either String ()
 gateVocabulary gate ops
+  | any isFrameOp ops && gate /= planGateV111 = Left "frame op requires gate native-plan-v1.11"
+  | gate == planGateV111 && any isOwnInfoOp ops = Left "tail ops require gate native-plan-v1.5"
+  | gate == planGateV111 && any isSqrtOp ops = Left "sqrt op requires gate native-plan-v1.10"
+  | gate == planGateV111 && any isF2dOp ops = Left "conversion op requires gate native-plan-v1.9"
+  | gate == planGateV111 && any isDivOp ops = Left "division op requires gate native-plan-v1.8"
+  | gate == planGateV111 && any isMulOp ops = Left "multiply op requires gate native-plan-v1.7"
+  | gate == planGateV111 && any isCmpOp ops = Left "comparison op requires gate native-plan-v1.6"
+  | gate == planGateV111 && any isFpOp ops = Left "FP op requires gate native-plan-v1.4"
+  | gate == planGateV111 = Right ()
   | gate == planGateV110 && any isTailOp ops = Left "tail ops require gate native-plan-v1.5"
   | gate == planGateV110 = Right ()
   | gate == planGateV19 && any isSqrtOp ops = Left "sqrt op requires gate native-plan-v1.10"
@@ -1129,6 +1227,11 @@ gateVocabulary gate ops
     isTailOp op = case tailOpName op of
       Just _ -> True
       Nothing -> False
+    isFrameOp op = case frameOpName op of
+      Just _ -> True
+      Nothing -> False
+    isOwnInfoOp (OGetOwnInfo _) = True
+    isOwnInfoOp _ = False
     admitV15 op
       | isCmpOp op =
           Left "comparison op requires gate native-plan-v1.6"
@@ -1237,6 +1340,21 @@ fallsThrough (OGoto _) = False
 fallsThrough OIReturn = False
 fallsThrough _ = True
 
+-- | Emitted-instruction expansion of one body under the Java replay:
+-- every op emits exactly one instruction, except @get_callee_info@
+-- and @resume_info@ (three each: @getfield@, @ldc@, @aaload@) and
+-- @pop_info@ (two: @popR@, @pop@). @reserve@ emits only the
+-- consuming @invokevirtual@: its @Fiber@, word, and reference
+-- operands are the explicit plan ops before it. Older gates carry
+-- no frame ops, so their count is the raw length. The frozen entry
+-- (40 ops) expands to 44 and the frozen resume (20 ops) to 21.
+expandedEmissions :: [Op] -> Int
+expandedEmissions code =
+  length code
+    + 2 * length [() | OGetCalleeInfo _ <- code]
+    + 2 * length [() | OResumeInfo _ <- code]
+    + length [() | OPopInfo <- code]
+
 -- | Full control\/data-flow validation: entry-first, single
 -- terminal @ireturn@, forward-only branches, canonical bank
 -- templates, @lcmp@-then-branch pairing, empty stack at every
@@ -1250,7 +1368,7 @@ checkFlow gate table code = do
   if length code > limitMaxInstructions
     then Left "code exceeds max_instructions"
     else Right ()
-  let expanded = length code + 2 * length [() | OGetOwnInfo _ <- code]
+  let expanded = expandedEmissions code + 2 * length [() | OGetOwnInfo _ <- code]
   if expanded > limitMaxInstructions
     then Left "code exceeds max_instructions with expanded tail ops"
     else Right ()
@@ -1263,9 +1381,10 @@ checkFlow gate table code = do
     else Right ()
   let labelAt = [(name, idx) | (idx, name, _) <- labels]
   checkBranches labelAt code
-  checkReturns code
+  checkReturns gate code
   checkCmpNext code
   checkTailTerminal gate code
+  checkFrameBody gate code
   checkTemplates gate code
   checkShifts gate code
   walk labelAt table code (FlowSt [] [] [])
@@ -1300,12 +1419,18 @@ checkBranches labelAt code = go 0 code
             then Right ()
             else Left ("backward branch to: " ++ t)
 
-checkReturns :: [Op] -> Either String ()
-checkReturns code = do
+checkReturns :: String -> [Op] -> Either String ()
+checkReturns gate code = do
   let count = length (filter (== OIReturn) code)
-  if count /= 1
-    then Left "code has not exactly one ireturn"
-    else Right ()
+  if gate == planGateV111
+    then
+      if count == 1 || count == 2
+        then Right ()
+        else Left "v1.11 code has not one or two ireturns"
+    else
+      if count /= 1
+        then Left "code has not exactly one ireturn"
+        else Right ()
   case reverse code of
     (OIReturn : _) -> Right ()
     _ -> Left "ireturn is not terminal last"
@@ -1369,10 +1494,70 @@ checkTailTerminal gate code = do
         (OIReturn : OLdcInt 0 : OPutNext : OGetOwnInfo _ : OALoad 0 : OALoad 1 : OLAStore : OLLoad _ : OLdcInt 0 : OGetField : OALoad 1 : _) ->
           Right ()
         _ -> Left "v1.5 terminal template mismatch"
-    else
-      if null infos && puts == 0
-        then Right ()
-        else Left "tail ops without v1.5 gate"
+    else if gate == planGateV111
+      then
+        if null infos
+          then Right ()
+          else Left "tail ops without v1.5 gate"
+      else
+        if null infos && puts == 0
+          then Right ()
+          else Left "tail ops without v1.5 gate"
+
+-- | v1.11 frozen body templates (Goal29 single-word non-tail seam).
+-- Under v1.11 every body leads with the frozen @entry@ or
+-- @return_point@ label and matches its exact op sequence verbatim;
+-- anything else refuses here. Other gates carry no frame check (their
+-- vocabularies already refuse frame ops). The cross-body linkage
+-- (shared headers plus the @return_point@ reference) is owned by
+-- pair validation in @IntNonTailCallFrame@, which runs after per-body
+-- 'validatePlan'.
+checkFrameBody :: String -> [Op] -> Either String ()
+checkFrameBody gate code
+  | gate /= planGateV111 = Right ()
+  | otherwise =
+      case code of
+        (OLabel "entry" _ : _) -> checkFrameEntry code
+        (OLabel "return_point" _ : _) -> checkFrameResume code
+        _ -> Left "v1.11 code must lead with the frozen entry or return_point label"
+
+-- | Exact frozen entry sequence: read x\/y from the word bank,
+-- reserve (1,1) before any push\/bank\/next mutation with immediate
+-- reserve-failed return, then pushW(saved x), pushInfo(bound
+-- resume), bank w0 = y, next = exact callee, CONTINUE 0.
+checkFrameEntry :: [Op] -> Either String ()
+checkFrameEntry code =
+  case code of
+    [ OLabel "entry" [0, 1]
+      , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
+      , OALoad 1, OGetField, OLdcInt 1, OLALoad, OLStore 4
+      , OALoad 1, OLdcInt 1, OLdcInt 1, OReserve 1 1
+      , OIfeq "reserve_failed"
+      , OGoto "entry_ok"
+      , OLabel "reserve_failed" [0, 1, 2, 4]
+      , OALoad 1, OReserveFailed, OIReturn
+      , OLabel "entry_ok" [0, 1, 2, 4]
+      , OALoad 1, OLLoad 2, OPushW
+      , OALoad 1, OALoad 0, OResumeInfo "return_point", OPushInfo
+      , OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore
+      , OALoad 1, OALoad 0, OGetCalleeInfo _, OPutNext
+      , OLdcInt 0, OIReturn ] -> Right ()
+    _ -> Left "v1.11 entry body differs from the frozen reserve/push/transfer template"
+
+-- | Exact frozen resume sequence: pop the return Info, pop saved x,
+-- read bank w0 (the call result), add, write bank w0, RETURN 2.
+checkFrameResume :: [Op] -> Either String ()
+checkFrameResume code =
+  case code of
+    [ OLabel "return_point" [0, 1]
+      , OALoad 1, OPopInfo
+      , OALoad 1, OPopW, OLStore 2
+      , OALoad 1, OGetField, OLdcInt 0, OLALoad
+      , OLLoad 2, OLAdd
+      , OLStore 6
+      , OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore
+      , OLdcInt 2, OIReturn ] -> Right ()
+    _ -> Left "v1.11 resume body differs from the frozen pop/compute/return template"
 
 checkShifts :: String -> [Op] -> Either String ()
 checkShifts gate code = go (zip ([0 ..] :: [Int]) code)
@@ -1423,7 +1608,7 @@ checkTemplates gate code = do
   let indexed = zip ([0 ..] :: [Int]) body
   covered <- fmap concat (mapM coverGet indexed)
   mapM_ (checkStray covered) indexed
-  if gate == planGateV15
+  if gate == planGateV15 || gate == planGateV111
     then Right ()
     else case reverse code of
       (OIReturn : OLdcInt 2 : _) -> Right ()
@@ -1577,7 +1762,12 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
       Right s {fIncoming = addIncoming t (fInit s) (fIncoming s)}
     step OIReturn s =
       case fStack s of
-        [StkInt] -> Right s
+        -- The returned strand is consumed and the path terminates:
+        -- no successor may observe it. Older gates carry exactly one
+        -- terminal @ireturn@, so their behaviour is unchanged; the
+        -- v1.11 reserve-failed arm can now precede its join label,
+        -- which requires the empty stack.
+        [StkInt] -> Right (s {fStack = []})
         _ -> Left "ireturn stack mismatch"
     step (OGetOwnInfo _) s =
       case fStack s of
@@ -1587,6 +1777,41 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
       case fStack s of
         (StkRef : StkRef : rest) -> Right (s {fStack = rest})
         _ -> Left "put_next stack mismatch"
+    step (OReserve _ _) s =
+      case fStack s of
+        (StkInt : StkInt : StkRef : rest) -> Right (s {fStack = StkInt : rest})
+        _ -> Left "reserve stack mismatch"
+    step OReserveFailed s =
+      case fStack s of
+        (StkRef : rest) -> Right (s {fStack = StkInt : rest})
+        _ -> Left "reserve_failed stack mismatch"
+    step OPushW s =
+      case fStack s of
+        (StkLong : StkRef : rest) -> Right (s {fStack = rest})
+        _ -> Left "push_w stack mismatch"
+    step OPushInfo s =
+      case fStack s of
+        (StkRef : StkRef : rest) -> Right (s {fStack = rest})
+        _ -> Left "push_info stack mismatch"
+    step OPopInfo s =
+      case fStack s of
+        (StkRef : rest) -> Right (s {fStack = rest})
+        _ -> Left "pop_info stack mismatch"
+    step OPopW s =
+      case fStack s of
+        (StkRef : rest) -> Right (s {fStack = StkLong : rest})
+        _ -> Left "pop_w stack mismatch"
+    step (OGetCalleeInfo _) s =
+      case fStack s of
+        (StkRef : rest) -> Right (s {fStack = StkRef : rest})
+        _ -> Left "get_callee_info stack mismatch"
+    step (OResumeInfo name) s = do
+      if null name
+        then Left "resume_info has an empty label"
+        else Right ()
+      case fStack s of
+        (StkRef : rest) -> Right (s {fStack = StkRef : rest})
+        _ -> Left "resume_info stack mismatch"
 
     loadOp n want push s =
       case slotInfo table n of
@@ -1651,9 +1876,47 @@ validatePlan p = do
 -- non-self target method. Final Codegen resolution is additional
 -- required defense, not a replacement.
 checkTargetBindings :: Plan -> Either String ()
-checkTargetBindings p = mapM_ (checkOne (pWorker p) (pMethod p)) tbs
+checkTargetBindings p = do
+  mapM_ (checkOne (pWorker p) (pMethod p)) tbs
+  mapM_ (checkFrameCallee (pWorker p) (pMethod p)) ctbs
   where
     tbs = [tb | OGetOwnInfo tb <- pCode p]
+    ctbs = [tb | OGetCalleeInfo tb <- pCode p]
+    checkFrameCallee w m tb = do
+      mapM_
+        (nonEmpty "frame callee")
+        [tbEntity tb, tbUnit tb, tbModule tb, tbName tb, tbNs tb]
+      if tbEntity tb /= "binding"
+        then Left "frame callee entity is not binding"
+        else Right ()
+      if tbNs tb /= "v"
+        then Left "frame callee ns is not v"
+        else Right ()
+      if tbParent tb /= Nothing
+        then Left "parent admitted on ns=v frame callee"
+        else Right ()
+      case tbOrd tb of
+        Nothing -> Right ()
+        Just n ->
+          if n < 0 || n > 2147483647
+            then Left "frame callee ord out of int range"
+            else Right ()
+      checkBankLabel "frame callee method" (mName (tbMethod tb))
+      if mOwner (tbMethod tb) /= mOwner m
+        then Left "frame callee owner differs from caller method owner"
+        else Right ()
+      if tbClassEntry tb /= mOwner (tbMethod tb) ++ ".class"
+        then Left "frame callee class_entry is not owner.class"
+        else Right ()
+      if tbUnit tb /= wUnit w || tbModule tb /= wModule w
+        then Left "frame callee unit/module differs from caller worker"
+        else Right ()
+      if mName (tbMethod tb) == mName m
+        then Left "frame callee method is the caller method"
+        else Right ()
+      if (tbUnit tb, tbModule tb, tbName tb) == (wUnit w, wModule w, wName w)
+        then Left "frame callee is the caller worker"
+        else Right ()
     checkOne w m tb = do
       mapM_
         (nonEmpty "tail target")

@@ -122,7 +122,9 @@ module SourceToJar
   , autoArchiveCommand
   , planSidecarFor
   , planCollectionSidecarFor
+  , frameSidecarFor
   , writePlanPairSidecar
+  , writeFrameSidecar
   , writeBytesExclusive
   , digestSource
   , checkSourceStable
@@ -719,7 +721,7 @@ data AutoApplied = AutoApplied
 -- Private policy/receipt adapters share the SAME supervised pipeline. Packing
 -- is checked before any sidecar/recompile/publication, never after publishing.
 data AutoMode = SingleAuto | PairAuto
-data SelectedPlans = SelectedOne WorkerIdent Plan | SelectedPair PlanPair
+data SelectedPlans = SelectedOne WorkerIdent Plan | SelectedPair PlanPair | SelectedFrame WorkerIdent String
 
 singleApplied :: [AutoApplied] -> Either String AutoApplied
 singleApplied [applied] = Right applied
@@ -922,24 +924,30 @@ autoAfterDocs mode pack timing ann req resources java jstgFile docBound got file
             Left why -> return (Left (JarCompile why))
             Right () -> do
               decision <- case mode of
-                SingleAuto -> fmap (fmap (\(verdict, record) -> (Auto.ExistingAuto verdict, record)))
+                SingleAuto -> fmap (fmap (\(verdict, record, frame) -> (Auto.ExistingAuto verdict, record, frame)))
                   (decideAutoFor req expected recordFile jstgFile)
                 PairAuto -> decideAutoForWith Auto.decideAutoPairDoc req expected recordFile jstgFile
-              case decision of
-                Left failure -> return (Left failure)
-                Right (Auto.ExistingAuto (Auto.KeepOrdinary _), _) -> do
+              case (mode, decision) of
+                (_, Left failure) -> return (Left failure)
+                (_, Right (Auto.ExistingAuto (Auto.RefuseAuto reason), _, _)) ->
+                  return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
+                (_, Right (_, _, Auto.FrameRefused reason)) ->
+                  return (Left (JarAuto ("automatic frame selection refused: " ++ show reason)))
+                (SingleAuto, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), decoded, Auto.FrameSelected worker sidecar)) ->
+                  recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame worker sidecar) srcPre
+                (_, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), _, Auto.NoFrame)) -> do
                   let ac = assembleCommand java layout programJar buildingJar
                   assembled <- withPhase timing Assembly $
                     runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
                   case assembled of
                     Left why -> return (Left (JarAssemble why))
                     Right () -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound
-                Right (Auto.ExistingAuto (Auto.RefuseAuto reason), _) ->
-                  return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
-                Right (Auto.ExistingAuto (Auto.RecompileOne worker plan), decoded) ->
+                (_, Right (Auto.ExistingAuto (Auto.RecompileOne worker plan), decoded, Auto.NoFrame)) ->
                   recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre
-                Right (Auto.RecompilePair pair, decoded) ->
+                (_, Right (Auto.RecompilePair pair, decoded, Auto.NoFrame)) ->
                   recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre
+                (_, Right _) ->
+                  return (Left (JarAuto "automatic worker selection refused: frame lane conflicts with the selected lane"))
 
 -- | Caller-contract check for the export parent: it must already be a
 -- real caller-owned canonical directory. A symlink parent, a foreign
@@ -1152,10 +1160,10 @@ autoBindings req entryDoc srcPre =
 -- re-rendered hashes. Returns the decision with the decoded record (the
 -- recompile path binds the selection against it). Every failure is a refusal
 -- value; nothing here executes a plan or touches output.
-decideAutoFor :: JarRequest -> Auto.ExpectedBindings -> FilePath -> FilePath -> IO (Either JarFailure (Auto.AutoDecision, Auto.TargetRecord))
+decideAutoFor :: JarRequest -> Auto.ExpectedBindings -> FilePath -> FilePath -> IO (Either JarFailure (Auto.AutoDecision, Auto.TargetRecord, Auto.FrameDecision))
 decideAutoFor = decideAutoForWith Auto.decideAutoDoc
 
-decideAutoForWith :: (Auto.ExpectedBindings -> Ast.AstDoc -> Auto.TargetRecord -> [(Ident, MethodSpec, PlanRoute.LaneVerdict)] -> decision) -> JarRequest -> Auto.ExpectedBindings -> FilePath -> FilePath -> IO (Either JarFailure (decision, Auto.TargetRecord))
+decideAutoForWith :: (Auto.ExpectedBindings -> Ast.AstDoc -> Auto.TargetRecord -> [(Ident, MethodSpec, PlanRoute.LaneVerdict)] -> decision) -> JarRequest -> Auto.ExpectedBindings -> FilePath -> FilePath -> IO (Either JarFailure (decision, Auto.TargetRecord, Auto.FrameDecision))
 decideAutoForWith choose req expected recordFile entryDoc = do
   record <- readBoundedInput targetRecordCap recordFile
   case record of
@@ -1186,7 +1194,8 @@ decideAutoForWith choose req expected recordFile entryDoc = do
                             Right classified ->
                               return
                                 (Right
-                                  (choose expected ast decoded classified, decoded))
+                                  (choose expected ast decoded classified, decoded,
+                                    Auto.decideFrameDoc expected ast decoded classified))
 
 -- | Classify every recorded row over the actual entry document and the
 -- already-decoded AST: the row's own full identity selects the wanted
@@ -1290,6 +1299,9 @@ selectedApplied :: Auto.TargetRecord -> SelectedPlans -> Either String [AutoAppl
 selectedApplied decoded (SelectedOne worker _) = do
   entry <- selectApplied decoded worker
   Right [AutoApplied worker entry]
+selectedApplied decoded (SelectedFrame worker _) = do
+  entry <- selectApplied decoded worker
+  Right [AutoApplied worker entry]
 selectedApplied decoded (SelectedPair pair) = mapM exact (pairPlans pair)
   where
     -- Pair selection proved projection uniqueness over the COMPLETE document.
@@ -1306,6 +1318,7 @@ selectedApplied decoded (SelectedPair pair) = mapM exact (pairPlans pair)
 writeSelectedSidecar :: FilePath -> SelectedPlans -> IO (Either String ())
 writeSelectedSidecar entryDoc (SelectedOne _ plan) = writePlanSidecar entryDoc plan
 writeSelectedSidecar entryDoc (SelectedPair pair) = writePlanPairSidecar entryDoc pair
+writeSelectedSidecar entryDoc (SelectedFrame _ sidecar) = writeFrameSidecar entryDoc sidecar
 
 -- | Run the frozen compiler-owned archive helper over one JAR:
 -- @AutoArchiveCheck RECORD_FILE ORDINARY_JAR@ exits 0 silently only
@@ -1415,6 +1428,41 @@ writePlanPairSidecar entryDoc pair = do
           Left why -> return (Left ("selected collection encoding refused: " ++ why))
           Right text -> writeBytesExclusive (planCollectionSidecarFor entryDoc)
             (Encoding.encodeUtf8 (Text.pack text))
+
+-- | Frame sidecar path for an input document: the exact Haskell mirror
+-- of @FrameBridge.sidecarFor@ (sibling of the document as passed to
+-- the writer; @.jstg.json@ becomes @.frame.json@, anything else gains
+-- @.frame.json@). Per-document derivation, never a fixed shared name.
+frameSidecarFor :: FilePath -> FilePath
+frameSidecarFor doc = takeDirectory doc </> sidecarBase (takeFileName doc)
+  where
+    suffix = ".jstg.json"
+    sidecarBase base
+      | suffix `isSuffixOf` base =
+          take (length base - length suffix) base ++ ".frame.json"
+      | otherwise = base ++ ".frame.json"
+
+-- | Frame sidecars refuse alongside any other sidecar kind through the
+-- same O_EXCL writer. Java independently refuses dual sidecars before
+-- consumption; refusing here keeps a stale plan sidecar from silently
+-- shadowing the frame recompile. Only owned staging is touched; no
+-- existing file is ever removed.
+writeFrameSidecar :: FilePath -> String -> IO (Either String ())
+writeFrameSidecar entryDoc sidecar = do
+  single <- try (getSymbolicLinkStatus (planSidecarFor entryDoc))
+  case single of
+    Right _ -> return (Left "single-plan and frame sidecars cannot coexist")
+    Left err
+      | not (isDoesNotExistError err) -> return (Left ("single sidecar absence unreadable: " ++ show err))
+      | otherwise -> do
+          collection <- try (getSymbolicLinkStatus (planCollectionSidecarFor entryDoc))
+          case collection of
+            Right _ -> return (Left "collection and frame sidecars cannot coexist")
+            Left cerr
+              | not (isDoesNotExistError cerr) ->
+                  return (Left ("collection sidecar absence unreadable: " ++ show cerr))
+              | otherwise -> writeBytesExclusive (frameSidecarFor entryDoc)
+                  (Encoding.encodeUtf8 (Text.pack sidecar))
 
 -- | Write bytes to a path that must not exist, via 'openFd' with
 -- creation mode in flags (@creat = Just 0o644, exclusive = True@

@@ -606,10 +606,12 @@ public final class Main {
     WorkerBridge.Sub workerSub = null;
     PlanBridge.Selected planSel = null;
     PlanCollectionBridge.Selected collectionSel = null;
+    FrameBridge.Selected frameSel = null;
     if (docPath != null && docBytes != null) {
       collectionSel = PlanCollectionBridge.select(docPath, docBytes);
       workerSub = WorkerBridge.select(docPath, docBytes);
       planSel = PlanBridge.select(docPath, docBytes);
+      frameSel = FrameBridge.select(docPath, docBytes);
       // Recheck presence after reading: a concurrent single sidecar must not
       // turn a selected collection into a mixed or silently ignored lane.
       if (collectionSel != null) {
@@ -623,7 +625,7 @@ public final class Main {
       attempt++;
       Phase constructing = trace == null ? null : trace.begin("codegen-construct", identity(d), attempt);
       try {
-        cg = new Codegen(admission, d, verdicts, workerSub, planSel, collectionSel);
+        cg = new Codegen(admission, d, verdicts, workerSub, planSel, collectionSel, frameSel);
       } finally {
         end(constructing);
       }
@@ -706,8 +708,9 @@ public final class Main {
       byte[] receipt = cg.loweringReceipt(cls);
       byte[] planReceipt = cg.planReceipt(cls);
       byte[] collectionReceipt = cg.planCollectionReceipt(cls);
+      byte[] frameReceipt = cg.frameReceipt(cls);
       int emittedLanes = (receipt == null ? 0 : 1) + (planReceipt == null ? 0 : 1)
-          + (collectionReceipt == null ? 0 : 1);
+          + (collectionReceipt == null ? 0 : 1) + (frameReceipt == null ? 0 : 1);
       if (emittedLanes > 1) {
         throw new Json.Refused(d.module() + ": multiple substitution lanes emitted");
       }
@@ -726,6 +729,19 @@ public final class Main {
           throw new Json.Refused(d.module() + ": duplicate plan evidence entry");
         }
         entries.put(PlanBridge.PLAN_PATH, planSel.planBytes());
+        if (entries.containsKey(WorkerBridge.JSTG_PATH)) {
+          throw new Json.Refused(d.module() + ": duplicate lowering evidence entry");
+        }
+        entries.put(WorkerBridge.JSTG_PATH, docBytes);
+      } else if (frameReceipt != null) {
+        entries.put(FrameBridge.FRAME_RECEIPT_PATH, frameReceipt);
+        if (frameSel == null) {
+          throw new Json.Refused(d.module() + ": frame receipt without a frame selection");
+        }
+        if (entries.containsKey(FrameBridge.FRAME_PATH)) {
+          throw new Json.Refused(d.module() + ": duplicate frame evidence entry");
+        }
+        entries.put(FrameBridge.FRAME_PATH, frameSel.frameBytes());
         if (entries.containsKey(WorkerBridge.JSTG_PATH)) {
           throw new Json.Refused(d.module() + ": duplicate lowering evidence entry");
         }
@@ -759,6 +775,14 @@ public final class Main {
             "method plan sidecar selected " + planSel.plan().worker().unit() + ":"
                 + planSel.plan().worker().module() + ":" + planSel.plan().worker().name() + ":"
                 + planSel.plan().worker().ns() + " but no substitution was emitted");
+      } else if (frameSel != null) {
+        // Same no-silent-fallback rule for the frame lane: a
+        // present frame sidecar that substitutes nothing fails the
+        // module instead of lowering the reference route.
+        throw new Codegen.Failure(
+            "frame sidecar selected " + frameSel.caller().unit() + ":"
+                + frameSel.caller().module() + ":" + frameSel.caller().name() + ":"
+                + frameSel.caller().ns() + " but no substitution was emitted");
       }
     } finally {
       end(manifest);

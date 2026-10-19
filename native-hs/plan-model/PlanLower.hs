@@ -31,6 +31,7 @@ module PlanLower
   , emitAdmissionV18
   , emitAdmissionV19
   , emitAdmissionV110
+  , emitAdmissionV111
   , resolveOperand
   ) where
 
@@ -252,6 +253,15 @@ emitAdmissionV110 :: WorkerIdent -> String -> String -> Either String Admission
 emitAdmissionV110 w docH srcH = do
   a <- emitAdmission w docH srcH
   Right (a {aGate = planGateV110})
+
+-- | Goal29's single-word non-tail frame gate with the same exact
+-- keys, identity and hash checks as the original admission: the
+-- @native-plan-v1.11@ gate literal. Earlier emitters are
+-- byte-unchanged. This is an assertion, not a source proof.
+emitAdmissionV111 :: WorkerIdent -> String -> String -> Either String Admission
+emitAdmissionV111 w docH srcH = do
+  a <- emitAdmission w docH srcH
+  Right (a {aGate = planGateV111})
 
 checkBank :: String -> Integer -> Either String ()
 checkBank ctx idx =
