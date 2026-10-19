@@ -517,8 +517,6 @@ laneOutcomes want method docHash srcHash doc =
   , ("DoubleMul", admitWith Right (doubleMulLane))
   , ("FloatDiv", admitWith Right (floatDivLane))
   , ("DoubleDiv", admitWith Right (doubleDivLane))
-  , ("FloatConvert", admitWith Right (floatConvertLane))
-  , ("DoubleConvert", admitWith Right (doubleConvertLane))
   , ("FpCompare", fpCompareLane)
   , ("Word8Predicate", admitWith Right (word8PredLane))
   , ("Int8Predicate", admitWith Right (int8PredLane))
@@ -593,8 +591,6 @@ laneOutcomes want method docHash srcHash doc =
     doubleMulLane = projectDoubleMulPlan want method docHash srcHash doc
     floatDivLane = projectFloatDivPlan want method docHash srcHash doc
     doubleDivLane = projectDoubleDivPlan want method docHash srcHash doc
-    floatConvertLane = projectFloatConvertPlan want method docHash srcHash doc
-    doubleConvertLane = projectDoubleConvertPlan want method docHash srcHash doc
     fpCompareLane = admitWith (emitFpComparePlan want method docHash srcHash)
       (projectFpCompareSpec want method docHash srcHash doc)
     word8PredLane = projectWord8PredicatePlan want method docHash srcHash doc
@@ -947,8 +943,8 @@ classifyWorker want method docHash srcHash doc =
 -- | Additive typed classifier: the Int, Word, Int64, Word64,
 -- sized-Int, Int-bit, Word-bit, Word64-bit, sized-Word and sized-Word-bit
 -- case-tree projectors, unary primitive Int/Word cases, direct unary FP negation,
--- raw FP bitcasts and the captured Int/Word local joins, run over
--- the already-decoded 'AstDoc'
+-- raw FP bitcasts, the captured Int/Word local joins and the Float/Double
+-- conversions, run over the already-decoded 'AstDoc'
 -- while every legacy lane classifies the raw document value. A single
 -- typed admission with no other admission selects; two typed
 -- admissions, or one typed admission alongside any legacy admission,
@@ -988,6 +984,8 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectWordClz8Plan want method docHash srcHash ast
       , projectIntJoinPlan want method docHash srcHash ast
       , projectWordJoinPlan want method docHash srcHash ast
+      , projectFloatConvertPlan want method docHash srcHash ast
+      , projectDoubleConvertPlan want method docHash srcHash ast
       ]
   -- NOTE: the scrutinee above replaces the original two-projector tuple
   -- match. Arm-for-arm equivalence on the old inputs: two typed admissions

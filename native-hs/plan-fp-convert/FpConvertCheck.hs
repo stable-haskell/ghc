@@ -6,7 +6,7 @@
 -- importing this directory, plan-model, jstg-ast, jstg-reader, jstg-lowerer
 -- and worker-encoder. Main runs without a frontend or JVM. Actual compilation,
 -- checker execution and fresh fixture native/JAR qualification remain UNRUN.
--- Declared table: 22 positive + 158 refusal + 48 model + 21 mutation = 249.
+-- Declared table: 22 positive + 160 refusal + 48 model + 21 mutation = 251.
 module Main (main) where
 
 import Data.Bits ((.&.))
@@ -29,6 +29,9 @@ lanes = [Widen, Narrow]
 representation :: Lane -> String
 representation Widen = "float"
 representation Narrow = "double"
+output :: Lane -> String
+output Widen = "double"
+output Narrow = "float"
 operation :: Lane -> String
 operation Widen = "float2Double#"
 operation Narrow = "double2Float#"
@@ -45,13 +48,12 @@ formalID = AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0)
 formal :: Lane -> AstBinder
 formal lane = AstBinder formalID [AstRep (representation lane)] Nothing
 body :: Lane -> AstExpr
-body lane = AstOp (PrimOp (operation lane)) [AstVar formalID] [AstRep (result lane)] Nothing
-  where result Widen = "double"; result Narrow = "float"
+body lane = AstOp (PrimOp (operation lane)) [AstVar formalID] [AstRep (output lane)] Nothing
 document :: Lane -> AstDoc
 document lane = AstDoc "2.2-draft" "main" "Main" []
   [AstBindGroup False [AstBind (AstBinder topID [AstRep "lifted"] (Just False))
     (AstClosure "reentrant" "dont-care" [] [formal lane] (body lane)
-      (Just [AstRep (representation lane)]) Nothing)]] [] [] []
+      (Just [AstRep (output lane)]) Nothing)]] [] [] []
 project :: AstDoc -> Either String Plan
 project = projectFpConvertPlan wanted method docHash sourceHash
 accepted :: AstDoc -> (Plan -> Bool) -> Bool
@@ -147,7 +149,7 @@ refusalChecks = concatMap checks lanes
   where
     checks lane =
       [(show lane ++ " operand fullID " ++ label, isLeft (project
-          (setBody (AstOp (PrimOp (operation lane)) [AstVar (change formalID)] reps Nothing) doc)))
+          (setBody (AstOp (PrimOp (operation lane)) [AstVar (change formalID)] resultReps Nothing) doc)))
         | (label, change) <- identityMutations]
       ++ [(show lane ++ " invalid same malformed formal " ++ label, isLeft (project (changeBothIDs change doc)))
         | (label, change) <- identityMutations, label `notElem` ["name", "different ordinal"]]
@@ -171,6 +173,7 @@ refusalChecks = concatMap checks lanes
         ,("formal exported", mapFormal (\b -> b {binderExported = Just False}) doc)
         ,("formal wrong rep", mapFormal (\b -> b {binderReps = [AstRep "word"]}) doc)
         ,("closure wrong rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep "word"]}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("closure input result rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep (representation lane)]}; _ -> error "closure mutation expected AstClosure") doc)
         ,("closure missing rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Nothing}; _ -> error "closure mutation expected AstClosure") doc)
         ,("zero arguments", mapRhs (\case r@AstClosure {} -> r {closureArgs = []}; _ -> error "closure mutation expected AstClosure") doc)
         ,("dummy second argument", mapRhs (\case r@AstClosure {} -> r {closureArgs = [formal lane, formal lane]}; _ -> error "closure mutation expected AstClosure") doc)
@@ -186,15 +189,15 @@ refusalChecks = concatMap checks lanes
         ,("let", setBody (AstLet False [] (body lane)) doc)
         ,("case", setBody (AstCase (body lane) (formal lane) (PrimAlt (AstRep (representation lane))) []) doc)
         ,("literal", setBody (AstLit (FloatBits "00000000")) doc)
-        ,("literal argument", setBody (AstOp (PrimOp (operation lane)) [AstLitArg (FloatBits "00000000")] reps Nothing) doc)
-        ,("foreign", setBody (AstOp (PrimCall "unit" (operation lane)) [AstVar formalID] reps Nothing) doc)
+        ,("literal argument", setBody (AstOp (PrimOp (operation lane)) [AstLitArg (FloatBits "00000000")] resultReps Nothing) doc)
+        ,("foreign", setBody (AstOp (PrimCall "unit" (operation lane)) [AstVar formalID] resultReps Nothing) doc)
         ,("wrong result", setBody (AstOp (PrimOp (operation lane)) [AstVar formalID] [AstRep "word"] Nothing) doc)
-        ,("result tycon", setBody (AstOp (PrimOp (operation lane)) [AstVar formalID] reps (Just topID)) doc)
+        ,("result tycon", setBody (AstOp (PrimOp (operation lane)) [AstVar formalID] resultReps (Just topID)) doc)
         ,("empty group", doc {astItems = [AstBindGroup True []]})
         ,("malformed nonrecursive group", doc {astItems = [AstBindGroup False (concat [bs | AstBindGroup _ bs <- astItems doc] ++ concat [bs | AstBindGroup _ bs <- astItems doc])]})
         ,("selection suffix exceeds bound", doc {astItems = astItems doc ++ replicate 65537 (AstString (AstBinder (topID {identName = "other"}) [AstRep "addr"] (Just False)) "")})]]
       ++ [(show lane ++ " unsupported op " ++ name, isLeft (project
-          (setBody (AstOp (PrimOp name) [AstVar formalID] reps Nothing) doc)))
+          (setBody (AstOp (PrimOp name) [AstVar formalID] resultReps Nothing) doc)))
         | name <- ["plusFloat#", "plusDouble#", "+##", "-##", "negateFloat#", "negateDouble#",
             if lane == Widen then "double2Float#" else "float2Double#"]]
       ++ [(show lane ++ " target " ++ name, isLeft (projectFpConvertPlan wanted changed docHash sourceHash doc))
@@ -208,6 +211,7 @@ refusalChecks = concatMap checks lanes
       where
         doc = document lane
         reps = [AstRep (representation lane)]
+        resultReps = [AstRep (output lane)]
 
 -- Execute the complete emitted LONG/bank traffic, with a real transient
 -- operand stack and separate locals/word bank. This is not the source model.
@@ -262,8 +266,8 @@ agrees Widen input result
   | nan32 (fromIntegral input) = nan64 result
   | otherwise = widenRef (fromIntegral input) == result
 agrees Narrow input result
-  | nan64 input = nan32 (fromIntegral result)
-  | otherwise = narrowRef input == fromIntegral result
+  | nan64 input = nan32 (fromIntegral result) && result < 4294967296
+  | otherwise = fromIntegral (narrowRef input) == result
 
 -- The frozen FIRST fixture words per lane; no stored oracle beyond the
 -- direct host conversion wiring reference above.
@@ -305,8 +309,8 @@ mutationChecks = concatMap checks lanes
         ,(show lane ++ " uninitialized local refused", isLeft (validatePlan (change (\op -> if op == OLLoad 2 then OLLoad 8 else op) plan)))
         ,(show lane ++ " non-RETURN2 refused", isLeft (validatePlan (plan {pCode = take (length (pCode plan) - 2) (pCode plan) ++ [OLdcInt 0, OIReturn]})))
         ,(show lane ++ " wrong input bank semantic mutant", discriminates lane (edit 3 (OLdcInt 1) plan))]
-        ++ [(show lane ++ " missing zeroextension semantic mutant", discriminates lane
-          (plan {pCode = filter (\op -> op /= OLdcLong 4294967295 && op /= OLAnd) (pCode plan)})) | lane == Narrow]
+        ++ [(show lane ++ " missing zeroextension breaks the i2l template", isLeft (validatePlan
+          (plan {pCode = filter (\op -> op /= OLdcLong 4294967295 && op /= OLAnd) (pCode plan)}))) | lane == Narrow]
     gate name plan = plan {pAdmission = (pAdmission plan) {aGate = name}}
     change transform plan = plan {pCode = map transform (pCode plan)}
     discriminates lane plan = validatePlan plan == Right ()

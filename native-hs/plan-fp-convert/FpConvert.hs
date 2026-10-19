@@ -115,24 +115,23 @@ projectFpConvertPlan wanted method docHash sourceHash doc = do
   valueIdentity True (binderIdent top)
   unless (binderReps top == [AstRep "lifted"] && binderExported top /= Nothing)
     (Left "top binder must be lifted with an exported field")
-  (rep, formal, body) <- case rhs of
-    AstClosure "reentrant" ccs [] [argument] expression (Just [AstRep rep]) Nothing
-      | ccs `elem` ["current", "dont-care"] && rep `elem` ["float", "double"] -> do
-          valueIdentity False (binderIdent argument)
-          unless (binderReps argument == [AstRep rep] && binderExported argument == Nothing)
-            (Left "formal representation/export differs")
-          Right (rep, binderIdent argument, expression)
+  (formalRep, formal, body) <- case rhs of
+    AstClosure "reentrant" ccs [] [AstBinder formal [AstRep formalRep] Nothing] expression (Just [AstRep closureRep]) Nothing
+      | ccs `elem` ["current", "dont-care"] && closureRep `elem` ["float", "double"] -> do
+          valueIdentity False formal
+          Right (formalRep, formal, expression)
     _ -> Left "expected a closed nonprofiling reentrant unary FP closure without dead_end"
   case body of
     AstOp (PrimOp name) [AstVar ident] [AstRep result] Nothing -> do
       valueIdentity False ident
       unless (ident == formal) (Left "conversion operand is not its exact formal identity")
-      case (rep, name, result) of
+      unless (closureRep == result) (Left "conversion closure result differs from body result")
+      case (formalRep, name, result) of
         ("float", "float2Double#", "double") -> Right ()
         ("double", "double2Float#", "float") -> Right ()
         _ -> Left "conversion operation/formal/result differs"
     _ -> Left "body must be the original direct unary conversion of its formal"
-  let arithmetic = if rep == "float"
+  let arithmetic = if formalRep == "float"
         then [OLLoad 2, OL2I, OIntBitsToFloat, OFF2d, ODoubleToRawLongBits, OLStore 4]
         else [OLLoad 2, OLongBitsToDouble, OD2f, OFloatToRawIntBits, OI2L
           , OLdcLong 4294967295, OLAnd, OLStore 4]
