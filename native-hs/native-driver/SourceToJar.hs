@@ -210,7 +210,7 @@ import System.Directory
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
 import System.IO (hClose)
 import System.IO.Error (isDoesNotExistError)
-import System.Posix.Files (deviceID, fileID, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory)
+import System.Posix.Files (FileStatus, deviceID, fileID, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory)
 import System.Posix.User (getEffectiveUserID)
 import System.Posix.IO
   ( OpenMode (..)
@@ -956,7 +956,7 @@ checkExportParent dir = do
   if ".." `elem` splitDirectories dir
     then return (Left (JarUsage ("--save-main-jstg directory must not contain dotdot, got: " ++ dir)))
     else do
-      status <- try (getSymbolicLinkStatus parent) :: IO (Either IOException ())
+      status <- try (getSymbolicLinkStatus parent) :: IO (Either IOException FileStatus)
       case status of
         Left _ -> return (Left (JarUsage ("--save-main-jstg parent is not an accessible directory: " ++ parent)))
         Right info
@@ -967,7 +967,7 @@ checkExportParent dir = do
               if fileOwner info /= me
                 then return (Left (JarUsage ("--save-main-jstg parent is not caller-owned: " ++ parent)))
                 else do
-                  canonical <- try (canonicalizePath parent) :: IO (Either IOException ())
+                  canonical <- try (canonicalizePath parent) :: IO (Either IOException FilePath)
                   case canonical of
                     Left _ -> return (Left (JarUsage ("--save-main-jstg parent cannot be canonicalized: " ++ parent)))
                     Right canon
@@ -975,12 +975,33 @@ checkExportParent dir = do
                           return (Left (JarUsage ("--save-main-jstg parent must already be canonical (pass " ++ canon ++ "): " ++ parent)))
                       | otherwise -> return (Right ())
 
+-- | Refuse an export destination inside the owned transient stage that
+-- owns @buildingJar@: 'maskedRunAutoWorker' removes that stage in
+-- 'finally', so an export there would be deleted while reporting
+-- success. The stage is bound from the actual @buildingJar@ path at
+-- the real callsite -- never inferred from a substring. The export's
+-- parent is already verified canonical here, so the export's
+-- canonical form is that parent plus its final component.
+checkExportOutsideStage :: FilePath -> FilePath -> FilePath -> IO (Either JarFailure ())
+checkExportOutsideStage parent stageDir dir = do
+  canonStage <- try (canonicalizePath stageDir) :: IO (Either IOException FilePath)
+  case canonStage of
+    Left _ -> return (Left (JarUsage ("--save-main-jstg stage cannot be canonicalized: " ++ stageDir)))
+    Right canon ->
+      let canonDir = parent </> takeFileName dir
+      in if canonDir == canon || (canon </> "") `isPrefixOf` canonDir
+        then return (Left (JarUsage ("--save-main-jstg directory must outlive the transient stage, got: " ++ dir)))
+        else return (Right ())
+
 -- | DEFAULT-OFF diagnostic export of the exact validated Main document
 -- actually supplied to emission, plus an assembly-only receipt. Absent
 -- @jrSaveMainJstg@ this is a no-op and every stream is unchanged. When
 -- set, the directory must be absolute and fresh: 'createDirectory'
 -- refuses any preexisting object including a dangling symlink, and
--- both files use exclusive creation with no overwrite. The bound
+-- both files use exclusive creation with no overwrite. The
+-- destination must also lie outside the transient stage owning
+-- @buildingJar@ (bound at the real callsite), which is removed after
+-- the run. The bound
 -- document bytes are re-read and compared before anything is written,
 -- so a document changed after assembly refuses instead of exporting
 -- stale bytes. Digests go through the caller digest provider (no hash
@@ -998,44 +1019,48 @@ exportMainJstg req jstgFile bound buildingJar srcPre =
           parent <- checkExportParent dir
           case parent of
             Left failure -> return (Left failure)
-            Right () -> case jrDigestProvider req of
-              -- Provider first: refuse before any filesystem touch so a
-              -- missing provider leaves no empty directory behind.
-              Nothing ->
-                return (Left (JarUsage "--save-main-jstg needs a digest provider; refusing"))
-              Just provider -> do
-                created <- try (createDirectory dir) :: IO (Either IOException ())
-                case created of
-                  Left _ ->
-                    return (Left (JarStage ("--save-main-jstg directory already exists or cannot be created: " ++ dir)))
-                  Right () -> do
-                    fresh <- readBoundedInput (jrMaxJstgBytes req) jstgFile
-                    case fresh of
-                      Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
-                      Right got
-                        | rawBytes got /= bound ->
-                            return (Left (JarJSTG (JstgUnreadable jstgFile "Main document changed after assembly; refusing export")))
-                        | otherwise -> do
-                            saved <- writeBytesExclusive (dir </> "Main.jstg.json") bound
-                            case saved of
-                              Left why -> return (Left (JarStage why))
-                              Right () -> do
-                                jstgSha <- provider (dir </> "Main.jstg.json")
-                                case jstgSha of
-                                  Left why -> return (Left (JarAuto ("Main document digest refused: " ++ why)))
-                                  Right jsha -> do
-                                    jarSha <- provider buildingJar
-                                    case jarSha of
-                                      Left why -> return (Left (JarAuto ("assembled JAR digest refused: " ++ why)))
-                                      Right asha -> do
-                                        let receipt = Encoding.encodeUtf8 (Text.pack
-                                              ("{\"schema_version\":1,\"phase\":\"assembled\",\"source_sha256\":\"" ++ srcPre
-                                               ++ "\",\"jstg_sha256\":\"" ++ jsha
-                                               ++ "\",\"jar_sha256\":\"" ++ asha ++ "\"}\n"))
-                                        written <- writeBytesExclusive (dir </> "receipt.json") receipt
-                                        case written of
-                                          Left why -> return (Left (JarStage why))
-                                          Right () -> return (Right ())
+            Right () -> do
+              outside <- checkExportOutsideStage (takeDirectory dir) (takeDirectory buildingJar) dir
+              case outside of
+                Left failure -> return (Left failure)
+                Right () -> case jrDigestProvider req of
+                  -- Provider first: refuse before any filesystem touch so a
+                  -- missing provider leaves no empty directory behind.
+                  Nothing ->
+                    return (Left (JarUsage "--save-main-jstg needs a digest provider; refusing"))
+                  Just provider -> do
+                    created <- try (createDirectory dir) :: IO (Either IOException ())
+                    case created of
+                      Left _ ->
+                        return (Left (JarStage ("--save-main-jstg directory already exists or cannot be created: " ++ dir)))
+                      Right () -> do
+                        fresh <- readBoundedInput (jrMaxJstgBytes req) jstgFile
+                        case fresh of
+                          Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
+                          Right got
+                            | rawBytes got /= bound ->
+                                return (Left (JarJSTG (JstgUnreadable jstgFile "Main document changed after assembly; refusing export")))
+                            | otherwise -> do
+                                saved <- writeBytesExclusive (dir </> "Main.jstg.json") bound
+                                case saved of
+                                  Left why -> return (Left (JarStage why))
+                                  Right () -> do
+                                    jstgSha <- provider (dir </> "Main.jstg.json")
+                                    case jstgSha of
+                                      Left why -> return (Left (JarAuto ("Main document digest refused: " ++ why)))
+                                      Right jsha -> do
+                                        jarSha <- provider buildingJar
+                                        case jarSha of
+                                          Left why -> return (Left (JarAuto ("assembled JAR digest refused: " ++ why)))
+                                          Right asha -> do
+                                            let receipt = Encoding.encodeUtf8 (Text.pack
+                                                  ("{\"schema_version\":1,\"phase\":\"assembled\",\"source_sha256\":\"" ++ srcPre
+                                                   ++ "\",\"jstg_sha256\":\"" ++ jsha
+                                                   ++ "\",\"jar_sha256\":\"" ++ asha ++ "\"}\n"))
+                                            written <- writeBytesExclusive (dir </> "receipt.json") receipt
+                                            case written of
+                                              Left why -> return (Left (JarStage why))
+                                              Right () -> return (Right ())
 
 -- | Ordinary finish for the auto entry: size, source-stability
 -- recheck, diagnostic export, then atomic publish -- exactly the

@@ -25,7 +25,7 @@ import qualified Data.ByteString.Char8 as BSC
 import Jstg.Json (JVal (..))
 import qualified Main as Cli
 import SourceToJar (DigestProvider, JarFailure (..), JarRequest (..), exportMainJstg)
-import System.Directory (createDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectory, doesDirectoryExist, removeDirectoryRecursive)
 import System.Environment (getArgs)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 import System.IO.Error (isDoesNotExistError)
@@ -109,7 +109,10 @@ refusalControls = do
         -- caller-ownership check refuses before any filesystem touch.
         Left (JarUsage _) -> True
         _ -> False)
-    , ("missing-provider-refused-before-touch", case noprovider of
+    , ("absent-parent-refused-before-provider-check", case noprovider of
+        -- The parent is missing, so this leg proves refusal precedence
+        -- only; the true missing-provider leg with a valid owned
+        -- parent lives in the positive controls below.
         Left (JarUsage _) -> True
         _ -> False)
     ]
@@ -132,14 +135,30 @@ positiveControls owned = bracket
         srcPre = replicate 64 '0'
         hexA = replicate 64 'a'
         jstgFile = casedir ++ "/Main.jstg.json"
-        buildingJar = casedir ++ "/out.jar"
+        -- The assembled JAR lives in a modeled transient stage, exactly
+        -- as the real callsite places it; exports must stay outside it.
+        stagedir = casedir ++ "/stage"
+        buildingJar = stagedir ++ "/out.jar"
         priorJar = casedir ++ "/prior.jar"
         expectedReceipt = BSC.pack ("{\"schema_version\":1,\"phase\":\"assembled\",\"source_sha256\":\"" ++ srcPre
           ++ "\",\"jstg_sha256\":\"" ++ hexA ++ "\",\"jar_sha256\":\"" ++ hexA ++ "\"}\n")
     BS.writeFile jstgFile doc
+    createDirectory stagedir
     BS.writeFile buildingJar (BSC.pack "assembled-bytes")
     BS.writeFile priorJar (BSC.pack "prior-output-bytes")
     let asked = (request defaults) {jrDigestProvider = Just stubProvider}
+        unprovided = (request defaults) {jrDigestProvider = Nothing}
+    -- Missing provider with a valid owned canonical parent refuses
+    -- before any write.
+    realMissing <- exportMainJstg (unprovided {jrSaveMainJstg = Just (casedir ++ "/noprovider")}) jstgFile doc buildingJar srcPre
+    realMissingBorn <- try (BS.readFile (casedir ++ "/noprovider/Main.jstg.json")) :: IO (Either IOError BS.ByteString)
+    realMissingDirBorn <- doesDirectoryExist (casedir ++ "/noprovider")
+    -- Export inside the modeled transient stage refuses (negative),
+    -- as does the stage root itself (boundary); nothing is written.
+    inStage <- exportMainJstg (asked {jrSaveMainJstg = Just (stagedir ++ "/inner")}) jstgFile doc buildingJar srcPre
+    isStage <- exportMainJstg (asked {jrSaveMainJstg = Just stagedir}) jstgFile doc buildingJar srcPre
+    inStageBorn <- try (BS.readFile (stagedir ++ "/inner/Main.jstg.json")) :: IO (Either IOError BS.ByteString)
+    inStageDirBorn <- doesDirectoryExist (stagedir ++ "/inner")
     -- Successful exact export.
     good <- exportMainJstg (asked {jrSaveMainJstg = Just (casedir ++ "/export"), jrOutput = priorJar}) jstgFile doc buildingJar srcPre
     savedDoc <- try (BS.readFile (casedir ++ "/export/Main.jstg.json")) :: IO (Either IOError BS.ByteString)
@@ -171,7 +190,16 @@ positiveControls owned = bracket
     createSymbolicLink "/definitely/absent/dangling-target" (casedir ++ "/dangling")
     dangling <- exportMainJstg (asked {jrSaveMainJstg = Just (casedir ++ "/dangling")}) jstgFile doc buildingJar srcPre
     return
-      [ ("successful-export-exact-doc-and-receipt", good == Right ()
+      [ ("missing-provider-refused-without-writes", case (realMissing, realMissingBorn) of
+          (Left (JarUsage _), Left err) -> isDoesNotExistError err && not realMissingDirBorn
+          _ -> False)
+      , ("export-inside-stage-refused-without-writes", case (inStage, inStageBorn) of
+          (Left (JarUsage _), Left err) -> isDoesNotExistError err && not inStageDirBorn
+          _ -> False)
+      , ("export-at-stage-root-refused", case isStage of
+          Left (JarUsage _) -> True
+          _ -> False)
+      , ("successful-export-exact-doc-and-receipt", good == Right ()
           && savedDoc == Right doc
           && savedReceipt == Right expectedReceipt
           && not (BSC.pack "publish" `BS.isInfixOf` either (const BS.empty) id savedReceipt))
