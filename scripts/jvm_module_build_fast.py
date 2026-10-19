@@ -141,8 +141,13 @@ def compile_module(
         classes = scratch / "classes"
         classes.mkdir()
         sources = sorted_sources(src)
+        # Resource bound, not a speedup claim: direct launcher argv. Never via
+        # JDK_JAVAC_OPTIONS — the pinned javac rejects -J flags from that env
+        # (error: invalid flag: -J-Xmx1g); -J is launcher-handled (Option.java).
         cmd = [
             java_home_bin("javac"),
+            "-J-Xmx1g",
+            "-J-XX:ActiveProcessorCount=4",
             "--release",
             "25",
             "-Xlint:all",
@@ -157,8 +162,12 @@ def compile_module(
         if jar_name:
             jar_path = scratch / jar_name
             class_files = sorted(classes.rglob("*.class"), key=lambda p: p.as_posix())
+            # Pinned jar launcher forwards -J to its JVM (verified: bogus
+            # -J flag reaches JVM startup); same direct-argv bounding.
             jar_cmd = [
                 java_home_bin("jar"),
+                "-J-Xmx256m",
+                "-J-XX:ActiveProcessorCount=4",
                 "--create",
                 "--no-manifest",
                 "--date=2000-01-01T00:00:00Z",
