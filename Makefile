@@ -2768,6 +2768,14 @@ e2e: ## Goal 0022 suites under tests/e2e/ (builds the frontend and JARs first; r
 	@$(MAKE) --no-print-directory frontend jvm
 	@$(PYTHON) -m unittest discover -s tests/e2e -v
 
+# Maintained no-Python fresh-source pipeline leaf: the exact documented
+# unittest from test_native_no_python_pipeline.py (no second
+# pipeline/framework). Heavy: schedule as a later batch under an owned
+# lease, never concurrent with another heavy job. Qualification uses the
+# exact documented unittest, not this wrapper's existence.
+native-no-python-pipeline-check: ## No-Python fresh-source pipeline leaf (exact documented unittest; heavy, run batched under owned lease)
+	@cd tests/e2e && $(PYTHON) -B -m unittest -v test_native_no_python_pipeline.NativeNoPythonPipeline.test_fresh_source_without_python
+
 native-ghc: ## Bootstrap pinned Stable Haskell GHC (long; one heavy job)
 	@bash scripts/build_native_ghc.sh
 
