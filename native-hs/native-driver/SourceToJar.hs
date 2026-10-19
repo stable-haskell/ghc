@@ -1490,17 +1490,20 @@ checkUsage req = case checkUsageCore req of
 -- checks while the legacy entry owns the flag's refusal.
 checkUsageCore :: JarRequest -> Either String ()
 checkUsageCore req
-  | not (isAbsolute (jrSource req)) =
+  | not (isAbsPath (jrSource req)) =
       Left "source path is not absolute; refusing unbound source"
-  | not (isAbsolute (jrOutput req)) =
+  | not (isAbsPath (jrOutput req)) =
       Left "output path is not absolute; refusing unbound output"
   | jrOpt req `notElem` ["-O0", "-O1", "-O2"] =
       Left ("unknown opt level (want -O0, -O1 or -O2): " ++ jrOpt req)
   | otherwise = Right ()
   where
-    isAbsolute :: FilePath -> Bool
-    isAbsolute (c : _) = c == '/'
-    isAbsolute [] = False
+    -- Legacy leading-slash check, kept byte-identical in meaning;
+    -- renamed so it no longer shadows System.FilePath.isAbsolute
+    -- (imported for the --save-main-jstg export path) under -Werror.
+    isAbsPath :: FilePath -> Bool
+    isAbsPath (c : _) = c == '/'
+    isAbsPath [] = False
 
 -- | Source\/output identity refusal: normalized-path equality plus a
 -- file-identity alias check when the output already exists. An
