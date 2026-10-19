@@ -36,7 +36,7 @@ public final class LibcStdioCheck {
   private static Child runChild(String mode, boolean nativeAccess) throws Exception {
     String java = System.getProperty("java.home") + "/bin/java";
     String classPath = System.getProperty("java.class.path");
-    List<String> argv = new ArrayList<>(List.of(java, "-Xmx256m"));
+    List<String> argv = new ArrayList<>(List.of(java, "-Xmx256m", "-XX:ActiveProcessorCount=4"));
     if (nativeAccess) {
       argv.add("--enable-native-access=ALL-UNNAMED");
     }
