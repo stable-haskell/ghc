@@ -2,17 +2,23 @@
 package ghcjvm.compiler.plan;
 
 import ghcjvm.compiler.Admission;
+import ghcjvm.compiler.FrameBridge;
 import ghcjvm.compiler.Jstg;
+import ghcjvm.compiler.PlanBridge;
+import ghcjvm.compiler.PlanCollectionBridge;
+import ghcjvm.compiler.WorkerBridge;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Json;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Actual {@code Codegen.entryFrame} consumer coverage for the Goal29 v1.11
@@ -25,6 +31,19 @@ import java.util.Map;
  * PlanFrame111#receipt} without both-halves replay yields no frame
  * receipt (helper receipt never proves ownership), and final callee ABI
  * violations (non-FUNCTION target, non-unary lanes) refuse.
+ *
+ * <p>It further pins the corrected consumer boundary: a pair whose body
+ * and admission workers consistently name another worker still verifies
+ * yet refuses at the consumer ({@code is not the admitted caller}); a
+ * pair with only the entry admission worker renamed refuses at verify
+ * and surfaces through the consumer as {@code frame pair refused};
+ * caller REF and VOID lane shapes refuse against the supplied entry Info
+ * ({@code differs from supplied entry info}); the fresh resume block is
+ * owned by the admitted caller even when the owner cursor is stolen; and
+ * the real {@code compile} retains the frame in both binding orders
+ * (caller-first and callee-first). Lane assertions read the decoded
+ * {@code pair.entryInfo()}/{@code pair.resumeInfo()} values, never Java
+ * constants.
  *
  * <p>{@code Codegen} is package-private to {@code ghcjvm.compiler}, so
  * this check drives it through reflection; every assertion reads the
@@ -117,19 +136,66 @@ public final class PlanFrame111EntryConsumerCheck {
   private static final String GOOD = wrap(ENTRY_BODY, RESUME_BODY);
 
   private static String body(String slots, String code) {
-    return "{\"admission\":" + ADMISSION + ",\"code\":[" + code
+    return body(slots, code, WORKER, ADMISSION, METHOD);
+  }
+
+  private static String body(
+      String slots, String code, String worker, String admission, String method) {
+    return "{\"admission\":" + admission + ",\"code\":[" + code
         + "],\"descriptor\":\"" + Plan.DESCRIPTOR + "\",\"doc_sha256\":\"" + D
-        + "\",\"limits\":" + LIMITS + ",\"method\":" + METHOD
+        + "\",\"limits\":" + LIMITS + ",\"method\":" + method
         + ",\"plan_schema\":1,\"profile\":\"" + Plan.PROFILE + "\",\"regions\":[],"
         + "\"reserved\":" + RESERVED + ",\"slots\":" + slots
         + ",\"source_meta\":{},\"source_sha256\":\"" + S + "\",\"worker\":"
-        + WORKER + "}";
+        + worker + "}";
   }
 
   private static String wrap(String entry, String resume) {
     return "{\"entry\":" + entry + ",\"entry_info\":" + ENTRY_INFO
         + ",\"kind\":\"" + PlanFrame111.KIND + "\",\"resume\":" + resume
         + ",\"resume_info\":" + RESUME_INFO + "}";
+  }
+
+  /** Worker identity JSON for the given top-level name (unit main, module Main). */
+  private static String workerJson(String name) {
+    return "{\"module\":\"Main\",\"name\":\"" + name + "\",\"ns\":\"v\",\"unit\":\"main\"}";
+  }
+
+  /** Admission JSON whose worker is the given worker JSON. */
+  private static String admissionJson(String worker) {
+    return "{\"doc_sha256\":\"" + D + "\",\"gate\":\"" + PlanFrame111.GATE_V111
+        + "\",\"source_sha256\":\"" + S + "\",\"worker\":" + worker + "}";
+  }
+
+  /** Emitted-method binding JSON for the given method name. */
+  private static String methodJson(String name) {
+    return "{\"name\":\"" + name + "\",\"owner\":\"hs/main/Main\"}";
+  }
+
+  /** Callee target JSON for the given callee method name. */
+  private static String calleeJson(String methodName) {
+    return "{\"class_entry\":\"hs/main/Main.class\","
+        + "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\","
+        + "\"name\":\"callee\",\"ns\":\"v\",\"unit\":\"main\"},"
+        + "\"method\":" + methodJson(methodName) + "}";
+  }
+
+  /** Frozen entry code retargeted at the given callee method name. */
+  private static String entryCodeFor(String calleeMethod) {
+    return ENTRY_CODE.replace(CALLEE, calleeJson(calleeMethod));
+  }
+
+  /**
+   * A full pair document for the given entry method, callee method, and
+   * worker name. Both bodies share the entry method, worker, and
+   * admission, exactly as the frozen contract requires.
+   */
+  private static String pairJson(String entryMethod, String calleeMethod, String workerName) {
+    String worker = workerJson(workerName);
+    String admission = admissionJson(worker);
+    String method = methodJson(entryMethod);
+    return wrap(body(ENTRY_SLOTS, entryCodeFor(calleeMethod), worker, admission, method),
+        body(RESUME_SLOTS, RESUME_CODE, worker, admission, method));
   }
 
   private static void check(String name, boolean ok) {
@@ -146,7 +212,9 @@ public final class PlanFrame111EntryConsumerCheck {
 
   private static final Class<?> CODEGEN;
   private static final Constructor<?> CODEGEN_CTOR;
+  private static final Constructor<?> CODEGEN_CTOR7;
   private static final Method ENTRY_FRAME;
+  private static final Method COMPILE;
   private static final Method FRAME_RECEIPT;
   private static final Class<?> BLOCK_SPEC;
   private static final Constructor<?> BLOCK_SPEC_CTOR;
@@ -157,9 +225,15 @@ public final class PlanFrame111EntryConsumerCheck {
       CODEGEN_CTOR =
           CODEGEN.getDeclaredConstructor(Admission.class, Jstg.Doc.class, Map.class);
       CODEGEN_CTOR.setAccessible(true);
+      CODEGEN_CTOR7 = CODEGEN.getDeclaredConstructor(Admission.class, Jstg.Doc.class, Map.class,
+          WorkerBridge.Sub.class, PlanBridge.Selected.class,
+          PlanCollectionBridge.Selected.class, FrameBridge.Selected.class);
+      CODEGEN_CTOR7.setAccessible(true);
       ENTRY_FRAME = CODEGEN.getDeclaredMethod(
           "entryFrame", Jstg.Ident.class, Jstg.Closure.class, String.class);
       ENTRY_FRAME.setAccessible(true);
+      COMPILE = CODEGEN.getDeclaredMethod("compile");
+      COMPILE.setAccessible(true);
       FRAME_RECEIPT = CODEGEN.getDeclaredMethod("frameReceipt", byte[].class);
       FRAME_RECEIPT.setAccessible(true);
       BLOCK_SPEC = Class.forName("ghcjvm.compiler.Codegen$BlockSpec");
@@ -181,26 +255,39 @@ public final class PlanFrame111EntryConsumerCheck {
     return CODEGEN_CTOR.newInstance(new Admission(Map.of("Main", doc)), doc, Map.of());
   }
 
-  private static Jstg.Ident callerFn() {
+  /** Top-level binding identity for the given name (unit main, module Main). */
+  private static Jstg.Ident bindingIdent(String name) {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("entity", "binding");
     m.put("module", "Main");
-    m.put("name", "caller");
+    m.put("name", name);
     m.put("ns", "v");
     m.put("unit", "main");
-    return new Jstg.Ident(Json.render(m), "binding", "main", "Main", "v", "caller", null, -1);
+    return new Jstg.Ident(Json.render(m), "binding", "main", "Main", "v", name, null, -1);
+  }
+
+  private static Jstg.Ident callerFn() {
+    return bindingIdent("caller");
+  }
+
+  private static Jstg.Closure closureOfReps(Jstg.Rep... reps) {
+    List<Jstg.Binder> args = new ArrayList<>();
+    for (int i = 0; i < reps.length; i++) {
+      Jstg.Ident v = new Jstg.Ident("x" + i, "binding", "main", null, "v", "x" + i, null, -1);
+      args.add(new Jstg.Binder(v, List.of(reps[i]), false));
+    }
+    Jstg.Expr body = new Jstg.LitE(
+        new Jstg.Lit("number", "int", "0", null, new byte[0], List.of(), null, null));
+    return new Jstg.Closure("reentrant", "none", List.of(), args, body,
+        List.of(Jstg.Rep.INT), false);
   }
 
   private static Jstg.Closure closure(int formals) {
-    List<Jstg.Binder> args = new ArrayList<>();
+    Jstg.Rep[] reps = new Jstg.Rep[formals];
     for (int i = 0; i < formals; i++) {
-      Jstg.Ident v = new Jstg.Ident("x" + i, "binding", "main", null, "v", "x" + i, null, -1);
-      args.add(new Jstg.Binder(v, List.of(Jstg.Rep.INT), false));
+      reps[i] = Jstg.Rep.INT;
     }
-    Jstg.Expr body = new Jstg.LitE(
-        new Jstg.Lit("int", "Int", "0", null, new byte[0], List.of(), null, null));
-    return new Jstg.Closure("reentrant", "none", List.of(), args, body,
-        List.of(Jstg.Rep.INT), false);
+    return closureOfReps(reps);
   }
 
   /** Renders the plan-hashed callee key exactly the way the consumer does. */
@@ -295,6 +382,12 @@ public final class PlanFrame111EntryConsumerCheck {
         && getBlockInt(spec, "refSlots") == info.savedRefs();
   }
 
+  /** The parameterized builders reproduce the frozen GOOD pair byte-for-byte. */
+  private static void buildersReproduceFrozenPair() {
+    check("parameterized builder reproduces the frozen GOOD pair",
+        pairJson("b7", "b9", "caller").equals(GOOD));
+  }
+
   /**
    * The consumer accepts the valid pair and applies the provided
    * Haskell-owned Infos: the caller block takes the entry Info, the
@@ -315,7 +408,7 @@ public final class PlanFrame111EntryConsumerCheck {
     check("consumer retains the provided pair", pair.equals(fieldOf(cg, "usedFrame")));
     Object callerSpec = blocksOf(cg).get(7);
     check("consumer applies the provided entry Info to the caller block",
-        lanesMatch(callerSpec, PlanFrame111.ENTRY_INFO));
+        lanesMatch(callerSpec, pair.entryInfo()));
     List<Object> blocks = blocksOf(cg);
     Object resumeSpec = null;
     for (Object spec : blocks) {
@@ -330,7 +423,7 @@ public final class PlanFrame111EntryConsumerCheck {
     check("consumer mints exactly one fresh resume block", resumeSpec != null);
     if (resumeSpec != null) {
       check("consumer applies the provided resume Info to the resume block",
-          lanesMatch(resumeSpec, PlanFrame111.RESUME_INFO));
+          lanesMatch(resumeSpec, pair.resumeInfo()));
       Object resumeLabel = fieldOf(cg, "usedFrameResumeLabel");
       Field labelF = BLOCK_SPEC.getDeclaredField("label");
       labelF.setAccessible(true);
@@ -367,13 +460,176 @@ public final class PlanFrame111EntryConsumerCheck {
 
     Object oneFormal = stagedCodegen(fn, key, Abi.FUNCTION, 1, 1, 0);
     String refusedFormals = entryFrameRefusal(oneFormal, fn, closure(1), GOOD);
-    check("consumer refuses a caller without exactly two formals",
-        refusedFormals != null && refusedFormals.contains("needs exactly two formals"));
+    check("consumer refuses a caller whose ABI differs from the entry info",
+        refusedFormals != null
+            && refusedFormals.contains("differs from supplied entry info"));
+  }
+
+  /**
+   * A pair whose entry/resume body workers AND admission workers are
+   * consistently renamed still verifies, yet the consumer refuses it:
+   * the entry worker is not the admitted caller binding.
+   */
+  private static void consumerRefusesWrongWorker() throws Exception {
+    String worker = workerJson("intruder");
+    String admission = admissionJson(worker);
+    String json = wrap(body(ENTRY_SLOTS, ENTRY_CODE, worker, admission, METHOD),
+        body(RESUME_SLOTS, RESUME_CODE, worker, admission, METHOD));
+    PlanFrame111.FramePair renamed = PlanFrame111.decode(json);
+    PlanFrame111.verify(renamed);
+    check("renamed-worker pair still verifies", true);
+    String key = calleeKey(PlanFrame111.entryTarget(renamed));
+    Jstg.Ident fn = callerFn();
+    Object cg = stagedCodegen(fn, key, Abi.FUNCTION, 1, 1, 0);
+    String refusal = entryFrameRefusal(cg, fn, closure(2), json);
+    check("consumer refuses a worker that is not the admitted caller",
+        refusal != null && refusal.contains("is not the admitted caller"));
+  }
+
+  /**
+   * Renaming only the entry admission worker (the body worker stays the
+   * caller) breaks the joint admission: verify refuses, and the
+   * consumer surfaces the refusal as a refused frame pair. The valid
+   * pair still accepts as a control.
+   */
+  private static void consumerRefusesJointAdmissionMutation() throws Exception {
+    String mutatedEntry =
+        body(ENTRY_SLOTS, ENTRY_CODE, WORKER, admissionJson(workerJson("intruder")), METHOD);
+    String json = wrap(mutatedEntry, RESUME_BODY);
+    boolean verifyRefuses;
+    try {
+      PlanFrame111.verify(PlanFrame111.decode(json));
+      verifyRefuses = false;
+    } catch (PlanRefused expected) {
+      verifyRefuses = true;
+    }
+    check("joint admission mutation refuses at verify", verifyRefuses);
+    PlanFrame111.FramePair good = PlanFrame111.decode(GOOD);
+    String key = calleeKey(PlanFrame111.entryTarget(good));
+    Jstg.Ident fn = callerFn();
+    Object cg = stagedCodegen(fn, key, Abi.FUNCTION, 1, 1, 0);
+    String refusal = entryFrameRefusal(cg, fn, closure(2), json);
+    check("consumer reports the refused frame pair",
+        refusal != null && refusal.contains("frame pair refused"));
+    Object control = stagedCodegen(fn, key, Abi.FUNCTION, 1, 1, 0);
+    check("control: the valid pair still accepts",
+        entryFrameRefusal(control, fn, closure(2), GOOD) == null);
+  }
+
+  /**
+   * Caller lane shapes that are not W2/R0 refuse against the supplied
+   * entry Info: a LIFTED second formal reads W1/R1, and a VOID second
+   * formal reads W1/R0. Both name the supplied entry info.
+   */
+  private static void consumerRefusesCallerAbi() throws Exception {
+    PlanFrame111.FramePair pair = PlanFrame111.decode(GOOD);
+    String key = calleeKey(PlanFrame111.entryTarget(pair));
+    Jstg.Ident fn = callerFn();
+
+    Object refCg = stagedCodegen(fn, key, Abi.FUNCTION, 1, 1, 0);
+    String refRefusal = entryFrameRefusal(refCg, fn,
+        closureOfReps(Jstg.Rep.INT, Jstg.Rep.LIFTED), GOOD);
+    check("consumer refuses a REF caller lane",
+        refRefusal != null && refRefusal.contains("differs from supplied entry info"));
+
+    Object voidCg = stagedCodegen(fn, key, Abi.FUNCTION, 1, 1, 0);
+    String voidRefusal = entryFrameRefusal(voidCg, fn,
+        closureOfReps(Jstg.Rep.INT, Jstg.Rep.VOID), GOOD);
+    check("consumer refuses a VOID caller lane",
+        voidRefusal != null && voidRefusal.contains("differs from supplied entry info"));
+  }
+
+  /**
+   * The fresh resume block is owned by the admitted caller even when
+   * the mutable owner cursor was stolen by another binding first.
+   */
+  private static void consumerOwnsResumeByCaller() throws Exception {
+    PlanFrame111.FramePair pair = PlanFrame111.decode(GOOD);
+    String key = calleeKey(PlanFrame111.entryTarget(pair));
+    Jstg.Ident fn = callerFn();
+    Object cg = stagedCodegen(fn, key, Abi.FUNCTION, 1, 1, 0);
+    Field ownerCursor = CODEGEN.getDeclaredField("owner");
+    ownerCursor.setAccessible(true);
+    ownerCursor.set(cg, bindingIdent("intruder"));
+    String refusal = entryFrameRefusal(cg, fn, closure(2), GOOD);
+    check("consumer accepts despite a stolen owner cursor", refusal == null);
+    if (refusal != null) {
+      return;
+    }
+    Object resumeSpec = null;
+    int resumeCount = 0;
+    for (Object spec : blocksOf(cg)) {
+      if (getBlockInt(spec, "kind") == Abi.RETURN_POINT) {
+        resumeCount++;
+        resumeSpec = spec;
+      }
+    }
+    check("exactly one resume block minted under a stolen owner",
+        resumeCount == 1 && resumeSpec != null);
+    if (resumeSpec == null) {
+      return;
+    }
+    Field blockOwner = BLOCK_SPEC.getDeclaredField("owner");
+    blockOwner.setAccessible(true);
+    check("resume block is owned by the admitted caller",
+        fn.equals(blockOwner.get(resumeSpec)));
+  }
+
+  /**
+   * Drives the real {@code compile} on a hand-built document holding a
+   * two-word caller and a unary callee in the given binding order.
+   * Entry labels allocate in binding order, so the pair names the
+   * caller label for the entry method and the callee label for the
+   * callee target. Both orders must emit bytes and retain the frame.
+   */
+  private static void compileOrderRetainsFrame(
+      List<String> order, String callerMethod, String calleeMethod) throws Exception {
+    Jstg.Ident callerId = bindingIdent("caller");
+    Jstg.Ident calleeId = bindingIdent("callee");
+    List<Jstg.Bind> binds = new ArrayList<>();
+    for (String name : order) {
+      if (name.equals("caller")) {
+        binds.add(new Jstg.Bind(new Jstg.Binder(callerId, List.of(), false), closure(2)));
+      } else {
+        binds.add(new Jstg.Bind(new Jstg.Binder(calleeId, List.of(), false), closure(1)));
+      }
+    }
+    Jstg.Doc doc = new Jstg.Doc("main", "Main", List.of(),
+        List.of(new Jstg.BindGroup(false, binds)),
+        Map.of(), Map.of(), Map.of(), new Jstg.Interface("0", Map.of()));
+    Map<String, Admission.Verdict> verdicts = Map.of(
+        callerId.key(), new Admission.Verdict(callerId, null, Set.of()),
+        calleeId.key(), new Admission.Verdict(calleeId, null, Set.of()));
+    String json = pairJson(callerMethod, calleeMethod, "caller");
+    PlanFrame111.FramePair pair = PlanFrame111.decode(json);
+    PlanFrame111.verify(pair);
+    byte[] frameBytes = json.getBytes(StandardCharsets.UTF_8);
+    FrameBridge.Selected frameSel = new FrameBridge.Selected(pair, pair.entry().worker(),
+        frameBytes, pair.entry().docSha256(), pair.entry().sourceSha256(), new byte[] {9});
+    Object cg = CODEGEN_CTOR7.newInstance(new Admission(Map.of("Main", doc)), doc, verdicts,
+        null, null, null, frameSel);
+    String tag = order.get(0) + "-first";
+    byte[] bytes;
+    try {
+      bytes = (byte[]) COMPILE.invoke(cg);
+    } catch (InvocationTargetException e) {
+      throw new AssertionError("compile (" + tag + ") threw: " + e.getCause());
+    }
+    check("compile (" + tag + ") emits non-empty bytes", bytes != null && bytes.length > 0);
+    check("compile (" + tag + ") retains the frame pair",
+        pair.equals(fieldOf(cg, "usedFrame")));
   }
 
   public static void main(String[] args) throws Exception {
+    buildersReproduceFrozenPair();
     consumerUsesProvidedInfos();
     consumerRefusesCalleeAbi();
+    consumerRefusesWrongWorker();
+    consumerRefusesJointAdmissionMutation();
+    consumerRefusesCallerAbi();
+    consumerOwnsResumeByCaller();
+    compileOrderRetainsFrame(List.of("caller", "callee"), "b0", "b1");
+    compileOrderRetainsFrame(List.of("callee", "caller"), "b1", "b0");
 
     System.out.println("checks=" + checks + " failures=" + failures);
     if (failures != 0) {
