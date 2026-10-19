@@ -320,7 +320,7 @@ public final class MetadataArchive {
    * Exact UTF-8 byte length of the canonical rendering of the JSON string
    * whose valid-UTF-8 raw bytes are {@code raw}, without decoding or
    * rendering: every byte travels (1), except {@code "} and {@code \} (2
-   * each) and C0 controls (6 each for the {@code \u00XX} escape). Multibyte
+   * each) and C0 controls (6 ASCII characters each). Multibyte
    * sequences pass through byte-identical because canonical payloads are
    * valid UTF-8 and the renderer emits non-ASCII units raw. Lets the
    * 64 MiB export-document cap fire before the document is collected.
