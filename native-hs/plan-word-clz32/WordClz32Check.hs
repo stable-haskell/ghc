@@ -45,6 +45,13 @@ accepted doc inspect = case project doc of
   Left _ -> False
 roundTrip :: Plan -> Bool
 roundTrip plan = (parseJson (encodePlan plan) >>= decodePlan) == Right plan
+omittedDoneSlotRefused :: Bool
+omittedDoneSlotRefused = case project document of
+  Right plan -> isLeft (validatePlan (plan {pCode = map omitSlotSix (pCode plan)}))
+  Left _ -> False
+  where
+    omitSlotSix (OLabel "done" _) = OLabel "done" [0,1,2,4]
+    omitSlotSix op = op
 
 mapRhs :: (AstRhs -> AstRhs) -> AstDoc -> AstDoc
 mapRhs change doc = doc {astItems = map item (astItems doc)}
@@ -130,6 +137,8 @@ checks =
         && length [() | OLabel _ _ <- pCode p] == 4 && peakWords (pCode p) == Just 5
         && pSlots p == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
         && pReserved p == exactReserved))
+  ,("validator rejects done label that omits initialized slot 6",
+      omittedDoneSlotRefused)
   ,("v1.4 admission, worker, method, and hashes",
       accepted document (\p -> pWorker p == WorkerIdent "main" "Main" "rawClz32" "v"
         && pMethod p == MethodRef "hs/main/Main" "b7" && pDocHash p == docHash
