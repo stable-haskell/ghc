@@ -120,8 +120,8 @@ checks =
   , ("Double equality-case typed route admits exact Double# source", routed wantedED methodED (fixture "rawDoubleEqCase" "double" "==##"))
   , ("raw classifier does not admit a new ad hoc case", outside
       (classifyWorker wantedF methodF docHash sourceHash (fixture "rawFloatLtCase" "float" "ltFloat#")))
-  , ("wrong operator remains outside", case readAstDoc (fixture "rawFloatLtCase" "float" "leFloat#") of
-      Right ast -> outside (classifyWorkerDoc wantedF methodF docHash sourceHash ast (fixture "rawFloatLtCase" "float" "leFloat#"))
+  , ("unsupported operator remains outside", case readAstDoc (fixture "rawFloatLtCase" "float" "unsupportedFloatCompare#") of
+      Right ast -> outside (classifyWorkerDoc wantedF methodF docHash sourceHash ast (fixture "rawFloatLtCase" "float" "unsupportedFloatCompare#"))
       Left _ -> False)
   ]
 
