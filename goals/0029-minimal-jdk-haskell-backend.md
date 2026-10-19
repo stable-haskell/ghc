@@ -1299,6 +1299,27 @@ required post-change measurement (old 35.127556s vs new
 phases unknown); no causal/startup/warming claim from the
 default wall. Root owns the heavy turn.
 
+Post-change measurement RESULT — PASS Root99889 (same
+651/82c/e936): fresh compile with 13/13 COMPLETE phases and
+empty issues to the SAME JAR SHA + f905 source, exact copied
+Hello 11B/emptyerr/exit0. Profile 7611cf9a: resource-digests
+1.093420s (old ab838 35.127556s), emission 22.624718s,
+assembly 12.222677s, frontend 0.410264s, full-validation
+0.012518s, others <0.16s. Whole 51.782475458s, peak
+1279787008B, no STOP; terminal decf992b CLEAN 05:23:01Z (30
+IDs / 14 groups absent, 3678 inputs stable, queries closed).
+Supportive phase reduction for the batching hypothesis —
+SINGLE before/after with host warming and other phases
+changed, so NO causal/settled-state/startup-speedup claim and
+no default-wall-equals-profile claim. Integrity/security
+checks intact; no further optimization from counts. Java
+--trace-phases exists for finer emission instrumentation
+later; no source churn now. Changed/args group ACTIVE
+Root26179 (admitted 05:28:12Z, 390 group/600 incl 90,
+CPU60/300/query5, 2 tests + 3 compiles + 3 launches,
+fail-fast; frozen oracle is 13B `Hello Again!\n`, not 12B —
+correction recorded here, original metadata preserved).
+
 ONE named current-source assembled strict cohort (for Root
 preparation AFTER the source fixes below; do NOT execute from
 this record): strict GHC0 `native-jar-build` of the current

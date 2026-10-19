@@ -433,7 +433,7 @@ stale historical `42bc` provenance (retained while actual
 `3d67` is authoritative; maintenance backlog, not a blocker).
 
 | Obligation | Carries (exact inputs) | Still missing |
-| Fresh Hello via installed CLI | — | UNRUN (fixtures only) |
+| Fresh Hello via installed CLI | source 651 / native 82c / prefix e936: default f905 compile + copied-only Java25 `-jar`, exact 11B `Hello JVM!\n` LF, empty err, exit 0 (terminal 8fdf23ac); --timings recompile to same JAR SHA + exact Hello (terminal decf992b) | args/signals/exceptions/exit still owed |
 | 4/4 basenames, 36 checks | CLI `170dac1e` + fixtures | — |
 | Default-out, -o, spaces | outcomes default + `-o` | post-fix spaced requal |
 | `--help`, `--version`, `-O` | `--version` at install | `--help`, CLI `-O` legs |
@@ -706,8 +706,25 @@ nix develop -c make native-installed-hello-check
 ```
 
 Missing inputs refuse with exit 2 before any child runs; the selectors
-mark an already admitted run and do not establish admission. This single
-leg is still UNRUN; Goal0028's CURRENT roster records its status.
+mark an already admitted run and do not establish admission. This leg
+now PASSES on source 651 / native CLI 82c / prefix e936 (default
+compile, terminal 8fdf23ac; --timings comparison terminal decf992b
+with resource-digests 1.09s vs old 35.13s — single before/after,
+no settled-state claim). `native-installed-hello-check` stays the
+user-facing evidence; normal installed use is still `compiler
+Main.hs` + `java -jar`, with no test-environment knowledge.
+The native `--timings` flag is default-off measurement tooling.
+Three maintained follow-on groups use the same caller admission:
+`native-installed-cli-recompile-args-check` (changed greeting,
+program args), `native-installed-cli-paths-modules-check` (local
+import, -o/spaces, default output),
+`native-installed-cli-atomicity-check` (failed-build atomicity) —
+test tooling only, run by the admitted controller. Changed-source
+freshness, args, official cgrun003, signals, and wakeup legs beyond
+these remain pending; Goal0028's CURRENT roster records status.
+Full fresh-Nix setup (`prepare-demo`/`install-native-command`
+route) is the existing documented setup but is NOT qualified by
+this candidate-prefix copy; full-setup verification stays pending.
 
 The captured `Int#` local-join slice uses one original 24-pair source
 with a jumped-to same-method join. Its focused build targets are
