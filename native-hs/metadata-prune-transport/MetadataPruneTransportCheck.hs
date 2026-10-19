@@ -1,0 +1,322 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Focused pure controls for the private metadata transport contract.
+module Main (main) where
+
+import Control.Exception (IOException, catch, finally, try)
+import Control.Monad (unless)
+import qualified Data.ByteString as BS
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as Encoding
+import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
+import MetadataPruneMain (outputAbsent, publishStagedNoReplace)
+import MetadataPruneTransport
+import System.Directory (doesFileExist, getTemporaryDirectory, removeFile)
+import System.FilePath ((</>))
+import System.IO (hClose, openBinaryTempFile)
+import System.Posix.Files (createSymbolicLink)
+
+main :: IO ()
+main = do
+  positiveAndOpaqueRows
+  orderedCoverage
+  malformedRefusals
+  exactSizeBoundaries
+  canonicalCounts
+  noClobberPublication
+  putStrLn "MetadataPruneTransportCheck: focused pure checks passed"
+
+assert :: String -> Bool -> IO ()
+assert label condition = unless condition (ioError (userError label))
+
+positiveAndOpaqueRows :: IO ()
+positiveAndOpaqueRows = do
+  plan <- accepted (validExport defaultEntry [("hs/main/Main.link.json", renderCanonical mainLink)])
+  let fields = objectFields plan
+  assert "plan has exact V1 object keys"
+    (keys fields == ["counts", "format", "links", "program_sha256", "version"])
+  assert "plan discriminator/version/hash are exact"
+    (lookup "format" fields == Just (JStr "ghc-jvm-metadata-prune-plan")
+      && lookup "version" fields == Just (JNum 1)
+      && lookup "program_sha256" fields == Just (JStr programSha))
+  link <- case lookup "links" fields of
+    Just (JArr [item]) -> pure (objectFields item)
+    _ -> ioError (userError "plan must retain one ordered link")
+  assert "link path preserved" (lookup "path" link == Just (JStr "hs/main/Main.link.json"))
+  metadataText <- case lookup "metadata" link of
+    Just (JStr value) -> pure value
+    _ -> ioError (userError "filtered metadata must remain a string")
+  filtered <- parsed metadataText
+  let filteredFields = objectFields filtered
+  assert "unknown opaque link field survives"
+    (lookup "future_opaque" filteredFields == lookup "future_opaque" (objectFields mainLink))
+  assert "only reachable binding remains"
+    (lookup "bindings" filteredFields == Just (JArr [rootBinding]))
+  assert "reachable and unkeyable static rows retain original values/order"
+    (lookup "static_defs" filteredFields == Just (JArr [rootStatic, unkeyableStatic, nonObjectStatic]))
+  counts <- case lookup "counts" fields of
+    Just value -> pure (objectFields value)
+    _ -> ioError (userError "plan counts object is missing")
+  assert "counts have exact V1 keys"
+    (keys counts == ["kept_bindings", "kept_static_defs", "modules", "original_bindings", "original_static_defs"])
+  assert "mechanical count strings match filtered rows"
+    (lookup "modules" counts == Just (JStr "1")
+      && lookup "original_bindings" counts == Just (JStr "2")
+      && lookup "kept_bindings" counts == Just (JStr "1")
+      && lookup "original_static_defs" counts == Just (JStr "4")
+      && lookup "kept_static_defs" counts == Just (JStr "3"))
+  assert "plan counts use canonical decimal strings"
+    (all canonicalDecimal (map snd counts))
+
+orderedCoverage :: IO ()
+orderedCoverage = do
+  let unusedPath = "hs/z/Unused.link.json"
+      mainPath = "hs/a/Main.link.json"
+      links = [(unusedPath, renderCanonical unusedLink), (mainPath, renderCanonical mainLink)]
+  plan <- accepted (validExport defaultEntry links)
+  case lookup "links" (objectFields plan) of
+    Just (JArr [first, second]) -> do
+      assert "link document order is preserved"
+        (lookup "path" (objectFields first) == Just (JStr unusedPath)
+          && lookup "path" (objectFields second) == Just (JStr mainPath))
+    _ -> ioError (userError "plan changed link coverage/order")
+
+malformedRefusals :: IO ()
+malformedRefusals = do
+  let good = validExport defaultEntry [("hs/main/Main.link.json", renderCanonical mainLink)]
+      raw = encode good
+      duplicateKey = replaceOnce "\"version\":1}" "\"version\":1,\"version\":1}" (decodeUtf8 raw)
+      unknownKey = JObj ([("unexpected", JNum 0)] ++ objectFields good)
+      boolVersion = replaceOnce "\"version\":1}" "\"version\":true}" (decodeUtf8 raw)
+      badUtf8 = BS.snoc raw 255
+      truncated = BS.init raw
+      duplicatePath = validExport defaultEntry
+        [("hs/main/Main.link.json", renderCanonical mainLink),
+         ("hs/main/Main.link.json", renderCanonical unusedLink)]
+      unsafePath = validExport defaultEntry
+        [("hs/main/../Main.link.json", renderCanonical mainLink)]
+      badInner = validExport defaultEntry [("hs/main/Main.link.json", " " ++ renderCanonical mainLink)]
+      schemaTrue = validExport (entryValue (JBool True))
+        [("hs/main/Main.link.json", renderCanonical mainLink)]
+  refused "unknown wrapper key" (planMetadataTransport (encode unknownKey))
+  assert "duplicate wrapper key is rejected" (isLeft (planMetadataTransport (encodeRaw duplicateKey)))
+  assert "boolean wrapper version is rejected" (isLeft (planMetadataTransport (encodeRaw boolVersion)))
+  refused "invalid UTF-8" (planMetadataTransport badUtf8)
+  assert "truncated canonical wrapper is rejected" (isLeft (planMetadataTransport truncated))
+  refused "duplicate path" (planMetadataTransport (encode duplicatePath))
+  refused "unsafe path" (planMetadataTransport (encode unsafePath))
+  refused "non-canonical inner link" (planMetadataTransport (encode badInner))
+  refused "entry schema true boundary" (planMetadataTransport (encode schemaTrue))
+  assert "non-canonical outer whitespace is rejected"
+    (isLeft (planMetadataTransport (BS.cons 32 raw)))
+  where
+    refused label result = assert label (isLeft result)
+
+exactSizeBoundaries :: IO ()
+exactSizeBoundaries = do
+  assert "transport file exact cap is accepted"
+    (validateTransportFileSize transportFileCap == Right ())
+  assert "transport file cap plus one is refused"
+    (isLeft (validateTransportFileSize (transportFileCap + 1)))
+  assert "decoded documents exactly fill aggregate cap"
+    (validateDecodedDocumentSizes [decodedDocumentCap, decodedDocumentCap] == Right ())
+  assert "decoded document cap plus one is refused"
+    (isLeft (validateDecodedDocumentSizes [decodedDocumentCap + 1]))
+  assert "aggregate decoded cap plus one is refused without machine overflow"
+    (isLeft (validateDecodedDocumentSizes [decodedDocumentCap, decodedDocumentCap, 1]))
+  assert "4096 links are admitted"
+    (validateLinkDocumentCount linkDocumentCap == Right ())
+  assert "4097 links are refused"
+    (isLeft (validateLinkDocumentCount (linkDocumentCap + 1)))
+
+canonicalCounts :: IO ()
+canonicalCounts = do
+  assert "maximum u64 count remains a canonical decimal string"
+    (renderU64Count 18446744073709551615 == Right "18446744073709551615")
+  assert "u64 overflow is refused" (isLeft (renderU64Count 18446744073709551616))
+  assert "negative count is refused" (isLeft (renderU64Count (-1)))
+
+noClobberPublication :: IO ()
+noClobberPublication = do
+  directory <- getTemporaryDirectory
+  staged <- makeStage directory "planned bytes"
+  let winner = staged ++ ".winner"
+      dangling = staged ++ ".dangling"
+      missingParentTarget = (winner ++ ".missing") </> "output"
+      freshDestination = staged ++ ".fresh"
+      cleanup = mapM_ removeIfPresent [staged, winner, dangling, freshDestination]
+  (do
+      freshStage <- makeStage directory "complete plan"
+      publishStagedNoReplace freshStage freshDestination
+      assert "fresh hard-link publication preserves complete bytes"
+        =<< ((== encodeText "complete plan") <$> BS.readFile freshDestination)
+
+      -- The final path appears after the staging bytes are ready. Atomic
+      -- hard-link publication must refuse and preserve the other writer.
+      BS.writeFile winner (encodeText "other writer")
+      raced <- try (publishStagedNoReplace staged winner) :: IO (Either IOException ())
+      assert "destination created after staging refuses publication" (isLeft raced)
+      assert "race winner bytes are unchanged" =<< ((== encodeText "other writer") <$> BS.readFile winner)
+      stageRemains <- doesExist staged
+      assert "staging file is removed after collision" (not stageRemains)
+      existingOutput <- outputAbsent winner
+      assert "ordinary existing output is refused" (isLeft existingOutput)
+
+      danglingStage <- makeStage directory "dangling test"
+      createSymbolicLink "missing-target" dangling
+      danglingResult <- try (publishStagedNoReplace danglingStage dangling)
+        :: IO (Either IOException ())
+      assert "dangling symlink collision refuses publication" (isLeft danglingResult)
+      danglingOutput <- outputAbsent dangling
+      assert "dangling symlink itself is refused by precheck" (isLeft danglingOutput)
+      danglingStageRemains <- doesExist danglingStage
+      assert "staging file is removed after symlink collision" (not danglingStageRemains)
+      removeIfPresent danglingStage
+
+      failedStage <- makeStage directory "failure cleanup"
+      failed <- try (publishStagedNoReplace failedStage missingParentTarget)
+        :: IO (Either IOException ())
+      assert "unpublishable destination fails" (isLeft failed)
+      failedStageRemains <- doesExist failedStage
+      assert "staging file is removed after publication failure" (not failedStageRemains)
+      removeIfPresent failedStage)
+    `finally` cleanup
+  where
+    makeStage directory contents = do
+      (path, handle) <- openBinaryTempFile directory "metadata-transport-stage-"
+      BS.hPut handle (encodeText contents)
+      hClose handle
+      pure path
+    removeIfPresent path = removeFile path `catch` (\(_ :: IOException) -> pure ())
+    doesExist = doesFileExist
+
+canonicalDecimal :: JVal -> Bool
+canonicalDecimal (JStr value) =
+  not (null value) && all (\c -> c >= '0' && c <= '9') value
+    && (value == "0" || head value /= '0')
+canonicalDecimal _ = False
+
+accepted :: BS.ByteString -> IO JVal
+accepted bytes = case planMetadataTransport bytes of
+  Left why -> ioError (userError ("valid export refused: " ++ why))
+  Right planBytes -> case Encoding.decodeUtf8' planBytes of
+    Left why -> ioError (userError ("plan is not UTF-8: " ++ show why))
+    Right planText -> case parseCanonical (Text.unpack planText) of
+      Left why -> ioError (userError ("plan is not canonical: " ++ why))
+      Right value -> do
+        assert "plan canonical round trip is byte-exact"
+          (encode value == planBytes && renderCanonical value == Text.unpack planText)
+        pure value
+
+parsed :: String -> IO JVal
+parsed text = case parseCanonical text of
+  Left why -> ioError (userError ("invalid canonical JSON: " ++ why))
+  Right value -> pure value
+
+isLeft :: Either a b -> Bool
+isLeft (Left _) = True
+isLeft _ = False
+
+objectFields :: JVal -> [(String, JVal)]
+objectFields (JObj fields) = fields
+objectFields _ = []
+
+keys :: [(String, JVal)] -> [String]
+keys = map fst
+
+encode :: JVal -> BS.ByteString
+encode = encodeText . renderCanonical
+
+encodeRaw :: String -> BS.ByteString
+encodeRaw = encodeText
+
+encodeText :: String -> BS.ByteString
+encodeText = Encoding.encodeUtf8 . Text.pack
+
+decodeUtf8 :: BS.ByteString -> String
+decodeUtf8 bytes = case Encoding.decodeUtf8' bytes of
+  Left why -> error (show why)
+  Right text -> Text.unpack text
+
+replaceOnce :: String -> String -> String -> String
+replaceOnce needle replacement source = case breakOn needle source of
+  Nothing -> error ("test mutation target missing: " ++ needle)
+  Just (before, after) -> before ++ replacement ++ after
+  where
+    breakOn _ [] = Nothing
+    breakOn patternText input
+      | patternText `isPrefixOf` input = Just ([], drop (length patternText) input)
+      | otherwise = do
+          (before, after) <- breakOn patternText (tail input)
+          pure (head input : before, after)
+    isPrefixOf [] _ = True
+    isPrefixOf _ [] = False
+    isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
+
+programSha :: String
+programSha = replicate 64 'a'
+
+validExport :: JVal -> [(String, String)] -> JVal
+validExport entry links = JObj
+  [ ("entry", JStr (renderCanonical entry))
+  , ("format", JStr "ghc-jvm-metadata-prune-export")
+  , ("links", JArr (map link links))
+  , ("program_sha256", JStr programSha)
+  , ("version", JNum 1)
+  ]
+  where
+    link (path, metadata) = JObj [("metadata", JStr metadata), ("path", JStr path)]
+
+defaultEntry :: JVal
+defaultEntry = entryValue (JNum 1)
+
+entryValue :: JVal -> JVal
+entryValue schema = JObj
+  [ ("declaring_module", JStr "Main")
+  , ("entry", rootId)
+  , ("io", JBool True)
+  , ("schema", schema)
+  ]
+
+rootId, deadId :: JVal
+rootId = JObj
+  [ ("entity", JStr "binding"), ("module", JStr ":Main")
+  , ("name", JStr "main"), ("ns", JStr "v"), ("unit", JStr "main")
+  ]
+deadId = JObj
+  [ ("entity", JStr "binding"), ("module", JStr "Main")
+  , ("name", JStr "unused"), ("ns", JStr "v"), ("unit", JStr "main")
+  ]
+
+rootBinding, deadBinding :: JVal
+rootBinding = JObj
+  [ ("id", rootId), ("kind", JStr "static"), ("refs", JArr []) ]
+deadBinding = JObj
+  [ ("id", deadId), ("kind", JStr "function"), ("refs", JArr []) ]
+
+rootStatic, unkeyableStatic, nonObjectStatic :: JVal
+rootStatic = JObj [("args", JArr []), ("id", rootId), ("opaque", JStr "keep")]
+unkeyableStatic = JObj [("opaque_future", JBool True)]
+nonObjectStatic = JStr "opaque static row"
+
+mainLink, unusedLink :: JVal
+mainLink = JObj
+  [ ("bindings", JArr [rootBinding, deadBinding])
+  , ("constructors", JArr [])
+  , ("format", JStr "ghc-jvm-link")
+  , ("future_opaque", JObj [("z", JBool True)])
+  , ("module", JStr "Main")
+  , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+  , ("static_defs", JArr [rootStatic, deadStatic, unkeyableStatic, nonObjectStatic])
+  , ("version", JNum 2)
+  ]
+  where
+    deadStatic = JObj [("args", JArr []), ("id", deadId)]
+unusedLink = JObj
+  [ ("bindings", JArr [])
+  , ("constructors", JArr [])
+  , ("format", JStr "ghc-jvm-link")
+  , ("module", JStr "Unused")
+  , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+  , ("version", JNum 2)
+  ]
