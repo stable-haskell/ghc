@@ -2716,6 +2716,22 @@ native-fp-convert-pipeline-check: ## Run the original Float<->Double conversion 
 	  { echo "native-fp-convert-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_fp_convert_pipeline.py NativeFpConvertPipeline.test_FloatToDouble NativeFpConvertPipeline.test_DoubleToFloat -v
 
+.PHONY: native-fp-sqrt-pipeline-check
+native-fp-sqrt-pipeline-check: ## Run the original Float/Double sqrt Haskell/native/copied-JAR regression inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-fp-sqrt-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_fp_sqrt_pipeline.py NativeFpSqrtPipeline.test_Double NativeFpSqrtPipeline.test_Float -v
+
+.PHONY: native-word-clz16-pipeline-check
+native-word-clz16-pipeline-check: ## Run the original Word16 clz Haskell/native/copied-JAR regression inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-word-clz16-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_clz16_pipeline.py NativeWordClz16Pipeline.test_Word16 -v
+
 .PHONY: native-word-join-check-build native-word-join-route-check-build
 .NOTPARALLEL: native-word-join-check-build native-word-join-route-check-build
 native-word-join-check-build: ## Strict captured Word local-join source/model/refusal checks (no fixture or JVM execution)
