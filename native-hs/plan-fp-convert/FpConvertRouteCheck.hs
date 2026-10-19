@@ -35,8 +35,8 @@ var i=JObj [("var",i)]
 operation :: String -> String -> [JVal] -> JVal
 operation name rep args=JObj [("e",JStr "op"),("op",JObj [("k",JStr "primop"),("name",JStr name)])
   ,("args",JArr args),("result_reps",JArr [JStr rep])]
-closure :: String -> String -> String -> String -> [JVal] -> [JVal] -> JVal -> JVal
-closure update ccs formalRep resultRep free args expression=JObj [("kind",JStr "closure"),("update",JStr update),("ccs",JStr ccs)
+closure :: String -> String -> String -> [JVal] -> [JVal] -> JVal -> JVal
+closure update ccs resultRep free args expression=JObj [("kind",JStr "closure"),("update",JStr update),("ccs",JStr ccs)
   ,("free",JArr free),("args",JArr args),("type_reps",JArr [JStr resultRep]),("body",expression)]
 widenBody, narrowBody :: JVal
 widenBody=operation "float2Double#" "double" [var x]
@@ -46,7 +46,7 @@ outRep "float"="double"
 outRep "double"="float"
 outRep rep=rep
 validRhs :: String -> JVal -> JVal
-validRhs rep body=closure "reentrant" "dont-care" rep (outRep rep) [] [binder x rep] body
+validRhs rep body=closure "reentrant" "dont-care" (outRep rep) [] [binder x rep] body
 document :: JVal -> JVal
 document rhs=JObj
   [("format",JStr "jstg"),("version",JStr "2.2-draft"),("module",JObj [("unit",JStr "main"),("name",JStr "Main")])
@@ -92,17 +92,17 @@ checks = concatMap laneChecks
   [("widen", "float", widenBody, 19), ("narrow", "double", narrowBody, 21)]
   ++ [("legacy raw remains outside",case classifyWorker wanted method docHash sourceHash raw of OutsideNativeIR -> True; _ -> False)
     | let raw = document (validRhs "float" widenBody)]
-  ++ [("bankX",outside (route (method {msBankX=1}) raw)),("bankY",outside (route (method {msBankY=0}) raw))
-    | let raw = document (validRhs "float" widenBody)]
+  ++ (let raw = document (validRhs "float" widenBody)
+      in [("bankX",outside (route (method {msBankX=1}) raw)),("bankY",outside (route (method {msBankY=0}) raw))])
   ++ [("shape refusal "++name,outside (route method (document rhs)))
     | (name, rhs) <-
-      [("top update",closure "jumped-to" "dont-care" "float" "double" [] [binder x "float"] widenBody)
-      ,("ccs caf",closure "reentrant" "caf" "float" "double" [] [binder x "float"] widenBody)
-      ,("capture",closure "reentrant" "dont-care" "float" "double" [x] [binder x "float"] widenBody)
-      ,("extra formal",closure "reentrant" "dont-care" "float" "double" [] [binder x "float", binder x "float"] widenBody)
-      ,("wrong primop",closure "reentrant" "dont-care" "float" "double" [] [binder x "float"] (operation "+#" "float" [var x]))
-      ,("swapped lane op",closure "reentrant" "dont-care" "float" "double" [] [binder x "float"] narrowBody)
-      ,("result input rep",closure "reentrant" "dont-care" "float" "float" [] [binder x "float"] widenBody)]]
+      [("top update",closure "jumped-to" "dont-care" "double" [] [binder x "float"] widenBody)
+      ,("ccs caf",closure "reentrant" "caf" "double" [] [binder x "float"] widenBody)
+      ,("capture",closure "reentrant" "dont-care" "double" [x] [binder x "float"] widenBody)
+      ,("extra formal",closure "reentrant" "dont-care" "double" [] [binder x "float", binder x "float"] widenBody)
+      ,("wrong primop",closure "reentrant" "dont-care" "double" [] [binder x "float"] (operation "+#" "double" [var x]))
+      ,("swapped lane op",closure "reentrant" "dont-care" "double" [] [binder x "float"] narrowBody)
+      ,("result input rep",closure "reentrant" "dont-care" "float" [] [binder x "float"] widenBody)]]
   ++ [("unchanged legacy "++name,case readAstDoc old of
       Right ast -> let previous=classifyWorker wanted method docHash sourceHash old
                   in unique (const True) (Right previous) && same previous (classifyWorkerDoc wanted method docHash sourceHash ast old)

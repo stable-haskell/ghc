@@ -115,11 +115,11 @@ projectFpConvertPlan wanted method docHash sourceHash doc = do
   valueIdentity True (binderIdent top)
   unless (binderReps top == [AstRep "lifted"] && binderExported top /= Nothing)
     (Left "top binder must be lifted with an exported field")
-  (formalRep, formal, body) <- case rhs of
-    AstClosure "reentrant" ccs [] [AstBinder formal [AstRep formalRep] Nothing] expression (Just [AstRep closureRep]) Nothing
-      | ccs `elem` ["current", "dont-care"] && closureRep `elem` ["float", "double"] -> do
+  (formalRep, closureRep, formal, body) <- case rhs of
+    AstClosure "reentrant" ccs [] [AstBinder formal [AstRep formalRep] Nothing] expression (Just [AstRep resultRep]) Nothing
+      | ccs `elem` ["current", "dont-care"] && resultRep `elem` ["float", "double"] -> do
           valueIdentity False formal
-          Right (formalRep, formal, expression)
+          Right (formalRep, resultRep, formal, expression)
     _ -> Left "expected a closed nonprofiling reentrant unary FP closure without dead_end"
   case body of
     AstOp (PrimOp name) [AstVar ident] [AstRep result] Nothing -> do
