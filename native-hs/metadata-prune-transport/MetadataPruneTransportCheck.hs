@@ -179,7 +179,7 @@ documentStageParityAndOrdering = do
         >>= planTransportReachability >>= renderTransportPlan
   assert "per-document pure steps preserve the existing composed plan bytes"
     (stagedBytes == composedBytes && stagedBytes == planMetadataTransport validBytes)
-  let badEntry = validExport (entryValue (JBool True)) []
+  let badEntry = replaceField "entry" (JBool True) (validExport defaultEntry [])
       badEntryRaw = encode badEntry
       formatFirst = encode (replaceField "format" (JStr "wrong") badEntry)
       shaFirst = encode (replaceField "program_sha256" (JStr "bad") badEntry)
