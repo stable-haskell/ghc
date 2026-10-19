@@ -398,16 +398,20 @@ utf8Size = foldM add 0
 utf8SizeText :: Text.Text -> Either String Integer
 utf8SizeText = Text.foldl' add (Right 0)
   where
-    add result character = do
-      total <- result
+    add (Left problem) _ = Left problem
+    add (Right !total) character =
       let code = ord character
-      if code >= 0xD800 && code <= 0xDFFF
-        then Left "invalid Unicode surrogate in canonical JSON string"
-        else if code <= 0x7F then Right (total + 1)
-        else if code <= 0x7FF then Right (total + 2)
-        else if code <= 0xFFFF then Right (total + 3)
-        else if code <= 0x10FFFF then Right (total + 4)
-        else Left "invalid Unicode scalar in canonical JSON string"
+          width
+            | code >= 0xD800 && code <= 0xDFFF =
+                Left "invalid Unicode surrogate in canonical JSON string"
+            | code <= 0x7F = Right 1
+            | code <= 0x7FF = Right 2
+            | code <= 0xFFFF = Right 3
+            | code <= 0x10FFFF = Right 4
+            | otherwise = Left "invalid Unicode scalar in canonical JSON string"
+       in case width of
+            Left problem -> Left problem
+            Right bytes -> let !next = total + bytes in Right next
 
 canonicalSize :: JVal -> Either String Integer
 canonicalSize (JBool True) = Right 4
