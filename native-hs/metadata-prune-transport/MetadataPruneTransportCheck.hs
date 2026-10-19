@@ -242,7 +242,7 @@ utf8SizeBoundaries = do
     checkScalar (codepoint, payloadBytes) = do
       let scalar = Text.singleton (chr codepoint)
           inner = renderCanonical (JStr (Text.unpack scalar))
-          expectedBytes = toInteger (payloadBytes + 2) -- canonical JSON quotes
+          expectedBytes = payloadBytes + 2 -- canonical JSON quotes
       assertEntryAndLinkSize ("UTF-8 scalar U+" ++ show codepoint) (Text.unpack scalar) inner expectedBytes
 
     assertEntryAndLinkSize label scalar inner expectedBytes = do
