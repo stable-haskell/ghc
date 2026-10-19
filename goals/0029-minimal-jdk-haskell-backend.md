@@ -1459,3 +1459,90 @@ Focused controls include high-bit tags AND returns, overflow-before-mapping
 refusals, wrong-bank, branch-target and missing-join witnesses.
 Source capture, unique auto eligibility, native/JVM execution and qualification
 are BET/UNRUN until measured. This adds no registry primop name by itself.
+
+## Additive native source family: captured Int# local join
+
+This bounded Goal0029 BUILD slice moves one finite, same-method
+let-no-escape and its two tail applications into Haskell lowering. All
+earlier acceptance criteria, default routes, full-export library behavior,
+JSTG/RTS ABIs, independent oracles and hard budgets remain unchanged.
+ADR0012 permits a JVM goto only within the same block method. This slice
+uses no call, allocation, safe point, backedge, new frame or new IR/gate;
+general closures, recursive joins and continuations stay outside.
+
+Frozen interface and ownership:
+
+- Pure API in NEW `native-hs/plan-int-join/IntJoin.hs`:
+  `projectIntJoinPlan :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan`.
+- Sized owns only NEW `native-hs/plan-int-join/**`, including producer,
+  focused checks and the already committed original fixture.
+- Upstream owns only NEW `tests/e2e/test_native_int_join_pipeline.py`.
+- Root owns private shared PlanRoute/Make/acceptance wiring; Muse remains
+  sole live integrator and owner of shared registration, carriers, Codegen,
+  inventory and manifests. No author changes the model or protected oracles.
+
+The caller provides the same bounded, canonical, fully validated current
+AST and exact source/document/target-record bindings as existing projectors.
+Retain bounded all-top selection including strings and projection collisions,
+complete value identities including optional ordinals, owner law, canonical
+compiler-recorded b<label>, X0/Y1 banks and final FUNCTION/wordArgs2/refArgs0
+replay. Hashes alone do not prove source semantics.
+
+Accepted typed shape, conditional on fresh pinned capture:
+
+- One closed top reentrant current/dont-care closure with two distinct
+  ordinal-bearing local [int] formals x/y, [int] result and no dead_end.
+- Its body is exactly a nonrecursive singleton AstLetNoEscape. The local
+  value binder has [lifted] reps and no exported field. Its closure update
+  is **jumped-to**, not reentrant: pinned CoreToStg passes isJoinId and
+  Stg.Make selects JumpedTo before the ordinary ReEntrant case.
+- The join closure has exactly free=[SAME_FULL_y], fresh unary [int] z,
+  current/dont-care CCS, [int] result, no dead_end and body exactly
+  primop +# [SAME_FULL_z,SAME_FULL_y] with [int] result and no result_tycon.
+- The enclosing body is exactly a primitive [int] case of
+  primop <# [SAME_FULL_x,canonical int 0], with a fresh unused [int] binder.
+  Exactly two binder-free alternatives: DEFAULT first is nonnegative;
+  literal canonical int 1 is negative. Each arm is one strict primitive
+  [int] case of +# x 1 (DEFAULT arm) or -# x 1 (negative arm), with
+  one fresh [int] binder and one DEFAULT alternative whose RHS is the
+  saturated tail AstApp SAME_FULL_join [SAME_FULL_argument_binder].
+- Preserve original ordering and all lexical scopes. All these local full
+  binder identities are distinct; local unit/module/exported fields must
+  have their normative absent form. Reject ordinary let, recursive or
+  multiple bindings, ticks, escaping or wrong-arity applications, wrong
+  captures/identities/reps/operators/literals, other contexts and shapes.
+
+Emit the existing v1 LONG template: load w0 into slot2 and w1 into slot4;
+signed compare slot2 with zero; each arm computes x plus/minus one into
+slot6 and explicitly jumps forward to the shared join; join adds slots6/4
+into slot8, writes w0 and returns RETURN2. Canonical layout: 38 ops,
+three labels, ten physical locals including reserved0/1, peak stack4.
+The negative label initializes [0,1,2,4], the join [0,1,2,4,6].
+Keep existing 64-op/16-label/16-slot bounds and validatePlan. Include
+wrong-branch/capture/store/target/initialization witnesses. Swapping
+addition operands discriminates wire shape, not arithmetic semantics.
+
+The FIRST original fixture is ea257790c96226096548afa57c5e5f3b06ec157f,
+`native-hs/plan-int-join/fixtures/join/Main.hs`, SHA256
+94a39993e36225841b91e56309e76bf6d42631a7f8642f0252efd25a8101220c.
+It prints actual rawJoin results for 24 signed input pairs. Freeze that
+source independently of any producer; never substitute a cached document
+or force a selected plan. Native GHC is the independent executable oracle;
+also check wrap(wrap(x +/- 1)+y) in signed64 arithmetic, including overflow,
+asymmetry and both comparison arms.
+
+First runnable outcome: fresh original source through the installed native
+compiler, exact captured worker/plan/final method/receipt and recorded IO
+entry/runMainIO, then two copied standalone JAR launches matching native
+stdout/status with empty runtime stderr and process/asset cleanup.
+Actual capture, retention of this local-join shape, unique automatic
+eligibility, strict builds and native/JVM qualification are **BET/UNRUN**.
+The current heavy hold does not clear any of those prerequisites. Source
+implementation may proceed against this explicit normative shape; a
+different actual capture requires diagnosis, not silent widening.
+This adds zero registry primop names and does not complete Goal0029.
+
+Root read the typed AST, existing Int projector, PlanModel flow/branch
+rules, JSTG-V2 sections4/V6.5 and ADR0012. Upstream's independent read-only
+assessment confirmed same-method geometry and corrected jumped-to.
+No compiler, capture or model execution was performed for that assessment.
