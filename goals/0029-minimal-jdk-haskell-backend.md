@@ -2435,3 +2435,61 @@ recursion; Root runtime 4 slots incl 1 pending-init leaves Root +
 two writers available; Muse remains integration owner; one heavy
 NONE under host hold. This record is the release gate; no separate
 approval.
+
+## BUILD execution record 2026-10-19 (Muse sole integrator)
+
+Basis (fact): Root FULL diff at
+`42438079df0c4d0f42966fdce6ca4a48aadacb02` plus the completed Luna
+delta were reviewed SOURCE CLEAN. No assertions, oracles, or product
+behavior were weakened. Muse077/Root76390 terminal state 0.
+
+Original metadata-prune compile/check cumulative-600 cohort is
+CLOSED, with 501.039993s charged and 98.960007s remaining. That
+remainder covers the mandatory 90s cleanup, leaving 8.960007s of
+work, which is below the existing 15s guard, so no reusable
+retry window remains and no relabeling resets it. It stays RED on
+the original actual failures. Last original sealer
+`82cebfc5637393cf31b53b7be6123fa6c883f2f189478845a3e972c2bb6d513a`
+reported CLEAN/FREE at 12:43:57.411344Z with 6177 stable, no drift,
+and empty scratch. Root's retained-copy setup had dereferenced a
+deliberately dangling test link; the next owned retention preserves
+symlinks. The sealer stays mandatory.
+
+Carried forward unchanged (fact): the actual RTS, validator, whole
+Java compiler, native CLI, and native checker runtime passes with
+their exact source/dependency/tool bindings. Java test compile on
+the old 6761 tree passed; the changed fixture at 424 requires test
+recompilation. The closed native-save420 cohort (415.256248s) also
+stays CLOSED; no transport allowance reopens it.
+
+Diagnosis before any further attempt (fact): six runtime failures
+were diagnosed, followed by an independent complete affected-API
+read and a complete 14-line correction review, still SOURCE CLEAN:
+a proper BigInteger fixture value, same-name/refusal assertions
+matching the production bounded-allocation phrase, and 4096/4097
+valid minimal manifests holding the exact cap boundary. No
+product, default, pruning-algorithm, oracle, or acceptance change.
+
+Next (UNRUN): one corrected-source focused batch under the current
+BUILD scope, explicitly separate from the closed original. Compile
+corrected Java TEST sources ONLY, then run MetadataArchiveCheck
+followed by Queue2VoidCheck/Queue2VvCheck against unchanged
+qualified production outputs. The source snapshot is 424 plus this
+record. Budget is the SAME 600 total (510 work, 90 cleanup), CPU 60
+per child, 4 GiB tree, 24 processes, 4 cores, 32 MiB logs,
+no-output 120, full-query 5 plus cleanup 1: one leased heavy job
+with fresh dynamic ownership, host swap, disk, and cleanup. ONE
+attempt only, no automatic retry, no cap increase, and no repeated
+already-passing broad compiler/helper suites. On failure or
+insufficient time, stop and investigate; no completed compatibility
+claim is made.
+
+Blocked lane (UNRUN): the distinct already-scoped PRIVATE S1
+fresh-source roundtrip stays blocked on that focused batch: pinned
+native FIRST, fresh installed 651, original attestation, export,
+native plan, apply to STAGED, mandatory post-Linker validation,
+unchanged Python oracle, and two copied runs plus cleanup. S2 waits
+on parity; full-export libraries and defaults are unchanged.
+Preparation may proceed independently; no new supervisor or
+framework is created. This record adds facts and next scope only;
+frozen protocol and criteria above are untouched.
