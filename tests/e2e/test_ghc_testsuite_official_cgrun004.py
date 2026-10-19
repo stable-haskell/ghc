@@ -359,7 +359,7 @@ class OfficialCgrun004Controls(unittest.TestCase):
                          ('cgrun004.comp.stderr', 'cgrun004.run.stdout', 'cgrun004.run.stderr', 'cgrun004'))
         self.assertNotIn('cgrun004.stdout', ast.literal_eval(loop.iter))
 
-    def test_common_option_channels_are_preserved_for_original_adapter_refusal(self):
+    def test_common_option_channels_are_preserved_for_ordered_adapter_forwarding(self):
         environment = {'TEST_HC_OPTS': "-O1 -dcore-lint", 'EXTRA_HC_OPTS': '-O0',
                        'JAVA_HOME': '/ambient', 'GHC_JVM_HOME': '/other', 'NPM_TOKEN': 'fake-only'}
         target = mock.Mock(compiler=Path('/installed/bin/jvm-unknown-java25-ghc'))
@@ -373,8 +373,11 @@ class OfficialCgrun004Controls(unittest.TestCase):
             self.assertNotIn(key, env)
         with self.assertRaises(adapter.AdapterError):
             adapter.common_flags({}, env)  # Ambiguous channels are never deduplicated.
+        forwarded = ['-O0', '-v0', '-dcore-lint', 'cgrun004.hs', '-o', 'cgrun004',
+                     '-dstg-lint', '-dcmm-lint']
+        self.assertEqual(adapter.compile_arguments(list(forwarded)), forwarded)
         with self.assertRaises(adapter.AdapterError):
-            adapter.compile_arguments(['-O0', '-dcore-lint', 'cgrun004.hs', '-o', 'cgrun004'])
+            adapter.compile_arguments(['-O0', '-dcore-lint=yes', 'cgrun004.hs', '-o', 'cgrun004'])
 
     def test_produced_artifact_lookup_refuses_missing_duplicate_link_and_escape(self):
         work, path = Path('/owned'), Path('/owned/tmp/test/cgrun004.run.stdout')

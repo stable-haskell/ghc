@@ -64,7 +64,7 @@ ADAPTER_PATH = ROOT / 'scripts/ghc_testsuite_compiler_adapter.py'
 CONFIG_PATH = ROOT / 'tests/ghc-testsuite/jvm-normal-config.py'
 WRAPPER_PATH = ROOT / 'scripts/ghc_testsuite_target_wrapper.py'
 ADAPTER_PINS = {
-    ADAPTER_PATH: '7baf111e77c5110a5587e186ae0e24540892506e07499e634dd1ec194ab9f5a2',
+    ADAPTER_PATH: '51f9c6c3ab38c1b3bca61806f5cfb015b9628081339c659647e33379f6f0aa81',
     CONFIG_PATH: '501bc4b99ffc6ea60adbb26e1c6fc40afaf91289b1055b015b7d3bb1d7a0ce65',
     WRAPPER_PATH: '56b8a39a9e071baa9a85065d5fe48e3bb36cb680f69d112f3c5a4cffd6d2ffcc',
 }
@@ -531,7 +531,7 @@ class OfficialSmokeControls(unittest.TestCase):
                          ('cgrun003.comp.stderr', 'cgrun003.run.stdout', 'cgrun003.run.stderr', 'cgrun003'))
         self.assertNotIn('cgrun003.stdout', ast.literal_eval(loop.iter))
 
-    def test_common_option_channels_are_preserved_for_original_adapter_refusal(self):
+    def test_common_option_channels_are_preserved_for_ordered_adapter_forwarding(self):
         environment = {'TEST_HC_OPTS': "-O1 -dcore-lint", 'EXTRA_HC_OPTS': '-O0',
                        'JAVA_HOME': '/ambient', 'GHC_JVM_HOME': '/other', 'NPM_TOKEN': 'fake-only'}
         target = mock.Mock(compiler=Path('/installed/bin/jvm-unknown-java25-ghc'))
@@ -545,8 +545,11 @@ class OfficialSmokeControls(unittest.TestCase):
             self.assertNotIn(key, env)
         with self.assertRaises(adapter.AdapterError):
             adapter.common_flags({}, env)  # Ambiguous channels are never deduplicated.
+        forwarded = ['-O0', '-v0', '-dcore-lint', 'cgrun003.hs', '-o', 'cgrun003',
+                     '-dstg-lint', '-dcmm-lint']
+        self.assertEqual(adapter.compile_arguments(list(forwarded)), forwarded)
         with self.assertRaises(adapter.AdapterError):
-            adapter.compile_arguments(['-O0', '-dcore-lint', 'cgrun003.hs', '-o', 'cgrun003'])
+            adapter.compile_arguments(['-O0', '-dcore-lint=yes', 'cgrun003.hs', '-o', 'cgrun003'])
 
     def test_produced_artifact_lookup_refuses_missing_duplicate_link_and_escape(self):
         work, path = Path('/owned'), Path('/owned/tmp/test/cgrun003.run.stdout')
