@@ -1089,6 +1089,41 @@ retry-1, no 5th GHC copy, no oracle/profile/acceptance changes,
 no new goal/packet/framework/review-clock. Root prepares in
 parallel and owns the turn; the wall starts at admission.
 
+Functional dependency correction + ONE standalone fresh Hello
+cohort (explicit ordering; fresh Hello does NOT depend on
+rebuilding the latest GHC0 compiler source or on WordJoin): an
+already-qualified installed native compiler and prefix exists at
+/private/tmp/jvm-ghc-int-primitive-corrected-focused-20261019-rzm1oqkn/build/installed
+(current) — compiler SHA
+9a5e51207c28ddebb093565837dd1b652c1a618aa35af5ba823959670de3a561,
+656-file receipt SHA
+2611958c1edddd8a1d4f1fe9294dde2c7c1f36fd97b587227001217fc94cdcc3,
+terminal
+53e9ebce2bcbb7db350ab5868fa9a196a703b55f4406a86d7d6fcafd701895a2
+(read-only; no version claim about the old binary's host-bootstrap
+beyond its receipt). This cohort performs NO compiler rebuild and
+NO install: reuse the existing maintained
+`native-installed-hello-check` /
+`NativeInstalledCliBasics.test_01_fresh_hello_outside_checkout`
+with its exact qsk5bbp1 assertions, compiling a fresh supplied
+Main.hs and copying ONLY the resulting JAR to another directory —
+not a replay of a cached Hello program. The original qsk
+2-second observer RED and its incomplete output stay preserved.
+Fresh owned root; fresh ownership/lease/resources/cleanup
+admission; 600s outer cohort with 90s cleanup reserve; ONE
+390s test leg with its existing 300s compile cap. Carry the
+unchanged bound acceptance inputs/verdicts and the qualified
+prefix read-only; no library/IR/oracle weakening; no generic
+retry. Use the reviewed full-census 5s profile with a real
+absolute job deadline per mvxlo9sn; the old-prefix compiler
+sandbox rules come from qsk, NOT from mvx's owned-build-prefix
+sandbox. A failed or unknown sampler remains STOP. The earlier
+5s run established NO stall fix or speedup (every query finished
+below 2s). Matching pinned source frontend/oracle and Java 25
+stay mandatory. Root prepares/reviews the changed controller
+delta and executes the one heavy job after this named scope;
+Muse and children do source-only work while Root owns it.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
