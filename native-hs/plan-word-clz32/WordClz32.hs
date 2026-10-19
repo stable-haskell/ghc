@@ -137,7 +137,7 @@ projectWordClz32Plan wanted method docHash sourceHash doc = do
         , OI2L, OLdcLong 4294967295, OLAnd, OLStore 4
         , OLLoad 6, OLLoad 4, OLdcInt 23, OLUShr, OLSub, OLStore 4
         , OLLoad 4, OLdcLong 32, OLCmp, OIflt "done", OLdcLong 32, OLStore 4
-        , OLabel "done" [0, 1, 2, 4]
+        , OLabel "done" [0, 1, 2, 4, 6]
         , OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn
         ]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
