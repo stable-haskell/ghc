@@ -258,10 +258,18 @@ def _expected_code(case: CompareCase) -> list[dict]:
     cmp = ("fcmpl" if case.lane == "float" else "dcmpl") if case.predicate in ("gt", "ge") else \
           ("fcmpg" if case.lane == "float" else "dcmpg")
     branch_target = "case_true" if case.predicate in ("lt", "le", "eq") else "case_false"
+    reload_compare = []
+    for slot in (2, 4):
+        reload_compare.append(op("lload", slot=slot))
+        if case.lane == "float":
+            reload_compare += [op("l2i"), op("int_bits_to_float")]
+        else:
+            reload_compare.append(op("long_bits_to_double"))
+    reload_compare.append(op(cmp))
     branches = {
         "lt": [op("iflt", target=branch_target)],
-        "le": [op("iflt", target=branch_target), op("ifeq", target=branch_target)],
-        "gt": [op("iflt", target=branch_target), op("ifeq", target=branch_target)],
+        "le": [op("iflt", target=branch_target)] + reload_compare + [op("ifeq", target=branch_target)],
+        "gt": [op("iflt", target=branch_target)] + reload_compare + [op("ifeq", target=branch_target)],
         "ge": [op("iflt", target=branch_target)],
         "eq": [op("ifeq", target=branch_target)],
         "ne": [op("ifeq", target=branch_target)],
@@ -366,7 +374,7 @@ def _check_plan(test, plan: dict, case: CompareCase, source: bytes, doc_bytes: b
                       plan.get("worker", {}).get("ns")), ("main", "Main", "v"))
     test.assertTrue(_same(plan.get("code"), _expected_code(case)), "exact v1.6 physical plan differs")
     test.assertEqual(len(plan["code"]), (33 if case.lane == "float" else 31)
-                     + (1 if case.predicate in ("le", "gt") else 0))
+                     + ((8 if case.lane == "float" else 6) if case.predicate in ("le", "gt") else 0))
     for site in (plan, plan.get("admission")):
         test.assertIsInstance(site, dict)
         test.assertEqual(site.get("doc_sha256"), _sha(doc_bytes))

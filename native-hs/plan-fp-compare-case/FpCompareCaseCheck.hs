@@ -149,14 +149,17 @@ physicalCode lane predicate =
             (FpDouble, FpGreaterEq) -> ODCmpL
             (FpFloat, _) -> OFCmpG
             (FpDouble, _) -> ODCmpG
+          reloadCompare = case lane of
+            FpFloat -> [OLLoad 2, OL2I, OIntBitsToFloat, OLLoad 4, OL2I, OIntBitsToFloat, cmp]
+            FpDouble -> [OLLoad 2, OLongBitsToDouble, OLLoad 4, OLongBitsToDouble, cmp]
           branches = case pred of
-            FpLess -> [OIflt "case_true"]
-            FpLessEq -> [OIflt "case_true", OIfeq "case_true"]
-            FpGreater -> [OIflt "case_false", OIfeq "case_false"]
-            FpGreaterEq -> [OIflt "case_false"]
-            FpEqual -> [OIfeq "case_true"]
-            FpNotEqual -> [OIfeq "case_false"]
-      in [cmp] ++ branches
+            FpLess -> [cmp, OIflt "case_true"]
+            FpLessEq -> [cmp, OIflt "case_true"] ++ reloadCompare ++ [OIfeq "case_true"]
+            FpGreater -> [cmp, OIflt "case_false"] ++ reloadCompare ++ [OIfeq "case_false"]
+            FpGreaterEq -> [cmp, OIflt "case_false"]
+            FpEqual -> [cmp, OIfeq "case_true"]
+            FpNotEqual -> [cmp, OIfeq "case_false"]
+      in branches
 
 accepted :: Either String Plan -> FpLane -> FpPredicate -> String -> Bool
 accepted result lane predicate name = case result of
@@ -169,7 +172,7 @@ accepted result lane predicate name = case result of
     && pSlots plan == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
     && pCode plan == physicalCode lane predicate
     && length (pCode plan) == (if lane == FpFloat then 33 else 31)
-      + (if predicate `elem` [FpLessEq, FpGreater] then 1 else 0)
+      + (if predicate `elem` [FpLessEq, FpGreater] then if lane == FpFloat then 8 else 6 else 0)
     && roundTrip plan
   Left _ -> False
   where

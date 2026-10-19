@@ -180,8 +180,8 @@ projectFpCompareCasePlan wanted method docHash sourceHash doc = do
         (FpDouble, _) -> ODCmpG
       (branches, trueBranch) = case predicate of
         FpLess -> ([OIflt "case_true"], True)
-        FpLessEq -> ([OIflt "case_true", OIfeq "case_true"], True)
-        FpGreater -> ([OIflt "case_false", OIfeq "case_false"], False)
+        FpLessEq -> ([OIflt "case_true"] ++ loadFP 2 ++ loadFP 4 ++ [cmp, OIfeq "case_true"], True)
+        FpGreater -> ([OIflt "case_false"] ++ loadFP 2 ++ loadFP 4 ++ [cmp, OIfeq "case_false"], False)
         FpGreaterEq -> ([OIflt "case_false"], False)
         FpEqual -> ([OIfeq "case_true"], True)
         FpNotEqual -> ([OIfeq "case_false"], False)
