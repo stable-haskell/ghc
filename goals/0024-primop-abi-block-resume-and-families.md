@@ -5583,3 +5583,30 @@ NULLARY-BATCH-GREEN 2026-10-16: 04b4a06c committed (279+/9-, Goal-0005-Category 
 STAGED-3-WINDOWS 2026-10-16: out/partial-tail-throw-qual-20261016 (21 files, ALL4 PASS f2e83e84), out/compact-autogrow-jvm2-red-20261016 (13 files, fit166 RED 52c37739), out/thunk-observation-corrected-o1-red-20261016 (18 files, O0-PASS/O1-RED db690b7c); all tree-copies cmp-identical to bound hashes. Commit + tail-README qualified-scope marking deferred until Root compact/tail window releases (held inputs untouched). obs-phase3 running disjoint. No push.
 COMPACT-JVM3-GREEN 2026-10-16: Root45371 TERMINAL0 compact JVM O1/O0 BOTH PASS exact20B/empty/0 (71.52s, RSS 1130446848, stable, no skips) on nullary prefix d2208cf4/9bab343a; + carried native2 => 4/4 compact autogrow. All 18 boundary/fragmentation/member/len/sum predicates pass; End static reuse proven on actual Haskell geometry (Chain166 stays 4096). Prior patError-compile-RED + fit166-runtime-RED retained. Tail JVM2 LIVE same window (holds remain, no rerun). Staging after fact manifests. Extension qualification earned; new primop names 0. No push.
 WINDOW-COMPLETE-BOOKKEEPING 2026-10-16: Root nullary window COMPLETE, FREE 18:53:48Z. Compact JVM O1/O0 PASS (71.52s) + native2 => 4/4 (binding 88b62429, staged out/compact-autogrow-jvm3-qual-20261016 15 files). Tail JVM O1/O0 PASS (71.34s, RSS 1150861312) + native2 => 4/4 (binding follows; staged on arrival). READMEs marked QUALIFIED 4/4 (tail + compact; obs untouched, phase3 owns). Two functional extensions qualified (compact auto-growth on real geometry; tail-bottom unwind incl. nullary requal); new primop names 0; no full-family claim; no more reruns on unchanged inputs. obs-phase3 running disjoint. No push.
+
+## Scope revision 2026-10-19 (UNKNOWN EXACT VV lowering; no criteria change)
+
+Adopt scoped UNKNOWN EXACT VV lowering under accepted ADR0018 §1 (the
+count rule): a function-valued reference UNKNOWN target applied to
+exactly TWO recognized zero-width actuals lowers in Codegen — push the
+existing non-tail continuation first, reserve(0,1) with immediate
+reserveFailed propagation, push ONE existing marker-only
+ApplyFrame.voidFrame for V2, then call the existing
+Queue2VoidApply.applyVoids(f,target,1) for V1 and return its status
+immediately. The dispatcher applies V2 later through the pushed
+marker; no Java loop, no two immediate apply calls. The existing
+function-valued CAF admission mirror is included (THUNK static with
+two zero-width actuals takes the same shape). Preserved: all mixed
+negatives, >=3 all-VOID refusals, known-surplus exclusions,
+non-reference refusals, the direct count-2 helper contract and its
+fault-before-mutation tests, frame/carrier/op inventory (no new RTS
+ABI), async/shutdown/CAF behavior. Rooting: reserve allocates/spills
+synchronously with no semantic suspension; on failure the application
+is cancelled with the saved continuation explicit; on success the
+target/result ride f.r/f.next/PAP/marker frames before the dispatcher
+safe point (no unique live Haskell state in Java locals). Native
+FIRST tests/e2e/fixtures/void-apply/multi (47 for input 3) and its
+oracle stay authoritative; only the previous compiler two-void
+refusal expectation is narrowly revised for this added behavior.
+Goal0013 stays blocked. Cross-reference: Goal29 applications.
+UNCHANGED: criteria, oracles. No push/heavy gate.

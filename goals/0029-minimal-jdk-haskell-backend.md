@@ -2180,3 +2180,22 @@ names and does not complete Goal0029; functional Hello stays
 critical. If a concrete existing scope/representation blocks this
 family, the blocker must be named precisely at once; the family must
 not be silently broadened.
+
+## Cross-reference 2026-10-19: UNKNOWN EXACT VV lowering (Goal0024 behavior revision)
+
+Goal0024 adopts scoped UNKNOWN EXACT VV lowering under accepted ADR0018
+section 1 (recorded FIRST in Goal0024 queue work, not here): a
+function-valued reference UNKNOWN target with exactly two recognized
+zero-width actuals lowers V1 now through
+Queue2VoidApply.applyVoids(f,target,1) and V2 later through one pushed
+marker-only ApplyFrame.voidFrame, on both the local-unknown path and the
+function-valued CAF admission mirror. No new RTS ABI, frame, carrier, op,
+or count arithmetic; mixed negatives, >=3 all-VOID refusals,
+known-surplus exclusions, and non-reference refusals preserved;
+Goal0013 stays blocked. For Goal0029 applications this changes only
+which previously-refusing two-void shapes now lower: the native
+`multi` fixture (getV2[token,token], 47 for input 3) moves from the
+refusal expectation to the positive expectation in
+tests/e2e/test_void_apply.py with byte-identical native oracle bytes;
+no new JVM registry names, no new family, no compatibility claim. All
+compiler/capture/native/JVM execution remains UNRUN under host hold.

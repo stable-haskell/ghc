@@ -13,10 +13,18 @@ THUNK-target branch. Void-arg S2 (Goal 0024 queue2) additionally admits
 a LOCAL unknown applied to exactly one void (``thE``: ``th void#``) in
 ``genericApply`` through ``Queue2VoidApply`` (exact-one-VOID contract);
 S1-VK pins the admission and Queue2VoidCheck pins execution plus the
-kept multi-void refusal. Admission and codegen still agree exactly on
-the THUNK branch: admit (single zero-width actual of a top-level
-THUNK) iff the THUNK branch lowers (``zeroWidthArg`` on that same
-actual); unknown applies stay admission-open with fail-closed codegen.
+kept three-or-more-void refusal. The Goal 0024 revision 2026-10-19
+(UNKNOWN EXACT VV, ADR 0018 section 1) admits exactly two zero-width
+actuals -- the ``multi`` case's ``getV2 [token, token]`` -- against a
+function-valued reference UNKNOWN target, both on the LOCAL path
+(``genericApply``) and on the THUNK branch (``thunkCallArgs`` plus the
+CAF mirror), lowering V1 now through ``Queue2VoidApply.applyVoids`` and
+V2 later through one pushed marker-only void frame (``Queue2VvCheck``
+pins the compiler legs). Admission and codegen still agree exactly on
+the THUNK branch: admit (one or exactly two zero-width actuals of a
+top-level THUNK) iff the THUNK branch lowers (``zeroWidthArg`` on those
+same actuals); unknown applies stay admission-open with fail-closed
+codegen.
 
 - VoidApplyShapePremises: the repros are non-vacuous -- the exported JSTG
   really holds the pinned call sites at both levels, so a GREEN cannot come
@@ -34,7 +42,11 @@ actual); unknown applies stay admission-open with fail-closed codegen.
   non-tail plus a second PAP-valued CAF; 130 at both levels),
   under (CT-4 under-saturation: a void PAP completed by a local void
   application inside the NOINLINE finish barrier; S2 admits it).
-- VoidApplyNegatives: multi-void (two tokens) and mixed void+reference
+- VoidApplyPositiveMulti: the two-token CAF call ``getV2 [token,
+  token]`` (function-valued CAF, 47 for input 3 at both levels) now
+  lowers through the VV shape; JVM output equals live native (oracle
+  GHC 9.14) equals EXPECTED at -O0 and -O1.
+- VoidApplyNegatives: three-or-more-void and mixed void+reference
   still refuse loudly. Non-vacuity: each program runs natively to the
   committed NATIVE bytes, so the backend refuses a well-typed program
   with a definite value, and the refusal (not a silent miscompile or a
@@ -87,8 +99,8 @@ CASES = {
     "mixed": ("MEntry.entry", ["MLib.hs", "MEntry.hs"]),
     "under": ("UEntry.entry", ["ULib.hs", "UEntry.hs"]),
 }
-POSITIVES = ("single", "state-fwd", "ref", "over", "refarg", "throw", "pap", "under")
-NEGATIVES = ("multi", "mixed")
+POSITIVES = ("single", "state-fwd", "ref", "over", "refarg", "throw", "pap", "under", "multi")
+NEGATIVES = ("mixed",)
 
 # case -> (thunk module, thunk name) for the pinned single-void THUNK call.
 SINGLE_VOID_TARGET = {
@@ -461,15 +473,22 @@ class VoidApplyShapePremises(unittest.TestCase):
             self.assertEqual(len(names), 1)
             self.assertIn(names[0], TOKENS)
 
-    def test_negatives_export_the_refused_shapes(self) -> None:
+    def test_multi_exports_the_two_token_caf_call(self) -> None:
+        # Goal 0024 revision 2026-10-19: the multi premise stays pinned --
+        # getV2 really is a function-valued CAF applied to two tokens --
+        # but the shape now lowers through VV instead of refusing.
         for level in LEVELS:
             with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
-                work = Path(tmp)
-                shapes = app_shapes(export_jstg(work, "multi", level))
+                shapes = app_shapes(export_jstg(Path(tmp), "multi", level))
                 two = [s for s in shapes
                        if s[0] == "THUNK" and s[1] == "V2Lib" and s[2] == "getV2"
                        and s[3] == 2 and all(a in TOKENS for a in s[4])]
                 self.assertTrue(two, f"no StgApp getV2 [token, token] at {level}:\n{shapes}")
+
+    def test_negatives_export_the_refused_shapes(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
                 shapes = app_shapes(export_jstg(work, "mixed", level))
                 mixed = [s for s in shapes
                          if s[0] == "THUNK" and s[1] == "MLib" and s[2] == "getM"
@@ -555,16 +574,22 @@ class VoidApplyPositiveUnder(unittest.TestCase):
                 check_positive("under", level, self)
 
 
+class VoidApplyPositiveMulti(unittest.TestCase):
+    def test_jvm_agrees_with_native_and_expected_at_both_levels(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level):
+                check_positive("multi", level, self)
+
+
 class VoidApplyNegatives(unittest.TestCase):
-    def test_multi_and_mixed_void_shapes_refuse_loudly(self) -> None:
-        for case in ("multi", "mixed"):
-            for level in LEVELS:
-                with self.subTest(case=case, level=level), tempfile.TemporaryDirectory() as tmp:
-                    b = jvm_build(Path(tmp), case, level)
-                    self.assertNotEqual(b.returncode, 0, f"{case} linked; must refuse")
-                    out = (b.stdout or "") + (b.stderr or "")
-                    self.assertIn("call of thunk", out, f"refusal names no thunk call:\n{out}")
-                    self.assertIn("zero-width", out, f"refusal names no void shape:\n{out}")
+    def test_mixed_void_shape_refuses_loudly(self) -> None:
+        for level in LEVELS:
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                b = jvm_build(Path(tmp), "mixed", level)
+                self.assertNotEqual(b.returncode, 0, "mixed linked; must refuse")
+                out = (b.stdout or "") + (b.stderr or "")
+                self.assertIn("call of thunk", out, f"refusal names no thunk call:\n{out}")
+                self.assertIn("zero-width", out, f"refusal names no void shape:\n{out}")
 
     def test_negative_programs_run_natively_to_the_committed_values(self) -> None:
         for case in NEGATIVES:

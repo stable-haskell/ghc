@@ -3825,8 +3825,10 @@ public final class Admission {
      * (HELLO-VOID-APPLY: lowered through {@code Apply.applyVoid}), or the
      * call is value actuals plus exactly one trailing zero-width actual
      * (S6 mirror: lowered through {@code genericApply}'s marker-only void
-     * frame); every other void shape (multi-void, VOID-first/middle,
-     * all-void, local completion) still refuses.
+     * frame); every other void shape (three-or-more-void,
+     * VOID-first/middle, all-void, local completion) still refuses.
+     * Exactly-two-zero-width (VV, Goal 0024 revision 2026-10-19) admits
+     * above through the shared V1-now/V2-marker shape.
      * The local rule mirrors {@code Method.bind} (an empty or single-void
      * binder takes no slot); the global rule mirrors {@code zeroWidthGlobal}
      * (an empty-reps external with no constructor descriptor — the {@code
@@ -3849,6 +3851,14 @@ public final class Admission {
       // through Apply.applyVoid on the THUNK codegen path; every other
       // void shape still refuses below.
       if (app.args().size() == 1 && isZeroWidthActual(app.args().get(0))) {
+        return;
+      }
+      // VV (Goal 0024 revision 2026-10-19): exactly two zero-width
+      // actuals lower through the shared unknownApplyVV shape (V1 now,
+      // V2 through one pushed marker-only void frame); three-or-more
+      // all-void, mixed, and non-trailing shapes still refuse below.
+      if (app.args().size() == 2 && isZeroWidthActual(app.args().get(0))
+          && isZeroWidthActual(app.args().get(1))) {
         return;
       }
       // HELLO-VOID-APPLY trailing (S6 mirror, Hello205

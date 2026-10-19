@@ -30,7 +30,10 @@ import java.util.Map;
  * {@code Codegen.genericApply} into {@link Queue2VoidApply}; each verdict
  * asserts its own manifest row (Q2-R1). Single-void entries admit, link,
  * and execute end to end (tail local-void, tail global-void, and non-tail
- * global-void legs); two-void entries keep the verbatim
+ * global-void legs). Exact two-void entries admit, link, and execute end
+ * to end through the shared VV shape (Goal 0024 revision 2026-10-19; the
+ * dedicated {@code Queue2VvCheck} owns the VV boundary legs); three-void
+ * entries keep the verbatim
  * {@code unknown apply passes only zero-width arguments} refusal (Q2-R2
  * contract). Part 2 exercises the RTS helper directly through the
  * dispatcher under the exact-one-VOID contract: single-void success over
@@ -65,7 +68,11 @@ public final class Queue2VoidCheck {
     Info link = new Linker(local).link("Q2Inline", "entry", 2, List.of("lifted"), List.of("lifted"));
     check("inline local single-void unknown apply links", link != null, "");
     Map<String, byte[]> two = Main.compile(List.of(writeDoc(work, inlineDoc("Q2Inline2", 2))));
-    assertRefused(two, "Q2Inline2", "entry", "inline local two-void unknown apply");
+    assertAdmitted(two, "Q2Inline2", "entry", "inline local two-void unknown apply");
+    Info twoLink = new Linker(two).link("Q2Inline2", "entry", 3, List.of("lifted"), List.of("lifted"));
+    check("inline local two-void unknown apply links", twoLink != null, "");
+    Map<String, byte[]> three = Main.compile(List.of(writeDoc(work, inlineDoc("Q2Inline3", 3))));
+    assertRefused(three, "Q2Inline3", "entry", "inline local three-void unknown apply");
   }
 
   private static void admissionFixture() throws Exception {
@@ -115,18 +122,18 @@ public final class Queue2VoidCheck {
     check("fixture non-tail single-void resumes to 7", fNt.w[0] == 7, "w0=" + fNt.w[0]);
     check("fixture non-tail single-void runs the target once",
         vNt.calls == 1 && orderNt.equals(List.of("vcon")), "calls=" + vNt.calls);
-    // Two voids keep the owned refusal, at compile and at link.
-    assertRefused(files, "QVoidSole", "entryTwo", "fixture local two-void unknown apply");
-    boolean refused = false;
-    String msg = "";
-    try {
-      new Linker(files).link("QVoidSole", "entryTwo", 1, List.of("lifted"), List.of("lifted"));
-    } catch (Linker.Refused r) {
-      refused = true;
-      msg = r.getMessage();
-    }
-    check("fixture local two-void unknown apply refuses the link",
-        refused && msg.contains(REFUSAL), msg);
+    // Exact two voids admit, link, and run through the shared VV shape
+    // (Goal 0024 revision 2026-10-19); three voids keep the refusal below.
+    assertAdmitted(files, "QVoidSole", "entryTwo", "fixture local two-void unknown apply");
+    Info twoLink = new Linker(files).link("QVoidSole", "entryTwo", 3, List.of("lifted"), List.of("lifted"));
+    check("fixture local two-void unknown apply links", twoLink != null, "");
+    List<String> orderTwo = new ArrayList<>();
+    V2 vTwo = new V2(orderTwo);
+    Fiber fTwo = runLiftedEntry(twoLink, vTwo.self, "fixture local two-void runs");
+    check("fixture local two-void returns the void result",
+        fTwo.r[0] == V2.SENTINEL, String.valueOf(fTwo.r[0]));
+    check("fixture local two-void runs the target once",
+        vTwo.calls == 1 && orderTwo.equals(List.of("v2")), "calls=" + vTwo.calls);
   }
 
   private static void assertAdmitted(

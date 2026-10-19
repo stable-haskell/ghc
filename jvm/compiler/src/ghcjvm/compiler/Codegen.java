@@ -2192,6 +2192,12 @@ final class Codegen {
             thunkApplyVoid(staticVal(f, m), k, m);
             return;
           }
+          // VV CAF mirror: exactly two zero-width actuals against the
+          // function-valued CAF static take the shared VV shape.
+          if (args.size() == 2 && zeroWidthArg(args.get(0), m) && zeroWidthArg(args.get(1), m)) {
+            unknownApplyVV(staticVal(f, m), k, m);
+            return;
+          }
           genericApply(staticVal(f, m), args, k, m);
           return;
         }
@@ -2554,6 +2560,20 @@ final class Codegen {
         cb.ireturn();
         return;
       }
+      // VV (UNKNOWN EXACT, Goal 0024 revision 2026-10-19): exact unknown
+      // two-VOID — two zero-width actuals against a function-valued ref
+      // local — lowers V1 now and V2 later through one marker-only void
+      // frame: return frame first (tail no-op), reserve(0,1) with
+      // immediate failure propagation, the void frame deepest (the void
+      // step runs last), then applyVoids(f,target,1) for V1 with its
+      // status returned immediately. The dispatcher applies V2 through
+      // the pushed marker; no loop, no two immediate apply calls. Three
+      // or more all-void actuals, and a non-ref target, keep the owned
+      // refusal below.
+      if (args.size() == 2 && target.ref()) {
+        unknownApplyVV(target, k, m);
+        return;
+      }
       throw owned(new Failure("unknown apply passes only zero-width arguments"));
     }
     if (passing.size() != args.size()) {
@@ -2703,6 +2723,38 @@ final class Codegen {
    * single void ({@code th void#}) is void-arg S2's flip (S1-VK pins its
    * refusal), so {@code genericApply} is untouched and keeps refusing it.
    */
+  /**
+   * Unknown exact two-void call of a function-valued reference (VV, Goal
+   * 0024 revision 2026-10-19): V1 applies now through the existing
+   * Queue2VoidApply exact-one contract, V2 later through one pushed
+   * marker-only void frame. Shared by the local-unknown and the CAF-static
+   * paths; the target value is already in a local in both.
+   */
+  private void unknownApplyVV(Val target, Cont k, Method m) throws Failure {
+    // The non-tail prologue is pushReturnFrameIfNeeded (a no-op on Tail,
+    // so the tail branch merges into the same code).
+    pushReturnFrameIfNeeded(k, m);
+    CodeBuilder cb = m.cb;
+    cb.aload(1);
+    cb.ldc(0);
+    cb.ldc(1);
+    cb.invokevirtual(CD_FIBER, "reserve", MethodTypeDesc.of(ghcjvm_boolean(), CD_int, CD_int));
+    Label vok = cb.newLabel();
+    cb.ifne(vok);
+    cb.aload(1);
+    cb.invokevirtual(CD_FIBER, "reserveFailed", MethodTypeDesc.of(CD_int));
+    cb.ireturn();
+    cb.labelBinding(vok);
+    cb.aload(1);
+    cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
+    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.aload(1);
+    load(target, cb);
+    cb.ldc(1);
+    cb.invokestatic(CD_QUEUE2_VOID_APPLY, "applyVoids", MT_QUEUE2_VOID_APPLY);
+    cb.ireturn();
+  }
+
   private void thunkApplyVoid(Val target, Cont k, Method m) throws Failure {
     // HVA-2: the non-tail prologue is pushReturnFrameIfNeeded (a no-op on
     // Tail, so the tail branch merges into the same code). Behaviour
