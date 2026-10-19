@@ -1709,3 +1709,43 @@ Root read the typed AST, existing Int projector, PlanModel flow/branch
 rules, JSTG-V2 sections4/V6.5 and ADR0012. Upstream's independent read-only
 assessment confirmed same-method geometry and corrected jumped-to.
 No compiler, capture or model execution was performed for that assessment.
+
+## Additive native source family: captured Word# local join
+
+Goal29 step5 migration, analogous to the accepted captured Int join
+above. This bounded BUILD slice reuses the EXISTING v1 plan,
+`MethodSpec`/`WantedWorker`, and 7-field identity APIs with no new
+IR/ABI, Java opcode, or shared carrier. Scope: exactly two raw Word#
+formals x/y; one non-recursive jumped-to LNE join capturing y with
+one fresh Word# z; tail result plusWord# z y; the zero/nonzero branch
+tests eqWord# x 0## and chooses minusWord# x 1## versus plusWord# x 1##
+with machine64 wrap. Unlike unsigned ordering, equality-to-zero needs
+no new unsigned-comparison seam. Closed reentrant top-level only,
+with full identity/refusal bounds preserved; no escaping or recursive
+join, no heap use, no frame, no backedge. The first source fixture
+must be retained; never rewrite it after a capture mismatch.
+
+Frozen interface and ownership:
+
+- Pure API in NEW `native-hs/plan-word-join/WordJoin.hs`:
+  module `WordJoin` exposes `projectWordJoinPlan` with the SAME
+  signature as `projectIntJoinPlan`.
+- Selector family name: `word-join`. Fixture path:
+  `native-hs/plan-word-join/fixtures/join/Main.hs`.
+- Sized owns ONLY NEW `native-hs/plan-word-join/**`, including
+  fixture and semantic checks.
+- Upstream owns ONLY NEW
+  `tests/e2e/test_native_word_join_pipeline.py`, reusing the current
+  common/IntJoin acceptance logic without modifying it.
+- Shared PlanRoute/Make/USAGE/inventory/manifests are Muse's,
+  serialized; Muse does NOT wire the family until the authors
+  deliver. All existing IntJoin files and independent oracles are
+  protected; no author touches them.
+
+Authors do source plus bounded in-memory/pure checks only; GHC, JVM,
+and heavy stay on HOLD. Qualification comes later as one assembled
+admitted batch, not per-slice gates. This adds zero JVM registry
+names and does not complete Goal0029; functional Hello stays
+critical. If a concrete existing scope/representation blocks this
+family, the blocker must be named precisely at once; the family must
+not be silently broadened.
