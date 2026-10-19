@@ -2,21 +2,22 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Bounded private metadata-plan CLI. Success writes only the requested file.
-module Main (main) where
+module MetadataPruneMain (main, outputAbsent, publishStagedNoReplace) where
 
-import AtomicOutput (withAtomicOutput)
 import BoundedInput
   ( BoundedInput (..), InputFailure, readBoundedInput )
 import Control.Exception
-  ( IOException, SomeAsyncException, SomeException, displayException
-  , fromException, throwIO, try )
+  ( IOException, SomeAsyncException, SomeException, bracketOnError, catch
+  , displayException, finally, fromException, throwIO, try )
 import qualified Data.ByteString as BS
 import MetadataPruneTransport (planMetadataTransport, transportFileCap)
+import System.Directory (removeFile)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
-import System.IO (hPutStrLn, stderr)
+import System.FilePath (takeDirectory, takeFileName, (<.>))
+import System.IO (hClose, hPutStrLn, openBinaryTempFile, stderr)
 import System.IO.Error (isDoesNotExistError)
-import System.Posix.Files (getSymbolicLinkStatus)
+import System.Posix.Files (createLink, getSymbolicLinkStatus)
 
 main :: IO ()
 main = do
@@ -50,7 +51,7 @@ execute exportPath outputPath = do
         Right (BoundedInput bytes _ _) -> case planMetadataTransport bytes of
           Left why -> pure (Left why)
           Right planBytes -> do
-            withAtomicOutput outputPath (\staging -> BS.writeFile staging planBytes)
+            writeFreshNoReplace outputPath planBytes
             pure (Right ())
 
 outputAbsent :: FilePath -> IO (Either String ())
@@ -61,6 +62,30 @@ outputAbsent path = do
       | isDoesNotExistError errorValue -> Right ()
       | otherwise -> Left ("cannot establish fresh output path: " ++ show errorValue)
     Right () -> Left "output path already exists; refusing to overwrite caller data"
+
+-- | Atomically publish a staged file as a hard link. Unlike rename, link
+-- creation fails if another process creates the destination after the
+-- initial absence check, so the winner is never replaced. The staging file
+-- must share the destination directory/filesystem and is always cleaned up.
+publishStagedNoReplace :: FilePath -> FilePath -> IO ()
+publishStagedNoReplace staging destination =
+  createLink staging destination `finally` removeStage
+  where
+    removeStage = removeFile staging `catch` (\(_ :: IOException) -> pure ())
+
+writeFreshNoReplace :: FilePath -> BS.ByteString -> IO ()
+writeFreshNoReplace destination bytes =
+  bracketOnError acquire release $ \(staging, handle) -> do
+    BS.hPut handle bytes
+    hClose handle
+    publishStagedNoReplace staging destination
+  where
+    directory = let parent = takeDirectory destination
+      in if null parent then "." else parent
+    acquire = openBinaryTempFile directory (takeFileName destination <.> "staging")
+    release (staging, handle) = do
+      hClose handle `catch` (\(_ :: IOException) -> pure ())
+      removeFile staging `catch` (\(_ :: IOException) -> pure ())
 
 renderInputFailure :: InputFailure -> String
 renderInputFailure = ("cannot read export: " ++) . show

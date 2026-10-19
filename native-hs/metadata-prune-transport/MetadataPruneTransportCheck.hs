@@ -3,12 +3,18 @@
 -- | Focused pure controls for the private metadata transport contract.
 module Main (main) where
 
+import Control.Exception (IOException, catch, finally, try)
 import Control.Monad (unless)
 import qualified Data.ByteString as BS
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
+import MetadataPruneMain (outputAbsent, publishStagedNoReplace)
 import MetadataPruneTransport
+import System.Directory (doesFileExist, getTemporaryDirectory, removeFile)
+import System.FilePath ((</>))
+import System.IO (hClose, openBinaryTempFile)
+import System.Posix.Files (createSymbolicLink)
 
 main :: IO ()
 main = do
@@ -17,6 +23,7 @@ main = do
   malformedRefusals
   exactSizeBoundaries
   canonicalCounts
+  noClobberPublication
   putStrLn "MetadataPruneTransportCheck: focused pure checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -128,6 +135,60 @@ canonicalCounts = do
     (renderU64Count 18446744073709551615 == Right "18446744073709551615")
   assert "u64 overflow is refused" (isLeft (renderU64Count 18446744073709551616))
   assert "negative count is refused" (isLeft (renderU64Count (-1)))
+
+noClobberPublication :: IO ()
+noClobberPublication = do
+  directory <- getTemporaryDirectory
+  staged <- makeStage directory "planned bytes"
+  let winner = staged ++ ".winner"
+      dangling = staged ++ ".dangling"
+      missingParentTarget = (winner ++ ".missing") </> "output"
+      freshDestination = staged ++ ".fresh"
+      cleanup = mapM_ removeIfPresent [staged, winner, dangling, freshDestination]
+  (do
+      freshStage <- makeStage directory "complete plan"
+      publishStagedNoReplace freshStage freshDestination
+      assert "fresh hard-link publication preserves complete bytes"
+        =<< ((== encodeText "complete plan") <$> BS.readFile freshDestination)
+
+      -- The final path appears after the staging bytes are ready. Atomic
+      -- hard-link publication must refuse and preserve the other writer.
+      BS.writeFile winner (encodeText "other writer")
+      raced <- try (publishStagedNoReplace staged winner) :: IO (Either IOException ())
+      assert "destination created after staging refuses publication" (isLeft raced)
+      assert "race winner bytes are unchanged" =<< ((== encodeText "other writer") <$> BS.readFile winner)
+      stageRemains <- doesExist staged
+      assert "staging file is removed after collision" (not stageRemains)
+      existingOutput <- outputAbsent winner
+      assert "ordinary existing output is refused" (isLeft existingOutput)
+
+      danglingStage <- makeStage directory "dangling test"
+      createSymbolicLink "missing-target" dangling
+      danglingResult <- try (publishStagedNoReplace danglingStage dangling)
+        :: IO (Either IOException ())
+      assert "dangling symlink collision refuses publication" (isLeft danglingResult)
+      danglingOutput <- outputAbsent dangling
+      assert "dangling symlink itself is refused by precheck" (isLeft danglingOutput)
+      danglingStageRemains <- doesExist danglingStage
+      assert "staging file is removed after symlink collision" (not danglingStageRemains)
+      removeIfPresent danglingStage
+
+      failedStage <- makeStage directory "failure cleanup"
+      failed <- try (publishStagedNoReplace failedStage missingParentTarget)
+        :: IO (Either IOException ())
+      assert "unpublishable destination fails" (isLeft failed)
+      failedStageRemains <- doesExist failedStage
+      assert "staging file is removed after publication failure" (not failedStageRemains)
+      removeIfPresent failedStage)
+    `finally` cleanup
+  where
+    makeStage directory contents = do
+      (path, handle) <- openBinaryTempFile directory "metadata-transport-stage-"
+      BS.hPut handle (encodeText contents)
+      hClose handle
+      pure path
+    removeIfPresent path = removeFile path `catch` (\(_ :: IOException) -> pure ())
+    doesExist = doesFileExist
 
 canonicalDecimal :: JVal -> Bool
 canonicalDecimal (JStr value) =
