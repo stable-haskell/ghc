@@ -976,6 +976,62 @@ framework. Root completes the changed-controller delta plus all
 source/tool/original-terminal/binary/profile bindings before GO and
 then owns the turn; the wall does not start until actual admission.
 
+Named 5s-guard cohort RESULT — functional helper milestone, PASSED
+(2026-10-19, Root 81643, EXIT0, lease FREE; NOT broader
+compatibility): fresh admission 03:43:31Z (free34, disk39.9GB);
+exact carried 386a7d7a binary with source 09c04bef on the GHC 9.8
+host ran 868 PASS with final empty-err-0 and exit 0 in 1.052s
+(peak 63,913,984B, 1 proc). Terminal efdaee13 CLEAN 03:43:33Z:
+2 IDs/2 groups absent, 134 bindings stable, scratch clean, within
+480, all 5 guard census rows reaped/closed with no errors; physical
+raw/controller/census logs 104703B under 32MiB; all 134 hashes plus
+the terminal phase hash independently rechecked; all 5 guard queries
+0 errors with max elapsed 0.305342s (max Popen 0.028653s,
+communicate 0.274261s), opt-in selected-5/effective-4.969–4.998
+with absolute cuts recorded. IMPORTANT: every actual query ran
+under 2s, so there is NO evidence the 5s guard cleared the prior
+stall — no reliability/speedup/rootcause claim; host-latency cause
+stays unknown and the original _x4e0ysi/Hello REDs stay preserved.
+No Route/capture/native-oracle/CLI/JVM/JAR or 18-foldl
+qualification follows from this 868. The strict 16.342s build PASS
+stands separately, as does the first-60s RED.
+
+NEXT named assembled batch (new source/cohort after integrated
+WordJoin + 18 imports + new guard — NOT a reopen of old
+Int/Word infra-retry-1, the 5th copy, or the qsk1 RED, which stays
+immutable): (a) build the current committed native CLI with the
+declared GHC0 fddf91 9.8.4 via the existing Make targets
+`native-int-join-check-build`, `native-int-join-route-check-build`,
+`native-word-join-check-build`, `native-word-join-route-check-build`;
+(b) qualify the 18 qualified-foldl imports inside that closure;
+(c) run the NEW WordJoin 876 core and the FIRST Int/Word Route 16
+each on the assembled routing as needed; (d) install the new
+native CLI into a fresh owned COPY of the validated existing
+prefix (boot/frontend/Java resources and exact bindings preserved);
+(e) ONE fresh default Main.hs compile plus copy-only-JAR runtime
+via `native-installed-hello-check`. Matching frontend/oracle
+9.14, base 4.22, Java 25, and installed entry/runMainIO stay;
+all existing semantic oracles and cleanup are preserved; no
+cached-program substitution, no full-JVM-compatibility claim, no
+Python-retirement claim. Opt-in 5s is adopted as the
+caller-selected operational profile for THIS NAMED batch only,
+under ALL b922 boundaries — helper code/source/mock checks plus
+this one actual core cohort have now passed — with unknown-STOP
+unweakened and no host qualification for the future. SAME bounds:
+600 total with 90 cleanup inside, 420 per-compile-phase, CPU60 /
+4GiB / 24proc / 32MiB cumulative physical+telemetry logs /
+nooutput120 / one Make job with at most 4 cores / one heavy;
+core checks 30 wall with heap384MiB-N1; actual Hello keeps the
+existing 390/300 subphase bounds. If all legs cannot fit one
+600 window, run the smallest runnable prefix and queue the rest;
+no silent deadline/budget reset. Fresh host/swap/disk/process-
+ownership/FREE-CAS per actual admission; explicit absolute
+cutoffs and phase/deadline telemetry. The new window begins
+after freeze at admission, not during coordination. Any manual
+new actual Hello after a failure must be explicitly named before
+execution; no automatic retry. Root owns the next heavy turn
+and binds actuals from the prior qsk packet; Muse runs nothing.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
