@@ -89,7 +89,7 @@ routed wanted method source = case readAstDoc source of
   Left _ -> False
   Right ast -> case classifyWorkerDoc wanted method docHash sourceHash ast source of
     UniqueAdmitted plan -> validatePlan plan == Right ()
-      && projectFpCompareCasePlan wanted method docHash source ast == Right plan
+      && projectFpCompareCasePlan wanted method docHash sourceHash ast == Right plan
       && pWorker plan == WorkerIdent "main" "Main" (wwName wanted) "v"
       && pMethod plan == MethodRef (msOwner method) (msName method)
       && pAdmission plan == Admission (pWorker plan) docHash sourceHash planGateV16
