@@ -766,6 +766,20 @@ compiler does not qualify it either. Fresh capture, unsigned native
 observations, and the two JAR launches are pending; the CURRENT roster
 records the demonstrated scope.
 
+The metadata-prune-transport slice stages link pruning without a
+fallback graph: the native helper converts a canonical EXPORT
+document to a PLAN (`planMetadataTransport`), and the Java adapter
+exports/applies staged JARs with mandatory production Linker
+postvalidation downstream. Its focused build targets are
+`native-metadata-prune-transport-check-build` and
+`native-metadata-prune-transport-cli-build`; its stage-only acceptance
+target is `native-metadata-prune-transport-pipeline-check` (round-trip
+and refusal selectors), under the same existing controller setup plus
+`GHC_JVM_METADATA_PRUNE_HELPER` (native helper binary) and
+`GHC_JVM_METADATA_PRUNE_CLASSPATH` (JSON array of absolute JARs).
+Actual helper/native/JVM qualification is pending; the CURRENT roster
+records the demonstrated scope.
+
 The unary `Float#`/`Double#` conversion slice uses two original 24-probe
 sources with direct `float2Double#`/`double2Float#` applications. Its
 focused build targets are `native-fp-convert-check-build` and

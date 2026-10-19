@@ -2787,3 +2787,12 @@ native-metadata-prune-transport-cli-build: ## Strict metadata-prune-transport he
 	  -main-is MetadataPruneMain \
 	  native-hs/metadata-prune-transport/MetadataPruneMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-cli"
+
+.PHONY: native-metadata-prune-transport-pipeline-check
+native-metadata-prune-transport-pipeline-check: ## Run the stage-only metadata-prune-transport round-trip and refusal regressions inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" && \
+	  test -n "$${GHC_JVM_METADATA_PRUNE_HELPER:-}" && test -n "$${GHC_JVM_METADATA_PRUNE_CLASSPATH:-}" || \
+	  { echo "native-metadata-prune-transport-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox, native helper binary and helper classpath inside an existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_metadata_prune_transport.py NativeMetadataPruneTransport.test_round_trip NativeMetadataPruneTransport.test_refusals -v
