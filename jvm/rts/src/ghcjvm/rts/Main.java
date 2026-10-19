@@ -60,10 +60,33 @@ public final class Main {
     if (status == SIGNAL_TERMINAL_PENDING) {
       // SOLE host-smashing delivery site (with the packaged JarMain
       // boundary): cleanup done and carrier unbound inside runIo; die
-      // by the signal now, or fault loudly on a refused route.
+      // by the signal now, or fault loudly on a refused route. A real
+      // signal dies first here and never reaches the C flush below; a
+      // surviving delivery (the helper's 255) still flushes.
       status = deliverSignalTerminal();
     }
+    // True process-exit boundary (with the packaged JarMain boundary):
+    // flush libc stdio AFTER the run and any signal delivery attempt,
+    // immediately before System.exit. Fast exits flush too.
+    flushLibcStdioForProcessExit();
     System.exit(hsExit(status));
+  }
+
+  /**
+   * Flush buffered C stdio at the true process-exit boundary via {@code
+   * fflush(NULL)} ({@link LibcStdioOps#flushAllForProcessExit}). Guarded
+   * on the stdio native profile (pure runs have no C stream); the C
+   * flush result is discarded and the requested exit status is
+   * preserved. This is the outer process boundary only: never an
+   * embedded {@code run}/{@code runPackaged}/{@code runIo} path, never
+   * {@link #hsExit}, never the scheduler, never a hook, never
+   * per-putchar, never pre-signal. Package-visible for the packaged
+   * JarMain boundary, which shares this exact helper.
+   */
+  static void flushLibcStdioForProcessExit() {
+    if (LibcStdioOps.isNativeProfile()) {
+      LibcStdioOps.flushAllForProcessExit();
+    }
   }
 
   /**

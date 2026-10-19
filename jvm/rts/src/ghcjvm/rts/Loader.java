@@ -102,6 +102,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/NandResume",
       "ghcjvm/rts/PosixFdOps",
       "ghcjvm/rts/PosixFdTable",
+      "ghcjvm/rts/LibcStdioOps",
       "ghcjvm/rts/DeviceTty",
       "ghcjvm/rts/SafeIoOps",
       "ghcjvm/rts/EventManagerStore",

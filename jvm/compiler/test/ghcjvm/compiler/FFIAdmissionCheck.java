@@ -46,6 +46,10 @@ public final class FFIAdmissionCheck {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-fd/" + name);
   }
 
+  static Path stdioFixture(String name) {
+    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/stdio-putchar/" + name);
+  }
+
   static Path posixSignalFixture(String name) {
     return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-signal/" + name);
   }
@@ -541,6 +545,101 @@ public final class FFIAdmissionCheck {
             "arity"),
         "foreign operation rtsSupportsBoundThreads",
         "fd-bound dropped token");
+  }
+
+  static void stdioPutchar() throws Exception {
+    Map<String, byte[]> jar = compileJar(stdioFixture("PutcharStdioOk.jstg.json"), "ffi-putchar-ok-");
+    String manifest = manifestOf(jar, "PutcharStdioOk");
+    check(
+        "stdio-putchar ok admits",
+        manifest != null && !manifest.contains("foreign operation"),
+        String.valueOf(manifest));
+    byte[] code = jar.get("hs/main/PutcharStdioOk.class");
+    String blob = code == null ? "" : new String(code, StandardCharsets.ISO_8859_1);
+    check(
+        "stdio-putchar ok lowers to LibcStdioOps.putchar",
+        blob.contains("ghcjvm/rts/LibcStdioOps")
+            && blob.contains("putchar")
+            && blob.contains("(IJ)I"),
+        "missing runtime target/descriptor");
+    Object entry = new Linker(jar).link("PutcharStdioOk", "entry", 1, List.of("int8"), List.of("lifted"));
+    check("stdio-putchar ok links", entry != null, "entry is null");
+
+    Map<String, byte[]> negJar = compileJar(stdioFixture("PutcharStdioResult.jstg.json"), "ffi-putchar-neg-");
+    String negManifest = manifestOf(negJar, "PutcharStdioResult");
+    check(
+        "stdio-putchar-result refusal is recorded",
+        negManifest != null && negManifest.contains("foreign operation putchar"),
+        String.valueOf(negManifest));
+    String negRejected;
+    try {
+      new Linker(negJar).link("PutcharStdioResult", "entry", 1, List.of("int8"), List.of("lifted"));
+      negRejected = null;
+    } catch (Linker.Refused bad) {
+      negRejected = bad.getMessage();
+    }
+    check(
+        "stdio-putchar-result link is refused",
+        negRejected != null && negRejected.contains("foreign operation putchar"),
+        String.valueOf(negRejected));
+
+    String base = Files.readString(stdioFixture("PutcharStdioOk.jstg.json"), StandardCharsets.UTF_8);
+    refuseMutatedStdio(
+        mutate(base, "\"conv\":\"ccall\"", "\"conv\":\"capi\"", "conv"),
+        "foreign operation putchar",
+        "stdio-putchar capi conv");
+    refuseMutatedStdio(
+        mutate(base, "\"safety\":\"unsafe\"", "\"safety\":\"safe\"", "safety"),
+        "foreign operation putchar",
+        "stdio-putchar safe safety");
+    refuseMutatedStdio(
+        mutate(base, "\"is_function\":true", "\"is_function\":false", "function flag"),
+        "foreign operation putchar",
+        "stdio-putchar non-function");
+    refuseMutatedStdio(
+        mutate(base, "\"label\":\"putchar\"", "\"label\":\"putcharBogus\"", "label"),
+        "foreign operation putcharBogus",
+        "stdio-putchar bogus label");
+    refuseMutatedStdio(
+        mutate(
+            base,
+            "\"op\":{\"conv\":\"ccall\",\"is_function\":true,\"k\":\"foreign\",\"label\":\"putchar\",\"safety\":\"unsafe\",\"target\":\"static\"}",
+            "\"op\":{\"conv\":\"ccall\",\"k\":\"foreign\",\"safety\":\"unsafe\",\"target\":\"dynamic\"}",
+            "dynamic reshape"),
+        "foreign operation <dynamic>",
+        "stdio-putchar dynamic target");
+    refuseMutatedStdio(
+        mutate(base, "\"result_reps\":[\"int32\"]", "\"result_reps\":[\"int64\"]", "result rep"),
+        "foreign operation putchar",
+        "stdio-putchar int64 result");
+    refuseMutatedStdio(
+        mutate(base, "\"reps\":[\"int8\"]", "\"reps\":[\"int32\"]", "arg rep"),
+        "foreign operation putchar",
+        "stdio-putchar int32 arg");
+    refuseMutatedStdio(
+        mutate(
+            base,
+            "\"scrut\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"name\":\"ch\",\"ns\":\"v\",\"ord\":0}},{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Prim\",\"name\":\"void#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}}]",
+            "\"scrut\":{\"args\":[{\"var\":{\"entity\":\"binding\",\"module\":\"GHC.Internal.Prim\",\"name\":\"void#\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}}]",
+            "arity"),
+        "foreign operation putchar",
+        "stdio-putchar dropped char");
+  }
+
+  static void refuseMutatedStdio(String mutated, String needle, String label) throws Exception {
+    Path tmp = Files.createTempFile("ffi-mutated-", ".jstg.json");
+    Files.writeString(tmp, mutated, StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = compileJar(tmp, "ffi-mutated-");
+    String manifest = manifestOf(jar, "PutcharStdioOk");
+    check(label + " refusal is recorded", manifest != null && manifest.contains(needle), String.valueOf(manifest));
+    String rejected;
+    try {
+      new Linker(jar).link("PutcharStdioOk", "entry", 1, List.of("int8"), List.of("lifted"));
+      rejected = null;
+    } catch (Linker.Refused bad) {
+      rejected = bad.getMessage();
+    }
+    check(label + " link is refused", rejected != null && rejected.contains(needle), String.valueOf(rejected));
   }
 
   static void fdReadUnsafe() throws Exception {
@@ -1934,6 +2033,11 @@ public final class FFIAdmissionCheck {
       fdBoundThreads();
     } catch (Exception e) {
       check("fd-bound section runs", false, String.valueOf(e));
+    }
+    try {
+      stdioPutchar();
+    } catch (Exception e) {
+      check("stdio-putchar section runs", false, String.valueOf(e));
     }
     try {
       fdReadUnsafe();

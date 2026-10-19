@@ -73,7 +73,9 @@ public final class Admission {
    * rows, the four no-libdw call rows, and the two no-libdw function-label
    * literals below. Any other label, conv, safety, arity, result, or lane
    * stays a refusal. ADR 0015 v6 adds the clock row on new constants and a
-   * new predicate below; the v5 text and carriers stay unchanged.
+   * new predicate below; the v5 text and carriers stay unchanged. ADR 0015
+   * v7 adds the libc stdio putchar row the same way; earlier text and
+   * carriers stay unchanged.
    */
   static final String H1_WRITE_LABEL = "ghczuwrapperZC0ZCmainZCMainZCwrite";
 
@@ -272,6 +274,19 @@ public final class Admission {
    * other conv/safety/target/label/arity/rep stays refused.
    */
   static final String FD_CLOSE_LABEL = "close";
+
+  /**
+   * ADR 0015 v7 libc stdio row: the exact {@code foreign ccall unsafe
+   * static} function shape {@code putchar(int8, void#) -> int32}
+   * observed in pinned cgrun015 JSTG ({@code Main.finish}: signed C
+   * {@code char} promoted to C {@code int}, full C {@code int} result).
+   * Lowers to the synchronous {@code LibcStdioOps.putchar} leg. Never
+   * binder-name matching: only this label, conv, safety, target,
+   * function flag, arity, and reps admit; every other shape stays
+   * refused. The process-exit {@code fflush(NULL)} operation is
+   * internal to the launcher boundary, not a user-admitted symbol.
+   */
+  static final String STDIO_PUTCHAR_LABEL = "putchar";
 
   /**
    * HELLO-FFI fd row: exact {@code foreign ccall unsafe static}
@@ -1313,7 +1328,7 @@ public final class Admission {
             case "foreign" -> {
               // Allowlisted rows. ffi stays out of Features.SUPPORTED, so
               // every other foreign op still dies in needFeature (ADR 0015).
-              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
+              if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || setMainThread(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
       || clockMonotonicNsec(op) || ioManagerThreadStore(op)) {
                 for (Arg a : op.args()) {
@@ -2569,6 +2584,31 @@ public final class Admission {
         return false;
       }
       if (!List.of(Rep.INT32).equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> token = argReps(op.args().get(1));
+      return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /**
+     * ADR 0015 v7 libc stdio row: exact {@code foreign ccall unsafe
+     * static} function {@code putchar(int8, void#) -> int32}. The
+     * lexical INT8 character rides the long lane; the C int result
+     * returns the same way. Any other label, conv, safety, target,
+     * function flag, arity, or rep stays refused.
+     */
+    boolean stdioPutchar(OpE op) {
+      Op o = op.op();
+      if (!STDIO_PUTCHAR_LABEL.equals(o.name())
+          || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2
+          || !List.of(Rep.INT32).equals(op.resultReps())) {
+        return false;
+      }
+      if (!List.of(Rep.INT8).equals(argReps(op.args().get(0)))) {
         return false;
       }
       List<Rep> token = argReps(op.args().get(1));

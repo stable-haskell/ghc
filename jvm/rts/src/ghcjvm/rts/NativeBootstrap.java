@@ -2,14 +2,16 @@
 package ghcjvm.rts;
 
 /**
- * Production native-profile bootstrap helper (Goal 0028): selects the four
+ * Production native-profile bootstrap helper (Goal 0028): selects the five
  * Hello-critical native lanes in one fixed order.
  *
- * <p>Fixed selection order: {@link PosixFdOps}, {@link PosixTermOps},
- * {@link IconvOps}, {@link NativeMath}. The fd and termios lanes come first
- * because the Hello path is fd/terminal-critical: program stdio (read, write,
- * lseek, close, dup) and terminal attribute queries must bind before locale
- * decoding (iconv) and the libm math lanes, so a Hello run fails fast on the
+ * <p>Fixed selection order: {@link PosixFdOps}, {@link LibcStdioOps},
+ * {@link PosixTermOps}, {@link IconvOps}, {@link NativeMath}. The fd lane
+ * comes first because the Hello path is fd-critical, and the libc stdio
+ * lane binds immediately after it (it resolves both symbols from that
+ * exact bound library path and refuses without it); termios follows
+ * because terminal attribute queries must bind before locale decoding
+ * (iconv) and the libm math lanes, so a Hello run fails fast on the
  * lanes it cannot live without rather than on an auxiliary lane.
  *
  * <p>Failure semantics: the first failing selector aborts the sequence by
@@ -21,8 +23,8 @@ package ghcjvm.rts;
  * fully native profile must observe {@link #isNativeSelected()} afterwards.
  *
  * <p>Select versus preselected, precisely: {@link #selectNative()} is the
- * action — the one-way, idempotent startup transition that binds the four
- * lanes. {@link #isNativeSelected()} is the observation — the AND of the four
+ * action — the one-way, idempotent startup transition that binds the five
+ * lanes. {@link #isNativeSelected()} is the observation — the AND of the five
  * underlying {@code isNativeProfile()} flags, reporting whether every lane is
  * already bound. The integrator's safe-IO wiring treats the preselected state
  * as its prerequisite: native IO lanes may run only when
@@ -52,8 +54,8 @@ package ghcjvm.rts;
  * <p>Signal selection is an EXPLICIT second pair ({@link #selectSignalNative},
  * {@link #isSignalSelected}), not a fifth/sixth lane of {@link #selectNative}:
  * {@link PosixSignalOps} selection needs {@code -Dghcjvm.posi.lib=<absolute
- * libposixsignal path>} (the just-built C library), a prerequisite the four
- * libc/libm lanes do not share; folding it in would break the four-lane
+ * libposixsignal path>} (the just-built C library), a prerequisite the five
+ * libc/libm lanes do not share; folding it in would break the five-lane
  * fail-fast contract. Startup calls both pairs; nothing is lazy. The drain
  * ({@link SignalIngressDrain}) is selected here but runs only on the pinned
  * owner thread/capability at safe points — selection never starts polling.
@@ -62,10 +64,12 @@ public final class NativeBootstrap {
   private NativeBootstrap() {}
 
   /**
-   * One-way, idempotent native-profile selection across the four lanes in the
-   * fixed order PosixFdOps, PosixTermOps, IconvOps, NativeMath. The first
-   * failure throws {@code IllegalStateException} naming the failed selector
-   * with the cause chained; earlier selections stay selected (one-way, NOT
+   * One-way, idempotent native-profile selection across the five lanes in the
+   * fixed order PosixFdOps, LibcStdioOps, PosixTermOps, IconvOps,
+   * NativeMath. The stdio lane selects immediately after PosixFdOps, whose
+   * bound library it resolves from. The first failure throws {@code
+   * IllegalStateException} naming the failed selector with the cause
+   * chained; earlier selections stay selected (one-way, NOT
    * all-or-nothing). Package-private: startup wiring and same-package checks
    * only.
    */
@@ -75,6 +79,12 @@ public final class NativeBootstrap {
     } catch (RuntimeException | Error e) {
       throw new IllegalStateException(
           "NativeBootstrap selectNative failed at PosixFdOps: " + e, e);
+    }
+    try {
+      LibcStdioOps.selectNativeProfile();
+    } catch (RuntimeException | Error e) {
+      throw new IllegalStateException(
+          "NativeBootstrap selectNative failed at LibcStdioOps: " + e, e);
     }
     try {
       PosixTermOps.selectNativeProfile();
@@ -97,13 +107,14 @@ public final class NativeBootstrap {
   }
 
   /**
-   * True once every lane reports its native profile (the AND of the four
+   * True once every lane reports its native profile (the AND of the five
    * {@code isNativeProfile()} flags). This is the preselected prerequisite
    * the integrator's safe-IO wiring guards on: it observes, never binds.
    * Package-private: startup wiring and same-package checks only.
    */
   static boolean isNativeSelected() {
     return PosixFdOps.isNativeProfile()
+        && LibcStdioOps.isNativeProfile()
         && PosixTermOps.isNativeProfile()
         && IconvOps.isNativeProfile()
         && NativeMath.isNativeProfile();

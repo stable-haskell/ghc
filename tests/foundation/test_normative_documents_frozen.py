@@ -581,6 +581,15 @@ ALLOWLIST_V6_PATH = ROOT / "docs/adr/0015-allowlist-v6.json"
 ALLOWLIST_V6_PIN = (
     "061baaa1bfe7fd307ac0a9e8ac36e6f0c44d1941b8817a9694b5775486803f1e"
 )
+#: Goal 0029 libc stdio slice: the v7 DATA file pins the same way
+#: (whole-file digest, same mutant shape). v3/v4/v5/v6 pins above stay
+#: frozen evidence. v7 carries all 19 v6 rows data-identical and adds
+#: the putchar row; same formal-amendment acceptance owed as v6.
+ALLOWLIST_V7_PATH = ROOT / "docs/adr/0015-allowlist-v7.json"
+# 2026-10-20: Goal 0029 (putchar-row v7 admission). Recomputed, never copied.
+ALLOWLIST_V7_PIN = (
+    "d0f4bb8bbf8e331e9e957f730209e8a8c9114645863ca16d0aeac7de29beafb6"
+)
 
 
 def check_allowlist_v3_pinned(path: Path = ALLOWLIST_V3_PATH) -> None:
@@ -620,6 +629,16 @@ def check_allowlist_v6_pinned(path: Path = ALLOWLIST_V6_PATH) -> None:
         raise AssertionError(
             f"Allowlist v6 {path} drifted from the Goal 0024 clock pin: "
             f"frozen {ALLOWLIST_V6_PIN}, now {got} "
+            "(re-pin only at review tags, with the allowlist revision)")
+
+
+def check_allowlist_v7_pinned(path: Path = ALLOWLIST_V7_PATH) -> None:
+    """Fail unless the allowlist v7 bytes match the Goal 0029 stdio pin."""
+    got = hashlib.sha256(path.read_bytes()).hexdigest()
+    if got != ALLOWLIST_V7_PIN:
+        raise AssertionError(
+            f"Allowlist v7 {path} drifted from the Goal 0029 stdio pin: "
+            f"frozen {ALLOWLIST_V7_PIN}, now {got} "
             "(re-pin only at review tags, with the allowlist revision)")
 
 
@@ -701,6 +720,15 @@ class NormativeDocumentTests(unittest.TestCase):
             mutant.write_bytes(bytes(raw))
             with self.assertRaises(AssertionError):
                 check_allowlist_v6_pinned(mutant)
+        check_allowlist_v7_pinned()
+        # Goal 0029 stdio slice mutant: same shape for v7.
+        raw = bytearray(ALLOWLIST_V7_PATH.read_bytes())
+        raw[len(raw) // 2] ^= 0x01
+        with tempfile.TemporaryDirectory(prefix="allowlist-pin-") as td:
+            mutant = Path(td) / "0015-allowlist-v7.json"
+            mutant.write_bytes(bytes(raw))
+            with self.assertRaises(AssertionError):
+                check_allowlist_v7_pinned(mutant)
 
     def test_the_frozen_set_IS_the_derived_set(self) -> None:
         """AC10 round 16, HIGH 3 -- what makes the derivation load-bearing.

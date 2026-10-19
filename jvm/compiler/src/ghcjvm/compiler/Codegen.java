@@ -238,6 +238,9 @@ final class Codegen {
       MethodTypeDesc.of(CD_int, CD_long);
   static final MethodTypeDesc MT_POSIXFDOPS_CLOSE =
       MethodTypeDesc.of(CD_int, CD_long);
+  static final ClassDesc CD_LIBCSTDIO = ClassDesc.of("ghcjvm.rts.LibcStdioOps");
+  static final MethodTypeDesc MT_LIBCSTDIO_PUTCHAR =
+      MethodTypeDesc.of(CD_int, CD_long);
   static final ClassDesc CD_DEVICETTY = ClassDesc.of("ghcjvm.rts.DeviceTty");
   static final MethodTypeDesc MT_DEVICETTY_ISATTY =
       MethodTypeDesc.of(CD_long, CD_long);
@@ -4856,6 +4859,8 @@ final class Codegen {
       emitFdUnlock(op, k, m);
     } else if (Admission.FD_CLOSE_LABEL.equals(label)) {
       emitFdClose(op, k, m);
+    } else if (Admission.STDIO_PUTCHAR_LABEL.equals(label)) {
+      emitStdioPutchar(op, k, m);
     } else if (Admission.FD_ISATTY_LABEL.equals(label)) {
       emitFdIsatty(op, k, m);
     } else if (Admission.FD_LSEEK_LABEL.equals(label)) {
@@ -5379,6 +5384,45 @@ final class Codegen {
     CodeBuilder cb = m.cb;
     load(fd, cb);
     cb.invokestatic(CD_POSIXFDOPS, "close", MT_POSIXFDOPS_CLOSE);
+    Local result = m.alloc(false);
+    // INT32 results ride long lanes (i2l convention, as in the families).
+    cb.i2l();
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * ADR 0015 v7 libc stdio row: the exact {@code putchar(int8,
+   * void#) -> int32} shape into the synchronous {@code
+   * LibcStdioOps.putchar} leg (signed C char promoted to C int,
+   * full C int result: -1 char yields 255, EOF stays -1). The
+   * lexical INT8 character rides the long lane; the C int result
+   * returns the same way (i2l convention, as in the fd family).
+   * Explicit-stack unsafe pattern, mirroring {@link #emitFdClose}:
+   * the character loads from its explicit slot and the result
+   * delivers to a fresh explicit slot. Admission has already
+   * refused every other shape; the guards below stay as backstops.
+   */
+  private void emitStdioPutchar(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.STDIO_PUTCHAR_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw new Failure("foreign operation " + label + " reached code generation");
+    }
+    Val ch = argVal(op.args().get(0), m);
+    Arg token = op.args().get(1);
+    if (ch.ref() || !zeroWidthArg(token, m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(ch, cb);
+    cb.invokestatic(CD_LIBCSTDIO, "putchar", MT_LIBCSTDIO_PUTCHAR);
     Local result = m.alloc(false);
     // INT32 results ride long lanes (i2l convention, as in the families).
     cb.i2l();
