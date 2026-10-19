@@ -6,11 +6,12 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.Bits ((.&.), shiftL, shiftR, testBit)
+import Data.Bits ((.&.), (.|.), shiftL, shiftR, testBit)
 import Data.Either (isLeft)
 import Data.Word (Word32, Word64)
 import GHC.Float (castFloatToWord32, castWord32ToFloat)
 import Jstg.Ast
+import Jstg.Json (parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel
 import System.Exit (exitFailure)
@@ -43,7 +44,7 @@ accepted doc inspect = case project doc of
   Right plan -> validatePlan plan == Right () && inspect plan
   Left _ -> False
 roundTrip :: Plan -> Bool
-roundTrip plan = decodePlan (encodePlan plan) == Right plan
+roundTrip plan = (parseJson (encodePlan plan) >>= decodePlan) == Right plan
 
 mapRhs :: (AstRhs -> AstRhs) -> AstDoc -> AstDoc
 mapRhs change doc = doc {astItems = map item (astItems doc)}
@@ -115,8 +116,9 @@ normalized x = fromIntegral ((b - shiftR b 4) .&. 31)
     magic :: Word32
     magic = fromIntegral (0x3f800000 + u)
     delta = castFloatToWord32 (castWord32ToFloat magic + (-1.0))
-    exponent = (shiftR delta 23) .&. 255
-    b = 119 - fromIntegral exponent
+    exponentBits = (shiftR delta 23) .&. 255
+    b :: Word64
+    b = 119 - fromIntegral exponentBits
 
 checks :: [(String, Bool)]
 checks =
