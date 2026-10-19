@@ -199,14 +199,45 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(adapter.compile_arguments(['-o', 'has space', 'Main.hs']),
                          ['-O0', '-o', 'has space', 'Main.hs'])
 
-    def test_supplied_native_lint_diagnostic_rts_quiet_and_unknown_flags_refuse(self):
-        for option in ('-v0', '-dcore-lint', '-dstg-lint', '-dcmm-lint', '-rtsopts',
+    def test_exact_quiet_forwarding_preserves_order_repeats_and_default_opt(self):
+        argv = ['-v0', '-O0', 'Main.hs', '-v0', '-o', 'program with spaces', '-O1', '-v0']
+        self.assertEqual(adapter.compile_arguments(argv), argv)
+        self.assertEqual(adapter.compile_arguments(['-v0', 'Main.hs', '-o', 'prog']),
+                         ['-O0', '-v0', 'Main.hs', '-o', 'prog'])
+
+    def test_quiet_exec_is_literal_without_adapter_output_or_profile_bypass(self):
+        args = ['-O0', '-v0', '-o', 'cgrun003', 'cgrun003.hs', '-v0']
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr), \
+                mock.patch.object(adapter, 'restore_python_signals') as restore, \
+                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
+            ordered = mock.Mock()
+            ordered.attach_mock(restore, 'restore')
+            ordered.attach_mock(execute, 'execute')
+            with self.assertRaises(Executed):
+                adapter.main(args, self.env)
+        self.assertEqual([call[0] for call in ordered.mock_calls], ['restore', 'execute'])
+        self.assertEqual(execute.call_args.args[0], adapter.SANDBOX)
+        self.assertEqual(execute.call_args.args[1], [adapter.SANDBOX, '-f', str(self.profile),
+                                                   str(self.compiler), *args])
+        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+
+    def test_supplied_native_lint_diagnostic_rts_other_verbosity_and_unknown_flags_refuse(self):
+        for option in ('-v1', '-dcore-lint', '-dstg-lint', '-dcmm-lint', '-rtsopts',
                        '-no-user-package-db', '-fshow-warning-groups', '-Werror=compat',
                        '-dno-debug-output', '-O2', '-c', '-package', '+RTS', '--home'):
             rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
             self.assertEqual((rc, out), (2, ''))
             self.assertIn('unsupported', err)
             execute.assert_not_called()
+
+    def test_only_exact_quiet_spelling_is_supported(self):
+        for option in ('-v', '-v00', '-v1', '-v2', '-v0=1', '--v0', '-v0 ', '-v0 -O0'):
+            with self.subTest(option=option):
+                rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs', option])
+                self.assertEqual((rc, out), (2, ''))
+                self.assertIn(f'unsupported compiler flag {option!r}', err)
+                execute.assert_not_called()
 
     def test_malformed_or_multi_source_invocations_refuse(self):
         for args in ([], ['Main.hs'], ['-o'], ['-o', '', 'Main.hs'],
@@ -220,10 +251,11 @@ class AdapterTest(unittest.TestCase):
 
     def test_missing_compiler_sandbox_fails_closed(self):
         for profile in ('', 'relative.sb', '/__jvm_harness_memory__/missing.sb'):
-            rc, out, err, execute = self.invoke(['-o', 'prog', 'Main.hs'],
+            rc, out, err, execute = self.invoke(['-v0', '-o', 'prog', 'Main.hs'],
                                               dict(self.env, **{adapter.PROFILE_ENV: profile}))
             self.assertEqual((rc, out), (2, ''))
-            self.assertTrue(err)
+            self.assertIn('profile', err.lower())
+            self.assertNotIn('unsupported compiler flag', err)
             execute.assert_not_called()
 
     def test_exec_is_single_sandbox_with_original_fds_status_and_no_output_filter(self):
@@ -327,6 +359,16 @@ class AdapterTest(unittest.TestCase):
             with self.assertRaisesRegex(adapter.AdapterError, '-dcore-lint'):
                 adapter.compile_arguments(['-o', 'prog', 'Main.hs', *flags])
 
+    def test_common_quiet_flags_reach_native_in_order_once_with_default_opt(self):
+        for channel in ('ghc_compiler_always_flags', 'TEST_HC_OPTS', 'EXTRA_HC_OPTS'):
+            namespace, env = self.namespace(), dict(self.env)
+            (namespace if channel == 'ghc_compiler_always_flags' else env)[channel] = '-v0 -O1 -v0'
+            adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', env, [])
+            flags = shlex.split(' '.join(namespace['config'].compiler_always_flags))
+            self.assertEqual(flags, ['-O0', '-v0', '-O1', '-v0'])
+            argv = ['-o', 'prog', 'Main.hs', *flags]
+            self.assertEqual(adapter.compile_arguments(argv), argv)
+
     def test_ambiguous_expanded_common_flags_refuse_instead_of_guessing(self):
         for values in (('-O1', '-O1', ''), ('-O1', '', '-O1'), ('', '-O1', '-O1')):
             namespace = self.namespace()
@@ -336,7 +378,7 @@ class AdapterTest(unittest.TestCase):
                 adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', env, [])
 
     def test_upstream_shell_join_preserves_single_supplied_tokens_and_refuses_them(self):
-        for token in ('-O1 -O0', '-O1\t-O0', "-O1 ' -O0", '-O1;true'):
+        for token in ('-O1 -O0', '-O1\t-O0', "-O1 ' -O0", '-O1;true', '-v0 -O0'):
             namespace = self.namespace()
             namespace['ghc_compiler_always_flags'] = shlex.join([token])
             adapter.configure_harness(namespace, SCRIPTS / 'ghc_testsuite_compiler_adapter.py', self.env, [])
