@@ -1,4 +1,5 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE OverloadedStrings #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Bounded canonical-JSON transport for the existing pure metadata pruner.
@@ -35,6 +36,8 @@ import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPrunePlan
   ( PruneCounts (..), PrunePlan (..), planMetadataPrune )
+import MetadataPruneEnvelope
+  ( EnvelopeValue (..), decodeEnvelopeString, parseEnvelopeCanonical )
 
 transportFileCap, decodedDocumentCap, decodedDocumentTotalCap, linkDocumentCap :: Integer
 transportFileCap = 64 * 1024 * 1024
@@ -84,7 +87,7 @@ planMetadataTransport raw = do
 -- Fields intentionally retain the same parsed values passed between the
 -- original sequential stages; the timing path does not rerun the planner.
 data TransportOuter = TransportOuter
-  String String (Maybe JVal) Integer
+  String Text.Text (Maybe EnvelopeValue) Integer
 
 data TransportParsed = TransportParsed
   String [String] JVal [JVal]
@@ -97,15 +100,15 @@ decodeTransportOuter raw = do
   validateTransportFileSize (toInteger (BS.length raw))
   outerText <- either (Left . ("export is not strict UTF-8: " ++) . show) Right
     (Encoding.decodeUtf8' raw)
-  export <- parseCanonical (Text.unpack outerText)
-  exportFields <- exactObject "export" export
+  export <- parseEnvelopeCanonical outerText
+  exportFields <- exactEnvelopeObject "export" export
     ["entry", "format", "links", "program_sha256", "version"]
-  requireText "export format" "ghc-jvm-metadata-prune-export"
+  requireEnvelopeText "export format" "ghc-jvm-metadata-prune-export"
     (lookup "format" exportFields)
-  requireVersion "export" (lookup "version" exportFields)
-  programSha <- shaField "export program_sha256" (lookup "program_sha256" exportFields)
-  entryText <- textField "export entry" (lookup "entry" exportFields)
-  entrySize <- utf8Size entryText
+  requireEnvelopeVersion "export" (lookup "version" exportFields)
+  programSha <- envelopeShaField "export program_sha256" (lookup "program_sha256" exportFields)
+  entryText <- envelopeTextField "export entry" (lookup "entry" exportFields)
+  entrySize <- utf8SizeText entryText
   validateDecodedDocumentSizes [entrySize]
   pure (TransportOuter programSha entryText (lookup "links" exportFields) entrySize)
 
@@ -113,9 +116,9 @@ decodeTransportInner :: TransportOuter -> Either String TransportParsed
 decodeTransportInner (TransportOuter programSha entryText rawLinksValue entrySize) = do
   -- Keep entry validation before link-array validation, as in the original
   -- sequential implementation.
-  entry <- parseInner "entry.json" entryText
+  entry <- parseInner "entry.json" (Text.unpack entryText)
   validateExecutableEntry entry
-  rawLinks <- arrayField "export links" rawLinksValue
+  rawLinks <- envelopeArrayField "export links" rawLinksValue
   validateLinkDocumentCount (toInteger (length rawLinks))
   (paths, links, docSizes) <- parseLinks rawLinks
   validateDecodedDocumentSizes (entrySize : docSizes)
@@ -183,19 +186,20 @@ forceCounts :: PruneCounts -> Integer
 forceCounts counts = moduleCount counts + originalBindings counts
   + keptBindings counts + originalStaticDefs counts + keptStaticDefs counts
 
-parseLinks :: [JVal] -> Either String ([String], [JVal], [Integer])
+parseLinks :: [EnvelopeValue] -> Either String ([String], [JVal], [Integer])
 parseLinks values = do
   (paths, docs, sizes) <- foldM add ([], [], []) values
   pure (reverse paths, reverse docs, reverse sizes)
   where
     add (paths, docs, sizes) value = do
-      fields <- exactObject "export link" value ["metadata", "path"]
-      path <- textField "export link path" (lookup "path" fields)
+      fields <- exactEnvelopeObject "export link" value ["metadata", "path"]
+      pathText <- envelopeTextField "export link path" (lookup "path" fields)
+      let path = Text.unpack pathText
       unless (safeLinkPath path) (Left "export link path is unsafe or not a .link.json name")
-      metadataText <- textField "export link metadata" (lookup "metadata" fields)
-      size <- utf8Size metadataText
+      metadataText <- envelopeTextField "export link metadata" (lookup "metadata" fields)
+      size <- utf8SizeText metadataText
       whenSizeExceeded size
-      metadata <- parseInner ("link " ++ path) metadataText
+      metadata <- parseInner ("link " ++ path) (Text.unpack metadataText)
       pure (path : paths, metadata : docs, size : sizes)
     whenSizeExceeded size =
       unless (size <= decodedDocumentCap) (Left "canonical link document exceeds 32 MiB")
@@ -229,29 +233,42 @@ exactObject what (JObj fields) expected
   | otherwise = Left (what ++ ": object keys do not match the V1 schema")
 exactObject what _ _ = Left (what ++ ": expected an object")
 
-requireText :: String -> String -> Maybe JVal -> Either String ()
-requireText _what expected (Just (JStr actual))
-  | actual == expected = Right ()
-requireText what _ _ = Left (what ++ ": unexpected or missing value")
+exactEnvelopeObject :: String -> EnvelopeValue -> [String] -> Either String [(Text.Text, EnvelopeValue)]
+exactEnvelopeObject what (EnvelopeObject fields) expected
+  | length fields == length expected
+      && Set.fromList (map fst fields) == Set.fromList (map Text.pack expected) =
+      Right fields
+  | otherwise = Left (what ++ ": object keys do not match the V1 schema")
+exactEnvelopeObject what _ _ = Left (what ++ ": expected an object")
 
-requireVersion :: String -> Maybe JVal -> Either String ()
-requireVersion _ (Just (JNum 1)) = Right ()
-requireVersion what _ = Left (what ++ ": version must be numeric 1")
+requireEnvelopeText :: String -> String -> Maybe EnvelopeValue -> Either String ()
+requireEnvelopeText what expected (Just (EnvelopeString raw)) = do
+  actual <- decodeEnvelopeString raw
+  unless (Text.unpack actual == expected) (Left (what ++ ": unexpected or missing value"))
+requireEnvelopeText what _ _ = Left (what ++ ": unexpected or missing value")
 
-shaField :: String -> Maybe JVal -> Either String String
-shaField _what (Just (JStr value))
-  | length value == 64 && all lowerHex value = Right value
+requireEnvelopeVersion :: String -> Maybe EnvelopeValue -> Either String ()
+requireEnvelopeVersion _ (Just (EnvelopeNumber 1)) = Right ()
+requireEnvelopeVersion what _ = Left (what ++ ": version must be numeric 1")
+
+envelopeShaField :: String -> Maybe EnvelopeValue -> Either String String
+envelopeShaField what (Just (EnvelopeString raw)) = do
+  text <- decodeEnvelopeString raw
+  if Text.length text == 64 && Text.all lowerHex text
+    then Right (Text.unpack text)
+    else invalid
   where
     lowerHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-shaField what _ = Left (what ++ ": expected 64 lowercase hexadecimal characters")
+    invalid = Left (what ++ ": expected 64 lowercase hexadecimal characters")
+envelopeShaField what _ = Left (what ++ ": expected 64 lowercase hexadecimal characters")
 
-textField :: String -> Maybe JVal -> Either String String
-textField _ (Just (JStr value)) = Right value
-textField what _ = Left (what ++ ": expected a string")
+envelopeTextField :: String -> Maybe EnvelopeValue -> Either String Text.Text
+envelopeTextField _ (Just (EnvelopeString raw)) = decodeEnvelopeString raw
+envelopeTextField what _ = Left (what ++ ": expected a string")
 
-arrayField :: String -> Maybe JVal -> Either String [JVal]
-arrayField _ (Just (JArr values)) = Right values
-arrayField what _ = Left (what ++ ": expected an array")
+envelopeArrayField :: String -> Maybe EnvelopeValue -> Either String [EnvelopeValue]
+envelopeArrayField _ (Just (EnvelopeArray values)) = Right values
+envelopeArrayField what _ = Left (what ++ ": expected an array")
 
 safeLinkPath :: String -> Bool
 safeLinkPath [] = False
@@ -314,6 +331,20 @@ utf8Size = foldM add 0
       | code <= 0x10FFFF = Right (total + 4)
       | otherwise = Left "invalid Unicode scalar in canonical JSON string"
       where code = ord character
+
+utf8SizeText :: Text.Text -> Either String Integer
+utf8SizeText = Text.foldl' add (Right 0)
+  where
+    add result character = do
+      total <- result
+      let code = ord character
+      if code >= 0xD800 && code <= 0xDFFF
+        then Left "invalid Unicode surrogate in canonical JSON string"
+        else if code <= 0x7F then Right (total + 1)
+        else if code <= 0x7FF then Right (total + 2)
+        else if code <= 0xFFFF then Right (total + 3)
+        else if code <= 0x10FFFF then Right (total + 4)
+        else Left "invalid Unicode scalar in canonical JSON string"
 
 canonicalSize :: JVal -> Either String Integer
 canonicalSize (JBool True) = Right 4

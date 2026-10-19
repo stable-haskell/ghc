@@ -10,6 +10,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPruneMain (outputAbsent, publishStagedNoReplace)
+import MetadataPruneEnvelope (EnvelopeValue (..), decodeEnvelopeString, parseEnvelopeCanonical)
 import MetadataPruneTransport
 import System.Directory (doesFileExist, getTemporaryDirectory, removeFile)
 import System.FilePath ((</>))
@@ -22,6 +23,7 @@ main = do
   orderedCoverage
   malformedRefusals
   stagedValidationOrder
+  outerParserParity
   exactSizeBoundaries
   canonicalCounts
   noClobberPublication
@@ -149,6 +151,61 @@ stagedValidationOrder = do
     replaceField name replacement (JObj fields) =
       JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
     replaceField _ _ value = value
+
+outerParserParity :: IO ()
+outerParserParity = do
+  let samples =
+        [ "null"
+        , "true"
+        , "false"
+        , "0"
+        , "2147483647"
+        , "2147483648"
+        , "01"
+        , "1.0"
+        , "1e0"
+        , "\"plain text\""
+        , "\"quote: \\\" slash: \\\\ nul: \\u0000\""
+        , "{\"a\\u0001\":0,\"a0\":1}"
+        , "{\"a\":[],\"b\":{\"x\":false}}"
+        , "[[],{},\"λ😀\"]"
+        , "{\"a\":1,\"a\":2}"
+        , "{\"b\":0,\"a\":1}"
+        , "[1,]"
+        , "{\"a\" 1}"
+        , "\"bad \\n escape\""
+        , "\"bad \\u0020 escape\""
+        , "\"bad \\q escape\""
+        , "[\"trailing\"]x"
+        , "\xFEFF{}"
+        , replicate 128 '[' ++ "0" ++ replicate 128 ']'
+        , replicate 129 '[' ++ "0" ++ replicate 129 ']'
+        ]
+      wrappedMalformed = "{\"entry\":\"{}\",\"format\":\"wrong\",\"links\":[,\"program_sha256\":\"" ++ programSha ++ "\",\"version\":1}"
+  mapM_ assertParserParity samples
+  let oldMalformed = parseCanonical wrappedMalformed
+      newMalformed = planMetadataTransport (encodeText wrappedMalformed)
+  assert "wrong format does not precede a malformed later outer value"
+    (case (oldMalformed, newMalformed) of
+      (Left oldError, Left newError) -> oldError == newError
+      _ -> False)
+  assertParserParity (renderCanonical (validExport defaultEntry []))
+  where
+    assertParserParity source = do
+      let oldResult = parseCanonical source
+          newResult = parseEnvelopeCanonical (Text.pack source) >>= envelopeToJVal
+      assert ("compact outer parser matches LinkMetadata on " ++ take 28 source)
+        (oldResult == newResult)
+    envelopeToJVal value = case value of
+      EnvelopeObject fields -> JObj <$> mapM objectField fields
+      EnvelopeArray values -> JArr <$> mapM envelopeToJVal values
+      EnvelopeString encoded -> JStr . Text.unpack <$> decodeEnvelopeString encoded
+      EnvelopeNumber number -> Right (JNum number)
+      EnvelopeBoolean boolean -> Right (JBool boolean)
+    objectField (key, value) = do
+      decodedKey <- Text.unpack <$> decodeEnvelopeString key
+      decodedValue <- envelopeToJVal value
+      pure (decodedKey, decodedValue)
 
 exactSizeBoundaries :: IO ()
 exactSizeBoundaries = do
