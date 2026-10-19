@@ -394,7 +394,7 @@ public final class MetadataArchiveCheck {
     main.put("bindings", bindings);
     Object staticDefs = main.get("static_defs");
     if (changeStaticShape) {
-      main.put("static_defs", Map.of("opaque", List.of(9)));
+      main.put("static_defs", Map.of("opaque", List.of(BigInteger.valueOf(9))));
     } else if (staticDefs instanceof List<?> rows) {
       List<Object> kept = new ArrayList<>();
       for (Object row : rows) {
@@ -902,7 +902,7 @@ public final class MetadataArchiveCheck {
       String totalMessage = refuseMessage(lied, totalCaps);
       check("understated size refuses against remaining: " + fakeSize,
           totalMessage.contains("NATIVE/native.json")
-              && totalMessage.contains("bounded profile"),
+              && totalMessage.contains("bounded allocation profile"),
           totalMessage);
       // Per-entry budget above every honest payload: the declared 10/0
       // passes the early check, then the streaming read refuses on the
@@ -917,7 +917,7 @@ public final class MetadataArchiveCheck {
       String entryMessage = refuseMessage(lied, entryCaps);
       check("understated size refuses against per-entry budget: " + fakeSize,
           entryMessage.contains("NATIVE/native.json")
-              && entryMessage.contains("bounded profile"),
+              && entryMessage.contains("bounded allocation profile"),
           entryMessage);
       // Control: the same lied JAR under UNBOUNDED reads fully (CRC intact)
       // and then refuses on the size mismatch, proving the fixture is
@@ -1036,8 +1036,14 @@ public final class MetadataArchiveCheck {
         writeEntry(out, Pruner.ENTRY_PATH,
             ENTRY_JSON.getBytes(StandardCharsets.UTF_8), ZipEntry.DEFLATED);
         for (int i = 0; i < count; i++) {
+          // Minimal valid manifest: readProgram requires a non-empty module
+          // name, ghc-jvm-link version 2, a non-empty RTS ABI, and bindings
+          // and constructors arrays (empty here). Keys are already canonical
+          // order; modules are unique per link.
+          String link = "{\"bindings\":[],\"constructors\":[],\"format\":\"ghc-jvm-link\","
+              + "\"module\":\"M" + i + "\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"version\":2}";
           writeEntry(out, "hs/m" + i + ".link.json",
-              "{}".getBytes(StandardCharsets.UTF_8), ZipEntry.DEFLATED);
+              link.getBytes(StandardCharsets.UTF_8), ZipEntry.DEFLATED);
         }
       }
       String sha = sha256Hex(Files.readAllBytes(jar));
