@@ -1,0 +1,331 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Fresh installed-CLI build with recorded Python execution and reads denied.
+
+Select under the existing admitted compiler controller with:
+  python3 -B -m unittest -v test_native_no_python_pipeline.NativeNoPythonPipeline.test_fresh_source_without_python
+
+The trusted Python test harness stays outside the compiler sandbox. The
+installed native CLI child receives the caller-bound profile plus exact denies
+for the interpreter, its recorded Nix runtime/library closure, installed
+validator modules, and installed Python helpers. A counterfactual invocation
+of the recorded interpreter must be denied by that same profile before the
+compiler runs. This covers the normal fresh-source path only; metadata pruning
+and other optional routes are outside this test.
+"""
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BASICS_SPEC = importlib.util.spec_from_file_location(
+    "native_cli_basics_for_no_python", ROOT / "tests/e2e/test_native_installed_cli_basics.py")
+assert BASICS_SPEC is not None and BASICS_SPEC.loader is not None
+basics = importlib.util.module_from_spec(BASICS_SPEC)
+sys.modules[BASICS_SPEC.name] = basics
+BASICS_SPEC.loader.exec_module(basics)
+common, demo, jvm_sandbox = basics.common, basics.demo, basics.common.jvm_sandbox
+
+SOURCE = (
+    "-- SPDX-License-Identifier: Apache-2.0\n"
+    "module Main where\n"
+    "main :: IO ()\n"
+    'main = putStrLn "No Python in compiler child"\n'
+)
+EXPECTED = b"No Python in compiler child\n"
+
+
+class PythonBindings:
+    def __init__(self, prefix: Path, receipt: Path, interpreter: Path,
+                 deny_rules: list[str], files: dict[str, Path], roots: tuple[Path, ...],
+                 helpers: tuple[Path, ...], executables: tuple[Path, ...]):
+        self.prefix = prefix
+        self.receipt = receipt
+        self.interpreter = interpreter
+        self.deny_rules = deny_rules
+        self.files = files
+        self.roots = roots
+        self.helpers = helpers
+        self.executables = executables
+
+
+def _safe_literal(path: Path) -> str:
+    text = str(path)
+    if not path.is_absolute() or any(ch in text for ch in '"\\\n\r\0'):
+        raise AssertionError(f"unsafe absolute sandbox path: {text!r}")
+    return text
+
+
+def _store_root(path: Path) -> Path:
+    resolved = path.resolve(strict=True)
+    store = Path("/nix/store")
+    if not resolved.is_relative_to(store):
+        raise AssertionError(f"recorded Python dependency is outside /nix/store: {resolved}")
+    relative = resolved.relative_to(store)
+    if len(relative.parts) < 2:
+        raise AssertionError(f"recorded Python path has no store derivation: {resolved}")
+    return store / relative.parts[0]
+
+
+def _python_bindings(prefix: Path, clean_path: str) -> PythonBindings:
+    """Derive only from the installed receipt, Python path record and PATH."""
+    lib = prefix / "libexec/ghc-jvm"
+    share = prefix / "share/ghc-jvm"
+    receipt_path = share / "validation-receipt.json"
+    index_path = share / "bootlib.index.json"
+    pythonpath_path = lib / "validator-pythonpath.txt"
+    frontend_tools_path = lib / "frontend-tools-path.txt"
+    for path in (receipt_path, index_path, pythonpath_path, frontend_tools_path):
+        if not path.is_file():
+            raise AssertionError(f"installed Python provenance is missing: {path}")
+
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    if not isinstance(receipt, dict) or type(receipt.get("schema")) is not int or receipt["schema"] != 1:
+        raise AssertionError("installed validation receipt has an unknown schema")
+    if receipt.get("index_sha256") != basics._sha(index_path.read_bytes()):
+        raise AssertionError("installed validation receipt does not match the current boot-library index")
+    interpreter_binding = receipt.get("interpreter")
+    if not isinstance(interpreter_binding, dict):
+        raise AssertionError("receipt has no Python interpreter binding")
+    interpreter_value = interpreter_binding.get("executable")
+    if not isinstance(interpreter_value, str) or not Path(interpreter_value).is_absolute():
+        raise AssertionError("receipt does not bind an absolute Python interpreter")
+    interpreter = Path(interpreter_value).resolve(strict=True)
+    python_roots = {_store_root(interpreter)}
+
+    jsonschema = receipt.get("jsonschema")
+    if not isinstance(jsonschema, dict):
+        raise AssertionError("receipt has no recorded Python library closure")
+    origins: list[str] = []
+    module = jsonschema.get("module")
+    closure = jsonschema.get("closure")
+    if not isinstance(module, str) or not isinstance(closure, list):
+        raise AssertionError("receipt Python library closure is malformed")
+    origins.append(module)
+    for item in closure:
+        if not isinstance(item, dict) or not isinstance(item.get("origin"), str):
+            raise AssertionError("receipt Python dependency origin is malformed")
+        origins.append(item["origin"])
+    for origin in origins:
+        python_roots.add(_store_root(Path(origin)))
+
+    recorded_paths = pythonpath_path.read_text(encoding="utf-8").strip()
+    python_paths = [Path(value).resolve(strict=True) for value in recorded_paths.split(os.pathsep) if value]
+    if not python_paths:
+        raise AssertionError("installed Python import-path record is empty")
+    for path in python_paths:
+        python_roots.add(_store_root(path))
+
+    # Deny exact Python executables exposed by the receipt or the clean child
+    # PATH. Candidate enumeration is bounded to conventional interpreter names
+    # in those already-recorded PATH directories; there is no store scan.
+    python_bins = {interpreter}
+    names = ("python", "python2", "python2.7", "python3", *(f"python3.{n}" for n in range(8, 16)))
+    frontend_tools = [Path(value) for value in frontend_tools_path.read_text(encoding="utf-8").strip().split(os.pathsep) if value]
+    for directory in [*(Path(part) for part in clean_path.split(os.pathsep) if part), *frontend_tools]:
+        if not directory.is_absolute():
+            raise AssertionError(f"recorded Python search path is not absolute: {directory}")
+        if not directory.is_dir():
+            raise AssertionError(f"recorded Python search directory is missing: {directory}")
+        for name in names:
+            candidate = directory / name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                python_bins.add(candidate.resolve(strict=True))
+                python_bins.add(candidate)
+
+    deny_rules = [f'(deny process-exec (literal "{_safe_literal(path)}"))'
+                  for path in sorted(python_bins, key=str)]
+    deny_rules += [f'(deny file-read* (subpath "{_safe_literal(path)}"))'
+                   for path in sorted(python_roots, key=str)]
+
+    helpers: set[Path] = set()
+    validator_package = lib / "jstg2"
+    if not validator_package.is_dir():
+        raise AssertionError(f"installed legacy validator package is missing: {validator_package}")
+    helpers.add(validator_package.resolve(strict=True))
+    for path in lib.rglob("*.py"):
+        if path.is_file():
+            helpers.add(path.resolve(strict=True))
+    checkout_validator = ROOT / "jstg2"
+    for path in checkout_validator.rglob("*.py"):
+        if path.is_file():
+            helpers.add(path.resolve(strict=True))
+    checkout_helpers = [
+        checkout_validator,
+        ROOT / "scripts/ghc_jvm.py",
+        ROOT / "scripts/procgroup.py",
+        ROOT / "scripts/agent_env.py",
+        ROOT / "scripts/demo_bootlib_index.py",
+        ROOT / "scripts/prune_executable_metadata.py",
+    ]
+    for path in checkout_helpers:
+        if not path.exists():
+            raise AssertionError(f"protected Python helper source is missing: {path}")
+        helpers.add(path.resolve(strict=True))
+    for helper in sorted(helpers, key=str):
+        if helper.is_dir():
+            deny_rules.append(f'(deny file-read* (subpath "{_safe_literal(helper)}"))')
+        else:
+            deny_rules.append(f'(deny file-read* (literal "{_safe_literal(helper)}"))')
+    # The path record itself is only legacy Python launch configuration.
+    deny_rules.append(f'(deny file-read* (literal "{_safe_literal(pythonpath_path.resolve(strict=True))}"))')
+
+    files: dict[str, Path] = {
+        "python_validation_receipt": receipt_path,
+        "bootlib_index": index_path,
+        "validator_pythonpath": pythonpath_path,
+        "frontend_tools_path": frontend_tools_path,
+    }
+    for number, executable in enumerate(sorted(python_bins, key=str)):
+        if executable.is_file():
+            files[f"python_executable_{number}"] = executable
+    for number, helper in enumerate(sorted(helpers, key=str)):
+        if helper.is_file():
+            files[f"python_helper_{number}"] = helper
+    return PythonBindings(prefix, receipt_path, interpreter, deny_rules, files,
+                          tuple(sorted(python_roots, key=str)), tuple(sorted(helpers, key=str)),
+                          tuple(sorted(python_bins, key=str)))
+
+
+def _restricted_profile(test: unittest.TestCase, base: Path, output: Path,
+                        rules: list[str]) -> Path:
+    text = base.read_text(encoding="utf-8")
+    test.assertIn("(deny default)", text, "caller profile must retain deny-default policy")
+    output.write_text(text.rstrip() + "\n" + "\n".join(rules) + "\n", encoding="utf-8")
+    return output
+
+
+class NativeNoPythonPipeline(unittest.TestCase):
+    def test_fresh_source_without_python(self) -> None:
+        pro = basics._prologue(self, "no-python")
+        work = demo.fresh_work(self, "native-no-python-")
+        source = work / "Main.hs"
+        source.write_text(SOURCE, encoding="utf-8")
+        python = _python_bindings(pro.cli.parent.parent, pro.env.get("PATH", ""))
+        restricted = _restricted_profile(self, pro.profile, work / "no-python.sb", python.deny_rules)
+        parent_profile = pro.profile
+        pro.profile = restricted
+
+        # Separate destinations are created before compilation to make each
+        # copied-only run command auditable in the retained inputs.
+        elsewhere_a = demo.fresh_work(self, "native-no-python-run-a-")
+        elsewhere_b = demo.fresh_work(self, "native-no-python-run-b-")
+        copied_a, copied_b = elsewhere_a / "Main.jar", elsewhere_b / "Main.jar"
+        commands = {
+            "counterfactual_python": [jvm_sandbox.SANDBOX_EXEC, "-f", str(restricted),
+                                      str(python.interpreter), "-B", "-c", "print('must-not-run')"],
+            "compile": [str(pro.cli), "Main.hs"],
+            "run_a": [str(pro.java), "-jar", str(copied_a)],
+            "run_b": [str(pro.java), "-jar", str(copied_b)],
+        }
+        files = basics._stable_files(pro)
+        files["parent_compiler_profile"] = parent_profile
+        files["no_python_profile"] = restricted
+        files.update(python.files)
+        bindings = basics._record_inputs(self, pro.logdir, files=files, commands=commands)
+        (pro.logdir / "no-python-policy.json").write_text(json.dumps({
+            "scope": "normal fresh-source installed CLI path only",
+            "python_exec_denied": [str(path) for path in python.executables],
+            "python_runtime_and_recorded_library_roots_denied": [str(path) for path in python.roots],
+            "installed_and_checkout_python_helpers_denied": [str(path) for path in python.helpers],
+            "counterfactual": "attempt recorded interpreter under the exact compiler-child profile; nonzero required",
+            "metadata_pruning": "outside this test",
+        }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+        # This intentionally failing invocation is the profile control: the
+        # exact interpreter bound by the installed receipt must not execute.
+        probe = demo.run_child(self, pro.logdir, "python-denied-control",
+                               basics._limited(commands["counterfactual_python"]), work, 30, pro.env,
+                               tee_output=True)
+        self.assertNotEqual(probe.returncode, 0,
+                            "recorded Python interpreter unexpectedly ran in no-Python profile")
+        self.assertNotIn(b"must-not-run", probe.stdout,
+                         "counterfactual Python code executed despite profile denies")
+
+        tmp_before, home_before = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
+        compile_result = basics._compile(self, pro, "compile-no-python", commands["compile"], work)
+        demo.retain_build(pro.logdir, "compile-no-python", source, work / "Main.jar")
+        self.assertEqual(compile_result.returncode, 0,
+                         f"native compile failed with Python denied; Python may be a real dependency\n"
+                         f"stderr={compile_result.stderr!r}\nlog: {pro.logdir}")
+        compile_partials = sorted(path for path in demo.snapshot_tree(work)
+                                  if path.endswith(".building") or ".staging-" in path
+                                  or "scratch" in path.lower())
+        self.assertEqual(compile_partials, [],
+                         f"compile left owned partials: {compile_partials!r}\nlog: {pro.logdir}")
+        tmp_delta = demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - tmp_before)
+        home_delta = sorted(demo.snapshot_tree(pro.home) - home_before)
+        self.assertEqual((tmp_delta, home_delta), ([], []),
+                         f"compile left temp/home files: {(tmp_delta, home_delta)!r}\nlog: {pro.logdir}")
+        jar = work / "Main.jar"
+        self.assertTrue(jar.is_file(), f"native compiler did not produce Main.jar\nlog: {pro.logdir}")
+        for label, copied, elsewhere in (("run-a", copied_a, elsewhere_a),
+                                         ("run-b", copied_b, elsewhere_b)):
+            basics._place_only_jar(self, pro, jar, copied)
+            copied_before = demo.snapshot_tree(elsewhere)
+            tmp_before, home_before = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
+            result = basics._run_jar(self, pro, label, commands[label.replace("-", "_")], elsewhere)
+            self.assertEqual(result.returncode, 0, f"{label} status={result.returncode}\nlog: {pro.logdir}")
+            self.assertEqual(result.stdout, EXPECTED, f"{label} stdout={result.stdout!r}\nlog: {pro.logdir}")
+            self.assertEqual(result.stderr, b"", f"{label} stderr={result.stderr!r}\nlog: {pro.logdir}")
+            self.assertEqual(demo.snapshot_tree(elsewhere), copied_before,
+                             f"{label} changed its copied-only directory\nlog: {pro.logdir}")
+            tmp_delta = demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - tmp_before)
+            home_delta = sorted(demo.snapshot_tree(pro.home) - home_before)
+            self.assertEqual((tmp_delta, home_delta), ([], []),
+                             f"{label} left temp/home files: {(tmp_delta, home_delta)!r}\nlog: {pro.logdir}")
+        basics._assert_file_bindings(self, bindings)
+
+
+class NoPythonPureControls(unittest.TestCase):
+    def test_profile_builder_keeps_counterfactual_denial_and_scope(self) -> None:
+        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        target = next(node for node in tree.body if isinstance(node, ast.ClassDef)
+                      and node.name == "NativeNoPythonPipeline")
+        method = next(node for node in target.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "test_fresh_source_without_python")
+        source = ast.get_source_segment(Path(__file__).read_text(encoding="utf-8"), method)
+        assert source is not None
+        self.assertIn("python-denied-control", source)
+        self.assertIn("_restricted_profile", source)
+        self.assertIn("_python_bindings", source)
+        self.assertIn("basics._compile", source)
+        self.assertIn("basics._run_jar", source)
+        self.assertIn("metadata_pruning", source)
+
+    def test_restricted_profile_appends_denies_without_mutating_caller_profile(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="no-python-profile-check-") as raw:
+            root = Path(raw)
+            base = root / "parent.sb"
+            output = root / "no-python.sb"
+            original = "(version 1)\n(deny default)\n(allow process-exec (literal \"/bin/example\"))\n"
+            base.write_text(original, encoding="utf-8")
+            denies = ['(deny process-exec (literal \"/nix/store/python\"))',
+                      '(deny file-read* (subpath \"/nix/store/python\"))']
+            _restricted_profile(self, base, output, denies)
+            self.assertEqual(base.read_text(encoding="utf-8"), original)
+            self.assertTrue(output.read_text(encoding="utf-8").endswith("\n".join(denies) + "\n"))
+
+    def test_denial_builder_uses_exact_bindings_not_store_scan(self) -> None:
+        source = Path(__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name == "_python_bindings")
+        segment = ast.get_source_segment(source, fn)
+        assert segment is not None
+        self.assertIn("validation-receipt.json", segment)
+        self.assertIn("validator-pythonpath.txt", segment)
+        self.assertIn("_store_root", segment)
+        self.assertNotIn("/nix/store/*", segment)
+        self.assertNotIn("rglob", segment.split("# Deny exact Python executables")[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
