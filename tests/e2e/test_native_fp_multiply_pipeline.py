@@ -365,7 +365,7 @@ def _check_receipt(test, case, jar, source):
             test.assertEqual(site.get("source_sha256"), _sha(source))
         admission = plan["admission"]
         test.assertEqual(set(admission), shared.ADMISSION_KEYS)
-        test.assertEqual(admission.get("gate"), "native-plan-v1.4")
+        test.assertEqual(admission.get("gate"), "native-plan-v1.7")
         test.assertTrue(_same(admission.get("worker"), worker))
         candidates = _candidates(document)
         test.assertEqual(len(candidates), 1, "expected exactly one original direct multiply candidate")
@@ -534,7 +534,7 @@ def _run_case(test, case):
     (log / "attribution.json").write_text(json.dumps({"source_sha256": _sha(source),
         "native_stdout_sha256": _sha(native.stdout), "jar_stdout_sha256": [_sha(out) for out in outputs],
         "jar_sha256": jar_hash, "selected_count": 1, "corpus_count": CORPUS_COUNT,
-        "native_observations": PROBE_COUNT, "copied_launches": len(outputs), "gate": "native-plan-v1.4", "selected": attribution}, sort_keys=True, indent=2) + "\n")
+        "native_observations": PROBE_COUNT, "copied_launches": len(outputs), "gate": "native-plan-v1.7", "selected": attribution}, sort_keys=True, indent=2) + "\n")
 
 
 class NativeFpMultiplyPipeline(unittest.TestCase):
@@ -581,7 +581,7 @@ class FpMultiplyEvidenceChecks(unittest.TestCase):
                              {"slot": 1, "cat": 1, "type": "ref", "role": "fiber"}],
                 "slots": [{"start": n, "cat": 2, "type": "long"} for n in (2, 4, 6)],
                 "regions": [], "source_meta": {}, "code": _expected_code(case),
-                "admission": {"worker": copy.deepcopy(worker), "gate": "native-plan-v1.4",
+                "admission": {"worker": copy.deepcopy(worker), "gate": "native-plan-v1.7",
                               "doc_sha256": _sha(doc_bytes), "source_sha256": _sha(self.source)}}
         if plan_change:
             plan_change(plan)
@@ -758,6 +758,12 @@ class FpMultiplyEvidenceChecks(unittest.TestCase):
                 with self.subTest(case=case.label, mutation=index), self.assertRaises((AssertionError, ValueError)):
                     _check_receipt(self, case, self.archive(case, plan_change=change), self.source)
 
+    def test_stale_v14_gate_refuses(self):
+        for case in CASES:
+            with self.subTest(case=case.label), self.assertRaises((AssertionError, ValueError)):
+                _check_receipt(self, case, self.archive(case,
+                    plan_change=lambda p: p["admission"].update(gate="native-plan-v1.4")), self.source)
+
     def test_receipt_link_class_and_recorded_entry_mutants_refuse(self):
         case = CASES[0]
         for change in (lambda r: r.update(source_sha256="0" * 64), lambda r: r.update(plan_sha256="0" * 64),
@@ -852,7 +858,7 @@ class FpMultiplyFixtureChecks(unittest.TestCase):
             maximum = infinity - 1
             qnan, snan = (0x7fc12345, 0x7f800001) if case.width == 32 else (0x7ff8123456789abc, 0x7ff0000000000001)
             submax, normmin = (0x7fffff, 0x800000) if case.width == 32 else (0x000fffffffffffff, 0x0010000000000000)
-            subproduct = 0xffffff if case.width == 32 else 0x001ffffffffffffe
+            subproduct = 0xfffffe if case.width == 32 else 0x001ffffffffffffe
             for left, right, expected in (
                 (one, two, two), (two, one, two),
                 (one | sign, two, two | sign), (one | sign, one | sign, one),
