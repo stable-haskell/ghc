@@ -754,6 +754,19 @@ compiler does not qualify it either. Fresh capture, unsigned native
 observations, and the two JAR launches are pending; the CURRENT roster
 records the demonstrated scope.
 
+The unary `Float#`/`Double#` conversion slice uses two original 24-probe
+sources with direct `float2Double#`/`double2Float#` applications. Its
+focused build targets are `native-fp-convert-check-build` and
+`native-fp-convert-route-check-build`; its original-source acceptance
+target is reserved for the pending Root E2E delivery
+(`tests/e2e/test_native_fp_convert_pipeline.py`, family `fp-convert`),
+under the same existing controller setup. It needs a newly built
+installed family; the old RZM compiler cannot qualify CONVERT. Fresh
+capture, native observations, and JAR qualification are pending; the
+CURRENT roster records the demonstrated scope. Value-level RNE,
+signed-zero, subnormal, and overflow semantics beyond the exact
+replayed cases stay owed to that qualification.
+
 The stronger parked-input regression is `packaged-stdin-data-wakeup-check`.
 Inside the admitted one-heavy controller, it uses the existing
 `GHC_JVM_WAKEUP_COMPILER=native`, `GHC_JVM_WAKEUP_INSTALL_HOME`,

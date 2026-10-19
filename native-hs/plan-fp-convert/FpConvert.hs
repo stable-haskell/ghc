@@ -17,7 +17,7 @@
 -- Widening is exact for every finite binary32 input; narrowing rounds once
 -- with round-to-nearest-even on the exact value. NaN inputs stay NaN and
 -- are observed only by class, never by bits, per the fixture convention.
-module FpConvert (projectFpConvertPlan) where
+module FpConvert (projectFpConvertPlan, projectFloatConvertPlan, projectDoubleConvertPlan) where
 
 import Control.Monad (unless)
 import Jstg.Ast
@@ -142,4 +142,22 @@ projectFpConvertPlan wanted method docHash sourceHash doc = do
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] code admission
   validatePlan plan
+  Right plan
+
+-- | Widen-only lane entry over the shared projector: admits exactly the
+-- OFF2d plans, so the FloatConvert route lane never competes for narrow docs.
+projectFloatConvertPlan
+  :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
+projectFloatConvertPlan wanted method docHash sourceHash doc = do
+  plan <- projectFpConvertPlan wanted method docHash sourceHash doc
+  unless (OFF2d `elem` pCode plan) (Left "not a float widen conversion")
+  Right plan
+
+-- | Narrow-only lane entry over the shared projector: admits exactly the
+-- OD2f plans, so the DoubleConvert route lane never competes for widen docs.
+projectDoubleConvertPlan
+  :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
+projectDoubleConvertPlan wanted method docHash sourceHash doc = do
+  plan <- projectFpConvertPlan wanted method docHash sourceHash doc
+  unless (OD2f `elem` pCode plan) (Left "not a double narrow conversion")
   Right plan
