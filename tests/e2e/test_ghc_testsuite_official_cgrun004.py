@@ -196,6 +196,15 @@ def _retain(work, log):
     (log / 'retained-artifacts.json').write_text(json.dumps(retained, indent=2) + '\n')
 
 
+def _retain_preserving_failure(work, log, primary):
+    try:
+        _retain(work, log)
+    except BaseException as error:
+        if primary is None:
+            raise
+        primary.add_note('Additional artifact retention failure: ' + repr(error))
+
+
 class GhcTestsuiteOfficialCgrun004(unittest.TestCase):
     def test_cgrun004_normal(self):
         base._required(base.os.environ)  # No filesystem setup or child on absent admission.
@@ -219,6 +228,7 @@ class GhcTestsuiteOfficialCgrun004(unittest.TestCase):
         files = {'test': Path(__file__), 'python': PINNED_PYTHON, 'timeout_copy': timeout,
                  'compiler_profile': profiles[0], 'runtime_profile': profiles[1],
                  'adapter': ADAPTER_PATH, 'config': CONFIG_PATH, 'wrapper': WRAPPER_PATH,
+                 'smoke_driver': Path(base.__file__),
                  'generic_helper': Path(common.__file__), 'demo_helper': Path(demo.__file__),
                  'procgroup_helper': ROOT / 'scripts/procgroup.py', 'env_helper': ROOT / 'scripts/agent_env.py',
                  'java': target.java_home / 'bin/java', 'jdk_release': target.java_home / 'release',
@@ -272,13 +282,13 @@ class GhcTestsuiteOfficialCgrun004(unittest.TestCase):
                 'error': repr(error), 'claim': 'NOT ACCEPTANCE; original streams/status retained'}, indent=2) + '\n')
             raise
         finally:
-            base._retain_preserving_failure(work, log, primary)
+            _retain_preserving_failure(work, log, primary)
 
 
 class OfficialCgrun004Controls(unittest.TestCase):
     """In-memory/source controls; no subprocess, sandbox, host probe or writes."""
     summary = '\n'.join(f'{value:8} {name}' for name, value in SUMMARY.items()).encode() + b'\n'
-    junit = b'<testsuites><testsuite tests="1" failures="0" errors="0"><testcase name="cgrun004(normal)" classname="normal" /></testsuite></testsuite>'
+    junit = b'<testsuites><testsuite tests="1" failures="0" errors="0"><testcase name="cgrun004(normal)" classname="normal" /></testsuite></testsuites>'
 
     def result(self, **changes):
         values = dict(returncode=0, summary=self.summary, junit=self.junit,
@@ -381,6 +391,63 @@ class OfficialCgrun004Controls(unittest.TestCase):
             self.assertEqual(_unique_output(work, path.name), path)
             with mock.patch.object(Path, 'rglob', return_value=[Path('/outside/cgrun004.run.stdout')]), self.assertRaises(SmokeFailure):
                 _unique_output(work, path.name)
+
+    def test_finally_uses_local_004_retention(self):
+        """Mocked: the E2E finally must retain cgrun004 names, not base 003."""
+        code = ast.parse(Path(__file__).read_text())
+        local = next(n for n in code.body if isinstance(n, ast.FunctionDef)
+                     and n.name == '_retain_preserving_failure')
+        calls = [n for n in ast.walk(local)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+        self.assertIn('_retain', [n.func.id for n in calls])
+        based_calls = [n for n in ast.walk(local) if isinstance(n, ast.Call)
+                       and isinstance(n.func, ast.Attribute)
+                       and getattr(n.func.value, 'id', '') == 'base']
+        self.assertEqual(based_calls, [])
+        cls = next(n for n in code.body if isinstance(n, ast.ClassDef)
+                   and n.name == 'GhcTestsuiteOfficialCgrun004')
+        method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
+                      and n.name == 'test_cgrun004_normal')
+        retained = [n for n in ast.walk(method) if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name)
+                    and n.func.id == '_retain_preserving_failure']
+        self.assertEqual(len(retained), 1)
+        based = [n for n in ast.walk(method) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Attribute)
+                 and getattr(n.func.value, 'id', '') == 'base'
+                 and n.func.attr == '_retain_preserving_failure']
+        self.assertEqual(based, [])
+
+    def test_local_retention_error_never_masks_prior_failure(self):
+        """Mocked: local 004 retention preserves the original failure."""
+        original = SmokeFailure('harness', 'original status -15')
+        for error in (OSError('retention refused'),
+                      SmokeFailure('harness/setup', 'report symlink refused')):
+            with mock.patch(__name__ + '._retain', side_effect=error):
+                _retain_preserving_failure(Path('/owned'), Path('/logs'), original)
+                self.assertIn(str(error), original.__notes__[-1])
+                with self.assertRaises(type(error)):
+                    _retain_preserving_failure(Path('/owned'), Path('/logs'), None)
+        self.assertEqual(original.phase, 'harness')
+
+    def test_input_bindings_include_imported_smoke_driver(self):
+        """Mocked: imported base smoke-driver bytes are bound and reasserted."""
+        code = ast.parse(Path(__file__).read_text())
+        cls = next(n for n in code.body if isinstance(n, ast.ClassDef)
+                   and n.name == 'GhcTestsuiteOfficialCgrun004')
+        method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
+                      and n.name == 'test_cgrun004_normal')
+        source = ast.get_source_segment(Path(__file__).read_text(), method)
+        self.assertIn("'smoke_driver'", source)
+        self.assertIn('base.__file__', source)
+        driver = Path(base.__file__)
+        self.assertTrue(driver.is_file())
+        binding = common._file_binding(driver)
+        self.assertEqual(binding['sha256'], common._sha(driver.read_bytes()))
+        reasserts = [n for n in ast.walk(method) if isinstance(n, ast.Call)
+                     and isinstance(n.func, ast.Attribute)
+                     and n.func.attr == '_assert_file_bindings']
+        self.assertTrue(reasserts)
 
 
 if __name__ == '__main__':
