@@ -233,9 +233,10 @@ public final class MetadataArchive {
    * {@code Files.move(..., ATOMIC_MOVE)} has no guaranteed refuse-if-present
    * semantics (POSIX may overwrite a winner created after the fresh-output
    * preparation), while {@code createLink} fails when the destination
-   * already exists, so a racy winner can never be clobbered. The temp file
-   * is deleted on any failure; a post-publish unlink failure is reported
-   * fail-closed (the destination is already valid).
+   * already exists, so a racy winner can never be clobbered. Staging-file
+   * removal on failure is best-effort by the caller (the refusal is what
+   * matters); a post-publish unlink failure is reported fail-closed (the
+   * destination is already valid).
    */
   static void publishFresh(Path temporary, Path dstAbs, String what) throws IOException {
     try {
@@ -255,7 +256,8 @@ public final class MetadataArchive {
   /**
    * Write bytes to a fresh path with no partial publication and no
    * clobber: temp file in the same directory, guaranteed atomic
-   * create-if-absent publication, temp deleted on any failure.
+   * create-if-absent publication, temp deletion attempted on any failure
+   * (best-effort unlink; the refusal is what matters).
    */
   static void writeFresh(byte[] rendered, Path dstAbs, String what) throws IOException {
     Path stageDir = dstAbs.getParent() != null
@@ -442,13 +444,16 @@ public final class MetadataArchive {
     }
     // Predicted rendered size before rendering: the skeleton carries the
     // same keys (hence the same order and punctuation) with empty strings
-    // and an empty link list; each "" (2 bytes) is replaced by its exact
-    // escaped UTF-8 size, and each link adds its object punctuation (25)
-    // plus one comma separator except the first. Path names are already
-    // resident as Strings, so their transient byte forms add no new
-    // allocation class. Exact for valid UTF-8 (the entry proof precedes
-    // this point; a malformed link payload fails closed at the assert
-    // after rendering, which also nets any counter drift).
+    // and an empty link list. Replacing a skeleton "" (2 bytes) with the
+    // rendering of actual content adds exactly the escaped body size: the
+    // actual rendering carries its own quotes (body+2), so the quotes
+    // cancel (body+2-2 = body). Each link adds its full object template
+    // (25 fixed chars including all quotes) plus one comma separator
+    // except the first. Path names are already resident as Strings, so
+    // their transient byte forms add no new allocation class. Exact for
+    // valid UTF-8 (the entry proof precedes this point; a malformed link
+    // payload fails closed at the assert after rendering, which also nets
+    // any counter drift).
     Map<String, Object> skeleton = new LinkedHashMap<>();
     skeleton.put("format", "ghc-jvm-metadata-prune-export");
     skeleton.put("version", BigInteger.ONE);
@@ -459,8 +464,8 @@ public final class MetadataArchive {
         CanonicalJson.render(skeleton).getBytes(StandardCharsets.UTF_8).length;
     byte[] shaBytes = snap.sha256.getBytes(StandardCharsets.UTF_8);
     long predicted = skeletonSize
-        + (escapedUtf8Size(shaBytes) - 2)
-        + (escapedUtf8Size(entryPayload) - 2);
+        + escapedUtf8Size(shaBytes)
+        + escapedUtf8Size(entryPayload);
     for (int i = 0; i < linkPayloads.size(); i++) {
       long linkSize = 25
           + escapedUtf8Size(linkNames.get(i).getBytes(StandardCharsets.UTF_8))

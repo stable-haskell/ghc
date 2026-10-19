@@ -123,6 +123,7 @@ public final class MetadataArchiveCheck {
     runLeg("bounded read actual bytes", MetadataArchiveCheck::boundedReadActualBytes);
     runLeg("size premeasurement", MetadataArchiveCheck::sizePremeasurement);
     runLeg("export link-count boundary", MetadataArchiveCheck::exportLinkCountBoundary);
+    runLeg("export size prediction", MetadataArchiveCheck::exportSizePrediction);
     return FAILURES.size();
   }
 
@@ -1049,5 +1050,66 @@ public final class MetadataArchiveCheck {
         check("4097 links export writes nothing", !Files.exists(out), "");
       }
     }
+  }
+
+  /**
+   * Independent composite check for the export size prediction: decompose
+   * small export-shaped documents (skeleton + escaped body sizes + link
+   * templates + commas) and require byte-equality with the real renderer,
+   * which is the ground truth. Tricky contents (quotes, backslash,
+   * controls, non-ASCII, empty) across 0/1/2 links pin the composition:
+   * the parent formula's two erroneous -2 terms fail the no-link case by
+   * exactly 4 bytes (recorded ASCII counterexample: actual 321B vs
+   * predicted 317B for a 64-hex SHA plus the recorded entry root).
+   */
+  private static void exportSizePrediction() {
+    String sha =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    String entry =
+        "{\"declaring_module\":\"Main\",\"entry\":{},\"io\":true,\"schema\":1}";
+    checkExportPrediction("no links", sha, entry, List.of());
+    checkExportPrediction("one tricky link", sha, entry,
+        List.of(new String[] {"hs/a.link.json", "q\"b\\c\n€"}));
+    checkExportPrediction("two links incl empty metadata", sha, entry,
+        List.of(new String[] {"hs/a.link.json", "{\"bindings\":[]}"},
+            new String[] {"hs/b.link.json", ""}));
+  }
+
+  private static void checkExportPrediction(
+      String label, String sha, String entry, List<String[]> links) {
+    Map<String, Object> skeleton = new LinkedHashMap<>();
+    skeleton.put("format", "ghc-jvm-metadata-prune-export");
+    skeleton.put("version", BigInteger.ONE);
+    skeleton.put("program_sha256", "");
+    skeleton.put("entry", "");
+    skeleton.put("links", List.of());
+    long skeletonSize =
+        CanonicalJson.render(skeleton).getBytes(StandardCharsets.UTF_8).length;
+    List<Object> renderedLinks = new ArrayList<>(links.size());
+    long predicted = skeletonSize
+        + MetadataArchive.escapedUtf8Size(sha.getBytes(StandardCharsets.UTF_8))
+        + MetadataArchive.escapedUtf8Size(entry.getBytes(StandardCharsets.UTF_8));
+    for (String[] link : links) {
+      Map<String, Object> item = new LinkedHashMap<>();
+      item.put("path", link[0]);
+      item.put("metadata", link[1]);
+      renderedLinks.add(item);
+      predicted += 25
+          + MetadataArchive.escapedUtf8Size(link[0].getBytes(StandardCharsets.UTF_8))
+          + MetadataArchive.escapedUtf8Size(link[1].getBytes(StandardCharsets.UTF_8));
+    }
+    if (!links.isEmpty()) {
+      predicted += links.size() - 1;
+    }
+    Map<String, Object> doc = new LinkedHashMap<>();
+    doc.put("format", "ghc-jvm-metadata-prune-export");
+    doc.put("version", BigInteger.ONE);
+    doc.put("program_sha256", sha);
+    doc.put("entry", entry);
+    doc.put("links", renderedLinks);
+    long actual =
+        CanonicalJson.render(doc).getBytes(StandardCharsets.UTF_8).length;
+    check("export prediction exact: " + label, predicted == actual,
+        predicted + " vs " + actual);
   }
 }
