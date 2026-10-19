@@ -762,5 +762,70 @@ class EqualGoldenPathControls(_MemoryFiles, unittest.TestCase):
         self.assertEqual(self.read_sizes, [])
 
 
+class Cgrun013CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun013'
+    oracle = inputs.ORACLE.with_name('cgrun013.stdout')
+    oracle_sha256 = 'e59660ee960c614fb40611beef4aa18a0589f7268737473eb924ea2c300b7460'
+    payload_bytes = b'"43\\n"\n'
+
+
+class Cgrun013RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun013'
+    oracle = inputs.ORACLE.with_name('cgrun013.stdout')
+    oracle_sha256 = 'e59660ee960c614fb40611beef4aa18a0589f7268737473eb924ea2c300b7460'
+    payload_bytes = b'"43\\n"\n'
+
+
+class Cgrun014CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun014'
+    oracle = inputs.ORACLE.with_name('cgrun014.stdout')
+    oracle_sha256 = 'a3a2cf633f4e293ab3c0b45cc91ba60141374788900a734449da87627c7e9c6f'
+    payload_bytes = b'"-42.0 -42.0\\n"\n'
+
+
+class Cgrun014RetainedInputTest(_RetainedInputControls, unittest.TestCase):
+    case = 'cgrun014'
+    oracle = inputs.ORACLE.with_name('cgrun014.stdout')
+    oracle_sha256 = 'a3a2cf633f4e293ab3c0b45cc91ba60141374788900a734449da87627c7e9c6f'
+    payload_bytes = b'"-42.0 -42.0\\n"\n'
+
+
+class QuotedGoldenBoundaryControls(_MemoryFiles, unittest.TestCase):
+    work_prefix = 'official-cases-codeGen'
+    directory_alias = 'cases'
+    case = 'cgrun014'
+    oracle = inputs.ORACLE.with_name('cgrun014.stdout')
+    oracle_sha256 = 'a3a2cf633f4e293ab3c0b45cc91ba60141374788900a734449da87627c7e9c6f'
+    payload_bytes = b'"-42.0 -42.0\\n"\n'
+
+    def test_longer_exact_golden_read_is_seventeen_bytes_not_a_generic_unbounded_read(self):
+        self.assertEqual(len(self.payload_bytes), 16)
+        self.assertTrue(self.bound(self.discovery))
+        self.payload += b'extra'
+        self.assertFalse(self.bound(self.discovery))
+        self.assertEqual(self.read_sizes, [17, 17])
+
+    def test_haskell_show_quotes_and_escaped_newline_are_not_normalized(self):
+        for payload in (b'-42.0 -42.0\n', b'"-42.0 -42.0\n"\n',
+                        b'"-42.0 -42.0\\r"\n'):
+            self.payload = payload
+            self.assertFalse(self.bound(self.discovery))
+        self.assertEqual(self.read_sizes, [17, 17, 17])
+
+    def test_cross_pair_adjacent_foreign_case_and_raw_output_roles_stay_captured(self):
+        for row in (Cgrun013CaptureInputsTest, Cgrun014CaptureInputsTest):
+            wrong_role = 'cgrun014' if row.case == 'cgrun013' else 'cgrun013'
+            self.assertFalse(self.bound(self.discovery.with_name(wrong_role + '.stdout'),
+                                        oracle=row.oracle, sha=row.oracle_sha256))
+        foreign = self.oracle.with_name('cgrun015.stdout')
+        self.assertFalse(self.bound(self.discovery.with_name(foreign.name), oracle=foreign,
+            sha='559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd'))
+        for path in self.raws:
+            self.node(path, stat.S_IFLNK | 0o777)
+            self.resolved[path] = self.oracle
+            self.assertFalse(self.bound(path))
+        self.assertEqual(self.read_sizes, [])
+
+
 if __name__ == '__main__':
     unittest.main()
