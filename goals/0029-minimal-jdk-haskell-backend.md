@@ -907,6 +907,44 @@ actual failure STOPS. Same accepted guards and complete changed-delta
 review apply, with no broad rereview, approval packet, new goal, or
 framework.
 
+Operational budget amendment (adversarially reviewed, BEFORE any new
+qualification — not a cap waiver): the 2.202s Hello and 2.443s core
+full-query timeouts with 0 output show the hardcoded 2s full census
+cannot currently be relied on under load, with cause still unknown.
+Permit an explicitly OPT-IN caller-selected full-query deadline of 5s
+under ALL of these preserved boundaries, else the change is NOT
+authorized: (1) explicit per-call opt-in on the full wrapper only,
+default path byte-identical 2s; (2) numeric-query signature and
+behavior unchanged; (3) same 1s cleanup with identical
+kill-drain-reap-close order, cleanup notes never replacing the
+original failure; (4) whole-job hard deadline dominates —
+effective deadline is min(5s opt-in, remaining job budget), never
+past the cutoff; (5) unknown-STOP preserved — zero-byte
+`TimeoutExpired` still raises, staged bytes diagnostics-only, malformed
+rows still STOP; (6) REDs immutable — exact argv allowlist,
+complete-rows-only, ownership scoping, no-retry, no-cached-census;
+(7) telemetry records the selected deadline per row, and a 5s expiry
+still classifies `TimeoutExpired`. Risks accepted as bounded and
+caller-elected: up to ~+3s per-poll blind interval under load (no
+descendant/CPU/RSS/orphan observability inside it), per-poll budget
+erosion against the cutoff, and no basis to claim the stall clears
+at 2-5s (likely outcome on a true hang is the same loud STOP 3s
+later). No memory/CPU/process/disk/log cap increases, no frequency
+relaxation. The original 2s control file, all failures, and all
+protected expectations stay immutable. No forbidding instruction was
+found in AGENTS.md or the operations budgets (RESOURCE-BUDGETS holds
+no census-timeout value; Goal 0020 scope is unrelated); goal
+discipline is satisfied by this committed revision. Scope NOW is code
+plus review only: Root is authorized to implement the new parameter
+with focused preserving-default/boundary/failure-cleanup checks in ONE
+isolated writer branch owning ONLY `scripts/agent_supervisor.py` plus
+one NEW focused test — no live attempt by anyone, no automatic
+core/Hello retries, and NO use of the changed guard until a later
+explicit bounded actual cohort is named. Preserved-semantic fallback
+on record (not adopted): caller-side full-query elision supervised
+from the numeric census. Core ran the exact old helper, so nothing
+here claims new instrumentation repaired anything.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or
