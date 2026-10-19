@@ -19,6 +19,7 @@ module MetadataReachability
 
 import Control.Monad (foldM)
 import Data.List (sort)
+import qualified Data.List (foldl')
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import LinkMetadata (JVal (..), renderCanonical)
@@ -142,7 +143,7 @@ staticDefinitions :: Map.Map String Fields -> Definitions
 staticDefinitions = Map.map definitions
   where
     definitions fields = case lookup "static_defs" fields of
-      Just (JArr rows) -> foldl' add Map.empty rows
+      Just (JArr rows) -> Data.List.foldl' add Map.empty rows
       _ -> Map.empty
     add defs (JObj fields) = case identityKey "static definition" (lookup "id" fields) of
       Right key -> Map.insert key fields defs
