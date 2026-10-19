@@ -28,6 +28,7 @@ module MetadataPruneTransport
 
 import Control.Monad (foldM, unless, zipWithM)
 import qualified Data.ByteString as BS
+import Data.Char (ord)
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
