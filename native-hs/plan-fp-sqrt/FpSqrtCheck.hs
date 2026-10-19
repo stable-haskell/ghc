@@ -242,9 +242,6 @@ physicalBanks plan word0 word1 = go (pCode plan) [] [] (word0, word1)
     go (OLALoad : rest) (Count n : Bank : stack) locals result = do
       word <- pickBank n result
       go rest (LWord word : stack) locals result
-    pickBank 0 (word0, _) = Just word0
-    pickBank 1 (_, word1) = Just word1
-    pickBank _ _ = Nothing
     go (OLdcLong n : rest) stack locals result = go rest (LWord (fromInteger n) : stack) locals result
     go (OLStore slot : rest) (LWord n : stack) locals result = go rest stack ((slot, n) : filter ((/= slot) . fst) locals) result
     go (OLLoad slot : rest) stack locals result = do
@@ -267,8 +264,11 @@ physicalBanks plan word0 word1 = go (pCode plan) [] [] (word0, word1)
         Just updated -> go rest stack locals updated
         Nothing -> Nothing
     go _ _ _ _ = Nothing
-    storeBank 0 n (_, word1) = Just (n, word1)
-    storeBank 1 n (word0, _) = Just (word0, n)
+    pickBank 0 (bank0, _) = Just bank0
+    pickBank 1 (_, bank1) = Just bank1
+    pickBank _ _ = Nothing
+    storeBank 0 n (_, bank1) = Just (n, bank1)
+    storeBank 1 n (bank0, _) = Just (bank0, n)
     storeBank _ _ _ = Nothing
 
 -- Host IEEE operations as the wiring reference. Square root is exact for
@@ -295,7 +295,7 @@ nan64 word = let n = toInteger word
 -- zero-extended, so the upper 32 bits must be zero on every path.
 agrees :: Lane -> Word64 -> Word64 -> Bool
 agrees SqrtFloat input result
-  | nan32 ref = nan64 result && result < 4294967296
+  | nan32 ref = nan32 (fromIntegral result) && result < 4294967296
   | otherwise = result == fromIntegral ref
   where ref = narrowRef (sqrtRef (widenRef (fromIntegral input)))
 agrees SqrtDouble input result
@@ -350,7 +350,7 @@ checkFixed lane (input, expected) = accepted (document lane) test
     test plan = case (physical plan input, expected) of
       (Just actual, Right bits) -> actual == bits
       (Just actual, Left ()) -> case lane of
-        SqrtFloat -> nan64 actual && actual < 4294967296
+        SqrtFloat -> nan32 (fromIntegral actual) && actual < 4294967296
         SqrtDouble -> nan64 actual
       _ -> False
 semanticChecks :: [(String, Bool)]
