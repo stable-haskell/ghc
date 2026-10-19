@@ -185,7 +185,11 @@ def _check_receipt(test, jar, source):
                    if all(common._same(e["binder"]["id"].get(k), worker[k]) for k in shared.WORKER_KEYS)]
         test.assertEqual(len(entries), 1, "selected full worker identity must be unique")
         rhs = entries[0]["rhs"]
+        test.assertNotIn("dead_end", rhs)
+        test.assertEqual(len(rhs["args"]), 1, "clz16# worker must have exactly one formal")
         formal = rhs["args"][0]
+        test.assertEqual(set(formal), {"id", "reps"}, "formal must not carry export metadata")
+        test.assertTrue(common._local(formal["id"]), "formal identity must be a local")
         test.assertTrue(common._same(formal["reps"], ["word"]))
         test.assertTrue(common._ordinal(formal["id"].get("ord")))
         test.assertTrue(common._same(rhs["type_reps"], ["word"]))
@@ -459,6 +463,28 @@ class WordClz16EvidenceChecks(unittest.TestCase):
         with self.assertRaises(AssertionError):
             _check_receipt(self, self._archive(document_change=lambda doc:
                 doc["bindings"][0]["binds"][0]["rhs"]["body"]["args"][0]["var"].update(ord=1)), self.source)
+        def rhs_of(doc):
+            return doc["bindings"][0]["binds"][0]["rhs"]
+
+        def extra_formal(doc):
+            rhs = rhs_of(doc)
+            rhs["args"].append(copy.deepcopy(rhs["args"][0]))
+
+        def qualified_formal(doc):
+            rhs = rhs_of(doc)
+            formal_id = rhs["args"][0]["id"]
+            formal_id.update(unit="main", module="Main")
+            rhs["body"]["args"][0]["var"].update(unit="main", module="Main")
+
+        def exported_formal(doc):
+            rhs_of(doc)["args"][0]["exported"] = False
+
+        def dead_end_rhs(doc):
+            rhs_of(doc)["dead_end"] = False
+
+        for mutate in (extra_formal, qualified_formal, exported_formal, dead_end_rhs):
+            with self.subTest(mutant=mutate.__name__), self.assertRaises((AssertionError, ValueError)):
+                _check_receipt(self, self._archive(document_change=mutate), self.source)
         for mutate in (lambda doc: doc.update(format="other"), lambda doc: doc.update(version="2.1"),
                        lambda doc: doc["module"].update(name="Other")):
             with self.assertRaises(AssertionError):
