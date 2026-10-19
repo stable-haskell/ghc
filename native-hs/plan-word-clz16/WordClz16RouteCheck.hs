@@ -73,7 +73,9 @@ checks =
           _ -> False
         Left _ -> False)
   ,("wrong primitive and result remain outside typed route",
-      outside (classifyWorker wanted method docHash sourceHash (fixtureDoc "clz8#" "word64")))
+      case readAstDoc (fixtureDoc "clz8#" "word64") of
+        Right ast -> outside (classifyWorkerDoc wanted method docHash sourceHash ast (fixtureDoc "clz8#" "word64"))
+        Left _ -> False)
   ,("malformed source cannot be promoted by typed route",
       case readAstDoc (fixtureDoc "clz16#" "word64") of
         Right ast -> outside (classifyWorkerDoc wanted method docHash sourceHash ast (fixtureDoc "clz16#" "word64"))
