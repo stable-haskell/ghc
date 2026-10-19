@@ -416,6 +416,7 @@ import IntShift (projectDynShiftLIntPlan, projectDynShiftRAIntPlan, projectDynSh
 import WordShift (projectDynShiftLWordPlan, projectDynShiftRLWordPlan)
 import IntCaseTree (projectIntCaseTreePlan)
 import IntPrimitiveCase (projectIntPrimitiveCasePlan)
+import WordPrimitiveCase (projectWordPrimitiveCasePlan)
 import Int64CaseTree (projectInt64CaseTreePlan)
 import Word64CaseTree (projectWord64CaseTreePlan)
 import SizedIntCaseTree (projectSizedIntCaseTreePlan)
@@ -926,7 +927,7 @@ classifyWorker want method docHash srcHash doc =
 
 -- | Additive typed classifier: the Int, Word, Int64, Word64,
 -- sized-Int, Int-bit, Word-bit, Word64-bit, sized-Word and sized-Word-bit
--- case-tree projectors, unary primitive Int cases, direct unary FP negation
+-- case-tree projectors, unary primitive Int/Word cases, direct unary FP negation
 -- and raw FP bitcasts, run over
 -- the already-decoded 'AstDoc'
 -- while every legacy lane classifies the raw document value. A single
@@ -947,6 +948,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
     typedOutcomes =
       [ projectIntCaseTreePlan want method docHash srcHash ast
       , projectIntPrimitiveCasePlan want method docHash srcHash ast
+      , projectWordPrimitiveCasePlan want method docHash srcHash ast
       , projectWordCaseTreePlan want method docHash srcHash ast
       , projectInt64CaseTreePlan want method docHash srcHash ast
       , projectWord64CaseTreePlan want method docHash srcHash ast

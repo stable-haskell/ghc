@@ -679,3 +679,12 @@ This target requires an installed candidate containing the new family. An
 older qualified compiler does not qualify this slice. Its fresh native-GHC,
 source-capture and copied-JAR acceptance results are still pending; Goal0028's
 CURRENT roster records their status and bindings.
+
+The corresponding full-width `Word#` case slice uses zero and `maxWord` tags
+with `maxWord` and high-bit return values. Its focused build targets are
+`native-word-primitive-case-check-build` and
+`native-word-primitive-case-route-check-build`; its original-source acceptance
+target is `native-word-primitive-case-pipeline-check`, under the same existing
+controller setup. It preserves unsigned source values and the existing signed
+LONG wire representation. Fresh capture/native/JAR qualification is pending;
+the CURRENT roster records the demonstrated scope.
