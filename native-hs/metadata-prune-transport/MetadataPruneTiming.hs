@@ -2,21 +2,24 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Opt-in monotonic phase timing for the private metadata-prune helper CLI.
+-- The plan_encode phase intentionally includes parsing, reachability planning,
+-- and canonical rendering; it does not provide an internal breakdown.
 module MetadataPruneTiming
   ( TimingLog
   , TimingEvent (..)
   , newTimingLog
   , parseTimingFlag
   , timedPhase
+  , timedPhaseWith
   , readTimingEvents
   , emitTiming
   ) where
 
-import Control.Exception (SomeException, catch, throwIO, try)
+import Control.Exception
+  ( IOException, SomeAsyncException, SomeException, catch, fromException, throwIO, try )
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.IO (hPutStrLn, stderr)
-import System.IO.Error (IOException)
+import System.IO (hFlush, hPutStrLn, stderr)
 
 newtype TimingLog = TimingLog (IORef [TimingEvent])
 
@@ -45,19 +48,52 @@ timedPhase
   -> IO a
   -> IO a
 timedPhase Nothing _ _ _ action = action
-timedPhase (Just (TimingLog events)) name bytesIn classify action = do
+timedPhase timing@(Just _) name bytesIn classify action =
+  timedPhaseWith writeTimingLine timing name bytesIn classify action
+
+-- | Narrow output-injection seam for focused ordering and interruption
+-- controls. Production always uses 'writeTimingLine', which flushes stderr.
+timedPhaseWith
+  :: forall a. (String -> IO ())
+  -> Maybe TimingLog
+  -> String
+  -> Integer
+  -> (a -> (String, Integer))
+  -> IO a
+  -> IO a
+timedPhaseWith _ Nothing _ _ _ action = action
+timedPhaseWith writeLine (Just (TimingLog events)) name bytesIn classify action = do
+  writeLine (renderStart name bytesIn)
   start <- getMonotonicTimeNSec
   result <- try action :: IO (Either SomeException a)
-  end <- getMonotonicTimeNSec
-  let elapsed = toInteger (end - start)
   case result of
-    Left exception -> do
-      appendEvent events (TimingEvent name "exception" elapsed bytesIn 0)
-      throwIO exception
+    Left exception -> case fromException exception :: Maybe SomeAsyncException of
+      Just asyncException -> throwIO asyncException
+      Nothing -> do
+        end <- getMonotonicTimeNSec
+        let elapsed = toInteger (end - start)
+        recordEnd writeLine events name "exception" elapsed bytesIn 0
+        throwIO exception
     Right value -> do
+      end <- getMonotonicTimeNSec
+      let elapsed = toInteger (end - start)
       let (status, bytesOut) = classify value
-      appendEvent events (TimingEvent name status elapsed bytesIn bytesOut)
+      recordEnd writeLine events name status elapsed bytesIn bytesOut
       pure value
+
+recordEnd
+  :: (String -> IO ())
+  -> IORef [TimingEvent]
+  -> String
+  -> String
+  -> Integer
+  -> Integer
+  -> Integer
+  -> IO ()
+recordEnd writeLine events name status elapsed bytesIn bytesOut = do
+  let event = TimingEvent name status elapsed bytesIn bytesOut
+  appendEvent events event
+  writeLine (renderEnd event)
 
 appendEvent :: IORef [TimingEvent] -> TimingEvent -> IO ()
 appendEvent events event = atomicModifyIORef' events (\prior -> (event : prior, ()))
@@ -69,19 +105,24 @@ readTimingEvents (TimingLog events) = reverse <$> readIORef events
 -- cannot change the helper's exit status or publication result.
 emitTiming :: Maybe TimingLog -> IO ()
 emitTiming Nothing = pure ()
-emitTiming (Just logValue) = do
-  events <- readTimingEvents logValue
-  mapM_ (hPutStrLn stderr . renderEvent) events `catch` ignoreDiagnosticFailure
-  hPutStrLn stderr "metadata-prune-timing: rts_heap_stats=unavailable"
-    `catch` ignoreDiagnosticFailure
+emitTiming (Just _) = writeTimingLine "metadata-prune-timing: rts_heap_stats=not_collected"
 
-renderEvent :: TimingEvent -> String
-renderEvent event =
+renderStart :: String -> Integer -> String
+renderStart name bytesIn =
+  "metadata-prune-timing: event=start phase=" ++ name
+    ++ " input_bytes=" ++ show bytesIn
+
+renderEnd :: TimingEvent -> String
+renderEnd event =
   "metadata-prune-timing: phase=" ++ phase event
+    ++ " event=end"
     ++ " outcome=" ++ outcome event
     ++ " elapsed_ns=" ++ show (elapsedNanoseconds event)
     ++ " input_bytes=" ++ show (inputBytes event)
     ++ " output_bytes=" ++ show (outputBytes event)
+
+writeTimingLine :: String -> IO ()
+writeTimingLine line = (hPutStrLn stderr line >> hFlush stderr) `catch` ignoreDiagnosticFailure
 
 ignoreDiagnosticFailure :: IOException -> IO ()
 ignoreDiagnosticFailure _ = pure ()
