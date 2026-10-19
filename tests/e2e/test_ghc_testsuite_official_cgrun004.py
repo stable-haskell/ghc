@@ -103,12 +103,12 @@ def _check_pins(test):
     test.assertEqual((source_dir / 'cgrun004.stdout').read_bytes(), EXPECTED_STDOUT)
 
 
-def _argv(work):
+def _argv(work, selected=SELECTED):
     for path in (work, PINNED_PYTHON, ADAPTER_PATH, CONFIG_PATH, WRAPPER_PATH):
         base._safe_shell_path(path)
     return [str(PINNED_PYTHON), '-B', '-u', str(UPSTREAM / 'driver/runtests.py'),
             '--top', str(UPSTREAM), '--config-file', str(CONFIG_PATH),
-            '--rootdir', 'codeGen', '--only', SELECTED, '--way', 'normal', '--threads', '1',
+            '--rootdir', 'codeGen', '--only', selected, '--way', 'normal', '--threads', '1',
             '--target-wrapper', shlex.join([str(PINNED_PYTHON), '-B', str(WRAPPER_PATH)]),
             '--config', 'timeout_prog=' + repr(str(work / 'timeout')),
             '-e', 'config.timeout=120', '-e', 'config.cleanup=False',
@@ -117,7 +117,8 @@ def _argv(work):
             '--junit', str(work / 'results/junit.xml')]
 
 
-def _check_result(returncode, summary, junit, compile_output, stdout, stderr):
+def _check_result(returncode, summary, junit, compile_output, stdout, stderr,
+                  selected=SELECTED, expected_stdout=EXPECTED_STDOUT):
     def refuse(phase, detail):
         raise SmokeFailure(phase, f'{detail}; original harness status {returncode}')
     for data in (compile_output, stderr):
@@ -131,7 +132,7 @@ def _check_result(returncode, summary, junit, compile_output, stdout, stderr):
             or suite.get('errors') != '0' or list(suite.iter('error'))):
         refuse('harness/setup', 'official framework failure/warning/error')
     if (suite.get('tests') != '1' or len(suite) != 1 or suite[0].tag != 'testcase'
-            or suite[0].get('classname') != 'normal' or suite[0].get('name') != 'cgrun004(normal)'):
+            or suite[0].get('classname') != 'normal' or suite[0].get('name') != selected + '(normal)'):
         refuse('incomplete-evidence', 'missing/extra/wrong-way normal result')
     failures = list(suite[0])
     if failures:
@@ -157,7 +158,7 @@ def _check_result(returncode, summary, junit, compile_output, stdout, stderr):
         refuse('incomplete-evidence', 'fresh compile/run artifacts incomplete')
     if returncode != 0 or counters != SUMMARY or suite.get('failures') != '0':
         refuse('harness', 'status/counters disagree with the passing normal result')
-    if stdout != EXPECTED_STDOUT or stderr != b'':
+    if stdout != expected_stdout or stderr != b'':
         refuse('runtime-or-differential', 'raw stdout/stderr differs from protected upstream oracle')
     return {'selected_declarations': 1, 'candidate_ways': 2, 'normal_expected_passes': 1,
             'g1_skips': 1, 'planning_pool_declarations': PLANNING_POOL,
@@ -175,10 +176,14 @@ def _unique_output(work, filename):
     return path
 
 
-def _retain(work, log):
+def _retained_output_names(selected):
+    return (selected + '.comp.stderr', selected + '.run.stdout', selected + '.run.stderr', selected)
+
+
+def _retain(work, log, selected=SELECTED):
     """Only produced raw names; upstream's golden .stdout symlink is not a log."""
     retained = {}
-    for name in ('cgrun004.comp.stderr', 'cgrun004.run.stdout', 'cgrun004.run.stderr', 'cgrun004'):
+    for name in _retained_output_names(selected):
         paths = list((work / 'tmp').rglob(name))
         retained[name] = []
         for index, path in enumerate(paths):
@@ -196,9 +201,9 @@ def _retain(work, log):
     (log / 'retained-artifacts.json').write_text(json.dumps(retained, indent=2) + '\n')
 
 
-def _retain_preserving_failure(work, log, primary):
+def _retain_preserving_failure(work, log, primary, selected=SELECTED):
     try:
-        _retain(work, log)
+        _retain(work, log, selected)
     except BaseException as error:
         if primary is None:
             raise
@@ -352,12 +357,11 @@ class OfficialCgrun004Controls(unittest.TestCase):
                 self.result(stdout=stdout, stderr=stderr)
 
     def test_retention_names_exclude_upstream_golden_stdout(self):
-        code = ast.parse(Path(__file__).read_text())
-        fn = next(n for n in code.body if isinstance(n, ast.FunctionDef) and n.name == '_retain')
-        loop = next(n for n in fn.body if isinstance(n, ast.For))
-        self.assertEqual(ast.literal_eval(loop.iter),
+        self.assertEqual(_retained_output_names('cgrun004'),
                          ('cgrun004.comp.stderr', 'cgrun004.run.stdout', 'cgrun004.run.stderr', 'cgrun004'))
-        self.assertNotIn('cgrun004.stdout', ast.literal_eval(loop.iter))
+        self.assertEqual(_retained_output_names('cgrun015'),
+                         ('cgrun015.comp.stderr', 'cgrun015.run.stdout', 'cgrun015.run.stderr', 'cgrun015'))
+        self.assertNotIn('cgrun004.stdout', _retained_output_names('cgrun004'))
 
     def test_common_option_channels_are_preserved_for_ordered_adapter_forwarding(self):
         environment = {'TEST_HC_OPTS': "-O1 -dcore-lint", 'EXTRA_HC_OPTS': '-O0',
