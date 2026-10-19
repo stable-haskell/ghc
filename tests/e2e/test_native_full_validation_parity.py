@@ -20,12 +20,15 @@ tree-RSS and process guards. The existing native sandbox supplies deny-default
 filesystem access, no network/fork, 120 wall / 60 CPU seconds and 1 MiB/stream.
 No installed driver, frontend, byte decoder or resource-admission claim follows.
 
-The explicit corpus is 15 documents: ae554 + three committed real positives,
-ten ordinary refusals (including the real IO capture, which Python rejects at
-V5.1), and one native resource refusal. Native Uncovered has its OWN denominator
-and is never acceptance or a parity pass. Native stage expectations check the
-maintained pipeline's barriers, not equality with Python's different rule order.
-All fixtures/oracles remain read-only. No port's bulk unit corpus is repeated.
+The explicit corpus is 17 documents: ae554 + three committed real positives,
+twelve refusals (including the real IO capture, which Python rejects at V5.1,
+and the depth-129/depth-256 array documents rejected by the schema), and one
+depth-257 native-uncovered resource input. The deterministic depth-256/257 inputs are
+written under the caller's fresh result directory and bound before execution;
+repository fixtures and oracles remain read-only. Native Uncovered has its OWN
+denominator and is never acceptance or a parity pass. Native stage expectations
+check the maintained pipeline's barriers, not equality with Python's different
+rule order. No port's bulk unit corpus is repeated.
 
 Inputs MUST decode as strict UTF-8, without replacement or BOM stripping.
 FullValidationCheck uses readFile, not BoundedInput: invalid UTF-8 byte cases
@@ -73,7 +76,7 @@ SOURCE_PINS = {
     "jstg2/canonical.py": "9721cde84dfc74187e789bab2de1fe3778f1018b8a34fe74eee5f61445322974",
     "jstg2/header.py": "9666d45b29642fd8e19168cacbe28accc45ec0a94274dcc581b0cb32b25ac337",
     "jstg2/finding.py": "591819d27dbbda7ba79fb578ea35ea6c0ccb946e06e8e9cf62c0c12cb936d0fa",
-    "native-hs/jstg-validate/FullValidation.hs": "4f7cc8becffb0066ff26710a5751b2b3117f53a19202b2f8b78c27bfa9dbc93f",
+    "native-hs/jstg-validate/FullValidation.hs": "23b40150294f2ac8b8d5c18fae03ffb124e5bf033e48982d8483c2b4bb312c5e",
     "native-hs/jstg-validate/FullValidationCheck.hs": "4c6d61fc940f62e193209703e31158d6340d4ff56fa73a4204cddd2f0713016f",
 }
 
@@ -132,10 +135,31 @@ CASES = (
     fixture("composed-scope", "jstg2/fixtures/V4.1.neg.non-recursive-let-self-reference.json",
             "1161584d4250139be294dae422cc703379d0eb14aea69ff3be17315547dbd964",
             ("V4.1",), "fail", "composed"),
-    fixture("resource-depth", "native-hs/jstg-validate/fixtures/canonical-native/depth-129.json",
+    fixture("depth-129-covered", "native-hs/jstg-validate/fixtures/canonical-native/depth-129.json",
             "e1b6a767efda695ed26993a0a7ddd323c19c0cc20f97685ee2a8e203e531f766",
-            ("V1.3",), "uncovered", "canonical"),
+            ("V1.3",), "fail", "schema"),
 )
+
+
+def write_depth_boundary_inputs(directory: Path) -> tuple[Case, ...]:
+    """Create exact 256/257 nested-array probes in the owned result directory.
+
+    Python's protected V1.3 finding is unchanged for both top-level arrays.
+    Native canonical validation accepts the 256-boundary input, after which
+    schema validation refuses the array; depth 257 remains native-uncovered.
+    """
+    directory.mkdir(parents=True, exist_ok=False)
+    cases = []
+    for name, depth, native_class, stage in (
+        ("depth-256-boundary", 256, "fail", "schema"),
+        ("depth-257-boundary", 257, "uncovered", "canonical"),
+    ):
+        raw = (b"[" * depth) + b"0" + (b"]" * depth)
+        path = directory / f"{name}.json"
+        path.write_bytes(raw)
+        cases.append(Case(name, path, hashlib.sha256(raw).hexdigest(),
+                          ("V1.3",), native_class, stage))
+    return tuple(cases)
 
 
 def digest(path: Path) -> str:
@@ -155,10 +179,12 @@ def strict_input(path: Path, expected: str) -> bytes:
     return raw
 
 
-def selected(actual: Path | None = None) -> tuple[Case, ...]:
+def selected(actual: Path | None = None,
+             boundary_cases: tuple[Case, ...] = ()) -> tuple[Case, ...]:
     if actual is None:
-        return CASES
-    return (Case("actual-ae554", actual, ACTUAL_SHA, (), "pass", "-"), *CASES)
+        return (*CASES, *boundary_cases)
+    return (Case("actual-ae554", actual, ACTUAL_SHA, (), "pass", "-"),
+            *CASES, *boundary_cases)
 
 
 def oracle(case: Case) -> list[dict[str, str]]:
@@ -263,10 +289,11 @@ def write_json(path, value):
 
 
 def exercise(binary, expected, actual, results):
-    cases = selected(actual)
+    results.mkdir(parents=True, exist_ok=False)
+    boundary_cases = write_depth_boundary_inputs(results / "generated-boundaries")
+    cases = selected(actual, boundary_cases)
     before = bindings(cases, binary, expected)
     protected_rows = {case.name: oracle(case) for case in cases}
-    results.mkdir(parents=True, exist_ok=False)
     write_json(results / "bindings-before.json", before)
     write_json(results / "python-findings.json", protected_rows)
     argv = [str(binary), str(SCHEMA), *(str(case.path) for case in cases)]
@@ -323,11 +350,20 @@ def exercise(binary, expected, actual, results):
 class PureControls(unittest.TestCase):
     def test_fixture_selection_and_denominators(self):
         self.assertEqual(len(CASES), 14)
-        cases = selected(Path("/bound/producer/Main.jstg.json"))
-        self.assertEqual(len(cases), 15)
-        self.assertEqual(len({c.name for c in cases}), 15)
-        self.assertEqual([sum(c.native_class == v for c in cases) for v in ("pass", "fail", "uncovered")], [4, 10, 1])
+        with tempfile.TemporaryDirectory(prefix="full-validation-depth-controls-") as tmp:
+            boundaries = write_depth_boundary_inputs(Path(tmp) / "inputs")
+            cases = selected(Path("/bound/producer/Main.jstg.json"), boundaries)
+        self.assertEqual(len(cases), 17)
+        self.assertEqual(len({c.name for c in cases}), 17)
+        self.assertEqual([sum(c.native_class == v for c in cases) for v in ("pass", "fail", "uncovered")], [4, 12, 1])
         self.assertEqual({c.stage for c in cases if c.native_class == "fail"}, STAGES - {"parse"})
+        self.assertEqual([(c.name, c.native_class, c.stage) for c in cases[-2:]],
+                         [("depth-256-boundary", "fail", "schema"),
+                          ("depth-257-boundary", "uncovered", "canonical")])
+        self.assertTrue(all(c.rules == ("V1.3",) for c in cases[-2:]))
+        depth129 = next(c for c in cases if c.name == "depth-129-covered")
+        self.assertEqual((depth129.rules, depth129.native_class, depth129.stage),
+                         (("V1.3",), "fail", "schema"))
 
     def test_protected_sources_and_schema_bound(self):
         for relative, expected in SOURCE_PINS.items():
@@ -398,12 +434,14 @@ class PureControls(unittest.TestCase):
 
     def test_recorded_rows_have_disjoint_denominators(self):
         # Fabricated protocol controls only; these rows are NOT native evidence.
-        raw = "".join(f"{c.native_class} @{c.stage}: {c.path}\n" for c in CASES).encode()
-        result = assess(Record(1, raw, b"", None, None), CASES)
-        self.assertEqual(result["counts"], dict(acceptance_parity=3, refusal_parity=10,
+        with tempfile.TemporaryDirectory(prefix="full-validation-depth-controls-") as tmp:
+            cases = selected(boundary_cases=write_depth_boundary_inputs(Path(tmp) / "inputs"))
+        raw = "".join(f"{c.native_class} @{c.stage}: {c.path}\n" for c in cases).encode()
+        result = assess(Record(1, raw, b"", None, None), cases)
+        self.assertEqual(result["counts"], dict(acceptance_parity=3, refusal_parity=12,
                          mismatch=0, native_uncovered=1, transport_failure=0, unrun=0))
         self.assertEqual(sum(result["counts"].values()), result["selected"])
-        self.assertEqual(assess(Record(0, raw, b"", None, None), CASES)["counts"]["transport_failure"], 14)
+        self.assertEqual(assess(Record(0, raw, b"", None, None), cases)["counts"]["transport_failure"], 16)
 
     def test_missing_selectors_skip_without_execution(self):
         env = {PREFIX + "LEASED": "1"}
@@ -438,8 +476,8 @@ class PureControls(unittest.TestCase):
                 mock.patch(__name__ + ".launch", side_effect=OSError("not launched")) as run:
             results = Path(tmp) / "results"
             result = exercise(Path(__file__), "0" * 64, Path("/not-read"), results)
-            self.assertEqual(result["counts"]["transport_failure"], 15)
-            self.assertEqual(sum(result["counts"].values()), 15)
+            self.assertEqual(result["counts"]["transport_failure"], 17)
+            self.assertEqual(sum(result["counts"].values()), 17)
             self.assertFalse(result["bindings_stable"])
             self.assertIn("changed", result["binding_error"])
             self.assertIn("not launched", result["error"])
@@ -459,14 +497,15 @@ class NativeParity(unittest.TestCase):
             raise
         result = exercise(*config)
         print("FULL VALIDATION " + json.dumps(result["counts"], sort_keys=True), flush=True)
-        self.assertEqual(result["selected"], 15)
+        self.assertEqual(result["selected"], 17)
         self.assertTrue(result["bindings_stable"], result)
         self.assertTrue(result["sandbox_dirs_removed"], result)
-        self.assertEqual(result["counts"], dict(acceptance_parity=4, refusal_parity=10,
+        self.assertEqual(result["counts"], dict(acceptance_parity=4, refusal_parity=12,
                          mismatch=0, native_uncovered=1, transport_failure=0, unrun=0), result)
         self.assertTrue(all(row["expected_native_refusal"] for row in result["rows"]), result)
-        # The single expected resource refusal is not a validated document.
-        self.assertEqual([r["name"] for r in result["rows"] if r["class"] == "uncovered"], ["resource-depth"])
+        # The single expected uncovered input is not a validated document.
+        self.assertEqual([r["name"] for r in result["rows"] if r["class"] == "uncovered"],
+                         ["depth-257-boundary"])
 
 
 if __name__ == "__main__":
