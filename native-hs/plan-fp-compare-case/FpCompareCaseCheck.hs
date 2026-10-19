@@ -157,7 +157,7 @@ refusals =
       {astItems = case astItems floatDoc of
         [AstBindGroup rec [AstBind b r@AstClosure {closureArgs = [x,y]}]] ->
           [AstBindGroup rec [AstBind b (r {closureArgs = [x,y {binderReps=[AstRep "double"]}]})]]
-        items -> items}))
+        items -> items})))
   , ("case is not direct operator", isLeft (projectF (setBody (const (AstTick "source" (body FpFloat FpLess))) floatDoc)))
   , ("wrong compare argument order", isLeft (projectF (setBody
       (\expr -> case expr of AstCase (AstOp op _ reps tycon) b t as -> AstCase (AstOp op [AstVar rightID,AstVar leftID] reps tycon) b t as; other -> other)
