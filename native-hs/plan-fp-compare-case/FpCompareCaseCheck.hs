@@ -22,6 +22,9 @@ wantedD = WantedWorker "main" "Main" "rawDoubleLtCase" "v"
 methodF, methodD :: MethodSpec
 methodF = MethodSpec "hs/main/Main" "b71" 0 1
 methodD = MethodSpec "hs/main/Main" "b72" 0 1
+-- Kept local so the production projector exports only its public entry point.
+data FpLane = FpFloat | FpDouble deriving (Eq, Show)
+
 docHash, sourceHash :: String
 docHash = replicate 64 'a'
 sourceHash = replicate 64 'b'
