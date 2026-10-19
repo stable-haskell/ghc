@@ -21,6 +21,7 @@ main = do
   positiveAndOpaqueRows
   orderedCoverage
   malformedRefusals
+  stagedValidationOrder
   exactSizeBoundaries
   canonicalCounts
   noClobberPublication
@@ -111,6 +112,39 @@ malformedRefusals = do
     (isLeft (planMetadataTransport (BS.cons 32 raw)))
   where
     refused label result = assert label (isLeft result)
+
+stagedValidationOrder :: IO ()
+stagedValidationOrder = do
+  let invalid = replaceField "links" (JNum 0)
+        (validExport (entryValue (JBool True)) [])
+      bytes = encode invalid
+  outer <- case decodeTransportOuter bytes of
+    Left why -> ioError (userError ("outer stage rejected deferred inner fields: " ++ why))
+    Right value -> pure value
+  let innerResult = decodeTransportInner outer
+      fullResult = planMetadataTransport bytes
+      expected = "entry.json: schema must be numeric 1"
+  assert "inner-stage validation keeps entry-before-links error order"
+    (refusedAs expected innerResult && refusedAs expected fullResult)
+  assert "typed stage composition produces the public plan bytes"
+    (case planMetadataTransport (encode (validExport defaultEntry
+      [("hs/main/Main.link.json", renderCanonical mainLink)])) of
+        Left _ -> False
+        Right bytesOut -> case decodeTransportOuter
+          (encode (validExport defaultEntry [("hs/main/Main.link.json", renderCanonical mainLink)])) of
+            Left _ -> False
+            Right stagedOuter -> case decodeTransportInner stagedOuter of
+              Left _ -> False
+              Right stagedParsed -> case planTransportReachability stagedParsed of
+                Left _ -> False
+                Right stagedPlan -> renderTransportPlan stagedPlan == Right bytesOut)
+  where
+    refusedAs expected result = case result of
+      Left why -> why == expected
+      Right _ -> False
+    replaceField name replacement (JObj fields) =
+      JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
+    replaceField _ _ value = value
 
 exactSizeBoundaries :: IO ()
 exactSizeBoundaries = do

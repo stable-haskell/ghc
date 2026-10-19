@@ -10,7 +10,11 @@ import Control.Exception
   ( IOException, SomeAsyncException, SomeException, bracketOnError, catch
   , displayException, evaluate, finally, fromException, throwIO, try )
 import qualified Data.ByteString as BS
-import MetadataPruneTransport (planMetadataTransport, transportFileCap)
+import MetadataPruneTransport
+  ( decodeTransportOuter, decodeTransportInner, planTransportReachability
+  , renderTransportPlan, forceTransportOuter, forceTransportParsed
+  , forceTransportPlanned, forceTransportBytes
+  , planMetadataTransport, transportFileCap )
 import MetadataPruneTiming
   ( TimingLog, newTimingLog, parseTimingFlag, emitTiming, timedPhase )
 import System.Directory (removeFile)
@@ -54,11 +58,9 @@ execute timing exportPath outputPath = do
       case input of
         Left failure -> pure (Left (renderInputFailure failure))
         Right (BoundedInput bytes _ _) -> do
-          let planAction = case timing of
-                Nothing -> pure (planMetadataTransport bytes)
-                Just _ -> forcePlan bytes
-          planned <- timedPhase timing "plan_encode" (toInteger (BS.length bytes)) classifyPlan
-            planAction
+          planned <- case timing of
+            Nothing -> pure (planMetadataTransport bytes)
+            Just logValue -> runTimedPlan logValue bytes
           case planned of
             Left why -> pure (Left why)
             Right planBytes -> do
@@ -70,19 +72,47 @@ execute timing exportPath outputPath = do
     classifyRead result = case result of
       Left _ -> ("refused", 0)
       Right (BoundedInput bytes _ _) -> ("ok", toInteger (BS.length bytes))
-    classifyPlan result = case result of
+runTimedPlan :: TimingLog -> BS.ByteString -> IO (Either String BS.ByteString)
+runTimedPlan timing bytes = do
+  let inputSize = toInteger (BS.length bytes)
+  outer <- timedPhase (Just timing) "outer_parse" inputSize classifyOuter
+    (forceStage forceTransportOuter (pure (decodeTransportOuter bytes)))
+  case outer of
+    Left why -> pure (Left why)
+    Right outerValue -> do
+      parsed <- timedPhase (Just timing) "inner_parse" inputSize classifyParsed
+        (forceStage forceTransportParsed (pure (decodeTransportInner outerValue)))
+      case parsed of
+        Left why -> pure (Left why)
+        Right parsedValue -> do
+          planned <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
+            (forceStage forceTransportPlanned
+              (pure (planTransportReachability parsedValue)))
+          case planned of
+            Left why -> pure (Left why)
+            Right plannedValue -> timedPhase (Just timing) "render_output" inputSize
+              classifyBytes (forceStage forceTransportBytes
+                (pure (renderTransportPlan plannedValue)))
+  where
+    classifyOuter result = stageOutcome "parsed" result
+    classifyParsed result = stageOutcome "validated" result
+    classifyPlanned result = stageOutcome "planned" result
+    classifyBytes result = case result of
       Left _ -> ("refused", 0)
-      Right bytes -> ("ok", toInteger (BS.length bytes))
+      Right output -> ("rendered", toInteger (BS.length output))
 
--- Strict ByteString output is fully materialized by evaluating its length;
--- force the diagnostic string on refusal as well so the plan interval covers
--- all pure work before either returning or publishing.
-forcePlan :: BS.ByteString -> IO (Either String BS.ByteString)
-forcePlan bytes = do
-  result <- evaluate (planMetadataTransport bytes)
-  case result of
-    Left why -> evaluate (length why) >> pure (Left why)
-    Right planBytes -> evaluate (BS.length planBytes) >> pure (Right planBytes)
+stageOutcome :: String -> Either String a -> (String, Integer)
+stageOutcome success result = case result of
+  Left _ -> ("refused", 0)
+  Right _ -> (success, 0)
+
+-- Force only in the opt-in timed path. The pure public API and default CLI
+-- continue to use the same unfurled stage composition.
+forceStage :: (Either String a -> Integer) -> IO (Either String a) -> IO (Either String a)
+forceStage measure action = do
+  result <- action
+  _ <- evaluate (measure result)
+  pure result
 
 outputAbsent :: FilePath -> IO (Either String ())
 outputAbsent path = do

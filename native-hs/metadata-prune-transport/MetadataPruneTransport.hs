@@ -5,6 +5,17 @@
 -- This module contains no ZIP, hashing, filesystem, process, or Java code.
 module MetadataPruneTransport
   ( planMetadataTransport
+  , TransportOuter
+  , TransportParsed
+  , TransportPlanned
+  , decodeTransportOuter
+  , decodeTransportInner
+  , planTransportReachability
+  , renderTransportPlan
+  , forceTransportOuter
+  , forceTransportParsed
+  , forceTransportPlanned
+  , forceTransportBytes
   , transportFileCap
   , decodedDocumentCap
   , decodedDocumentTotalCap
@@ -18,10 +29,12 @@ module MetadataPruneTransport
 import Control.Monad (foldM, unless, zipWithM)
 import qualified Data.ByteString as BS
 import Data.Char (ord)
+import Data.List (foldl')
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
+import MetadataReachability (reachableKeys, rootKeys)
 import MetadataPrunePlan
   ( PruneCounts (..), PrunePlan (..), planMetadataPrune )
 
@@ -64,6 +77,25 @@ validateLinkDocumentCount count
 -- program digest is echoed as an assertion only; it is never computed here.
 planMetadataTransport :: BS.ByteString -> Either String BS.ByteString
 planMetadataTransport raw = do
+  outer <- decodeTransportOuter raw
+  parsed <- decodeTransportInner outer
+  planned <- planTransportReachability parsed
+  renderTransportPlan planned
+
+-- | Private typed boundaries shared by the pure API and opt-in CLI timers.
+-- Fields intentionally retain the same parsed values passed between the
+-- original sequential stages; the timing path does not rerun the planner.
+data TransportOuter = TransportOuter
+  String String (Maybe JVal) Integer
+
+data TransportParsed = TransportParsed
+  String [String] JVal [JVal] Integer
+
+data TransportPlanned = TransportPlanned
+  String [String] PrunePlan Integer
+
+decodeTransportOuter :: BS.ByteString -> Either String TransportOuter
+decodeTransportOuter raw = do
   validateTransportFileSize (toInteger (BS.length raw))
   outerText <- either (Left . ("export is not strict UTF-8: " ++) . show) Right
     (Encoding.decodeUtf8' raw)
@@ -77,17 +109,31 @@ planMetadataTransport raw = do
   entryText <- textField "export entry" (lookup "entry" exportFields)
   entrySize <- utf8Size entryText
   validateDecodedDocumentSizes [entrySize]
+  pure (TransportOuter programSha entryText (lookup "links" exportFields) entrySize)
+
+decodeTransportInner :: TransportOuter -> Either String TransportParsed
+decodeTransportInner (TransportOuter programSha entryText rawLinksValue entrySize) = do
+  -- Keep entry validation before link-array validation, as in the original
+  -- sequential implementation.
   entry <- parseInner "entry.json" entryText
   validateExecutableEntry entry
-  rawLinks <- arrayField "export links" (lookup "links" exportFields)
+  rawLinks <- arrayField "export links" rawLinksValue
   validateLinkDocumentCount (toInteger (length rawLinks))
   (paths, links, docSizes) <- parseLinks rawLinks
   validateDecodedDocumentSizes (entrySize : docSizes)
   ensureUniquePaths paths
+  pure (TransportParsed programSha paths entry links (sum (entrySize : docSizes)))
+
+planTransportReachability :: TransportParsed -> Either String TransportPlanned
+planTransportReachability (TransportParsed programSha paths entry links documentBytes) = do
   planned <- either (Left . ("metadata plan refused: " ++)) Right
     (planMetadataPrune entry links)
   unless (length paths == length (prunedLinks planned))
     (Left "metadata planner changed link coverage")
+  pure (TransportPlanned programSha paths planned documentBytes)
+
+renderTransportPlan :: TransportPlanned -> Either String BS.ByteString
+renderTransportPlan (TransportPlanned programSha paths planned _documentBytes) = do
   renderedLinks <- zipWithM renderLink paths (prunedLinks planned)
   let outputLinks = map fst renderedLinks
       outputDocSizes = map snd renderedLinks
@@ -106,6 +152,67 @@ planMetadataTransport raw = do
   unless (toInteger (BS.length encoded) == outputSize)
     (Left "canonical plan byte-count mismatch")
   pure encoded
+
+-- | Force each stage's already-computed result for opt-in phase timing. The
+-- default pure API does not call these traversals. Returning an Integer makes
+-- the complete traversal observable to 'evaluate' in the CLI.
+forceTransportOuter :: Either String TransportOuter -> Integer
+forceTransportOuter result = case result of
+  Left why -> forceString why
+  Right (TransportOuter programSha entryText rawLinks entrySize) ->
+    forceString programSha + forceString entryText + maybe 0 forceJVal rawLinks + entrySize
+
+forceTransportParsed :: Either String TransportParsed -> Integer
+forceTransportParsed result = case result of
+  Left why -> forceString why
+  Right (TransportParsed programSha paths _entry _links documentBytes) ->
+    forceString programSha + forceStrings paths + documentBytes
+
+forceTransportPlanned :: Either String TransportPlanned -> Integer
+forceTransportPlanned result = case result of
+  Left why -> forceString why
+  Right (TransportPlanned _programSha paths planned documentBytes) ->
+    forceStrings paths + forceLinkSpine (prunedLinks planned)
+      + forceCounts (pruneCounts planned)
+      + forceStrings (rootKeys (planReachability planned))
+      + forceStrings (reachableKeys (planReachability planned))
+      + documentBytes
+
+forceTransportBytes :: Either String BS.ByteString -> Integer
+forceTransportBytes result = case result of
+  Left why -> forceString why
+  Right bytes -> toInteger (BS.length bytes)
+
+forceCounts :: PruneCounts -> Integer
+forceCounts counts = moduleCount counts + originalBindings counts
+  + keptBindings counts + originalStaticDefs counts + keptStaticDefs counts
+
+forceLinkSpine :: [JVal] -> Integer
+forceLinkSpine [] = 0
+forceLinkSpine (value : rest) = forceConstructor value + forceLinkSpine rest
+  where
+    forceConstructor (JObj _) = 1
+    forceConstructor (JArr _) = 1
+    forceConstructor (JStr _) = 1
+    forceConstructor (JNum _) = 1
+    forceConstructor (JBool _) = 1
+
+forceJVals :: [JVal] -> Integer
+forceJVals = foldl' (\total value -> total + forceJVal value) 0
+
+forceJVal :: JVal -> Integer
+forceJVal value = case value of
+  JObj fields -> foldl' (\total (key, item) -> total + forceString key + forceJVal item) 0 fields
+  JArr values -> forceJVals values
+  JStr text -> forceString text
+  JNum number -> toInteger number
+  JBool boolean -> if boolean then 1 else 0
+
+forceStrings :: [String] -> Integer
+forceStrings = foldl' (\total value -> total + forceString value) 0
+
+forceString :: String -> Integer
+forceString = foldl' (\total character -> total + toInteger (ord character)) 0
 
 parseLinks :: [JVal] -> Either String ([String], [JVal], [Integer])
 parseLinks values = do
