@@ -816,12 +816,14 @@ and refusal selectors), under the same existing controller setup plus
 `GHC_JVM_METADATA_PRUNE_CLASSPATH` (JSON array of absolute JARs).
 Phase timings are a default-off private helper diagnostic: with
 `GHC_JVM_METADATA_PRUNE_TIMINGS=1` the helper emits bounded flushed
-START/END lines per coarse phase (read, plan_encode, publish) to stderr;
-normal runs stay quiet, and the lines are not part of installed prune
-completion. The focused build target
+START/END lines per fine phase (read, outer_parse, inner_parse,
+reachability_filter, render_output, publish) to stderr; normal runs stay
+quiet, and the lines are not part of installed prune completion.
+Filtered link fields stay lazy until rendering, so phase bytes record
+outcomes, not allocation. The focused build target
 `native-metadata-prune-timing-check-build` compiles the existing
-`MetadataPruneTimingCheck` family checker only; Root invokes the checker
-binary separately under guard.
+`MetadataPruneTimingCheck` family checker only; run the checker binary
+separately inside the existing admitted one-heavy controller.
 Actual helper/native/JVM qualification is pending; the CURRENT roster
 records the demonstrated scope.
 
