@@ -1570,8 +1570,38 @@ native-fp-compare-case-check-build: ## Strict single-job build of the Float#/Dou
 	  native-hs/plan-fp-compare-case/FpCompareCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-compare-case-check"
 
-native-fp-compare-case-route-check-build: ## Strict Float#/Double# comparison-case/legacy routing checks (same route import closure; focused checks, no fixture/JVM execution)
+# Reuse input FP_COMPARE_CASE_REUSE_OBJDIR (caller-bound read-only dir holding
+# the 115 verified passed route .hi/.o from the sealed
+# fpcomparecaseroutecheck-obj closure: 112 top-level modules + Jstg/Ast,
+# Jstg/Gate, Jstg/Json; sibling .hi resolve the check Main's imports). The 115
+# relative names below are fixed and derived once from that sealed dir: each
+# is readability-gated and appended quoted, so paths with spaces work and no
+# caller shell syntax can enter the link line. No --make/dependency autobuild,
+# no writes to the reuse dir, no copy-time/flags freshness guess; reuse only,
+# no speedup claim (cache copies previously recompiled on Flags-changed).
+# Without the variable the ELSE branch keeps the original fresh --make build
+# byte for byte. Each reuse phase bounded <= 30s.
+native-fp-compare-case-route-check-build: ## Strict Float#/Double# comparison-case/legacy routing checks (same route import closure; focused checks, no fixture/JVM execution; optional FP_COMPARE_CASE_REUSE_OBJDIR=<sealed 115-objdir> reuses exact passed .hi/.o: Main -c + explicit link, no --make)
 	@set -eu; \
+	if [ -n "$${FP_COMPARE_CASE_REUSE_OBJDIR:-}" ]; then \
+	  OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-reuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-reuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	  timeout -k 60 30 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	    -package base -package directory -package filepath -package unix -package bytestring -package text \
+	    -i -i"$$FP_COMPARE_CASE_REUSE_OBJDIR" \
+	    -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-case-route-check \
+	    native-hs/plan-fp-compare-case/FpCompareCaseRouteCheck.hs \
+	    -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi" -o "$$OUTDIR/Main.o"; \
+	  set --; \
+	  for obj in DoubleAdd.o DoubleDiv.o DoubleMul.o EqualProject.o FloatAdd.o FloatDiv.o FloatMul.o FpAbs.o FpBitcast.o FpCompare.o FpCompareCase.o FpCompareEmit.o FpConvert.o FpNegate.o FpSqrt.o FpSubtract.o Int1632Arithmetic.o Int1632Predicate.o Int64Arithmetic.o Int64ArithmeticLiteral.o Int64CaseTree.o Int64Chain.o Int64EqualityCase.o Int64Negate.o Int64OrderCase.o Int64Predicate.o Int64PredicateLiteral.o Int64Shift.o Int64ShiftLiteral.o Int64ToInt.o Int64Word64Cast.o Int8Arithmetic.o Int8Predicate.o IntArithmetic.o IntArithmeticLiteral.o IntBit.o IntBitCaseTree.o IntBitLiteral.o IntCaseTree.o IntChain.o IntChainThree.o IntComplement.o IntJoin.o IntNarrow.o IntNegate.o IntOrderCase.o IntPredicate.o IntPredicateLiteral.o IntPrimitiveCase.o IntShift.o IntShiftLiteral.o IntTailCall.o IntToInt64.o "Jstg/Ast.o" "Jstg/Gate.o" "Jstg/Json.o" LowerAddLiteral.o Lowerer.o PlanAdmission.o PlanLower.o PlanModel.o PlanRoute.o SizedIntCaseTree.o SizedIntCast.o SizedIntShift.o SizedWordBitCaseTree.o SizedWordCaseTree.o SizedWordCast.o SizedWordComplement.o SizedWordShift.o T1Encoder.o Word1632Arithmetic.o Word1632Predicate.o Word64Arithmetic.o Word64ArithmeticLiteral.o Word64Bit.o Word64BitCaseTree.o Word64BitLiteral.o Word64CaseTree.o Word64Cast.o Word64EqualityCase.o Word64Not.o Word64OrderCase.o Word64Predicate.o Word64PredicateLiteral.o Word64Shift.o Word64ShiftLiteral.o Word8Arithmetic.o Word8Predicate.o WordBit.o WordBitCaseTree.o WordBitLiteral.o WordBitReverse.o WordByteSwap.o WordCaseTree.o WordCast.o WordChain.o WordClz16.o WordClz32.o WordClz64.o WordClz8.o WordComplement.o WordCtz.o WordEquality.o WordJoin.o WordLiteral.o WordNarrow.o WordOrder.o WordOrderCase.o WordPopCount.o WordPredicateLiteral.o WordPrimitiveCase.o WordProject.o WordShift.o WordShiftLiteral.o; do \
+	    test -r "$$FP_COMPARE_CASE_REUSE_OBJDIR/$$obj"; \
+	    set -- "$$@" "$$FP_COMPARE_CASE_REUSE_OBJDIR/$$obj"; \
+	  done; \
+	  timeout -k 60 30 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	    -package base -package directory -package filepath -package unix -package bytestring -package text \
+	    -with-rtsopts=-M384m \
+	    "$$OUTDIR/Main.o" "$$@" \
+	    -o "$(BUILD_ROOT)/native-cli/bin/fp-compare-case-route-check"; \
+	else \
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
@@ -1579,7 +1609,8 @@ native-fp-compare-case-route-check-build: ## Strict Float#/Double# comparison-ca
 	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-case-route-check \
 	  native-hs/plan-fp-compare-case/FpCompareCaseRouteCheck.hs \
-	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-compare-case-route-check"
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-compare-case-route-check"; \
+	fi
 
 
 native-fp-negate-check-build: ## Strict build of unary FP negation source/physical-plan checks (existing v1.1 LONG bit gate; no GHC fixture or JVM execution)
