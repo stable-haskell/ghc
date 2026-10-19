@@ -970,6 +970,63 @@ native-full-validation-check-build: ## Strict two-step build of FullValidationCh
 	  "$$OUTDIR/Main.o" "$$@" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/full-validation-check"
 
+# Component checker builds for the broader validator-corpus qualification:
+# native-schema-validation-check-build and
+# native-canonical-validation-check-build reuse ONLY the caller-bound
+# read-only FULLVAL_REUSE_OBJDIR sealed by native-full-validation-core-build
+# (the same 19-module 9.8.4 closure the qualified full-validation check
+# links). Each compiles ONLY its existing Main with ghc -c against the reuse
+# .hi (-i reset + reuse dir, separate owned obj/dumps) then explicitly links
+# the fixed bound .o for its verified import closure; no --make, no
+# imported-source or core rebuild. Static closures verified from current
+# module headers: SchemaValidateCheck -> SchemaValidate/Jstg.Json/Validate
+# (3 objects); CanonicalValidateCheck -> CanonicalValidate/Validate
+# (2 objects). Same qualified PINNED_GHC flags/packages as
+# native-full-validation-check-build; each phase bounded <= 30s.
+.PHONY: native-schema-validation-check-build native-canonical-validation-check-build
+.NOTPARALLEL: native-schema-validation-check-build native-canonical-validation-check-build
+native-schema-validation-check-build: ## Strict two-step build of SchemaValidateCheck (ghc -c ONLY the Main against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of Main.o + SchemaValidate/Validate/Jstg.Json bound .o; no --make/rebuild; same qualified packages/SDK/threaded/rtsopts, link-only -with-rtsopts=-M384m)
+	@set -eu; \
+	: "$${FULLVAL_REUSE_OBJDIR:?caller must supply FULLVAL_REUSE_OBJDIR}"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/schema-validation-check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schema-validation-check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 30 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -i -i"$$FULLVAL_REUSE_OBJDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-validation-check \
+	  native-hs/jstg-validate/SchemaValidateCheck.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi" -o "$$OUTDIR/Main.o"; \
+	set --; \
+	for obj in SchemaValidate.o Validate.o "Jstg/Json.o"; do \
+	  test -r "$$FULLVAL_REUSE_OBJDIR/$$obj"; \
+	  set -- "$$@" "$$FULLVAL_REUSE_OBJDIR/$$obj"; \
+	done; \
+	timeout -k 60 30 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -with-rtsopts=-M384m \
+	  "$$OUTDIR/Main.o" "$$@" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/schema-validation-check"
+
+native-canonical-validation-check-build: ## Strict two-step build of CanonicalValidateCheck (ghc -c ONLY the Main against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of Main.o + CanonicalValidate/Validate bound .o; no --make/rebuild; same qualified packages/SDK/threaded/rtsopts, link-only -with-rtsopts=-M384m)
+	@set -eu; \
+	: "$${FULLVAL_REUSE_OBJDIR:?caller must supply FULLVAL_REUSE_OBJDIR}"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/canonical-validation-check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/canonical-validation-check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 30 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -i -i"$$FULLVAL_REUSE_OBJDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-validation-check \
+	  native-hs/jstg-validate/CanonicalValidateCheck.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi" -o "$$OUTDIR/Main.o"; \
+	set --; \
+	for obj in CanonicalValidate.o Validate.o; do \
+	  test -r "$$FULLVAL_REUSE_OBJDIR/$$obj"; \
+	  set -- "$$@" "$$FULLVAL_REUSE_OBJDIR/$$obj"; \
+	done; \
+	timeout -k 60 30 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -with-rtsopts=-M384m \
+	  "$$OUTDIR/Main.o" "$$@" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/canonical-validation-check"
+
 native-int-arithmetic-check-build: ## Strict single-job build of the Int# arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intarithmetic-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intarithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \

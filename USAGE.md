@@ -467,6 +467,30 @@ explicit case/stage/category denominators (UNSUPPORTED/UNCOVERED kept
 separate). No full-schema/Python-retirement claim follows from these
 focused cases.
 
+### Schema/canonical component checker builds (qualification only, not normal user flow)
+
+The broader validator-corpus qualification builds the two existing
+component checkers against the same sealed read-only 19-module core,
+then runs the unchanged maintained oracle scripts with the exact fresh
+binaries and the exact historical retained actual (`ae554...`, never a
+fresh producer):
+
+```sh
+make native-schema-validation-check-build FULLVAL_REUSE_OBJDIR=.build/native-cli/full-validation-core-obj
+make native-canonical-validation-check-build FULLVAL_REUSE_OBJDIR=.build/native-cli/full-validation-core-obj
+python3 native-hs/jstg-validate/fixtures/schema-native/check_oracle.py --actual <retained-ae554-actual> --native .build/native-cli/bin/schema-validation-check
+python3 native-hs/jstg-validate/fixtures/canonical-native/check_oracle.py --actual <retained-ae554-actual> --native .build/native-cli/bin/canonical-validation-check
+```
+
+Documented corpora: schema 657 oracle rows + 208 existing + 4 real
+documents + 15 boundary cases; canonical 168 vectors + 211 existing +
+4 real + 5 native probes. Byte-only UTF-8 cases are SKIPPED separately;
+exact counts bind from the unchanged tables at run time, no pass is
+assumed. The checkers run under the existing `jvm_sandbox.launch`
+default sandbox; the trusted Python parents run directly under the Root
+guard (CPU60, clean env, owned paths) and are not claimed sandboxed. No
+full-schema, Python-retirement, or Goal-completion claim follows from
+these component cases.
 
 ## Unary floating-point native-plan checks
 
