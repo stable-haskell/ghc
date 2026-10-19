@@ -154,7 +154,7 @@ exactObject what (JObj fields) expected
 exactObject what _ _ = Left (what ++ ": expected an object")
 
 requireText :: String -> String -> Maybe JVal -> Either String ()
-requireText what expected (Just (JStr actual))
+requireText _what expected (Just (JStr actual))
   | actual == expected = Right ()
 requireText what _ _ = Left (what ++ ": unexpected or missing value")
 
@@ -178,7 +178,8 @@ arrayField _ (Just (JArr values)) = Right values
 arrayField what _ = Left (what ++ ": expected an array")
 
 safeLinkPath :: String -> Bool
-safeLinkPath path = not (null path) && head path /= '/' && '\\' `notElem` path
+safeLinkPath [] = False
+safeLinkPath path@(first : _) = first /= '/' && '\\' `notElem` path
   && suffix ".link.json" path
   && all validPart (splitPath path)
   where
