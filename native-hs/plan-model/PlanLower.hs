@@ -27,6 +27,7 @@ module PlanLower
   , emitAdmissionV12
   , emitAdmissionV13
   , emitAdmissionV14
+  , emitAdmissionV17
   , resolveOperand
   ) where
 
@@ -212,6 +213,15 @@ emitAdmissionV14 :: WorkerIdent -> String -> String -> Either String Admission
 emitAdmissionV14 w docH srcH = do
   a <- emitAdmission w docH srcH
   Right (a {aGate = planGateV14})
+
+-- | Goal29 step5's multiply gate with the same exact keys, identity
+-- and hash checks as the original admission: the @native-plan-v1.7@
+-- gate literal. Earlier emitters are byte-unchanged. This is an
+-- assertion, not a source proof.
+emitAdmissionV17 :: WorkerIdent -> String -> String -> Either String Admission
+emitAdmissionV17 w docH srcH = do
+  a <- emitAdmission w docH srcH
+  Right (a {aGate = planGateV17})
 
 checkBank :: String -> Integer -> Either String ()
 checkBank ctx idx =
