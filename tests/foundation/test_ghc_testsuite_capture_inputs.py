@@ -19,15 +19,18 @@ import ghc_testsuite_capture_inputs as inputs
 
 class _MemoryFiles:
     case = 'cgrun003'
+    work_prefix = None
+    directory_alias = 'codeGen'
     oracle = inputs.ORACLE
     oracle_sha256 = inputs.ORACLE_SHA256
     payload_bytes = b'42\n'
 
     def setUp(self):
         self.tmp = Path('/__official_capture_memory__/owned/tmp')
-        self.work = self.tmp / f'official-{self.case}-a1_b2'
-        self.discovery = self.work / f'discovery/codeGen/{self.case}.stdout'
-        self.staged = self.work / f'tmp/ghctest-x9_z/test   spaces/codeGen/{self.case}.run/{self.case}.stdout'
+        prefix = self.work_prefix or f'official-{self.case}'
+        self.work = self.tmp / f'{prefix}-a1_b2'
+        self.discovery = self.work / f'discovery/{self.directory_alias}/{self.case}.stdout'
+        self.staged = self.work / f'tmp/ghctest-x9_z/test   spaces/{self.directory_alias}/{self.case}.run/{self.case}.stdout'
         self.raws = [self.staged.with_name(f'{self.case}.run.stdout'),
                      self.staged.with_name(f'{self.case}.run.stderr'), self.work / 'capture.stdout']
         self.nodes, self.resolved, self.read_sizes = {}, {}, []
@@ -323,6 +326,135 @@ class Cgrun004CaptureInputsTest(_MemoryFiles, unittest.TestCase):
         self.after_read = lambda: self.resolved.update({self.staged: inputs.ORACLE})
         self.assertFalse(self.bound(self.staged))
         self.assertEqual(self.read_sizes, [3, 3])
+
+
+class _MultiCaseControls(_MemoryFiles):
+    work_prefix = 'official-cases-codeGen'
+    directory_alias = 'cases'
+
+    def test_both_multi_case_roles_use_the_exact_selected_oracle(self):
+        self.assertTrue(self.bound(self.discovery))
+        self.assertTrue(self.bound(self.staged))
+        self.assertEqual(self.read_sizes, [len(self.payload_bytes) + 1] * 2)
+
+    def test_original_capture_failure_excludes_inputs_but_keeps_raw_outputs(self):
+        self.assertFalse(self.old_capture_check([self.discovery, self.staged]))
+        paths = [self.discovery, self.staged, *self.raws]
+        self.assertEqual([path for path in paths if not self.bound(path)], self.raws)
+        self.assertTrue(self.old_capture_check(self.raws))
+        for path in [*self.raws, self.staged.with_name(self.case + '.stdout.bin')]:
+            self.node(path, stat.S_IFLNK | 0o777)
+            self.resolved[path] = self.oracle
+            self.assertFalse(self.bound(path))
+            self.assertFalse(self.old_capture_check([path]))
+
+    def test_closed_constants_match_independent_fixed_golden_bytes(self):
+        name = self.case.upper()
+        self.assertEqual(getattr(inputs, name + '_ORACLE'), self.oracle)
+        self.assertEqual(getattr(inputs, name + '_ORACLE_SHA256'),
+                         hashlib.sha256(self.payload_bytes).hexdigest())
+        self.assertEqual(getattr(inputs, name + '_ORACLE_BYTES'), len(self.payload_bytes))
+
+    def test_wrong_hash_cross_case_and_unknown_oracle_pairs_refuse(self):
+        other = Cgrun006CaptureInputsTest if self.case == 'cgrun005' else Cgrun005CaptureInputsTest
+        pairs = ((self.oracle, '0' * 64), (self.oracle, self.oracle_sha256.upper()),
+                 (self.oracle, other.oracle_sha256), (other.oracle, self.oracle_sha256),
+                 (other.oracle, other.oracle_sha256), (inputs.ORACLE, inputs.ORACLE_SHA256),
+                 (self.oracle.with_name('cgrun007.stdout'), self.oracle_sha256))
+        for oracle, sha in pairs:
+            with self.subTest(oracle=oracle, sha=sha):
+                self.assertFalse(self.bound(self.discovery, oracle=oracle, sha=sha))
+        self.assertEqual(self.read_sizes, [])
+
+    def test_only_closed_multi_case_layout_and_safe_suffixes_are_inputs(self):
+        case = self.case
+        relatives = (
+            f'official-{case}-a/discovery/cases/{case}.stdout',
+            f'official-cases-codeGen-/discovery/cases/{case}.stdout',
+            f'official-cases-primops-a/discovery/cases/{case}.stdout',
+            f'official-cases-codeGen-a/discovery/codeGen/{case}.stdout',
+            f'nested/official-cases-codeGen-a/discovery/cases/{case}.stdout',
+            f'official-cases-codeGen-a/tmp/ghctest-/test   spaces/cases/{case}.run/{case}.stdout',
+            f'official-cases-codeGen-a/tmp/ghctest-x/test  spaces/cases/{case}.run/{case}.stdout',
+            f'official-cases-codeGen-a/tmp/ghctest-x/test    spaces/cases/{case}.run/{case}.stdout',
+            f'official-cases-codeGen-a/tmp/ghctest-x/test   spaces/codeGen/{case}.run/{case}.stdout',
+            f'official-cases-codeGen-a/tmp/ghctest-x/test   spaces/cases/cgrun004.run/{case}.stdout',
+            f'official-cases-codeGen-a/tmp/ghctest-x/test   spaces/cases/{case}.run/extra/{case}.stdout',
+        )
+        for relative in relatives:
+            with self.subTest(relative=relative):
+                self.assertFalse(self.bound(self.tmp / relative))
+        for suffix in ('é', 'a.b', 'a+b', 'a b', 'a;echo', 'a$HOME', 'a\n'):
+            self.assertFalse(self.bound(self.tmp / f'official-cases-codeGen-{suffix}/discovery/cases/{case}.stdout'))
+        self.assertEqual(self.read_sizes, [])
+
+    def test_owned_copies_unowned_paths_and_parent_aliases_refuse(self):
+        for path in (Path(str(self.discovery.relative_to(self.tmp))),
+                     Path('/elsewhere') / self.discovery.relative_to(self.tmp),
+                     self.tmp / '..' / self.discovery.relative_to(self.tmp)):
+            self.assertFalse(self.bound(path))
+        self.node(self.staged, stat.S_IFREG | 0o444, len(self.payload_bytes))
+        self.resolved[self.staged] = self.staged
+        self.assertFalse(self.bound(self.staged))
+        self.resolved[self.staged] = self.oracle
+        for mode, uid in ((stat.S_IFLNK | 0o777, os.geteuid()),
+                          (stat.S_IFDIR | 0o700, os.geteuid() + 1)):
+            self.node(self.staged.parent, mode, uid=uid)
+            self.assertFalse(self.bound(self.staged))
+        self.resolved[self.tmp] = Path('/elsewhere/tmp')
+        self.assertFalse(self.bound(self.discovery))
+        self.assertEqual(self.read_sizes, [])
+
+    def test_huge_nonregular_missing_and_aliased_oracles_never_read(self):
+        for mode, size in ((stat.S_IFREG | 0o444, 1 << 60),
+                           (stat.S_IFDIR | 0o555, len(self.payload_bytes)),
+                           (stat.S_IFLNK | 0o777, len(self.payload_bytes))):
+            self.node(self.oracle, mode, size)
+            self.assertFalse(self.bound(self.discovery))
+        del self.nodes[self.oracle]
+        self.assertFalse(self.bound(self.discovery))
+        self.node(self.oracle, stat.S_IFREG | 0o444, len(self.payload_bytes))
+        self.resolved[self.oracle] = Path('/elsewhere/oracle')
+        self.assertFalse(self.bound(self.discovery))
+        self.assertEqual(self.read_sizes, [])
+
+    def test_short_wrong_and_growing_bytes_keep_per_oracle_read_limit(self):
+        for payload in (self.payload_bytes[:-1], b'x' * len(self.payload_bytes),
+                        self.payload_bytes + b'extra'):
+            self.payload = payload
+            self.assertFalse(self.bound(self.discovery))
+        self.assertEqual(self.read_sizes, [len(self.payload_bytes) + 1] * 3)
+
+    def test_oracle_identity_and_target_repoint_during_read_refuse(self):
+        self.after_read = lambda: setattr(self.nodes[self.oracle], 'st_ctime_ns', 457)
+        self.assertFalse(self.bound(self.discovery))
+        self.node(self.oracle, stat.S_IFREG | 0o444, len(self.payload_bytes))
+        self.after_read = lambda: self.resolved.update({self.staged: inputs.ORACLE})
+        self.assertFalse(self.bound(self.staged))
+        self.assertEqual(self.read_sizes, [len(self.payload_bytes) + 1] * 2)
+
+    def test_missing_dangling_cyclic_and_unreadable_inputs_refuse(self):
+        for error in (FileNotFoundError('dangling'), RuntimeError('symlink cycle')):
+            self.resolved[self.staged] = error
+            self.assertFalse(self.bound(self.staged))
+        self.resolved[self.staged] = self.oracle
+        with mock.patch.object(Path, 'open', side_effect=PermissionError('unreadable')):
+            self.assertFalse(self.bound(self.staged))
+        self.assertEqual(self.read_sizes, [])
+
+
+class Cgrun005CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun005'
+    oracle = inputs.ORACLE.with_name('cgrun005.stdout')
+    oracle_sha256 = 'a3aa43b3030cfe76e261cecfcbf8b1b6935f658f603751586e78439435498fee'
+    payload_bytes = b'196596\n'
+
+
+class Cgrun006CaptureInputsTest(_MultiCaseControls, unittest.TestCase):
+    case = 'cgrun006'
+    oracle = inputs.ORACLE.with_name('cgrun006.stdout')
+    oracle_sha256 = '1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17'
+    payload_bytes = b'13\n'
 
 
 if __name__ == '__main__':
