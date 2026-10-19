@@ -85,6 +85,7 @@ import sys
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -101,6 +102,51 @@ _file_binding, _assert_file_bindings = common._file_binding, common._assert_file
 _compiler_profile, _run_compiler = common._compiler_profile, common._run_compiler
 _run_native_oracle = common._run_native_oracle
 _sha = common._sha
+
+
+def _run_jar(test, log, tag, argv, copied, jdk_home, java_home):
+    """Run the copied JAR via jvm_sandbox.launch, logging the ACTUAL context.
+
+    Mirrors common._run_native_oracle: jvm_sandbox.launch ALWAYS creates
+    its own run/work dir and Popen(cwd=work), so the copy directory holding
+    the JAR artifact is NOT the process cwd. The started callback captures
+    the argv/cwd observed while the process existed; the run log records
+    those, never the conceptual java argv or the copy dir.
+    """
+    context = []
+
+    def started(proc, actual_work):
+        test.assertEqual(context, [], "jar started callback ran more than once")
+        test.assertIsInstance(actual_work, Path)
+        test.assertTrue(actual_work.is_absolute())
+        test.assertIsInstance(proc.args, (list, tuple))
+        test.assertTrue(proc.args and all(isinstance(arg, str) for arg in proc.args))
+        context.append((list(proc.args), actual_work))
+
+    rec = jvm_sandbox.launch(
+        argv,
+        readable=[copied.resolve()],
+        jdk=jdk_home,
+        timeout=float(RUN_TIMEOUT),
+        cpu_seconds=CPU_SECONDS,
+        env_extra={"HOME": str(java_home)},
+        started=started,
+    )
+    test.assertEqual(len(context), 1, "jar launch did not report its actual run context")
+    actual_argv, actual_cwd = context[0]
+    # launch removes its private run/work directory before returning. Record
+    # the context observed while the process existed, never the copy dir.
+    demo.write_run_log(
+        log,
+        f"{tag}-jar",
+        argv=actual_argv,
+        cwd=actual_cwd,
+        returncode=rec.status,
+        stdout=rec.stdout,
+        stderr=rec.stderr,
+    )
+    return rec
+
 
 COMPILE_TIMEOUT = 300
 RUN_TIMEOUT = 120
@@ -306,7 +352,12 @@ class NativeInstalledRuntimeBasics(unittest.TestCase):
                     "native_run_context": "observed in native-run.command.txt"
                     if oracle
                     else None,
-                    "jar_run_cwd": str(work["copy"]),
+                    "jar_artifact_dir": str(work["copy"]),
+                    "jar_artifact_note": (
+                        "artifact location only, NOT the actual jar run cwd: "
+                        "jvm_sandbox.launch creates its own run/work dir; "
+                        "the actual argv/cwd are observed in <tag>-jar.command.txt"
+                    ),
                 },
                 sort_keys=True,
                 indent=2,
@@ -360,24 +411,16 @@ class NativeInstalledRuntimeBasics(unittest.TestCase):
         jar_hash = _sha(jar.read_bytes())
         self.assertEqual(_sha(copied.read_bytes()), jar_hash, "copied JAR hash mismatch")
         self.assertEqual(
-            list(work["copy"].iterdir()), [copied], "run dir must hold only the copied JAR"
+            list(work["copy"].iterdir()), [copied], "artifact dir must hold only the copied JAR"
         )
-        rec = jvm_sandbox.launch(
-            [str(java), "-jar", str(copied)],
-            readable=[copied.resolve()],
-            jdk=jdk_home,
-            timeout=float(RUN_TIMEOUT),
-            cpu_seconds=CPU_SECONDS,
-            env_extra={"HOME": str(work["java-home"])},
-        )
-        demo.write_run_log(
+        rec = _run_jar(
+            self,
             log,
-            f"{tag}-jar",
-            argv=[str(java), "-jar", str(copied)],
-            cwd=work["copy"],
-            returncode=rec.status,
-            stdout=rec.stdout,
-            stderr=rec.stderr,
+            tag,
+            [str(java), "-jar", str(copied)],
+            copied,
+            jdk_home,
+            work["java-home"],
         )
         attribution: dict[str, object] = {
             "source_sha256": _sha(source.encode("utf-8")),
@@ -460,6 +503,85 @@ class NativeInstalledRuntimeBasics(unittest.TestCase):
         self.assertEqual(rec.stderr, b"", f"stderr={rec.stderr!r}")
         self.assertEqual(rec.stdout, native.stdout, "copied JAR differs from fresh native GHC")
         self.assertEqual(rec.status, native.status, "copied JAR status differs from fresh native")
+
+
+class JarRunEvidenceHonesty(unittest.TestCase):
+    """FAKE launch controls for _run_jar: pure, mocked launch, no real child.
+
+    No GHC/java/JVM/sandbox-exec execution: jvm_sandbox.launch and
+    demo.write_run_log are mocked. These prove the run log records the
+    ACTUAL argv/cwd observed while the process existed (launch's own
+    run/work dir, never the copy dir holding the JAR artifact) and that
+    a missing or repeated started callback refuses loudly.
+    """
+
+    maxDiff = 4096
+
+    def test_jar_log_uses_actual_work_not_copydir(self):
+        from types import SimpleNamespace
+
+        copied = Path("/owned/copy/rtb-caught.jar")
+        actual_work = Path("/owned/ghc-jvm-run-actual/work")
+        self.assertNotEqual(actual_work, copied.parent)
+        argv = ["/owned/jdk/bin/java", "-jar", str(copied)]
+        effective = ["/owned/sandbox-exec", "-f", "/owned/ghc-jvm-run-actual/profile.sb", *argv]
+        record = SimpleNamespace(status=3, stdout=b"rtb-caught:ok\n", stderr=b"", ended=None)
+
+        def launched(command, **kwargs):
+            self.assertEqual(command, argv)
+            if "started" in kwargs:
+                kwargs["started"](SimpleNamespace(args=effective), actual_work)
+            return record
+
+        with mock.patch.object(jvm_sandbox, "launch", side_effect=launched) as launch, mock.patch.object(
+            demo, "write_run_log"
+        ) as logged:
+            result = _run_jar(self, Path("/log"), "caught", argv, copied, Path("/owned/jdk"), Path("/home"))
+            self.assertIs(result, record)
+            launch.assert_called_once()
+            logged.assert_called_once()
+            self.assertEqual(logged.call_args.kwargs["cwd"], actual_work)
+            self.assertEqual(logged.call_args.kwargs["argv"], effective)
+            self.assertEqual(logged.call_args.kwargs["stdout"], record.stdout)
+            self.assertEqual(logged.call_args.kwargs["stderr"], record.stderr)
+
+    def test_jar_missing_callback_refuses(self):
+        from types import SimpleNamespace
+
+        copied = Path("/owned/copy/rtb-caught.jar")
+        argv = ["/owned/jdk/bin/java", "-jar", str(copied)]
+        record = SimpleNamespace(status=3, stdout=b"rtb-caught:ok\n", stderr=b"", ended=None)
+
+        def launched_without_callback(command, **kwargs):
+            self.assertEqual(command, argv)
+            return record
+
+        with mock.patch.object(jvm_sandbox, "launch", side_effect=launched_without_callback), mock.patch.object(
+            demo, "write_run_log"
+        ) as logged, self.assertRaises(AssertionError):
+            _run_jar(self, Path("/log"), "caught", argv, copied, Path("/owned/jdk"), Path("/home"))
+        logged.assert_not_called()
+
+    def test_jar_duplicate_callback_refuses(self):
+        from types import SimpleNamespace
+
+        copied = Path("/owned/copy/rtb-caught.jar")
+        actual_work = Path("/owned/ghc-jvm-run-actual/work")
+        argv = ["/owned/jdk/bin/java", "-jar", str(copied)]
+        effective = ["/owned/sandbox-exec", "-f", "/owned/ghc-jvm-run-actual/profile.sb", *argv]
+        record = SimpleNamespace(status=3, stdout=b"rtb-caught:ok\n", stderr=b"", ended=None)
+
+        def launched_twice(command, **kwargs):
+            self.assertEqual(command, argv)
+            kwargs["started"](SimpleNamespace(args=effective), actual_work)
+            kwargs["started"](SimpleNamespace(args=effective), actual_work)
+            return record
+
+        with mock.patch.object(jvm_sandbox, "launch", side_effect=launched_twice), mock.patch.object(
+            demo, "write_run_log"
+        ) as logged, self.assertRaises(AssertionError):
+            _run_jar(self, Path("/log"), "caught", argv, copied, Path("/owned/jdk"), Path("/home"))
+        logged.assert_not_called()
 
 
 if __name__ == "__main__":
