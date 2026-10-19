@@ -4,6 +4,7 @@
 # installer copies this file verbatim (no substitution step to get wrong).
 set -eu
 PREFIX=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export GHC_JVM_HOME="$PREFIX"
 JH=$(cat "$PREFIX/libexec/ghc-jvm/jdk-home.txt")
 CP="$PREFIX/libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar"
 CP="$CP:$PREFIX/libexec/ghc-jvm/jvm/ghc-jvm-rts.jar"

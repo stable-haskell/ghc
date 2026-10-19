@@ -619,7 +619,10 @@ def build_real_jar(test: unittest.TestCase, logdir: Path, name: str,
     key = tuple(sorted(extra_vars))
     if key not in _REAL_JARS:
         out = log_root() / "real-jars" / ("-".join(key) or "default")
-        out = out.with_suffix(".jar")
+        # Append, never with_suffix: MAIN_IS=Other.start contains a
+        # dot, so with_suffix would swallow the distinguishing tail
+        # (OPT=O0 vs O1) and collide both variants on one jar.
+        out = out.parent / (out.name + ".jar")
         out.parent.mkdir(parents=True, exist_ok=True)
         argv = ["make", "--no-print-directory", "jar-hello",
                 f"JAR_OUT={out}", *extra_vars]
