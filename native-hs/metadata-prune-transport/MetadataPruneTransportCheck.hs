@@ -89,7 +89,7 @@ malformedRefusals = do
       unknownKey = JObj ([("unexpected", JNum 0)] ++ objectFields good)
       boolVersion = replaceOnce "\"version\":1}" "\"version\":true}" (decodeUtf8 raw)
       badUtf8 = BS.snoc raw 255
-      truncated = BS.init raw
+      truncated = BS.take (BS.length raw - 1) raw
       duplicatePath = validExport defaultEntry
         [("hs/main/Main.link.json", renderCanonical mainLink),
          ("hs/main/Main.link.json", renderCanonical unusedLink)]
@@ -191,9 +191,10 @@ noClobberPublication = do
     doesExist = doesFileExist
 
 canonicalDecimal :: JVal -> Bool
-canonicalDecimal (JStr value) =
+canonicalDecimal (JStr []) = False
+canonicalDecimal (JStr value@(first : _)) =
   not (null value) && all (\c -> c >= '0' && c <= '9') value
-    && (value == "0" || head value /= '0')
+    && (value == "0" || first /= '0')
 canonicalDecimal _ = False
 
 accepted :: BS.ByteString -> IO JVal
@@ -244,11 +245,11 @@ replaceOnce needle replacement source = case breakOn needle source of
   Just (before, after) -> before ++ replacement ++ after
   where
     breakOn _ [] = Nothing
-    breakOn patternText input
+    breakOn patternText input@(first : rest)
       | patternText `isPrefixOf` input = Just ([], drop (length patternText) input)
       | otherwise = do
-          (before, after) <- breakOn patternText (tail input)
-          pure (head input : before, after)
+          (before, after) <- breakOn patternText rest
+          pure (first : before, after)
     isPrefixOf [] _ = True
     isPrefixOf _ [] = False
     isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
