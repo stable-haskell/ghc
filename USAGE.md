@@ -767,6 +767,20 @@ CURRENT roster records the demonstrated scope. Value-level RNE,
 signed-zero, subnormal, and overflow semantics beyond the exact
 replayed cases stay owed to that qualification.
 
+The unary `Float#`/`Double#` square-root slice uses two original 24-probe
+sources with direct `sqrtFloat#`/`sqrtDouble#` applications. Its focused
+build targets are `native-fp-sqrt-check-build` and
+`native-fp-sqrt-route-check-build`; its original-source acceptance
+target is reserved for the pending E2E delivery (family `fp-sqrt`),
+under the same existing controller setup. The float lane composes the
+existing `f2d`/`dsqrt`/`d2f` ops under gate `native-plan-v1.10`; the
+double lane is the single `dsqrt` op. It needs a newly built installed
+family; the old RZM compiler cannot qualify SQRT. Fresh capture,
+native observations, and JAR qualification are pending; the CURRENT
+roster records the demonstrated scope. Exact roots, signed zeros,
+subnormal, infinity, and negative-domain NaN semantics beyond the
+exact replayed cases stay owed to that qualification.
+
 The stronger parked-input regression is `packaged-stdin-data-wakeup-check`.
 Inside the admitted one-heavy controller, it uses the existing
 `GHC_JVM_WAKEUP_COMPILER=native`, `GHC_JVM_WAKEUP_INSTALL_HOME`,

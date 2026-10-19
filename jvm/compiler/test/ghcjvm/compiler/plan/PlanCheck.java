@@ -228,6 +228,16 @@ public final class PlanCheck {
     check(name, refused);
   }
 
+  private static void expectDecodeRefused(String name, String json) {
+    boolean refused = false;
+    try {
+      PlanDecode.decode(json);
+    } catch (PlanRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
+  }
+
   private static final class BytesLoader extends ClassLoader {
     BytesLoader() {
       super(PlanCheck.class.getClassLoader());
@@ -1194,11 +1204,11 @@ public final class PlanCheck {
         "native-plan-v1.8", "native-plan-v1.9")) {
       String sqrtJson =
           doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"dsqrt\"}"));
-      expectRefused("v110 gate " + oldGate + " dsqrt decode refuses",
+      expectDecodeRefused("v110 gate " + oldGate + " dsqrt decode refuses",
           oldGate.equals("native-plan-v1") ? sqrtJson
               : sqrtJson.replace("native-plan-v1\"", oldGate + "\""));
     }
-    expectRefused("future gate dsqrt decode refuses",
+    expectDecodeRefused("future gate dsqrt decode refuses",
         doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"dsqrt\"}"))
             .replace("native-plan-v1\"", "native-plan-future\""));
     Plan.PlanData typedSqrt = PlanDecode.decode(doc(
@@ -1249,7 +1259,7 @@ public final class PlanCheck {
             (float) Math.sqrt((double) 2.0f)) & 0xFFFFFFFFL).equals(runWorkerDoc(
             doc(floatSqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
             Float.floatToRawIntBits(2.0f) & 0xFFFFFFFFL, 0L)));
-    for (String oldGate : List.of("native-plan-v1.4", "native-plan-v1.5",
+    for (String oldGate : List.of("native-plan-v1.4",
         "native-plan-v1.6", "native-plan-v1.7", "native-plan-v1.8",
         "native-plan-v1.9")) {
       boolean typedOldSqrtRefused = false;
@@ -1265,10 +1275,54 @@ public final class PlanCheck {
                 typedSqrt.admission().sourceSha256(), oldGate),
             typedSqrt.limits()));
       } catch (PlanRefused expected) {
-        typedOldSqrtRefused = true;
+        typedOldSqrtRefused = expected.getMessage()
+            .contains("`dsqrt` requires gate `native-plan-v1.10`");
       }
       check("typed " + oldGate + " dsqrt body refuses", typedOldSqrtRefused);
     }
+    // v1.5 demands the tail shape before dataflow, so the return-only
+    // body above cannot isolate the sqrt guard there. This carrier is a
+    // fully valid v1.5 tail plan (base prefix, canonical 11-op suffix,
+    // bound target); the variant splices dsqrt into the typed prefix so
+    // the only possible refusal is the manual sqrt guard.
+    String A0 = "{\"op\":\"aload\",\"slot\":0}";
+    String LDC_LONG2 = "{\"op\":\"ldc_long\",\"value\":\"2\"}";
+    String LADD = "{\"op\":\"ladd\"}";
+    String ST4 = "{\"op\":\"lstore\",\"slot\":4}";
+    String TAIL_TARGET = "{\"class_entry\":\"hs/main/Main.class\","
+        + "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\","
+        + "\"name\":\"wplus\",\"ns\":\"v\",\"unit\":\"main\"},"
+        + "\"method\":{\"name\":\"b1\",\"owner\":\"hs/main/Main\"}}";
+    String OWN_INFO =
+        "{\"op\":\"get_own_info\",\"target\":" + TAIL_TARGET + "}";
+    String PUT_NEXT = "{\"op\":\"put_next\"}";
+    String v15Admission =
+        ADMISSION.replace("native-plan-v1\"", "native-plan-v1.5\"");
+    String v15TailBase = L0 + "," + READ1 + ","
+        + LD2 + "," + LDC_LONG2 + "," + LADD + "," + ST4 + ","
+        + A1 + "," + GET + "," + LDC0 + "," + LD4 + "," + LASTORE + ","
+        + A1 + "," + A0 + "," + OWN_INFO + "," + PUT_NEXT + ","
+        + LDC0 + ",{\"op\":\"ireturn\"}";
+    Plan.PlanData v15TailCarrier = PlanDecode.decode(doc(
+        v15TailBase, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v15Admission));
+    PlanVerify.verify(v15TailCarrier);
+    check("v1.5 tail carrier verifies", true);
+    boolean v15SqrtIsolated = false;
+    try {
+      List<Plan.Op> withSqrt = new ArrayList<>(v15TailCarrier.code());
+      withSqrt.add(1 + 5 + 4, new Plan.SimpleOp("dsqrt"));
+      PlanVerify.verify(new Plan.PlanData(
+          v15TailCarrier.planSchema(), v15TailCarrier.worker(),
+          v15TailCarrier.method(), v15TailCarrier.sourceSha256(),
+          v15TailCarrier.docSha256(), v15TailCarrier.profile(),
+          v15TailCarrier.descriptor(), v15TailCarrier.reserved(),
+          v15TailCarrier.slots(), withSqrt,
+          v15TailCarrier.admission(), v15TailCarrier.limits()));
+    } catch (PlanRefused expected) {
+      v15SqrtIsolated = expected.getMessage()
+          .contains("`dsqrt` requires gate `native-plan-v1.10`");
+    }
+    check("v1.5 dsqrt refusal isolates sqrt guard", v15SqrtIsolated);
     expectRefused("v1.10 dsqrt float operands refuses",
         doc(floatBody().replace(FADD, DSQRT),
             "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission));

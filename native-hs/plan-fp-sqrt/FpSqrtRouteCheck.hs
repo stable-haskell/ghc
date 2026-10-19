@@ -10,7 +10,7 @@ module Main (main) where
 
 import Data.Either (isLeft)
 import FpSqrt (projectFpSqrtPlan, projectFloatSqrtPlan, projectDoubleSqrtPlan)
-import Jstg.Ast (readAstDoc)
+import Jstg.Ast (AstDoc, readAstDoc)
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel
@@ -105,7 +105,7 @@ checks = concatMap laneChecks
       ,("swapped lane op",closure "reentrant" "dont-care" "float" [] [binder x "float"] doubleBody)
       ,("swapped closure rep",closure "reentrant" "dont-care" "double" [] [binder x "float"] floatBody)]]
   ++ [("unchanged legacy "++name,case readAstDoc old of
-      Right ast -> case classifyWorker wanted method docHash sourceHash old of
+      Right _ -> case classifyWorker wanted method docHash sourceHash old of
         OutsideNativeIR -> True
         _ -> False
       Left _ -> False) | name <- ["+#","-#"],let old=document (validRhs "int" (legacyBinary name))]

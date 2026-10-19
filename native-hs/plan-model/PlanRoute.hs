@@ -370,6 +370,7 @@ import FloatMul (projectFloatMulPlan)
 import DoubleDiv (projectDoubleDivPlan)
 import FloatDiv (projectFloatDivPlan)
 import FpConvert (projectDoubleConvertPlan, projectFloatConvertPlan)
+import FpSqrt (projectDoubleSqrtPlan, projectFloatSqrtPlan)
 import FpCompare (projectFpCompareSpec)
 import FpCompareEmit (emitFpComparePlan)
 import FpNegate (projectFpNegatePlan)
@@ -945,8 +946,8 @@ classifyWorker want method docHash srcHash doc =
 -- sized-Int, Int-bit, Word-bit, Word64-bit, sized-Word and sized-Word-bit
 -- case-tree projectors, unary primitive Int/Word cases, direct unary FP negation,
 -- raw FP bitcasts, the captured Int/Word local joins, the Float/Double
--- conversions and the Word16 leading-zero normalization, run over
--- the already-decoded 'AstDoc'
+-- conversions, the Word16 leading-zero normalization and the
+-- Float/Double square roots, run over the already-decoded 'AstDoc'
 -- while every legacy lane classifies the raw document value. A single
 -- typed admission with no other admission selects; two typed
 -- admissions, or one typed admission alongside any legacy admission,
@@ -989,6 +990,8 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectWordJoinPlan want method docHash srcHash ast
       , projectFloatConvertPlan want method docHash srcHash ast
       , projectDoubleConvertPlan want method docHash srcHash ast
+      , projectFloatSqrtPlan want method docHash srcHash ast
+      , projectDoubleSqrtPlan want method docHash srcHash ast
       ]
   -- NOTE: the scrutinee above replaces the original two-projector tuple
   -- match. Arm-for-arm equivalence on the old inputs: two typed admissions

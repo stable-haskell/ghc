@@ -6,7 +6,8 @@
 -- importing this directory, plan-model, jstg-ast, jstg-reader, jstg-lowerer
 -- and worker-encoder. Main runs without a frontend or JVM. Actual compilation,
 -- checker execution and fresh fixture native/JAR qualification remain UNRUN.
--- Declared table: 22 positive + 164 refusal + 48 model + 21 mutation = 255.
+-- Declared table: 22 positive + 164 refusal + 48 model + 21 mutation
+-- + 12 fixed semantic + 2 bank discrimination = 269.
 module Main (main) where
 
 import Data.Bits ((.&.))
@@ -32,9 +33,9 @@ representation SqrtDouble = "double"
 -- Same-lane result: unlike conversion, the closure result IS the formal rep.
 output :: Lane -> String
 output = representation
-other :: Lane -> String
-other SqrtFloat = "double"
-other SqrtDouble = "float"
+otherRep :: Lane -> String
+otherRep SqrtFloat = "double"
+otherRep SqrtDouble = "float"
 operation :: Lane -> String
 operation SqrtFloat = "sqrtFloat#"
 operation SqrtDouble = "sqrtDouble#"
@@ -179,7 +180,7 @@ refusalChecks = concatMap checks lanes
         ,("formal exported", mapFormal (\b -> b {binderExported = Just False}) doc)
         ,("formal wrong rep", mapFormal (\b -> b {binderReps = [AstRep "word"]}) doc)
         ,("closure wrong rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep "word"]}; _ -> error "closure mutation expected AstClosure") doc)
-        ,("closure swapped-lane rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep (other lane)]}; _ -> error "closure mutation expected AstClosure") doc)
+        ,("closure swapped-lane rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep (otherRep lane)]}; _ -> error "closure mutation expected AstClosure") doc)
         ,("closure missing rep", mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Nothing}; _ -> error "closure mutation expected AstClosure") doc)
         ,("zero arguments", mapRhs (\case r@AstClosure {} -> r {closureArgs = []}; _ -> error "closure mutation expected AstClosure") doc)
         ,("dummy second argument", mapRhs (\case r@AstClosure {} -> r {closureArgs = [formal lane, formal lane]}; _ -> error "closure mutation expected AstClosure") doc)
@@ -226,15 +227,24 @@ refusalChecks = concatMap checks lanes
 -- IEEE operation only to prove plan wiring, never as a semantic proof.
 data Value = Fiber | Bank | Count Integer | LWord Word64 | IWord Word32 | FWord Word32 | DWord Word64 deriving (Eq, Show)
 physical :: Plan -> Word64 -> Maybe Word64
-physical plan input = go (pCode plan) [] [] (fromIntegral input)
+physical plan input = physicalBanks plan input 0
+-- Explicit two-word bank file: bank 0 and bank 1 both readable; any other
+-- bank index, like any other shape violation, is Nothing.
+physicalBanks :: Plan -> Word64 -> Word64 -> Maybe Word64
+physicalBanks plan word0 word1 = go (pCode plan) [] [] (word0, word1)
   where
-    go :: [Op] -> [Value] -> [(Int, Word64)] -> Word64 -> Maybe Word64
-    go [OIReturn] [Count 2] _ result = Just result
+    go :: [Op] -> [Value] -> [(Int, Word64)] -> (Word64, Word64) -> Maybe Word64
+    go [OIReturn] [Count 2] _ (result, _) = Just result
     go (OLabel _ _ : rest) stack locals result = go rest stack locals result
     go (OALoad 1 : rest) stack locals result = go rest (Fiber : stack) locals result
     go (OGetField : rest) (Fiber : stack) locals result = go rest (Bank : stack) locals result
     go (OLdcInt n : rest) stack locals result = go rest (Count n : stack) locals result
-    go (OLALoad : rest) (Count 0 : Bank : stack) locals result = go rest (LWord result : stack) locals result
+    go (OLALoad : rest) (Count n : Bank : stack) locals result = do
+      word <- pickBank n result
+      go rest (LWord word : stack) locals result
+    pickBank 0 (word0, _) = Just word0
+    pickBank 1 (_, word1) = Just word1
+    pickBank _ _ = Nothing
     go (OLdcLong n : rest) stack locals result = go rest (LWord (fromInteger n) : stack) locals result
     go (OLStore slot : rest) (LWord n : stack) locals result = go rest stack ((slot, n) : filter ((/= slot) . fst) locals) result
     go (OLLoad slot : rest) stack locals result = do
@@ -252,8 +262,14 @@ physical plan input = go (pCode plan) [] [] (fromIntegral input)
       go rest (LWord (fromIntegral (fromIntegral n :: Int32)) : stack) locals result
     go (OLAnd : rest) (LWord right : LWord left : stack) locals result =
       go rest (LWord (left .&. right) : stack) locals result
-    go (OLAStore : rest) (LWord n : Count 0 : Bank : stack) locals _ = go rest stack locals n
+    go (OLAStore : rest) (LWord n : Count index : Bank : stack) locals banks =
+      case storeBank index n banks of
+        Just updated -> go rest stack locals updated
+        Nothing -> Nothing
     go _ _ _ _ = Nothing
+    storeBank 0 n (_, word1) = Just (n, word1)
+    storeBank 1 n (word0, _) = Just (word0, n)
+    storeBank _ _ _ = Nothing
 
 -- Host IEEE operations as the wiring reference. Square root is exact for
 -- perfect squares and correctly rounded once otherwise. Compare non-NaNs
@@ -271,13 +287,21 @@ nan32 word = let n = toInteger word
 nan64 :: Word64 -> Bool
 nan64 word = let n = toInteger word
   in n `div` 4503599627370496 `mod` 2048 == 2047 && n `mod` 4503599627370496 /= 0
+-- The reference OUTPUT is computed once per input; the expected value is
+-- then classified, never the input. Negative finite and infinite inputs
+-- produce NaN outputs too, so branching on the input NaN class is wrong.
+-- NaN outputs are class-only (no payload/sign claim); non-NaN outputs are
+-- exact raw bits, which preserves both signed zeros. The float lane is
+-- zero-extended, so the upper 32 bits must be zero on every path.
 agrees :: Lane -> Word64 -> Word64 -> Bool
 agrees SqrtFloat input result
-  | nan32 (fromIntegral input) = nan64 result && result < 4294967296
-  | otherwise = fromIntegral (narrowRef (sqrtRef (widenRef (fromIntegral input)))) == result
+  | nan32 ref = nan64 result && result < 4294967296
+  | otherwise = result == fromIntegral ref
+  where ref = narrowRef (sqrtRef (widenRef (fromIntegral input)))
 agrees SqrtDouble input result
-  | nan64 input = nan64 result
-  | otherwise = sqrtRef input == result
+  | nan64 ref = nan64 result
+  | otherwise = result == ref
+  where ref = sqrtRef input
 
 -- The frozen FIRST fixture words per lane; no stored oracle beyond the
 -- direct host sqrt wiring reference above.
@@ -302,6 +326,57 @@ modelChecks =
   [(show lane ++ " complete physical/IEEE " ++ show word, accepted (document lane)
       (\plan -> maybe False (agrees lane word) (physical plan word)))
     | lane <- lanes, word <- originalPairs lane]
+
+-- Fixed independent literal oracle: hand-written exact bit pairs, never
+-- computed by the host sqrt under test. Perfect squares, both signed
+-- zeros, plus-infinity, and the negative-domain NaN are asserted per
+-- lane; NaN outputs are class-only. This is plan-wiring evidence, not a
+-- native-equivalence claim.
+fixedPairs :: Lane -> [(Word64, Either () Word64)]
+fixedPairs SqrtFloat =
+  [(0x40800000, Right 0x40000000), (0x41100000, Right 0x40400000)
+  ,(0x00000000, Right 0x00000000), (0x80000000, Right 0x80000000)
+  ,(0x7F800000, Right 0x7F800000), (0xBF800000, Left ())]
+fixedPairs SqrtDouble =
+  [(0x4010000000000000, Right 0x4000000000000000)
+  ,(0x4022000000000000, Right 0x4008000000000000)
+  ,(0x0000000000000000, Right 0x0000000000000000)
+  ,(0x8000000000000000, Right 0x8000000000000000)
+  ,(0x7FF0000000000000, Right 0x7FF0000000000000)
+  ,(0xBFF0000000000000, Left ())]
+checkFixed :: Lane -> (Word64, Either () Word64) -> Bool
+checkFixed lane (input, expected) = accepted (document lane) test
+  where
+    test plan = case (physical plan input, expected) of
+      (Just actual, Right bits) -> actual == bits
+      (Just actual, Left ()) -> case lane of
+        SqrtFloat -> nan64 actual && actual < 4294967296
+        SqrtDouble -> nan64 actual
+      _ -> False
+semanticChecks :: [(String, Bool)]
+semanticChecks =
+  [(show lane ++ " fixed semantic " ++ show input, checkFixed lane pair)
+    | lane <- lanes, pair@(input, _) <- fixedPairs lane]
+
+-- Two-word bank discrimination: bank 0 holds raw four, bank 1 holds raw
+-- nine; the bank-0 plan must produce raw two and the bank-1 variant raw
+-- three. Both results must succeed AND differ; a Nothing on either side
+-- fails the control instead of hiding an untested mutant.
+bankWitness :: Lane -> (Word64, Word64, Word64, Word64)
+bankWitness SqrtFloat = (0x40800000, 0x41100000, 0x40000000, 0x40400000)
+bankWitness SqrtDouble =
+  (0x4010000000000000, 0x4022000000000000, 0x4000000000000000, 0x4008000000000000)
+bankChecks :: [(String, Bool)]
+bankChecks = concatMap checks lanes
+  where
+    checks lane = case project (document lane) of
+      Left _ -> [(show lane ++ " base must admit", False)]
+      Right plan ->
+        let (four, nine, two, three) = bankWitness lane
+            read0 = physicalBanks plan four nine
+            read1 = physicalBanks (edit 3 (OLdcInt 1) plan) four nine
+        in [(show lane ++ " bank0 reads four as two and bank1 reads nine as three",
+            read0 == Just two && read1 == Just three && read0 /= read1)]
 
 edit :: Int -> Op -> Plan -> Plan
 edit index instruction p = p {pCode = take index (pCode p) ++ [instruction] ++ drop (index + 1) (pCode p)}
@@ -332,6 +407,7 @@ main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
   let checks = positiveChecks ++ refusalChecks ++ modelChecks ++ mutationChecks
+        ++ semanticChecks ++ bankChecks
   mapM_ (\(name, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ name)) checks
   if and (map snd checks)
     then putStrLn ("FP sqrt: " ++ show (length checks) ++ " controls passed")
