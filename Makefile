@@ -2839,6 +2839,19 @@ native-metadata-prune-transport-check-build: ## Strict metadata-prune-transport 
 	  native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-check"
 
+.PHONY: native-metadata-prune-timing-check-build
+.NOTPARALLEL: native-metadata-prune-timing-check-build
+native-metadata-prune-timing-check-build: ## Strict metadata-prune timing focused checks (no fixture or JVM execution)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransporttimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransporttiming-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -inative-hs/metadata-prune-transport \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-timing-check \
+	  -main-is MetadataPruneTimingCheck \
+	  native-hs/metadata-prune-transport/MetadataPruneTimingCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-timing-check"
+
 native-metadata-prune-transport-cli-build: ## Strict metadata-prune-transport helper CLI (no fixture or JVM execution)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \

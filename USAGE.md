@@ -814,6 +814,14 @@ target is `native-metadata-prune-transport-pipeline-check` (round-trip
 and refusal selectors), under the same existing controller setup plus
 `GHC_JVM_METADATA_PRUNE_HELPER` (native helper binary) and
 `GHC_JVM_METADATA_PRUNE_CLASSPATH` (JSON array of absolute JARs).
+Phase timings are a default-off private helper diagnostic: with
+`GHC_JVM_METADATA_PRUNE_TIMINGS=1` the helper emits bounded flushed
+START/END lines per coarse phase (read, plan_encode, publish) to stderr;
+normal runs stay quiet, and the lines are not part of installed prune
+completion. The focused build target
+`native-metadata-prune-timing-check-build` compiles the existing
+`MetadataPruneTimingCheck` family checker only; Root invokes the checker
+binary separately under guard.
 Actual helper/native/JVM qualification is pending; the CURRENT roster
 records the demonstrated scope.
 
