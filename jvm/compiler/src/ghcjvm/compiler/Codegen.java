@@ -632,6 +632,15 @@ final class Codegen {
               // Closed top-level CAF: zero captures, so the full-width
               // proof holds vacuously (CAFs refuse before metadata anyway).
               spec.captureWordsFullWidth = true;
+            } else {
+              // Final FUNCTION ABI metadata is fixed here, before any
+              // pass-2 frame check: a caller ordered BEFORE its callee
+              // must still see the callee's real lanes (v1.11 fix 3).
+              // entryBlock/entryPlan recompute these identically.
+              int[] lanes = laneCounts(cl.args());
+              spec.wordArgs = lanes[0];
+              spec.refArgs = lanes[1];
+              spec.formalArity = cl.args().size();
             }
           }
         }
@@ -1161,6 +1170,16 @@ final class Codegen {
   }
 
   private BlockSpec newBlock(int kind, String name) {
+    return newBlock(kind, name, owner);
+  }
+
+  /**
+   * A block explicitly owned by the given binding, independent of the
+   * mutable {@link #owner} cursor (v1.11 fix 4: the frame resume block
+   * is owned by the admitted caller, never by whatever binding the
+   * cursor last visited).
+   */
+  private BlockSpec newBlock(int kind, String name, Ident owner) {
     BlockSpec b = new BlockSpec(blocks.size(), kind, name, owner);
     blocks.add(b);
     return b;
@@ -1429,6 +1448,20 @@ final class Codegen {
   }
 
   /**
+   * Maps one Haskell-owned Info kind text to its {@link Abi} block kind
+   * mechanically (v1.11 fix 1): the supplied descriptor owns the field,
+   * never a Java constant. Unknown kinds refuse; nothing defaults.
+   */
+  private static int frameInfoKind(String kind, String which, Ident owner) throws Failure {
+    return switch (kind) {
+      case "FUNCTION" -> Abi.FUNCTION;
+      case "RETURN_POINT" -> Abi.RETURN_POINT;
+      default -> throw new Failure(
+          "frame " + which + " info kind `" + kind + "` is not FUNCTION or RETURN_POINT", owner);
+    };
+  }
+
+  /**
    * v1.11 non-tail frame substitution: the Haskell-produced pair already
    * contains the entry body plus the symbolic {@code return_point} resume
    * body, so it replaces the caller entry block body BEFORE the normal
@@ -1479,8 +1512,40 @@ final class Codegen {
     } catch (PlanRefused e) {
       throw new Failure("frame pair refused for " + fn.pretty() + ": " + e.getMessage(), fn);
     }
-    if (cl.args().size() != PlanFrame111.ENTRY_INFO.arity()) {
-      throw new Failure("frame caller needs exactly two formals for " + fn.pretty(), fn);
+    // Haskell owns the Info fields (v1.11 fix 1): every descriptor below
+    // comes from the supplied pair, never from a Java constant. The
+    // frozen values still hold because verify pins them; this consumer
+    // would honor a future descriptor without a code change.
+    PlanFrame111.InfoDescriptor entryInfo = pair.entryInfo();
+    PlanFrame111.InfoDescriptor resumeInfo = pair.resumeInfo();
+    int callerKind = frameInfoKind(entryInfo.kind(), "entry", fn);
+    int resumeKind = frameInfoKind(resumeInfo.kind(), "resume", fn);
+    // Exact caller identity (v1.11 fix 2): the pair's entry worker must
+    // be exactly the admitted binding. FrameBridge.matches binds the
+    // caller on the production path; this direct check keeps the
+    // consumer/refusal boundary sound for any direct caller too.
+    Plan.Worker entryWorker = pair.entry().worker();
+    if (!entryWorker.unit().equals(fn.unit())
+        || !entryWorker.module().equals(fn.module())
+        || !entryWorker.name().equals(fn.name())
+        || !entryWorker.ns().equals(fn.ns())) {
+      throw new Failure("frame entry worker " + entryWorker.unit() + ":" + entryWorker.module()
+          + ":" + entryWorker.name() + ":" + entryWorker.ns()
+          + " is not the admitted caller " + fn.pretty(), fn);
+    }
+    // Actual caller ABI (v1.11 fix 2): the formal count AND the real
+    // argument lanes must equal the supplied entry Info. REF/VOID
+    // caller shapes refuse here and are never overwritten to words.
+    // Every check below precedes any BlockSpec mutation.
+    int[] callerLanes = laneCounts(cl.args());
+    if (cl.args().size() != entryInfo.arity()
+        || callerLanes[0] != entryInfo.words()
+        || callerLanes[1] != entryInfo.refs()) {
+      throw new Failure("frame caller ABI formals " + cl.args().size()
+          + " W" + callerLanes[0] + "/R" + callerLanes[1]
+          + " differs from supplied entry info arity " + entryInfo.arity()
+          + " W" + entryInfo.words() + "/R" + entryInfo.refs()
+          + " for " + fn.pretty(), fn);
     }
     Integer callerLabel = entryLabel.get(fn.key());
     if (callerLabel == null) {
@@ -1539,20 +1604,22 @@ final class Codegen {
       throw new Failure("resolved label disagrees with the hashed method name");
     }
     BlockSpec callerSpec = blocks.get(callerLabel);
-    if (callerSpec == null || callerSpec.kind != Abi.FUNCTION) {
+    if (callerSpec == null || callerSpec.kind != callerKind) {
       throw new Failure("frame caller is not a FUNCTION block", fn);
     }
-    callerSpec.wordArgs = PlanFrame111.ENTRY_INFO.words();
-    callerSpec.refArgs = PlanFrame111.ENTRY_INFO.refs();
-    callerSpec.formalArity = PlanFrame111.ENTRY_INFO.arity();
-    callerSpec.wordSlots = PlanFrame111.ENTRY_INFO.savedWords();
-    callerSpec.refSlots = PlanFrame111.ENTRY_INFO.savedRefs();
-    BlockSpec resumeSpec = newBlock(Abi.RETURN_POINT, "<frame " + fn.pretty() + " return>");
-    resumeSpec.wordArgs = PlanFrame111.RESUME_INFO.words();
-    resumeSpec.refArgs = PlanFrame111.RESUME_INFO.refs();
-    resumeSpec.formalArity = PlanFrame111.RESUME_INFO.arity();
-    resumeSpec.wordSlots = PlanFrame111.RESUME_INFO.savedWords();
-    resumeSpec.refSlots = PlanFrame111.RESUME_INFO.savedRefs();
+    callerSpec.wordArgs = entryInfo.words();
+    callerSpec.refArgs = entryInfo.refs();
+    callerSpec.formalArity = entryInfo.arity();
+    callerSpec.wordSlots = entryInfo.savedWords();
+    callerSpec.refSlots = entryInfo.savedRefs();
+    // Explicitly owned by the admitted caller (v1.11 fix 4): never by
+    // whatever binding the mutable owner cursor last visited.
+    BlockSpec resumeSpec = newBlock(resumeKind, "<frame " + fn.pretty() + " return>", fn);
+    resumeSpec.wordArgs = resumeInfo.words();
+    resumeSpec.refArgs = resumeInfo.refs();
+    resumeSpec.formalArity = resumeInfo.arity();
+    resumeSpec.wordSlots = resumeInfo.savedWords();
+    resumeSpec.refSlots = resumeInfo.savedRefs();
     Plan.ResolvedTarget resolved =
         new Plan.ResolvedTarget(hashed, className, calleeLabel);
     int resumeInfoLabel = resumeSpec.label;
@@ -1581,18 +1648,38 @@ final class Codegen {
   }
 
   /**
+   * Renders one Haskell-owned Info descriptor canonically (keys sorted).
+   */
+  static String renderFrameInfo(PlanFrame111.InfoDescriptor info) {
+    StringBuilder sb = new StringBuilder("{\"arity\":");
+    sb.append(info.arity());
+    sb.append(",\"kind\":").append(Json.render(info.kind()));
+    sb.append(",\"refs\":").append(info.refs());
+    sb.append(",\"saved_refs\":").append(info.savedRefs());
+    sb.append(",\"saved_words\":").append(info.savedWords());
+    sb.append(",\"words\":").append(info.words());
+    sb.append("}");
+    return sb.toString();
+  }
+
+  /**
    * The v1.11 frame replay receipt for an emitted frame substitution,
-   * or {@code null} when this module substituted no frame. Exact
-   * {@code non-tail-call-replay-receipt-v1} scope: {@code class_sha256},
-   * {@code emitted_class}, the nested native-ownership receipt (exact
-   * {@link PlanFrame111#receipt} text, covering BOTH Haskell-owned
-   * bodies, their linkage, and the frozen reserve/descriptor rules),
-   * {@code plan_sha256} binding the exact sidecar bytes the assembler
-   * embeds, and the {@code replay} block pair proving the entry replayed
-   * into the caller entry block and the resume into the fresh {@code
-   * RETURN_POINT} block. A helper-only {@link PlanFrame111#receipt}
-   * without both-halves replay through {@link #entryFrame} yields {@code
-   * null} here, never a receipt.
+   * or {@code null} when this module substituted no frame. FROZEN
+   * receipt schema (owned by the Goal29 E2E author from here on):
+   * exactly the keys {@code class_sha256}, {@code emitted_class},
+   * {@code entry_info}, {@code non-tail-call-replay-receipt-v1},
+   * {@code plan_sha256}, {@code replay}, {@code resume_info}, in that
+   * (sorted) order. {@code entry_info}/{@code resume_info} are the
+   * exact supplied Haskell-owned descriptors the consumer built the
+   * block metadata from; the nested native-ownership receipt (exact
+   * {@link PlanFrame111#receipt} text) covers BOTH Haskell-owned
+   * bodies, their linkage, and the frozen reserve/descriptor rules;
+   * {@code plan_sha256} binds the exact sidecar bytes the assembler
+   * embeds (the pair itself, with source and class attestation);
+   * {@code replay} names both emitted bodies (the caller entry block
+   * and the fresh {@code RETURN_POINT} resume block). A helper-only
+   * {@link PlanFrame111#receipt} without both-halves replay through
+   * {@link #entryFrame} yields {@code null} here, never a receipt.
    */
   byte[] frameReceipt(byte[] cls) {
     if (usedFrame == null || usedFrameCaller == null || usedFrameJson == null
@@ -1613,11 +1700,13 @@ final class Codegen {
     StringBuilder out = new StringBuilder("{\"class_sha256\":");
     out.append(Json.render(clsSha));
     out.append(",\"emitted_class\":").append(Json.render(className + ".class"));
+    out.append(",\"entry_info\":").append(renderFrameInfo(usedFrame.entryInfo()));
     out.append(",\"non-tail-call-replay-receipt-v1\":").append(ownership);
     out.append(",\"plan_sha256\":").append(Json.render(sidecarSha));
     out.append(",\"replay\":{\"entry_block\":").append(usedFrameEntryLabel);
     out.append(",\"resume_block\":").append(usedFrameResumeLabel);
-    out.append("}}");
+    out.append("},\"resume_info\":").append(renderFrameInfo(usedFrame.resumeInfo()));
+    out.append("}");
     return out.toString().getBytes(StandardCharsets.UTF_8);
   }
 
