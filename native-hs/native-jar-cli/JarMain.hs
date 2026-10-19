@@ -67,6 +67,7 @@ import InstalledResources
   , JavaBinding (..)
   , discoverInstalledResources
   )
+import PipelineDigestBatch (verifyResourceDigestsBatched)
 import PipelineTiming (Phase (SchemaBinding), noTiming, stderrTiming, withPhase)
 import PruneStage (PruneTools (..))
 import SourceToJar
@@ -76,8 +77,11 @@ import SourceToJar
   , JarRequest (..)
   , renderFailure
   , runSourceToJarAutoAnnouncedTimed
+  , runSourceToJarAutoAnnouncedTimedWithVerifier
   , runSourceToJarPairAnnouncedTimed
+  , runSourceToJarPairAnnouncedTimedWithVerifier
   , runSourceToJarPrunedAnnouncedTimed
+  , runSourceToJarPrunedAnnouncedTimedWithVerifier
   )
 import SupervisedCapture (CaptureCaps (..))
 import System.Directory (getCurrentDirectory)
@@ -308,6 +312,11 @@ runJar opts = do
     timing = if coTimings opts then stderrTiming else noTiming
     runWith sup sha resources = do
       let provider = shaProvider sup sha (coTimeoutSecs opts) (coCpuSecs opts)
+          -- Timing-free batched integrity strategy for Pipeline's own digest
+          -- stage: bounded GNU batches replace N sequential per-file launches.
+          -- Pipeline owns the ResourceDigests interval; the legacy provider
+          -- above stays bound for source stability and target-record work.
+          verifier = verifyResourceDigestsBatched noTiming sup sha (coTimeoutSecs opts) (coCpuSecs opts)
           installed = installedSchemaOf resources
           schemaPath = case coSchema opts of
             Just given -> given
@@ -360,15 +369,15 @@ runJar opts = do
                 return (ExitFailure 2)
               Right tools -> do
                 outcome <-
-                  runSourceToJarPrunedAnnouncedTimed timing (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
+                  runSourceToJarPrunedAnnouncedTimedWithVerifier timing verifier (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
                 report outcome
             else do
               if coNativePlanPair opts
                 then do
-                  outcome <- runSourceToJarPairAnnouncedTimed timing (withVerbosity opts announceProgress) AutoTools req
+                  outcome <- runSourceToJarPairAnnouncedTimedWithVerifier timing verifier (withVerbosity opts announceProgress) AutoTools req
                   report (fmap fst outcome)
                 else do
-                  outcome <- runSourceToJarAutoAnnouncedTimed timing (withVerbosity opts announceProgress) AutoTools req
+                  outcome <- runSourceToJarAutoAnnouncedTimedWithVerifier timing verifier (withVerbosity opts announceProgress) AutoTools req
                   report (fmap fst outcome)
     report outcome =
       case outcome of

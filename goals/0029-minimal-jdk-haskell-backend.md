@@ -1212,6 +1212,45 @@ copied-JAR launch is next; second launch/signals/args stay
 later explicit acceptance. Root prepares and executes; no
 execution by Muse/children.
 
+FUNCTIONAL MILESTONE PASSED — Root 3844 runtime-only cohort
+afd20770 EXIT0, heavy FREE: the exact fresh-source JAR
+1257798333b9b43be0faaef238b58035a445665b25a4735b29d1ade776100b1c
+ran as recorded Java25 `-jar Main.jar` from an unrelated owned
+cwd under the deny-default guest profile. Stdout EXACT 11B
+`Hello JVM!` LF (SHA
+78ef7c878ff2dda67b60689f5b014f729a21efd99c08491e127a8e24f8725a00),
+stderr 0, exit 0, 18.853184542s, peak 997556224B, 1 proc, log
+11B, no STOP; no remaining extracted native assets. Terminal
+6b8e7a85 CLEAN 04:53:41Z: 2 IDs / 2 groups absent, 31 bindings
+stable, scratch clean, within 240, FREE. Source compiled
+freshly in prior 32603 with --timings; no manual entry/native
+properties; no checkout/compiler/cache/profile exposure to the
+guest. Compiler-recorded entry stays :Main.main in Main, IO
+true; normal JarMain/runMainIO/Loader/shutdown exercised, no
+numbered-name bypass. Original whole-32603 swap RED and 8c CPU
+RED unchanged. Default no---timings compile, second launch,
+signals/args/exception/exit qualification still owed; no broad
+compatibility/speedup/goal-completion claim.
+Resource transparency: the pre-run 60s diagnostic observation
+2f3c8b5p returned passedFALSE (extra diagnostic needed a clear
+final sample) — that false result stays bound, NEVER accepted
+as admission or rewritten; established fresh admission/live
+guard criteria unchanged. Actual runtime admission freshly
+passed at 04:53:21Z (free33, disk29.29GB; 8 current samples,
+ownership/lease/disk), no cached recovery; the sustained
+5-sample hard stop held throughout. No cap waiver or threshold
+edit. Controller delta normalized accepted
+guard/sealer/launcher byte-equal; data 240 incl 60, runtime
+120; exact guest profile from existing jvm_sandbox.profile
+(copied JAR / observed JDK / owned work / cwd only).
+
+SECOND launch cohort (explicit two-launch requirement, not a
+broad suite or recompile): run the SAME fresh artifact SHA
+12577983 again — first pass carried exactly — with separate
+new owned outputs, same 120 / CPU60 / 240 incl 60 / query5 /
+owned clean-env guest profile / fresh admission. Root
+executes; no GHC/JVM by Muse/children yet.
+
 The matching 9.14 frontend/oracle, base 4.22 target sources, JSTG/RTS ABIs,
 Java 25 profile, protected artifact/deriver/oracle tests and all acceptance
 meaning remain unchanged. No existing admission, partial compiler objects or

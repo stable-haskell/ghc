@@ -115,6 +115,7 @@ module SourceToJar
   , runSourceToJarAutoAnnouncedTimed
   , runSourceToJarAutoAnnouncedTimedWithVerifier
   , runSourceToJarPairAnnouncedTimed
+  , runSourceToJarPairAnnouncedTimedWithVerifier
   , AutoTools (..)
   , AutoApplied (..)
   , compileRecordCommand
@@ -725,6 +726,16 @@ runSourceToJarPairAnnouncedTimed :: Timing -> Announcer -> AutoTools -> JarReque
 runSourceToJarPairAnnouncedTimed timing ann tools req
   | jrPrune req = return (Left (JarUsage "--native-plan-pair is incompatible with --prune"))
   | otherwise = entryAutoMode PairAuto Right Nothing timing tools ann req
+
+-- | Pair entry with an explicit installed-resource integrity strategy. Only
+-- Pipeline's digest stage uses it, on Pipeline's own fresh discovery; the
+-- legacy digest provider remains bound for source stability and
+-- target-record work. Pipeline owns the ResourceDigests interval; pass a
+-- timing-free verifier.
+runSourceToJarPairAnnouncedTimedWithVerifier :: Timing -> ResourceVerifier -> Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe [AutoApplied]))
+runSourceToJarPairAnnouncedTimedWithVerifier timing verifier ann tools req
+  | jrPrune req = return (Left (JarUsage "--native-plan-pair is incompatible with --prune"))
+  | otherwise = entryAutoMode PairAuto Right (Just verifier) timing tools ann req
 
 -- | 'runSourceToJar' with automatic single-worker selection. The
 -- announcer fires exactly twice on the success path just like the
