@@ -689,6 +689,23 @@ controller setup. It preserves unsigned source values and the existing signed
 LONG wire representation. Fresh capture/native/JAR qualification is pending;
 the CURRENT roster records the demonstrated scope.
 
+The fresh native-installed Hello leg compiles one generated `Main.hs`
+outside the checkout with the installed native command at default flags
+(no `--timings`), expects the default `Main.jar`, copies ONLY the jar to
+an unrelated owned dir, and runs it: exact 11-byte `Hello JVM!`
+stdout, empty stderr, exit 0. Native-command provenance, the
+caller-bound compiler profile record and the installed JDK are
+auto-discovered from the install itself. Inside the existing admitted
+controller, with the same three environment selectors described above, run:
+
+```sh
+nix develop -c make native-installed-hello-check
+```
+
+Missing inputs refuse with exit 2 before any child runs; the selectors
+mark an already admitted run and do not establish admission. This single
+leg is still UNRUN; Goal0028's CURRENT roster records its status.
+
 The stronger parked-input regression is `packaged-stdin-data-wakeup-check`.
 Inside the admitted one-heavy controller, it uses the existing
 `GHC_JVM_WAKEUP_COMPILER=native`, `GHC_JVM_WAKEUP_INSTALL_HOME`,

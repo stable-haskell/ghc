@@ -668,6 +668,14 @@ native-word-primitive-case-pipeline-check: ## Run the original full-Word Haskell
 	  { echo "native-word-primitive-case-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_primitive_case_pipeline.py NativeWordPrimitiveCasePipeline.test_choose -v
 
+.PHONY: native-installed-hello-check
+native-installed-hello-check: ## Run the fresh native-installed Hello source/compile/copied-JAR leg inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-installed-hello-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_basics.py NativeInstalledCliBasics.test_01_fresh_hello_outside_checkout -v
+
 .PHONY: packaged-stdin-data-wakeup-check
 packaged-stdin-data-wakeup-check: ## Prove compiled Haskell fd0 wakeup and exit before EOF inside an admitted native controller
 	@set -eu; \
