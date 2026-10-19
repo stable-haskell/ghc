@@ -21,8 +21,9 @@ import java.util.Map;
  * that are not wired yet stay refused and are pinned as cross-label
  * negatives until their row lands.
  *
- * <p>No {@code main}: this class is not a gate entry. It runs inside the
- * already-gated {@code CompilerAbiCheck} recipe.
+ * <p>The thin {@code main} below reuses {@link #run()} for a focused FFI
+ * regression leaf. The class still runs inside the already-gated
+ * {@code CompilerAbiCheck} recipe unchanged.
  */
 public final class FFIAdmissionCheck {
   private FFIAdmissionCheck() {}
@@ -2132,5 +2133,14 @@ public final class FFIAdmissionCheck {
     long failed = FAILURES.size();
     System.out.println("FFIAdmissionCheck: " + (failed == 0 ? "all ok" : failed + " failed"));
     return (int) failed;
+  }
+
+  /** Focused leaf entry: runs {@link #run()} and exits nonzero on any failure. */
+  public static void main(String[] args) {
+    int n = run();
+    if (n != 0) {
+      System.out.println("failed: " + FAILURES);
+      System.exit(1);
+    }
   }
 }

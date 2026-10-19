@@ -2577,6 +2577,17 @@ queue2-void-checks: compiler-test-build ## Queue2VoidCheck + Queue2VvCheck, seri
 	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Queue2VoidCheck
 	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Queue2VvCheck
 
+# Focused FFI regression (Goal 0029 stdio-putchar): run the existing
+# FFIAdmissionCheck.run() thin main through the normal compiler-test-build
+# route, without rerunning the full CompilerAbiCheck groups. Uses an owned
+# java.io.tmpdir under BUILD_ROOT (only that owned dir is created). Heavy
+# Java: run under an owned lease; the broader compiler-test gate stays
+# unchanged. Actual runs UNRUN until then.
+.PHONY: compiler-ffi-check
+compiler-ffi-check: compiler-test-build ## Focused FFIAdmissionCheck leaf (owned tmpdir, bounded wall)
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@timeout -k 10 300 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.FFIAdmissionCheck
+
 # PlanTargetRecordCheck: TEST ONLY structured target-record seam over supplied
 # REAL pinned-producer documents (default-off identity, byte-identical program
 # JARs, full row/classfile/link bindings, failure publication). Built by the
