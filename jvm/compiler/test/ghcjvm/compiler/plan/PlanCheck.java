@@ -158,6 +158,7 @@ public final class PlanCheck {
   private static final String DDIV = "{\"op\":\"ddiv\"}";
   private static final String F2D = "{\"op\":\"f2d\"}";
   private static final String D2F = "{\"op\":\"d2f\"}";
+  private static final String DSQRT = "{\"op\":\"dsqrt\"}";
   private static final String I2L = "{\"op\":\"i2l\"}";
   private static final String MASK32 =
       "{\"op\":\"ldc_long\",\"value\":\"4294967295\"}";
@@ -1168,6 +1169,123 @@ public final class PlanCheck {
             Float.floatToRawIntBits(7.0f) & 0xFFFFFFFFL,
             Float.floatToRawIntBits(2.0f) & 0xFFFFFFFFL)
             .equals(Long.valueOf(f35)));
+
+    // Additive v1.10 sqrt seam: older gates (including v1.9)
+    // refuse dsqrt at decode; v1.10 decodes, verifies with the typed
+    // pop1/push1 double transition, and replays one fixed
+    // Math.sqrt call. Exact integer-square roots, signed zero,
+    // subnormal, infinity, and negative inputs replay exactly;
+    // negative and NaN inputs yield NaN (class only, no payload
+    // claim). The float lane composes the existing f2d/dsqrt/d2f
+    // ops. All execution is UNRUN here until an admitted JVM build
+    // runs this check.
+    String v110Admission =
+        ADMISSION.replace("native-plan-v1", "native-plan-v1.10");
+    String sqrtBody = L0 + "," + READ1 + "," + READ2 + ","
+        + LD2 + "," + L2D + ","
+        + DSQRT + "," + D2L + "," + ST6 + "," + EXIT6;
+    String floatSqrtBody = L0 + "," + READ1 + "," + READ2 + ","
+        + LD2 + "," + L2I + "," + I2F + ","
+        + F2D + "," + DSQRT + "," + D2F + "," + F2I + "," + I2L + ","
+        + MASK32 + "," + LAND + "," + ST6 + "," + EXIT6;
+    for (String oldGate : List.of("native-plan-v1", "native-plan-v1.1",
+        "native-plan-v1.2", "native-plan-v1.3", "native-plan-v1.4",
+        "native-plan-v1.5", "native-plan-v1.6", "native-plan-v1.7",
+        "native-plan-v1.8", "native-plan-v1.9")) {
+      String sqrtJson =
+          doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"dsqrt\"}"));
+      expectRefused("v110 gate " + oldGate + " dsqrt decode refuses",
+          oldGate.equals("native-plan-v1") ? sqrtJson
+              : sqrtJson.replace("native-plan-v1\"", oldGate + "\""));
+    }
+    expectRefused("future gate dsqrt decode refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", "{\"op\":\"dsqrt\"}"))
+            .replace("native-plan-v1\"", "native-plan-future\""));
+    Plan.PlanData typedSqrt = PlanDecode.decode(doc(
+        sqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission));
+    PlanVerify.verify(typedSqrt);
+    check("v1.10 double sqrt body verifies", true);
+    Plan.PlanData typedFloatSqrt = PlanDecode.decode(doc(
+        floatSqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission));
+    PlanVerify.verify(typedFloatSqrt);
+    check("v1.10 float sqrt body verifies", true);
+    check("v1.10 dsqrt replays exact root of four",
+        Long.valueOf(Double.doubleToRawLongBits(2.0)).equals(runWorkerDoc(
+            doc(sqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Double.doubleToRawLongBits(4.0), 0L)));
+    check("v1.10 dsqrt replays root of two",
+        Long.valueOf(Double.doubleToRawLongBits(Math.sqrt(2.0))).equals(runWorkerDoc(
+            doc(sqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Double.doubleToRawLongBits(2.0), 0L)));
+    check("v1.10 dsqrt replays minus-zero root",
+        Long.valueOf(Double.doubleToRawLongBits(-0.0)).equals(runWorkerDoc(
+            doc(sqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Double.doubleToRawLongBits(-0.0), 0L)));
+    check("v1.10 dsqrt replays min-subnormal root",
+        Long.valueOf(Double.doubleToRawLongBits(
+            Math.sqrt(Double.MIN_VALUE))).equals(runWorkerDoc(
+            doc(sqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Double.doubleToRawLongBits(Double.MIN_VALUE), 0L)));
+    check("v1.10 dsqrt replays plus-infinity root",
+        Long.valueOf(Double.doubleToRawLongBits(
+            Double.POSITIVE_INFINITY)).equals(runWorkerDoc(
+            doc(sqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Double.doubleToRawLongBits(Double.POSITIVE_INFINITY), 0L)));
+    check("v1.10 dsqrt replays negative root as NaN",
+        Double.isNaN(Double.longBitsToDouble(((Long) runWorkerDoc(
+            doc(sqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Double.doubleToRawLongBits(-1.0), 0L)).longValue())));
+    check("v1.10 dsqrt replays max-double root",
+        Long.valueOf(Double.doubleToRawLongBits(
+            Math.sqrt(Double.MAX_VALUE))).equals(runWorkerDoc(
+            doc(sqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Double.doubleToRawLongBits(Double.MAX_VALUE), 0L)));
+    check("v1.10 float sqrt replays exact root of nine",
+        Long.valueOf(Float.floatToRawIntBits(3.0f) & 0xFFFFFFFFL).equals(runWorkerDoc(
+            doc(floatSqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Float.floatToRawIntBits(9.0f) & 0xFFFFFFFFL, 0L)));
+    check("v1.10 float sqrt replays root of two",
+        Long.valueOf(Float.floatToRawIntBits(
+            (float) Math.sqrt((double) 2.0f)) & 0xFFFFFFFFL).equals(runWorkerDoc(
+            doc(floatSqrtBody, "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Float.floatToRawIntBits(2.0f) & 0xFFFFFFFFL, 0L)));
+    for (String oldGate : List.of("native-plan-v1.4", "native-plan-v1.5",
+        "native-plan-v1.6", "native-plan-v1.7", "native-plan-v1.8",
+        "native-plan-v1.9")) {
+      boolean typedOldSqrtRefused = false;
+      try {
+        PlanVerify.verify(new Plan.PlanData(
+            typedSqrt.planSchema(), typedSqrt.worker(),
+            typedSqrt.method(), typedSqrt.sourceSha256(),
+            typedSqrt.docSha256(), typedSqrt.profile(),
+            typedSqrt.descriptor(), typedSqrt.reserved(),
+            typedSqrt.slots(), typedSqrt.code(),
+            new Plan.Admission(typedSqrt.admission().worker(),
+                typedSqrt.admission().docSha256(),
+                typedSqrt.admission().sourceSha256(), oldGate),
+            typedSqrt.limits()));
+      } catch (PlanRefused expected) {
+        typedOldSqrtRefused = true;
+      }
+      check("typed " + oldGate + " dsqrt body refuses", typedOldSqrtRefused);
+    }
+    expectRefused("v1.10 dsqrt float operands refuses",
+        doc(floatBody().replace(FADD, DSQRT),
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission));
+    expectRefused("v1.10 dsqrt stack underflow refuses",
+        doc(L0 + "," + READ1 + "," + DSQRT + "," + D2L + "," + ST6 + ","
+            + EXIT6,
+            "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission));
+    expectRefused("v1.10 dsqrt int operands refuses",
+        doc(LINEAR.replace("{\"op\":\"ladd\"}", DSQRT),
+            "%%ADMISSION%%", v110Admission));
+    check("v1.10 ddiv body still verifies",
+        runWorkerDoc(
+            doc(doubleBody().replace(DADD, DDIV),
+                "%%SLOTS%%", SLOTS3, "%%ADMISSION%%", v110Admission),
+            Double.doubleToRawLongBits(7.0),
+            Double.doubleToRawLongBits(2.0))
+            .equals(Long.valueOf(Double.doubleToRawLongBits(3.5))));
 
     // Replay of a refused plan fails too.
     boolean replayRefused = false;

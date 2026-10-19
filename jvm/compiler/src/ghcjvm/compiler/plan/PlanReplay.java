@@ -49,6 +49,11 @@ public final class PlanReplay {
   /** Fixed ADR 0028 descriptor for {@code Double.doubleToRawLongBits(D)J}. */
   private static final MethodTypeDesc D_J =
       MethodTypeDesc.of(CD_long, CD_double);
+  /** Fixed Goal29 owner for {@code Math.sqrt(D)D}. */
+  private static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
+  /** Fixed Goal29 descriptor for {@code Math.sqrt(D)D}. */
+  private static final MethodTypeDesc D_D =
+      MethodTypeDesc.of(CD_double, CD_double);
 
   /**
    * Verifies {@code plan} and replays it into {@code cb} in array order.
@@ -234,6 +239,7 @@ public final class PlanReplay {
           case "ddiv" -> cb.ddiv();
           case "f2d" -> cb.f2d();
           case "d2f" -> cb.d2f();
+          case "dsqrt" -> cb.invokestatic(CD_MATH, "sqrt", D_D);
           case "i2l" -> cb.i2l();
           case "fcmpg" -> cb.fcmpg();
           case "fcmpl" -> cb.fcmpl();

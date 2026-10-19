@@ -82,6 +82,7 @@ main = do
          , checkGateV17 plan
          , checkGateV18 plan
          , checkGateV19 plan
+         , checkGateV110 plan
          ])
   if fails /= 0
     then do
@@ -1006,6 +1007,88 @@ checkGateV19 old = fmap sum (mapM check vectors)
       if verdict
         then putStrLn ("PASS gate-v19 " ++ label) >> return 0
         else hPutStrLn stderr ("FAIL gate-v19 " ++ label) >> return 1
+
+-- | Additive v1.10 sqrt seam (Goal29 step5): the v1.9 grammar plus
+-- @dsqrt@. Failing-first on the pre-seam parent: without the sqrt
+-- guards, the v14-v19 raw and typed legs below FAIL because sqrt
+-- decodes wherever the FP family passes; after the guards they PASS.
+-- Refusal carriers hold the single op alone, so old-gate diagnostics
+-- name the op itself. Valid carriers mirror the v1.9 conversion
+-- bodies; the float carrier composes the existing OFF2d/OD2f ops
+-- around ODSqrt, which additionally proves v1.10 inherits the v1.9
+-- conversion vocabulary. Transition-level boundaries only:
+-- value-level sqrt semantics are NOT proven here; they are owed to
+-- capture/native qualification, still UNRUN.
+checkGateV110 :: Plan -> IO Int
+checkGateV110 old = fmap sum (mapM check vectors)
+  where
+    withGate gate p = p {pAdmission = (pAdmission p) {aGate = gate}}
+    slots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
+    readBank bank slot = [OALoad 1, OGetField, OLdcInt bank, OLALoad, OLStore slot]
+    prefix = [OLabel "entry" [0, 1]] ++ readBank 0 2 ++ readBank 1 4
+    suffix = [OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+    floatLoad slot = [OLLoad slot, OL2I, OIntBitsToFloat]
+    doubleLoad slot = [OLLoad slot, OLongBitsToDouble]
+    make body = (withGate planGateV110 old) {pSlots = slots, pCode = prefix ++ body ++ suffix}
+    raw p = parseJson (encodePlan p) >>= decodePlan
+    bare name = "{\"op\":\"" ++ name ++ "\"}"
+    rawMutation p needle replacement = case replaceOnce needle replacement (encodePlan p) of
+      Nothing -> False
+      Just text -> isLeft (parseJson text >>= decodePlan)
+    refused body = isLeft (validatePlan (make body))
+    accepted p = isRight (validatePlan p)
+    sqrtOps = [(ODSqrt, "dsqrt")]
+    oldGates = [planGate, planGateV11, planGateV12, planGateV13]
+    midGates = [planGateV14, planGateV15, planGateV16, planGateV17, planGateV18, planGateV19]
+    perOp (op, name) =
+      let carrier = make [op]
+          encoded = bare name `isInfixOf` encodePlan carrier
+      in [ ("v110-bare-codec-" ++ name, encoded && raw carrier == Right carrier)
+         , ("v110-extra-operand-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"slot\":2}"))
+         , ("v110-duplicate-key-" ++ name,
+             rawMutation carrier (bare name) ("{\"op\":\"" ++ name ++ "\",\"op\":\"" ++ name ++ "\"}"))
+         ] ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "FP op requires gate native-plan-v1.4")
+             ] | gate <- oldGates ]
+           ++ concat
+           [ [ (gate ++ "-raw-refuses-" ++ name,
+                 raw (withGate gate carrier) == Left ("unknown op: " ++ name))
+             , (gate ++ "-typed-refuses-" ++ name,
+                 validatePlan (withGate gate carrier) == Left "sqrt op requires gate native-plan-v1.10")
+             ] | gate <- midGates ]
+           ++ [("unknown-raw-refuses-" ++ name,
+                 raw (withGate "native-plan-future" carrier) == Left ("unknown op: " ++ name))]
+    floatInputs = floatLoad 2 ++ floatLoad 4
+    doubleInputs = doubleLoad 2 ++ doubleLoad 4
+    floatReturn = [OFloatToRawIntBits, OI2L, OLdcLong 4294967295, OLAnd, OLStore 6]
+    doubleReturn = [ODoubleToRawLongBits, OLStore 6]
+    doubleSqrtBody = doubleLoad 2 ++ [ODSqrt] ++ doubleReturn
+    floatSqrtBody = floatLoad 2 ++ [OFF2d, ODSqrt, OD2f] ++ floatReturn
+    doubleSqrtPlan = make doubleSqrtBody
+    floatSqrtPlan = make floatSqrtBody
+    badStacks =
+      [ ("dsqrt-float-category", floatInputs ++ [ODSqrt] ++ doubleReturn)
+      , ("dsqrt-underflow", [ODSqrt] ++ doubleReturn)
+      ]
+    vectors = concatMap perOp sqrtOps
+      ++ [("v110-valid-dsqrt", accepted doubleSqrtPlan)]
+      ++ [("v110-valid-float-sqrt", accepted floatSqrtPlan)]
+      ++ [("v110-double-code-23", length (pCode doubleSqrtPlan) == 23)]
+      ++ [("v110-float-code-29", length (pCode floatSqrtPlan) == 29)]
+      ++ [("v110-roundtrip-dsqrt", raw doubleSqrtPlan == Right doubleSqrtPlan)]
+      ++ [("v110-roundtrip-float-sqrt", raw floatSqrtPlan == Right floatSqrtPlan)]
+      ++ [("v110-bad-stack-" ++ name, refused body) | (name, body) <- badStacks]
+      ++ [("v110-ddiv-still-valid", validatePlan (make (doubleInputs ++ [ODDiv] ++ doubleReturn)) == Right ())]
+      ++ [("v110-f2d-still-valid", validatePlan (make (floatLoad 2 ++ [OFF2d] ++ doubleReturn)) == Right ())]
+      ++ [("v110-oldops-roundtrip", raw (withGate planGateV110 old) == Right (withGate planGateV110 old))]
+    check (label, verdict) =
+      if verdict
+        then putStrLn ("PASS gate-v110 " ++ label) >> return 0
+        else hPutStrLn stderr ("FAIL gate-v110 " ++ label) >> return 1
 
 -- | Additive v1.7 multiply seam (Goal29 step5): the v1.6 grammar
 -- plus @fmul@/@dmul@. Failing-first on the pre-seam parent: on

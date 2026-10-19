@@ -67,7 +67,7 @@ public final class PlanDecode {
       "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
       "long_bits_to_double", "double_to_raw_long_bits", "i2l",
       "fcmpg", "fcmpl", "dcmpg", "dcmpl", "fmul", "dmul", "fdiv", "ddiv",
-      "f2d", "d2f",
+      "f2d", "d2f", "dsqrt",
       "ifeq", "iflt", "goto", "label", "ireturn", "get_own_info", "put_next");
 
   /**
@@ -145,23 +145,31 @@ public final class PlanDecode {
    * newer ops for manually-built plans that bypass decode.
    */
   private static void gateOps(List<Plan.Op> code, String gate) {
+    if (Plan.GATE_V110.equals(gate)) {
+      rejectTailOps(code);
+      return;
+    }
     if (Plan.GATE_V19.equals(gate)) {
       rejectTailOps(code);
+      rejectSqrtOps(code);
       return;
     }
     if (Plan.GATE_V18.equals(gate)) {
       rejectTailOps(code);
+      rejectSqrtOps(code);
       rejectF2dOps(code);
       return;
     }
     if (Plan.GATE_V17.equals(gate)) {
       rejectTailOps(code);
+      rejectSqrtOps(code);
       rejectDivOps(code);
       rejectF2dOps(code);
       return;
     }
     if (Plan.GATE_V16.equals(gate)) {
       rejectTailOps(code);
+      rejectSqrtOps(code);
       rejectMulOps(code);
       rejectDivOps(code);
       rejectF2dOps(code);
@@ -169,6 +177,7 @@ public final class PlanDecode {
     }
     if (Plan.GATE_V15.equals(gate)) {
       rejectCmpOps(code);
+      rejectSqrtOps(code);
       rejectMulOps(code);
       rejectDivOps(code);
       rejectF2dOps(code);
@@ -176,6 +185,7 @@ public final class PlanDecode {
     }
     rejectTailOps(code);
     rejectCmpOps(code);
+    rejectSqrtOps(code);
     rejectMulOps(code);
     rejectDivOps(code);
     rejectF2dOps(code);
@@ -241,7 +251,20 @@ public final class PlanDecode {
   private static boolean isDouble(String op) {
     return "dadd".equals(op) || "long_bits_to_double".equals(op)
         || "double_to_raw_long_bits".equals(op) || "dmul".equals(op)
-        || "ddiv".equals(op) || "d2f".equals(op);
+        || "ddiv".equals(op) || "d2f".equals(op) || "dsqrt".equals(op);
+  }
+
+  private static void rejectSqrtOps(List<Plan.Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof Plan.SimpleOp simple && isSqrt(simple.op())) {
+        throw new PlanRefused("plan.code[" + i + "] `" + simple.op() + "` requires gate `"
+            + Plan.GATE_V110 + "`");
+      }
+    }
+  }
+
+  private static boolean isSqrt(String op) {
+    return "dsqrt".equals(op);
   }
 
   private static void rejectDivOps(List<Plan.Op> code) {
@@ -461,7 +484,7 @@ public final class PlanDecode {
           "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
           "long_bits_to_double", "double_to_raw_long_bits", "i2l",
           "fcmpg", "fcmpl", "dcmpg", "dcmpl", "fmul", "dmul", "fdiv", "ddiv",
-          "f2d", "d2f" -> {
+          "f2d", "d2f", "dsqrt" -> {
         exactKeys(m, BARE_KEYS, where);
         yield new Plan.SimpleOp(name);
       }

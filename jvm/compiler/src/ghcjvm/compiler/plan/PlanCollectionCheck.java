@@ -192,7 +192,7 @@ public final class PlanCollectionCheck {
     check("zero canonical label", exactMembers(plan("\"first\"", "b0"), SECOND));
     for (String gate : List.of(Plan.GATE, Plan.GATE_V11, Plan.GATE_V12,
         Plan.GATE_V13, Plan.GATE_V14, Plan.GATE_V16, Plan.GATE_V17, Plan.GATE_V18,
-        Plan.GATE_V19)) {
+        Plan.GATE_V19, Plan.GATE_V110)) {
       check("return-only gate " + gate, exactMembers(FIRST.replace(Plan.GATE, gate), SECOND));
     }
     for (String changed : List.of(" \n" + FIRST, FIRST + "\t", FIRST.replace("{\"admission\"", "{ \"admission\""),

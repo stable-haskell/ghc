@@ -86,7 +86,7 @@ checks =
   ++ [("member count " ++ show count,refused (makePlanPair (replicate count first)))
      | count <- [0,1,3,4 :: Int]]
   ++ [("return gate " ++ gate,accepted [withGate gate first,second] membersExact)
-     | gate <- [planGate,planGateV11,planGateV12,planGateV13,planGateV14,planGateV16,planGateV17,planGateV18,planGateV19]]
+     | gate <- [planGate,planGateV11,planGateV12,planGateV13,planGateV14,planGateV16,planGateV17,planGateV18,planGateV19,planGateV110]]
   ++ [("canonical scalar string " ++ show name,accepted [base name "b2",second] membersExact)
      | name <- ["quote\" slash/ backslash\\", "\b\f\n\r\t\0\31", "\DEL", "λ", "😀"]]
   ++ [("surrogate refused " ++ show (ord value),refused (makePlanPair [base [value] "b2",second]))

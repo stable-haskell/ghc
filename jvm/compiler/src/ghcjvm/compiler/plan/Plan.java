@@ -98,6 +98,14 @@ public final class Plan {
    * v1.5-only; older validated readers refuse v1.9 plans.
    */
   public static final String GATE_V19 = "native-plan-v1.9";
+  /**
+   * Additive v1.10 wire-dialect tag (sqrt seam Goal29): the v1.9
+   * grammar plus {@code dsqrt}, popping one double stack value and
+   * pushing one double value via one fixed {@code java.lang.Math.sqrt}
+   * call. Tail-transfer stays v1.5-only; older validated readers
+   * refuse v1.10 plans.
+   */
+  public static final String GATE_V110 = "native-plan-v1.10";
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
