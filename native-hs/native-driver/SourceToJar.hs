@@ -207,10 +207,11 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.FilePath ((</>), isAbsolute, takeDirectory, takeFileName)
+import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
 import System.IO (hClose)
 import System.IO.Error (isDoesNotExistError)
-import System.Posix.Files (deviceID, fileID, getFileStatus, getSymbolicLinkStatus)
+import System.Posix.Files (deviceID, fileID, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory)
+import System.Posix.User (getEffectiveUserID)
 import System.Posix.IO
   ( OpenMode (..)
   , closeFd
@@ -872,14 +873,20 @@ runStagesAutoWorker mode pack verifier timing _tools ann req stage = do
                                 validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
                               case extra of
                                 Left failure -> return (Left failure)
-                                Right () -> do
-                                  -- Bind the exact validated Main document
-                                  -- before emission; finish sites re-read
-                                  -- and compare before any export.
-                                  boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
-                                  case boundDoc of
-                                    Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
-                                    Right gotDoc -> autoAfterDocs mode pack timing ann req resources java jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre
+                                Right () -> case jrSaveMainJstg req of
+                                  -- Absent option: no document read, bind
+                                  -- or retention here; the old IO/error/
+                                  -- memory path below is unchanged.
+                                  Nothing -> autoAfterDocs mode pack timing ann req resources java jstgFile BS.empty got files programJar buildingJar recordFile srcPre
+                                  Just _ -> do
+                                    -- Bind the exact validated Main
+                                    -- document before emission; finish
+                                    -- sites re-read and compare before
+                                    -- any export.
+                                    boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
+                                    case boundDoc of
+                                      Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
+                                      Right gotDoc -> autoAfterDocs mode pack timing ann req resources java jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre
 
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
@@ -891,7 +898,7 @@ runBoundPipeline (Just verifier) = \timing -> runPipelineTimedWithVerifier timin
 -- distinct owned staging paths (the compiler additionally rejects
 -- aliases before mutation); a record failure fails the compile stage
 -- and never reaches publication.
-autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
+autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
 autoAfterDocs mode pack timing ann req resources java jstgFile docBound got files programJar buildingJar recordFile srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
@@ -934,6 +941,40 @@ autoAfterDocs mode pack timing ann req resources java jstgFile docBound got file
                 Right (Auto.RecompilePair pair, decoded) ->
                   recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre
 
+-- | Caller-contract check for the export parent: it must already be a
+-- real caller-owned canonical directory. A symlink parent, a foreign
+-- owner, a dotdot spelling, or a non-canonical spelling (for example
+-- @/tmp@ where that is a link) refuses before anything is created.
+-- Honest race bound: this precheck enforces the single-controller
+-- caller contract; it does not make the later exclusive creation
+-- atomic against a concurrent parent swap by another writer. The
+-- exclusive creation itself still refuses any preexisting object,
+-- so concurrent content can never be overwritten through this path.
+checkExportParent :: FilePath -> IO (Either JarFailure ())
+checkExportParent dir = do
+  let parent = takeDirectory dir
+  if ".." `elem` splitDirectories dir
+    then return (Left (JarUsage ("--save-main-jstg directory must not contain dotdot, got: " ++ dir)))
+    else do
+      status <- try (getSymbolicLinkStatus parent) :: IO (Either IOException ())
+      case status of
+        Left _ -> return (Left (JarUsage ("--save-main-jstg parent is not an accessible directory: " ++ parent)))
+        Right info
+          | not (isDirectory info) ->
+              return (Left (JarUsage ("--save-main-jstg parent is not a real directory (symlink parents refused): " ++ parent)))
+          | otherwise -> do
+              me <- getEffectiveUserID
+              if fileOwner info /= me
+                then return (Left (JarUsage ("--save-main-jstg parent is not caller-owned: " ++ parent)))
+                else do
+                  canonical <- try (canonicalizePath parent) :: IO (Either IOException ())
+                  case canonical of
+                    Left _ -> return (Left (JarUsage ("--save-main-jstg parent cannot be canonicalized: " ++ parent)))
+                    Right canon
+                      | canon /= parent ->
+                          return (Left (JarUsage ("--save-main-jstg parent must already be canonical (pass " ++ canon ++ "): " ++ parent)))
+                      | otherwise -> return (Right ())
+
 -- | DEFAULT-OFF diagnostic export of the exact validated Main document
 -- actually supplied to emission, plus an assembly-only receipt. Absent
 -- @jrSaveMainJstg@ this is a no-op and every stream is unchanged. When
@@ -953,44 +994,48 @@ exportMainJstg req jstgFile bound buildingJar srcPre =
     Just dir
       | not (isAbsolute dir) ->
           return (Left (JarUsage ("--save-main-jstg needs an absolute fresh directory, got: " ++ dir)))
-      | otherwise -> case jrDigestProvider req of
-          -- Provider first: refuse before any filesystem touch so a
-          -- missing provider leaves no empty directory behind.
-          Nothing ->
-            return (Left (JarUsage "--save-main-jstg needs a digest provider; refusing"))
-          Just provider -> do
-            created <- try (createDirectory dir) :: IO (Either IOException ())
-            case created of
-              Left _ ->
-                return (Left (JarStage ("--save-main-jstg directory already exists or cannot be created: " ++ dir)))
-              Right () -> do
-                fresh <- readBoundedInput (jrMaxJstgBytes req) jstgFile
-                case fresh of
-                  Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
-                  Right got
-                    | rawBytes got /= bound ->
-                        return (Left (JarJSTG (JstgUnreadable jstgFile "Main document changed after assembly; refusing export")))
-                    | otherwise -> do
-                        saved <- writeBytesExclusive (dir </> "Main.jstg.json") bound
-                        case saved of
-                          Left why -> return (Left (JarStage why))
-                          Right () -> do
-                            jstgSha <- provider (dir </> "Main.jstg.json")
-                            case jstgSha of
-                              Left why -> return (Left (JarAuto ("Main document digest refused: " ++ why)))
-                              Right jsha -> do
-                                jarSha <- provider buildingJar
-                                case jarSha of
-                                  Left why -> return (Left (JarAuto ("assembled JAR digest refused: " ++ why)))
-                                  Right asha -> do
-                                    let receipt = Encoding.encodeUtf8 (Text.pack
-                                          ("{\"schema_version\":1,\"phase\":\"assembled\",\"source_sha256\":\"" ++ srcPre
-                                           ++ "\",\"jstg_sha256\":\"" ++ jsha
-                                           ++ "\",\"jar_sha256\":\"" ++ asha ++ "\"}\n"))
-                                    written <- writeBytesExclusive (dir </> "receipt.json") receipt
-                                    case written of
-                                      Left why -> return (Left (JarStage why))
-                                      Right () -> return (Right ())
+      | otherwise -> do
+          parent <- checkExportParent dir
+          case parent of
+            Left failure -> return (Left failure)
+            Right () -> case jrDigestProvider req of
+              -- Provider first: refuse before any filesystem touch so a
+              -- missing provider leaves no empty directory behind.
+              Nothing ->
+                return (Left (JarUsage "--save-main-jstg needs a digest provider; refusing"))
+              Just provider -> do
+                created <- try (createDirectory dir) :: IO (Either IOException ())
+                case created of
+                  Left _ ->
+                    return (Left (JarStage ("--save-main-jstg directory already exists or cannot be created: " ++ dir)))
+                  Right () -> do
+                    fresh <- readBoundedInput (jrMaxJstgBytes req) jstgFile
+                    case fresh of
+                      Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
+                      Right got
+                        | rawBytes got /= bound ->
+                            return (Left (JarJSTG (JstgUnreadable jstgFile "Main document changed after assembly; refusing export")))
+                        | otherwise -> do
+                            saved <- writeBytesExclusive (dir </> "Main.jstg.json") bound
+                            case saved of
+                              Left why -> return (Left (JarStage why))
+                              Right () -> do
+                                jstgSha <- provider (dir </> "Main.jstg.json")
+                                case jstgSha of
+                                  Left why -> return (Left (JarAuto ("Main document digest refused: " ++ why)))
+                                  Right jsha -> do
+                                    jarSha <- provider buildingJar
+                                    case jarSha of
+                                      Left why -> return (Left (JarAuto ("assembled JAR digest refused: " ++ why)))
+                                      Right asha -> do
+                                        let receipt = Encoding.encodeUtf8 (Text.pack
+                                              ("{\"schema_version\":1,\"phase\":\"assembled\",\"source_sha256\":\"" ++ srcPre
+                                               ++ "\",\"jstg_sha256\":\"" ++ jsha
+                                               ++ "\",\"jar_sha256\":\"" ++ asha ++ "\"}\n"))
+                                        written <- writeBytesExclusive (dir </> "receipt.json") receipt
+                                        case written of
+                                          Left why -> return (Left (JarStage why))
+                                          Right () -> return (Right ())
 
 -- | Ordinary finish for the auto entry: size, source-stability
 -- recheck, diagnostic export, then atomic publish -- exactly the
@@ -1157,7 +1202,7 @@ wantedOf ident =
 -- to ordinary output: a missing\/failing helper, a sidecar write
 -- failure, a recompile failure, a revalidation failure, an assembly
 -- failure, or a publish failure all end here.
-recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
+recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
 recompileAuto pack timing req resources java entryDoc docBound got files programJar buildingJar recordFile decoded selected srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout

@@ -1,23 +1,30 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Actual native CLI --save-main-jstg parser and diagnostic-export
--- refusal controls. Compile with JarMain.hs, the existing
+-- controls. Compile with JarMain.hs, the existing
 -- native-jar-build import/package closure and
 -- -main-is NativeCliSaveJstgCheck in separate owned output dirs.
--- No compiler/frontend/JVM is launched and no filesystem object is
--- created or mutated: the export legs exercise only refusal paths
--- (absent option, relative directory, preexisting root, missing
--- provider). Successful export runs only under a leased admission;
--- compilation/execution is UNRUN here.
+-- No compiler/frontend/JVM is launched. Refusal legs create or
+-- mutate nothing. Positive legs take exactly one argv entry: an
+-- already-existing owned fixture directory; they exclusively create
+-- one case subdirectory inside it, remove it on completion (pass or
+-- fail), and never touch anything else. Compilation/execution of
+-- the product is UNRUN here.
 module NativeCliSaveJstgCheck (main) where
 
+import Control.Exception (bracket, try)
 import Control.Monad (forM_, unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BSC
 import Jstg.Json (JVal (..))
 import qualified Main as Cli
-import SourceToJar (JarFailure (..), JarRequest (..), exportMainJstg)
+import SourceToJar (DigestProvider, JarFailure (..), JarRequest (..), exportMainJstg)
+import System.Directory (createDirectory, removeDirectoryRecursive)
+import System.Environment (getArgs)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
+import System.IO.Error (isDoesNotExistError)
+import System.Posix.Files (createSymbolicLink)
 
 type Control = (String, Bool)
 
@@ -38,7 +45,6 @@ request opts = JarRequest
   , jrDigestProvider = Nothing
   , jrSchema = JStr "bound-schema-placeholder"
   , jrMaxJstgBytes = Cli.coMaxJstgBytes opts
-  , jrSupervisor = "/bound/supervisor"
   , jrTimeoutSecs = Cli.coTimeoutSecs opts
   , jrCpuSecs = Cli.coCpuSecs opts
   , jrCaps = Cli.jarCaps
@@ -48,6 +54,7 @@ request opts = JarRequest
   , jrFrontendChecks = Cli.coFrontendChecks opts
   , jrPrune = Cli.coPrune opts
   , jrSaveMainJstg = Cli.coSaveMainJstg opts
+  , jrSupervisor = "/bound/supervisor"
   }
 
 parserControls :: IO [Control]
@@ -72,8 +79,12 @@ parserControls = do
     , ("request-default-is-absent", jrSaveMainJstg (request defaults) == Nothing)
     ]
 
-exportControls :: IO [Control]
-exportControls = do
+stubProvider :: DigestProvider
+stubProvider _ = return (Right (replicate 64 'a'))
+
+-- Refusal legs: no filesystem object is created or mutated.
+refusalControls :: IO [Control]
+refusalControls = do
   defaults <- parsed [source]
   flagged <- parsed ["--save-main-jstg", "/owned/export", source]
   let base = request defaults
@@ -81,8 +92,7 @@ exportControls = do
       doc = BS.pack [1, 2, 3]
   absent <- exportMainJstg base "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
   relative <- exportMainJstg (asked {jrSaveMainJstg = Just "relative/dir"}) "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
-  let stubbed = asked {jrDigestProvider = Just (\_ -> return (Right "stub"))}
-  preexisting <- exportMainJstg (stubbed {jrSaveMainJstg = Just "/"}) "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
+  preexisting <- exportMainJstg (asked {jrDigestProvider = stubProvider, jrSaveMainJstg = Just "/"}) "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
   noprovider <- exportMainJstg (asked {jrSaveMainJstg = Just "/definitely/absent/owned-export"}) "/owned/jstg/Main.jstg.json" doc "/owned/stage/out.jar" "src"
   return
     [ ("absent-option-is-noop-success", absent == Right ())
@@ -99,11 +109,77 @@ exportControls = do
         _ -> False)
     ]
 
+-- Positive legs inside one exclusively created case directory. The
+-- caller supplies an already-existing owned fixture root; only the
+-- case subdirectory below is created and it is removed afterwards.
+positiveControls :: FilePath -> IO [Control]
+positiveControls owned = bracket
+  (do
+    fresh <- try (createDirectory (owned ++ "/save-jstg-case")) :: IO (Either IOError ())
+    case fresh of
+      Left err -> ioError err
+      Right () -> return (owned ++ "/save-jstg-case"))
+  removeDirectoryRecursive
+  (\casedir -> do
+    defaults <- parsed [source]
+    let doc = BSC.pack "{\"module\":\"Main\"}"
+        other = BSC.pack "{\"module\":\"Main\",\"extra\":true}"
+        srcPre = replicate 64 '0'
+        hexA = replicate 64 'a'
+        jstgFile = casedir ++ "/Main.jstg.json"
+        buildingJar = casedir ++ "/out.jar"
+        priorJar = casedir ++ "/prior.jar"
+        expectedReceipt = BSC.pack ("{\"schema_version\":1,\"phase\":\"assembled\",\"source_sha256\":\"" ++ srcPre
+          ++ "\",\"jstg_sha256\":\"" ++ hexA ++ "\",\"jar_sha256\":\"" ++ hexA ++ "\"}\n")
+    BS.writeFile jstgFile doc
+    BS.writeFile buildingJar (BSC.pack "assembled-bytes")
+    BS.writeFile priorJar (BSC.pack "prior-output-bytes")
+    let asked = (request defaults) {jrDigestProvider = Just stubProvider}
+    -- Successful exact export.
+    good <- exportMainJstg (asked {jrSaveMainJstg = Just (casedir ++ "/export"), jrOutput = priorJar}) jstgFile doc buildingJar srcPre
+    savedDoc <- try (BS.readFile (casedir ++ "/export/Main.jstg.json")) :: IO (Either IOError BS.ByteString)
+    savedReceipt <- try (BS.readFile (casedir ++ "/export/receipt.json")) :: IO (Either IOError BS.ByteString)
+    -- Changed document refuses and creates nothing.
+    BS.writeFile jstgFile other
+    changed <- exportMainJstg (asked {jrSaveMainJstg = Just (casedir ++ "/changed")}) jstgFile doc buildingJar srcPre
+    changedExists <- try (BS.readFile (casedir ++ "/changed/Main.jstg.json")) :: IO (Either IOError BS.ByteString)
+    -- Export failure leaves the prior output byte-identical.
+    BS.writeFile jstgFile other
+    priorBefore <- BS.readFile priorJar
+    _ <- exportMainJstg (asked {jrSaveMainJstg = Just (casedir ++ "/failed"), jrOutput = priorJar}) jstgFile doc buildingJar srcPre
+    priorAfter <- BS.readFile priorJar
+    -- Dangling symlink target refuses without overwrite.
+    createSymbolicLink "/definitely/absent/dangling-target" (casedir ++ "/dangling")
+    dangling <- exportMainJstg (asked {jrSaveMainJstg = Just (casedir ++ "/dangling")}) jstgFile doc buildingJar srcPre
+    return
+      [ ("successful-export-exact-doc-and-receipt", good == Right ()
+          && savedDoc == Right doc
+          && savedReceipt == Right expectedReceipt
+          && not (BSC.pack "publish" `BS.isInfixOf` either (const BS.empty) id savedReceipt))
+      , ("changed-doc-refuses-without-export", case changed of
+          Left (JarJSTG _) -> True
+          _ -> False)
+      , ("changed-doc-creates-nothing", case changedExists of
+          Left err -> isDoesNotExistError err
+          Right _ -> False)
+      , ("export-failure-preserves-prior-jar", priorBefore == BSC.pack "prior-output-bytes"
+          && priorAfter == priorBefore)
+      , ("dangling-target-refuses-without-overwrite", case dangling of
+          Left (JarStage _) -> True
+          _ -> False)
+      ])
+
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
+  args <- getArgs
+  owned <- case args of
+    [dir] -> return dir
+    _ -> ioError (userError "usage: native-cli-save-jstg-check OWNED_FIXTURE_DIR")
   parser <- parserControls
-  exported <- exportControls
-  forM_ (parser ++ exported) $ \(name, ok) ->
+  refusedLegs <- refusalControls
+  positive <- positiveControls owned
+  let controls = parser ++ refusedLegs ++ positive
+  forM_ controls $ \(name, ok) ->
     putStrLn ((if ok then "PASS " else "FAIL ") ++ name)
-  unless (all snd (parser ++ exported)) (ioError (userError "save-jstg controls failed"))
+  unless (all snd controls) (ioError (userError "save-jstg controls failed"))

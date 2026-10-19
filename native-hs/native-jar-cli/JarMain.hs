@@ -158,9 +158,9 @@ usage prog =
     ++ "  -v0 suppresses routine progress; diagnostics and explicit --timings remain.\n"
     ++ "  Lint options run pinned GHC checks; Cmm lint checks oracle-native Cmm, not JVM code.\n"
     ++ "  Per-stage diagnostic cap: 1 MiB; --timings writes phase observations to stderr.\n"
-    ++ "  --save-main-jstg DIR is default-off diagnostics: DIR must be absolute and\\n"
-    ++ "  fresh (any preexisting object refuses); DIR/Main.jstg.json carries the\\n"
-    ++ "  exact validated Main document supplied to emission and DIR/receipt.json\\n"
+    ++ "  --save-main-jstg DIR is default-off diagnostics: DIR must be absolute and\n"
+    ++ "  fresh (any preexisting object refuses); DIR/Main.jstg.json carries the\n"
+    ++ "  exact validated Main document supplied to emission and DIR/receipt.json\n"
     ++ "  attests assembly only. Absent, behavior and streams are unchanged."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
