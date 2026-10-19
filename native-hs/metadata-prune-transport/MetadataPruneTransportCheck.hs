@@ -163,19 +163,22 @@ documentStageParityAndOrdering = do
     Right value -> pure value
   let composed = do
         (entryText, entrySize) <- transportEntrySized outer
-        entryValue <- transportParseDocument "entry.json" entryText
-        entry <- transportCheckRoundTrip "entry.json" entryText entryValue
+        entryDocument <- transportParseDocument "entry.json" entryText
+        entry <- transportCheckRoundTrip "entry.json" entryDocument
         transportValidateEntry entry
         rawLinks <- transportLinkValues outer
         case rawLinks of
           [rawLink] -> do
             (path, linkText, linkSize) <- transportLinkSized rawLink
-            linkValue <- transportParseDocument ("link " ++ path) linkText
-            link <- transportCheckRoundTrip ("link " ++ path) linkText linkValue
+            linkDocument <- transportParseDocument ("link " ++ path) linkText
+            link <- transportCheckRoundTrip ("link " ++ path) linkDocument
             transportFinishInner outer entrySize [path] entry [link] [linkSize]
           _ -> Left "test fixture link coverage changed"
-  assert "per-document pure steps match the existing composed inner decoder"
-    (composed == decodeTransportInner outer)
+  let stagedBytes = composed >>= planTransportReachability >>= renderTransportPlan
+      composedBytes = decodeTransportInner outer
+        >>= planTransportReachability >>= renderTransportPlan
+  assert "per-document pure steps preserve the existing composed plan bytes"
+    (stagedBytes == composedBytes && stagedBytes == planMetadataTransport validBytes)
   let badEntry = validExport (entryValue (JBool True)) []
       badEntryRaw = encode badEntry
       formatFirst = encode (replaceField "format" (JStr "wrong") badEntry)

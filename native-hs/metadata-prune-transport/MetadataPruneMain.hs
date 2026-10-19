@@ -18,6 +18,7 @@ import MetadataPruneTransport
   , transportLinkSized, transportParseDocument, transportCheckRoundTrip
   , transportValidateEntry, transportFinishInner, planTransportReachability
   , renderTransportPlan, forceTransportOuter
+  , forceTransportDocument
   , forceTransportPlanned, forceTransportBytes
   , planMetadataTransport, transportFileCap )
 import MetadataPruneTiming
@@ -116,13 +117,13 @@ runTimedInner timing archiveBytes outer = do
     Left why -> pure (Left why)
     Right (entryText, entrySize) -> do
       entryValue <- timedDocumentStage timing entrySize "entry" "unpack_parse"
-        0 0 forceJVal (pure (transportParseDocument "entry.json" entryText))
+        0 0 forceTransportDocument (pure (transportParseDocument "entry.json" entryText))
       case entryValue of
         Left why -> pure (Left why)
         Right parsedEntry -> do
           checkedEntry <- timedDocumentStage timing entrySize "entry" "roundtrip"
             0 0 forceJVal
-            (pure (transportCheckRoundTrip "entry.json" entryText parsedEntry))
+            (pure (transportCheckRoundTrip "entry.json" parsedEntry))
           case checkedEntry of
             Left why -> pure (Left why)
             Right canonicalEntry -> do
@@ -152,14 +153,14 @@ runTimedInner timing archiveBytes outer = do
           Left why -> pure (Left why)
           Right (path, linkText, linkSize) -> do
             parsed <- timedDocumentStage timing linkSize label "unpack_parse"
-              linkCompleted linkCompleted forceJVal
+              linkCompleted linkCompleted forceTransportDocument
               (pure (transportParseDocument ("link " ++ path) linkText))
             case parsed of
               Left why -> pure (Left why)
               Right linkValue -> do
                 checked <- timedDocumentStage timing linkSize label "roundtrip"
                   linkCompleted (linkCompleted + 1) forceJVal
-                  (pure (transportCheckRoundTrip ("link " ++ path) linkText linkValue))
+                  (pure (transportCheckRoundTrip ("link " ++ path) linkValue))
                 case checked of
                   Left why -> pure (Left why)
                   Right link -> processLinks entrySize entry rest (ordinal + 1)

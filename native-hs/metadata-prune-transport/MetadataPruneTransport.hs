@@ -7,6 +7,7 @@
 module MetadataPruneTransport
   ( planMetadataTransport
   , TransportOuter
+  , TransportDocument
   , TransportParsed
   , TransportPlanned
   , decodeTransportOuter
@@ -16,6 +17,7 @@ module MetadataPruneTransport
   , transportLinkSized
   , transportParseDocument
   , transportCheckRoundTrip
+  , forceTransportDocument
   , transportValidateEntry
   , transportFinishInner
   , planTransportReachability
@@ -96,6 +98,10 @@ planMetadataTransport raw = do
 data TransportOuter = TransportOuter
   String (Maybe EnvelopeValue) (Maybe EnvelopeValue)
 
+-- | Keep the one original String conversion alive across parsing and the
+-- canonical round-trip check. This mirrors the former single-pass decoder.
+data TransportDocument = TransportDocument String JVal
+
 data TransportParsed = TransportParsed
   String [String] JVal [JVal]
 
@@ -124,8 +130,8 @@ decodeTransportInner outer = do
   -- Keep entry validation before link-array validation, as in the original
   -- sequential implementation.
   (entryText, entrySize) <- transportEntrySized outer
-  entryValue <- transportParseDocument "entry.json" entryText
-  entry <- transportCheckRoundTrip "entry.json" entryText entryValue
+  entryDocument <- transportParseDocument "entry.json" entryText
+  entry <- transportCheckRoundTrip "entry.json" entryDocument
   transportValidateEntry entry
   rawLinks <- transportLinkValues outer
   (paths, links, docSizes) <- parseLinks rawLinks
@@ -157,15 +163,25 @@ transportDocumentText what source = do
   size <- utf8SizeText text
   pure (text, size)
 
-transportParseDocument :: String -> Text.Text -> Either String JVal
-transportParseDocument what text =
-  either (Left . ((what ++ ": ") ++)) Right (parseCanonical (Text.unpack text))
+transportParseDocument :: String -> Text.Text -> Either String TransportDocument
+transportParseDocument what text = do
+  let source = Text.unpack text
+  value <- either (Left . ((what ++ ": ") ++)) Right (parseCanonical source)
+  pure (TransportDocument source value)
 
-transportCheckRoundTrip :: String -> Text.Text -> JVal -> Either String JVal
-transportCheckRoundTrip what text value = do
-  unless (renderCanonical value == Text.unpack text)
+transportCheckRoundTrip :: String -> TransportDocument -> Either String JVal
+transportCheckRoundTrip what (TransportDocument source value) = do
+  unless (renderCanonical value == source)
     (Left (what ++ ": canonical round trip changed document"))
   pure value
+
+forceTransportDocument :: TransportDocument -> Integer
+forceTransportDocument (TransportDocument _ value) = case value of
+  JObj _ -> 0
+  JArr _ -> 0
+  JStr _ -> 0
+  JNum _ -> 0
+  JBool _ -> 0
 
 transportValidateEntry :: JVal -> Either String ()
 transportValidateEntry = validateExecutableEntry
@@ -254,8 +270,8 @@ parseLinks values = do
   where
     add (paths, docs, sizes) value = do
       (path, metadataText, size) <- transportLinkSized value
-      metadataValue <- transportParseDocument ("link " ++ path) metadataText
-      metadata <- transportCheckRoundTrip ("link " ++ path) metadataText metadataValue
+      metadataDocument <- transportParseDocument ("link " ++ path) metadataText
+      metadata <- transportCheckRoundTrip ("link " ++ path) metadataDocument
       pure (path : paths, metadata : docs, size : sizes)
 
 renderLink :: String -> JVal -> Either String (JVal, Integer)
