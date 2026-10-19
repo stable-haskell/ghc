@@ -91,6 +91,13 @@ public final class Plan {
    * v1.5-only; older validated readers refuse v1.8 plans.
    */
   public static final String GATE_V18 = "native-plan-v1.8";
+  /**
+   * Additive v1.9 wire-dialect tag (conversion seam Goal29): the v1.8
+   * grammar plus {@code f2d}/{@code d2f}, each popping one cross-lane
+   * stack value and pushing one converted value. Tail-transfer stays
+   * v1.5-only; older validated readers refuse v1.9 plans.
+   */
+  public static final String GATE_V19 = "native-plan-v1.9";
 
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
