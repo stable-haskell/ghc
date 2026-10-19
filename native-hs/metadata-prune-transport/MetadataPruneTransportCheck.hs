@@ -31,7 +31,7 @@ assert label condition = unless condition (ioError (userError label))
 
 positiveAndOpaqueRows :: IO ()
 positiveAndOpaqueRows = do
-  plan <- accepted (validExport defaultEntry [("hs/main/Main.link.json", renderCanonical mainLink)])
+  plan <- accepted (encode (validExport defaultEntry [("hs/main/Main.link.json", renderCanonical mainLink)]))
   let fields = objectFields plan
   assert "plan has exact V1 object keys"
     (keys fields == ["counts", "format", "links", "program_sha256", "version"])
@@ -73,7 +73,7 @@ orderedCoverage = do
   let unusedPath = "hs/z/Unused.link.json"
       mainPath = "hs/a/Main.link.json"
       links = [(unusedPath, renderCanonical unusedLink), (mainPath, renderCanonical mainLink)]
-  plan <- accepted (validExport defaultEntry links)
+  plan <- accepted (encode (validExport defaultEntry links))
   case lookup "links" (objectFields plan) of
     Just (JArr [first, second]) -> do
       assert "link document order is preserved"
