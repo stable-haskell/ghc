@@ -9,6 +9,7 @@ import signal
 import stat
 import subprocess
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -95,9 +96,35 @@ class CensusQueryDiagnostic:
     cleanup_errors: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class CensusPhaseDiagnostic:
+    """Opt-in durations and lifecycle facts; no arguments or output fragments.
+
+    None means a phase was not attempted. Total ends after the existing
+    diagnostic callback and before this observation's callback runs.
+    """
+
+    query: str
+    pid: int | None
+    returncode: int | None
+    popen_seconds: float | None
+    communicate_seconds: float | None
+    kill_seconds: float | None
+    drain_seconds: float | None
+    reap_seconds: float | None
+    close_seconds: float | None
+    diagnostic_seconds: float | None
+    total_seconds: float
+    reaped: bool
+    handles_closed: bool
+    error_type: str | None
+    cleanup_steps_failed: tuple[str, ...]
+
+
 def _query_process_census(
     argv: tuple[str, ...],
     *, diagnostic_callback: Callable[[CensusQueryDiagnostic], None] | None = None,
+    phase_callback: Callable[[CensusPhaseDiagnostic], None] | None = None,
 ) -> bytes:
     """Return one complete, successful fixed ps query, with a two-second cap.
 
@@ -117,6 +144,23 @@ def _query_process_census(
     failure: BaseException | None = None
     cleanup_errors: list[str] = []
     handles_closed = True
+    durations = dict.fromkeys((
+        "popen_seconds", "communicate_seconds", "kill_seconds", "drain_seconds",
+        "reap_seconds", "close_seconds", "diagnostic_seconds",
+    ))
+
+    @contextmanager
+    def phase(name):
+        # Default-off adds no phase clock reads. Observers never run here:
+        # even a failing observation sink is deferred until handles close.
+        if phase_callback is None:
+            yield
+            return
+        before = time.monotonic()
+        try:
+            yield
+        finally:
+            durations[name] = time.monotonic() - before
 
     def partial(error: BaseException) -> None:
         nonlocal stdout, stderr
@@ -127,11 +171,13 @@ def _query_process_census(
                 stderr = error.stderr
 
     try:
-        proc = subprocess.Popen(
-            list(argv), stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-        stdout, stderr = proc.communicate(timeout=2.0)
+        with phase("popen_seconds"):
+            proc = subprocess.Popen(
+                list(argv), stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+        with phase("communicate_seconds"):
+            stdout, stderr = proc.communicate(timeout=2.0)
         complete = True
         if proc.returncode != 0:
             raise subprocess.CalledProcessError(
@@ -145,46 +191,68 @@ def _query_process_census(
             if proc.returncode is None:
                 deadline = time.monotonic() + 1.0
                 try:
-                    proc.kill()  # Popen owns this PID; never signal the caller's group.
+                    with phase("kill_seconds"):
+                        proc.kill()  # Popen owns this PID; never signal the caller's group.
                 except BaseException as error:
                     cleanup_errors.append("kill: " + repr(error))
                 try:
-                    stdout, stderr = proc.communicate(timeout=max(0.0, deadline - time.monotonic()))
+                    with phase("drain_seconds"):
+                        stdout, stderr = proc.communicate(timeout=max(0.0, deadline - time.monotonic()))
                 except BaseException as error:
                     partial(error)
                     cleanup_errors.append("drain/reap: " + repr(error))
                 if proc.returncode is None:
                     try:
-                        proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+                        with phase("reap_seconds"):
+                            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
                     except BaseException as error:
                         cleanup_errors.append("reap: " + repr(error))
-            for name in ("stdin", "stdout", "stderr"):
-                stream = getattr(proc, name)
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except BaseException as error:
-                        handles_closed = False
-                        cleanup_errors.append(name + ".close: " + repr(error))
-                        if failure is None:
-                            failure = error
+            with phase("close_seconds"):
+                for name in ("stdin", "stdout", "stderr"):
+                    stream = getattr(proc, name)
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except BaseException as error:
+                            handles_closed = False
+                            cleanup_errors.append(name + ".close: " + repr(error))
+                            if failure is None:
+                                failure = error
         if diagnostic_callback is not None:
             try:
-                diagnostic_callback(CensusQueryDiagnostic(
-                    pid=proc.pid if proc is not None else None,
-                    elapsed_seconds=time.monotonic() - started,
-                    returncode=proc.returncode if proc is not None else None,
-                    stdout=stdout, stderr=stderr, output_complete=complete,
-                    reaped=proc is not None and proc.returncode is not None,
-                    handles_closed=handles_closed,
-                    error=repr(failure) if failure is not None else None,
-                    cleanup_errors=tuple(cleanup_errors),
-                ))
+                with phase("diagnostic_seconds"):
+                    diagnostic_callback(CensusQueryDiagnostic(
+                        pid=proc.pid if proc is not None else None,
+                        elapsed_seconds=time.monotonic() - started,
+                        returncode=proc.returncode if proc is not None else None,
+                        stdout=stdout, stderr=stderr, output_complete=complete,
+                        reaped=proc is not None and proc.returncode is not None,
+                        handles_closed=handles_closed,
+                        error=repr(failure) if failure is not None else None,
+                        cleanup_errors=tuple(cleanup_errors),
+                    ))
             except BaseException as error:
                 if failure is None:
                     failure = error
                 else:
                     failure.add_note("census diagnostic callback failed: " + repr(error))
+        if phase_callback is not None:
+            try:
+                phase_callback(CensusPhaseDiagnostic(
+                    query="numeric" if argv == PROCESS_CENSUS_ARGV else "full",
+                    pid=proc.pid if proc is not None else None,
+                    returncode=proc.returncode if proc is not None else None,
+                    **durations, total_seconds=time.monotonic() - started,
+                    reaped=proc is not None and proc.returncode is not None,
+                    handles_closed=handles_closed,
+                    error_type=type(failure).__name__ if failure is not None else None,
+                    cleanup_steps_failed=tuple(detail.split(":", 1)[0] for detail in cleanup_errors),
+                ))
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+                else:
+                    failure.add_note("census phase diagnostic callback failed: " + type(error).__name__)
         if failure is not None:
             for detail in cleanup_errors:
                 failure.add_note("census cleanup failed: " + detail)
@@ -194,9 +262,11 @@ def _query_process_census(
 
 def query_process_census(
     *, diagnostic_callback: Callable[[CensusQueryDiagnostic], None] | None = None,
+    phase_callback: Callable[[CensusPhaseDiagnostic], None] | None = None,
 ) -> bytes:
-    """Return the unchanged fixed numeric query and its optional diagnostics."""
-    return _query_process_census(PROCESS_CENSUS_ARGV, diagnostic_callback=diagnostic_callback)
+    """Return the fixed numeric query; optional phase metadata follows cleanup."""
+    return _query_process_census(PROCESS_CENSUS_ARGV, diagnostic_callback=diagnostic_callback,
+                                 phase_callback=phase_callback)
 
 
 @dataclass(frozen=True)
@@ -223,6 +293,7 @@ class FullCensusQueryDiagnostic:
 
 def query_full_process_census(
     *, diagnostic_callback: Callable[[FullCensusQueryDiagnostic], None] | None = None,
+    phase_callback: Callable[[CensusPhaseDiagnostic], None] | None = None,
 ) -> bytes:
     """Run the exact old full query for per-poll argument/path discovery.
 
@@ -233,6 +304,8 @@ def query_full_process_census(
     only counts/hashes and lifecycle metadata, including on partial failure.
     Original exceptions are preserved; their output attributes must not be logged.
     This entry point does not adopt a different observer or change the numeric API.
+    Optional phase metadata is default-off and emitted after cleanup and the
+    existing diagnostic callback; its total excludes the phase callback itself.
     """
     def completed(record: CensusQueryDiagnostic) -> None:
         rows = record.stdout.splitlines()
@@ -287,7 +360,8 @@ def query_full_process_census(
         if row_failure is not None:
             raise row_failure
 
-    return _query_process_census(FULL_PROCESS_CENSUS_ARGV, diagnostic_callback=completed)
+    return _query_process_census(FULL_PROCESS_CENSUS_ARGV, diagnostic_callback=completed,
+                                 phase_callback=phase_callback)
 
 
 def _descendant_count(pid: int) -> int:
