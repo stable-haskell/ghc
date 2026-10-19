@@ -173,7 +173,11 @@ outerParserParity = do
             , ("a0", JNum 3), ("a\\b", JNum 4), ("a\\u0001", JNum 5)
             , ("a😀", JNum 6)
             ])
+        , renderCanonical (JObj [("\xE000", JNum 0), ("\x10000", JNum 1)])
+        , "{\"\x10000\":0,\"\xE000\":1}"
         , renderCanonical (JObj [("a\\b", JNum 0), ("a\\b", JNum 1)])
+        , "\"😀\"x"
+        , "\"\\u0000\"x"
         , "{\"a\":[],\"b\":{\"x\":false}}"
         , "[[],{},\"λ😀\"]"
         , "{\"a\":1,\"a\":2}"
