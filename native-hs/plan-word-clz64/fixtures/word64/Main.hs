@@ -6,8 +6,8 @@
 module Main (main) where
 
 import Data.Bits (shiftL)
-import GHC.Exts (W#, Word#, Word64#, clz64#)
-import GHC.Word (Word64 (W64#))
+import GHC.Exts (Word#, Word64#, clz64#)
+import GHC.Word (Word (W#), Word64 (W64#))
 
 {-# NOINLINE rawClz64 #-}
 rawClz64 :: Word64# -> Word#
