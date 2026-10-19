@@ -31,25 +31,30 @@ is NOT acceptance):
       and the preserved program still runs.
 
 Admission (mirrors the `native-*-pipeline-check` Makefile guard):
-every leg requires `GHC_JVM_NATIVE_PLAN_LEASED=1` plus a non-empty
-native install env (`GHC_JVM_DEMO_CMD` and
-`GHC_JVM_TEST_COMPILER_PROFILE`); otherwise the leg SKIPS LOUDLY.
+every leg requires `GHC_JVM_NATIVE_PLAN_LEASED=1` plus the installed
+native CLI (`GHC_JVM_DEMO_CMD`) and the caller-bound compiler profile
+(`GHC_JVM_TEST_COMPILER_PROFILE`); otherwise the leg SKIPS LOUDLY.
 All Haskell sources are generated at runtime in owned tmp dirs
 OUTSIDE the checkout (no fixture files).
 
-Infrastructure: children go through scripts/procgroup.py (a timeout
-ends the whole process group; the direct child is reaped or the run
-raises). EVERY `java -jar` run is prefixed with a deny-default
-sandbox-exec profile built by scripts/jvm_sandbox.py `profile()`
-(the copied program FILE plus the observed JDK readable; the
-leg-owned TMPDIR writable; the child env with owned HOME + TMPDIR
-unchanged), so leak assertions inspect the owned dirs AFTER child
-exit. Child environments go through scripts/agent_env.py
-sanitize_env (no HELLO_* vars, no manual classpath, dev-tree
-GHC_JVM_* overrides stripped) plus owned TMPDIR/HOME scoping.
-Bounded timeouts everywhere. Each leg gets an exact log dir
-(argv/cwd/stdout/stderr/rc). No network. No historical /tmp
-artifacts at runtime: every leg uses fresh mkdtemp dirs.
+Infrastructure: this file defines NO child-running helpers of its own.
+Every compiler child goes through the frozen
+`test_native_fp_negate_pipeline._run_compiler` boundary with the
+caller-bound profile from `_compiler_profile` and the frozen 300s
+compile bound, so the profile confines the compiler and its
+descendants; every copied-jar run goes through
+`demo.sandboxed_argv` (deny-default profile per jar) plus the shared
+`_limited` cpu60 shell plus `demo.run_child` (frozen run bound). The
+java under test comes ONLY from the install's own record
+`cli.parent.parent/libexec/ghc-jvm/jdk-home.txt` (absolute, resolved,
+executable, JAVA_VERSION 25 observed from the binary itself); ambient
+discovery is never consulted. Child envs come from `demo.clean_env`
+(owned TMPDIR/HOME, no HELLO_*/CLASSPATH/JAVA_TOOL_OPTIONS,
+GHCRTS absent). Each leg records files/commands/cpu/capture in
+inputs.json and copies ONLY the built jar to an unrelated dir with
+hash equality. Focused refusal/route/inputs/env controls assert the
+gates above and refuse before any child runs. No network. No
+historical /tmp artifacts at runtime: every leg uses fresh owned dirs.
 
 Status: UNRUN in this shell (owed to the admitted heavy window owned
 by Root); queued selectors are listed in the commit message trailer
@@ -57,25 +62,30 @@ context and the delegation report.
 """
 from __future__ import annotations
 
+import ast
+import importlib.util
+import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
-import procgroup  # noqa: E402 -- scripts/procgroup.py: timeout ends the group
-from agent_env import sanitize_env  # noqa: E402 -- scripts/agent_env.py
-
-NATIVE_CMD = os.environ.get("GHC_JVM_DEMO_CMD") or shutil.which("jvm-unknown-java25-ghc")
-
-COMPILE_TIMEOUT = 1800
-RUN_TIMEOUT = 120
-PROBE_TIMEOUT = 60
+SPEC = importlib.util.spec_from_file_location("generic_helpers_for_cli_basics",
+    ROOT / "tests/e2e/test_native_fp_negate_pipeline.py")
+assert SPEC is not None and SPEC.loader is not None
+common = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = common
+SPEC.loader.exec_module(common)
+demo, plan_mvp = common.demo, common.plan_mvp
+PINNED_GHC, PINNED_GHC_SHA256 = common.PINNED_GHC, common.PINNED_GHC_SHA256
+_limited = common._limited
+_file_binding, _assert_file_bindings = common._file_binding, common._assert_file_bindings
+_sha = common._sha
 
 # Generated (runtime-written) Haskell sources; run output is exact bytes.
 HELLO_SRC = (
@@ -119,244 +129,200 @@ LOCAL_OUT = b"Hello Local!\n"
 
 BAD_SRC = "module Main where\nmain = \n"
 
-_LOG_ROOT: Path | None = None
+NATIVE_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\x7fELF")
 
 
-def log_root() -> Path:
-    """Session log root (created lazily; printed once)."""
-    global _LOG_ROOT
-    if _LOG_ROOT is None:
-        _LOG_ROOT = Path(tempfile.mkdtemp(prefix="native-cli-basics-"))
-        print(f"[native-cli-basics] LOG_ROOT={_LOG_ROOT}", flush=True)
-    return _LOG_ROOT
+def _assert_native_cli(test: unittest.TestCase, command: str, logdir: Path) -> Path:
+    """Gate the installed CLI BEFORE any child runs: absolute, resolved,
+    executable, native magic; provenance goes to the case log.
 
-
-def case_log(test: unittest.TestCase) -> Path:
-    """Fresh per-leg log dir; its path is printed and asserted with."""
-    base = log_root() / f"{type(test).__name__}.{test._testMethodName}"
-    path, n = base, 0
-    while path.exists():
-        n += 1
-        path = base.parent / f"{base.name}-{n}"
-    path.mkdir(parents=True)
-    print(f"[native-cli-basics] case log: {path}", flush=True)
-    return path
-
-
-def write_run_log(logdir: Path, name: str, *, argv: list[str],
-                  cwd: Path, returncode: object, stdout: bytes,
-                  stderr: bytes,
-                  env: dict[str, str] | None = None) -> None:
-    """Write the FULL record of one child run: argv/cwd/stdout/stderr/rc."""
-    logdir.mkdir(parents=True, exist_ok=True)
-    (logdir / f"{name}.command.txt").write_text(
-        " ".join(argv) + f"\nreturncode: {returncode}\n"
-        f"cwd: {cwd}\nstdout_bytes: {len(stdout)}\n"
-        f"stderr_bytes: {len(stderr)}\n", encoding="utf-8")
-    (logdir / f"{name}.stdout.bin").write_bytes(stdout)
-    (logdir / f"{name}.stderr.bin").write_bytes(stderr)
-    if env is not None:
-        (logdir / f"{name}.env-keys.txt").write_text(
-            "\n".join(sorted(env)) + "\n", encoding="utf-8")
-
-
-def need_native_cmd(test: unittest.TestCase) -> str:
-    """The native-installed compiler command, or a LOUD skip (NOT acceptance).
-
-    Mirrors the `native-*-pipeline-check` Makefile guard: admitted only
-    when GHC_JVM_NATIVE_PLAN_LEASED=1 with non-empty GHC_JVM_DEMO_CMD
-    and GHC_JVM_TEST_COMPILER_PROFILE.
+    A Python/shell script or JVM classfile wrapper has the wrong first
+    four bytes and is refused here, so no child ever executes it.
     """
-    leased = os.environ.get("GHC_JVM_NATIVE_PLAN_LEASED") == "1"
-    profile = os.environ.get("GHC_JVM_TEST_COMPILER_PROFILE")
-    if not leased or not NATIVE_CMD or not profile:
-        msg = ("SKIP (NOT ACCEPTANCE): native-installed CLI basics require "
-               "the admitted controller (GHC_JVM_NATIVE_PLAN_LEASED=1 plus "
-               "non-empty GHC_JVM_DEMO_CMD and "
-               "GHC_JVM_TEST_COMPILER_PROFILE); owed to the Root heavy window")
-        print(f"[native-cli-basics] {msg}", flush=True)
-        test.skipTest(msg)
-    assert NATIVE_CMD is not None
-    return NATIVE_CMD
+    test.assertTrue(command and Path(command).is_absolute(),
+                    f"installed native CLI path must be absolute, got {command!r}")
+    cli = Path(command).resolve(strict=True)
+    test.assertTrue(cli.is_file() and os.access(cli, os.X_OK),
+                    f"installed native CLI must be an executable file: {cli}")
+    with cli.open("rb") as stream:
+        magic = stream.read(4)
+    test.assertIn(magic, NATIVE_MAGICS,
+                  f"installed command must be a native executable, "
+                  f"got magic {magic.hex()}: {cli}")
+    (logdir / "cli.provenance.txt").write_text(
+        f"command={command}\nresolved={cli}\nmagic={magic.hex()}\n"
+        f"executable=True\n", encoding="utf-8")
+    return cli
 
 
-def clean_env(*, tmpdir: Path, homedir: Path) -> dict[str, str]:
-    """Minimal child env: sanitized, owned TMPDIR/HOME, no dev overrides."""
-    env = sanitize_env()
-    for var in ("GHC_JVM_HOME", "GHC_JVM_SRC", "GHC_JVM_PROFILE"):
-        env.pop(var, None)
-    # Self-contained install discovery: the install records its own
-    # validator path and JDK, and the shared driver falls back to those
-    # records when the env vars are absent. Popping them here PROVES
-    # that fallback instead of masking it with ambient discovery.
-    env.pop("PYTHONPATH", None)
-    env.pop("JAVA_HOME", None)
-    env["TMPDIR"] = str(tmpdir)
-    env["HOME"] = str(homedir)
-    env["XDG_CONFIG_HOME"] = str(homedir / ".config")
-    env["XDG_CACHE_HOME"] = str(homedir / ".cache")
-    for key in env:
-        assert not key.upper().startswith("HELLO"), f"HELLO_* leaked: {key}"
-        assert key not in ("CLASSPATH", "JAVA_TOOL_OPTIONS",
-                           "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"), key
+def need_native_cmd(test: unittest.TestCase, logdir: Path) -> Path:
+    """The leased native-installed compiler command, or a LOUD skip (NOT
+    acceptance). The lease comes first; the native gate (absolute,
+    resolved, executable, magic, provenance) follows, still before any
+    child runs.
+    """
+    command = plan_mvp.need_leased(test)
+    return _assert_native_cli(test, command, logdir)
+
+
+def _resolve_installed_java(test: unittest.TestCase, cli: Path,
+                            logdir: Path, env: dict[str, str]
+                            ) -> tuple[Path, Path, Path, Path]:
+    """The installed java ONLY from the install's own jdk-home.txt record.
+
+    The record must exist under cli.parent.parent/libexec/ghc-jvm, hold
+    an absolute path, and resolve to an executable java; the JDK home is
+    observed from that binary itself and must report JAVA_VERSION 25.
+    Ambient JAVA_HOME/PATH discovery is never consulted. The java probe
+    is the first child in every leg: all refusals precede it.
+    """
+    jdk_record = cli.parent.parent / "libexec/ghc-jvm/jdk-home.txt"
+    test.assertTrue(jdk_record.is_file(),
+                    f"installed JDK resource record is missing: {jdk_record}")
+    recorded = Path(jdk_record.read_text(encoding="utf-8").strip())
+    test.assertTrue(recorded.is_absolute(),
+                    f"installed JDK record must be absolute: {recorded!r}")
+    java = (recorded / "bin/java").resolve(strict=True)
+    test.assertTrue(java.is_file() and os.access(java, os.X_OK),
+                    f"installed java is not executable: {java}")
+    jdk = demo.cached_jdk_home(str(java), logdir, env)
+    test.assertIsNotNone(jdk, f"cannot observe java.home for {java}\nlog: {logdir}")
+    assert jdk is not None
+    release = jdk / "release"
+    test.assertTrue(release.is_file(), f"JDK release file missing: {release}")
+    test.assertRegex(release.read_text(encoding="utf-8"),
+                     r'(?m)^JAVA_VERSION="25(?:\.|\")')
+    return java, jdk, jdk_record, release
+
+
+def _sealed_env(test: unittest.TestCase, tmpdir: Path, homedir: Path) -> dict[str, str]:
+    """Owned child env with no auth/env leaks: sanitized, owned
+    TMPDIR/HOME, GHCRTS absent (the maintained clean_env already refuses
+    HELLO_*/CLASSPATH/JAVA_TOOL_OPTIONS inside).
+    """
+    env = demo.clean_env(tmpdir=tmpdir, homedir=homedir)
+    env.pop("GHCRTS", None)
+    test.assertNotIn("GHCRTS", env)
     return env
 
 
-def is_java_jar_run(argv: list[str]) -> bool:
-    """True when argv is a generated-program run: `java -jar ...`."""
-    return (len(argv) >= 1 and os.path.basename(argv[0]) == "java"
-            and "-jar" in argv)
+@dataclass
+class _Prologue:
+    logdir: Path
+    cli: Path
+    java: Path
+    jdk: Path
+    jdk_record: Path
+    jdk_release: Path
+    profile: Path
+    env: dict[str, str]
+    tmp: Path
+    home: Path
 
 
-_JDK_CACHE: dict[str, Path | None] = {}
-
-
-def cached_jdk_home(java: str, logdir: Path,
-                    env: dict[str, str]) -> Path | None:
-    """The JDK's home, observed once per java binary."""
-    if java not in _JDK_CACHE:
-        _JDK_CACHE[java] = jdk_home_of(java, logdir, env)
-    return _JDK_CACHE[java]
-
-
-def sandboxed_argv(test: unittest.TestCase, logdir: Path, name: str,
-                   argv: list[str], cwd: Path,
-                   env: dict[str, str]) -> list[str]:
-    """Prefix a `java -jar` run with its deny-profile sandbox wrapper."""
-    import jvm_sandbox  # noqa: E402 -- scripts/jvm_sandbox.py, sandbox branch only
-    java = argv[0]
-    if not os.path.isabs(java):
-        found = shutil.which(java)
-        test.assertIsNotNone(found, f"{name}: cannot resolve {java!r} on "
-                                    f"PATH for the profile exec rule\n"
-                                    f"log: {logdir}")
-        assert found is not None
-        java = found
-    jdk = cached_jdk_home(argv[0], logdir, env)
-    test.assertIsNotNone(jdk, f"{name}: cannot observe java.home for "
-                              f"{argv[0]}\nlog: {logdir}")
-    assert jdk is not None
-    jar_at = argv.index("-jar")
-    if jar_at + 1 >= len(argv):
-        test.fail(f"{name}: `-jar` without a jar in {argv}\nlog: {logdir}")
-    jar = Path(argv[jar_at + 1])
-    if not jar.is_absolute():
-        jar = cwd / jar
-    text = jvm_sandbox.profile(work=Path(env["TMPDIR"]).resolve(),
-                               executable=Path(java).resolve(),
-                               readable=[jar.resolve()], jdk=jdk,
-                               literals=(cwd.resolve(),))
-    profile_path = logdir / f"{name}.sb"
-    profile_path.write_text(text, encoding="utf-8")
-    (logdir / f"{name}.sandboxed.txt").write_text(
-        f"jar={jar}\n"
-        f"jdk={jdk}\n"
-        f"work={env['TMPDIR']}\n"
-        f"owned-home={env['HOME']}\n"
-        f"cwd-literal={cwd.resolve()}\n"
-        f"profile={profile_path}\n",
-        encoding="utf-8")
-    return [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile_path), *argv]
-
-
-def run_child(test: unittest.TestCase, logdir: Path, name: str,
-              argv: list[str], cwd: Path, timeout: int,
-              env: dict[str, str]) -> subprocess.CompletedProcess:
-    """One owned, reaped, logged child run (procgroup: timeout kills the group).
-
-    `java -jar ...` runs (generated programs) are prefixed with a
-    deny-default sandbox-exec profile (see `sandboxed_argv`); every
-    other child (native-cmd compiles, java probes) runs on bare
-    procgroup. The run log records the effective argv.
+def _prologue(test: unittest.TestCase, tag: str) -> _Prologue:
+    """Admitted-controller setup shared by every leg, in refusal order:
+    case log, lease + native-CLI gate, caller-bound compiler profile,
+    pinned-GHC provenance (file check only, no execution), owned
+    tmp/home + sealed env, installed-java record + probe. The probe is
+    the first child; every refusal above precedes it.
     """
-    exec_argv = argv
-    if is_java_jar_run(argv):
-        exec_argv = sandboxed_argv(test, logdir, name, argv, cwd, env)
-    try:
-        proc = procgroup.run(exec_argv, timeout=timeout, cwd=str(cwd),
-                             env=env, text=False, capture_output=True)
-    except subprocess.TimeoutExpired as exc:
-        out = exc.output if isinstance(exc.output, bytes) else b""
-        err = exc.stderr if isinstance(exc.stderr, bytes) else b""
-        write_run_log(logdir, name, argv=exec_argv, cwd=cwd,
-                      returncode="TIMEOUT", stdout=out, stderr=err, env=env)
-        test.fail(f"{name}: timed out after {timeout}s (group killed)\n"
-                  f"log: {logdir}")
-        raise AssertionError("unreachable")
-    assert isinstance(proc.stdout, bytes) and isinstance(proc.stderr, bytes)
-    write_run_log(logdir, name, argv=exec_argv, cwd=cwd,
-                  returncode=proc.returncode, stdout=proc.stdout,
-                  stderr=proc.stderr, env=env)
-    return proc
+    logdir = demo.case_log(test)
+    cli = need_native_cmd(test, logdir)
+    profile = common._compiler_profile(test)
+    test.assertTrue(PINNED_GHC.is_file(), f"pinned native GHC is absent: {PINNED_GHC}")
+    test.assertEqual(_sha(PINNED_GHC.read_bytes()), PINNED_GHC_SHA256,
+                     "pinned native GHC changed")
+    tmp = demo.fresh_work(test, f"native-cli-{tag}-tmp-")
+    home = demo.fresh_work(test, f"native-cli-{tag}-home-")
+    env = _sealed_env(test, tmp, home)
+    java, jdk, jdk_record, jdk_release = _resolve_installed_java(test, cli, logdir, env)
+    return _Prologue(logdir=logdir, cli=cli, java=java, jdk=jdk,
+                     jdk_record=jdk_record, jdk_release=jdk_release,
+                     profile=profile, env=env, tmp=tmp, home=home)
 
 
-def retain_build(logdir: Path, name: str, *paths: Path) -> None:
-    """Copy built programs/sources into the case log BEFORE any runtime step.
-
-    Work dirs are removed by cleanup even on failure; only the case log
-    (which has no cleanup) survives. Missing paths are recorded as
-    `<name>.retained-<base>.ABSENT` (never fatal: failure legs
-    legitimately produce no program).
+def _compile(test: unittest.TestCase, pro: _Prologue, label: str,
+             argv: list[str], cwd: Path):
+    """The ONLY compiler call site in this file: the frozen boundary with
+    the caller-bound profile and the frozen compile bound, so the
+    profile confines the compiler and its descendants.
     """
-    for src in paths:
-        if src.is_file():
-            shutil.copy(src, logdir / f"{name}.retained-{src.name}")
-        else:
-            (logdir / f"{name}.retained-{src.name}.ABSENT").write_text(
-                f"absent after {name}: {src}\n", encoding="utf-8")
+    return common._run_compiler(test, pro.logdir, label, argv, cwd,
+                                common.COMPILE_TIMEOUT, pro.env, pro.profile)
 
 
-def fresh_work(test: unittest.TestCase, prefix: str) -> Path:
-    """Fresh work dir OUTSIDE the checkout (asserted), removed on cleanup."""
-    work = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
-    test.addCleanup(shutil.rmtree, work, ignore_errors=True)
-    test.assertFalse(work == ROOT or ROOT in work.parents,
-                     f"work dir inside checkout: {work}")
-    test.assertFalse(work in ROOT.parents,
-                     f"checkout inside work dir: {work}")
-    return work
+def _run_jar(test: unittest.TestCase, pro: _Prologue, label: str,
+             argv: list[str], cwd: Path):
+    """The ONLY program-run call site in this file: deny-default jar
+    sandbox, cpu60 shell, frozen run bound.
+    """
+    sandboxed = demo.sandboxed_argv(test, pro.logdir, label, argv, cwd, pro.env)
+    return demo.run_child(test, pro.logdir, label, _limited(sandboxed),
+                          cwd, demo.RUN_TIMEOUT, pro.env)
 
 
-def resolve_java() -> str:
-    """The java under test: inherited JAVA_HOME's, else PATH's, else `java`."""
-    home = os.environ.get("JAVA_HOME")
-    if home:
-        cand = Path(home) / "bin" / "java"
-        if cand.is_file():
-            return str(cand)
-    return shutil.which("java") or "java"
+def _stable_files(pro: _Prologue) -> dict[str, Path]:
+    """Inputs-log files that never change mid-leg (mutable build outputs
+    are deliberately unbound: failure legs must not trip the binding).
+    """
+    return {
+        "test": Path(__file__),
+        "contract": Path(common.__file__),
+        "compiler_profile": pro.profile,
+        "native_cli": pro.cli,
+        "java": pro.java,
+        "jdk_record": pro.jdk_record,
+        "jdk_release": pro.jdk_release,
+    }
 
 
-def snapshot_tree(root: Path) -> set[str]:
-    """All entries under root, relative posix paths (owned-dir inspection)."""
-    if not root.is_dir():
-        return set()
-    return {p.relative_to(root).as_posix() for p in root.rglob("*")}
+def _record_inputs(test: unittest.TestCase, logdir: Path, *,
+                   files: dict[str, Path],
+                   commands: dict[str, list[str]]):
+    """Per-leg inputs log: file bindings (incl. JDK record + profile),
+    exact command argv (JDK + flags), cpu bound, capture mode, GHCRTS
+    absence. Returns bindings for the end-of-leg stability check.
+    """
+    bindings = {name: _file_binding(path) for name, path in files.items()}
+    (logdir / "inputs.json").write_text(json.dumps({
+        "files": bindings,
+        "commands": {name: [str(part) for part in argv]
+                     for name, argv in commands.items()},
+        "cpu_seconds": 60,
+        "GHCRTS": "absent",
+        "capture": "per-child stdout/stderr retained as "
+                   "<label>.stdout.bin/.stderr.bin with argv/cwd/rc "
+                   "in <label>.command.txt",
+        "sandbox": {
+            "compiler": "caller-bound profile via the frozen _run_compiler boundary",
+            "jar": "deny-default profile per copied jar via demo.sandboxed_argv",
+            "cpu": "ulimit -t 60 shell via the shared _limited wrapper",
+        },
+    }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    return bindings
 
 
-def without_jvm_admin(entries: set[str]) -> list[str]:
-    """Entries minus JVM-administrative residue (`hsperfdata_*`)."""
-    return sorted(p for p in entries
-                  if not p.split("/")[0].startswith("hsperfdata_"))
+def _place_only_jar(test: unittest.TestCase, pro: _Prologue, jar: Path, copied: Path) -> None:
+    """The built jar, and ONLY it, into a dir unrelated to the install:
+    copy plus hash equality plus single-entry check.
+    """
+    test.assertFalse(copied.is_relative_to(pro.cli.parent.parent),
+                     f"copy dir inside the install: {copied}")
+    shutil.copy2(jar, copied)
+    test.assertEqual(_sha(copied.read_bytes()), _sha(jar.read_bytes()),
+                     "copied jar bytes differ from the built jar")
+    test.assertEqual(list(copied.parent.iterdir()), [copied],
+                     "copy dir must hold ONLY the copied jar")
 
 
-def jdk_home_of(java: str, logdir: Path,
-                env: dict[str, str]) -> Path | None:
-    """The JDK's home, observed from the binary itself (never inherited)."""
-    import re  # stdlib, local to keep module import light
-    proc = procgroup.run([java, "-XshowSettings:properties", "-version"],
-                         capture_output=True, text=True,
-                         timeout=PROBE_TIMEOUT, env=env)
-    (logdir / "jdk-home.stdout.txt").write_text(proc.stdout or "",
-                                                encoding="utf-8")
-    (logdir / "jdk-home.stderr.txt").write_text(proc.stderr or "",
-                                                encoding="utf-8")
-    combined = (proc.stderr or "") + "\n" + (proc.stdout or "")
-    for line in combined.splitlines():
-        match = re.match(r"\s*java\.home\s*=\s*(.+?)\s*$", line)
-        if match:
-            return Path(match.group(1)).resolve()
-    return None
+def _copy_only_jar(test: unittest.TestCase, pro: _Prologue, jar: Path,
+                   tag: str) -> tuple[Path, Path]:
+    """Fresh unrelated dir holding ONLY a hash-equal copy of the jar."""
+    elsewhere = demo.fresh_work(test, f"native-cli-{tag}-run-")
+    copied = elsewhere / jar.name
+    _place_only_jar(test, pro, jar, copied)
+    return elsewhere, copied
 
 
 class NativeInstalledCliBasics(unittest.TestCase):
@@ -366,228 +332,456 @@ class NativeInstalledCliBasics(unittest.TestCase):
         """Fresh Main.hs outside checkout -> native-installed compile -> ONLY
         the program copied elsewhere -> clean-env run: exact 11B stdout,
         empty stderr, rc 0."""
-        cmd = need_native_cmd(self)
-        logdir = case_log(self)
-        work = fresh_work(self, "native-cli-hello-")
-        tmp = fresh_work(self, "native-cli-hello-tmp-")
-        home = fresh_work(self, "native-cli-hello-home-")
+        pro = _prologue(self, "hello")
+        logdir = pro.logdir
+        work = demo.fresh_work(self, "native-cli-hello-")
         (work / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
-        env = clean_env(tmpdir=tmp, homedir=home)
-        cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
-                        COMPILE_TIMEOUT, env)
-        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run": [str(pro.java), "-jar", str(work / "Main.jar")],
+        }
+        bindings = _record_inputs(self, logdir, files=_stable_files(pro),
+                                  commands=commands)
+        cpl = _compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0,
                          f"compile rc={cpl.returncode}\nlog: {logdir}")
         jar = work / "Main.jar"
         self.assertTrue(jar.is_file(), f"Main.jar missing after rc 0\nlog: {logdir}")
-        elsewhere = fresh_work(self, "native-cli-hello-run-")
-        shutil.copy(jar, elsewhere / "Main.jar")
-        run = run_child(self, logdir, "run",
-                        [resolve_java(), "-jar", "Main.jar"], elsewhere,
-                        RUN_TIMEOUT, clean_env(tmpdir=tmp, homedir=home))
+        elsewhere, copied = _copy_only_jar(self, pro, jar, "hello")
+        run = _run_jar(self, pro, "run", [str(pro.java), "-jar", str(copied)],
+                       elsewhere)
         self.assertEqual(run.returncode, 0, f"run rc={run.returncode}\nlog: {logdir}")
         self.assertEqual(run.stdout, HELLO_OUT, f"stdout={run.stdout!r}\nlog: {logdir}")
         self.assertEqual(len(run.stdout), 11)
         self.assertEqual(run.stderr, b"", f"stderr={run.stderr!r}\nlog: {logdir}")
+        _assert_file_bindings(self, bindings)
 
     def test_02_changed_greeting_rerun_output(self) -> None:
         """Changed-greeting recompile: the NEW program is RUN and its
         changed RUN OUTPUT bytes are asserted (not just artifact bytes)."""
-        cmd = need_native_cmd(self)
-        logdir = case_log(self)
-        work = fresh_work(self, "native-cli-re-")
-        tmp = fresh_work(self, "native-cli-re-tmp-")
-        home = fresh_work(self, "native-cli-re-home-")
+        pro = _prologue(self, "re")
+        logdir = pro.logdir
+        work = demo.fresh_work(self, "native-cli-re-")
         (work / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
-        env = clean_env(tmpdir=tmp, homedir=home)
-        java = resolve_java()
-        c1 = run_child(self, logdir, "compile-1", [cmd, "Main.hs"], work,
-                       COMPILE_TIMEOUT, env)
-        retain_build(logdir, "compile-1", work / "Main.hs", work / "Main.jar")
-        self.assertEqual(c1.returncode, 0)
+        elsewhere1 = demo.fresh_work(self, "native-cli-re-run1-")
+        elsewhere2 = demo.fresh_work(self, "native-cli-re-run2-")
+        copied1 = elsewhere1 / "Main.jar"
+        copied2 = elsewhere2 / "Main.jar"
+        commands = {
+            "compile-1": [str(pro.cli), "Main.hs"],
+            "run-1": [str(pro.java), "-jar", str(copied1)],
+            "compile-2": [str(pro.cli), "Main.hs"],
+            "run-2": [str(pro.java), "-jar", str(copied2)],
+        }
+        bindings = _record_inputs(self, logdir, files=_stable_files(pro),
+                                  commands=commands)
+        c1 = _compile(self, pro, "compile-1", commands["compile-1"], work)
+        demo.retain_build(logdir, "compile-1", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(c1.returncode, 0, f"compile-1 rc={c1.returncode}\nlog: {logdir}")
         jar1 = (work / "Main.jar").read_bytes()
-        run1 = run_child(self, logdir, "run-1", [java, "-jar", "Main.jar"],
-                         work, RUN_TIMEOUT, env)
+        _place_only_jar(self, pro, work / "Main.jar", copied1)
+        run1 = _run_jar(self, pro, "run-1", commands["run-1"], elsewhere1)
         self.assertEqual((run1.returncode, run1.stdout), (0, HELLO_OUT))
         (work / "Main.hs").write_text(
             HELLO_SRC.replace("Hello JVM!", CHANGED_GREETING), encoding="utf-8")
-        c2 = run_child(self, logdir, "compile-2", [cmd, "Main.hs"], work,
-                       COMPILE_TIMEOUT, env)
-        retain_build(logdir, "compile-2", work / "Main.hs", work / "Main.jar")
-        self.assertEqual(c2.returncode, 0)
+        c2 = _compile(self, pro, "compile-2", commands["compile-2"], work)
+        demo.retain_build(logdir, "compile-2", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(c2.returncode, 0, f"compile-2 rc={c2.returncode}\nlog: {logdir}")
         jar2 = (work / "Main.jar").read_bytes()
         self.assertNotEqual(jar1, jar2, "recompile did not change program bytes")
-        run2 = run_child(self, logdir, "run-2", [java, "-jar", "Main.jar"],
-                         work, RUN_TIMEOUT, env)
-        self.assertEqual(run2.returncode, 0)
+        _place_only_jar(self, pro, work / "Main.jar", copied2)
+        run2 = _run_jar(self, pro, "run-2", commands["run-2"], elsewhere2)
+        self.assertEqual(run2.returncode, 0, f"run-2 rc={run2.returncode}\nlog: {logdir}")
         self.assertEqual(run2.stdout, CHANGED_OUT,
                          f"changed run output={run2.stdout!r}\nlog: {logdir}")
         self.assertNotEqual(run1.stdout, run2.stdout,
                             "RUN OUTPUT did not change after recompile")
+        _assert_file_bindings(self, bindings)
 
     def test_03_program_args(self) -> None:
         """Generated args program: run with argv forwards args; exact output."""
-        cmd = need_native_cmd(self)
-        logdir = case_log(self)
-        work = fresh_work(self, "native-cli-args-")
-        tmp = fresh_work(self, "native-cli-args-tmp-")
-        home = fresh_work(self, "native-cli-args-home-")
+        pro = _prologue(self, "args")
+        logdir = pro.logdir
+        work = demo.fresh_work(self, "native-cli-args-")
         (work / "Main.hs").write_text(ARGS_SRC, encoding="utf-8")
-        env = clean_env(tmpdir=tmp, homedir=home)
-        cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
-                        COMPILE_TIMEOUT, env)
-        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run": [str(pro.java), "-jar", str(work / "Main.jar"), *ARGS_ARGV],
+        }
+        bindings = _record_inputs(self, logdir, files=_stable_files(pro),
+                                  commands=commands)
+        cpl = _compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
-        elsewhere = fresh_work(self, "native-cli-args-run-")
-        shutil.copy(work / "Main.jar", elsewhere / "Main.jar")
-        run = run_child(self, logdir, "run",
-                        [resolve_java(), "-jar", "Main.jar", *ARGS_ARGV],
-                        elsewhere, RUN_TIMEOUT, env)
+        elsewhere, copied = _copy_only_jar(self, pro, work / "Main.jar", "args")
+        run = _run_jar(self, pro, "run",
+                       [str(pro.java), "-jar", str(copied), *ARGS_ARGV],
+                       elsewhere)
         self.assertEqual(run.returncode, 0, f"rc={run.returncode}\nlog: {logdir}")
         self.assertEqual(run.stdout, ARGS_OUT,
                          f"stdout={run.stdout!r}\nlog: {logdir}")
         self.assertEqual(run.stderr, b"", f"stderr={run.stderr!r}\nlog: {logdir}")
+        _assert_file_bindings(self, bindings)
 
     def test_04_local_import(self) -> None:
         """Generated local-import sources: Main.hs + helper module in the
         same dir compile and run with exact output."""
-        cmd = need_native_cmd(self)
-        logdir = case_log(self)
-        work = fresh_work(self, "native-cli-local-")
-        tmp = fresh_work(self, "native-cli-local-tmp-")
-        home = fresh_work(self, "native-cli-local-home-")
+        pro = _prologue(self, "local")
+        logdir = pro.logdir
+        work = demo.fresh_work(self, "native-cli-local-")
         (work / "Main.hs").write_text(LOCAL_MAIN_SRC, encoding="utf-8")
         (work / "Greeting.hs").write_text(LOCAL_GREETING_SRC, encoding="utf-8")
-        env = clean_env(tmpdir=tmp, homedir=home)
-        cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
-                        COMPILE_TIMEOUT, env)
-        retain_build(logdir, "compile", work / "Main.hs",
-                     work / "Greeting.hs", work / "Main.jar")
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run": [str(pro.java), "-jar", str(work / "Main.jar")],
+        }
+        bindings = _record_inputs(self, logdir, files=_stable_files(pro),
+                                  commands=commands)
+        cpl = _compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs",
+                          work / "Greeting.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
-        elsewhere = fresh_work(self, "native-cli-local-run-")
-        shutil.copy(work / "Main.jar", elsewhere / "Main.jar")
-        run = run_child(self, logdir, "run",
-                        [resolve_java(), "-jar", "Main.jar"], elsewhere,
-                        RUN_TIMEOUT, env)
+        elsewhere, copied = _copy_only_jar(self, pro, work / "Main.jar", "local")
+        run = _run_jar(self, pro, "run", [str(pro.java), "-jar", str(copied)],
+                       elsewhere)
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, LOCAL_OUT, b""), f"log: {logdir}")
+        _assert_file_bindings(self, bindings)
 
     def test_05_output_flag_and_spaces(self) -> None:
         """`-o` with spaces in paths: compiles, and the spaced program runs
         with exact output."""
-        cmd = need_native_cmd(self)
-        logdir = case_log(self)
-        base = fresh_work(self, "native-cli space-")
+        pro = _prologue(self, "sp")
+        logdir = pro.logdir
+        base = demo.fresh_work(self, "native-cli space-")
         work = base / "my dir"
         work.mkdir()
-        tmp = fresh_work(self, "native-cli-sp-tmp-")
-        home = fresh_work(self, "native-cli-sp-home-")
         (work / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
-        env = clean_env(tmpdir=tmp, homedir=home)
-        cpl = run_child(self, logdir, "compile",
-                        [cmd, "-o", "spaced name.jar", "Main.hs"], work,
-                        COMPILE_TIMEOUT, env)
-        retain_build(logdir, "compile", work / "Main.hs",
-                     work / "spaced name.jar")
+        commands = {
+            "compile": [str(pro.cli), "-o", "spaced name.jar", "Main.hs"],
+            "run": [str(pro.java), "-jar", "spaced name.jar"],
+        }
+        bindings = _record_inputs(self, logdir, files=_stable_files(pro),
+                                  commands=commands)
+        cpl = _compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs",
+                          work / "spaced name.jar")
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
         jar = work / "spaced name.jar"
         self.assertTrue(jar.is_file(), f"spaced program missing\nlog: {logdir}")
-        elsewhere = fresh_work(self, "native-cli-sp-run-")
-        shutil.copy(jar, elsewhere / "spaced name.jar")
-        run = run_child(self, logdir, "run",
-                        [resolve_java(), "-jar", "spaced name.jar"],
-                        elsewhere, RUN_TIMEOUT, env)
+        elsewhere, copied = _copy_only_jar(self, pro, jar, "sp")
+        run = _run_jar(self, pro, "run", [str(pro.java), "-jar", str(copied)],
+                       elsewhere)
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, HELLO_OUT, b""), f"log: {logdir}")
+        _assert_file_bindings(self, bindings)
 
     def test_06_default_output_name(self) -> None:
         """Default output name: compiling `Main.hs` without `-o` produces
         `Main.jar`, which runs with exact output."""
-        cmd = need_native_cmd(self)
-        logdir = case_log(self)
-        work = fresh_work(self, "native-cli-default-")
-        tmp = fresh_work(self, "native-cli-default-tmp-")
-        home = fresh_work(self, "native-cli-default-home-")
+        pro = _prologue(self, "default")
+        logdir = pro.logdir
+        work = demo.fresh_work(self, "native-cli-default-")
         (work / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
-        env = clean_env(tmpdir=tmp, homedir=home)
-        cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
-                        COMPILE_TIMEOUT, env)
-        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run": [str(pro.java), "-jar", str(work / "Main.jar")],
+        }
+        bindings = _record_inputs(self, logdir, files=_stable_files(pro),
+                                  commands=commands)
+        cpl = _compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
         jar = work / "Main.jar"
         self.assertTrue(jar.is_file(),
                         f"default Main.jar missing after rc 0\nlog: {logdir}")
-        elsewhere = fresh_work(self, "native-cli-default-run-")
-        shutil.copy(jar, elsewhere / "Main.jar")
-        run = run_child(self, logdir, "run",
-                        [resolve_java(), "-jar", "Main.jar"], elsewhere,
-                        RUN_TIMEOUT, env)
+        elsewhere, copied = _copy_only_jar(self, pro, jar, "default")
+        run = _run_jar(self, pro, "run", [str(pro.java), "-jar", str(copied)],
+                       elsewhere)
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, HELLO_OUT, b""), f"log: {logdir}")
+        _assert_file_bindings(self, bindings)
 
     def test_07_failed_fresh_build_no_partials(self) -> None:
         """Failed fresh build (with `-o OUT`) leaves no OUT, no
         OUT.building, no `*.staging-*` assembler staging dir, no
         jar/building partials, and no owned-TMPDIR scratch."""
-        cmd = need_native_cmd(self)
-        logdir = case_log(self)
-        work = fresh_work(self, "native-cli-part-")
-        tmp = fresh_work(self, "native-cli-part-tmp-")
-        home = fresh_work(self, "native-cli-part-home-")
+        pro = _prologue(self, "part")
+        logdir = pro.logdir
+        work = demo.fresh_work(self, "native-cli-part-")
         (work / "Main.hs").write_text(BAD_SRC, encoding="utf-8")
-        tmp_before = snapshot_tree(tmp)
-        cpl = run_child(self, logdir, "compile",
-                        [cmd, "-o", "OUT.jar", "Main.hs"], work,
-                        COMPILE_TIMEOUT,
-                        clean_env(tmpdir=tmp, homedir=home))
-        retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
+        commands = {"compile": [str(pro.cli), "-o", "OUT.jar", "Main.hs"]}
+        bindings = _record_inputs(self, logdir, files=_stable_files(pro),
+                                  commands=commands)
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        cpl = _compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
         self.assertNotEqual(cpl.returncode, 0, "bad source must fail")
         self.assertFalse((work / "OUT.jar").exists(),
                          f"failed build left OUT\nlog: {logdir}")
         self.assertFalse((work / "OUT.jar.building").exists(),
                          f"failed build left OUT.building\nlog: {logdir}")
-        leftovers = sorted(p for p in snapshot_tree(work)
+        leftovers = sorted(p for p in demo.snapshot_tree(work)
                            if p.endswith(".jar") or p.endswith(".building")
                            or ".staging-" in p
                            or "scratch" in p.lower() or p.startswith("tmp"))
         (logdir / "work-listing.txt").write_text(
-            "\n".join(sorted(snapshot_tree(work))) + "\n", encoding="utf-8")
+            "\n".join(sorted(demo.snapshot_tree(work))) + "\n", encoding="utf-8")
         self.assertEqual(leftovers, [],
                          f"failed build left partials: {leftovers}\nlog: {logdir}")
-        tmp_after = snapshot_tree(tmp)
-        tmp_new = without_jvm_admin(tmp_after - tmp_before)
+        tmp_after = demo.snapshot_tree(pro.tmp)
+        tmp_new = demo.without_jvm_admin(tmp_after - tmp_before)
         self.assertEqual(tmp_new, [],
                          f"failed build left owned-TMPDIR scratch: "
                          f"{tmp_new}\nlog: {logdir}")
+        _assert_file_bindings(self, bindings)
 
     def test_08_failed_rebuild_preserves_artifact(self) -> None:
         """Failed rebuild preserves the previous successful artifact bytes,
         and the preserved program still runs."""
-        cmd = need_native_cmd(self)
-        logdir = case_log(self)
-        work = fresh_work(self, "native-cli-neg-")
-        tmp = fresh_work(self, "native-cli-neg-tmp-")
-        home = fresh_work(self, "native-cli-neg-home-")
+        pro = _prologue(self, "neg")
+        logdir = pro.logdir
+        work = demo.fresh_work(self, "native-cli-neg-")
         (work / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
-        env = clean_env(tmpdir=tmp, homedir=home)
-        ok = run_child(self, logdir, "compile-ok", [cmd, "Main.hs"], work,
-                       COMPILE_TIMEOUT, env)
-        retain_build(logdir, "compile-ok", work / "Main.hs", work / "Main.jar")
-        self.assertEqual(ok.returncode, 0)
+        elsewhere = demo.fresh_work(self, "native-cli-neg-run-")
+        copied = elsewhere / "Main.jar"
+        commands = {
+            "compile-ok": [str(pro.cli), "Main.hs"],
+            "compile-bad": [str(pro.cli), "Main.hs"],
+            "run-preserved": [str(pro.java), "-jar", str(copied)],
+        }
+        bindings = _record_inputs(self, logdir, files=_stable_files(pro),
+                                  commands=commands)
+        ok = _compile(self, pro, "compile-ok", commands["compile-ok"], work)
+        demo.retain_build(logdir, "compile-ok", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(ok.returncode, 0, f"compile-ok rc={ok.returncode}\nlog: {logdir}")
         good = (work / "Main.jar").read_bytes()
+        _place_only_jar(self, pro, work / "Main.jar", copied)
         (work / "Main.hs").write_text(BAD_SRC, encoding="utf-8")
-        bad = run_child(self, logdir, "compile-bad", [cmd, "Main.hs"],
-                        work, COMPILE_TIMEOUT, env)
-        retain_build(logdir, "compile-bad", work / "Main.hs", work / "Main.jar")
-        self.assertNotEqual(bad.returncode, 0)
+        bad = _compile(self, pro, "compile-bad", commands["compile-bad"], work)
+        demo.retain_build(logdir, "compile-bad", work / "Main.hs", work / "Main.jar")
+        self.assertNotEqual(bad.returncode, 0, "bad source must fail")
         self.assertEqual((work / "Main.jar").read_bytes(), good,
                          "failed rebuild clobbered the previous artifact\n"
                          f"log: {logdir}")
-        run = run_child(self, logdir, "run-preserved",
-                        [resolve_java(), "-jar", "Main.jar"], work,
-                        RUN_TIMEOUT, env)
+        run = _run_jar(self, pro, "run-preserved", commands["run-preserved"],
+                       elsewhere)
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, HELLO_OUT, b""), f"log: {logdir}")
+        _assert_file_bindings(self, bindings)
+
+
+class NativeVsWrapperRefusal(unittest.TestCase):
+    """A non-native compiler command is refused before any child runs.
+
+    Pure file-system checks only: no lease, no compiler, no java, no
+    sandbox. Python/shell scripts and JVM classfiles carry the wrong
+    first four bytes; only Mach-O/ELF magics pass and are recorded.
+    """
+
+    def _scratch(self) -> Path:
+        tmp = Path(tempfile.mkdtemp(prefix="native-cli-refusal-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        return tmp
+
+    @staticmethod
+    def _write(tmp: Path, name: str, data: bytes) -> Path:
+        path = tmp / name
+        path.write_bytes(data)
+        path.chmod(0o755)
+        return path
+
+    def test_script_and_class_wrappers_refused_before_children(self) -> None:
+        tmp = self._scratch()
+        logdir = tmp / "log"
+        logdir.mkdir()
+        wrappers = {
+            "python": b"#!/usr/bin/env python3\nprint('not native')\n",
+            "shell": b"#!/bin/sh\necho not native\n",
+            "java-class": b"\xca\xfe\xba\xbe" + b"\x00" * 64,
+        }
+        with mock.patch.object(demo, "run_child") as child, \
+             mock.patch.object(demo, "sandboxed_argv") as sandboxed, \
+             mock.patch.object(demo, "cached_jdk_home") as probe:
+            for name, data in wrappers.items():
+                with self.subTest(wrapper=name):
+                    wrapper = self._write(tmp, f"fake-cli-{name}", data)
+                    with self.assertRaises(AssertionError):
+                        _assert_native_cli(self, str(wrapper), logdir)
+            child.assert_not_called()
+            sandboxed.assert_not_called()
+            probe.assert_not_called()
+        self.assertFalse((logdir / "cli.provenance.txt").exists(),
+                         "refused wrapper must leave no provenance record")
+
+    def test_native_magics_accepted_and_recorded(self) -> None:
+        for magic in NATIVE_MAGICS:
+            with self.subTest(magic=magic.hex()):
+                tmp = self._scratch()
+                logdir = tmp / "log"
+                logdir.mkdir()
+                cli = self._write(tmp, "fake-cli", magic + b"\x00" * 64)
+                resolved = _assert_native_cli(self, str(cli), logdir)
+                self.assertEqual(resolved, cli.resolve(strict=True))
+                record = logdir / "cli.provenance.txt"
+                self.assertTrue(record.is_file())
+                text = record.read_text(encoding="utf-8")
+                self.assertIn(magic.hex(), text)
+                self.assertIn(str(resolved), text)
+
+    def test_wrapper_cli_refused_before_jdk_probe_in_prologue(self) -> None:
+        tmp = self._scratch()
+        wrapper = self._write(tmp, "fake-ghc",
+                              b"#!/usr/bin/env python3\nprint('wrapped')\n")
+        profile = tmp / "profile.sb"
+        profile.write_text("deny\n", encoding="utf-8")
+        env = {"GHC_JVM_NATIVE_PLAN_LEASED": "1",
+               "GHC_JVM_TEST_COMPILER_PROFILE": str(profile)}
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(demo, "DEMO_CMD", str(wrapper)), \
+             mock.patch.object(demo, "cached_jdk_home") as probe, \
+             mock.patch.object(common, "_run_compiler") as compiler, \
+             mock.patch.object(demo, "run_child") as child:
+            with self.assertRaises(AssertionError):
+                _prologue(self, "refusal-probe")
+            probe.assert_not_called()
+            compiler.assert_not_called()
+            child.assert_not_called()
+
+
+class CompilerRouteControls(unittest.TestCase):
+    """Static contract: one confined compiler site, one sandboxed run
+    site, frozen bounds, no recopied child runners. Pure AST/source
+    checks: no lease, no children.
+    """
+
+    @staticmethod
+    def _tree():
+        return ast.parse(Path(__file__).read_text(encoding="utf-8"))
+
+    def test_frozen_compile_bound_unchanged(self) -> None:
+        self.assertEqual(common.COMPILE_TIMEOUT, 300)
+        tree = self._tree()
+        for node in ast.walk(tree):
+            targets = []
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    self.assertNotIn(target.id, ("COMPILE_TIMEOUT", "RUN_TIMEOUT"),
+                                     "timeout constants live in the frozen contract")
+        consts = [node.value for node in ast.walk(tree)
+                  if isinstance(node, ast.Constant)]
+        self.assertNotIn(18 * 100, consts)
+
+    def test_every_compile_uses_caller_bound_profile(self) -> None:
+        tree = self._tree()
+        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+
+        def dotted(func) -> str:
+            parts = []
+            while isinstance(func, ast.Attribute):
+                parts.append(func.attr)
+                func = func.value
+            if isinstance(func, ast.Name):
+                parts.append(func.id)
+            return ".".join(reversed(parts))
+
+        self.assertEqual(
+            sum(1 for node in calls if dotted(node.func) == "common._run_compiler"),
+            1, "all compiles must share the single _compile boundary")
+        self.assertEqual(
+            sum(1 for node in calls if dotted(node.func) == "demo.run_child"),
+            1, "all runs must share the single _run_jar boundary")
+        names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        attrs = {node.attr for node in ast.walk(tree)
+                 if isinstance(node, ast.Attribute)}
+        modules = {node.module.split(".")[0] for node in ast.walk(tree)
+                   if isinstance(node, ast.ImportFrom) and node.module}
+        imported = {alias.asname or alias.name.split(".")[0]
+                    for node in ast.walk(tree) if isinstance(node, ast.Import)
+                    for alias in node.names}
+        self.assertTrue({"procgroup", "subprocess"}.isdisjoint(
+            names | attrs | modules | imported),
+            "no recopied child runners: legs use demo/common helpers only")
+        source = Path(__file__).read_text(encoding="utf-8")
+        compile_fn = next(node for node in tree.body
+                          if isinstance(node, ast.FunctionDef) and node.name == "_compile")
+        segment = ast.get_source_segment(source, compile_fn) or ""
+        self.assertIn("common._run_compiler", segment)
+        self.assertIn("common.COMPILE_TIMEOUT", segment)
+        self.assertIn("pro.profile", segment)
+        jar_fn = next(node for node in tree.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "_run_jar")
+        jar_segment = ast.get_source_segment(source, jar_fn) or ""
+        self.assertIn("demo.sandboxed_argv", jar_segment)
+        self.assertIn("_limited(", jar_segment)
+        self.assertIn("demo.RUN_TIMEOUT", jar_segment)
+
+
+class InputsLogControls(unittest.TestCase):
+    """The inputs log records JDK, flags, capture, cpu and GHCRTS
+    absence. Pure file hashing + JSON: no lease, no children.
+    """
+
+    def test_recorded_jdk_flags_capture_and_cpu(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="native-cli-inputs-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        logdir = tmp / "log"
+        logdir.mkdir()
+        files = {}
+        for name in ("profile.sb", "cli", "java", "jdk-home.txt", "release"):
+            path = tmp / name
+            path.write_text(f"{name}\n", encoding="utf-8")
+            files[name] = path
+        file_map = {
+            "compiler_profile": files["profile.sb"],
+            "native_cli": files["cli"],
+            "java": files["java"],
+            "jdk_record": files["jdk-home.txt"],
+            "jdk_release": files["release"],
+        }
+        commands = {
+            "compile": ["/bound/cli", "Main.hs", "-o", "Main.jar"],
+            "run": ["/bound/java", "-jar", "Main.jar", "alpha"],
+        }
+        bindings = _record_inputs(self, logdir, files=file_map, commands=commands)
+        payload = json.loads((logdir / "inputs.json").read_text(encoding="utf-8"))
+        self.assertEqual(payload["commands"], commands)
+        self.assertEqual(payload["cpu_seconds"], 60)
+        self.assertEqual(payload["GHCRTS"], "absent")
+        for key in ("compiler_profile", "native_cli", "java",
+                    "jdk_record", "jdk_release"):
+            self.assertIn(key, payload["files"])
+        self.assertIn("jar", payload["sandbox"])
+        self.assertIn("cpu", payload["sandbox"])
+        self.assertIn("capture", payload)
+        _assert_file_bindings(self, bindings)
+
+
+class EnvLeakControls(unittest.TestCase):
+    """The sealed child env carries no auth/env leaks. Pure env build:
+    no lease, no children.
+    """
+
+    def test_sealed_env_carries_no_leaks_before_children(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="native-cli-env-tmp-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        home = Path(tempfile.mkdtemp(prefix="native-cli-env-home-"))
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        hostile = {"HELLO_SNEAK": "1", "CLASSPATH": "/x",
+                   "JAVA_TOOL_OPTIONS": "-x", "JDK_JAVA_OPTIONS": "-x",
+                   "_JAVA_OPTIONS": "-x", "GHCRTS": "-M1g"}
+        with mock.patch.dict(os.environ, hostile):
+            env = _sealed_env(self, tmp, home)
+        for key in env:
+            self.assertFalse(key.upper().startswith("HELLO"), key)
+            self.assertNotIn(key, ("CLASSPATH", "JAVA_TOOL_OPTIONS",
+                                   "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS",
+                                   "GHCRTS"))
 
 
 if __name__ == "__main__":
