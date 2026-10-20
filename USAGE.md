@@ -905,6 +905,18 @@ controller setup. Fresh capture, native observations, and the JAR
 launches are pending; the CURRENT roster records the demonstrated
 scope.
 
+The sized Int8 arithmetic-literal slice covers direct `plusInt8#`
+with one `int8` formal and one bounded -128..127 `number`/`int8`
+literal (the var-var lane refuses literals, so no double-admit).
+Its focused build target is
+`native-sized-int-arithmetic-literal-check-build`; its first-runnable
+acceptance target is
+`native-sized-int-arithmetic-literal-pipeline-check` (the
+`test_plus_int8_literal` selector), under the same existing
+controller setup. Fresh capture, native observations, and the JAR
+launches are pending; the CURRENT roster records the demonstrated
+scope.
+
 The Char predicate-literal slice covers direct `eqChar#`/`ltChar#`
 with one `word` formal and one canonical `char` literal (scalar range
 enforced, surrogates refused; the two-var lane refuses literals, so
