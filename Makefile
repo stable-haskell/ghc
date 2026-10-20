@@ -1566,11 +1566,11 @@ native-stage-policy-io-check-build: ## Strict single-job build of the per-stage 
 	  native-hs/boot-validator-sandbox/StagePolicyIOCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stage-policy-io-check"
 
-native-stage-policy-os-probe-check-build: ## Strict single-job build of the staged-policy host OS probe check (same qualified argv as native-stage-policy-io-check-build with the base/directory/filepath/unix package set; exact -i closure stage-policy-os-probe + boot-validator-sandbox + proc-adapter + native-driver + installed-resources + jstg-input + jstg-reader; separate owned obj/dumps; the built check takes bound tool/hash argv from the qualification harness and stages real sandboxed children, no tools baked in)
+native-stage-policy-os-probe-check-build: ## Strict single-job build of the staged-policy host OS probe check (same qualified argv as native-stage-policy-io-check-build with the base/directory/filepath/unix/bytestring/text package set; exact -i closure stage-policy-os-probe + boot-validator-sandbox + proc-adapter + native-driver + installed-resources + jstg-input + jstg-reader; separate owned obj/dumps; the built check takes bound tool/hash argv from the qualification harness and stages real sandboxed children, no tools baked in)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stagepolicyosprobecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stage-policy-os-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package unix \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  -inative-hs/stage-policy-os-probe -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-driver -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stage-policy-os-probe-check \
 	  native-hs/stage-policy-os-probe/StagePolicyOsProbeCheck.hs \

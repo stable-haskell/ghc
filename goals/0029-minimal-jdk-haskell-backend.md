@@ -5428,3 +5428,21 @@ Occupancy: Root + Muse (2/6); FP/Chr delivered/retained, idle.
 Next: Root's 090 review result, then the changed-assembled
 focused batch after fresh dynamic admission, then native CLI
 and fresh 207/Hello acceptance.
+
+Residual (carried honestly, UNRUN): if the first lstat fails
+after a successful `makePolicyDirPinned` mkdir, the code
+refuses with no child launch but may leave the created empty
+directory behind — the identity is unknown at that point, and
+no UID-guessing delete is permitted. The earlier blanket
+post-create cleanup guarantee is therefore too strong; the
+refusal is verified in source, the cleanup of that narrow path
+is not. No new framework; qualification must not claim it.
+
+Parent boundary (existing accepted per-child architecture,
+flat-2 route, no wording change to the policy itself): the
+OS-probe Haskell harness parent runs as a guard-supervised
+trusted host process without a whole-parent sandbox (macOS
+nested sandboxing is forbidden); only the staged children run
+under per-child sandbox profiles, and the outside positive
+loopback is an explicit owned test. No child policy is dropped
+and no cap is weakened.
