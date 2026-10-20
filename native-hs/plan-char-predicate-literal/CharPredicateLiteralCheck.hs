@@ -124,8 +124,10 @@ roundTrip plan = case parseJson (encodePlan plan) >>= decodePlan of
 
 -- Pin the observable physical ABI, not just the operator name: source order,
 -- unary bank0 input, cat-2 local intervals, LONG 0/1 result bank0, explicit
--- forward branches and RETURN. Equality is unbiased; ltChar# biases both
--- sides with the wrapped -2^63 addition first.
+-- forward branches and RETURN. Equality is unbiased (neChar# the same
+-- branch with inverted arms); the ordered four bias both sides with the
+-- wrapped -2^63 addition first, gt/le comparing biased right against
+-- biased left.
 expectedCode :: [Op] -> (String -> Op) -> Integer -> Integer -> [Op]
 expectedCode loads branch taken fall =
   [ OLabel "entry" [0, 1]
@@ -145,10 +147,16 @@ literalEdges :: [Integer]
 literalEdges = [0, 1, 65, 127, 128, 255, 256, 2047, 2048, 55295,
   57344, 65535, 65536, 1114111]
 
--- Per operation: branch constructor, taken/fall LONG results, and whether
--- both sides carry the unsigned-order bias.
-specs :: [(String, (String -> Op), Integer, Integer, Bool)]
-specs = [("eqChar#", OIfeq, 1, 0, False), ("ltChar#", OIflt, 1, 0, True)]
+-- Per operation: branch constructor, taken/fall LONG results, whether both
+-- sides carry the unsigned-order bias, and whether the biased lanes are
+-- swapped. The ordered polarity map matches the parent two-var lane
+-- exactly: lt/ge compare biased left against biased right, gt/le biased
+-- right against biased left; ne reuses the unbiased equality branch with
+-- inverted taken/fall arms.
+specs :: [(String, (String -> Op), Integer, Integer, Bool, Bool)]
+specs = [("eqChar#", OIfeq, 1, 0, False, False), ("neChar#", OIfeq, 0, 1, False, False),
+  ("ltChar#", OIflt, 1, 0, True, False), ("gtChar#", OIflt, 1, 0, True, True),
+  ("leChar#", OIflt, 0, 1, True, True), ("geChar#", OIflt, 0, 1, True, False)]
 
 positiveChecks :: [(String, Bool)]
 positiveChecks =
@@ -156,7 +164,7 @@ positiveChecks =
       accepted (document name (if leftLiteral then [lit digits, var first] else [var first, lit digits]))
         (\plan -> pCode plan == expectedCode physical branch taken fall
           && length (pCode plan) == 22 + length physical && roundTrip plan))
-  | (name, branch, taken, fall, biased) <- specs
+  | (name, branch, taken, fall, biased, swapped) <- specs
   , number <- literalEdges, let digits = show number
   , leftLiteral <- [False, True]
   , let varSide = [OLLoad 2]
@@ -164,7 +172,7 @@ positiveChecks =
         bias side = if biased then side ++ [OLdcLong (-9223372036854775808), OLAdd] else side
         sourceLeft = bias (if leftLiteral then litSide else varSide)
         sourceRight = bias (if leftLiteral then varSide else litSide)
-        physical = sourceLeft ++ sourceRight ]
+        physical = if swapped then sourceRight ++ sourceLeft else sourceLeft ++ sourceRight ]
   ++ [("slots admission and bindings", accepted base (\plan ->
           pSlots plan == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
           && pReserved plan == exactReserved && pDocHash plan == docHash && pSrcHash plan == sourceHash
@@ -259,8 +267,7 @@ negativeDocuments =
   ++ [("body " ++ tag, alter bodyPath (put "e" (JStr tag)) base)
       | tag <- ["case", "let", "app", "lit", "let-no-escape", "tick", "con"]]
   ++ [("unsupported op " ++ operation, alter (bodyPath ++ [Key "op"]) (put "name" (JStr operation)) base)
-      | operation <- ["neChar#", "leChar#", "gtChar#", "geChar#",
-          "ord#", "chr#", "eqWord#", "ltWord#",
+      | operation <- ["ord#", "chr#", "eqWord#", "ltWord#",
           "<#", "<=#", ">#", ">=#", "==#", "/=#", "+#", "-#", "*#",
           "and#", "word2Int#", "int2Word#"]]
   ++ [("bad ordinal " ++ ordinal, alter (formalPath ++ [Key "id"]) (put "ord" (JNum ordinal)) base)
@@ -281,9 +288,9 @@ negativeDocuments =
 -- Every admitted operation refuses the same-shape both-literal and
 -- same-formal bodies.
   ++ [("both literals refuse " ++ name, document name [lit "0", lit "1114111"])
-      | name <- ["ltChar#"]]
+      | name <- ["eqChar#", "neChar#", "ltChar#", "leChar#", "gtChar#", "geChar#"]]
   ++ [("same-formal var/var refuses " ++ name, document name [var first, var first])
-      | name <- ["eqChar#"]]
+      | name <- ["eqChar#", "neChar#", "ltChar#", "leChar#", "gtChar#", "geChar#"]]
 
 -- A synthetic two-formal app wrapper remains outside the unary direct gate.
 -- This is a refusal model, not a claim about a captured compiler worker name.
@@ -314,7 +321,7 @@ parameterChecks =
         (projectCharPredicateLiteralPlan (wanted {wwName = "rawPredicateLitWrapper"}) method docHash sourceHash twoArgWrapper))]
 
 layoutChecks :: [(String, Bool)]
-layoutChecks = concat [checks name | (name, _, _, _, _) <- specs]
+layoutChecks = concat [checks name | (name, _, _, _, _, _) <- specs]
   where
     checks name = case project (document name [var first, lit "65"]) of
       Left _ -> [("layout prerequisites", False)]
@@ -433,7 +440,9 @@ modelChecks =
         right = if leftLiteral then x else number]
   where
     comparisons :: [(String, Integer -> Integer -> Bool, Integer -> Integer -> Bool)]
-    comparisons = [("eqChar#", (==), (==)), ("ltChar#", (<), (<))]
+    comparisons = [("eqChar#", (==), (==)), ("neChar#", (/=), (/=)),
+      ("ltChar#", (<), (<)), ("leChar#", (<=), (<=)),
+      ("gtChar#", (>), (>)), ("geChar#", (>=), (>=))]
 
 -- The biased signed lcmp must agree with unsigned code-point order on
 -- NUL/non-BMP/max-scalar boundaries, in both operand positions.
@@ -454,7 +463,29 @@ boundaryChecks =
   ,("eq NUL literal-left", accepted (document "eqChar#" [lit "0", var first])
       (\plan -> runPlan plan 0 == Right (1, 91)))
   ,("lt surrogate-edge input against BMP literal", accepted (document "ltChar#" [var first, lit "57344"])
-      (\plan -> runPlan plan 55296 == Right (1, 91)))]
+      (\plan -> runPlan plan 55296 == Right (1, 91)))
+  ,("max scalar reflexive ne", accepted (document "neChar#" [var first, lit "1114111"])
+      (\plan -> runPlan plan 1114111 == Right (0, 91)))
+  ,("ne NUL literal-left mismatch", accepted (document "neChar#" [lit "0", var first])
+      (\plan -> runPlan plan 65 == Right (1, 91)))
+  ,("le NUL below ASCII literal", accepted (document "leChar#" [var first, lit "65"])
+      (\plan -> runPlan plan 0 == Right (1, 91)))
+  ,("le max scalar reflexive", accepted (document "leChar#" [var first, lit "1114111"])
+      (\plan -> runPlan plan 1114111 == Right (1, 91)))
+  ,("le above literal-left refuses", accepted (document "leChar#" [lit "65", var first])
+      (\plan -> runPlan plan 66 == Right (0, 91)))
+  ,("gt ASCII above NUL literal", accepted (document "gtChar#" [var first, lit "0"])
+      (\plan -> runPlan plan 65 == Right (1, 91)))
+  ,("gt reflexive refuses", accepted (document "gtChar#" [var first, lit "65"])
+      (\plan -> runPlan plan 65 == Right (0, 91)))
+  ,("gt below literal-left refuses", accepted (document "gtChar#" [lit "1114111", var first])
+      (\plan -> runPlan plan 1114111 == Right (0, 91)))
+  ,("ge max scalar reflexive", accepted (document "geChar#" [var first, lit "1114111"])
+      (\plan -> runPlan plan 1114111 == Right (1, 91)))
+  ,("ge below literal refuses", accepted (document "geChar#" [var first, lit "65"])
+      (\plan -> runPlan plan 64 == Right (0, 91)))
+  ,("ge NUL literal-left reflexive", accepted (document "geChar#" [lit "0", var first])
+      (\plan -> runPlan plan 0 == Right (1, 91)))]
 
 -- The unary predicate uses the ORIGINAL v1 vocabulary. Later gates also
 -- retain those old ops; an unknown gate may parse old ops structurally but
@@ -472,7 +503,7 @@ gateChecks = concat
          ,(name ++ " future typed refusal", refused (validatePlan (withGate "native-plan-v2")))
          ,(name ++ " future raw old ops parse", case raw "native-plan-v2" of Right _ -> True; Left _ -> False)
          ]
-  | (name, _, _, _, _) <- specs]
+  | (name, _, _, _, _, _) <- specs]
 
 -- The sibling two-var CharPredicate lane keeps its original shape, and the
 -- literal lane stays disjoint from it in BOTH directions: two-var
@@ -484,13 +515,13 @@ crossLaneChecks =
       && case projectCharPredicatePlan wanted method docHash sourceHash doc of
         Right plan -> validatePlan plan == Right ()
         Left _ -> False)
-  | name <- ["eqChar#", "ltChar#"]
+  | name <- ["eqChar#", "neChar#", "ltChar#", "leChar#", "gtChar#", "geChar#"]
   , let doc = alter rhsPath (put "args" (JArr [arg first, arg second]))
           (document name [var first, var second])]
   ++ [("literal document not admitted by two-var lane " ++ name ++ " left " ++ show leftLiteral,
         accepted doc roundTrip
         && refused (projectCharPredicatePlan wanted method docHash sourceHash doc))
-     | name <- ["eqChar#", "ltChar#"], leftLiteral <- [False, True]
+     | name <- ["eqChar#", "neChar#", "ltChar#", "leChar#", "gtChar#", "geChar#"], leftLiteral <- [False, True]
      , let doc = document name (if leftLiteral then [lit "65", var first] else [var first, lit "65"])]
 
 main :: IO ()

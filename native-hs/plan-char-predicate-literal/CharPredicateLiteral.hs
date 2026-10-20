@@ -8,21 +8,25 @@
 -- canonical two-bank shape.
 -- Exact closed/reentrant qualified top[lifted], ONE ordinal local [word]
 -- formal, [int] closure/op result, direct ORIGINAL
--- eqChar#/ltChar# with exactly one sole full-formal
--- var and one canonical JSTG char literal, either operand position.
--- Source order is preserved, including literal-first comparisons. The
--- canonical decimal code point becomes the identical non-negative OLdcLong.
--- Both-var, both-literal, two-formal wrappers, captures,
--- calls/cases/other reps refuse. neChar#/leChar#/gtChar#/geChar# are
--- explicitly out of scope for this first literal lane and refuse.
+-- eqChar#/neChar#/ltChar#/leChar#/gtChar#/geChar# with exactly one sole
+-- full-formal var and one canonical JSTG char literal, either operand
+-- position. Source order is preserved, including literal-first
+-- comparisons. The canonical decimal code point becomes the identical
+-- non-negative OLdcLong. Both-var, both-literal, two-formal wrappers,
+-- captures, calls/cases/other reps refuse. All six Char# comparison
+-- primops admit in this literal lane.
 --
--- Equality reuses the existing unbiased lcmp+ifeq mapping; ltChar# reuses
--- the existing v1 unsigned-order sign mapping (wrapped bias addition of
--- -2^63 on BOTH sides, then the existing less-than branch). Char values
--- are non-negative code points, so biased signed lcmp agrees with unsigned
--- order on this lane. Result arms contain LONG 0/1, since Int#
--- occupies a Fiber word lane. Existing LONG slots 2/4, bank0 traffic and
--- RETURN2 only; no new IR/opcode/ABI/Java/shared seam.
+-- Equality reuses the existing unbiased lcmp+ifeq mapping (neChar# the
+-- same mapping with inverted taken/fall arms); ltChar#/leChar#/gtChar#/
+-- geChar# reuse the existing v1 unsigned-order sign mapping (wrapped bias
+-- addition of -2^63 on BOTH sides, then the existing less-than branch),
+-- with the parent lane's taken/fall polarity and operand bias order:
+-- lt/ge compare biased left against biased right, gt/le biased right
+-- against biased left. Char values are non-negative code points, so
+-- biased signed lcmp agrees with unsigned order on this lane. Result arms
+-- contain LONG 0/1, since Int# occupies a Fiber word lane. Existing LONG
+-- slots 2/4, bank0 traffic and RETURN2 only; no new IR/opcode/ABI/Java/
+-- shared seam.
 --
 -- PROOF OBLIGATION (first deliverable gate): the actual one-formal
 -- direct-literal predicate envelope must be demonstrated by fresh pinned
@@ -228,14 +232,21 @@ projectCharPredicateLiteralPlan want method docHash sourceHash doc = do
   Right plan
 
 -- Normalize the SOURCE predicate, never the document: EQ uses the unbiased
--- equality branch; LT biases BOTH sides by wrapped addition of -2^63
--- first, which rotates non-negative code points monotonically onto signed
--- order, then takes the less-than arm. Only eqChar#/ltChar# admit here.
+-- equality branch (NE the same branch with inverted taken/fall arms); the
+-- ordered four bias BOTH sides by wrapped addition of -2^63 first, which
+-- rotates non-negative code points monotonically onto signed order, then
+-- take the less-than arm with the parent lane's polarity and operand bias
+-- order: LT/GE compare biased left against biased right, GT/LE biased
+-- right against biased left. All six direct Char# comparisons admit here.
 predicateCode :: String -> [Op] -> [Op] -> Either String [Op]
 predicateCode name left right = case name of
   "eqChar#" -> Right (emit (left ++ right) OIfeq 1 0)
   "ltChar#" -> Right (emit (biased left ++ biased right) OIflt 1 0)
-  _ -> Left ("operation is not direct Char# eqChar#/ltChar#: " ++ name)
+  "neChar#" -> Right (emit (left ++ right) OIfeq 0 1)
+  "gtChar#" -> Right (emit (biased right ++ biased left) OIflt 1 0)
+  "leChar#" -> Right (emit (biased right ++ biased left) OIflt 0 1)
+  "geChar#" -> Right (emit (biased left ++ biased right) OIflt 0 1)
+  _ -> Left ("operation is not a direct Char# predicate literal: " ++ name)
   where
     biased loads = loads ++ [OLdcLong (-9223372036854775808), OLAdd]
     emit :: [Op] -> (String -> Op) -> Integer -> Integer -> [Op]

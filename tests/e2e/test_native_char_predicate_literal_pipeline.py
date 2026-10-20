@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Installed native-plan acceptance for two Char# predicate literals.
+"""Installed native-plan acceptance for six Char# predicate literals.
 
 Select individual cases with normal unittest names, for example
 ``NativeCharPredicateLiteralPipeline.test_lt``. The corpus denominator
-is 4 (eq/lt over Char# against one literal, literal in either operand
-position); an unselected/skipped case is not qualified. Each selected
+is 12 (eq/ne/lt/le/gt/ge over Char# against one literal, literal in
+either operand position); an unselected/skipped case is not qualified. Each selected
 case uses its committed one-worker fixture pair, fresh pinned native
 GHC -O1, installed native CLI automatic selection, and two
 copied-only-JAR plain Java runs. No route/worker selection flag is used.
@@ -27,8 +27,9 @@ GHCRTS into the qualified frontend. FE retains the controller's tree/CPU/wall
 bounds; no individual FE heap override is claimed. Static/pure tests execute
 no GHC/frontend/Java processes and establish no compiled qualification.
 
-Only eqChar#/ltChar# admit in this first literal lane; every other
-operator, both-literal bodies, two-formal wrappers and non-scalar or
+All six Char# comparisons (eqChar#/neChar#/ltChar#/leChar#/gtChar#/
+geChar#) admit in this literal lane; every other operator,
+both-literal bodies, two-formal wrappers and non-scalar or
 surrogate literals refuse. The independent oracle below is exact
 unsigned code-point comparison against the literal, never a captured
 stdout golden. Fresh pinned capture, native execution and planned-JAR
@@ -67,10 +68,10 @@ RECEIPT_KEYS = frozenset({
 })
 WORKER_KEYS = frozenset({"unit", "module", "name", "ns"})
 ADMISSION_KEYS = frozenset({"worker", "doc_sha256", "source_sha256", "gate"})
-SOURCE_SHA256 = "a8d0d585d89e33d488c12f63dc27b1388bcfb7a12a6b00b818e894a2328c4dc3"
-CORPUS_COUNT = 4
+SOURCE_SHA256 = "a86265865a60171796a431399f288c11f61804c1ddb7542079583b4dfb96cb4c"
+CORPUS_COUNT = 12
 FIXTURE = "tests/e2e/fixtures/native-char-predicate-literal/charliteral/Main.hs"
-OBSERVATION_COUNT = 36  # Nine formal inputs times four literal workers.
+OBSERVATION_COUNT = 108  # Nine formal inputs times twelve literal workers.
 BIAS = -(1 << 63)
 MASK64 = (1 << 64) - 1
 LF = bytes([10])
@@ -87,18 +88,30 @@ class PredicateLiteralCase:
     taken: str
     fall: str
     ordered: bool
+    # gt/le compare biased right against biased left (swapped physical
+    # lanes), matching the parent two-var lane polarity map exactly.
+    swapped: bool = False
     gate: str = "native-plan-v1"
 
 
-# The control rows are the frozen v1 method: eq is a 24-op direct LONG
-# comparison; lt adds a -2^63 bias wrap to each ordered lane (28-op) so
-# signed lcmp reports unsigned code-point order. Source operand order is
+# The control rows are the frozen v1 method: eq/ne are 24-op direct LONG
+# comparisons (ne inverts the taken/fall arms); the ordered four add a
+# -2^63 bias wrap to each lane (28-op) so signed lcmp reports unsigned
+# code-point order, with gt/le lanes swapped. Source operand order is
 # preserved, including literal-first comparisons.
 CASES = (
     PredicateLiteralCase("eq", "rawEqLitC", "eqChar#", 65, False, "ifeq", "1", "0", False),
     PredicateLiteralCase("eqLeft", "rawEqLitCLeft", "eqChar#", 65, True, "ifeq", "1", "0", False),
+    PredicateLiteralCase("ne", "rawNeLitC", "neChar#", 65, False, "ifeq", "0", "1", False),
+    PredicateLiteralCase("neLeft", "rawNeLitCLeft", "neChar#", 65, True, "ifeq", "0", "1", False),
     PredicateLiteralCase("lt", "rawLtLitC", "ltChar#", 65536, False, "iflt", "1", "0", True),
     PredicateLiteralCase("ltLeft", "rawLtLitCLeft", "ltChar#", 0, True, "iflt", "1", "0", True),
+    PredicateLiteralCase("le", "rawLeLitC", "leChar#", 65536, False, "iflt", "0", "1", True, True),
+    PredicateLiteralCase("leLeft", "rawLeLitCLeft", "leChar#", 0, True, "iflt", "0", "1", True, True),
+    PredicateLiteralCase("gt", "rawGtLitC", "gtChar#", 0, False, "iflt", "1", "0", True, True),
+    PredicateLiteralCase("gtLeft", "rawGtLitCLeft", "gtChar#", 65536, True, "iflt", "1", "0", True, True),
+    PredicateLiteralCase("ge", "rawGeLitC", "geChar#", 0, False, "iflt", "0", "1", True),
+    PredicateLiteralCase("geLeft", "rawGeLitCLeft", "geChar#", 65536, True, "iflt", "0", "1", True),
 )
 
 # NUL/ASCII/Latin-1/surrogate-edge/BMP/non-BMP/max-Unicode formal inputs.
@@ -142,7 +155,9 @@ def _expected_code(case: PredicateLiteralCase) -> list[dict]:
         return [load, {"op": "ldc_long", "value": str(BIAS)}, {"op": "ladd"}]
     var_side = biased({"op": "lload", "slot": 2})
     lit_side = biased({"op": "ldc_long", "value": str(case.literal)})
-    loads = (lit_side + var_side) if case.literal_first else (var_side + lit_side)
+    first, second = ((lit_side, var_side) if case.literal_first
+                        else (var_side, lit_side))
+    loads = (second + first) if case.swapped else (first + second)
     return [
         {"op": "label", "name": "entry", "initialized": [0, 1]},
         {"op": "aload", "slot": 1}, getfield(),
@@ -216,7 +231,7 @@ def _document_bindings(document: object) -> list[dict]:
 
 
 def _eligible_candidates(document: object) -> list[tuple[dict, PredicateLiteralCase]]:
-    """Inspect all four shapes; never choose by guessed name or label.
+    """Inspect all twelve shapes; never choose by guessed name or label.
 
     This focused shape assertion is not Auto's complete classifier nor an
     admission validator. A real receipt/plan is additionally mandatory.
@@ -423,14 +438,26 @@ def _fixture_inputs(test: unittest.TestCase) -> tuple[Path, bytes, list[int]]:
     text = source.decode("utf-8")
     backslash = _bs()
     for worker, primop in (("rawEqLitC", "eqChar#"), ("rawEqLitCLeft", "eqChar#"),
-                           ("rawLtLitC", "ltChar#"), ("rawLtLitCLeft", "ltChar#")):
+                           ("rawNeLitC", "neChar#"), ("rawNeLitCLeft", "neChar#"),
+                           ("rawLtLitC", "ltChar#"), ("rawLtLitCLeft", "ltChar#"),
+                           ("rawLeLitC", "leChar#"), ("rawLeLitCLeft", "leChar#"),
+                           ("rawGtLitC", "gtChar#"), ("rawGtLitCLeft", "gtChar#"),
+                           ("rawGeLitC", "geChar#"), ("rawGeLitCLeft", "geChar#")):
         pragma = "{-# NOINLINE " + worker + " #-}"
         test.assertEqual(text.count(pragma), 1)
         test.assertIn(worker + " :: Char# -> Int#", text)
     test.assertIn("rawEqLitC c = eqChar# c 'A'#", text)
     test.assertIn("rawEqLitCLeft c = eqChar# 'A'# c", text)
+    test.assertIn("rawNeLitC c = neChar# c 'A'#", text)
+    test.assertIn("rawNeLitCLeft c = neChar# 'A'# c", text)
     test.assertIn("rawLtLitC c = ltChar# c '" + backslash + "x10000'#", text)
     test.assertIn("rawLtLitCLeft c = ltChar# '" + backslash + "NUL'# c", text)
+    test.assertIn("rawLeLitC c = leChar# c '" + backslash + "x10000'#", text)
+    test.assertIn("rawLeLitCLeft c = leChar# '" + backslash + "NUL'# c", text)
+    test.assertIn("rawGtLitC c = gtChar# c '" + backslash + "NUL'#", text)
+    test.assertIn("rawGtLitCLeft c = gtChar# '" + backslash + "x10000'# c", text)
+    test.assertIn("rawGeLitC c = geChar# c '" + backslash + "NUL'#", text)
+    test.assertIn("rawGeLitCLeft c = geChar# '" + backslash + "x10000'# c", text)
     test.assertIn("import GHC.Exts (Char (C#), Char#, Int (I#), Int#,", text)
     values = _parse_inputs(text)
     test.assertEqual(len(values), 9, "original static input pool changed")
@@ -442,18 +469,27 @@ def _fixture_inputs(test: unittest.TestCase) -> tuple[Path, bytes, list[int]]:
 
 def _oracle(case: PredicateLiteralCase, x: int) -> int:
     """Exact unsigned code-point comparison against the literal."""
-    if case.primop == "eqChar#":
-        return int(x == case.literal)
     left = case.literal if case.literal_first else x
     right = x if case.literal_first else case.literal
-    return int(left < right)
+    if case.primop == "eqChar#":
+        return int(left == right)
+    if case.primop == "neChar#":
+        return int(left != right)
+    if case.primop == "ltChar#":
+        return int(left < right)
+    if case.primop == "leChar#":
+        return int(left <= right)
+    if case.primop == "gtChar#":
+        return int(left > right)
+    assert case.primop == "geChar#"
+    return int(left >= right)
 
 
 def _assert_raw_observations(test: unittest.TestCase, output: bytes,
                              inputs: list[int], label: str) -> None:
     test.assertTrue(output[-1:] == LF, label + ": output lacks final LF")
     rows = output[:-1].split(LF)
-    test.assertEqual(len(rows), OBSERVATION_COUNT, label + ": expected 36 observations")
+    test.assertEqual(len(rows), OBSERVATION_COUNT, label + ": expected 108 observations")
     index = 0
     for x in inputs:
         for case in CASES:
@@ -504,7 +540,7 @@ def _bound_driver(case):
 
 
 class NativeCharPredicateLiteralPipeline(unittest.TestCase):
-    """Normal unittest selectors: each method qualifies one of four cases."""
+    """Normal unittest selectors: each method qualifies one of twelve cases."""
     maxDiff = None
 
     def _selected(self, label: str) -> None:
@@ -517,11 +553,35 @@ class NativeCharPredicateLiteralPipeline(unittest.TestCase):
     def test_eq_left(self) -> None:
         self._selected("eqLeft")
 
+    def test_ne(self) -> None:
+        self._selected("ne")
+
+    def test_ne_left(self) -> None:
+        self._selected("neLeft")
+
     def test_lt(self) -> None:
         self._selected("lt")
 
     def test_lt_left(self) -> None:
         self._selected("ltLeft")
+
+    def test_le(self) -> None:
+        self._selected("le")
+
+    def test_le_left(self) -> None:
+        self._selected("leLeft")
+
+    def test_gt(self) -> None:
+        self._selected("gt")
+
+    def test_gt_left(self) -> None:
+        self._selected("gtLeft")
+
+    def test_ge(self) -> None:
+        self._selected("ge")
+
+    def test_ge_left(self) -> None:
+        self._selected("geLeft")
 
 
 class CharPredicateLiteralEvidenceChecks(unittest.TestCase):
@@ -599,7 +659,10 @@ class CharPredicateLiteralEvidenceChecks(unittest.TestCase):
     def test_matrix_fixtures_and_normal_unittest_selectors(self) -> None:
         self.assertEqual(len(CASES), CORPUS_COUNT)
         names = unittest.defaultTestLoader.getTestCaseNames(NativeCharPredicateLiteralPipeline)
-        self.assertEqual(names, ["test_eq", "test_eq_left", "test_lt", "test_lt_left"])
+        self.assertEqual(names, ["test_eq", "test_eq_left",
+                                 "test_ge", "test_ge_left", "test_gt", "test_gt_left",
+                                 "test_le", "test_le_left", "test_lt", "test_lt_left",
+                                 "test_ne", "test_ne_left"])
         _, _, inputs = _fixture_inputs(self)
         self.assertEqual(len(inputs), 9)
         for case in CASES:
@@ -685,7 +748,7 @@ class CharPredicateLiteralEvidenceChecks(unittest.TestCase):
             refusal_mutations = (
                 lambda e: e["rhs"]["body"]["args"][1 - var_index(e)].update(
                     {"lit": {"l": "number", "type": "word", "value": "65"}}),
-                lambda e: e["rhs"]["body"]["op"].update(name="neChar#"),
+                lambda e: e["rhs"]["body"]["op"].update(name="ord#"),
                 lambda e: e["rhs"]["body"].update(e="app"),
                 lambda e: e["rhs"].update(update="updatable"),
                 lambda e: e["rhs"].update(free=[e["rhs"]["args"][0]["id"]]),
@@ -742,7 +805,7 @@ class CharPredicateLiteralEvidenceChecks(unittest.TestCase):
                 self.check(case, link_change=lambda m, v=label: m["bindings"][0].update(label=v))
 
     def test_physical_wire_gate_and_layout_mutants_are_refused_even_with_fresh_hashes(self) -> None:
-        case = CASES[2]
+        case = next(case for case in CASES if case.label == "lt")
         changes = (
             lambda p: p["code"][4].update(op="aaload"),
             lambda p: p["code"][2].update(name="r", descriptor="[Ljava/lang/Object;"),
