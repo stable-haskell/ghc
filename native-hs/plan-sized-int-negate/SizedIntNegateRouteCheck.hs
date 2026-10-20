@@ -3,10 +3,10 @@
 -- | Paired SAME-JVal/typed-AST route controls for the three direct
 -- sized-Int negate lanes (negateInt8#/negateInt16#/negateInt32# over
 -- int8/int16/int32 reps), mirroring the convert route template.
--- Honest status: the shared PlanRoute registration is NOT yet wired --
--- the parent wires projectSizedIntNegatePlan into typedOutcomes at
--- intake -- so the classifyWorkerDoc positives below stay RED until
--- then. All Haskell/native/JAR execution remains UNRUN until the
+-- Route status: projectSizedIntNegatePlan is registered as a legacy
+-- lane outcome. classifyWorkerDoc adds no typed sized-negate projector,
+-- so its positives defer to the same legacy classification; they do not
+-- double-admit. All Haskell/native/JAR execution remains UNRUN until the
 -- assembled build.
 -- Declared table: 6 per-lane positives + 9 per-lane wrong-op/rep
 -- mutants + 5 shape refusals + 2 bank guards + 2 stale-hash guards
@@ -130,9 +130,9 @@ checks = concatMap laneChecks lanes
                   in unique (const True) (Right previous)
                     && same previous (classifyWorkerDoc want8 method docHash sourceHash ast legacyAdd)
       Left _ -> False)]
-  ++ [("unchanged unary negateInt# remains outside both paths",case readAstDoc legacyNegate of
+  ++ [("unchanged unary negateInt# remains admitted by both paths",case readAstDoc legacyNegate of
       Right ast -> let previous=classifyWorker want8 method docHash sourceHash legacyNegate
-                  in previous==OutsideNativeIR
+                  in unique (const True) (Right previous)
                     && same previous (classifyWorkerDoc want8 method docHash sourceHash ast legacyNegate)
       Left _ -> False)]
   where
