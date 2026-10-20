@@ -1,20 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Native-first two-worker DoubleSubLiteral source-to-JAR acceptance.
+"""Native-first six-worker DoubleSubLiteral source-to-JAR acceptance.
 
-The frozen fixture has one direct -## worker per literal position. Pinned
-native GHC runs first; the installed CLI must then record exactly two v1.10
-plans, and two copied-JAR launches must match native output and an independent
-exact-rational binary64 oracle. NaNs are compared by class only. Runtime
-acceptance remains UNRUN until the existing bounded source-to-JAR controller
-admits it.
+The frozen fixture has direct -## workers per literal position and per
+overflow/subnormal-result literal. Pinned native GHC runs first; the
+installed CLI must then record exactly six v1.10 plans, and two copied-JAR
+launches must match native output and an independent exact-rational binary64
+oracle. NaNs are compared by class only. Runtime acceptance remains UNRUN
+until the existing bounded source-to-JAR controller admits it.
 
 Coverage note (pure, not runtime proof): the original 1.5 corpus exercises
 no halfway rounding, no overflow to infinity, and no subnormal result. Two
 formal-minus-constant nearest-even halfway rows are appended below
 (0x433FFFFFFFFFFFFF and 0x4340000000000000, each expecting
-0x433FFFFFFFFFFFFE); overflow and subnormal-result categories remain owed
-and no completeness is claimed.
+0x433FFFFFFFFFFFFE). Finite-overflow-to-infinity rows (x minus -maxFinite
+expecting +inf, -maxFinite minus x expecting -inf) and subnormal-result
+rows (+/- minimum subnormal in both operand positions) are appended as pure
+exact-rational acceptance below. Negative-zero RESULT stays owed
+(pure/projector-only); other owed categories stay owed and no completeness
+is claimed.
 """
 from __future__ import annotations
 
@@ -50,7 +54,7 @@ collection = _load("collection_helpers_for_double_sub_literal", ROOT / "tests/e2
 demo, plan_mvp = fp_add.demo, fp_add.plan_mvp
 jvm_sandbox = fp_add.jvm_sandbox
 FIXTURE = ROOT / "native-hs/plan-double-sub-literal/fixtures/double-sub-literal/Main.hs"
-FIXTURE_SHA256 = "92390410caf12bb9d88e54a6268f23b4df2f6b8859ba072e1c6b0b2fabf35bfc"
+FIXTURE_SHA256 = "0ab07d8d7ffb5124f461396270489f2af853a7f988750504124d8b5d75dcbcd2"
 PAIR_PATH = collection.PAIR_PATH
 PAIR_RECEIPT_PATH = collection.PAIR_RECEIPT_PATH
 DOC_PATH = collection.DOC_PATH
@@ -69,9 +73,20 @@ SUBTRAHEND_INPUTS = (0x0000000000000000, 0x8000000000000000, 0x0000000000000001,
                      0x7FEFFFFFFFFFFFFF, 0xFFEFFFFFFFFFFFFF,
                      0x7FF0000000000000, 0xFFF0000000000000,
                      0x7FF8123456789ABC, 0x7FF0000000000001)
+# Appended overflow/subnormal-RESULT rows. No NaNs; no x-0 rows (GHC folds
+# constant subtractions at O1 even under NOINLINE, so negative-zero RESULT
+# stays owed and is not exercised here).
+NEGMAX_MINUEND_INPUTS = (0x7FEFFFFFFFFFFFFF,)
+NEGMAX_SUBTRAHEND_INPUTS = (0x7FEFFFFFFFFFFFFF,)
+MINNORMAL_MINUEND_INPUTS = (0x0010000000000001, 0x000FFFFFFFFFFFFF)
+MINNORMAL_SUBTRAHEND_INPUTS = (0x0010000000000001, 0x000FFFFFFFFFFFFF)
 WORKERS = {
     "rawSubByOneAndHalf": ("3ff8000000000000", 0x3FF8000000000000, False),
     "rawOneAndHalfSubX": ("3ff8000000000000", 0x3FF8000000000000, True),
+    "rawSubNegMaxFinite": ("ffefffffffffffff", 0xFFEFFFFFFFFFFFFF, False),
+    "rawNegMaxFiniteSubX": ("ffefffffffffffff", 0xFFEFFFFFFFFFFFFF, True),
+    "rawSubMinNormal": ("0010000000000000", 0x0010000000000000, False),
+    "rawMinNormalSubX": ("0010000000000000", 0x0010000000000000, True),
 }
 
 
@@ -120,14 +135,20 @@ def _reference_sub(minuend_bits: int, subtrahend_bits: int) -> int | None:
 
 def _expected_rows() -> list[int | None]:
     return ([_reference_sub(value, WORKERS["rawSubByOneAndHalf"][1]) for value in MINUEND_INPUTS]
-            + [_reference_sub(WORKERS["rawOneAndHalfSubX"][1], value) for value in SUBTRAHEND_INPUTS])
+            + [_reference_sub(WORKERS["rawOneAndHalfSubX"][1], value) for value in SUBTRAHEND_INPUTS]
+            + [_reference_sub(value, WORKERS["rawSubNegMaxFinite"][1]) for value in NEGMAX_MINUEND_INPUTS]
+            + [_reference_sub(WORKERS["rawNegMaxFiniteSubX"][1], value) for value in NEGMAX_SUBTRAHEND_INPUTS]
+            + [_reference_sub(value, WORKERS["rawSubMinNormal"][1]) for value in MINNORMAL_MINUEND_INPUTS]
+            + [_reference_sub(WORKERS["rawMinNormalSubX"][1], value) for value in MINNORMAL_SUBTRAHEND_INPUTS])
 
 
 def _parse_rows(test: unittest.TestCase, data: bytes, label: str) -> list[int | None]:
     test.assertTrue(data.endswith(b"\n"), f"{label}: expected terminal LF")
     test.assertNotIn(b"\r", data, f"{label}: CR is not canonical")
     rows = data[:-1].split(b"\n")
-    test.assertEqual(len(rows), len(MINUEND_INPUTS) + len(SUBTRAHEND_INPUTS))
+    test.assertEqual(len(rows), len(MINUEND_INPUTS) + len(SUBTRAHEND_INPUTS)
+                     + len(NEGMAX_MINUEND_INPUTS) + len(NEGMAX_SUBTRAHEND_INPUTS)
+                     + len(MINNORMAL_MINUEND_INPUTS) + len(MINNORMAL_SUBTRAHEND_INPUTS))
     values: list[int | None] = []
     for index, row in enumerate(rows):
         if row == b"NaN":
@@ -181,7 +202,7 @@ def _check_pair(test: unittest.TestCase, jar: Path, source: bytes) -> dict:
         test.assertIs(type(wrapper["method_plan_collection_receipt_schema"]), int)
         test.assertEqual(wrapper["method_plan_collection_receipt_schema"], 1)
         receipts = wrapper["receipts"]
-        test.assertEqual(len(receipts), 2)
+        test.assertEqual(len(receipts), len(WORKERS))
         doc_bytes = archive.read(DOC_PATH)
         document = json.loads(doc_bytes)
         test.assertEqual((document.get("format"), document.get("version")), ("jstg", "2.2-draft"))
@@ -335,7 +356,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         "probe_sleep": Path("/bin/sleep"),
     }.items()}
     (log / "inputs.json").write_text(json.dumps({"files": bindings, "commands": commands,
-        "selected_member_count": 2, "expected_rows": len(_expected_rows()), "GHCRTS": "absent"},
+        "selected_member_count": len(WORKERS), "expected_rows": len(_expected_rows()), "GHCRTS": "absent"},
         sort_keys=True, indent=2) + "\n", encoding="utf-8")
     native_compile = collection._run_compiler(test, log, "native-compile", commands["native_compile"],
         work["native"], COMPILE_TIMEOUT, native_env, compiler_profile)
@@ -366,7 +387,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     bindings["copied_jar"] = collection._file_binding(copied)
     commands["java_run"] = [java, "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)]
     (log / "inputs.json").write_text(json.dumps({"files": bindings, "commands": commands,
-        "selected_member_count": 2, "expected_rows": len(_expected_rows()), "GHCRTS": "absent"},
+        "selected_member_count": len(WORKERS), "expected_rows": len(_expected_rows()), "GHCRTS": "absent"},
         sort_keys=True, indent=2) + "\n", encoding="utf-8")
     outputs = []
     collection.common._check_process_probe(test, copied.name, work["copy"], installed_env)
@@ -393,7 +414,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     (log / "attribution.json").write_text(json.dumps({
         "fixture_sha256": _sha(source), "native_ghc_sha256": fp_add.PINNED_GHC_SHA256,
         "native_stdout_sha256": _sha(native_run.stdout), "copied_jar_stdout_sha256": [_sha(out) for out in outputs],
-        "jar_sha256": jar_hash, "gate": "native-plan-v1.10", "selected_member_count": 2,
+        "jar_sha256": jar_hash, "gate": "native-plan-v1.10", "selected_member_count": len(WORKERS),
         "expected_rows": len(_expected_rows()), "independent_reference": "exact rational difference rounded once to binary64",
         "selected": attribution, "native_assets_after_launch": assets,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -415,10 +436,26 @@ class DoubleSubLiteralFixtureChecks(unittest.TestCase):
         self.assertIn("0x7ff0000000000001", source)
         self.assertIn("0x433fffffffffffff", source)
         self.assertIn("0x4340000000000000", source)
+        # Appended overflow/subnormal-RESULT workers: one direct -## each.
+        self.assertEqual(source.count("x# -## (-1.7976931348623157e308##)"), 1)
+        self.assertEqual(source.count("(-1.7976931348623157e308##) -## x#"), 1)
+        self.assertEqual(source.count("x# -## 2.2250738585072014e-308##"), 1)
+        self.assertEqual(source.count("2.2250738585072014e-308## -## x#"), 1)
+        self.assertIn("rawSubNegMaxFinite :: Double# -> Double#", source)
+        self.assertIn("rawNegMaxFiniteSubX :: Double# -> Double#", source)
+        self.assertIn("rawSubMinNormal :: Double# -> Double#", source)
+        self.assertIn("rawMinNormalSubX :: Double# -> Double#", source)
+        self.assertIn("{-# NOINLINE rawSubNegMaxFinite #-}", source)
+        self.assertIn("{-# NOINLINE rawNegMaxFiniteSubX #-}", source)
+        self.assertIn("{-# NOINLINE rawSubMinNormal #-}", source)
+        self.assertIn("{-# NOINLINE rawMinNormalSubX #-}", source)
+        self.assertIn("0x0010000000000001", source)
 
     def test_exact_rational_rounding_edges(self) -> None:
         expected = _expected_rows()
-        self.assertEqual(len(expected), len(MINUEND_INPUTS) + len(SUBTRAHEND_INPUTS))
+        self.assertEqual(len(expected), len(MINUEND_INPUTS) + len(SUBTRAHEND_INPUTS)
+                         + len(NEGMAX_MINUEND_INPUTS) + len(NEGMAX_SUBTRAHEND_INPUTS)
+                         + len(MINNORMAL_MINUEND_INPUTS) + len(MINNORMAL_SUBTRAHEND_INPUTS))
         self.assertEqual(expected[0], 0xBFF8000000000000)
         self.assertEqual(expected[1], 0xBFF8000000000000)
         self.assertEqual(expected[2], 0xBFF8000000000000)
@@ -441,6 +478,18 @@ class DoubleSubLiteralFixtureChecks(unittest.TestCase):
         self.assertEqual(expected[second + 11], 0x7FF0000000000000)
         self.assertIsNone(expected[len(MINUEND_INPUTS) + 12])
         self.assertIsNone(expected[len(MINUEND_INPUTS) + 13])
+        # Appended finite-overflow-to-infinity rows (exact 2*maxFinite).
+        appended = len(MINUEND_INPUTS) + len(SUBTRAHEND_INPUTS)
+        self.assertEqual(len(expected), appended + len(NEGMAX_MINUEND_INPUTS)
+                         + len(NEGMAX_SUBTRAHEND_INPUTS)
+                         + len(MINNORMAL_MINUEND_INPUTS) + len(MINNORMAL_SUBTRAHEND_INPUTS))
+        self.assertEqual(expected[appended], 0x7FF0000000000000)
+        self.assertEqual(expected[appended + 1], 0xFFF0000000000000)
+        # Appended subnormal-result rows (exact +/- minimum subnormal).
+        self.assertEqual(expected[appended + 2], 0x0000000000000001)
+        self.assertEqual(expected[appended + 3], 0x8000000000000001)
+        self.assertEqual(expected[appended + 4], 0x8000000000000001)
+        self.assertEqual(expected[appended + 5], 0x0000000000000001)
 
     def test_pipeline_uses_bound_compiler_and_native_boundaries(self) -> None:
         source = ast.parse(Path(__file__).read_text(encoding="utf-8"))

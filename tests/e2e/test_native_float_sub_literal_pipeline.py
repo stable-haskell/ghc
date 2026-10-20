@@ -2,7 +2,9 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Native-first two-worker FloatSubLiteral acceptance; actual run UNRUN.
 
-The fixture contains two direct unary minusFloat# workers: x-2.0 and 2.0-x.
+The fixture contains six direct unary minusFloat# workers: the original
+x-2.0 and 2.0-x plus four appended overflow/subnormal-RESULT workers
+(x-(-maxFinite), (-maxFinite)-x, x-minNormal, minNormal-x).
 The 28 original rows cover signed-zero and subnormal inputs, finite/literal
 subtraction, infinity differences, and NaN class. Input versus result
 categories are distinct: signed zeros and subnormals appear only as inputs.
@@ -11,9 +13,18 @@ results, no finite-to-infinity overflow, and no negative-zero results; those
 result categories are owed. Two appended formal-minus-constant rows are exact
 halfway ties that round to even on opposite sides (0x4C000001 - 2.0 rounds
 down to 0x4C000000, 0x4C000002 - 2.0 rounds up to 0x4C000002), bringing the
-captured fixture to 30 rows. Zero/zero is checked only by the
-pure independent oracle; it is not present in this two-member captured fixture. Under the existing outer native-plan lease, pinned native GHC runs
-first, then the installed compiler must emit exactly two bound v1.10 plans.
+captured fixture to 30 rows. Six further appended rows cover finite-overflow
+to-infinity and subnormal results exactly: 0x7F7FFFFF minus -maxFinite yields
++inf, -maxFinite minus 0x7F7FFFFF yields -inf, and the minNormal-adjacent
+differences yield single-ulp subnormals 0x00000001 and 0x80000001 on exact
+opposite sides, bringing the captured fixture to 36 rows. Negative-zero
+RESULT stays owed (pure/projector-only; no x-0 rows since GHC folds at O1
+even under NOINLINE). Zero/zero is checked only by the
+pure independent oracle; it is not present in this captured fixture. Under the existing outer native-plan lease, pinned native GHC runs
+first, then the installed compiler must emit exactly two bound v1.10 plans
+for the original 2.0 workers; the four appended workers are covered by the
+pure exact-rational oracle and the whole-binary native-versus-JAR stdout
+comparison with no plan/receipt change.
 Only copied JAR launches are compared. NaN payload/sign are never compared;
 all other raw binary32 observations match both the independent exact-rational
 Python reference and native GHC. This test is not qualification until run through
@@ -52,7 +63,7 @@ collection = _load("collection_helpers_for_float_sub_literal", ROOT / "tests/e2e
 demo, plan_mvp = fp_helpers.demo, fp_helpers.plan_mvp
 jvm_sandbox = fp_helpers.jvm_sandbox
 FIXTURE = ROOT / "native-hs/plan-float-sub-literal/fixtures/float-sub-literal/Main.hs"
-FIXTURE_SHA256 = "5832fbed494bc36f4b482086755a1ceabfe9036eace3322d7cc482decc8cfaa4"
+FIXTURE_SHA256 = "b7aeeecfb63b5605209814823064e6599eff6152cf77bceb0cbaa3c27944210b"
 PAIR_PATH = collection.PAIR_PATH
 PAIR_RECEIPT_PATH = collection.PAIR_RECEIPT_PATH
 DOC_PATH = collection.DOC_PATH
@@ -70,9 +81,31 @@ TWO_SUB_INPUTS = (
     0x7F7FFFFF, 0xFF7FFFFF, 0x7F800000, 0xFF800000,
     0x7FC12345, 0x7F800001,
 )
+# Appended overflow/subnormal-RESULT case configs. The launched pipeline still
+# selects exactly the two 2.0 workers above; these configs feed only the pure
+# exact-rational oracle and the whole-binary stdout comparison, in fixture
+# main order. No NaNs in the new rows.
+BY_NEG_MAX_INPUTS = (
+    0x7F7FFFFF,
+)
+NEG_MAX_SUB_INPUTS = (
+    0x7F7FFFFF,
+)
+BY_MIN_NORMAL_INPUTS = (
+    0x00800001, 0x007FFFFF,
+)
+MIN_NORMAL_SUB_INPUTS = (
+    0x00800001, 0x007FFFFF,
+)
 WORKERS = {
     "rawSubByTwo": ("40000000", 0x40000000, False),
     "rawTwoSub": ("40000000", 0x40000000, True),
+}
+NEW_WORKERS = {
+    "rawSubByNegMaxFinite": ("ff7fffff", 0xFF7FFFFF, False),
+    "rawNegMaxFiniteSub": ("ff7fffff", 0xFF7FFFFF, True),
+    "rawSubByMinNormal": ("00800000", 0x00800000, False),
+    "rawMinNormalSub": ("00800000", 0x00800000, True),
 }
 
 def _sha(data: bytes) -> str:
@@ -180,14 +213,24 @@ def _expected_rows() -> list[int | None]:
     return ([_reference_sub(value, WORKERS["rawSubByTwo"][1], False)
              for value in BY_TWO_INPUTS]
             + [_reference_sub(value, WORKERS["rawTwoSub"][1], True)
-               for value in TWO_SUB_INPUTS])
+               for value in TWO_SUB_INPUTS]
+            + [_reference_sub(value, NEW_WORKERS["rawSubByNegMaxFinite"][1], False)
+               for value in BY_NEG_MAX_INPUTS]
+            + [_reference_sub(value, NEW_WORKERS["rawNegMaxFiniteSub"][1], True)
+               for value in NEG_MAX_SUB_INPUTS]
+            + [_reference_sub(value, NEW_WORKERS["rawSubByMinNormal"][1], False)
+               for value in BY_MIN_NORMAL_INPUTS]
+            + [_reference_sub(value, NEW_WORKERS["rawMinNormalSub"][1], True)
+               for value in MIN_NORMAL_SUB_INPUTS])
 
 
 def _parse_rows(test: unittest.TestCase, data: bytes, label: str) -> list[int | None]:
     test.assertTrue(data.endswith(b"\n"), f"{label}: expected exactly one terminal LF")
     test.assertNotIn(b"\r", data, f"{label}: CR is not canonical")
     rows = data[:-1].split(b"\n")
-    test.assertEqual(len(rows), len(BY_TWO_INPUTS) + len(TWO_SUB_INPUTS))
+    test.assertEqual(len(rows), len(BY_TWO_INPUTS) + len(TWO_SUB_INPUTS)
+                     + len(BY_NEG_MAX_INPUTS) + len(NEG_MAX_SUB_INPUTS)
+                     + len(BY_MIN_NORMAL_INPUTS) + len(MIN_NORMAL_SUB_INPUTS))
     values: list[int | None] = []
     for index, row in enumerate(rows):
         if row == b"NaN":
@@ -465,7 +508,9 @@ class FloatSubLiteralFixtureChecks(unittest.TestCase):
         expected = _expected_rows()
         by_two_end = len(BY_TWO_INPUTS)
         two_sub_end = by_two_end + len(TWO_SUB_INPUTS)
-        self.assertEqual(len(expected), two_sub_end)
+        self.assertEqual(len(expected), two_sub_end + len(BY_NEG_MAX_INPUTS)
+                         + len(NEG_MAX_SUB_INPUTS) + len(BY_MIN_NORMAL_INPUTS)
+                         + len(MIN_NORMAL_SUB_INPUTS))
         self.assertEqual(expected[0], 0xC0000000)  # +0 - 2.0
         self.assertEqual(expected[1], 0xC0000000)  # -0 - 2.0
         self.assertEqual(expected[2], 0xC0000000)  # min subnormal - 2.0 still rounds to -2.0
@@ -623,6 +668,44 @@ class FloatSubLiteralFixtureChecks(unittest.TestCase):
             lease.assert_called_once_with(self)
             child.assert_not_called()
             compiler_child.assert_not_called()
+
+    def test_frozen_appended_overflow_subnormal_workers(self) -> None:
+        source = _fixture_source(self).decode("utf-8")
+        self.assertEqual(source.count("minusFloat# x# -3.4028234663852886e38#"), 1)
+        self.assertEqual(source.count("minusFloat# -3.4028234663852886e38# x#"), 1)
+        self.assertEqual(source.count("minusFloat# x# 1.1754943508222875e-38#"), 1)
+        self.assertEqual(source.count("minusFloat# 1.1754943508222875e-38# x#"), 1)
+        for name in ("rawSubByNegMaxFinite", "rawNegMaxFiniteSub",
+                     "rawSubByMinNormal", "rawMinNormalSub"):
+            with self.subTest(worker=name):
+                self.assertIn(f"{name} :: Float# -> Float#", source)
+                self.assertIn(f"NOINLINE {name}", source)
+        self.assertIn("byNegMaxFiniteInputs", source)
+        self.assertIn("negMaxFiniteSubInputs", source)
+        self.assertIn("byMinNormalInputs", source)
+        self.assertIn("minNormalSubInputs", source)
+
+    def test_appended_overflow_and_subnormal_results_exact(self) -> None:
+        expected = _expected_rows()
+        base = len(BY_TWO_INPUTS) + len(TWO_SUB_INPUTS)
+        self.assertEqual(len(expected), base + len(BY_NEG_MAX_INPUTS)
+                         + len(NEG_MAX_SUB_INPUTS) + len(BY_MIN_NORMAL_INPUTS)
+                         + len(MIN_NORMAL_SUB_INPUTS))
+        self.assertEqual(len(expected), 36)
+        appended = expected[base:]
+        self.assertTrue(all(value is not None for value in appended))  # no NaNs in new rows
+        self.assertEqual(appended[0], 0x7F800000)  # maxFinite - -maxFinite overflows to +inf
+        self.assertEqual(appended[1], 0xFF800000)  # -maxFinite - maxFinite overflows to -inf
+        self.assertEqual(appended[2], 0x00000001)  # minNormal+1ulp - minNormal is +minsub
+        self.assertEqual(appended[3], 0x80000001)  # maxsub - minNormal is -minsub
+        self.assertEqual(appended[4], 0x80000001)  # minNormal - (minNormal+1ulp) is -minsub
+        self.assertEqual(appended[5], 0x00000001)  # minNormal - maxsub is +minsub
+        self.assertEqual(_reference_sub(0x7F7FFFFF, 0xFF7FFFFF, False), 0x7F800000)
+        self.assertEqual(_reference_sub(0x7F7FFFFF, 0xFF7FFFFF, True), 0xFF800000)
+        self.assertEqual(_reference_sub(0x00800001, 0x00800000, False), 0x00000001)
+        self.assertEqual(_reference_sub(0x007FFFFF, 0x00800000, False), 0x80000001)
+        self.assertEqual(_reference_sub(0x00800001, 0x00800000, True), 0x80000001)
+        self.assertEqual(_reference_sub(0x007FFFFF, 0x00800000, True), 0x00000001)
 
 
 class NativeFloatSubLiteralPipeline(unittest.TestCase):
