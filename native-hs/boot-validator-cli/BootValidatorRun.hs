@@ -388,28 +388,34 @@ decodeUtf8 (b : rest)
   | b >= 0xC2 && b <= 0xDF = continuation 1 (fromIntegral b - 0xC0) rest
   | b >= 0xE0 && b <= 0xEF = case rest of
       (second : after)
-        | inRange (loEdge b) hiEdge second ->
+        | inRange (loEdge b) (hiEdge b) second ->
             continuation 2 (fromIntegral b - 0xE0) (second : after)
         | otherwise -> Left "bad 3-byte sequence"
       _ -> Left "truncated 3-byte sequence"
   | b >= 0xF0 && b <= 0xF4 = case rest of
       (second : after)
-        | inRange (loEdge4 b) hiEdge4 second ->
+        | inRange (loEdge4 b) (hiEdge4 b) second ->
             continuation 3 (fromIntegral b - 0xF0) (second : after)
         | otherwise -> Left "bad 4-byte sequence"
       _ -> Left "truncated 4-byte sequence"
   | otherwise = Left "bad leading byte"
   where
+    inRange :: Word8 -> Word8 -> Word8 -> Bool
     inRange lo hi x = x >= lo && x <= hi
+    loEdge :: Word8 -> Word8
     loEdge 0xE0 = 0xA0
     loEdge 0xED = 0x80
     loEdge _ = 0x80
+    hiEdge :: Word8 -> Word8
     hiEdge 0xED = 0x9F
     hiEdge _ = 0xBF
+    loEdge4 :: Word8 -> Word8
     loEdge4 0xF0 = 0x90
     loEdge4 _ = 0x80
+    hiEdge4 :: Word8 -> Word8
     hiEdge4 0xF4 = 0x8F
     hiEdge4 _ = 0xBF
+    continuation :: Int -> Int -> [Word8] -> Either String String
     continuation 0 acc bytes = (chr acc :) <$> decodeUtf8 bytes
     continuation n acc (x : xs)
       | x >= 0x80 && x <= 0xBF = continuation (n - 1) (acc * 64 + fromIntegral x - 0x80) xs

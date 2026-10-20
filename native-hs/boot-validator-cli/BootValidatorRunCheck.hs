@@ -137,6 +137,18 @@ main = do
         decodeUtf8 [0xE2, 0x82] /= Right "\8364"
     , check "utf8 refuses past U+10FFFF" $
         decodeUtf8 [0xF4, 0x90, 0x80, 0x80] /= Right "\1114112"
+    , check "utf8 refuses overlong E0" $
+        decodeUtf8 [0xE0, 0x80, 0x80] /= Right "\2048"
+    , check "utf8 accepts E0 lower edge" $
+        decodeUtf8 [0xE0, 0xA0, 0x80] == Right "\2048"
+    , check "utf8 refuses overlong F0" $
+        decodeUtf8 [0xF0, 0x80, 0x80, 0x80] /= Right "\65536"
+    , check "utf8 accepts F0 lower edge" $
+        decodeUtf8 [0xF0, 0x90, 0x80, 0x80] == Right "\65536"
+    , check "utf8 accepts pre-surrogate ED" $
+        decodeUtf8 [0xED, 0x9F, 0xBF] == Right "\55295"
+    , check "utf8 refuses truncated 4-byte tail" $
+        decodeUtf8 [0xF4, 0x8F, 0xBF] /= Right "\1114111"
     , check "lines accept normal trailing newline" $
         exactOutputLines "VALID\ta\n" == Right ["VALID\ta"]
     , check "lines refuse extra trailing blank" $
