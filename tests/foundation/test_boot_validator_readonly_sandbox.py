@@ -208,6 +208,61 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
                 if scratch.exists():
                     scratch.chmod(0o700)
 
+    @unittest.skipUnless(sys.platform == "darwin", "nested sandbox-exec regression is macOS-specific")
+    def test_outer_deny_default_must_allow_nested_sandbox_exec(self) -> None:
+        if not all(Path(path).is_file() for path in (SANDBOX_EXEC, "/usr/bin/env", "/bin/cat")):
+            self.skipTest("macOS sandbox-exec/env/cat is unavailable")
+        with tempfile.TemporaryDirectory(prefix="boot-validator-nested-readonly-") as name:
+            root = Path(name)
+            document = root / "doc.json"
+            inner_profile = root / "read-only.sb"
+            denied_outer = root / "outer-denied.sb"
+            allowed_outer = root / "outer-allowed.sb"
+            baseline = b'{"nested":true}\n'
+            document.write_bytes(baseline)
+            document.chmod(0o400)
+            inner_profile.write_text(POLICY, encoding="ascii")
+            inner_profile.chmod(0o400)
+
+            # Both outer policies are deny-default. The positive policy adds
+            # exactly the literal sandbox-exec permission needed between env
+            # and the existing read-only policy.
+            base_rules = [
+                "(version 1)",
+                "(deny default)",
+                "(allow file-read*)",
+                '(allow process-exec (literal "/usr/bin/env"))',
+                '(allow process-exec (literal "/bin/cat"))',
+            ]
+            denied_rules = list(base_rules)
+            allowed_rules = base_rules + [
+                f'(allow process-exec (literal "{SANDBOX_EXEC}"))'
+            ]
+            denied_outer.write_text("\n".join(denied_rules) + "\n", encoding="ascii")
+            allowed_outer.write_text("\n".join(allowed_rules) + "\n", encoding="ascii")
+            denied_outer.chmod(0o400)
+            allowed_outer.chmod(0o400)
+            self.assertEqual(allowed_rules[:-1], denied_rules)
+
+            nested_argv = [
+                "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "LANG=C",
+                SANDBOX_EXEC, "-f", str(inner_profile),
+                "/bin/cat", str(document),
+            ]
+            denied = _run_child(
+                [SANDBOX_EXEC, "-f", str(denied_outer), *nested_argv], root, root
+            )
+            self.assertNotEqual(denied.returncode, 0, denied.stderr)
+            self.assertEqual(denied.stdout, "")
+            self.assertEqual(document.read_bytes(), baseline)
+
+            allowed = _run_child(
+                [SANDBOX_EXEC, "-f", str(allowed_outer), *nested_argv], root, root
+            )
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual(allowed.stdout.encode("ascii"), baseline)
+            self.assertEqual(document.read_bytes(), baseline)
+
 
 if __name__ == "__main__":
     unittest.main()
