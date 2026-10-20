@@ -5405,3 +5405,26 @@ helper 17 + IO 21 + OS-probe 8. Occupancy: Root + Muse + FP
 active writers (3/6); Chr delivered/retained, idle. Next
 runnable result: Root batch (17+21+OS probes), then native CLI
 strict build, then fresh 207 source->JAR->Hello.
+
+## Followup intake + fixture setup-once fix (253; SOURCE ONLY, UNRUN)
+
+FP followups intaken author-preserving, byte-verified identical:
+`fd6b3d7` (autoAfterDocs 17-argument order), `5befcef` (`mask_`
+import, `runStage` drops unused `toolReads`), `987c98a`
+(`freshStageDir` canonicalizes only the staging parent, basename
+unchanged, same exclusive bounded search; F1 alias refusal
+fixed at the single choke point, final artifact never
+dereferenced). Intake commits `e482ac2a`/`8dabeb405`/`da7afaf77`;
+SourceToJar.hs never touched by integrator. FP completed idle,
+retained for corrections.
+
+Fixture bug from the 090 review fixed in the check only: the
+RTS/native/licenses trees are now created once in scratch
+setup instead of inside `fakeResources`, which main calls twice
+on the same root (the exclusive create threw EEXIST on the
+second call, before any verdict). All 21 assertions preserved.
+Counts unchanged: helper 17 + IO 21 + OS-probe 8, all UNRUN.
+Occupancy: Root + Muse (2/6); FP/Chr delivered/retained, idle.
+Next: Root's 090 review result, then the changed-assembled
+focused batch after fresh dynamic admission, then native CLI
+and fresh 207/Hello acceptance.

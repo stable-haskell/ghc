@@ -95,14 +95,11 @@ fakeResources :: FilePath -> [FilePath] -> [FilePath] -> IO DiscoveredResources
 fakeResources root toolDirs docFiles = do
   frontend <- touchFile (root </> "frontend")
   jars <- mapM touchFile [root </> "compiler.jar", root </> "rts.jar", root </> "bcprov.jar"]
-  -- stagePolicyEnv grants the RTS classes, native, and licenses
-  -- trees with existence stats, so the fixtures must provide them
-  -- as owned 0700 directories (root itself covers the frontend
-  -- tree root); previously they were absent and every env
-  -- construction refused.
-  _ <- withPrivateDirectory root "rts" pure
-  _ <- withPrivateDirectory root "native" pure
-  _ <- withPrivateDirectory root "licenses" pure
+  -- The RTS classes, native, and licenses trees below are
+  -- caller-provided owned 0700 directories, set up once per
+  -- scratch root: stagePolicyEnv grants them with existence
+  -- stats, but creating them here would throw EEXIST on the
+  -- second fakeResources call against the same root.
   let layout = InstalledLayout
         { installHome = root
         , frontendExe = frontend
@@ -145,6 +142,12 @@ main = withOwnedScratch $ \root -> do
   writable <- withPrivateDirectory root "writable" pure
   toolDir <- withPrivateDirectory root "tools" pure
   docFile <- touchFile (root </> "doc.jstg.json")
+  -- Owned install-tree fixtures for the stage env, set up once:
+  -- fakeResources is called twice on this root below, and an
+  -- exclusive create per call would throw EEXIST on the second.
+  _ <- withPrivateDirectory root "rts" pure
+  _ <- withPrivateDirectory root "native" pure
+  _ <- withPrivateDirectory root "licenses" pure
 
   canonicalOk <- canonicalStagePaths [readable]
   linkMissing <- try (createSymbolicLink readable (root </> "read-link")) :: IO (Either IOException ())
