@@ -1,0 +1,251 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Render a deny-default compiler policy and its argv prefix.
+--
+-- This module validates lexical properties only. The caller must canonicalize
+-- every path once and verify that it names the intended object (including
+-- symlink resolution), establish ownership/modes/emptiness for writable roots
+-- and the policy file's parent, keep the policy file outside writable roots,
+-- and bind the pinned environment to trusted inputs. In particular, this
+-- module cannot prove that a path is caller-owned or that a root is narrow.
+--
+-- Policy paths use a deliberately conservative quoted-string subset: spaces
+-- and ordinary printable characters are preserved, while quote, backslash,
+-- and control characters are refused. No shell is involved in the argv
+-- prefix. The wrapper clears the ambient environment and preserves the
+-- caller's validated tool argv exactly.
+module CompilerPolicy
+  ( StageInputs (..)
+  , compilerPolicy
+  , wrapStageArgv
+  ) where
+
+import Data.Char (isControl, isAscii)
+import Data.List (nub)
+import System.FilePath (isAbsolute, normalise, splitDirectories)
+
+data StageInputs = StageInputs
+  { readablePaths :: ![FilePath]
+  , writableRoots :: ![FilePath]
+  , allowedExecs :: ![FilePath]
+  , pinnedEnv :: ![(String, String)]
+  } deriving (Eq)
+
+envExecutable :: FilePath
+envExecutable = "/usr/bin/env"
+
+sandboxExecutable :: FilePath
+sandboxExecutable = "/usr/bin/sandbox-exec"
+
+maxPathChars :: Int
+maxPathChars = 4096
+
+maxArgChars :: Int
+maxArgChars = 4096
+
+maxArgCount :: Int
+maxArgCount = 256
+
+maxArgvChars :: Int
+maxArgvChars = 65536
+
+maxPathCount :: Int
+maxPathCount = 128
+
+maxPathListChars :: Int
+maxPathListChars = 65536
+
+maxEnvCount :: Int
+maxEnvCount = 32
+
+maxEnvValueChars :: Int
+maxEnvValueChars = 4096
+
+hasNul :: String -> Bool
+hasNul = any (== '\0')
+
+hasControl :: String -> Bool
+hasControl = any isControl
+
+-- | A canonical-looking absolute path. This is intentionally a lexical test;
+-- the caller must additionally resolve and bind the filesystem object.
+validAbsolutePath :: FilePath -> Bool
+validAbsolutePath path =
+  not (null path)
+    && length path <= maxPathChars
+    && isAbsolute path
+    && normalise path == path
+    && (path == "/" || not (lastIsSeparator path))
+    && ".." `notElem` splitDirectories path
+    && not (hasNul path)
+    && not (hasControl path)
+  where
+    lastIsSeparator value = not (null value) && last value == '/'
+
+-- | Values interpolated into SBPL are accepted only when they need no SBPL
+-- escaping. Refusal is safer than interpreting caller text as policy syntax.
+validProfilePath :: FilePath -> Bool
+validProfilePath path =
+  validAbsolutePath path
+    && path /= "/"
+    && all safeProfileChar path
+  where
+    safeProfileChar char = isAscii char && char /= '"' && char /= '\\'
+
+validPathList :: [FilePath] -> Bool
+validPathList paths =
+  length paths <= maxPathCount
+    && sum (map length paths) <= maxPathListChars
+    && not (null paths)
+    && all validProfilePath paths
+    && length paths == length (nub paths)
+
+-- | True when the first canonical path is the second path or lies beneath it.
+withinRoot :: FilePath -> FilePath -> Bool
+withinRoot path root = path == root || (root ++ "/") `prefixOf` path
+  where
+    prefixOf prefix value = take (length prefix) value == prefix
+
+validEnvName :: String -> Bool
+validEnvName name = name `elem` ["PATH", "LANG", "LC_ALL", "HOME", "TMPDIR"]
+
+validEnvValue :: String -> Bool
+validEnvValue value =
+  not (null value)
+    && length value <= maxEnvValueChars
+    && not (hasNul value)
+    && not (hasControl value)
+
+envNames :: StageInputs -> [String]
+envNames = map fst . pinnedEnv
+
+validPathEnv :: StageInputs -> Bool
+validPathEnv inputs = case lookup "PATH" (pinnedEnv inputs) of
+  Nothing -> False
+  Just pathValue ->
+    let entries = splitOn ':' pathValue
+    in not (null entries) && all validPathEntry entries
+  where
+    validPathEntry path = validAbsolutePath path && path /= "/"
+
+validHomeEnv :: StageInputs -> Bool
+validHomeEnv inputs = case lookup "HOME" (pinnedEnv inputs) of
+  Nothing -> True
+  Just home ->
+    validAbsolutePath home
+      && home /= "/"
+      && any (withinRoot home) (readablePaths inputs ++ writableRoots inputs)
+
+validTmpEnv :: StageInputs -> Bool
+validTmpEnv inputs = case lookup "TMPDIR" (pinnedEnv inputs) of
+  Nothing -> False
+  Just tmp ->
+    validAbsolutePath tmp
+      && any (withinRoot tmp) (writableRoots inputs)
+
+validPinnedEnv :: StageInputs -> Bool
+validPinnedEnv inputs =
+  let entries = pinnedEnv inputs
+      names = envNames inputs
+      values = map snd entries
+  in not (null entries)
+      && length entries <= maxEnvCount
+      && length names == length (nub names)
+      && all validEnvName names
+      && all validEnvValue values
+      && sum (map (\(name, value) -> length name + length value + 1) entries) <= 16384
+      && ("LANG" `elem` names || "LC_ALL" `elem` names)
+      && validPathEnv inputs
+      && validHomeEnv inputs
+      && validTmpEnv inputs
+
+splitOn :: Char -> String -> [String]
+splitOn delimiter = go []
+  where
+    go current [] = [reverse current]
+    go current (char : rest)
+      | char == delimiter = reverse current : go [] rest
+      | otherwise = go (char : current) rest
+
+validStageInputs :: StageInputs -> Bool
+validStageInputs inputs =
+  validPathList (readablePaths inputs)
+    && validPathList (writableRoots inputs)
+    && validPathList (allowedExecs inputs)
+    && envExecutable `elem` allowedExecs inputs
+    && sandboxExecutable `elem` allowedExecs inputs
+    && validPinnedEnv inputs
+
+validArgv :: [String] -> Bool
+validArgv argv = case argv of
+  [] -> False
+  executable : args ->
+    validAbsolutePath executable
+      && length argv <= maxArgCount
+      && all validArg argv
+      && sum (map length argv) <= maxArgvChars
+      && all (not . null) args
+  where
+    validArg arg =
+      not (null arg)
+        && length arg <= maxArgChars
+        && not (hasNul arg)
+
+validProfileLocation :: StageInputs -> FilePath -> Bool
+validProfileLocation inputs profile =
+  validProfilePath profile
+    && not (any (withinRoot profile) (writableRoots inputs))
+
+quotePath :: FilePath -> String
+quotePath path = "\"" ++ path ++ "\""
+
+readRule :: FilePath -> [String]
+readRule path =
+  [ "(allow file-read* (literal " ++ quotePath path ++ "))"
+  , "(allow file-read* (subpath " ++ quotePath path ++ "))"
+  , "(allow file-read-metadata (literal " ++ quotePath path ++ "))"
+  , "(allow file-read-metadata (subpath " ++ quotePath path ++ "))"
+  ]
+
+writeRule :: FilePath -> [String]
+writeRule root =
+  [ "(allow file-write* (subpath " ++ quotePath root ++ "))"
+  , "(allow file-read-metadata (literal " ++ quotePath root ++ "))"
+  , "(allow file-read-metadata (subpath " ++ quotePath root ++ "))"
+  ]
+
+execRule :: FilePath -> String
+execRule executable = "(allow process-exec (literal " ++ quotePath executable ++ "))"
+
+renderPolicy :: StageInputs -> String
+renderPolicy inputs = unlines $
+  [ "(version 1)"
+  , "(deny default)"
+  , "(deny network*)"
+  ]
+    ++ concatMap readRule (readablePaths inputs)
+    ++ concatMap writeRule (writableRoots inputs)
+    ++ map execRule (allowedExecs inputs)
+
+-- | A malformed input set renders an inert policy. The launch wrapper also
+-- refuses it, but this keeps callers of the pure renderer fail-closed.
+compilerPolicy :: StageInputs -> String
+compilerPolicy inputs
+  | validStageInputs inputs = renderPolicy inputs
+  | otherwise = unlines ["(version 1)", "(deny default)", "(deny network*)"]
+
+-- | Prefix the tool argv with a clean environment and one sandbox invocation.
+-- Values are argv elements, not shell text; the original tool argv is retained.
+wrapStageArgv :: StageInputs -> FilePath -> [String] -> Either String [String]
+wrapStageArgv inputs profile argv
+  | not (validStageInputs inputs) = Left "stage inputs contain invalid paths or an unsafe pinned environment"
+  | not (validProfileLocation inputs profile) = Left "policy path must be canonical, absolute, safe, and outside writable roots"
+  | not (validArgv argv) = Left "tool argv must be absolute and contain bounded, nonempty, NUL-free arguments"
+  | head argv `notElem` allowedExecs inputs = Left "tool executable is not in the explicit executable allowlist"
+  | otherwise = Right $
+      [envExecutable, "-i"]
+        ++ map renderEnv (pinnedEnv inputs)
+        ++ [sandboxExecutable, "-f", profile]
+        ++ argv
+  where
+    renderEnv (name, value) = name ++ "=" ++ value
