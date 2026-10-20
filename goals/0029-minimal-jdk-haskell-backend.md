@@ -3621,3 +3621,43 @@ admitted-controller `native-double-add-literal-pipeline-check`
 `projectDoubleAddPlan` bytes untouched. UNRUN: projector (33 legs)
 + route (8 legs) + E2E (4 fixture + 1 pipeline) checks;
 fixture/first-capture/native/JAR pending.
+
+## Proposed: Float/Double multiply-literal families (one slice per retained author)
+
+Routine existing-goal proposal, NOT a dispatch (Root dispatches; Muse
+spawns nothing): two disjoint additive source families mirroring the
+integrated add-literal envelope file-for-file, with `OFMul`/`ODMul`
+in place of `OFAdd`/`ODAdd` and no other vocabulary change.
+
+- FP author (retained v112_java_check_fixes): `timesFloat#` with ONE
+  canonical 8-hex raw-bits literal, either operand position.
+  Allowlist ONLY: NEW
+  `native-hs/plan-float-mul-literal/{FloatMulLiteral.hs,
+  FloatMulLiteralCheck.hs, FloatMulLiteralRouteCheck.hs,
+  fixtures/float-mul-literal/Main.hs}` plus
+  `tests/e2e/test_native_float_mul_literal_pipeline.py`.
+  API: `projectFloatMulLiteralPlan :: WantedWorker -> MethodSpec
+  -> String -> String -> JVal -> Either String Plan`.
+- Chr author (retained native_clz16_source): `timesDouble#` with ONE
+  canonical 16-hex raw-bits literal, either operand position.
+  Allowlist ONLY: NEW
+  `native-hs/plan-double-mul-literal/{DoubleMulLiteral.hs,
+  DoubleMulLiteralCheck.hs, DoubleMulLiteralRouteCheck.hs,
+  fixtures/double-mul-literal/Main.hs}` plus
+  `tests/e2e/test_native_double_mul_literal_pipeline.py`.
+  API: `projectDoubleMulLiteralPlan :: WantedWorker -> MethodSpec
+  -> String -> String -> JVal -> Either String Plan`.
+
+Grounded readiness (bounded source reads, no new framework): `OFMul`/
+`ODMul` with `fmul`/`dmul` encode/decode already in `PlanModel`;
+existing v1.1 `plan-fp-multiply` lane uses them
+(`DoubleMul.hs`, checks); `PlanVerify.java` already names
+`fmul`/`dmul` (and `fdiv`/`ddiv`) alongside `fadd`/`dadd`; no
+`MulLiteral`/`mul-literal` names exist in tree (no owner or
+interface conflict); legacy v1.4 two-formal multiply projectors and
+their literal refusals stay byte for byte. Shared `PlanRoute`/Make/
+USAGE/PlanModel/Java/ADRs/goals/manifests/oracles stay with Muse
+integration; writers source-only, no shared edits; authors retained
+through fixes via Root. Falsifiable next result per family: 5 NEW
+files, projector + route + E2E pure controls passing, 3 new Make
+targets resolving in dry-run, Haskell/FIRST/native/JAR UNRUN.
