@@ -4489,6 +4489,52 @@ post-hash ~33s. Old: predigest 34.24 / snapshot 32.31 / whole
 98.41. Different host/cache conditions; NO controlled speedup
 claim, snapshot worse; no end-to-end improvement established.
 
+Actual 58683 focused nested probe (fact): retained FP ran ONLY
+the new selector once through the existing 8s/CPU3 helper
+(pinned Python, 35s timeout): FAIL exit 1, wall .410791958s,
+empty stdout. Negative omission behaved as expected; positive
+exact-exec reached inner sandbox-exec but failed 71:
+`sandbox-exec: sandbox_apply: Operation not permitted`.
+Evidence
+`/private/tmp/jvm-boot-validator-nested-selector-20261020-6047/
+{stdout.txt,stderr.txt}`. NO rerun / edit / skip / PASS. Failed
+positive preserved; no oracle weakening. Old 9 write checks not
+run this leg.
+
+PRIMARY proof, exact pinned Apple SDK 14.4 header
+(`/nix/store/v73qn1...-apple-sdk-14.4/.../MacOSX14.4.sdk/usr/
+include/sandbox.h`, lines 23-26): sandbox_init says if already
+in a sandbox the new profile is IGNORED and it returns ERROR
+(same in host 26.5 SDK). Thus the nested apply cannot be
+qualified by adding an exec permission -- this is a concrete
+launch-boundary architecture bug in our test/driver
+composition, not a host OOM/auth cause. Do not invent one.
+Fresh read-only adversarial review commissioned BEFORE any
+decision (workflow, one read-only child): smallest viable flat
+/ per-stage sandbox boundary preserving the actual validator
+global write-deny + network-deny + all 9 negative oracles,
+bounded children, owned outputs, and the real full207 +
+installed-CLI user path. Trusted compiler-owned orchestration
+vs untrusted frontend/codegen/validator/program-child roles
+explicit; never silently skip the inner policy, trust an env
+assertion, or bypass FullValidation. No unsandboxed-compiler
+acceptance or receipt shortcut without a real explicit goal
+revision preserving acceptance meaning. Interface / owner /
+path map first; writers depend on it only after the reviewed
+decision is committed. No further full attempt, no approval
+request; G600/manual1 CLOSED.
+
+Snapshot lane clarification: the conditional-clear obligation
+"cost is alloc-bound" is NOT proven by the 69s phase time or
+the 1.849GiB RSS -- hypothesis only. Source implementation
+must FIRST add default-off capture/write/compare timing (or
+use a bounded HOST RTS allocation measurement) BEFORE any
+storage change; no optimization from code intuition. This
+instrument-first lane proceeds independently without
+displacing the launch-boundary fix. FP retained for correction
++ flat-boundary regression; the failed nested positive will
+NOT become PASS by weakened expectations.
+
 Concrete next small seam FIRST, no another full attempt: repair
 the Root-owned outer test profile with ONLY the exact
 process-exec literal `/usr/bin/sandbox-exec`; preserve ALL deny
