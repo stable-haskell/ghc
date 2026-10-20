@@ -14,7 +14,7 @@ module BootValidatorSandbox
   , wrapValidatorArgv
   ) where
 
-import System.FilePath (isAbsolute, normalise)
+import System.FilePath (isAbsolute, normalise, splitDirectories)
 
 validatorReadOnlyPolicy :: String
 validatorReadOnlyPolicy = unlines
@@ -39,6 +39,9 @@ maxArgvChars = 65536
 hasNul :: String -> Bool
 hasNul = any (== '\0')
 
+-- Lexical only: this rejects dot and dotdot components and non-normal
+-- separators, but it does not resolve symlinks or prove the path names
+-- the caller-bound file. Callers keep that responsibility.
 canonicalAbsolute :: FilePath -> Bool
 canonicalAbsolute path =
   not (null path)
@@ -46,6 +49,7 @@ canonicalAbsolute path =
     && not (hasNul path)
     && isAbsolute path
     && normalise path == path
+    && ".." `notElem` splitDirectories path
 
 validToolArgv :: [String] -> Bool
 validToolArgv argv = case argv of

@@ -27,6 +27,12 @@ main = do
         , ("empty profile rejected", isLeft (wrapValidatorArgv "" tool))
         , ("relative profile rejected", isLeft (wrapValidatorArgv "profile.sb" tool))
         , ("noncanonical profile rejected", isLeft (wrapValidatorArgv "/tmp/a/../profile.sb" tool))
+        , ("dot component rejected", isLeft (wrapValidatorArgv "/tmp/./profile.sb" tool))
+        , ("repeated separator rejected", isLeft (wrapValidatorArgv "/tmp//profile.sb" tool))
+        , ( "dotdot substring accepted"
+          , wrapValidatorArgv "/tmp/a..b/profile.sb" tool
+              == Right (["/usr/bin/sandbox-exec", "-f", "/tmp/a..b/profile.sb"] ++ tool)
+          )
         , ("NUL profile rejected", isLeft (wrapValidatorArgv "/tmp/bad\0profile.sb" tool))
         , ("oversized profile rejected", isLeft (wrapValidatorArgv ("/" ++ replicate 4096 'x') tool))
         , ("missing tool argv rejected", isLeft (wrapValidatorArgv profile []))
