@@ -466,6 +466,25 @@ class WordBitReverseNativeEvidenceChecks(unittest.TestCase):
             self.assertEqual(peak, 4)
         self.assertEqual(_stack_peak_words(code), 4)
 
+    def test_stable_helper_module_signature_and_fixture_identity(self):
+        helper = ROOT / "native-hs/plan-word-bit-reverse-native/WordBitReverseNative.hs"
+        self.assertTrue(helper.is_file(), "stable WordBitReverseNative helper missing")
+        text = helper.read_text()
+        self.assertIn("module WordBitReverseNative (projectWordBitReverseNativePlan) where", text)
+        self.assertIn(":: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan", text)
+        self.assertIn('PrimOp "bitReverse#"', text)
+        self.assertIn('[AstRep "word"]', text)
+        self.assertIn("OLReverse", text)
+        self.assertIn("planGateV112", text)
+        # The owned E2E worker/primitive/rep/plan contract matches the helper exactly.
+        self.assertEqual((WORKER, PRIMITIVE, FORMAL_REP, EXPECTED_LEN, GATE),
+                         ("rawBitReverse", "bitReverse#", "word", 16, "native-plan-v1.12"))
+        sdk_fixture = ROOT / "native-hs/plan-word-bit-reverse-native/fixtures/word/Main.hs"
+        self.assertTrue(sdk_fixture.is_file(), "stable SDK fixture missing")
+        sdk_text = sdk_fixture.read_text()
+        self.assertIn("rawBitReverse :: Word# -> Word#", sdk_text)
+        self.assertIn("rawBitReverse value = bitReverse# value", sdk_text)
+
     def test_discriminating_lreverse_and_shape_mutants(self):
         # Index 7 is the fixed lreverse op; index 6 loads the input LONG slot.
         # A wrong op computes a wrong value or refuses; loading the result
