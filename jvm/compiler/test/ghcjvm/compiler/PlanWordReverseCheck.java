@@ -39,7 +39,10 @@ import java.util.SplittableRandom;
  * bit-scan oracle over full-64 inputs plus high-poisoned 32-bit
  * values. Negative legs refuse every pre-v1.12 gate at decode and at
  * typed verify, wrong stack types, stack underflow, and extra wire
- * keys, while the 64/65-op boundary stays enforced.
+ * keys, while the 64/65-op boundary stays enforced. Inherited
+ * WORD bit/shift legs discriminate too: land/lushr decode and verify
+ * under exact v1.12, older gates keep their own bit/shift sets, and
+ * gates outside each set refuse at decode and at typed verify.
  *
  * <p>Run: {@code javac --release 25 -Xlint:all -Werror -d <classes>
  * -cp <rts-classes> jvm/compiler/src/ghcjvm/compiler/plan/*.java
@@ -88,9 +91,16 @@ public final class PlanWordReverseCheck {
       + LD2 + "," + LASTORE + "," + LDC2 + ",{\"op\":\"ireturn\"}";
 
   private static final String LREVERSE = "{\"op\":\"lreverse\"}";
+  private static final String LAND = "{\"op\":\"land\"}";
+  private static final String LUSHR = "{\"op\":\"lushr\"}";
 
   private static final String BODY = L0 + "," + READ1 + ","
       + LD2 + "," + LREVERSE + "," + ST2 + "," + EXIT;
+
+  private static final String BODY_LAND = L0 + "," + READ1 + ","
+      + LD2 + "," + LD2 + "," + LAND + "," + ST2 + "," + EXIT;
+  private static final String BODY_LUSHR = L0 + "," + READ1 + ","
+      + LD2 + "," + LDC2 + "," + LUSHR + "," + ST2 + "," + EXIT;
 
   private static final String ADMISSION = "{\"doc_sha256\":\"" + D
       + "\",\"gate\":\"native-plan-v1\",\"source_sha256\":\"" + S
@@ -303,6 +313,80 @@ public final class PlanWordReverseCheck {
       }
       check("typed " + oldGate + " lreverse refuses", guardRefused);
     }
+
+    // Inherited WORD bit/shift vocabulary under exact v1.12: raw
+    // decode carries one land / one lushr in a 17-op body, and both
+    // typed-verify (pop-two-longs / long-plus-count transitions).
+    Plan.PlanData landTyped =
+        PlanDecode.decode(doc(BODY_LAND, SLOTS1, Plan.GATE_V112));
+    check("v1.12 raw decode carries one land",
+        landTyped.code().stream()
+            .filter(op -> op instanceof Plan.SimpleOp simple
+                && "land".equals(simple.op()))
+            .count() == 1 && landTyped.code().size() == 17);
+    PlanVerify.verify(landTyped);
+    check("v1.12 land body verifies", true);
+    Plan.PlanData lushrTyped =
+        PlanDecode.decode(doc(BODY_LUSHR, SLOTS1, Plan.GATE_V112));
+    check("v1.12 raw decode carries one lushr",
+        lushrTyped.code().stream()
+            .filter(op -> op instanceof Plan.SimpleOp simple
+                && "lushr".equals(simple.op()))
+            .count() == 1 && lushrTyped.code().size() == 17);
+    PlanVerify.verify(lushrTyped);
+    check("v1.12 lushr body verifies", true);
+
+    // Older gates keep their existing inherited-op behavior: v1.1
+    // still admits its own bitwise set and v1.2 still admits its own
+    // shift set (both decode and typed-verify unchanged), while gates
+    // outside each set still refuse at decode.
+    PlanVerify.verify(
+        PlanDecode.decode(doc(BODY_LAND, SLOTS1, Plan.GATE_V11)));
+    check("v1.1 land body still verifies", true);
+    PlanVerify.verify(
+        PlanDecode.decode(doc(BODY_LUSHR, SLOTS1, Plan.GATE_V12)));
+    check("v1.2 lushr body still verifies", true);
+    expectDecodeRefused("decode native-plan-v1 land refuses",
+        doc(BODY_LAND, SLOTS1, Plan.GATE));
+    expectDecodeRefused("decode native-plan-v1.1 lushr refuses",
+        doc(BODY_LUSHR, SLOTS1, Plan.GATE_V11));
+
+    // Typed verify independently refuses inherited ops on gates
+    // outside their set for manually-built plans that bypass decode.
+    boolean landGuardRefused = false;
+    try {
+      PlanVerify.verify(new Plan.PlanData(
+          landTyped.planSchema(), landTyped.worker(),
+          landTyped.method(), landTyped.sourceSha256(),
+          landTyped.docSha256(), landTyped.profile(),
+          landTyped.descriptor(), landTyped.reserved(),
+          landTyped.slots(), landTyped.code(),
+          new Plan.Admission(landTyped.admission().worker(),
+              landTyped.admission().docSha256(),
+              landTyped.admission().sourceSha256(), Plan.GATE),
+          landTyped.limits()));
+    } catch (PlanRefused expected) {
+      landGuardRefused = expected.getMessage() != null
+          && expected.getMessage().contains("bitwise op requires gate");
+    }
+    check("typed native-plan-v1 land refuses", landGuardRefused);
+    boolean lushrGuardRefused = false;
+    try {
+      PlanVerify.verify(new Plan.PlanData(
+          lushrTyped.planSchema(), lushrTyped.worker(),
+          lushrTyped.method(), lushrTyped.sourceSha256(),
+          lushrTyped.docSha256(), lushrTyped.profile(),
+          lushrTyped.descriptor(), lushrTyped.reserved(),
+          lushrTyped.slots(), lushrTyped.code(),
+          new Plan.Admission(lushrTyped.admission().worker(),
+              lushrTyped.admission().docSha256(),
+              lushrTyped.admission().sourceSha256(), Plan.GATE_V11),
+          lushrTyped.limits()));
+    } catch (PlanRefused expected) {
+      lushrGuardRefused = expected.getMessage() != null
+          && expected.getMessage().contains("shift op requires gate");
+    }
+    check("typed native-plan-v1.1 lushr refuses", lushrGuardRefused);
 
     // Stack discipline: lreverse pops exactly one long.
     expectRefused("lreverse int operand refuses",
