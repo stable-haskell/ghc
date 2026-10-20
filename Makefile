@@ -1281,12 +1281,12 @@ native-char-ord-check-build: ## Strict single-job build of the Char# ord project
 	  native-hs/plan-char-ord/CharOrdCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/char-ord-check"
 
-native-sized-word-arithmetic-literal-check-build: ## Strict single-job build of the sized Word8 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-word-arithmetic-literal, plan-word8-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-word-arithmetic-literal-check-build: ## Strict single-job build of the sized Word8/Word16 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-word-arithmetic-literal, plan-word8-arithmetic, plan-word16-32-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordarithlitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordarithlit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-word8-arithmetic -inative-hs/plan-model \
+	  -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-word8-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-model \
 	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-arithmetic-literal-check \
 	  native-hs/plan-sized-word-arithmetic-literal/SizedWordArithmeticLiteralCheck.hs \
