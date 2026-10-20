@@ -3482,13 +3482,20 @@ qualification in its own scope.
 Supervisor: the 99041 build produced ONLY the Haskell compiler, so
 no supervisor is invented from current sources and none is rebuilt.
 SUPERVISOR_BIN binds the existing compatible qualified R5 supervisor
-artifact (recorded SHA prefix `e403fba9` from the install-exec
-diagnosis outcome `d5df2a341fad…`; Root re-verifies exact bytes at
-prep): frozen C source `jvm/compiler/native/supervisor.c` built with
-the recorded clang, speaking the `SupervisedRequest` argv contract
-(`sup tool args…`, timeout/124/empty/capped-stream semantics) that
-current `SourceToJar`/`BootValidatorRun` still call. Install sandbox
-keeps the tested literal exec grant for the exact passed paths.
+artifact, bytes verified by Root with no original writes or
+execution: regular executable, 35288 B, SHA
+`e403fba92957ad11c97bf27b118dafc86b7fbf9352cfd177e91d6e9a74e037ee`,
+at the original path
+`/private/tmp/jvm-ghc-native-v112-install-prep-20261020-a/prefix`
+(the install record points to that same original path). Frozen C
+source `jvm/compiler/native/supervisor.c` built with the recorded
+clang, speaking the `SupervisedRequest` argv contract (`sup tool
+args…`, timeout/124/empty/capped-stream semantics) that current
+`SourceToJar`/`BootValidatorRun` still call. Root copies/binds the
+actual artifacts and exact profiles; no supervisor is rebuilt and
+none is claimed from 99041 (which produced only the Haskell
+compiler). Install sandbox keeps the tested literal exec grant for
+the exact passed paths.
 
 Receipts: a copied prefix cannot inherit a path-sensitive stale
 validation receipt. Root rehashes the original source/tool/doc
@@ -3526,7 +3533,7 @@ selection: no wiring or behavior for it exists.
 ## Reserved: Double# literal-addition family, additive source envelope (retained FP author lane)
 
 Routine existing-goal reservation (no accepted-ADR rewrite, no new
-framework, no approval packet): `plusDouble#` with ONE exact literal,
+framework, no approval packet): `+##` with ONE exact literal,
 additive to (never replacing) the existing `projectDoubleAddPlan`
 v1.4 and its literal refusals, which stay byte for byte. Uses the
 existing v1.10 vocabulary ONLY: `OLdcLong` with a canonical 16-hex
@@ -3537,13 +3544,14 @@ module `DoubleAddLiteral`,
 -> String -> JVal -> Either String Plan`, mirroring the Float family
 contract (selected qualified identity, full operand identity,
 closed reentrant, source hash, canonical validation). Gate: exactly
-closed reentrant unary `Double#` formal; direct `plusDouble#` with
+closed reentrant unary `Double#` formal; direct `+##` with
 ONE exact full formal var and ONE canonical 16-hex double literal in
 either operand position (hex decoded as exact signed Int64, never
 decimal or host-FP parsing); `emitAdmissionV110`/`validatePlan`,
 same MethodSpec X0/Y1 with owner/canonical method, wordbank 0, long
-locals, 64-op/16-slot/16-label caps, RETURN 2. Source order and the
-exact double raw-bit return mask preserved. Refusals: two literals,
+locals, 64-op/16-slot/16-label caps, RETURN 2. Source order
+preserved; the double raw-bit result is all 64 bits (no Float-style
+mask). Refusals: two literals,
 mixed reps, captures/calls/cases/non-tail/extra ops are all out.
 Native differential covers ties, subnormals, plus/minus zero,
 overflow, infinity and NaN classification; NaN class only, no
