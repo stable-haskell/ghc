@@ -3681,6 +3681,25 @@ changed source requires; Run still UNRUN. This is normal BUILD
 edit/retest of a genuinely changed failing test, not an
 infrastructure retry and not a closed-install-600 retry.
 
+Actual continuation 61369: NO heavy lease acquired, NO make/GHC/
+checker launched -- fresh admission REFUSED on sustained host
+bidirectional swap (six samples free 23%; five positive marginal
+swap-in/out deltas). This is a pre-admission refusal, not a product
+failure and not a cause diagnosis. Timing33 and Run68 remain UNRUN;
+the window and source-correction1 are SPENT (original hard end
+10:25:49.703896Z; closure 10:25:15.152555Z, before hard end).
+infra0/auto0; no unchanged retry, no silent new window. Root
+verified: no admitted workload, build/dispatch empty, scratch no
+files, 1264 exact bindings/no drift/no scoped process, lease FREE;
+the admitted terminal sealer is NOT used (admission never
+happened, original lease not claimed). Proof
+`CLIcoord/timed-snapshot-61369-preadmission-refusal-verification.json`
+SHA `2d8ff66e2f671238906365d6ff7bf53d1bf8981beef73da32ec64c17c569e468`;
+old+new physical 1572930/32MiB. U68658 source-compile fail
+retained; `a7315378c` corrected source still uncompiled. Install
+79352 swap-STOP/600 CLOSED/manual1 SPENT stays distinct; 90b85
+stays operator-PENDING/NO-GO.
+
 Divide-literal batch integrated source-only (Haskell/route/FIRST/
 native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
 1147L) + `c7820f556` (Double, 5 NEW files/1074L) cherry-picked
