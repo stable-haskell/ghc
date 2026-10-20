@@ -6093,3 +6093,29 @@ The FIRST normal-600 install / fresh207-Hello scope
 adopted in `d47f6a64` already covers this — NO new
 budget, retry, or approval. CLI 179-build PASS stands;
 old G600 never replayed.
+
+## Fixture exact-repair intaken (279; SOURCE ONLY, no qualification claim)
+
+Intaken `a232cec97` (in-tree `3b8f4b345`, retained FP
+author, blob-identical): live `SupervisedCaptureCheck`
+now expects the frozen 48B `terminalDiagnostic` in
+stderr — successful devnull/late/pwd cases require the
+exact bytes AND exact `doTotal`; burst stderr is full
+tool bytes plus terminal with exact total. Nothing
+filtered or ignored; machinery/refusal/control APIs
+unchanged; C source, fixture README, and maintained
+live check already defined the protocol. UNRUN.
+
+Next (Root-owned, after Hello while the lease is free):
+7-live check under a FIRST normal 240 = 150 + 90
+(auto0/infra0; strict capture build 60 + live7 45;
+CPU60/4GiB/24proc/4cores/32MiB/noout120/query5+1).
+machinery3 PASS 13.77s carries by exact body/runtime
+(no repeat). New test profile grants exact /bin/echo
+plus resolved target and /bin/sleep plus resolved
+target (read+exec) and signal(target-children) only —
+no production grants, no unscoped signal. Fixture
+change is genuinely current test scope, not an R GO
+replay. P/Q/D/R 960 stays reserved; plus the new 240
+is 1200 aggregate if prepared; no old time credit;
+Root guard physical-cohort precheck before GO.
