@@ -5480,3 +5480,27 @@ builds, no broad passed-suite repeat. Root prepares and
 GOes after this committed source/scope plus fresh dynamic
 admission; integrator stops here. No old-approval reuse,
 no frozen-batch or unrelated-runner reuse.
+
+## P1/P2 failures + P3 pending (261; SOURCE ONLY, UNRUN)
+
+P1 (source 413117): policy strict build PASS, IO strict
+build FAIL on the ambiguous `try`/`show` type (single
+unannotated site). P2 (source 8c9553, fix `a776a5984`):
+ambiguity cleared, IO strict build FAIL on
+`-Wname-shadowing` (`reads` vs Prelude.reads at two
+`StagePolicyIO.hs` sites). OS build and all 46 runtime
+checks UNRUN in both — resource-failure-free, HOST113
+carries. FP shadowing fix (`reads` -> `readPaths`, two
+sites plus the check pattern) and diagnostic alignment
+(OS helper drops the `PASS ` prefix the Check adds)
+intaken author-preserving and file-verified identical
+(`85d4293` -> `626b60632`, `4028f3c3` -> `64fe57a2e`);
+no assertions or strict flags changed. This tree now
+carries the P3 source content. P3 (Root heavy, source
+4028f3c-generation): 2 strict builds + 17/21/8 runtime
+checks FIRST TIME — integrator records it PENDING/UNRUN;
+source-qualified only on an actual outcome-file PASS
+plus terminal-cleanup CLOSED, verified by Root, never by
+claim here. Native/shared files freeze after this intake
+for the qualification window; FP/Chr retain ownership
+through fixes.
