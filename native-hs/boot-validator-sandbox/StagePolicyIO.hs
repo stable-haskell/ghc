@@ -168,9 +168,9 @@ stagePolicyEnv resources = do
     Left why -> pure (Left why)
     Right [] -> pure (Left "frontend tools record is empty; refusing to launch children with an unpinned search path")
     Right canonicalDirs -> do
-      reads <- canonicalStagePaths
+      readPaths <- canonicalStagePaths
         (nub (takeDirectory (frontendExe layout) : jars ++ docPaths ++ installRoots))
-      case reads of
+      case readPaths of
         Left why -> pure (Left why)
         Right canonicalReads ->
           pure (Right (nub (canonicalDirs ++ canonicalReads), toolPathVar canonicalDirs))
@@ -533,8 +533,8 @@ withStagedPolicy dir inputs callback = do
       case valid of
         Left why -> pure (Left why)
         Right () -> do
-          reads <- resolveReadPaths (readablePaths inputs)
-          case reads of
+          readPaths <- resolveReadPaths (readablePaths inputs)
+          case readPaths of
             Left why -> pure (Left why)
             Right resolvedReads -> do
               execs <- resolveExecPaths (allowedExecs inputs)
