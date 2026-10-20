@@ -3084,6 +3084,14 @@ native-word-bit-reverse-native-pipeline-check: ## Run the original generic-Word 
 	  { echo "native-word-bit-reverse-native-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_bit_reverse_native_pipeline.py NativeWordBitReverseNativePipeline.test_Word -v
 
+.PHONY: native-sized-bitnegate-pipeline-check
+native-sized-bitnegate-pipeline-check: ## Run the original sized bit first-runnable Haskell/native/copied-JAR regression (and-word8, negate-int8) inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-sized-bitnegate-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_sized_bitnegate_pipeline.py NativeSizedBitnegatePipeline.test_and_word8_fresh_pipeline NativeSizedBitnegatePipeline.test_negate_int8_fresh_pipeline -v
+
 .PHONY: native-fp-multiply-pipeline-check
 native-fp-multiply-pipeline-check: ## Run the original Float/Double multiply Haskell/native/copied-JAR regression inside an admitted controller
 	@set -eu; \

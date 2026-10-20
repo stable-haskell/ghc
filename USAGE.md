@@ -871,6 +871,17 @@ existing controller setup. It is distinct from the wide 32/64 lanes.
 Fresh capture, native observations, and the two JAR launches are
 pending; the CURRENT roster records the demonstrated scope.
 
+The sized bit slice already carries a 15-case maintained corpus
+(and/or/xor over word8/16/32, negate over int8/16/32, not over
+word8/16/32) with direct NOINLINE workers, native FIRST differentials,
+runMainIO entries, and copied-JAR checks. Its first-runnable
+acceptance target is `native-sized-bitnegate-pipeline-check` (the
+`test_and_word8_fresh_pipeline` and `test_negate_int8_fresh_pipeline`
+selectors only; remaining widths are follow-up), under the same
+existing controller setup. No duplicate E2E was created for these
+lanes. Fresh capture and JAR launches are pending; the CURRENT roster
+records the demonstrated scope.
+
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter
