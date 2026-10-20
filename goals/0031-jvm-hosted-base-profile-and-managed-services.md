@@ -667,3 +667,17 @@ Owed next (Root-owned): rerun
 `native-s0-oracle-probe-check` against the corrected
 model; pinned-GHC O0/O1/O2 export-shape proof; broader
 S0 deps unchanged. No S0 completion claim.
+
+Rerun complete (Root90370 exit 0, CLOSED/FREE
+`2026-10-20T17:52:27.437001Z`, within hard deadline; raw
+at `.../jvm-ghc-s0-oracle-status-first-20261020-u9qpc4dp`,
+stdout sha256 `c6d0f71bfe84e69e…`): maintained
+`native-s0-oracle-probe-check` strict C11 + GHC 9.14
+ALL 16 PASS, wall 4.23s, exit 0 — the two corrected
+release branches included. Sources byte-identical 3-way
+(author `20db`, integrated `636a066ac`, live). Original
+native 14 PASS / 2 FAIL retained as the separate first
+failure; contract correction reviewed separately. No
+JVM/profile adoption, no S0 completion claim. Profile
+helper 3.43s PASS carries (no affected change, no
+rerun). Still owed: O0/O1/O2 export-shape proof.
