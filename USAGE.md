@@ -184,6 +184,13 @@ with no new executable, write, PATH, or network grant.
 make frontend prepare-demo-stage prepare-demo-producer-seeds
 ```
 
+The offline emitter (`scripts/emit_frontend_producer_seeds.py`,
+`--frontend PATH --frontend-sha 64HEX --roots R1 [R2 ...] --out PATH`)
+and its pure grammar mirror (`native-hs/frontend-producer/`,
+`tests/e2e/test_frontend_producer_record.py`) pin the same v1 bounds;
+`make native-frontend-producer-check` runs the helper checks (Haskell
+build/run owned by Root).
+
 ## Goal 0005 tooling
 
 These tools read JSTG v2 documents and never run the compiler.
