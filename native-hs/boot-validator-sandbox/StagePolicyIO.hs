@@ -283,7 +283,7 @@ checkPolicyDir writableRoots dir = do
     Right _ -> do
       seen <- try (getSymbolicLinkStatus dir >>= \st -> listDirectory dir >>= \entries -> getEffectiveUserID >>= \owner -> pure (st, entries, owner))
       case seen of
-        Left err -> pure (Left ("cannot inspect policy directory: " ++ show err))
+        Left err -> pure (Left ("cannot inspect policy directory: " ++ show (err :: IOException)))
         Right (st, entries, owner) -> do
           let mode = fromIntegral (fileMode st) :: Int
           if fileOwner st /= owner
