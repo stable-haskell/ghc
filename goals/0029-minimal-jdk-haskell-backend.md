@@ -5166,7 +5166,9 @@ canonical-target exec spelling (documented in-module).
 
 Root one-heavy qualification batch (routine, GO only on fresh
 admission + lease + resources): `native-compiler-policy-check`
-(17 after FP 0d80 count fix) + `native-stage-policy-io-check-build` + run (18) +
+(17) + `native-stage-policy-io-check-build` + run (20) +
+`native-stage-policy-os-probe-check-build` + run OS controls (all on
+changed assembled inputs once) +
 targeted Darwin allow/deny probes; exact counts from actual
 source. Bounds: normal 240 (150 work + 90 cleanup) / Make60 /
 check20 / CPU60 / tree4GiB / 24proc / 4cores / 32MiB / noout120 /
@@ -5180,7 +5182,7 @@ No flat2 rework: recorded JDK alias resolves to its canonical
 target with the alias kept in discovery (announced when
 different), not refused.
 
-UNRUN: all new Haskell (helper 17 + IO 18 + affected
+UNRUN: all new Haskell (helper 17 + IO 20 + staged OS probe + affected
 Pipeline/Prune/Digest/Driver/CLI modules), FIRST/native/JAR,
 full207/Hello. Legacy per-file `shaProvider` path stays
 non-sandboxed and is never presented as policy-covered.
@@ -5316,3 +5318,48 @@ Root+Muse+FP+Chr = 4 writers within 6 (all SDK, incl.
 descendants); readonly reviewers don't count. No new
 opcode/carrier/ABI/framework/goal/packet. Buildable tree after
 intake; FP retains authorship through corrections.
+
+## NEXT RESULT + probe intake + IO corrections (251; SOURCE ONLY)
+
+Next runnable result: genuine installed source->JAR Hello through
+`runMainIO` (fresh source, real entry, exact `Hello JVM!\n` on two
+launches), owner Muse integration, depends on corrected per-child
+stage policies (FP SourceToJar loan in flight), the staged OS
+probe controls, and current resource admission. No compatibility
+or whole-path sandbox claim: legacy per-file `shaProvider`
+remains unsandboxed at its recorded sites; no parent-sandbox
+removal before child controls qualify.
+
+Chr OS-probe intake, author-preserving, byte-verified identical:
+`3da7bc87` Add bounded stage policy OS probe,
+`4d74fab1` Use owned root helper for policy probe,
+`5d010979` Bind wrapper tools in policy probe (actual SHAs;
+the brief's quoted tails did not resolve — messages and
+authorship match, WT clean). Intake review found two blocking
+defects already corrected inside the delivered `5d010979`:
+allowedExecs gains `/usr/bin/env` + `/usr/bin/sandbox-exec`
+(without which every wrap refuses) and readablePaths gains the
+work root (the inside control reads back what it writes);
+stderr expectation corrected to the supervised terminal marker.
+Retained Chr stays available for corrections, currently idle.
+`native-stage-policy-os-probe-check-build` documents the exact
+declared closure (stage-policy-os-probe + boot-validator-sandbox
++ proc-adapter + native-driver + installed-resources + jstg-input
++ jstg-reader; base/directory/filepath/unix only); the built check
+takes bound tool/hash argv from the harness, no tools baked in.
+
+StagePolicyIO corrections (this turn, per independent review):
+ReadWrite descriptor for the seek-back byte verification (a
+WriteOnly fd fails every valid profile); strict trusted-parent
+rule (euid-owned without group/other write, or root-owned
+sticky — untrusted-owner sticky and owner-0770 both refuse);
+post-create cleanup on every failure path with close-then-remove
+via onException; regular-file enforcement for resolved exec
+targets (searchable directories refuse, closing the
+exec-subpath widening); explicit existence stats before
+canonicalization (the directory docs allow nonexistent tails —
+the earlier contrary assertion was wrong, and refusal meaning
+is preserved deterministically); unused Handle import dropped;
+system-temp-alias parents canonicalized once instead of
+refusing. IO checks grow to 20 (alias-parent acceptance,
+directory-exec refusal).

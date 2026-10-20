@@ -155,6 +155,7 @@ main = withOwnedScratch $ \root -> do
   missingRootRefuses <- isLeft <$> validateWritableRoots [root </> "no-such-root"]
 
   execMissing <- isLeft <$> resolveExecTarget (root </> "no-such-tool")
+  execDirRefused <- isLeft <$> resolveExecTarget readable
   execPlain <- isLeft <$> resolveExecTarget plainFile
   execEnv <- resolveExecTarget "/usr/bin/env"
 
@@ -235,6 +236,15 @@ main = withOwnedScratch $ \root -> do
   looseRefuses <- isLeft <$> withFreshPolicyRoot looseParent "digest" (\_ -> pure ())
   setFileMode looseParent 0o700
 
+  parentLink <- try (createSymbolicLink readable (root </> "parent-link")) :: IO (Either IOException ())
+  aliasParentOk <- case parentLink of
+    Left _ -> pure False
+    Right () -> do
+      rooted <- withFreshPolicyRoot (root </> "parent-link") "alias" $ \dir -> do
+        contents <- listDirectory dir
+        pure (null contents)
+      pure (rooted == Right True)
+
   outcomes <- mapM (uncurry check)
     [ ("canonical existing data path stages", canonicalOk == Right [readable])
     , ("symlink alias data path refuses", aliasRefused)
@@ -242,6 +252,7 @@ main = withOwnedScratch $ \root -> do
     , ("owned 0700 root validates", writableOk == Right ())
     , ("loose-mode, file, and missing roots refuse", modeRefused && fileRefused && missingRootRefuses)
     , ("missing and non-executable tools refuse; system env resolves", execMissing && execPlain && (not (isLeft execEnv)))
+    , ("searchable directories refuse as executables", execDirRefused)
     , ("stage env pins PATH to recorded tool dirs, covering jars and docs", pinnedIsRecorded && readsCoverAll)
     , ("empty frontend-tools record refuses", emptyToolsRefuses)
     , ("ambient PATH never reaches the pinned child env", ambientIgnored)
@@ -254,6 +265,7 @@ main = withOwnedScratch $ \root -> do
     , ("granted executables join the readable set as literals", execGrantsLoad)
     , ("fresh policy root name is reusable after cleanup", sequentialReuse)
     , ("world-writable non-sticky parent refuses", looseRefuses)
+    , ("aliased system-temp-style parent resolves instead of refusing", aliasParentOk)
     ]
   if and outcomes
     then hPutStrLn stderr ("StagePolicyIOCheck: " ++ show (length outcomes) ++ " checks passed")

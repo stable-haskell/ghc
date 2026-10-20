@@ -48,16 +48,15 @@ import InstalledResources
 import System.Directory
   ( canonicalizePath
   , createDirectory
-  , getPermissions
   , executable
+  , getPermissions
   , listDirectory
   , removeDirectoryRecursive
   , removeFile
   )
 import System.FilePath (isAbsolute, normalise, takeDirectory, takeFileName, (</>), searchPathSeparator)
 import System.IO
-  ( Handle
-  , SeekMode (AbsoluteSeek)
+  ( SeekMode (AbsoluteSeek)
   , hClose
   , hFlush
   , hGetChar
@@ -177,34 +176,52 @@ stagePolicyEnv resources = do
           pure (Right (nub (canonicalDirs ++ canonicalReads), toolPathVar canonicalDirs))
 
 -- | Resolve one install-bound executable through symlinks to its
--- canonical target and require it to be executable. The recorded
--- alias stays in discovery (tool records, receipts); the target is
--- what enters allowlists and argv so policy literals match the
--- executed object. A legitimate recorded JDK alias (flat2 probe
--- precedent) resolves to its target instead of refusing; a missing
--- or non-executable target refuses fail-closed.
+-- canonical target and require it to be an executable regular
+-- file. The recorded alias stays in discovery (tool records,
+-- receipts); the target is what enters allowlists and argv so
+-- policy literals match the executed object. A legitimate recorded
+-- JDK alias (flat2 probe precedent) resolves to its target instead
+-- of refusing. Directories refuse even when searchable (the
+-- executable bit alone does not make a directory an executable):
+-- otherwise an exec-subpath read grant would silently widen over
+-- the whole tree. Anything missing, non-regular, or
+-- non-executable refuses fail-closed.
 resolveExecTarget :: FilePath -> IO (Either String FilePath)
 resolveExecTarget exec
   | null exec || any (== '\0') exec = pure (Left "bound executable path is empty or contains NUL")
   | not (isAbsolute exec) || normalise exec /= exec =
       pure (Left ("bound executable path must be canonical and absolute: " ++ exec))
   | otherwise = do
-      target <- try (canonicalizePath exec) :: IO (Either IOException FilePath)
-      case target of
-        Left err -> pure (Left ("cannot resolve bound executable " ++ exec ++ ": " ++ show err))
-        Right resolved -> do
-          permitted <- try (executable <$> getPermissions resolved) :: IO (Either IOException Bool)
-          case permitted of
-            Left err -> pure (Left ("cannot inspect bound executable " ++ resolved ++ ": " ++ show err))
-            Right False -> pure (Left ("bound executable is not executable: " ++ resolved))
-            Right True -> pure (Right resolved)
+      seen <- try (getSymbolicLinkStatus exec) :: IO (Either IOException FileStatus)
+      case seen of
+        Left err -> pure (Left ("cannot inspect bound executable " ++ exec ++ ": " ++ show err))
+        Right _ -> do
+          target <- try (canonicalizePath exec) :: IO (Either IOException FilePath)
+          case target of
+            Left err -> pure (Left ("cannot resolve bound executable " ++ exec ++ ": " ++ show err))
+            Right resolved -> do
+              status <- try (getSymbolicLinkStatus resolved) :: IO (Either IOException FileStatus)
+              case status of
+                Left err -> pure (Left ("cannot inspect resolved executable " ++ resolved ++ ": " ++ show err))
+                Right st
+                  | not (isRegularFile st) ->
+                      pure (Left ("bound executable target is not a regular file: " ++ resolved))
+                  | otherwise -> do
+                      permitted <- try (executable <$> getPermissions resolved) :: IO (Either IOException Bool)
+                      case permitted of
+                        Left err -> pure (Left ("cannot inspect bound executable " ++ resolved ++ ": " ++ show err))
+                        Right False -> pure (Left ("bound executable is not executable: " ++ resolved))
+                        Right True -> pure (Right resolved)
 
 -- | Canonicalize every path once. Lexical checks first (empty, NUL,
--- overlong, relative, non-normal), then 'canonicalizePath',
--- refusing when the resolved path differs: a symlink component
--- anywhere in a data path must never survive into a policy
--- allowlist. (Bound executables go through 'resolveExecTarget'
--- instead, which keeps the alias/target binding.)
+-- overlong, relative, non-normal), then an explicit existence
+-- stat ('canonicalizePath' alone does not require existence: the
+-- directory docs explicitly allow nonexistent tails), then
+-- canonicalization, refusing when the resolved path differs: a
+-- symlink component anywhere in a data path must never survive
+-- into a policy allowlist. (Bound executables go through
+-- 'resolveExecTarget' instead, which keeps the alias/target
+-- binding.)
 canonicalStagePaths :: [FilePath] -> IO (Either String [FilePath])
 canonicalStagePaths paths = do
   results <- mapM canonicalOne paths
@@ -216,12 +233,16 @@ canonicalStagePaths paths = do
       | not (isAbsolute path) || normalise path /= path =
           pure (Left ("stage path must be canonical and absolute: " ++ path))
       | otherwise = do
-          resolved <- try (canonicalizePath path) :: IO (Either IOException FilePath)
-          pure $ case resolved of
-            Left err -> Left ("cannot canonicalize stage path " ++ path ++ ": " ++ show err)
-            Right actual
-              | actual /= path -> Left ("stage path resolves through a noncanonical alias: " ++ path)
-              | otherwise -> Right actual
+          seen <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
+          case seen of
+            Left err -> pure (Left ("cannot inspect stage path " ++ path ++ ": " ++ show err))
+            Right _ -> do
+              resolved <- try (canonicalizePath path) :: IO (Either IOException FilePath)
+              pure $ case resolved of
+                Left err -> Left ("cannot canonicalize stage path " ++ path ++ ": " ++ show err)
+                Right actual
+                  | actual /= path -> Left ("stage path resolves through a noncanonical alias: " ++ path)
+                  | otherwise -> Right actual
 
 -- | Every writable root must already exist as a real directory owned
 -- by the effective uid with mode exactly 0700. Emptiness is NOT
@@ -300,21 +321,26 @@ stagePolicyBytes dir bytes = do
     Right pinned -> Right (path, fst pinned, snd pinned)
   where
     create path = do
-      fd <- openFd path WriteOnly
+      -- ReadWrite: the byte verification seeks and reads the file
+      -- back through the same descriptor (accepted validator-file
+      -- precedent); WriteOnly would fail every valid profile here.
+      fd <- openFd path ReadWrite
         (defaultFileFlags { creat = Just policyFileMode, exclusive = True })
       -- O_EXCL proves we created this path, so a plain removal is
-      -- safe only before the identity is pinned.
+      -- safe only before the identity is pinned. Close-then-remove
+      -- chains use onException throughout: if the close itself
+      -- raises, the removal still runs instead of stranding the file.
       let removePlain = removeFile path `catchIOError` \e ->
             if isDoesNotExistError e then pure () else throwIO e
-      status <- getFdStatus fd `onException` (closeFd fd >> removePlain)
-      owner <- getEffectiveUserID `onException` (closeFd fd >> removePlain)
+      status <- getFdStatus fd `onException` (closeFd fd `onException` removePlain)
       let pinned = (path, deviceID status, fileID status)
           removePinned = removeStagedPolicy pinned
+      owner <- getEffectiveUserID `onException` (closeFd fd `onException` removePinned)
       if not (isRegularFile status) || fileOwner status /= owner
-        then (closeFd fd >> removePinned) >>
+        then (closeFd fd `onException` removePinned) >>
           ioError (userError "exclusive policy creation did not produce an owned regular file")
         else do
-          handle <- fdToHandle fd `onException` (closeFd fd >> removePinned)
+          handle <- fdToHandle fd `onException` (closeFd fd `onException` removePinned)
           -- From here the Handle owns the descriptor: exactly one
           -- close, through the Handle, on every path.
           writeAndVerify handle bytes pinned `onException` (closeQuietly handle >> removePinned)
@@ -371,7 +397,13 @@ makePolicyDir dir = mask_ $ do
       created <- try (createDirectory dir >> setFileMode dir policyDirMode)
         :: IO (Either IOException ())
       case created of
-        Left err -> pure (Left ("cannot create policy directory " ++ dir ++ ": " ++ show err))
+        Left err -> do
+          -- mkdir is atomic on absence, but a failed chmod after our
+          -- own mkdir still strands the directory, while an EEXIST
+          -- loss names someone else's: remove only what lstat proves
+          -- is an owned directory, never a foreign replacement.
+          removeIfOurs dir
+          pure (Left ("cannot create policy directory " ++ dir ++ ": " ++ show err))
         Right () -> do
           st <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
           case st of
@@ -421,9 +453,16 @@ resolveReadPaths paths = do
       | length path > maxPathChars = pure (Left "stage read path exceeds 4096 characters")
       | not (isAbsolute path) = pure (Left ("stage read path must be absolute: " ++ path))
       | otherwise = do
-          resolved <- try (canonicalizePath path) :: IO (Either IOException FilePath)
-          pure $ case resolved of
-            Left err -> Left ("cannot resolve stage read path " ++ path ++ ": " ++ show err)
+          seen <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
+          case seen of
+            -- Existence is validated explicitly here too: a granted
+            -- read on a path that does not exist is meaningless, and
+            -- refusal must not depend on resolver tail policy.
+            Left err -> pure (Left ("cannot inspect stage read path " ++ path ++ ": " ++ show err))
+            Right _ -> do
+              resolved <- try (canonicalizePath path) :: IO (Either IOException FilePath)
+              pure $ case resolved of
+                Left err -> Left ("cannot resolve stage read path " ++ path ++ ": " ++ show err)
             Right actual
               -- The target is always granted (canonical, so lexically
               -- valid within the length bound); the original spelling
@@ -507,23 +546,44 @@ removeOwnedDir (path, device, file) = do
         else pure ()
     _ -> pure ()
 
+-- | Best-effort removal of a directory only lstat proves is an
+-- owned directory: used when creation itself failed (a failed chmod
+-- after our own mkdir, never an EEXIST loss naming someone
+-- else's), so a leak is not left behind and a foreign replacement
+-- is never touched.
+removeIfOurs :: FilePath -> IO ()
+removeIfOurs path = do
+  current <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
+  case current of
+    Right st | isDirectory st -> do
+      owner <- getEffectiveUserID
+      if fileOwner st == owner
+        then removeDirectoryRecursive path `catchIOError` \_ -> pure ()
+        else pure ()
+    _ -> pure ()
+
 -- | Fresh owned-0700 policy root for sites with no caller stage
 -- (digest batches, version probes): a per-process sibling the
--- orchestrator owns, removed in full afterwards. The name carries
--- the caller label plus the process id so concurrent runs cannot
--- share one; an existing path fails closed instead of being reused.
--- Creation, callback, and removal run under one mask handoff: the
--- callback is the only restored section, and removal is registered
--- with 'finally' before it starts. The created directory is
--- identity-pinned at creation and the pin is rechecked before
--- removal, so cleanup can never delete an attacker's replacement.
+-- orchestrator owns, removed in full afterwards. The parent is
+-- canonicalized once here (a legitimate system-temp alias such as
+-- @/var@ or @/tmp@ resolves instead of refusing); child data
+-- paths keep their strict alias validation elsewhere. The name
+-- carries the caller label plus the process id so concurrent runs
+-- cannot share one; an existing path fails closed instead of being
+-- reused. Creation, callback, and removal run under one mask
+-- handoff: the callback is the only restored section, and removal
+-- is registered with 'finally' before it starts. The created
+-- directory is identity-pinned at creation and the pin is
+-- rechecked before removal, so cleanup can never delete an
+-- attacker's replacement; a failed pin removes only what lstat
+-- proves is ours.
 withFreshPolicyRoot :: FilePath -> String -> (FilePath -> IO a) -> IO (Either String a)
 withFreshPolicyRoot parent label callback = do
-  canonical <- canonicalStagePaths [parent]
-  case canonical of
-    Left why -> pure (Left why)
-    Right _ -> do
-      parentSt <- try (getSymbolicLinkStatus parent) :: IO (Either IOException FileStatus)
+  resolved <- try (canonicalizePath parent) :: IO (Either IOException FilePath)
+  case resolved of
+    Left err -> pure (Left ("cannot resolve policy parent: " ++ show err))
+    Right canonical -> do
+      parentSt <- try (getSymbolicLinkStatus canonical) :: IO (Either IOException FileStatus)
       case parentSt of
         Left err -> pure (Left ("cannot inspect policy parent: " ++ show err))
         Right st
@@ -532,26 +592,33 @@ withFreshPolicyRoot parent label callback = do
           | otherwise -> do
               owner <- getEffectiveUserID
               let mode = fromIntegral (fileMode st) :: Int
-                  -- Safe-directory rule: the parent is owned by us
-                  -- and not world-writable, or it is sticky
-                  -- (rename-restricted, like the system temp dir). A
-                  -- world-writable non-sticky parent would let
-                  -- another user preempt our fresh name or swap the
-                  -- directory for a replacement mid-flight.
-                  protected = (fileOwner st == owner && mode .&. 0o0002 == 0)
-                    || mode .&. 0o1000 /= 0
+                  sticky = mode .&. 0o1000 /= 0
+                  -- Strict parent rule: either we own it with no
+                  -- group/other write bits (an owner-0770 parent
+                  -- still lets group members swap names), or it is
+                  -- the root-owned sticky system temp dir, where the
+                  -- sticky bit kernel-enforces the rename restriction
+                  -- and a preempted name fails closed on existing
+                  -- path. Any other sticky directory (untrusted
+                  -- owner), any world-writable non-sticky directory,
+                  -- and any group-writable parent refuses: "any
+                  -- sticky" is not protection by itself.
+                  protected = (fileOwner st == owner && mode .&. 0o0022 == 0)
+                    || (fileOwner st == 0 && sticky)
               if not protected
-                then pure (Left "policy parent is world-writable without the sticky bit; refusing")
+                then pure (Left "policy parent is not a trusted directory; refusing")
                 else mask $ \restore -> do
                   pid <- getProcessID
-                  let dir = parent </> (takeFileName label ++ "-policy-" ++ show pid)
+                  let dir = canonical </> (takeFileName label ++ "-policy-" ++ show pid)
                   made <- makePolicyDir dir
                   case made of
                     Left why -> pure (Left why)
                     Right _ -> do
                       pinned <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
                       case pinned of
-                        Left err -> pure (Left ("cannot pin created policy root: " ++ show err))
+                        Left err -> do
+                          removeIfOurs dir
+                          pure (Left ("cannot pin created policy root: " ++ show err))
                         Right pinnedSt -> do
                           let identity = (dir, deviceID pinnedSt, fileID pinnedSt)
                           value <- restore (callback dir) `finally` removeOwnedDir identity
