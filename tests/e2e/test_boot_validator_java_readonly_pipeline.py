@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded real-ValidatorCli read-only boundary check (BET until admitted).
+"""Bounded real-ValidatorCli read-only boundary check (UNRUN until admitted).
 
 Run only inside the existing leased controller, after its owner supplies the
 absolute pinned Java executable and the ordered R5 compiler/RTS/validator JAR
@@ -13,18 +13,24 @@ by this test.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
-import resource
-import signal
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+DEMO_SPEC = importlib.util.spec_from_file_location(
+    "source_to_jar_demo_for_boot_validator_java",
+    ROOT / "tests/e2e/test_source_to_jar_demo.py",
+)
+assert DEMO_SPEC is not None and DEMO_SPEC.loader is not None
+demo = importlib.util.module_from_spec(DEMO_SPEC)
+sys.modules[DEMO_SPEC.name] = demo
+DEMO_SPEC.loader.exec_module(demo)
 POLICY_SOURCE = ROOT / "native-hs/boot-validator-sandbox/BootValidatorSandbox.hs"
 POLICY = (
     b"(version 1)\n"
@@ -48,7 +54,9 @@ VALID_SOURCE = ROOT / "jstg2/fixtures/pos.C1Prim-O1.json"
 VALID_SHA256 = "786b0d672221b41a1da90fea9ca07d9dbaa8e1a1b532bf0cd453803c5cf29cce"
 INPUT_CAP = 1 << 30
 DOC_CAP = 1 << 20
-CHILD_TIMEOUT = 90
+CPU_SECONDS = 20
+CHILD_TIMEOUT = 20
+CLI_DEADLINE_MS = 5000
 
 
 def _sha256(path: Path, cap: int = INPUT_CAP) -> str:
@@ -123,19 +131,24 @@ def _bindings(environ: dict[str, str]):
     return java, java_sha, tuple(jars)
 
 
-def _child_limits() -> None:
-    resource.setrlimit(resource.RLIMIT_CPU, (65, 65))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (1024 * 1024, 1024 * 1024))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+def _cpu_limited(argv: list[str]) -> list[str]:
+    return ["/bin/sh", "-c", 'ulimit -t "$1" || exit 125; shift; exec "$@"',
+            "boot-validator-java-cpu-limit", str(CPU_SECONDS), *argv]
 
 
-def _run_java(java: Path, classpath: tuple[tuple[str, Path, str], ...],
-              profile: Path, run_root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+def _java_argv(java: Path, classpath: tuple[tuple[str, Path, str], ...],
+               profile: Path, run_root: Path, args: list[str]) -> list[str]:
     cp = os.pathsep.join(str(path) for _, path, _ in classpath)
-    argv = [str(SANDBOX_EXEC), "-f", str(profile), str(java),
+    return [str(SANDBOX_EXEC), "-f", str(profile), str(java),
             "-Xmx2g", "-XX:ActiveProcessorCount=4", "-XX:-UsePerfData",
             f"-Duser.home={run_root / 'home'}",
             f"-Djava.io.tmpdir={run_root / 'tmp'}", "-cp", cp, MAIN_CLASS, *args]
+
+
+def _run_java(test: unittest.TestCase, logdir: Path, label: str, java: Path,
+              classpath: tuple[tuple[str, Path, str], ...], profile: Path,
+              run_root: Path, args: list[str]):
+    argv = _java_argv(java, classpath, profile, run_root, args)
     env = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(run_root / "home"),
@@ -143,39 +156,20 @@ def _run_java(java: Path, classpath: tuple[tuple[str, Path, str], ...],
         "LANG": "C",
         "LC_ALL": "C",
     }
-    process = subprocess.Popen(
-        argv, cwd=run_root, env=env, stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        start_new_session=True, preexec_fn=_child_limits,
-    )
-    try:
-        stdout, stderr = process.communicate(timeout=CHILD_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        _kill_owned_group(process.pid)
-        stdout, stderr = process.communicate()
-        raise AssertionError(
-            f"owned ValidatorCli exceeded {CHILD_TIMEOUT}s; "
-            f"stdout={stdout[-2000:]!r}; stderr={stderr[-2000:]!r}"
-        )
-    except BaseException:
-        _kill_owned_group(process.pid)
-        process.communicate()
-        raise
-    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+    # The existing source-to-JAR driver records the actual argv, exit status,
+    # and raw streams under its caller-owned case log and uses procgroup's
+    # bounded capture plus process-group timeout cleanup.
+    return demo.run_child(test, logdir, label, _cpu_limited(argv), run_root,
+                          CHILD_TIMEOUT, env)
 
 
-def _kill_owned_group(pid: int) -> None:
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-
-
-def _one_line(text: str) -> str:
-    rows = text.splitlines()
-    if len(rows) != 1 or not rows[0]:
-        raise AssertionError(f"expected exactly one nonempty CLI result line: {text!r}")
-    return rows[0]
+def _one_line(data: bytes) -> bytes:
+    if not data.endswith(b"\n") or data.count(b"\n") != 1 or b"\r" in data:
+        raise AssertionError(f"expected exactly one LF-terminated CLI row: {data!r}")
+    row = data[:-1]
+    if not row:
+        raise AssertionError("CLI output row must be nonempty")
+    return row
 
 
 def _policy_source_matches() -> bool:
@@ -210,13 +204,14 @@ class BootValidatorJavaReadOnlyPipeline(unittest.TestCase):
         source_sha = _sha256(VALID_SOURCE, DOC_CAP)
         self.assertEqual(source_sha, VALID_SHA256, "the pinned valid JSTG fixture changed")
         source_before = (source_sha, VALID_SOURCE.stat().st_mode & 0o777)
+        logdir = demo.case_log(self)
 
         with tempfile.TemporaryDirectory(prefix="boot-validator-java-readonly-") as name:
             run_root = Path(name).resolve()
             home, tmp, stage = (run_root / "home", run_root / "tmp", run_root / "stage")
             for directory in (home, tmp, stage):
                 directory.mkdir(mode=0o700)
-            policy = run_root / "read-only.sb"
+            policy = logdir / "read-only.sb"
             policy.write_bytes(POLICY)
             policy.chmod(0o400)
             valid = stage / "valid.json"
@@ -232,29 +227,57 @@ class BootValidatorJavaReadOnlyPipeline(unittest.TestCase):
                     for path in (valid, malformed, policy)
                 }
                 jar_hashes = tuple((path, _sha256(path)) for _, path, _ in classpath)
+                snapshot_bindings = [
+                    {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                     "mode": oct(path.stat().st_mode & 0o777)}
+                    for path in (valid, malformed, policy)
+                ]
+                (logdir / "inputs.json").write_text(json.dumps({
+                    "java": {"path": str(java), "sha256": java_sha},
+                    "classpath": [{"role": role, "path": str(path), "sha256": digest}
+                                  for role, path, digest in classpath],
+                    "valid_source": {"path": str(VALID_SOURCE), "sha256": source_sha},
+                    "snapshots": snapshot_bindings,
+                    "version_contract": VERSION_LINE,
+                    "java_argv": [
+                        _java_argv(java, classpath, policy, run_root, ["--version"]),
+                        _java_argv(java, classpath, policy, run_root,
+                                   ["--deadline-ms", str(CLI_DEADLINE_MS), str(valid)]),
+                        _java_argv(java, classpath, policy, run_root,
+                                   ["--deadline-ms", str(CLI_DEADLINE_MS), str(malformed)]),
+                    ],
+                    "runner_argv_is_logged_by": "test_source_to_jar_demo.demo.run_child",
+                    "cpu_seconds": CPU_SECONDS,
+                    "wall_seconds_per_child": CHILD_TIMEOUT,
+                    "clean_env_keys": ["HOME", "LANG", "LC_ALL", "PATH", "TMPDIR"],
+                    "controller_marker": LEASE_VAR,
+                    "acceptance": "actual Java invocation UNRUN until admitted",
+                }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
-                version = _run_java(java, classpath, policy, run_root, ["--version"])
+                version = _run_java(self, logdir, "validator-version", java,
+                                    classpath, policy, run_root, ["--version"])
                 self.assertEqual(version.returncode, 0, version.stderr[-2000:])
-                self.assertEqual(version.stderr, "", "version probe wrote diagnostics")
-                self.assertEqual(_one_line(version.stdout), VERSION_LINE)
+                self.assertEqual(version.stderr, b"", "version probe wrote diagnostics")
+                self.assertEqual(version.stdout, (VERSION_LINE + "\n").encode("ascii"))
 
                 valid_result = _run_java(
-                    java, classpath, policy, run_root,
-                    ["--deadline-ms", "30000", str(valid)],
+                    self, logdir, "validator-valid", java, classpath, policy, run_root,
+                    ["--deadline-ms", str(CLI_DEADLINE_MS), str(valid)],
                 )
                 self.assertEqual(valid_result.returncode, 0, valid_result.stderr[-2000:])
-                self.assertEqual(valid_result.stderr, "", "valid document wrote diagnostics")
-                self.assertEqual(_one_line(valid_result.stdout), f"VALID\t{valid}")
+                self.assertEqual(valid_result.stderr, b"", "valid document wrote diagnostics")
+                self.assertEqual(valid_result.stdout, f"VALID\t{valid}\n".encode("ascii"))
 
                 refused = _run_java(
-                    java, classpath, policy, run_root,
-                    ["--deadline-ms", "30000", str(malformed)],
+                    self, logdir, "validator-malformed", java, classpath,
+                    policy, run_root,
+                    ["--deadline-ms", str(CLI_DEADLINE_MS), str(malformed)],
                 )
                 self.assertEqual(refused.returncode, 1, refused.stderr[-2000:])
-                self.assertEqual(refused.stderr, "", "ordinary refusal wrote diagnostics")
-                fields = _one_line(refused.stdout).split("\t")
+                self.assertEqual(refused.stderr, b"", "ordinary refusal wrote diagnostics")
+                fields = _one_line(refused.stdout).split(b"\t")
                 self.assertEqual(len(fields), 5, fields)
-                self.assertEqual(fields[:4], ["REFUSED", str(malformed), "V1.3", "#"])
+                self.assertEqual(fields[:4], [b"REFUSED", str(malformed).encode("ascii"), b"V1.3", b"#"])
                 self.assertTrue(fields[4], "malformed-input refusal has no explanation")
 
                 self.assertEqual(
