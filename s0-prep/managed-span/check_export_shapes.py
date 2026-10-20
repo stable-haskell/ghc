@@ -7,20 +7,31 @@ owner must produce three fresh documents with the bound frontend under the exist
 sandbox/resource/cleanup driver. This checker starts no process, has no cache
 defaults, and does not establish freshness or compiler/source provenance.
 
-For each LEVEL in O0/O1/O2, the existing producer argv is:
+Select a route BEFORE reading documents; it must match the bound producer.
+For each LEVEL in O0/O1/O2, the ordinary qualified producer argv is:
+  FRONTEND --jstg-out ABS_RUN/LEVEL -LEVEL -no-link
+    -outputdir ABS_RUN/LEVEL/ghc -hide-all-packages -package base ABS_SOURCE
+Use an owned source copy and owned HOME/TMPDIR; this route does not redirect
+outputs for you. Bind its explicit output flags and writable roots. No dump,
+keep-intermediate or other extra flags are implied by this example.
+
+The separately identified conservative route, only with a producer bound for it:
   FRONTEND --jstg-out ABS_RUN/LEVEL --jstg-only -LEVEL -no-link
-    -hide-all-packages -package base ABS_REPO/s0-prep/managed-span/ManagedSpan.hs
+    -hide-all-packages -package base ABS_SOURCE
 Do not add --make: frontend/app/Main.hs already loads all targets. No main-is
 or link is needed for this exported library module. The jstg-only route still
-runs native assembler/interface stages; its artifacts stay in owned scratch.
+runs native assembler/interface stages; its qualified implementation redirects
+artifacts to owned scratch. Support cannot be inferred for another binary.
 
 Then, with the expected home-unit id bound before reading the outputs:
-  python3 -B check_export_shapes.py --unit main
+  python3 -B check_export_shapes.py --route ordinary --unit main
     --o0 ABS_RUN/O0/GHC.JVM.Internal.ManagedSpan.jstg.json
     --o1 ABS_RUN/O1/GHC.JVM.Internal.ManagedSpan.jstg.json
     --o2 ABS_RUN/O2/GHC.JVM.Internal.ManagedSpan.jstg.json
 
-The current producer has a fixed native profile. This proves only the four
+Use --route conservative-jstg-only for that separately bound route. Neither
+selector upgrades or qualifies a producer. Both require the fixed native profile.
+This proves only the four
 source-defined foreign-call shapes, including reachability from their exported
 wrappers, under that header. It admits no hosted profile, JVM implementation,
 native ABI equivalence, managed-object lifetime, or executed span roundtrip.
@@ -39,7 +50,10 @@ from pathlib import Path
 MODULE = "GHC.JVM.Internal.ManagedSpan"
 PROFILE = {"profile_id": "stable-ghc-9.14", "source_profile": "stable-ghc-9.14",
            "jstg_abi": "jstg-2.2-draft", "machine_model": "jvm64", "word_bits": 64}
-PRODUCER = {"ghc": "9.14", "frontend": "ghc-jvm-frontend 0.1 (conservative-jstg-only)"}
+PRODUCERS = {
+    "ordinary": {"ghc": "9.14", "frontend": "ghc-jvm-frontend 0.1"},
+    "conservative-jstg-only": {"ghc": "9.14", "frontend": "ghc-jvm-frontend 0.1 (conservative-jstg-only)"},
+}
 FEATURES = frozenset({"bignat", "ffi", "prim-call", "profiling", "rubbish", "ticks", "vec"})
 # Independently fixed Goal31 signatures. Final argument is the IO state token;
 # foreign result_reps contains the value lane, without a runtime state value.
@@ -64,6 +78,11 @@ class Mismatch(ValueError):
 def require(holds, reason):
     if not holds:
         raise Mismatch(reason)
+
+
+def check_producer(value, route):
+    require(route in PRODUCERS, "unknown producer route")
+    require(value == PRODUCERS[route], "pinned producer/version or route mismatch")
 
 
 def object_without_duplicates(pairs):
@@ -139,13 +158,13 @@ def argument_lane(arg, table):
     return reps[0]
 
 
-def check_document(doc, level, unit):
+def check_document(doc, level, unit, route):
     if not isinstance(doc, dict):
         raise Unsupported("JSTG document is not an object")
     require(doc.get("format") == "jstg" and doc.get("version") == "2.2-draft", "format/version mismatch")
     require(doc.get("profile") == PROFILE, "expected unchanged native five-key profile")
     require(type(doc["profile"]["word_bits"]) is int, "word_bits must be an integer")
-    require(doc.get("producer") == PRODUCER, "pinned producer/version or route mismatch")
+    check_producer(doc.get("producer"), route)
     require(doc.get("module") == {"unit": unit, "name": MODULE}, "module/unit mismatch")
     require(doc.get("opt") == "-" + level, f"document is not a {level} export")
     flags = doc.get("opt_flags")
@@ -249,6 +268,8 @@ def check_document(doc, level, unit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--route", required=True, choices=tuple(PRODUCERS),
+                        help="expected producer route, bound before export; never inferred")
     parser.add_argument("--unit", required=True, help="expected producer home-unit id, bound before export")
     for level in ("O0", "O1", "O2"):
         parser.add_argument("--" + level.lower(), dest=level, type=Path, required=True)
@@ -272,14 +293,15 @@ def main():
             doc = json.loads(raw.decode("utf-8"), object_pairs_hook=object_without_duplicates,
                              parse_constant=reject_constant)
             records.append({"opt": level, "path": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
-                            "calls": check_document(doc, level, options.unit)})
+                            "calls": check_document(doc, level, options.unit, options.route)})
     except Mismatch as error:
         print(f"FAIL export shape ({context}): {error}", file=sys.stderr)
         return 1
     except (OSError, UnicodeError, ValueError, RuntimeError) as error:
         print(f"UNSUPPORTED export shape/input ({context}): {error}", file=sys.stderr)
         return 2
-    print(json.dumps({"scope": "native-header export shape only; freshness/provenance are caller-bound",
+    print(json.dumps({"route": options.route,
+                      "scope": "native-header export shape only; freshness/provenance are caller-bound",
                       "documents": records}, sort_keys=True))
     print("PASS O0/O1/O2 actual foreign-call shapes; no hosted/JVM/lifetime qualification")
     return 0
