@@ -4431,6 +4431,39 @@ NOT a reset of old D480 / M600 / helper720. Prior failures,
 caps, 90b85 PENDING, and 61564 SPENT preserved. Root prep /
 review / census / GO / execution; Muse NO heavy.
 
+Actual 90929 FIRST (fact): changed-`8b5d` install600 STOPPED
+BEFORE any install or test child. Concrete Root prep bug: the
+current M guard requires `p['installed_native_binary']` and
+`p['compiler_profile']`; Root reused the older P plan missing
+BOTH. Guard `KeyError: installed_native_binary` -- NO
+installer, compiler, or validator ran. NOT a product 126
+failure. Scope
+`F=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-batched-diagnostic-installed-hello-first-20261020-mv7_mdpm`.
+Terminal
+`9208962402436a9ff88fef2cfcae334a83b8e8b71835f95ed61da82b775c5127`,
+FREE 12:21:49.787666Z (1 ID / 1 group / 2907 bindings / no
+drift / scratch EMPTY / queries closed). Physical 3930249B.
+Exact 600 ORIGINAL: start 12:21:43.974222Z, work cut
+12:30:13.974222Z, hard end 12:31:43.974222Z, 90 cleanup.
+
+Precise tested manual infra0->1MAX continuation WITHIN the SAME
+fixed original 600 (normal default-one infra correction after
+concrete diagnosis; not frozen 90b85 or user 61564 retry; no new
+goal, approval packet, or framework): NO time or cap reset, NO
+further retry. Restore the 2 required fields to the owned
+installed command / compiler profile using the exact accepted M
+roles. Check ALL literal `guard p[key]` fields via AST plus the
+known runtime-injection keys before GO, with exact
+env-command==installed and env-profile==profile assertions; no
+weakening the guard. New owned G control / raw / scratch /
+prefix; SAME `8b5d` binary / 381 source at `151f733f1` / 207
+resources / test assertions / all caps. All old F physical
+charged 32MiB and input bindings preserved. Dynamic fresh
+admission still mandatory; remaining original work >110s else
+STOP unrun. Current 80 checks + 177 CLI build PASS retained; no
+rebuild. Root prepares (full schema check + FP fresh read-only
+delta), GOs, and executes; Muse NO heavy.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
