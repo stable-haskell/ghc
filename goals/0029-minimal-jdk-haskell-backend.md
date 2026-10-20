@@ -4307,6 +4307,56 @@ qualification, Muse integration, Root batch prep; no queued or
 idle work counted as active. Authors retained through fixes. No
 push.
 
+Actual 13484 (fact): P FIRST 80-helper batch STOPPED before any
+suite. Scope
+`P=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-boot-helpers-first-20261020-wyfeffg5`:
+the full-177 verifier build reached 135/177, then phase-deadline
+-15 at 115.259840s; peak 375455744 / max6, NO compiler error.
+The guard explicitly stops when job-deadline-now <= 5.25s with a
+120s job, so ~115s is expected; no CPU / RSS / census failure is
+established. 134 `.o` + 135 `.hi` remain; the last module has no
+`.o` -- normal GHC dependency handling must rebuild the
+incomplete one. The original single Make grouped all 3 build
+targets under ONE 120s job (too short for the measured cold
+closure); no checker or binary qualified. P terminal
+`952a55cc8d7e8c279b90a214c9ad607cfbf6f2a56581e655fac8c5895e270758`,
+FREE 11:58:11.344021Z (271 IDs / 3 groups / 1921 bindings / no
+drift / survivors / scratch / all queries closed). Root is
+verifying full hashes / physical now. Original 360 0infra CLOSED
+/ fully charged, no relaunch.
+
+ONE precise manual continuation (BUILD normal default manual1;
+explicit committed operational revision per RESOURCE-BUDGETS; no
+operator approval required for this precise default found;
+unrelated 90b85 / 61564 not reused; no approval packet, new
+goal, framework, or old whole-packet review): cumulative
+reserved 360->720, fresh 360 = 270 work + 90 cleanup, 0auto, NO
+further retry. No other cap change: CPU60 / tree 4GiB / 24 proc /
+4 cores / 32MiB ALL old-P + new, noout120, query5+1,
+unknownSTOP, one heavy, fresh dynamic admission. THREE
+SEQUENTIAL per-target Make build jobs, each <=120, with the
+overall 270 work clamp remaining; then the 3 check binaries
+(4+8+68). SAME exact `c24114dd5` source, toolchain, packages,
+flags, Make. Reuse IN PLACE the owned P source + P build partial
+objects -- NOT copying or moving cache: same absolute cwd /
+BUILD_ROOT / dump / obj paths keep GHC fingerprints intact, no
+flags / environment / package change. New owned controller /
+raw / scratch; frozen P control / raw / source untouched, only
+P build explicitly mutable continuation outputs. Hash / source /
+tool / argv and paired 134 `.o` / `.hi` preimages bind before
+continuation; the unpaired incomplete 135 `.hi` is NOT claimed
+complete and GHC --make handles the missing object. Preserve
+originals and all old P physical charged 32MiB. The earlier
+copied-cache FlagsChanged failure stays retracted -- this is an
+exact in-place resume, no cache copy. If assumptions fail or
+anything else fails, STOP: do not relabel the cohort or open a
+further window. No performance or speedup claim; no CLI /
+install / 207 / JAR / Hello. Root prepares, reviews, censuses,
+GOs, and executes; Muse NO heavy. This is not new semantic
+implementation; authors retained for compiler/test fixes if
+needed. Read-only partial-cache / scheduler checks may overlap,
+but no heavy or raw source writes. No push.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
