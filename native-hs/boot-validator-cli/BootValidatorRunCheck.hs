@@ -15,11 +15,15 @@
 -- base-only validator-CLI contract check closure.
 module Main (main) where
 
-import BootValidatorCli (DocVerdict (..))
+import BootValidatorCli (CliContract, DocVerdict (..), pinnedContract)
 import BootValidatorLaunch (LaunchSpec (..), validateLaunchSpec)
 import BootValidatorRun
-  ( decodeUtf8
+  ( RunRefusal (..)
+  , applyPostEvidence
+  , decodeUtf8
   , exactOutputLines
+  , interpretValidation
+  , interpretVersion
   , requireStream
   , restoreSnapshotPaths
   )
@@ -41,12 +45,22 @@ import System.Directory
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
-import System.Posix.Files (createSymbolicLink)
+import System.Posix.Files (createSymbolicLink, setFileMode)
 
 check :: String -> Bool -> IO Bool
 check label ok = do
   hPutStrLn stderr ((if ok then "PASS " else "FAIL ") ++ label)
   return ok
+
+-- | Pinned contract for interpreter legs (same engine/schema the CLI
+-- contract check pins; no execution involved).
+contractOf :: CliContract
+contractOf = pinnedContract "java" 60000
+
+-- | Independent transcription of the pinned --version line (mirrors
+-- the contract check's transcription, not process output).
+versionLine :: String
+versionLine = "ghcjvm-validator-cli 1.0.0 contract schema=jstg-v2.schema.json@28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11 engine=ghcjvm.validator/1.0.0"
 
 completeDrain :: [Word8] -> DrainOutcome
 completeDrain kept = DrainOutcome
@@ -58,12 +72,22 @@ completeDrain kept = DrainOutcome
   , doHitDrainBound = False
   }
 
+-- | Fresh private (0700) staging subdir per IO leg: legs never share
+-- state, so one leg's files cannot satisfy or pollute another's.
+freshStage :: FilePath -> String -> IO FilePath
+freshStage base name = do
+  let stage = base </> name
+  removeDirectoryRecursive stage `catchIO` return ()
+  createDirectoryIfMissing True stage
+  setFileMode stage 0o700
+  return stage
+
 main :: IO ()
 main = do
   tmp <- getTemporaryDirectory
-  let stage = tmp </> "boot-validator-run-check-stage"
-  removeDirectoryRecursive stage `catchIO` return ()
-  createDirectoryIfMissing True stage
+  let base = tmp </> "boot-validator-run-check"
+  removeDirectoryRecursive base `catchIO` return ()
+  createDirectoryIfMissing True base
   results <- sequence
     [ check "utf8 accepts pure ascii" $
         decodeUtf8 [0x48, 0x69] == Right "Hi"
@@ -127,22 +151,56 @@ main = do
         validateLaunchSpec (LaunchSpec "java" "512m" []) /= Right ()
     , check "launch preflight accepts bound entries" $
         validateLaunchSpec (LaunchSpec "java" "512m" ["/c.jar"]) == Right ()
+    , check "post evidence preserves refusal when intact" $
+        applyPostEvidence (Right ()) (Left (RunExecutor "boom")) == Left (RunExecutor "boom")
+    , check "post evidence dominates refusal on break" $
+        applyPostEvidence (Left (RunDigest "/s" "mutated")) (Left (RunExecutor "boom"))
+          == Left (RunDigest "/s" "mutated")
+    , check "post evidence blocks false success on break" $
+        applyPostEvidence (Left (RunDigest "/s" "mutated")) (Right ()) /= Right ()
+    , check "post evidence passes success through" $
+        applyPostEvidence (Right ()) (Right ()) == (Right () :: Either RunRefusal ())
+    , check "version pin accepts exact line" $
+        interpretVersion contractOf (0, versionLine ++ "\n", "") == Right ()
+    , check "version pin refuses two lines" $
+        interpretVersion contractOf (0, versionLine ++ "\nEXTRA\n", "") /= Right ()
+    , check "version pin refuses nonzero exit" $
+        interpretVersion contractOf (1, versionLine ++ "\n", "") /= Right ()
+    , check "validation settles exact coverage" $
+        interpretValidation contractOf [("/c/a.json", "/stage/0-e.json", "e")]
+          (0, "VALID\t/stage/0-e.json\n", "") == Right ()
+    , check "validation refuses unstaged verdict path" $
+        interpretValidation contractOf [("/c/a.json", "/stage/0-e.json", "e")]
+          (0, "VALID\t/elsewhere.json\n", "") /= Right ()
     ]
   ioResults <- sequence
-    [ checkSnapshotRoundTrip stage
-    , checkSnapshotSymlink stage
+    [ freshStage base "roundtrip" >>= checkSnapshotRoundTrip
+    , freshStage base "symlink" >>= checkSnapshotSymlink
+    , freshStage base "partial" >>= checkSnapshotPartialCleanup
+    , freshStage base "existing" >>= checkSnapshotExistingDest
+    , freshStage base "symlink-dest" >>= checkSnapshotSymlinkDest
+    , freshStage base "nonempty" >>= checkSnapshotNonEmptyStage
     ]
-  removeDirectoryRecursive stage `catchIO` return ()
+  removeDirectoryRecursive base `catchIO` return ()
   if and (results ++ ioResults) then return () else exitFailure
 
 catchIO :: IO () -> IO () -> IO ()
-catchIO action handler = action `catch` (\(_ :: IOError) -> handler)
+catchIO action handler = action `catch` handleIO
+  where
+    handleIO :: IOError -> IO ()
+    handleIO _ = handler
 
+testDigest :: String
+testDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+-- | Each leg uses a FRESH private stage, so source files live OUTSIDE
+-- the stage (a source inside the stage would break the empty-stage
+-- precondition); only the leg's own snapshots may appear in it.
 checkSnapshotRoundTrip :: FilePath -> IO Bool
 checkSnapshotRoundTrip stage = do
-  let source = stage </> "source.json"
+  let source = stage </> ".." </> "roundtrip-source.json"
   writeFile source "{\"valid\":true}\n"
-  staged <- snapshotDocuments stage [(source, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+  staged <- snapshotDocuments stage [(source, testDigest)]
   case staged of
     Left (SnapshotRefusal reason) -> check ("snapshot roundtrip stages: " ++ reason) False
     Right [(caller, snap, _)] -> do
@@ -161,12 +219,70 @@ checkSnapshotRoundTrip stage = do
 
 checkSnapshotSymlink :: FilePath -> IO Bool
 checkSnapshotSymlink stage = do
-  let source = stage </> "link-target.json"
-      link = stage </> "link.json"
+  let source = stage </> ".." </> "symlink-target.json"
+      link = stage </> ".." </> "link.json"
   writeFile source "{}\n"
   removeFile link `catchIO` return ()
   createSymbolicLink source link
   staged <- snapshotDocuments stage [(link, "abcd")]
+  removeFile link `catchIO` return ()
   case staged of
     Left (SnapshotRefusal _) -> check "snapshot refuses symlink" True
     Right _ -> check "snapshot refuses symlink" False
+
+-- | A later document fails AFTER the first snapshot was written: the
+-- earlier copy must be removed, not left behind.
+checkSnapshotPartialCleanup :: FilePath -> IO Bool
+checkSnapshotPartialCleanup stage = do
+  let source = stage </> ".." </> "partial-source.json"
+      firstSnap = stage </> "doc-0-0123456789abcdef.jstg"
+  writeFile source "{}\n"
+  staged <- snapshotDocuments stage [(source, testDigest), (stage </> "missing.json", testDigest)]
+  case staged of
+    Left (SnapshotRefusal _) -> do
+      gone <- not <$> doesFileExist firstSnap
+      check "partial staging cleans earlier snapshots" gone
+    Right _ -> check "partial staging cleans earlier snapshots" False
+
+-- | A pre-existing regular file at the snapshot destination must
+-- refuse AND stay byte-identical (exclusive create, never truncate).
+checkSnapshotExistingDest :: FilePath -> IO Bool
+checkSnapshotExistingDest stage = do
+  let source = stage </> ".." </> "existing-source.json"
+      dest = stage </> "doc-0-0123456789abcdef.jstg"
+  writeFile source "{}\n"
+  writeFile dest "STALE-MARKER"
+  staged <- snapshotDocuments stage [(source, testDigest)]
+  intact <- readFile dest
+  let kept = intact == "STALE-MARKER"
+  case staged of
+    Left (SnapshotRefusal _) -> check "existing destination refuses and stays intact" kept
+    Right _ -> check "existing destination refuses and stays intact" False
+
+-- | A pre-existing symlink at the snapshot destination must refuse
+-- (exclusive create never follows it).
+checkSnapshotSymlinkDest :: FilePath -> IO Bool
+checkSnapshotSymlinkDest stage = do
+  let source = stage </> ".." </> "symlink-dest-source.json"
+      target = stage </> ".." </> "symlink-dest-target.json"
+      dest = stage </> "doc-0-0123456789abcdef.jstg"
+  writeFile source "{}\n"
+  writeFile target "TARGET"
+  removeFile dest `catchIO` return ()
+  createSymbolicLink target dest
+  staged <- snapshotDocuments stage [(source, testDigest)]
+  case staged of
+    Left (SnapshotRefusal _) -> check "symlink destination refuses" True
+    Right _ -> check "symlink destination refuses" False
+
+-- | A non-empty stage refuses: staging destinations are deterministic,
+-- so leftovers from an earlier run must never be silently reused.
+checkSnapshotNonEmptyStage :: FilePath -> IO Bool
+checkSnapshotNonEmptyStage stage = do
+  let source = stage </> ".." </> "nonempty-source.json"
+  writeFile source "{}\n"
+  writeFile (stage </> "leftover.jstg") "LEFTOVER"
+  staged <- snapshotDocuments stage [(source, testDigest)]
+  case staged of
+    Left (SnapshotRefusal _) -> check "non-empty stage refuses" True
+    Right _ -> check "non-empty stage refuses" False

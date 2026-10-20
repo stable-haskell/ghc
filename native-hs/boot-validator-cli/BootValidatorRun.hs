@@ -32,8 +32,11 @@ module BootValidatorRun
   ( RunInput (..)
   , RunRefusal (..)
   , runBootValidation
+  , applyPostEvidence
   , decodeUtf8
   , exactOutputLines
+  , interpretValidation
+  , interpretVersion
   , restoreSnapshotPaths
   , requireStream
   ) where
@@ -61,6 +64,10 @@ data RunInput = RunInput
   , riAdapterSecs :: !Double
   , riCaps :: !CaptureCaps
   , riStageDir :: !FilePath
+  -- ^ Caller-owned staging directory: not a symlink, a directory owned
+  -- by the effective uid, mode 0700 (nothing to group/other), and
+  -- empty. Enforced by 'snapshotDocuments'; the tool runs as the same
+  -- non-root uid so the 0400 snapshots are kernel read-only to it.
   , riDocs :: ![(FilePath, String)]
   , riDigest :: !(FilePath -> IO (Either String String))
   }
@@ -106,7 +113,7 @@ stagedSnap (_, snap, _) = snap
 
 runSnapped :: RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
 runSnapped input snaps = do
-  pinned <- runVersionPin input
+  pinned <- runVersionPin input snaps
   case pinned of
     Left refusal -> return (Left refusal)
     Right () -> do
@@ -115,19 +122,35 @@ runSnapped input snaps = do
         Left refusal -> return (Left refusal)
         Right () -> runValidation input snaps
 
-runVersionPin :: RunInput -> IO (Either RunRefusal ())
-runVersionPin input = do
+-- | One supervised version-pin. The snapshot post-check runs after the
+-- invocation on EVERY path -- including executor refusals -- before
+-- the outcome is returned; see 'applyPostEvidence'.
+runVersionPin :: RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
+runVersionPin input snaps = do
   outcome <- runToolArgs input (buildVersionArgv (riLaunch input))
-  case outcome of
-    Left refusal -> return (Left refusal)
-    Right (code, outText, _) ->
-      case (code, exactOutputLines outText) of
-        (0, Right [version]) -> case parseVersionLine (riContract input) version of
-          Right () -> return (Right ())
-          Left reason -> return (Left (RunVersionPin reason))
-        (0, Right _) -> return (Left (RunVersionPin "version output is not exactly one line"))
-        (0, Left reason) -> return (Left (RunVersionPin reason))
-        _ -> return (Left (RunVersionPin ("version run exited " ++ show code)))
+  post <- checkSnapDigests input snaps "document changed during version pin"
+  return (applyPostEvidence post (outcome >>= interpretVersion (riContract input)))
+
+-- | Pure version-pin reading: exactly one output line pinning the contract.
+interpretVersion :: CliContract -> (Int, String, String) -> Either RunRefusal ()
+interpretVersion contract (code, outText, _) =
+  case (code, exactOutputLines outText) of
+    (0, Right [version]) -> case parseVersionLine contract version of
+      Right () -> Right ()
+      Left reason -> Left (RunVersionPin reason)
+    (0, Right _) -> Left (RunVersionPin "version output is not exactly one line")
+    (0, Left reason) -> Left (RunVersionPin reason)
+    _ -> Left (RunVersionPin ("version run exited " ++ show code)))
+
+-- | Evidence precedence after a completed invocation. An immutability
+-- break dominates any tool-derived outcome -- reporting a verdict or
+-- refusal from inputs that demonstrably changed mid-flight would be a
+-- false verdict. When the evidence is intact, the original outcome
+-- stands untouched: refusals are preserved, never converted.
+applyPostEvidence
+  :: Either RunRefusal () -> Either RunRefusal a -> Either RunRefusal a
+applyPostEvidence (Left digestRefusal) _ = Left digestRefusal
+applyPostEvidence (Right ()) original = original
 
 -- | Pre-run pin: every snapshot must digest to its index expectation.
 -- The tool has not run yet, so these bytes are exactly what it will read.
@@ -155,19 +178,23 @@ runValidation input snaps =
     Left reason -> return (Left (RunContract reason))
     Right toolArgs -> do
       outcome <- runToolArgs input toolArgs
-      case outcome of
-        Left refusal -> return (Left refusal)
-        Right (code, outText, _) ->
-          case exactOutputLines outText of
-            Left reason -> return (Left (RunExecutor reason))
-            Right rows -> case parseAll parseResultLine rows of
-              Left reason -> return (Left (RunExecutor ("unparsable validator output: " ++ reason)))
-              Right verdicts -> case restoreSnapshotPaths snaps verdicts of
-                Left reason -> return (Left (RunCoverage reason))
-                Right callerVerdicts ->
-                  case aggregateResults code (map stagedCaller snaps) callerVerdicts of
-                    Left reason -> return (Left (RunCoverage reason))
-                    Right meaning -> settleMeaning input snaps meaning callerVerdicts
+      post <- checkSnapDigests input snaps "document changed during validation"
+      return (applyPostEvidence post (outcome >>= interpretValidation (riContract input) snaps))
+
+-- | Pure validation reading: exact lines, parsed rows, snapshot paths
+-- restored to caller paths, exact ordered coverage, settled meaning.
+interpretValidation :: CliContract -> [StagedDoc] -> (Int, String, String) -> Either RunRefusal ()
+interpretValidation contract snaps (code, outText, _) =
+  case exactOutputLines outText of
+    Left reason -> Left (RunExecutor reason)
+    Right rows -> case parseAll parseResultLine rows of
+      Left reason -> Left (RunExecutor ("unparsable validator output: " ++ reason))
+      Right verdicts -> case restoreSnapshotPaths snaps verdicts of
+        Left reason -> Left (RunCoverage reason)
+        Right callerVerdicts ->
+          case aggregateResults code (map stagedCaller snaps) callerVerdicts of
+            Left reason -> Left (RunCoverage reason)
+            Right meaning -> settleMeaning meaning callerVerdicts
 
 stagedCaller :: StagedDoc -> FilePath
 stagedCaller (caller, _, _) = caller
@@ -180,26 +207,19 @@ parseAll f (x : xs) = case f x of
     Left reason -> Left reason
     Right ys -> Right (y : ys)
 
--- | Settle a completed invocation. Snapshot immutability is re-verified
--- FIRST on every completed path -- including refusals and timeouts --
--- because a mid-run mutation taints whatever the tool reported; an
--- immutability break therefore dominates the Java meaning. Stderr
--- completeness was already proven in 'runToolArgs'; its content is
--- diagnostic-only per the CLI contract and is not a verdict input.
-settleMeaning :: RunInput -> [StagedDoc] -> ExitMeaning -> [DocVerdict] -> IO (Either RunRefusal ())
-settleMeaning input snaps meaning verdicts = do
-  post <- checkSnapDigests input snaps "document changed during validation"
-  case post of
-    Left refusal -> return (Left refusal)
-    Right () -> case meaning of
-      ExitAllValid -> return (Right ())
-      ExitUsage reason -> return (Left (RunExecutor reason))
-      ExitNoEvidence reason -> return (Left (RunExecutor reason))
-      ExitTimeout -> return (Left RunJavaTimeout)
-      ExitRefused -> case firstRefusalRow verdicts of
-        Just (DocRefused path rule stage message) ->
-          return (Left (RunJavaRefused path rule stage message))
-        _ -> return (Left (RunExecutor "exit refused with no refusal row"))
+-- | Settle a validated meaning. Stderr completeness was already proven
+-- in 'runToolArgs'; its content is diagnostic-only per the CLI contract
+-- and is not a verdict input. Post-invocation evidence is applied by
+-- the caller ('applyPostEvidence'), never here.
+settleMeaning :: ExitMeaning -> [DocVerdict] -> Either RunRefusal ()
+settleMeaning ExitAllValid _ = Right ()
+settleMeaning (ExitUsage reason) _ = Left (RunExecutor reason)
+settleMeaning (ExitNoEvidence reason) _ = Left (RunExecutor reason)
+settleMeaning ExitTimeout _ = Left RunJavaTimeout
+settleMeaning ExitRefused verdicts = case firstRefusalRow verdicts of
+  Just (DocRefused path rule stage message) ->
+    Left (RunJavaRefused path rule stage message)
+  _ -> Left (RunExecutor "exit refused with no refusal row")
 
 -- | Rewrite snapshot paths in verdicts back to caller paths. A verdict
 -- naming a path outside the staged set is a coverage failure, never

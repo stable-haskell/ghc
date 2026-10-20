@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Private bounded immutable snapshots for validator documents.
+-- | Private bounded snapshots for validator documents.
 --
 -- A caller path is never handed to the tool: each document is verified
 -- (regular file, never a symlink, at most 'maxSnapshotBytes') and its
@@ -8,17 +8,30 @@
 -- tool reads instead. The copy is re-read and byte-compared before it
 -- is trusted, so stale staging content can never pass. The digest
 -- provider then identifies the snapshot bytes (not the caller path),
--- which closes transient mutate-and-restore and symlink retargeting
--- between the pre-check and the tool run: whatever the tool read is
--- exactly what was digested, and the post-run digest re-verifies it.
+-- which gives tamper-EVIDENCE between the pre-check and the tool run:
+-- whatever the tool read is exactly what was digested, and the
+-- post-run digest re-verifies it.
 --
--- Honest limits: the lstat-then-open sequence is not atomic, so a
--- racing filesystem writer could swap bytes between the type check
--- and the read; the byte-equality re-read plus the digest pin bound
--- that window to denial (a swap fails the pin) rather than to a
--- silent wrong read. This is test-harness robustness, not a
--- security boundary. Permissions are whatever the caller staging
--- directory already enforces; nothing is chmodded here.
+-- What this module does NOT claim: hashes alone are not immutability.
+-- A racing writer with staging-directory access could swap bytes
+-- between the lstat and the read; that window ends in denial (the
+-- byte-equality re-read and the digest pin fail), never in a silent
+-- wrong read. Kernel-level child read-only comes from the 0400
+-- snapshot mode, which refuses same-uid non-root writes -- with two
+-- stated assumptions the caller sandbox must enforce: the tool runs
+-- as the same non-root uid without DAC override, and no other writer
+-- holds staging-directory access during the run. Running the consumer
+-- as root voids the 0400 protection; that configuration is refused
+-- nowhere here and must not be used.
+--
+-- Staging preconditions (all enforced, all fail-closed): the stage
+-- path itself is not a symlink, is a directory owned by the effective
+-- uid, grants nothing to group/other, and is empty. Snapshot
+-- destinations are created with O_CREAT|O_EXCL, so a pre-existing
+-- file -- or a pre-existing symlink -- at the destination refuses
+-- instead of being followed or truncated. Partial staging (a later
+-- document fails after earlier ones were written) removes the earlier
+-- copies on every failure and exception path.
 --
 -- Closure needs base + directory + filepath + unix (same consumer set
 -- as native-jar-check-build); this module is NOT in the base-only
@@ -30,19 +43,32 @@ module BootValidatorSnapshot
   , cleanupSnapshots
   ) where
 
-import Control.Exception (IOException, catch)
+import Control.Exception (IOException, bracketOnError, catch, onException)
+import Data.Bits ((.&.))
+import Data.IORef (newIORef, modifyIORef', readIORef)
 import Data.Word (Word8)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (peekArray, withArrayLen)
-import System.Directory (removeFile)
+import System.Directory (canonicalizePath, listDirectory, removeFile)
 import System.FilePath ((</>))
-import System.IO (Handle, IOMode (..), hGetBuf, hPutBuf, withBinaryFile)
+import System.IO (Handle, IOMode (..), hClose, hGetBuf, hPutBuf, withBinaryFile)
 import System.Posix.Files
-  ( fileSize
+  ( fileMode
+  , fileOwner
+  , fileSize
   , getSymbolicLinkStatus
+  , isDirectory
   , isRegularFile
   , isSymbolicLink
   )
+import System.Posix.IO
+  ( OpenFileFlags (..)
+  , OpenMode (..)
+  , defaultFileFlags
+  , fdToHandle
+  , openFd
+  )
+import System.Posix.User (getEffectiveUserID)
 
 -- | Snapshot byte cap (64 MiB per document). This bounds the staging
 -- copy only; it is not a claim about Java heap fit.
@@ -56,21 +82,29 @@ newtype SnapshotRefusal = SnapshotRefusal String
 -- | Stage every document and return @(callerPath, snapshotPath,
 -- expectedSha)@ triples in request order. Snapshot files are named
 -- by position and pinned digest so two runs can never share one.
+-- Any failure -- including an exception -- removes the copies
+-- already written, so a failed staging never leaves partial state.
 snapshotDocuments
   :: FilePath -> [(FilePath, String)] -> IO (Either SnapshotRefusal [(FilePath, FilePath, String)])
-snapshotDocuments stageDir docs = catchBody (go 0 docs)
+snapshotDocuments stageDir docs = do
+  stagedRef <- newIORef []
+  let note snap = modifyIORef' stagedRef (snap :)
+      discard = readIORef stagedRef >>= cleanupSnapshots
+  outcome <- ((verifyStage stageDir >>= stageAll note) `catch` ioRefusal) `onException` discard
+  case outcome of
+    Left refusal -> discard >> return (Left refusal)
+    Right triples -> return (Right triples)
   where
-    catchBody action = action `catch` ioRefusal
-    ioRefusal :: IOException -> IO (Either SnapshotRefusal [(FilePath, FilePath, String)])
-    ioRefusal err = return (Left (SnapshotRefusal ("snapshot IO failed: " ++ take 256 (show err))))
-    go :: Int -> [(FilePath, String)] -> IO (Either SnapshotRefusal [(FilePath, FilePath, String)])
-    go _ [] = return (Right [])
-    go index ((caller, expected) : rest) = do
-      staged <- stageOne stageDir index caller expected
+    ioRefusal err = return (Left (SnapshotRefusal ("snapshot IO failed: " ++ take 256 (show (err :: IOException)))))
+    stageAll _ (Left refusal) = return (Left refusal)
+    stageAll track (Right cstage) = go track cstage 0 docs
+    go _ _ _ [] = return (Right [])
+    go note cstage index ((caller, expected) : rest) = do
+      staged <- stageOne note cstage index caller expected
       case staged of
         Left refusal -> return (Left refusal)
         Right triple -> do
-          tailResult <- go (index + 1) rest
+          tailResult <- go note cstage (index + 1) rest
           return ((triple :) <$> tailResult)
 
 -- | Best-effort removal of staging files. Failures are swallowed: a
@@ -82,8 +116,32 @@ cleanupSnapshots paths = mapM_ remove paths
     ignore :: IOException -> IO ()
     ignore _ = return ()
 
-stageOne :: FilePath -> Int -> FilePath -> String -> IO (Either SnapshotRefusal (FilePath, FilePath, String))
-stageOne stageDir index caller expected = do
+-- | Enforce the staging preconditions and return the canonical stage
+-- path, which is what all snapshot paths are built under (no symlink
+-- component survives into what the tool receives).
+verifyStage :: FilePath -> IO (Either SnapshotRefusal FilePath)
+verifyStage stageDir = (do
+  cstage <- canonicalizePath stageDir
+  st <- getSymbolicLinkStatus cstage
+  owner <- getEffectiveUserID
+  entries <- listDirectory cstage
+  let modeBits = fromIntegral (fileMode st) :: Int
+  return (if isSymbolicLink st
+    then Left (SnapshotRefusal ("staging path is a symlink, refused: " ++ stageDir))
+    else if not (isDirectory st)
+      then Left (SnapshotRefusal ("staging path is not a directory: " ++ stageDir))
+      else if fileOwner st /= owner
+        then Left (SnapshotRefusal ("staging directory is not owned by the effective uid: " ++ stageDir))
+        else if modeBits .&. 0o077 /= 0
+          then Left (SnapshotRefusal ("staging directory grants group/other access, refused: " ++ stageDir))
+          else if not (null entries)
+            then Left (SnapshotRefusal ("staging directory is not empty, refused: " ++ stageDir))
+            else Right cstage)) `catch` ioRefusal
+  where
+    ioRefusal err = return (Left (SnapshotRefusal ("staging verification IO failed: " ++ take 256 (show (err :: IOException)))))
+
+stageOne :: (FilePath -> IO ()) -> FilePath -> Int -> FilePath -> String -> IO (Either SnapshotRefusal (FilePath, FilePath, String))
+stageOne note cstage index caller expected = do
   st <- getSymbolicLinkStatus caller
   if isSymbolicLink st
     then return (Left (SnapshotRefusal ("document is a symlink, refused: " ++ caller)))
@@ -98,17 +156,21 @@ stageOne stageDir index caller expected = do
             case bytes of
               Left reason -> return (Left (SnapshotRefusal (reason ++ ": " ++ caller)))
               Right content -> do
-                let snap = stageDir </> name
-                writeBytesStrict snap content
-                reread <- readBounded snap
-                case reread of
-                  Right again | again == content -> return (Right (caller, snap, expected))
-                  _ -> return (Left (SnapshotRefusal ("staging copy failed verification: " ++ caller)))
+                let snap = cstage </> name
+                written <- exclusiveWriteBytes snap content
+                case written of
+                  Left reason -> return (Left (SnapshotRefusal (reason ++ ": " ++ caller)))
+                  Right () -> do
+                    note snap
+                    reread <- readBounded snap
+                    case reread of
+                      Right again | again == content -> return (Right (caller, snap, expected))
+                      _ -> return (Left (SnapshotRefusal ("staging copy failed verification: " ++ caller)))
 
 -- | Snapshot file name carries the position and the pinned digest so
 -- a stale file from an earlier run can never be mistaken for this
--- one's (the byte-equality re-read is the actual guard; the name
--- only keeps concurrent runs disjoint).
+-- one's (exclusive creation plus the byte-equality re-read are the
+-- actual guards; the name only keeps concurrent runs disjoint).
 snapName :: Int -> String -> Either String FilePath
 snapName index expected
   | null digestPart = Left "document digest expectation is empty"
@@ -123,32 +185,33 @@ readBounded :: FilePath -> IO (Either String [Word8])
 readBounded path =
   (withBinaryFile path ReadMode (\h -> go h 0 [])) `catch` ioLeft
   where
-    ioLeft :: IOException -> IO (Either String [Word8])
-    ioLeft err = return (Left ("byte read failed: " ++ take 256 (show err)))
+    ioLeft err = return (Left ("byte read failed: " ++ take 256 (show (err :: IOException))))
     chunkBytes = 4096
     go h total acc = allocaBytes chunkBytes $ \buf -> do
       n <- hGetBuf h buf chunkBytes
       if n <= 0
         then do
           let out = concat (reverse acc)
-              !forced = length out
-          forced `seq` return (Right out)
+          length out `seq` return (Right out)
         else do
           bytes <- peekArray n buf
-          let !total' = total + n
+          let total' = total + n
           if total' > maxSnapshotBytes
             then return (Left "content exceeds snapshot cap during read")
-            else do
-              let !forced = length bytes
-              forced `seq` go h total' (bytes : acc)
+            else length bytes `seq` go h total' (bytes : acc)
 
--- | Exact-byte write through raw buffers (no locale decoding on
--- either side, so the staging copy is byte-identical by construction;
--- the re-read in 'stageOne' still verifies it).
-writeBytesStrict :: FilePath -> [Word8] -> IO ()
-writeBytesStrict path bytes =
-  withBinaryFile path WriteMode (\h -> mapM_ (putChunk h) (split 4096 bytes))
+-- | Exact-byte write through a raw exclusive-created fd (O_CREAT|O_EXCL
+-- at mode 0400): a pre-existing file or symlink at the destination
+-- refuses instead of being followed or truncated, and no locale
+-- decoding touches either side. The re-read in 'stageOne' still
+-- verifies the copy.
+exclusiveWriteBytes :: FilePath -> [Word8] -> IO (Either String ())
+exclusiveWriteBytes path bytes =
+  (bracketOnError acquire hClose writeAll >> return (Right ())) `catch` ioLeft
   where
+    ioLeft err = return (Left ("exclusive staging write failed: " ++ take 256 (show (err :: IOException))))
+    acquire = openFd path WriteOnly (Just 0o400) (defaultFileFlags { exclusive = True }) >>= fdToHandle
+    writeAll h = mapM_ (putChunk h) (split 4096 bytes) >> hClose h
     split _ [] = []
     split n xs = let (front, back) = splitAt n xs in front : split n back
     putChunk :: Handle -> [Word8] -> IO ()
