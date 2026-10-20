@@ -13,7 +13,7 @@ written after reading `~/.config/ai/C_GUIDELINES.md` (portable C11,
 SPDX headers, Apache-2.0, no hand crypto, no out-of-bounds calls,
 no fake Hello).
 
-## Files (6, small)
+## Files (7, small)
 
 - `ManagedSpan.hs` — target-only unit draft: exact four candidate FFI
   declarations plus the total Haskell status decoder (`decodeWriteback`
@@ -31,9 +31,14 @@ no fake Hello).
   list non-emptiness), boundary codes, and unchanged-on-refusal; any
   failure exits non-zero.
 - `s0_oracle.h` / `s0_oracle.c` — bounded native payload-oracle C prep:
-  exact scalar ABI mirror with ordinary payload pointers copied INSIDE
+  native-only scalar API with ordinary payload pointers copied INSIDE
   the unsafe call and never retained; one outstanding 4096-byte snapshot;
   defensive negative/bounds refusal.
+- `NativeOracleProbe.hs` — native-only Haskell FFI executable that calls
+  the actual `s0_*` functions using live `Ptr Word8` buffers and their
+  actual lengths. It checks C return codes, captured bytes, nonzero-offset
+  writes, and unchanged sentinels. It does not call the distinct JVM-label
+  imports in `ManagedSpan.hs`.
 - `README.md` — this note.
 
 ## ABI truth: two DIFFERENT interfaces
@@ -62,12 +67,33 @@ C defensive path is unreachable from validated callers. No generic FFI,
 no `Addr#` carrier, no native library escape; the oracle cannot
 establish the JVM object path.
 
-## Exact runnable commands (milestone-only, UNRUN here)
+## Native C-oracle probe (prepared command, UNRUN here)
 
-From `s0-prep/managed-span/` with the pinned native GHC, passing both
-the fixture and the probe unit explicitly (entry selection via
-`-main-is`; an explicitly named GHC file may alternatively contain
-`module Main` for a direct build):
+From `s0-prep/managed-span/` with the pinned native GHC and its configured
+C compiler, build and run the standalone payload-oracle probe:
+
+```sh
+ghc -O0 -Wall -Werror \
+  -optc-std=c11 -optc-Werror=vla -optc-pedantic -optc-Wall -optc-Wextra \
+  NativeOracleProbe.hs s0_oracle.c -o s0-native-oracle-probe
+./s0-native-oracle-probe
+```
+
+The probe exercises one-realm/one-entry admission, wrong-realm refusal,
+unchanged destination on a length mismatch, successful nonzero-offset
+writeback of captured bytes, release/stale/double-release, zero-length
+spans, and the 4096-byte capacity boundary. It supplies ordinary allocated
+Haskell byte buffers for the duration of their `withArray` scopes, passes
+their pointers only to bounded calls, and never retains them. It never casts
+a managed JVM object to a pointer. This is native C-oracle evidence only; no
+concurrency, JVM, or managed-runtime behavior is claimed.
+
+## JVM fixture commands (milestone-only, UNRUN here)
+
+From `s0-prep/managed-span/` with the pinned native GHC, these separate
+future fixture commands compile each numbered fixture with the target-only
+`ManagedSpan.hs` declarations. Entry selection uses `-main-is`; this is not
+the native C-oracle probe command above:
 
 ```sh
 ghc -O0 -main-is Fixture_O0 Fixture_O0.hs ManagedSpan.hs -o fixture_O0 && ./fixture_O0
@@ -92,12 +118,13 @@ wiring. No JVM qualification of any kind is claimed here.
 
 ## Coverage-honesty note (helper vs compiled)
 
-- **Acceptance source, still UNRUN:** the fixtures now assert the
+- **Pure model fixtures, still UNRUN:** the fixtures now assert the
   positive path, every documented refusal code, boundary codes, and the
   byte/sentinel contract (success splices snapshot bytes with sentinels
   intact; every refusal leaves the modeled destination byte-identical;
   release never touches payload bytes) — but as pure list models, NOT
-  by execution. Cross-realm mismatch paths (`-6`/`-2`),
+  by execution. The separate native probe is the actual C-call path, but is
+  also UNRUN. Cross-realm mismatch paths (`-6`/`-2`),
   stale/repeated release (`-1`), and BUSY modeling are established by
   these source drafts alone.
 - **Managed-runtime-only (no native meaning):** writeback `-3`
@@ -105,10 +132,11 @@ wiring. No JVM qualification of any kind is claimed here.
   documented in the header, decoder, fixtures, and adapter but not
   modeled in C. The oracle's `-7` return is modeled via the `activeOps`
   counter but unreachable single-threaded.
-- **Compiled claims owed:** actual O0/O1/O2 export lanes, nonzero-offset
-  round trip with unchanged outside sentinels, native-oracle agreement,
-  and the JVM object path (the native oracle cannot establish it) all
-  await the first milestone's compiled proof. A compiled-Haskell
+- **Compiled claims owed:** actual O0/O1/O2 export lanes and the JVM object
+  path remain unproved. Running the native probe will establish only the C
+  oracle's pointer/length behavior; it cannot establish JVM lowering or
+  agreement between that oracle and the pure-model fixtures. The native
+  probe itself is currently UNRUN. A compiled-Haskell
   wrong-kind PASS is not claimed (one admitted kind).
 - No generated numbered entry selection was used; no shared paths were
   edited.
