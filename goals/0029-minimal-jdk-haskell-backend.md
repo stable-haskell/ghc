@@ -4177,6 +4177,68 @@ cap respected, one heavy Root, no heavy Muse; FP idle retained,
 Upstream idle, no Muse descendants. No approval packet, goal,
 framework, or repeated broad checks; no push.
 
+Chr lane now ACTIVE IMPLEMENTATION under the `d1fb571fe` loan:
+fresh WT `/private/tmp/jvm-ghc-boot-resource-verifier-20261020`,
+branch `agent/grok/0029-boot-resource-verifier-20261020`, base
+`d1fb571fe`, author `native_clz16_source`. ONLY
+`SourceToJar.hs` + NEW same-directory
+`SourceToJarVerifierCheck.hs`. Existing `ResourceVerifier`
+through the actual boot gates / all `WithVerifier` routes;
+legacy wrapper + `bootJava` Nothing unchanged; no snapshot
+optimization. Root clarified: do not leave actual auto / prune /
+pair unwired; shared Make at intake by Muse; no heavy by the
+writer; source + regressions commit pending.
+
+FP 126 read-only diagnosis COMPLETED: the actual failure is the
+version-pin LAUNCH path, not validation; exact cause UNKNOWN.
+Critical correction: `ProcAdapter.mapSupervisorExit126`
+UNCONDITIONALLY contains the literal `[0x52,0x45]` generic
+text. That does NOT prove an actual RE protocol was observed or
+that execv failed -- retraction requested; no separate protocol
+record found so far. Do NOT record RE / READY / execv as fact.
+Captured compiler stderr (1470B) plus M retained inputs / outer
+argv do NOT record internal tool argv or streams.
+`BootValidatorRun.launchTool` (~414-429) discards coStderr /
+coStdout when coProc is ProcRefused and returns only the generic
+reason -- so the inner diagnostic is irretrievably lost in M.
+
+NEXT small runnable diagnostic source slice, independent of Chr:
+LOAN reserved to retained FP author `v112_java_check_fixes` --
+Root creates the fresh isolated worktree and tasks after this
+loan. Exact paths: ONLY
+`native-hs/boot-validator-cli/BootValidatorRun.hs` + one NEW
+focused diagnostic-check file (proposed
+`native-hs/boot-validator-cli/BootValidatorDiagCheck.hs`; Root
+confirms the name at tasking -- narrow existing RunCheck test
+additions are the alternative only if Root so tasks). Slice:
+preserve ALL generic ProcAdapter maps / protocol / status /
+refusal meaning / strict stream EOF / tail / caps / UTF8 /
+cancellation / post-digest precedence. On ProcRefused keep the
+HARD refusal, and add bounded escaped diagnostic context from
+already-captured stderr ONLY when its completeness is valid;
+report unavailable / incomplete without pretending a prefix is
+complete. No argv / env dump, no secrets; known outer tool path
+may be fine but is not required. Keep the original exact message
+when no extra context is feasible. Tests (failing-first):
+new-context-missing, then positive / error / invalid-UTF8 /
+capped-tail / non-EOF / long / control-chars, plus unchanged
+ProcOk / Exit gates. Reuse `requireStream` / decodeUTF8; no new
+process framework and no C protocol change. A pure helper
+exposed at the test boundary is acceptable ONLY if the actual
+`launchTool` case uses it; tests must hit the live conversion
+boundary, not a detached mirror. Actual 127/126 cause stays
+UNKNOWN until a future authorized run captures it; no
+source-fix claim beyond the diagnostic loss. This is a concrete
+producer gap / user-diagnostics goal, not an infrastructure
+packet. No C supervisor changes NOW; do not expand a new errno
+channel or protocol before needed. No new heavy, window, or
+probe while original 600 / manual1 stays closed: source-only
+work plus the existing focused later batch at Root. Two
+independent writers (SourceToJar vs BootValidatorRun) with Muse
+integrating only shared Make. Total Root + Muse + 2 SDK = 4/6;
+unavailable pending_init CLOSED, no reset. No history, full
+review, approval packet, new goal, framework, or push.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
