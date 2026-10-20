@@ -4262,6 +4262,51 @@ integration; Chr completed source, integrated, awaiting
 Root review with the batch. Writers Root + Muse + 2 SDK = 4/6
 max, heavy FREE. No push.
 
+FP diagnostic slice INTAKEN in order (`406029c9e` then
+`dc5b9e1e5`, author-preserving; exactly 2 loaned paths, 93+/2-
+then the followup `results <- sequence` monadic-binding fix with
+all 8 assertions preserved; no prior build/test). Production
+adds exported `refusalDiagnostic`: HARD ProcRefused refusal kept
+(`supervisor refused: ` + take 256), bounded escaped stderr
+context (<=256 after escaping) ONLY when `requireStream`
+succeeds AND local `decodeUtf8` strictly decodes AND text is
+non-empty; incomplete / capped / malformed / empty preserve the
+old generic message exactly. Success, nonzero-exit, post-digest,
+lifetimes, cancellation, ProcAdapter text/protocol unchanged; no
+argv/env/C changes; cause stays UNKNOWN with the RE/execv claim
+explicitly retracted. Shared wiring by Muse: ONE documented
+`native-boot-validator-diag-check-build` (same base/directory/
+filepath/unix closure + native-pipeline as the run check, entry
+`-main-is BootValidatorDiagCheck.main`, separate owned
+obj/dumps/bin; test prints 8 PASS + footer to STDERR
+intentionally, empty stdout, exit 0 iff 8 true; Chr check 4 PASS
+stdout/empty err; RunCheck68 stderr unchanged). Wiring review
+fix by Muse: the verifier target gains `-inative-hs/resource-
+digest-batch` (SourceToJarVerifierCheck imports
+PipelineDigestBatch, which imports ResourceDigestBatch);
+existing default-off timing module unchanged. Test counts: new 4
++ new 8 + affected existing Run68 = 80 controls.
+
+Routine FIRST changed-source focused batch (normal BUILD; no new
+goal/packet/framework; no per-commit broad gates): ONE Make
+sequential build of the 3 targets
+(`native-boot-resource-verifier-check-build`,
+`native-boot-validator-diag-check-build`,
+`native-boot-validator-run-check-build`) then the 3 native check
+binaries. FIRST new helper 360 total = 270 work + 90 cleanup,
+build<=120 / check 20 each, 0infra 0auto, no other cap change:
+CPU60 / tree 4GiB / 24 proc / 4 cores / 32MiB ALL, noout120,
+query5+1, unknownSTOP, fresh dynamic admission, single heavy
+Root. New actual product source + tests -- NOT a reset of old
+M600/manual1 or D480. No CLI / install / full207 / JAR / Hello
+under THIS focused batch; a future full candidate only after the
+checks. No repeated unchanged broad gates (Timing33, env44,
+Java, oracles carry). Root freezes bounds/inputs and executes;
+Muse NO heavy. Both authors completed source awaiting
+qualification, Muse integration, Root batch prep; no queued or
+idle work counted as active. Authors retained through fixes. No
+push.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
