@@ -1,11 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Paired SAME-JVal lane-wrapper controls, not full validation/capture.
--- The sqrt lanes are not yet registered in the shared PlanRoute; these
+-- The sqrt lanes are registered in the shared PlanRoute; these
 -- controls exercise projectFloatSqrtPlan/projectDoubleSqrtPlan directly
--- plus the legacy classifier, so no production shared edit lives here.
+-- plus the shared typed classifier and the legacy classifier, so no
+-- production shared edit lives here.
 -- All Haskell/native/JAR execution remains UNRUN until the assembled build.
--- Declared table: 6 lane + 1 legacy raw + 2 bank + 7 shape refusal + 2 legacy = 18.
+-- Declared table: 6 lane + 4 shared route + 1 legacy raw + 2 bank + 7 shape refusal + 2 legacy = 22.
 module Main (main) where
 
 import Data.Either (isLeft)
@@ -14,7 +15,7 @@ import Jstg.Ast (AstDoc, readAstDoc)
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel
-import PlanRoute (LaneVerdict (..), classifyWorker)
+import PlanRoute (LaneVerdict (..), classifyWorker, classifyWorkerDoc)
 import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 
@@ -62,6 +63,13 @@ admits _ _=False
 enter :: (WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan)
   -> MethodSpec -> AstDoc -> Either String Plan
 enter entry target ast=entry wanted target docHash sourceHash ast
+route :: MethodSpec -> JVal -> Either String LaneVerdict
+route target raw=do
+  ast <- readAstDoc raw
+  Right (classifyWorkerDoc wanted target docHash sourceHash ast raw)
+unique :: (Plan -> Bool) -> Either String LaneVerdict -> Bool
+unique test (Right (UniqueAdmitted p))=validatePlan p==Right () && test p
+unique _ _=False
 
 laneChecks :: (String, String, JVal, Int) -> [(String, Bool)]
 laneChecks (lane, rep, body, ops) =
@@ -79,7 +87,14 @@ laneChecks (lane, rep, body, ops) =
       Left _ -> False)
   ,(lane ++ " cross-lane wrapper refuses",case readAstDoc raw of
       Right ast -> isLeft (enter otherEntry method ast)
-      Left _ -> False)]
+      Left _ -> False)
+  ,(lane ++ " shared route uniquely admits exact producer",case readAstDoc raw of
+      Right ast -> unique (\p -> projectFpSqrtPlan wanted method docHash sourceHash ast==Right p) (route method raw)
+      Left _ -> False)
+  ,(lane ++ " shared route v1.10 fixed shape/bindings",unique (\p -> aGate (pAdmission p)==planGateV110 && length (pCode p)==ops
+      && pSlots p==[SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong] && pMethod p==MethodRef "hs/main/Main" "b7"
+      && pDocHash p==docHash && pSrcHash p==sourceHash && [ids | OLabel _ ids <- pCode p]==[[0,1]]
+      && (parseJson (encodePlan p) >>= decodePlan)==Right p) (route method raw))]
 
 checks :: [(String,Bool)]
 checks = concatMap laneChecks
