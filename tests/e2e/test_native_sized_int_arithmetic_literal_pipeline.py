@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Fresh native differential and installed-JAR checks for Int8 literal arithmetic.
+"""Fresh native differential and installed-JAR checks for Int8/Int16 literals.
 
 Uses the existing Clz driver/adapter execution path, automatic native plan
 selection, exact source/JSTG/receipt/class checks, and copied-JAR launches.
@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("sized_int8_literal_driver_base",
+SPEC = importlib.util.spec_from_file_location("sized_int_literal_driver_base",
     ROOT / "tests/e2e/test_native_sized_word_arithmetic_literal_pipeline.py")
 assert SPEC is not None and SPEC.loader is not None
 base = importlib.util.module_from_spec(SPEC)
@@ -35,7 +35,8 @@ PLAN_PATH, RECEIPT_PATH, DOC_PATH = base.PLAN_PATH, base.RECEIPT_PATH, base.DOC_
 
 GATE = "native-plan-v1.2"
 LIMITS = {"max_slots": 16, "max_instructions": 64, "max_labels": 16}
-PROBES = (0, 1, -1, 7, -9, -128, 127, -127, 126, -127, -64, 63, 126, 127)
+PROBES_8 = (0, 1, -1, 7, -9, -128, 127, -127, 126, -127, -64, 63, 126, 127)
+PROBES_16 = (0, 1, -1, 7, -9, -32768, 32767, -32767, 32766, -16384, 16383, 16384, 2048, -2048)
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,8 @@ class LiteralCase:
     primitive: str
     fixture: str
     source_sha256: str
+    rep: str
+    width: int
     literal: int
     literal_first: bool = False
 
@@ -52,62 +55,74 @@ class LiteralCase:
 CASES = (
     LiteralCase("PlusInt8Literal", "rawPlusInt8Lit", "plusInt8#",
         "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int8plusliteral/Main.hs",
-        "00de0bd2a1a69f5d266fd5b2fa0bb8df7b65289127b3ea16926e29bbfe4a3501", 1),
+        "00de0bd2a1a69f5d266fd5b2fa0bb8df7b65289127b3ea16926e29bbfe4a3501", "int8", 8, 1),
     LiteralCase("SubInt8Literal", "rawSubInt8Lit", "subInt8#",
         "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int8subliteral/Main.hs",
-        "bf3b45d7107a88247d81e5c760458b8cbf22e80620814a300e97635f34d9c1a8", 1),
+        "bf3b45d7107a88247d81e5c760458b8cbf22e80620814a300e97635f34d9c1a8", "int8", 8, 1),
     LiteralCase("SubInt8LiteralRev", "rawSubInt8LitR", "subInt8#",
         "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int8subliteral-rev/Main.hs",
-        "d9f8dd783f4c35dbfaf44b68ea70956d8c9fafbaa5752b460c0fceec48e7ea44", 1, True),
+        "d9f8dd783f4c35dbfaf44b68ea70956d8c9fafbaa5752b460c0fceec48e7ea44", "int8", 8, 1, True),
     LiteralCase("TimesInt8Literal", "rawTimesInt8Lit", "timesInt8#",
         "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int8timesliteral/Main.hs",
-        "407cfe50989cb0f35ad1a2749111a8720c36b543fa0367df2a23d3952a43b7ff", 3),
+        "407cfe50989cb0f35ad1a2749111a8720c36b543fa0367df2a23d3952a43b7ff", "int8", 8, 3),
+    LiteralCase("PlusInt16Literal", "rawPlusInt16Lit", "plusInt16#",
+        "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int16plusliteral/Main.hs", "b825f946778f8a2457509f02f1a5caffdbf5b426a2bb412026aa87004a005b27", "int16", 16, 1),
+    LiteralCase("SubInt16Literal", "rawSubInt16Lit", "subInt16#",
+        "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int16subliteral/Main.hs", "67a8d98edf108348ba7f7c0f313dfe154cca1cafd04f31410e582770514fe797", "int16", 16, 1),
+    LiteralCase("SubInt16LiteralRev", "rawSubInt16LitR", "subInt16#",
+        "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int16subliteral-rev/Main.hs", "e7e4ef69a711fbf30a381ebceb97599692f92417a4c767b218f99abe4ebbae03", "int16", 16, 1, True),
+    LiteralCase("TimesInt16Literal", "rawTimesInt16Lit", "timesInt16#",
+        "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int16timesliteral/Main.hs", "c164ba68a11981f31797adf63824c50b1ece2d286789f50c5e8de40eb012d37b", "int16", 16, 3),
 )
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _signed8(value: int) -> int:
-    byte = int(value) % 256
-    return byte - 256 if byte >= 128 else byte
+def _signed(value: int, width: int) -> int:
+    modulus = 1 << width
+    bits = int(value) % modulus
+    return bits - modulus if bits >= modulus // 2 else bits
 
 
 def _fixture(test, case):
     path = ROOT / case.fixture
     native_path = ROOT / "native-hs/plan-sized-int-arithmetic-literal/fixtures" / Path(case.fixture).parent.name / "Main.hs"
-    test.assertTrue(path.is_file(), f"missing original Int8 literal fixture {path}")
+    test.assertTrue(path.is_file(), f"missing original sized Int literal fixture {path}")
     source = path.read_bytes()
     test.assertEqual(_sha(source), case.source_sha256, "owned source fixture must stay immutable")
     test.assertEqual(source, native_path.read_bytes())
     text = source.decode("utf-8")
     test.assertEqual(text.count("{-# NOINLINE " + case.worker + " #-}"), 1)
-    test.assertIn(f"{case.worker} :: Int8# -> Int8#", text)
-    literal = f"{case.literal}#Int8"
+    raw, suffix = ("Int8#", "Int8") if case.width == 8 else ("Int16#", "Int16")
+    test.assertIn(f"{case.worker} :: {raw} -> {raw}", text)
+    literal = f"{case.literal}#{suffix}"
     expression = f"{literal} x" if case.literal_first else f"x {literal}"
     test.assertIn(f"{case.worker} x = {case.primitive} {expression}", text)
-    test.assertIn(f"import GHC.Exts (Int8#, {case.primitive})", text)
-    test.assertIn("import GHC.Int (Int8 (I8#))", text)
-    return path, source, PROBES
+    test.assertIn(f"import GHC.Exts ({raw}, {case.primitive})", text)
+    wrapper = "Int8 (I8#)" if case.width == 8 else "Int16 (I16#)"
+    test.assertIn(f"import GHC.Int ({wrapper})", text)
+    return path, source, PROBES_8 if case.width == 8 else PROBES_16
 
 
 def _apply_case(case, value):
     left, right = ((case.literal, int(value)) if case.literal_first else (int(value), case.literal))
     raw = {"plusInt8#": lambda: left + right, "subInt8#": lambda: left - right,
-           "timesInt8#": lambda: left * right}[case.primitive]()
-    return _signed8(raw)
+           "timesInt8#": lambda: left * right, "plusInt16#": lambda: left + right,
+           "subInt16#": lambda: left - right, "timesInt16#": lambda: left * right}[case.primitive]()
+    return _signed(raw, case.width)
 
 
 def _check_output(test, case, probes, data):
     rows = data.split(b"\n")
     if len(rows) != len(probes) + 1 or rows[-1] != b"":
-        raise ValueError("expected signed Int8 observations plus final LF")
+        raise ValueError("expected signed Int observations plus final LF")
     for i, (row, value) in enumerate(zip(rows[:-1], probes)):
         if re.fullmatch(rb"(?:0|-?[1-9][0-9]*)", row) is None:
             raise ValueError("observation is not canonical signed decimal")
         actual = int(row)
-        test.assertGreaterEqual(actual, -128)
-        test.assertLessEqual(actual, 127)
+        test.assertGreaterEqual(actual, -(1 << (case.width - 1)))
+        test.assertLessEqual(actual, (1 << (case.width - 1)) - 1)
         test.assertEqual(actual, _apply_case(case, value), f"{case.primitive} literal bits {i}")
     return rows[:-1]
 
@@ -116,10 +131,11 @@ def _expected_code(case):
     op = lambda opcode, **fields: {"op": opcode, **fields}
     operands = ([op("ldc_long", value=str(case.literal)), op("lload", slot=2)]
                 if case.literal_first else [op("lload", slot=2), op("ldc_long", value=str(case.literal))])
-    opcode = {"plusInt8#": "ladd", "subInt8#": "lsub", "timesInt8#": "lmul"}[case.primitive]
+    opcode = {"plusInt8#": "ladd", "subInt8#": "lsub", "timesInt8#": "lmul",
+              "plusInt16#": "ladd", "subInt16#": "lsub", "timesInt16#": "lmul"}[case.primitive]
     return [op("label", name="entry", initialized=[0, 1]), op("aload", slot=1), shared._getfield(),
         op("ldc_int", value=0), op("laload"), op("lstore", slot=2)] + operands + [op(opcode),
-        op("ldc_int", value=56), op("lshl"), op("ldc_int", value=56), op("lshr"), op("lstore", slot=4),
+        op("ldc_int", value=64-case.width), op("lshl"), op("ldc_int", value=64-case.width), op("lshr"), op("lstore", slot=4),
         op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("lload", slot=4), op("lastore"),
         op("ldc_int", value=2), op("ireturn")]
 
@@ -139,19 +155,19 @@ def _fixture_worker(test, document, worker, case):
     test.assertEqual(rhs.get("update"), "reentrant")
     test.assertEqual(rhs.get("free"), [])
     test.assertIn(rhs.get("ccs"), ("current", "dont-care"))
-    test.assertTrue(common._same(rhs.get("type_reps"), ["int8"]))
+    test.assertTrue(common._same(rhs.get("type_reps"), [case.rep]))
     test.assertEqual(len(rhs.get("args", [])), 1)
     formal = rhs["args"][0]
     test.assertEqual(set(formal), {"id", "reps"})
     test.assertTrue(common._local(formal["id"]))
     test.assertTrue(common._ordinal(formal["id"].get("ord")))
-    test.assertTrue(common._same(formal.get("reps"), ["int8"]))
+    test.assertTrue(common._same(formal.get("reps"), [case.rep]))
     body = rhs["body"]
     test.assertEqual(set(body), {"e", "op", "args", "result_reps"})
     test.assertEqual(body.get("e"), "op")
-    test.assertTrue(common._same(body.get("result_reps"), ["int8"]))
+    test.assertTrue(common._same(body.get("result_reps"), [case.rep]))
     test.assertTrue(common._same(body.get("op"), {"k": "primop", "name": case.primitive}))
-    literal = {"lit": {"l": "number", "type": "int8", "value": str(case.literal)}}
+    literal = {"lit": {"l": "number", "type": case.rep, "value": str(case.literal)}}
     expected_args = ([literal, {"var": formal["id"]}] if case.literal_first
                      else [{"var": formal["id"]}, literal])
     test.assertTrue(common._same(body.get("args"), expected_args))
@@ -232,8 +248,8 @@ def _check_receipt(test, case, jar, source):
         test.assertEqual(selected[0].get("arity"), 1)
         test.assertEqual("b" + str(selected[0].get("label")), method["name"])
         test.assertTrue(common._ordinal(selected[0].get("label")))
-        test.assertTrue(common._same(selected[0].get("arg_reps"), ["int8"]))
-        test.assertTrue(common._same(selected[0].get("result_reps"), ["int8"]))
+        test.assertTrue(common._same(selected[0].get("arg_reps"), [case.rep]))
+        test.assertTrue(common._same(selected[0].get("result_reps"), [case.rep]))
         entry = tree_helpers._check_entry(test, archive, names, document)
         common._require_reachable(test, document, identity)
         return {"worker": worker, "method": plan["method"], "entry": entry}
@@ -245,16 +261,16 @@ def _synthetic_document(case, *, extra_formal=False):
     identity = raw["binder"]["id"]
     identity.update(unit="main", module="Main", name=case.worker, ns="v")
     formal_id = {"entity": "binding", "name": "x", "ns": "v", "ord": 0}
-    formal = {"id": formal_id, "reps": ["int8"]}
+    formal = {"id": formal_id, "reps": [case.rep]}
     if extra_formal:
         formal["exported"] = True
     rhs = raw["rhs"]
-    rhs.update(update="reentrant", ccs="dont-care", free=[], args=[formal], type_reps=["int8"])
-    literal = {"lit": {"l": "number", "type": "int8", "value": str(case.literal)}}
+    rhs.update(update="reentrant", ccs="dont-care", free=[], args=[formal], type_reps=[case.rep])
+    literal = {"lit": {"l": "number", "type": case.rep, "value": str(case.literal)}}
     body_args = ([literal, {"var": copy.deepcopy(formal_id)}] if case.literal_first
                  else [{"var": copy.deepcopy(formal_id)}, literal])
     rhs["body"] = {"e": "op", "op": {"k": "primop", "name": case.primitive},
-                    "args": body_args, "result_reps": ["int8"]}
+                    "args": body_args, "result_reps": [case.rep]}
     document["bindings"][2]["binds"][0]["rhs"]["body"]["args"] = [{"var": copy.deepcopy(identity)}]
     return document
 
@@ -282,7 +298,7 @@ def _synthetic_archive(source, case, *, arity=1):
     link = {"format": "ghc-jvm-link", "version": 2, "rts_abi": "ghc-jvm-rts-0.4-draft",
         "unit": "main", "module": "Main", "class": method["owner"],
         "bindings": [{"id": copy.deepcopy(identity), "kind": "function", "label": 7,
-                      "arity": arity, "arg_reps": ["int8"], "result_reps": ["int8"]}]}
+                      "arity": arity, "arg_reps": [case.rep], "result_reps": [case.rep]}]}
     values = {PLAN_PATH: plan_bytes, RECEIPT_PATH: canonical.render(receipt), DOC_PATH: doc_bytes,
         method["owner"] + ".class": class_bytes,
         method["owner"] + ".link.json": json.dumps(link, separators=(",", ":")).encode(),
@@ -336,6 +352,18 @@ class NativeSizedIntArithmeticLiteralPipeline(unittest.TestCase):
     def test_times_int8_literal(self):
         _bound_driver(CASES[3])(self)
 
+    def test_plus_int16_literal(self):
+        _bound_driver(CASES[4])(self)
+
+    def test_sub_int16_literal(self):
+        _bound_driver(CASES[5])(self)
+
+    def test_sub_int16_literal_reverse(self):
+        _bound_driver(CASES[6])(self)
+
+    def test_times_int16_literal(self):
+        _bound_driver(CASES[7])(self)
+
 
 class SizedIntArithmeticLiteralEvidenceChecks(unittest.TestCase):
     """Pure source/oracle controls; integration methods above launch tools."""
@@ -354,10 +382,14 @@ class SizedIntArithmeticLiteralEvidenceChecks(unittest.TestCase):
         plus = CASES[0]
         self.assertEqual([_apply_case(plus, x) for x in (-129, -128, -1, 0, 126, 127, 128, 255, 256)],
                          [-128, -127, 0, 1, 127, -128, -127, 0, 1])
-        sub, reverse, times = CASES[1:]
+        sub, reverse, times = CASES[1:4]
         self.assertEqual([_apply_case(sub, x) for x in (-128, 0, 127)], [127, -1, 126])
         self.assertEqual([_apply_case(reverse, x) for x in (-128, 0, 127)], [-127, 1, -126])
         self.assertEqual([_apply_case(times, x) for x in (-128, -1, 42, 127)], [-128, -3, 126, 125])
+        sub16, reverse16, times16 = CASES[5:8]
+        self.assertEqual([_apply_case(sub16, x) for x in (-32768, 0, 32767)], [32767, -1, 32766])
+        self.assertEqual([_apply_case(reverse16, x) for x in (-32768, 0, 32767)], [-32767, 1, -32766])
+        self.assertEqual([_apply_case(times16, x) for x in (-32768, -1, 10923, 32767)], [-32768, -3, -32767, 32765])
 
     def test_exact_plan_shapes_v12_gate_and_literal_order(self):
         for case in CASES:
@@ -365,11 +397,14 @@ class SizedIntArithmeticLiteralEvidenceChecks(unittest.TestCase):
                 code = _expected_code(case)
                 self.assertEqual(len(code), 21)
                 self.assertEqual(code[6:9], ([{"op": "ldc_long", "value": str(case.literal)}, {"op": "lload", "slot": 2},
-                    {"op": {"plusInt8#": "ladd", "subInt8#": "lsub", "timesInt8#": "lmul"}[case.primitive]}]
+                    {"op": {"plusInt8#": "ladd", "subInt8#": "lsub", "timesInt8#": "lmul",
+                            "plusInt16#": "ladd", "subInt16#": "lsub", "timesInt16#": "lmul"}[case.primitive]}]
                     if case.literal_first else [{"op": "lload", "slot": 2}, {"op": "ldc_long", "value": str(case.literal)},
-                    {"op": {"plusInt8#": "ladd", "subInt8#": "lsub", "timesInt8#": "lmul"}[case.primitive]}]))
-                self.assertEqual(code[9:14], [{"op": "ldc_int", "value": 56}, {"op": "lshl"},
-                    {"op": "ldc_int", "value": 56}, {"op": "lshr"}, {"op": "lstore", "slot": 4}])
+                    {"op": {"plusInt8#": "ladd", "subInt8#": "lsub", "timesInt8#": "lmul",
+                            "plusInt16#": "ladd", "subInt16#": "lsub", "timesInt16#": "lmul"}[case.primitive]}]))
+                shift = 64 - case.width
+                self.assertEqual(code[9:14], [{"op": "ldc_int", "value": shift}, {"op": "lshl"},
+                    {"op": "ldc_int", "value": shift}, {"op": "lshr"}, {"op": "lstore", "slot": 4}])
                 self.assertLessEqual(len(code), LIMITS["max_instructions"])
         self.assertEqual(GATE, "native-plan-v1.2")
 
