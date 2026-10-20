@@ -413,6 +413,7 @@ reference64 word = fromInteger (foldl (\acc bit -> acc*2+bit) 0 (digits64 (toInt
     digits64 :: Integer -> [Integer]
     digits64 value = go 64 value
       where
+        go :: Int -> Integer -> [Integer]
         go 0 _ = []
         go n v = mod v 2 : go (n-1) (div v 2)
 resultMask :: Word64
