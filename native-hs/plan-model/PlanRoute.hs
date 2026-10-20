@@ -443,6 +443,8 @@ import Word64BitCaseTree (projectWord64BitCaseTreePlan)
 import SizedWordCaseTree (projectSizedWordCaseTreePlan)
 import SizedWordBitCaseTree (projectSizedWordBitCaseTreePlan)
 import IntTailCall (projectIntTailCallPlan)
+import CharPredicate (projectCharPredicatePlan)
+import CharOrd (projectCharOrdPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -559,7 +561,9 @@ laneOutcomes want method docHash srcHash doc =
   , ("DynShiftLWord", admitWith Right (dynShiftLWordLane))
   , ("DynShiftRLWord", admitWith Right (dynShiftRLWordLane))
   , ("SizedIntNegate", admitWith Right (sizedIntNegateLane))
-  , ("SizedWordBit", admitWith Right (sizedWordBitLane))]
+  , ("SizedWordBit", admitWith Right (sizedWordBitLane))
+  , ("CharPredicate", admitWith Right (projectCharPredicatePlan want method docHash srcHash doc))
+  , ("CharOrd", admitWith Right (charOrdLane))]
   where
     negateLane = negateLaneFor want method docHash srcHash doc
     complementLane = complementLaneFor want method docHash srcHash doc
@@ -632,6 +636,7 @@ laneOutcomes want method docHash srcHash doc =
     sizedIntShiftLane = projectSizedIntShiftPlan want method docHash srcHash doc
     sizedIntNegateLane = projectSizedIntNegatePlan want method docHash srcHash doc
     sizedWordBitLane = projectSizedWordBitPlan want method docHash srcHash doc
+    charOrdLane = charOrdLaneFor want method docHash srcHash doc
     dynShiftLIntLane = dynShiftLaneFor projectDynShiftLIntPlan want method docHash srcHash doc
     dynShiftRAIntLane = dynShiftLaneFor projectDynShiftRAIntPlan want method docHash srcHash doc
     dynShiftRLIntLane = dynShiftLaneFor projectDynShiftRLIntPlan want method docHash srcHash doc
@@ -647,6 +652,14 @@ negateLaneFor want method docHash srcHash doc =
   if msBankX method /= 0
     then Left "negate lane needs bank 0"
     else projectNegatePlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
+
+-- | Mirror of the unary bank rule: the Char ord lane takes a bankless
+-- 'MethodRef', so the route enforces bank 0 here and derives the ref.
+charOrdLaneFor :: WantedWorker -> MethodSpec -> String -> String -> JVal -> Either String Plan
+charOrdLaneFor want method docHash srcHash doc =
+  if msBankX method /= 0
+    then Left "char ord lane needs bank 0"
+    else projectCharOrdPlan want (MethodRef (msOwner method) (msName method)) docHash srcHash doc
 
 -- | Mirror of the Negate bank rule: the complement lane takes a bankless
 -- 'MethodRef', so the route enforces bank 0 here and derives the ref.

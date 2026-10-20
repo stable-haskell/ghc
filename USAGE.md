@@ -882,6 +882,17 @@ existing controller setup. No duplicate E2E was created for these
 lanes. Fresh capture and JAR launches are pending; the CURRENT roster
 records the demonstrated scope.
 
+The Char slices cover the six direct `Char#` comparisons
+(`lt/le/gt/ge/eq/neChar#`, unsigned order over word reps) and the
+unary `ord#` (word-to-int identity); `chr#` is out of scope. Their
+focused build targets are `native-char-predicate-check-build` and
+`native-char-ord-check-build`; their first-runnable acceptance targets
+are `native-char-predicate-pipeline-check` (the `test_lt` and `test_eq`
+selectors) and `native-char-ord-pipeline-check` (the `test_ord`
+selector), under the same existing controller setup. Fresh capture,
+native observations, and the JAR launches are pending; the CURRENT
+roster records the demonstrated scope.
+
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter
