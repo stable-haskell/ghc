@@ -31,31 +31,31 @@ main = do
       incomplete = Right ((completeDrain [65]) { doEOF = False })
       capped = Right ((completeDrain [65]) { doCapped = True, doDrained = 1, doTotal = 2 })
       bounded = refusalDiagnostic (replicate 300 'r') (full (replicate 1000 'x'))
-      results = sequence
-        [ check "complete strict stderr augments but preserves refusal" $
-            refusalDiagnostic "protocol failure" (full "child failed\n")
-              == RunExecutor "supervisor refused: protocol failure; stderr=\"child failed\\n\""
-        , check "empty stderr keeps generic refusal" $
-            refusalDiagnostic "protocol failure" (full "")
-              == RunExecutor refusal
-        , check "unavailable stderr keeps generic refusal" $
-            refusalDiagnostic "protocol failure" (Left (CaptureFailure (completeDrain []) "drain failed"))
-              == RunExecutor refusal
-        , check "no-EOF stderr is not exposed" $
-            refusalDiagnostic "protocol failure" incomplete == RunExecutor refusal
-        , check "capped stderr is not exposed" $
-            refusalDiagnostic "protocol failure" capped == RunExecutor refusal
-        , check "malformed UTF-8 stderr is not exposed" $
-            refusalDiagnostic "protocol failure" (Right (completeDrain [0xC0, 0xAF]))
-              == RunExecutor refusal
-        , check "control characters are escaped" $
-            refusalDiagnostic "protocol failure" (full "a\NUL\&b\n\"c")
-              == RunExecutor "supervisor refused: protocol failure; stderr=\"a\\u{0}b\\n\\\"c\""
-        , check "refusal text and context remain bounded" $
-            case bounded of
-              RunExecutor message -> length message <= 544
-              _ -> False
-        ]
+  results <- sequence
+    [ check "complete strict stderr augments but preserves refusal" $
+        refusalDiagnostic "protocol failure" (full "child failed\n")
+          == RunExecutor "supervisor refused: protocol failure; stderr=\"child failed\\n\""
+    , check "empty stderr keeps generic refusal" $
+        refusalDiagnostic "protocol failure" (full "")
+          == RunExecutor refusal
+    , check "unavailable stderr keeps generic refusal" $
+        refusalDiagnostic "protocol failure" (Left (CaptureFailure (completeDrain []) "drain failed"))
+          == RunExecutor refusal
+    , check "no-EOF stderr is not exposed" $
+        refusalDiagnostic "protocol failure" incomplete == RunExecutor refusal
+    , check "capped stderr is not exposed" $
+        refusalDiagnostic "protocol failure" capped == RunExecutor refusal
+    , check "malformed UTF-8 stderr is not exposed" $
+        refusalDiagnostic "protocol failure" (Right (completeDrain [0xC0, 0xAF]))
+          == RunExecutor refusal
+    , check "control characters are escaped" $
+        refusalDiagnostic "protocol failure" (full "a\NUL\&b\n\"c")
+          == RunExecutor "supervisor refused: protocol failure; stderr=\"a\\u{0}b\\n\\\"c\""
+    , check "refusal text and context remain bounded" $
+        case bounded of
+          RunExecutor message -> length message <= 544
+          _ -> False
+    ]
   if and results
     then hPutStrLn stderr "BootValidatorDiagCheck: 8 checks passed"
     else exitFailure
