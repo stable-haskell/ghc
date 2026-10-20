@@ -967,7 +967,18 @@ argv with `/usr/bin/sandbox-exec -f <profile>` (no shell, bounded
 lexical validation; caller binds profile/Java inputs and keeps the
 existing supervisor envelope). Its focused build target is
 `native-boot-validator-sandbox-check-build` (base/filepath only).
-No caller uses it yet. GHC execution UNRUN.
+`BootValidatorRun` is that caller when the run binds a policy
+directory: both the version pin and the validation run execute under
+the fixed policy, staged outside the snapshot stage. GHC execution
+UNRUN.
+
+The validator policy-file helper (`BootValidatorPolicyFile`)
+materializes the fixed policy bytes in a caller-owned private empty
+0700 directory for one callback (exclusive creation, inode-verified
+cleanup; the callback keeps children reaped before returning) and
+never relies on file modes for the child-write boundary. Its focused
+build target is `native-boot-validator-policy-check-build`
+(base/directory/filepath/unix). GHC execution UNRUN.
 
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT

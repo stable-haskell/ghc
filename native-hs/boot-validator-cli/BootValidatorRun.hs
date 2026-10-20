@@ -31,9 +31,12 @@
 -- (0400 snapshots inside) is a tripwire only: a same-uid child can
 -- chmod both back as owner, so modes prove nothing about what a child
 -- could do. Pre/post digests are tamper-evidence over a cooperative
--- tool, not an immutability proof. Actual DENYWRITE sandbox/profile
--- plus attempted-child-write controls are owed to the bounded caller
--- integration before any production use.
+-- tool, not an immutability proof. When the caller binds 'riPolicyDir',
+-- both the version pin and the validation run execute under the exact
+-- fixed deny-write/no-network sandbox with the policy staged outside
+-- the snapshot stage; attempted-child-write controls are still owed to
+-- the bounded caller integration before any production use. Execution
+-- is UNRUN and no Java positive is claimed.
 --
 -- Closure needs base + directory + filepath + unix (same consumer set
 -- as native-jar-check-build); this module is NOT in the base-only
@@ -53,11 +56,15 @@ module BootValidatorRun
 
 import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), aggregateResults, deadlineFits, firstRefusalRow, parseResultLine, parseVersionLine)
 import BootValidatorLaunch (LaunchSpec (..), buildLaunchArgv, buildVersionArgv, validateLaunchSpec)
+import BootValidatorPolicyFile (withValidatorPolicyFile)
+import BootValidatorSandbox (wrapValidatorArgv)
 import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, lockStageForChild, restoreStageWritable, snapshotDocuments)
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally)
 import Data.Char (chr)
 import Data.Word (Word8)
+import System.FilePath (normalise)
+import System.Info (os)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import SupervisedCapture (CaptureCaps, CapturedOutcome (..), runCaptured)
 
@@ -80,6 +87,17 @@ data RunInput = RunInput
   -- enforcement: a same-uid child can chmod them back as owner.
   , riDocs :: ![(FilePath, String)]
   , riDigest :: !(FilePath -> IO (Either String String))
+  , riPolicyDir :: !(Maybe FilePath)
+  -- ^ Caller-owned private policy directory for the fixed deny-write
+  -- sandbox: canonical, absolute, empty, mode 0700, OUTSIDE the snapshot
+  -- stage (a policy inside the stage would be reachable by the child it
+  -- constrains and would share the stage lock lifecycle). 'Just' wraps
+  -- BOTH the version pin and the validation run under sandbox-exec with
+  -- the exact fixed policy on Darwin; anywhere else a bound policy fails
+  -- closed instead of running unsandboxed. 'Nothing' runs the tool
+  -- directly and is only for non-Darwin legs. The policy file is created
+  -- for one invocation and removed before the call returns; the
+  -- supervised child is reaped inside the policy extent, never after.
   }
 
 -- | Typed refusals. A Java-side verdict against a document is carried with
@@ -89,6 +107,7 @@ data RunRefusal
   = RunContract !String
   | RunDeadline !String
   | RunVersionPin !String
+  | RunPolicy !String
   | RunSnapshot !String
   | RunDigest !FilePath !String
   | RunCoverage !String
@@ -265,10 +284,32 @@ exactOutputLines text
 -- less is an executor refusal, never a verdict over a valid prefix.
 runToolArgs :: RunInput -> [String] -> IO (Either RunRefusal (Int, String, String))
 runToolArgs input toolArgs = do
+  let envArgs = ["-i", "LC_ALL=C", "PATH=" ++ riPathVar input] ++ toolArgs
+  case riPolicyDir input of
+    Nothing -> launchTool input envArgs
+    Just directory
+      | os /= "darwin" ->
+          return (Left (RunPolicy "a bound validator policy requires Darwin sandbox-exec"))
+      | normalise directory == normalise (riStageDir input) ->
+          return (Left (RunPolicy "policy directory must be outside the snapshot stage"))
+      | otherwise -> do
+          decided <- withValidatorPolicyFile directory $ \profile ->
+            case wrapValidatorArgv profile envArgs of
+              Left why -> return (Left (RunPolicy why))
+              -- The supervised launch is synchronous: the child is reaped
+              -- inside the policy extent, so cleanup never unlinks the
+              -- policy under a live child.
+              Right argv -> launchTool input argv
+          case decided of
+            Left why -> return (Left (RunPolicy ("cannot stage validator policy: " ++ why)))
+            Right outcome -> return outcome
+
+launchTool :: RunInput -> [String] -> IO (Either RunRefusal (Int, String, String))
+launchTool input argv = do
   let request = SupervisedRequest
         { srSupervisor = riSupervisor input
         , srTool = riEnvTool input
-        , srToolArgs = ["-i", "LC_ALL=C", "PATH=" ++ riPathVar input] ++ toolArgs
+        , srToolArgs = argv
         , srTimeoutSecs = riTimeoutSecs input
         , srCpuSecs = riCpuSecs input
         , srAdapterSecs = riAdapterSecs input
