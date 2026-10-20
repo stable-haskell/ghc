@@ -980,6 +980,15 @@ never relies on file modes for the child-write boundary. Its focused
 build target is `native-boot-validator-policy-check-build`
 (base/directory/filepath/unix). GHC execution UNRUN.
 
+The bounded Java read-only boundary test
+(`tests/e2e/test_boot_validator_java_readonly_pipeline.py`) runs the
+actual version, VALID, and malformed-refusal probes under the fixed
+policy with owner-bound pinned Java and compiler/rts/validator
+classpath hashes; its maintained command is
+`native-boot-validator-java-readonly-pipeline-check` (admitted
+controller only, macOS sandbox-exec required). Actual Java invocation
+UNRUN until admitted.
+
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter

@@ -3197,6 +3197,14 @@ native-sized-bitnegate-pipeline-check: ## Run the original sized bit first-runna
 	  { echo "native-sized-bitnegate-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_sized_bitnegate_pipeline.py NativeSizedBitnegatePipeline.test_and_word8_fresh_pipeline NativeSizedBitnegatePipeline.test_negate_int8_fresh_pipeline -v
 
+.PHONY: native-boot-validator-java-readonly-pipeline-check
+native-boot-validator-java-readonly-pipeline-check: ## Run the bounded real-ValidatorCli read-only boundary check (version, VALID, malformed refusal under the fixed deny-write policy) inside an admitted controller with owner-bound Java/classpath
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_BOOT_VALIDATOR_JAVA:-}" && test -n "$${GHC_JVM_BOOT_VALIDATOR_JAVA_SHA256:-}" && test -n "$${GHC_JVM_BOOT_VALIDATOR_CLASSPATH_JSON:-}" || \
+	  { echo "native-boot-validator-java-readonly-pipeline-check: requires the admitted controller plus owner-bound pinned Java, Java SHA-256 and compiler/rts/validator classpath JSON" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_boot_validator_java_readonly_pipeline.py BootValidatorJavaReadOnlyPipeline.test_actual_validator_cli_readonly -v
+
 .PHONY: native-char-predicate-pipeline-check
 native-char-predicate-pipeline-check: ## Run the original Char# predicate Haskell/native/copied-JAR regression (lt, eq first-runnable selectors) inside an admitted controller
 	@set -eu; \
