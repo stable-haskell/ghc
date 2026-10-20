@@ -146,6 +146,10 @@ ghc-testsuite-adapter-check: ## Pure controls for the official upstream harness 
 	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_target_wrapper.py -v
 	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_run.py -v
 
+.PHONY: tool-runtime-roots-check
+tool-runtime-roots-check: ## Format controls for tool-runtime-read-roots/Seeds records; stdlib only, no GHC/JVM
+	@$(PYTHON) -B tests/e2e/test_tool_runtime_roots_format.py -v
+
 .PHONY: ghc-testsuite-check
 ghc-testsuite-check: ## Run pinned official JVM normal/O0 cgrun003 inside the admitted controller
 	@$(PYTHON) -B scripts/ghc_testsuite_run.py --work-root "$$GHC_JVM_TEST_WORK_ROOT" \
