@@ -52,6 +52,9 @@ entry operation operand formalRep resultRep = JObj
 document :: JVal -> JVal
 document worker = JObj [("bindings", JArr [worker])]
 
+documentMany :: [JVal] -> JVal
+documentMany workers = JObj [("bindings", JArr workers)]
+
 setField :: String -> JVal -> JVal -> JVal
 setField name replacement (JObj fields) = JObj
   [(key, if key == name then replacement else value) | (key, value) <- fields]
@@ -62,21 +65,41 @@ putField name replacement (JObj fields) = JObj
   ((name, replacement) : filter ((/= name) . fst) fields)
 putField _ _ value = value
 
+mapFirstBinding :: (JVal -> JVal) -> JVal -> JVal
+mapFirstBinding change (JObj fields) = JObj
+  [(key, if key == "bindings" then mapArray value else value) | (key, value) <- fields]
+  where
+    mapArray (JArr (first : rest)) = JArr (change first : rest)
+    mapArray value = value
+mapFirstBinding _ value = value
+
 setRhsField :: String -> JVal -> JVal -> JVal
-setRhsField name replacement (JObj fields) = JObj
-  [(key, if key == "rhs" then putField name replacement value else value)
-  | (key, value) <- fields]
-setRhsField _ _ value = value
+setRhsField name replacement = mapFirstBinding $ \binding -> case binding of
+  JObj fields -> JObj
+    [(key, if key == "rhs" then putField name replacement value else value)
+    | (key, value) <- fields]
+  value -> value
+
+removeRhsField :: String -> JVal -> JVal
+removeRhsField name = mapFirstBinding $ \binding -> case binding of
+  JObj fields -> JObj
+    [(key, if key == "rhs" then removeField name value else value) | (key, value) <- fields]
+  value -> value
+  where
+    removeField fieldName (JObj fields) = JObj
+      [(key, fieldValue) | (key, fieldValue) <- fields, key /= fieldName]
+    removeField _ value = value
 
 setBodyField :: String -> JVal -> JVal -> JVal
-setBodyField name replacement (JObj fields) = JObj
-  [(key, if key == "rhs" then setRhs value else value) | (key, value) <- fields]
+setBodyField name replacement = mapFirstBinding $ \binding -> case binding of
+  JObj fields -> JObj
+    [(key, if key == "rhs" then setRhs value else value) | (key, value) <- fields]
+  value -> value
   where
     setRhs (JObj rhs) = JObj
       [(rhsKey, if rhsKey == "body" then setField name replacement body else body)
       | (rhsKey, body) <- rhs]
     setRhs value = value
-setBodyField _ _ value = value
 
 base :: JVal
 base = document (entry "chr#" (var formalID) "int" "word")
@@ -138,6 +161,8 @@ positiveChecks =
         all (\value -> modelResult plan value == Right value) validValues))
   , ("implementation-only raw identity controls", accepted base (\plan ->
         all (\value -> modelResult plan value == Right (signed64 value)) rawControls))
+  , ("current nonprofiling cost-centre envelope", accepted
+        (setRhsField "ccs" (JStr "current") base) (const True))
   ]
   where
     validValues = [0, 1, 65, 127, 128, 0xD7FF, 0xD800, 0xDFFF,
@@ -150,26 +175,34 @@ negativeChecks =
         (document (entry "ord#" (var formalID) "int" "word"))))
   , ("wrong formal representation", refused (project wanted method
         (document (entry "chr#" (var formalID) "word" "word"))))
-  , ("wrong closure result representation", refused (project wanted method
-        (setRhsField "type_reps" (JArr [JStr "int"]) base)))
-  , ("wrong op result representation", refused (project wanted method
-        (setBodyField "result_reps" (JArr [JStr "int"]) base)))
-  , ("case body", refused (project wanted method (setBodyField "e" (JStr "case") base)))
-  , ("dead-end closure", refused (project wanted method
-        (setRhsField "dead_end" (JBool True) base)))
+  , ("wrong closure result representation", changedRefused
+        (setRhsField "type_reps" (JArr [JStr "int"]) base))
+  , ("wrong op result representation", changedRefused
+        (setBodyField "result_reps" (JArr [JStr "int"]) base))
+  , ("case body", changedRefused (setBodyField "e" (JStr "case") base))
+  , ("dead-end closure", changedRefused (setRhsField "dead_end" (JBool True) base))
   , ("literal operand", refused (project wanted method
         (document (entry "chr#" (JObj [("lit", JObj [])]) "int" "word"))))
   , ("wrong exact formal identity", refused (project wanted method
         (document (entry "chr#" (var (local "other" "1")) "int" "word"))))
-  , ("captured worker", refused (project wanted method
-        (document (addFree (entry "chr#" (var formalID) "int" "word")))))
+  , ("same-name different-ordinal operand", refused (project wanted method
+        (document (entry "chr#" (var (local "value" "1")) "int" "word"))))
+  , ("duplicate selected worker", refused (project wanted method
+        (documentMany [entry "chr#" (var formalID) "int" "word",
+                       entry "chr#" (var formalID) "int" "word"])))
+  , ("captured worker", changedRefused
+        (document (addFree (entry "chr#" (var formalID) "int" "word"))))
   , ("wrong namespace", refused (project (wanted { wwNs = "c" }) method base))
   , ("nonzero X bank", refused (project wanted (method { msBankX = 1 }) base))
   , ("nondefault Y bank", refused (project wanted (method { msBankY = 2 }) base))
   , ("wrong owner", refused (project wanted (method { msOwner = "hs/other/Main" }) base))
   , ("noncanonical method", refused (project wanted (method { msName = "b07" }) base))
+  , ("missing cost-centre field", refused (project wanted method (removeRhsField "ccs" base)))
+  , ("profiling cost centre", refused (project wanted method
+        (setRhsField "ccs" (JStr "named:profile") base)))
   ]
   where
+    changedRefused mutant = mutant /= base && refused (project wanted method mutant)
     addFree (JObj fields) = JObj
       [(key, if key == "rhs" then addRhs value else value) | (key, value) <- fields]
     addFree value = value

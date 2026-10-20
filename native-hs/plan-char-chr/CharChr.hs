@@ -137,6 +137,9 @@ projectChrPlan wanted method docHash sourceHash doc = do
   unless (text "kind" rhs == Right "closure") (Left "rhs.kind is not closure")
   unless (lookup "dead_end" rhs == Nothing) (Left "dead_end closure is outside the direct chr# shape")
   checkUpdateReentrant rhsValue
+  ccs <- text "ccs" rhs
+  unless (ccs == "current" || ccs == "dont-care")
+    (Left "worker cost centre is not a supported nonprofiling envelope")
   free <- items "free" rhs
   unless (null free) (Left "worker has free variables")
   singleRep "word" "type_reps" rhs

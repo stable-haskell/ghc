@@ -4,10 +4,10 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import CharChr (projectChrPlan)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel
+import PlanRoute (routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -21,15 +21,15 @@ local :: String -> JVal
 local name = JObj [("entity", JStr "binding"), ("name", JStr name),
   ("ns", JStr "v"), ("ord", JNum "0")]
 
-doc :: JVal
-doc = JObj [("bindings", JArr [JObj
+docFor :: String -> JVal
+docFor operation = JObj [("bindings", JArr [JObj
   [("binder", JObj [("exported", JBool True),
      ("id", JObj [("entity", JStr "binding"), ("module", JStr "Main"),
        ("name", JStr "rawChr"), ("ns", JStr "v"), ("unit", JStr "main")]),
      ("reps", JArr [JStr "lifted"])]),
    ("rhs", JObj [("args", JArr [JObj [("id", local "x"), ("reps", JArr [JStr "int"])] ]),
      ("body", JObj [("args", JArr [JObj [("var", local "x")]]), ("e", JStr "op"),
-       ("op", JObj [("k", JStr "primop"), ("name", JStr "chr#")]),
+       ("op", JObj [("k", JStr "primop"), ("name", JStr operation)]),
        ("result_reps", JArr [JStr "word"])]),
      ("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure"),
      ("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
@@ -47,9 +47,11 @@ refused (Right _) = False
 
 main :: IO ()
 main = do
-  let project spec = projectChrPlan wanted spec (replicate 64 'a') (replicate 64 'b') doc
+  let project spec = routeWorker wanted spec (replicate 64 'a') (replicate 64 'b') (docFor "chr#")
       checks =
         [ ("canonical worker binding", accepted (project method))
+        , ("unsupported primitive refuses through dispatcher", refused
+            (routeWorker wanted method (replicate 64 'a') (replicate 64 'b') (docFor "ord#")))
         , ("X0 is mandatory", refused (project (method { msBankX = 1 })))
         , ("Y1 is mandatory", refused (project (method { msBankY = 0 })))
         , ("exact generated owner is mandatory", refused (project (method { msOwner = "hs/main/Other" })))
