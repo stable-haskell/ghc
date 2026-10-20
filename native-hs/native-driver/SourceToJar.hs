@@ -166,6 +166,7 @@ import Control.Exception
   , SomeException
   , bracket
   , catch
+  , evaluate
   , finally
   , fromException
   , mask
@@ -204,6 +205,7 @@ import Pipeline
   , runPipelineTimedIn
   , runPipelineTimedWithVerifierIn
   )
+import BootPhaseTiming (withBootValidationGate)
 import PipelineTiming (Phase (..), Timing, noTiming, withPhase)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanCollection (PlanPair, encodePlanPair, pairPlans)
@@ -2079,8 +2081,9 @@ verifyBootResourceDigests verifier digest resources = case verifier of
   Nothing -> verifyResourceDigests (Just digest) resources
 
 validateBootDocsJavaWithVerifier :: Maybe ResourceVerifier -> BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure ())
-validateBootDocsJavaWithVerifier verifier cfg timing req resources java stage =
-  case validateBootJava cfg of
+validateBootDocsJavaWithVerifier verifier cfg timing req resources java stage = do
+  gate <- withBootValidationGate timing BootJavaGate (evaluate (validateBootJava cfg))
+  case gate of
     Left why -> return (Left (JarBootJava why))
     Right () -> case jrDigestProvider req of
       Nothing ->

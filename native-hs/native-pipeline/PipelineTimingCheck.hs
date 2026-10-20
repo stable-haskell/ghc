@@ -173,10 +173,20 @@ main = do
     "timing: BEGIN boot-validator-version-tool monotonic_ns=123")
   check "fixed boot-validator-validation-tool BEGIN rendering" (renderTimingEvent (TimingBegin BootValidatorValidationTool 123) ==
     "timing: BEGIN boot-validator-validation-tool monotonic_ns=123")
+  check "fixed boot-java-gate BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaGate 123) ==
+    "timing: BEGIN boot-java-gate monotonic_ns=123")
+  check "fixed boot-java-supervisor-wait BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaSupervisorWait 123) ==
+    "timing: BEGIN boot-java-supervisor-wait monotonic_ns=123")
+  check "fixed boot-java-supervisor-reap BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaSupervisorReap 123) ==
+    "timing: BEGIN boot-java-supervisor-reap monotonic_ns=123")
+  check "fixed boot-java-drain-join BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaDrainJoin 123) ==
+    "timing: BEGIN boot-java-drain-join monotonic_ns=123")
+  check "fixed boot-java-cleanup BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaCleanup 123) ==
+    "timing: BEGIN boot-java-cleanup monotonic_ns=123")
   (lazyTiming, lazyEvents) <- observer [0, 1]
   lazyValue <- withPhase lazyTiming Assembly (return (error "result forced" :: Int))
   lazyTrace <- lazyEvents
   check "wrapper does not force arbitrary product result"
     (const True lazyValue && lazyTrace ==
       [TimingBegin Assembly 0, TimingEnd Assembly 1 1 Returned])
-  putStrLn "pipeline-timing-checks 38"
+  putStrLn "pipeline-timing-checks 43"

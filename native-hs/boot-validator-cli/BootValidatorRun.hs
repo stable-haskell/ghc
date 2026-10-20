@@ -66,6 +66,7 @@ import BootValidatorLaunch (LaunchSpec (..), buildLaunchArgv, buildVersionArgv, 
 import BootValidatorPolicyFile (withValidatorPolicyFile)
 import BootValidatorSandbox (wrapValidatorArgv)
 import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, lockStageForChild, restoreStageWritable, snapshotDocumentsTimed)
+import BootPhaseTiming (withBootCleanup)
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally, mask, onException)
 import Data.Char (chr, isControl, ord)
@@ -73,11 +74,11 @@ import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Word (Word8)
 import Numeric (showHex)
 import PipelineTiming
-  (Phase (BootValidatorSnapshot, BootValidatorValidationTool, BootValidatorVersionTool), Timing, noTiming, withPhase)
+  (Phase (BootJavaCleanup, BootValidatorSnapshot, BootValidatorValidationTool, BootValidatorVersionTool), Timing, noTiming, withPhase)
 import System.FilePath (normalise)
 import System.Info (os)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..), cancelGraceSecs, maxAdapterSecs, minAdapterSecs)
-import SupervisedCapture (CaptureCaps, CapturedOutcome (..), runCaptured)
+import SupervisedCapture (CaptureCaps, CapturedOutcome (..), runCapturedTimed)
 
 -- | Everything the run needs, all caller-bound. No paths, versions, hashes
 -- or budgets are invented here.
@@ -191,12 +192,13 @@ runBootValidationTimed timing input =
               case snapped of
                 Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
                 Right snaps ->
-                  (do locked <- restore (lockStageForChild (riStageDir input))
+                  (do locked <- restore (withBootCleanup timing BootJavaCleanup (lockStageForChild (riStageDir input)))
                       case locked of
                         Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
                         Right () -> restore (runSnapped timing input snaps))
-                    `finally` (do _ <- restoreStageWritable (riStageDir input)
-                                  cleanupSnapshots (map stagedSnap snaps)))
+                    `finally` withBootCleanup timing BootJavaCleanup (do
+                      _ <- restoreStageWritable (riStageDir input)
+                      cleanupSnapshots (map stagedSnap snaps)))
             `onException` releaseSlot
 
 stagedSnap :: StagedDoc -> FilePath
@@ -221,7 +223,7 @@ runSnapped timing input snaps = do
 runVersionPin :: Timing -> RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
 runVersionPin timing input snaps = do
   outcome <- withPhase timing BootValidatorVersionTool
-    (runToolArgs input (buildVersionArgv (riLaunch input)))
+    (runToolArgs timing input (buildVersionArgv (riLaunch input)))
   post <- checkSnapDigests input snaps "document changed during version pin"
   return (applyPostEvidence post (outcome >>= interpretVersion (riContract input)))
 
@@ -275,7 +277,7 @@ runValidation timing input snaps =
     Left reason -> return (Left (RunContract reason))
     Right toolArgs -> do
       outcome <- withPhase timing BootValidatorValidationTool
-        (runToolArgs input toolArgs)
+        (runToolArgs timing input toolArgs)
       post <- checkSnapDigests input snaps "document changed during validation"
       return (applyPostEvidence post (outcome >>= interpretValidation (riContract input) snaps))
 
@@ -389,12 +391,12 @@ sandboxedArgv prefix profile toolArgs = case wrapValidatorArgv profile toolArgs 
 -- must be complete (EOF, no drain bound, no lost tail bytes); anything
 -- less is an executor refusal, never a verdict over a valid prefix.
 -- The sandbox plan refuses before any launch; see 'sandboxPlan'.
-runToolArgs :: RunInput -> [String] -> IO (Either RunRefusal (Int, String, String))
-runToolArgs input toolArgs = do
+runToolArgs :: Timing -> RunInput -> [String] -> IO (Either RunRefusal (Int, String, String))
+runToolArgs timing input toolArgs = do
   let prefix = ["-i", "LC_ALL=C", "PATH=" ++ riPathVar input]
   case sandboxPlan os (riPolicyDir input) (riStageDir input) of
     Left refusal -> return (Left refusal)
-    Right Nothing -> launchTool input (prefix ++ toolArgs)
+    Right Nothing -> launchTool timing input (prefix ++ toolArgs)
     Right (Just directory) -> do
       decided <- withValidatorPolicyFile directory $ \profile ->
         case sandboxedArgv prefix profile toolArgs of
@@ -402,13 +404,13 @@ runToolArgs input toolArgs = do
           -- The supervised launch is synchronous: the child is reaped
           -- inside the policy extent, so cleanup never unlinks the
           -- policy under a live child.
-          Right argv -> launchTool input argv
+          Right argv -> launchTool timing input argv
       case decided of
         Left why -> return (Left (RunPolicy ("cannot stage validator policy: " ++ why)))
         Right outcome -> return outcome
 
-launchTool :: RunInput -> [String] -> IO (Either RunRefusal (Int, String, String))
-launchTool input argv = do
+launchTool :: Timing -> RunInput -> [String] -> IO (Either RunRefusal (Int, String, String))
+launchTool timing input argv = do
   let request = SupervisedRequest
         { srSupervisor = riSupervisor input
         , srTool = riEnvTool input
@@ -417,7 +419,7 @@ launchTool input argv = do
         , srCpuSecs = riCpuSecs input
         , srAdapterSecs = riAdapterSecs input
         }
-  outcome <- runCaptured request (riCaps input)
+  outcome <- runCapturedTimed timing request (riCaps input)
   case coProc outcome of
     ProcOk -> finishOutcome 0 outcome
     ProcExit code -> finishOutcome code outcome

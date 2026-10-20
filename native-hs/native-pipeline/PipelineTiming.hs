@@ -28,6 +28,8 @@ data Phase
   | BootSnapshotRead | BootSnapshotWrite | BootSnapshotReread
   | BootSnapshotCompare
   | BootValidatorVersionTool | BootValidatorValidationTool
+  | BootJavaGate | BootJavaSupervisorWait | BootJavaSupervisorReap
+  | BootJavaDrainJoin | BootJavaCleanup
   | JstgPublication | JvmEmission
   | JvmReEmission | ArchiveBinding | Assembly | Pruning | Publication
   deriving (Eq, Show)
@@ -122,6 +124,11 @@ phaseName phase = case phase of
   BootSnapshotCompare -> "boot-snapshot-compare"
   BootValidatorVersionTool -> "boot-validator-version-tool"
   BootValidatorValidationTool -> "boot-validator-validation-tool"
+  BootJavaGate -> "boot-java-gate"
+  BootJavaSupervisorWait -> "boot-java-supervisor-wait"
+  BootJavaSupervisorReap -> "boot-java-supervisor-reap"
+  BootJavaDrainJoin -> "boot-java-drain-join"
+  BootJavaCleanup -> "boot-java-cleanup"
   JstgPublication -> "jstg-publication"
   JvmEmission -> "jvm-emission"
   JvmReEmission -> "jvm-re-emission"

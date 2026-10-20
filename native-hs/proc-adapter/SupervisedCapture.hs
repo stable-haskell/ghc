@@ -117,8 +117,10 @@ module SupervisedCapture
   , drainJoinSecs
   , runCaptured
   , runCapturedIn
+  , runCapturedTimed
   ) where
 
+import BootPhaseTiming (withBootGap, withSupervisedReap, withSupervisedWait)
 import Capture
   ( CaptureFailure (..)
   , CaptureState
@@ -170,6 +172,8 @@ import Foreign.Ptr (Ptr, castPtr)
 import GHC.Clock (getMonotonicTime)
 import GHC.IO.Exception (ioe_errno)
 import System.Timeout (timeout)
+import PipelineTiming
+  (Phase (BootJavaDrainJoin, BootJavaSupervisorReap, BootJavaSupervisorWait), Timing, noTiming)
 import ProcAdapter
   ( ProcOutcome (..)
   , SupervisedRequest (..)
@@ -665,7 +669,15 @@ checkCwd dir
 -- 'Left'; genuine async cancels are re-raised so a killed caller
 -- stays killed (see 'fromAsync').
 runCaptured :: SupervisedRequest -> CaptureCaps -> IO CapturedOutcome
-runCaptured = runCapturedWith Nothing
+runCaptured = runCapturedTimed noTiming
+
+-- | Timed bounded run. Today the ONLY timed caller is the boot
+-- validator launch ('BootValidatorRun.launchTool'), so the gap
+-- labels below are boot-scoped by construction; any future
+-- non-boot timed caller needs its own phase labels first.
+-- Under 'noTiming' this is exactly 'runCaptured'.
+runCapturedTimed :: Timing -> SupervisedRequest -> CaptureCaps -> IO CapturedOutcome
+runCapturedTimed timing = runCapturedWithTimed timing Nothing
 
 -- | Bounded run with an explicit child working directory. The
 -- directory is validated (absolute, NUL-free, existing directory)
@@ -679,7 +691,13 @@ runCapturedIn dir = runCapturedWith (Just dir)
 -- exactly; 'Just' adds the pre-fork validation above and threads the
 -- directory to the forked child only.
 runCapturedWith :: Maybe FilePath -> SupervisedRequest -> CaptureCaps -> IO CapturedOutcome
-runCapturedWith mCwd req caps = do
+runCapturedWith = runCapturedWithTimed noTiming
+
+-- | Shared timed worker. The 'Timing' threads into the wait, reap,
+-- and drain-join gaps below; under 'noTiming' every wrapper is the
+-- exact identity, so legacy behavior is unchanged.
+runCapturedWithTimed :: Timing -> Maybe FilePath -> SupervisedRequest -> CaptureCaps -> IO CapturedOutcome
+runCapturedWithTimed timing mCwd req caps = do
   result <-
     try runChecked :: IO (Either SomeException CapturedOutcome)
   case result of
@@ -804,8 +822,11 @@ runCapturedWith mCwd req caps = do
                     -- Post-release collection: leftover kills have
                     -- published by now (bounded by the kill
                     -- deliverability seam plus 'collectBoundSecs').
-                    outCome <- collectBox "stdout" (fst boxes)
-                    errCome <- collectBox "stderr" (snd boxes)
+                    joined <- withBootGap timing BootJavaDrainJoin (do
+                      outCome <- collectBox "stdout" (fst boxes)
+                      errCome <- collectBox "stderr" (snd boxes)
+                      return (outCome, errCome))
+                    let (outCome, errCome) = joined
                     return (CapturedOutcome proc outCome errCome)
                 )
                   `onException` emergency
@@ -837,7 +858,7 @@ runCapturedWith mCwd req caps = do
       -> (Drainer, Drainer)
       -> IO (ProcOutcome, (MVar (Either CaptureFailure DrainOutcome), MVar (Either CaptureFailure DrainOutcome)))
     runWait pid reaped deadline closeCtlW drainers = do
-      proc <- waitForChild pid reaped deadline `onException` cancelAndReap pid reaped
+      proc <- withSupervisedWait timing BootJavaSupervisorWait (waitForChild pid reaped deadline) `onException` cancelAndReap pid reaped
       closeCtlW
       _ <- joinDrainers drainers
       return (proc, (drBox (fst drainers), drBox (snd drainers)))
@@ -860,19 +881,20 @@ runCapturedWith mCwd req caps = do
     -- process, and burning grace budgets on it would only delay
     -- the verdict.
     cancelAndReap :: ProcessID -> IORef Bool -> IO ProcOutcome
-    cancelAndReap pid reaped = do
-      done <- mask_ (readIORef reaped)
-      if done
-        then
-          return
-            (ProcRefused "supervised-capture cancel skipped: supervisor already reaped; numeric pid may be reused")
-        else do
-          termRes <- mask_ $ do
-            res <- try (signalProcess sigTERM pid) :: IO (Either SomeException ())
-            case res of
-              Right () -> return (Right ())
-              Left err -> return (Left ("signal send failed: " ++ show err))
-          graceLoop pid reaped termRes cancelGraceSlices
+    cancelAndReap pid reaped =
+      withSupervisedReap timing BootJavaSupervisorReap (do
+        done <- mask_ (readIORef reaped)
+        if done
+          then
+            return
+              (ProcRefused "supervised-capture cancel skipped: supervisor already reaped; numeric pid may be reused")
+          else do
+            termRes <- mask_ $ do
+              res <- try (signalProcess sigTERM pid) :: IO (Either SomeException ())
+              case res of
+                Right () -> return (Right ())
+                Left err -> return (Left ("signal send failed: " ++ show err))
+            graceLoop pid reaped termRes cancelGraceSlices)
 
     graceLoop :: ProcessID -> IORef Bool -> Either String () -> Int -> IO ProcOutcome
     graceLoop pid reaped termRes n = do
