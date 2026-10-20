@@ -6,13 +6,20 @@
 -- 'Main.hs'/'Export.hs' wiring stays Muse-owned and lands only after
 -- review. It describes two profile descriptors:
 --
--- * 'nativeProfile': the current native-compatible default. Its renderer
---   output must stay byte-identical to the existing 'profileJ' document
---   in "GhcJvm.Frontend.Export" (same five keys, same values).
+-- * 'nativeProfile': the current native-compatible default. Its profile
+--   renderer output must stay byte-identical to the existing 'profileJ'
+--   document in "GhcJvm.Frontend.Export" (same five keys, same values);
+--   its requires list preserves native @ffi@.
 -- * 'hostedJdk25v1': the PROPOSAL-ONLY hosted candidate
 --   (@hosted-jdk25-v1@ over source profile @stable-ghc-9.14@,
---   @jvm64@\/word 64, requiring @managed-snapshot-v1@). The candidate
---   name is not an adopted profile.
+--   @jvm64@\/word 64, requiring @ffi@ plus @managed-snapshot-v1@).
+--   The candidate name is not an adopted profile.
+--
+-- The closed feature vocabulary ('knownFeatures') is the sorted unique
+-- union of the features the producer computes today (mirrored from the
+-- 'feature' call sites in "GhcJvm.Frontend.Export": @bignat@, @ffi@,
+-- @prim-call@, @profiling@, @rubbish@, @ticks@, @vec@) plus the hosted
+-- minimum (@managed-snapshot-v1@).
 --
 -- Unknown profile ids and unknown feature names are refused
 -- ('Left'): the validators never default, coerce, or fall back.
@@ -30,6 +37,8 @@ module GhcJvm.Frontend.S0Profile
   , checkRequires
   ) where
 
+import Data.List (nub, sort)
+
 import GhcJvm.Frontend.Json (J (..), obj)
 
 -- | A JSTG profile descriptor: the closed profile-object keys plus the
@@ -46,7 +55,8 @@ data S0Profile = S0Profile
   , s0WordBits :: Int
   -- ^ Value of the @word_bits@ key.
   , s0Requires :: [String]
-  -- ^ Features the document must list under @requires@.
+  -- ^ Features the document must list under @requires@, kept as written;
+  -- 'renderS0Requires' normalises to the sorted unique union on output.
   } deriving (Eq, Show)
 
 -- | Fail-closed refusal of an unknown profile id or feature name.
@@ -55,8 +65,8 @@ data S0ProfileError
   | UnknownFeature String
   deriving (Eq, Show)
 
--- | The current native-compatible default. Renderer output must equal
--- the existing @profileJ@ document byte for byte.
+-- | The current native-compatible default. 'renderS0Profile' output must
+-- equal the existing @profileJ@ document byte for byte.
 nativeProfile :: S0Profile
 nativeProfile = S0Profile
   { s0ProfileId = "stable-ghc-9.14"
@@ -64,11 +74,12 @@ nativeProfile = S0Profile
   , s0JstgAbi = "jstg-2.2-draft"
   , s0MachineModel = "jvm64"
   , s0WordBits = 64
-  , s0Requires = []
+  , s0Requires = ["ffi"]
   }
 
 -- | PROPOSAL ONLY, not adopted: the hosted @hosted-jdk25-v1@ candidate
--- over source profile @stable-ghc-9.14@, requiring @managed-snapshot-v1@.
+-- over source profile @stable-ghc-9.14@, requiring @ffi@ plus
+-- @managed-snapshot-v1@.
 hostedJdk25v1 :: S0Profile
 hostedJdk25v1 = S0Profile
   { s0ProfileId = "hosted-jdk25-v1"
@@ -76,7 +87,7 @@ hostedJdk25v1 = S0Profile
   , s0JstgAbi = "jstg-2.2-draft"
   , s0MachineModel = "jvm64"
   , s0WordBits = 64
-  , s0Requires = ["managed-snapshot-v1"]
+  , s0Requires = ["ffi", "managed-snapshot-v1"]
   }
 
 -- | Every profile id this source preparation admits. Anything else is
@@ -84,10 +95,29 @@ hostedJdk25v1 = S0Profile
 knownProfileIds :: [String]
 knownProfileIds = [s0ProfileId nativeProfile, s0ProfileId hostedJdk25v1]
 
--- | Every feature name this source preparation admits. Anything else is
--- refused by 'checkFeature'/'checkRequires'.
+-- | Features the producer computes today, mirrored from the 'feature'
+-- call sites in "GhcJvm.Frontend.Export" and the spec V2.4 closed set.
+-- A literal list: this preparation never depends on producer wiring,
+-- which stays Muse-owned.
+computedFeatures :: [String]
+computedFeatures =
+  ["bignat", "ffi", "prim-call", "profiling", "rubbish", "ticks", "vec"]
+
+-- | The hosted minimum over the computed set: @managed-snapshot-v1@,
+-- travelling through @requires@.
+hostedMinimumFeatures :: [String]
+hostedMinimumFeatures = ["managed-snapshot-v1"]
+
+-- | Every feature name this source preparation admits: the sorted unique
+-- union of the computed features and the hosted minimum. Anything else
+-- is refused by 'checkFeature'/'checkRequires'; the vocabulary stays
+-- closed, it only covers both the native and the hosted cases now.
 knownFeatures :: [String]
-knownFeatures = ["managed-snapshot-v1"]
+knownFeatures = sortUniq (computedFeatures ++ hostedMinimumFeatures)
+
+-- | Sort with duplicates removed.
+sortUniq :: [String] -> [String]
+sortUniq = nub . sort
 
 -- | Render the profile object with exactly the @profileJ@ key shape:
 -- @profile_id@, @source_profile@, @jstg_abi@, @machine_model@,
@@ -103,9 +133,12 @@ renderS0Profile p =
     , ("word_bits", JNum (s0WordBits p))
     ]
 
--- | Render the profile's required-feature list as a JSON array.
+-- | Render the profile's required-feature list as a JSON array: the
+-- sorted unique union of the profile's entries, so native keeps @ffi@
+-- and hosted keeps @ffi@ plus @managed-snapshot-v1@ whatever order the
+-- descriptor lists them in.
 renderS0Requires :: S0Profile -> J
-renderS0Requires p = JArr (map JStr (s0Requires p))
+renderS0Requires p = JArr (map JStr (sortUniq (s0Requires p)))
 
 -- | Admit exactly the known profile ids; refuse anything else.
 parseProfileId :: String -> Either S0ProfileError S0Profile
@@ -120,6 +153,8 @@ checkFeature f
   | f `elem` knownFeatures = Right f
   | otherwise = Left (UnknownFeature f)
 
--- | Admit a requires list only when every entry is known.
+-- | Admit a requires list only when every entry is known: every
+-- computed feature and the hosted minimum pass, anything else is
+-- refused with 'UnknownFeature'.
 checkRequires :: [String] -> Either S0ProfileError [String]
 checkRequires = mapM checkFeature

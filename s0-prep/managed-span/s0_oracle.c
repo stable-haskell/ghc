@@ -13,6 +13,13 @@
 // per realm, one live realm at a time. Concurrent token use is
 // outside the S0 compiled claim; the lease protocol gets Java
 // controlled-race fixtures, not multiprogram claims.
+//
+// Validated-caller discipline (see the adapter note in s0_oracle.h
+// and OracleCaptureArgs/OracleWritebackArgs in ManagedSpan.hs):
+// pointers are valid for live arrays, srclen/dstlen are those arrays'
+// actual lengths, and off/len are in-bounds and non-negative, so the
+// defensive negative/bounds paths below are unreachable from a
+// validated caller and remain backstops only.
 
 #include <stdint.h>
 #include <string.h>

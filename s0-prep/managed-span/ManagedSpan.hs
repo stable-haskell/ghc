@@ -26,6 +26,11 @@ module GHC.JVM.Internal.ManagedSpan
   , S0Failure (..)
   , decodeWriteback
   , decodeRelease
+  , OracleCaptureArgs (..)
+  , OracleWritebackArgs (..)
+  , s0MaxSnapshot
+  , mkOracleCaptureArgs
+  , mkOracleWritebackArgs
   ) where
 
 import GHC.Exts (ByteArray#, Int#, MutableByteArray#, RealWorld, Word#)
@@ -97,3 +102,100 @@ decodeRelease (-1) = Left S0StaleRevoked
 decodeRelease (-2) = Left S0RealmMismatchClosed
 decodeRelease (-7) = Left S0Busy
 decodeRelease code = Left (S0UnknownCode code)
+
+-- ------------------------------------------------------------------
+-- Native-oracle ADAPTER (source-level acceptance spec ONLY; UNRUN).
+--
+-- ABI TRUTH: the four JVM labels above and the four native oracle
+-- labels in s0_oracle.h/.c are DIFFERENT interfaces. They share only
+-- the scalar status/token domains (realm/incarnation serials, 'Int'
+-- status codes); labels, arities, and first-argument kinds differ:
+--
+--   JVM cRealm     "ghcjvm_s0_realm_v1"     0 value args (void -> word)
+--   Oracle         s0_realm_v1              0 args (void -> uint64_t)
+--   JVM cCapture   "ghcjvm_s0_capture_v1"   3 value args:
+--                    ByteArray# object, off, len
+--   Oracle         s0_capture_v1            4 args:
+--                    payload pointer, srclen, off, len
+--   JVM cWriteback "ghcjvm_s0_writeback_v1" 5 value args:
+--                    realm, incarnation, MutableByteArray# object, off, len
+--   Oracle         s0_writeback_v1          6 args:
+--                    realm, tok, payload pointer, dstlen, off, len
+--   JVM cRelease   "ghcjvm_s0_release_v1"   2 value args: realm, incarnation
+--   Oracle         s0_release_v1            2 args: realm, tok
+--
+-- Managed-OBJECT vs native-payload-ptr: on the JVM path the intrinsic
+-- lowering passes the managed ByteArray object through the unlifted
+-- lane (bounds come from the object itself); on the oracle path the
+-- caller passes an ordinary payload pointer PLUS the actual array
+-- length (srclen/dstlen) and the oracle copies INSIDE the call, never
+-- retaining the pointer. One MUST NOT be invoked through the other.
+--
+-- This adapter maps scalars only and pins the length plumbing: the
+-- milestone harness takes the ACTUAL array lengths (the bound a
+-- 'sizeofByteArray#'-style query would report, never a guess) into
+-- 'ocSrcLen'/'owDstLen'. Negatives are refused in Haskell, so the C
+-- oracle never sees them (its defensive negative path is unreachable
+-- from validated callers); length-vs-live-entry (-1), stale/revoked
+-- (-5), realm-mismatch (-6), and BUSY (-7) are decided oracle-side.
+-- This adapter NEVER describes a C call with a NULL/invalid pointer
+-- or a negative/out-of-bounds length.
+--
+-- Scope fences (unchanged): no foreign imports for the s0_* labels
+-- here (no generic-FFI admission, no Primops.spec entries, no profile
+-- rows for s0_*), no Addr# carrier, no dlopen-style native library
+-- escape. The oracle cannot establish the JVM object path.
+-- ------------------------------------------------------------------
+
+-- | Maximum snapshot bytes one oracle capture copies. Mirrors
+-- S0_MAX_SNAPSHOT in s0_oracle.h as a value, not a proof.
+s0MaxSnapshot :: Int
+s0MaxSnapshot = 4096
+
+-- | Validated oracle-side capture arguments: the actual source length
+-- bound plus the span. The payload pointer itself is NOT modeled
+-- here: at the milestone the harness supplies the valid pinned
+-- payload pointer for the same array whose actual length is
+-- 'ocSrcLen'.
+data OracleCaptureArgs = OracleCaptureArgs
+  { ocSrcLen :: Int
+  , ocOff :: Int
+  , ocLen :: Int
+  } deriving (Eq, Show)
+
+-- | Validated oracle-side writeback arguments: realm/incarnation
+-- token, the actual destination length bound, plus the span. Same
+-- pointer discipline as 'OracleCaptureArgs'.
+data OracleWritebackArgs = OracleWritebackArgs
+  { owRealm :: Word
+  , owTok :: Word
+  , owDstLen :: Int
+  , owOff :: Int
+  , owLen :: Int
+  } deriving (Eq, Show)
+
+-- | Build validated oracle capture arguments. 'Nothing' is the
+-- documented generic refusal (capture 0): bad source, any negative,
+-- over-capacity length, or an out-of-bounds span (overflow-safe
+-- ordering: 'off <= srcLen' is checked before 'len <= srcLen - off').
+-- The one-outstanding-snapshot exhaustion policy is decided
+-- oracle-side.
+mkOracleCaptureArgs :: Int -> Int -> Int -> Maybe OracleCaptureArgs
+mkOracleCaptureArgs srcLen off len
+  | srcLen < 0 || off < 0 || len < 0 = Nothing
+  | len > s0MaxSnapshot = Nothing
+  | off > srcLen = Nothing
+  | len > srcLen - off = Nothing
+  | otherwise = Just (OracleCaptureArgs srcLen off len)
+
+-- | Build validated oracle writeback arguments. Negative inputs and
+-- spans outside the ACTUAL destination length are refused in Haskell
+-- ('S0OffsetBoundsNarrow'), so C never sees them; the length-vs-live-
+-- entry check (-1) and token/realm checks (-5/-6/-7) stay oracle-side.
+mkOracleWritebackArgs :: Word -> Word -> Int -> Int -> Int
+                      -> Either S0Failure OracleWritebackArgs
+mkOracleWritebackArgs realm tok dstLen off len
+  | dstLen < 0 || off < 0 || len < 0 = Left S0OffsetBoundsNarrow
+  | off > dstLen = Left S0OffsetBoundsNarrow
+  | len > dstLen - off = Left S0OffsetBoundsNarrow
+  | otherwise = Right (OracleWritebackArgs realm tok dstLen off len)

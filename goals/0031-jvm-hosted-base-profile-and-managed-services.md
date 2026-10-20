@@ -513,3 +513,54 @@ not cross the unfrozen interface and S1/runtime/services
 do not start before S0 proof. Next runnable result is
 unchanged: FIRST46 PASS, then fresh native build/install/
 JAR subject to caps.
+
+## S0 prep correction intake (Muse integrator, 2026-10-20; SOURCE ONLY, UNRUN, no push)
+
+Queue A and C corrections (workflow `s0-prep-corrections`,
+task `01a15a1c-95c6-7bd3-8db3-2592ec5fbe2c`, both lanes
+completed) intaken from isolated writer worktrees; the
+writers could not commit (sandbox denies worktree git-lock
+writes), so Muse copied the 9 corrected files verbatim and
+commits them here. Corrections authored by lane writer SDK
+`native_v112_java_check_fixes`; reviewer read-only, no
+shared-path edits by writers. No other file touched.
+
+Queue A (`frontend/src/GhcJvm/Frontend/S0Profile.hs`,
+`frontend/test/s0-profile/check.py`,
+`requires-hosted-jdk25-v1.json`): closed vocabulary is the
+sorted-unique union of the computed Export feature set
+(`bignat`, `ffi`, `prim-call`, `profiling`, `rubbish`,
+`ticks`, `vec`) plus the hosted minimum
+(`managed-snapshot-v1`); native requires keeps `ffi`,
+hosted requires `ffi` plus `managed-snapshot-v1`;
+`renderS0Requires` normalises to the sorted-unique union.
+`check.py` compares parsed JSON objects, dispatches
+fixtures by plain-string `profile_id`, reads the five
+`profileJ` key/value pairs literally from `Export.hs`,
+and asserts admittance of both ids and both features.
+Pure controls: `py_compile` PASS, both JSON fixtures
+parse; compiled Haskell/driver checks UNRUN.
+
+Queue C (`s0-prep/managed-span/`, 6 files): fixtures are
+loud acceptance sources (named checks, stderr report,
+non-zero exit); writeback/release refusal matrices assert
+every documented code plus `maxBound`/`minBound`/`-8`/`-99`
+fail-closed boundaries and unchanged-on-refusal bytes.
+`ManagedSpan.hs` adds the source-level oracle adapter
+(`OracleCaptureArgs`/`OracleWritebackArgs`,
+`s0MaxSnapshot = 4096`, validated constructors) and the
+ABI-truth note: `ghcjvm_s0_*` (managed-object) and `s0_*`
+(native-payload-ptr) are DIFFERENT interfaces sharing only
+status/token domains; negatives refused in Haskell, C
+paths are backstops. Oracle `.h`/`.c` changes are
+comment-only. Exact runnable commands, `-main-is` entry
+selection, link prerequisite, and the no-numbered-entry /
+no-JVM-qualification fences are recorded in the README.
+All compiled acceptance UNRUN.
+
+Remaining deps: fresh FIRST46 + native build/install/JAR
+qualification (Root-owned, subject to resource admission);
+pinned-GHC export-shape proof for O0/O1/O2; milestone
+harness with actual array lengths, RTS/probe
+implementations, and JDK runtime. No qualification
+claimed; interfaces stay frozen for prep.

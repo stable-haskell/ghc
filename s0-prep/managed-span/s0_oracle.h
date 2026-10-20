@@ -15,6 +15,26 @@
 // lifted cells) are managed-runtime-only and documented here, not
 // modeled; -7 BUSY is modeled via the activeOps counter but is
 // unreachable single-threaded. See README.md (coverage-honesty note).
+//
+// ABI-TRUTH ADAPTER NOTE (source-level; validated-argument spec lives
+// in ManagedSpan.hs as OracleCaptureArgs/OracleWritebackArgs): the
+// s0_* labels below are a DIFFERENT interface from the ghcjvm_s0_*
+// JVM labels, sharing only the scalar status/token domains. Arity:
+// s0_capture_v1 takes FOUR arguments (payload pointer, srclen, off,
+// len) where JVM cCapture takes THREE (ByteArray# object, off, len);
+// s0_writeback_v1 takes SIX (realm, tok, payload pointer, dstlen,
+// off, len) where JVM cWriteback takes FIVE (realm, incarnation,
+// MutableByteArray# object, off, len); realm/release are both 2-arg
+// but under different labels. Managed-OBJECT (JVM unlifted lane)
+// versus native-payload-ptr (here) is preserved: callers supply a
+// VALID payload pointer for a live array together with that array's
+// ACTUAL length as srclen/dstlen, with off/len in-bounds. Negatives
+// are refused in Haskell so this oracle never sees them from a
+// validated caller (the defensive negative path below stays as a
+// backstop only). NEVER invoke these entry points with a NULL/invalid
+// pointer or a negative/out-of-bounds length. No generic FFI, no Addr
+// carrier, no native library escape: the oracle cannot establish the
+// JVM object path.
 #ifndef JVM_GHC_S0_ORACLE_H
 #define JVM_GHC_S0_ORACLE_H
 
