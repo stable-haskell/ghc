@@ -4681,6 +4681,41 @@ ordering needs revision, an explicit Goal29 revision lands
 BEFORE execution. Closed 600 untouched: no full attempt until
 a real change + probes pass.
 
+SEAM REVIEW VERDICT (workflow 01a15972, complete:true):
+REJECT with a precise fix (strongest defect: ambient env
+inheritance on the Pipeline frontend path -- executeFile
+inherits env, no env -i unlike the validator prefix -- lets
+TMPDIR/GHC_* redirect compiler/TH writes around any
+argv-prefix policy). CLEAR requires the corrected shape
+below; no other design change. Findings carried: wrapping
+targets the SupervisedRequest BEFORE runCaptured (never the
+:253 receipt call); TH confinement reduces to allowlist
+breadth (new surface, stated honestly); roots come ONLY
+from plJstgOut/plPublish, never argv parsing (confused
+deputy); refusals owed are non-Darwin, canonical root
+(canonicalizePath + resolved==path, lexical check is
+symlink-blind), policy-outside-owned-root, staging failure,
+root symlink/ownership/emptiness/mode-0700, TMPDIR/GHC_*
+pinning. Unresolved carried: exact GHC-needed writable paths
+(package db, tmp, caches) and future driver spawn sites.
+
+CORRECTED FROZEN CONTRACT (CLEAR condition, FP loan scope):
+new private helper module + one check file ONLY (suggested
+native-hs/boot-validator-sandbox/CompilerPolicy.hs +
+CompilerPolicyCheck.hs; no shared edits):
+  compilerPolicy :: [FilePath] -> String
+  wrapCompilerArgv :: [FilePath] -> FilePath -> [String]
+    -> Either String [String]
+ownedRoots -> profilePath -> toolArgv -> env -i prefix +
+sandbox-exec + TMPDIR forced inside owned roots, fail-closed
+otherwise. Deny-network; writes confined to owned roots;
+policy file staged outside child-writable roots (validator
+precedent). Integrator (Muse) owns shared Pipeline call-site
+wrap + Make wiring ONLY after delivery + intake review. FP
+implements + tests; intake re-reviewed normally. No broker,
+no IPC, no waiver, no TH-bounding claim beyond the
+allowlist.
+
 HOST BATCH SCOPE ADOPTED (243, FIRST new assembled batch --
 commit before Root snapshots/runs): native-pipeline-timing-
 check-build THEN native-boot-validator-snapshot-timing-check-
