@@ -681,3 +681,34 @@ failure; contract correction reviewed separately. No
 JVM/profile adoption, no S0 completion claim. Profile
 helper 3.43s PASS carries (no affected change, no
 rerun). Still owed: O0/O1/O2 export-shape proof.
+
+## S0 export-shape route checker intake + ordinary-export trial scope (Muse integrator, 2026-10-20; SOURCE ONLY, UNRUN, no push)
+
+Intaken `e89e3118b` (author branch `agent/grok/0031-s0-export-route-20261020`
+commit `bc2132ba`, Moritz author, exact 2 paths byte-identical):
+`s0-prep/managed-span/check_export_shapes.py` (+42/-10) now requires
+an explicit `--route ordinary|conservative-jstg-only` bound BEFORE
+reading documents, with one exact pinned producer record per route
+(ordinary `ghc-jvm-frontend 0.1`, conservative with the
+`-jstg-only` suffix); unchanged CALLs/profile/flags/graph/shapes.
+New `s0-prep/managed-span/test_export_shapes.py` (76 lines, 5 pure
+controls, no compiler/child). Root FULL-diff + FP route-contract
+reviews CLEAR before this decision. NOT intaken: branch follow-up
+`9605b47fd` (field-term identities, unreviewed) — stays on the
+author branch for a separately reviewed intake.
+
+Carried: Root6820 capture7 PASS 17.80s / build 5.74s (CLOSED/FREE
+`2026-10-20T18:58:54.928697Z`, clean `ff3e23e8f…`, no drift);
+machinery3 PASS 13.77s carries; installed-Hello R98650 stays CLOSED
+(GMP deny; install PASS preserved, no replay).
+
+Trial scope (Root-owned GO after this intake, existing Goal31 actual
+shape milestone; no new goal/cap raise/hosted activation): FIRST
+ordinary-export run under `normal240 = 150 + 90` (auto0/infra0):
+three fresh ordinary-route module exports O0/O1/O2 (30s each) +
+checker (10s), fixed `--route ordinary`, owned source/output/stub/
+tmp/HOME, actual frontend single SBPL, no Main/C-link/service.
+Exact qualified 830 binary unchanged; producer/source profile
+bindings (1857 inputs) carried. Heavy use fills the independent
+heavy while product tool-runtime fixes proceed. Result recorded on
+completion; no S0 completion claim from this trial.

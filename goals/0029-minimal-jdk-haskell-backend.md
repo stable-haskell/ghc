@@ -6155,3 +6155,36 @@ status; seed recipes for sha256sum/java verified source-only.
 Next runnable: Root strict builds + pinned hasher/denial probes,
 then fresh Hello on a prefix with generated records:
 `make tool-runtime-roots-check` (format) then install/Hello scope.
+
+## Tool-runtime-roots critical-defect FIX (SOURCE ONLY, all Haskell/JAR acceptance UNRUN)
+
+Root FULL 3-file review + independent FP review CONFIRMED 5
+source defects in `b60c15bee`; fixed in `481ab440d` (Muse product
+files: InstalledResources.hs, Makefile, doc-mirror) and intaken in
+`045a41d3d` (7 loan files, byte-identical, authors retained):
+(1) seeds file now records the actual queried TOP-LEVEL roots in
+the same strict format (subpath query operands not relied on;
+executable provenance stays in the digest-bound sha/jdk/tools
+records); (2) nix exit is captured BEFORE sort/publication —
+failure/non-store/count violations exit 2, preserve old records,
+leave no `.raw`/`.new`; `TOOL_RUNTIME_NIX` test override agreed
+(production always resolves pinned nix); (3) ALL constructors
+updated — ResourceAdmissionCheck positional 13->15/6->8, six
+record fakes gain the 2 frozen layout + 2 frozen discovery
+fields, sweep confirms zero other sites; (4) parser is strict —
+no stripping, whitespace/CR/Unicode rejected up front,
+ASCII-only charset, exact 32-char nix-base32 hash + dash + name,
+duplicates rejected, blank-line vs NUL codes preserved;
+discovery enforces seeds-covered-by-roots; (5) Python file is a
+labeled doc-mirror (16 cases, 16/16 stdlib PASS in-tree — NOT
+parser qualification); real pin is ToolRuntimeRootsCheck (20
+checks, GHC UNRUN) built via new
+`native-tool-runtime-roots-check-build` (stage-policy-io flags).
+Installer failure regression added with ambient-store fixture —
+owned-symlink design rejected as vacuous (seed-subpath gate fires
+first); fake-nix legs assert rc 2 + sentinel byte-identity +
+anti-vacuity marker guards, loud skips; Root executes.
+No compat claim, no unqualified-profile activation, expected-pin
+auth still UNMET. Next: Root strict affected builds + narrow
+probes, then fresh Hello; S0 export trial proceeds on the free
+heavy independently (see Goal31).
