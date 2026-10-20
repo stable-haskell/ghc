@@ -261,6 +261,17 @@ main = withOwnedScratch $ \root -> do
         (Right targets, Right (_, eff, _, _)) ->
           all (`elem` readablePaths eff) targets
         _ -> False
+  if happyOk && execGrantsLoad
+    then pure ()
+    else case stagedHappy of
+      Left why -> hPutStrLn stderr ("StagePolicyIOCheck: happy staging refused: " ++ why)
+      Right (profile, eff, hasDeny, names) ->
+        hPutStrLn stderr
+          ("StagePolicyIOCheck: happy staging detail: profile=" ++ profile
+            ++ "; deny-prefix=" ++ show hasDeny
+            ++ "; entries=" ++ show names
+            ++ "; effective-readable=" ++ show (readablePaths eff)
+            ++ "; resolved-executables=" ++ show execResolved)
 
   sequentialReuse <- do
     first <- withFreshPolicyRoot root "reuse" pure
