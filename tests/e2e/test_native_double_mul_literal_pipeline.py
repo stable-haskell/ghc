@@ -279,6 +279,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     installed_env.pop("GHCRTS", None)
     native_argv = [str(fp_add.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)]
     installed_argv = [cli, "+RTS", "-M384m", "-RTS", "-O1", collection.OPT_IN, "Main.hs", "-o", str(jar)]
+    native_run_argv = [str(native_bin), "+RTS", "-M384m", "-RTS"]
     bindings = {name: collection._file_binding(path) for name, path in {
         "fixture": FIXTURE, "native_source": work["native"] / "Main.hs",
         "installed_source": work["installed"] / "Main.hs", "compiler_profile": compiler_profile,
@@ -289,19 +290,16 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     }.items()}
     (log / "inputs.json").write_text(json.dumps({
         "files": bindings,
-        "commands": {"native_compile": native_argv, "installed_compile": installed_argv},
+        "commands": {"native_compile": native_argv, "native_run": native_run_argv,
+                     "installed_compile": installed_argv},
         "compiler_profile": str(compiler_profile), "native_first": True,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     native_compile = collection._run_compiler(test, log, "native-compile", native_argv,
         work["native"], COMPILE_TIMEOUT, native_env, compiler_profile)
     demo.retain_build(log, "native-compile", work["native"] / "Main.hs", native_bin)
     test.assertEqual(native_compile.returncode, 0, f"fresh pinned native GHC failed: {log}")
-    native_run = jvm_sandbox.launch([str(native_bin), "+RTS", "-M384m", "-RTS"],
-        readable=jvm_sandbox.native_inputs(native_bin), jdk=None, timeout=RUN_TIMEOUT,
-        cpu_seconds=60, env_extra={"HOME": str(work["native-home"])})
-    demo.write_run_log(log, "native-run", argv=[str(native_bin), "+RTS", "-M384m", "-RTS"],
-                       cwd=work["native"], returncode=native_run.status,
-                       stdout=native_run.stdout, stderr=native_run.stderr)
+    native_run = collection._run_native_oracle(
+        test, log, native_run_argv, native_bin, work["native-home"])
     test.assertIsNone(native_run.ended)
     test.assertEqual(native_run.status, 0, f"native oracle failed: {log}")
     test.assertEqual(native_run.stderr, b"")
@@ -346,6 +344,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         "expected_rows": len(_expected_rows()), "independent_reference": "exact rational product rounded once to binary64; NaNs by class",
         "selected": attribution, "native_assets_after_launch": assets,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    collection._assert_file_bindings(test, bindings)
 
 
 class DoubleMulLiteralFixtureChecks(unittest.TestCase):
@@ -441,6 +440,18 @@ class DoubleMulLiteralFixtureChecks(unittest.TestCase):
                            and isinstance(node.func.value, ast.Name) and node.func.value.id == "demo"
                            and node.func.attr == "run_child"]
         self.assertEqual(len(direct_children), 1, "only the copied-JAR launch loop may call run_child directly")
+        oracle_calls = [node for node in calls if isinstance(node.func, ast.Attribute)
+                        and isinstance(node.func.value, ast.Name)
+                        and node.func.value.id == "collection" and node.func.attr == "_run_native_oracle"]
+        self.assertEqual(len(oracle_calls), 1)
+        self.assertFalse(any(isinstance(node.func, ast.Attribute)
+                            and isinstance(node.func.value, ast.Name)
+                            and node.func.value.id == "jvm_sandbox" and node.func.attr == "launch"
+                            for node in calls))
+        self.assertTrue(any(isinstance(node.func, ast.Attribute)
+                            and isinstance(node.func.value, ast.Name)
+                            and node.func.value.id == "collection" and node.func.attr == "_assert_file_bindings"
+                            for node in calls))
 
     def test_missing_compiler_profile_refuses_before_compile_child(self) -> None:
         with mock.patch.dict("os.environ", {"GHC_JVM_TEST_COMPILER_PROFILE": ""}), \
