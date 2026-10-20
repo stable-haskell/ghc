@@ -1404,24 +1404,24 @@ native-double-mul-literal-check-build: ## Strict single-job build of the Double#
 	  native-hs/plan-double-mul-literal/DoubleMulLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-mul-literal-check"
 
-native-float-div-literal-check-build: ## Strict single-job build of the Float# divide-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-float-div-literal, plan-fp-divide, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-float-div-literal-check-build: ## Strict single-job build of the Float# divide-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-float-div-literal, plan-fp-divide, plan-model, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatdivliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatdivliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  -inative-hs/plan-float-div-literal -inative-hs/plan-fp-divide -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-div-literal-check \
 	  native-hs/plan-float-div-literal/FloatDivLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-div-literal-check"
 
-native-double-div-literal-check-build: ## Strict single-job build of the Double# divide-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-double-div-literal, plan-fp-divide, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-double-div-literal-check-build: ## Strict single-job build of the Double# divide-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-double-div-literal, plan-fp-divide, plan-model, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubledivliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubledivliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  -inative-hs/plan-double-div-literal -inative-hs/plan-fp-divide -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-div-literal-check \
 	  native-hs/plan-double-div-literal/DoubleDivLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-div-literal-check"

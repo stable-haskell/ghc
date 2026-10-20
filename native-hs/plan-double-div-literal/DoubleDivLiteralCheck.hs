@@ -31,7 +31,7 @@ local :: String -> String -> JVal
 local name ordinal = JObj [("entity", JStr "binding"), ("name", JStr name)
   , ("ns", JStr "v"), ("ord", JNum ordinal)]
 
-formal :: String -> JVal
+formal :: String -> JVal -> JVal
 formal rep ident = JObj [("id", ident), ("reps", JArr [JStr rep])]
 
 var :: JVal -> JVal

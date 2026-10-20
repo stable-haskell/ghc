@@ -3,7 +3,6 @@
 -- | PlanRoute integration controls; UNRUN until Muse registers the lane.
 module Main (main) where
 
-import Control.Monad (unless)
 import Data.Either (isLeft)
 import DoubleDiv (projectDoubleDivPlan)
 import DoubleDivLiteral (projectDoubleDivLiteralPlan)
@@ -69,7 +68,7 @@ unique :: String -> String -> String -> Bool -> Integer -> Bool
 unique name label bits literalFirst expected =
   let raw = rawDocument name bits literalFirst
   in case (readAstDoc raw, route name label raw) of
-    (Right ast, Right (UniqueAdmitted plan)) -> validatePlan plan == Right ()
+    (Right _, Right (UniqueAdmitted plan)) -> validatePlan plan == Right ()
       && projectDoubleDivLiteralPlan (worker name) (method label) hashA hashB raw == Right plan
       && pAdmission plan == Admission (pWorker plan) hashA hashB planGateV110
       && pCode plan == expectedCode literalFirst expected
