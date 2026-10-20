@@ -11,6 +11,7 @@ admits it.
 """
 from __future__ import annotations
 
+import ast
 import fractions
 import importlib.util
 import json
@@ -22,6 +23,7 @@ import unittest
 import uuid
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -261,6 +263,7 @@ def _check_pair(test: unittest.TestCase, jar: Path, source: bytes) -> dict:
 def _run_pipeline(test: unittest.TestCase) -> None:
     source = _fixture_source(test)
     cli = plan_mvp.need_leased(test)
+    compiler_profile = collection._compiler_profile(test)
     test.assertTrue(fp_add.PINNED_GHC.is_file())
     test.assertEqual(_sha(fp_add.PINNED_GHC.read_bytes()), fp_add.PINNED_GHC_SHA256)
     log = demo.case_log(test)
@@ -274,9 +277,23 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     installed_env = demo.clean_env(tmpdir=work["java-tmp"], homedir=work["java-home"])
     native_env.pop("GHCRTS", None)
     installed_env.pop("GHCRTS", None)
-    native_compile = demo.run_child(test, log, "native-compile",
-        [str(fp_add.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)],
-        work["native"], COMPILE_TIMEOUT, native_env)
+    native_argv = [str(fp_add.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)]
+    installed_argv = [cli, "+RTS", "-M384m", "-RTS", "-O1", collection.OPT_IN, "Main.hs", "-o", str(jar)]
+    bindings = {name: collection._file_binding(path) for name, path in {
+        "fixture": FIXTURE, "native_source": work["native"] / "Main.hs",
+        "installed_source": work["installed"] / "Main.hs", "compiler_profile": compiler_profile,
+        "native_ghc": fp_add.PINNED_GHC, "native_cli": Path(cli),
+        "test": Path(__file__), "collection_helper": Path(collection.__file__),
+        "fp_helper": Path(fp_add.__file__), "demo_helper": Path(demo.__file__),
+        "sandbox_helper": Path(jvm_sandbox.__file__),
+    }.items()}
+    (log / "inputs.json").write_text(json.dumps({
+        "files": bindings,
+        "commands": {"native_compile": native_argv, "installed_compile": installed_argv},
+        "compiler_profile": str(compiler_profile), "native_first": True,
+    }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    native_compile = collection._run_compiler(test, log, "native-compile", native_argv,
+        work["native"], COMPILE_TIMEOUT, native_env, compiler_profile)
     demo.retain_build(log, "native-compile", work["native"] / "Main.hs", native_bin)
     test.assertEqual(native_compile.returncode, 0, f"fresh pinned native GHC failed: {log}")
     native_run = jvm_sandbox.launch([str(native_bin), "+RTS", "-M384m", "-RTS"],
@@ -290,9 +307,8 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     test.assertEqual(native_run.stderr, b"")
     native_values = _parse_rows(test, native_run.stdout, "native GHC")
     test.assertEqual(native_values, _expected_rows(), "native GHC differs from exact-rational binary64 model")
-    installed_compile = demo.run_child(test, log, "installed-compile",
-        [cli, "+RTS", "-M384m", "-RTS", "-O1", collection.OPT_IN, "Main.hs", "-o", str(jar)],
-        work["installed"], COMPILE_TIMEOUT, installed_env)
+    installed_compile = collection._run_compiler(test, log, "installed-compile", installed_argv,
+        work["installed"], COMPILE_TIMEOUT, installed_env, compiler_profile)
     demo.retain_build(log, "installed-compile", work["installed"] / "Main.hs", jar)
     test.assertEqual(installed_compile.returncode, 0, f"fresh installed compile failed: {log}")
     test.assertTrue(jar.is_file())
@@ -383,6 +399,56 @@ class DoubleMulLiteralFixtureChecks(unittest.TestCase):
         for raw in (b"\n", b"00\r\n", b"-1\n", b"18446744073709551616\n", b"0\nNaN"):
             with self.assertRaises(AssertionError):
                 _parse_rows(self, raw, "mutated output")
+
+    def test_both_compilers_use_the_caller_bound_profile_before_any_child(self) -> None:
+        self.assertIs(collection._compiler_profile, collection.common._compiler_profile)
+        self.assertIs(collection._run_compiler, collection.common._run_compiler)
+        source = Path(__file__).read_text(encoding="utf-8")
+        body = source.split("def _run_pipeline", 1)[1].split("\n\nclass DoubleMulLiteralFixtureChecks", 1)[0]
+        function = ast.parse("def _run_pipeline" + body).body[0]
+        calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
+        compiler_calls = [node for node in calls if isinstance(node.func, ast.Attribute)
+                          and isinstance(node.func.value, ast.Name)
+                          and node.func.value.id == "collection" and node.func.attr == "_run_compiler"]
+        self.assertEqual(len(compiler_calls), 2)
+        self.assertEqual({node.args[2].value for node in compiler_calls},
+                         {"native-compile", "installed-compile"})
+        self.assertTrue(all(node.args[-1].id == "compiler_profile" for node in compiler_calls))
+        profile_line = next(node.lineno for node in ast.walk(function)
+                            if isinstance(node, ast.Assign)
+                            and any(isinstance(target, ast.Name) and target.id == "compiler_profile"
+                                    for target in node.targets))
+        lease_line = next(node.lineno for node in ast.walk(function)
+                          if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                          and isinstance(node.func.value, ast.Name) and node.func.value.id == "plan_mvp"
+                          and node.func.attr == "need_leased")
+        self.assertGreater(profile_line, lease_line)
+        statements = function.body
+        lease_index = next(index for index, node in enumerate(statements)
+                           if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "cli"
+                                                                  for target in node.targets))
+        self.assertIsInstance(statements[lease_index + 1], ast.Assign)
+        self.assertTrue(any(isinstance(target, ast.Name) and target.id == "compiler_profile"
+                            for target in statements[lease_index + 1].targets))
+        self.assertTrue(all(node.lineno > profile_line for node in compiler_calls))
+        launches = [node for node in calls if isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name)
+                    and ((node.func.value.id == "demo" and node.func.attr == "run_child")
+                         or (node.func.value.id == "jvm_sandbox" and node.func.attr == "launch"))]
+        self.assertTrue(all(node.lineno > profile_line for node in launches))
+        self.assertIn('"compiler_profile": compiler_profile', body)
+        direct_children = [node for node in calls if isinstance(node.func, ast.Attribute)
+                           and isinstance(node.func.value, ast.Name) and node.func.value.id == "demo"
+                           and node.func.attr == "run_child"]
+        self.assertEqual(len(direct_children), 1, "only the copied-JAR launch loop may call run_child directly")
+
+    def test_missing_compiler_profile_refuses_before_compile_child(self) -> None:
+        with mock.patch.dict("os.environ", {"GHC_JVM_TEST_COMPILER_PROFILE": ""}), \
+             mock.patch.object(plan_mvp, "need_leased", return_value="/unused/native-cli"), \
+             mock.patch.object(demo, "run_child", side_effect=AssertionError("compile child must not start")) as child:
+            with self.assertRaisesRegex(AssertionError, "caller-bound compiler profile required"):
+                _run_pipeline(self)
+            child.assert_not_called()
 
 
 class NativeDoubleMulLiteralPipeline(unittest.TestCase):
