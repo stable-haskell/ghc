@@ -3863,8 +3863,18 @@ native CNF. Do not invent a format and claim native
 compatibility.
 
 Exclusive small source loan to ROOT (reserved, isolated
-worktree): `scripts/agent_supervisor.py` + NEW
-`tests/foundation/test_agent_census_environment.py` ONLY. Purpose:
+worktree at `/private/tmp/jvm-ghc-census-clean-env-20261020`,
+branch `agent/grok/0029-census-clean-environment-20261020` from
+`a00c22aa0`, clean): `scripts/agent_supervisor.py` + NEW
+`tests/foundation/test_agent_census_environment.py` + ONLY these
+three existing mock-test paths --
+`tests/foundation/test_census_phase_diagnostics.py`,
+`tests/foundation/test_full_census_deadline.py`,
+`tests/foundation/test_supervisor.py` -- whose three existing
+exact Popen-kwargs fixtures MUST gain `env={'LC_ALL':'C'}` with
+the one production Popen env fix. Each fixture change is an exact
+env expected-keyword addition; all old query argv/stdin/streams/
+timeout/lifecycle/assertions retained. Purpose:
 the current fixed census Popen inherits the entire parent
 environment implicitly; under the standing no-child-credentials
 rule the census should receive an explicit minimal C-locale env
