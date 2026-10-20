@@ -11,13 +11,14 @@ module StagePolicyOsProbe
   , runStagePolicyOsProbe
   ) where
 
-import Capture (DrainOutcome (..))
+import Capture (CaptureFailure (..), DrainOutcome (..))
 import CompilerPolicy (StageInputs (..))
 import Control.Exception (IOException, evaluate, try)
-import Data.Char (ord)
-import Data.List (isPrefixOf)
+import Data.Char (chr, ord)
+import Data.List (intercalate, isPrefixOf)
 import Data.Word (Word8)
 import DriverBinding (supervisorTerminal)
+import Numeric (showHex)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import StagePolicyIO
   ( makePolicyDir
@@ -68,9 +69,12 @@ runStagePolicyOsProbe bindings = do
                 insideRead outsideRead outsideWrite
               pure (("bound executable/source hashes" :) <$> checks)
 
--- | Canonicalize data paths and resolve executable aliases once, matching
--- the caller's binding discipline. The expected hashes come from the
--- outer source/tool receipt; this helper rechecks them before any probe.
+-- | Canonicalize data paths and validate executable aliases against their
+-- canonical regular executable targets. Keep the original executable
+-- spellings for invocation and hash-output labels: argv[0] selects the
+-- applet of multicall tools such as Nix's sha256sum -> coreutils alias.
+-- The Java target, rather than its invocation alias, must be in the bound
+-- JDK home. The outer receipt supplies the unchanged expected hashes.
 resolveBindings :: ProbeBindings -> IO (Either String ProbeBindings)
 resolveBindings bindings = do
   supervisor <- resolveExecTarget (probeSupervisor bindings)
@@ -78,13 +82,13 @@ resolveBindings bindings = do
   java <- resolveExecTarget (probeJava bindings)
   dataPaths <- canonicalDataPaths [probeJdkHome bindings, probeFixture bindings]
   pure $ do
-    supervisorPath <- supervisor
-    hasherPath <- hasher
-    javaPath <- java
+    _ <- supervisor
+    _ <- hasher
+    javaTarget <- java
     paths <- dataPaths
     case paths of
       [jdkHome, fixture]
-        | not (underRoot javaPath jdkHome) ->
+        | not (underRoot javaTarget jdkHome) ->
             Left "resolved Java executable is outside the bound JDK home"
         | any (not . validDigest)
             [ probeSupervisorSha256 bindings
@@ -94,10 +98,7 @@ resolveBindings bindings = do
             ] ->
             Left "expected SHA-256 binding must be 64 lowercase hexadecimal characters"
         | otherwise -> Right (bindings
-            { probeSupervisor = supervisorPath
-            , probeSha256sum = hasherPath
-            , probeJava = javaPath
-            , probeJdkHome = jdkHome
+            { probeJdkHome = jdkHome
             , probeFixture = fixture
             })
       _ -> Left "probe binding path count changed unexpectedly"
@@ -165,23 +166,36 @@ prepareFiles root = do
     _ -> pure (Left "could not create owned probe directories")
 
 verifyBindings :: ProbeBindings -> FilePath -> IO (Either String ())
-verifyBindings bindings tmp = do
-  results <- sequence
+verifyBindings bindings tmp =
+  verifyAll
     [ verifyOne "supervisor" (probeSupervisor bindings) (probeSupervisorSha256 bindings)
     , verifyOne "sha256sum" (probeSha256sum bindings) (probeSha256sumSha256 bindings)
     , verifyOne "Java" (probeJava bindings) (probeJavaSha256 bindings)
     , verifyOne "fixture" (probeFixture bindings) (probeFixtureSha256 bindings)
     ]
-  pure $ case [why | Left why <- results] of
-    [] -> Right ()
-    why : _ -> Left why
   where
+    -- A failed binding stops before any later hash child or control runs.
+    -- Success still requires all four unchanged receipt comparisons.
+    verifyAll :: [IO (Either String ())] -> IO (Either String ())
+    verifyAll [] = pure (Right ())
+    verifyAll (next : rest) = do
+      result <- next
+      case result of
+        Left why -> pure (Left why)
+        Right () -> verifyAll rest
+
+    verifyOne :: String -> FilePath -> String -> IO (Either String ())
     verifyOne label path expected = do
+      let expectedLine = expected ++ "  " ++ path ++ "\n"
       outcome <- runRaw bindings tmp (probeSha256sum bindings)
         ["--", path]
-      pure $ if exactOutput (ascii (expected ++ "  " ++ path ++ "\n")) outcome
+      pure $ if exactOutput (ascii expectedLine) outcome
         then Right ()
-        else Left (label ++ " SHA-256 did not match its bound receipt")
+        else Left (label ++ " SHA-256 did not match its bound receipt"
+          ++ "; hasher=" ++ diagnosticText (probeSha256sum bindings)
+          ++ "; hashed-path=" ++ diagnosticText path
+          ++ "; expected-stdout=" ++ diagnosticText expectedLine
+          ++ "; " ++ captureDiagnostic outcome)
 
 runControls
   :: ProbeBindings
@@ -307,7 +321,55 @@ runArgv supervisor argv = case argv of
 expectOneOf :: [String] -> CapturedOutcome -> Either String ()
 expectOneOf accepted outcome
   | any (\expected -> exactOutput (ascii expected) outcome) accepted = Right ()
-  | otherwise = Left "child did not return an exact expected stdout, empty stderr, and complete capture"
+  | otherwise = Left ("child did not return an exact expected stdout, supervisor terminal stderr, and complete capture"
+      ++ "; expected-stdout=" ++ diagnosticText (intercalate " OR " accepted)
+      ++ "; " ++ captureDiagnostic outcome)
+
+-- | Refusal evidence only; this never changes the exact acceptance predicate.
+-- Each text prefix is ASCII-escaped and bounded to 4 KiB of rendered text.
+-- Capture caps, discarded-byte counts, EOF and drain-bound flags remain
+-- separate from diagnostic truncation. A failed drainer retains its partial
+-- outcome rather than hiding the bytes that preceded the failure.
+captureDiagnostic :: CapturedOutcome -> String
+captureDiagnostic outcome =
+  "proc=" ++ procDiagnostic (coProc outcome)
+    ++ "; expected-stderr=" ++ diagnosticText supervisorTerminal
+    ++ "; stdout=" ++ streamDiagnostic (coStdout outcome)
+    ++ "; stderr=" ++ streamDiagnostic (coStderr outcome)
+
+procDiagnostic :: ProcOutcome -> String
+procDiagnostic (ProcRefused why) = "ProcRefused " ++ diagnosticText why
+procDiagnostic outcome = show outcome
+
+streamDiagnostic :: Either CaptureFailure DrainOutcome -> String
+streamDiagnostic captured = case captured of
+  Left failure -> "{failure=" ++ diagnosticText (cfReason failure)
+    ++ "; partial=" ++ drainDiagnostic (cfPartial failure) ++ "}"
+  Right drained -> drainDiagnostic drained
+
+drainDiagnostic :: DrainOutcome -> String
+drainDiagnostic drained =
+  "{kept-bytes=" ++ show (length (doKept drained))
+    ++ "; total-bytes=" ++ show (doTotal drained)
+    ++ "; discarded-bytes=" ++ show (doDrained drained)
+    ++ "; capped=" ++ show (doCapped drained)
+    ++ "; eof=" ++ show (doEOF drained)
+    ++ "; hit-drain-bound=" ++ show (doHitDrainBound drained)
+    ++ "; prefix=" ++ diagnosticText (map (chr . fromIntegral) (doKept drained))
+    ++ "}"
+
+diagnosticText :: String -> String
+diagnosticText value =
+  let limit = 4096
+      input = take (limit + 1) value
+      escaped = concatMap escapeDiagnosticChar (take limit input)
+      truncated = length input > limit || length escaped > limit
+  in "\"" ++ take limit escaped ++ "\" (diagnostic-truncated=" ++ show truncated ++ ")"
+
+escapeDiagnosticChar :: Char -> String
+escapeDiagnosticChar char
+  | char >= ' ' && char <= '~' && char /= '"' && char /= '\\' = [char]
+  | otherwise = "\\x{" ++ showHex (ord char) "" ++ "}"
 
 exactOutput :: [Word8] -> CapturedOutcome -> Bool
 exactOutput expected outcome =
