@@ -264,6 +264,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     source = _fixture_source(test)
     cli = plan_mvp.need_leased(test)
     compiler_profile = collection._compiler_profile(test)
+    java = demo.resolve_java()
     test.assertTrue(fp_add.PINNED_GHC.is_file())
     test.assertEqual(_sha(fp_add.PINNED_GHC.read_bytes()), fp_add.PINNED_GHC_SHA256)
     log = demo.case_log(test)
@@ -284,6 +285,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         "fixture": FIXTURE, "native_source": work["native"] / "Main.hs",
         "installed_source": work["installed"] / "Main.hs", "compiler_profile": compiler_profile,
         "native_ghc": fp_add.PINNED_GHC, "native_cli": Path(cli),
+        "java": Path(java),
         "test": Path(__file__), "collection_helper": Path(collection.__file__),
         "fp_helper": Path(fp_add.__file__), "demo_helper": Path(demo.__file__),
         "sandbox_helper": Path(jvm_sandbox.__file__),
@@ -315,7 +317,6 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     shutil.copy2(jar, copied)
     jar_hash = _sha(jar.read_bytes())
     test.assertEqual(_sha(copied.read_bytes()), jar_hash)
-    java = demo.resolve_java()
     outputs = []
     for index in (1, 2):
         tmp_before, home_before = demo.snapshot_tree(work["java-tmp"]), demo.snapshot_tree(work["java-home"])
@@ -430,6 +431,16 @@ class DoubleMulLiteralFixtureChecks(unittest.TestCase):
         self.assertTrue(any(isinstance(target, ast.Name) and target.id == "compiler_profile"
                             for target in statements[lease_index + 1].targets))
         self.assertTrue(all(node.lineno > profile_line for node in compiler_calls))
+        java_line = next(node.lineno for node in ast.walk(function)
+                         if isinstance(node, ast.Assign)
+                         and any(isinstance(target, ast.Name) and target.id == "java" for target in node.targets)
+                         and isinstance(node.value, ast.Call)
+                         and isinstance(node.value.func, ast.Attribute)
+                         and isinstance(node.value.func.value, ast.Name)
+                         and node.value.func.value.id == "demo" and node.value.func.attr == "resolve_java")
+        self.assertTrue(all(node.lineno > java_line for node in compiler_calls))
+        self.assertIn('"java": Path(java)', body)
+        self.assertIn('argv = [java, "-Xmx1g"', body)
         launches = [node for node in calls if isinstance(node.func, ast.Attribute)
                     and isinstance(node.func.value, ast.Name)
                     and ((node.func.value.id == "demo" and node.func.attr == "run_child")
