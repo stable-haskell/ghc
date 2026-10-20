@@ -446,6 +446,7 @@ import IntTailCall (projectIntTailCallPlan)
 import CharPredicate (projectCharPredicatePlan)
 import CharOrd (projectCharOrdPlan)
 import SizedWordArithmeticLiteral (projectSizedWordArithmeticLiteralPlan)
+import CharPredicateLiteral (projectCharPredicateLiteralPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -565,7 +566,8 @@ laneOutcomes want method docHash srcHash doc =
   , ("SizedWordBit", admitWith Right (sizedWordBitLane))
   , ("CharPredicate", admitWith Right (projectCharPredicatePlan want method docHash srcHash doc))
   , ("CharOrd", admitWith Right (charOrdLane))
-  , ("SizedWordArithmeticLiteral", admitWith Right (projectSizedWordArithmeticLiteralPlan want method docHash srcHash doc))]
+  , ("SizedWordArithmeticLiteral", admitWith Right (projectSizedWordArithmeticLiteralPlan want method docHash srcHash doc))
+  , ("CharPredicateLiteral", admitWith Right (projectCharPredicateLiteralPlan want method docHash srcHash doc))]
   where
     negateLane = negateLaneFor want method docHash srcHash doc
     complementLane = complementLaneFor want method docHash srcHash doc

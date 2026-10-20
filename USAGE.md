@@ -905,6 +905,17 @@ controller setup. Fresh capture, native observations, and the JAR
 launches are pending; the CURRENT roster records the demonstrated
 scope.
 
+The Char predicate-literal slice covers direct `eqChar#`/`ltChar#`
+with one `word` formal and one canonical `char` literal (scalar range
+enforced, surrogates refused; the two-var lane refuses literals, so
+no double-admit). Its focused build target is
+`native-char-predicate-literal-check-build`; its first-runnable
+acceptance target is `native-char-predicate-literal-pipeline-check`
+(the `test_eq` and `test_lt` selectors), under the same existing
+controller setup. Fresh capture, native observations, and the JAR
+launches are pending; the CURRENT roster records the demonstrated
+scope.
+
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter
