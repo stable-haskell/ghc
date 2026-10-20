@@ -2929,3 +2929,64 @@ Delivered (fact, `8a187cb2b`, 694 lines, AST-parse + `diff --check` only): NEW `
 Parallel parent correction (fact, `06aaab4b4`): wide header impossibility claim removed per completed Luna RO (no semantic defect; first `0x55555555` stage clears high bits; `defined_bits` 32 so low-32 fixture correct; 71 = 6+4*12+10+7 refuses 64). Only the claim text changed; math, refusals, cap, BLOCKED status preserved. No live wide-author handle exists in this session (empty work list, no repeated probes), so the routine correction stays parent-owned; the author is retained for future corrections. `negateWord#` never counts (withdrawn `b5591c8a1`).
 
 Not committed: Root's proposed capture-guard amendment (32->64MiB / 600->780 / max-240) stays UNADOPTED until operator approval is relayed by Root. Implementation vs source-only vs qualification: integrated = `b6b8d94c8` route/wiring (parse-verified only); source-only = `828d00e43` wide family + `8a187cb2b` E2E case; qualified = nothing new this turn (old 659 Hello/no-Python/parked-data carry narrowly scoped to the old prefix, not new v111). Active writers now Root + Muse144 only (E2E writer released); the 2 SDK RO reviewers stay read-only. No push/full-compat/goal-complete/new-primop-count claim.
+
+## Proposed native-frame acceptance-only continuation (operator approval pending)
+
+The approved one-extra infrastructure retry built the immutable 70419ee6
+native compiler successfully (154 modules, 188.716892 seconds) and installed
+it successfully (11.892477 seconds). It then stopped before the maintained
+fresh-source seven-vector case: postdrain physical captures were 34,171,001
+bytes against the 33,554,432-byte cohort cap. The original RESOURCE_FAIL,
+failed physical seal, earlier failures and deadlines remain unchanged.
+Cleanup was verified independently; closure fd99dfb4 records no survivors
+or drift, qualification false, and no further execution authorization.
+
+After explicit operator approval and committed adoption of this section,
+permit ONE acceptance-only continuation of the still-unrun maintained
+NativeIntNonTailCallPipeline seven-vector test. Reuse the exact completed
+native CLI, current compiler JAR and installed resources from
+/private/tmp/jvm-ghc-native-frame-approved-r2-20261020-xhskw9i8;
+first seal and independently verify their actual hashes, source bindings,
+existing dependency receipts and installation shape. Do not rebuild them.
+This is not another infrastructure retry; the retry hard cap remains 2,
+and this section authorizes no retry if the acceptance continuation fails.
+
+For this cohort only, increase the cumulative execution/cleanup budget
+from 600 to 780 seconds and all physical capture cap from 32 to 64 MiB.
+Conservatively charge 507.728678 seconds through the prior independent
+cleanup closure, including the entire interval from admission through
+that closure. Charge every subsequent executed qualification/cleanup phase
+before admission. Permit one fresh admission window of at most the lesser
+of 240 seconds and the remaining 780-second cumulative budget, including
+90 seconds reserved inside the window for cleanup. The earlier absolute
+deadlines remain immutable. This explicit amendment permits the one new
+deadline; it does not convert unused historical time into automatic credit.
+
+Count all prior physical captures, including original failures, terminal
+metadata and the resource-failure closure, without truncation, deletion,
+compression credits, reclassification or oracle changes to create room.
+The verified post-closure lower bound is 34,791,002 bytes; recalculate
+the exact full physical charge before admission and at terminal closure.
+Keep the 12 focused capture-accounting regressions and exact-bound passed
+Java compilation/107 checks as evidence; do not rerun broad passed suites.
+
+Use the narrowly corrected existing observer: include earlier batch
+stdout/stderr; refresh after census/sample/host writes and final guard
+metadata; retain observed physical bytes separately from a 4 MiB pending
+closing-metadata reserve plus pending duplicate scratch-capture retention.
+Refuse a new phase or stop the active phase when projected use exceeds the
+cap. Unused reserves are never charged as spent bytes. Final postdrain
+and terminal physical accounting remain authoritative and may still fail.
+This is an accounting correction, not permission to omit dynamic evidence.
+
+Preserve native-first independent differential results, seven source
+vectors, compiler-recorded entry, runMainIO/explicit stack, strict supplied
+entry/resume Info and seven-key receipt checks, both copied standalone JAR
+launches, exact stdout/empty stderr/status, all refusal checks, and owned
+process/extracted-asset cleanup. Refresh ownership, lease, host, disk and
+marginal swap admission. Keep CPU60, treeRSS4GiB, 24 processes/4 cores,
+no-output120s, census5s plus cleanup1s, sandbox/network restrictions and
+the single heavy job. No other test, retry, cap, 015/S1/remote authorization,
+compatibility claim, goal completion or push is granted.
+
+Adoption (fact, operator approval received, no reconfirmation): operator answer `Approve acceptance-only continuation` to `call_9e1afefa07d349bab14e5764ee0c0340`, durable record `/private/tmp/jvm-ghc-cli-integration-20261016/native-frame-acceptance-only-operator-answer.json` (SHA `e4ea728e62c0970239ecfff4b772cf07db39353121c9ce4314d3e50ebb12103e`, recorded `2026-10-20T00:24:12.404260+00:00`) approving EXACT proposal `/private/tmp/jvm-ghc-cli-integration-20261016/native-frame-acceptance-only-capture-budget.diff` (SHA `d5826beac223a303e9d4e7b423958509abc5d7e941f5f0c2a3b12cd937573f41`, section file SHA `dd2e26ea095cac92fd0b92d34afd57260b9676e23f2f00149b0c9c4060a8a8a6`). Adopted on LIVE `3e4640812` as this coherent DOC-scope commit; the `pending` header above is kept as history and the prior `Not committed` note is superseded. Scope: 600->780 cumulative, 32->64MiB all-physical history carry, ONE fresh window of at most min(240, remaining 780) incl 90 cleanup, conservative 507.728678s charged through closure plus intervening executed charges; reuse already-built 659 prefix/current Java107 with no rebuild/install/extra retry/acceptance retry/other caps/015/S1/push. Historical RESOURCE_FAILs and deadlines immutable. Root owns actual execution and cannot GO until this adoption; reviewed guard correction (`63a878c8`/`93448d35`: 12 AST controls PASS, parent 24-vs-31 FAIL) and assembled R3 stay Root-side pending this commit. No push.
