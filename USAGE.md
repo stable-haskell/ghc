@@ -820,7 +820,14 @@ Three maintained follow-on groups use the same caller admission:
 program args), `native-installed-cli-paths-modules-check` (local
 import, -o/spaces, default output),
 `native-installed-cli-atomicity-check` (failed-build atomicity) —
-test tooling only, run by the admitted controller. Changed-source
+test tooling only, run by the admitted controller. A fourth group,
+`native-tool-runtime-roots-pipeline-check`, clones the installed
+prefix, removes exactly the Root-bound `GHC_JVM_TEST_HASHER_DEP_ROOT`
+store root from the clone's read-only record, and requires the real
+BootJava digest refusal (`tool digest snapshot refused:` /
+`DigestUnavailable`, one ordered BEGIN then END, no JAR published)
+with the original install byte-identical; missing admission inputs
+loud-skip, never acceptance. Changed-source
 freshness, args, official cgrun003, signals, and wakeup legs beyond
 these remain pending; Goal0028's CURRENT roster records status.
 Full fresh-Nix setup (`prepare-demo`/`install-native-command`

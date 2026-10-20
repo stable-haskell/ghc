@@ -750,6 +750,15 @@ native-installed-cli-atomicity-check: ## Run the installed-CLI failed-build atom
 	  { echo "native-installed-cli-atomicity-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_basics.py -f -v NativeInstalledCliBasics.test_07_failed_fresh_build_no_partials NativeInstalledCliBasics.test_08_failed_rebuild_preserves_artifact
 
+.PHONY: native-tool-runtime-roots-pipeline-check
+native-tool-runtime-roots-pipeline-check: ## Run the missing-root negative E2E (resource clone minus one declared store root refuses pre-JAR) inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" && \
+	  test -n "$${GHC_JVM_TEST_HASHER_DEP_ROOT:-}" || \
+	  { echo "native-tool-runtime-roots-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox, existing admitted one-heavy controller, and bound GHC_JVM_TEST_HASHER_DEP_ROOT" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_tool_runtime_roots_pipeline.py NativeToolRuntimeRootsPipeline.test_missing_declared_hasher_runtime_root_refuses -v
+
 .PHONY: compiled-simd-integer-smoke-check
 compiled-simd-integer-smoke-check: ## Run the compiled Int8X16 pack/add/unpack vs scalar-reference singleton inside an admitted controller
 	@set -eu; \
