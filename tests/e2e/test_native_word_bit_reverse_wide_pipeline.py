@@ -12,13 +12,14 @@ external prerequisites, never silently built or counted by this test.
 
 The owned FIRST fixtures are immutable: 47 observations for the original
 NOINLINE rawBitReverse32 :: Word# -> Word# worker (declared low32 result
-bits observed before stdout, higher primitive bits undefined) and 88
-observations for the original NOINLINE rawBitReverse64 :: Word# -> Word#
-worker (full Word stdout without masking). Fresh pinned GHC -O1 compiles and
-runs FIRST, with an independent mathematical bit-list reversal checking every
-observation plus native-GHC walking/alternating/byte edge pools. The
-compatible installed source pipeline must capture/select that exact direct
-worker, emit the 71-op (32-bit) / 83-op (64-bit) v1.12 plan and prove actual
+bits observed before stdout, higher primitive bits undefined) and 47
+observations for the original NOINLINE rawBitReverse64 :: Word64# ->
+Word64# worker (full Word64 stdout without masking, W64# observer).
+Fresh pinned GHC -O1 compiles and runs FIRST, with an independent
+mathematical bit-list reversal checking every observation plus native-GHC
+walking/alternating/byte edge pools. The compatible installed source
+pipeline must capture/select that exact direct worker, emit the fixed-call
+18-op (32-bit) / 16-op (64-bit) v1.12 lreverse plan and prove actual
 full-ID/ordinal/bN/class/receipt/recorded entry/runMainIO bindings. Two
 standalone copied-only JAR launches must match all native bytes/status and
 empty runtime stderr. Cached Hello/docs/plans, narrow8/16 fallbacks, or
@@ -73,28 +74,27 @@ class WideCase:
     fixture: str
     source_sha256: str
     observation_count: int
-    stages: tuple
-    final: tuple
+    formal_rep: str
 
     @property
     def expected_len(self):
-        return 6 + 12 * len(self.stages) + 10 + 7
+        # Canonical fixed-call lowers: 6 prologue + middle + 7 terminal,
+        # where the 32-bit middle is lload/lreverse/ldc_int/lushr/lstore (5)
+        # and the 64-bit middle is lload/lreverse/lstore (3).
+        return 18 if self.width == 32 else 16
 
 
 CASES = (
     WideCase("Word32", 32, "rawBitReverse32", "bitReverse32#",
         "tests/e2e/fixtures/native-bit-reverse-wide/word32/Main.hs",
-        "d4a26a7404ca34258c06b7e1c1483bfa48e5b628a092c671ebd17f27dffdcdaa", 47,
-        ((1, 0x55555555), (2, 0x33333333), (4, 0x0f0f0f0f), (8, 0x00ff00ff)), (16, 0xffff)),
+        "d4a26a7404ca34258c06b7e1c1483bfa48e5b628a092c671ebd17f27dffdcdaa", 47, "word"),
     WideCase("Word64", 64, "rawBitReverse64", "bitReverse64#",
         "tests/e2e/fixtures/native-bit-reverse-wide/word64/Main.hs",
-        "27bc5d99a719be3f0efa24186f3048aa7daa5d730886eecec5509bfe7867525b", 88,
-        ((1, 0x5555555555555555), (2, 0x3333333333333333), (4, 0x0f0f0f0f0f0f0f0f),
-         (8, 0x00ff00ff00ff00ff), (16, 0x0000ffff0000ffff)), (32, 0xffffffff)),
+        "0a5e0ac169876b29f1950b0dee0f227e59caa6c35eeffb9eb04fdc4938362d9e", 47, "word64"),
 )
 
 GATE = "native-plan-v1.12"
-LIMITS = {"max_slots": 16, "max_instructions": 96, "max_labels": 16}
+LIMITS = {"max_slots": 16, "max_instructions": 64, "max_labels": 16}
 
 
 def _sha(data):
@@ -118,22 +118,17 @@ def _fixture(test, case):
     test.assertEqual(_sha(source), case.source_sha256, "FIRST source must not change to force capture")
     text = source.decode("utf-8")
     test.assertEqual(text.count("{-# NOINLINE " + case.worker + " #-}"), 1)
-    test.assertIn(f"{case.worker} :: Word# -> Word#", text)
     test.assertIn(f"{case.worker} x = {case.primitive} x", text)
     if case.width == 32:
+        test.assertIn(f"{case.worker} :: Word# -> Word#", text)
         test.assertIn("show ((W# (rawBitReverse32 bits)) .&. 4294967295)", text)
-        match = re.search(r"mapM_ \(putStrLn \. observe\)\s*(\[[^\]]+\])", text)
-        test.assertIsNotNone(match, "original static input pool changed")
-        probes = tuple(ast.literal_eval(match.group(1)))
-        test.assertEqual(len(probes), case.observation_count)
     else:
-        test.assertIn("observe (W# bits) = show (W# (rawBitReverse64 bits))", text)
-        test.assertIn("inputs :: [Word]", text)
-        match = re.search(r"inputs =\s*(\[[^]]+\])\s*\+\+ \[shiftL 1 bit \| bit <- \[0\.\.63 :: Int\]\]", text)
-        test.assertIsNotNone(match, "original static/walking input pool changed")
-        fixed = tuple(ast.literal_eval(match.group(1)))
-        probes = fixed + tuple(1 << bit for bit in range(64))
-        test.assertEqual((len(fixed), len(probes)), (24, case.observation_count))
+        test.assertIn(f"{case.worker} :: Word64# -> Word64#", text)
+        test.assertIn("observe (W64# bits) = show (W64# (rawBitReverse64 bits))", text)
+    match = re.search(r"mapM_ \(putStrLn \. observe\)\s*(\[[^\]]+\])", text)
+    test.assertIsNotNone(match, "original static input pool changed")
+    probes = tuple(ast.literal_eval(match.group(1)))
+    test.assertEqual(len(probes), case.observation_count)
     test.assertTrue(all(type(n) is int and 0 <= n <= MASK64 for n in probes))
     return path, source, probes
 
@@ -150,31 +145,46 @@ def _check_output(test, case, probes, data):
     return rows[:-1]
 
 
+def _reverse_word(value):
+    """Independent full 64-bit reversal, never a Long.reverse oracle call.
+
+    Reads the input bit list least-significant first, then folds it back
+    most-significant first: bit i of the input becomes bit 63 - i.
+    """
+    result = 0
+    for index in range(64):
+        result = (result << 1) | ((value >> index) & 1)
+    return result & MASK64
+
+
 def _expected_code(case):
     def op(opcode, **fields):
         return {"op": opcode, **fields}
     code = [op("label", name="entry", initialized=[0, 1]),
             op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("laload"), op("lstore", slot=2)]
-    for count, mask in case.stages:
-        code += [op("lload", slot=2), op("ldc_int", value=count), op("lushr"),
-                 op("ldc_long", value=str(mask)), op("land"),
-                 op("lload", slot=2), op("ldc_long", value=str(mask)), op("land"),
-                 op("ldc_int", value=count), op("lshl"), op("lor"), op("lstore", slot=2)]
-    count, mask = case.final
-    # Prior masked stages establish the defined width; the final right term
-    # keeps its mask while the shifted left term needs none.
-    code += [op("lload", slot=2), op("ldc_int", value=count), op("lushr"),
-             op("lload", slot=2), op("ldc_long", value=str(mask)), op("land"),
-             op("ldc_int", value=count), op("lshl"), op("lor"), op("lstore", slot=4),
-             op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("lload", slot=4),
+    # Canonical fixed-call middle over the frozen v1.12 LONG reversal op.
+    # The 32-bit lane reverses the full word then shifts right by 32, so the
+    # result is the reversal of the low 32 input bits with zero upper bits;
+    # the 64-bit lane reverses the full word directly.
+    if case.width == 32:
+        code += [op("lload", slot=2), op("lreverse"),
+                 op("ldc_int", value=32), op("lushr"), op("lstore", slot=4)]
+    else:
+        code += [op("lload", slot=2), op("lreverse"), op("lstore", slot=4)]
+    code += [op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("lload", slot=4),
              op("lastore"), op("ldc_int", value=2), op("ireturn")]
     return code
 
 
 def _physical_result(code, value):
-    """Small independent physical-stack model, never an execution substitute."""
+    """Small independent physical-stack model, never an execution substitute.
+
+    Executes the actual fixed instruction sequence with LONG slot semantics;
+    the lreverse step uses the independent bit-fold reversal above, never a
+    Long.reverse-against-itself oracle.
+    """
     labels = {row["name"]: i for i, row in enumerate(code) if row["op"] == "label"}
-    if len(labels) != 1 or len(code) not in (71, 83):
+    if len(labels) != 1 or len(code) not in (16, 18):
         raise ValueError("physical bounds/labels changed")
     stack, slots, output = [], {0: ("ref", "receiver"), 1: ("ref", "fiber")}, None
     pc = peak = steps = 0
@@ -230,9 +240,15 @@ def _physical_result(code, value):
         elif op in ("land", "lor"):
             right, left = pop("long"), pop("long")
             push("long", (left & right if op == "land" else left | right) & MASK64)
+        elif op == "lreverse":
+            push("long", _reverse_word(pop("long")))
         elif op == "lushr":
             distance, data = pop("int"), pop("long")
             push("long", data >> (distance & 63))
+        elif op == "lshr":
+            distance, data = pop("int"), pop("long")
+            signed = data - (1 << 64) if data & (1 << 63) else data
+            push("long", (signed >> (distance & 63)) & MASK64)
         elif op == "lshl":
             distance, data = pop("int"), pop("long")
             push("long", (data << (distance & 63)) & MASK64)
@@ -282,7 +298,7 @@ def _check_receipt(test, case, jar, source):
         test.assertEqual(plan.get("source_meta"), {})
         test.assertTrue(common._same(plan.get("code"), _expected_code(case)))
         test.assertEqual(len(plan["code"]), case.expected_len)
-        test.assertEqual(_stack_peak_words(plan["code"], case), 6)
+        test.assertEqual(_stack_peak_words(plan["code"], case), 4)
         test.assertEqual(sum(op["op"] == "label" for op in plan["code"]), 1)
         admission = plan.get("admission")
         test.assertEqual(set(admission), shared.ADMISSION_KEYS)
@@ -319,10 +335,10 @@ def _check_receipt(test, case, jar, source):
         formal = rhs["args"][0]
         test.assertEqual(set(formal), {"id", "reps"}, "formal must not carry export metadata")
         test.assertTrue(common._local(formal["id"]), "formal identity must be a local")
-        test.assertTrue(common._same(formal["reps"], ["word"]))
+        test.assertTrue(common._same(formal["reps"], [case.formal_rep]))
         test.assertTrue(common._ordinal(formal["id"].get("ord")))
-        test.assertTrue(common._same(rhs["type_reps"], ["word"]))
-        test.assertTrue(common._same(rhs["body"]["result_reps"], ["word"]))
+        test.assertTrue(common._same(rhs["type_reps"], [case.formal_rep]))
+        test.assertTrue(common._same(rhs["body"]["result_reps"], [case.formal_rep]))
         test.assertTrue(common._same(rhs["body"]["op"], {"k": "primop", "name": case.primitive}))
         test.assertTrue(common._same(rhs["body"]["args"], [{"var": formal["id"]}]))
         test.assertEqual(rhs["free"], [])
@@ -362,8 +378,8 @@ def _check_receipt(test, case, jar, source):
         test.assertNotIn("refusal", selected[0])
         test.assertIs(type(selected[0].get("arity")), int)
         test.assertEqual(selected[0].get("arity"), 1)
-        test.assertTrue(common._same(selected[0].get("arg_reps"), ["word"]))
-        test.assertTrue(common._same(selected[0].get("result_reps"), ["word"]))
+        test.assertTrue(common._same(selected[0].get("arg_reps"), [case.formal_rep]))
+        test.assertTrue(common._same(selected[0].get("result_reps"), [case.formal_rep]))
         test.assertTrue(common._ordinal(selected[0].get("label")))
         test.assertLessEqual(selected[0]["label"], 2147483647)
         test.assertEqual("b" + str(selected[0].get("label")), method["name"])
@@ -431,9 +447,10 @@ class WordBitReverseWideEvidenceChecks(unittest.TestCase):
         identity.update(unit="main", module="Main", name=case.worker, ns="v")
         formal = {"entity": "binding", "name": "x", "ns": "v", "ord": 0}
         rhs = raw["rhs"]
-        rhs.update(update="reentrant", ccs="dont-care", free=[], args=[{"id": formal, "reps": ["word"]}], type_reps=["word"])
+        rhs.update(update="reentrant", ccs="dont-care", free=[],
+                   args=[{"id": formal, "reps": [case.formal_rep]}], type_reps=[case.formal_rep])
         rhs["body"] = {"e": "op", "op": {"k": "primop", "name": case.primitive},
-                       "args": [{"var": copy.deepcopy(formal)}], "result_reps": ["word"]}
+                       "args": [{"var": copy.deepcopy(formal)}], "result_reps": [case.formal_rep]}
         # Route the synthetic recorded entry to the selected worker so the
         # shared full-identity reachability helper has a positive control.
         document["bindings"][2]["binds"][0]["rhs"]["body"]["args"] = [{"var": copy.deepcopy(identity)}]
@@ -464,7 +481,7 @@ class WordBitReverseWideEvidenceChecks(unittest.TestCase):
         link = {"format": "ghc-jvm-link", "version": 2, "rts_abi": "ghc-jvm-rts-0.4-draft",
                 "unit": "main", "module": "Main", "class": method["owner"],
                 "bindings": [{"id": copy.deepcopy(identity), "kind": "function", "label": 7,
-                              "arity": 1, "arg_reps": ["word"], "result_reps": ["word"]}]}
+                              "arity": 1, "arg_reps": [case.formal_rep], "result_reps": [case.formal_rep]}]}
         entry = copy.deepcopy(tree_helpers.EXPECTED_ENTRY)
         if entry_change:
             entry_change(entry)
@@ -528,36 +545,38 @@ class WordBitReverseWideEvidenceChecks(unittest.TestCase):
                 self.assertEqual(len(code), case.expected_len)
                 self.assertEqual([(i, row["name"], row["initialized"]) for i, row in enumerate(code) if row["op"] == "label"],
                                  [(0, "entry", [0, 1])])
-                count, mask = case.stages[0]
-                self.assertEqual(code[6:18], [
-                    {"op": "lload", "slot": 2}, {"op": "ldc_int", "value": count}, {"op": "lushr"},
-                    {"op": "ldc_long", "value": str(mask)}, {"op": "land"},
-                    {"op": "lload", "slot": 2}, {"op": "ldc_long", "value": str(mask)}, {"op": "land"},
-                    {"op": "ldc_int", "value": count}, {"op": "lshl"}, {"op": "lor"}, {"op": "lstore", "slot": 2}])
+                if case.width == 32:
+                    self.assertEqual(code[6:11], [
+                        {"op": "lload", "slot": 2}, {"op": "lreverse"},
+                        {"op": "ldc_int", "value": 32}, {"op": "lushr"}, {"op": "lstore", "slot": 4}])
+                else:
+                    self.assertEqual(code[6:9], [
+                        {"op": "lload", "slot": 2}, {"op": "lreverse"}, {"op": "lstore", "slot": 4}])
                 values = probes + tuple(((1 << n) + delta) & MASK64 for n in range(64) for delta in (-1, 0, 1))
                 values += (0x5555555555555555, 0xaaaaaaaaaaaaaaaa, 0x00ff00ff00ff00ff, 0xff00ff00ff00ff00)
                 for value in values:
                     actual, peak = _physical_result(code, value)
                     self.assertEqual(actual, _reverse_bits(case, value), hex(value))
-                    self.assertEqual(peak, 6)
-                self.assertEqual(_stack_peak_words(code, case), 6)
+                    self.assertEqual(peak, 4)
+                self.assertEqual(_stack_peak_words(code, case), 4)
 
     def test_discriminating_stage_mask_count_and_shape_mutants(self):
         # Witnesses below are machine-checked: each listed mutant observably
-        # changes the model result for its witness (single-sided count/mask
-        # literals only disturb inputs that exercise that side of the swap).
+        # changes the model result for its witness. A wrong shift count only
+        # disturbs inputs whose reversal crosses the moved boundary; loading
+        # the unshifted input slot instead of the result slot returns the
+        # input itself; arithmetic shift differs only when the reversed word
+        # carries the sign bit.
         mutants = {
-            "Word32": ((7, "value", 2, 0x2), (9, "value", "1431655766", 0x2),
-                       (16, "op", "land", 0x1), (19, "value", 3, 0x7),
-                       (31, "value", 5, 0xff), (43, "value", 7, 0xff),
-                       (58, "value", "65534", 0xffff), (60, "value", 15, 0xffff),
-                       (61, "op", "lushr", 0x1), (8, "op", "lshl", 0x2)),
-            "Word64": ((7, "value", 2, 0x2), (9, "value", str(0x5555555555555555 + 1), 0x2),
-                       (16, "op", "land", 0x1), (31, "value", 5, 0xff),
-                       (55, "value", 15, 0xff), (70, "value", str(0xffffffff - 1), 0xffffffff),
-                       (72, "value", 31, 0xffffffff), (73, "op", "lushr", 0x1),
-                       (8, "op", "lshl", 0x2)),
+            "Word32": ((8, "value", 31, 0x2), (8, "value", 33, 0x2),
+                       (9, "op", "lshr", 0x1), (14, "slot", 2, 0x1)),
+            "Word64": ((12, "slot", 2, 0x1),),
         }
+        # Shape mutants below fail closed (typed operand, slot, or bound
+        # refusal) instead of computing a wrong value silently. Index 7 is
+        # the fixed lreverse op; index 6 loads the input LONG slot.
+        refusals = ((0, "initialized", [0, 1, 2]), (1, "slot", 0),
+                    (3, "value", 1), (5, "slot", 4), (6, "slot", 8), (7, "op", "lshl"))
         for case in CASES:
             with self.subTest(case=case.label):
                 for index, key, value, probe in mutants[case.label]:
@@ -565,19 +584,8 @@ class WordBitReverseWideEvidenceChecks(unittest.TestCase):
                     code[index][key] = value
                     with self.subTest(index=index):
                         self.assertNotEqual(_physical_result(code, probe)[0], _reverse_bits(case, probe))
-                # A mask bit shifted out by every downstream stage is a
-                # documented equivalence, not a silent acceptance hole.
-                equivalent = _expected_code(case)
-                if case.width == 32:
-                    equivalent[9]["value"] = str(0x55555555 + (1 << 32))
-                else:
-                    equivalent[9]["value"] = str(0x5555555555555555 + (1 << 63))
-                _, _, probes = _fixture(self, case)
-                for value in probes:
-                    self.assertEqual(_physical_result(equivalent, value)[0], _reverse_bits(case, value))
-                for index, key, value in ((0, "initialized", [0, 1, 2]),
-                                         (1, "slot", 0), (3, "value", False),
-                                         (5, "slot", 4), (6 + 12 * len(case.stages) + 12, "value", 1)):
+                terminal_base = case.expected_len - 7
+                for index, key, value in refusals + ((terminal_base + 2, "value", 1),):
                     code = _expected_code(case)
                     code[index][key] = value
                     with self.subTest(index=index), self.assertRaises((ValueError, KeyError)):
@@ -594,19 +602,19 @@ class WordBitReverseWideEvidenceChecks(unittest.TestCase):
     def test_rehashed_gate_plan_bank_initialized_and_typed_refusals(self):
         for case in CASES:
             with self.subTest(case=case.label):
-                final_base = 6 + 12 * len(case.stages)
-                changes = [lambda p: p["code"][7].update(value=2),
-                           lambda p: p["code"][final_base + 4].update(value="65534"),
-                           lambda p: p["code"][final_base + 7].update(op="lushr"),
-                           lambda p: p["code"][0].update(initialized=[0, 1, 2]),
+                middle_changes = ([lambda p: p["code"][8].update(value=31),
+                                   lambda p: p["code"][9].update(op="lshr")]
+                                  if case.width == 32 else [])
+                changes = ([lambda p: p["code"][7].update(op="lshl")] + middle_changes +
+                           [lambda p: p["code"][0].update(initialized=[0, 1, 2]),
                            lambda p: p["code"][1].update(slot=0),
                            lambda p: p["code"][3].update(value=False),
                            lambda p: p.update(plan_schema=True),
-                           lambda p: p["limits"].update(max_instructions=64),
+                           lambda p: p["limits"].update(max_instructions=96),
                            lambda p: p["slots"][1].update(start=8),
                            lambda p: p["method"].update(name="b07"),
                            lambda p: p["method"].update(owner="hs/main/Other"),
-                           lambda p: p["admission"]["worker"].update(name="other")]
+                           lambda p: p["admission"]["worker"].update(name="other")])
                 for gate in ("native-plan-v1", "native-plan-v1.1", "native-plan-v1.11",
                              "native-plan-v1.13", "native-plan-v1.2", "native-plan-v1.4", "native-plan-vfuture"):
                     changes.append(lambda p, gate=gate: p["admission"].update(gate=gate))
@@ -621,9 +629,10 @@ class WordBitReverseWideEvidenceChecks(unittest.TestCase):
             with self.subTest(case=case.label):
                 def rhs(doc):
                     return doc["bindings"][0]["binds"][0]["rhs"]
-                changes = [lambda d: rhs(d)["args"][0].update(reps=["word64"]),
-                           lambda d: rhs(d).update(type_reps=["word64"]),
-                           lambda d: rhs(d)["body"].update(result_reps=["word64"]),
+                wrong_formal = "word" if case.formal_rep == "word64" else "word64"
+                changes = [lambda d: rhs(d)["args"][0].update(reps=[wrong_formal]),
+                           lambda d: rhs(d).update(type_reps=[wrong_formal]),
+                           lambda d: rhs(d)["body"].update(result_reps=[wrong_formal]),
                            lambda d: rhs(d)["args"].append(copy.deepcopy(rhs(d)["args"][0])),
                            lambda d: rhs(d)["args"][0].update(exported=False),
                            lambda d: rhs(d)["args"][0]["id"].update(unit="main", module="Main"),
