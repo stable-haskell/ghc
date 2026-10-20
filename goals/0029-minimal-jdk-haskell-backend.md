@@ -4652,6 +4652,35 @@ explicitly accepting in-process TH/plugins unbounded in the
 revision while keeping every other oracle. FP's flat-component
 probe qualifies the component only, never the user path.
 
+DECIDED DIRECTION (242, pending seam review before
+execution): local PER-STAGE POLICIES through the existing
+typed request route -- no new worker, broker, serialized IPC,
+or acceptance waiver. Trusted native CLI orchestrator owns
+atomic stage/publication and binds the exact original tool
+paths; the actual wrapper argv stays recorded. General
+compiler policy applies ONCE to frontend/TH/codegen/assembler
+children; the validator fixed global readonly policy applies
+ONCE to the java child; each via existing typed
+Pipeline/ProcAdapter requests (SupervisedRequest, RunInput,
+sandboxPlan). The caller harness supervises and bounds the
+orchestrator but never wraps the WHOLE orchestrator in an
+outer sandbox. The normal installed command auto-discovers and
+renders compatible policies from installed tools plus
+source/owned output paths -- no manual profile arg, no user
+knowledge required; bounded untrusted children and deny-network
+preserved. If the existing request route cannot carry this,
+the implementer names the EXACT API obstacle -- no false
+choice between a broker and unbounded TH, no waiver.
+FROZEN CONTRACT for the seam: a small private policy/argv
+helper if needed (FP authors helper + tests in the loaned
+file; integrator owns shared SourceToJar/JarMain/Pipeline/
+Make wiring only). Order: freeze -> fresh read-only
+adversarial review of ONLY the consequential changed seam ->
+helper/tests -> meaningful probes. If acceptance execution
+ordering needs revision, an explicit Goal29 revision lands
+BEFORE execution. Closed 600 untouched: no full attempt until
+a real change + probes pass.
+
 Second useful independent opportunity, from the actual measured
 snapshot 69s (no optimization from intuition): retained Chr
 author may READ-ONLY propose a narrow

@@ -65,7 +65,7 @@ import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), ag
 import BootValidatorLaunch (LaunchSpec (..), buildLaunchArgv, buildVersionArgv, validateLaunchSpec)
 import BootValidatorPolicyFile (withValidatorPolicyFile)
 import BootValidatorSandbox (wrapValidatorArgv)
-import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, lockStageForChild, restoreStageWritable, snapshotDocuments)
+import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, lockStageForChild, restoreStageWritable, snapshotDocumentsTimed)
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally, mask, onException)
 import Data.Char (chr, isControl, ord)
@@ -181,7 +181,7 @@ runBootValidationTimed timing input =
           -- asynchronous exception can land between a successful
           -- snapshot and slot ownership.
           let stageAndNote = mask $ \restoreSlot -> do
-                result <- restoreSlot (snapshotDocuments (riStageDir input) (riDocs input))
+                result <- restoreSlot (snapshotDocumentsTimed timing (riStageDir input) (riDocs input))
                 case result of
                   Left _ -> return result
                   Right snaps -> do
