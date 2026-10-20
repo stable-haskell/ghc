@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Haskell-owned whole-method lowering of direct unary Int8# arithmetic
--- (plusInt8#) with exactly one Int8# number literal.
+-- | Haskell-owned whole-method lowering of direct unary Int8# addition,
+-- subtraction and multiplication with exactly one Int8# number literal.
 --
 -- Caller prerequisites: bounded input and complete canonical/schema/header/
 -- semantic validation of the pinned normalized JSTG document. This worker
@@ -9,7 +9,7 @@
 -- bytes; they are not semantic proofs. MethodSpec is the compiler-recorded
 -- target, independently checked by the unchanged Java plan bridge.
 --
--- Pinned primops.txt.pp:288 declares plusInt8#
+-- Pinned primops.txt.pp:288/292/294 declares plusInt8#/subInt8#/timesInt8#
 -- as Int8# -> Int8# -> Int8#.
 -- Primops.Spec and SizedFamily retain distinct INT8 reps in the existing
 -- long word bank. EmitterSupport.narrow signed8 semantics are (x << 56) >> 56:
@@ -20,7 +20,7 @@
 --
 -- Admit only a closed/reentrant/lifted top-level worker with ONE DISTINCT
 -- ordinal-bearing local [int8] formal and a direct
--- plusInt8# body over exactly that formal (in full
+-- plusInt8#/subInt8#/timesInt8# body over exactly that formal (in full
 -- identity) plus ONE bounded canonical signed number/int8 literal -128..127,
 -- either operand position with source order preserved. The var-var lane
 -- (Int8Arithmetic) explicitly excludes literals, so this literal leg is
@@ -198,7 +198,9 @@ projectSizedIntArithmeticLiteral want method docHash sourceHash doc = do
   opName <- text "name" operation
   physical <- case (opKind, opName) of
     ("primop", "plusInt8#") -> Right OLAdd
-    _ -> Left ("operation is not direct Int8# plusInt8#: " ++ opKind ++ " " ++ opName)
+    ("primop", "subInt8#") -> Right OLSub
+    ("primop", "timesInt8#") -> Right OLMul
+    _ -> Left ("operation is not direct Int8# plusInt8#/subInt8#/timesInt8#: " ++ opKind ++ " " ++ opName)
   int8Rep "result_reps" body
   values <- items "args" body
   loads <- case values of
