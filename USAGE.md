@@ -893,9 +893,13 @@ selector), under the same existing controller setup. Fresh capture,
 native observations, and the JAR launches are pending; the CURRENT
 roster records the demonstrated scope.
 
-The sized Word8 arithmetic-literal slice covers direct `plusWord8#`
-with one `word8` formal and one bounded 0..255 `number`/`word8`
-literal (the var-var lane refuses literals, so no double-admit).
+The sized Word8/Word16/Word32 arithmetic-literal slice covers direct
+`plusWord8#`/`subWord8#`/`timesWord8#`,
+`plusWord16#`/`subWord16#`/`timesWord16#`, and
+`plusWord32#`/`subWord32#`/`timesWord32#` with one matching-width
+formal and one bounded canonical `number` literal (0..255 for
+`word8`, 0..65535 for `word16`, 0..4294967295 for `word32`; the
+var-var lanes refuse literals, so no double-admit).
 Its focused build target is
 `native-sized-word-arithmetic-literal-check-build`; its first-runnable
 acceptance target is
