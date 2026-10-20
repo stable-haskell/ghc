@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Haskell-owned whole-method lowering of direct unary Word8# addition
--- with exactly one Word8# number literal.
+-- | Haskell-owned whole-method lowering of direct unary Word8# arithmetic
+-- (plusWord8#/subWord8#/timesWord8#) with exactly one Word8# number literal.
 --
 -- Caller prerequisites: bounded input and complete canonical/schema/header/
 -- semantic validation of the pinned normalized JSTG document. This worker
@@ -9,7 +9,8 @@
 -- bytes; they are not semantic proofs. MethodSpec is the compiler-recorded
 -- target, independently checked by the unchanged Java plan bridge.
 --
--- Pinned primops.txt.pp:338 declares plusWord8# as Word8# -> Word8# -> Word8#.
+-- Pinned primops.txt.pp:338/342/344 declares plusWord8#/subWord8#/timesWord8#
+-- as Word8# -> Word8# -> Word8#.
 -- Primops.Spec and SizedFamily retain distinct WORD8 reps in the existing
 -- long word bank. EmitterSupport.narrow unsigned8 semantics are x & 255:
 -- arithmetic wraps modulo 256 and zero-extends. The complete physical v1.1
@@ -18,13 +19,13 @@
 -- existing explicit Haskell-stack ABI.
 --
 -- Admit only a closed/reentrant/lifted top-level worker with ONE DISTINCT
--- ordinal-bearing local [word8] formal and a direct plusWord8# body over
--- exactly that formal (in full identity) plus ONE bounded canonical
--- number/word8 literal 0..255, either operand position with source order
--- preserved. The var-var lane (Word8Arithmetic) explicitly excludes
--- literals, so this literal leg is disjoint: both-var, both-literal,
--- two-formal wrappers, subWord8#/timesWord8#, captures and narrow8Word#
--- are refused here, never reshaped to fit.
+-- ordinal-bearing local [word8] formal and a direct
+-- plusWord8#/subWord8#/timesWord8# body over exactly that formal (in full
+-- identity) plus ONE bounded canonical number/word8 literal 0..255,
+-- either operand position with source order preserved. The var-var lane
+-- (Word8Arithmetic) explicitly excludes literals, so this literal leg is
+-- disjoint: both-var, both-literal, two-formal wrappers, captures and
+-- narrow8Word# are refused here, never reshaped to fit.
 module SizedWordArithmeticLiteral (projectSizedWordArithmeticLiteralPlan) where
 
 import Control.Monad (unless)
@@ -195,9 +196,12 @@ projectSizedWordArithmeticLiteralPlan want method docHash sourceHash doc = do
   operation <- field "op" body >>= object "rhs.body.op"
   opKind <- text "k" operation
   opName <- text "name" operation
-  unless (opKind == "primop") (Left "operation kind is not primop")
-  unless (opName == "plusWord8#")
-    (Left ("operation is not direct Word8# plusWord8#: " ++ opName))
+  physical <- case (opKind, opName) of
+    ("primop", "plusWord8#") -> Right OLAdd
+    ("primop", "subWord8#") -> Right OLSub
+    ("primop", "timesWord8#") -> Right OLMul
+    _ -> Left ("operation is not direct Word8# plusWord8#/subWord8#/timesWord8#: "
+      ++ opKind ++ " " ++ opName)
   word8Rep "result_reps" body
   values <- items "args" body
   loads <- case values of
@@ -212,7 +216,7 @@ projectSizedWordArithmeticLiteralPlan want method docHash sourceHash doc = do
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
       code = [OLabel "entry" [0, 1]]
         ++ readBank 0 2
-        ++ loads ++ [OLAdd, OLdcLong 255, OLAnd, OLStore 4]
+        ++ loads ++ [physical, OLdcLong 255, OLAnd, OLStore 4]
         ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]

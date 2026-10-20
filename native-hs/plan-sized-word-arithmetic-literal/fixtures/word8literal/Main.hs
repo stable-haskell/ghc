@@ -2,8 +2,9 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- Standalone original pinned-GHC capture/native/JAR fixture: one supported
--- raw NOINLINE worker by source construction, with 12 concrete inputs and
--- one printed observation per input. No expected outputs are stored.
+-- raw NOINLINE worker per admitted op (plus/sub/times) by source
+-- construction, with 12 concrete inputs and one printed observation per
+-- input. No expected outputs are stored.
 --
 -- Use the installed native driver's DEFAULT automatic plan selection; there
 -- is no public worker-selection flag. A later qualification must capture the
@@ -19,16 +20,24 @@
 -- pinned .hi literal evidence (1#Word8). Whether the pinned frontend keeps
 -- it as a canonical number/word8 literal operand (the shape the unary
 -- literal lane admits) is a capture decision; any worker whose captured
--- body is not a direct formal-plus-literal op is abandoned by that lane,
--- never reshaped to fit it. subWord8#/timesWord8# are out of this slice.
+-- body is not a direct formal-plus/sub/times-literal op is abandoned by
+-- that lane, never reshaped to fit it.
 module Main where
 
-import GHC.Exts (Word8#, plusWord8#)
+import GHC.Exts (Word8#, plusWord8#, subWord8#, timesWord8#)
 import GHC.Word (Word8 (W8#))
 
 {-# NOINLINE rawPlusWord8Lit #-}
 rawPlusWord8Lit :: Word8# -> Word8#
 rawPlusWord8Lit x = plusWord8# x 1#Word8
+
+{-# NOINLINE rawSubWord8Lit #-}
+rawSubWord8Lit :: Word8# -> Word8#
+rawSubWord8Lit x = subWord8# x 1#Word8
+
+{-# NOINLINE rawTimesWord8Lit #-}
+rawTimesWord8Lit :: Word8# -> Word8#
+rawTimesWord8Lit x = timesWord8# x 3#Word8
 
 plus :: Word8 -> Word8
 plus (W8# x) = W8# (rawPlusWord8Lit x)

@@ -6,8 +6,8 @@
 -- The model interprets the emitted bank/locals/stack and JVM Int64 operations;
 -- expected results independently use Integer arithmetic modulo 256.
 --
--- This is the FIRST-op slice: plusWord8# only. subWord8#/timesWord8# are
--- refused here even though the var-var lane admits them; that lane in turn
+-- This slice admits plusWord8#/subWord8#/timesWord8#, each with exactly
+-- one literal operand. The var-var lane admits the same three primops but
 -- refuses every literal operand, so the two legs never double-admit.
 --
 -- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
@@ -27,8 +27,11 @@ import PlanModel
 import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hPutStrLn, hSetBuffering, stderr, stdout)
 
+wantedFor :: String -> WantedWorker
+wantedFor name = WantedWorker "main" "Main" name "v"
+
 wanted :: WantedWorker
-wanted = WantedWorker "main" "Main" "rawPlusWord8Lit" "v"
+wanted = wantedFor "rawPlusWord8Lit"
 
 method :: MethodSpec
 method = MethodSpec "hs/main/Main" "b7" 0 1
@@ -43,8 +46,29 @@ local name ordinal = JObj [("entity", JStr "binding"), ("name", JStr name),
 
 first, global :: JVal
 first = local "x" "0"
-global = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
-  ("name", JStr "rawPlusWord8Lit"), ("ns", JStr "v"), ("unit", JStr "main")]
+global = globalFor "rawPlusWord8Lit"
+
+globalFor :: String -> JVal
+globalFor name = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr name), ("ns", JStr "v"), ("unit", JStr "main")]
+
+-- | The three admitted literal ops with their physical op and independent
+-- Integer oracle, applied in source operand order: the literal-first
+-- subtraction documents compute literal-minus-formal.
+data LitOp = LitOp
+  { litPrimop :: String
+  , litWorker :: String
+  , litPhysical :: Op
+  , litOracle :: Integer -> Integer -> Integer
+  }
+
+plusOp, subOp, timesOp :: LitOp
+plusOp = LitOp "plusWord8#" "rawPlusWord8Lit" OLAdd (+)
+subOp = LitOp "subWord8#" "rawSubWord8Lit" OLSub (-)
+timesOp = LitOp "timesWord8#" "rawTimesWord8Lit" OLMul (*)
+
+litOps :: [LitOp]
+litOps = [plusOp, subOp, timesOp]
 
 var, arg :: JVal -> JVal
 var ident = JObj [("var", ident)]
@@ -55,8 +79,11 @@ lit digits = JObj [("lit", JObj
   [("l", JStr "number"), ("type", JStr "word8"), ("value", JStr digits)])]
 
 entry :: String -> [JVal] -> JVal
-entry operation operands = JObj
-  [("binder", JObj [("exported", JBool True), ("id", global), ("reps", JArr [JStr "lifted"])])
+entry = entryFor "rawPlusWord8Lit"
+
+entryFor :: String -> String -> [JVal] -> JVal
+entryFor name operation operands = JObj
+  [("binder", JObj [("exported", JBool True), ("id", globalFor name), ("reps", JArr [JStr "lifted"])])
   ,("rhs", JObj [("args", JArr [arg first]), ("body", JObj
       [("args", JArr operands), ("e", JStr "op"),
        ("op", JObj [("k", JStr "primop"), ("name", JStr operation)]),
@@ -65,10 +92,29 @@ entry operation operands = JObj
      ("type_reps", JArr [JStr "word8"]), ("update", JStr "reentrant")])]
 
 document :: String -> [JVal] -> JVal
-document operation operands = JObj [("bindings", JArr [entry operation operands])]
+document = documentFor "rawPlusWord8Lit"
+
+documentFor :: String -> String -> [JVal] -> JVal
+documentFor name operation operands = JObj [("bindings", JArr [entryFor name operation operands])]
 
 base :: JVal
 base = document "plusWord8#" [var first, lit "1"]
+
+-- | Synthetic document for one admitted op/worker with the literal in the
+-- stated source position (literalFirst mirrors literal-minus-formal for
+-- the non-commutative subtraction).
+litDoc :: LitOp -> Bool -> Integer -> JVal
+litDoc lop literalFirst number
+  | literalFirst = documentFor (litWorker lop) (litPrimop lop) [lit (show number), var first]
+  | otherwise = documentFor (litWorker lop) (litPrimop lop) [var first, lit (show number)]
+
+-- | Independent oracle applied in source operand order, then wrapped.
+litExpected :: LitOp -> Bool -> Int64 -> Integer -> Int64
+litExpected lop literalFirst input number = unsigned8 raw
+  where
+    raw
+      | literalFirst = litOracle lop number (toInteger input)
+      | otherwise = litOracle lop (toInteger input) number
 
 data Step = Key String | Index Int
   deriving (Show)
@@ -104,14 +150,20 @@ literalPath :: [Step]
 literalPath = bodyPath ++ [Key "args", Index 1, Key "lit"]
 
 project :: JVal -> Either String Plan
-project = projectSizedWordArithmeticLiteralPlan wanted method docHash sourceHash
+project = projectFor "rawPlusWord8Lit"
+
+projectFor :: String -> JVal -> Either String Plan
+projectFor name = projectSizedWordArithmeticLiteralPlan (wantedFor name) method docHash sourceHash
 
 refused :: Either String a -> Bool
 refused (Left why) = not (null why)
 refused (Right _) = False
 
 accepted :: JVal -> (Plan -> Bool) -> Bool
-accepted doc predicate = case project doc of
+accepted = acceptedFor "rawPlusWord8Lit"
+
+acceptedFor :: String -> JVal -> (Plan -> Bool) -> Bool
+acceptedFor name doc predicate = case projectFor name doc of
   Left _ -> False
   Right plan -> validatePlan plan == Right () && predicate plan
 
@@ -125,23 +177,25 @@ roundTrip plan = case parseJson (encodePlan plan) >>= decodePlan of
 literalEdges :: [Integer]
 literalEdges = [0, 1, 2, 3, 7, 127, 128, 253, 254, 255]
 
-expectedCode :: [Op] -> [Op]
-expectedCode loads =
+expectedCode :: Op -> [Op] -> [Op]
+expectedCode physical loads =
   [ OLabel "entry" [0, 1]
   , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
   ]
-  ++ loads ++ [OLAdd, OLdcLong 255, OLAnd, OLStore 4]
+  ++ loads ++ [physical, OLdcLong 255, OLAnd, OLStore 4]
   ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
 
 positiveChecks :: [(String, Bool)]
 positiveChecks =
-  [("literal physical plusWord8# " ++ show number ++ " position " ++ side,
-      accepted (document "plusWord8#" operands)
-        (\plan -> pCode plan == expectedCode loads && length (pCode plan) == 19 && roundTrip plan))
-  | number <- literalEdges
-  , (side, operands, loads) <-
-      [ ("var-first", [var first, lit (show number)], [OLLoad 2, OLdcLong number])
-      , ("literal-first", [lit (show number), var first], [OLdcLong number, OLLoad 2]) ]]
+  [("literal physical " ++ litPrimop lop ++ " " ++ show number ++ " position " ++ side,
+      acceptedFor (litWorker lop) (litDoc lop literalFirst number)
+        (\plan -> pCode plan == expectedCode (litPhysical lop) loads
+          && length (pCode plan) == 19 && roundTrip plan))
+  | lop <- litOps
+  , number <- literalEdges
+  , (side, literalFirst, loads) <-
+      [ ("var-first", False, [OLLoad 2, OLdcLong number])
+      , ("literal-first", True, [OLdcLong number, OLLoad 2]) ]]
   ++ [("fixed slots and ABI", accepted base (\plan -> pReserved plan == exactReserved
         && pSlots plan == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]))
      ,("bound worker/method/hashes/v1.1", accepted base (\plan ->
@@ -149,6 +203,12 @@ positiveChecks =
         && pMethod plan == MethodRef "hs/main/Main" "b7"
         && pDocHash plan == docHash && pSrcHash plan == sourceHash
         && pAdmission plan == Admission (pWorker plan) docHash sourceHash planGateV11))
+     ,("bound sub/times workers and methods",
+        all (\(name, primop) -> acceptedFor name (documentFor name primop [var first, lit "1"]) (\plan ->
+          pWorker plan == WorkerIdent "main" "Main" name "v"
+          && pMethod plan == MethodRef "hs/main/Main" "b7"
+          && pAdmission plan == Admission (pWorker plan) docHash sourceHash planGateV11))
+        [("rawSubWord8Lit", "subWord8#"), ("rawTimesWord8Lit", "timesWord8#")])
      ,("consistent local rename", accepted (changeFirst "name" (JStr "renamed")) roundTrip)
      ,("max local ordinal full matching", accepted (changeFirst "ord" (JNum "2147483647")) roundTrip)
      ,("top canonical ordinal", accepted
@@ -190,6 +250,8 @@ runPlan plan input literal = go (pCode plan) [] [] (input, literal)
       Nothing -> Left "read before local initialization"
       Just n -> go ops (Wide n : stack) locals bank
     go (OLAdd : ops) (Wide r : Wide l : stack) locals bank = go ops (Wide (l + r) : stack) locals bank
+    go (OLSub : ops) (Wide r : Wide l : stack) locals bank = go ops (Wide (l - r) : stack) locals bank
+    go (OLMul : ops) (Wide r : Wide l : stack) locals bank = go ops (Wide (l * r) : stack) locals bank
     go (OLAnd : ops) (Wide r : Wide l : stack) locals bank = go ops (Wide (l .&. r) : stack) locals bank
     go (OLAStore : ops) (Wide n : Small 0 : BankValue : stack) locals (_, other) = go ops stack locals (n, other)
     go [OIReturn] [Small 2] _ bank = Right bank
@@ -201,21 +263,41 @@ unsigned8 number = fromInteger (number `mod` 256)
 modelInputs :: [Int64]
 modelInputs = [0, 1, 2, 3, 7, 63, 64, 127, 128, 129, 254, 255]
 
+-- | Explicit byte-wrap edges per op and source position: the
+-- subtraction edges cover 0-1 and 0-255 borrows in both orders, and the
+-- multiplication edges cover 255*255, 16*16 and 0*255.
+wrapEdges :: [(LitOp, Bool, String, Int64, Integer, Integer)]
+wrapEdges =
+  [ (plusOp, False, "var-first", 255, 1, 0), (plusOp, False, "var-first", 0, 255, 255)
+  , (plusOp, False, "var-first", 255, 255, 254), (plusOp, False, "var-first", 128, 128, 0)
+  , (plusOp, False, "var-first", 7, 2, 9), (plusOp, False, "var-first", 2, 7, 9)
+  , (plusOp, False, "var-first", 0, 0, 0), (plusOp, False, "var-first", 254, 2, 0)
+  , (subOp, False, "var-first", 0, 1, 255), (subOp, False, "var-first", 0, 255, 1)
+  , (subOp, False, "var-first", 5, 5, 0), (subOp, False, "var-first", 255, 255, 0)
+  , (subOp, False, "var-first", 1, 0, 1), (subOp, False, "var-first", 0, 0, 0)
+  , (subOp, True, "literal-first", 1, 0, 255), (subOp, True, "literal-first", 255, 0, 1)
+  , (subOp, True, "literal-first", 0, 1, 1), (subOp, True, "literal-first", 5, 5, 0)
+  , (timesOp, False, "var-first", 255, 255, 1), (timesOp, False, "var-first", 16, 16, 0)
+  , (timesOp, False, "var-first", 0, 255, 0), (timesOp, False, "var-first", 255, 1, 255)
+  , (timesOp, False, "var-first", 0, 0, 0), (timesOp, False, "var-first", 128, 2, 0)
+  , (timesOp, True, "literal-first", 255, 255, 1), (timesOp, True, "literal-first", 16, 16, 0)
+  , (timesOp, True, "literal-first", 0, 255, 0), (timesOp, True, "literal-first", 3, 85, 255)
+  ]
+
 modelChecks :: [(String, Bool)]
 modelChecks =
-  [("Integer modulo256 vs physical literal " ++ show number ++ " " ++ side ++ " input " ++ show input,
-      accepted doc (\plan ->
-        runPlan plan input (fromInteger number) == Right (unsigned8 (toInteger input + number), fromInteger number)))
-  | number <- literalEdges, input <- modelInputs
-  , (side, doc) <-
-      [ ("var-first", document "plusWord8#" [var first, lit (show number)])
-      , ("literal-first", document "plusWord8#" [lit (show number), var first]) ]]
-  ++ [("explicit overflow edge " ++ show (input, number),
-        accepted doc (\plan -> runPlan plan input (fromInteger number) == Right (expected, fromInteger number)))
-      | (input, number, expected) <-
-          [(255, 1, 0), (0, 255, 255), (255, 255, 254), (128, 128, 0),
-           (7, 2, 9), (2, 7, 9), (0, 0, 0), (254, 2, 0)]
-      , doc <- [document "plusWord8#" [var first, lit (show number)]]]
+  [("Integer modulo256 vs physical literal " ++ litPrimop lop ++ " " ++ show number
+      ++ " " ++ side ++ " input " ++ show input,
+      acceptedFor (litWorker lop) (litDoc lop literalFirst number) (\plan ->
+        runPlan plan input (fromInteger number)
+          == Right (litExpected lop literalFirst input number, fromInteger number)))
+  | lop <- litOps
+  , number <- literalEdges, input <- modelInputs
+  , (side, literalFirst) <- [("var-first", False), ("literal-first", True)]]
+  ++ [("explicit wrap edge " ++ litPrimop lop ++ " " ++ side ++ " " ++ show (input, number, expected),
+        acceptedFor (litWorker lop) (litDoc lop literalFirst number) (\plan ->
+          runPlan plan input (fromInteger number) == Right (fromInteger expected, fromInteger number)))
+      | (lop, literalFirst, side, input, number, expected) <- wrapEdges]
   ++ [("model detects removed mask", accepted base (\plan ->
         runPlan (plan {pCode = filter (`notElem` [OLdcLong 255, OLAnd]) (pCode plan)}) 255 1
           == Right (256, 1)))
@@ -228,11 +310,15 @@ modelChecks =
 
 negativeDocuments :: [(String, JVal)]
 negativeDocuments =
-  [("wrong op subWord8#", document "subWord8#" [var first, lit "1"])
-  ,("wrong op timesWord8#", document "timesWord8#" [var first, lit "1"])
+  [("wrong op plusWord#", document "plusWord#" [var first, lit "1"])
+  ,("wrong op narrow8Word#", document "narrow8Word#" [var first, lit "1"])
   ,("both-var refuses", document "plusWord8#" [var first, var first])
   ,("both-literal refuses", document "plusWord8#" [lit "0", lit "1"])
-  ,("literal-first wrong op", document "subWord8#" [lit "1", var first])
+  ,("sub both-var refuses", document "subWord8#" [var first, var first])
+  ,("sub both-literal refuses", document "subWord8#" [lit "0", lit "1"])
+  ,("times both-var refuses", document "timesWord8#" [var first, var first])
+  ,("times both-literal refuses", document "timesWord8#" [lit "0", lit "1"])
+  ,("literal-first wrong op", document "minusWord#" [lit "1", var first])
   ,("literal operand", document "plusWord8#" [var first, lit "256"])
   ,("negative literal", document "plusWord8#" [var first, lit "-1"])
   ,("noncanonical zero literal", document "plusWord8#" [var first, lit "-0"])
@@ -370,10 +456,22 @@ disjointChecks :: [(String, Bool)]
 disjointChecks =
   [("binary var-var lane refuses literal body",
       refused (Binary.projectWord8ArithmeticPlan wanted method docHash sourceHash base))
+  ,("binary var-var lane refuses sub literal body",
+      refused (Binary.projectWord8ArithmeticPlan (wantedFor "rawSubWord8Lit") method docHash sourceHash
+        (documentFor "rawSubWord8Lit" "subWord8#" [var first, lit "1"])))
+  ,("binary var-var lane refuses times literal body",
+      refused (Binary.projectWord8ArithmeticPlan (wantedFor "rawTimesWord8Lit") method docHash sourceHash
+        (documentFor "rawTimesWord8Lit" "timesWord8#" [var first, lit "1"])))
   ,("literal lane refuses var-var body",
       refused (project (document "plusWord8#" [var first, var (local "y" "1")])))
   ,("literal lane refuses subWord8# var-var body",
-      refused (project (document "subWord8#" [var first, var (local "y" "1")])))]
+      refused (project (document "subWord8#" [var first, var (local "y" "1")])))
+  ,("literal lane refuses timesWord8# var-var body",
+      refused (project (document "timesWord8#" [var first, var (local "y" "1")])))
+  ,("literal lane refuses subWord8# both-literal body",
+      refused (project (document "subWord8#" [lit "0", lit "1"])))
+  ,("literal lane refuses timesWord8# both-literal body",
+      refused (project (document "timesWord8#" [lit "0", lit "1"])))]
 
 main :: IO ()
 main = do

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Original sized-word plus-literal pipeline acceptance (BET/UNRUN).
+"""Original sized-word plus/sub/times-literal pipeline acceptance (BET/UNRUN).
 
 Inside the existing admitted resource controller, select only with a compatible
 newly built installed native CLI and caller-bound compiler sandbox:
@@ -17,12 +17,14 @@ GHC -O1 compiles and runs FIRST, with an independent native-width
 Python integer oracle ((input + 1) mod 256, never plusWord8# itself)
 checking every observation plus zero/byte-edge/wrap pools. The compatible
 installed source pipeline must capture/select that exact direct worker, emit
-the fixed-call 19-op v1.1 plusWord8#-literal plan and prove actual
+the fixed-call 19-op v1.1 literal plan and prove actual
 full-ID/ordinal/bN/class/receipt/recorded entry/runMainIO bindings. Two
 standalone copied-only JAR launches must match all native bytes/status and
 empty runtime stderr. Cached Hello/docs/plans, narrow fallbacks, or ordinary
 fallback cannot qualify. Original source shape/auto eligibility remains BET
-until capture. subWord8#/timesWord8# are out of scope and never admitted here.
+until capture. Sibling subWord8#/timesWord8# fixtures carry their own pinned
+cases: formal-minus-literal and literal-minus-formal for the non-commutative
+subtraction, formal-times-literal for multiplication.
 
 Reuse the unchanged Clz binding-adapter chain and original Clz16 execution
 code with pure family callbacks only. Every driver file whose code executes is
@@ -74,19 +76,36 @@ class SizedWordLiteralCase:
     formal_rep: str
     result_rep: str
     literal: int
+    literal_first: bool = False
 
     @property
     def expected_len(self):
         # Canonical fixed-call lowers: 6 prologue + middle + 7 terminal,
         # where the middle is lload/ldc_long over the formal plus the
-        # literal, then ladd/ldc_long-255/land/lstore for the byte wrap.
+        # literal (in source order), then lOP/ldc_long-255/land/lstore
+        # for the byte wrap.
         return 19
+
+    @property
+    def opcode(self):
+        return {"plusWord8#": "ladd", "subWord8#": "lsub",
+                "timesWord8#": "lmul"}[self.primitive]
 
 
 CASES = (
     SizedWordLiteralCase("PlusWord8Literal", "rawPlusWord8Lit", "plusWord8#",
         "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word8literal/Main.hs",
         "9304a24bb382b2fea60f34eeb2e8c5ac4216660afa0ca407fe21ebf01324cc88", 12, "word8", "word8", 1),
+    SizedWordLiteralCase("SubWord8Literal", "rawSubWord8Lit", "subWord8#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word8subliteral/Main.hs",
+        "6bc4456c3fcb2e355374842c833af1dd90982e4a2481881ca49b3ff76bf84600", 12, "word8", "word8", 1),
+    SizedWordLiteralCase("SubWord8LiteralRev", "rawSubWord8LitR", "subWord8#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word8subliteral-rev/Main.hs",
+        "f39cc28486d333e05257f7b4613146694a153773d30370e415bf4e8208b1b62a", 12, "word8", "word8", 1,
+        True),
+    SizedWordLiteralCase("TimesWord8Literal", "rawTimesWord8Lit", "timesWord8#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word8timesliteral/Main.hs",
+        "16cbe37b0ba4986c5f826cb83d48f8000ec8d463e82224a82ca20b0a5cfd2d3c", 12, "word8", "word8", 3),
     )
 
 GATE = "native-plan-v1.1"
@@ -97,9 +116,23 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _apply(primitive, value, literal):
+    """Independent byte-wrap oracle: native-width Python ints mod 256, never the primop itself."""
+    left, right = int(value), int(literal)
+    return {"plusWord8#": (left + right) % 256, "subWord8#": (left - right) % 256,
+            "timesWord8#": (left * right) % 256}[primitive]
+
+
+def _apply_case(case, value):
+    """Source-order oracle: the rev subtraction case computes literal-minus-formal."""
+    if case.primitive == "subWord8#" and case.literal_first:
+        return (int(case.literal) - int(value)) % 256
+    return _apply(case.primitive, value, case.literal)
+
+
 def _add(value, literal):
     """Independent byte-wrap oracle: native-width Python ints mod 256, never plusWord8# itself."""
-    return (int(value) + int(literal)) % 256
+    return _apply("plusWord8#", value, literal)
 
 
 def _fixture(test, case):
@@ -110,8 +143,11 @@ def _fixture(test, case):
     text = source.decode("utf-8")
     test.assertEqual(text.count("{-# NOINLINE " + case.worker + " #-}"), 1)
     test.assertIn(f"{case.worker} :: Word8# -> Word8#", text)
-    test.assertIn(f"{case.worker} x = {case.primitive} x {case.literal}#Word8", text)
-    test.assertIn("import GHC.Exts (Word8#, plusWord8#)", text)
+    if case.literal_first:
+        test.assertIn(f"{case.worker} x = {case.primitive} {case.literal}#Word8 x", text)
+    else:
+        test.assertIn(f"{case.worker} x = {case.primitive} x {case.literal}#Word8", text)
+    test.assertIn(f"import GHC.Exts (Word8#, {case.primitive})", text)
     match = re.search(r"inputs\s*=\s*(\[[^\]]+\])", text)
     test.assertIsNotNone(match, "original static edge input pool changed")
     probes = tuple(ast.literal_eval(match.group(1)))
@@ -128,19 +164,21 @@ def _check_output(test, case, probes, data):
     for index, (row, probe) in enumerate(zip(rows[:-1], probes)):
         if re.fullmatch(rb"(?:0|[1-9][0-9]*)", row) is None:
             raise ValueError("not a canonical ordinal observation")
-        test.assertEqual(int(row), _add(probe, case.literal), f"sized-word literal bits {index}")
+        test.assertEqual(int(row), _apply_case(case, probe), f"sized-word literal bits {index}")
     return rows[:-1]
 
 
 def _expected_code(case):
     def op(opcode, **fields):
         return {"op": opcode, **fields}
-    return [op("label", name="entry", initialized=[0, 1]),
-            op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("laload"), op("lstore", slot=2),
-            op("lload", slot=2), op("ldc_long", value=str(case.literal)), op("ladd"),
+    loads = ([op("lload", slot=2), op("ldc_long", value=str(case.literal))] if not case.literal_first
+             else [op("ldc_long", value=str(case.literal)), op("lload", slot=2)])
+    return ([op("label", name="entry", initialized=[0, 1]),
+            op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("laload"), op("lstore", slot=2)]
+            + loads + [op(case.opcode),
             op("ldc_long", value="255"), op("land"), op("lstore", slot=4),
             op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("lload", slot=4),
-            op("lastore"), op("ldc_int", value=2), op("ireturn")]
+            op("lastore"), op("ldc_int", value=2), op("ireturn")])
 
 
 def _physical_result(code, value, literal=1):
@@ -148,7 +186,8 @@ def _physical_result(code, value, literal=1):
 
     Executes the actual fixed instruction sequence with LONG slot semantics;
     the word lane carries the Word8# input and the result lane carries
-    (input + literal) mod 256, never a plusWord8#-against-itself oracle.
+    (input OP literal) mod 256 in source order, never a primop-against-itself
+    oracle.
     """
     labels = {row["name"]: i for i, row in enumerate(code) if row["op"] == "label"}
     if len(labels) != 1 or len(code) != 19:
@@ -204,9 +243,10 @@ def _physical_result(code, value, literal=1):
             push(kind, data)
         elif op == "lstore":
             slots[row["slot"]] = ("long", pop("long"))
-        elif op in ("ladd", "land"):
+        elif op in ("ladd", "lsub", "lmul", "land"):
             right, left = pop("long"), pop("long")
-            push("long", {"ladd": lambda: left + right, "land": lambda: left & right}[op]() & MASK64)
+            push("long", {"ladd": lambda: left + right, "lsub": lambda: left - right,
+                          "lmul": lambda: left * right, "land": lambda: left & right}[op]() & MASK64)
         elif op == "lastore":
             output = pop("long")
             if pop("int") != 0 or pop("ref") != "words":
@@ -286,7 +326,7 @@ def _check_receipt(test, case, jar, source):
         test.assertEqual(set(rhs["body"]), {"e", "op", "args", "result_reps"})
         test.assertEqual(rhs["body"]["e"], "op")
         test.assertNotIn("dead_end", rhs)
-        test.assertEqual(len(rhs["args"]), 1, "plus-literal worker must have exactly one formal")
+        test.assertEqual(len(rhs["args"]), 1, f"{case.primitive}-literal worker must have exactly one formal")
         formal = rhs["args"][0]
         test.assertEqual(set(formal), {"id", "reps"}, "formal must not carry export metadata")
         test.assertTrue(common._local(formal["id"]), "formal identity must be a local")
@@ -295,10 +335,10 @@ def _check_receipt(test, case, jar, source):
         test.assertTrue(common._same(rhs["type_reps"], [case.result_rep]))
         test.assertTrue(common._same(rhs["body"]["result_reps"], [case.result_rep]))
         test.assertTrue(common._same(rhs["body"]["op"], {"k": "primop", "name": case.primitive}))
-        test.assertTrue(common._same(rhs["body"]["args"],
-                                     [{"var": formal["id"]},
-                                      {"lit": {"l": "number", "type": case.formal_rep,
-                                               "value": str(case.literal)}}]))
+        literal_node = {"lit": {"l": "number", "type": case.formal_rep, "value": str(case.literal)}}
+        expected_args = ([{"var": formal["id"]}, literal_node] if not case.literal_first
+                         else [literal_node, {"var": formal["id"]}])
+        test.assertTrue(common._same(rhs["body"]["args"], expected_args))
         test.assertEqual(rhs["free"], [])
         test.assertEqual(rhs["update"], "reentrant")
         test.assertIn(rhs["ccs"], ("current", "dont-care"))
@@ -390,6 +430,15 @@ class NativeSizedWordArithmeticLiteralPipeline(unittest.TestCase):
     def test_plus_word8_literal(self):
         _bound_driver(CASES[0])(self)
 
+    def test_sub_word8_literal(self):
+        _bound_driver(CASES[1])(self)
+
+    def test_sub_word8_literal_rev(self):
+        _bound_driver(CASES[2])(self)
+
+    def test_times_word8_literal(self):
+        _bound_driver(CASES[3])(self)
+
 
 class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
     source = b"synthetic receipt source; never native evidence\n"
@@ -404,10 +453,12 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
         rhs = raw["rhs"]
         rhs.update(update="reentrant", ccs="dont-care", free=[],
                    args=[{"id": formal, "reps": [case.formal_rep]}], type_reps=[case.result_rep])
+        literal_arg = {"lit": {"l": "number", "type": case.formal_rep,
+                                     "value": str(case.literal)}}
+        body_args = ([{"var": copy.deepcopy(formal)}, literal_arg] if not case.literal_first
+                     else [literal_arg, {"var": copy.deepcopy(formal)}])
         rhs["body"] = {"e": "op", "op": {"k": "primop", "name": case.primitive},
-                       "args": [{"var": copy.deepcopy(formal)},
-                                {"lit": {"l": "number", "type": case.formal_rep,
-                                         "value": str(case.literal)}}],
+                       "args": body_args,
                        "result_reps": [case.result_rep]}
         # Route the synthetic recorded entry to the selected worker so the
         # shared full-identity reachability helper has a positive control.
@@ -462,7 +513,7 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
                 _, source, probes = _fixture(self, case)
                 self.assertEqual(len(probes), case.observation_count)
                 self.assertEqual(_sha(source), case.source_sha256)
-                data = b"".join(f"{_add(n, case.literal)}\n".encode() for n in probes)
+                data = b"".join(f"{_apply_case(case, n)}\n".encode() for n in probes)
                 self.assertEqual(len(_check_output(self, case, probes, data)), case.observation_count)
                 for head in (b"+1", b"01", b"-1", b"1.0", b"256"):
                     with self.subTest(head=head), self.assertRaises((AssertionError, ValueError)):
@@ -485,6 +536,16 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
         self.assertEqual(_add(255, case.literal), 0)
         self.assertEqual(_add(256, case.literal), _add(0, case.literal))
         self.assertEqual(_add(0, case.literal), 1)
+        # Sub/times wrap edges in both operand orders: 0-1 and 0-255 borrow,
+        # 255*255 and 16*16 multiply wraps, 0*255 stays zero.
+        sub, rev, times = CASES[1], CASES[2], CASES[3]
+        self.assertEqual([_apply_case(sub, n) for n in (0, 1, 255)], [255, 0, 254])
+        self.assertEqual([_apply_case(rev, n) for n in (0, 1, 255)], [1, 0, 2])
+        self.assertEqual([_apply_case(times, n) for n in (0, 1, 255, 16)],
+                         [0, 3, 253, 48])
+        self.assertEqual(_apply_case(times, 255), (255 * 3) % 256)
+        self.assertEqual(_apply_case(sub, 256), _apply_case(sub, 0))
+        self.assertEqual(_apply_case(times, 256), _apply_case(times, 0))
 
     def test_exact_op_physical_model_against_oracle(self):
         for case in CASES:
@@ -494,16 +555,21 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
                 self.assertEqual(len(code), case.expected_len)
                 self.assertEqual([(i, row["name"], row["initialized"]) for i, row in enumerate(code) if row["op"] == "label"],
                                  [(0, "entry", [0, 1])])
-                self.assertEqual(code[6:9], [{"op": "lload", "slot": 2},
-                                             {"op": "ldc_long", "value": str(case.literal)},
-                                             {"op": "ladd"}])
+                if case.literal_first:
+                    self.assertEqual(code[6:9], [{"op": "ldc_long", "value": str(case.literal)},
+                                                 {"op": "lload", "slot": 2},
+                                                 {"op": case.opcode}])
+                else:
+                    self.assertEqual(code[6:9], [{"op": "lload", "slot": 2},
+                                                 {"op": "ldc_long", "value": str(case.literal)},
+                                                 {"op": case.opcode}])
                 self.assertEqual(code[9:12], [{"op": "ldc_long", "value": "255"},
                                               {"op": "land"}, {"op": "lstore", "slot": 4}])
                 values = tuple(probes) + (0, 1, 127, 128, 254, 255, 256, 0xFFFF)
                 for value in values:
                     actual, peak = _physical_result(code, value, case.literal)
-                    self.assertEqual(actual, _add(value & 0xFF, case.literal)
-                                     if value > 255 else _add(value, case.literal), hex(value))
+                    narrowed = value & 0xFF if value > 255 else value
+                    self.assertEqual(actual, _apply_case(case, narrowed), hex(value))
                     self.assertEqual(peak, 4)
                 self.assertEqual(_stack_peak_words(code, case), 4)
 
@@ -520,7 +586,7 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
         self.assertEqual(actual, 5)
         for index, key, value in ((0, "initialized", [0, 1, 2]), (1, "slot", 0),
                                  (3, "value", 1), (4, "op", "ladd"), (5, "slot", 8),
-                                 (6, "slot", 8), (7, "op", "ldc_int"), (8, "op", "lsub"),
+                                 (6, "slot", 8), (7, "op", "ldc_int"), (8, "op", "ldiv"),
                                  (9, "op", "ldc_int"), (10, "op", "laload"), (11, "slot", 8),
                                  (15, "slot", 8), (16, "op", "laload"), (14, "value", 1)):
             mutant = _expected_code(case)
@@ -566,11 +632,13 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
                         _check_receipt(self, case, self._archive(case, plan_change=change), self.source)
 
     def test_rehashed_full_identity_shape_and_adjacent_op_refusals(self):
-        adjacent = ("subWord8#", "timesWord8#", "plusWord8", "plusWord#", "+#", "-#",
+        adjacent = ("subWord8#", "timesWord8#", "plusWord8#", "plusWord8", "plusWord#", "+#", "-#",
                     "ltWord8#", "eqWord8#", "word2Int#", "int2Word#", "narrow8Word#",
                     "wordToWord8#", "notWord8#", "and#")
         for case in CASES:
             with self.subTest(case=case.label):
+                # The case's own primop is admitted; every other name must refuse.
+                refused_ops = tuple(name for name in adjacent if name != case.primitive)
                 def rhs(doc):
                     return doc["bindings"][0]["binds"][0]["rhs"]
                 changes = [lambda d: rhs(d)["args"][0].update(reps=["int"]),
@@ -584,13 +652,14 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
                            lambda d: rhs(d).update(ccs="caf"),
                            lambda d: rhs(d).update(free=[rhs(d)["args"][0]["id"]]),
                            lambda d: rhs(d)["body"].update(context={}),
-                           lambda d: rhs(d)["body"]["args"][0]["var"].update(ord=1),
+                           lambda d: [a["var"].update(ord=1)
+                                      for a in rhs(d)["body"]["args"] if "var" in a],
                            lambda d: rhs(d)["body"]["args"][1].update(
                                lit={"l": "number", "type": "word8", "value": "256"}),
                            lambda d: d["bindings"][0]["binds"][0]["binder"].update(reps=["word"]),
                            lambda d: d["bindings"][0]["binds"][0]["binder"].pop("exported"),
                            lambda d: d.update(version="2.1"), lambda d: d["module"].update(name="Other")]
-                for name in adjacent:
+                for name in refused_ops:
                     changes.append(lambda d, name=name: rhs(d)["body"]["op"].update(name=name))
                 for change in changes:
                     with self.subTest(change=change), self.assertRaises((AssertionError, ValueError)):
@@ -602,7 +671,7 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
                 def append_duplicate(doc, string):
                     entry = copy.deepcopy(doc["bindings"][0]["binds"][0])
                     entry["binder"]["id"]["ord"] = 9
-                    entry["rhs"]["body"]["op"]["name"] = "subWord8#"
+                    entry["rhs"]["body"]["op"]["name"] = "plusWord#"
                     if string:
                         doc["bindings"].append({"kind": "string", "binder": entry["binder"], "bytes": "00"})
                     else:
