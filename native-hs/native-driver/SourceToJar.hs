@@ -587,19 +587,24 @@ preflightWith usage req =
 -- pre-existing directory is never reused and never removed; exhausted
 -- candidates refuse loudly.
 freshStageDir :: FilePath -> IO (Either String FilePath)
-freshStageDir base = go candidates
+freshStageDir outputPath = do
+  parentResult <- try (canonicalizePath (takeDirectory outputPath)) :: IO (Either IOException FilePath)
+  case parentResult of
+    Left err -> return (Left ("cannot canonicalize staging parent for " ++ outputPath ++ ": " ++ show err))
+    Right parent -> go (parent </> takeFileName outputPath)
   where
-    candidates :: [FilePath]
-    candidates = (base ++ ".stage") : [base ++ ".stage-" ++ pad n | n <- ([0 .. 99] :: [Int])]
-    go :: [FilePath] -> IO (Either String FilePath)
-    go [] = return (Left ("no fresh staging directory beside " ++ base ++ "; refusing"))
-    go (dir : rest) = do
-      created <- try (createDirectory dir) :: IO (Either IOException ())
-      case created of
-        Left err
-          | isAlreadyExistsError err -> go rest
-          | otherwise -> return (Left ("cannot create fresh staging directory " ++ dir ++ ": " ++ show err))
-        Right () -> verifyOwnedDir dir
+    go :: FilePath -> IO (Either String FilePath)
+    go base = search candidates
+      where
+        candidates = (base ++ ".stage") : [base ++ ".stage-" ++ pad n | n <- ([0 .. 99] :: [Int])]
+        search [] = return (Left ("no fresh staging directory beside " ++ base ++ "; refusing"))
+        search (dir : rest) = do
+          created <- try (createDirectory dir) :: IO (Either IOException ())
+          case created of
+            Left err
+              | isAlreadyExistsError err -> search rest
+              | otherwise -> return (Left ("cannot create fresh staging directory " ++ dir ++ ": " ++ show err))
+            Right () -> verifyOwnedDir dir
     pad :: Int -> String
     pad n
       | n < 10 = '0' : show n
