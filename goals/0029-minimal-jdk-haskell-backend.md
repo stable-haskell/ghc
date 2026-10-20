@@ -4072,6 +4072,43 @@ diagnoses, do not claim solved; actual timings should localize
 the next blocker. Preserve full207 and refusals; do not alter
 validation acceptance.
 
+Actual 40079 install FIRST: FAILED before any validation or
+frontend. Scope
+`E=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-instrumented-installed-hello-first-20261020-54movgfy`:
+`make install-native-cli test-x` says the passed D binary is not
+executable (.198655s, exit 2, no resource stop), but the actual D
+exact `3f9236ed` binary is mode 0755 / X_OK true, unchanged.
+Concrete Root composition bug: E `build.sb` copied the accepted N
+acceptance-only profile, omitting 3 process-exec allowances
+present in the accepted P install profile -- the exact D source
+binary, the exact new prefix `bin/...new`, and the exact new
+tools supervisor. N intentionally did not reinstall, so the N
+profile is wrong for install. Fix: restore the accepted P
+`build.sb` with root/D-path rebase, no invented wider
+permission. Failed E terminal
+`469afe41480774269bbfcec819463e8a17786464ad0a072e9df89150368d0f0a`,
+CLEAN FREE 11:28:17.101344Z (2 IDs / 2 groups / 2910 bindings /
+no drift / scratch / within hard); no full207 / Hello. The
+existing P install .1667s PASS carries, meaning this failing-first
+E shows omitted permissions.
+
+ONE diagnosed manual infra1MAX continuation WITHIN the SAME
+original 600 (routine BUILD default-1 explicit operational
+revision; no approval packet; old 61564 SPENT / 90b85 PENDING
+distinct): start 11:28:12.730234Z, work cut 11:36:42.730234Z,
+hard end 11:38:12.730234Z with 90 cleanup. NO fresh window,
+reset, credit, cap change, auto, or further retry. New owned
+controller root preserves frozen E and charges ALL E + new
+physical 32MiB; uses SAME 381 test / resources207 / `3f9236ed`
+binary / current Make and the EXACT P installation-profile
+restoration. Fresh admission after delta static review; then
+install, then full207 explicit timed Hello, copied JAR twice;
+optional plain/changed cases only if time remains. All other
+caps unchanged: CPU60 / tree 4GiB / 24 proc / 4 cores / query5+1 /
+noout120 / one heavy. Root prepares, freezes, reviews, runs.
+Retain old E raw failure and all bindings. If the timer expires,
+do NOT make another window.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
