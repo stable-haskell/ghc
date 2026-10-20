@@ -6032,3 +6032,40 @@ validated boot assets, new owned prefix, fresh dynamic
 admission, one heavy, no rebuild — a genuine changed
 product path, not an old-scope replay. Full criteria
 preserved; no UX claim until plain no-flags passes.
+
+## Manual-1 signal window + installed-route helper (277; SOURCE RECORD)
+
+Signal-profile repair window R (Root41697 exit1):
+CLOSED/FREE 18:48:54.328008Z, 1235 bindings, no drift,
+scratch clean. Reused exact D binary; the
+signal(target-children)-only profile fix succeeded:
+machinery3 PASS 13.77s including 20-cycle cleanup —
+cancellation machinery resolved. live7 RED 17.83s:
+/bin/echo lacked exec permission; the successful shell
+supervisor injects a 48B `tool-terminal si_code
+si_status 1 0` stderr record into the exact capture.
+No test filter or expectation changes. Manual1 MAX
+SPENT; no further retry. FP is read-only diagnosing the
+`supervisor.c` status diagnostic and tool grants — no
+product decision yet. SUP `e403` unconditional
+normal-exit output needs a bounded real fix before
+fresh Hello (semantic stderr pollution); supervisor
+unchanged meanwhile. Live-capture qualification still
+FAIL; no full runtime claim.
+
+Flat installed-route helper intaken (`2ccd91d1`,
+in-tree `805874db9`, Chr author, blob-identical):
+`test_native_fp_negate_pipeline.py` runs the admitted
+installed CLI direct (canonical leased binary, pinned
+GHC priority, native-magic/exec checks) while GHC and
+all other tools keep the caller profile wrapper;
+per-stage policies are product-generated, so the old
+whole-CLI outer sandbox is dropped as stale
+double-sandbox. Five mocked controls (pinned GHC,
+missing lease, lookalike, script refusal), no actual
+children. UNRUN.
+
+Next useful product task: the exact supervisor delta
+once the FP finding lands. CLI 179-build PASS stands;
+install600 first normal runs after this intake; old
+G600 never replayed.
