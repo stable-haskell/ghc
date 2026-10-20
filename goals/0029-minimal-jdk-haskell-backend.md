@@ -3488,6 +3488,36 @@ overridden. Next functional milestone after this scope: the installed
 current binary plus fresh Hello, then explicit-validation/full-corpus
 qualification in its own scope.
 
+Scope revision (diagnosed infrastructure repair, SAME original window;
+committed BEFORE Root re-GOs): actual 84968 admitted
+09:34:23.789101Z with absolute hard end 09:44:23.789101Z and work cut
+09:42:53.789101Z -- the SAME original absolute 600 s window
+including the 90 s cleanup, no reset, extension, new 600, or old-scope
+credit; waiting and preparation count against it. Observed: install
+of the native CLI PASSED in 0.166729 s with the exact `df2d704e`
+binary binding; the selected acceptance case then SKIPPED BEFORE any
+compiler/Java child because the guard `sanitize_env` strips all three
+caller-bound vars (`GHC_JVM_NATIVE_PLAN_LEASED`,
+`GHC_JVM_DEMO_CMD`, `GHC_JVM_TEST_COMPILER_PROFILE`) -- the guard
+correctly refused, so no Hello is claimed. CLEAN/FREE terminal
+09:34:31.165238Z (`32db3359…`), 2923 bindings, no drift/survivor;
+physical 6338067/32MiB; proof
+`CLIcoord/current-install-84968-skip-verification.json`. Original P
+and all captures immutable. Root diagnosis with the actual sanitizer
+plus pure controls: all 3 vars removed; the fix keeps the exact 3
+caller-bound values AFTER sanitization only (lease 1 plus the exact
+installed command/profile equal to the bound plan) while auth/unknown
+vars stay removed, with no global sanitizer change. The passed
+installation is reused read-only: no reinstall, rebuild, or Java
+broadsuite. Adopted: default manual INFRA 0 -> 1 ONLY, project
+default hardcap 1, routine diagnosed repair under BUILD -- no new
+approval packet and no operator question. All prior failures and
+captures carried within the same aggregate 32MiB across both phases;
+same CPU60 / tree 4GiB / 24 proc / 4 cores / no-out 120 / query 5+1;
+fresh dynamic admission at Root GO. Old 90b85 frozen-b8 manual 2
+remains separately PENDING/NO-GO and is not conflated with this
+scope.
+
 ### Trial corrections and bindings (committed BEFORE Root runs it)
 
 Supervisor: the 99041 build produced ONLY the Haskell compiler, so
@@ -3622,12 +3652,17 @@ admitted-controller `native-double-add-literal-pipeline-check`
 + route (8 legs) + E2E (4 fixture + 1 pipeline) checks;
 fixture/first-capture/native/JAR pending.
 
-## Proposed: Float/Double multiply-literal families (one slice per retained author)
+## Reserved: Float/Double multiply-literal families (one slice per retained author)
 
-Routine existing-goal proposal, NOT a dispatch (Root dispatches; Muse
-spawns nothing): two disjoint additive source families mirroring the
-integrated add-literal envelope file-for-file, with `OFMul`/`ODMul`
-in place of `OFAdd`/`ODAdd` and no other vocabulary change.
+Routine existing-goal reservation; Root dispatches the retained SDK
+authors NOW on `45df1ca1c` (Muse spawns no child writers): two
+disjoint additive source families mirroring the integrated
+add-literal envelope file-for-file, with `OFMul`/`ODMul` in place of
+`OFAdd`/`ODAdd` and no other vocabulary change. Each author owns
+ONLY its new family/check/route/fixture/E2E paths below, no shared
+edits; Muse owns the shared `PlanRoute`/Make/USAGE integration
+later. Legacy v1.4 multiply refusals unchanged; no new op/gate/ABI.
+Current `0f64`/P/b226 snapshot untouched.
 
 - FP author (retained v112_java_check_fixes): `timesFloat#` with ONE
   canonical 8-hex raw-bits literal, either operand position.
