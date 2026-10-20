@@ -199,7 +199,7 @@ def validate_path(path: str | None) -> int:
         return refuse(f"--validate must name a record file (got {path!r})")
     try:
         with open(path, "rb") as handle:
-            raw = handle.read()
+            raw = handle.read(MAX_RECORD_BYTES + 1)
     except OSError as exc:
         return refuse(f"cannot read {path!r}: {exc}")
     problem = check_record_bytes(raw)
@@ -226,7 +226,7 @@ def parse_argv(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--roots",
         nargs="*",
-        default=[],
+        default=None,
         metavar="R",
         help="1..64 top-level /nix/store/ seed roots",
     )
@@ -244,6 +244,21 @@ def main(argv: list[str] | None = None) -> int:
     """Emit the record, or validate one file; returns the exit status."""
     args = parse_argv(argv)
     if args.validate is not None:
+        offenders = []
+        if args.frontend is not None:
+            offenders.append("--frontend")
+        if args.frontend_sha is not None:
+            offenders.append("--frontend-sha")
+        if args.roots is not None:
+            offenders.append("--roots")
+        if args.out is not None:
+            offenders.append("--out")
+        if offenders:
+            return refuse(
+                "--validate takes no other flags (got "
+                + " ".join(offenders)
+                + " with --validate)"
+            )
         return validate_path(args.validate)
     if not args.frontend or "\0" in args.frontend:
         return refuse("--frontend must name the installed frontend binary")
@@ -265,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{args.frontend_sha!r} does not match the SHA-256 of "
             f"--frontend {args.frontend!r} (got {actual_sha})"
         )
-    roots: list[str] = list(args.roots)
+    roots: list[str] = list(args.roots or [])
     if not roots:
         return refuse("at least one seed root is required (want 1..64)")
     if len(roots) > MAX_ROOTS:

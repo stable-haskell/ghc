@@ -386,6 +386,36 @@ class FrontendProducerRecordTests(unittest.TestCase):
         path = self.write_record("nul.txt", data)
         self.assert_refuses(self.run_validate(path), "nul")
 
+    def test_validate_refuse_oversize_record_bounded(self) -> None:
+        """An oversize well-formed record refuses on the total bound."""
+        prefix = self.record_bytes(self.frontend_sha, [ROOT_A])
+        oversize = prefix + b"x" * (65536 + 1 - len(prefix))
+        self.assertGreater(len(oversize), 65536)
+        path = self.write_record("oversize-bounded.txt", oversize)
+        self.assert_refuses(self.run_validate(path), "65536")
+
+    def test_validate_refuses_emit_flags(self) -> None:
+        """--validate with any explicit emit flag refuses (exit 2)."""
+        path = self.write_record(
+            "valid.txt", self.record_bytes(self.frontend_sha, [ROOT_A])
+        )
+        cases = [
+            ["--frontend", str(self.frontend)],
+            ["--frontend-sha", self.frontend_sha],
+            ["--roots"],
+            ["--roots", ROOT_A],
+            ["--out", str(self.out)],
+        ]
+        for extra in cases:
+            with self.subTest(extra=extra):
+                proc = subprocess.run(
+                    [sys.executable, str(SCRIPT), "--validate", str(path), *extra],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                self.assert_refuses(proc, "validate")
+
 
 if __name__ == "__main__":
     unittest.main()
