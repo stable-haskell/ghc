@@ -961,6 +961,14 @@ has its focused build target
 consumer package set; snapshot IO legs use an owned temp staging
 dir). No production caller is wired yet. GHC execution UNRUN.
 
+The read-only sandbox helper (`BootValidatorSandbox`) supplies the
+fixed deny-all-writes policy bytes and prefixes an absolute Java tool
+argv with `/usr/bin/sandbox-exec -f <profile>` (no shell, bounded
+lexical validation; caller binds profile/Java inputs and keeps the
+existing supervisor envelope). Its focused build target is
+`native-boot-validator-sandbox-check-build` (base/filepath only).
+No caller uses it yet. GHC execution UNRUN.
+
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter
