@@ -69,6 +69,7 @@ resources = DiscoveredResources
   , pendingChecks = []
   , toolRuntimeRoots = []
   , toolRuntimeSeeds = []
+  , frontendProducerSeeds = []
   }
 
 check :: String -> Bool -> IO Int

@@ -117,6 +117,7 @@ fakeResources root toolDirs docFiles = do
         , frontendToolsRecord = root </> "frontend-tools-path.txt"
         , toolRuntimeRootsRecord = root </> "tool-runtime-read-roots.txt"
         , toolRuntimeSeedsRecord = root </> "tool-runtime-read-seeds.txt"
+        , frontendProducerSeedsRecord = root </> "frontend-producer-seeds.txt"
         }
   pure DiscoveredResources
     { discoveredLayout = layout
@@ -127,6 +128,7 @@ fakeResources root toolDirs docFiles = do
     , pendingChecks = []
     , toolRuntimeRoots = []
     , toolRuntimeSeeds = []
+    , frontendProducerSeeds = []
     }
 
 validInputs :: FilePath -> FilePath -> StageInputs

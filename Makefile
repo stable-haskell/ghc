@@ -166,6 +166,22 @@ native-tool-runtime-roots-check-build: ## Strict single-job build of the tool-ru
 native-tool-runtime-roots-check: native-tool-runtime-roots-check-build ## Run the tool-runtime-roots parser check (pure legs, owned binary, stdin closed)
 	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/tool-runtime-roots-check" </dev/null
 
+.PHONY: native-frontend-producer-check-build
+.NOTPARALLEL: native-frontend-producer-check-build
+native-frontend-producer-check-build: ## Strict single-job build of the frontend producer seed record helper checks (same qualified argv/packages as native-tool-runtime-roots-check-build; exact -i closure frontend-producer + installed-resources + jstg-reader; base-only helper/check modules; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/frontendproducercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-producer-check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix \
+	  -inative-hs/frontend-producer -inative-hs/installed-resources -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix frontend-producer-check \
+	  native-hs/frontend-producer/FrontendProducerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/frontend-producer-check"
+
+.PHONY: native-frontend-producer-check
+native-frontend-producer-check: native-frontend-producer-check-build ## Run the frontend producer seed record helper checks (pure legs, owned binary, stdin closed)
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/frontend-producer-check" </dev/null
+
 .PHONY: ghc-testsuite-check
 ghc-testsuite-check: ## Run pinned official JVM normal/O0 cgrun003 inside the admitted controller
 	@$(PYTHON) -B scripts/ghc_testsuite_run.py --work-root "$$GHC_JVM_TEST_WORK_ROOT" \
@@ -487,6 +503,18 @@ prepare-demo-tools: ## Record the declared frontend tool PATH (NIX_CC) into the 
 	CLANG_LINE=$$("$$NIX_CC/bin/clang" --version 2>&1 | head -1); \
 	echo "$$NIX_CC/bin" > "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"; \
 	echo "prepare-demo-tools: NIX_CC=$$NIX_CC ($$CLANG_LINE)"
+.PHONY: prepare-demo-producer-seeds
+prepare-demo-producer-seeds: frontend ## Emit the SHA-bound frontend producer seed record into the demo snapshot inputs (offline derivation from the Nix-built frontend and accepted hash-bound oracle provenance; refuses on missing/invalid/stale inputs).
+	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo-producer-seeds: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend (explicit setup when missing: make frontend)" >&2; exit 2; fi
+	@if [ ! -f "artifacts/native-ghc/manifest.json" ]; then echo "prepare-demo-producer-seeds: missing accepted oracle provenance artifacts/native-ghc/manifest.json" >&2; exit 2; fi
+	@if [ ! -d "$(BUILD_ROOT)/demo-bootlib" ]; then echo "prepare-demo-producer-seeds: no snapshot; run make prepare-demo-stage first" >&2; exit 2; fi
+	@if [ ! -L "$(BUILD_ROOT)/frontend" ]; then echo "prepare-demo-producer-seeds: $(BUILD_ROOT)/frontend is not a Nix store symlink (rebuild with make frontend)" >&2; exit 2; fi
+	@set -eu; \
+	"$(PYTHON)" scripts/emit_frontend_producer_seeds.py \
+	  --frontend-bin "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" \
+	  --frontend-out "$$(readlink "$(BUILD_ROOT)/frontend")" \
+	  --manifest artifacts/native-ghc/manifest.json \
+	  --out "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt"
 prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuild; caller records reuse bindings)
 	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend (explicit setup when missing: make frontend)" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-demo: missing jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
@@ -597,6 +625,8 @@ install-demo: validator-build-fast ## Install jvm-unknown-java25-ghc to PREFIX=<
 	cp "$(BUILD_ROOT)/demo-bootlib/jdk-home.txt" "$$P/libexec/ghc-jvm/jdk-home.txt"; \
 	if [ ! -f "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt" ]; then echo "install-demo: no frontend-tools record; run prepare-demo-tools" >&2; exit 2; fi; \
 	cp "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt" "$$P/libexec/ghc-jvm/frontend-tools-path.txt"; \
+	if [ ! -f "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt" ]; then echo "install-demo: no frontend-producer-seeds record; run make prepare-demo-producer-seeds" >&2; exit 2; fi; \
+	cp "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt" "$$P/libexec/ghc-jvm/frontend-producer-seeds.txt"; \
 	rm -rf "$$P/libexec/ghc-jvm/frontend"; cp -R "$(BUILD_ROOT)/frontend" "$$P/libexec/ghc-jvm/frontend"; \
 	mkdir -p "$$P/libexec/ghc-jvm/jvm" "$$P/libexec/ghc-jvm/deps"; \
 	cp "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-validator.jar" "$$P/libexec/ghc-jvm/jvm/"; \
@@ -3109,6 +3139,7 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	if [ ! -f "$$L/jdk-home.txt" ]; then echo "install-tool-runtime-roots: no jdk-home.txt ($$P is not a validated install)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/frontend-tools-path.txt" ]; then echo "install-tool-runtime-roots: no frontend-tools record ($$P is not a validated install)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/sha256sum-path.txt" ]; then echo "install-tool-runtime-roots: no sha256sum record ($$P is not a validated install)" >&2; exit 2; fi; \
+	if [ ! -f "$$L/frontend-producer-seeds.txt" ]; then echo "install-tool-runtime-roots: no frontend-producer-seeds record ($$P is not a validated install; run make prepare-demo-producer-seeds before install-demo)" >&2; exit 2; fi; \
 	if [ -z "$${TOOL_RUNTIME_NIX:-}" ]; then \
 	  NIX_RAW=$$(command -v nix 2>/dev/null || true); \
 	  if [ -z "$$NIX_RAW" ]; then echo "install-tool-runtime-roots: nix is not on PATH (dev shell must provide pkgs.nix)" >&2; exit 2; fi; \
@@ -3153,6 +3184,26 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	SEED_ROOTS=$$(printf '%s\n' $$SEED_ROOTS | LC_ALL=C sort -u | tr '\n' ' '); \
 	set -- $$SEED_ROOTS; nseedroots=$$#; \
 	if [ "$$nseedroots" -eq 0 ] || [ "$$nseedroots" -gt 1024 ]; then echo "install-tool-runtime-roots: seed root count out of bounds: $$nseedroots" >&2; exit 2; fi; \
+	FE_EXE="$$P/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend"; \
+	if [ ! -x "$$FE_EXE" ]; then echo "install-tool-runtime-roots: installed frontend is not executable: $$FE_EXE" >&2; exit 2; fi; \
+	PROD_LINE1=$$(sed -n '1p' "$$L/frontend-producer-seeds.txt"); \
+	case "$$PROD_LINE1" in "frontend "*) ;; *) echo "install-tool-runtime-roots: frontend producer record has no frontend SHA line" >&2; exit 2;; esac; \
+	PROD_SHA=$$(printf '%s' "$$PROD_LINE1" | sed 's/^frontend //'); \
+	case "$$PROD_SHA" in *[!0-9a-f]*|"") echo "install-tool-runtime-roots: frontend producer record SHA is not lowercase hex" >&2; exit 2;; esac; \
+	if [ "$$(printf '%s' "$$PROD_SHA" | wc -c | tr -d ' ')" -ne 64 ]; then echo "install-tool-runtime-roots: frontend producer record SHA is not 64 digits" >&2; exit 2; fi; \
+	FE_SHA=$$("$$SHA_BIN" "$$FE_EXE" | cut -d' ' -f1); \
+	if [ "$$FE_SHA" != "$$PROD_SHA" ]; then echo "install-tool-runtime-roots: frontend producer record is stale (installed frontend mismatch)" >&2; exit 2; fi; \
+	PROD_NLINES=$$(wc -l < "$$L/frontend-producer-seeds.txt" | tr -d ' '); \
+	if [ "$$PROD_NLINES" -lt 2 ] || [ "$$PROD_NLINES" -gt 65 ]; then echo "install-tool-runtime-roots: frontend producer record line count out of bounds: $$PROD_NLINES" >&2; exit 2; fi; \
+	PROD_SEEDS=$$(sed -n '2,$$p' "$$L/frontend-producer-seeds.txt"); \
+	for r in $$PROD_SEEDS; do \
+	  case "$$r" in /nix/store/?*) ;; *) echo "install-tool-runtime-roots: producer seed is not a store path: $$r" >&2; exit 2;; esac; \
+	  case "$$r" in /nix/store/*/*) echo "install-tool-runtime-roots: producer seed is not a top-level root: $$r" >&2; exit 2;; esac; \
+	done; \
+	SEED_ROOTS="$$SEED_ROOTS $$PROD_SEEDS"; \
+	SEED_ROOTS=$$(printf '%s\n' $$SEED_ROOTS | LC_ALL=C sort -u | tr '\n' ' '); \
+	set -- $$SEED_ROOTS; nseedroots=$$#; \
+	if [ "$$nseedroots" -eq 0 ] || [ "$$nseedroots" -gt 1024 ]; then echo "install-tool-runtime-roots: seed root count out of bounds after producer seeds: $$nseedroots" >&2; exit 2; fi; \
 	if "$$NIX_BIN" --store 'local?read-only=true' --extra-experimental-features 'nix-command read-only-local-store' path-info --recursive --offline $$SEED_ROOTS > "$$L/tool-runtime-read-roots.txt.raw"; then \
 	  :; \
 	else \

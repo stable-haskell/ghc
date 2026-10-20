@@ -160,6 +160,30 @@ pragma, where the refusal names the module.
 | 2 | usage error or refused flag |
 | 3 | a module failed to serialize or produced no document |
 
+### Frontend producer seed record
+
+The Nix-built frontend bakes the oracle store path into the binary, so
+the stage sandbox must be allowed to read the oracle tree even though
+the install only copies the frontend. `make prepare-demo-producer-seeds`
+emits `demo-bootlib/frontend-producer-seeds.txt` (offline; refuses on
+missing/invalid/stale provenance): line 1 is
+`frontend <64 lowercase hex>` naming the built frontend binary, and the
+remaining 1..64 lines are top-level `/nix/store/` roots (currently the
+Nix-built frontend output root plus the oracle root from the accepted
+hash-bound `artifacts/native-ghc/manifest.json`). `install-demo` carries
+the record into `$prefix/libexec/ghc-jvm/`; `install-tool-runtime-roots`
+refuses a missing record, re-hashes the installed frontend against the
+bound SHA (stale refuses), and appends the roots to the read-only
+offline `nix path-info --recursive` query before publishing. Discovery
+binds the record (SHA must equal the accepted index frontend hash) and
+requires its seeds in the recorded query seeds and closure roots; the
+stage grant then covers the oracle tree through the expanded closure
+with no new executable, write, PATH, or network grant.
+
+```sh
+make frontend prepare-demo-stage prepare-demo-producer-seeds
+```
+
 ## Goal 0005 tooling
 
 These tools read JSTG v2 documents and never run the compiler.

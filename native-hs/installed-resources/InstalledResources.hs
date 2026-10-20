@@ -20,6 +20,7 @@ module InstalledResources
   , BootDoc (..), DigestRequest (..), DigestSnapshot (..), DigestProvider
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
   , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
+  , FrontendProducerSeeds (..), parseFrontendProducerSeeds
   , discoverInstalledResources
   , discoverInstalledResourcesAt, verifyResourceDigests, refusalExitCode
   ) where
@@ -76,7 +77,8 @@ data InstalledLayout = InstalledLayout
   , rtsClasses :: FilePath
   , nativeDir :: FilePath, licensesDir :: FilePath, validatorSchema :: FilePath
   , bootlibIndex :: FilePath, jdkRecord :: FilePath, frontendToolsRecord :: FilePath
-  , toolRuntimeRootsRecord :: FilePath, toolRuntimeSeedsRecord :: FilePath }
+  , toolRuntimeRootsRecord :: FilePath, toolRuntimeSeedsRecord :: FilePath
+  , frontendProducerSeedsRecord :: FilePath }
   deriving (Eq, Show)
 
 data JavaBinding = AmbientJava FilePath | RecordedJava FilePath | SearchPathJava
@@ -99,7 +101,8 @@ data DiscoveredResources = DiscoveredResources
   { discoveredLayout :: InstalledLayout, discoveredJava :: JavaBinding
   , frontendToolsDirs :: [FilePath], bootDocs :: [BootDoc]
   , digestRequests :: [DigestRequest], pendingChecks :: [String]
-  , toolRuntimeRoots :: [FilePath], toolRuntimeSeeds :: [FilePath] }
+  , toolRuntimeRoots :: [FilePath], toolRuntimeSeeds :: [FilePath]
+  , frontendProducerSeeds :: [FilePath] }
   deriving (Eq, Show)
 
 -- | Pure precedence: --home, GHC_JVM_HOME, then executable prefix.
@@ -138,6 +141,7 @@ installLayout home =
        (share </> "bootlib.index.json") (lib </> "jdk-home.txt")
        (lib </> "frontend-tools-path.txt")
        (lib </> "tool-runtime-read-roots.txt") (lib </> "tool-runtime-read-seeds.txt")
+       (lib </> "frontend-producer-seeds.txt")
 
 -- | Pure parser of the existing schema-1 index. Relative docs are relative
 -- to the index directory; absolute docs and symlinks remain accepted, as
@@ -253,6 +257,52 @@ parseToolRuntimeRoots record raw = do
 seedRootsCoveredBy :: [FilePath] -> [FilePath] -> Bool
 seedRootsCoveredBy seeds roots = all (`elem` roots) seeds
 
+-- | CONTRACT (v1): frontend SHA-bound finite producer runtime seed record.
+--
+-- A permission denial on the oracle's @lib/settings@ inside the stage
+-- sandbox (the frontend binary bakes the oracle store path at Nix build
+-- time) is a product sandbox scoping defect: the install query seeded
+-- only the hasher, JDK java, and frontend-tools executables, never the
+-- frontend producer's own store routes, while the granted stage profile
+-- covers only the installed frontend copy. The prepare step therefore
+-- emits @frontend-producer-seeds.txt@ binding the installed frontend
+-- binary (SHA-256) to its producer store roots (the Nix-built frontend
+-- output root plus the oracle root from accepted hash-bound build
+-- provenance); the install step carries it into the prefix; the
+-- install query includes its seeds; discovery binds the record and
+-- requires its seeds in the recorded query seeds AND roots.
+-- Grammar (strict, mirrors the v2 root entry grammar; nothing is
+-- stripped): line 1 is exactly @frontend \<64 lowercase hex\>@ naming
+-- the installed frontend binary this record was emitted for; lines 2..n
+-- are top-level @\/nix\/store\/@ roots in the exact
+-- 'parseToolRuntimeRoots' entry format. Bounds (reader-enforced): file
+-- <= 64 KiB, exactly one @frontend@ line plus 1..64 root lines, each
+-- line <= 512 bytes, no blanks, ASCII-only, canonical store names,
+-- duplicates rejected (inherited). The roots are query seeds only;
+-- PATH, allowed executables, writable roots, and network stay
+-- unchanged, and no ambient GHC, store blanket grant, binary string
+-- scan, or hardcoded product path is ever consulted. A missing,
+-- invalid, or stale record (SHA mismatch against the accepted index
+-- frontend hash) refuses fail-closed here; the binary itself stays
+-- digest-bound through the existing @"frontend"@ request.
+data FrontendProducerSeeds = FrontendProducerSeeds
+  { producerFrontendSha256 :: String, producerSeedRoots :: [FilePath] }
+  deriving (Eq, Show)
+
+parseFrontendProducerSeeds :: FilePath -> String -> Either ResourceRefusal FrontendProducerSeeds
+parseFrontendProducerSeeds record raw = do
+  unlessE (length raw <= 65536) MalformedResource record "frontend producer record exceeds 64 KiB"
+  unlessE (not (null raw)) MalformedResource record "frontend producer record is empty"
+  case lines raw of
+    [] -> Left (ResourceRefusal MalformedResource record "frontend producer record is empty")
+    (first : rest) -> do
+      shaHex <- case stripPrefix "frontend " first of
+        Just hex | isSha hex -> pure hex
+        _ -> Left (ResourceRefusal MalformedResource record "frontend producer record first line must be 'frontend <64 lowercase hex>'")
+      roots <- parseToolRuntimeRoots record (unlines rest)
+      unlessE (not (null roots) && length roots <= 64) MalformedResource record "frontend producer record lists an out-of-bounds seed root count (want 1..64)"
+      pure (FrontendProducerSeeds shaHex roots)
+
 -- | Environment lookup and executable discovery; no PATH tool lookup or
 -- execution. An explicit/home override never falls back to a different tree.
 discoverInstalledResources :: Maybe FilePath -> IO (Either ResourceRefusal DiscoveredResources)
@@ -283,7 +333,8 @@ discover input = do
       files = [frontendExe layout, compilerJar layout, rtsJar layout, bcprovJar layout
               , validatorJar layout
               , validatorSchema layout, bootlibIndex layout, jdkRecord layout, frontendToolsRecord layout
-              , toolRuntimeRootsRecord layout, toolRuntimeSeedsRecord layout]
+              , toolRuntimeRootsRecord layout, toolRuntimeSeedsRecord layout
+              , frontendProducerSeedsRecord layout]
   mapM_ requireFile files
   mapM_ requireDir [rtsClasses layout, nativeDir layout, licensesDir layout]
   requireExecutable (frontendExe layout)
@@ -302,6 +353,8 @@ discover input = do
   unless (seedRootsCoveredBy seeds roots)
     (refuse MalformedResource (toolRuntimeRootsRecord layout)
       "tool runtime seeds are not covered by the recorded roots")
+  producerRaw <- readRecord (frontendProducerSeedsRecord layout)
+  producer <- either throwIO pure (parseFrontendProducerSeeds (frontendProducerSeedsRecord layout) producerRaw)
   jdk <- readRecord (jdkRecord layout)
   java <- case firstNonempty (environmentJavaHome input) of
     Just p -> AmbientJava <$> javaPath (jdkRecord layout) p
@@ -309,6 +362,23 @@ discover input = do
             | otherwise -> RecordedJava <$> javaPath (jdkRecord layout) (strip jdk)
   index <- readRecord (bootlibIndex layout)
   (frontHash, docs) <- either throwIO pure (parseBootIndex (bootlibIndex layout) index)
+  -- The producer record is bound to the accepted frontend identity: a
+  -- record emitted for a different frontend binary (stale copy, swapped
+  -- install) refuses here even when its roots are individually valid.
+  -- The installed binary itself stays digest-bound through the
+  -- existing "frontend" request below.
+  unless (producerFrontendSha256 producer == frontHash)
+    (refuse MalformedResource (frontendProducerSeedsRecord layout)
+      "frontend producer record is stale: frontend SHA does not match the accepted index")
+  -- The producer seeds must have been part of the recorded install
+  -- query AND its published closure; a query run that omitted them
+  -- (or a swapped roots file that dropped them) refuses here.
+  unless (seedRootsCoveredBy (producerSeedRoots producer) seeds)
+    (refuse MalformedResource (frontendProducerSeedsRecord layout)
+      "frontend producer seeds are missing from the recorded query seeds")
+  unless (seedRootsCoveredBy (producerSeedRoots producer) roots)
+    (refuse MalformedResource (frontendProducerSeedsRecord layout)
+      "frontend producer seeds are not covered by the recorded roots")
   mapM_ (requireFile . bootPath) docs
   schema <- readRecord (validatorSchema layout)
   _ <- either throwIO pure (jsonObject (validatorSchema layout) schema)
@@ -324,7 +394,8 @@ discover input = do
         ++ [DigestRequest "metadata snapshot" p Nothing | p <-
              [jdkRecord layout, frontendToolsRecord layout, nativeDir layout </> "native.json"]]
         ++ [DigestRequest "tool runtime roots snapshot" (toolRuntimeRootsRecord layout) Nothing
-           ,DigestRequest "tool runtime seeds snapshot" (toolRuntimeSeedsRecord layout) Nothing ]
+           ,DigestRequest "tool runtime seeds snapshot" (toolRuntimeSeedsRecord layout) Nothing
+           ,DigestRequest "frontend producer seeds snapshot" (frontendProducerSeedsRecord layout) Nothing ]
         ++ [DigestRequest "bootlib doc" (bootPath d) (Just (bootSha256 d)) | d <- docs]
         ++ assets
   pure (DiscoveredResources layout java dirs docs requests
@@ -332,7 +403,7 @@ discover input = do
     , "Selected Java requires a successful exact-major-25 executable probe"
     , "Compiler/RTS jar ABI, native assets and license contents require production validation"
     , "Boot-library JSTG semantic validation/reuse receipt is not established" ]
-    roots seeds)
+    roots seeds (producerSeedRoots producer))
   where
     nonempty = maybe False (not . null)
     firstNonempty (Just "") = Nothing

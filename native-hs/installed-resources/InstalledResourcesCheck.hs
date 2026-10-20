@@ -10,12 +10,12 @@
 module Main (main) where
 
 import Control.Exception (bracket, throwIO)
-import Control.Monad (forM_)
-import Data.List (isSuffixOf)
+import Control.Monad (forM_, unless)
+import Data.List (isSuffixOf, nub, sort)
 import InstalledResources
 import System.Directory
   ( canonicalizePath, createDirectory, createDirectoryIfMissing, createDirectoryLink, createFileLink
-  , getCurrentDirectory, getPermissions, getTemporaryDirectory
+  , findExecutable, getCurrentDirectory, getPermissions, getTemporaryDirectory
   , executable, removeDirectoryRecursive, removeFile, setPermissions, withCurrentDirectory )
 import System.Environment (getArgs)
 import System.FilePath ((</>), isAbsolute, makeRelative, takeDirectory)
@@ -57,7 +57,13 @@ indexText version = "{\"schema\":1,\"profile\":{\"ghc_version\":\"" ++ version
   ++ "\",\"jstg_abi\":\"jstg-2.2-draft\",\"frontend_sha256\":\"" ++ hashA
   ++ "\"},\"docs\":[{\"path\":\"docs/library with spaces.json\",\"sha256\":\"" ++ hashB ++ "\"}]}"
 
-fixture :: FilePath -> IO DiscoveryInput
+-- The tool runtime and producer records name real /nix/store roots,
+-- which no hermetic fixture can mint: resolve the pinned dev-shell
+-- tool binaries and bind all three records to their store roots
+-- (loud failure outside the pinned environment, mirroring the
+-- installer E2E ambient-store pattern). The producer SHA binds the
+-- fixture frontend the same way the synthetic index does (hashA).
+fixture :: FilePath -> IO (DiscoveryInput, [FilePath])
 fixture home = do
   let layout = installLayout home
       lib = home </> "libexec/ghc-jvm"
@@ -78,17 +84,28 @@ fixture home = do
   writeFile (lib </> "native/native.json") "{\"schema\":1,\"assets\":[]}"
   writeFile (jdkRecord layout) (jdk ++ "\n")
   writeFile (frontendToolsRecord layout) (tools ++ "\n")
+  hasher <- maybe (throwIO (userError "fixture requires sha256sum on PATH (pinned dev shell)")) pure
+    =<< findExecutable "sha256sum"
+  greper <- maybe (throwIO (userError "fixture requires grep on PATH (pinned dev shell)")) pure
+    =<< findExecutable "grep"
+  let storeRoot p = takeDirectory (takeDirectory p)
+      roots = nub [storeRoot hasher, storeRoot greper]
+  unless (length roots == 2) (throwIO (userError "fixture requires two distinct tool store roots"))
+  _ <- need "fixture store roots" (parseToolRuntimeRoots "fixture" (unlines roots))
+  writeFile (toolRuntimeRootsRecord layout) (unlines roots)
+  writeFile (toolRuntimeSeedsRecord layout) (unlines roots)
+  writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashA ++ "\n" ++ unlines roots)
   createDirectoryIfMissing True (home </> "share/ghc-jvm/docs")
   writeFile (home </> "share/ghc-jvm/docs/library with spaces.json") "{}"
   writeFile (bootlibIndex layout) (indexText "9.14")
-  pure (DiscoveryInput Nothing Nothing Nothing (home </> "bin/jvm-unknown-java25-ghc"))
+  pure (DiscoveryInput Nothing Nothing Nothing (home </> "bin/jvm-unknown-java25-ghc"), roots)
 
 main :: IO ()
 main = do
   args <- getArgs
   bracket mint removeDirectoryRecursive $ \root -> do
     let home = root </> "install with spaces"
-    input <- fixture home
+    (input, storeRoots) <- fixture home
     resources <- discoverInstalledResourcesAt input >>= need "automatic prefix"
     let layout = discoveredLayout resources
     check "automatic existing bin prefix, paths with spaces" (installHome layout == home)
@@ -101,6 +118,38 @@ main = do
       && lookup "base" expectedProfile == Just "4.22.0.0")
     check "index-relative document path" (map bootPath (bootDocs resources)
       == [home </> "share/ghc-jvm/docs/library with spaces.json"])
+    check "producer seeds discovered" (sort (frontendProducerSeeds resources) == sort storeRoots)
+    let producerGood = "frontend " ++ hashA ++ "\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n"
+    check "producer record round-trips" (parseFrontendProducerSeeds "producer" producerGood
+      == Right (FrontendProducerSeeds hashA ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name"]))
+    expectCode "producer record empty refuses" MalformedResource (parseFrontendProducerSeeds "producer" "")
+    expectCode "producer record sha keyword refuses" MalformedResource (parseFrontendProducerSeeds "producer"
+      ("fronted " ++ hashA ++ "\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n"))
+    expectCode "producer record short sha refuses" MalformedResource (parseFrontendProducerSeeds "producer"
+      ("frontend " ++ take 63 hashA ++ "\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n"))
+    expectCode "producer record uppercase sha refuses" MalformedResource (parseFrontendProducerSeeds "producer"
+      ("frontend " ++ map (\c -> if c == 'a' then 'A' else c) hashA ++ "\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n"))
+    expectCode "producer record missing roots refuses" MalformedResource (parseFrontendProducerSeeds "producer"
+      ("frontend " ++ hashA ++ "\n"))
+    expectCode "producer record malformed root refuses" MalformedResource (parseFrontendProducerSeeds "producer"
+      ("frontend " ++ hashA ++ "\nnix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n"))
+    expectCode "producer record blank line refuses" MalformedResource (parseFrontendProducerSeeds "producer"
+      ("frontend " ++ hashA ++ "\n\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n"))
+    expectCode "producer record CR refuses" MalformedResource (parseFrontendProducerSeeds "producer"
+      ("frontend " ++ hashA ++ "\r\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n"))
+    expectCode "producer record duplicate roots refuses" MalformedResource (parseFrontendProducerSeeds "producer"
+      ("frontend " ++ hashA ++ "\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n"))
+    expectCode "producer record 65 roots refuse" MalformedResource (parseFrontendProducerSeeds "producer"
+      (unlines (("frontend " ++ hashA) : ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- [1..65]])))
+    check "producer record 64 roots pass" (parseFrontendProducerSeeds "producer"
+      (unlines (("frontend " ++ hashA) : ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- [1..64]]))
+      == Right (FrontendProducerSeeds hashA ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- [1..64]]))
+    writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashB ++ "\n" ++ unlines storeRoots)
+    expectCode "stale producer record refuses" MalformedResource =<< discoverInstalledResourcesAt input
+    writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashA ++ "\n" ++ unlines storeRoots)
+    writeFile (toolRuntimeSeedsRecord layout) (head storeRoots ++ "\n")
+    expectCode "producer seed omitted from query seeds refuses" MalformedResource =<< discoverInstalledResourcesAt input
+    writeFile (toolRuntimeSeedsRecord layout) (unlines storeRoots)
     check "explicit home wins" (selectInstallHome input {explicitHome = Just "chosen", environmentHome = Just "wrong"} == Right "chosen")
     check "environment home wins" (selectInstallHome input {environmentHome = Just "chosen"} == Right "chosen")
     check "libexec caller prefix" (selectInstallHome input {callerExecutable = home </> "libexec/ghc-jvm/cmd"} == Right home)
