@@ -3026,6 +3026,22 @@ native-int-join-pipeline-check: ## Run the original captured Int-join Haskell/na
 	  { echo "native-int-join-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_int_join_pipeline.py NativeIntJoinPipeline.test_join -v
 
+.PHONY: native-word-bit-reverse-wide-pipeline-check
+native-word-bit-reverse-wide-pipeline-check: ## Run the original wide Word bit-reverse Haskell/native/copied-JAR regression inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-word-bit-reverse-wide-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_bit_reverse_wide_pipeline.py NativeWordBitReverseWidePipeline.test_Word32 NativeWordBitReverseWidePipeline.test_Word64 -v
+
+.PHONY: native-word-bit-reverse-native-pipeline-check
+native-word-bit-reverse-native-pipeline-check: ## Run the original generic-Word bit-reverse Haskell/native/copied-JAR regression inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-word-bit-reverse-native-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_bit_reverse_native_pipeline.py NativeWordBitReverseNativePipeline.test_Word -v
+
 .PHONY: native-fp-multiply-pipeline-check
 native-fp-multiply-pipeline-check: ## Run the original Float/Double multiply Haskell/native/copied-JAR regression inside an admitted controller
 	@set -eu; \

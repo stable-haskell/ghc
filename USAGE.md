@@ -848,6 +848,29 @@ compiler does not qualify it either. Fresh capture, unsigned native
 observations, and the two JAR launches are pending; the CURRENT roster
 records the demonstrated scope.
 
+The wide Word bit-reverse slice uses two original 47-observation
+sources with direct `bitReverse32#`/`bitReverse64#` workers. Its
+focused build targets are `native-word-bit-reverse-wide-check-build`
+and `native-word-bit-reverse-wide-route-check-build`; its
+original-source acceptance target is
+`native-word-bit-reverse-wide-pipeline-check` (both the `test_Word32`
+and `test_Word64` selectors), under the same existing controller
+setup. It needs a newly built installed family; older qualified
+compilers do not qualify this slice. Fresh capture, native
+observations, and the two JAR launches are pending; the CURRENT
+roster records the demonstrated scope.
+
+The generic `Word#` bit-reverse slice is analogous: one original
+47-observation source with a direct `bitReverse#` worker over the
+full machine word. Its focused build targets are
+`native-word-bit-reverse-native-check-build` and
+`native-word-bit-reverse-native-route-check-build`; its
+original-source acceptance target is
+`native-word-bit-reverse-native-pipeline-check`, under the same
+existing controller setup. It is distinct from the wide 32/64 lanes.
+Fresh capture, native observations, and the two JAR launches are
+pending; the CURRENT roster records the demonstrated scope.
+
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter
