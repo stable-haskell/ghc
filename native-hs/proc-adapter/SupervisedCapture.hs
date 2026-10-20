@@ -116,6 +116,7 @@ module SupervisedCapture
   , CapturedOutcome (..)
   , drainJoinSecs
   , runCaptured
+  , runCapturedIn
   ) where
 
 import Capture
@@ -159,6 +160,7 @@ import Control.Exception
   )
 import Control.Monad (unless, void)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (isPrefixOf)
 import Data.Word (Word8)
 import Foreign.C.Error (Errno (..), eAGAIN)
 import Foreign.C.Types (CInt)
@@ -179,6 +181,8 @@ import ProcAdapter
   , supervisorExitError
   )
 import System.Exit (ExitCode (..))
+import System.Posix.Directory (changeWorkingDirectory)
+import System.Posix.Files (FileStatus, getFileStatus, isDirectory)
 import System.Posix.IO
   ( FdOption (NonBlockingRead)
   , closeFd
@@ -284,8 +288,8 @@ isFiniteDouble x = not (isNaN x) && not (isInfinite x)
 -- supplies @argv[0]@ itself, so the built argv's head is dropped
 -- here; the builder output still carries the full frozen argv. Any
 -- failure exits 126 (the frozen supervisor\/launch error code).
-captureChild :: FilePath -> [String] -> Fd -> Fd -> Fd -> Fd -> Fd -> Fd -> IO ()
-captureChild sup argv outR outW errR errW ctlR ctlW =
+captureChild :: Maybe FilePath -> FilePath -> [String] -> Fd -> Fd -> Fd -> Fd -> Fd -> Fd -> IO ()
+captureChild mCwd sup argv outR outW errR errW ctlR ctlW =
   catch childBody childFailed
   where
     childBody :: IO ()
@@ -299,6 +303,13 @@ captureChild sup argv outR outW errR errW ctlR ctlW =
       if outW == stdOutput then return () else closeFd outW
       if errW == stdError then return () else closeFd errW
       if ctlR == stdInput then return () else closeFd ctlR
+      -- Child-only working directory: set AFTER the fd wiring and
+      -- only in the forked child, immediately before exec. A failure
+      -- here exits 126 through the existing handler below (the
+      -- parent never changes directory and never retries).
+      case mCwd of
+        Nothing -> return ()
+        Just dir -> changeWorkingDirectory dir
       _ <- case argv of
         [] -> exitImmediately (ExitFailure supervisorExitError)
         (_ : rest) -> executeFile sup False rest Nothing
@@ -617,6 +628,35 @@ collectBox stream box = do
               else threadDelay pollSliceMicros >> go
   go
 
+-- | Validate an explicit child working directory BEFORE any pipe or
+-- fork. Pure shape failures (empty, NUL, non-absolute) and a missing
+-- or non-directory target are synchronous refusals that spawn
+-- nothing. The accepted path is used as-is: canonical, owned, and
+-- policy-readable binding is the CALLER's precondition (no
+-- canonicalization here), and the pre-fork stat honestly races a
+-- concurrent remover (a lost race fails safe at exec time, see
+-- 'captureChild').
+checkCwd :: FilePath -> IO (Either String ())
+checkCwd dir
+  | null dir =
+      return (Left "supervised-capture refused: working directory is empty")
+  | '\0' `elem` dir =
+      return (Left "supervised-capture refused: working directory contains NUL")
+  | not ("/" `isPrefixOf` dir) =
+      return
+        (Left ("supervised-capture refused: working directory is not absolute: " ++ dir))
+  | otherwise = do
+      st <- try (getFileStatus dir) :: IO (Either IOException FileStatus)
+      case st of
+        Left _ ->
+          return
+            (Left ("supervised-capture refused: working directory cannot be stated (missing?): " ++ dir))
+        Right s
+          | isDirectory s -> return (Right ())
+          | otherwise ->
+              return
+                (Left ("supervised-capture refused: working directory is not a directory: " ++ dir))
+
 -- | Bounded run: validate (pure refusal, no spawn), fork with two
 -- output pipes plus the control-stdin pipe, drain both streams from
 -- BEFORE the wait loop, enforce the adapter deadline through the
@@ -625,9 +665,23 @@ collectBox stream box = do
 -- 'Left'; genuine async cancels are re-raised so a killed caller
 -- stays killed (see 'fromAsync').
 runCaptured :: SupervisedRequest -> CaptureCaps -> IO CapturedOutcome
-runCaptured req caps = do
+runCaptured = runCapturedWith Nothing
+
+-- | Bounded run with an explicit child working directory. The
+-- directory is validated (absolute, NUL-free, existing directory)
+-- before any pipe or fork; the change itself happens ONLY in the
+-- forked child after fd wiring and before exec, so the calling
+-- process (and its threads) never change directory.
+runCapturedIn :: FilePath -> SupervisedRequest -> CaptureCaps -> IO CapturedOutcome
+runCapturedIn dir = runCapturedWith (Just dir)
+
+-- | Shared worker: 'Nothing' preserves the legacy no-chdir path
+-- exactly; 'Just' adds the pre-fork validation above and threads the
+-- directory to the forked child only.
+runCapturedWith :: Maybe FilePath -> SupervisedRequest -> CaptureCaps -> IO CapturedOutcome
+runCapturedWith mCwd req caps = do
   result <-
-    try runBody :: IO (Either SomeException CapturedOutcome)
+    try runChecked :: IO (Either SomeException CapturedOutcome)
   case result of
     Right outcome -> return outcome
     Left err ->
@@ -652,6 +706,20 @@ runCaptured req caps = do
     -- becomes a refusal value.
     fromAsync :: SomeException -> Maybe AsyncException
     fromAsync = fromException
+
+    -- | Cwd gate: 'Nothing' skips straight to the legacy body;
+    -- 'Just' validates before any pipe or fork. 'mCwd' below is the
+    -- worker's own binding, so the legacy body keeps its exact
+    -- shape and the fork site reads it from the closure.
+    runChecked :: IO CapturedOutcome
+    runChecked = case mCwd of
+      Nothing -> runBody
+      Just dir -> do
+        cwdOk <- checkCwd dir
+        case cwdOk of
+          Left why ->
+            return (CapturedOutcome (ProcRefused why) (emptyFailure why) (emptyFailure why))
+          Right () -> runBody
 
     runBody :: IO CapturedOutcome
     runBody = case checkCaps req caps of
@@ -689,7 +757,7 @@ runCaptured req caps = do
                           )
           pid <-
             forkProcess
-              (captureChild (srSupervisor req) argv outR outW errR errW ctlR ctlW)
+              (captureChild mCwd (srSupervisor req) argv outR outW errR errW ctlR ctlW)
               `onException` ( ignoreIO (closeFd outR) >> ignoreIO (closeFd outW)
                               >> ignoreIO (closeFd errR) >> ignoreIO (closeFd errW)
                               >> ignoreIO (closeFd ctlR) >> ignoreIO (closeFd ctlW)

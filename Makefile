@@ -1577,6 +1577,32 @@ native-compiler-policy-check-build: ## Strict single-job build of the per-stage 
 	  native-hs/boot-validator-sandbox/CompilerPolicyCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/compiler-policy-check"
 
+.PHONY: native-supervised-capture-check-build
+.NOTPARALLEL: native-supervised-capture-check-build
+native-supervised-capture-check-build: ## Strict single-job build of the supervised capture check (same qualified argv as native-compiler-policy-check-build with the base/unix package set only; exact -i closure proc-adapter; separate owned obj/dumps; noargs refusal legs spawn nothing)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/supervisedcapturecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/supervised-capture-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package unix \
+	  -inative-hs/proc-adapter \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix supervised-capture-check \
+	  native-hs/proc-adapter/SupervisedCaptureCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/supervised-capture-check"
+
+.PHONY: native-supervised-capture-check
+native-supervised-capture-check: native-supervised-capture-check-build ## Run the capture check refusal legs (cwd refusals included; spawns nothing), bounded
+	@timeout -k 10 120 "$(BUILD_ROOT)/native-cli/bin/supervised-capture-check"
+
+.PHONY: native-supervised-capture-check-machinery
+.NOTPARALLEL: native-supervised-capture-check-machinery
+native-supervised-capture-check-machinery: native-supervised-capture-check-build ## Run the capture check live-machinery legs (yes-child cancel/fd probes), bounded, stdin closed
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/supervised-capture-check" --live-machinery </dev/null
+
+.PHONY: native-supervised-capture-check-live
+.NOTPARALLEL: native-supervised-capture-check-live
+native-supervised-capture-check-live: native-supervised-capture-check-build supervisor-build ## Run the capture check live-supervisor legs (old positives plus new child-dir probes) with the frozen supervisor, bounded, stdin closed
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/supervised-capture-check" --live-supervisor "$(SUPERVISOR_BIN_DEFAULT)" </dev/null
+
 native-stage-policy-io-check-build: ## Strict single-job build of the per-stage policy IO staging check (same qualified argv as native-compiler-policy-check-build with the base/directory/filepath/unix package set; exact -i closure boot-validator-sandbox + installed-resources + jstg-reader; separate owned obj/dumps; staging legs use owned temp dirs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stagepolicyiocheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stage-policy-io-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \

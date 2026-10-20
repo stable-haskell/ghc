@@ -78,8 +78,10 @@ module Pipeline
   , defaultMaxJstgBytes
   , runPipeline
   , runPipelineTimed
+  , runPipelineTimedIn
   , ResourceVerifier
   , runPipelineTimedWithVerifier
+  , runPipelineTimedWithVerifierIn
   , bindTool
   ) where
 
@@ -116,7 +118,7 @@ import ProcAdapter
 import qualified ResourceAdmission
 import PipelineTiming (Phase (..), Timing, noTiming, withPhase)
 import StagePolicyIO (StagedPolicy (..), wrapRequestArgv)
-import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured)
+import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured, runCapturedIn)
 import System.Directory (canonicalizePath, doesFileExist)
 import Validate (Verdict (..))
 
@@ -201,6 +203,19 @@ runPipelineTimedWithVerifier :: Timing -> ResourceVerifier -> PipelineRequest ->
 runPipelineTimedWithVerifier timing verifier req =
   protectPipeline req (runStagesWithVerifier timing verifier req)
 
+-- | Additive child-directory entries. The directory threads ONLY to
+-- the existing sole frontend capture; discovery, admission, tool
+-- binding, validation, publishing, timing, receipt, and the
+-- supervisor ABI are unchanged. Old entries default to 'Nothing'
+-- (legacy no-chdir path); no constructor changed.
+runPipelineTimedIn :: FilePath -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runPipelineTimedIn dir timing req =
+  protectPipeline req (runStagesWithVerifierIn (Just dir) timing (verifyResourceDigests (plDigestProvider req)) req)
+
+runPipelineTimedWithVerifierIn :: FilePath -> Timing -> ResourceVerifier -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runPipelineTimedWithVerifierIn dir timing verifier req =
+  protectPipeline req (runStagesWithVerifierIn (Just dir) timing verifier req)
+
 protectPipeline :: PipelineRequest -> IO (Either PipelineFailure PipelineSuccess) -> IO (Either PipelineFailure PipelineSuccess)
 protectPipeline req action = do
   result <- try action :: IO (Either SomeException (Either PipelineFailure PipelineSuccess))
@@ -217,7 +232,14 @@ runStages timing req =
   runStagesWithVerifier timing (verifyResourceDigests (plDigestProvider req)) req
 
 runStagesWithVerifier :: Timing -> ResourceVerifier -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
-runStagesWithVerifier timing verifier req = do
+runStagesWithVerifier timing verifier req =
+  runStagesWithVerifierIn Nothing timing verifier req
+
+-- | Shared private MaybeCwd worker: old entries pass 'Nothing', the
+-- 'In' entries pass 'Just'. The directory reaches only the existing
+-- sole frontend capture below.
+runStagesWithVerifierIn :: Maybe FilePath -> Timing -> ResourceVerifier -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runStagesWithVerifierIn mCwd timing verifier req = do
   discovered <- discoverInstalledResources (plHome req)
   case discovered of
     Left refusal -> return (Left (DiscoveryFailed refusal))
@@ -255,7 +277,9 @@ runStagesWithVerifier timing verifier req = do
                       Left why -> return (Left (JstgNotFresh (plJstgOut req) why))
                       Right () -> do
                         captured <- withPhase timing Frontend $
-                          runCaptured fe (plCaps req)
+                          case mCwd of
+                            Nothing -> runCaptured fe (plCaps req)
+                            Just dir -> runCapturedIn dir fe (plCaps req)
                         case coProc captured of
                           ProcOk -> do
                             -- Migration-blocking read transport: the frozen

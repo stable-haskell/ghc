@@ -5845,3 +5845,70 @@ changed source (affected rerun); P1-P6 plus the diagnostic
 stay CLOSED/SPENT with no old time or credit. No new goal
 or packet. Only actual outcomes qualify the CLI, full207,
 or Hello.
+
+## P7 result + frozen CWD API/ownership/next scope (268; SOURCE ONLY, UNRUN, no push)
+
+P7 (Root33851 exit1; Root heavy) at
+`P7=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-darwin-policy-first-20261020-fknptfu3`:
+all 3 strict builds PASS (3.5707s / 4.3069s / 5.9041s),
+pure23 PASS, IO25 PASS on 617 source. OS runtime FAILED
+2.7377s: exact child stdout `VMProperties init: Could not
+determine current working directory`, ProcExit 1. The P6
+dyld abort is resolved; the JVM now starts but inherits no
+usable cwd. All 8 OS controls unqualified, every row
+attempted. CLOSED/FREE 17:26:15.364030Z, 1985 bindings, no
+drift, 87 ids / 19 groups absent, scratch empty, within
+cap. `terminal-cleanup.json`
+SHA `9ae8f43a833e6652cd6f1e426a03b96eb450bf8626f9b9b33ba0f59de3cdb80e`,
+`terminal-physical-capture.json`
+SHA `ddb13b7286802ad967e973a72f2ee2b4843fd97298e988aabdc8e018f0d05b38`,
+`batch-outcome.json`
+SHA `38d7c8204a0f57c3060dca963c1a077ee919b112d6eae443f926b54892db5ac0`
+(all recomputed with hashlib, never retyped). This GO is
+SPENT: no replay, no unchanged retry, no time credit.
+P1-P7 plus the diagnostic stay CLOSED with old caps and
+failures preserved.
+
+Frozen additive seams (Chr adversarial review CLEAR,
+recorded Goal28 CURRENT/handoff 17:33; no framework, no
+global chdir, no new C supervisor flags):
+`runCapturedIn :: FilePath -> SupervisedRequest -> CaptureCaps -> IO CapturedOutcome`,
+`runPipelineTimedIn :: FilePath -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)`,
+`runPipelineTimedWithVerifierIn :: FilePath -> Timing -> ResourceVerifier -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)`.
+Old `runCaptured` and old pipeline entries keep the shared
+Nothing path unchanged; no constructor changes. Validation
+(absolute/NUL/existing-directory) runs before pipe/fork
+inside the synchronous refusal converter; canonical/owned/
+policy-readable binding is the caller precondition with an
+honest path race bound; the chdir happens ONLY in the
+forked child after fd dup/close before exec; async/refusal/
+cancel/reap/never-signal-after-reap/fd-ownership/control-
+stdin/caps behavior preserved; pipeline In wrappers thread
+MaybeCwd ONLY to the existing sole capture.
+
+Ownership reconciled: Muse owns shared `SupervisedCapture.hs`,
+`Pipeline.hs`, focused capture checks, root Make targets,
+Goal29 integration — no edits in consumer loan paths. Chr
+original OS author already delivered `22ce7c2` (only
+`StagePolicyOsProbe.hs`, explicit cwd passed `runArgv`/
+`runCapturedIn`); inspect/intake after this API, author
+preserved, no tests ran. FP retained native author ACTIVE
+on SourceToJar/ResourceDigestBatch/PruneStage plus adjacent
+checks; will report commit, then intake. No duplicate or
+respawn of these authors.
+
+Next (Root-owned): assembled capture cwd checks + necessary
+legacy capture cancel/fd probes + OS8; strict affected
+helper builds. One 240 = 150 work + 90 cleanup, each build
+60; CPU60 / tree4GiB / 24 processes / 4 cores / 32MiB /
+noout120 / query5+1 / auto0 / infra0 / fresh admission.
+Carry passed unchanged components by source-dependency
+record: pure23/IO25 binaries link no changed module;
+PipelineCheck links the changed Pipeline module but old
+entries delegate Nothing (behavior identical, covered by
+the legacy worker probes) — no repeated pure23/IO25
+ceremony. This is a real CWD-defect iteration, not an old
+infra retry. No full native CLI by Muse; Root runs prompt
+native-jar-build / current install / fresh207 / Hello after
+the OS pass. The CWD interface stays exact unless a
+concrete blocker is reported before consumer changes.

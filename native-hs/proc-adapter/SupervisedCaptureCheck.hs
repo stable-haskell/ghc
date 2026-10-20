@@ -27,8 +27,8 @@
 module Main where
 
 import Capture (CaptureFailure (..), DrainOutcome (..))
-import Control.Concurrent (MVar, forkIO, killThread, newEmptyMVar, putMVar, threadDelay, tryTakeMVar)
-import Control.Exception (finally)
+import Control.Concurrent (MVar, forkIO, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay, tryTakeMVar)
+import Control.Exception (SomeException, catch, finally)
 import Data.Char (ord)
 import Data.List (isPrefixOf)
 import Data.Word (Word8)
@@ -42,10 +42,14 @@ import SupervisedCapture
   ( CaptureCaps (..)
   , CapturedOutcome (..)
   , runCaptured
+  , runCapturedIn
   )
-import System.Environment (getArgs)
+import System.Environment (getArgs, lookupEnv)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
+import System.Posix.Directory (getWorkingDirectory, removeDirectory)
+import System.Posix.Files (setFileMode)
+import System.Posix.Temp (mkdtemp)
 
 -- | A well-formed request shape with a relative supervisor path: the
 -- only defect is the path, so refusal must name it and spawn
@@ -60,6 +64,13 @@ baseRequest =
     , srCpuSecs = 0
     , srAdapterSecs = 30
     }
+
+-- | Absolute-supervisor request: identical to 'baseRequest' except
+-- the supervisor path is absolute, so a refusal can only come from
+-- the child-directory validation -- the relative supervisor can
+-- never mask a cwd test.
+absRequest :: SupervisedRequest
+absRequest = baseRequest { srSupervisor = "/usr/bin/true" }
 
 -- | Well-formed caps: small enough to be refusal-exempt on their own.
 goodCaps :: CaptureCaps
@@ -121,6 +132,38 @@ nulTool = do
   out <- runCaptured baseRequest {srSupervisor = "/bin/true", srTool = "/bin/ec\0ho"} goodCaps
   return (isCleanRefusal out)
 
+-- | Relative working directory refuses before any fork.
+cwdRelative :: IO Bool
+cwdRelative = do
+  out <- runCapturedIn "relative/dir" absRequest goodCaps
+  return (isCleanRefusal out)
+
+-- | Empty working directory refuses before any fork.
+cwdEmpty :: IO Bool
+cwdEmpty = do
+  out <- runCapturedIn "" absRequest goodCaps
+  return (isCleanRefusal out)
+
+-- | NUL-bearing working directory refuses before any fork.
+cwdNul :: IO Bool
+cwdNul = do
+  out <- runCapturedIn "/tmp/\0cwd" absRequest goodCaps
+  return (isCleanRefusal out)
+
+-- | Missing working directory refuses before any fork.
+cwdMissing :: IO Bool
+cwdMissing = do
+  out <- runCapturedIn "/tmp/cwdcheck-definitely-missing" absRequest goodCaps
+  return (isCleanRefusal out)
+
+-- | Non-directory working directory refuses before any fork.
+-- '/bin/echo' is a fixed existing tool path, reused here as a
+-- fixed existing non-directory.
+cwdNotDir :: IO Bool
+cwdNotDir = do
+  out <- runCapturedIn "/bin/echo" absRequest goodCaps
+  return (isCleanRefusal out)
+
 refusalChecks :: IO Bool
 refusalChecks = do
   results <-
@@ -132,6 +175,11 @@ refusalChecks = do
       , check "over-cap adapter bound refuses" overCapAdapter
       , check "non-finite adapter bound refuses" infiniteAdapter
       , check "NUL tool path refuses" nulTool
+      , check "relative working directory refuses" cwdRelative
+      , check "empty working directory refuses" cwdEmpty
+      , check "NUL working directory refuses" cwdNul
+      , check "missing working directory refuses" cwdMissing
+      , check "non-directory working directory refuses" cwdNotDir
       ]
   return (and results)
 
@@ -429,8 +477,143 @@ supervisorChecks sup = do
       , check "large two-stream burst is byte-exact" (exactBurst sup)
       , check "writer hold loses to the deadline with prefix kept" (writerHold sup)
       , check "8s-late output still ProcOk exact (no drain cutoff)" (latePositive sup)
+      , check "children land in two owned dirs with exact pwds" (cwdTwoDirs sup)
+      , check "parent cwd unchanged across concurrent probes" (cwdConcurrent sup)
+      , check "post-precheck chdir failure exits safe 126" (cwdNoSearch sup)
       ]
   return (and results)
+
+-- ------------------------------------------------------------------
+-- Child-directory probes (live supervisor only; spawn real children
+-- under the real supervisor with fixed '/bin/sh' tools).
+-- ------------------------------------------------------------------
+
+-- | Owned scratch base: TMPDIR when the harness sets it, else /tmp.
+scratchBase :: IO FilePath
+scratchBase = do
+  mTmp <- lookupEnv "TMPDIR"
+  return (maybe "/tmp" id mTmp)
+
+-- | Fresh 0700 scratch directory for one probe, removed afterwards
+-- even on failure. Children create nothing inside, so removal is a
+-- single rmdir; the caller restores any mode it changed first.
+withScratchDir :: String -> (FilePath -> IO a) -> IO a
+withScratchDir tag action = do
+  base <- scratchBase
+  dir <- mkdtemp (base ++ "/cwdcheck-" ++ tag ++ "-XXXXXX")
+  action dir `finally` removeDirectory dir
+
+-- | Exact physical working directory of a child started in 'dir':
+-- the reference run resolves it through 'cd && pwd -P'
+-- (inherited-cwd path), the probed run through 'runCapturedIn';
+-- both must agree byte-for-byte, nonempty and newline-terminated,
+-- with empty stderr at EOF. Equality through two independent
+-- resolutions keeps the assertion symlink-proof: no guessed
+-- prefix rewriting.
+pwdBytes :: FilePath -> FilePath -> IO (Maybe [Word8])
+pwdBytes sup dir = do
+  let caps = CaptureCaps 1024 4096 1024 4096
+      ref =
+        SupervisedRequest
+          { srSupervisor = sup
+          , srTool = "/bin/sh"
+          , srToolArgs = ["-c", "cd \"" ++ dir ++ "\" && pwd -P"]
+          , srTimeoutSecs = 10
+          , srCpuSecs = 0
+          , srAdapterSecs = 30
+          }
+      probed =
+        SupervisedRequest
+          { srSupervisor = sup
+          , srTool = "/bin/sh"
+          , srToolArgs = ["-c", "pwd -P"]
+          , srTimeoutSecs = 10
+          , srCpuSecs = 0
+          , srAdapterSecs = 30
+          }
+  expected <- runCaptured ref caps
+  actual <- runCapturedIn dir probed caps
+  case (expected, actual) of
+    ( CapturedOutcome ProcOk (Right want) (Right wantErr)
+      , CapturedOutcome ProcOk (Right got) (Right gotErr)
+      )
+      | doKept want == doKept got
+          && not (null (doKept got))
+          && last (doKept got) == fromIntegral (ord '\n')
+          && doEOF want
+          && doEOF got
+          && doKept wantErr == []
+          && doKept gotErr == []
+          && doEOF wantErr
+          && doEOF gotErr ->
+          return (Just (doKept got))
+    _ -> do
+      hPutStrLn
+        stderr
+        ("unexpected pwd-probe outcome: expected=" ++ show expected ++ " actual=" ++ show actual)
+      return Nothing
+
+-- | Children land in their own requested directories: two owned
+-- dirs give different exact pwds, and the caller's own directory
+-- is unchanged.
+cwdTwoDirs :: FilePath -> IO Bool
+cwdTwoDirs sup = do
+  parent <- getWorkingDirectory
+  a <- withScratchDir "a" (pwdBytes sup)
+  b <- withScratchDir "b" (pwdBytes sup)
+  after <- getWorkingDirectory
+  return (parent == after && a /= b && a /= Nothing)
+
+-- | Parent directory unchanged across four concurrent probes in
+-- distinct owned dirs; every child still reports its own exact pwd.
+cwdConcurrent :: FilePath -> IO Bool
+cwdConcurrent sup = do
+  parent <- getWorkingDirectory
+  boxes <- mapM (const newEmptyMVar) [1 .. 4 :: Int]
+  _ <- mapM (\(box, tag) -> forkIO (worker box tag)) (zip boxes ["c1", "c2", "c3", "c4"])
+  results <- mapM takeMVar boxes
+  after <- getWorkingDirectory
+  return (and results && parent == after)
+  where
+    worker :: MVar Bool -> String -> IO ()
+    worker box tag =
+      ( do
+          ok <- withScratchDir tag (\dir -> fmap (/= Nothing) (pwdBytes sup dir))
+          putMVar box ok
+      )
+        `catch` (\(_ :: SomeException) -> putMVar box False)
+
+-- | Post-precheck failure is safe 126: a directory that stats fine
+-- but refuses chdir (mode 000 here) makes the child exit through
+-- the frozen 126 path -- ProcRefused with empty EOF drains, never a
+-- hang or a fabricated launch. Runs as the unprivileged harness
+-- user, like every existing ownership check.
+cwdNoSearch :: FilePath -> IO Bool
+cwdNoSearch sup = withScratchDir "nosearch" $ \dir -> do
+  let caps = CaptureCaps 1024 4096 1024 4096
+      req =
+        SupervisedRequest
+          { srSupervisor = sup
+          , srTool = "/bin/echo"
+          , srToolArgs = ["x"]
+          , srTimeoutSecs = 10
+          , srCpuSecs = 0
+          , srAdapterSecs = 30
+          }
+  setFileMode dir 0o000
+  out <- runCapturedIn dir req caps `finally` setFileMode dir 0o700
+  case out of
+    CapturedOutcome (ProcRefused _) (Right stdoutDrained) (Right stderrDrained)
+      | doKept stdoutDrained == []
+          && doTotal stdoutDrained == 0
+          && doEOF stdoutDrained
+          && doKept stderrDrained == []
+          && doTotal stderrDrained == 0
+          && doEOF stderrDrained ->
+          return True
+    _ -> do
+      hPutStrLn stderr ("unexpected no-search outcome: " ++ show out)
+      return False
 
 main :: IO ()
 main = do
