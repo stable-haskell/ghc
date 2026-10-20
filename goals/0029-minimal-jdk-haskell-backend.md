@@ -6384,6 +6384,8 @@ Muse+2+Root=4 writers (max 6). Qualification queued UNRUN
 zero/subnormal/ties/overflow/infinity/NaN-class; no weakening,
 no compat claims).
 
+Float/Double subtract-literal families integrated (2026-10-20; SOURCE ONLY, UNRUN, no push): both author deliveries (`bc0556c7f` float, `54b3e3275` double, each with its div-fix commit `ff1ea97f4`/`f383c7e36` on the div branches) reviewed file-by-file — exact primops, 8/16-hex raw-bits either position, ordered subtraction via signflip+add, no decimal parse, no shared edits (exactly 5 NEW files each), no child-spawning in E2E (static scan + `py_compile` clean). Intaken byte-identical in `b09a99234` (10 files) + Muse wiring: PlanRoute imports/registrations, 6 Make targets (projector builds carry `jstg-ast` from the start; route chains word-verified = div closure + one new dir each; E2E selectors refuse pre-child without admission), USAGE paragraphs. Qualification queued UNRUN (strict builds via Root; FIRST/native/JVM/differential via admitted controller + Java25; signed zero/subnormal/ties/overflow/infinity/NaN-class; no weakening). Authors delivered/retained for fixes. Next genuine source work: none specified — slots held, no invented work.
+
 Active counts corrected: 285's "4/6" counted completed/idle
 retained authors as writers. ACTUAL active now: Root
 (qualification/admission) + Muse (integration) = 2/6; div authors
