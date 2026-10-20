@@ -10,21 +10,19 @@ Missing admission/profile FAILS before children. The historical651 compiler
 cannot qualify this family. Core/route strict checks and installation remain
 external prerequisites, never silently built or counted by this test.
 
-The owned FIRST fixture is immutable: 12 observations for the original
-NOINLINE rawPlusWord8Lit :: Word8# -> Word8# worker (one JSTG rep word8
-formal plus one number/word8 literal operand, word8 result). Fresh pinned
-GHC -O1 compiles and runs FIRST, with an independent native-width
-Python integer oracle ((input + 1) mod 256, never plusWord8# itself)
-checking every observation plus zero/byte-edge/wrap pools. The compatible
+Each immutable FIRST fixture has 12 observations for a NOINLINE one-formal
+Word8# or Word16# worker plus one same-width literal. Fresh pinned GHC -O1
+compiles and runs FIRST, with an independent Python integer oracle modulo
+the declared unsigned width (never the primop itself), including wrap edges.
+The compatible
 installed source pipeline must capture/select that exact direct worker, emit
 the fixed-call 19-op v1.1 literal plan and prove actual
 full-ID/ordinal/bN/class/receipt/recorded entry/runMainIO bindings. Two
 standalone copied-only JAR launches must match all native bytes/status and
 empty runtime stderr. Cached Hello/docs/plans, narrow fallbacks, or ordinary
 fallback cannot qualify. Original source shape/auto eligibility remains BET
-until capture. Sibling subWord8#/timesWord8# fixtures carry their own pinned
-cases: formal-minus-literal and literal-minus-formal for the non-commutative
-subtraction, formal-times-literal for multiplication.
+until capture. Word8 and Word16 fixtures cover formal-minus-literal and
+literal-minus-formal for subtraction, plus literal addition and multiplication.
 
 Reuse the unchanged Clz binding-adapter chain and original Clz16 execution
 code with pure family callbacks only. Every driver file whose code executes is
@@ -77,19 +75,25 @@ class SizedWordLiteralCase:
     result_rep: str
     literal: int
     literal_first: bool = False
+    bits: int = 8
+
+    @property
+    def mask(self):
+        return (1 << self.bits) - 1
 
     @property
     def expected_len(self):
         # Canonical fixed-call lowers: 6 prologue + middle + 7 terminal,
         # where the middle is lload/ldc_long over the formal plus the
-        # literal (in source order), then lOP/ldc_long-255/land/lstore
-        # for the byte wrap.
+        # literal (in source order), then lOP/ldc_long-mask/land/lstore
+        # for the width-specific wrap.
         return 19
 
     @property
     def opcode(self):
-        return {"plusWord8#": "ladd", "subWord8#": "lsub",
-                "timesWord8#": "lmul"}[self.primitive]
+        return {"plusWord8#": "ladd", "subWord8#": "lsub", "timesWord8#": "lmul",
+                "plusWord16#": "ladd", "subWord16#": "lsub",
+                "timesWord16#": "lmul"}[self.primitive]
 
 
 CASES = (
@@ -106,6 +110,18 @@ CASES = (
     SizedWordLiteralCase("TimesWord8Literal", "rawTimesWord8Lit", "timesWord8#",
         "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word8timesliteral/Main.hs",
         "16cbe37b0ba4986c5f826cb83d48f8000ec8d463e82224a82ca20b0a5cfd2d3c", 12, "word8", "word8", 3),
+    SizedWordLiteralCase("PlusWord16Literal", "rawPlusWord16Lit", "plusWord16#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word16plusliteral/Main.hs",
+        "245ca3e1f3f95e6854f384e5c829a635d2b093a0055f2c951bb81a9791f21c45", 12, "word16", "word16", 1, bits=16),
+    SizedWordLiteralCase("SubWord16Literal", "rawSubWord16Lit", "subWord16#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word16subliteral/Main.hs",
+        "984a19f8341cfefb38332660c10d68110ce217272481354df3cb45c7a1bbd3b0", 12, "word16", "word16", 1, bits=16),
+    SizedWordLiteralCase("SubWord16LiteralRev", "rawSubWord16LitR", "subWord16#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word16subliteral-rev/Main.hs",
+        "002d0128c6d92015f8a4f930aff1481a331032e0ce2395913a98abbadf061a92", 12, "word16", "word16", 1, True, bits=16),
+    SizedWordLiteralCase("TimesWord16Literal", "rawTimesWord16Lit", "timesWord16#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word16timesliteral/Main.hs",
+        "9b6cd1990a89a6fddfe4eff06f62fe1eab27267d17802b91f60d560314221292", 12, "word16", "word16", 3, bits=16),
     )
 
 GATE = "native-plan-v1.1"
@@ -116,18 +132,20 @@ def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _apply(primitive, value, literal):
-    """Independent byte-wrap oracle: native-width Python ints mod 256, never the primop itself."""
+def _apply(primitive, value, literal, bits=8):
+    """Independent unsigned-wrap oracle: Python integers modulo 2**bits."""
     left, right = int(value), int(literal)
-    return {"plusWord8#": (left + right) % 256, "subWord8#": (left - right) % 256,
-            "timesWord8#": (left * right) % 256}[primitive]
+    mask = (1 << bits) - 1
+    return {"plusWord8#": left + right, "subWord8#": left - right,
+            "timesWord8#": left * right, "plusWord16#": left + right,
+            "subWord16#": left - right, "timesWord16#": left * right}[primitive] & mask
 
 
 def _apply_case(case, value):
     """Source-order oracle: the rev subtraction case computes literal-minus-formal."""
-    if case.primitive == "subWord8#" and case.literal_first:
-        return (int(case.literal) - int(value)) % 256
-    return _apply(case.primitive, value, case.literal)
+    if case.literal_first:
+        return _apply(case.primitive, case.literal, value, case.bits)
+    return _apply(case.primitive, value, case.literal, case.bits)
 
 
 def _add(value, literal):
@@ -142,17 +160,18 @@ def _fixture(test, case):
     test.assertEqual(_sha(source), case.source_sha256, "FIRST source must not change to force capture")
     text = source.decode("utf-8")
     test.assertEqual(text.count("{-# NOINLINE " + case.worker + " #-}"), 1)
-    test.assertIn(f"{case.worker} :: Word8# -> Word8#", text)
+    test.assertIn(f"{case.worker} :: Word{case.bits}# -> Word{case.bits}#", text)
+    suffix = f"Word{case.bits}"
     if case.literal_first:
-        test.assertIn(f"{case.worker} x = {case.primitive} {case.literal}#Word8 x", text)
+        test.assertIn(f"{case.worker} x = {case.primitive} {case.literal}#{suffix} x", text)
     else:
-        test.assertIn(f"{case.worker} x = {case.primitive} x {case.literal}#Word8", text)
-    test.assertIn(f"import GHC.Exts (Word8#, {case.primitive})", text)
+        test.assertIn(f"{case.worker} x = {case.primitive} x {case.literal}#{suffix}", text)
+    test.assertIn(f"import GHC.Exts (Word{case.bits}#, {case.primitive})", text)
     match = re.search(r"inputs\s*=\s*(\[[^\]]+\])", text)
     test.assertIsNotNone(match, "original static edge input pool changed")
     probes = tuple(ast.literal_eval(match.group(1)))
     test.assertEqual(len(probes), case.observation_count)
-    test.assertTrue(all(type(n) is int and 0 <= n <= 255 for n in probes))
+    test.assertTrue(all(type(n) is int and 0 <= n <= case.mask for n in probes))
     return path, source, probes
 
 
@@ -176,7 +195,7 @@ def _expected_code(case):
     return ([op("label", name="entry", initialized=[0, 1]),
             op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("laload"), op("lstore", slot=2)]
             + loads + [op(case.opcode),
-            op("ldc_long", value="255"), op("land"), op("lstore", slot=4),
+            op("ldc_long", value=str(case.mask)), op("land"), op("lstore", slot=4),
             op("aload", slot=1), shared._getfield(), op("ldc_int", value=0), op("lload", slot=4),
             op("lastore"), op("ldc_int", value=2), op("ireturn")])
 
@@ -439,6 +458,18 @@ class NativeSizedWordArithmeticLiteralPipeline(unittest.TestCase):
     def test_times_word8_literal(self):
         _bound_driver(CASES[3])(self)
 
+    def test_plus_word16_literal(self):
+        _bound_driver(CASES[4])(self)
+
+    def test_sub_word16_literal(self):
+        _bound_driver(CASES[5])(self)
+
+    def test_sub_word16_literal_rev(self):
+        _bound_driver(CASES[6])(self)
+
+    def test_times_word16_literal(self):
+        _bound_driver(CASES[7])(self)
+
 
 class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
     source = b"synthetic receipt source; never native evidence\n"
@@ -507,7 +538,7 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
         jar.seek(0)
         return jar
 
-    def test_owned_first_fixtures_and_independent_byte_wrap_output(self):
+    def test_owned_first_fixtures_and_independent_width_wrap_output(self):
         for case in CASES:
             with self.subTest(case=case.label):
                 _, source, probes = _fixture(self, case)
@@ -515,7 +546,7 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
                 self.assertEqual(_sha(source), case.source_sha256)
                 data = b"".join(f"{_apply_case(case, n)}\n".encode() for n in probes)
                 self.assertEqual(len(_check_output(self, case, probes, data)), case.observation_count)
-                for head in (b"+1", b"01", b"-1", b"1.0", b"256"):
+                for head in (b"+1", b"01", b"-1", b"1.0", str(case.mask + 1).encode()):
                     with self.subTest(head=head), self.assertRaises((AssertionError, ValueError)):
                         _check_output(self, case, probes, head + b"\n" + data.split(b"\n", 1)[1])
                 for bad in (data[:-1], data + b"\n", data.replace(b"\n", b"\r\n")):
@@ -546,6 +577,20 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
         self.assertEqual(_apply_case(times, 255), (255 * 3) % 256)
         self.assertEqual(_apply_case(sub, 256), _apply_case(sub, 0))
         self.assertEqual(_apply_case(times, 256), _apply_case(times, 0))
+        # Word16 modulo-65536 oracle includes both high-bit boundaries and wrap.
+        for case in CASES[4:]:
+            _, _, probes = _fixture(self, case)
+            self.assertEqual(len(probes), 12)
+            self.assertIn(0, probes)
+            self.assertIn(65535, probes)
+            self.assertEqual(_apply_case(case, 65535),
+                ((case.literal - 65535) if case.literal_first else
+                 (65535 * case.literal if "times" in case.label.lower() else
+                  65535 - case.literal if "sub" in case.label.lower() else 65535 + case.literal)) & 65535)
+            self.assertEqual(_apply_case(case, 65536), _apply_case(case, 0))
+        self.assertEqual([_apply_case(CASES[5], n) for n in (0, 1, 65535)], [65535, 0, 65534])
+        self.assertEqual([_apply_case(CASES[6], n) for n in (0, 1, 65535)], [1, 0, 2])
+        self.assertEqual([_apply_case(CASES[7], n) for n in (0, 1, 65535)], [0, 3, 65533])
 
     def test_exact_op_physical_model_against_oracle(self):
         for case in CASES:
@@ -563,12 +608,12 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
                     self.assertEqual(code[6:9], [{"op": "lload", "slot": 2},
                                                  {"op": "ldc_long", "value": str(case.literal)},
                                                  {"op": case.opcode}])
-                self.assertEqual(code[9:12], [{"op": "ldc_long", "value": "255"},
+                self.assertEqual(code[9:12], [{"op": "ldc_long", "value": str(case.mask)},
                                               {"op": "land"}, {"op": "lstore", "slot": 4}])
                 values = tuple(probes) + (0, 1, 127, 128, 254, 255, 256, 0xFFFF)
                 for value in values:
                     actual, peak = _physical_result(code, value, case.literal)
-                    narrowed = value & 0xFF if value > 255 else value
+                    narrowed = value & case.mask
                     self.assertEqual(actual, _apply_case(case, narrowed), hex(value))
                     self.assertEqual(peak, 4)
                 self.assertEqual(_stack_peak_words(code, case), 4)
@@ -632,7 +677,9 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
                         _check_receipt(self, case, self._archive(case, plan_change=change), self.source)
 
     def test_rehashed_full_identity_shape_and_adjacent_op_refusals(self):
-        adjacent = ("subWord8#", "timesWord8#", "plusWord8#", "plusWord8", "plusWord#", "+#", "-#",
+        adjacent = ("subWord8#", "timesWord8#", "plusWord8#",
+                    "plusWord16#", "subWord16#", "timesWord16#",
+                    "plusWord8", "plusWord#", "+#", "-#",
                     "ltWord8#", "eqWord8#", "word2Int#", "int2Word#", "narrow8Word#",
                     "wordToWord8#", "notWord8#", "and#")
         for case in CASES:

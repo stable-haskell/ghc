@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Haskell-owned whole-method lowering of direct unary Word8# arithmetic
--- (plusWord8#/subWord8#/timesWord8#) with exactly one Word8# number literal.
+-- | Haskell-owned whole-method lowering of direct unary Word8#/Word16#
+-- arithmetic with exactly one same-width bounded unsigned number literal.
 --
 -- Caller prerequisites: bounded input and complete canonical/schema/header/
 -- semantic validation of the pinned normalized JSTG document. This worker
@@ -9,21 +9,20 @@
 -- bytes; they are not semantic proofs. MethodSpec is the compiler-recorded
 -- target, independently checked by the unchanged Java plan bridge.
 --
--- Pinned primops.txt.pp:338/342/344 declares plusWord8#/subWord8#/timesWord8#
--- as Word8# -> Word8# -> Word8#.
--- Primops.Spec and SizedFamily retain distinct WORD8 reps in the existing
--- long word bank. EmitterSupport.narrow unsigned8 semantics are x & 255:
--- arithmetic wraps modulo 256 and zero-extends. The complete physical v1.1
+-- The pinned primops declare the corresponding Word8#/Word16# operators.
+-- Primops.Spec and SizedFamily retain distinct reps in the existing long
+-- word bank. EmitterSupport.narrow semantics are x & (2^width-1):
+-- arithmetic wraps at the declared width and zero-extends. The complete physical v1.1
 -- method below spells those existing operations; no Java lowering decision,
 -- opcode, carrier, runtime call or safepoint is introduced. RETURN2 uses the
 -- existing explicit Haskell-stack ABI.
 --
 -- Admit only a closed/reentrant/lifted top-level worker with ONE DISTINCT
--- ordinal-bearing local [word8] formal and a direct
--- plusWord8#/subWord8#/timesWord8# body over exactly that formal (in full
--- identity) plus ONE bounded canonical number/word8 literal 0..255,
--- either operand position with source order preserved. The var-var lane
--- (Word8Arithmetic) explicitly excludes literals, so this literal leg is
+-- ordinal-bearing local [word8]/[word16] formal and a direct
+-- plus/sub/times body over exactly that formal (in full identity) plus ONE
+-- bounded canonical same-rep literal (Word8 0..255 or Word16 0..65535),
+-- either operand position with source order preserved. Existing var-var
+-- arithmetic lanes explicitly exclude literals, so this literal leg is
 -- disjoint: both-var, both-literal, two-formal wrappers, captures and
 -- narrow8Word# are refused here, never reshaped to fit.
 module SizedWordArithmeticLiteral (projectSizedWordArithmeticLiteralPlan) where
@@ -68,10 +67,10 @@ exactKeys site names fields =
   unless (length names == length fields && all (`elem` names) (map fst fields))
     (Left (site ++ ": unsupported or missing keys"))
 
-word8Rep :: String -> Fields -> Either String ()
-word8Rep name fields = do
+wordRep :: String -> String -> Fields -> Either String ()
+wordRep expected name fields = do
   reps <- items name fields
-  unless (reps == [JStr "word8"]) (Left (name ++ ": expected exactly [word8]"))
+  unless (reps == [JStr expected]) (Left (name ++ ": expected exactly [" ++ expected ++ "]"))
 
 asciiDigit :: Char -> Bool
 asciiDigit c = c >= '0' && c <= '9'
@@ -105,32 +104,32 @@ valueIdent site value = do
     _ -> Left (site ++ ": partial or malformed qualified identity")
   readIdent site value
 
-formal :: JVal -> Either String Ident
-formal value = do
+formal :: String -> JVal -> Either String Ident
+formal rep value = do
   fields <- object "formal" value
-  word8Rep "reps" fields
+  wordRep rep "reps" fields
   ident <- field "id" fields >>= valueIdent "formal.id"
   unless (identUnit ident == Nothing && identModule ident == Nothing
       && identOrd ident /= Nothing) (Left "formal.id is not an ordinal-bearing local identity")
   Right ident
 
--- Parse only bounded canonical unsigned ASCII decimal 0..255, then carry
--- the exact small value to the existing OLdcLong wire vocabulary. The
--- canonical spelling (no sign, no leading zeros, no whitespace) mirrors
--- the committed unsigned literal lanes; the 255 bound is the Word8#
--- admission range, not a parser default.
-word8Literal :: JVal -> Either String Integer
-word8Literal value = do
+-- Parse only bounded canonical unsigned ASCII decimal within the selected
+-- unsigned word width, then carry the value to the existing OLdcLong wire
+-- vocabulary. Canonical spelling (no sign, no leading zeros, no whitespace)
+-- mirrors committed unsigned literal lanes; the selected primitive
+-- supplies the actual Word8#/Word16# admission bound.
+wordLiteral :: String -> Integer -> JVal -> Either String Integer
+wordLiteral expectedRep upperBound value = do
   literalFields <- object "operand.lit" value
   exactKeys "operand.lit" ["l", "type", "value"] literalFields
   tag <- text "l" literalFields
   rep <- text "type" literalFields
-  unless (tag == "number" && rep == "word8") (Left "literal is not number/word8")
+  unless (tag == "number" && rep == expectedRep) (Left "literal is not number/expected word rep")
   digits <- text "value" literalFields
-  unless (length digits <= 3 && canonical digits)
-    (Left "word8 literal is not bounded canonical unsigned ASCII decimal")
+  unless (length digits <= 5 && canonical digits)
+    (Left "word literal is not bounded canonical unsigned ASCII decimal")
   let number = foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
-  unless (number <= 255) (Left "word8 literal exceeds 255")
+  unless (number <= upperBound) (Left "word literal exceeds representation bound")
   Right number
   where
     canonical "0" = True
@@ -140,8 +139,8 @@ word8Literal value = do
 -- Full identity equality includes ordinal, namespace and qualification;
 -- a same-short-name impostor cannot change either ordered source operand.
 -- Either position is admitted with source order preserved.
-operand :: Ident -> JVal -> Either String ([Op], Bool)
-operand onlyFormal value = do
+operand :: String -> Integer -> Ident -> JVal -> Either String ([Op], Bool)
+operand rep upperBound onlyFormal value = do
   fields <- object "operand" value
   case fields of
     [("var", variable)] -> do
@@ -149,9 +148,9 @@ operand onlyFormal value = do
       if ident == onlyFormal then Right ([OLLoad 2], False)
         else Left "operand.var is not the sole exact formal identity"
     [("lit", literal)] -> do
-      number <- word8Literal literal
+      number <- wordLiteral rep upperBound literal
       Right ([OLdcLong number], True)
-    _ -> Left "operand must contain exactly one formal var or word8 lit"
+    _ -> Left "operand must contain exactly one formal var or same-width word lit"
 
 -- | Fixed ABI: input w[0], result w[0], long locals 2/4. The single live
 -- argument bank is fixed at w[0]: msBankX must be 0 and the emission
@@ -163,7 +162,7 @@ projectSizedWordArithmeticLiteralPlan want method docHash sourceHash doc = do
   admission <- emitAdmissionV11 worker docHash sourceHash
   unless (wwNs want == "v") (Left "wanted namespace is not v")
   unless (msBankX method == 0)
-    (Left "single Word8# argument bank must be exactly 0")
+    (Left "single word argument bank must be exactly 0")
   case msName method of
     'b' : digits | not (null digits) && all asciiDigit digits -> Right ()
     _ -> Left "method name is not b<label>"
@@ -185,38 +184,42 @@ projectSizedWordArithmeticLiteralPlan want method docHash sourceHash doc = do
   checkUpdateReentrant rhsValue
   free <- items "free" rhs
   unless (null free) (Left "worker has free variables")
-  word8Rep "type_reps" rhs
   args <- items "args" rhs
-  onlyFormal <- case args of
-    [one] -> formal one
-    _ -> Left "worker arity is not exactly one Word8# formal"
+  formalValue <- case args of
+    [one] -> Right one
+    _ -> Left "worker arity is not exactly one supported word formal"
   body <- field "body" rhs >>= object "rhs.body"
   tag <- text "e" body
   unless (tag == "op") (Left ("worker body is not a direct op: " ++ tag))
   operation <- field "op" body >>= object "rhs.body.op"
   opKind <- text "k" operation
   opName <- text "name" operation
-  physical <- case (opKind, opName) of
-    ("primop", "plusWord8#") -> Right OLAdd
-    ("primop", "subWord8#") -> Right OLSub
-    ("primop", "timesWord8#") -> Right OLMul
-    _ -> Left ("operation is not direct Word8# plusWord8#/subWord8#/timesWord8#: "
+  (rep, upperBound, physical) <- case (opKind, opName) of
+    ("primop", "plusWord8#") -> Right ("word8", 255, OLAdd)
+    ("primop", "subWord8#") -> Right ("word8", 255, OLSub)
+    ("primop", "timesWord8#") -> Right ("word8", 255, OLMul)
+    ("primop", "plusWord16#") -> Right ("word16", 65535, OLAdd)
+    ("primop", "subWord16#") -> Right ("word16", 65535, OLSub)
+    ("primop", "timesWord16#") -> Right ("word16", 65535, OLMul)
+    _ -> Left ("operation is not direct supported Word8#/Word16# arithmetic: "
       ++ opKind ++ " " ++ opName)
-  word8Rep "result_reps" body
+  onlyFormal <- formal rep formalValue
+  wordRep rep "type_reps" rhs
+  wordRep rep "result_reps" body
   values <- items "args" body
   loads <- case values of
     [a, b] -> do
-      (left, leftLiteral) <- operand onlyFormal a
-      (right, rightLiteral) <- operand onlyFormal b
+      (left, leftLiteral) <- operand rep upperBound onlyFormal a
+      (right, rightLiteral) <- operand rep upperBound onlyFormal b
       unless (leftLiteral /= rightLiteral)
-        (Left "unary word8-literal body requires exactly one formal var and one literal")
+        (Left "word-literal body requires exactly one formal var and one literal")
       Right (left ++ right)
     _ -> Left "binary operation arity is not two"
   let readBank index target =
         [OALoad 1, OGetField, OLdcInt index, OLALoad, OLStore target]
       code = [OLabel "entry" [0, 1]]
         ++ readBank 0 2
-        ++ loads ++ [physical, OLdcLong 255, OLAnd, OLStore 4]
+        ++ loads ++ [physical, OLdcLong upperBound, OLAnd, OLStore 4]
         ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
