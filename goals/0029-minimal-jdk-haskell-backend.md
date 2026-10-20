@@ -3610,6 +3610,58 @@ exact deps. Install 600/79352 CLOSED, manual 1 SPENT, resource hold,
 old 90b85 separately pending NO-GO; no GO, cap reset, probe, retry,
 or new packet. Source-only divide lanes preserved untouched.
 
+Timed-handoff correction (source-only, same slice; Haskell
+builds/checks UNRUN): Root read 37d and found four defects, fixed
+before execution. (1) The async leg used `AsyncCancelled`, which
+base does not provide (base async is `ThreadKilled`/`UserInterrupt`/
+stack/heap overflow; `AsyncCancelled` needs the async package, not
+declared) -- corrected to `UserInterrupt`, testing that exact
+exception, no new dependency. (2) The new `Returned` expectation did
+not import the `TimingExit` constructor -- added to the actual
+`PipelineTiming` import. (3) The new synchronous END leg was WRONG:
+`withPhase` wraps clock and sink in `diagnostic`, which swallows
+synchronous failures and propagates ONLY genuine
+`SomeAsyncException` (the protected best-effort contract, which is
+NOT changed to make the test pass). The leg is replaced with the
+meaningful assertion the contract supports: a sync-faulting snapshot
+END sink (non-empty stage, owned decoy, no tool reachable) leaves
+the original `RunSnapshot` refusal verdict intact -- exact refusal
+returned, BEGIN recorded, decoy kept. The async leg still pins
+unwrapped `UserInterrupt` propagation with owned snapshots removed.
+(4) The handoff was still not fully masked: the outer `restore`
+unmasks the whole timed action including the
+snapshot-success-to-slot write. An inner mask now restores ONLY
+snapshot creation (interruptible, keeps its own discard discipline)
+while recording a Right result stays masked before returning, so the
+success-to-slot handoff has no unmasked gap; outer `onException`
+cleanup, modes, digests, and refusals unchanged. Divide lanes
+delivered source-only, NOT integrated: FloatDiv `5b754f4d` (5 NEW
+paths, 5 pure PASS carried) + DoubleDiv `5d1dba16` (5 NEW paths, 6
+pure PASS carried, FP fresh read-only source CLEAN with 1
+integration-SKIP that is not acceptance); both authors
+delivered/retained, NOT active implementation; intake only after
+Root review completes, author stays available for fixes.
+
+HOST scope (ONE FIRST changed-source focused module-check batch;
+UNRUN; routine BUILD, no new goal/packet/framework, no cap raise):
+strict build + run of exactly the two changed check binaries --
+`native-pipeline-timing-check-build` (33 legs) and
+`native-boot-validator-run-check-build` (the 4 new timed-handoff
+legs among its existing suite) -- with pinned HOST GHC 9.8.4 argv
+and separate owned obj/dumps. NEW default envelope 600 total / 510
+work / 90 cleanup, CPU60 / tree 4GiB / 24 proc / 4 cores / 32MiB ALL
+physical / noout 120 / query 5+1 / one heavy / zero auto / fresh
+dynamic admission. Qualifier is genuinely changed inputs (37d +
+this correction + new Timing intervals); NOT a repeat of unchanged
+old helper-06, NOT a reset of closed install-600; no full-CLI
+rebuild, no frontend/Java/JVM/Hello/old-b8 retry. Old 0f64
+compiler, 171+25, df2d carries are historical only; old helper-84
+carries only while its exact inputs are unchanged. Root owns
+controls/admission/actual execution; Muse runs no heavy. If a
+specific existing cap forbids this new changed-input check scope,
+that exact technical rule is named instead of silently resetting or
+vaguely holding.
+
 ### Trial corrections and bindings (committed BEFORE Root runs it)
 
 Supervisor: the 99041 build produced ONLY the Haskell compiler, so

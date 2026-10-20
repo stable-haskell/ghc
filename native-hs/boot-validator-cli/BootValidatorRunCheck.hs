@@ -55,7 +55,7 @@ import BootValidatorSnapshot
   )
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception
-  ( AsyncException (AsyncCancelled)
+  ( AsyncException (UserInterrupt)
   , SomeException
   , bracket
   , catch
@@ -72,6 +72,7 @@ import PipelineTiming
   ( Phase (..)
   , Timing
   , TimingEvent (..)
+  , TimingExit (..)
   , noTiming
   , timingWithClock
   )
@@ -293,7 +294,7 @@ main = do
     , freshStage base "lock" >>= checkStageLockDeniesWrites
     , freshStage base "midwrite" >>= checkMidWriteFailureCleansUp
     , freshStage base "timed-end-async" >>= checkTimedSnapshotEndAsyncCleansUp
-    , freshStage base "timed-end-sync" >>= checkTimedSnapshotEndSyncPropagates
+    , freshStage base "timed-end-sync" >>= checkTimedSnapshotEndSyncDiagnosticIgnored
     , freshStage base "timed-gates" >>= checkTimedGatesPreserved
     , freshStage base "timed-refusal" >>= checkTimedSnapshotRefusalClosesInterval
     ]
@@ -533,9 +534,9 @@ testRunInput stage docs = RunInput
   , riPolicyDir = Nothing
   }
 
--- | Observation that throws the given exception on the snapshot END,
--- after the snapshot action succeeded, and records every other
--- event. The throw precedes every tool launch, so no child runs.
+-- | Observation that throws the given exception on the snapshot END
+-- and records every other event. The throw precedes every tool
+-- launch, so no child runs.
 snapshotEndThrow :: IORef [TimingEvent] -> SomeException -> Timing
 snapshotEndThrow log exc = timingWithClock (return 0) $ \event ->
   case event of
@@ -551,33 +552,36 @@ checkTimedSnapshotEndAsyncCleansUp stage = do
   writeFile source "{}\n"
   log <- newIORef []
   outcome <- try (runBootValidationTimed
-    (snapshotEndThrow log (toException AsyncCancelled))
+    (snapshotEndThrow log (toException UserInterrupt))
     (testRunInput stage [(source, testDigest)]))
   events <- readIORef log
   snapGone <- not <$> doesFileExist (stage </> "doc-0-0123456789abcdef.jstg")
   let observed = case outcome of
-        Left e -> fromException e == Just AsyncCancelled
+        Left e -> fromException e == Just UserInterrupt
         Right _ -> False
   check "timed snapshot END async cancels with owned snapshots removed" $
     observed && events == [TimingBegin BootValidatorSnapshot 0] && snapGone
 
--- | Same window, synchronous diagnostic: it must likewise propagate
--- unwrapped (never converted to a refusal) with snapshots removed.
-checkTimedSnapshotEndSyncPropagates :: FilePath -> IO Bool
-checkTimedSnapshotEndSyncPropagates stage = do
+-- | Same window, synchronous diagnostic: 'diagnostic' swallows it, so
+-- the original product verdict is preserved and the sink fault never
+-- becomes the outcome. A non-empty stage refuses before any tool
+-- launch, so no child runs either way.
+checkTimedSnapshotEndSyncDiagnosticIgnored :: FilePath -> IO Bool
+checkTimedSnapshotEndSyncDiagnosticIgnored stage = do
   let source = stage </> ".." </> "endsync-source.json"
+      decoy = stage </> "decoy.jstg"
   writeFile source "{}\n"
+  writeFile decoy "decoy\n"
   log <- newIORef []
-  outcome <- try (runBootValidationTimed
+  outcome <- runBootValidationTimed
     (snapshotEndThrow log (toException (ExitFailure 7)))
-    (testRunInput stage [(source, testDigest)]))
+    (testRunInput stage [(source, testDigest)])
   events <- readIORef log
-  snapGone <- not <$> doesFileExist (stage </> "doc-0-0123456789abcdef.jstg")
-  let observed = case outcome of
-        Left e -> fromException e == Just (ExitFailure 7)
-        Right _ -> False
-  check "timed snapshot END sync diagnostic propagates with snapshots removed" $
-    observed && events == [TimingBegin BootValidatorSnapshot 0] && snapGone
+  decoyKept <- doesFileExist decoy
+  check "timed snapshot END sync diagnostic ignored, refusal verdict preserved" $
+    outcome == Left (RunSnapshot ("staging directory is not empty, refused: " ++ stage))
+      && events == [TimingBegin BootValidatorSnapshot 0]
+      && decoyKept
 
 -- | Pure gates keep their exact refusals under both entries and run
 -- no phase: timing changes nothing before the snapshot action.

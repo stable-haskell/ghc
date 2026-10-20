@@ -154,7 +154,9 @@ runBootValidation = runBootValidationTimed noTiming
 -- INSIDE the timed snapshot action, before any phase-END diagnostic
 -- can throw, and an outer 'onException' removes exactly that set if
 -- cancellation lands after snapshot success but before (or during)
--- the inner 'finally' registration. The whole handoff runs masked
+-- the inner 'finally' registration. Recording runs under a second,
+-- inner mask (only snapshot creation itself is restored), so the
+-- success-to-slot handoff has no unmasked gap. The whole handoff The whole handoff runs masked
 -- except the deliberately interruptible operations (snapshot
 -- creation, phase diagnostics, stage lock, supervised runs), so
 -- genuine async still propagates and the original errors and
@@ -171,8 +173,13 @@ runBootValidationTimed timing input =
       | otherwise -> mask $ \restore -> do
           slot <- newIORef Nothing
           let releaseSlot = readIORef slot >>= mapM_ (cleanupSnapshots . map stagedSnap)
-          let stageAndNote = do
-                result <- snapshotDocuments (riStageDir input) (riDocs input)
+          -- Inner mask: snapshot creation itself runs restored
+          -- (interruptible, keeps its own discard discipline); recording
+          -- a Right result into the cleanup slot stays masked, so no
+          -- asynchronous exception can land between a successful
+          -- snapshot and slot ownership.
+          let stageAndNote = mask $ \restoreSlot -> do
+                result <- restoreSlot (snapshotDocuments (riStageDir input) (riDocs input))
                 case result of
                   Left _ -> return result
                   Right snaps -> do
