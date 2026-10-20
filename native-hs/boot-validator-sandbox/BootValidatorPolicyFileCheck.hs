@@ -6,7 +6,7 @@ module Main (main) where
 
 import BootValidatorPolicyFile (withValidatorPolicyFile)
 import BootValidatorSandbox (validatorReadOnlyPolicy)
-import Control.Exception (IOException, bracket, onException, try)
+import Control.Exception (IOException, bracket, evaluate, onException, try)
 import Control.Monad (unless)
 import Data.Bits ((.&.))
 import System.Directory
@@ -19,7 +19,8 @@ import System.Directory
   )
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
-import System.IO (hClose, hPutStrLn, openTempFile, stderr)
+import System.IO (Handle, IOMode (ReadMode), hClose, hGetChar, hIsEOF, hPutStrLn,
+                  openTempFile, stderr, withFile)
 import System.Posix.Files
   ( createSymbolicLink
   , fileMode
@@ -56,16 +57,32 @@ withPrivateDirectory root name use = do
 directoryEmpty :: FilePath -> IO Bool
 directoryEmpty path = null <$> listDirectory path
 
+readBoundedText :: FilePath -> Int -> IO (Either String String)
+readBoundedText path cap = withFile path ReadMode (readAtMost cap)
+  where
+    readAtMost limit handle = go limit []
+      where
+        go remaining chars = do
+          eof <- hIsEOF handle
+          if eof
+            then pure (Right (reverse chars))
+            else if remaining == 0
+              then pure (Left "file exceeds bounded check input")
+              else do
+                char <- hGetChar handle
+                go (remaining - 1) (char : chars)
+
 main :: IO ()
 main = withOwnedScratch $ \root -> do
   normal <- withPrivateDirectory root "normal" $ \directory -> do
     result <- withValidatorPolicyFile directory $ \path -> do
-      bytes <- readFile path
+      bytes <- readBoundedText path (length validatorReadOnlyPolicy + 1)
       names <- listDirectory directory
       status <- getSymbolicLinkStatus path
-      pure (bytes == validatorReadOnlyPolicy
+      verified <- evaluate (bytes == Right validatorReadOnlyPolicy
         && names == ["validator-read-only.sb"]
         && fileMode status .&. 0o7777 == 0o400)
+      pure verified
     empty <- directoryEmpty directory
     pure (result == Right True && empty)
 
@@ -97,9 +114,11 @@ main = withOwnedScratch $ \root -> do
         sentinel = "caller-owned sentinel\n"
     writeFile path sentinel
     result <- withValidatorPolicyFile directory (\_ -> pure ())
-    contents <- readFile path
+    contents <- readBoundedText path (length sentinel + 1)
     names <- listDirectory directory
-    pure (isLeft result && contents == sentinel && names == ["validator-read-only.sb"])
+    verified <- evaluate (isLeft result && contents == Right sentinel
+      && names == ["validator-read-only.sb"])
+    pure verified
 
   callbackException <- withPrivateDirectory root "callback-exception" $ \directory -> do
     result <- try (withValidatorPolicyFile directory
