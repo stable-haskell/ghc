@@ -26,14 +26,14 @@
 -- /usr/bin/env -i with an explicit LC_ALL=C and caller PATH only.
 --
 -- Source status only: no production caller is wired, so this module
--- claims nothing about production connection. The child write-denial
--- is structural, not asserted: the stage is locked to 0500 for the
--- duration of every invocation (0400 snapshots inside, same-uid
--- non-root tool), and restored for cleanup. Pre/post digests are
--- tamper-evidence over that mechanism, not an immutability proof on
--- their own; the full child-write control (attempted writes verified
--- refused, snapshots byte-identical after) is owed to the bounded
--- caller integration.
+-- claims nothing about production connection, and the read-only-child
+-- point is NOT fixed here. The 0500 stage lock around every invocation
+-- (0400 snapshots inside) is a tripwire only: a same-uid child can
+-- chmod both back as owner, so modes prove nothing about what a child
+-- could do. Pre/post digests are tamper-evidence over a cooperative
+-- tool, not an immutability proof. Actual DENYWRITE sandbox/profile
+-- plus attempted-child-write controls are owed to the bounded caller
+-- integration before any production use.
 --
 -- Closure needs base + directory + filepath + unix (same consumer set
 -- as native-jar-check-build); this module is NOT in the base-only
@@ -76,8 +76,8 @@ data RunInput = RunInput
   , riStageDir :: !FilePath
   -- ^ Caller-owned staging directory: not a symlink, a directory owned
   -- by the effective uid, mode 0700 (nothing to group/other), and
-  -- empty. Enforced by 'snapshotDocuments'; the tool runs as the same
-  -- non-root uid so the 0400 snapshots are kernel read-only to it.
+  -- empty. Enforced by 'snapshotDocuments'. Modes are tripwires, not
+  -- enforcement: a same-uid child can chmod them back as owner.
   , riDocs :: ![(FilePath, String)]
   , riDigest :: !(FilePath -> IO (Either String String))
   }

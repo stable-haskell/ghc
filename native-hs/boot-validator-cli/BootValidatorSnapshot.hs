@@ -12,17 +12,19 @@
 -- whatever the tool read is exactly what was digested, and the
 -- post-run digest re-verifies it.
 --
--- What this module does NOT claim: hashes alone are not immutability.
--- A racing writer with staging-directory access could swap bytes
--- between the lstat and the read; that window ends in denial (the
--- byte-equality re-read and the digest pin fail), never in a silent
--- wrong read. Kernel-level child read-only comes from the 0400
--- snapshot mode, which refuses same-uid non-root writes -- with two
--- stated assumptions the caller sandbox must enforce: the tool runs
--- as the same non-root uid without DAC override, and no other writer
--- holds staging-directory access during the run. Running the consumer
--- as root voids the 0400 protection; that configuration is refused
--- nowhere here and must not be used.
+-- What this module does NOT claim: hashes alone are not immutability,
+-- and modes alone are not enforcement. A racing writer with
+-- staging-directory access could swap bytes between the lstat and the
+-- read; that window ends in denial (the byte-equality re-read and the
+-- digest pin fail), never in a silent wrong read. The 0400 snapshot
+-- mode and the 0500 stage lock are tripwires, not a sandbox: a
+-- same-uid child can chmod either back as owner, so modes never prove
+-- a child could not write. Actual DENYWRITE enforcement belongs to
+-- the caller sandbox/profile (owed, unwired); until it exists, the
+-- post-run digests are tamper-evidence over a cooperative tool, and
+-- no read-only-child claim is made. Running the consumer as root
+-- voids even the tripwire; that configuration is refused nowhere here
+-- and must not be used.
 --
 -- Staging preconditions (all enforced, all fail-closed): the stage
 -- path itself is not a symlink, is a directory owned by the effective
@@ -238,11 +240,13 @@ exclusiveWriteBytes path bytes onCreate =
     putChunk _ [] = return ()
     putChunk h chunk = withArrayLen chunk (\n buf -> hPutBuf h buf n)
 
--- | Deny owner write on the stage directory for the duration of tool
--- invocations. With 0400 snapshots inside, a same-uid non-root child
--- can then neither rewrite a snapshot (mode refuses) nor
--- unlink/replace one (that needs directory write). Call
--- 'restoreStageWritable' before cleanup removes the copies.
+-- | Remove owner write on the stage directory for the duration of tool
+-- invocations. With 0400 snapshots inside, a cooperative same-uid
+-- non-root child that never chmods can then neither rewrite a
+-- snapshot nor unlink/replace one -- but a chmod-capable child can
+-- undo both modes as owner, so this is a tripwire for the post-run
+-- digests, not enforcement. Call 'restoreStageWritable' before
+-- cleanup removes the copies.
 lockStageForChild :: FilePath -> IO (Either SnapshotRefusal ())
 lockStageForChild stageDir =
   (setFileMode stageDir 0o500 >> return (Right ())) `catch` ioRefusal

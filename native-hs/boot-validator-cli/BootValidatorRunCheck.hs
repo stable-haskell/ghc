@@ -362,9 +362,11 @@ checkWriterSymlink stage = do
     Left _ -> check "exclusive writer refuses symlink" True
     Right _ -> check "exclusive writer refuses symlink" False
 
--- | Locked stage denies same-uid non-root writes while the snapshot
--- stays byte-identical; restore reopens cleanup. This leg assumes a
--- non-root runner -- the same assumption the mechanism itself makes.
+-- | Locked stage denies writes from a writer that never chmods while
+-- the snapshot stays byte-identical; restore reopens cleanup. This
+-- exercises the tripwire mechanism only: a chmod-capable same-uid
+-- child is outside what modes can prove (see the Snapshot header).
+-- This leg assumes a non-root runner.
 checkStageLockDeniesWrites :: FilePath -> IO Bool
 checkStageLockDeniesWrites stage = do
   let source = stage </> ".." </> "lock-source.json"
@@ -414,6 +416,8 @@ checkMidWriteFailureCleansUp stage = do
 -- | Run an action with a 512-byte file-size limit (SIGXFSZ ignored):
 -- regular-file writes past the limit fail instead of growing the
 -- file. Limits and signal disposition are restored afterwards.
+-- Names verified against the pinned unix-2.8.8.0 source
+-- (type Signal = CInt; unguarded ResourceFileSize).
 withTinyFileLimit :: IO a -> IO a
 withTinyFileLimit = bracket acquire release . const
   where
