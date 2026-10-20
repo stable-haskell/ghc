@@ -4239,6 +4239,29 @@ integrating only shared Make. Total Root + Muse + 2 SDK = 4/6;
 unavailable pending_init CLOSED, no reset. No history, full
 review, approval packet, new goal, framework, or push.
 
+Chr verifier slice INTAKEN (`5b1737330`, author-preserving
+cherry-pick of `1d79e0248`; exactly 2 loaned paths, 151+/8-;
+production hunk threads the existing verifier through direct +
+auto + pruned gates with legacy `validateBootDocsJava` =
+`...WithVerifier Nothing`, `bootJava` Nothing still skips, and
+pre/post labels, provider requirement, cancellation, and
+post-compare untouched; new 126-line check holds 4 seam cases
+with no tool launches). Shared wiring by Muse: ONE normal
+documented `native-boot-resource-verifier-check-build` mirroring
+the verifier-check strict closure/flags/packages with the new
+entry and separate owned obj/dumps/bin (dry-run resolves; own
+`.PHONY`/`.NOTPARALLEL`, aggregate list untouched per template).
+Haskell compile/check/measurement UNRUN; default-off timing
+module unchanged; no improvement claim. Root batches affected
+checks with the next diagnostic slice, then CLI qualification
+as warranted; no per-commit broad gates or approval packets.
+Carry 101/44/Java unchanged. FP diagnostic lane stays ACTIVE and
+disjoint (delivery awaited before its Make target). Original M600
+/ manual1 CLOSED, no repeat. Active: FP implementation + Muse
+integration; Chr completed source, integrated, awaiting
+Root review with the batch. Writers Root + Muse + 2 SDK = 4/6
+max, heavy FREE. No push.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
