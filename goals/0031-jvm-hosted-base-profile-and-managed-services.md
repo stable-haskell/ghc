@@ -187,3 +187,87 @@ goal-only change does not merge that report. Its S0–S7/G1–G8 planning and
 evidence limits are inputs; historical implementation status is not a current
 assignment or qualification claim. Rebind the selected report and implementation
 baseline before dependent execution.
+
+## S0 profile/managed-call candidate (Muse integrator, 2026-10-20; PROPOSAL ONLY, UNRUN, no push)
+
+Reviewable candidate, not adoption: no interface is frozen, no
+overlay/service implementation starts, and no accepted ADR,
+registry, product, build, schema, or oracle changes here. Sole
+integration owner/doc writer is Muse; FP and the runtime author
+are readers, completed idle retained. Native Goals 29/30 and
+the current 46-check qualification stay independent; no
+BC/native asset removal and no size/speed/compatibility claim.
+
+Evidence (Root's two bounded read-only investigations at
+413117a6f, reconciled; S0 rebinds the actual runnable baseline
+— OS/arch/JDK 25.0.3 plus target units — before execution, and
+the labels below are inspected records/source expectations, not
+a new qualified executable baseline):
+pinned GHC `2c2ebfa8`; installed G51153 index `4592d704`;
+header profile `stable-ghc-9.14`, `jstg-2.2-draft`, `jvm64`,
+`word64`; RTS `Abi.java` constants `JSTG2.2` /
+`ghc-jvm-rts-0.4-draft`; emitted codegen 8043 / checked linker
+229. Export maps `BoxedRepUnlifted` to unlifted, `IntRep` to
+int, `AddrRep` to addr, retaining primop/primcall/foreign
+convention, safety, target label, and function bit; JSTG-V2
+keeps the existing three foreign forms (no full source
+signature/unit in the foreign record). Pinned primops admit
+`ByteArray#`/`MutableByteArray#` FFI under `UnliftedFFITypes`
+with pinned storage plus keep-alive rooting; `contents#` is an
+address/pinned-pointer route, not a managed span, and no
+managed-array primop exists. RTS `ByteArrayOps`/`ByteArray`
+already check negatives/narrowing/logical length/widened
+addition, with whole-span snapshot/write under pin and
+mutability guards; freeze/thaw share storage/length/pin and
+shrink updates the logical bound. `Addr.MANAGED` is an opaque
+closure identity that refuses memory/FFI use; `StableTable`
+offers stale-ID/carrier-identity precedent but its global
+`RUNTIME` assumes one program per JVM (no service
+kind/generation/program-realm contract); `NativeOpLease` is
+physical storage only, not a semantic root. Suspension
+materializes continuations before park, and safety is preserved
+at admission — a late backend tag cannot authorize suspending
+an unsafe call. Carrier availability admits no service/token
+semantics; a valid array reference is not a revocable token.
+
+Proposal (candidates only; each needs independent review
+before any consumer depends on it):
+1. Scope an ADR0015 overlay exception narrowly: separately
+identified target profile plus explicit overlaid
+modules/labels. Candidate name `hosted-jdk25-v1` stays a
+candidate. Current native profile, raw MD5/device contracts,
+native GHC package DB, and oracles are untouched. Bind
+overlay/config/unit/import/ABI/required-feature/provider
+assets; unknown or mixed profiles refuse. State per label
+whether the existing foreign encoding with new profile-bound
+exact labels is proposed, or a new JSTG form — with the
+semantic-feature and ABI-validation change each needs. Never
+reuse old POSIX/GMP/MD5 labels with different meaning; no
+blanket generic-FFI admission and no public Java interop.
+2. Minimal managed array+offset+length bounded leaf over the
+existing unlifted lanes and checked operations, with full
+source effect and keep-alive rooting obligations. OPEN:
+typed token kind, incarnation, program realm,
+owner/release/revocation, and logical-vs-physical root
+classification (fiber lanes/stacks supply semantic roots;
+array leaves do not; new token holders need an explicit
+semantic-vs-physical edge classification). No invented wire
+format, token implementation, or opaque-`Addr` shortcut; the
+global stable table is not proof.
+3. One falsifiable compiled-Haskell O0/O1/O2 array-span
+roundtrip: nonzero offset, unchanged outside sentinels,
+native-oracle agreement; bad shape/label/safety/profile/
+overflow/frozen-destination and stale/wrong-kind/
+cross-program-token cases must refuse. Array copy alone does
+not complete S0. A bounded synchronous leaf may be an initial
+subslice, never a waiver of the token/lifetime/effect
+requirements. Later IO/suspension and S1 consumers wait for
+their actual prerequisites.
+4. Implementation paths and owners stay CANDIDATES until the
+profile/interface is adopted and target units build; no
+dispatch before genuine prerequisites.
+
+Next falsifiable S0 milestone: the adopted profile plus the
+O0/O1/O2 span roundtrip with native-oracle agreement and the
+refusal cases above, all bound to a rebound runnable baseline
+— not array copy alone, and not this proposal text.
