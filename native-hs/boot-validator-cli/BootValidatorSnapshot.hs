@@ -49,7 +49,7 @@ module BootValidatorSnapshot
   , restoreStageWritable
   ) where
 
-import Control.Exception (IOException, catch, mask, onError, onException)
+import Control.Exception (IOException, catch, mask, onException)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, modifyIORef', readIORef)
 import Data.Word (Word8)
@@ -227,12 +227,13 @@ exclusiveWriteBytes :: FilePath -> [Word8] -> IO () -> IO (Either String ())
 exclusiveWriteBytes path bytes onCreate =
   (mask $ \restore -> do
      h <- acquire
-     onCreate `onError` hClose h
-     restore (writeAll h) `onError` hClose h
+     onCreate `onException` hClose h
+     restore (writeAll h) `onException` hClose h
      return (Right ())) `catch` ioLeft
   where
     ioLeft err = return (Left ("exclusive staging write failed: " ++ take 256 (show (err :: IOException))))
-    acquire = openFd path WriteOnly (Just 0o400) (defaultFileFlags { exclusive = True }) >>= fdToHandle
+    acquire = openFd path WriteOnly
+      (defaultFileFlags { creat = Just 0o400, exclusive = True }) >>= fdToHandle
     writeAll h = mapM_ (putChunk h) (split 4096 bytes) >> hClose h
     split _ [] = []
     split n xs = let (front, back) = splitAt n xs in front : split n back
