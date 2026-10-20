@@ -90,16 +90,16 @@ main = do
           == Right ExitAllValid
     , check "aggregator refuses missing row" $
         aggregateResults 0 ["/a.json", "/b.json"] [DocValid "/a.json"]
-          /= Right ExitAllValid
+          == Left "validator rows do not cover the requested paths one-to-one in order"
     , check "aggregator refuses duplicate row" $
         aggregateResults 0 ["/a.json"] [DocValid "/a.json", DocValid "/a.json"]
-          /= Right ExitAllValid
+          == Left "validator rows do not cover the requested paths one-to-one in order"
     , check "aggregator refuses reordered rows" $
         aggregateResults 0 ["/a.json", "/b.json"] [DocValid "/b.json", DocValid "/a.json"]
-          /= Right ExitAllValid
+          == Left "validator rows do not cover the requested paths one-to-one in order"
     , check "aggregator refuses unexpected path" $
         aggregateResults 0 ["/a.json"] [DocValid "/c.json"]
-          /= Right ExitAllValid
+          == Left "validator rows do not cover the requested paths one-to-one in order"
     ]
   if and results
     then hPutStrLn stderr ("BootValidatorCliCheck: " ++ show (length results) ++ " checks passed")
