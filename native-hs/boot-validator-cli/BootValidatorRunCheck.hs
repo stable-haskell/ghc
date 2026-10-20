@@ -49,6 +49,7 @@ import BootValidatorSnapshot
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (bracket, catch)
 import Data.Bits ((.&.))
+import Data.Either (isLeft)
 import Data.Word (Word8)
 import System.Directory
   ( createDirectoryIfMissing
@@ -130,25 +131,25 @@ main = do
     , check "utf8 accepts max codepoint" $
         decodeUtf8 [0xF4, 0x8F, 0xBF, 0xBF] == Right "\1114111"
     , check "utf8 refuses overlong C0" $
-        decodeUtf8 [0xC0, 0xAF] /= Right "\47"
+        isLeft (decodeUtf8 [0xC0, 0xAF])
     , check "utf8 refuses surrogate ED" $
-        decodeUtf8 [0xED, 0xA0, 0x80] /= Right "\55296"
+        isLeft (decodeUtf8 [0xED, 0xA0, 0x80])
     , check "utf8 refuses truncated tail" $
-        decodeUtf8 [0xE2, 0x82] /= Right "\8364"
+        isLeft (decodeUtf8 [0xE2, 0x82])
     , check "utf8 refuses past U+10FFFF" $
-        decodeUtf8 [0xF4, 0x90, 0x80, 0x80] /= Right "\1114112"
+        isLeft (decodeUtf8 [0xF4, 0x90, 0x80, 0x80])
     , check "utf8 refuses overlong E0" $
-        decodeUtf8 [0xE0, 0x80, 0x80] /= Right "\2048"
+        isLeft (decodeUtf8 [0xE0, 0x80, 0x80])
     , check "utf8 accepts E0 lower edge" $
         decodeUtf8 [0xE0, 0xA0, 0x80] == Right "\2048"
     , check "utf8 refuses overlong F0" $
-        decodeUtf8 [0xF0, 0x80, 0x80, 0x80] /= Right "\65536"
+        isLeft (decodeUtf8 [0xF0, 0x80, 0x80, 0x80])
     , check "utf8 accepts F0 lower edge" $
         decodeUtf8 [0xF0, 0x90, 0x80, 0x80] == Right "\65536"
     , check "utf8 accepts pre-surrogate ED" $
         decodeUtf8 [0xED, 0x9F, 0xBF] == Right "\55295"
     , check "utf8 refuses truncated 4-byte tail" $
-        decodeUtf8 [0xF4, 0x8F, 0xBF] /= Right "\1114111"
+        isLeft (decodeUtf8 [0xF4, 0x8F, 0xBF])
     , check "lines accept normal trailing newline" $
         exactOutputLines "VALID\ta\n" == Right ["VALID\ta"]
     , check "lines refuse extra trailing blank" $
