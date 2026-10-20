@@ -3969,6 +3969,68 @@ compile, and does NOT reopen B240 / old540 / install600 /
 helper780 / 90b85 / SSH retry. No new network job by Muse; no
 framework; no source edits except these goal/status notes.
 
+Runner1 metadata actual 55178: CLOSED, no retry. Outcome
+`Rm=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-runner1-readiness-20261020-yvhg2lpt/outcome.json`
+SHA
+`4a3e6026ef071659628596426e96bb6745b02cf677907b56ca1e134f098ef7d5`:
+15.440173s, no-output STOP (-15), local group cleanup true,
+stdout 0 / stderr 0. Cause, auth, server, and remote execution are
+UNKNOWN; no readiness or qualification resulted. The remote
+command had NO fetch/copy/install/build; if reached, a GNU
+24s/HUP-ignore watchdog bounded the read-only metadata. No
+connection retry; official-cache GHC48 allowance UNSPENT, and
+Make/daemon issues stay HOLD.
+
+Chr source read-only path assessment (record only): plain
+`JarMain` `bootJavaOf Nothing` reaches `gateBootJava Right`
+without FullValidation; `JavaMainReader` + Admission does NOT
+call Validator/FullValidation. No cached Hello and no Python on
+the small ordinary route obscure this -- the boot prestage is
+SKIPPED there. The later Goal29 full207 requirement (REQUIRED
+before copied libs) and the explicit validated-Hello FIRST then
+plain cases stay binding. Preserve ORDER; no acceptance shortcut
+and no default plain-Hello bypass. The runtime/main actual
+`runMainIO` milestone is still owed.
+
+Concrete diagnosis after 1082 is DONE: exact failed Popen phase
+4.929666s / 0.073560s with 5s requested and 0.071s remaining
+after spawn; pinned CPython `close_fds` -> fork/exec identified,
+but the actual internal cause is unproven and no safe fast path
+is proved; `close_fds=False` REJECTED (would leak inheritable
+fds), no FD cap weakening. The safe credential fix `d983cc81f`
+is independently reviewed: 44 pure mocks PASS plus ONE actual
+new-helper 833-row query PASS (0.074301s, reaped closed, source
+`608d697e`, outcome `4f4030da`). This is NOT a performance repair
+and NOT proof the stall is solved; no improvement claimed.
+
+LOCAL manual retry revision (BUILD normal manual infrastructure
+1 default; explicit committed operational revision per
+RESOURCE-BUDGETS; no current operator approval requirement for
+this precise DEFAULT 1 found; old 90b85 PENDING distinct, not
+reused; no new approval packet/goal/framework): adopt ONE
+explicit LOCAL manual retry for the SAME unfinished instrumented
+CLI cohort -- not a new family and not a cohort renaming. B240
+EXPIRED and fully charged; cumulative RESERVED 240->480, ONE
+fresh 240 = 150 work + 90 cleanup, build<=120. infra0->1 MAX, no
+further local retry, 0auto. EXACT SAME compiled 709-Hs/Makefile
+source `3b0190ff5`; the ONLY controlled supervisor-module input
+change accepted is old helper -> `d983` clean env. New owned
+root, source hashes verified identical, no copied invalidated
+cache, no repeated passed checkers/Java. SAME CPU60 / tree 4GiB /
+24 proc / 4 cores / 32MiB ALL old-B + new, noout120, query5+1,
+unknownSTOP, one heavy; fresh dynamic admission required. This
+is the LAST permitted manual attempt, win or lose: NO automatic
+next cohort, reset, or cause-fixed claim. All old B raws + 1922
+bindings / census RED / scoped cleanup `5bc6` stay immutable and
+charged; updated control inputs hash the new tested `608d`.
+Any further failure STOPS and investigates external capacity
+instead of another near-identical retry. Root owns freeze / GO /
+review / execution; Muse NO heavy. Local-preferred user
+direction after the remote check yielded no readiness. No
+install / full207 / frontend / oracle / JAR / Hello in THIS
+build retry. Carry 101 exact focused checks + `d983` 44 mocks /
+actual query; no rerun.
+
 Divide-literal batch integrated source-only (Haskell/route/FIRST/
 native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
 1147L) + `c7820f556` (Double, 5 NEW files/1074L) cherry-picked
