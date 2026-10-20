@@ -3314,6 +3314,17 @@ source-only. SDK capacity permits two retained authors plus Root;
 complete source envelope before dispatch. Status RESERVED, not
 dispatched. No duplicates.
 
+INTEGRATED (author-preserving cherry-pick `b3ecfff78`, 5 NEW files,
+zero deletions): `FloatAddLiteral` is append-only in
+`PlanRoute.laneOutcomes`; `-i plan-float-add-literal` added across
+the 42 full route closures; new `native-float-add-literal-check-build`,
+`native-float-add-literal-route-check-build`, and admitted-controller
+`native-float-add-literal-pipeline-check`
+(`test_native_first_two_literal_workers`) targets. Legacy v1.4
+`projectFloatAddPlan` bytes untouched. UNRUN: projector (30 legs)
++ route (7 legs) + E2E (3 fixture + 1 pipeline) checks;
+fixture/first-capture/native/JAR pending.
+
 ## Continuation reservation: current native CLI 360 -> 540 (BEFORE Root prep)
 
 One concise continuation reservation under the existing Goal29 (Root
@@ -3590,3 +3601,23 @@ native-first/copy-JAR driver assumptions: SOURCE CLEAN, pure Python3
 controls pass, Haskell/FIRST/native/JAR UNRUN. Intake stays
 serialized after the Hello trial (frozen `0f64` is NOT rebuilt for
 FP); retained authorship preserved on intake.
+
+Double delivery status (inspected, then integrated this turn):
+`714a032d5` on `agent/grok/0029-double-add-literal-20261020`, 5 NEW
+files / 980 added lines / zero deletions, no shared/oracle/ABI
+edits. Correct `+##` (no `plusDouble#` phantom) with
+`OLdcLong`/`OLongBitsToDouble`/`ODAdd`/`ODoubleToRawLongBits` and
+raw 64-bit return (no `OI2L`/`OLAnd` mask); verified signed-64
+constants (`3ff0000000000000` -> 4607182418800017408,
+`7fefffffffffffff` -> 9218868437227405311,
+`fff8123456789abc` -> -2231783815341380). Retained Chr author review
+complete (not active implementation). INTEGRATED (author-preserving
+cherry-pick `9a032641b`): `DoubleAddLiteral` append-only in
+`PlanRoute.laneOutcomes`; `-i plan-double-add-literal` across the 42
+full route closures; new `native-double-add-literal-check-build`,
+`native-double-add-literal-route-check-build`, and
+admitted-controller `native-double-add-literal-pipeline-check`
+(`test_native_first_two_literal_workers`) targets. Legacy v1.4
+`projectDoubleAddPlan` bytes untouched. UNRUN: projector (33 legs)
++ route (8 legs) + E2E (4 fixture + 1 pipeline) checks;
+fixture/first-capture/native/JAR pending.

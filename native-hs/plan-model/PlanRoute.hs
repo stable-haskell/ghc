@@ -449,6 +449,8 @@ import SizedWordArithmeticLiteral (projectSizedWordArithmeticLiteralPlan)
 import CharPredicateLiteral (projectCharPredicateLiteralPlan)
 import SizedIntArithmeticLiteral (projectSizedIntArithmeticLiteral)
 import CharChr (projectChrPlan)
+import FloatAddLiteral (projectFloatAddLiteralPlan)
+import DoubleAddLiteral (projectDoubleAddLiteralPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -571,7 +573,9 @@ laneOutcomes want method docHash srcHash doc =
   , ("SizedWordArithmeticLiteral", admitWith Right (projectSizedWordArithmeticLiteralPlan want method docHash srcHash doc))
   , ("CharPredicateLiteral", admitWith Right (projectCharPredicateLiteralPlan want method docHash srcHash doc))
   , ("SizedIntArithmeticLiteral", admitWith Right (projectSizedIntArithmeticLiteral want method docHash srcHash doc))
-  , ("CharChr", admitWith Right (projectChrPlan want method docHash srcHash doc))]
+  , ("CharChr", admitWith Right (projectChrPlan want method docHash srcHash doc))
+  , ("FloatAddLiteral", admitWith Right (projectFloatAddLiteralPlan want method docHash srcHash doc))
+  , ("DoubleAddLiteral", admitWith Right (projectDoubleAddLiteralPlan want method docHash srcHash doc))]
   where
     negateLane = negateLaneFor want method docHash srcHash doc
     complementLane = complementLaneFor want method docHash srcHash doc
