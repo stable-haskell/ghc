@@ -106,6 +106,7 @@ phaseName phase = case phase of
   Frontend -> "frontend"
   FullValidation -> "native-full-validation"
   SiblingValidation -> "native-sibling-validation"
+  BootJava -> "boot-java-validation"
   JstgPublication -> "jstg-publication"
   JvmEmission -> "jvm-emission"
   JvmReEmission -> "jvm-re-emission"

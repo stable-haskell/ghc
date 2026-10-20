@@ -93,10 +93,25 @@ main = do
     "timing: BEGIN frontend monotonic_ns=123")
   check "fixed END rendering" (renderTimingEvent (TimingEnd FullValidation 130 7 Returned) ==
     "timing: END native-full-validation monotonic_ns=130 elapsed_ns=7 outcome=returned")
+  (bootTiming, bootEvents) <- observer [100, 125]
+  _ <- withPhase bootTiming BootJava (return ())
+  bootTrace <- bootEvents
+  check "boot-java validation closes returned interval" (bootTrace ==
+    [TimingBegin BootJava 100, TimingEnd BootJava 125 25 Returned])
+  (bootFailed, bootFailureEvents) <- observer [1, 9]
+  bootFailedValue <- try (withPhase bootFailed BootJava (throwIO (userError "original-boot"))) :: IO (Either IOException ())
+  bootRaised <- bootFailureEvents
+  check "boot-java validation preserves original exception" (either ((== "user error (original-boot)") . show) (const False) bootFailedValue)
+  check "boot-java validation closes raised interval" (bootRaised ==
+    [TimingBegin BootJava 1, TimingEnd BootJava 9 8 Raised])
+  check "fixed boot-java BEGIN rendering" (renderTimingEvent (TimingBegin BootJava 123) ==
+    "timing: BEGIN boot-java-validation monotonic_ns=123")
+  check "fixed boot-java END rendering" (renderTimingEvent (TimingEnd BootJava 130 7 Returned) ==
+    "timing: END boot-java-validation monotonic_ns=130 elapsed_ns=7 outcome=returned")
   (lazyTiming, lazyEvents) <- observer [0, 1]
   lazyValue <- withPhase lazyTiming Assembly (return (error "result forced" :: Int))
   lazyTrace <- lazyEvents
   check "wrapper does not force arbitrary product result"
     (const True lazyValue && lazyTrace ==
       [TimingBegin Assembly 0, TimingEnd Assembly 1 1 Returned])
-  putStrLn "pipeline-timing-checks 20"
+  putStrLn "pipeline-timing-checks 24"
