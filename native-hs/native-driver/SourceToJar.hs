@@ -157,6 +157,7 @@ import BoundedInput (BoundedInput (..), readBoundedInput)
 import BootValidatorCli (pinnedContract)
 import BootValidatorLaunch (LaunchSpec (..))
 import BootValidatorRun (RunInput (..), runBootValidationTimed, supervisorAdapterSecs)
+import CompilerPolicy (StageInputs (..))
 import Control.Exception
   ( AsyncException
   , IOException
@@ -203,6 +204,16 @@ import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanCollection (PlanPair, encodePlanPair, pairPlans)
 import PlanModel (Plan (..), MethodRef (..), WorkerIdent (..), encodePlan)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
+import StagePolicyIO
+  ( PolicyBind
+  , StageEnv
+  , StagedPolicy (..)
+  , resolveExecTarget
+  , stagePolicyEnv
+  , withFreshPolicyRoot
+  , withStagedPolicy
+  , wrapRequestArgv
+  )
 import PruneStage
   ( PruneFailure (..)
   , PruneRequest (..)
@@ -222,10 +233,12 @@ import System.Directory
   , createDirectoryIfMissing
   , doesFileExist
   , getFileSize
+  , getTemporaryDirectory
   , listDirectory
   , removeDirectoryRecursive
   , removeFile
   )
+import System.Environment (lookupEnv)
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
 import System.IO (hClose)
 import System.IO.Error (isDoesNotExistError)
@@ -614,10 +627,12 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
     Left refusal -> return (Left (JarDiscovery (show refusal)))
     Right resources -> do
       let layout = layoutOf resources
-      case javaExeOf resources of
+      boundJava <- bindJavaExec ann resources
+      case boundJava of
         Left why -> return (Left (JarDiscovery why))
         Right java -> do
-          probe <- withPhase timing JdkProbe (checkJava25 req java)
+          penv <- Just <$> stagePolicyEnv resources
+          probe <- withPhase timing JdkProbe (checkJava25 req java penv)
           case probe of
             Left why -> return (Left (JarJdk why))
             Right () -> do
@@ -639,7 +654,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                       sup = jrSupervisor req
                       cp = buildClasspath layout
                   ann ("Compiling " ++ takeFileName (jrSource req))
-                  jstg <- runBoundPipeline verifier timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
+                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage penv
                   case jstg of
                     Left failure -> return (Left (JarJSTG failure))
                     Right got -> do
@@ -661,17 +676,17 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                   let cc = compileCommand java cp programJar (bootPaths resources ++ files)
                                   ann ("Linking " ++ takeFileName (jrOutput req))
                                   compiled <- withPhase timing JvmEmission $
-                                    runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
+                                    runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
                                   case compiled of
                                     Left why -> return (Left (JarCompile why))
                                     Right () -> do
                                       let ac = assembleCommand java layout programJar buildingJar
                                       assembled <- withPhase timing Assembly $
-                                        runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+                                        runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
                                       case assembled of
                                         Left why -> return (Left (JarAssemble why))
                                         Right () ->
-                                          finishAssembly timing spec req stage got cc ac buildingJar sup timeout cpu caps
+                                          finishAssembly timing spec req stage got cc ac buildingJar sup timeout cpu caps penv
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then publish
@@ -680,8 +695,8 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
 -- filtering first and the STAGED output is what gets sized and
 -- published; without one the assembled JAR publishes directly, so
 -- the legacy path is byte-for-byte the old behavior.
-finishAssembly :: Timing -> Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-finishAssembly timing Nothing req _ got cc ac buildingJar _ _ _ _ = do
+finishAssembly :: Timing -> Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+finishAssembly timing Nothing req _ got cc ac buildingJar _ _ _ _ _ = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
@@ -693,7 +708,7 @@ finishAssembly timing Nothing req _ got cc ac buildingJar _ _ _ _ = do
           return
             (Right
               (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac), Nothing))
-finishAssembly timing (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps =
+finishAssembly timing (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps penv =
   case jrDigestProvider req of
     Nothing -> return (Left (JarUsage "prune needs a digest provider; refusing"))
     Just digest -> do
@@ -710,6 +725,7 @@ finishAssembly timing (Just (tools, adapterSecs)) req stage got cc ac buildingJa
             , prCaps = caps
             , prDigest = digest
             })
+          penv
       case pruned of
         Left failure -> return (Left (JarPrune (renderPrune failure)))
         Right ps -> do
@@ -891,10 +907,12 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
     Left refusal -> return (Left (JarDiscovery (show refusal)))
     Right resources -> do
       let layout = layoutOf resources
-      case javaExeOf resources of
+      boundJava <- bindJavaExec ann resources
+      case boundJava of
         Left why -> return (Left (JarDiscovery why))
         Right java -> do
-          probe <- withPhase timing JdkProbe (checkJava25 req java)
+          penv <- Just <$> stagePolicyEnv resources
+          probe <- withPhase timing JdkProbe (checkJava25 req java penv)
             >>= gateBootJava verifier bootJava timing req resources java stage
           case probe of
             Left failure -> return (Left failure)
@@ -914,7 +932,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                 Left failure -> return (Left failure)
                 Right srcPre -> do
                   ann ("Compiling " ++ takeFileName (jrSource req))
-                  jstg <- runBoundPipeline verifier timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
+                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage penv
                   case jstg of
                     Left failure -> return (Left (JarJSTG failure))
                     Right got -> do
@@ -976,7 +994,7 @@ autoAfterDocs mode pack timing ann req resources java jstgFile docBound got file
           let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
           ann ("Linking " ++ takeFileName (jrOutput req))
           compiled <- withPhase timing JvmEmission $
-            runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
+            runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
           case compiled of
             Left why -> return (Left (JarCompile why))
             Right () -> do
@@ -1007,7 +1025,7 @@ autoAfterDocs mode pack timing ann req resources java jstgFile docBound got file
                 (_, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), _, Auto.NoFrame)) -> do
                   let ac = assembleCommand java layout programJar buildingJar
                   assembled <- withPhase timing Assembly $
-                    runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+                    runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
                   case assembled of
                     Left why -> return (Left (JarAssemble why))
                     Right () -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound
@@ -1315,7 +1333,8 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
       sup = jrSupervisor req
       stageDir = takeDirectory programJar
       programAuto = stageDir </> "program-auto.jar"
-  bound <- bindArchive timing sup java cp timeout cpu caps recordFile programJar
+  penv <- Just <$> stagePolicyEnv resources
+  bound <- bindArchive timing sup java cp timeout cpu caps recordFile programJar stageDir penv
   case bound of
     Left failure -> return (Left failure)
     Right () ->
@@ -1328,18 +1347,18 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
             Right () -> do
               let rc = compileCommand java cp programAuto (bootPaths resources ++ files)
               recompiled <- withPhase timing JvmReEmission $
-                runStage sup (scTool rc) (scArgs rc) timeout cpu caps "compiler"
+                runStage sup (scTool rc) (scArgs rc) timeout cpu caps "compiler" stageDir penv
               case recompiled of
                 Left why ->
                   return (Left (JarAuto ("automatic recompile refused with no fallback: " ++ why)))
                 Right () -> do
-                  recheck <- bindArchive timing sup java cp timeout cpu caps recordFile programAuto
+                  recheck <- bindArchive timing sup java cp timeout cpu caps recordFile programAuto stageDir penv
                   case recheck of
                     Left failure -> return (Left failure)
                     Right () -> do
                       let ac = assembleCommand java layout programAuto buildingJar
                       assembled <- withPhase timing Assembly $
-                        runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+                        runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stageDir penv
                       case assembled of
                         Left why -> return (Left (JarAssemble why))
                         Right () -> do
@@ -1409,11 +1428,11 @@ writeSelectedSidecar entryDoc (SelectedFrame _ sidecar) = writeFrameSidecar entr
 -- entries at most 16MiB, link manifests at most 1MiB. Budget-marker
 -- records refuse (the decision layer turns budget into ordinary
 -- before the helper ever runs).
-bindArchive :: Timing -> FilePath -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> FilePath -> FilePath -> IO (Either JarFailure ())
-bindArchive timing sup java cp timeout cpu caps recordFile jarFile = do
+bindArchive :: Timing -> FilePath -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> FilePath -> FilePath -> FilePath -> PolicyBind -> IO (Either JarFailure ())
+bindArchive timing sup java cp timeout cpu caps recordFile jarFile stage bind = do
   let hc = autoArchiveCommand java cp recordFile jarFile
   checked <- withPhase timing ArchiveBinding $
-    runStage sup (scTool hc) (scArgs hc) timeout cpu caps "archive-helper"
+    runStage sup (scTool hc) (scArgs hc) timeout cpu caps "archive-helper" stage bind
   case checked of
     Left why ->
       return (Left (JarAuto ("archive binding refused with no fallback: " ++ why)))
@@ -1672,6 +1691,25 @@ javaExeOf resources =
     RecordedJava path -> Right path
     SearchPathJava -> Left "java executable is not install-bound (search-path); refusing"
 
+-- | Bind the install-bound java to its canonical execution target.
+-- A legitimate recorded alias resolves to its target (the alias
+-- stays recorded in discovery); the mapping is announced when it
+-- differs so receipts stay auditable. Anything unresolvable
+-- refuses before any probe or stage runs.
+bindJavaExec :: Announcer -> DiscoveredResources -> IO (Either String FilePath)
+bindJavaExec ann resources =
+  case javaExeOf resources of
+    Left why -> pure (Left why)
+    Right java -> do
+      target <- resolveExecTarget java
+      case target of
+        Left why -> pure (Left why)
+        Right resolved -> do
+          if resolved /= java
+            then ann ("Java alias resolves to " ++ resolved)
+            else pure ()
+          pure (Right resolved)
+
 -- | Boot-library documents in index order for the compiler argv.
 bootPaths :: DiscoveredResources -> [FilePath]
 bootPaths resources = [bootPath doc | doc <- bootDocs resources]
@@ -1701,17 +1739,117 @@ pipelineRequest req layout jstgDir ghcDir jstgFile =
     , plMaxJstgBytes = jrMaxJstgBytes req
     , plSchema = jrSchema req
     , plPublish = jstgFile
+    -- Staged by runStagedPipeline below; the pure constructor binds
+    -- no policy.
+    , plStagePolicy = Nothing
     }
+
+-- | Caller-bound per-stage inputs for the Pipeline frontend child.
+-- Roots come from request + layout fields only, never argv-derived
+-- (the frontend argv carries -i/-o flags that must not widen the
+-- policy: confused deputy). Toolchain-readable paths and the pinned
+-- PATH arrive as the install-record-derived stage env (see
+-- 'stagePolicyEnv'); ambient PATH is never consulted.
+compilerStageInputs
+  :: FilePath -> FilePath -> JarRequest -> InstalledLayout -> FilePath -> FilePath -> FilePath -> StageEnv
+  -> StageInputs
+compilerStageInputs frontend sup req layout jstgDir ghcDir stage (toolReads, pathVar) =
+  StageInputs
+    { readablePaths = takeDirectory (jrSource req) : toolReads
+    , writableRoots = [jstgDir, ghcDir, stage </> "child-tmp"]
+    , allowedExecs = [sup, frontend, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+    , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", stage </> "child-tmp")]
+    }
+
+-- | Java child inputs for driver stages (assembly, compiler): tool
+-- reads plus the stage outputs; the policy file lives in a fresh
+-- root because the stage directory itself is child-writable.
+javaStageInputs :: FilePath -> FilePath -> FilePath -> StageEnv -> StageInputs
+javaStageInputs sup tool stage (toolReads, pathVar) =
+  StageInputs
+    { readablePaths = toolReads
+    , writableRoots = [stage]
+    , allowedExecs = [sup, tool, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+    , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", stage)]
+    }
+
+-- | Snapshot once, stage the frontend policy (owned 0700 policy dir
+-- + child tmp, O_EXCL 0400 profile outside every writable root),
+-- and run the bound pipeline with the wrapped request. Any refusal
+-- maps to ToolUnbound: the frontend could not be bound for a
+-- sandboxed launch.
+runStagedPipeline
+  :: Maybe ResourceVerifier -> Timing -> JarRequest -> InstalledLayout
+  -> FilePath -> FilePath -> FilePath -> FilePath -> PolicyBind
+  -> IO (Either PipelineFailure PipelineSuccess)
+runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage bind =
+  case bind of
+    Nothing -> runBoundPipeline verifier timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
+    Just (Left why) -> pure (Left (ToolUnbound (frontendExe layout) ("compiler stage environment unavailable: " ++ why)))
+    Just (Right env) -> do
+      feT <- resolveExecTarget (frontendExe layout)
+      supT <- resolveExecTarget (jrSupervisor req)
+      case (feT, supT) of
+        (Left why, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend executable unresolvable: " ++ why)))
+        (_, Left why) -> pure (Left (ToolUnbound (jrSupervisor req) ("supervisor unresolvable: " ++ why)))
+        (Right fe, Right sup) -> do
+          let inputs = compilerStageInputs fe sup req layout jstgDir ghcDir stage env
+              policyDir = stage </> "frontend-policy"
+          madeTmp <- makeOwnedDir (stage </> "child-tmp")
+          case madeTmp of
+            Left why -> pure (Left (ToolUnbound fe why))
+            Right _ -> do
+              madePol <- makeOwnedDir policyDir
+              case madePol of
+                Left why -> pure (Left (ToolUnbound fe why))
+                Right _ -> do
+                  staged <- withStagedPolicy policyDir inputs $ \(eff, profile) ->
+                    runBoundPipeline verifier timing
+                      ((pipelineRequest req layout jstgDir ghcDir jstgFile)
+                        { plStagePolicy = Just (StagedPolicy eff profile) })
+                  case staged of
+                    Left why -> pure (Left (ToolUnbound fe why))
+                    Right outcome -> pure (Right outcome)
 
 -- | Pinned-Java-25 probe: @java -version@ must exit 0 with complete
 -- diagnostics, and its first non-blank output line must name major 25
 -- (substring matching is not used for the major).
-checkJava25 :: JarRequest -> FilePath -> IO (Either String ())
-checkJava25 req java = do
-  outcome <-
-    runCaptured
-      (SupervisedRequest (jrSupervisor req) java ["-version"] 60 60 60)
-      (jrCaps req)
+checkJava25 :: JarRequest -> FilePath -> PolicyBind -> IO (Either String ())
+checkJava25 req java bind = do
+  staged <- case bind of
+    Nothing -> pure (Right (SupervisedRequest (jrSupervisor req) java ["-version"] 60 60 60))
+    Just (Left why) -> pure (Left ("java probe environment unavailable: " ++ why))
+    Just (Right (toolReads, pathVar)) -> do
+      supT <- resolveExecTarget (jrSupervisor req)
+      case supT of
+        Left why -> pure (Left ("java probe supervisor unresolvable: " ++ why))
+        Right sup -> probeStaged sup toolReads pathVar
+  where
+    probeStaged sup toolReads pathVar = do
+      parent <- getTemporaryDirectory
+      fresh <- withFreshPolicyRoot parent "jdk-probe"
+      case fresh of
+        Left why -> pure (Left why)
+        Right dir -> do
+          let inputs = StageInputs
+                { readablePaths = toolReads
+                , writableRoots = [dir]
+                , allowedExecs = [sup, java, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+                , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", dir)]
+                }
+          -- The probe policy stages even its TMPDIR inside the fresh
+          -- root: the probe must not touch caller stages to learn
+          -- the JDK major. The java executable arrives already
+          -- resolved to its canonical target by the worker bind.
+          withStagedPolicy dir inputs $ \(eff, profile) ->
+            case wrapRequestArgv eff profile [java, "-version"] of
+              Left why -> Left ("java probe policy refused: " ++ why)
+              Right [] -> Left "java probe policy produced empty argv"
+              Right (exe : args) -> Right (SupervisedRequest (jrSupervisor req) exe args 60 60 60)
+  case staged of
+    Left why -> pure (Left why)
+    Right request -> do
+      outcome <- runCaptured request (jrCaps req)
   case (coProc outcome, coStdout outcome, coStderr outcome) of
     (ProcOk, Right out, Right err)
       | doCapped out || doCapped err ->
@@ -1719,7 +1857,7 @@ checkJava25 req java = do
       | not (doEOF out) || not (doEOF err) ->
           return (Left "java -version streams incomplete; refusing this JDK")
       | otherwise ->
-          case firstNonBlank (lines (decodeBytes (doKept out) ++ "\n" ++ decodeBytes (doKept err))) of
+          case firstNonBlank (lines (decodeBytes (doKept out) ++ "\n" ++ decodeBytes (doKept err)))) of
             Just first
               | namesMajor25 first -> return (Right ())
             _ -> return (Left "requires Java 25; refusing other JDKs")
@@ -1969,25 +2107,55 @@ makeOwnedDir dir = do
 -- timeouts, refusals, capped output, incomplete streams, and nonzero
 -- exits fail the build loudly with bounded evidence (never just the
 -- last line, never silently truncated).
-runStage :: FilePath -> FilePath -> [String] -> Double -> Double -> CaptureCaps -> String -> IO (Either String ())
-runStage sup tool args timeout cpu caps stageName = do
-  outcome <- runCaptured (SupervisedRequest sup tool args timeout cpu timeout) caps
-  case (coStdout outcome, coStderr outcome) of
-    (Right out, Right err)
-      | doCapped out || doCapped err ->
-          return (Left (stageName ++ " output passed the cap; refusing on lost diagnostics"))
-      | not (doEOF out) || not (doEOF err) ->
-          return (Left (stageName ++ " streams incomplete; refusing on lost diagnostics"))
-      | otherwise ->
-          case coProc outcome of
-            ProcOk -> return (Right ())
-            proc ->
-              return
-                (Left
-                  (stageName ++ " failed: " ++ show proc
-                    ++ "\n--- stderr ---\n" ++ tailCap 4096 (decodeDisplay (doKept err))
-                    ++ "\n--- stdout ---\n" ++ tailCap 4096 (decodeDisplay (doKept out))))
-    _ -> return (Left (stageName ++ " streams undrained; refusing"))
+runStage :: FilePath -> FilePath -> [String] -> Double -> Double -> CaptureCaps -> String -> FilePath -> PolicyBind -> IO (Either String ())
+runStage sup tool args timeout cpu caps stageName stage bind = do
+  staged <- case bind of
+    Nothing -> pure (Right (SupervisedRequest sup tool args timeout cpu timeout))
+    Just (Left why) -> pure (Left (stageName ++ " stage environment unavailable: " ++ why))
+    Just (Right (toolReads, pathVar)) -> do
+      toolT <- resolveExecTarget tool
+      supT <- resolveExecTarget sup
+      case (toolT, supT) of
+        (Left why, _) -> pure (Left (stageName ++ " tool unresolvable: " ++ why))
+        (_, Left why) -> pure (Left (stageName ++ " supervisor unresolvable: " ++ why))
+        (Right texe, Right sexec) -> do
+          parent <- getTemporaryDirectory
+          fresh <- withFreshPolicyRoot parent stageName
+          case fresh of
+            Left why -> pure (Left why)
+            Right dir -> do
+              -- Fresh policy root (not stage-nested): the stage directory
+              -- itself is child-writable, so the policy file cannot live
+              -- under it. TMPDIR stays the caller stage to match the
+              -- tool's own tempdir flags. The launcher keeps the
+              -- caller-bound supervisor spelling; only the sandboxed
+              -- tool argv uses canonical targets.
+              let inputs = javaStageInputs sexec texe stage (toolReads, pathVar)
+              withStagedPolicy dir inputs $ \(eff, profile) ->
+                case wrapRequestArgv eff profile (texe : args) of
+                  Left why -> Left (stageName ++ " stage policy refused: " ++ why)
+                  Right [] -> Left (stageName ++ " stage policy produced empty argv")
+                  Right (exe : rest) -> Right (SupervisedRequest sup exe rest timeout cpu timeout)
+  case staged of
+    Left why -> pure (Left why)
+    Right request -> do
+      outcome <- runCaptured request caps
+      case (coStdout outcome, coStderr outcome) of
+        (Right out, Right err)
+          | doCapped out || doCapped err ->
+              return (Left (stageName ++ " output passed the cap; refusing on lost diagnostics"))
+          | not (doEOF out) || not (doEOF err) ->
+              return (Left (stageName ++ " streams incomplete; refusing on lost diagnostics"))
+          | otherwise ->
+              case coProc outcome of
+                ProcOk -> return (Right ())
+                proc ->
+                  return
+                    (Left
+                      (stageName ++ " failed: " ++ show proc
+                        ++ "\n--- stderr ---\n" ++ tailCap 4096 (decodeDisplay (doKept err))
+                        ++ "\n--- stdout ---\n" ++ tailCap 4096 (decodeDisplay (doKept out))))
+        _ -> return (Left (stageName ++ " streams undrained; refusing"))
 
 -- | Keep at most the last @n@ characters of evidence.
 tailCap :: Int -> String -> String

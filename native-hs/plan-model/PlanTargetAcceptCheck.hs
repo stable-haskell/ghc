@@ -382,7 +382,7 @@ pipelineChild home sup sha source fresh = do
       request = PipelineRequest
         { plHome = Just home, plDigestProvider = Just digest, plFrontend = frontend
         , plCaps = caps, plJstgOut = docPath, plMaxJstgBytes = defaultMaxJstgBytes
-        , plSchema = schema, plPublish = docPath }
+        , plSchema = schema, plPublish = docPath, plStagePolicy = Nothing }
   writeFile (dir </> "pipeline-request.txt") (show frontend ++ "\n")
   captured <- runPipeline request
   writeFile (dir </> "pipeline-outcome.txt") (show captured ++ "\n")

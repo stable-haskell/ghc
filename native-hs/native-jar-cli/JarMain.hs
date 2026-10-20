@@ -72,6 +72,7 @@ import InstalledResources
   , discoverInstalledResources
   )
 import PipelineDigestBatch (verifyResourceDigestsBatched)
+import StagePolicyIO (stagePolicyEnv)
 import PipelineTiming (Phase (SchemaBinding), noTiming, stderrTiming, withPhase)
 import PruneStage (PruneTools (..))
 import SourceToJar
@@ -369,12 +370,16 @@ runJar opts = do
   where
     timing = if coTimings opts then stderrTiming else noTiming
     runWith sup sha resources = do
+      penv <- Just <$> stagePolicyEnv resources
       let provider = shaProvider sup sha (coTimeoutSecs opts) (coCpuSecs opts)
           -- Timing-free batched integrity strategy for Pipeline's own digest
           -- stage: bounded GNU batches replace N sequential per-file launches.
           -- Pipeline owns the ResourceDigests interval; the legacy provider
           -- above stays bound for source stability and target-record work.
-          verifier = verifyResourceDigestsBatched noTiming sup sha (coTimeoutSecs opts) (coCpuSecs opts)
+          -- The batch path stages one fresh policy per chunk (or refuses);
+          -- the legacy per-file provider path stays non-sandboxed and is
+          -- never presented as policy-covered.
+          verifier = verifyResourceDigestsBatched noTiming sup sha (coTimeoutSecs opts) (coCpuSecs opts) penv
           installed = installedSchemaOf resources
           schemaPath = case coSchema opts of
             Just given -> given

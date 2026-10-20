@@ -173,18 +173,18 @@ realIo supervisor shaExe = bracket fresh removeDirectoryRecursive $ \root -> do
               , root </> "back\\slash", root </> "unicode-λ"]
   forM_ paths $ \path -> writeFile path "abc"
   writeFile dashPath "abc"
-  result <- digestPaths supervisor shaExe 10 5 paths
+  result <- digestPaths Nothing supervisor shaExe 10 5 paths
   check "real supervised sha256sum hashes special paths"
     (result == Right (replicate (length paths) goodA))
-  repeated <- digestPaths supervisor shaExe 10 5 [firstPath, firstPath]
+  repeated <- digestPaths Nothing supervisor shaExe 10 5 [firstPath, firstPath]
   check "real supervised sha256sum preserves duplicate positions"
     (repeated == Right [goodA, goodA])
-  absoluteDash <- digestPaths supervisor shaExe 10 5 [dashPath]
+  absoluteDash <- digestPaths Nothing supervisor shaExe 10 5 [dashPath]
   check "real absolute dash filename hashes as a file" (absoluteDash == Right [goodA])
   relativeDash <- withCurrentDirectory root
-    (digestPaths supervisor shaExe 10 5 ["./-"])
+    (digestPaths Nothing supervisor shaExe 10 5 ["./-"])
   check "real dot-slash dash filename hashes as a file" (relativeDash == Right [goodA])
-  missing <- digestPaths supervisor shaExe 10 5 [root </> "missing file"]
+  missing <- digestPaths Nothing supervisor shaExe 10 5 [root </> "missing file"]
   check "real missing path refuses whole batch" (isLeft missing)
   where
     fresh = do

@@ -17,17 +17,18 @@ import InstalledResources
   )
 import PipelineTiming (Phase (..), Timing, withPhase)
 import ResourceDigestBatch (digestPaths)
+import StagePolicyIO (PolicyBind)
 
 -- | Verify all discovered resources with fresh bounded sha256sum batches.
 -- The batch digester is the production provider; this path does not also run
 -- the legacy per-file provider. Discovery and its ordered request list remain
 -- owned by the caller, and every invocation hashes those paths anew.
 verifyResourceDigestsBatched :: Timing -> FilePath -> FilePath -> Double -> Double
-  -> DiscoveredResources -> IO (Either ResourceRefusal [DigestSnapshot])
-verifyResourceDigestsBatched timing supervisor shaExe timeoutSecs cpuSecs resources =
+  -> PolicyBind -> DiscoveredResources -> IO (Either ResourceRefusal [DigestSnapshot])
+verifyResourceDigestsBatched timing supervisor shaExe timeoutSecs cpuSecs bind resources =
   withPhase timing ResourceDigests $ do
     let requests = digestRequests resources
-    batched <- digestPaths supervisor shaExe timeoutSecs cpuSecs (map digestPath requests)
+    batched <- digestPaths bind supervisor shaExe timeoutSecs cpuSecs (map digestPath requests)
     pure $ case batched of
       Left why -> Left (ResourceRefusal DigestUnavailable "sha256sum batch" why)
       Right digests -> validateBatchDigests requests digests
@@ -59,15 +60,15 @@ isSha digest = length digest == 64 && all (`elem` "0123456789abcdef") digest
 -- inside the timed ResourceDigests phase; the timed wrapper is observation
 -- only and never changes the verdict.
 verifyBatchedDigests :: Timing -> FilePath -> FilePath -> Double -> Double
-  -> Maybe DigestProvider -> DiscoveredResources
+  -> Maybe DigestProvider -> PolicyBind -> DiscoveredResources
   -> IO (Either ResourceRefusal [DigestSnapshot])
-verifyBatchedDigests timing supervisor shaExe timeoutSecs cpuSecs provider resources =
+verifyBatchedDigests timing supervisor shaExe timeoutSecs cpuSecs provider bind resources =
   withPhase timing ResourceDigests $ do
     snapshots <- verifyResourceDigests provider resources
     case snapshots of
       Left refusal -> pure (Left refusal)
       Right snaps -> do
-        batched <- digestPaths supervisor shaExe timeoutSecs cpuSecs
+        batched <- digestPaths bind supervisor shaExe timeoutSecs cpuSecs
           (map digestPath (digestRequests resources))
         case batched of
           Left why -> pure (Left (ResourceRefusal DigestUnavailable "sha256sum batch" why))

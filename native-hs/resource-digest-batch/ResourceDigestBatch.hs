@@ -27,11 +27,20 @@ import Data.Word (Word8)
 import DriverBinding (supervisorTerminal)
 import Capture (DrainOutcome (..))
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
+import StagePolicyIO
+  ( PolicyBind
+  , StageInputs (..)
+  , resolveExecTarget
+  , withFreshPolicyRoot
+  , withStagedPolicy
+  , wrapRequestArgv
+  )
 import SupervisedCapture
   ( CaptureCaps (..)
   , CapturedOutcome (..)
   , runCaptured
   )
+import System.Directory (getTemporaryDirectory)
 
 -- The limits bound argv, retained output, and the number of supervised
 -- launches even if a malformed caller supplies an enormous list. These are
@@ -63,27 +72,41 @@ data EncodedPath = EncodedPath
 -- | Hash every path with bounded GNU sha256sum batches. Results preserve the
 -- input order, including repeated paths. Any failed batch refuses the whole
 -- call; callers must not use partial results for integrity admission.
-digestPaths :: FilePath -> FilePath -> Double -> Double -> [FilePath]
+-- 'Nothing' runs the legacy unsandboxed launch byte-identical; any other
+-- binding stages one fresh policy per chunk (the chunk files are the
+-- readable set, so no caller stage is needed) and wraps the pinned
+-- tool argv, refusing fail-closed on any violation.
+digestPaths :: PolicyBind -> FilePath -> FilePath -> Double -> Double -> [FilePath]
   -> IO (Either String [String])
-digestPaths supervisor shaExe timeoutSecs cpuSecs paths =
+digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
   case planEncodedPaths paths of
     Left why -> pure (Left why)
-    Right chunks -> runChunks chunks
+    Right chunks -> case bind of
+      Nothing -> runChunks supervisor shaExe chunks
+      Just (Left why) ->
+        pure (Left ("digest stage environment unavailable: " ++ why))
+      Just (Right _) -> do
+        supT <- resolveExecTarget supervisor
+        shaT <- resolveExecTarget shaExe
+        case (supT, shaT) of
+          (Left why, _) -> pure (Left ("digest supervisor unresolvable: " ++ why))
+          (_, Left why) -> pure (Left ("digest sha256sum unresolvable: " ++ why))
+          (Right sup, Right sha) -> runChunks sup sha chunks
   where
-    runChunks [] = pure (Right [])
-    runChunks (chunk : rest) = do
-      result <- runChunk chunk
+    runChunks _ _ [] = pure (Right [])
+    runChunks sup sha (chunk : rest) = do
+      result <- runChunk bind sup sha chunk
       case result of
         Left why -> pure (Left why)
         Right hashes -> do
-          remaining <- runChunks rest
+          remaining <- runChunks sup sha rest
           pure ((hashes ++) <$> remaining)
 
-    runChunk chunk = do
+    runChunk chunkBind sup sha chunk = do
       let files = map encodedPathText chunk
           expectedBytes = sum (map (length . encodedPathBytes) chunk)
           outputCap = expectedBytes + 67 * length chunk
-          request = SupervisedRequest supervisor shaExe
+          request = SupervisedRequest sup sha
             (["--binary", "--zero", "--"] ++ files)
             timeoutSecs cpuSecs timeoutSecs
           caps = CaptureCaps
@@ -92,8 +115,31 @@ digestPaths supervisor shaExe timeoutSecs cpuSecs paths =
             , capStderr = stderrCapBytes
             , drainStderr = stderrDrainBytes
             }
-      captured <- runCaptured request caps
-      pure (acceptCapturedOutput files captured)
+      staged <- case chunkBind of
+        Nothing -> pure (Right request)
+        Just (Left why) -> pure (Left ("digest stage environment unavailable: " ++ why))
+        Just (Right (toolReads, pathVar)) -> do
+          parent <- getTemporaryDirectory
+          fresh <- withFreshPolicyRoot parent "digest"
+          case fresh of
+            Left why -> pure (Left why)
+            Right dir -> do
+              let inputs = StageInputs
+                    { readablePaths = files ++ toolReads
+                    , writableRoots = [dir]
+                    , allowedExecs = [sup, sha, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+                    , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", dir)]
+                    }
+              withStagedPolicy dir inputs $ \(eff, profile) ->
+                case wrapRequestArgv eff profile (sha : ["--binary", "--zero", "--"] ++ files) of
+                  Left why -> Left ("digest stage policy refused: " ++ why)
+                  Right [] -> Left "digest stage policy produced empty argv"
+                  Right (exe : args) -> Right (SupervisedRequest sup exe args timeoutSecs cpuSecs timeoutSecs)
+      case staged of
+        Left why -> pure (Left why)
+        Right wrapped -> do
+          captured <- runCaptured wrapped caps
+          pure (acceptCapturedOutput files captured)
 
 -- | Validate a captured run and parse all records. This seam is pure so
 -- malformed and partial supervisor outcomes can be tested without processes.

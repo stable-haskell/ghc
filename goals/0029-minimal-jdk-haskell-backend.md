@@ -5134,3 +5134,53 @@ checks, fixtures}` + 1 E2E file; shared `PlanRoute`/Make/USAGE
 stay with Muse integration. Falsifiable result per family: 5 NEW
 files, projector + route + E2E pure controls passing, 3 new Make
 targets resolving in dry-run, Haskell/FIRST/native/JAR UNRUN.
+
+## Stage-policy intake + shared IO/callsite patch (247; SOURCE ONLY, UNRUN)
+
+FP compiler-policy loan DELIVERED and intaken author-preserving
+(Moritz Angermann throughout): `f73b8f884` Add deny-default
+compiler policy helper, `0ee674510` Fix compiler policy check and
+total path guards, `1ce53d873` Derive Show for compiler stage
+inputs (ONLY `CompilerPolicy.hs` + `CompilerPolicyCheck.hs`).
+FP exports ONLY `StageInputs` 4 fields / `compilerPolicy` /
+`wrapStageArgv`; no `toolchainReads`/`stagePolicyEnv` was ever
+exported and none is awaited. Author retained, idle, available
+for fixes.
+
+Integrator-owned shared patch (this commit, UNRUN): new
+`StagePolicyIO.hs` (canonicalize-once data paths, owned-0700
+writable validation, exec alias-to-target resolution, PATH pinned
+from recorded install tool records never ambient, O_EXCL 0400
+profile fully masked with inode-pinned removal, masked
+create-lock-verify policy dirs, policy-outside-writables,
+effective-inputs callback) + new `StagePolicyIOCheck.hs` (14
+no-process checks) + callsite threading (Pipeline frontend wrap,
+driver checkJava25/runStage/compiler inputs, prune attest+filter
+under one bracket, digest runChunk, JarMain verifier bind) +
+`LC_ALL` (was invalid `LC_ALL_C`) + `checkJava25` paren fix +
+`native-stage-policy-io-check-build` target. All four Root
+early-draft hazards fixed (sequence not mapM, creat 0400 in
+flags, no restore-before-registration, masked handoff).
+Legacy `Nothing` launches keep prior behavior modulo
+canonical-target exec spelling (documented in-module).
+
+Root one-heavy qualification batch (routine, GO only on fresh
+admission + lease + resources): `native-compiler-policy-check`
+(11) + `native-stage-policy-io-check-build` + run (14) +
+targeted Darwin allow/deny probes; exact counts from actual
+source. Bounds: normal 240 (150 work + 90 cleanup) / Make60 /
+check20 / CPU60 / tree4GiB / 24proc / 4cores / 32MiB / noout120 /
+query5+1 / one heavy / zero auto / zero infra. Never just drop
+whole-CLI sandbox before per-stage policies land.
+
+Chr `--measure` loan status: no acceptance observed by Muse;
+default helper (no args, 7 checks) unchanged. Same-author
+optional extension stays frozen until Root dispatches it.
+No flat2 rework: recorded JDK alias resolves to its canonical
+target with the alias kept in discovery (announced when
+different), not refused.
+
+UNRUN: all new Haskell (helper 11 + IO 14 + affected
+Pipeline/Prune/Digest/Driver/CLI modules), FIRST/native/JAR,
+full207/Hello. Legacy per-file `shaProvider` path stays
+non-sandboxed and is never presented as policy-covered.

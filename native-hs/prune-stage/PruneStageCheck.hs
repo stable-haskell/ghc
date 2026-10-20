@@ -248,7 +248,7 @@ runChecks root supervisor java = do
     filterCaps r = r {prCaps = CaptureCaps 4096 4096 64 4096}
     success mode = do
       (r, f, count) <- makeCase root supervisor java ("positive-" ++ show mode) mode
-      result <- runPruneStage r
+      result <- runPruneStage Nothing r
       calls <- readIORef count
       logText <- readLog f
       bytes <- BS.readFile (fxOutput f)
@@ -270,7 +270,7 @@ runChecks root supervisor java = do
         && original == Encoding.encodeUtf8 (Text.pack "original assembled bytes\n"))
     usageCase name change = do
       (r, f, count) <- makeCase root supervisor java name Good
-      result <- runPruneStage (change r)
+      result <- runPruneStage Nothing (change r)
       calls <- readIORef count
       logText <- readLog f
       check name (isUsage result && calls == 0 && null logText)
@@ -281,20 +281,20 @@ runChecks root supervisor java = do
       case ptClasspath (prTools r) of
         control : _ -> writeUtf8 control (show bad)
         [] -> fixtureBad "controlled fixture has no classpath entry"
-      result <- runPruneStage r
+      result <- runPruneStage Nothing r
       calls <- readIORef count
       logText <- readLog f
       check name (isAttestation result && calls == 0 && logText == "validate\n")
     attestCase name mode change predicate = do
       (r, f, count) <- makeCase root supervisor java name mode
-      result <- runPruneStage (change r)
+      result <- runPruneStage Nothing (change r)
       calls <- readIORef count
       logText <- readLog f
       let reachedFilter = mode /= FilterLoud || logText == "validate\nfilter\n"
       check name (predicate result && calls == 0 && reachedFilter)
     exitCase name mode validation rc = do
       (r, f, count) <- makeCase root supervisor java name mode
-      result <- runPruneStage r
+      result <- runPruneStage Nothing r
       calls <- readIORef count
       let matches = case result of
             Left (PruneAttestation (tool : _) (Just c) _) -> validation && tool == java && coProc c == ProcExit rc
@@ -308,14 +308,14 @@ runChecks root supervisor java = do
       alias <- do
         (r, f, _) <- makeCase root supervisor java "original-is-output" Good
         writeUtf8 (fxOutput f) "preserve original at fixed leaf\n"
-        result <- runPruneStage (r {prAssembledJar = fxOutput f})
+        result <- runPruneStage Nothing (r {prAssembledJar = fxOutput f})
         bytes <- BS.readFile (fxOutput f)
         logText <- readLog f
         check "original/output alias refuses before spawn" (isUsage result && null logText
           && bytes == Encoding.encodeUtf8 (Text.pack "preserve original at fixed leaf\n"))
       changed <- do
         (r, f, count) <- makeCase root supervisor java "occupied-after-validation" OccupiedAfterValidation
-        result <- runPruneStage r
+        result <- runPruneStage Nothing r
         calls <- readIORef count
         bytes <- BS.readFile (fxOutput f)
         logText <- readLog f
@@ -323,7 +323,7 @@ runChecks root supervisor java = do
           && bytes == Encoding.encodeUtf8 (Text.pack "keep validator-created data\n") && logText == "validate\n")
       outputs <- mapM (\(name,mode) -> do
           (r, f, count) <- makeCase root supervisor java name mode
-          result <- runPruneStage r
+          result <- runPruneStage Nothing r
           calls <- readIORef count
           original <- BS.readFile (fxSource f)
           check name (isFilter result && calls == 0
@@ -339,7 +339,7 @@ runChecks root supervisor java = do
         "dangling-symlink" -> createSymbolicLink (fxOutput f ++ ".missing") (fxOutput f)
         "hard-link" -> createLink (fxSource f) (fxOutput f)
         _ -> writeUtf8 (fxOutput f) "preserve existing data\n"
-      result <- runPruneStage r
+      result <- runPruneStage Nothing r
       still <- getSymbolicLinkStatus (fxOutput f)
       logText <- readLog f
       preserved <- case kind of
@@ -355,7 +355,7 @@ runChecks root supervisor java = do
     providerChecks = do
       failures <- mapM (\(name, provider) -> do
           (r, _, _) <- makeCase root supervisor java name Good
-          result <- runPruneStage (r {prDigest = provider})
+          result <- runPruneStage Nothing (r {prDigest = provider})
           check name (isDigest result))
         [ ("provider-left", \_ -> pure (Left "provider unavailable"))
         , ("provider-io", \_ -> ioError (userError "provider IO failure"))
@@ -365,7 +365,7 @@ runChecks root supervisor java = do
         ]
       async <- do
         (r, f, _) <- makeCase root supervisor java "provider-async" Good
-        result <- try (runPruneStage (r {prDigest = \_ -> throwIO ThreadKilled}))
+        result <- try (runPruneStage Nothing (r {prDigest = \_ -> throwIO ThreadKilled}))
           :: IO (Either AsyncException (Either PruneFailure PrunedStage))
         exists <- doesPathExist (fxOutput f)
         check "provider async propagates; caller output retained" (result == Left ThreadKilled && exists)

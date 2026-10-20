@@ -90,7 +90,7 @@ check args@[java, compiler, rts, bcprov, supervisor, shaTool, original, owned] =
   before <- digest "original-before" source
   let request = PruneRequest tools supervisor source stage 60 60 70
         (CaptureCaps 1048576 4194304 1048576 4194304) provider
-  result <- runPruneStage request
+  result <- runPruneStage Nothing request
   writeFile (root </> "outcome.txt") (show result ++ "\n")
   checkSnapshots root stage "after-first-call"
   receipt <- case result of
@@ -119,7 +119,7 @@ check args@[java, compiler, rts, bcprov, supervisor, shaTool, original, owned] =
   assert "exact filter argv/attestation binding"
     (psPruneArgv receipt == common ++ ["ghcjvm.compiler.prune.Pruner", "--program", source,
       "--out", output, "--validated-sha256", before])
-  repeated <- runPruneStage request
+  repeated <- runPruneStage Nothing request
   checkSnapshots root stage "after-repeat-refusal"
   writeFile (root </> "repeat-outcome.txt") (show repeated ++ "\n")
   assert "existing output refuses before another transform"

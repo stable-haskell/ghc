@@ -130,7 +130,7 @@ check home supervisor shaTool fixtures owned = do
         let args = ["--jstg-out",directory </> "jstg","-O1","-no-link","-outputdir",directory </> "ghc","-i" ++ directory </> "source",directory </> "source/Main.hs"]
             req = PipelineRequest (Just home) (Just provider)
               (SupervisedRequest supervisor frontend args 20 20 30) caps
-              (directory </> "jstg/Main.jstg.json") defaultMaxJstgBytes schema publish
+              (directory </> "jstg/Main.jstg.json") defaultMaxJstgBytes schema publish Nothing
         return (directory,req)
       run name req = do
         before <- readIORef count

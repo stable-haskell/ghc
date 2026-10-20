@@ -60,6 +60,7 @@ badHomeRequest =
     , plMaxJstgBytes = defaultMaxJstgBytes
     , plSchema = JStr "unused-schema"
     , plPublish = "/nonexistent/pipeline/published.jstg.json"
+    , plStagePolicy = Nothing
     }
 
 check :: String -> IO Bool -> IO Bool

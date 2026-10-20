@@ -44,6 +44,7 @@ request home owned = PipelineRequest
   , plMaxJstgBytes = defaultMaxJstgBytes
   , plSchema = JStr "unused-schema"
   , plPublish = owned </> "unused-published.jstg.json"
+  , plStagePolicy = Nothing
   }
 
 refusal :: ResourceRefusal

@@ -203,6 +203,12 @@ runCli opts = do
                   , plMaxJstgBytes = optMaxJstgBytes opts
                   , plSchema = val
                   , plPublish = optPublish opts
+                  -- Follow-up: stage a per-stage compiler policy for
+                  -- the direct frontend child here (same discipline
+                  -- as runStagedPipeline); until then this entry
+                  -- launches unsandboxed and must not be presented
+                  -- as policy-covered.
+                  , plStagePolicy = Nothing
                   }
           outcome <- runPipeline req
           case outcome of

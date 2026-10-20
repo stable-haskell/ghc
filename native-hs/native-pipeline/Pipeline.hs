@@ -115,6 +115,7 @@ import ProcAdapter
   )
 import qualified ResourceAdmission
 import PipelineTiming (Phase (..), Timing, noTiming, withPhase)
+import StagePolicyIO (StagedPolicy (..), wrapRequestArgv)
 import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured)
 import System.Directory (canonicalizePath, doesFileExist)
 import Validate (Verdict (..))
@@ -136,6 +137,13 @@ data PipelineRequest = PipelineRequest
   , plMaxJstgBytes :: !Integer
   , plSchema :: !JVal
   , plPublish :: !FilePath
+  -- | Staged per-stage sandbox policy for the frontend child.
+  -- 'Nothing' preserves the legacy unsandboxed launch (checks and
+  -- callers that bind no policy); 'Just' wraps the bound frontend
+  -- tool after 'bindTool' and before 'runCaptured', with the
+  -- receipt reporting the actual wrapper argv (which embeds the
+  -- original tool).
+  , plStagePolicy :: !(Maybe StagedPolicy)
   }
 
 -- | Exactly which stage refused, with that stage's own evidence.
@@ -225,59 +233,76 @@ runStagesWithVerifier timing verifier req = do
             case bound of
               Left why -> return (Left (ToolUnbound (srTool (plFrontend req)) why))
               Right tool -> do
-                fresh <- checkAbsent (plJstgOut req)
-                case fresh of
-                  Left why -> return (Left (JstgNotFresh (plJstgOut req) why))
-                  Right () -> do
-                    captured <- withPhase timing Frontend $
-                      runCaptured (plFrontend req) (plCaps req)
-                    case coProc captured of
-                      ProcOk -> do
-                        -- Migration-blocking read transport: the frozen
-                        -- 'BoundedInput' helper owns the cap+1 bounded
-                        -- binary read and strict UTF-8 via established
-                        -- boot libs. The owned-producer-file
-                        -- precondition is the caller's (freshness above
-                        -- + single driver); no false TOCTOU claim here.
-                        input <- readBoundedInput (plMaxJstgBytes req) (plJstgOut req)
-                        case input of
-                          Left failure ->
-                            return (Left (JstgUnreadable (plJstgOut req) (show failure)))
-                          Right bounded -> do
-                            let content = decodedText bounded
-                                nBytes = byteCount bounded
-                                bytes = rawBytes bounded
-                            verdict <- withPhase timing FullValidation $
-                              evaluate (FullValidation.validatePipeline (plSchema req) content)
-                            case verdict of
-                                  Pass -> case buildSupervisorArgv (plFrontend req) of
-                                    -- Unreachable in practice: the same
-                                    -- pure builder already succeeded
-                                    -- inside the run above. Kept total
-                                    -- (no 'error'): the observed
-                                    -- outcome stands, receipt or not.
-                                    Left _ -> return (Left (FrontendFailed captured))
-                                    Right argv -> do
-                                      published <- withPhase timing JstgPublication $
-                                        tryPublish (plPublish req) bytes
-                                      case published of
-                                        Left why -> return (Left (PublishFailed (plPublish req) why))
-                                        Right () ->
-                                          return
-                                            ( Right
-                                                ( PipelineSuccess
-                                                    (installHome (ResourceAdmission.admittedLayout admitted))
-                                                    (length snaps)
-                                                    (ResourceAdmission.carriedObligations admitted)
-                                                    tool
-                                                    argv
-                                                    nBytes
-                                                    (plPublish req)
+                -- The bound ORIGINAL frontend tool is wrapped after
+                -- binding and before capture when the caller staged a
+                -- policy ('bindTool' saw the original first). The
+                -- receipt below reports the wrapped request, whose
+                -- argv embeds the original tool, so original-tool
+                -- identity is preserved alongside the wrapper argv.
+                let frontendReq = case plStagePolicy req of
+                      Nothing -> Right (plFrontend req)
+                      Just staged ->
+                        case wrapRequestArgv (spInputs staged) (spProfile staged)
+                          (srTool (plFrontend req) : srToolArgs (plFrontend req)) of
+                          Left why -> Left (ToolUnbound tool ("compiler stage policy refused: " ++ why))
+                          Right [] -> Left (ToolUnbound tool "compiler stage policy produced empty argv")
+                          Right (exe : args) -> Right ((plFrontend req) { srTool = exe, srToolArgs = args })
+                case frontendReq of
+                  Left failure -> return (Left failure)
+                  Right fe -> do
+                    fresh <- checkAbsent (plJstgOut req)
+                    case fresh of
+                      Left why -> return (Left (JstgNotFresh (plJstgOut req) why))
+                      Right () -> do
+                        captured <- withPhase timing Frontend $
+                          runCaptured fe (plCaps req)
+                        case coProc captured of
+                          ProcOk -> do
+                            -- Migration-blocking read transport: the frozen
+                            -- 'BoundedInput' helper owns the cap+1 bounded
+                            -- binary read and strict UTF-8 via established
+                            -- boot libs. The owned-producer-file
+                            -- precondition is the caller's (freshness above
+                            -- + single driver); no false TOCTOU claim here.
+                            input <- readBoundedInput (plMaxJstgBytes req) (plJstgOut req)
+                            case input of
+                              Left failure ->
+                                return (Left (JstgUnreadable (plJstgOut req) (show failure)))
+                              Right bounded -> do
+                                let content = decodedText bounded
+                                    nBytes = byteCount bounded
+                                    bytes = rawBytes bounded
+                                verdict <- withPhase timing FullValidation $
+                                  evaluate (FullValidation.validatePipeline (plSchema req) content)
+                                case verdict of
+                                      Pass -> case buildSupervisorArgv fe of
+                                        -- Unreachable in practice: the same
+                                        -- pure builder already succeeded
+                                        -- inside the run above. Kept total
+                                        -- (no 'error'): the observed
+                                        -- outcome stands, receipt or not.
+                                        Left _ -> return (Left (FrontendFailed captured))
+                                        Right argv -> do
+                                          published <- withPhase timing JstgPublication $
+                                            tryPublish (plPublish req) bytes
+                                          case published of
+                                            Left why -> return (Left (PublishFailed (plPublish req) why))
+                                            Right () ->
+                                              return
+                                                ( Right
+                                                    ( PipelineSuccess
+                                                        (installHome (ResourceAdmission.admittedLayout admitted))
+                                                        (length snaps)
+                                                        (ResourceAdmission.carriedObligations admitted)
+                                                        tool
+                                                        argv
+                                                        nBytes
+                                                        (plPublish req)
+                                                    )
                                                 )
-                                            )
-                                  refused ->
-                                    return (Left (ValidationFailed (refusingStage (plSchema req) content) refused))
-                      _ -> return (Left (FrontendFailed captured))
+                                      refused ->
+                                        return (Left (ValidationFailed (refusingStage (plSchema req) content) refused))
+                          _ -> return (Left (FrontendFailed captured))
 
 -- | Bind the requested tool to the EXACT discovered qualified
 -- frontend executable ('frontendExe' of the discovered layout,
