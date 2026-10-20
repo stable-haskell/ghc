@@ -88,12 +88,13 @@ their pointers only to bounded calls, and never retains them. It never casts
 a managed JVM object to a pointer. This is native C-oracle evidence only; no
 concurrency, JVM, or managed-runtime behavior is claimed.
 
-## JVM fixture commands (milestone-only, UNRUN here)
+## Model/decoder command sketches (not runnable here, UNRUN)
 
-From `s0-prep/managed-span/` with the pinned native GHC, these separate
-future fixture commands compile each numbered fixture with the target-only
-`ManagedSpan.hs` declarations. Entry selection uses `-main-is`; this is not
-the native C-oracle probe command above:
+These are future command sketches for the pure model/decoder fixture
+sources, not JVM acceptance commands and not the native C-oracle probe
+above. In this standalone tree they cannot link: `ManagedSpan.hs` imports
+`ghcjvm_s0_*` labels for which no implementations are present. Entry
+selection would use `-main-is` once the actual target integration exists:
 
 ```sh
 ghc -O0 -main-is Fixture_O0 Fixture_O0.hs ManagedSpan.hs -o fixture_O0 && ./fixture_O0
@@ -101,11 +102,10 @@ ghc -O1 -main-is Fixture_O1_O2 Fixture_O1_O2.hs ManagedSpan.hs -o fixture_O1 && 
 ghc -O2 -main-is Fixture_O1_O2 Fixture_O1_O2.hs ManagedSpan.hs -o fixture_O2 && ./fixture_O2
 ```
 
-Exit contract: 0 only when every acceptance check holds; any failure
-prints the failed check names to stderr and exits non-zero. Linking the
-`-o` step additionally resolves the four `ghcjvm_s0_*` labels against
-the milestone's RTS/probe implementations (link prerequisite, absent
-here — hence UNRUN).
+If linked in the future target integration, the intended exit contract is
+0 only when every source-level check holds; failures print their names to
+stderr and exit non-zero. The current pure-list fixture bodies do not call
+the C oracle and their byte assertions do not establish runtime behavior.
 
 Entry selection honesty: a numbered module (`Fixture_O0`,
 `Fixture_O1_O2`) WITHOUT exporter entry support is NOT a runnable JVM

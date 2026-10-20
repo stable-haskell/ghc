@@ -102,9 +102,9 @@ main = do
                 , ("4096-byte snapshot releases", released == 0)
                 ]
             pure
-              [ ("4097-byte capture is refused", refused == 0)
-              , ("4096-byte capture returns a live token", tok /= 0)
-              ] ++ dstChecks
+              ([ ("4097-byte capture is refused", refused == 0)
+               , ("4096-byte capture returns a live token", tok /= 0)
+               ] ++ dstChecks)
           pure exactChecks
 
       let checks =
