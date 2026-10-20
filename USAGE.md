@@ -893,6 +893,18 @@ selector), under the same existing controller setup. Fresh capture,
 native observations, and the JAR launches are pending; the CURRENT
 roster records the demonstrated scope.
 
+The sized Word8 arithmetic-literal slice covers direct `plusWord8#`
+with one `word8` formal and one bounded 0..255 `number`/`word8`
+literal (the var-var lane refuses literals, so no double-admit).
+Its focused build target is
+`native-sized-word-arithmetic-literal-check-build`; its first-runnable
+acceptance target is
+`native-sized-word-arithmetic-literal-pipeline-check` (the
+`test_plus_word8_literal` selector), under the same existing
+controller setup. Fresh capture, native observations, and the JAR
+launches are pending; the CURRENT roster records the demonstrated
+scope.
+
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter
