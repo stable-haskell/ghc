@@ -5780,16 +5780,16 @@ cap 4096. Complete profile => status 0 with the exact
 INSIDE text: read+write+exec newline, empty stderr.
 Omit-root-only => status -6, no stdout, no stderr. No
 timeout, no cap hit. Runtime 1.534875s; fresh admit
-17:13:15.002239Z, CLOSED/FREE 17:13:20.567487Z, 1218
+17:13:15.002269Z, CLOSED/FREE 17:13:20.567487Z, 1218
 bindings, no drift, 4 ids / 4 groups absent, scratch empty,
 within hard. `diagnostic-results.json`
-SHA `078aa62a29381c0bec5647fe64a7e6a06d6170d3670f6be8a677e5f983504db0`,
+SHA `078aa62a29317c0bec5647fe64d5e7aae06d6170d3677060f6727686a0a8055b`,
 `terminal-physical-capture.json`
-SHA `54e926e811c483d6d2a81ce70e45042a03ec4a7fd8ba2c408b16add64971a0d`,
+SHA `54e926e811c4836d572a81ce70e45042a03ec4a7fd8ba2c408b16add64971a0d`,
 `terminal-cleanup.json`
-SHA `aa93b710b763a0dcfec9979457c46f179a63386ebef62147edffb2041`,
+SHA `aa93b710b7632a0dcfec9979457c9425e46f179a63386ebef62147edfebb2041`,
 `batch-outcome.json`
-SHA `1112f3ba185b3a18939b7b2da32170096db4f8f5f163f81baefdf5ba7d61327e`.
+SHA `1112f3ba185b3a16939b7b2da32170096db4f8f5f163f81baefdf5ba7d61327e`.
 This GO is SPENT/CLOSED. The outcome establishes root
 necessity within the established profile — not the specific
 denied syscall, and not that root alone fixes the current
@@ -5815,6 +5815,15 @@ subpath-`/` grant is rendered. Bounds from the established
 profile are documented on the new renderer; outside-named
 content reads still refuse; writes, network, and pinned-exec
 denials unchanged. No confinement or release claim.
+Known limitations (no overclaim): the pair measurement proves
+root necessity within the whole established profile, not each
+baseline line individually; the kern.proc deny covers the JDK
+ProcessHandle route only, with other process and
+command-line visibility still observed; broad mach reach is
+UNQUALIFIED for native frontend/TH/plugin children and the
+historical Loader allowlist rationale does not carry over;
+the fixed root listing and CoreServices reads are content
+reads the profile intentionally permits.
 Focused pure checks added (existing 17 intact): baseline
 exact, darwin fallback, root inadmissible, no subpath root,
 no allow default, unchanged write/exec/network boundaries —

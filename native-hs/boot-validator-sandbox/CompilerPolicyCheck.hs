@@ -48,6 +48,20 @@ longCanonicalPath index = prefix ++ replicate fillCount 'x' ++ show index
     prefix = "/private/tmp/"
     fillCount = 4096 - length prefix - length (show index)
 
+-- | Fixed independent expectation: the exact six baseline lines in
+-- profile order. This literal (not the production export) fixes the
+-- expected policy, so an accidental grant widening in the
+-- implementation cannot self-approve.
+expectedDarwinBaseline :: [String]
+expectedDarwinBaseline =
+  [ "(allow sysctl-read)"
+  , "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))"
+  , "(allow mach*)"
+  , "(allow file-read-metadata)"
+  , "(allow file-read* (literal \"/\"))"
+  , "(allow file-read* (subpath \"/System/Library/CoreServices\"))"
+  ]
+
 expectedPolicy :: String
 expectedPolicy = unlines
   [ "(version 1)"
@@ -102,7 +116,7 @@ main = do
       darwinRendered = compilerPolicyWithDarwinRuntime inputs
       expectedDarwinPolicy = unlines $
         take 3 (lines expectedPolicy)
-          ++ darwinRuntimeBaseline
+          ++ expectedDarwinBaseline
           ++ drop 3 (lines expectedPolicy)
       result = case wrapped of
         Left _ -> False
@@ -149,7 +163,9 @@ main = do
             && accepts exactCharacterPaths)
         , ("refuses more than 65536 path characters", sum (map length overCharacterPaths) > 65536
             && not (accepts overCharacterPaths))
-        , ("darwin runtime renders the exact documented baseline", darwinRendered == expectedDarwinPolicy)
+        , ("darwin runtime renders the exact documented baseline",
+            darwinRendered == expectedDarwinPolicy
+              && darwinRuntimeBaseline == expectedDarwinBaseline)
         , ("darwin renderer falls back to deny-only on invalid inputs",
             darwinInert == unlines ["(version 1)", "(deny default)", "(deny network*)"]
               && not ("allow file-read*" `isInfixOf` darwinInert)
@@ -165,7 +181,7 @@ main = do
         , ("no allow default in the darwin rendering",
             not ("(allow default)" `isInfixOf` darwinRendered))
         , ("write, exec, and network boundaries match the generic policy tail",
-            drop (3 + length darwinRuntimeBaseline) (lines darwinRendered)
+            drop (3 + length expectedDarwinBaseline) (lines darwinRendered)
               == drop 3 (lines expectedPolicy)
               && "(deny network*)" `isInfixOf` darwinRendered)
         ]

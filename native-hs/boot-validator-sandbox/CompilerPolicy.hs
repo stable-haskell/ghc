@@ -247,21 +247,27 @@ compilerPolicy inputs
   | otherwise = denyOnlyPolicy
 
 -- | FIXED macOS Darwin runtime baseline, mirrored from the established
--- Goal 0005 'jvm_sandbox.py' rules: without these the dynamic loader and
--- the runtime cannot start under a deny-default profile. Order matters
--- (a later rule wins): the 'kern.proc' deny follows the 'sysctl-read'
--- allow, so hardware telemetry reads keep working while the process
--- table stays denied.
+-- Goal 0005 'jvm_sandbox.py' rules. This is the documented platform
+-- prerequisite set, applied as one group: the current pair measurement
+-- (complete profile runs; omit-root-only fails pre-JVM) proves root
+-- necessity within the whole profile, not each line individually
+-- necessary. Order matters (a later rule wins): the 'kern.proc' deny
+-- follows the 'sysctl-read' allow, so hardware telemetry reads keep
+-- working while that one sysctl prefix is denied.
 --
--- Bounds carried from the established profile: 'file-read-metadata' is
--- global and unscoped; '/' itself is listable through the root literal
--- but only as itself (a literal, never a subpath); CoreServices reads
--- are content reads of system version data; 'mach*' is unrestricted
--- with no demonstrated reach; the 'kern.proc' prefix deny blocks the
--- JDK 'ProcessHandle' route only. Outside named files, CONTENT reads
--- still refuse; writes, network, and pinned-exec denials are unchanged.
--- This grants the documented platform prerequisites — it is not
--- stronger confinement and not a release qualification.
+-- Bounds carried from the established profile (see 'jvm_sandbox.py'):
+-- the 'kern.proc' prefix deny blocks the JDK 'ProcessHandle' route
+-- only — process and command-line visibility through other routes is
+-- still observed, and broad 'mach*' reach is UNQUALIFIED for native
+-- frontend/TH/plugin children (the historical Loader allowlist
+-- rationale does not carry over). 'file-read-metadata' is global and
+-- unscoped; '/' itself is listable through the root literal but only
+-- as itself (a literal, never a subpath); CoreServices reads are
+-- content reads of system version data. Outside the named inputs, the
+-- fixed root listing, and CoreServices, CONTENT reads still refuse;
+-- writes, network, and pinned-exec denials are unchanged. This grants
+-- the documented platform prerequisites — it is not stronger
+-- confinement and not a release qualification.
 darwinRuntimeBaseline :: [String]
 darwinRuntimeBaseline =
   [ "(allow sysctl-read)"
