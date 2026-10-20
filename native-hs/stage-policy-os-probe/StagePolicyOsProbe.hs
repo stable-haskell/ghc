@@ -13,7 +13,7 @@ module StagePolicyOsProbe
 
 import Capture (DrainOutcome (..))
 import CompilerPolicy (StageInputs (..))
-import Control.Exception (IOException, bracket, evaluate, onException, try)
+import Control.Exception (IOException, evaluate, try)
 import Data.Char (ord)
 import Data.List (isPrefixOf)
 import Data.Word (Word8)
@@ -21,6 +21,7 @@ import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import StagePolicyIO
   ( makePolicyDir
   , resolveExecTarget
+  , withFreshPolicyRoot
   , withStagedPolicy
   , wrapRequestArgv
   )
@@ -31,14 +32,9 @@ import SupervisedCapture
   )
 import System.Directory
   ( canonicalizePath
-  , createDirectory
   , getTemporaryDirectory
-  , removeDirectoryRecursive
-  , removeFile
   )
 import System.FilePath (isAbsolute, normalise, takeDirectory, (</>))
-import System.IO (hClose, openTempFile)
-import System.Posix.Files (setFileMode)
 
 data ProbeBindings = ProbeBindings
   { probeSupervisor :: FilePath
@@ -84,7 +80,8 @@ resolveBindings bindings = do
     supervisorPath <- supervisor
     hasherPath <- hasher
     javaPath <- java
-    case dataPaths of
+    paths <- dataPaths
+    case paths of
       [jdkHome, fixture]
         | not (underRoot javaPath jdkHome) ->
             Left "resolved Java executable is outside the bound JDK home"
@@ -130,18 +127,20 @@ validDigest digest = length digest == 64 && all isLowerHex digest
 underRoot :: FilePath -> FilePath -> Bool
 underRoot path root = path == root || (root ++ "/") `isPrefixOf` path
 
-withOwnedRoot :: (FilePath -> IO a) -> IO a
+withOwnedRoot :: (FilePath -> IO (Either String a)) -> IO (Either String a)
 withOwnedRoot action = do
-  tmp <- getTemporaryDirectory
-  bracket (freshRoot tmp) removeDirectoryRecursive action
-  where
-    freshRoot tmp = do
-      (marker, handle) <- openTempFile tmp "stage-policy-os-probe-"
-      hClose handle
-      removeFile marker
-      createDirectory marker `onException` removeFile marker
-      setFileMode marker 0o700 `onException` removeDirectoryRecursive marker
-      pure marker
+  tmp <- try getTemporaryDirectory :: IO (Either IOException FilePath)
+  case tmp of
+    Left err -> pure (Left ("cannot locate temporary directory: " ++ show err))
+    Right path -> do
+      canonical <- try (canonicalizePath path) :: IO (Either IOException FilePath)
+      case canonical of
+        Left err -> pure (Left ("cannot canonicalize temporary directory: " ++ show err))
+        Right parent -> do
+          result <- withFreshPolicyRoot parent "stage-policy-os-probe" action
+          pure $ case result of
+            Left why -> Left why
+            Right value -> value
 
 prepareFiles
   :: FilePath
