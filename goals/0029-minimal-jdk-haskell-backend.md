@@ -3421,14 +3421,18 @@ plain no-flags UX stays pending until automatic selection is proven
 wired -- the old 60000 ms / 512 m triple was parsing-only UNWIRED
 and no 512 m claim is made.
 
-Chosen explicit profile for the FIRST 207 validation, recorded BEFORE
-any run: deadline 2000 ms, heap `2g` (becomes `-Xmx2g` verbatim; code
-imposes no heap cap, only nonempty), PATH `/usr/bin:/bin` (the
-minimal env-prefix convention from the focused checks). Provenance:
-heap 2 g + 2000 ms deadlines are the exact bounds of Root's real
-component Java probes -- but proven ONLY on one small fixture, never
-on 207 docs including the 12.4 MB largest (per Root evidence), so the
-first full-corpus run is a bounded attempt, not a qualified claim.
+Chosen explicit profile for the FIRST bulk-207 validation,
+recorded BEFORE any run (CORRECTED: the 2000 ms bound covered only
+a small Java fixture and is NOT reused here): deadline 60000 ms,
+heap `2g` (becomes `-Xmx2g` verbatim; code imposes no heap cap, only
+nonempty), PATH `/usr/bin:/bin` (the minimal env-prefix convention
+from the focused checks). The 60000 ms bound sits inside the
+existing CPU60 / tree-4GiB / overall-600 s caps. Provenance: heap
+2 g is the exact bound of Root's real component Java probes -- but
+proven ONLY on one small fixture, never on 207 docs including the
+12.4 MB largest (per Root evidence), so the first full-corpus run
+is an explicitly unqualified bounded attempt, not a performance,
+compatibility, or qualification claim.
 Honesty bounds kept: the native 1 MiB source / 256-depth envelope
 (`Jstg/Ast.hs`) means docs above envelope can only ever pass via the
 supervised Java route, never native FullValidation; expected-pin
@@ -3472,3 +3476,101 @@ approvals for routine BUILD; old specifically-held 90b85 is never
 overridden. Next functional milestone after this scope: the installed
 current binary plus fresh Hello, then explicit-validation/full-corpus
 qualification in its own scope.
+
+### Trial corrections and bindings (committed BEFORE Root runs it)
+
+Supervisor: the 99041 build produced ONLY the Haskell compiler, so
+no supervisor is invented from current sources and none is rebuilt.
+SUPERVISOR_BIN binds the existing compatible qualified R5 supervisor
+artifact (recorded SHA prefix `e403fba9` from the install-exec
+diagnosis outcome `d5df2a341fad…`; Root re-verifies exact bytes at
+prep): frozen C source `jvm/compiler/native/supervisor.c` built with
+the recorded clang, speaking the `SupervisedRequest` argv contract
+(`sup tool args…`, timeout/124/empty/capped-stream semantics) that
+current `SourceToJar`/`BootValidatorRun` still call. Install sandbox
+keeps the tested literal exec grant for the exact passed paths.
+
+Receipts: a copied prefix cannot inherit a path-sensitive stale
+validation receipt. Root rehashes the original source/tool/doc
+bindings at prep, and the current full-207 validation path above is
+REQUIRED before relying on copied library data -- observed hashes
+are evidence, never trusted expected pins. R5 originals
+(`8cfaa4c3`, original prefix/index) are preserved untouched.
+
+New maintained acceptance source (no execution by Muse; static
+syntax gate only): `tests/e2e/test_native_boot_java_installed_hello_pipeline.py`
+(`NativeBootJavaInstalledHelloPipeline.test_explicit_boot_java_hello_twice`),
+reusing the CLI-basics helpers (`_prologue` admission/gating,
+`_compile` as the only compiler call site, `_record_inputs` exact
+argv/input bindings, `_stable_files`, `_place_only_jar` copy-only
+rule, `_run_jar` as the only run call site, `_assert_file_bindings`
+end-of-leg stability) plus `demo.fresh_work` / `demo.retain_build`.
+It compiles fresh `Main.hs` with the explicit triple
+(`--boot-java-deadline-ms 60000 --boot-java-heap 2g
+--boot-java-path /usr/bin:/bin`) plus `--timings` (default-off
+preserved), requires rc 0 with `Main.jar` present, requires
+BootJava BEGIN and END-returned lines in compiler stderr (an END
+line alone is NOT PASS; the passing compile through the gate binds
+the route), copies ONLY the JAR to an unrelated owned dir, and runs
+it twice with exact `Hello JVM!\n`, empty runtime stderr, exit 0.
+Exact test command (under the admitted controller, same guard env
+as `native-installed-hello-check`):
+`python3 -B -u tests/e2e/test_native_boot_java_installed_hello_pipeline.py
+NativeBootJavaInstalledHelloPipeline.test_explicit_boot_java_hello_twice -v`.
+This case runs FIRST in the trial; after it passes, unchanged plain
+`test_01` and changed-greeting `test_02` may reuse the exact
+validated prefix/doc/tool bindings, each result recorded
+separately. This still does NOT qualify automatic normal-CLI boot
+selection: no wiring or behavior for it exists.
+
+## Reserved: Double# literal-addition family, additive source envelope (retained FP author lane)
+
+Routine existing-goal reservation (no accepted-ADR rewrite, no new
+framework, no approval packet): `plusDouble#` with ONE exact literal,
+additive to (never replacing) the existing `projectDoubleAddPlan`
+v1.4 and its literal refusals, which stay byte for byte. Uses the
+existing v1.10 vocabulary ONLY: `OLdcLong` with a canonical 16-hex
+signed-64 double literal -> `OLongBitsToDouble` -> `ODAdd` -> raw
+long-bits return; no new op/gate/Java path/ABI. Frozen seam:
+module `DoubleAddLiteral`,
+`projectDoubleAddLiteralPlan :: WantedWorker -> MethodSpec -> String
+-> String -> JVal -> Either String Plan`, mirroring the Float family
+contract (selected qualified identity, full operand identity,
+closed reentrant, source hash, canonical validation). Gate: exactly
+closed reentrant unary `Double#` formal; direct `plusDouble#` with
+ONE exact full formal var and ONE canonical 16-hex double literal in
+either operand position (hex decoded as exact signed Int64, never
+decimal or host-FP parsing); `emitAdmissionV110`/`validatePlan`,
+same MethodSpec X0/Y1 with owner/canonical method, wordbank 0, long
+locals, 64-op/16-slot/16-label caps, RETURN 2. Source order and the
+exact double raw-bit return mask preserved. Refusals: two literals,
+mixed reps, captures/calls/cases/non-tail/extra ops are all out.
+Native differential covers ties, subnormals, plus/minus zero,
+overflow, infinity and NaN classification; NaN class only, no
+signaling-NaN payload claim. Fresh FIRST capture prerequisite is
+explicit and UNRUN; synthetic unit docs are not runnable proof.
+
+Owner on dispatch: retained SDK FP author (the Float author;
+v112_java_check_fixes worktree verified present; Root dispatches
+this lane AFTER reading this envelope). Writer owns ONLY NEW
+`native-hs/plan-double-add-literal/{DoubleAddLiteral.hs,
+DoubleAddLiteralCheck.hs, DoubleAddLiteralRouteCheck.hs,
+fixtures/double-add-literal/Main.hs}` plus
+`tests/e2e/test_native_double_add_literal_pipeline.py`. Shared
+`PlanRoute`/Make/USAGE/PlanModel/PlanLower/Java/ADRs/goals/manifests/
+oracles stay with Muse integration, no worker edits. No existing
+owner or physical-interface conflict found (`plan-double-add-literal`
+and `DoubleAddLiteral` match nothing in tree). Status RESERVED, not
+dispatched. No duplicates.
+
+FP delivery status (inspected, NOT integrated this turn):
+`0058835d` on `agent/grok/0029-float-add-literal-20261020`, 5 NEW
+files / 945 added lines / zero deletions, no shared/oracle/ABI
+edits; isolated WT verified present at
+`/private/tmp/jvm-ghc-v112-java-check-fixes-20261020`. Retained
+SDK Chr author independently reviewed the complete delta plus exact
+v1.10 IR, literal parser, binary32 oracle, raw route/classifier and
+native-first/copy-JAR driver assumptions: SOURCE CLEAN, pure Python3
+controls pass, Haskell/FIRST/native/JAR UNRUN. Intake stays
+serialized after the Hello trial (frozen `0f64` is NOT rebuilt for
+FP); retained authorship preserved on intake.
