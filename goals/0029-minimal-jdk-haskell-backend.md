@@ -5986,3 +5986,49 @@ through normal GHC dependency checking in NEW writable
 owned copies; closed Z never mutated. Install /
 fresh207 / Hello only after the candidate build;
 cancellation qualification still held.
+
+## CLI build PASS + abandon diagnostic result (276; SOURCE RECORD, no qualification claim)
+
+Corrected candidate (Root31914): strict `native-jar-build`
+PASS, all 179 steps + link, wall 73.01s; binary
+`.../build/native-cli/bin/jvm-unknown-java25-ghc-native`
+sha256 `5b360d98…` (recomputed) from source `d0980850`
+(native-hs/Make identical `2f978613`). CLOSED/FREE
+18:28:03.270741Z, 2296 bindings, no drift. All `.o/.hi`
+cache copies rejected [Flags changed]; normal rebuild, no
+speedup/reuse claim. Install / fresh207 / Hello next;
+old G600/manual1/61564 spent untouched.
+
+Abandon diagnostic (Root24350 exit0; D outcome
+`DIAGNOSTIC_COMPLETED`, original-assertion False —
+diagnostic exit 0 is NOT semantic PASS): strict capture
+build PASS 4.97s; one diagnostic case 22.30s. Parent
+trace: kill at +101ms, box-take hit the 10s bound with
+Nothing; repeat run shows drain-bound flood with refusal
+carrying cancel `SIGTERM`/`SIGKILL` `signalProcess:
+permission denied`. Both fixture children logged
+`sigterm-blocked=False`. Cause: the reused test outer
+`build.sb` denies signal permission by default — test
+harness omission, not a production runtime mask/TERM
+bug (FP scoped review CLEAR narrow: allow signal for
+target children only; header already documents the
+requirement; no production grant/assertion/timeout
+changes). CLOSED/FREE 18:38:22.613505Z, 1234 bindings,
+no drift. Original machinery3 stays RED; no 20-loop
+rerun before the fix.
+
+Adopted: ONE bounded test-profile repair manual retry
+(infra 0→1 manual MAX, project hard 1; no auto/further
+retry), normal 240 = 150 + 90, machinery3 + live7 only,
+35/45 phase ceilings, all other caps unchanged; reuse
+the passed exact D check binary, no rebuild; no OS8 /
+refusal12 / pure23 / IO25 rerun; P/Q/D windows stay
+spent (720 reserved; 960 total if adopted). Also
+authorized under existing CWD scope: current-code native
+install / fresh207 Hello as a NEW FIRST normal 600 =
+510 + 90 (auto0/infra0; install60/primary390/plain120/
+changed180 clamped to 510), exact passed build plus
+validated boot assets, new owned prefix, fresh dynamic
+admission, one heavy, no rebuild — a genuine changed
+product path, not an old-scope replay. Full criteria
+preserved; no UX claim until plain no-flags passes.
