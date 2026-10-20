@@ -433,15 +433,19 @@ current reader blanket-rejects the hosted profile, which
 is a coherent refusal but not a hosted-aware gate; the
 planned Reader edit (admit `hosted-jdk25-v1` +
 `managed-snapshot-v1`) is the gating item for coherence.
-Haskell validator: closed keys hold, but values are NOT
-gated — any profile_id/source_profile string passes
-structurally — so the fail-closed claim covers `requires`
-and the Java side only; a Haskell-side hosted value gate
-is OWED, not established. `parseBootIndex` is
-non-enforcing (never reads profile_id/source_profile/
-requires/expectedProfile): the hosted target
-profile/feature preflight must precede that parser, which
-currently admits any hosted bootlib index. I-A/I-B/I-C
+Haskell validator: closed keys hold and abi/machine/word
+values are gated, but profile_id/source_profile values
+are NOT — any such string passes structurally — so the
+fail-closed claim covers `requires` and the Java side
+only; a Haskell-side hosted value gate is OWED, not
+established. `parseBootIndex` parses and enforces schema,
+exact ghc_version/jstg_abi values, frontend SHA, and doc
+path/SHA rows (discovery adds existence/digest checks) —
+that existing validation stands — but it never reads
+profile_id/source_profile/requires: a same-toolchain
+hosted index passes, so the hosted target profile/feature
+preflight must precede reuse. Production intake gates
+ghc/ABI exactly, never profile identity. I-A/I-B/I-C
 yielded unwired drafts as scoped; shared wiring stays
 Muse-owned and lands only after this review.
 

@@ -5446,3 +5446,37 @@ nested sandboxing is forbidden); only the staged children run
 under per-child sandbox profiles, and the outside positive
 loopback is an explicit owned test. No child policy is dropped
 and no cap is weakened.
+
+## FIRST46 source failure + corrected-source next scope (259; SOURCE ONLY, UNRUN)
+
+Root FIRST46 on source 413117 (fresh full admission, one
+heavy): policy strict build PASS 4.31s; IO strict build
+FAIL on `StagePolicyIO.hs:284` — ambiguous `try`/`show`
+type at the single unannotated `try` site in the file
+(audited: all other `try` sites carry explicit
+`IOException` annotations; GHC reported exactly one
+error). FP one-line fix intaken author-preserving and
+byte-verified identical (`e2102542` -> `a776a5984`):
+`show (err :: IOException)`; no `ScopedTypeVariables`
+needed, still `IOException` (never `SomeException`).
+OS build and all 46 runtime checks UNRUN (0 executed) —
+not a resource failure; HOST113 evidence carries
+unchanged. Old 240 scope: admitted, CLOSED_FREE, cut and
+hard end all expired; no credit replay; 1938 bindings no
+drift, 35 queries closed, Pold terminal-cleanup bytes
+preserved. Recorded GO spent: SOURCE_COMPILE_FAILURE_IO.
+
+Next is a SOURCE-CORRECTED helper qualification, not an
+infrastructure retry: same 17+21+8 checks with the same
+caps (normal 240 = 150 work + 90 cleanup, CPU60, tree
+4GiB, 24proc/4cores, 32MiB, noout120, query5+1, one
+heavy, zero auto, zero infra). Changed-source generation
+is the one-line fix on the recorded old failure binding;
+no old-scope credit, no cosmetic rename. Carry the passed
+CompilerPolicy build/binary from Pold unchanged (same 2
+sources/Make/tool closure); runtime runs 17 policy checks
+first-time plus 21 IO + 8 OS — only IO/OS need new
+builds, no broad passed-suite repeat. Root prepares and
+GOes after this committed source/scope plus fresh dynamic
+admission; integrator stops here. No old-approval reuse,
+no frozen-batch or unrelated-runner reuse.
