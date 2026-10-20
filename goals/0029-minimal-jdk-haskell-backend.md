@@ -5912,3 +5912,53 @@ infra retry. No full native CLI by Muse; Root runs prompt
 native-jar-build / current install / fresh207 / Hello after
 the OS pass. The CWD interface stays exact unless a
 concrete blocker is reported before consumer changes.
+
+## CWD first-run RED + fixture repair (272; SOURCE ONLY, UNRUN, no push)
+
+First run (Root20821 exit1; Root heavy) at
+`P=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-child-cwd-first-20261020-vpxc0twb`:
+strict capture build PASS 3.52s, OS build PASS 5.36s,
+12 refusal PASS; machinery 3 FAIL (exact raw retained:
+BSD `/usr/bin/yes` repeats only `--timeout-ms\n`,
+`ProcKilled 13` — fixture defect, not runtime defect);
+live7/OS8 UNRUN. CLOSED/FREE 18:01:27.972428Z, 1965
+bindings, no drift, 65 ids / 10 groups absent, scratch
+empty, within cap; `batch-outcome.json` sha256
+`0ab7b0b6901ee21a…`, machinery stderr `fee89fd171a87cc6…`
+(all recomputed with hashlib, never retyped). This GO is
+SPENT: no replay, no old time credit; original RED
+immutable.
+
+FP independent read-only diagnosis confirmed: BSD yes
+repeats its first operand only (argv-modelled expectation
+wrong), and the drain-bound close naturally SIGPIPE-kills
+yes, which the runtime contractually maps to ProcKilled
+13 — no production runtime fix indicated; protected
+verdicts (exact prefix/caps/EOF, real async cancel, 20
+fd cycles) stand, no verdict weakening or skips.
+
+Repair (Muse `2353f0284`, test-only, runtime untouched):
+the check binary re-executes as its own burst child —
+exact frozen-builder argv only (wrong argv stays usage
+error), fixed `burst-line-ok\n` literal, 1ms pacing
+(~300ms to the 4096 bound, kill at 100ms always
+mid-run), SIGPIPE ignored in the fixture child only,
+EPIPE parks until the adapter-deadline SIGTERM, own 12s
+wall bound, other write errors fail closed. The abandon
+probe now asserts genuine ThreadKilled propagation via
+typed try/fromException instead of a finally fill. Still
+12 + 3 + 7 rows; base+unix only; changed file is outside
+the OS probe's compiled closure (its Main never imports
+the capture check).
+
+Next (Root-owned, normal 240 = 150 + 90, all caps):
+capture strict build + machinery3/live7/OS8. Reuse the
+exact passed P OS binary
+(`.../build/native-cli/bin/stage-policy-os-probe-check`,
+sha256 `d2bd7bd0f0ae6a4ec089c8921743ddfbc69a700e9efca60904bc120bcb99533c`;
+sources unchanged, Muse repair outside its closure) —
+no OS rebuild, no pure23/IO25 rerun. Carry 12 refusal by
+exact unchanged source branch/inputs at Root's call.
+Prune staged branches still owed. After OS PASS: prompt
+native CLI / current install / fresh207 / Hello.
+Criteria and caps unchanged.
