@@ -4523,6 +4523,26 @@ implementation until approved and loaned. No speculative format,
 no Goal30 boundary. Muse NO heavy, no children; authors
 retained; up to 6 all, one heavy. No push.
 
+Fresh read-only adversarial review of the revised Chr chunked-
+capture proposal COMPLETE (workflow 01a15952, one read-only
+child, shared checkout, no writes/builds). Verdict: CONDITIONAL
+CLEAR -- no defect in the stated design on any of 8 targets:
+end-of-copy compare sound iff double-EOF checked; cap holds via
+byte-exact totals with the single bounded overshoot chunk;
+mask+onCreate async wiring retained; no new TOCTOU window;
+callers see unchanged signatures. Three obligations carried
+into implementation (no code exists yet): streaming-compare
+chunk alignment through EOF; ForeignPtr retention across the
+compare; proof the cost is alloc- vs I/O-bound (I/O count is
+identical, so this is at most a micro-opt -- NO speedup claim).
+LOAN AUTHORIZED to retained Chr author, isolated worktree:
+BootValidatorSnapshot.hs + ONE new focused check-helper file
+only; public readBounded/exclusiveWriteBytes signatures and all
+other files denied; guarantees from the proposal (O_EXCL,
+masked register, modes, 64MiB cap, async cleanup, no hash
+substitution, no spool, no new dep) are acceptance conditions.
+Author retains authorship through fixes; no new framework.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
