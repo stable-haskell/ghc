@@ -5941,8 +5941,10 @@ Repair (Muse `2353f0284`, test-only, runtime untouched):
 the check binary re-executes as its own burst child —
 exact frozen-builder argv only (wrong argv stays usage
 error), fixed `burst-line-ok\n` literal, 1ms pacing
-(~300ms to the 4096 bound, kill at 100ms always
-mid-run), SIGPIPE ignored in the fixture child only,
+(~300ms to the 4096 bound so the 100ms kill is intended
+to land mid-run; the scheduler guarantees nothing, so the
+verdict rests on the actual ThreadKilled assertion, not on
+timing), SIGPIPE ignored in the fixture child only,
 EPIPE parks until the adapter-deadline SIGTERM, own 12s
 wall bound, other write errors fail closed. The abandon
 probe now asserts genuine ThreadKilled propagation via

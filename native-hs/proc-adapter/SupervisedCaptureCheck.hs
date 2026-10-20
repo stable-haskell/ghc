@@ -30,7 +30,7 @@ module Main where
 
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Concurrent (MVar, forkIO, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay, tryTakeMVar)
-import Control.Exception (SomeException, ThreadKilled, catch, finally, fromException, try)
+import Control.Exception (AsyncException (ThreadKilled), SomeException, catch, finally, fromException, try)
 import Data.Char (ord)
 import Data.List (isPrefixOf)
 import Data.Word (Word8)
@@ -48,7 +48,7 @@ import SupervisedCapture
   )
 import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import System.Exit (exitFailure)
-import System.IO (hPutStr, hPutStrLn, hSetBuffering, stderr, stdout)
+import System.IO (BufferMode (LineBuffering), hPutStr, hPutStrLn, hSetBuffering, stderr, stdout)
 import System.IO.Error (isResourceVanishedError)
 import System.Posix.Directory (getWorkingDirectory, removeDirectory)
 import System.Posix.Files (setFileMode)
@@ -673,7 +673,7 @@ cwdNoSearch sup = withScratchDir "nosearch" $ \dir -> do
 -- untouched: SIGTERM still kills.
 fixtureBurst :: IO Bool
 fixtureBurst = do
-  installHandler sigPIPE Ignore Nothing
+  _ <- installHandler sigPIPE Ignore Nothing
   hSetBuffering stdout LineBuffering
   start <- getMonotonicTime
   emitUntil start
