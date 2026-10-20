@@ -1703,10 +1703,10 @@ javaExeOf resources =
     RecordedJava path -> Right path
     SearchPathJava -> Left "java executable is not install-bound (search-path); refusing"
 
--- | Bind the install-bound java to its canonical execution target.
--- A legitimate recorded alias resolves to its target (the alias
--- stays recorded in discovery); the mapping is announced when it
--- differs so receipts stay auditable. Anything unresolvable
+-- | Validate the install-bound Java executable while preserving its
+-- recorded invocation spelling. The canonical target is announced
+-- when it differs, but argv retains the alias because it can select
+-- multicall behavior. Anything unresolvable
 -- refuses before any probe or stage runs.
 bindJavaExec :: Announcer -> DiscoveredResources -> IO (Either String FilePath)
 bindJavaExec ann resources =
@@ -1720,7 +1720,7 @@ bindJavaExec ann resources =
           if resolved /= java
             then ann ("Java alias resolves to " ++ resolved)
             else pure ()
-          pure (Right resolved)
+          pure (Right java)
 
 -- | Boot-library documents in index order for the compiler argv.
 bootPaths :: DiscoveredResources -> [FilePath]
@@ -1763,13 +1763,16 @@ pipelineRequest req layout jstgDir ghcDir jstgFile =
 -- PATH arrive as the install-record-derived stage env (see
 -- 'stagePolicyEnv'); ambient PATH is never consulted.
 compilerStageInputs
-  :: FilePath -> FilePath -> JarRequest -> FilePath -> FilePath -> FilePath -> StageEnv
+  :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
+  -> FilePath -> FilePath -> FilePath -> StageEnv
   -> StageInputs
-compilerStageInputs frontend sup req jstgDir ghcDir stage (toolReads, pathVar) =
+compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
+    req jstgDir ghcDir stage (toolReads, pathVar) =
   StageInputs
     { readablePaths = takeDirectory (jrSource req) : toolReads
     , writableRoots = [jstgDir, ghcDir, stage </> "child-tmp"]
-    , allowedExecs = [sup, frontend, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+    , allowedExecs = [supInvocation, supTarget, frontendInvocation, frontendTarget,
+        "/usr/bin/env", "/usr/bin/sandbox-exec"]
     , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", stage </> "child-tmp")]
     }
 
@@ -1777,13 +1780,17 @@ compilerStageInputs frontend sup req jstgDir ghcDir stage (toolReads, pathVar) =
 -- tool reads, the JDK home, layout runtime assets, and fresh stage/JSTG
 -- paths. The policy file lives in a fresh root because the stage
 -- directory itself is child-writable.
-javaStageInputs :: InstalledLayout -> FilePath -> FilePath -> FilePath -> FilePath -> StageEnv -> StageInputs
-javaStageInputs layout sup tool stage jstgDir (toolReads, pathVar) =
+javaStageInputs
+  :: InstalledLayout -> FilePath -> FilePath -> FilePath -> FilePath
+  -> FilePath -> FilePath -> StageEnv -> StageInputs
+javaStageInputs layout supInvocation supTarget toolInvocation toolTarget
+    stage jstgDir (toolReads, pathVar) =
   StageInputs
-    { readablePaths = sort (toolReads ++ [stage, jstgDir, takeDirectory (takeDirectory tool),
+    { readablePaths = sort (toolReads ++ [stage, jstgDir, takeDirectory (takeDirectory toolTarget),
         rtsClasses layout, nativeDir layout, licensesDir layout])
     , writableRoots = [stage]
-    , allowedExecs = [sup, tool, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+    , allowedExecs = [supInvocation, supTarget, toolInvocation, toolTarget,
+        "/usr/bin/env", "/usr/bin/sandbox-exec"]
     , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", stage)]
     }
 
@@ -1806,8 +1813,11 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage bind 
       case (feT, supT) of
         (Left why, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend executable unresolvable: " ++ why)))
         (_, Left why) -> pure (Left (ToolUnbound (jrSupervisor req) ("supervisor unresolvable: " ++ why)))
-        (Right fe, Right sup) -> do
-          let inputs = compilerStageInputs fe sup req jstgDir ghcDir stage env
+        (Right fe, Right supTarget) -> do
+          let feInvocation = frontendExe layout
+              supInvocation = jrSupervisor req
+              inputs = compilerStageInputs feInvocation fe supInvocation supTarget
+                req jstgDir ghcDir stage env
               policyDir = stage </> "frontend-policy"
           madeTmp <- makeOwnedDir (stage </> "child-tmp")
           case madeTmp of
@@ -1835,9 +1845,11 @@ checkJava25 req java bind = do
     Just (Left why) -> pure (Left ("java probe environment unavailable: " ++ why))
     Just (Right (toolReads, pathVar)) -> do
       supT <- resolveExecTarget (jrSupervisor req)
-      case supT of
-        Left why -> pure (Left ("java probe supervisor unresolvable: " ++ why))
-        Right sup -> do
+      javaT <- resolveExecTarget java
+      case (supT, javaT) of
+        (Left why, _) -> pure (Left ("java probe supervisor unresolvable: " ++ why))
+        (_, Left why) -> pure (Left ("java probe executable unresolvable: " ++ why))
+        (Right sup, Right javaTarget) -> do
           tempAlias <- getTemporaryDirectory
           parentResult <- try (canonicalizePath tempAlias) :: IO (Either IOException FilePath)
           case parentResult of
@@ -1846,9 +1858,9 @@ checkJava25 req java bind = do
               fresh <- withFreshPolicyRoot parent "jdk-probe-policy" $ \policyDir ->
                 withFreshPolicyRoot parent "jdk-probe-tmp" $ \tmpDir -> do
                   let inputs = StageInputs
-                        { readablePaths = sort (toolReads ++ [takeDirectory (takeDirectory java)])
+                        { readablePaths = sort (toolReads ++ [takeDirectory (takeDirectory javaTarget)])
                         , writableRoots = [tmpDir]
-                        , allowedExecs = [sup, java, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+                        , allowedExecs = [jrSupervisor req, sup, java, "/usr/bin/env", "/usr/bin/sandbox-exec"]
                         , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", tmpDir)]
                         }
                   withStagedPolicy policyDir inputs $ \(eff, profile) ->
@@ -2166,9 +2178,9 @@ runStage layout jstgDir sup tool args timeout cpu caps stageName stage bind =
             Left err -> pure (Left ("cannot canonicalize stage policy parent: " ++ show err))
             Right parent -> do
               fresh <- withFreshPolicyRoot parent stageName $ \policyDir -> do
-                let inputs = javaStageInputs layout sexec texe stage jstgDir env
+                let inputs = javaStageInputs layout sup sexec tool texe stage jstgDir env
                 withStagedPolicy policyDir inputs $ \(eff, profile) ->
-                  case wrapRequestArgv eff profile (texe : args) of
+                  case wrapRequestArgv eff profile (tool : args) of
                     Left why -> pure (Left (stageName ++ " stage policy refused: " ++ why))
                     Right [] -> pure (Left (stageName ++ " stage policy produced empty argv"))
                     Right actual@(exe : rest) -> do

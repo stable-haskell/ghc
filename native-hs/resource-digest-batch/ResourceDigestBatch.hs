@@ -76,15 +76,17 @@ data EncodedPath = EncodedPath
 -- call; callers must not use partial results for integrity admission.
 -- 'Nothing' runs the legacy unsandboxed launch byte-identical; any other
 -- binding stages one fresh policy per chunk (the chunk files are the
--- readable set, so no caller stage is needed) and wraps the pinned
--- tool argv, refusing fail-closed on any violation.
+-- readable set, so no caller stage is needed), grants each validated
+-- executable alias and canonical target, and wraps the original tool argv.
+-- Invocation spelling is retained because multicall tools dispatch on
+-- argv[0]; every policy or capture violation refuses fail-closed.
 digestPaths :: PolicyBind -> FilePath -> FilePath -> Double -> Double -> [FilePath]
   -> IO (Either String [String])
 digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
   case planEncodedPaths paths of
     Left why -> pure (Left why)
     Right chunks -> case bind of
-      Nothing -> runChunks supervisor shaExe chunks
+      Nothing -> runChunks supervisor shaExe supervisor shaExe chunks
       Just (Left why) ->
         pure (Left ("digest stage environment unavailable: " ++ why))
       Just (Right _) -> do
@@ -93,22 +95,23 @@ digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
         case (supT, shaT) of
           (Left why, _) -> pure (Left ("digest supervisor unresolvable: " ++ why))
           (_, Left why) -> pure (Left ("digest sha256sum unresolvable: " ++ why))
-          (Right sup, Right sha) -> runChunks sup sha chunks
+          (Right supTarget, Right shaTarget) ->
+            runChunks supervisor shaExe supTarget shaTarget chunks
   where
-    runChunks _ _ [] = pure (Right [])
-    runChunks sup sha (chunk : rest) = do
-      result <- runChunk bind sup sha chunk
+    runChunks _ _ _ _ [] = pure (Right [])
+    runChunks supInvocation shaInvocation supTarget shaTarget (chunk : rest) = do
+      result <- runChunk bind supInvocation shaInvocation supTarget shaTarget chunk
       case result of
         Left why -> pure (Left why)
         Right hashes -> do
-          remaining <- runChunks sup sha rest
+          remaining <- runChunks supInvocation shaInvocation supTarget shaTarget rest
           pure ((hashes ++) <$> remaining)
 
-    runChunk chunkBind sup sha chunk = do
+    runChunk chunkBind supInvocation shaInvocation supTarget shaTarget chunk = do
       let files = map encodedPathText chunk
           expectedBytes = sum (map (length . encodedPathBytes) chunk)
           outputCap = expectedBytes + 67 * length chunk
-          request = SupervisedRequest sup sha
+          request = SupervisedRequest supInvocation shaInvocation
             (["--binary", "--zero", "--"] ++ files)
             timeoutSecs cpuSecs timeoutSecs
           caps = CaptureCaps
@@ -144,18 +147,22 @@ digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
                     let inputs = StageInputs
                           { readablePaths = files ++ toolReads
                           , writableRoots = [childTmp]
-                          , allowedExecs = [sup, sha, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+                          , allowedExecs =
+                              [ supInvocation, supTarget, shaInvocation, shaTarget
+                              , "/usr/bin/env", "/usr/bin/sandbox-exec"
+                              ]
                           , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", childTmp)]
                           }
                     staged <- withStagedPolicy policyDir inputs $ \(eff, profile) ->
-                      case wrapRequestArgv eff profile (sha : ["--binary", "--zero", "--"] ++ files) of
+                      case wrapRequestArgv eff profile
+                        (shaInvocation : ["--binary", "--zero", "--"] ++ files) of
                         Left why -> pure (Left ("digest stage policy refused: " ++ why))
                         Right [] -> pure (Left "digest stage policy produced empty argv")
                         Right (exe : args) ->
                           -- The capture runs INSIDE the staging callback:
                           -- returning a request and running it outside
                           -- would execute after the profile is deleted.
-                          runWrapped (SupervisedRequest sup exe args timeoutSecs cpuSecs timeoutSecs)
+                          runWrapped (SupervisedRequest supInvocation exe args timeoutSecs cpuSecs timeoutSecs)
                     pure $ case staged of
                       Left why -> Left why
                       Right inner -> inner

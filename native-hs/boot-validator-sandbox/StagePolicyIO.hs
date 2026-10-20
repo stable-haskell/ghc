@@ -7,8 +7,8 @@
 -- pinnedEnv, and 'compilerPolicy' / 'wrapStageArgv'. This module does
 -- everything the pure function cannot prove: canonicalize every path
 -- once (rejecting symlink aliases on data paths), validate writable
--- roots (owned mode-0700 directories), resolve bound executables to
--- their canonical targets (keeping the recorded alias in discovery),
+-- roots (owned mode-0700 directories), validate executable aliases and
+-- grant each original invocation path alongside its canonical target,
 -- derive the pinned PATH from recorded install tool records (never
 -- the ambient environment), create the child TMPDIR under an owned
 -- root, stage the rendered policy file with O_EXCL at 0400 outside
@@ -121,9 +121,9 @@ type StageEnv = ([FilePath], FilePath)
 -- special-casing and no call-site re-indents:
 -- 'Nothing' runs the legacy unsandboxed path byte-identical
 -- (fixture checks, follow-up entries: never presented as
--- policy-covered), modulo executable symlink resolution: every
--- binding resolves executables to canonical targets so argv and the
--- policy always agree, with the recorded alias kept by the caller;
+-- policy-covered); 'Just (Right env)' keeps the caller's executable
+-- spelling in argv and grants its validated alias plus canonical target,
+-- since invocation names can select multicall behavior;
 -- @Just (Left why)@ refuses with the snapshot failure;
 -- @Just (Right env)@ canonicalizes, validates, stages, and wraps,
 -- refusing fail-closed on any violation.
@@ -177,11 +177,10 @@ stagePolicyEnv resources = do
 
 -- | Resolve one install-bound executable through symlinks to its
 -- canonical target and require it to be an executable regular
--- file. The recorded alias stays in discovery (tool records,
--- receipts); the target is what enters allowlists and argv so
--- policy literals match the executed object. A legitimate recorded
--- JDK alias (flat2 probe precedent) resolves to its target instead
--- of refusing. Directories refuse even when searchable (the
+-- file. This validation function returns the target only; staged
+-- policy materialization separately preserves both the caller's
+-- invocation spelling and target in its grants. Directories refuse even
+-- when searchable (the
 -- executable bit alone does not make a directory an executable):
 -- otherwise an exec-subpath read grant would silently widen over
 -- the whole tree. Anything missing, non-regular, or
@@ -500,16 +499,64 @@ resolveReadPaths paths = do
                   | normalise path == path -> Right [path, actual]
                   | otherwise -> Right [actual]
 
--- | Resolve allowed executables to their canonical targets (the
--- alias stays recorded with the caller; the target is what the
--- policy literal matches). Any unresolvable entry refuses.
-resolveExecPaths :: [FilePath] -> IO (Either String [FilePath])
-resolveExecPaths execs = do
-  results <- mapM resolveExecTarget execs
-  pure (nub <$> sequence results)
+-- | Resolve allowed executables without changing their invocation names.
+-- Both the validated original spelling and canonical target are policy
+-- literals; argv must keep the original spelling because some executables
+-- (notably multicall binaries) select behavior from argv[0]. Aliases whose
+-- original path, physical parent, or target is child-writable are refused.
+-- The caller must bind the tool closure read-only; the pre/post checks below
+-- detect ordinary retargeting but cannot prevent a same-uid race between
+-- those checks and execve.
+resolveExecPaths
+  :: [FilePath] -> [FilePath]
+  -> IO (Either String [(FilePath, FilePath)])
+resolveExecPaths writable execs = do
+  results <- mapM resolveOne execs
+  pure (sequence results)
+  where
+    resolveOne invocation = do
+      targetResult <- resolveExecTarget invocation
+      case targetResult of
+        Left why -> pure (Left why)
+        Right target -> do
+          parentResult <- if invocation == target
+            then pure (Right "")
+            else try (canonicalizePath (takeDirectory invocation))
+              :: IO (Either IOException FilePath)
+          pure $ case parentResult of
+            Left err -> Left ("cannot resolve executable alias parent " ++ invocation ++ ": " ++ show err)
+            Right physicalParent
+              | pathWithinAny target writable ->
+                  Left ("bound executable target is child-writable: " ++ target)
+              | invocation /= target && pathWithinAny invocation writable ->
+                  Left ("bound executable alias path is child-writable: " ++ invocation)
+              | invocation /= target && pathWithinAny physicalParent writable ->
+                  Left ("bound executable alias parent is child-writable: " ++ invocation)
+              | otherwise -> Right (invocation, target)
+
+    pathWithinAny path = any (\root -> path == root || (root ++ "/") `isPrefixOf` path)
+    isPrefixOf prefix value = take (length prefix) value == prefix
+
+-- | Re-resolve each invocation spelling and make sure it still names the
+-- exact target that was admitted before the policy callback.
+verifyExecBindings :: [(FilePath, FilePath)] -> IO (Either String ())
+verifyExecBindings bindings = do
+  results <- mapM verifyOne bindings
+  pure $ case [why | Left why <- results] of
+    [] -> Right ()
+    why : _ -> Left why
+  where
+    verifyOne (invocation, target) = do
+      current <- resolveExecTarget invocation
+      pure $ case current of
+        Left why -> Left ("bound executable changed during staged callback: " ++ why)
+        Right resolved
+          | resolved == target -> Right ()
+          | otherwise -> Left ("bound executable alias retargeted during staged callback: " ++ invocation)
 
 -- | Stage a rendered policy for one callback and hand it the
--- EFFECTIVE inputs (resolved reads/execs, canonical writables)
+-- EFFECTIVE inputs (resolved reads, validated alias/target execs,
+-- canonical writables)
 -- alongside the profile path, so argv wrapping and receipts use
 -- exactly the allowlisted spellings. The granted executables join
 -- the readable set as literals: a granted binary must be loadable
@@ -537,24 +584,34 @@ withStagedPolicy dir inputs callback = do
           case readPaths of
             Left why -> pure (Left why)
             Right resolvedReads -> do
-              execs <- resolveExecPaths (allowedExecs inputs)
+              execs <- resolveExecPaths writes (allowedExecs inputs)
               case execs of
                 Left why -> pure (Left why)
-                Right resolvedExecs -> do
+                Right execBindings -> do
                   writable <- validateWritableRoots writes
                   case writable of
                     Left why -> pure (Left why)
                     Right () -> mask $ \restore -> do
+                      let effectiveExecs = nub (concatMap (\(invocation, target) -> [invocation, target]) execBindings)
                       let effective = inputs
-                            { readablePaths = nub (resolvedReads ++ resolvedExecs)
-                            , allowedExecs = resolvedExecs
-                            }
+                        { readablePaths = nub (resolvedReads ++ effectiveExecs)
+                        , allowedExecs = effectiveExecs
+                        }
                       staged <- stagePolicyBytes dir (compilerPolicy effective)
                       case staged of
                         Left why -> pure (Left why)
                         Right pinned -> do
-                          value <- restore (callback (effective, firstOf pinned)) `finally` removeStagedPolicy pinned
-                          pure (Right value)
+                          before <- verifyExecBindings execBindings
+                          case before of
+                            Left why -> do
+                              removeStagedPolicy pinned
+                              pure (Left why)
+                            Right () -> do
+                              value <- restore (callback (effective, firstOf pinned)) `finally` removeStagedPolicy pinned
+                              after <- verifyExecBindings execBindings
+                              pure $ case after of
+                                Left why -> Left why
+                                Right () -> Right value
   where
     firstOf (path, _, _) = path
 

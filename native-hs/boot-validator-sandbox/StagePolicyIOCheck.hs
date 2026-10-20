@@ -208,6 +208,81 @@ main = withOwnedScratch $ \root -> do
         Left _ -> False
   profileGone <- null <$> listDirectory policyDir
 
+  -- Executable aliases are invocation names as well as paths to bound
+  -- objects. Preserve the alias in argv and grant both exact spellings.
+  aliasTarget <- touchFile (root </> "alias-target")
+  setFileMode aliasTarget 0o700
+  let execAlias = root </> "alias-tool"
+  aliasCreated <- try (createSymbolicLink aliasTarget execAlias) :: IO (Either IOException ())
+  aliasTargetResolved <- resolveExecTarget execAlias
+  aliasStage <- case (aliasCreated, aliasTargetResolved) of
+    (Right (), Right target) -> withStagedPolicy policyDir
+      ((validInputs readable writable)
+        { allowedExecs = [execAlias, "/usr/bin/env", "/usr/bin/sandbox-exec"] })
+      (\(eff, profile) -> do
+        let grantsBoth = all (\path -> path `elem` allowedExecs eff
+                    && path `elem` readablePaths eff) [execAlias, target]
+            wrapped = wrapRequestArgv eff profile [execAlias, "--alias-probe"]
+            argvKeepsAlias = case wrapped of
+              Right actual -> endsWith [execAlias, "--alias-probe"] actual
+              Left _ -> False
+        pure (grantsBoth, argvKeepsAlias))
+    _ -> pure (Left "could not create or resolve executable alias")
+  let (aliasGrantsBoth, aliasArgvKeepsName) = case aliasStage of
+        Right pair -> pair
+        _ -> (False, False)
+
+  -- Refuse aliases whose physical parent or resolved target is child-writable.
+  let writableParentAlias = writable </> "alias-tool"
+  writableParentCreated <- try (createSymbolicLink aliasTarget writableParentAlias)
+    :: IO (Either IOException ())
+  writableParentRefuses <- case writableParentCreated of
+    Left _ -> pure False
+    Right () -> isLeft <$> withStagedPolicy policyDir
+      ((validInputs readable writable)
+        { allowedExecs = [writableParentAlias, "/usr/bin/env", "/usr/bin/sandbox-exec"] })
+      (\_ -> pure ())
+
+  targetInWritable <- touchFile (writable </> "target-tool")
+  setFileMode targetInWritable 0o700
+  let aliasToWritableTarget = root </> "alias-to-writable-target"
+  writableTargetCreated <- try (createSymbolicLink targetInWritable aliasToWritableTarget)
+    :: IO (Either IOException ())
+  writableTargetRefuses <- case writableTargetCreated of
+    Left _ -> pure False
+    Right () -> isLeft <$> withStagedPolicy policyDir
+      ((validInputs readable writable)
+        { allowedExecs = [aliasToWritableTarget, "/usr/bin/env", "/usr/bin/sandbox-exec"] })
+      (\_ -> pure ())
+
+  aliasOutside <- withPrivateDirectory root "alias-outside" pure
+  let writableParentLink = writable </> "parent-link"
+      aliasThroughWritablePath = writableParentLink </> "alias-tool"
+  writableParentLinkCreated <- try (createSymbolicLink aliasOutside writableParentLink)
+    :: IO (Either IOException ())
+  aliasThroughWritableCreated <- try (createSymbolicLink aliasTarget aliasThroughWritablePath)
+    :: IO (Either IOException ())
+  writableAliasPathRefuses <- case (writableParentLinkCreated, aliasThroughWritableCreated) of
+    (Right (), Right ()) -> isLeft <$> withStagedPolicy policyDir
+      ((validInputs readable writable)
+        { allowedExecs = [aliasThroughWritablePath, "/usr/bin/env", "/usr/bin/sandbox-exec"] })
+      (\_ -> pure ())
+    _ -> pure False
+
+  replacementTarget <- touchFile (root </> "replacement-target")
+  setFileMode replacementTarget 0o700
+  let mutableAlias = root </> "mutable-alias"
+  mutableAliasCreated <- try (createSymbolicLink aliasTarget mutableAlias)
+    :: IO (Either IOException ())
+  retargetRefuses <- case mutableAliasCreated of
+    Left _ -> pure False
+    Right () -> isLeft <$> withStagedPolicy policyDir
+      ((validInputs readable writable)
+        { allowedExecs = [mutableAlias, "/usr/bin/env", "/usr/bin/sandbox-exec"] })
+      (\_ -> do
+        removeFile mutableAlias
+        createSymbolicLink replacementTarget mutableAlias)
+
   innerDir <- withPrivateDirectory root "inner" pure
   policyInWritable <- withStagedPolicy innerDir
     ((validInputs readable innerDir) { writableRoots = [root, innerDir] }) (\_ -> pure ())
@@ -305,6 +380,11 @@ main = withOwnedScratch $ \root -> do
     , ("ambient PATH never reaches the pinned child env", ambientIgnored)
     , ("happy staging hands effective inputs and a deny-led profile", happyOk)
     , ("staged profile is removed by inode cleanup", profileGone && happyOk)
+    , ("executable alias and target both receive exact read/exec grants", aliasGrantsBoth)
+    , ("wrapped argv preserves the original executable alias", aliasArgvKeepsName)
+    , ("executable alias path, parent, or target under writable roots refuses",
+         writableParentRefuses && writableTargetRefuses && writableAliasPathRefuses)
+    , ("alias retarget during callback refuses the staged operation", retargetRefuses)
     , ("policy directory inside a writable root refuses", nestedPolicyRefuses)
     , ("fresh policy root is owned 0700 and removed afterwards", freshOk && freshRemoved)
     , ("policy directory creation is exclusive", exclusiveWins)
@@ -318,3 +398,8 @@ main = withOwnedScratch $ \root -> do
   if and outcomes
     then hPutStrLn stderr ("StagePolicyIOCheck: " ++ show (length outcomes) ++ " checks passed")
     else exitFailure
+
+endsWith :: Eq a => [a] -> [a] -> Bool
+endsWith suffix values =
+  let start = length values - length suffix
+  in start >= 0 && drop start values == suffix
