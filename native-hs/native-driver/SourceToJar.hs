@@ -155,7 +155,7 @@ import Capture (CaptureFailure (..), DrainOutcome (..))
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import BootValidatorCli (pinnedContract)
 import BootValidatorLaunch (LaunchSpec (..))
-import BootValidatorRun (RunInput (..), runBootValidation, supervisorAdapterSecs)
+import BootValidatorRun (RunInput (..), runBootValidationTimed, supervisorAdapterSecs)
 import Control.Exception
   ( AsyncException
   , IOException
@@ -1890,17 +1890,17 @@ validateBootDocsJava cfg timing req resources java stage =
             Left refusal ->
               return (Left (JarBootJava ("tool digest snapshot refused: " ++ show refusal)))
             Right preSnaps -> do
-              snap <- withPhase timing BootJavaSnapshot
+              snap <- withPhase timing BootJavaDirSetup
                 (makeOwnedDir (stage </> "boot-snapshots"))
               case snap of
                 Left why -> return (Left (JarBootJava why))
                 Right snapDir -> do
-                  pol <- withPhase timing BootJavaPolicy
+                  pol <- withPhase timing BootJavaDirSetup
                     (makeOwnedDir (stage </> "validator-policy"))
                   case pol of
                     Left why -> return (Left (JarBootJava why))
                     Right polDir -> do
-                      outcome <- withPhase timing BootJavaValidator (runBootValidation RunInput
+                      outcome <- runBootValidationTimed timing RunInput
                         { riLaunch = LaunchSpec java (bjMaxHeap cfg) [validatorClasspath (layoutOf resources)]
                         , riContract = pinnedContract java (bjDeadlineMs cfg)
                         , riSupervisor = jrSupervisor req
@@ -1918,7 +1918,7 @@ validateBootDocsJava cfg timing req resources java stage =
                         , riDocs = [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources]
                         , riDigest = digest
                         , riPolicyDir = Just polDir
-                        })
+                        }
                       case outcome of
                         Left refusal -> return (Left (JarBootJava (show refusal)))
                         Right () -> do

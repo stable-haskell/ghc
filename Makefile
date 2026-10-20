@@ -1405,7 +1405,7 @@ native-boot-validator-run-check-build: ## Strict single-job build of the supervi
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorruncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidatorrun-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter \
+	  -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-pipeline \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-run-check \
 	  native-hs/boot-validator-cli/BootValidatorRunCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-run-check"

@@ -47,6 +47,7 @@ module BootValidatorRun
   ( RunInput (..)
   , RunRefusal (..)
   , runBootValidation
+  , runBootValidationTimed
   , applyPostEvidence
   , decodeUtf8
   , exactOutputLines
@@ -68,6 +69,8 @@ import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally)
 import Data.Char (chr)
 import Data.Word (Word8)
+import PipelineTiming
+  (Phase (BootValidatorSnapshot, BootValidatorValidationTool, BootValidatorVersionTool), Timing, noTiming, withPhase)
 import System.FilePath (normalise)
 import System.Info (os)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..), cancelGraceSecs, maxAdapterSecs, minAdapterSecs)
@@ -128,8 +131,25 @@ type StagedDoc = (FilePath, FilePath, String)
 -- | One supervised version-pin plus one supervised validation run over
 -- private snapshots. Staging files are removed on every path, including
 -- abandonment: cleanup runs under 'finally' and never alters the result.
+--
+-- Untimed default entry: behaviorally identical to the timed entry,
+-- since 'withPhase' 'noTiming' is the identity. Timing-off stays the
+-- default; callers opt in explicitly via 'runBootValidationTimed'.
 runBootValidation :: RunInput -> IO (Either RunRefusal ())
-runBootValidation input =
+runBootValidation = runBootValidationTimed noTiming
+
+-- | Additive timed entry. The timed intervals are exactly the actual
+-- snapshot creation ('snapshotDocuments'), the supervised
+-- version-tool invocation, and the supervised validation-tool
+-- invocation. Each tool interval INCLUDES its sandbox-policy setup
+-- plus the supervised launch (the policy callback lifecycle is
+-- untouched, not split) -- so a tool interval is never pure Java
+-- time and is never claimed as such. Snapshot digest checks before
+-- and after each invocation stay OUTSIDE the tool intervals, and
+-- stage lock/cleanup fall in the untimed gaps. Caps, refusals,
+-- order, and cleanup are unchanged.
+runBootValidationTimed :: Timing -> RunInput -> IO (Either RunRefusal ())
+runBootValidationTimed timing input =
   case validateLaunchSpec (riLaunch input) of
     Left reason -> return (Left (RunContract ("launch bindings invalid: " ++ reason)))
     Right ()
@@ -137,37 +157,41 @@ runBootValidation input =
           return (Left (RunDeadline "java deadline must be strictly below the supervisor timeout"))
       | null (riDocs input) -> return (Left (RunContract "at least one document is required"))
       | otherwise -> do
-          snapped <- snapshotDocuments (riStageDir input) (riDocs input)
+          snapped <- withPhase timing BootValidatorSnapshot
+            (snapshotDocuments (riStageDir input) (riDocs input))
           case snapped of
             Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
             Right snaps ->
               (do locked <- lockStageForChild (riStageDir input)
                   case locked of
                     Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
-                    Right () -> runSnapped input snaps)
+                    Right () -> runSnapped timing input snaps)
               `finally` (do _ <- restoreStageWritable (riStageDir input)
                             cleanupSnapshots (map stagedSnap snaps))
 
 stagedSnap :: StagedDoc -> FilePath
 stagedSnap (_, snap, _) = snap
 
-runSnapped :: RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
-runSnapped input snaps = do
-  pinned <- runVersionPin input snaps
+runSnapped :: Timing -> RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
+runSnapped timing input snaps = do
+  pinned <- runVersionPin timing input snaps
   case pinned of
     Left refusal -> return (Left refusal)
     Right () -> do
       pre <- checkSnapDigests input snaps "pre-run snapshot digest differs from the index expectation"
       case pre of
         Left refusal -> return (Left refusal)
-        Right () -> runValidation input snaps
+        Right () -> runValidation timing input snaps
 
--- | One supervised version-pin. The snapshot post-check runs after the
--- invocation on EVERY path -- including executor refusals -- before
--- the outcome is returned; see 'applyPostEvidence'.
-runVersionPin :: RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
-runVersionPin input snaps = do
-  outcome <- runToolArgs input (buildVersionArgv (riLaunch input))
+-- | One supervised version-pin. The tool interval covers the
+-- sandbox-policy setup plus the supervised launch (not pure Java
+-- time). The snapshot post-check runs after the invocation on EVERY
+-- path -- including executor refusals -- before the outcome is
+-- returned; see 'applyPostEvidence'.
+runVersionPin :: Timing -> RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
+runVersionPin timing input snaps = do
+  outcome <- withPhase timing BootValidatorVersionTool
+    (runToolArgs input (buildVersionArgv (riLaunch input)))
   post <- checkSnapDigests input snaps "document changed during version pin"
   return (applyPostEvidence post (outcome >>= interpretVersion (riContract input)))
 
@@ -212,12 +236,16 @@ catchDigest action = action `catch` handler
     handler :: IOException -> IO (Either String String)
     handler err = return (Left ("digest IO failed: " ++ take 256 (show err)))
 
-runValidation :: RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
-runValidation input snaps =
+-- | One supervised validation run. The tool interval covers the
+-- sandbox-policy setup plus the supervised launch (not pure Java
+-- time); the surrounding digest checks stay outside it.
+runValidation :: Timing -> RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
+runValidation timing input snaps =
   case buildLaunchArgv (riLaunch input) (riContract input) (map stagedSnap snaps) of
     Left reason -> return (Left (RunContract reason))
     Right toolArgs -> do
-      outcome <- runToolArgs input toolArgs
+      outcome <- withPhase timing BootValidatorValidationTool
+        (runToolArgs input toolArgs)
       post <- checkSnapDigests input snaps "document changed during validation"
       return (applyPostEvidence post (outcome >>= interpretValidation (riContract input) snaps))
 

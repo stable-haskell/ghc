@@ -24,7 +24,8 @@ import System.IO (hFlush, hPutStrLn, stderr)
 data Phase
   = SchemaBinding | SourceDigest | JdkProbe | ResourceDigests | Frontend
   | FullValidation | SiblingValidation | BootJava | BootJavaPreDigest
-  | BootJavaSnapshot | BootJavaPolicy | BootJavaValidator | BootJavaPostDigest
+  | BootJavaDirSetup | BootJavaPostDigest | BootValidatorSnapshot
+  | BootValidatorVersionTool | BootValidatorValidationTool
   | JstgPublication | JvmEmission
   | JvmReEmission | ArchiveBinding | Assembly | Pruning | Publication
   deriving (Eq, Show)
@@ -110,10 +111,11 @@ phaseName phase = case phase of
   SiblingValidation -> "native-sibling-validation"
   BootJava -> "boot-java-validation"
   BootJavaPreDigest -> "boot-java-pre-digest"
-  BootJavaSnapshot -> "boot-java-snapshot"
-  BootJavaPolicy -> "boot-java-policy"
-  BootJavaValidator -> "boot-java-validator"
+  BootJavaDirSetup -> "boot-java-dir-setup"
   BootJavaPostDigest -> "boot-java-post-digest"
+  BootValidatorSnapshot -> "boot-validator-snapshot"
+  BootValidatorVersionTool -> "boot-validator-version-tool"
+  BootValidatorValidationTool -> "boot-validator-validation-tool"
   JstgPublication -> "jstg-publication"
   JvmEmission -> "jvm-emission"
   JvmReEmission -> "jvm-re-emission"

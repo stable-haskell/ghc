@@ -3545,29 +3545,43 @@ interval -- the committed inner-phase timers below address exactly
 this gap for the next legitimate probe. Swap origin is
 unattributable from these data.
 
-Inner boot-validation instrumentation (source-only, committed
-BEFORE any optimization; Haskell builds/checks UNRUN): five nested
-`withPhase` timers inside `validateBootDocsJava`, reusing the
-existing `--timings`/default-off mechanism with zero semantic
-change (order, caps, validation, refusals, hashes untouched;
-`TimingOff` is the identity; `runBootValidation`/`RunInput` API
-untouched): `boot-java-pre-digest` (tool pre-digest),
-`boot-java-snapshot` (owned snapshot dir), `boot-java-policy`
-(policy dir), `boot-java-validator` (supervised JVM run),
-`boot-java-post-digest` (tool post-digest). `Timing` is threaded
-through `validateBootDocsJava` (only its two internal call sites;
-no external callers) following the `gateBootJava` convention. New
-`Phase` constructors with exact kebab renderings keep
-`-Werror=incomplete-patterns` satisfied; the b226 acceptance
+Inner boot-validation instrumentation, CORRECTED (source-only,
+committed BEFORE any optimization; Haskell builds/checks UNRUN;
+Root read the first delta and found the defect): the first version
+timed `makeOwnedDir` as "snapshot" and wrapped the whole
+`runBootValidation` as "validator", so it could NOT split
+preparation from Java -- those labels are removed, never measured
+against. The corrected timers reuse the existing
+`--timings`/default-off mechanism with zero semantic change
+(order, caps, validation, refusals, hashes, policy lifecycle,
+cleanup untouched; `TimingOff` is the identity): at the
+`SourceToJar` level, `boot-java-pre-digest` and
+`boot-java-post-digest` bracket the tool jar digests and
+`boot-java-dir-setup` brackets the two trivial owned-dir creations;
+inside `BootValidatorRun`, new additive `runBootValidationTimed`
+(old `runBootValidation` = timed `noTiming`, API preserved) times
+exactly the actual `snapshotDocuments` (`boot-validator-snapshot`)
+and each supervised tool invocation (`boot-validator-version-tool`,
+`boot-validator-validation-tool`). Each tool interval INCLUDES its
+sandbox-policy setup plus the supervised launch (callback
+lifecycle untouched, not split) -- never pure Java time, never
+claimed as such; snapshot digest checks stay OUTSIDE the tool
+intervals and lock/cleanup fall in untimed gaps. `Timing` is
+threaded explicitly (`validateBootDocsJava`,
+`runSnapped`/`runVersionPin`/`runValidation`; no global, env flag,
+or framework). New `Phase` constructors with exact kebab renderings
+keep `-Werror=incomplete-patterns` satisfied; the b226 acceptance
 fullmatch on the outer `boot-java-validation` lines is unaffected
-(inner names never match it). `PipelineTimingCheck` gains 6 legs
-(one nested-order trace + five BEGIN renderings): total 31 (25
-carried PASS + 6 new UNRUN). What the next legitimate probe would
-yield: the last flushed inner BEGIN before a stop identifies the
-entered-but-unclosed sub-step (preparation vs JVM), and on a clean
-return the five elapsed values split preparation from Java --
-without this, preparation-vs-Java attribution stays impossible. No
-root-cause or speedup claim is made from code inspection.
+(inner names never match it). `PipelineTimingCheck` now proves the
+corrected shape: outer nesting plus the sequential validator order
+plus six BEGIN renderings -- total 33 (25 carried PASS + 8 new
+UNRUN). What the next legitimate probe would yield: the last
+flushed inner BEGIN before a stop identifies the entered-but-
+unclosed sub-step (tool pre-digest vs dir setup vs snapshot
+creation vs version tool vs validation tool vs post-digest), and
+on a clean return the interval elapsed values bound preparation
+against the tool runs. No root-cause or speedup claim is made from
+code inspection.
 
 ### Trial corrections and bindings (committed BEFORE Root runs it)
 

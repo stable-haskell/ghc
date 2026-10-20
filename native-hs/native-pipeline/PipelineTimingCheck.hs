@@ -108,36 +108,49 @@ main = do
     "timing: BEGIN boot-java-validation monotonic_ns=123")
   check "fixed boot-java END rendering" (renderTimingEvent (TimingEnd BootJava 130 7 Returned) ==
     "timing: END boot-java-validation monotonic_ns=130 elapsed_ns=7 outcome=returned")
-  (innerTiming, innerEvents) <- observer [1000, 200, 260, 300, 390, 400, 520, 500, 650, 600, 800, 1300]
+  (innerTiming, innerEvents) <- observer [1000, 200, 260, 300, 390, 400, 520, 1300]
   _ <- withPhase innerTiming BootJava $ do
     _ <- withPhase innerTiming BootJavaPreDigest (return ())
-    _ <- withPhase innerTiming BootJavaSnapshot (return ())
-    _ <- withPhase innerTiming BootJavaPolicy (return ())
-    _ <- withPhase innerTiming BootJavaValidator (return ())
+    _ <- withPhase innerTiming BootJavaDirSetup (return ())
     _ <- withPhase innerTiming BootJavaPostDigest (return ())
   innerTrace <- innerEvents
   check "inner boot-java phases nest inside outer interval in order" (innerTrace ==
     [TimingBegin BootJava 1000,
      TimingBegin BootJavaPreDigest 200, TimingEnd BootJavaPreDigest 260 60 Returned,
-     TimingBegin BootJavaSnapshot 300, TimingEnd BootJavaSnapshot 390 90 Returned,
-     TimingBegin BootJavaPolicy 400, TimingEnd BootJavaPolicy 520 120 Returned,
-     TimingBegin BootJavaValidator 500, TimingEnd BootJavaValidator 650 150 Returned,
-     TimingBegin BootJavaPostDigest 600, TimingEnd BootJavaPostDigest 800 200 Returned,
+     TimingBegin BootJavaDirSetup 300, TimingEnd BootJavaDirSetup 390 90 Returned,
+     TimingBegin BootJavaPostDigest 400, TimingEnd BootJavaPostDigest 520 120 Returned,
      TimingEnd BootJava 1300 300 Returned])
+  -- The validator intervals below are sequential siblings in runSnapped
+  -- order (snapshot, version pin, validation), not nested: digest checks
+  -- sit in the untimed gaps between them.
+  (validatorTiming, validatorEvents) <- observer [10, 30, 40, 70, 80, 120]
+  _ <- withPhase validatorTiming BootValidatorSnapshot (return ())
+  _ <- withPhase validatorTiming BootValidatorVersionTool (return ())
+  _ <- withPhase validatorTiming BootValidatorValidationTool (return ())
+  validatorTrace <- validatorEvents
+  check "validator snapshot/tool intervals run in order" (validatorTrace ==
+    [TimingBegin BootValidatorSnapshot 10, TimingEnd BootValidatorSnapshot 30 20 Returned,
+     TimingBegin BootValidatorVersionTool 40, TimingEnd BootValidatorVersionTool 70 30 Returned,
+     TimingBegin BootValidatorValidationTool 80, TimingEnd BootValidatorValidationTool 120 40 Returned])
   check "fixed boot-java-pre-digest BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaPreDigest 123) ==
     "timing: BEGIN boot-java-pre-digest monotonic_ns=123")
-  check "fixed boot-java-snapshot BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaSnapshot 123) ==
-    "timing: BEGIN boot-java-snapshot monotonic_ns=123")
-  check "fixed boot-java-policy BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaPolicy 123) ==
-    "timing: BEGIN boot-java-policy monotonic_ns=123")
-  check "fixed boot-java-validator BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaValidator 123) ==
-    "timing: BEGIN boot-java-validator monotonic_ns=123")
+  check "fixed boot-java-dir-setup BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaDirSetup 123) ==
+    "timing: BEGIN boot-java-dir-setup monotonic_ns=123")
   check "fixed boot-java-post-digest BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaPostDigest 123) ==
     "timing: BEGIN boot-java-post-digest monotonic_ns=123")
+  check "fixed boot-validator-snapshot BEGIN rendering" (renderTimingEvent (TimingBegin BootValidatorSnapshot 123) ==
+    "timing: BEGIN boot-validator-snapshot monotonic_ns=123")
+  -- Tool intervals include sandbox-policy setup plus the supervised
+  -- launch (policy lifecycle untouched, not split): never pure Java
+  -- time, never claimed as such.
+  check "fixed boot-validator-version-tool BEGIN rendering" (renderTimingEvent (TimingBegin BootValidatorVersionTool 123) ==
+    "timing: BEGIN boot-validator-version-tool monotonic_ns=123")
+  check "fixed boot-validator-validation-tool BEGIN rendering" (renderTimingEvent (TimingBegin BootValidatorValidationTool 123) ==
+    "timing: BEGIN boot-validator-validation-tool monotonic_ns=123")
   (lazyTiming, lazyEvents) <- observer [0, 1]
   lazyValue <- withPhase lazyTiming Assembly (return (error "result forced" :: Int))
   lazyTrace <- lazyEvents
   check "wrapper does not force arbitrary product result"
     (const True lazyValue && lazyTrace ==
       [TimingBegin Assembly 0, TimingEnd Assembly 1 1 Returned])
-  putStrLn "pipeline-timing-checks 31"
+  putStrLn "pipeline-timing-checks 33"
