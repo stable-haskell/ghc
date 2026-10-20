@@ -55,6 +55,7 @@ module BootValidatorRun
   , interpretVersion
   , restoreSnapshotPaths
   , requireStream
+  , refusalDiagnostic
   , sandboxPlan
   , sandboxedArgv
   , supervisorAdapterSecs
@@ -67,9 +68,10 @@ import BootValidatorSandbox (wrapValidatorArgv)
 import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, lockStageForChild, restoreStageWritable, snapshotDocuments)
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally, mask, onException)
-import Data.Char (chr)
+import Data.Char (chr, isControl, ord)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Word (Word8)
+import Numeric (showHex)
 import PipelineTiming
   (Phase (BootValidatorSnapshot, BootValidatorValidationTool, BootValidatorVersionTool), Timing, noTiming, withPhase)
 import System.FilePath (normalise)
@@ -421,7 +423,35 @@ launchTool input argv = do
     ProcExit code -> finishOutcome code outcome
     ProcTimeout -> return (Left RunJavaTimeout)
     ProcKilled signal -> return (Left (RunExecutor ("tool killed by signal " ++ show signal)))
-    ProcRefused reason -> return (Left (RunExecutor ("supervisor refused: " ++ take 256 reason)))
+    ProcRefused reason -> return (Left (refusalDiagnostic reason (coStderr outcome)))
+
+-- | Preserve the supervisor refusal as the verdict. A complete, strictly
+-- decoded stderr stream may add bounded diagnostic context; incomplete,
+-- capped, or malformed streams are ignored rather than treated as evidence.
+-- This context is never parsed and cannot change the refusal into a verdict.
+refusalDiagnostic
+  :: String
+  -> Either CaptureFailure DrainOutcome
+  -> RunRefusal
+refusalDiagnostic reason stderrCapture = RunExecutor (base ++ suffix)
+  where
+    base = "supervisor refused: " ++ take 256 reason
+    suffix = case requireStream "stderr" stderrCapture of
+      Left _ -> ""
+      Right bytes -> case decodeUtf8 bytes of
+        Left _ -> ""
+        Right text
+          | null text -> ""
+          | otherwise -> "; stderr=\"" ++ take 256 (concatMap escapeChar text) ++ "\""
+
+    escapeChar '\\' = "\\\\"
+    escapeChar '"' = "\\\""
+    escapeChar '\n' = "\\n"
+    escapeChar '\r' = "\\r"
+    escapeChar '\t' = "\\t"
+    escapeChar c
+      | isControl c = "\\u{" ++ showHex (ord c) "}"
+      | otherwise = [c]
 
 finishOutcome :: Int -> CapturedOutcome -> IO (Either RunRefusal (Int, String, String))
 finishOutcome code outcome =
