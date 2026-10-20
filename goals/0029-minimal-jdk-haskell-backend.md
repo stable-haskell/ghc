@@ -3755,6 +3755,66 @@ next functional Hello remains the actual current native pipeline /
 boot207 / supplied Main / JAR work, and these checks are not
 labeled as that.
 
+Actual 22224 (fact): BOTH strict HOST builds+checks finished at
+exact `a731` source with NO resource stop. Timing33 PASS (stdout,
+0.316254s; build 4.737671s). Run68 PASS (stderr, 0.342413s; build
+9.754622s). The top controller exited 1 ONLY because Root's
+generic line112 wrongly assumed all PASS on stdout+empty err --
+the existing RunCheck writes PASS lines to stderr (`check`
+hPutStrLns stderr) and its `main` calls `exitFailure` unless all
+results hold (bound source
+`c11e46518799673e63a2768588789a63c4a176ea32034545c5b79c61e3c948dc`).
+Run stderr is 2793B with exactly 68 PASS / 0 FAIL / 0 extra, SHA
+`4287657c95f45c314a9211279f4572d3cedd110cd748a0ead6f901a19d1ef131`;
+stdout EMPTY; checker binary
+`9d38cff289c1694c55fb355d2e296876ecf5e4127d3e0bd429483453856e9b94`.
+Fresh retained FP read-only review independently verified
+source/raw/exit/guard: the actual 68-checker PASS is valid, NOT a
+controller PASS. NO rerun, NO test change, NO oracle
+normalization; the original controller FAIL and the batch outcome
+(one suite only) are preserved. Proof
+`CLIcoord/timed-snapshot-22224-binary-pass-controller-stream-failure-verification.json`
+SHA `4917acc87206e023501b9ebdf4cd16c8ce108f0cd29f27e3f1485f7dfa81e1ed`;
+Root verified all 1379 bound inputs/raws. CLEAN FREE
+10:36:58.999793Z terminal
+`e46fca89f6d1447985599aa9cdbe4c5b9930e1b2ad3c44ec0e41d15948df3299`
+(55 IDs / 10 groups / 56 closed queries / physical 6161778,
++proof 6164228 / 32MiB / no drift / survivors / scratch / within
+hard). Scope `X=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-timed-snapshot-recovery1-20261020-e_p89ugs`;
+780/manual1 CLOSED, no retry. Carry 101 actual checks under exact
+bound inputs; no Hello / full207 / updated-CLI PASS claimed.
+
+FIRST BUILD scope for genuinely changed current instrumented
+native CLI (routine BUILD; no new goal/packet/approval cycle):
+old `0f64` compiler 171 PASS / `df2d` is still old source and is
+NOT rerun. Current production source contains the corrected actual
+inner boot-Java / snapshot / tool timers plus the async ownership
+fix and the integrated Add/Mul/Div families and route wiring,
+which the old `0f64` binary lacks. Exact source is the current
+fixed tip AFTER this committed scope (all `native-hs` Hs files +
+Makefile + relevant declared scripts bound); no future worker
+writes under this scope. ONE strict `native-jar-build` ONLY via
+existing Make / pinned GHC 9.8.4: no cache copy, 0auto, infra0;
+normal NEW scope 240 total = 150 work + 90 cleanup, build<=120
+clipped to work. SAME CPU60 / tree 4GiB / 24 proc / 4 cores /
+32MiB ALL physical, noout120, query5+1, unknownSTOP, one heavy,
+fresh dynamic admission. This is the FIRST new changed-source CLI
+build -- NOT a retry or reset of old current-CLI540, old
+install600, helper780, or 90b85. Old failures and budgets remain
+closed, no borrowed unused time. Carry unchanged Timing33/Run68/
+sandbox/policy/R5Java54+254/actualJava3 evidence; DO NOT rerun
+passed checks or broad Java. No install / full207 / frontend /
+native oracle / JAR under this build scope. Root uses existing
+controls without new framework, freezes actual source, GO /
+review / admits / runs one heavy; Muse NO heavy. No source
+product edit in this turn, scope + actuals record only. Next
+functional result after BUILD remains actual full207 boot
+validation + fresh supplied-Main source-to-JAR/Hello with the new
+phase split; a full207 retry is NOT authorized by this build
+scope -- a separate concrete changed-candidate qualification
+remains needed, old 79352 manual1 closed and 90b85 PENDING stay
+untouched.
+
 Divide-literal batch integrated source-only (Haskell/route/FIRST/
 native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
 1147L) + `c7820f556` (Double, 5 NEW files/1074L) cherry-picked
