@@ -23,7 +23,7 @@ import System.IO (hFlush, hPutStrLn, stderr)
 -- | Finite labels, deliberately excluding file names and command lines.
 data Phase
   = SchemaBinding | SourceDigest | JdkProbe | ResourceDigests | Frontend
-  | FullValidation | SiblingValidation | JstgPublication | JvmEmission
+  | FullValidation | SiblingValidation | BootJava | JstgPublication | JvmEmission
   | JvmReEmission | ArchiveBinding | Assembly | Pruning | Publication
   deriving (Eq, Show)
 

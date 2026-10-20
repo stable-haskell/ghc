@@ -65,8 +65,11 @@
 --   compiler-owned archive helper (see the auto section below). A
 --   selection never falls back to ordinary output.
 -- * This module is a prototype slice, not the installed compiler: no
---   version binding beyond the Java probe, no durable timings record, no
---   boot-index revalidation beyond 'Pipeline' admission. Discovery
+--   version binding beyond the Java probe, no durable timings record;
+--   the legacy entries perform no boot-index revalidation beyond
+--   'Pipeline' admission, while the additive 'runSourceToJarBootJava'
+--   entry validates installed boot documents through supervised Java
+--   (CURRENT INTERMEDIATE, UNRUN). Discovery
 --   runs once here for install paths plus once inside 'Pipeline' for
 --   its stage (read-only both; the pipeline's own admission stays
 --   authoritative for its stage).
@@ -106,6 +109,10 @@ module SourceToJar
   , runSourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarAnnouncedTimed
+  , BootJavaValidation (..)
+  , validateBootJava
+  , validateBootDocsJava
+  , runSourceToJarBootJava
   , runSourceToJarPruned
   , runSourceToJarPrunedAnnounced
   , runSourceToJarPrunedAnnouncedTimed
@@ -143,6 +150,9 @@ import qualified NativePlanAuto as Auto
 import qualified PlanRoute
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import BoundedInput (BoundedInput (..), readBoundedInput)
+import BootValidatorCli (pinnedContract)
+import BootValidatorLaunch (LaunchSpec (..))
+import BootValidatorRun (RunInput (..), runBootValidation)
 import Control.Exception
   ( AsyncException
   , IOException
@@ -212,7 +222,7 @@ import System.Directory
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
 import System.IO (hClose)
 import System.IO.Error (isDoesNotExistError)
-import System.Posix.Files (FileStatus, deviceID, fileID, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory)
+import System.Posix.Files (FileStatus, deviceID, fileID, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, setFileMode)
 import System.Posix.User (getEffectiveUserID)
 import System.Posix.IO
   ( OpenMode (..)
@@ -270,6 +280,7 @@ data JarFailure
   | JarStage !String
   | JarPrune !String
   | JarAuto !String
+  | JarBootJava !String
   deriving (Eq, Show)
 
 -- | Admission evidence for one published JAR: paths, byte counts, and
@@ -395,6 +406,22 @@ runSourceToJarAnnouncedTimed timing ann req = do
     Left failure -> return (Left failure)
     Right (success, _) -> return (Right success)
 
+-- | All-boot-Java intermediate entry: like 'runSourceToJarAnnouncedTimed'
+-- but every installed boot document is validated through the supervised
+-- Java validator before compilation (CURRENT INTERMEDIATE, Java only;
+-- native final direction unchanged, Goal29 native-equivalence and Goal30
+-- stay UNSATISFIED). Fresh documents keep native FullValidation and a
+-- native failure never falls back to Java. Automatic entries do not
+-- carry the boot config yet (outstanding, named below). SOURCE ONLY,
+-- UNRUN: strict GHC typecheck, focused legs and execution are owed to
+-- a Root strict window.
+runSourceToJarBootJava :: BootJavaValidation -> Timing -> Announcer -> JarRequest -> IO (Either JarFailure JarSuccess)
+runSourceToJarBootJava bj timing ann req = do
+  outcome <- entryWithBootJava bj timing Nothing ann req
+  case outcome of
+    Left failure -> return (Left failure)
+    Right (success, _) -> return (Right success)
+
 -- | Pruning consumer: like 'runSourceToJar' but the assembled staging
 -- JAR passes through supervised prune attestation + filtering before
 -- atomic publication, returning the pruned receipt alongside. The
@@ -432,7 +459,7 @@ runSourceToJarPrunedAnnouncedTimed timing ann tools adapterSecs req = do
 -- Pipeline owns the ResourceDigests interval; pass a timing-free verifier.
 runSourceToJarPrunedAnnouncedTimedWithVerifier :: Timing -> ResourceVerifier -> Announcer -> PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
 runSourceToJarPrunedAnnouncedTimedWithVerifier timing verifier ann tools adapterSecs req = do
-  outcome <- entryWithWorker (Just verifier) timing (Just (tools, adapterSecs)) ann req
+  outcome <- entryWithWorker (Just verifier) Nothing timing (Just (tools, adapterSecs)) ann req
   case outcome of
     Left failure -> return (Left failure)
     Right (success, Just pruned) -> return (Right (success, pruned))
@@ -445,10 +472,16 @@ runSourceToJarPrunedAnnouncedTimedWithVerifier timing verifier ann tools adapter
 -- identity, WITHOUT the legacy prune refusal); the legacy entry
 -- keeps the full refusal.
 entryWith :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-entryWith = entryWithWorker Nothing
+entryWith = entryWithWorker Nothing Nothing
 
-entryWithWorker :: Maybe ResourceVerifier -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-entryWithWorker verifier timing spec ann req = do
+-- | Shared guarded entry with opt-in boot Java validation: usage,
+-- identity, masking and async propagation are identical to
+-- 'entryWithWorker'; only the stage worker carries the boot config.
+entryWithBootJava :: BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+entryWithBootJava bj = entryWithWorker Nothing (Just bj)
+
+entryWithWorker :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+entryWithWorker verifier bootJava timing spec ann req = do
   result <- try (do
     pre <- case spec of
       Nothing -> preflight req
@@ -456,8 +489,8 @@ entryWithWorker verifier timing spec ann req = do
     case pre of
       Left failure -> return (Left failure)
       Right () -> case verifier of
-        Nothing -> maskedRun timing spec ann req
-        Just _ -> maskedRunWorker verifier timing spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
+        Nothing -> maskedRunBootJava bootJava timing spec ann req
+        Just _ -> maskedRunWorker verifier bootJava timing spec ann req) :: IO (Either SomeException (Either JarFailure (JarSuccess, Maybe PrunedStage)))
   case result of
     Right outcome -> return outcome
     Left err
@@ -472,10 +505,15 @@ entryWithWorker verifier timing spec ann req = do
 -- failure, async cancel, or a subdirectory-setup failure after the
 -- root exists). A removal failure never masks the run outcome.
 maskedRun :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-maskedRun = maskedRunWorker Nothing
+maskedRun = maskedRunWorker Nothing Nothing
 
-maskedRunWorker :: Maybe ResourceVerifier -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-maskedRunWorker verifier timing spec ann req =
+-- | Staged run carrying the opt-in boot Java config into the stages;
+-- allocation, masking and cleanup are identical to 'maskedRunWorker'.
+maskedRunBootJava :: Maybe BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+maskedRunBootJava bootJava = maskedRunWorker Nothing bootJava
+
+maskedRunWorker :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+maskedRunWorker verifier bootJava timing spec ann req =
   mask $ \restore -> do
     fresh <- freshStageDir (jrOutput req)
     case fresh of
@@ -485,8 +523,8 @@ maskedRunWorker verifier timing spec ann req =
           createDirectoryIfMissing True (stage </> "jstg")
           createDirectoryIfMissing True (stage </> "ghc")
           restore (case verifier of
-            Nothing -> runStages timing spec ann req stage
-            Just _ -> runStagesWorker verifier timing spec ann req stage))
+            Nothing -> runStages bootJava timing spec ann req stage
+            Just _ -> runStagesWorker verifier bootJava timing spec ann req stage))
         `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
   where
     ignoreIO :: IOException -> IO ()
@@ -553,13 +591,13 @@ entryDocFile jstgDir = jstgDir </> "Main.jstg.json"
 
 -- | The stages in order, inside caller-owned staging; the first
 -- refusal wins.
-runStages :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+runStages :: Maybe BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
 runStages = runStagesWorker Nothing
 
 -- Only the installed-resource digest strategy varies. The original stage
 -- body, its provider-dependent source work and all later receipts stay shared.
-runStagesWorker :: Maybe ResourceVerifier -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-runStagesWorker verifier timing spec ann req stage = do
+runStagesWorker :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+runStagesWorker verifier bootJava timing spec ann req stage = do
   disco <- discoverInstalledResources (jrHome req)
   case disco of
     Left refusal -> return (Left (JarDiscovery (show refusal)))
@@ -572,50 +610,57 @@ runStagesWorker verifier timing spec ann req stage = do
           case probe of
             Left why -> return (Left (JarJdk why))
             Right () -> do
-              let jstgDir = stage </> "jstg"
-                  ghcDir = stage </> "ghc"
-                  jstgFile = entryDocFile jstgDir
-                  programJar = stage </> "program.jar"
-                  buildingJar = stage </> "out.jar"
-                  caps = jrCaps req
-                  timeout = jrTimeoutSecs req
-                  cpu = jrCpuSecs req
-                  sup = jrSupervisor req
-                  cp = buildClasspath layout
-              ann ("Compiling " ++ takeFileName (jrSource req))
-              jstg <- runBoundPipeline verifier timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
-              case jstg of
-                Left failure -> return (Left (JarJSTG failure))
-                Right got -> do
-                  docs <- collectDocs jstgDir
-                  case docs of
-                    Left why ->
-                      return (Left (JarJSTG (JstgUnreadable jstgDir why)))
-                    Right files
-                      | null files ->
-                          return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
-                      | psPublish got `notElem` files ->
-                          return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
-                      | otherwise -> do
-                          extra <- withPhase timing SiblingValidation $
-                            validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
-                          case extra of
-                            Left failure -> return (Left failure)
-                            Right () -> do
-                              let cc = compileCommand java cp programJar (bootPaths resources ++ files)
-                              ann ("Linking " ++ takeFileName (jrOutput req))
-                              compiled <- withPhase timing JvmEmission $
-                                runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
-                              case compiled of
-                                Left why -> return (Left (JarCompile why))
+              bootOk <- case bootJava of
+                Nothing -> return (Right ())
+                Just bj -> withPhase timing BootJava
+                  (validateBootDocsJava bj req resources java stage)
+              case bootOk of
+                Left failure -> return (Left failure)
+                Right () -> do
+                  let jstgDir = stage </> "jstg"
+                      ghcDir = stage </> "ghc"
+                      jstgFile = entryDocFile jstgDir
+                      programJar = stage </> "program.jar"
+                      buildingJar = stage </> "out.jar"
+                      caps = jrCaps req
+                      timeout = jrTimeoutSecs req
+                      cpu = jrCpuSecs req
+                      sup = jrSupervisor req
+                      cp = buildClasspath layout
+                  ann ("Compiling " ++ takeFileName (jrSource req))
+                  jstg <- runBoundPipeline verifier timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
+                  case jstg of
+                    Left failure -> return (Left (JarJSTG failure))
+                    Right got -> do
+                      docs <- collectDocs jstgDir
+                      case docs of
+                        Left why ->
+                          return (Left (JarJSTG (JstgUnreadable jstgDir why)))
+                        Right files
+                          | null files ->
+                              return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
+                          | psPublish got `notElem` files ->
+                              return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
+                          | otherwise -> do
+                              extra <- withPhase timing SiblingValidation $
+                                validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
+                              case extra of
+                                Left failure -> return (Left failure)
                                 Right () -> do
-                                  let ac = assembleCommand java layout programJar buildingJar
-                                  assembled <- withPhase timing Assembly $
-                                    runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
-                                  case assembled of
-                                    Left why -> return (Left (JarAssemble why))
-                                    Right () ->
-                                      finishAssembly timing spec req stage got cc ac buildingJar sup timeout cpu caps
+                                  let cc = compileCommand java cp programJar (bootPaths resources ++ files)
+                                  ann ("Linking " ++ takeFileName (jrOutput req))
+                                  compiled <- withPhase timing JvmEmission $
+                                    runStage sup (scTool cc) (scArgs cc) timeout cpu caps "compiler"
+                                  case compiled of
+                                    Left why -> return (Left (JarCompile why))
+                                    Right () -> do
+                                      let ac = assembleCommand java layout programJar buildingJar
+                                      assembled <- withPhase timing Assembly $
+                                        runStage sup (scTool ac) (scArgs ac) timeout cpu caps "assembly"
+                                      case assembled of
+                                        Left why -> return (Left (JarAssemble why))
+                                        Right () ->
+                                          finishAssembly timing spec req stage got cc ac buildingJar sup timeout cpu caps
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then publish
@@ -1734,6 +1779,88 @@ refusingStage schema raw =
     (name : _) -> name
     [] -> "pipeline"
 
+-- | Caller-bound all-boot-Java intermediate validation (CURRENT
+-- INTERMEDIATE, Java only): the Java deadline, heap flag and PATH are
+-- caller facts, never invented here. Boot-library documents are
+-- validated through the supervised ValidatorCli; fresh documents keep
+-- native FullValidation, and a native failure never falls back to
+-- Java. Goal29 native-equivalent validation and Goal30 stay
+-- UNSATISFIED; this entry is not final completion.
+data BootJavaValidation = BootJavaValidation
+  { bjDeadlineMs :: !Integer
+  , bjMaxHeap :: !String
+  , bjPathVar :: !String
+  } deriving (Eq, Show)
+
+-- | Pure gate over the caller-bound Java validation facts.
+validateBootJava :: BootJavaValidation -> Either String ()
+validateBootJava cfg
+  | bjDeadlineMs cfg < 1 = Left "validator deadline must be at least 1ms"
+  | null (bjMaxHeap cfg) = Left "validator max heap must be nonempty"
+  | null (bjPathVar cfg) = Left "validator PATH must be nonempty"
+  | otherwise = Right ()
+
+-- | Validate every installed boot document through the supervised Java
+-- validator: exact bound java and compiler:rts:bcprov classpath from
+-- discovery, contract pinned per invocation, index (path, sha) pairs
+-- from the boot index, caller digest provider for pre/post evidence,
+-- and owned snapshot plus policy directories under staging (policy
+-- outside the snapshot stage). A missing digest provider refuses:
+-- snapshot evidence requires digests. Native verdicts elsewhere are
+-- untouched. SOURCE ONLY, UNRUN.
+validateBootDocsJava :: BootJavaValidation -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure ())
+validateBootDocsJava cfg req resources java stage =
+  case validateBootJava cfg of
+    Left why -> return (Left (JarBootJava why))
+    Right () -> case jrDigestProvider req of
+      Nothing ->
+        return (Left (JarBootJava "boot Java validation needs a digest provider; refusing"))
+      Just digest -> do
+        snap <- makeOwnedDir (stage </> "boot-snapshots")
+        case snap of
+          Left why -> return (Left (JarBootJava why))
+          Right snapDir -> do
+            pol <- makeOwnedDir (stage </> "validator-policy")
+            case pol of
+              Left why -> return (Left (JarBootJava why))
+              Right polDir -> do
+                outcome <- runBootValidation RunInput
+                  { riLaunch = LaunchSpec java (bjMaxHeap cfg) [buildClasspath (layoutOf resources)]
+                  , riContract = pinnedContract java (bjDeadlineMs cfg)
+                  , riSupervisor = jrSupervisor req
+                  , riEnvTool = "/usr/bin/env"
+                  , riPathVar = bjPathVar cfg
+                  , riTimeoutSecs = jrTimeoutSecs req
+                  , riCpuSecs = jrCpuSecs req
+                  -- The adapter budget mirrors the supervisor timeout,
+                  -- exactly as 'pipelineRequest' binds it.
+                  , riAdapterSecs = jrTimeoutSecs req
+                  , riCaps = jrCaps req
+                  , riStageDir = snapDir
+                  , riDocs = [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources]
+                  , riDigest = digest
+                  , riPolicyDir = Just polDir
+                  }
+                case outcome of
+                  Left refusal -> return (Left (JarBootJava (show refusal)))
+                  Right () -> return (Right ())
+
+-- | Fresh owned mode-0700 directory for one validation role. The
+-- snapshot/policy validators re-check ownership, mode and emptiness
+-- themselves; this only guarantees the directory is newly ours.
+makeOwnedDir :: FilePath -> IO (Either String FilePath)
+makeOwnedDir dir = do
+  created <- try (createDirectory dir) :: IO (Either IOException ())
+  case created of
+    Left err ->
+      return (Left ("cannot create owned validation directory " ++ dir ++ ": " ++ show err))
+    Right () -> do
+      locked <- try (setFileMode dir 0o700) :: IO (Either IOException ())
+      case locked of
+        Left err ->
+          return (Left ("cannot lock validation directory " ++ dir ++ ": " ++ show err))
+        Right () -> return (Right dir)
+
 -- | Run one Java stage to a clean exit with complete diagnostics;
 -- timeouts, refusals, capped output, incomplete streams, and nonzero
 -- exits fail the build loudly with bounded evidence (never just the
@@ -1794,6 +1921,7 @@ renderFailure failure = tailCap 8192 (go failure)
     go (JarStage why) = why
     go (JarPrune why) = why
     go (JarAuto why) = why
+    go (JarBootJava why) = why
 
 -- | Render a prune-stage refusal for the 'JarPrune' carrier: reason and
 -- argv evidence plus decoded bounded stream tails, never raw @[Word8]@

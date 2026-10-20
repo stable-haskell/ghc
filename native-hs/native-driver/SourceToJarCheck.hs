@@ -65,9 +65,11 @@ import Pipeline (PipelineFailure (..))
 import ProcAdapter (ProcOutcome (..))
 import PruneStage (PruneFailure (..), PruneTools (..))
 import SourceToJar
-  ( JarFailure (..)
+  ( BootJavaValidation (..)
+  , JarFailure (..)
   , JarRequest (..)
   , StageCommand (..)
+  , validateBootJava
   , assembleCommand
   , autoArchiveCommand
   , buildClasspath
@@ -342,6 +344,32 @@ renderLegs = do
         == "frontend failed: ProcExit 1\n--- stderr ---\nd\233j\224\n\n--- stdout ---\n")
   return (first + second + third + fourth)
 
+-- | All-boot-Java intermediate legs (pure config gate plus refusal
+-- rendering; no tool is spawned and no production entry is invoked).
+bootJavaLegs :: IO Int
+bootJavaLegs = do
+  first <-
+    check
+      "boot java accepts bound deadline heap and path"
+      (validateBootJava (BootJavaValidation 60000 "512m" "/usr/bin:/bin") == Right ())
+  second <-
+    check
+      "boot java refuses zero deadline"
+      (validateBootJava (BootJavaValidation 0 "512m" "/usr/bin:/bin") /= Right ())
+  third <-
+    check
+      "boot java refuses empty heap"
+      (validateBootJava (BootJavaValidation 60000 "" "/usr/bin:/bin") /= Right ())
+  fourth <-
+    check
+      "boot java refuses empty path"
+      (validateBootJava (BootJavaValidation 60000 "512m" "") /= Right ())
+  fifth <-
+    check
+      "boot java failure renders readable"
+      (renderFailure (JarBootJava "validator refused") == "validator refused")
+  return (first + second + third + fourth + fifth)
+
 -- | Schema admission legs (file IO plus a stub digest provider, no
 -- tools): the schema is ordinary formatted JSON, so surrounding
 -- whitespace must bind; altered bytes and a wrong digest refuse
@@ -581,7 +609,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root])
         return (sum own))
   if fails /= 0
     then do
