@@ -883,15 +883,20 @@ lanes. Fresh capture and JAR launches are pending; the CURRENT roster
 records the demonstrated scope.
 
 The Char slices cover the six direct `Char#` comparisons
-(`lt/le/gt/ge/eq/neChar#`, unsigned order over word reps) and the
-unary `ord#` (word-to-int identity); `chr#` is out of scope. Their
-focused build targets are `native-char-predicate-check-build` and
-`native-char-ord-check-build`; their first-runnable acceptance targets
+(`lt/le/gt/ge/eq/neChar#`, unsigned order over word reps), the
+unary `ord#` (word-to-int identity), and the unary `chr#` (direct
+identity, no range check, valid-range payloads only). Their
+focused build targets are `native-char-predicate-check-build`,
+`native-char-ord-check-build`, and `native-char-chr-check-build`
+plus the lane/classifier control `native-char-chr-route-check-build`;
+their first-runnable acceptance targets
 are `native-char-predicate-pipeline-check` (the `test_lt` and `test_eq`
-selectors) and `native-char-ord-pipeline-check` (the `test_ord`
-selector), under the same existing controller setup. Fresh capture,
-native observations, and the JAR launches are pending; the CURRENT
-roster records the demonstrated scope.
+selectors), `native-char-ord-pipeline-check` (the `test_ord`
+selector), and `native-char-chr-pipeline-check` (the `test_chr`
+selector), under the same existing controller setup. The `chr#`
+lane is source-only: the fresh FIRST capture must still confirm the
+retained worker shape, and native observations and JAR launches are
+pending; the CURRENT roster records the demonstrated scope.
 
 The sized Word8/Word16/Word32 arithmetic-literal slice covers direct
 `plusWord8#`/`subWord8#`/`timesWord8#`,

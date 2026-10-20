@@ -114,4 +114,4 @@ main = do
   check "wrapper does not force arbitrary product result"
     (const True lazyValue && lazyTrace ==
       [TimingBegin Assembly 0, TimingEnd Assembly 1 1 Returned])
-  putStrLn "pipeline-timing-checks 24"
+  putStrLn "pipeline-timing-checks 25"

@@ -3194,35 +3194,59 @@ Root+Muse (2/6); one heavy HELD/FREE with no new cohort. Helper84
 (64+14+6) PASS and Java 3 PASS carried unchanged; old 90b85 operator
 approval stays PENDING distinct; old frozen-b8 acceptance stays 0/2.
 
-## Reserved: Char# unary chr# family, direct identity lane (SDK source slice)
+## Integrated SOURCE ONLY: Char# unary chr# family, direct identity lane (SDK source slice)
 
-Routine existing-goal reservation (no new goal/approval/framework):
+Routine existing-goal integration (no new goal/approval/framework):
 direct unary `chr# :: Int# -> Char#` lowering via the existing typed
 whole-method IR, no new opcode/carrier/public ABI. Bounded READ-ONLY
 feasibility/ownership check by retained SDK numeric author
-(native_clz16_source) reports: no existing owner found, CharOrd
-explicitly excludes `chr#`, PlanRoute has no Chr lane (exact
-sources/restrictions return with the author). Reported pins: GHC
-PrimOps line 841, StgToCmm/Prim.hs 1162 `ChrOp` is `opNop` because the
-representations agree, and the existing JVM emitter matches identity
--- recorded as reported, NOT independently verified here; the author
-bears the exact pin/emitter bindings. FIRST source-shape prerequisite
-is explicit: a fresh pinned FIRST capture must confirm the actual
-retained worker shape after GHC optimization before any compiled
-acceptance; no synthetic replacement. Host hold prevents that capture
-now, so source implementation plus focused check/fixture/E2E proceed
-honestly UNRUN.
+(native_clz16_source) reported: no existing owner found, CharOrd
+explicitly excludes `chr#`, PlanRoute had no Chr lane. Author pins now
+bound in the delivered source header: GHC PrimOps line 841,
+StgToCmm/Prim.hs 1162 `ChrOp` is `opNop` because the representations
+agree, JVM Primops.java:638-644, IntFamily.java:123, and the GHC safe
+`Char` guard at libraries/ghc-internal/src/GHC/Internal/Char.hs:17-21
+-- recorded from the author source, NOT independently verified here.
+FIRST source-shape prerequisite stays explicit and UNMET: a fresh
+pinned FIRST capture must confirm the actual retained worker shape
+after GHC optimization before any compiled acceptance; no synthetic
+replacement. Source implementation plus focused check/fixture/E2E are
+delivered honestly UNRUN.
 
-Owner on dispatch: SDK native_clz16_source (retained author; Root
-manages the direct SDK task and sends the structured
-allowlist/denylist). Writer owns ONLY NEW
+Author delivery (author-preserved, no shared/oracle/ABI edits):
+`282012b6` (599 initial lines) plus correction `02f53c23`
+(traversal/mutation asserts, ccs current/dont-care with refusals,
+duplicate worker, ordinal, actual PlanRoute checks); 5 NEW
+allowlisted files only:
 `native-hs/plan-char-chr/{CharChr.hs, CharChrCheck.hs,
 CharChrRouteCheck.hs, fixtures/chr/Main.hs}` plus
-`tests/e2e/test_native_char_chr_pipeline.py`. Parent/shared
-`PlanRoute`, `Make`, `USAGE`, Spec/Codegen/ABI/manifests,
-oracles/ADRs are unchanged by the writer; Muse integrates and wires
-after delivery, and Root binds the candidate source to this
-reservation commit.
+`tests/e2e/test_native_char_chr_pipeline.py`. Check counts: 23
+projector legs + 6 route legs, all UNRUN (Root-accepted source
+semantics). E2E adapter reuses the char-ord driver; Python
+fixture/adapter 3 controls plus `pycompile` are author-reported PASS
+only, not qualification; no GHC/FIRST/native/JAR. Fixture SHA256
+`f111fdbbc1c5a8684a511b898f03d791cf09f8a69cbecca52fa3bdf76db93bbb`
+is the author-reported bound source, not a result. Author retained
+through fixes and original commits; Muse integrates.
+
+Muse wiring (this commit): `CharChr` registered append-only in
+`PlanRoute.laneOutcomes` as `("CharChr", admitWith Right
+(projectChrPlan ...))` with the exact frozen API (direct MethodSpec
+call, banks enforced in-lane like CharPredicate); `-inative-hs/plan-char-chr`
+spread across all 42 full Route closures (pair-audited, no other
+closure text changed); new `native-char-chr-check-build`,
+`native-char-chr-route-check-build`, and admitted-controller
+`native-char-chr-pipeline-check` (`NativeCharChrPipeline.test_chr`)
+targets; USAGE Char paragraph updated (`chr#` no longer out of
+scope, source-only). Shared Spec/Java/ABI/PlanModel untouched; no new
+IR. Make is legitimately no longer byte-identical to the old roots:
+new sha256 `2400029b2fa82cf1…` (full hash in the commit record),
+changed solely by the chr wiring. Dry-run recipe GHC shows the
+Makefile default oracle path; actual qualification GHC is the
+Root-bound host `fddf…9.8.4`, never mixed. Route smoke stays QUEUED
+for the pending admitted timing build (fits only if inside the
+reserved 90 work; otherwise a separate scope, never a silent
+expansion).
 
 Frozen seam (stable interface): `projectChrPlan :: WantedWorker ->
 MethodSpec -> String -> String -> JVal -> Either String Plan`,
@@ -3238,11 +3262,11 @@ Source runnable milestone (qualification HELD): the same actual
 compiled Haskell `rawChr` identity/`ord` roundtrip case through fresh
 export, the installed native compiler and a copied JAR, with native
 differential -- owed to a resource-admitted window, not this slice.
-No new heavy/retry/smoke/GHC/Java/network here; current CLI 360 stays
-CLOSED with zero auto, recovery HOLD and the memory request stay
-pending, old 90b85 stays distinct pending. Status RESERVED, not
-dispatched; the sdkRO feasibility author is not an active writer
-until dispatch. No duplicates.
+No new heavy/retry/smoke/GHC/Java/network here; old 360 stays
+CLOSED, recovery observation is not admission, old 90b85 stays
+distinct pending. Chr author completed/retained (waiting
+qualification/fixes), not active implementation during integration.
+No duplicates.
 
 ## Reserved: Float# literal-addition family, additive source envelope (SDK lane)
 
