@@ -98,7 +98,10 @@ checks = concat
       | (name, input, output, _) <- rows, let raw = document name input output]
   ++ [(name ++ " stays outside this byte-only slice", outside
        (route method (document name input "word")))
-      | (name, input) <- [("clz16#", "word"), ("clz32#", "word"), ("clz64#", "word64"), ("clz#", "word")]]
+      | (name, input) <- [("clz16#", "word"), ("clz32#", "word"), ("clz64#", "word64")]]
+  -- NOTE: ("clz#", "word") routed outside this slice until the generic
+  -- clz lane landed; it is now UniqueAdmitted by projectWordClzPlan and
+  -- covered by WordClzRouteCheck, so it no longer belongs in this list.
   where legacy = document "negateInt#" "int" "int"
 
 main :: IO ()
