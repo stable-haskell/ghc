@@ -155,7 +155,7 @@ interpretVersion contract (code, outText, _) =
       Left reason -> Left (RunVersionPin reason)
     (0, Right _) -> Left (RunVersionPin "version output is not exactly one line")
     (0, Left reason) -> Left (RunVersionPin reason)
-    _ -> Left (RunVersionPin ("version run exited " ++ show code)))
+    _ -> Left (RunVersionPin ("version run exited " ++ show code))
 
 -- | Evidence precedence after a completed invocation. An immutability
 -- break dominates any tool-derived outcome -- reporting a verdict or
