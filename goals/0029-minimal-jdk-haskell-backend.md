@@ -6221,3 +6221,31 @@ pinned-hasher + denial probes, fresh Hello on records-generated
 prefix. Carry capture7/native16/S0-docs/passed-bound evidence, no
 reruns; all closed H600/61564/manual windows stay spent. One heavy
 FREE. Still SOURCE-ONLY product candidate until actual build/test.
+
+## Missing-root negative E2E intaken + wired; writers held (2026-10-20; SOURCE ONLY, UNRUN)
+
+`17978cb60` intakes `51c889eb` author-preserving (ONLY NEW 244L
+`tests/e2e/test_native_tool_runtime_roots_pipeline.py`): clones the
+installed prefix, removes exactly the Root-bound
+`GHC_JVM_TEST_HASHER_DEP_ROOT` (canonical 32-char store root) from
+the clone record, and requires the REAL staged refusal (`tool
+digest snapshot refused:` / `DigestUnavailable`, one ordered BEGIN
+then END, no JAR, original byte-identical). Review: refusal strings
+verified in-tree, all helpers/signatures verified, loud skips never
+acceptance, `py_compile` clean; test UNRUN (Root admitted
+controller binds the dep root; no skip-as-acceptance).
+`52e5393ca` wires `native-tool-runtime-roots-pipeline-check`
+(lease/CMD/profile/dep-root guards, exit 2 pre-child proven) +
+USAGE fourth-group paragraph.
+Writer reconciliation: S0 tip intaken/author idle; E2E author
+delivered-retained-for-fixes; FP div still awaiting Root review,
+SourceToJar frozen for Muse; upstream normal5/6 idle-owned
+(dispatch = duplicate); pending_init CLOSED. No verified-ready
+disjoint slice exists, and compiler-closure edits must wait for
+Root 31943 outcome — slots deliberately held (Root+Muse 2/6),
+no invented work. Next functional result stays Root-owned:
+real-records install → full207 BootJava → fresh Hello twice
+(realized nix `/nix/store/rxmlyqhsm1g36x33rcwckcqlfn1c2ix5-nix-2.35.3/bin/nix`,
+v2.35.3, SHA `f79228580…709c20cf`, setup-only PATH bind);
+flake unevaluated honestly; alias-loop cleanup deferred (exact
+store binary works). No push.
