@@ -74,9 +74,14 @@ targets (recorded clang plus the pinned oracle GHC; every object and the
 probe binary land under `$(BUILD_ROOT)`, never beside source):
 
 ```sh
-make native-s0-oracle-probe-check-build   # compile only
-make native-s0-oracle-probe-check         # build, then run bounded
+nix develop -c make native-s0-oracle-probe-check-build   # compile only
+nix develop -c make native-s0-oracle-probe-check         # build, then run bounded
 ```
+
+Run inside `nix develop`: the build target depends on `prepare-demo-tools`,
+which records the NIX_CC clang (store path only, never ambient `cc`). The
+first run is expected to fail on the release-code mismatch documented in
+Goal31; preserve that RED run before any separate oracle-contract review.
 
 The probe exercises one-realm/one-entry admission, wrong-realm refusal,
 unchanged destination on a length mismatch, successful nonzero-offset

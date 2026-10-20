@@ -336,12 +336,12 @@ s0-profile-check: ## Run the unwired S0Profile renderer/composition/refusal chec
 
 .PHONY: native-s0-oracle-probe-check-build
 .NOTPARALLEL: native-s0-oracle-probe-check-build
-native-s0-oracle-probe-check-build: ## Strict build of the native-only S0 C-oracle FFI probe (recorded clang + pinned GHC; all objects under BUILD_ROOT)
+native-s0-oracle-probe-check-build: prepare-demo-tools ## Strict build of the native-only S0 C-oracle FFI probe (recorded NIX_CC clang + pinned GHC; all objects under BUILD_ROOT)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/s0-prep/oracle-probe-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	TOOLS_DIR=$$(cat "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"); \
 	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "native-s0-oracle-probe-check-build: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
-	"$$TOOLS_DIR/clang" -O2 -std=c11 -Wall -Werror -c s0-prep/managed-span/s0_oracle.c -o "$$OUTDIR/s0_oracle.o"; \
+	timeout -k 60 600 "$$TOOLS_DIR/clang" -std=c11 -Wall -Wextra -pedantic -Werror=vla -Werror -c s0-prep/managed-span/s0_oracle.c -o "$$OUTDIR/s0_oracle.o"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -O0 -Wall -Werror -hide-all-packages \
 	  -package base \
 	  s0-prep/managed-span/NativeOracleProbe.hs "$$OUTDIR/s0_oracle.o" \

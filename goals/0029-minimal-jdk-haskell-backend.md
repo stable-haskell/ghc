@@ -5596,10 +5596,18 @@ canonicalized to `/nix/store/...coreutils-9.11/bin/coreutils`
 (a multicall fixture that loses argv0 selection); fresh FP
 read-only full-source review confirms an OS `resolveBindings`
 plus `ResourceDigestBatch` defect and a target-only StageIO
-effective-allowlist gap. Unexpected seed strings on stdout
-remain unexplained; no cause is claimed. P5 CLOSED/FREE
+effective-allowlist gap. Seed tokens on stdout are now
+explained: actual `batch-os-os.stdout` is 0 bytes with a 71-byte
+stderr; `guard-template.py:83` captures all `scratch/tmp/*.txt`
+via `capture_paths`, `tee:116` echoes their contents, and
+`batch-os-os-rss-result.json:93-95` maps the three seed files
+and tokens under `output_tails` (`run-os.py` controller log
+concatenates the same). The tokens are therefore an observer
+tee of owned fixture files, not unexpected OS stdout; the
+original observation and its provenance are preserved, and no
+product or observer fix is needed. P5 CLOSED/FREE
 16:29:55.231089Z, terminal
-`86ae3eea5763225c82c32b81ac136aa9f0b95aed777d0f3be82298e3628ce`,
+`86ae3eea5753226cb82c32b81ac136aa9f0b95aed777d0f3be82298e362568ce`,
 1955 bindings, no drift/scratch, within caps; outcome
 `512a19d3...`. ONLY manual infra1 is now SPENT: no unchanged
 retry, no old credit or reset, no 61564 reuse. Real source
@@ -5638,3 +5646,30 @@ descendants, SDK capacity 4; no other active worker. Both
 previous Muse261 authors are completed; the 262 run denied S0
 edits and reconciled the loans, so lineage stays honest:
 completed work is retained, not counted as active.
+
+## Native alias decision (263; existing scope, no new framework)
+
+Recorded invocation argv0 is semantic: multicall tools select
+their applet from argv0, so the probe preserves both verified
+literal grants and the original argv spellings. The canonical
+target is verification/policy data: separate canonical
+validation plus hash/executable checks decide admission, and
+the canonical target (not the alias) carries JDK containment.
+Child-writable alias path, physical parent, and target all
+refuse independently; pre/post alias checks detect ordinary
+retargeting. The residual same-UID race stays inside the
+caller/readonly-bound-tool model — fexecve-level atomicity is
+explicitly NOT claimed. FP fresh read-only source preceded
+this decision; Root read the full delta. The callback API is
+unchanged. Existing HOST/per-child topology, all caps, and
+all oracles are preserved.
+
+Next Root qualification builds the changed IO/OS modules with
+25 + 8 controls (carrying pure17/113HOST) on the final exact
+assembled source — one heavy, fresh admission — then
+nativeCLI / install FRESH207 / standalone Hello. The P5 old
+manual scope stays CLOSED with no reset and no approval
+reuse; the real changed-source iteration runs bounded under
+normal BUILD, not as another unchanged infra retry. A small
+current-source qualification record lands only when the final
+FP commit is ready; no new goal or packet.
