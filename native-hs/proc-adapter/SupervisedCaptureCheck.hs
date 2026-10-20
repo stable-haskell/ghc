@@ -8,12 +8,14 @@
 --   bound refuses before any fork). Exit non-zero on any unexpected
 --   verdict.
 -- * @--live-machinery@: pipe\/drain\/cancel machinery probes using
---   ONLY @\/usr\/bin\/yes@ as the (non-supervisor) child. These
---   prove fork, two-stream concurrent drain, bound truncation with
---   an exact prefix, deadline cancel, and async abandonment -- but
---   they are NOT supervisor-protocol qualification (a yes-child
---   never speaks the frozen argv\/status vocabulary; its deaths map
---   to kills\/refusals, never 'ProcOk').
+--   ONLY the check binary itself as a self-child burst fixture
+--   (exact frozen argv, fixed literal line, no external tools).
+--   These prove fork, two-stream concurrent drain, bound
+--   truncation with an exact prefix, deadline cancel, and async
+--   abandonment -- but they are NOT supervisor-protocol
+--   qualification (the fixture matches the frozen argv shape yet
+--   never implements supervisor semantics; its deaths map to
+--   kills\/refusals, never 'ProcOk').
 -- * @--live-supervisor SUP@: real-supervisor probes. SUP must be
 --   the built C supervisor; the tool fixtures are fixed absolute
 --   paths with fixed argv (@\/bin\/echo@, and a fixed @\/bin\/sh@
@@ -28,7 +30,7 @@ module Main where
 
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Concurrent (MVar, forkIO, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay, tryTakeMVar)
-import Control.Exception (SomeException, catch, finally)
+import Control.Exception (SomeException, ThreadKilled, catch, finally, fromException, try)
 import Data.Char (ord)
 import Data.List (isPrefixOf)
 import Data.Word (Word8)
@@ -44,11 +46,13 @@ import SupervisedCapture
   , runCaptured
   , runCapturedIn
   )
-import System.Environment (getArgs, lookupEnv)
+import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
+import System.IO (hPutStr, hPutStrLn, hSetBuffering, stderr, stdout)
+import System.IO.Error (isResourceVanishedError)
 import System.Posix.Directory (getWorkingDirectory, removeDirectory)
 import System.Posix.Files (setFileMode)
+import System.Posix.Signals (Handler (Ignore), installHandler, sigPIPE)
 import System.Posix.Temp (mkdtemp)
 
 -- | A well-formed request shape with a relative supervisor path: the
@@ -200,16 +204,18 @@ refusalChecks = do
   return (and results)
 
 -- ------------------------------------------------------------------
--- Live machinery probes (yes-child; NOT protocol qualification).
+-- Live machinery probes (self-child fixture; NOT protocol
+-- qualification).
 -- ------------------------------------------------------------------
 
--- | The yes-child request: @\/usr\/bin\/yes@ ignores supervisor
--- semantics and floods stdout with its argv line. Absolute paths
--- only; the argv still goes through the frozen builder.
-yesRequest :: SupervisedRequest
-yesRequest =
+-- | The burst request: the check binary re-executed as its own
+-- flooding child. The supervisor path is absolute; the argv still
+-- goes through the frozen builder, and the child enters fixture
+-- mode ONLY for that exact closed argv.
+burstRequest :: FilePath -> SupervisedRequest
+burstRequest self =
   SupervisedRequest
-    { srSupervisor = "/usr/bin/yes"
+    { srSupervisor = self
     , srTool = "/bin/echo"
     , srToolArgs = ["hi"]
     , srTimeoutSecs = 30
@@ -217,28 +223,28 @@ yesRequest =
     , srAdapterSecs = 3
     }
 
-yesCaps :: CaptureCaps
-yesCaps = CaptureCaps 64 4096 64 4096
+burstCaps :: CaptureCaps
+burstCaps = CaptureCaps 64 4096 64 4096
 
 toBytes :: String -> [Word8]
 toBytes = map (fromIntegral . ord)
 
--- | The exact line @yes@ prints: its argv joined by spaces plus a
--- newline, from the same frozen builder the runner uses.
-yesLine :: String
-yesLine = case buildSupervisorArgv yesRequest of
-  Right (_ : rest) -> unwords rest ++ "\n"
-  _ -> ""
+-- | The exact line the fixture child emits: a FIXED literal,
+-- independent of platform and of the request argv (the old
+-- argv-modelled expectation broke on BSD @yes@, which repeats
+-- only its first operand).
+fixtureLine :: String
+fixtureLine = "burst-line-ok\n"
 
 -- | Burst truncation: stdout hits the drain bound with the exact
--- 64-byte prefix of the deterministic yes-stream; stderr is empty
--- at EOF; the SIGTERM-cancelled yes maps to a signal-death refusal
--- (containment unproven on the cancel path -- never 'ProcTimeout',
--- which is reserved for an ordered supervisor 125).
-yesBurst :: IO Bool
-yesBurst = do
-  out <- runCaptured yesRequest yesCaps
-  let wantPrefix = take 64 (toBytes (concat (repeat yesLine)))
+-- 64-byte prefix of the fixed fixture line; stderr is empty at
+-- EOF; the SIGTERM-cancelled fixture maps to a signal-death
+-- refusal -- never 'ProcTimeout', which is reserved for an
+-- ordered supervisor 125.
+burstFlood :: FilePath -> IO Bool
+burstFlood self = do
+  out <- runCaptured (burstRequest self) burstCaps
+  let wantPrefix = take 64 (toBytes (concat (repeat fixtureLine)))
   case (coProc out, coStdout out, coStderr out) of
     (ProcRefused _, Right drained, Right errDrained)
       | doKept drained == wantPrefix
@@ -249,7 +255,7 @@ yesBurst = do
           && doTotal errDrained == 0
           && doEOF errDrained -> return True
     _ -> do
-      hPutStrLn stderr ("unexpected yes-burst outcome: " ++ show out)
+      hPutStrLn stderr ("unexpected burst-flood outcome: " ++ show out)
       return False
 
 -- | Late positive: a tool that prints only AFTER eight seconds
@@ -284,11 +290,11 @@ latePositive sup = do
 -- finish inside the join bound, and a fresh burst afterwards must
 -- still pass -- a leaked fd or thread per cycle would exhaust or
 -- wedge the machinery instead.
-fdStress :: IO Bool
-fdStress = do
+fdStress :: FilePath -> IO Bool
+fdStress self = do
   start <- getMonotonicTime
   okCycles <- mapM (const abandonOnce) [1 .. 20 :: Int]
-  out <- runCaptured yesRequest yesCaps
+  out <- runCaptured (burstRequest self) burstCaps
   end <- getMonotonicTime
   return (and okCycles && isBurstShaped out && end - start < 60)
   where
@@ -298,7 +304,7 @@ fdStress = do
       doneBox <- newEmptyMVar
       tid <-
         forkIO
-          ( (runCaptured yesRequest yesCaps >> return ())
+          ( (runCaptured (burstRequest self) burstCaps >> return ())
               `finally` putMVar doneBox ()
           )
       threadDelay 100000
@@ -319,54 +325,66 @@ fdStress = do
     isBurstShaped :: CapturedOutcome -> Bool
     isBurstShaped shaped = case (coProc shaped, coStdout shaped) of
       (ProcRefused _, Right drained) ->
-        doKept drained == take 64 (toBytes (concat (repeat yesLine)))
+        doKept drained == take 64 (toBytes (concat (repeat fixtureLine)))
       _ -> False
 
 -- | Async abandonment: killing the runner mid-burst must finish
--- the runner thread promptly (its masked handlers cancel and reap
--- at most the owned child; the kill itself propagates because the
--- runner re-raises async intent), and a repeat run must still work
--- (no fd exhaustion, no hang). Completion is observed through a
--- box the runner thread fills in 'finally', joined under a bound.
-yesAbandon :: IO Bool
-yesAbandon = do
+-- the runner thread promptly with the kill itself propagating
+-- (its masked handlers cancel and reap at most the owned child,
+-- then re-raise async intent), and a repeat run must still work
+-- (no fd exhaustion, no hang). Propagation is observed through a
+-- box the runner thread fills with the 'try' verdict -- a mere
+-- 'finally' fill would also accept a run that already completed
+-- before the kill landed.
+burstAbandon :: FilePath -> IO Bool
+burstAbandon self = do
   start <- getMonotonicTime
-  doneBox <- newEmptyMVar
+  doneBox <- newEmptyMVar :: IO (MVar (Either SomeException CapturedOutcome))
   tid <-
     forkIO
-      ( (runCaptured yesRequest yesCaps >> return ())
-          `finally` putMVar doneBox ()
+      ( try (runCaptured (burstRequest self) burstCaps)
+          >>= putMVar doneBox
       )
-  threadDelay 500000
+  threadDelay 100000
   killThread tid
-  finished <- joinBound doneBox (start + 10)
-  out2 <- runCaptured yesRequest yesCaps
-  return (finished && isBurstShaped out2)
+  mResult <- takeBounded doneBox (start + 10)
+  out2 <- runCaptured (burstRequest self) burstCaps
+  return (killedPropagated mResult && isBurstShaped out2)
   where
-    joinBound :: MVar () -> Double -> IO Bool
-    joinBound box deadline = do
+    takeBounded :: MVar a -> Double -> IO (Maybe a)
+    takeBounded box deadline = do
       mDone <- tryTakeMVar box
       case mDone of
-        Just () -> return True
+        Just x -> return (Just x)
         Nothing -> do
           now <- getMonotonicTime
           if now >= deadline
-            then return False
-            else threadDelay 50000 >> joinBound box deadline
+            then return Nothing
+            else threadDelay 50000 >> takeBounded box deadline
+
+    killedPropagated :: Maybe (Either SomeException CapturedOutcome) -> Bool
+    killedPropagated (Just (Left e)) = isThreadKilled e
+    killedPropagated _ = False
+
+    isThreadKilled :: SomeException -> Bool
+    isThreadKilled e = case fromException e of
+      Just ThreadKilled -> True
+      _ -> False
 
     isBurstShaped :: CapturedOutcome -> Bool
     isBurstShaped out = case (coProc out, coStdout out) of
       (ProcRefused _, Right drained) ->
-        doKept drained == take 64 (toBytes (concat (repeat yesLine)))
+        doKept drained == take 64 (toBytes (concat (repeat fixtureLine)))
       _ -> False
 
 machineryChecks :: IO Bool
 machineryChecks = do
+  self <- getExecutablePath
   results <-
     sequence
-      [ check "yes burst truncates with exact prefix" yesBurst
-      , check "async abandonment stays bounded and repeatable" yesAbandon
-      , check "20 abandon cycles leak nothing, burst still passes" fdStress
+      [ check "burst flood truncates with exact prefix" (burstFlood self)
+      , check "async abandonment propagates ThreadKilled, repeatable" (burstAbandon self)
+      , check "20 abandon cycles leak nothing, burst still passes" (fdStress self)
       ]
   return (and results)
 
@@ -643,6 +661,42 @@ cwdNoSearch sup = withScratchDir "nosearch" $ \dir -> do
       hPutStrLn stderr ("unexpected no-search outcome: " ++ show out)
       return False
 
+-- | Self-child burst fixture: emits the fixed 'fixtureLine' in a
+-- paced loop so a burst run stays in flight long enough for a
+-- deterministic mid-run kill yet still hits the drain bound fast.
+-- SIGPIPE is ignored in this FIXTURE CHILD ONLY (never on a
+-- parent/test path): the drain-bound close then arrives as EPIPE,
+-- on which the fixture parks until the adapter-deadline SIGTERM
+-- (or its own 12s wall bound) instead of dying a natural death
+-- that would change the expected cancel verdict. Any other write
+-- failure fails closed. RTS signal behavior is otherwise
+-- untouched: SIGTERM still kills.
+fixtureBurst :: IO Bool
+fixtureBurst = do
+  installHandler sigPIPE Ignore Nothing
+  hSetBuffering stdout LineBuffering
+  start <- getMonotonicTime
+  emitUntil start
+  where
+    emitUntil :: Double -> IO Bool
+    emitUntil start = do
+      now <- getMonotonicTime
+      if now - start >= 12
+        then return True
+        else do
+          wr <- try (hPutStr stdout fixtureLine) :: IO (Either IOError ())
+          case wr of
+            Right () -> threadDelay 1000 >> emitUntil start
+            Left e
+              | isResourceVanishedError e -> parkUntil start
+              | otherwise -> return False
+    parkUntil :: Double -> IO Bool
+    parkUntil start = do
+      now <- getMonotonicTime
+      if now - start >= 12
+        then return True
+        else threadDelay 100000 >> parkUntil start
+
 main :: IO ()
 main = do
   args <- getArgs
@@ -651,6 +705,10 @@ main = do
     ["--live-machinery"] -> machineryChecks
     ["--live-supervisor", sup] -> supervisorChecks sup
     _ -> do
-      hPutStrLn stderr "usage: SupervisedCaptureCheck [--live-machinery | --live-supervisor SUP]"
-      exitFailure
+      self <- getExecutablePath
+      case buildSupervisorArgv (burstRequest self) of
+        Right (_ : want) | args == want -> fixtureBurst
+        _ -> do
+          hPutStrLn stderr "usage: SupervisedCaptureCheck [--live-machinery | --live-supervisor SUP]"
+          exitFailure
   if ok then return () else exitFailure
