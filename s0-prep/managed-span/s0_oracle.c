@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Goal 0031 S0 preparation, queue C (probe fixture), SOURCE ONLY.
-// Bounded native payload-oracle implementation prep. UNRUN: never
-// compiled or executed in this preparation. Portable C11 only; no
+// Bounded native payload-oracle model. The first native probe exposed
+// two release-status mismatches; this correction remains UNRUN.
+// Portable C11 only; no
 // hand crypto (no digest code of any kind here); no out-of-bounds
 // calls (every copy is preflighted); no fake Hello (no stdout/exit
 // claims). Must compile cleanly with:
@@ -121,13 +122,13 @@ int32_t s0_writeback_v1(uint64_t realm, uint64_t tok, unsigned char *dst,
 int32_t s0_release_v1(uint64_t realm, uint64_t tok) {
   // Invalidation is table-state only: never touches payload pins.
   if (!s0_realm_open || realm != s0_realm_live) {
-    return S0_REALM_MISMATCH_CLOSED; // -2
+    return S0_RELEASE_REALM_MISMATCH_CLOSED; // -2
   }
   if (s0_active_ops > 0) {
     return S0_BUSY; // -7: never falsely succeed while a borrow is active
   }
   if (tok == 0 || tok != s0_entry_tok) {
-    return S0_STALE_REVOKED; // -1: stale/repeated/unknown
+    return S0_RELEASE_STALE_UNKNOWN; // -1: stale/repeated/unknown
   }
   // Atomically revoke on zero active ops (single-threaded model).
   s0_entry_tok = 0;

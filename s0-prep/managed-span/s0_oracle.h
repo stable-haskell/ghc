@@ -3,7 +3,8 @@
 // Goal 0031 S0 preparation, queue C (probe fixture), SOURCE ONLY.
 // Bounded native payload-oracle prep: mirrors the exact scalar ABI of
 // the four candidate labels with ORDINARY payload pointers copied
-// INSIDE the call and never retained. UNRUN: never compiled here.
+// INSIDE the call and never retained. The first native probe exposed
+// two release-status mismatches; this correction remains UNRUN.
 //
 // This oracle CANNOT establish the JVM object path: the JVM
 // intrinsic lowering must pass the managed ByteArray object through
@@ -63,7 +64,9 @@ enum s0_status {
   S0_WB_DESTINATION_LIFTED = -4,
   S0_STALE_REVOKED = -5,
   S0_REALM_MISMATCH_CLOSED = -6,
-  S0_BUSY = -7
+  S0_BUSY = -7,
+  S0_RELEASE_STALE_UNKNOWN = -1,
+  S0_RELEASE_REALM_MISMATCH_CLOSED = -2
 };
 
 // Realm serial: positive 63-bit, 1..INT64_MAX. Returns 0 on refusal.
