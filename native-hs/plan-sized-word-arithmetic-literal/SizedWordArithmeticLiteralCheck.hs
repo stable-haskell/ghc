@@ -83,14 +83,30 @@ entry :: String -> [JVal] -> JVal
 entry = entryFor "rawPlusWord8Lit"
 
 entryFor :: String -> String -> [JVal] -> JVal
-entryFor name operation operands = JObj
+entryFor name operation operands =
+  wordSizedEntry "word8" name operation [wordSizedFormal "word8" first] operands
+
+wordSizedFormal :: String -> JVal -> JVal
+wordSizedFormal rep ident = JObj
+  [("id", ident), ("reps", JArr [JStr rep])]
+
+-- Shared closure builder keeps literal and var-var fixture fields in one
+-- correctly nested shape while allowing each lane to state its exact arity.
+wordSizedEntry :: String -> String -> String -> [JVal] -> [JVal] -> JVal
+wordSizedEntry rep name operation formals operands = JObj
   [("binder", JObj [("exported", JBool True), ("id", globalFor name), ("reps", JArr [JStr "lifted"])])
-  ,("rhs", JObj [("args", JArr [arg first]), ("body", JObj
-      [("args", JArr operands), ("e", JStr "op"),
-       ("op", JObj [("k", JStr "primop"), ("name", JStr operation)]),
-       ("result_reps", JArr [JStr "word8"])])
-    ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure"),
-     ("type_reps", JArr [JStr "word8"]), ("update", JStr "reentrant")])]
+  ,("rhs", JObj
+      [("args", JArr formals)
+      ,("body", JObj
+          [("args", JArr operands)
+          ,("e", JStr "op")
+          ,("op", JObj [("k", JStr "primop"), ("name", JStr operation)])
+          ,("result_reps", JArr [JStr rep])])
+      ,("ccs", JStr "dont-care")
+      ,("free", JArr [])
+      ,("kind", JStr "closure")
+      ,("type_reps", JArr [JStr rep])
+      ,("update", JStr "reentrant")])]
 
 document :: String -> [JVal] -> JVal
 document = documentFor "rawPlusWord8Lit"
@@ -485,18 +501,11 @@ wordSizedLit rep digits = JObj [("lit", JObj [("l", JStr "number"),
   ("type", JStr rep), ("value", JStr digits)])]
 
 wordSizedDoc :: String -> String -> String -> Bool -> Integer -> JVal
-wordSizedDoc rep name operation literalFirst number = JObj [("bindings", JArr [entry])]
+wordSizedDoc rep name operation literalFirst number =
+  JObj [("bindings", JArr [wordSizedEntry rep name operation [wordSizedFormal rep first] operands])]
   where
     literal = wordSizedLit rep (show number)
     operands = if literalFirst then [literal, var first] else [var first, literal]
-    entry = JObj [("binder", JObj [("exported", JBool True), ("id", globalFor name),
-       ("reps", JArr [JStr "lifted"])]),
-      ("rhs", JObj [("args", JArr [JObj [("id", first), ("reps", JArr [JStr rep])]),
-       ("body", JObj [("e", JStr "op"),
-        ("op", JObj [("k", JStr "primop"), ("name", JStr operation)]),
-        ("args", JArr operands), ("result_reps", JArr [JStr rep])]),
-       ("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure"),
-       ("type_reps", JArr [JStr rep]), ("update", JStr "reentrant")])]
 
 word16Doc :: String -> String -> Bool -> Integer -> JVal
 word16Doc = wordSizedDoc "word16"
@@ -506,23 +515,19 @@ word32Doc = wordSizedDoc "word32"
 
 word16VarVarDoc :: String -> String -> JVal
 word16VarVarDoc name operation =
-  alter (rhsPath ++ [Key "args"]) (const (JArr
-      [JObj [("id", first), ("reps", JArr [JStr "word16"])]
-      ,JObj [("id", second), ("reps", JArr [JStr "word16"])]]))
-    (alter (bodyPath ++ [Key "args"]) (const (JArr [var first, var second]))
-      (word16Doc name operation False 1))
+  JObj [("bindings", JArr [wordSizedEntry "word16" name operation formals operands])]
   where
     second = local "y" "1"
+    formals = map (wordSizedFormal "word16") [first, second]
+    operands = [var first, var second]
 
 word32VarVarDoc :: String -> String -> JVal
 word32VarVarDoc name operation =
-  alter (rhsPath ++ [Key "args"]) (const (JArr
-      [JObj [("id", first), ("reps", JArr [JStr "word32"])]
-      ,JObj [("id", second), ("reps", JArr [JStr "word32"])]]))
-    (alter (bodyPath ++ [Key "args"]) (const (JArr [var first, var second]))
-      (word32Doc name operation False 1))
+  JObj [("bindings", JArr [wordSizedEntry "word32" name operation formals operands])]
   where
     second = local "y" "1"
+    formals = map (wordSizedFormal "word32") [first, second]
+    operands = [var first, var second]
 
 word16PositiveChecks :: [(String, Bool)]
 word16PositiveChecks =
