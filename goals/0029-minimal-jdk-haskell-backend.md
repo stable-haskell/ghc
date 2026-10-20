@@ -4389,6 +4389,48 @@ normal current-BUILD candidate qualification after the exact
 binary, with its own bounded run -- not under old closed M. Do
 not claim the 126 cause fixed by diagnostics.
 
+Actual 58821 CLI PASS (fact): current `c241` native CLI, ALL 177
+modules + link. Scope
+`Z=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-batched-diagnostic-cli-first-20261020-y5jrcmaz`:
+exit 0, 103.64415454212576s, empty err, no stop, peak
+678051840 / max8. Binary
+`Z/build/native-cli/bin/jvm-unknown-java25-ghc-native` SHA
+`8b5d0473af8dd25a5c7fe417de15b4881a9564dd0b3a0e87903e745c6f377dfd`.
+Source 711 / `c241` / receipt
+`cc4ac6cc0c598c5798f174399319aeae51d2bcb03a6a220dccbb84c6cf45ad05`.
+Terminal
+`e1756db51e3b07203051b3a57edeed3e8a467781dab713b3ab26833bb5b00901`,
+FREE 12:18:37.459627Z (353 IDs / 3 groups / 1924 bindings / no
+drift / survivors / scratch / all queries reaped closed).
+CLI300 / 0infra CLOSED, no rerun. This is build PASS only: no
+207, Hello, compat, or performance claim.
+
+FIRST changed-candidate install/full207/Hello qualification
+(routine BUILD; no approval packet, new goal, framework, or
+review clock): install the EXACT passed `8b5d` binary via the
+existing `install-native-cli` Make target into a NEW owned prefix
+with the EXACT accepted M install profile rebase (source binary
+/ `.new` / tools-supervisor exec rules preserved). SAME existing
+381 source controls / resources207 / pinned tool bindings /
+actual test
+`NativeBootJavaInstalledHelloPipeline.test_explicit_boot_java_hello_twice`
+FIRST, with `--timings` / `--boot-java-deadline-ms 60000` /
+heap 2g / path `/usr/bin:/bin`. The old copied receipt remains
+path-STALE; actual full207 is REQUIRED before library use.
+Then optional plain Hello01 / changed-greeting02 ONLY if work
+time remains. Actual JAR / runMainIO / copied-outside-checkout /
+two launches / cleanup assertions unchanged. No auto validation
+or native-parity claim. Bounded scope: 600 total / 510 work / 90
+cleanup; install 60 / primary 390 / plain 120 / changed 180,
+CLAMPED to the overall cut. 0auto 0infra. SAME CPU60 / tree 4GiB
+/ 24 proc / 4 cores / 32MiB ALL, noout120, query5+1,
+unknownSTOP, one heavy, fresh dynamic admission. No rebuild /
+check reruns / network. Current candidate changes batching +
+refusal diagnostics: this is changed-candidate qualification,
+NOT a reset of old D480 / M600 / helper720. Prior failures,
+caps, 90b85 PENDING, and 61564 SPENT preserved. Root prep /
+review / census / GO / execution; Muse NO heavy.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
