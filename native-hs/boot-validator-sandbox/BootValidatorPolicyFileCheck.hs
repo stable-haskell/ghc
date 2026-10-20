@@ -19,7 +19,7 @@ import System.Directory
   )
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
-import System.IO (Handle, IOMode (ReadMode), hClose, hGetChar, hIsEOF, hPutStrLn,
+import System.IO (IOMode (ReadMode), hClose, hGetChar, hIsEOF, hPutStrLn,
                   openTempFile, stderr, withFile)
 import System.Posix.Files
   ( createSymbolicLink
