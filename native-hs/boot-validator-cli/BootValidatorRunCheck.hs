@@ -538,10 +538,10 @@ testRunInput stage docs = RunInput
 -- and records every other event. The throw precedes every tool
 -- launch, so no child runs.
 snapshotEndThrow :: IORef [TimingEvent] -> SomeException -> Timing
-snapshotEndThrow log exc = timingWithClock (return 0) $ \event ->
+snapshotEndThrow timingEvents exc = timingWithClock (return 0) $ \event ->
   case event of
     TimingEnd BootValidatorSnapshot _ _ _ -> throwIO exc
-    _ -> modifyIORef' log (event :)
+    _ -> modifyIORef' timingEvents (event :)
 
 -- | Fault injection for the fixed handoff: genuine async on the
 -- snapshot END must propagate unwrapped while the owned snapshots
@@ -550,11 +550,11 @@ checkTimedSnapshotEndAsyncCleansUp :: FilePath -> IO Bool
 checkTimedSnapshotEndAsyncCleansUp stage = do
   let source = stage </> ".." </> "endasync-source.json"
   writeFile source "{}\n"
-  log <- newIORef []
+  timingEvents <- newIORef []
   outcome <- try (runBootValidationTimed
-    (snapshotEndThrow log (toException UserInterrupt))
+    (snapshotEndThrow timingEvents (toException UserInterrupt))
     (testRunInput stage [(source, testDigest)]))
-  events <- readIORef log
+  events <- readIORef timingEvents
   snapGone <- not <$> doesFileExist (stage </> "doc-0-0123456789abcdef.jstg")
   let observed = case outcome of
         Left e -> fromException e == Just UserInterrupt
@@ -572,11 +572,11 @@ checkTimedSnapshotEndSyncDiagnosticIgnored stage = do
       decoy = stage </> "decoy.jstg"
   writeFile source "{}\n"
   writeFile decoy "decoy\n"
-  log <- newIORef []
+  timingEvents <- newIORef []
   outcome <- runBootValidationTimed
-    (snapshotEndThrow log (toException (ExitFailure 7)))
+    (snapshotEndThrow timingEvents (toException (ExitFailure 7)))
     (testRunInput stage [(source, testDigest)])
-  events <- readIORef log
+  events <- readIORef timingEvents
   decoyKept <- doesFileExist decoy
   check "timed snapshot END sync diagnostic ignored, refusal verdict preserved" $
     outcome == Left (RunSnapshot ("staging directory is not empty, refused: " ++ stage))
@@ -587,10 +587,10 @@ checkTimedSnapshotEndSyncDiagnosticIgnored stage = do
 -- no phase: timing changes nothing before the snapshot action.
 checkTimedGatesPreserved :: FilePath -> IO Bool
 checkTimedGatesPreserved stage = do
-  log <- newIORef []
-  let benign = timingWithClock (return 0) (\event -> modifyIORef' log (event :))
+  timingEvents <- newIORef []
+  let benign = timingWithClock (return 0) (\event -> modifyIORef' timingEvents (event :))
   emptyDocs <- runBootValidationTimed benign (testRunInput stage [])
-  events <- readIORef log
+  events <- readIORef timingEvents
   badLaunch <- runBootValidationTimed noTiming
     ((testRunInput stage []) { riLaunch = LaunchSpec "" "512m" ["/c.jar"] })
   check "timed entry preserves pure gates without running phases" $
@@ -606,10 +606,10 @@ checkTimedSnapshotRefusalClosesInterval stage = do
       decoy = stage </> "decoy.jstg"
   writeFile source "{}\n"
   writeFile decoy "decoy\n"
-  log <- newIORef []
-  let benign = timingWithClock (return 0) (\event -> modifyIORef' log (event :))
+  timingEvents <- newIORef []
+  let benign = timingWithClock (return 0) (\event -> modifyIORef' timingEvents (event :))
   outcome <- runBootValidationTimed benign (testRunInput stage [(source, testDigest)])
-  events <- readIORef log
+  events <- readIORef timingEvents
   snapGone <- not <$> doesFileExist (stage </> "doc-0-0123456789abcdef.jstg")
   decoyKept <- doesFileExist decoy
   check "timed snapshot refusal closes interval and stages nothing" $

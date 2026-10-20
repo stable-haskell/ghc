@@ -156,7 +156,7 @@ runBootValidation = runBootValidationTimed noTiming
 -- cancellation lands after snapshot success but before (or during)
 -- the inner 'finally' registration. Recording runs under a second,
 -- inner mask (only snapshot creation itself is restored), so the
--- success-to-slot handoff has no unmasked gap. The whole handoff The whole handoff runs masked
+-- success-to-slot handoff has no unmasked gap. The whole handoff runs masked
 -- except the deliberately interruptible operations (snapshot
 -- creation, phase diagnostics, stage lock, supervised runs), so
 -- genuine async still propagates and the original errors and
