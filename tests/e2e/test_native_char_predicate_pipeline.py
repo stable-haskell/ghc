@@ -17,8 +17,10 @@ JSTG admission or native/JVM semantics; FullValidation stays caller-owned.
 
 Compiled cases require GHC_JVM_NATIVE_PLAN_LEASED=1 and the existing external
 whole-tree resource/ownership/compiler-sandbox controller. That environment
-marker alone does not implement a lease or the compiler sandbox. This module
-reuses demo/procgroup and guest sandbox/cleanup helpers; it adds no controller.
+marker alone does not implement a lease or the compiler sandbox. The
+compiled path reuses the maintained native-first/copied-JAR driver
+(tests/e2e/test_native_word_clz_pipeline.py) unchanged with per-case
+family callbacks; this module adds no controller.
 The controller must bound the selected subset's cumulative window and admit its
 exact inputs/tools. CLI RTS arguments bound its heap without leaking
 GHCRTS into the qualified frontend. FE retains the controller's tree/CPU/wall
@@ -37,36 +39,23 @@ import importlib.util
 import io
 import json
 import operator
-import os
 import re
-import shutil
-import subprocess
 import sys
-import time
+import types
 import unittest
-import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
-import jvm_sandbox  # noqa: E402
-
-
-def _load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-demo = _load("source_to_jar_demo_for_char_predicates",
-             ROOT / "tests/e2e/test_source_to_jar_demo.py")
-plan_mvp = _load("native_plan_mvp_for_char_predicates",
-                 ROOT / "tests/e2e/test_native_plan_mvp.py")
+SPEC = importlib.util.spec_from_file_location("clz_pipeline_binding_driver_for_char_predicates",
+    ROOT / "tests/e2e/test_native_word_clz_pipeline.py")
+assert SPEC is not None and SPEC.loader is not None
+reused = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = reused
+SPEC.loader.exec_module(reused)
+runtime, common = reused.runtime, reused.common
+tree_helpers, canonical, shared = reused.tree_helpers, reused.canonical, reused.shared
 
 PLAN_PATH = "META-INF/ghcjvm/method-plan.json"
 RECEIPT_PATH = "META-INF/ghcjvm/method-plan-receipt.json"
@@ -77,9 +66,7 @@ RECEIPT_KEYS = frozenset({
 })
 WORKER_KEYS = frozenset({"unit", "module", "name", "ns"})
 ADMISSION_KEYS = frozenset({"worker", "doc_sha256", "source_sha256", "gate"})
-PINNED_GHC = plan_mvp.PINNED_GHC
-PINNED_GHC_SHA256 = plan_mvp.PINNED_GHC_SHA256
-COMPILE_TIMEOUT = 300  # Each phase is also bounded by the external work cut.
+SOURCE_SHA256 = "2216886ab6b513293ec8fc8f43d762f2a46253fa5d9c4aa840bafd149ad96417"
 CORPUS_COUNT = 6
 FIXTURE = "tests/e2e/fixtures/native-char-predicate/char/Main.hs"
 OBSERVATION_COUNT = 72  # Twelve pairs times six operations.
@@ -411,197 +398,44 @@ def _assert_raw_observations(test: unittest.TestCase, output: bytes,
             index += 1
 
 
-def _cpu_limited(argv: list[str]) -> list[str]:
-    """Apply a per-child CPU ceiling without shell interpolation of argv."""
-    return ["/bin/sh", "-c",
-            'ulimit -t "$1" || exit 125; shift; exec "$@"',
-            "char-predicate-cpu-limit", "60", *argv]
+REUSED_FILES = {"clz_binding_driver": Path(reused.__file__),
+                "clz64_binding_driver": Path(reused.reused.__file__),
+                "clz32_binding_driver": Path(reused.reused.reused.__file__),
+                "clz16_runtime_driver": Path(runtime.__file__)}
 
 
-def _run_case(test: unittest.TestCase, case: PredicateCase, cli: str, java: str,
-              tools: dict, logdir: Path) -> None:
-    fixture = ROOT / FIXTURE
-    source = fixture.read_bytes()
-    _, _, pairs = _fixture_pairs(test)
-    test.assertEqual(source, (ROOT / FIXTURE).read_bytes())
-    native_work = demo.fresh_work(test, f"char-{case.label}-native-")
-    jvm_work = demo.fresh_work(test, f"char-{case.label}-installed-")
-    native_tmp = demo.fresh_work(test, f"char-{case.label}-native-tmp-")
-    native_home = demo.fresh_work(test, f"char-{case.label}-native-home-")
-    jvm_tmp = demo.fresh_work(test, f"char-{case.label}-jvm-tmp-")
-    jvm_home = demo.fresh_work(test, f"char-{case.label}-jvm-home-")
-    (native_work / "Main.hs").write_bytes(source)
-    (jvm_work / "Main.hs").write_bytes(source)
-    demo.retain_build(logdir, f"{case.label}-input", jvm_work / "Main.hs")
-    (logdir / f"{case.label}.source.sha256").write_text(_sha(source) + "\n", encoding="ascii")
-    test.assertEqual(tools["pinned_native_ghc"]["sha256"], PINNED_GHC_SHA256,
-                     "pinned native GHC hash changed")
-    native_bin = native_work / f"{case.label}-native"
-    native_env = demo.clean_env(tmpdir=native_tmp, homedir=native_home)
-    native_env.pop("GHCRTS", None)
-    native_compile_argv = [
-        str(PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts",
-        "Main.hs", "-o", str(native_bin),
-    ]
-    jar = jvm_work / f"{case.label}.jar"
-    declared_compile_argv = [cli, "-O1", "Main.hs", "-o", str(jar)]
-    compile_argv = [cli, "+RTS", "-M384m", "-RTS", *declared_compile_argv[1:]]
-    inputs = {"case": case.label, "corpus_count": CORPUS_COUNT,
-              "selected_case_count": 1, "fixture": FIXTURE,
-              "source_sha256": _sha(source), "tools": tools,
-              "native_compile_argv": native_compile_argv,
-              "installed_declared_argv": declared_compile_argv,
-              "installed_effective_argv": compile_argv,
-              "GHCRTS": "absent", "frontend_heap_override": None}
-    (logdir / f"{case.label}.inputs.json").write_text(
-        json.dumps(inputs, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    native_compile = demo.run_child(
-        test, logdir, f"{case.label}-native-compile", _cpu_limited(native_compile_argv),
-        native_work, COMPILE_TIMEOUT, native_env,
-    )
-    test.assertEqual(native_compile.returncode, 0,
-                     f"{case.label}: pinned GHC -O1 compile failed; log: {logdir}")
-    test.assertTrue(native_bin.is_file(), f"{case.label}: native executable is missing")
-    native_run_argv = [str(native_bin), "+RTS", "-M384m", "-RTS"]
-    native_run = jvm_sandbox.launch(
-        native_run_argv, readable=jvm_sandbox.native_inputs(native_bin), jdk=None,
-        timeout=float(demo.RUN_TIMEOUT), cpu_seconds=60,
-        env_extra={"HOME": str(native_home)},
-    )
-    demo.write_run_log(logdir, f"{case.label}-native-run", argv=native_run_argv,
-                       cwd=native_work, returncode=native_run.status,
-                       stdout=native_run.stdout, stderr=native_run.stderr)
-    test.assertIsNone(native_run.ended, f"{case.label}: native run ended: {native_run.ended}")
-    test.assertEqual(native_run.status, 0, f"{case.label}: native run failed")
-    test.assertEqual(native_run.stderr, b"", f"{case.label}: native stderr is nonempty")
-    _assert_raw_observations(test, native_run.stdout, pairs, f"{case.label} native")
+def _family_binding(path):
+    result = shared._file_binding(path)
+    if Path(path).resolve() == Path(__file__).resolve():
+        result["reused_sources"] = {name: shared._file_binding(source) for name, source in REUSED_FILES.items()}
+    return result
 
-    installed_env = demo.clean_env(tmpdir=jvm_tmp, homedir=jvm_home)
-    installed_env.pop("GHCRTS", None)
-    compiled = demo.run_child(
-        test, logdir, f"{case.label}-installed-compile", _cpu_limited(compile_argv),
-        jvm_work, COMPILE_TIMEOUT, installed_env,
-    )
-    demo.retain_build(logdir, f"{case.label}-installed", jar)
-    test.assertEqual(compiled.returncode, 0,
-                     f"{case.label}: installed CLI compile failed; log: {logdir}")
-    test.assertTrue(jar.is_file(), f"{case.label}: installed CLI did not produce a JAR")
-    test.assertEqual((native_work / "Main.hs").read_bytes(), source)
-    test.assertEqual((jvm_work / "Main.hs").read_bytes(), source)
-    test.assertEqual(fixture.read_bytes(), source)
-    receipt = _check_receipt(test, jar, source, case)
-    (logdir / f"{case.label}.attribution.json").write_text(
-        json.dumps({"case": case.label, "source_sha256": _sha(source),
-                    "jar_sha256": _sha(jar.read_bytes()), "attribution": receipt,
-                    "tools": tools,
-                    "native_compile_flags": ["-O1", "-rtsopts", "+RTS -M384m -RTS"]},
-                   sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
-    copy_dir = demo.fresh_work(test, f"char-{case.label}-jar-copy-")
-    test.assertFalse(copy_dir.is_relative_to(Path(tools["installed_native_cli"]["path"]).parent.parent),
-                     "copied JAR must be outside the compiler prefix")
-    copied_jar = copy_dir / f"{case.label}-{uuid.uuid4().hex}.jar"
-    shutil.copy2(jar, copied_jar)
-    test.assertEqual(_sha(copied_jar.read_bytes()), _sha(jar.read_bytes()))
-    jvm_env = demo.clean_env(tmpdir=jvm_tmp, homedir=jvm_home)
-    jvm_env.pop("GHCRTS", None)
-    java_home = demo.cached_jdk_home(java, logdir, jvm_env)
-    test.assertIsNotNone(java_home, "cannot determine Java runtime home")
-    assert java_home is not None
-    release_path = java_home / "release"
-    test.assertTrue(release_path.is_file(), f"JDK release metadata missing: {release_path}")
-    release = release_path.read_text(encoding="utf-8")
-    test.assertRegex(release, r'(?m)^JAVA_VERSION="25(?:\.|\")')
-    runtime_tools = {**tools, "jdk_home": str(java_home),
-                     "jdk_release_sha256": _sha(release_path.read_bytes())}
-    inputs.update(tools=runtime_tools, runtime_argv=[java, "-jar", str(copied_jar)])
-    (logdir / f"{case.label}.inputs.json").write_text(
-        json.dumps(inputs, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    pgrep = shutil.which("pgrep")
-    bash = shutil.which("bash")
-    if pgrep is None:
-        test.fail("process-cleanup check requires pgrep")
-    if bash is None:
-        test.fail("process-cleanup positive control requires bash")
-    test.assertTrue(Path("/bin/sleep").is_file() and os.access("/bin/sleep", os.X_OK),
-                    "process-cleanup positive control needs executable /bin/sleep")
-    marker = copied_jar.name
-    control = subprocess.Popen(
-        [bash, "-c", 'exec -a "$0" /bin/sleep 120', marker + "-control"],
-        cwd=copy_dir, env=jvm_env, stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-    )
-    detected = False
-    try:
-        deadline = time.monotonic() + 15.0
-        while time.monotonic() < deadline:
-            probe_ok, matches = demo.pgrep_marker(marker)
-            test.assertTrue(probe_ok, f"pgrep positive-control probe failed: {matches}")
-            assert isinstance(matches, list)
-            if str(control.pid) in matches:
-                detected = control.poll() is None
-                break
-            if control.poll() is not None:
-                break
-            time.sleep(0.2)
-    finally:
-        control_status = demo.kill_group_and_reap(control)
-    test.assertTrue(detected, "pgrep did not detect the live owned process marker")
-    test.assertIsNotNone(control_status, "owned positive-control process was not reaped")
-    probe_ok, matches = demo.pgrep_marker(marker)
-    test.assertTrue(probe_ok, f"pgrep post-control probe failed: {matches}")
-    test.assertEqual(matches, [], "owned positive-control process remains")
+def _assert_family_bindings(test, bindings):
+    ordinary = copy.deepcopy(bindings)
+    inherited = ordinary["test"].pop("reused_sources")
+    test.assertEqual(set(inherited), set(REUSED_FILES))
+    shared._assert_file_bindings(test, ordinary)
+    shared._assert_file_bindings(test, inherited)
 
-    outputs = []
-    per_launch = []
-    for index in range(2):
-        tmp_before = demo.snapshot_tree(jvm_tmp)
-        home_before = demo.snapshot_tree(jvm_home)
-        java_argv = [java, "-jar", str(copied_jar)]
-        sandboxed = demo.sandboxed_argv(
-            test, logdir, f"{case.label}-java-{index + 1}", java_argv, copy_dir, jvm_env
-        )
-        run = demo.run_child(
-            test, logdir, f"{case.label}-java-{index + 1}", _cpu_limited(sandboxed),
-            copy_dir, demo.RUN_TIMEOUT, jvm_env,
-        )
-        test.assertEqual(run.returncode, 0, f"{case.label}: java -jar failed; log: {logdir}")
-        test.assertEqual(run.stderr, b"", f"{case.label}: java -jar stderr nonempty")
-        _assert_raw_observations(test, run.stdout, pairs,
-                                 f"{case.label} JAR launch {index + 1}")
-        test.assertEqual(run.stdout, native_run.stdout,
-                         f"{case.label}: JAR stdout differs from pinned native GHC -O1")
-        tmp_delta = demo.without_jvm_admin(demo.snapshot_tree(jvm_tmp) - tmp_before)
-        home_delta = sorted(demo.snapshot_tree(jvm_home) - home_before)
-        per_launch.append({"tmp": tmp_delta, "home": home_delta})
-        test.assertEqual(tmp_delta, [], f"{case.label}: JVM left TMPDIR files {tmp_delta}")
-        test.assertEqual(home_delta, [], f"{case.label}: JVM left HOME files {home_delta}")
-        outputs.append(run.stdout)
-        probe_ok, matches = demo.pgrep_marker(marker)
-        test.assertTrue(probe_ok, f"{case.label}: pgrep failed after launch: {matches}")
-        test.assertEqual(matches, [], f"{case.label}: owned Java process remains: {matches}")
-    test.assertEqual(sorted(path.name for path in copy_dir.iterdir()), [copied_jar.name],
-                     "copied runtime directory must contain only the JAR")
-    test.assertEqual(_sha(copied_jar.read_bytes()), _sha(jar.read_bytes()))
-    test.assertEqual(outputs[0], outputs[1], f"{case.label}: two JAR launches disagree")
-    native_assets = sorted(path for path in demo.snapshot_tree(jvm_tmp)
-                           if Path(path).name.startswith(demo.NATIVE_DIR_STEM))
-    test.assertEqual(native_assets, [], f"{case.label}: extracted native assets remain")
-    for binding in tools.values():
-        test.assertEqual(_sha(Path(binding["path"]).read_bytes()), binding["sha256"],
-                         "bound input/tool changed during the case")
-    test.assertEqual(_sha(release_path.read_bytes()), runtime_tools["jdk_release_sha256"])
-    (logdir / f"{case.label}.comparison.json").write_text(
-        json.dumps({"case": case.label,
-                    "corpus_count": CORPUS_COUNT, "selected_case_count": 1,
-                    "native_stdout_sha256": _sha(native_run.stdout),
-                    "jvm_stdout_sha256": [_sha(output) for output in outputs],
-                    "observation_count": len(native_run.stdout.split(b"\n")) - 1,
-                    "two_launch_owned_dir_deltas": per_launch,
-                    "owned_process_matches_after_runs": matches,
-                    "tools": runtime_tools,
-                    "extracted_native_asset_dirs": native_assets},
-                   sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+def _bound_driver(case):
+    # Reuse the maintained native-first/copied-JAR driver unchanged. Family
+    # callbacks are bound per predicate case: the shared fixture/output pair
+    # plus this case's entry/plan/receipt selection. Execution helpers
+    # (compile/oracle/sandbox/CPU/process/cleanup) stay identical.
+    def _fixture_case(test):
+        return _fixture_pairs(test)
+    def _check_output_case(test, probes, data):
+        _assert_raw_observations(test, data, probes, f"{case.label} shared-driver")
+    def _check_receipt_case(test, jar, source):
+        return _check_receipt(test, jar, source, case)
+    scope = dict(reused._bound_driver.__globals__, __file__=__file__,
+                 _fixture=_fixture_case, _check_output=_check_output_case,
+                 _check_receipt=_check_receipt_case,
+                 SOURCE_SHA256=SOURCE_SHA256, _family_binding=_family_binding,
+                 _assert_family_bindings=_assert_family_bindings)
+    return types.FunctionType(reused._bound_driver.__code__, scope)()
 
 
 class NativeCharPredicatePipeline(unittest.TestCase):
@@ -610,50 +444,7 @@ class NativeCharPredicatePipeline(unittest.TestCase):
 
     def _selected(self, label: str) -> None:
         case = next(case for case in CASES if case.label == label)
-        cli = plan_mvp.need_leased(self)
-        self.assertTrue((ROOT / FIXTURE).is_file(),
-                        f"required committed fixture is absent: {FIXTURE}")
-        self.assertTrue(PINNED_GHC.is_file(), f"pinned native GHC is absent: {PINNED_GHC}")
-        native_hash = _sha(PINNED_GHC.read_bytes())
-        self.assertEqual(native_hash, PINNED_GHC_SHA256, "pinned native GHC hash changed")
-        cli_found = shutil.which(cli) or cli
-        cli_candidate = Path(cli_found)
-        self.assertTrue(cli_candidate.is_file(), f"installed native CLI is absent: {cli_candidate}")
-        cli_path = cli_candidate.resolve(strict=True)
-        self.assertTrue(cli_path.is_file() and os.access(cli_path, os.X_OK),
-                        f"installed native CLI is not executable: {cli_path}")
-        java = demo.resolve_java()
-        java_candidate = Path(java)
-        if not java_candidate.is_file():
-            java_found = shutil.which(java)
-            self.assertIsNotNone(java_found, f"Java executable is not available: {java}")
-            assert java_found is not None
-            java_candidate = Path(java_found)
-        java_path = java_candidate.resolve(strict=True)
-        self.assertTrue(java_path.is_file() and os.access(java_path, os.X_OK),
-                        f"Java executable is not executable: {java_path}")
-        tools = {
-            "test_source": {"path": str(Path(__file__).resolve()),
-                            "sha256": _sha(Path(__file__).read_bytes())},
-            "fixture": {"path": str(ROOT / FIXTURE),
-                        "sha256": _sha((ROOT / FIXTURE).read_bytes())},
-            "pinned_native_ghc": {"path": str(PINNED_GHC), "sha256": native_hash},
-            "installed_native_cli": {"path": str(cli_path),
-                                     "declared_path": cli,
-                                     "sha256": _sha(cli_path.read_bytes())},
-            "java_executable": {"path": str(java_path),
-                                "declared_path": java,
-                                "sha256": _sha(java_path.read_bytes())},
-        }
-        for name, path in (
-            ("demo_helper", Path(demo.__file__)),
-            ("plan_helper", Path(plan_mvp.__file__)),
-            ("sandbox_helper", ROOT / "scripts/jvm_sandbox.py"),
-            ("process_helper", ROOT / "scripts/procgroup.py"),
-            ("environment_helper", ROOT / "scripts/agent_env.py"),
-        ):
-            tools[name] = {"path": str(path), "sha256": _sha(path.read_bytes())}
-        _run_case(self, case, cli, java, tools, demo.case_log(self))
+        _bound_driver(case)(self)
 
     def test_eq(self) -> None:
         self._selected("eq")
