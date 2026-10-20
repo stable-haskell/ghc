@@ -73,6 +73,15 @@ accepted64 doc test = case project64 doc of
   Left _ -> False
 roundTrip :: Plan -> Bool
 roundTrip plan = (parseJson (encodePlan plan) >>= decodePlan) == Right plan
+-- Projector encode then raw decode-then-validate: decodePlan runs the
+-- per-op checkGateOp refusal and validatePlan runs gateVocabulary with
+-- admitV112, so a Right here means every carried op decoded AND
+-- validated under the exact v1.12 gate.
+rawDecoded :: Plan -> Either String Plan
+rawDecoded plan = do
+  decoded <- parseJson (encodePlan plan) >>= decodePlan
+  validatePlan decoded
+  Right decoded
 
 mapTop :: (AstBinder -> AstBinder) -> AstDoc -> AstDoc
 mapTop change doc = doc {astItems = map item (astItems doc)}
@@ -190,6 +199,54 @@ positiveChecks =
   ,("PINNED: retired 71-op SWAR lowering still exceeds the 64-op cap",
       accepted32 document32 (\p -> length retiredCode == 71
         && validatePlan (p {pCode = retiredCode}) == Left "code exceeds max_instructions"))]
+
+-- Encode/decode roundtrip regression for the v1.12 wide family: both
+-- canonical lreverse lowers must survive an actual projector encode
+-- then raw decode with identical code, and the inherited v1.2 WORD
+-- ops the lowers carry (lushr with ldc_int counts, land masks) must
+-- decode AND validate under the exact v1.12 gate. The retired SWAR
+-- cap refusal and the narrow 8/16 refusals are re-pinned here so the
+-- roundtrip extension cannot silently drop them.
+roundTripChecks :: [(String, Bool)]
+roundTripChecks =
+  [("wide32 18-op lreverse plan survives projector encode then raw decode with identical code",
+      accepted32 document32 (\p -> case parseJson (encodePlan p) >>= decodePlan of
+          Right decoded -> decoded == p && pCode decoded == expectedCode32
+            && validatePlan decoded == Right ()
+          Left _ -> False))
+  ,("wide64 16-op lreverse plan survives projector encode then raw decode with identical code",
+      accepted64 document64 (\p -> case parseJson (encodePlan p) >>= decodePlan of
+          Right decoded -> decoded == p && pCode decoded == expectedCode64
+            && validatePlan decoded == Right ()
+          Left _ -> False))
+  ,("wide32 lushr with ldc_int 32 count decodes and validates under exact v1.12",
+      accepted32 document32 (\p -> case rawDecoded p of
+          Right decoded -> OLUShr `elem` pCode decoded && OLdcInt 32 `elem` pCode decoded
+            && aGate (pAdmission decoded) == planGateV112
+          Left _ -> False))
+  ,("wide32 inherited land mask decodes and validates under exact v1.12",
+      accepted32 document32 (\p ->
+          let masked = p {pCode = take 6 (pCode p)
+                ++ [OLLoad 2, OLdcLong 4294967295, OLAnd, OLStore 4]
+                ++ drop (length (pCode p) - 7) (pCode p)}
+          in case parseJson (encodePlan masked) >>= decodePlan of
+              Right decoded -> decoded == masked
+                && aGate (pAdmission decoded) == planGateV112
+                && validatePlan decoded == Right ()
+              Left _ -> False))
+  ,("PINNED: retired 71-op SWAR lowering still refuses the 64-op cap after raw decode",
+      accepted32 document32 (\p ->
+          let retired = p {pCode = retiredCode}
+          in length retiredCode == 71
+            && (parseJson (encodePlan retired) >>= decodePlan) == Right retired
+            && validatePlan retired == Left "code exceeds max_instructions"))
+  ,("narrow 8/16 primops still refuse both wide lanes",
+      all isLeft
+        [project32 (setBody (AstOp (PrimOp name) [AstVar formalID] [AstRep representation] Nothing) document32)
+          | name <- ["bitReverse8#", "bitReverse16#"]]
+      && all isLeft
+        [project64 (setBody (AstOp (PrimOp name) [AstVar formalID] [AstRep representation] Nothing) document64)
+          | name <- ["bitReverse8#", "bitReverse16#"]])]
 
 identityMutations :: [(String, AstIdent -> AstIdent)]
 identityMutations =
@@ -450,7 +507,7 @@ mutationChecks64 = case project64 document64 of
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
-  let checks = positiveChecks ++ refusalChecks ++ modelChecks ++ modelChecks64
+  let checks = positiveChecks ++ refusalChecks ++ roundTripChecks ++ modelChecks ++ modelChecks64
         ++ mutationChecks ++ mutationChecks64 ++ targetChoiceChecks
   mapM_ (\(name, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ name)) checks
   if and (map snd checks)
