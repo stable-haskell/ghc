@@ -56,6 +56,7 @@ module BootValidatorRun
   , requireStream
   , sandboxPlan
   , sandboxedArgv
+  , supervisorAdapterSecs
   ) where
 
 import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), aggregateResults, deadlineFits, firstRefusalRow, parseResultLine, parseVersionLine)
@@ -69,7 +70,7 @@ import Data.Char (chr)
 import Data.Word (Word8)
 import System.FilePath (normalise)
 import System.Info (os)
-import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
+import ProcAdapter (ProcOutcome (..), SupervisedRequest (..), cancelGraceSecs, maxAdapterSecs, minAdapterSecs)
 import SupervisedCapture (CaptureCaps, CapturedOutcome (..), runCaptured)
 
 -- | Everything the run needs, all caller-bound. No paths, versions, hashes
@@ -298,6 +299,23 @@ sandboxPlan platform policyDir stageDir = case policyDir of
     | normalise directory == normalise stageDir ->
         Left (RunPolicy "policy directory must be outside the snapshot stage")
     | otherwise -> Right (Just directory)
+
+-- | Adapter outer bound for one supervised tool run: the supervisor
+-- timeout plus the documented cancel grace, so the supervisor's own
+-- 124 verdict wins the race instead of the adapter's 125 cancel.
+-- Refuses non-finite/non-positive timeouts and graced bounds outside
+-- the adapter floor/cap; total deadlines and hard caps are unchanged.
+supervisorAdapterSecs :: Double -> Either RunRefusal Double
+supervisorAdapterSecs timeoutSecs
+  | isNaN timeoutSecs || isInfinite timeoutSecs || timeoutSecs <= 0 =
+      Left (RunExecutor "supervisor timeout must be finite and positive")
+  | bound > maxAdapterSecs =
+      Left (RunExecutor "supervisor timeout plus cancel grace exceeds the adapter cap; refusing")
+  | bound < minAdapterSecs =
+      Left (RunExecutor "supervisor timeout plus cancel grace is below the adapter floor; refusing")
+  | otherwise = Right bound
+  where
+    bound = timeoutSecs + cancelGraceSecs
 
 -- | Pure argv composition: the env -i prefix stays outer and the
 -- sandbox wraps the absolute Java tool argv (the wrapper requires the

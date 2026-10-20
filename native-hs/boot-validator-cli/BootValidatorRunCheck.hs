@@ -36,6 +36,7 @@ import BootValidatorRun
   , restoreSnapshotPaths
   , sandboxPlan
   , sandboxedArgv
+  , supervisorAdapterSecs
   )
 import BootValidatorSnapshot
   ( SnapshotRefusal (..)
@@ -222,6 +223,16 @@ main = do
           == Left (RunPolicy "policy directory must be outside the snapshot stage")
     , check "sandbox plan admits outside policy on darwin" $
         sandboxPlan "darwin" (Just "/pol") "/stage" == Right (Just "/pol")
+    , check "adapter bound adds the cancel grace" $
+        supervisorAdapterSecs 600 == Right 605
+    , check "adapter bound admits the graced cap edge" $
+        supervisorAdapterSecs 3595 == Right 3600
+    , check "adapter bound refuses zero timeout" $
+        isLeft (supervisorAdapterSecs 0)
+    , check "adapter bound refuses NaN timeout" $
+        isLeft (supervisorAdapterSecs (0 / 0))
+    , check "adapter bound refuses past the cap" $
+        isLeft (supervisorAdapterSecs 3600)
     , check "post evidence preserves refusal when intact" $
         applyPostEvidence (Right ()) (Left (RunExecutor "boom")) == Left (RunExecutor "boom")
     , check "post evidence dominates refusal on break" $
