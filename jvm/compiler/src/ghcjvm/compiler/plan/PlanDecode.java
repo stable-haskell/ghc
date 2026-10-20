@@ -147,17 +147,20 @@ public final class PlanDecode {
   private static void gateOps(List<Plan.Op> code, String gate) {
     if (Plan.GATE_V110.equals(gate)) {
       rejectTailOps(code);
+      rejectReverseOps(code);
       return;
     }
     if (Plan.GATE_V19.equals(gate)) {
       rejectTailOps(code);
       rejectSqrtOps(code);
+      rejectReverseOps(code);
       return;
     }
     if (Plan.GATE_V18.equals(gate)) {
       rejectTailOps(code);
       rejectSqrtOps(code);
       rejectF2dOps(code);
+      rejectReverseOps(code);
       return;
     }
     if (Plan.GATE_V17.equals(gate)) {
@@ -165,6 +168,7 @@ public final class PlanDecode {
       rejectSqrtOps(code);
       rejectDivOps(code);
       rejectF2dOps(code);
+      rejectReverseOps(code);
       return;
     }
     if (Plan.GATE_V16.equals(gate)) {
@@ -173,6 +177,7 @@ public final class PlanDecode {
       rejectMulOps(code);
       rejectDivOps(code);
       rejectF2dOps(code);
+      rejectReverseOps(code);
       return;
     }
     if (Plan.GATE_V15.equals(gate)) {
@@ -181,6 +186,30 @@ public final class PlanDecode {
       rejectMulOps(code);
       rejectDivOps(code);
       rejectF2dOps(code);
+      rejectReverseOps(code);
+      return;
+    }
+    if (Plan.GATE_V112.equals(gate)) {
+      rejectTailOps(code);
+      rejectCmpOps(code);
+      rejectSqrtOps(code);
+      rejectMulOps(code);
+      rejectDivOps(code);
+      rejectF2dOps(code);
+      for (int i = 0; i < code.size(); i++) {
+        if (!(code.get(i) instanceof Plan.SimpleOp simple)) {
+          continue;
+        }
+        if (isFp(simple.op())) {
+          throw new PlanRefused(
+              "plan.code[" + i + "] unknown op `" + simple.op() + "`");
+        }
+        if (isL2i(simple.op())) {
+          throw new PlanRefused(
+              "plan.code[" + i + "] `l2i` requires gate `"
+                  + Plan.GATE_V13 + "`");
+        }
+      }
       return;
     }
     rejectTailOps(code);
@@ -189,6 +218,7 @@ public final class PlanDecode {
     rejectMulOps(code);
     rejectDivOps(code);
     rejectF2dOps(code);
+    rejectReverseOps(code);
     if (Plan.GATE_V14.equals(gate)) {
       return;
     }
@@ -259,6 +289,19 @@ public final class PlanDecode {
       if (code.get(i) instanceof Plan.SimpleOp simple && isSqrt(simple.op())) {
         throw new PlanRefused("plan.code[" + i + "] `" + simple.op() + "` requires gate `"
             + Plan.GATE_V110 + "`");
+      }
+    }
+  }
+
+  private static boolean isReverse(String op) {
+    return "lreverse".equals(op);
+  }
+
+  private static void rejectReverseOps(List<Plan.Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof Plan.SimpleOp simple && isReverse(simple.op())) {
+        throw new PlanRefused("plan.code[" + i + "] `" + simple.op() + "` requires gate `"
+            + Plan.GATE_V112 + "`");
       }
     }
   }

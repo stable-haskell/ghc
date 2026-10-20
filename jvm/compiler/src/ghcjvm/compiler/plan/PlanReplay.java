@@ -54,6 +54,11 @@ public final class PlanReplay {
   /** Fixed Goal29 descriptor for {@code Math.sqrt(D)D}. */
   private static final MethodTypeDesc D_D =
       MethodTypeDesc.of(CD_double, CD_double);
+  /** Fixed Goal29 owner for {@code Long.reverse(J)J}. */
+  private static final ClassDesc CD_LONG = ClassDesc.of("java.lang.Long");
+  /** Fixed Goal29 descriptor for {@code Long.reverse(J)J}. */
+  private static final MethodTypeDesc J_J =
+      MethodTypeDesc.of(CD_long, CD_long);
 
   /**
    * Verifies {@code plan} and replays it into {@code cb} in array order.
@@ -240,6 +245,7 @@ public final class PlanReplay {
           case "f2d" -> cb.f2d();
           case "d2f" -> cb.d2f();
           case "dsqrt" -> cb.invokestatic(CD_MATH, "sqrt", D_D);
+          case "lreverse" -> cb.invokestatic(CD_LONG, "reverse", J_J);
           case "i2l" -> cb.i2l();
           case "fcmpg" -> cb.fcmpg();
           case "fcmpl" -> cb.fcmpl();

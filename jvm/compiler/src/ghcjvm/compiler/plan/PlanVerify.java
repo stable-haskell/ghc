@@ -287,6 +287,12 @@ public final class PlanVerify {
       }
     }
 
+    void requireV112(String op, String where) {
+      if (!Plan.GATE_V112.equals(plan.admission().gate())) {
+        refuse(op + " requires gate `" + Plan.GATE_V112 + "` at " + where);
+      }
+    }
+
     void requireV16(String op, String where) {
       if (!Plan.GATE_V16.equals(plan.admission().gate())
           && !Plan.GATE_V17.equals(plan.admission().gate())
@@ -1002,6 +1008,11 @@ public final class PlanVerify {
             requireV110("`dsqrt`", where);
             pop(cur, Type.DOUBLE, where);
             cur.stack.push(Type.DOUBLE);
+          }
+          case "lreverse" -> {
+            requireV112("`lreverse`", where);
+            pop(cur, Type.LONG, where);
+            cur.stack.push(Type.LONG);
           }
           case "i2l" -> {
             requireV14("`i2l`", where);
