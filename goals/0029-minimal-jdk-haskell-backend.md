@@ -2857,3 +2857,45 @@ Author (fact): original lane-2 branch/WT preserved, author retained for correcti
 Retask candidate (validated, NOT dispatched): `bitReverse32#` pinned `BRev32Op Word# -> Word# defined_bits=32` (line 1084) fits the existing seam; `bitReverse64#` pinned `BRev64Op Word64# -> Word64# defined_bits=64` (line 1087) needs new `Word64#` formal handling so scope is 32-only. Existing `native-hs/plan-word-bit-reverse/` admits ONLY `bitReverse8#/16#` and refuses larger, so the new path must be DISJOINT `native-hs/plan-word-bit-reverse-wide/` reusing existing `Jstg.Ast` + `PlanModel`/`PlanAdmission`/`MethodSpec` + `limitMaxInstructions=64` LONG ops, no imaginary `MethodRef`/`JVal` API, no new IR/ABI/opcode helper. Reconciliation: no `*reverse-wide*` path or branch exists, no dup owner; `agent/grok/0029-word-bit-reverse-20261019` is the narrow-lane owner and stays untouched. Parent freezes the one small wide API before any writer depends; no GHC/Java/heavy with writers. Active writers now: Root + Muse140 only (2/6); lane authors retained-for-fixes, not counted active; no queued/complete-as-active.
 
 Pending pointer ONLY (no adoption/probe/retry): operator infra-retry question stays PENDING — `/private/tmp/jvm-ghc-cli-integration-20261016/native-frame-one-extra-infrastructure-retry.diff` (3998B, SHA `d084d531ed91bba43e7394849fc40fcf38db5b32907a145b3c9e05a5d627d7cd`) plus sibling exec-permission delta; current-tip `git apply --check` FAILs at `goals/0029` hunk (drafted at `70419ee6c`, tip moved), so rebase/GO needs explicit operator answer plus committed scope adoption. Same-original-600 accounting (70.085496 charged / 529.914504 remain incl 90; 420/compile, CPU60, tree 4GiB, 24proc/4cores, 32MiB physical, no-output120, query5+cleanup1) unchanged. Root Java `70419` PASS (25.73503475s / 272138240B) and the 107-leg Java-only continuation (exit 0, 31.99s / 414924800B) stand as carried evidence; no rerun of 107/broad Java build, no new native/GHC numeric-version attempt; Root relays the answer, sole next heavy stays Root.
+
+## Bounded native-frame build continuation (operator amendment pending)
+
+Proposed scope is only the current v1.11 native-frame compiler batch whose
+source bindings were captured at 70419ee6c5572137de01fc12b6acc00ee2d1100e.
+Its first attempt stopped before compilation because pinned Git was omitted
+from the build sandbox. The default infrastructure retry built the current
+Java compiler successfully, then stopped before GHC compilation because
+the permitted GHC 9.8.4 wrapper could not execute its declared compiler at
+/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/bin/ghc-9.8.4.
+Both original failures and their cleanup records remain failures.
+
+After explicit operator approval, permit ONE additional infrastructure retry
+for this cohort only (retry hard cap 1 -> 2; not two additional retries).
+Correct only the exact pinned bootstrap compiler execute permission in the
+build sandbox, retain the actual positive/foreign-worktree isolation checks,
+and verify the exact wrapper/compiler/settings/closure bindings before use.
+Run one bounded numeric-version preflight, then only the still-unrun native
+CLI build, existing installation and fresh-source seven-vector native/JVM
+case. Reuse unchanged passed Java compilation and four frame checks when
+available; this amendment never claims unrun tests passed.
+
+Permit one fresh admission window for that continuation, limited to the
+UNSPENT part of the SAME original 600 cumulative seconds, with 90 seconds
+of cleanup inside it and 420 seconds maximum per compiler phase. The first
+three closed phases used 70.085496 seconds in total; charge every intervening
+owned qualification/cleanup phase before admission. Thus the new window
+is at most 529.914504 seconds and must be reduced by intervening charges.
+The previous absolute deadline and failed evidence remain immutable; this
+explicit amendment allows the single continuation deadline to be set at
+fresh admission rather than silently resetting the old record.
+
+Preserve CPU60, tree RSS4GiB, 24 processes/4 cores, all physical capture
+bytes32MiB (including both prior failures and any intervening qualification),
+no-output120s, census query5s plus cleanup1s, and fresh host/ownership/lease/
+disk/swap admission. No second heavy job, further retry, cap borrowing,
+protected expectation change, 015/S1/remote retry, or push is authorized.
+If the additional retry fails, stop and investigate; no further attempt is
+authorized by this amendment. Native bootstrap9.8.4 remains distinct from
+the matching GHC9.14 frontend/native oracle and Java25 target profile.
+
+Adoption (fact, operator approval received, no reconfirmation): operator answer `Approve one bounded retry` to question `call_75e26c1f98224817b8b4c54c909f3573`, durable record `/private/tmp/jvm-ghc-cli-integration-20261016/native-frame-one-extra-retry-operator-answer.json` (SHA `d4e3759d0882c3fab4de027a414e5c8836916bce5fb579db41e0dd819bf68333`, recorded `2026-10-19T23:59:20.051316+00:00`) approving EXACT proposal `/private/tmp/jvm-ghc-cli-integration-20261016/native-frame-one-extra-infrastructure-retry.diff` (SHA `d084d531ed91bba43e7394849fc40fcf38db5b32907a145b3c9e05a5d627d7cd`). Adopted on LIVE `77d704d2bfefbd2cf9fa4e80d530608c2702f938` as this coherent doc-scope commit; pending header above kept as history. Hard cap 1->2 plus ONE fresh continuation window UNSPENT of the same original 600: at most 529.914504s incl 90 cleanup with 70.085496s charged; 420/compile-phase, CPU60, tree RSS 4GiB, 24proc/4cores, all-physical 32MiB INCLUDING prior 21,271,099B, no-output120, query5+cleanup1; original failures/deadlines immutable. Exact one build-profile exec permission for declared real GHC 9.8.4 `lib/ghc-9.8.4/bin/ghc-9.8.4` (SHA `47ea84236810a0235baa8826b97bb850d343965cc277103d411a8bea1f1b379b`) MUST be newly bound before Root GO; first bounded numeric-version preflight, then the still-unrun native CLI/install/fresh 7-vector native/JAR case. Root is the ONE heavy owner; no GHC/Java/build/probe/heavy by Muse/children. Other 015/S1 approvals remain PENDING; no push.
