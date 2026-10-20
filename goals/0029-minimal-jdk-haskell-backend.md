@@ -6349,6 +6349,41 @@ Compiler StagePolicyIO unchanged; Nix/Python are not compilation
 deps. Fresh real query UNRUN; `C/...-installed-hello-first-....py`
 and P source/plan ready and exactly bound.
 
+Float/Double subtraction-with-one-literal source slices dispatched
+(2026-10-20; routine envelope, SOURCE ONLY, UNRUN, no push):
+useful ordinary-Haskell gap, independent of Hello/FD/asset setup,
+no Goal13 activation, no new primop count. Frozen blocks:
+`FpSubtract.hs` two-formal signflip-right (`2147483648` /
+`-9223372036854775808`) + `OFAdd`/`ODAdd` tails; v1.10 direct
+unary-formal + raw-bits envelopes from the integrated
+add/mul/div-literal families (reference only, no duplication).
+Envelope per family: `projectFloatSubLiteralPlan` /
+`projectDoubleSubLiteralPlan :: WantedWorker -> MethodSpec ->
+docHash -> sourceHash -> JVal -> Either String Plan` in NEW
+`FloatSubLiteral` / `DoubleSubLiteral`; EXACT `minusFloat#` /
+`-##`, one canonical 8/16-hex raw-bits literal + one exact unary
+formal in either operand position, ordered subtraction preserved
+(no commute), bitcast/long-bank/RETURN2, no decimal/host-FP
+parse, no new PlanModel/gate/ABI; legacy two-formal FpSubtract
+unchanged. Allowlist per author: NEW
+`native-hs/plan-{float,double}-sub-literal/**` (projector,
+projector check, route check, actual Haskell fixture) + ONE NEW
+E2E. No shared edits/ADRs/criteria/oracles. Owners: Float-sub →
+retained float-div author
+(`/private/tmp/jvm-ghc-v112-java-check-fixes-20261020`, new
+branch `agent/grok/0029-float-sub-literal-20261020`); Double-sub
+→ retained double-div author
+(`/private/tmp/jvm-ghc-native-clz64-e2e-20261020`, new branch
+`agent/grok/0029-double-sub-literal-20261020`). Bounds:
+source-only, no GHC/JVM/Nix/heavy; `py_compile`/`diff --check`
+and pure process-free controls only; authors commit coherently
+and stay for fixes; no self-integration/push/descendants.
+Muse-only shared PlanRoute/Make/USAGE wiring after review.
+Muse+2+Root=4 writers (max 6). Qualification queued UNRUN
+(admitted controller + Java25; both operand orders, signed
+zero/subnormal/ties/overflow/infinity/NaN-class; no weakening,
+no compat claims).
+
 Active counts corrected: 285's "4/6" counted completed/idle
 retained authors as writers. ACTUAL active now: Root
 (qualification/admission) + Muse (integration) = 2/6; div authors
