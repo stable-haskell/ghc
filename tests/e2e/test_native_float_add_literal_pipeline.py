@@ -249,6 +249,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     cli = plan_mvp.need_leased(test)
     compiler_profile = collection._compiler_profile(test)
     cli_path = Path(cli).resolve(strict=True)
+    java_path = Path(demo.resolve_java()).resolve(strict=True)
     test.assertTrue(fp_add.PINNED_GHC.is_file())
     test.assertEqual(_sha(fp_add.PINNED_GHC.read_bytes()), fp_add.PINNED_GHC_SHA256)
     log = demo.case_log(test)
@@ -258,6 +259,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         (work[name] / "Main.hs").write_bytes(source)
         test.assertEqual((work[name] / "Main.hs").read_bytes(), source)
     native_bin, jar = work["native"] / "float-add-literal-native", work["installed"] / "float-add-literal.jar"
+    copied = work["copy"] / f"float-add-literal-{uuid.uuid4().hex}.jar"
     native_env = demo.clean_env(tmpdir=work["native-tmp"], homedir=work["native-home"])
     installed_env = demo.clean_env(tmpdir=work["java-tmp"], homedir=work["java-home"])
     native_env.pop("GHCRTS", None)
@@ -265,6 +267,8 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     commands = {
         "native_compile": [str(fp_add.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)],
         "installed_compile": [str(cli_path), "+RTS", "-M384m", "-RTS", "-O1", collection.OPT_IN, "Main.hs", "-o", str(jar)],
+        "native_run": [str(native_bin), "+RTS", "-M384m", "-RTS"],
+        "java_run": [str(java_path), "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
     }
     bindings = {name: collection._file_binding(path) for name, path in {
         "fixture": FIXTURE,
@@ -273,6 +277,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         "compiler_profile": compiler_profile,
         "native_ghc": fp_add.PINNED_GHC,
         "native_cli": cli_path,
+        "java": java_path,
         "test": Path(__file__),
         "collection_helper": Path(collection.__file__),
         "generic_helper": Path(collection.common.__file__),
@@ -288,18 +293,16 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         "files": bindings, "commands": commands, "selected_member_count": 2,
         "expected_rows": len(_expected_rows()), "GHCRTS": "absent",
         "native_compile_cwd": str(work["native"]),
-        "installed_compile_cwd": str(work["installed"]), "native_heap_MiB": 384,
+        "installed_compile_cwd": str(work["installed"]),
+        "native_run_context": "actual sandbox argv and private cwd recorded in native-run.command.txt",
+        "native_heap_MiB": 384,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     native_compile = collection._run_compiler(test, log, "native-compile",
         commands["native_compile"], work["native"], COMPILE_TIMEOUT, native_env, compiler_profile)
     demo.retain_build(log, "native-compile", work["native"] / "Main.hs", native_bin)
     test.assertEqual(native_compile.returncode, 0, f"fresh pinned native GHC failed: {log}")
-    native_run = jvm_sandbox.launch([str(native_bin), "+RTS", "-M384m", "-RTS"],
-        readable=jvm_sandbox.native_inputs(native_bin), jdk=None, timeout=RUN_TIMEOUT,
-        cpu_seconds=60, env_extra={"HOME": str(work["native-home"])})
-    demo.write_run_log(log, "native-run", argv=[str(native_bin), "+RTS", "-M384m", "-RTS"],
-                       cwd=work["native"], returncode=native_run.status,
-                       stdout=native_run.stdout, stderr=native_run.stderr)
+    native_run = collection._run_native_oracle(test, log, commands["native_run"],
+                                               native_bin, work["native-home"])
     test.assertIsNone(native_run.ended)
     test.assertEqual(native_run.status, 0, f"native oracle failed: {log}")
     test.assertEqual(native_run.stderr, b"")
@@ -311,16 +314,13 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     test.assertEqual(installed_compile.returncode, 0, f"fresh installed compile failed: {log}")
     test.assertTrue(jar.is_file())
     attribution = _check_pair(test, jar, source)
-    copied = work["copy"] / f"float-add-literal-{uuid.uuid4().hex}.jar"
     shutil.copy2(jar, copied)
     jar_hash = _sha(jar.read_bytes())
     test.assertEqual(_sha(copied.read_bytes()), jar_hash)
-    java = demo.resolve_java()
     outputs = []
     for index in (1, 2):
         tmp_before, home_before = demo.snapshot_tree(work["java-tmp"]), demo.snapshot_tree(work["java-home"])
-        argv = [java, "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)]
-        sandboxed = demo.sandboxed_argv(test, log, f"jar-{index}", argv, work["copy"], installed_env)
+        sandboxed = demo.sandboxed_argv(test, log, f"jar-{index}", commands["java_run"], work["copy"], installed_env)
         run = demo.run_child(test, log, f"jar-{index}", collection._limited(sandboxed),
                              work["copy"], RUN_TIMEOUT, installed_env)
         test.assertEqual(run.returncode, 0, f"copied JAR {index} failed: {log}")
@@ -337,6 +337,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     assets = sorted(path for path in demo.snapshot_tree(work["java-tmp"])
                     if Path(path).name.startswith(demo.NATIVE_DIR_STEM))
     test.assertEqual(assets, [])
+    collection._assert_file_bindings(test, bindings)
     (log / "attribution.json").write_text(json.dumps({
         "fixture_sha256": _sha(source), "native_ghc_sha256": fp_add.PINNED_GHC_SHA256,
         "native_stdout_sha256": _sha(native_run.stdout), "copied_jar_stdout_sha256": [_sha(out) for out in outputs],
