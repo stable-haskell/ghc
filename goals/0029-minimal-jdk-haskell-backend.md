@@ -5706,3 +5706,66 @@ approval reuse. This is real source-bug repair with increased
 regression coverage, not an unchanged-infrastructure retry.
 No new goal or packet. Only actual outcomes can qualify the
 CLI, full207, or Hello.
+
+## P6 result + discriminating diagnostic scope (265; SOURCE ONLY, UNRUN, no push)
+
+P6 (Root19979 exit1; Root heavy) at
+`P6=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-stage-policy-alias-first-20261020-34arh4t6`:
+both strict IO+OS builds PASS (22.836886s / 24.086531s);
+IO25 runtime PASS 0.359087s (binary
+`ddde953a023ea4c5c6527c1195df3ad5323e6dbd17cc55a80e53736600e8d684`).
+The alias argv0 repair is qualified for the 25 IO checks —
+no further IO rerun while unchanged. OS runtime FAILED
+3.865526s on the first reported positive: child ProcExit 134
+with supervisor si_code 2, status 6, stdout 0; all 8 OS
+controls stay unqualified. `runControls` attempts every row
+and then selects the first Left — later controls are
+attempted, not skipped. Owned crash report
+`java-2026-10-21-020438.000.ips` (pid 5891, parent 5888)
+shows a pre-JVM dyld `ignition_halt` / CacheFinder abort
+with no specific denial. The established Goal5
+`jvm_sandbox.py` rules carry known sysctl-read / mach* /
+global-metadata / root-literal / CoreServices prerequisites;
+the generated stage policy has none of them. The exact pid
+log query returns no rows, and the established docs say
+`sandbox-exec` cannot report denied paths. Missing-baseline
+is a hypothesis, NOT a root-cause finding. Windows: admit
+17:03:17.083239Z, cut 17:05:47.083239Z, hard
+17:07:17.083239Z; CLOSED/FREE 17:04:39.212548Z with 1973
+bindings, no drift, 71 ids / 13 groups absent, scratch empty,
+within hard. Terminal
+`1f649912d9ba52939c31c3c7cb33b126b57c387f0b7aa2c012eda09da76fbe93`,
+outcome
+`e92e8a9033c10e66edf10bbf395c6ee789651bd0e26607822669ee13c3043561`,
+cleanup
+`1a5652560bc28aa6516b5f6da40b14bb3026e226fd19c9502c6d7deba6724314`.
+This GO is SPENT/CLOSED: never replayed, no old-retry
+borrowing. Old P3/P4/P5 failures, holds, caps, and the
+history map carry unchanged.
+
+Adopted next (Root-owned, BEFORE GO): one normal bounded NEW
+discriminating diagnostic, not an unchanged retry. Reuse the
+existing Goal5 `jvm_sandbox` rules/`launch` with the same
+pinned Java25, source fixture + argv, and owned data;
+wall8/CPU3 unchanged. Run the established complete profile,
+then omit the root-only control, recording exact metadata of
+every profile/env difference. Scope is causal
+group/root-dependency only — not specific-denial proof and
+not product-policy qualification. Bounds: Root single heavy,
+fresh host/census/lease/cleanup; normal 240 = 150 work + 90
+cleanup; CPU60 / tree4GiB / 24 processes / 4 cores / 32MiB /
+noout120 / query5+1 / auto0 / infra0. No build, no full
+suite, no S0/CLI execution, no old time/approval reset. Root
+retained Chr+FP read the API and independently review the
+diagnostic. Native compile profile is current 9.14
+base/Java25; helper compiler 9.8.4 only.
+
+No policy capability changes on signal alone. If the
+experiment demonstrates the baseline gap, the concrete fix
+lands in the existing `CompilerPolicy` module under Muse
+integration ownership: the seam is `renderPolicy`
+(`native-hs/boot-validator-sandbox/CompilerPolicy.hs`,
+lines 222-230), where a small named baseline-rule list
+would splice after the deny lines — with focused tests and
+unchanged negative controls, no new framework. Then prompt
+native CLI build / install / fresh207 / Hello.
