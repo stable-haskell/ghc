@@ -5582,3 +5582,59 @@ Next native milestone: Root29 controls -> nativeCLI build
 -> installed fresh207 / standalone Hello. No installed
 compiler, full207, Hello, JAR, or compatibility claim from
 this check; no claim from S0 prep either.
+
+## P5 result + native writer roster (262; SOURCE ONLY, UNRUN, no push)
+
+P5 (Root19923 exit1; Root heavy) at
+`P5=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-stage-policy-runtime-manual1-20261020-6hl2_ifz`:
+IO21 runtime PASS 0.243109916s with EMPTY stdout. The
+two-rule parent-tool access prerequisite is confirmed; which
+of the two rules alone mattered is NOT isolated. OS first
+run FAILED 0.729s BEFORE any of the 8 controls: supervisor
+SHA256 mismatch. Census: the recorded `sha256sum` symlink
+canonicalized to `/nix/store/...coreutils-9.11/bin/coreutils`
+(a multicall fixture that loses argv0 selection); fresh FP
+read-only full-source review confirms an OS `resolveBindings`
+plus `ResourceDigestBatch` defect and a target-only StageIO
+effective-allowlist gap. Unexpected seed strings on stdout
+remain unexplained; no cause is claimed. P5 CLOSED/FREE
+16:29:55.231089Z, terminal
+`86ae3eea5763225c82c32b81ac136aa9f0b95aed777d0f3be82298e3628ce`,
+1955 bindings, no drift/scratch, within caps; outcome
+`512a19d3...`. ONLY manual infra1 is now SPENT: no unchanged
+retry, no old credit or reset, no 61564 reuse. Real source
+correction will require new bounded changed-source
+qualification after code review; the old case is not
+relabeled. OS parent remains HOST with the full guard and
+per-child policies; no nested sandbox.
+
+Correction to the 261 note above: its "18 negatives" is
+restated as "18 other checks" (mixed positives and
+negatives). The cause inference recorded at that time stays
+historical; P5 supersedes it only as the spent outcome.
+
+Two actual native implementation writers are now active
+(not queued); Muse integrates, Root controls:
+- FP `/root/v112_java_check_fixes`, WT
+  `/private/tmp/jvm-ghc-stage-exec-alias-20261020`, branch
+  `agent/grok/0029-stage-exec-alias-20261020` at `297dc`.
+  Owns `StagePolicyIO.hs`/`Check`,
+  `ResourceDigestBatch.hs`/check, `SourceToJar.hs`/
+  regression: invocation argv0 preserved separately from the
+  verified canonical target, both allowlist spellings,
+  alias-target revalidation, alias refusal under mutable
+  child writable roots; existing callback API stable.
+- Chr `/root/compiler_policy_review`, WT
+  `/private/tmp/jvm-ghc-stage-policy-os-probe-20261020`,
+  branch `agent/grok/0029-stage-policy-os-probe-20261020`
+  at `297dc`. Owns `native-hs/stage-policy-os-probe` only:
+  original bound invocation paths preserved after separate
+  canonical validation / JDK containment, bounded
+  `CapturedOutcome` diagnostics on refusal.
+Both retain original native authorships; no GHC/tests/push/
+integration by writers, and Muse does not duplicate or edit
+their owned paths. Root+Muse+2 writers = 4 of 6 including
+descendants, SDK capacity 4; no other active worker. Both
+previous Muse261 authors are completed; the 262 run denied S0
+edits and reconciled the loans, so lineage stays honest:
+completed work is retained, not counted as active.

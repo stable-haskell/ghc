@@ -13,7 +13,7 @@ written after reading `~/.config/ai/C_GUIDELINES.md` (portable C11,
 SPDX headers, Apache-2.0, no hand crypto, no out-of-bounds calls,
 no fake Hello).
 
-## Files (7, small)
+## Files (8, small)
 
 - `ManagedSpan.hs` — target-only unit draft: exact four candidate FFI
   declarations plus the total Haskell status decoder (`decodeWriteback`
@@ -67,16 +67,15 @@ C defensive path is unreachable from validated callers. No generic FFI,
 no `Addr#` carrier, no native library escape; the oracle cannot
 establish the JVM object path.
 
-## Native C-oracle probe (prepared command, UNRUN here)
+## Native C-oracle probe (prepared Make targets, UNRUN here)
 
-From `s0-prep/managed-span/` with the pinned native GHC and its configured
-C compiler, build and run the standalone payload-oracle probe:
+Build and run the standalone payload-oracle probe with the maintained
+targets (recorded clang plus the pinned oracle GHC; every object and the
+probe binary land under `$(BUILD_ROOT)`, never beside source):
 
 ```sh
-ghc -O0 -Wall -Werror \
-  -optc-std=c11 -optc-Werror=vla -optc-pedantic -optc-Wall -optc-Wextra \
-  NativeOracleProbe.hs s0_oracle.c -o s0-native-oracle-probe
-./s0-native-oracle-probe
+make native-s0-oracle-probe-check-build   # compile only
+make native-s0-oracle-probe-check         # build, then run bounded
 ```
 
 The probe exercises one-realm/one-entry admission, wrong-realm refusal,

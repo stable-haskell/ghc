@@ -330,6 +330,27 @@ frontend-build: frontend ## Module-named alias for frontend
 frontend-test: ## Frontend smoke: binary exists under BUILD_ROOT
 	@test -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend"
 
+.PHONY: s0-profile-check
+s0-profile-check: ## Run the unwired S0Profile renderer/composition/refusal check with the pinned oracle GHC (UNRUN here)
+	@timeout -k 10 390 $(PYTHON) -B -u frontend/test/s0-profile/check.py --ghc "$(PINNED_GHC)"
+
+.PHONY: native-s0-oracle-probe-check-build
+.NOTPARALLEL: native-s0-oracle-probe-check-build
+native-s0-oracle-probe-check-build: ## Strict build of the native-only S0 C-oracle FFI probe (recorded clang + pinned GHC; all objects under BUILD_ROOT)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/s0-prep/oracle-probe-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	TOOLS_DIR=$$(cat "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"); \
+	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "native-s0-oracle-probe-check-build: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
+	"$$TOOLS_DIR/clang" -O2 -std=c11 -Wall -Werror -c s0-prep/managed-span/s0_oracle.c -o "$$OUTDIR/s0_oracle.o"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -O0 -Wall -Werror -hide-all-packages \
+	  -package base \
+	  s0-prep/managed-span/NativeOracleProbe.hs "$$OUTDIR/s0_oracle.o" \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/native-s0-oracle-probe"
+
+.PHONY: native-s0-oracle-probe-check
+native-s0-oracle-probe-check: native-s0-oracle-probe-check-build ## Run the native-only S0 C-oracle probe (fails on the known release-code defect; no JVM claim)
+	@timeout -k 10 120 "$(BUILD_ROOT)/native-cli/bin/native-s0-oracle-probe"
+
 # Per-module Java builds (W0.3). Nix path is the gate; *-fast is the inner loop.
 # Each target writes only its own subtree under $(BUILD_ROOT)/jvm/ via atomic rename.
 rts-build-fast: ## Host-javac RTS into $(BUILD_ROOT)/jvm/rts (atomic; no sibling wipe)

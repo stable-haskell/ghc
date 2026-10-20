@@ -564,3 +564,73 @@ pinned-GHC export-shape proof for O0/O1/O2; milestone
 harness with actual array lengths, RTS/probe
 implementations, and JDK runtime. No qualification
 claimed; interfaces stay frozen for prep.
+
+## S0 prep second intake + maintained test targets (Muse integrator, 2026-10-20; SOURCE ONLY, UNRUN, no push)
+
+Queue A revision (`afe9c858`, in-tree `703fdd5fd`): the
+requires API now takes caller-computed features —
+`composeS0Requires` validates both lists and returns the
+sorted-unique union, `renderS0Requires` renders it or
+refuses with no JSON value. Native minimum is empty (`ffi`
+arrives only through the computed list); hosted minimum is
+`[managed-snapshot-v1]`. `check.py` (225 lines) drives a
+pinned-GHC `-Wall -Werror` base-only Haskell helper over
+actual lists (empty / ffi / other / unsorted duplicates /
+hosted insertion / unknown computed / unknown minimum /
+`checkRequires` order preservation) and pins each expected
+profile id and fixture independently of the rendered id
+(ID-swap catching). All source-reads verified: sorted-keys
+canonical bytes match `Json.render` (`sortOn fst`, compact
+separators), `checkRequires = mapM checkFeature` preserves
+order, `S0Profile (..)` exports fields for the record
+update, fixture parses to `["managed-snapshot-v1"]`.
+
+Queue C probe (`041d5d2`, in-tree `0bbe865a6`; wording fix
+`0f30a2e`, in-tree `8102f98d8`): new
+`NativeOracleProbe.hs` (128 lines) calls the four actual
+`s0_*` C functions with live `Ptr Word8` buffers and true
+`Int64` lengths — realm/entry admission, wrong-realm and
+length-mismatch refusal with unchanged bytes, nonzero-offset
+writeback, release/stale/double-release, zero-length spans,
+4096/4097 capacity boundary — with per-check PASS/FAIL
+lines and nonzero exit on any failure. No JVM-label calls,
+no concurrency or managed-runtime claim. The `0f30` fix adds
+the missing parentheses around `pure (list ++ dstChecks)`
+and re-labels the fixture sketches as non-linking decoder
+sketches (they cannot link: `ManagedSpan.hs` needs absent
+`ghcjvm_s0_*` implementations).
+
+Maintained targets (Makefile, dry-run verified, never
+executed): `make s0-profile-check` runs the existing
+`check.py --ghc "$(PINNED_GHC)"` under `timeout -k 10 390`;
+`make native-s0-oracle-probe-check-build` compiles
+`s0_oracle.c` with the recorded clang
+(`-O2 -std=c11 -Wall -Werror`) and the probe with the
+pinned oracle GHC (`-O0 -Wall -Werror`, base-only), all
+objects under `$(BUILD_ROOT)/s0-prep/oracle-probe-obj`
+and the binary under `$(BUILD_ROOT)/native-cli/bin`;
+`make native-s0-oracle-probe-check` builds then runs it
+bounded (`timeout -k 10 120`). README command sections now
+point at these targets with a native-only scope note.
+
+KNOWN UNQUALIFIED REFERENCE-MODEL DEFECT (useful
+failing-first coverage, not evidence): `s0_oracle.c`
+`s0_release_v1` returns `S0_REALM_MISMATCH_CLOSED`
+(enum -6, comment says "-2") and `S0_STALE_REVOKED`
+(enum -5, comment says "-1"), but the Goal31 contract
+(lines 299-301) requires release -2 (realm mismatch) and
+-1 (stale) — distinct from writeback -6/-5. The new probe
+correctly expects -2/-1 and will expose this on its first
+run. Do NOT weaken the probe, alter the protected C
+oracle, change goal criteria, or claim a C-probe PASS:
+preserve the first failing native run before a separate
+justified oracle-contract correction and review.
+
+Qualification owed (Root-owned, leased batch while native
+authors work): `s0-profile-check` and
+`native-s0-oracle-probe-check-build`/`-check` assembly and
+execution; pinned-GHC export-shape proof for O0/O1/O2;
+unchanged pure17/IO21 are NOT rerun (no affected helper
+changed; old archived receipts stay immutable). Native
+critical path stays primary; no profile/service/runtime
+expansion; no S0 completion claim.
