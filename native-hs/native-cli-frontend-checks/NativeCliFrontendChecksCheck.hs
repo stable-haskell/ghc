@@ -8,7 +8,7 @@
 module NativeCliFrontendChecksCheck (main) where
 
 import Control.Monad (forM_, unless)
-import Data.List (permutations)
+import Data.List (isInfixOf, permutations)
 import InstalledResources (InstalledLayout (..))
 import Jstg.Json (JVal (..))
 import qualified Main as Cli
@@ -80,7 +80,16 @@ arguments = srToolArgs . plFrontend . pipeline
 
 expectedArgs :: String -> [String] -> [String]
 expectedArgs opt flags = ["--jstg-out", "/owned/jstg", opt] ++ flags
-  ++ ["-no-link", "-outputdir", "/owned/ghc", "-i/owned/source", source]
+  ++ ["-no-link", "-no-user-package-db", "-outputdir", "/owned/ghc", "-i/owned/source", source]
+
+-- | Package-stack hermeticity: exactly one user-DB ignore flag, and no
+-- other package-db/env/path flag can reach the frontend through this
+-- builder (the CLI takes no package passthrough).
+packageStackGuard :: [String] -> Bool
+packageStackGuard args =
+  length (filter (== "-no-user-package-db") args) == 1
+  && not (any (\a -> a /= "-no-user-package-db"
+    && ("package-db" `isInfixOf` a || "package-env" `isInfixOf` a || "package-path" `isInfixOf` a)) args)
 
 parserControls :: IO [Control]
 parserControls = do
@@ -150,6 +159,9 @@ argvControls = do
     , ("stream-caps-preserved", plCaps actual == CaptureCaps 1048576 1048576 1048576 1048576)
     , ("schema-and-input-limit-preserved", plSchema actual == jrSchema configured && plMaxJstgBytes actual == 8192)
     , ("owned-publication-preserved", plJstgOut actual == "/owned/jstg/Main.jstg.json" && plPublish actual == plJstgOut actual)
+    , ("user-package-db-ignored-default", packageStackGuard (arguments defaults))
+    , ("user-package-db-ignored-repeats", packageStackGuard (arguments repeated))
+    , ("user-package-db-ignored-configured", packageStackGuard (arguments configured))
     ] ++ orderedControls
 
 main :: IO ()

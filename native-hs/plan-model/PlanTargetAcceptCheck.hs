@@ -377,7 +377,7 @@ pipelineChild home sup sha source fresh = do
   mapM_ createDirectory [jstgDir, ghcDir]
   schema <- bindSchemaFile 1048576 (validatorSchema layout) digest (validatorSchema layout) >>= require
   let frontend = SupervisedRequest sup (frontendExe layout)
-        ["--jstg-out", jstgDir, "-O1", "-no-link", "-outputdir", ghcDir,
+        ["--jstg-out", jstgDir, "-O1", "-no-link", "-no-user-package-db", "-outputdir", ghcDir,
           "-i" ++ takeDirectory source, source] 120 60 135
       request = PipelineRequest
         { plHome = Just home, plDigestProvider = Just digest, plFrontend = frontend
