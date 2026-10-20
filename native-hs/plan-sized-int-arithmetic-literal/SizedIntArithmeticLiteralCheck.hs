@@ -47,6 +47,12 @@ document name rep op operands = JObj [("bindings",JArr [entry name rep op operan
 documentRep :: String -> String -> String -> [JVal] -> JVal
 documentRep rep name op operands = JObj [("bindings",JArr [
   entryWithFormal name rep (JObj [("id",formalId),("reps",JArr [JStr rep])]) op operands])]
+
+extraFormalDocument :: String -> String -> String -> [JVal] -> JVal
+extraFormalDocument name rep op operands = JObj
+  [("bindings", JArr [entryWithFormal name rep
+    (JObj [("id", formalId), ("reps", JArr [JStr rep]), ("exported", JBool True)])
+    op operands])]
 projectFor :: String -> JVal -> Either String Plan
 projectFor name = projectSizedIntArithmeticLiteral (wantedFor name) method docHash sourceHash
 refused :: Either String a -> Bool
@@ -144,9 +150,8 @@ negativeDocs =
    ("below range refuses","rawPlusInt8Lit",document "rawPlusInt8Lit" "int8" "plusInt8#" [var formalId,lit "int8" "-129"]),
    ("above range refuses","rawPlusInt8Lit",document "rawPlusInt8Lit" "int8" "plusInt8#" [var formalId,lit "int8" "128"]),
    ("wrong formal/result rep refuses","rawPlusInt8Lit",documentRep "int" "rawPlusInt8Lit" "plusInt8#" [var formalId,lit "int" "1"]),
-   ("extra formal field refuses","rawPlusInt8Lit",JObj [("bindings",JArr [entryWithFormal "rawPlusInt8Lit" "int8"
-      (JObj [("id",formalId),("reps",JArr [JStr "int8"]),("exported",JBool True)])
-      "plusInt8#" [var formalId,lit "int8" "1"])])]
+   ("extra formal field refuses","rawPlusInt8Lit",
+      extraFormalDocument "rawPlusInt8Lit" "int8" "plusInt8#" [var formalId,lit "int8" "1"])]
   ++ [("Int16 below minimum refuses","rawPlusInt16Lit",document "rawPlusInt16Lit" "int16" "plusInt16#" [var formalId,lit "int16" "-32769"]),
       ("Int16 above maximum refuses","rawPlusInt16Lit",document "rawPlusInt16Lit" "int16" "plusInt16#" [var formalId,lit "int16" "32768"]),
       ("Int16 both vars refuses","rawPlusInt16Lit",document "rawPlusInt16Lit" "int16" "plusInt16#" [var formalId,var formalId]),
