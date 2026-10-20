@@ -6360,3 +6360,47 @@ outcome, and everything else specified is done or qual-blocked.
 Slots deliberately held; no invented work while swap stops heavy
 qualification. Next functional result stays Root-owned:
 real install → full207 → fresh Hello after recovery clear.
+
+## Root read-only-local-store feature correction
+
+Root fresh manual resource admission PASSED after the 60s
+recovery evidence read clear. Run
+R `.../jvm-ghc-runtime-roots-installed-hello-first-20261020-8n7vqaot`:
+Root74712 exit 1 collected/CLOSED/FREE
+`2026-10-20T20:01:48.495589Z`, 2261 bindings nodrift, 2 ids /
+2 groups absent, scratch clean. Original fixed600 stands:
+START `20:01:41.301288Z`, WORKCUT `20:10:11.301288Z`, HARD
+`20:11:41.301288Z`. The trusted setup Nix query failed at
+0.430311s — before any install, compiler, or Hello work — with
+the exact stderr `experimental Nix feature read-only-local-store
+is disabled; add --extra-experimental-features
+read-only-local-store`. Verdict: missing Root setup flag, NOT a
+product failure; no product change.
+
+Authorized: ONE MANUAL infrastructure retry 0->1/1 (normal
+project hard 1) under the SAME ORIGINAL fixed600
+start/workcut/hard-end above — NO extra reserved time, NO new
+600, NO auto, NO further retry. Charge elapsed prep plus prior
+physical captures; fresh resources/ownership/lease/cleanup are
+rebound at GO. If insufficient time remains or the host holds,
+STOP. Fix ONLY the setup `NIX_CONFIG` and the explicit bootstrap
+argv experimental-feature list to `nix-command
+read-only-local-store`; preserve `local?read-only=true`, offline,
+no network, no other exec/fork, owned writes, trusted setup role,
+finite product profile. The same feature env must reach the
+maintained Make query. All prior failures/windows are immutable;
+no empty terminal counts as DONE.
+
+Root prepares the fresh owned continuation from
+`C/prepare-runtime-roots-installed-hello-first-20261020.py` with
+the fixed original deadlines, all prior raw capture charges, and
+the exact candidate/assets — no rebuild, no broad suites.
+Carries unchanged: capture7, native16, S0 docs, parser20, IO25,
+installer2 (N25 + installer2 PASS, candidate `90899b35…`).
+Maintained install → full207 → fresh Hello JAR twice
+(plain/changed) still UNRUN; the FIRST real query failed, not the
+product. Source fix unchanged (3 div checks + Make already
+integrated); Haskell/native qualification queues after Hello on
+the one heavy. No new approval packet, framework, or user
+question needed for normal cap 1 within the remaining original
+budget. No push.
