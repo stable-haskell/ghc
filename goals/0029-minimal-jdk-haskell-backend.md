@@ -4559,31 +4559,63 @@ JVM under deny-write unobserved). Noted tension: the
 committed FP nested positive (test:259-264) asserts a nested
 launch that the SDK premise says cannot work -- that positive
 leg IS the failing-first evidence (58683 exit 71), preserved
-as failure, not a passing claim. REVIEWED DECISION: nested
-composition abandoned; next seam remains the outer-profile
-one-line sandbox-exec exec fix + focused probe first, full
-Hello only under a fresh explicit amendment. No new framework,
-no receipt shortcut.
+as failure, not a passing claim.
 
-Concrete next small seam FIRST, no another full attempt: repair
-the Root-owned outer test profile with ONLY the exact
-process-exec literal `/usr/bin/sandbox-exec`; preserve ALL deny
-/ network / write / resource rules. The existing maintained
-`tests/foundation/test_boot_validator_readonly_sandbox.py`
-already has the bounded 8s / CPU3 owned child, fixed policy, and
-9 write-path negative regression. LOAN explicitly reserved to
-retained FP author: this SINGLE test file (+ one new focused
-helper ONLY if needed, no framework) for the nested
-deny-default-outer -> env -> sandbox-exec -> same-validator-
-readonly-policy regression: failing-first omission, corrected
-exact-exec positive, preserve the 9 write-path negative
-controls, add a network-deny check if appropriate. No assertion
-weakening, no protected policy change. Author isolated worktree,
-no heavy / child until Root coordinates; pure fixture checks
-allowed. Root reviews and runs ONLY the focused nested probe
-when ready -- NOT full Hello, retry, or budget reset. A full
-attempt needs a separate explicit reviewable amendment because
-600 / manual1 is exhausted; do not silently relabel.
+CORRECTED DECISION (240): the older "concrete next small
+seam" nested-probe proposal is SUPERSEDED -- historical only
+(original text preserved in git history), must not be
+implemented. The nested composition is abandoned AND the
+nested positive will never be re-run or "fixed" -- the
+pinned SDK forbids re-init, so no sandbox-reinit workaround
+exists. Correction to the review wording: the opt-in leg is
+NOT unwired -- G51153 proved the current installed CLI with
+the explicit triple DOES enter BootJava, snapshot all 207,
+and run the version tool before the env exec denial. What is
+UNQUALIFIED is full validation + the flat caller topology,
+not opt-in entry presence. The exact G207 index / source /
+tool bindings already read carry forward; no re-read. The SDK
+header being outside the checkout is evidence provenance, not
+a new gate. Reject-as-acceptance (unrun) does not reject a
+design safe enough to implement.
+
+ACTIVE next step -- minimal flat/per-stage launch, using only
+existing seams (no new broker/framework/Nix, no acceptance-
+meaning change hence no scope revision):
+- Trusted orchestrator: installed native CLI driver; owned /
+atomic file ops (makeOwnedDir 0700, O_EXCL 0400 snapshots,
+discard-on-failure). Each untrusted tool/program child gets
+its required policy ONCE from outside that child: env -i
+outer, exactly ONE sandbox-exec level wrapping the absolute
+Java tool argv (sandboxedArgv/runToolArgs), fixed deny-write
++ deny-network policy staged OUTSIDE the snapshot stage
+(sandboxPlan refuses Darwin-without-policy and
+policy-inside-stage), supervised launch with timeout+cpu+caps
+and cancel grace. No silent policy bypass, no env trust, no
+FullValidation skip, no broad network/write exception.
+- Frontend/codegen/assembler: arbitrary Haskell/TH/plugins
+stay inside the existing pinned frontend/tool bindings (HOST
+GHC 9.8.4, qualified frontend pins carried); no new subset
+claimed here, no escape from the documented child
+restrictions.
+- The REAL one-line outer fix (distinct from the disproven
+nested-test fix): the Root-owned outer test/compiler profile
+permits exec of `/usr/bin/sandbox-exec` for the single flat
+level; all deny/network/write/resource rules preserved.
+- FP loan (replaces the nested loan): the SAME single test
+file (+ one disjoint per-stage helper ONLY if disjoint and
+needed) for a FLAT-boundary regression + focused runtime
+probe -- single-level supervisor->env->sandbox-exec->java on
+the version shape first: exact argv order pinned, 9
+write-path negatives + network-deny preserved, policy-
+outside-stage asserted, NO nesting anywhere in the launch
+path. The committed failing nested positive stays untouched
+as historical failing-first evidence; the new flat positive
+is a separate case. Integrator (Muse) owns ONLY shared
+SourceToJar/JarMain/Pipeline/Make wiring if the probe
+requires it; helpers stay disjoint; seam frozen before
+consumers.
+- Full Hello stays CLOSED under exhausted 600/manual1; no
+further full window until a real change + probe passes.
 
 Second useful independent opportunity, from the actual measured
 snapshot 69s (no optimization from intuition): retained Chr
@@ -4618,6 +4650,31 @@ other files denied; guarantees from the proposal (O_EXCL,
 masked register, modes, 64MiB cap, async cleanup, no hash
 substitution, no spool, no new dep) are acceptance conditions.
 Author retains authorship through fixes; no new framework.
+
+INSTRUMENT-FIRST FREEZE (240, enum/API frozen for dispatch --
+no storage change yet):
+- Integrator (Muse) owns: append exactly 4 finite phases
+`BootSnapshotRead | BootSnapshotWrite | BootSnapshotReread |
+BootSnapshotCompare` to the Phase enum in
+native-hs/native-pipeline/PipelineTiming.hs with render +
+BEGIN/END positive+raised regressions in PipelineTimingCheck;
+existing Timing object untouched, no new framework.
+- Chr loan implements, in the loaned files only:
+`snapshotDocumentsTimed :: Timing -> FilePath ->
+[(FilePath, String)] -> IO (Either SnapshotRefusal
+[(FilePath, FilePath, String)])` timing the original
+readBounded, exclusiveWriteBytes, re-read, and forced
+equality stages; `snapshotDocuments` kept as the
+`= snapshotDocumentsTimed noTiming` wrapper with identical
+signature and exact semantics; default OFF.
+- Muse wires BootValidatorRun's existing timing handle to the
+optional entry ONLY after the stable enum/API commit;
+outer snapshot interval, cancellation, and cleanup preserved.
+- Then: narrow checks compile (one heavy, Root or allocated
+author), then bounded HOST allocation measurement to locate
+the cost BEFORE any ForeignPtr change. No doc/log secret
+names in timings, no speedup claim. No new goal / packet /
+orchestration framework. No push.
 
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
