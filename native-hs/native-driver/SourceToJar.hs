@@ -113,6 +113,7 @@ module SourceToJar
   , BootJavaValidation (..)
   , validateBootJava
   , validateBootDocsJava
+  , verifyBootResourceDigests
   , autoBootJavaValidation
   , resolveCliBootJava
   , runSourceToJarBootJava
@@ -177,10 +178,12 @@ import qualified FullValidation
 import Validate (Verdict (..))
 import InstalledResources
   ( BootDoc (..)
+  , DigestSnapshot (..)
   , DigestProvider
   , DiscoveredResources (..)
   , InstalledLayout (..)
   , JavaBinding (..)
+  , ResourceRefusal
   , discoverInstalledResources
   , verifyResourceDigests
   )
@@ -621,7 +624,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
               bootOk <- case bootJava of
                 Nothing -> return (Right ())
                 Just bj -> withPhase timing BootJava
-                  (validateBootDocsJava bj timing req resources java stage)
+                  (validateBootDocsJavaWithVerifier verifier bj timing req resources java stage)
               case bootOk of
                 Left failure -> return (Left failure)
                 Right () -> do
@@ -892,7 +895,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
         Left why -> return (Left (JarDiscovery why))
         Right java -> do
           probe <- withPhase timing JdkProbe (checkJava25 req java)
-            >>= gateBootJava bootJava timing req resources java stage
+            >>= gateBootJava verifier bootJava timing req resources java stage
           case probe of
             Left failure -> return (Left failure)
             Right () -> do
@@ -1851,13 +1854,13 @@ resolveCliBootJava _ Nothing = Right autoBootJavaValidation
 -- refuses unchanged; otherwise the bound boot config validates before
 -- the caller proceeds. The legacy worker inlines the same shape; the
 -- auto worker shares this helper so its long stage tail stays flat.
-gateBootJava :: Maybe BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> Either String () -> IO (Either JarFailure ())
-gateBootJava bootJava timing req resources java stage probe = case probe of
+gateBootJava :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> Either String () -> IO (Either JarFailure ())
+gateBootJava verifier bootJava timing req resources java stage probe = case probe of
   Left why -> return (Left (JarJdk why))
   Right () -> case bootJava of
     Nothing -> return (Right ())
     Just bj -> withPhase timing BootJava
-      (validateBootDocsJava bj timing req resources java stage)
+      (validateBootDocsJavaWithVerifier verifier bj timing req resources java stage)
 
 -- | Validate every installed boot document through the supervised Java
 -- validator: exact bound java and compiler:rts:bcprov:validator
@@ -1875,7 +1878,21 @@ gateBootJava bootJava timing req resources java stage probe = case probe of
 -- binding separately. Native verdicts elsewhere are untouched.
 -- SOURCE ONLY, UNRUN.
 validateBootDocsJava :: BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure ())
-validateBootDocsJava cfg timing req resources java stage =
+validateBootDocsJava = validateBootDocsJavaWithVerifier Nothing
+
+-- | Boot-resource digest strategy shared by the opt-in Java validator
+-- and its focused regression. When an installed-resource verifier is
+-- supplied, use that exact ordered, bounded strategy; legacy callers
+-- retain their existing per-path provider behavior.
+verifyBootResourceDigests
+  :: Maybe ResourceVerifier -> DigestProvider -> DiscoveredResources
+  -> IO (Either ResourceRefusal [DigestSnapshot])
+verifyBootResourceDigests verifier digest resources = case verifier of
+  Just verify -> verify resources
+  Nothing -> verifyResourceDigests (Just digest) resources
+
+validateBootDocsJavaWithVerifier :: Maybe ResourceVerifier -> BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure ())
+validateBootDocsJavaWithVerifier verifier cfg timing req resources java stage =
   case validateBootJava cfg of
     Left why -> return (Left (JarBootJava why))
     Right () -> case jrDigestProvider req of
@@ -1885,7 +1902,7 @@ validateBootDocsJava cfg timing req resources java stage =
         Left refusal -> return (Left (JarBootJava (show refusal)))
         Right adapterSecs -> do
           pre <- withPhase timing BootJavaPreDigest
-            (verifyResourceDigests (Just digest) resources)
+            (verifyBootResourceDigests verifier digest resources)
           case pre of
             Left refusal ->
               return (Left (JarBootJava ("tool digest snapshot refused: " ++ show refusal)))
@@ -1923,7 +1940,7 @@ validateBootDocsJava cfg timing req resources java stage =
                         Left refusal -> return (Left (JarBootJava (show refusal)))
                         Right () -> do
                           post <- withPhase timing BootJavaPostDigest
-                            (verifyResourceDigests (Just digest) resources)
+                            (verifyBootResourceDigests verifier digest resources)
                           case post of
                             Left refusal ->
                               return (Left (JarBootJava ("tool post-run snapshot refused: " ++ show refusal)))
