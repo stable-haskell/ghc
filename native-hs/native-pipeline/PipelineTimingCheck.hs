@@ -112,7 +112,7 @@ main = do
   _ <- withPhase innerTiming BootJava $ do
     _ <- withPhase innerTiming BootJavaPreDigest (return ())
     _ <- withPhase innerTiming BootJavaDirSetup (return ())
-    _ <- withPhase innerTiming BootJavaPostDigest (return ())
+    withPhase innerTiming BootJavaPostDigest (return ())
   innerTrace <- innerEvents
   check "inner boot-java phases nest inside outer interval in order" (innerTrace ==
     [TimingBegin BootJava 1000,

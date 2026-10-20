@@ -3662,6 +3662,25 @@ specific existing cap forbids this new changed-input check scope,
 that exact technical rule is named instead of silently resetting or
 vaguely holding.
 
+Continuation after genuine changed-source build failure (actual
+68658, admitted 10:15:49.703896Z): the original absolute 600 window
+is RETAINED (work cut 10:24:19.703896Z, hard end 10:25:49.703896Z
+including 90 cleanup). The strict timing build found a real source
+syntax error in 2.088740s (PipelineTimingCheck.hs:115, illegal
+final `_ <-` bind in the inner do; PipelineTiming module itself
+compiled), NOT a resource/infrastructure failure; old captures are
+charged and the original deadline stands. ONE manual
+source-correction continuation is allowed WITHIN the remaining
+window only: the one-line expression fix above plus a fresh
+rebind/execution of this same scope by Root. No new 600, no reset,
+no extension, no credit, no infrastructure allowance, no cap raise,
+no autoretry; infra stays 0. SAME CPU60/tree4GiB/24proc/4cores/
+32MiB across both, noout120, query5+1, one heavy, fresh admission;
+passed builds are not repeated except this 3-module fresh check the
+changed source requires; Run still UNRUN. This is normal BUILD
+edit/retest of a genuinely changed failing test, not an
+infrastructure retry and not a closed-install-600 retry.
+
 Divide-literal batch integrated source-only (Haskell/route/FIRST/
 native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
 1147L) + `c7820f556` (Double, 5 NEW files/1074L) cherry-picked
