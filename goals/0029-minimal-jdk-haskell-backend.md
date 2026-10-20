@@ -5707,9 +5707,9 @@ regression coverage, not an unchanged-infrastructure retry.
 No new goal or packet. Only actual outcomes can qualify the
 CLI, full207, or Hello.
 
-## P6 result + discriminating diagnostic scope (265; SOURCE ONLY, UNRUN, no push)
+## P6 result + discriminating diagnostic scope (266; SOURCE ONLY, UNRUN, no push)
 
-P6 (Root19979 exit1; Root heavy) at
+P6 (Root6096 exit1; Root heavy) at
 `P6=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-stage-policy-alias-first-20261020-34arh4t6`:
 both strict IO+OS builds PASS (22.836886s / 24.086531s);
 IO25 runtime PASS 0.359087s (binary
@@ -5769,3 +5769,70 @@ lines 222-230), where a small named baseline-rule list
 would splice after the deny lines — with focused tests and
 unchanged negative controls, no new framework. Then prompt
 native CLI build / install / fresh207 / Hello.
+
+## Discriminating diagnostic outcome + bounded product fix (267; SOURCE ONLY, UNRUN, no push)
+
+D (Root10929 EXIT0; Root heavy) at
+`D=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-java-system-baseline-diagnostic-20261020-yreyhlig`:
+existing Goal5 `jvm_sandbox` launch, same pinned Java25,
+`--source25` fixture inside plus owned input, wall8/CPU3,
+cap 4096. Complete profile => status 0 with the exact
+INSIDE text: read+write+exec newline, empty stderr.
+Omit-root-only => status -6, no stdout, no stderr. No
+timeout, no cap hit. Runtime 1.534875s; fresh admit
+17:13:15.002239Z, CLOSED/FREE 17:13:20.567487Z, 1218
+bindings, no drift, 4 ids / 4 groups absent, scratch empty,
+within hard. `diagnostic-results.json`
+SHA `078aa62a29381c0bec5647fe64a7e6a06d6170d3670f6be8a677e5f983504db0`,
+`terminal-physical-capture.json`
+SHA `54e926e811c483d6d2a81ce70e45042a03ec4a7fd8ba2c408b16add64971a0d`,
+`terminal-cleanup.json`
+SHA `aa93b710b763a0dcfec9979457c46f179a63386ebef62147edffb2041`,
+`batch-outcome.json`
+SHA `1112f3ba185b3a18939b7b2da32170096db4f8f5f163f81baefdf5ba7d61327e`.
+This GO is SPENT/CLOSED. The outcome establishes root
+necessity within the established profile — not the specific
+denied syscall, and not that root alone fixes the current
+policy. The group baseline pass supports using the
+existing documented platform prerequisites. Exact env/cwd
+differences stay in the retained `D/*launch.json`
+metadata; exact P6 same-argv claimed nowhere.
+
+Bounded product fix committed here (Muse integration
+ownership, source only): `CompilerPolicy` gains the named
+companion `compilerPolicyWithDarwinRuntime` with the FIXED
+established baseline (sysctl-read, later kern.proc deny,
+mach*, global file-read-metadata, literal-`/` file-read*,
+CoreServices subpath) spliced after the deny lines; SAME
+`validStageInputs` validation and SAME deny-only fallback
+(shared constants, byte-identical generic outputs — the
+existing 17 pure checks pin them). `StagePolicyIO`
+production staging (only call site) renders through the
+named companion; the generic `compilerPolicy` stays the
+separate baseline-free strict seam. Root literal is never a
+readable path: validation refuses `/` fail-closed and no
+subpath-`/` grant is rendered. Bounds from the established
+profile are documented on the new renderer; outside-named
+content reads still refuse; writes, network, and pinned-exec
+denials unchanged. No confinement or release claim.
+Focused pure checks added (existing 17 intact): baseline
+exact, darwin fallback, root inadmissible, no subpath root,
+no allow default, unchanged write/exec/network boundaries —
+23 pure checks total. IO25/OS8 assertions and caps
+unchanged; no tool, API, version, runtime, or loopback
+change. Chr independent read-only adversarial review of the
+seam is owed before Root GO and final adoption.
+
+Next (Root-owned, BEFORE GO): normal changed-source
+qualification — strict pure/IO/OS helper builds as
+affected, focused pure 17 existing + 6 new, IO25 + OS8.
+Pure17 is NOT carried as-is (StagePolicyIO changed, so the
+affected rerun is legitimate); 113HOST carries by unchanged
+relevant recipe. normal 240 = 150 work + 90 cleanup, each
+build 60; CPU60 / tree4GiB / 24 processes / 4 cores / 32MiB /
+noout120 / query5+1 / auto0 / infra0 / one heavy / fresh
+admission. P6 IO25 historical carry is superseded for the
+changed source (affected rerun); P1-P6 plus the diagnostic
+stay CLOSED/SPENT with no old time or credit. No new goal
+or packet. Only actual outcomes qualify the CLI, full207,
+or Hello.

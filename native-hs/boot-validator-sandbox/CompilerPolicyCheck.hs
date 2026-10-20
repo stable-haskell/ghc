@@ -2,7 +2,13 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 module Main (main) where
 
-import CompilerPolicy (StageInputs (..), compilerPolicy, wrapStageArgv)
+import CompilerPolicy
+  ( StageInputs (..)
+  , compilerPolicy
+  , compilerPolicyWithDarwinRuntime
+  , darwinRuntimeBaseline
+  , wrapStageArgv
+  )
 import Data.List (isInfixOf)
 import System.Exit (exitFailure)
 
@@ -91,6 +97,13 @@ main = do
       exactCharacterPaths = map longCanonicalPath [1 .. 16]
       overCharacterPaths = exactCharacterPaths ++ [longCanonicalPath 17]
       inert = compilerPolicy withUnsafeRead
+      withRootRead = inputs { readablePaths = ["/"] }
+      darwinInert = compilerPolicyWithDarwinRuntime withUnsafeRead
+      darwinRendered = compilerPolicyWithDarwinRuntime inputs
+      expectedDarwinPolicy = unlines $
+        take 3 (lines expectedPolicy)
+          ++ darwinRuntimeBaseline
+          ++ drop 3 (lines expectedPolicy)
       result = case wrapped of
         Left _ -> False
         Right argv -> argv == expectedArgv
@@ -136,6 +149,25 @@ main = do
             && accepts exactCharacterPaths)
         , ("refuses more than 65536 path characters", sum (map length overCharacterPaths) > 65536
             && not (accepts overCharacterPaths))
+        , ("darwin runtime renders the exact documented baseline", darwinRendered == expectedDarwinPolicy)
+        , ("darwin renderer falls back to deny-only on invalid inputs",
+            darwinInert == unlines ["(version 1)", "(deny default)", "(deny network*)"]
+              && not ("allow file-read*" `isInfixOf` darwinInert)
+              && not ("allow file-write*" `isInfixOf` darwinInert)
+              && not ("allow process-exec" `isInfixOf` darwinInert)
+              && not ("allow sysctl-read" `isInfixOf` darwinInert))
+        , ("root path in readablePaths refuses with deny-only fallback",
+            isLeft (wrapStageArgv withRootRead "/private/tmp/policy/compiler.sb" toolArgv)
+              && compilerPolicyWithDarwinRuntime withRootRead == unlines ["(version 1)", "(deny default)", "(deny network*)"])
+        , ("no subpath root grant is ever rendered",
+            not ("(allow file-read* (subpath \"/\"))" `isInfixOf` compilerPolicy inputs)
+              && not ("(allow file-read* (subpath \"/\"))" `isInfixOf` darwinRendered))
+        , ("no allow default in the darwin rendering",
+            not ("(allow default)" `isInfixOf` darwinRendered))
+        , ("write, exec, and network boundaries match the generic policy tail",
+            drop (3 + length darwinRuntimeBaseline) (lines darwinRendered)
+              == drop 3 (lines expectedPolicy)
+              && "(deny network*)" `isInfixOf` darwinRendered)
         ]
   outcomes <- mapM (uncurry check) checks
   if and outcomes

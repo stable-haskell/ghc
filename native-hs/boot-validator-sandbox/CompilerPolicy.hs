@@ -17,6 +17,8 @@
 module CompilerPolicy
   ( StageInputs (..)
   , compilerPolicy
+  , compilerPolicyWithDarwinRuntime
+  , darwinRuntimeBaseline
   , wrapStageArgv
   ) where
 
@@ -219,12 +221,20 @@ writeRule root =
 execRule :: FilePath -> String
 execRule executable = "(allow process-exec (literal " ++ quotePath executable ++ "))"
 
+-- | Shared deny-led header: every rendered policy starts here, and the
+-- deny-only fallback is exactly this block. Shared so the generic and
+-- Darwin renderers cannot drift apart; outputs are byte-identical to
+-- the previous inline literals.
+policyHeader :: [String]
+policyHeader = ["(version 1)", "(deny default)", "(deny network*)"]
+
+-- | The deny-only fallback for malformed inputs.
+denyOnlyPolicy :: String
+denyOnlyPolicy = unlines policyHeader
+
 renderPolicy :: StageInputs -> String
 renderPolicy inputs = unlines $
-  [ "(version 1)"
-  , "(deny default)"
-  , "(deny network*)"
-  ]
+  policyHeader
     ++ concatMap readRule (readablePaths inputs)
     ++ concatMap writeRule (writableRoots inputs)
     ++ map execRule (allowedExecs inputs)
@@ -234,7 +244,53 @@ renderPolicy inputs = unlines $
 compilerPolicy :: StageInputs -> String
 compilerPolicy inputs
   | validStageInputs inputs = renderPolicy inputs
-  | otherwise = unlines ["(version 1)", "(deny default)", "(deny network*)"]
+  | otherwise = denyOnlyPolicy
+
+-- | FIXED macOS Darwin runtime baseline, mirrored from the established
+-- Goal 0005 'jvm_sandbox.py' rules: without these the dynamic loader and
+-- the runtime cannot start under a deny-default profile. Order matters
+-- (a later rule wins): the 'kern.proc' deny follows the 'sysctl-read'
+-- allow, so hardware telemetry reads keep working while the process
+-- table stays denied.
+--
+-- Bounds carried from the established profile: 'file-read-metadata' is
+-- global and unscoped; '/' itself is listable through the root literal
+-- but only as itself (a literal, never a subpath); CoreServices reads
+-- are content reads of system version data; 'mach*' is unrestricted
+-- with no demonstrated reach; the 'kern.proc' prefix deny blocks the
+-- JDK 'ProcessHandle' route only. Outside named files, CONTENT reads
+-- still refuse; writes, network, and pinned-exec denials are unchanged.
+-- This grants the documented platform prerequisites — it is not
+-- stronger confinement and not a release qualification.
+darwinRuntimeBaseline :: [String]
+darwinRuntimeBaseline =
+  [ "(allow sysctl-read)"
+  , "(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))"
+  , "(allow mach*)"
+  , "(allow file-read-metadata)"
+  , "(allow file-read* (literal \"/\"))"
+  , "(allow file-read* (subpath \"/System/Library/CoreServices\"))"
+  ]
+
+renderDarwinRuntimePolicy :: StageInputs -> String
+renderDarwinRuntimePolicy inputs = unlines $
+  policyHeader
+    ++ darwinRuntimeBaseline
+    ++ concatMap readRule (readablePaths inputs)
+    ++ concatMap writeRule (writableRoots inputs)
+    ++ map execRule (allowedExecs inputs)
+
+-- | The production macOS current-profile renderer: the SAME validation
+-- and deny-only fallback as 'compilerPolicy', plus the fixed Darwin
+-- runtime baseline above. The generic 'compilerPolicy' stays the
+-- baseline-free strict seam; callers choose explicitly. Never add "/"
+-- to 'readablePaths' to obtain the root literal: 'readRule' would emit
+-- a subpath grant over the whole filesystem, and validation refuses
+-- "/" in path lists fail-closed.
+compilerPolicyWithDarwinRuntime :: StageInputs -> String
+compilerPolicyWithDarwinRuntime inputs
+  | validStageInputs inputs = renderDarwinRuntimePolicy inputs
+  | otherwise = denyOnlyPolicy
 
 -- | Prefix the tool argv with a clean environment and one sandbox invocation.
 -- Values are argv elements, not shell text; the original tool argv is retained.

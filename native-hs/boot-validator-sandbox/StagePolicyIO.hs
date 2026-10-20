@@ -4,7 +4,11 @@
 --
 -- The pure renderer lives in 'CompilerPolicy' (FP loan): 'StageInputs'
 -- with separate readablePaths / writableRoots / allowedExecs plus
--- pinnedEnv, and 'compilerPolicy' / 'wrapStageArgv'. This module does
+-- pinnedEnv, and 'compilerPolicy' / 'wrapStageArgv'. Production staging
+-- below renders through the named companion
+-- 'compilerPolicyWithDarwinRuntime' (macOS current profile only); the
+-- generic baseline-free renderer stays the separate strict seam.
+-- This module does
 -- everything the pure function cannot prove: canonicalize every path
 -- once (rejecting symlink aliases on data paths), validate writable
 -- roots (owned mode-0700 directories), validate executable aliases and
@@ -34,7 +38,7 @@ module StagePolicyIO
   , wrapRequestArgv
   ) where
 
-import CompilerPolicy (StageInputs (..), compilerPolicy, wrapStageArgv)
+import CompilerPolicy (StageInputs (..), compilerPolicyWithDarwinRuntime, wrapStageArgv)
 import Control.Exception (IOException, finally, mask, mask_, onException, throwIO, try)
 import Data.Bits ((.&.))
 import Data.List (intercalate, nub)
@@ -599,7 +603,10 @@ withStagedPolicy dir inputs callback = do
                             { readablePaths = nub (resolvedReads ++ effectiveExecs)
                             , allowedExecs = effectiveExecs
                             }
-                      staged <- stagePolicyBytes dir (compilerPolicy effective)
+                      -- Production choice: macOS current profile renders the
+                      -- fixed Darwin runtime baseline; the generic pure
+                      -- renderer stays untouched for the strict seam.
+                      staged <- stagePolicyBytes dir (compilerPolicyWithDarwinRuntime effective)
                       case staged of
                         Left why -> pure (Left why)
                         Right pinned -> do
