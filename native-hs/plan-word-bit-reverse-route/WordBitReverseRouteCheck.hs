@@ -8,7 +8,10 @@
 -- claimed here. Original narrow programs observe only declared low bits.
 module Main (main) where
 
+import Data.Either (isLeft)
 import WordBitReverse (projectWordBitReversePlan)
+import WordBitReverseWide (projectWordBitReverseWidePlan)
+import WordBitReverseNative (projectWordBitReverseNativePlan)
 import Jstg.Ast (AstDoc (..), readAstDoc)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -94,8 +97,28 @@ checks = concat
           _ -> False
         Left _ -> False)
       | (name, rep, _) <- rows, let raw = document name rep rep]
-  ++ [(name ++ " stays outside this narrow source slice", outside (route method (document name rep rep)))
-      | (name, rep) <- [("bitReverse32#", "word"), ("bitReverse64#", "word64"), ("bitReverse#", "word")]]
+  -- Sibling widths left this narrow slice when their own lanes landed:
+  -- the narrow projector still refuses each sibling, while the global
+  -- route unique-admits it through its proper sibling projector at the
+  -- frozen v1.12 18-op (32-bit) / 16-op (64-bit and generic) shape.
+  ++ concat
+  [[(prim ++ " narrow projector refuses sibling", case readAstDoc raw of
+       Right ast -> isLeft (projectWordBitReversePlan wanted method docHash sourceHash ast)
+       Left _ -> False)
+    ,(prim ++ " global route unique-admits proper sibling projector", case readAstDoc raw of
+       Right ast -> case route method raw of
+         Right (UniqueAdmitted plan) -> validatePlan plan == Right ()
+           && projector wanted method docHash sourceHash ast == Right plan
+           && aGate (pAdmission plan) == planGateV112
+           && pSlots plan == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+           && length (pCode plan) == size
+         _ -> False
+       Left _ -> False)]
+    | (prim, rep, projector, size) <-
+      [("bitReverse32#", "word", projectWordBitReverseWidePlan, 18)
+      ,("bitReverse64#", "word64", projectWordBitReverseWidePlan, 16)
+      ,("bitReverse#", "word", projectWordBitReverseNativePlan, 16)]
+    , let raw = document prim rep rep]
   where legacy = document "negateInt#" "int" "int"
 
 main :: IO ()
