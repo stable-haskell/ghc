@@ -13,13 +13,12 @@
 -- Actual original capture and native/JAR qualification remain BET/UNRUN.
 -- CAP NOTE: the exact five-stage LONG lowering below emits 71 ops
 -- (6 prologue + 4*12 masked stages + 10 final half-swap + 7 terminal),
--- which exceeds the frozen v1 limitMaxInstructions = 64. An exact
--- 32-bit reversal cannot fit fewer: bit 0 must travel 31 positions, so
--- all five shared shifts (1+2+4+8+16) are required, each stage needs its
--- 12 ops (no dup: store plus two loads, two counts, two shifts, two
--- masks, two ands, one or), and the 13-op bank prologue/epilogue are
--- fixed by the canonical templates. validatePlan therefore refuses the
--- built plan until the cap is amended. The projector keeps the
+-- which exceeds the frozen v1 limitMaxInstructions = 64; validatePlan
+-- therefore refuses the built plan and no cap change is proposed here.
+-- This count describes THIS lowering only; no smaller construction is
+-- established and no minimum is claimed. The first 0x55555555 stage
+-- masks away all high input bits, and defined_bits is 32, so the
+-- fixture observes the low 32 bits. The projector keeps the
 -- seam-compliant validate-then-return shape; buildWordBitReverseWidePlan
 -- is exposed so checks can exercise the lowering meanwhile.
 module WordBitReverseWide (projectWordBitReverseWidePlan, buildWordBitReverseWidePlan) where
