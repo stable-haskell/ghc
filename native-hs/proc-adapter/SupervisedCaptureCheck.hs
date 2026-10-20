@@ -11,7 +11,8 @@
 --   DEFAULT OFF. Runs the burst/abandon/repeat shape while writing
 --   bounded @abandon-parent.txt@ \/ @fixture-child.txt@ traces
 --   (monotonic timestamps, completion verdict, full repeat
---   outcome) under the caller-owned TRACE_DIR. Prints an explicit
+--   outcome) under the caller-owned fresh empty TRACE_DIR
+--   (refused when trace files already exist). Prints an explicit
 --   DIAGNOSTIC summary; exit 0 reports completion only, never
 --   acceptance.
 -- * @--live-machinery@: pipe\/drain\/cancel machinery probes using
@@ -58,7 +59,8 @@ import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hPutStr, hPutStrLn, hSetBuffering, stderr, stdout)
 import System.IO.Error (isResourceVanishedError)
 import System.Posix.Directory (getWorkingDirectory, removeDirectory)
-import System.Posix.Files (setFileMode)
+import System.Posix.Files (getFileStatus, setFileMode)
+import System.Posix.Process (getProcessId)
 import System.Posix.Signals (Handler (Ignore), getSignalMask, inSignalSet, installHandler, sigPIPE, sigTERM)
 import System.Posix.Temp (mkdtemp)
 
@@ -407,12 +409,35 @@ machineryChecks = do
 -- explicitly -- never semantic acceptance; no existing assertion
 -- is changed. SIGTERM masking is observed read-only, never
 -- altered; no handler is installed as fake proof.
+-- | Refuse unless both trace markers are absent: 'writeFile'
+-- overwrites the parent trace while the child appends, so a
+-- reused directory would corrupt the evidence. The caller binds
+-- a fresh canonical owned empty directory (0700, checked before
+-- GO); this guard is the in-test backstop, base/unix only.
+traceFresh :: FilePath -> IO Bool
+traceFresh traceDir = do
+  parentGone <- missing (traceDir ++ "/abandon-parent.txt")
+  childGone <- missing (traceDir ++ "/fixture-child.txt")
+  return (parentGone && childGone)
+  where
+    missing :: FilePath -> IO Bool
+    missing path = catch (getFileStatus path >> return False) gone
+      where
+        gone :: SomeException -> IO Bool
+        gone _ = return True
+
 diagnoseAbandon :: FilePath -> FilePath -> IO Bool
 diagnoseAbandon self traceDir = do
-  setEnv diagTraceEnv traceDir
-  (wrote, summary) <- diagnoseBody `finally` unsetEnv diagTraceEnv
-  putStrLn summary
-  return wrote
+  fresh <- traceFresh traceDir
+  if not fresh
+    then do
+      hPutStrLn stderr "diagnostic abandon: trace directory must be fresh (no existing trace files)"
+      return False
+    else do
+      setEnv diagTraceEnv traceDir
+      (wrote, summary) <- diagnoseBody `finally` unsetEnv diagTraceEnv
+      putStrLn summary
+      return wrote
   where
     diagnoseBody :: IO (Bool, String)
     diagnoseBody = do
@@ -423,6 +448,7 @@ diagnoseAbandon self traceDir = do
           ( try (runCaptured (burstRequest self) burstCaps)
               >>= putMVar doneBox
           )
+      threadDelay 100000
       killBegin <- getMonotonicTime
       killThread tid
       killEnd <- getMonotonicTime
@@ -769,8 +795,10 @@ diagTraceEnv = "CWD_DIAG_TRACE_DIR"
 -- actually landed.
 childLog :: Maybe FilePath -> String -> IO ()
 childLog Nothing _ = return ()
-childLog (Just dir) line =
-  catch (appendFile (dir ++ "/fixture-child.txt") (line ++ "\n")) ignore
+childLog (Just dir) line = do
+  pid <- getProcessId
+  now <- getMonotonicTime
+  catch (appendFile (dir ++ "/fixture-child.txt") (show pid ++ " " ++ show now ++ " " ++ line ++ "\n")) ignore
   where
     ignore :: SomeException -> IO ()
     ignore _ = return ()
@@ -787,7 +815,8 @@ childLog (Just dir) line =
 -- untouched: SIGTERM still kills. With 'diagTraceEnv' set (by the
 -- diagnostic selector only), the child also logs its start,
 -- read-only SIGTERM mask membership, EPIPE parking, and normal
--- 12s end -- a fixed handful of lines, never per-iteration logs.
+-- 12s end -- one PID/timestamp-prefixed line per event (at most
+-- four per child), never per-iteration logs.
 fixtureBurst :: IO Bool
 fixtureBurst = do
   _ <- installHandler sigPIPE Ignore Nothing
