@@ -3815,6 +3815,74 @@ scope -- a separate concrete changed-candidate qualification
 remains needed, old 79352 manual1 closed and 90b85 PENDING stay
 untouched.
 
+Actual 1082 (fact): the current instrumented CLI build STOPPED at
+38/177 after 18.009672s (RSS-sampling unknown, -15) with NO
+compiler error and NO full binary. Scope
+`B=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-instrumented-cli-first-20261020-nukv8p2m`
+(exact `3b0190ff5` source, 709 files, 7270052B). The actual failed
+full census PID30532: Popen 4.9296663329s / communicate
+0.0735599585s / total 5.004927s; 5s requested, 0.0702187084s
+remaining after spawn, 0 raw, TimeoutExpired, -9, reaped closed.
+One failed query of 76 persists RED; the cap failed closed
+correctly. Peak owned RSS 367673344B / max6; NO OOM, host swap,
+or product-cause claim. Scoped processes absent, lease FREE at
+10:43:36.986520Z terminal
+`5bc6954c3ae2dc42e727ef195fc7e7bdf45404c2866f580f1c4d8cf880701cee`
+(62 IDs / 3 groups / 1922 bound inputs / no drift / scratch /
+survivor / within hard); physical 3701385 (+proof 3704786) /
+32MiB. Cleanup of the owned process is proven, but census
+qualification is RED, not CLEAN/PASS. Proof
+`CLIcoord/instrumented-cli-1082-census-spawn-stop-verification.json`
+SHA `6e37b54121a32b8ba73c1965dd1d827f2554dd995dd0542a48d901a5677955d9`.
+240 CLOSED, infra0, noauto, NO further attempt until concrete
+investigation + explicit revision. Carry Timing33+Run68 PASS 101;
+original controller stream FAIL preserved; old df2d 171-build +
+install PASS are still old source. Read-only FP diagnosis:
+pinned Python 3.12.14 fixed `close_fds=True` excludes the
+posix_spawn fast path and calls fork_exec with USE_VFORK=True
+(native branch not proven); the Popen stage bound includes pipe
+creation + exec-error wait and cannot attribute to FD scan / fork
+/ exec from that row. `close_fds=False` would leak inheritable
+fds; no simple safe fix proved; no cap raise, weakening, or
+near-identical compiler retry. Root investigates the bounded seam;
+no generic framework.
+
+CNF remaining-inventory/backlog (read-only Chr findings, concise
+record only, NO implementation across the unfrozen seam):
+`CompactBlockOps` 341-359 refuses allocated live import chain and
+clears both refs -- no Compact publication. Pinned
+primops 3556-3579 / CNF.c 862-1172 need native info-table pointer
+maps, tags, block mapping, root/static refs, GC publication;
+current opaque Addr / NativeSegment + ordinary Con do not
+represent that. Existing CompactGraphOp copies evaluated Con
+sharing. No accepted wire-format ADR found; Goal24 fixup /
+serialization hold + Goal12 logical-serialization work match.
+Next actual dependency is the format + producer/import decision
+preserving cycles/sharing, OR portable layout metadata for raw
+native CNF. Do not invent a format and claim native
+compatibility.
+
+Exclusive small source loan to ROOT (reserved, isolated
+worktree): `scripts/agent_supervisor.py` + NEW
+`tests/foundation/test_agent_census_environment.py` ONLY. Purpose:
+the current fixed census Popen inherits the entire parent
+environment implicitly; under the standing no-child-credentials
+rule the census should receive an explicit minimal C-locale env
+rather than potential API/SSH secrets. This is a small
+correctness/security repair of the existing helper -- NOT a
+performance fix, and NOT permission to change FD handling,
+queries, deadlines, or caps. Root retains previous census
+authorship and will implement pure mock canary regressions and
+commit; Muse is integration owner. No other paths reserved, no
+shared edits by Root; no built bindings changed and no
+retroactive X/B mutation. Frozen acceptance: env LC_ALL=C only,
+fixed absolute ps, no PATH lookup, no auth vars; failing-first
+mock test plus adjacent positive and bad-query / failure-lifecycle
+controls as needed. Existing Popen/cleanup semantics unchanged
+except the explicit env. No heavy, trace, retry, cap change, or
+SSH by Muse or children. Do not dispatch duplicate Root/SDK
+workers; both SDK authors idle after research.
+
 Divide-literal batch integrated source-only (Haskell/route/FIRST/
 native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
 1147L) + `c7820f556` (Double, 5 NEW files/1074L) cherry-picked
