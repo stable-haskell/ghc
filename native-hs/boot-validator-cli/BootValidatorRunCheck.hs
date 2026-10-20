@@ -30,10 +30,14 @@ import BootValidatorRun
 import BootValidatorSnapshot
   ( SnapshotRefusal (..)
   , cleanupSnapshots
+  , exclusiveWriteBytes
+  , lockStageForChild
+  , readBounded
+  , restoreStageWritable
   , snapshotDocuments
   )
 import Capture (CaptureFailure (..), DrainOutcome (..))
-import Control.Exception (catch)
+import Control.Exception (bracket, catch)
 import Data.Word (Word8)
 import System.Directory
   ( createDirectoryIfMissing
@@ -45,7 +49,15 @@ import System.Directory
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
-import System.Posix.Files (createSymbolicLink, setFileMode)
+import System.Posix.Files (createSymbolicLink, fileMode, getFileStatus, setFileMode)
+import System.Posix.Resource
+  ( Resource (..)
+  , ResourceLimit (..)
+  , ResourceLimits (..)
+  , getResourceLimit
+  , setResourceLimit
+  )
+import System.Posix.Signals (Handler (..), installHandler, sigXFSZ)
 
 check :: String -> Bool -> IO Bool
 check label ok = do
@@ -180,6 +192,12 @@ main = do
     , freshStage base "existing" >>= checkSnapshotExistingDest
     , freshStage base "symlink-dest" >>= checkSnapshotSymlinkDest
     , freshStage base "nonempty" >>= checkSnapshotNonEmptyStage
+    , checkSnapshotSymlinkStage base
+    , freshStage base "writer-fresh" >>= checkWriterFresh
+    , freshStage base "writer-existing" >>= checkWriterExisting
+    , freshStage base "writer-symlink" >>= checkWriterSymlink
+    , freshStage base "lock" >>= checkStageLockDeniesWrites
+    , freshStage base "midwrite" >>= checkMidWriteFailureCleansUp
     ]
   removeDirectoryRecursive base `catchIO` return ()
   if and (results ++ ioResults) then return () else exitFailure
@@ -286,3 +304,125 @@ checkSnapshotNonEmptyStage stage = do
   case staged of
     Left (SnapshotRefusal _) -> check "non-empty stage refuses" True
     Right _ -> check "non-empty stage refuses" False
+
+-- | A symlink STAGE refuses: the supplied path is lstatted before any
+-- canonicalization, so resolving it to its target is not an option.
+checkSnapshotSymlinkStage :: FilePath -> IO Bool
+checkSnapshotSymlinkStage base = do
+  real <- freshStage base "symlink-stage-real"
+  let source = base </> "symlink-stage-source.json"
+      link = base </> "symlink-stage-link"
+  writeFile source "{}\n"
+  removeFile link `catchIO` return ()
+  createSymbolicLink real link
+  staged <- snapshotDocuments link [(source, testDigest)]
+  removeFile link `catchIO` return ()
+  case staged of
+    Left (SnapshotRefusal _) -> check "symlink stage refuses before canonicalization" True
+    Right _ -> check "symlink stage refuses before canonicalization" False
+
+-- | Direct exclusive-writer seam: a fresh destination round-trips
+-- byte-identical at mode 0400.
+checkWriterFresh :: FilePath -> IO Bool
+checkWriterFresh stage = do
+  let dest = stage </> "fresh.jstg"
+      bytes = [0, 1, 200, 255]
+  written <- exclusiveWriteBytes dest bytes (return ())
+  case written of
+    Left reason -> check ("exclusive writer round-trips fresh file: " ++ reason) False
+    Right () -> do
+      st <- getFileStatus dest
+      content <- readBounded dest
+      check "exclusive writer round-trips fresh file" $
+        content == Right bytes && fileMode st == 0o400
+
+-- | Direct exclusive-writer seam: a pre-existing file refuses and stays
+-- byte-identical (never followed or truncated).
+checkWriterExisting :: FilePath -> IO Bool
+checkWriterExisting stage = do
+  let dest = stage </> "existing.jstg"
+  writeFile dest "STALE-MARKER"
+  written <- exclusiveWriteBytes dest [1, 2, 3] (return ())
+  intact <- readFile dest
+  let kept = intact == "STALE-MARKER"
+  case written of
+    Left _ -> check "exclusive writer refuses existing file" kept
+    Right _ -> check "exclusive writer refuses existing file" False
+
+-- | Direct exclusive-writer seam: a pre-existing symlink refuses.
+checkWriterSymlink :: FilePath -> IO Bool
+checkWriterSymlink stage = do
+  let target = stage </> ".." </> "writer-symlink-target.json"
+      dest = stage </> "link.jstg"
+  writeFile target "TARGET"
+  removeFile dest `catchIO` return ()
+  createSymbolicLink target dest
+  written <- exclusiveWriteBytes dest [1, 2, 3] (return ())
+  case written of
+    Left _ -> check "exclusive writer refuses symlink" True
+    Right _ -> check "exclusive writer refuses symlink" False
+
+-- | Locked stage denies same-uid non-root writes while the snapshot
+-- stays byte-identical; restore reopens cleanup. This leg assumes a
+-- non-root runner -- the same assumption the mechanism itself makes.
+checkStageLockDeniesWrites :: FilePath -> IO Bool
+checkStageLockDeniesWrites stage = do
+  let source = stage </> ".." </> "lock-source.json"
+  writeFile source "{}\n"
+  staged <- snapshotDocuments stage [(source, testDigest)]
+  case staged of
+    Left (SnapshotRefusal reason) -> check ("lock setup stages: " ++ reason) False
+    Right [(_, snap, _)] -> do
+      lockResult <- lockStageForChild stage
+      case lockResult of
+        Left (SnapshotRefusal reason) -> check ("lock engages: " ++ reason) False
+        Right () -> do
+          writeRefused <- refused (writeFile snap "MUTATE")
+          createRefused <- refused (writeFile (stage </> "child-new.jstg") "NEW")
+          content <- readFile snap
+          expected <- readFile source
+          restoreResult <- restoreStageWritable stage
+          let same = content == expected
+          if same
+            then do
+              cleanupSnapshots [snap]
+              check "locked stage denies writes, snapshot identical" $
+                writeRefused && createRefused && restoreResult == Right ()
+            else check "locked stage denies writes, snapshot identical" False
+    Right _ -> check "lock setup stages" False
+  where
+    refused action = (action >> return False) `catch` handleRefused
+    handleRefused :: IOError -> IO Bool
+    handleRefused _ = return True
+
+-- | Forced failure AFTER the exclusive create: with a tiny file-size
+-- limit the destination is created, then the write fails. The
+-- registered path must still be removed -- this discriminates the
+-- create-tracked cleanup, not the complete-snapshot path.
+checkMidWriteFailureCleansUp :: FilePath -> IO Bool
+checkMidWriteFailureCleansUp stage = do
+  let source = stage </> ".." </> "midwrite-source.json"
+      dest = stage </> "doc-0-0123456789abcdef.jstg"
+  writeFile source (replicate 4096 'x' ++ "\n")
+  staged <- withTinyFileLimit (snapshotDocuments stage [(source, testDigest)])
+  case staged of
+    Left (SnapshotRefusal _) -> do
+      gone <- not <$> doesFileExist dest
+      check "mid-write failure leaves no snapshot" gone
+    Right _ -> check "mid-write failure leaves no snapshot" False
+
+-- | Run an action with a 512-byte file-size limit (SIGXFSZ ignored):
+-- regular-file writes past the limit fail instead of growing the
+-- file. Limits and signal disposition are restored afterwards.
+withTinyFileLimit :: IO a -> IO a
+withTinyFileLimit = bracket acquire release . const
+  where
+    acquire = do
+      oldHandler <- installHandler sigXFSZ Ignore Nothing
+      oldLimits <- getResourceLimit ResourceFileSize
+      setResourceLimit ResourceFileSize (ResourceLimits (ResourceLimit 512) (hardLimit oldLimits))
+      return (oldHandler, oldLimits)
+    release (oldHandler, oldLimits) = do
+      setResourceLimit ResourceFileSize oldLimits
+      _ <- installHandler sigXFSZ oldHandler Nothing
+      return ()

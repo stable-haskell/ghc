@@ -16,14 +16,24 @@
 -- bound by path (installed resource-relative libexec/ghc-jvm/jvm/*.jar,
 -- never historical tmp), the supervisor binary, a same-envelope-or-tighter
 -- Java deadline below the supervisor timeout, bounded capture caps, an
--- owned empty staging directory for snapshots, the ordered document list
--- with expected SHA-256 hex, and a digest provider over snapshot paths.
--- The tool reads exactly the private snapshot paths; snapshots are
+-- owned empty 0700 staging directory for snapshots, the ordered document
+-- list with expected SHA-256 hex, and a digest provider over snapshot
+-- paths. The tool reads exactly the private snapshot paths; snapshots are
 -- content-verified copies (never symlinks), digested before the run
 -- against the index expectation and re-digested after EVERY completed
 -- invocation, then removed. No receipt is minted, migrated or spoofed.
 -- The executor inherits nothing sensitive: the tool runs under
 -- /usr/bin/env -i with an explicit LC_ALL=C and caller PATH only.
+--
+-- Source status only: no production caller is wired, so this module
+-- claims nothing about production connection. The child write-denial
+-- is structural, not asserted: the stage is locked to 0500 for the
+-- duration of every invocation (0400 snapshots inside, same-uid
+-- non-root tool), and restored for cleanup. Pre/post digests are
+-- tamper-evidence over that mechanism, not an immutability proof on
+-- their own; the full child-write control (attempted writes verified
+-- refused, snapshots byte-identical after) is owed to the bounded
+-- caller integration.
 --
 -- Closure needs base + directory + filepath + unix (same consumer set
 -- as native-jar-check-build); this module is NOT in the base-only
@@ -43,7 +53,7 @@ module BootValidatorRun
 
 import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), aggregateResults, deadlineFits, firstRefusalRow, parseResultLine, parseVersionLine)
 import BootValidatorLaunch (LaunchSpec (..), buildLaunchArgv, buildVersionArgv, validateLaunchSpec)
-import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, snapshotDocuments)
+import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, lockStageForChild, restoreStageWritable, snapshotDocuments)
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally)
 import Data.Char (chr)
@@ -106,7 +116,12 @@ runBootValidation input =
           case snapped of
             Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
             Right snaps ->
-              runSnapped input snaps `finally` cleanupSnapshots (map stagedSnap snaps)
+              (do locked <- lockStageForChild (riStageDir input)
+                  case locked of
+                    Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
+                    Right () -> runSnapped input snaps)
+              `finally` (do _ <- restoreStageWritable (riStageDir input)
+                            cleanupSnapshots (map stagedSnap snaps))
 
 stagedSnap :: StagedDoc -> FilePath
 stagedSnap (_, snap, _) = snap

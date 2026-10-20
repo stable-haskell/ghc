@@ -41,9 +41,13 @@ module BootValidatorSnapshot
   , SnapshotRefusal (..)
   , snapshotDocuments
   , cleanupSnapshots
+  , exclusiveWriteBytes
+  , lockStageForChild
+  , readBounded
+  , restoreStageWritable
   ) where
 
-import Control.Exception (IOException, bracketOnError, catch, onException)
+import Control.Exception (IOException, catch, mask, onError, onException)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, modifyIORef', readIORef)
 import Data.Word (Word8)
@@ -60,6 +64,7 @@ import System.Posix.Files
   , isDirectory
   , isRegularFile
   , isSymbolicLink
+  , setFileMode
   )
 import System.Posix.IO
   ( OpenFileFlags (..)
@@ -121,14 +126,22 @@ cleanupSnapshots paths = mapM_ remove paths
 -- component survives into what the tool receives).
 verifyStage :: FilePath -> IO (Either SnapshotRefusal FilePath)
 verifyStage stageDir = (do
-  cstage <- canonicalizePath stageDir
-  st <- getSymbolicLinkStatus cstage
-  owner <- getEffectiveUserID
-  entries <- listDirectory cstage
-  let modeBits = fromIntegral (fileMode st) :: Int
-  return (if isSymbolicLink st
-    then Left (SnapshotRefusal ("staging path is a symlink, refused: " ++ stageDir))
-    else if not (isDirectory st)
+  supplied <- getSymbolicLinkStatus stageDir
+  if isSymbolicLink supplied
+    then return (Left (SnapshotRefusal ("staging path is a symlink, refused: " ++ stageDir)))
+    else do
+      cstage <- canonicalizePath stageDir
+      st <- getSymbolicLinkStatus cstage
+      owner <- getEffectiveUserID
+      entries <- listDirectory cstage
+      let modeBits = fromIntegral (fileMode st) :: Int
+      checkRest cstage st owner entries modeBits) `catch` ioRefusal
+  where
+    ioRefusal err = return (Left (SnapshotRefusal ("staging verification IO failed: " ++ take 256 (show (err :: IOException)))))
+    checkRest cstage st owner entries modeBits =
+      return (if isSymbolicLink st
+        then Left (SnapshotRefusal ("staging path resolved to a symlink, refused: " ++ stageDir))
+        else if not (isDirectory st)
       then Left (SnapshotRefusal ("staging path is not a directory: " ++ stageDir))
       else if fileOwner st /= owner
         then Left (SnapshotRefusal ("staging directory is not owned by the effective uid: " ++ stageDir))
@@ -136,9 +149,7 @@ verifyStage stageDir = (do
           then Left (SnapshotRefusal ("staging directory grants group/other access, refused: " ++ stageDir))
           else if not (null entries)
             then Left (SnapshotRefusal ("staging directory is not empty, refused: " ++ stageDir))
-            else Right cstage)) `catch` ioRefusal
-  where
-    ioRefusal err = return (Left (SnapshotRefusal ("staging verification IO failed: " ++ take 256 (show (err :: IOException)))))
+            else Right cstage)
 
 stageOne :: (FilePath -> IO ()) -> FilePath -> Int -> FilePath -> String -> IO (Either SnapshotRefusal (FilePath, FilePath, String))
 stageOne note cstage index caller expected = do
@@ -157,11 +168,10 @@ stageOne note cstage index caller expected = do
               Left reason -> return (Left (SnapshotRefusal (reason ++ ": " ++ caller)))
               Right content -> do
                 let snap = cstage </> name
-                written <- exclusiveWriteBytes snap content
+                written <- exclusiveWriteBytes snap content (note snap)
                 case written of
                   Left reason -> return (Left (SnapshotRefusal (reason ++ ": " ++ caller)))
                   Right () -> do
-                    note snap
                     reread <- readBounded snap
                     case reread of
                       Right again | again == content -> return (Right (caller, snap, expected))
@@ -205,9 +215,19 @@ readBounded path =
 -- refuses instead of being followed or truncated, and no locale
 -- decoding touches either side. The re-read in 'stageOne' still
 -- verifies the copy.
-exclusiveWriteBytes :: FilePath -> [Word8] -> IO (Either String ())
-exclusiveWriteBytes path bytes =
-  (bracketOnError acquire hClose writeAll >> return (Right ())) `catch` ioLeft
+--
+-- 'onCreate' runs masked immediately after the exclusive create
+-- succeeds and before any byte is written: the caller registers the
+-- new path there, so a write/close failure -- or an asynchronous
+-- exception mid-write -- can never leave an untracked file behind.
+-- The handle closes exactly once on every path.
+exclusiveWriteBytes :: FilePath -> [Word8] -> IO () -> IO (Either String ())
+exclusiveWriteBytes path bytes onCreate =
+  (mask $ \restore -> do
+     h <- acquire
+     onCreate `onError` hClose h
+     restore (writeAll h) `onError` hClose h
+     return (Right ())) `catch` ioLeft
   where
     ioLeft err = return (Left ("exclusive staging write failed: " ++ take 256 (show (err :: IOException))))
     acquire = openFd path WriteOnly (Just 0o400) (defaultFileFlags { exclusive = True }) >>= fdToHandle
@@ -217,3 +237,22 @@ exclusiveWriteBytes path bytes =
     putChunk :: Handle -> [Word8] -> IO ()
     putChunk _ [] = return ()
     putChunk h chunk = withArrayLen chunk (\n buf -> hPutBuf h buf n)
+
+-- | Deny owner write on the stage directory for the duration of tool
+-- invocations. With 0400 snapshots inside, a same-uid non-root child
+-- can then neither rewrite a snapshot (mode refuses) nor
+-- unlink/replace one (that needs directory write). Call
+-- 'restoreStageWritable' before cleanup removes the copies.
+lockStageForChild :: FilePath -> IO (Either SnapshotRefusal ())
+lockStageForChild stageDir =
+  (setFileMode stageDir 0o500 >> return (Right ())) `catch` ioRefusal
+  where
+    ioRefusal err = return (Left (SnapshotRefusal ("stage lock IO failed: " ++ take 256 (show (err :: IOException)))))
+
+-- | Restore owner write on the stage directory after invocations so
+-- cleanup can remove the copies.
+restoreStageWritable :: FilePath -> IO (Either SnapshotRefusal ())
+restoreStageWritable stageDir =
+  (setFileMode stageDir 0o700 >> return (Right ())) `catch` ioRefusal
+  where
+    ioRefusal err = return (Left (SnapshotRefusal ("stage restore IO failed: " ++ take 256 (show (err :: IOException)))))
