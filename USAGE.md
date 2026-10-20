@@ -970,6 +970,39 @@ same existing controller setup. Fresh capture, native observations,
 and the JAR launches are pending; the CURRENT roster records the
 demonstrated scope.
 
+The Float multiply-literal slice covers direct `timesFloat#` with
+one `Float#` formal and one canonical 8-hex raw-bit literal in
+either operand position (bits decoded as exact signed `Int32`,
+never through decimal or host FP; the two-formal v1.x multiply lane
+refuses literals, so no double-admit). Its focused build targets
+are `native-float-mul-literal-check-build` plus the
+lane/classifier control
+`native-float-mul-literal-route-check-build`; its first-runnable
+acceptance target is `native-float-mul-literal-pipeline-check`
+(the `test_native_first_two_literal_workers` selector), under the
+same existing controller setup. Both compilers run through the
+caller-bound compiler profile before any child (see the
+`_compiler_profile` no-child control). Fresh capture, native
+observations, and the JAR launches are pending; the CURRENT roster
+records the demonstrated scope.
+
+The Double multiply-literal slice covers direct `*##` with one
+`Double#` formal and one canonical 16-hex raw-bit literal in
+either operand position (bits decoded as exact signed `Int64`,
+raw 64-bit result with no Float-style mask, never through decimal
+or host FP; `timesDouble#` is a phantom name and is explicitly
+refused; the two-formal v1.x multiply lane refuses literals, so no
+double-admit). Its focused build targets are
+`native-double-mul-literal-check-build` plus the lane/classifier
+control `native-double-mul-literal-route-check-build`; its
+first-runnable acceptance target is
+`native-double-mul-literal-pipeline-check` (the
+`test_native_first_two_literal_workers` selector), under the same
+existing controller setup, likewise compiler-profile-bound before
+any child. Fresh capture, native observations, and the JAR
+launches are pending; the CURRENT roster records the demonstrated
+scope.
+
 The boot-validation slice natively re-checks every installed boot
 index document through the existing FullValidation pipeline with
 deterministic first failure (bounded reads, typed path/stage

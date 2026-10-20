@@ -3738,8 +3738,9 @@ Current `0f64`/P/b226 snapshot untouched.
   `tests/e2e/test_native_float_mul_literal_pipeline.py`.
   API: `projectFloatMulLiteralPlan :: WantedWorker -> MethodSpec
   -> String -> String -> JVal -> Either String Plan`.
-- Chr author (retained native_clz16_source): `timesDouble#` with ONE
-  canonical 16-hex raw-bits literal, either operand position.
+- Chr author (retained native_clz16_source): `*##` with ONE
+  canonical 16-hex raw-bits literal, either operand position
+  (`timesDouble#` is a phantom name and is explicitly refused).
   Allowlist ONLY: NEW
   `native-hs/plan-double-mul-literal/{DoubleMulLiteral.hs,
   DoubleMulLiteralCheck.hs, DoubleMulLiteralRouteCheck.hs,
@@ -3759,5 +3760,43 @@ their literal refusals stay byte for byte. Shared `PlanRoute`/Make/
 USAGE/PlanModel/Java/ADRs/goals/manifests/oracles stay with Muse
 integration; writers source-only, no shared edits; authors retained
 through fixes via Root. Falsifiable next result per family: 5 NEW
+files, projector + route + E2E pure controls passing, 3 new Make
+targets resolving in dry-run, Haskell/FIRST/native/JAR UNRUN.
+
+INTEGRATED (author-preserving cherry-picks, all 7 commits): Float
+`31efee20` (5 NEW) + boundary `86fbb826` + context `2f70c62a`
+(same 3 E2E files: FloatMul plus corrective to both AddE2E
+adapters, all through the caller-bound compiler profile before any
+child); Double `44e86a07` (5 NEW) + `2a776235` + `ba728159` +
+`2fd01160` (NEW DoubleMul E2E only). Correct pinned Double primop
+is `*##` (my earlier `timesDouble#` label was wrong; the product
+author caught it and the delivered checks refuse the phantom by
+name). Wiring: `FloatMulLiteral` + `DoubleMulLiteral` append-only
+in `PlanRoute.laneOutcomes`; `-i` dirs across the 44 full route
+closures; 4 check/route + 2 pipeline targets; USAGE paragraphs.
+UNRUN: Float projector (30) + route (7) + E2E (5 pure + 1
+pipeline); Double projector (33) + route (8) + E2E (6 pure + 1
+pipeline); Haskell/FIRST/native/JAR pending. Legacy v1.x multiply
+projectors/refusals byte-identical.
+
+## Reserved: Float/Double divide-literal families (one slice per retained author)
+
+Next ready disjoint pair IF Root dispatches (Muse spawns nothing;
+no busywork if qualification/resource wait is the binding
+constraint): `divideFloat#` with ONE canonical 8-hex raw-bits
+literal and `/##` with ONE canonical 16-hex raw-bits literal,
+either operand position, using existing v1.10 `OFDiv`/`ODDiv`
+(`PlanVerify.java` names `fdiv`/`ddiv`; existing
+`plan-fp-divide` lane with `projectFloatDivPlan`/
+`projectDoubleDivPlan`). Same envelope: unary rep formal, raw-bits
+decoding (signed 32/64), no decimal/host FP, legacy v1.x
+two-formal divide projectors and their literal refusals unchanged,
+no new op/gate/ABI; zero-division, infinities, NaN, signed zero,
+underflow, and ties stay native-FIRST differential matter with an
+independent proper rational round32 oracle (no blind host
+`Fraction`/`Double` round trip). Allowlist ONLY per family: NEW
+`native-hs/plan-{float,double}-div-literal/{DivLiteral sources,
+checks, fixtures}` + 1 E2E file; shared `PlanRoute`/Make/USAGE
+stay with Muse integration. Falsifiable result per family: 5 NEW
 files, projector + route + E2E pure controls passing, 3 new Make
 targets resolving in dry-run, Haskell/FIRST/native/JAR UNRUN.
