@@ -61,7 +61,7 @@ arguments = srToolArgs . plFrontend . pipeline
 
 expectedArgs :: String -> [String] -> [String]
 expectedArgs level flags = ["--jstg-out", "/owned/jstg", level] ++ flags
-  ++ ["-no-link", "-no-user-package-db", "-outputdir", "/owned/ghc", "-i/owned/source", source]
+  ++ ["-no-link", "-no-user-package-db", "-package-env", "-", "-outputdir", "/owned/ghc", "-i/owned/source", source]
 
 parserControls :: IO [Control]
 parserControls = do

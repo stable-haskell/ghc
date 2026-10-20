@@ -58,7 +58,7 @@ checks =
   ,("pair flag never forwarded",not (any (isInfixOf "native-plan-pair") (srToolArgs (frontend configured))))
   ,("exact actual frontend recipe",srToolArgs (frontend configured) ==
       ["--jstg-out","/owned/jstg","-O2","-dstg-lint","-dcore-lint","-dstg-lint","-dcmm-lint",
-       "-no-link","-no-user-package-db","-outputdir","/owned/ghc","-i/owned/source",source])
+       "-no-link","-no-user-package-db","-package-env","-","-outputdir","/owned/ghc","-i/owned/source",source])
   ,("frontend tool binding",srTool (frontend before) == "/owned/install/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend")
   ,("supervisor binding",srSupervisor (frontend before) == "/bound/supervisor")
   ,("usage is explicit and default off","[--native-plan-pair]" `isInfixOf` Cli.usage "native-cli"

@@ -80,16 +80,20 @@ arguments = srToolArgs . plFrontend . pipeline
 
 expectedArgs :: String -> [String] -> [String]
 expectedArgs opt flags = ["--jstg-out", "/owned/jstg", opt] ++ flags
-  ++ ["-no-link", "-no-user-package-db", "-outputdir", "/owned/ghc", "-i/owned/source", source]
+  ++ ["-no-link", "-no-user-package-db", "-package-env", "-", "-outputdir", "/owned/ghc", "-i/owned/source", source]
 
--- | Package-stack hermeticity: exactly one user-DB ignore flag, and no
--- other package-db/env/path flag can reach the frontend through this
+-- | Package-stack hermeticity: the exact fixed pair appears once, and
+-- no other package-db/env/path flag can reach the frontend through this
 -- builder (the CLI takes no package passthrough).
 packageStackGuard :: [String] -> Bool
 packageStackGuard args =
   length (filter (== "-no-user-package-db") args) == 1
-  && not (any (\a -> a /= "-no-user-package-db"
-    && ("package-db" `isInfixOf` a || "package-env" `isInfixOf` a || "package-path" `isInfixOf` a)) args)
+  && length (filter (== "-package-env") args) == 1
+  && length (filter (== ("-package-env", "-")) (zip args (drop 1 args))) == 1
+  && not (any isForeignPackageFlag args)
+  where
+    isForeignPackageFlag a = a /= "-no-user-package-db" && a /= "-package-env" && a /= "-"
+      && ("package-db" `isInfixOf` a || "package-env" `isInfixOf` a || "package-path" `isInfixOf` a)
 
 parserControls :: IO [Control]
 parserControls = do
@@ -162,6 +166,10 @@ argvControls = do
     , ("user-package-db-ignored-default", packageStackGuard (arguments defaults))
     , ("user-package-db-ignored-repeats", packageStackGuard (arguments repeated))
     , ("user-package-db-ignored-configured", packageStackGuard (arguments configured))
+    , ("package-env-pair-required", not (packageStackGuard ["-no-link", "-no-user-package-db", "-outputdir", "/o", "-i/s", "S.hs"]))
+    , ("foreign-package-db-refused", not (packageStackGuard (expectedArgs "-O1" [] ++ ["-package-db", "/x"])))
+    , ("foreign-package-env-value-refused", not (packageStackGuard (expectedArgs "-O1" [] ++ ["-package-env", "/other.env"])))
+    , ("attached-package-env-refused", not (packageStackGuard ["-no-link", "-no-user-package-db", "-package-env=-", "-outputdir", "/o", "-i/s", "S.hs"]))
     ] ++ orderedControls
 
 main :: IO ()

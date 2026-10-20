@@ -1750,11 +1750,13 @@ pipelineRequest req layout jstgDir ghcDir jstgFile =
           ([ "--jstg-out", jstgDir, jrOpt req ]
           ++ map frontendCheckFlag (jrFrontendChecks req)
           ++ [ "-no-link"
-          -- Ignore the ambient user package DB (~/.ghc): inside the stage
-          -- sandbox that read is EPERM and fails the frontend. Pinned GHC
-          -- 9.14.1 guide: -no-user-package-db prevents loading the user's
-          -- local package DB; the global/system DBs stay available.
+          -- Ignore ambient package state: -no-user-package-db skips the
+          -- user DB (sandbox EPERM on ~/.ghc reads), and -package-env -
+          -- disables env-file/default/local searches that parseDynamicFlags
+          -- would otherwise probe via interpretPackageEnv (pinned GHC.hs).
+          -- The global/system DBs stay available.
           , "-no-user-package-db"
+          , "-package-env", "-"
           , "-outputdir", ghcDir
           , "-i" ++ takeDirectory (jrSource req)
           , jrSource req
