@@ -234,10 +234,10 @@ main = do
     , check "adapter bound refuses past the cap" $
         isLeft (supervisorAdapterSecs 3600)
     , check "post evidence preserves refusal when intact" $
-        applyPostEvidence (Right ()) (Left (RunExecutor "boom")) == Left (RunExecutor "boom")
+        applyPostEvidence (Right ()) (Left (RunExecutor "boom")) == (Left (RunExecutor "boom") :: Either RunRefusal ())
     , check "post evidence dominates refusal on break" $
         applyPostEvidence (Left (RunDigest "/s" "mutated")) (Left (RunExecutor "boom"))
-          == Left (RunDigest "/s" "mutated")
+          == (Left (RunDigest "/s" "mutated") :: Either RunRefusal ())
     , check "post evidence blocks false success on break" $
         applyPostEvidence (Left (RunDigest "/s" "mutated")) (Right ()) /= Right ()
     , check "post evidence passes success through" $
