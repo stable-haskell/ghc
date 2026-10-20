@@ -634,3 +634,36 @@ unchanged pure17/IO21 are NOT rerun (no affected helper
 changed; old archived receipts stay immutable). Native
 critical path stays primary; no profile/service/runtime
 expansion; no S0 completion claim.
+
+## S0 first native run + release-contract correction (Muse integrator, 2026-10-20; SOURCE RECORD ONLY, UNRUN after fix, no push)
+
+First run (Root27149 EXIT1, CLOSED/FREE; raw preserved at
+`/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-s0-profile-oracle-first-20261020-zoo_n4i0`,
+`batch-outcome.json` sha256 `d3ca0d44aae5bead…`):
+`s0-profile` component PASS, exit 0, wall 3.43s. Native
+component exit 2 (make-level): C11 strict + pinned-GHC
+build PASS, 16 FFI rows with exactly the predicted 2
+failures — `FAIL wrong-realm release refused` and
+`FAIL double release is stale` — 14 PASS otherwise,
+stdout sha256 `bbdc30a6a361f7d1…`, stderr
+`20ce4646216ed3f8…` (empty), wall 6.03s. The KNOWN
+reference-model defect above is now observed (not
+hand-transcribed): probe expectations -2/-1 stood, model
+returned -6/-5. No JVM/service/profile claim; first
+failure retained, never replayed for this scope.
+
+Separate contract correction intaken (`20db27cc0`, in-tree
+`636a066ac`, Moritz author, byte-identical .c/.h):
+`s0_release_v1` realm-mismatch and stale branches now
+return distinct `S0_RELEASE_REALM_MISMATCH_CLOSED` (-2)
+and `S0_RELEASE_STALE_UNKNOWN` (-1); writeback -6/-5,
+order/state/tokens/payload/bounds/BUSY unchanged; Goal31
+contract lines and probe expectations unchanged. The
+separate-review condition is satisfied; this correction
+is SOURCE ONLY and UNRUN — it qualifies only on a fresh
+rebuild + rerun (Root-owned), not by this intake.
+
+Owed next (Root-owned): rerun
+`native-s0-oracle-probe-check` against the corrected
+model; pinned-GHC O0/O1/O2 export-shape proof; broader
+S0 deps unchanged. No S0 completion claim.
