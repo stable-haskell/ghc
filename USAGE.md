@@ -916,6 +916,14 @@ controller setup. Fresh capture, native observations, and the JAR
 launches are pending; the CURRENT roster records the demonstrated
 scope.
 
+The boot-validation slice natively re-checks every installed boot
+index document through the existing FullValidation pipeline with
+deterministic first failure (bounded reads, typed path/stage
+refusals; historical receipts never count as passes). Its focused
+build target is `native-boot-validation-check-build`. Genuine
+all-documents-Pass traversal is Root-qualification exercised with
+retained schema and index documents. GHC execution UNRUN.
+
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter
