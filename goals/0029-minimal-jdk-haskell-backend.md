@@ -3134,11 +3134,11 @@ ONE concise corrected-SOURCE revision follows actual70377 (first current CLI bui
 ONE explicit manual-INFRA goal revision follows actual47997 (all 3 strict builds NOW PASS — Run carried, Sandbox 1.925s, Policy 2.472s; checks blocked by setup, not product: reused Run binary sat OUTSIDE the current profile's permitted build root, sandbox-exec EPERM before Haskell start; Policy/Sandbox checks not reached): explicit manual INFRA 2 -> 3 (MAX, no further infra retry), cumulative RESERVED 1440 -> 1620 (old 1440 fully charged, CLOSED, no credit); ONE fresh 180 = 90 work + 90 cleanup. Same EXACT 23-source closure at `725e25b75`, TESTS-ONLY: copy all 3 exact passed binaries hash-verified into the fresh owned build root (Run `ebef2fc5…f3e7`, Sandbox `a6c7ae1a…0d9af`, Policy `1dc95ed5…45398`), execute 3 checks (64 + 11 + 6) through the same unchanged rebased profile; ZERO compilers/Java/new code, no permission widening, no rebuild, no oracle change. CPU60 / tree 4GiB / 24 proc / 4 cores / 32MiB ALL OLD+NEW / no-out 120 / query 5+1 / one heavy / unknown-STOP unchanged; not_before binds actual FREE 07:35:05.496394Z (terminal `4ee3e23d…` verified) + fresh dynamic admission. This explicitly changes the retry cap per RESOURCE-BUDGETS 3 BEFORE the run; all previous denials remain. No further automatic retry. No new packet/framework per BUILD. Old 90b85 explicit operator-PENDING distinct, not reused approval.
 ONE concise corrected-SOURCE reservation follows actual71839 (Run 64/64 PASS at `725e`/`ebef` binding, kept as OLD binding; Sandbox 10 PASS + 1 REAL FAIL on existing "noncanonical profile rejected" — `normalise` retains parent components so `/tmp/validator/../profile.sb` passed the lexical gate; Policy UNRUN on stop-first-failure): cumulative RESERVED 1620 -> 1800 (old 1620 fully charged, CLOSED, no credit); ONE fresh 180 = 90 work + 90 cleanup, zero additional INFRA. Exact 23-source closure at `725e25b75` plus ONLY the `canonicalAbsolute` parent-component refusal below and 3 focused legs (`.` refusal, repeated-separator refusal, `..`-substring sibling positive). Product `canonicalAbsolute` now rejects any `..` component via `splitDirectories`, keeping existing normalise/isAbsolute/NUL/caps and exact argv; lexical only — no OS-realpath ownership claim, caller keeps resolved-bound-policy responsibility. Next builds ALL 3 strict HOST targets (all import Sandbox) and runs 64 + new Sandbox 14 + Policy 6; no cargo-cult broadsuite, affected-dependency rerun only. No Java rerun (actual 3 PASS carried; Java source/policy bytes unchanged, test bindings distinguish the new helper). CPU60 / tree 4GiB / 24 proc / 4 cores / 32MiB ALL OLD+NEW / no-out 120 / query 5+1 / one heavy / unknown-STOP unchanged; not_before binds ACTUAL CLEAN/FREE 07:38:20.089448Z (terminal `b6f8af90…` verified) + fresh dynamic admission. Manual INFRA 3 spent, no additional. No 207/SourceToJar/CLI/JAR/new framework/operator packet. Old 90b85 explicit operator-PENDING distinct.
 
-## CANDIDATE (NOT ACTIVE): automatic boot-Java profile plumbing (Muse, 2026-10-20; CORRECTED 2026-10-21 after Root RO review; SOURCE ONLY, UNRUN, no push)
+## CANDIDATE (NOT ACTIVE): automatic boot-Java profile plumbing (Muse, 2026-10-20; CORRECTED 2026-10-20 after Root RO review; SOURCE ONLY, UNRUN, no push)
 
 Smallest explicit installed-profile/interface choice for the
 compiler-owned slice (no new framework, no ceremony). CORRECTION
-2026-10-21: Root's bounded RO review of fe949 found a consequential
+2026-10-20: Root's bounded RO review of fe949 found a consequential
 error -- the fe949 activation bound absent flags to constants that
 are NOT installed-profile facts (`JavaBinding` records executable
 choice only), and the positive unit/config checks prove parsing, not
@@ -3193,3 +3193,53 @@ branches hold owned execution slices with no new writes since Oct 17
 Root+Muse (2/6); one heavy HELD/FREE with no new cohort. Helper84
 (64+14+6) PASS and Java 3 PASS carried unchanged; old 90b85 operator
 approval stays PENDING distinct; old frozen-b8 acceptance stays 0/2.
+
+## Reserved: Char# unary chr# family, direct identity lane (SDK source slice)
+
+Routine existing-goal reservation (no new goal/approval/framework):
+direct unary `chr# :: Int# -> Char#` lowering via the existing typed
+whole-method IR, no new opcode/carrier/public ABI. Bounded READ-ONLY
+feasibility/ownership check by retained SDK numeric author
+(native_clz16_source) reports: no existing owner found, CharOrd
+explicitly excludes `chr#`, PlanRoute has no Chr lane (exact
+sources/restrictions return with the author). Reported pins: GHC
+PrimOps line 841, StgToCmm/Prim.hs 1162 `ChrOp` is `opNop` because the
+representations agree, and the existing JVM emitter matches identity
+-- recorded as reported, NOT independently verified here; the author
+bears the exact pin/emitter bindings. FIRST source-shape prerequisite
+is explicit: a fresh pinned FIRST capture must confirm the actual
+retained worker shape after GHC optimization before any compiled
+acceptance; no synthetic replacement. Host hold prevents that capture
+now, so source implementation plus focused check/fixture/E2E proceed
+honestly UNRUN.
+
+Owner on dispatch: SDK native_clz16_source (retained author; Root
+manages the direct SDK task and sends the structured
+allowlist/denylist). Writer owns ONLY NEW
+`native-hs/plan-char-chr/{CharChr.hs, CharChrCheck.hs,
+CharChrRouteCheck.hs, fixtures/chr/Main.hs}` plus
+`tests/e2e/test_native_char_chr_pipeline.py`. Parent/shared
+`PlanRoute`, `Make`, `USAGE`, Spec/Codegen/ABI/manifests,
+oracles/ADRs are unchanged by the writer; Muse integrates and wires
+after delivery, and Root binds the candidate source to this
+reservation commit.
+
+Frozen seam (stable interface): `projectChrPlan :: WantedWorker ->
+MethodSpec -> String -> String -> JVal -> Either String Plan`,
+mirroring the sibling unary lane contract (selected qualified
+identity, full operand identity, closed reentrant, source hash,
+canonical validation). Gate: direct exact identity body, exactly one
+`Int#` formal, expected word-rep result, no captures/non-tail/freerefs;
+existing opcode set and 64-limit only. Input-definedness and Char
+range claims must match the pins and the existing emitter exactly; no
+broad out-of-range compatibility claim.
+
+Source runnable milestone (qualification HELD): the same actual
+compiled Haskell `rawChr` identity/`ord` roundtrip case through fresh
+export, the installed native compiler and a copied JAR, with native
+differential -- owed to a resource-admitted window, not this slice.
+No new heavy/retry/smoke/GHC/Java/network here; current CLI 360 stays
+CLOSED with zero auto, recovery HOLD and the memory request stay
+pending, old 90b85 stays distinct pending. Status RESERVED, not
+dispatched; the sdkRO feasibility author is not an active writer
+until dispatch. No duplicates.
