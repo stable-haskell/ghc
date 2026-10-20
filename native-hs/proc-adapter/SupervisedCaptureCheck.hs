@@ -1,12 +1,19 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Narrow bounded checks for 'SupervisedCapture' (base + unix only).
 --
--- Three modes:
+-- Four modes:
 --
 -- * No arguments: refusal-path checks only. Every vector must spawn
 --   nothing (a bad supervisor path, bad caps, or a bad adapter
 --   bound refuses before any fork). Exit non-zero on any unexpected
 --   verdict.
+-- * @--diagnose-abandon TRACE_DIR@: one-shot abandon diagnostic,
+--   DEFAULT OFF. Runs the burst/abandon/repeat shape while writing
+--   bounded @abandon-parent.txt@ \/ @fixture-child.txt@ traces
+--   (monotonic timestamps, completion verdict, full repeat
+--   outcome) under the caller-owned TRACE_DIR. Prints an explicit
+--   DIAGNOSTIC summary; exit 0 reports completion only, never
+--   acceptance.
 -- * @--live-machinery@: pipe\/drain\/cancel machinery probes using
 --   ONLY the check binary itself as a self-child burst fixture
 --   (exact frozen argv, fixed literal line, no external tools).
@@ -46,13 +53,13 @@ import SupervisedCapture
   , runCaptured
   , runCapturedIn
   )
-import System.Environment (getArgs, getExecutablePath, lookupEnv)
+import System.Environment (getArgs, getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hPutStr, hPutStrLn, hSetBuffering, stderr, stdout)
 import System.IO.Error (isResourceVanishedError)
 import System.Posix.Directory (getWorkingDirectory, removeDirectory)
 import System.Posix.Files (setFileMode)
-import System.Posix.Signals (Handler (Ignore), installHandler, sigPIPE)
+import System.Posix.Signals (Handler (Ignore), getSignalMask, inSignalSet, installHandler, sigPIPE, sigTERM)
 import System.Posix.Temp (mkdtemp)
 
 -- | A well-formed request shape with a relative supervisor path: the
@@ -388,6 +395,94 @@ machineryChecks = do
       ]
   return (and results)
 
+-- | One-shot abandon diagnostic (DEFAULT OFF, selected ONLY by an
+-- explicit @--diagnose-abandon TRACE_DIR@ argv): runs the same
+-- burst/kill/repeat shape as 'burstAbandon' but records monotonic
+-- timestamps, the completion verdict, and the repeat run's full
+-- actual outcome into @abandon-parent.txt@ (<= 8 KiB) instead of
+-- asserting. The fixture child inherits ONLY 'diagTraceEnv'
+-- (set here, removed afterwards) and logs into
+-- @fixture-child.txt@ (a fixed handful of lines). Exit True
+-- reports trace completion with the original assertion stated
+-- explicitly -- never semantic acceptance; no existing assertion
+-- is changed. SIGTERM masking is observed read-only, never
+-- altered; no handler is installed as fake proof.
+diagnoseAbandon :: FilePath -> FilePath -> IO Bool
+diagnoseAbandon self traceDir = do
+  setEnv diagTraceEnv traceDir
+  (wrote, summary) <- diagnoseBody `finally` unsetEnv diagTraceEnv
+  putStrLn summary
+  return wrote
+  where
+    diagnoseBody :: IO (Bool, String)
+    diagnoseBody = do
+      workerStart <- getMonotonicTime
+      doneBox <- newEmptyMVar :: IO (MVar (Either SomeException CapturedOutcome))
+      tid <-
+        forkIO
+          ( try (runCaptured (burstRequest self) burstCaps)
+              >>= putMVar doneBox
+          )
+      killBegin <- getMonotonicTime
+      killThread tid
+      killEnd <- getMonotonicTime
+      mResult <- takeBounded doneBox (workerStart + 10)
+      boxEnd <- getMonotonicTime
+      repeatOutcome <- try (runCaptured (burstRequest self) burstCaps) :: IO (Either SomeException CapturedOutcome)
+      repeatEnd <- getMonotonicTime
+      let verdict = killedPropagated mResult
+          shaped = case repeatOutcome of
+            Right out -> isBurstShaped out
+            Left _ -> False
+          original = verdict && shaped
+          content =
+            take
+              8192
+              ( unlines
+                  [ "diagnostic=abandon"
+                  , "worker-start=" ++ show workerStart
+                  , "kill-begin=" ++ show killBegin
+                  , "kill-end=" ++ show killEnd
+                  , "box-take-end=" ++ show boxEnd
+                  , "box-result=" ++ take 4096 (show mResult)
+                  , "repeat-end=" ++ show repeatEnd
+                  , "repeat-actual=" ++ take 4096 (show repeatOutcome)
+                  , "original-assertion=" ++ show original
+                  ]
+              )
+      wr <- try (writeFile (traceDir ++ "/abandon-parent.txt") content) :: IO (Either IOError ())
+      case wr of
+        Right () -> return (True, "DIAGNOSTIC abandon trace-complete original-assertion=" ++ show original)
+        Left _ -> do
+          hPutStrLn stderr "diagnostic abandon: trace directory not writable"
+          return (False, "DIAGNOSTIC abandon trace-incomplete original-assertion=" ++ show original)
+
+    takeBounded :: MVar a -> Double -> IO (Maybe a)
+    takeBounded box deadline = do
+      mDone <- tryTakeMVar box
+      case mDone of
+        Just x -> return (Just x)
+        Nothing -> do
+          now <- getMonotonicTime
+          if now >= deadline
+            then return Nothing
+            else threadDelay 50000 >> takeBounded box deadline
+
+    killedPropagated :: Maybe (Either SomeException CapturedOutcome) -> Bool
+    killedPropagated (Just (Left e)) = isThreadKilled e
+    killedPropagated _ = False
+
+    isThreadKilled :: SomeException -> Bool
+    isThreadKilled e = case fromException e of
+      Just ThreadKilled -> True
+      _ -> False
+
+    isBurstShaped :: CapturedOutcome -> Bool
+    isBurstShaped out = case (coProc out, coStdout out) of
+      (ProcRefused _, Right drained) ->
+        doKept drained == take 64 (toBytes (concat (repeat fixtureLine)))
+      _ -> False
+
 -- ------------------------------------------------------------------
 -- Live supervisor probes (real C supervisor required).
 -- ------------------------------------------------------------------
@@ -661,6 +756,25 @@ cwdNoSearch sup = withScratchDir "nosearch" $ \dir -> do
       hPutStrLn stderr ("unexpected no-search outcome: " ++ show out)
       return False
 
+-- | Trace directory shared with a diagnostic parent through one
+-- explicit variable. The fixture never reads any other
+-- environment for this purpose; without the variable it stays
+-- silent and its control flow is unchanged.
+diagTraceEnv :: String
+diagTraceEnv = "CWD_DIAG_TRACE_DIR"
+
+-- | Best-effort child trace line. A bad trace directory must never
+-- change fixture control flow, so write failures are swallowed;
+-- the parent's own trace (and the captured files) shows what
+-- actually landed.
+childLog :: Maybe FilePath -> String -> IO ()
+childLog Nothing _ = return ()
+childLog (Just dir) line =
+  catch (appendFile (dir ++ "/fixture-child.txt") (line ++ "\n")) ignore
+  where
+    ignore :: SomeException -> IO ()
+    ignore _ = return ()
+
 -- | Self-child burst fixture: emits the fixed 'fixtureLine' in a
 -- paced loop so a burst run stays in flight long enough for a
 -- deterministic mid-run kill yet still hits the drain bound fast.
@@ -670,32 +784,50 @@ cwdNoSearch sup = withScratchDir "nosearch" $ \dir -> do
 -- (or its own 12s wall bound) instead of dying a natural death
 -- that would change the expected cancel verdict. Any other write
 -- failure fails closed. RTS signal behavior is otherwise
--- untouched: SIGTERM still kills.
+-- untouched: SIGTERM still kills. With 'diagTraceEnv' set (by the
+-- diagnostic selector only), the child also logs its start,
+-- read-only SIGTERM mask membership, EPIPE parking, and normal
+-- 12s end -- a fixed handful of lines, never per-iteration logs.
 fixtureBurst :: IO Bool
 fixtureBurst = do
   _ <- installHandler sigPIPE Ignore Nothing
   hSetBuffering stdout LineBuffering
+  mTrace <- lookupEnv diagTraceEnv
+  childLog mTrace "start"
+  case mTrace of
+    Just _ -> do
+      mask <- getSignalMask
+      childLog mTrace ("sigterm-blocked=" ++ show (sigTERM `inSignalSet` mask))
+    Nothing -> return ()
   start <- getMonotonicTime
-  emitUntil start
+  emitUntil mTrace start
   where
-    emitUntil :: Double -> IO Bool
-    emitUntil start = do
+    emitUntil :: Maybe FilePath -> Double -> IO Bool
+    emitUntil mTrace start = do
       now <- getMonotonicTime
       if now - start >= 12
-        then return True
+        then do
+          childLog mTrace "normal-12s-end"
+          return True
         else do
           wr <- try (hPutStr stdout fixtureLine) :: IO (Either IOError ())
           case wr of
-            Right () -> threadDelay 1000 >> emitUntil start
+            Right () -> threadDelay 1000 >> emitUntil mTrace start
             Left e
-              | isResourceVanishedError e -> parkUntil start
-              | otherwise -> return False
-    parkUntil :: Double -> IO Bool
-    parkUntil start = do
+              | isResourceVanishedError e -> do
+                  childLog mTrace "epipe-park"
+                  parkUntil mTrace start
+              | otherwise -> do
+                  childLog mTrace "write-failed"
+                  return False
+    parkUntil :: Maybe FilePath -> Double -> IO Bool
+    parkUntil mTrace start = do
       now <- getMonotonicTime
       if now - start >= 12
-        then return True
-        else threadDelay 100000 >> parkUntil start
+        then do
+          childLog mTrace "normal-12s-end"
+          return True
+        else threadDelay 100000 >> parkUntil mTrace start
 
 main :: IO ()
 main = do
@@ -703,6 +835,9 @@ main = do
   ok <- case args of
     [] -> refusalChecks
     ["--live-machinery"] -> machineryChecks
+    ["--diagnose-abandon", traceDir] -> do
+      self <- getExecutablePath
+      diagnoseAbandon self traceDir
     ["--live-supervisor", sup] -> supervisorChecks sup
     _ -> do
       self <- getExecutablePath
