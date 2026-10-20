@@ -245,7 +245,7 @@ main = withOwnedScratch $ \root -> do
       (\_ -> pure ())
 
   let parentLinkAlias = root </> "writable-parent-link"
-      aliasUnderWritableParent = parentLinkAlias </> "alias-tool"
+      aliasUnderWritableParent = parentLinkAlias </> "physical-parent-alias-tool"
   parentLinkCreated <- try (createSymbolicLink writable parentLinkAlias)
     :: IO (Either IOException ())
   aliasUnderParentCreated <- try (createSymbolicLink aliasTarget aliasUnderWritableParent)
