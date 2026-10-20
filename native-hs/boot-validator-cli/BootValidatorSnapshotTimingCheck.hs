@@ -4,7 +4,14 @@
 -- launched; the assertions only cover the existing bounded snapshot path.
 module Main where
 
-import Control.Exception (bracket)
+import Control.Exception
+  ( AsyncException (UserInterrupt)
+  , SomeException
+  , bracket
+  , fromException
+  , throwIO
+  , try
+  )
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.Word (Word64)
 import PipelineTiming
@@ -34,7 +41,15 @@ import BootValidatorSnapshot
 
 main :: IO ()
 main = do
-  failures <- sequence [timedPhaseOrder, defaultEntryMatchesNoTiming, timedPartialFailureCleans]
+  failures <- sequence
+    [ timedPhaseOrder
+    , defaultEntryMatchesNoTiming
+    , timedPartialFailureCleans
+    , timedCancellationAt BootSnapshotRead
+    , timedCancellationAt BootSnapshotWrite
+    , timedCancellationAt BootSnapshotReread
+    , timedCancellationAt BootSnapshotCompare
+    ]
   if sum failures == 0 then pure () else exitFailure
 
 check :: String -> Bool -> IO Int
@@ -135,6 +150,43 @@ timedPartialFailureCleans = withTempDir $ \root -> do
       Left _ -> null leftovers && beginEndPairs firstDocumentPhases actualEvents
       Right _ -> False)
 
+timedCancellationAt :: Phase -> IO Int
+timedCancellationAt cancelledPhase = withTempDir $ \root -> do
+  let source = root </> "source.json"
+      stage = root </> "stage"
+      allPhases =
+        [ BootSnapshotRead, BootSnapshotWrite
+        , BootSnapshotReread, BootSnapshotCompare
+        ]
+      expectedPhases = throughPhase cancelledPhase allPhases
+  writeFile source "cancel me after the selected timing phase"
+  createDirectory stage
+  setFileMode stage 0o700
+  tick <- newIORef (0 :: Word64)
+  events <- newIORef ([] :: [TimingEvent])
+  let clock = do
+        value <- readIORef tick
+        modifyIORef' tick (+ 1)
+        pure value
+      emit event = do
+        modifyIORef' events (++ [event])
+        case event of
+          TimingEnd phase _ _ Returned | phase == cancelledPhase ->
+            throwIO UserInterrupt
+          _ -> pure ()
+      timing = timingWithClock clock emit
+  outcome <- try (snapshotDocumentsTimed timing stage [(source, digestA)])
+    :: IO (Either SomeException (Either SnapshotRefusal [(FilePath, FilePath, String)]))
+  actualEvents <- readIORef events
+  leftovers <- listDirectory stage
+  let propagated = case outcome of
+        Left err -> case fromException err :: Maybe AsyncException of
+          Just UserInterrupt -> True
+          _ -> False
+        Right _ -> False
+  check ("async cancellation at " ++ show cancelledPhase ++ " propagates and cleans up")
+    (propagated && beginEndPairs expectedPhases actualEvents && null leftovers)
+
 eventPhase :: TimingEvent -> Phase
 eventPhase event = case event of
   TimingBegin phase _ -> phase
@@ -147,6 +199,12 @@ beginEndPairs phases events = case (phases, events) of
     beginPhase == phase && endPhase == phase
       && beginEndPairs restPhases restEvents
   _ -> False
+
+throughPhase :: Phase -> [Phase] -> [Phase]
+throughPhase _ [] = []
+throughPhase wanted (phase : rest)
+  | phase == wanted = [phase]
+  | otherwise = phase : throughPhase wanted rest
 
 digestA, digestB :: String
 digestA = replicate 64 'a'
