@@ -57,10 +57,10 @@ import SupervisedCapture
 import System.Environment (getArgs, getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hPutStr, hPutStrLn, hSetBuffering, stderr, stdout)
-import System.IO.Error (isResourceVanishedError)
+import System.IO.Error (isDoesNotExistError, isResourceVanishedError)
 import System.Posix.Directory (getWorkingDirectory, removeDirectory)
-import System.Posix.Files (getFileStatus, setFileMode)
-import System.Posix.Process (getProcessId)
+import System.Posix.Files (getSymbolicLinkStatus, setFileMode)
+import System.Posix.Process (getProcessID)
 import System.Posix.Signals (Handler (Ignore), getSignalMask, inSignalSet, installHandler, sigPIPE, sigTERM)
 import System.Posix.Temp (mkdtemp)
 
@@ -421,10 +421,12 @@ traceFresh traceDir = do
   return (parentGone && childGone)
   where
     missing :: FilePath -> IO Bool
-    missing path = catch (getFileStatus path >> return False) gone
+    missing path = catch (getSymbolicLinkStatus path >> return False) gone
       where
-        gone :: SomeException -> IO Bool
-        gone _ = return True
+        gone :: IOError -> IO Bool
+        gone e
+          | isDoesNotExistError e = return True
+          | otherwise = ioError e
 
 diagnoseAbandon :: FilePath -> FilePath -> IO Bool
 diagnoseAbandon self traceDir = do
@@ -796,7 +798,7 @@ diagTraceEnv = "CWD_DIAG_TRACE_DIR"
 childLog :: Maybe FilePath -> String -> IO ()
 childLog Nothing _ = return ()
 childLog (Just dir) line = do
-  pid <- getProcessId
+  pid <- getProcessID
   now <- getMonotonicTime
   catch (appendFile (dir ++ "/fixture-child.txt") (show pid ++ " " ++ show now ++ " " ++ line ++ "\n")) ignore
   where
