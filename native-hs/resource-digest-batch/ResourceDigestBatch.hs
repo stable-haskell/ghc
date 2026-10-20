@@ -40,6 +40,7 @@ import SupervisedCapture
   ( CaptureCaps (..)
   , CapturedOutcome (..)
   , runCaptured
+  , runCapturedIn
   )
 import System.Directory (getTemporaryDirectory)
 import System.FilePath ((</>))
@@ -79,7 +80,10 @@ data EncodedPath = EncodedPath
 -- readable set, so no caller stage is needed), grants each validated
 -- executable alias and canonical target, and wraps the original tool argv.
 -- Invocation spelling is retained because multicall tools dispatch on
--- argv[0]; every policy or capture violation refuses fail-closed.
+-- argv[0]; every policy or capture violation refuses fail-closed. The staged
+-- path uses its private child-tmp directory as cwd. Policy binding already
+-- requires canonical input paths there; the unbound path keeps inherited cwd
+-- so relative input names retain their existing meaning.
 digestPaths :: PolicyBind -> FilePath -> FilePath -> Double -> Double -> [FilePath]
   -> IO (Either String [String])
 digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
@@ -123,6 +127,9 @@ digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
           runWrapped wrapped = do
             captured <- runCaptured wrapped caps
             pure (acceptCapturedOutput files captured)
+          runWrappedIn cwd wrapped = do
+            captured <- runCapturedIn cwd wrapped caps
+            pure (acceptCapturedOutput files captured)
       case chunkBind of
         Nothing -> runWrapped request
         Just (Left why) -> pure (Left ("digest stage environment unavailable: " ++ why))
@@ -145,7 +152,7 @@ digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
                     -- file inside its own writable root is refused by
                     -- checkPolicyDir either way.
                     let inputs = StageInputs
-                          { readablePaths = files ++ toolReads
+                          { readablePaths = files ++ toolReads ++ [childTmp]
                           , writableRoots = [childTmp]
                           , allowedExecs =
                               [ supInvocation, supTarget, shaInvocation, shaTarget
@@ -162,7 +169,8 @@ digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
                           -- The capture runs INSIDE the staging callback:
                           -- returning a request and running it outside
                           -- would execute after the profile is deleted.
-                          runWrapped (SupervisedRequest supInvocation exe args timeoutSecs cpuSecs timeoutSecs)
+                          runWrappedIn childTmp
+                            (SupervisedRequest supInvocation exe args timeoutSecs cpuSecs timeoutSecs)
                     pure $ case staged of
                       Left why -> Left why
                       Right inner -> inner

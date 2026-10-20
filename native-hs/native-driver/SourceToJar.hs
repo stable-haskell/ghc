@@ -22,8 +22,9 @@
 --    DIR OPT -no-link -outputdir DIR -iPARENT SPELLING@); the source
 --    spelling passed is absolute (the reference runs the frontend
 --    with the invocation directory as its child directory and a
---    relative spelling -- this slice resolves once up front instead;
---    stage environment otherwise follows supervisor inheritance);
+--    relative spelling -- this slice resolves once up front instead).
+--    A staged frontend gets its owned GHC output directory as child
+--    cwd; an unbound legacy launch keeps inherited cwd.
 -- 6. compilation reusing the installed Java API writer exactly as the
 --    reference does (@java -Xmx1g -XX:ActiveProcessorCount=4 -cp
 --    compiler:rts:bcprov ghcjvm.compiler.Main --require-entry --jar
@@ -175,7 +176,7 @@ import Control.Exception
   )
 import Data.Char (chr, isSpace)
 import Data.Bits ((.&.))
-import Data.List (isPrefixOf, isSuffixOf, sort)
+import Data.List (isPrefixOf, isSuffixOf, nub, sort)
 import Data.Word (Word8)
 import qualified FullValidation
 import Validate (Verdict (..))
@@ -200,6 +201,8 @@ import Pipeline
   , ResourceVerifier
   , runPipelineTimed
   , runPipelineTimedWithVerifier
+  , runPipelineTimedIn
+  , runPipelineTimedWithVerifierIn
   )
 import PipelineTiming (Phase (..), Timing, noTiming, withPhase)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -227,6 +230,7 @@ import SupervisedCapture
   ( CaptureCaps (..)
   , CapturedOutcome (..)
   , runCaptured
+  , runCapturedIn
   )
 import System.Directory
   ( canonicalizePath
@@ -980,6 +984,14 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
 runBoundPipeline (Just verifier) = \timing -> runPipelineTimedWithVerifier timing verifier
+
+-- The staged frontend uses its owned GHC output directory as cwd. All
+-- frontend paths are absolute, and that directory is already a caller-owned
+-- writable root in the compiler policy (which grants its metadata access).
+runBoundPipelineIn :: FilePath -> Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
+runBoundPipelineIn cwd Nothing timing req = runPipelineTimedIn cwd timing req
+runBoundPipelineIn cwd (Just verifier) timing req =
+  runPipelineTimedWithVerifierIn cwd timing verifier req
 
 -- | Post-JSTG auto continuation: ExpectedBindings, one record
 -- compile, decode\/classify\/decide, then the ordinary finish or the
@@ -1769,7 +1781,7 @@ compilerStageInputs
 compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
     req jstgDir ghcDir stage (toolReads, pathVar) =
   StageInputs
-    { readablePaths = takeDirectory (jrSource req) : toolReads
+    { readablePaths = nub (takeDirectory (jrSource req) : ghcDir : toolReads)
     , writableRoots = [jstgDir, ghcDir, stage </> "child-tmp"]
     , allowedExecs = [supInvocation, supTarget, frontendInvocation, frontendTarget,
         "/usr/bin/env", "/usr/bin/sandbox-exec"]
@@ -1791,7 +1803,7 @@ javaStageInputs layout supInvocation supTarget toolInvocation toolTarget
     , writableRoots = [stage]
     , allowedExecs = [supInvocation, supTarget, toolInvocation, toolTarget,
         "/usr/bin/env", "/usr/bin/sandbox-exec"]
-    , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", stage)]
+    , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("HOME", stage), ("TMPDIR", stage)]
     }
 
 -- | Snapshot once, stage the frontend policy (owned 0700 policy dir
@@ -1828,7 +1840,7 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage bind 
                 Left why -> pure (Left (ToolUnbound fe why))
                 Right _ -> do
                   staged <- withStagedPolicy policyDir inputs $ \(eff, profile) ->
-                    runBoundPipeline verifier timing
+                    runBoundPipelineIn ghcDir verifier timing
                       ((pipelineRequest req layout jstgDir ghcDir jstgFile)
                         { plStagePolicy = Just (StagedPolicy eff profile) })
                   case staged of
@@ -1858,24 +1870,29 @@ checkJava25 req java bind = do
               fresh <- withFreshPolicyRoot parent "jdk-probe-policy" $ \policyDir ->
                 withFreshPolicyRoot parent "jdk-probe-tmp" $ \tmpDir -> do
                   let inputs = StageInputs
-                        { readablePaths = sort (toolReads ++ [takeDirectory (takeDirectory javaTarget)])
+                        { readablePaths = sort (toolReads ++ [takeDirectory (takeDirectory javaTarget), tmpDir])
                         , writableRoots = [tmpDir]
                         , allowedExecs = [jrSupervisor req, sup, java, "/usr/bin/env", "/usr/bin/sandbox-exec"]
-                        , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", tmpDir)]
+                        , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("HOME", tmpDir), ("TMPDIR", tmpDir)]
                         }
                   withStagedPolicy policyDir inputs $ \(eff, profile) ->
                     case wrapRequestArgv eff profile [java, "-version"] of
                       Left why -> pure (Left ("java probe policy refused: " ++ why))
                       Right [] -> pure (Left "java probe policy produced empty argv")
-                      Right (exe : args) -> runVersionProbe (SupervisedRequest (jrSupervisor req) exe args 60 60 60)
+                      Right (exe : args) -> runVersionProbeIn tmpDir
+                        (SupervisedRequest (jrSupervisor req) exe args 60 60 60)
               case fresh of
                 Left why -> pure (Left why)
                 Right tmp -> case tmp of
                   Left why -> pure (Left why)
                   Right staged -> pure (either Left id staged)
   where
-    runVersionProbe request = do
-      outcome <- runCaptured request (jrCaps req)
+    runVersionProbe = runVersionProbeWith Nothing
+    runVersionProbeIn cwd = runVersionProbeWith (Just cwd)
+    runVersionProbeWith cwd request = do
+      outcome <- case cwd of
+        Nothing -> runCaptured request (jrCaps req)
+        Just directory -> runCapturedIn directory request (jrCaps req)
       case (coProc outcome, coStdout outcome, coStderr outcome) of
         (ProcOk, Right out, Right err)
           | doCapped out || doCapped err ->
@@ -2162,7 +2179,7 @@ runStage :: InstalledLayout -> FilePath -> FilePath -> FilePath -> [String] -> D
 runStage layout jstgDir sup tool args timeout cpu caps stageName stage bind =
   case bind of
     Nothing -> do
-      result <- runStageRequest (SupervisedRequest sup tool args timeout cpu timeout)
+      result <- runStageRequest Nothing (SupervisedRequest sup tool args timeout cpu timeout)
       pure (fmap (const Nothing) result)
     Just (Left why) -> pure (Left (stageName ++ " stage environment unavailable: " ++ why))
     Just (Right env) -> do
@@ -2184,14 +2201,16 @@ runStage layout jstgDir sup tool args timeout cpu caps stageName stage bind =
                     Left why -> pure (Left (stageName ++ " stage policy refused: " ++ why))
                     Right [] -> pure (Left (stageName ++ " stage policy produced empty argv"))
                     Right actual@(exe : rest) -> do
-                      result <- runStageRequest (SupervisedRequest sup exe rest timeout cpu timeout)
+                      result <- runStageRequest (Just stage) (SupervisedRequest sup exe rest timeout cpu timeout)
                       pure (fmap (const (Just actual)) result)
               pure $ case fresh of
                 Left why -> Left why
                 Right staged -> either Left id staged
   where
-    runStageRequest request = do
-      outcome <- runCaptured request caps
+    runStageRequest cwd request = do
+      outcome <- case cwd of
+        Nothing -> runCaptured request caps
+        Just directory -> runCapturedIn directory request caps
       case (coStdout outcome, coStderr outcome) of
         (Right out, Right err)
           | doCapped out || doCapped err ->

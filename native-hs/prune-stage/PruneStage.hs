@@ -44,7 +44,7 @@ import StagePolicyIO
   , wrapRequestArgv
   )
 import SupervisedCapture
-  ( CaptureCaps (..), CapturedOutcome (..), runCaptured )
+  ( CaptureCaps (..), CapturedOutcome (..), runCaptured, runCapturedIn )
 import System.Directory (canonicalizePath, getTemporaryDirectory)
 import System.FilePath (takeDirectory, (</>), isAbsolute, searchPathSeparator)
 import System.IO.Error (isDoesNotExistError)
@@ -168,7 +168,8 @@ javaArgs req = ["-Xmx1g", "-XX:ActiveProcessorCount=4", "-Djava.io.tmpdir=" ++ p
 
 -- | Caller-bound per-stage inputs for both prune children. The
 -- stage directory itself stays the single writable root (and the
--- forced TMPDIR, matching the Java flags); the policy file lives
+-- forced TMPDIR and child cwd, matching the Java flags); the stage
+-- is also an explicit readable path for cwd resolution. The policy file lives
 -- in a fresh root because the stage is child-writable. Toolchain
 -- reads arrive with the binding; 'Nothing' runs the legacy
 -- unsandboxed launch (same canonical-target spelling caveat as
@@ -176,10 +177,10 @@ javaArgs req = ["-Xmx1g", "-XX:ActiveProcessorCount=4", "-Djava.io.tmpdir=" ++ p
 pruneStageInputs :: PruneRequest -> [FilePath] -> FilePath -> StageInputs
 pruneStageInputs req toolReads pathVar =
   StageInputs
-    { readablePaths = prAssembledJar req : ptClasspath (prTools req) ++ toolReads
+    { readablePaths = prAssembledJar req : ptClasspath (prTools req) ++ toolReads ++ [prStageDir req]
     , writableRoots = [prStageDir req]
     , allowedExecs = [prSupervisor req, ptJava (prTools req), "/usr/bin/env", "/usr/bin/sandbox-exec"]
-    , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", prStageDir req)]
+    , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("HOME", prStageDir req), ("TMPDIR", prStageDir req)]
     }
 
 -- | Bracket one staged policy over both prune children (policy
@@ -244,7 +245,9 @@ attest bind req assembled staged = do
         case wrapFor mpol reqT args of
           Left why -> pure (Left (PruneAttestation argv Nothing why))
           Right request -> do
-            observed <- sync (runCaptured request (prCaps reqT))
+            observed <- sync $ case mpol of
+              Nothing -> runCaptured request (prCaps reqT)
+              Just _ -> runCapturedIn (takeDirectory staged) request (prCaps reqT)
             case observed of
               Left why -> pure (Left (PruneAttestation argv Nothing why))
               Right captured -> do
@@ -271,7 +274,9 @@ filterStage mpol req assembled staged sha validateArgv validated validateActual 
       case wrapFor mpol req args of
         Left why -> pure (failed Nothing why)
         Right request -> do
-          observed <- sync (runCaptured request (prCaps req))
+          observed <- sync $ case mpol of
+            Nothing -> runCaptured request (prCaps req)
+            Just _ -> runCapturedIn (takeDirectory staged) request (prCaps req)
           case observed of
             Left why -> pure (failed Nothing why)
             Right captured -> do

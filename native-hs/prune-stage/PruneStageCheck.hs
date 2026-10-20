@@ -31,11 +31,11 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import Data.Word (Word8)
 import Numeric (showHex)
-import ProcAdapter (ProcOutcome (..))
+import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import PruneStage
-import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..))
+import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCapturedIn)
 import System.Directory
-  ( canonicalizePath, createDirectory, doesPathExist
+  ( canonicalizePath, createDirectory, doesPathExist, getCurrentDirectory
   , removeDirectoryRecursive )
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (ExitCode (..), exitFailure, exitWith)
@@ -189,6 +189,18 @@ isDigest _ = False
 -- Every row drives the actual public runPruneStage, not a copy of its parser.
 runChecks :: FilePath -> FilePath -> FilePath -> IO Int
 runChecks root supervisor java = do
+  parentCwd <- getCurrentDirectory
+  cwdOutcome <- runCapturedIn root
+    (SupervisedRequest supervisor java ["--cwd-probe"] 5 5 12)
+    (CaptureCaps 4096 4096 4096 4096)
+  parentCwdAfter <- getCurrentDirectory
+  let cwdBytes = case coStdout cwdOutcome of
+        Right bytes | doEOF bytes && not (doCapped bytes) && not (doHitDrainBound bytes) -> doKept bytes
+        _ -> []
+  cwd <- check "supervised child uses the explicit owned cwd"
+    (coProc cwdOutcome == ProcOk && cleanStreams cwdOutcome
+      && cwdBytes == BS.unpack (Encoding.encodeUtf8 (Text.pack (root ++ "\n"))))
+  parent <- check "explicit child cwd does not change the parent cwd" (parentCwdAfter == parentCwd)
   positive <- mapM success [Good, ExtraFields]
   usageChecks <- sequence
     [ usageCase "empty-classpath" (\r -> r {prTools = (prTools r) {ptClasspath = []}})
@@ -241,7 +253,7 @@ runChecks root supervisor java = do
     ]
   ownership <- ownershipChecks
   providers <- providerChecks
-  pure (sum (positive ++ usageChecks ++ invalid ++ transport ++ exits ++ ownership ++ providers))
+  pure (cwd + parent + sum (positive ++ usageChecks ++ invalid ++ transport ++ exits ++ ownership ++ providers))
   where
     stderrCaps r = r {prCaps = CaptureCaps 4096 4096 32 4096}
     -- The supervisor terminal record must fit before this case reaches filter.
@@ -388,6 +400,7 @@ main :: IO ()
 main = do
   args <- getArgs
   case args of
+    ["--cwd-probe"] -> getCurrentDirectory >>= putStrLn
     "-Xmx1g" : _ -> fakeJava args
     ["--supervisor", supervisor, "--work", work]
       | isAbsolute supervisor && isAbsolute work -> do
