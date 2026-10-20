@@ -4109,6 +4109,74 @@ noout120 / one heavy. Root prepares, freezes, reviews, runs.
 Retain old E raw failure and all bindings. If the timer expires,
 do NOT make another window.
 
+Actual 32702 (fact): M scope CLOSED, original 600 / manual1MAX,
+NO FURTHER RUN.
+`M=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-instrumented-installed-hello-manual1-20261020-126dwhxr`.
+Install PASS (.222522750s, exit 0, exact `3f9236ed`).
+Explicit 207+Hello FAILED (99.469231417s, exit 1, NO resource
+stop, peak 1837989888 / max4). Error: RunExecutor supervisor126
+generic usage/launch/toolExec/protocol/drain/reap -- NOT proof
+of which cause. Version tool END .165119s, but NO validation-tool
+BEGIN. Full207 / JAR / Hello UNRUN = failed acceptance; plain /
+changed UNRUN. Terminal
+`e68a68a0b3ab571d89052254f886d6d88f33c9c353af02cef5a2f669acfa9eba`,
+FREE 11:33:41.737625Z: 514 IDs / 208 groups / 4014 bindings
+rehashed by Root, no drift / survivors / scratch, all census
+reaped closed, zero failed, within hard, physical 13485528 of
+32MiB incl old E. Wording correction: the 40079 profile failure
+(failing-first: omitted permissions) is preserved; the actual P
+install 84968 is POSITIVE, not failing-first (the contrary 229
+summary wording is corrected here, history otherwise untouched).
+
+Default-off instrument-first data now ACTUAL (no speedup claim):
+BootJavaPreDigest 34.242924s; Snapshot 32.309474s; DirSetup
+.004538 + .000256; VersionTool .165119s; whole BootJava
+98.410640s. NO validation-tool interval exists: do NOT assign
+the remainder (~31.7s) to Java validation. Source shows the
+version step's mandatory post-digest checks run OUTSIDE the
+version-tool interval.
+
+FP diagnosis (read-only, no children/probes/writes, 5min bound):
+retained FP SDK author `v112_java_check_fixes` diagnoses 126 from
+M retained scratch + BootValidatorRun / SupervisedCapture. Wait
+for the actual diagnosis before changing any semantic cause;
+Root relays. Most raw inner stderr may not be retained: do not
+invent. A ready defect/source fix must preserve protected
+refusals, resources, and oracles. NO new run or window now:
+diagnosis, then source fix, then focused source checks first; do
+not rename the closed retry.
+
+READY measured source lane (independent of 126; Chr SDK retained
+author `native_clz16_source`, idle after diagnosis): LOAN
+reserved to Chr in an isolated worktree -- Root tasks the author
+after this loan; Muse does NOT duplicate via workflow. Exact
+paths: `native-hs/native-driver/SourceToJar.hs` (production
+slice ONLY) + NEW focused test file (proposed
+`native-hs/native-driver/SourceToJarVerifierCheck.hs`; Root
+confirms the name at tasking). Slice: thread the EXISTING
+`ResourceVerifier` (batched; already constructed at JarMain
+374-377 and threaded as `Maybe` through the `*WithVerifier`
+workers) into the BootJava pre/post digest steps when supplied.
+Small interface reconciled: call site 624 (`runStagesWorker`)
+has `verifier` in scope; call site 1860 (`gateBootJava`) has
+none -- its library legacy unwired-`Nothing` behavior stays
+unless Root's tasking says otherwise. Preserve: legacy
+`validateBootDocsJava` wrapper + provider path, missing-provider
+refusal, cancellation, immutability, BootJavaPre/Post phase
+labels, existing `PipelineDigestBatch` / `ResourceDigestBatch`
+ordered cardinality / NUL echo / hash / expectedSHA / refusal /
+EOF / caps; no cache, no new crypto, no new protocol or
+framework. Acceptance (source): complete callback/snapshot
+parity tests -- pre AND post fresh (not memoized),
+mismatch/refusal, legacy provider, default-off timing. The new
+acceptance measurement afterward determines benefit; snapshot
+32s untouched for now. Muse owns shared Make/API integration on
+delivery; FP diagnosis (BootValidatorRun/policy) stays a
+disjoint lane. Writers on tasking: Root + Muse + Chr = 3/6, SDK
+cap respected, one heavy Root, no heavy Muse; FP idle retained,
+Upstream idle, no Muse descendants. No approval packet, goal,
+framework, or repeated broad checks; no push.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
