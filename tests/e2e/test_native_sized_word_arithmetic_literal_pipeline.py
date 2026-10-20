@@ -11,7 +11,7 @@ cannot qualify this family. Core/route strict checks and installation remain
 external prerequisites, never silently built or counted by this test.
 
 Each immutable FIRST fixture has 12 observations for a NOINLINE one-formal
-Word8# or Word16# worker plus one same-width literal. Fresh pinned GHC -O1
+Word8#, Word16#, or Word32# worker plus one same-width literal. Fresh pinned GHC -O1
 compiles and runs FIRST, with an independent Python integer oracle modulo
 the declared unsigned width (never the primop itself), including wrap edges.
 The compatible
@@ -93,7 +93,8 @@ class SizedWordLiteralCase:
     def opcode(self):
         return {"plusWord8#": "ladd", "subWord8#": "lsub", "timesWord8#": "lmul",
                 "plusWord16#": "ladd", "subWord16#": "lsub",
-                "timesWord16#": "lmul"}[self.primitive]
+                "timesWord16#": "lmul", "plusWord32#": "ladd",
+                "subWord32#": "lsub", "timesWord32#": "lmul"}[self.primitive]
 
 
 CASES = (
@@ -122,6 +123,18 @@ CASES = (
     SizedWordLiteralCase("TimesWord16Literal", "rawTimesWord16Lit", "timesWord16#",
         "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word16timesliteral/Main.hs",
         "9b6cd1990a89a6fddfe4eff06f62fe1eab27267d17802b91f60d560314221292", 12, "word16", "word16", 3, bits=16),
+    SizedWordLiteralCase("PlusWord32Literal", "rawPlusWord32Lit", "plusWord32#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word32plusliteral/Main.hs",
+        "f1ee677bda40d5f600ab89b2e1ae7e4a11b0daae64d1c7fd603a4de7e0bf0b27", 12, "word32", "word32", 1, bits=32),
+    SizedWordLiteralCase("SubWord32Literal", "rawSubWord32Lit", "subWord32#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word32subliteral/Main.hs",
+        "1478e6e1e597e650a7332f0044be125a1c5fe00501d64a8fd04671d6d8c905d8", 12, "word32", "word32", 1, bits=32),
+    SizedWordLiteralCase("SubWord32LiteralRev", "rawSubWord32LitR", "subWord32#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word32subliteral-rev/Main.hs",
+        "655e692643962517ad2c9674a306dcea9176f777a158436742fd258ad13addd3", 12, "word32", "word32", 1, True, bits=32),
+    SizedWordLiteralCase("TimesWord32Literal", "rawTimesWord32Lit", "timesWord32#",
+        "tests/e2e/fixtures/native-sized-word-arithmetic-literal/word32timesliteral/Main.hs",
+        "e3c311e9f1262dfdb830cdfafe1bb742acd490b10824d9d5098dd7f9cdcf30da", 12, "word32", "word32", 3, bits=32),
     )
 
 GATE = "native-plan-v1.1"
@@ -138,11 +151,13 @@ def _apply(primitive, value, literal, bits=8):
     mask = (1 << bits) - 1
     return {"plusWord8#": left + right, "subWord8#": left - right,
             "timesWord8#": left * right, "plusWord16#": left + right,
-            "subWord16#": left - right, "timesWord16#": left * right}[primitive] & mask
+            "subWord16#": left - right, "timesWord16#": left * right,
+            "plusWord32#": left + right, "subWord32#": left - right,
+            "timesWord32#": left * right}[primitive] & mask
 
 
 def _apply_case(case, value):
-    """Source-order oracle: the rev subtraction case computes literal-minus-formal."""
+    """Source-order oracle: literal-first subtraction computes literal-minus-formal."""
     if case.literal_first:
         return _apply(case.primitive, case.literal, value, case.bits)
     return _apply(case.primitive, value, case.literal, case.bits)
@@ -470,6 +485,18 @@ class NativeSizedWordArithmeticLiteralPipeline(unittest.TestCase):
     def test_times_word16_literal(self):
         _bound_driver(CASES[7])(self)
 
+    def test_plus_word32_literal(self):
+        _bound_driver(CASES[8])(self)
+
+    def test_sub_word32_literal(self):
+        _bound_driver(CASES[9])(self)
+
+    def test_sub_word32_literal_rev(self):
+        _bound_driver(CASES[10])(self)
+
+    def test_times_word32_literal(self):
+        _bound_driver(CASES[11])(self)
+
 
 class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
     source = b"synthetic receipt source; never native evidence\n"
@@ -582,15 +609,24 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
             _, _, probes = _fixture(self, case)
             self.assertEqual(len(probes), 12)
             self.assertIn(0, probes)
-            self.assertIn(65535, probes)
-            self.assertEqual(_apply_case(case, 65535),
-                ((case.literal - 65535) if case.literal_first else
-                 (65535 * case.literal if "times" in case.label.lower() else
-                  65535 - case.literal if "sub" in case.label.lower() else 65535 + case.literal)) & 65535)
-            self.assertEqual(_apply_case(case, 65536), _apply_case(case, 0))
+            self.assertIn(case.mask, probes)
+            expected = case.literal - case.mask if case.literal_first else {
+                "plus": case.mask + case.literal,
+                "sub": case.mask - case.literal,
+                "times": case.mask * case.literal,
+            }["times" if "times" in case.label.lower() else
+              "sub" if "sub" in case.label.lower() else "plus"]
+            self.assertEqual(_apply_case(case, case.mask), expected & case.mask)
+            self.assertEqual(_apply_case(case, case.mask + 1), _apply_case(case, 0))
         self.assertEqual([_apply_case(CASES[5], n) for n in (0, 1, 65535)], [65535, 0, 65534])
         self.assertEqual([_apply_case(CASES[6], n) for n in (0, 1, 65535)], [1, 0, 2])
         self.assertEqual([_apply_case(CASES[7], n) for n in (0, 1, 65535)], [0, 3, 65533])
+        self.assertEqual([_apply_case(CASES[9], n) for n in (0, 1, 4294967295)],
+                         [4294967295, 0, 4294967294])
+        self.assertEqual([_apply_case(CASES[10], n) for n in (0, 1, 4294967295)],
+                         [1, 0, 2])
+        self.assertEqual([_apply_case(CASES[11], n) for n in (0, 1, 4294967295)],
+                         [0, 3, 4294967293])
 
     def test_exact_op_physical_model_against_oracle(self):
         for case in CASES:
@@ -610,7 +646,8 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
                                                  {"op": case.opcode}])
                 self.assertEqual(code[9:12], [{"op": "ldc_long", "value": str(case.mask)},
                                               {"op": "land"}, {"op": "lstore", "slot": 4}])
-                values = tuple(probes) + (0, 1, 127, 128, 254, 255, 256, 0xFFFF)
+                values = tuple(probes) + (0, 1, 127, 128, 254, 255, 256,
+                    0xFFFF, 0xFFFFFFFF, case.mask + 1)
                 for value in values:
                     actual, peak = _physical_result(code, value, case.literal)
                     narrowed = value & case.mask
@@ -644,6 +681,12 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
             mutant[index][key] = value
             with self.subTest(index=index), self.assertRaises((ValueError, KeyError)):
                 _physical_result(mutant, 5, case.literal)
+        wide = CASES[8]
+        wide_code = _expected_code(wide)
+        wide_code[9]["value"] = "65535"
+        wrong_mask, _ = _physical_result(wide_code, 0xFFFFFFFE, wide.literal)
+        self.assertEqual(wrong_mask, 65535)
+        self.assertEqual(_apply_case(wide, 0xFFFFFFFE), 0xFFFFFFFF)
 
     def test_positive_receipt_is_synthetic_not_capture(self):
         for case in CASES:
@@ -679,9 +722,11 @@ class SizedWordArithmeticLiteralEvidenceChecks(unittest.TestCase):
     def test_rehashed_full_identity_shape_and_adjacent_op_refusals(self):
         adjacent = ("subWord8#", "timesWord8#", "plusWord8#",
                     "plusWord16#", "subWord16#", "timesWord16#",
+                    "plusWord32#", "subWord32#", "timesWord32#",
                     "plusWord8", "plusWord#", "+#", "-#",
                     "ltWord8#", "eqWord8#", "word2Int#", "int2Word#", "narrow8Word#",
-                    "wordToWord8#", "notWord8#", "and#")
+                    "narrow16Word#", "narrow32Word#", "wordToWord8#", "wordToWord16#",
+                    "wordToWord32#", "notWord8#", "and#")
         for case in CASES:
             with self.subTest(case=case.label):
                 # The case's own primop is admitted; every other name must refuse.

@@ -4,9 +4,9 @@
 -- documents deliberately omit the caller's full-document validation envelope;
 -- they are neither frontend exports nor an independent native oracle.
 -- The model interprets the emitted bank/locals/stack and JVM Int64 operations;
--- expected results independently use Integer modulo 256 or 65536.
+-- expected results independently use Integer modulo 256, 65536, or 2^32.
 --
--- This slice admits plus/sub/times Word8# and Word16# with exactly one
+-- This slice admits plus/sub/times Word8#, Word16#, and Word32# with exactly one
 -- same-width literal operand. Existing var-var lanes refuse literals, so
 -- the two legs never double-admit.
 --
@@ -477,26 +477,32 @@ disjointChecks =
   ,("literal lane refuses timesWord8# both-literal body",
       refused (project (document "timesWord8#" [lit "0", lit "1"])))]
 
--- Word16 v1.1 coverage reuses the original Word8 suite unchanged. The
--- independent result oracle is Integer modulo 65536; the emitted mask and
--- single-formal fixed ABI are checked for every operation and operand order.
-word16Lit :: String -> JVal
-word16Lit digits = JObj [("lit", JObj [("l", JStr "number"),
-  ("type", JStr "word16"), ("value", JStr digits)])]
+-- Word16/Word32 v1.1 coverage reuses the original Word8 suite unchanged.
+-- Independent Integer modulo-width oracles check the emitted mask and the
+-- single-formal fixed ABI for every operation and operand order.
+wordSizedLit :: String -> String -> JVal
+wordSizedLit rep digits = JObj [("lit", JObj [("l", JStr "number"),
+  ("type", JStr rep), ("value", JStr digits)])]
 
-word16Doc :: String -> String -> Bool -> Integer -> JVal
-word16Doc name operation literalFirst number = JObj [("bindings", JArr [entry])]
+wordSizedDoc :: String -> String -> String -> Bool -> Integer -> JVal
+wordSizedDoc rep name operation literalFirst number = JObj [("bindings", JArr [entry])]
   where
-    literal = word16Lit (show number)
+    literal = wordSizedLit rep (show number)
     operands = if literalFirst then [literal, var first] else [var first, literal]
     entry = JObj [("binder", JObj [("exported", JBool True), ("id", globalFor name),
        ("reps", JArr [JStr "lifted"])]),
-      ("rhs", JObj [("args", JArr [JObj [("id", first), ("reps", JArr [JStr "word16"])]),
+      ("rhs", JObj [("args", JArr [JObj [("id", first), ("reps", JArr [JStr rep])]),
        ("body", JObj [("e", JStr "op"),
         ("op", JObj [("k", JStr "primop"), ("name", JStr operation)]),
-        ("args", JArr operands), ("result_reps", JArr [JStr "word16"])]),
+        ("args", JArr operands), ("result_reps", JArr [JStr rep])]),
        ("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure"),
-       ("type_reps", JArr [JStr "word16"]), ("update", JStr "reentrant")])]
+       ("type_reps", JArr [JStr rep]), ("update", JStr "reentrant")])]
+
+word16Doc :: String -> String -> Bool -> Integer -> JVal
+word16Doc = wordSizedDoc "word16"
+
+word32Doc :: String -> String -> Bool -> Integer -> JVal
+word32Doc = wordSizedDoc "word32"
 
 word16VarVarDoc :: String -> String -> JVal
 word16VarVarDoc name operation =
@@ -505,6 +511,16 @@ word16VarVarDoc name operation =
       ,JObj [("id", second), ("reps", JArr [JStr "word16"])]]))
     (alter (bodyPath ++ [Key "args"]) (const (JArr [var first, var second]))
       (word16Doc name operation False 1))
+  where
+    second = local "y" "1"
+
+word32VarVarDoc :: String -> String -> JVal
+word32VarVarDoc name operation =
+  alter (rhsPath ++ [Key "args"]) (const (JArr
+      [JObj [("id", first), ("reps", JArr [JStr "word32"])]
+      ,JObj [("id", second), ("reps", JArr [JStr "word32"])]]))
+    (alter (bodyPath ++ [Key "args"]) (const (JArr [var first, var second]))
+      (word32Doc name operation False 1))
   where
     second = local "y" "1"
 
@@ -563,10 +579,67 @@ word16PositiveChecks =
         refused (projectSizedWordArithmeticLiteralPlan (wantedFor "rawPlusWord16Lit") method docHash sourceHash
           (word16VarVarDoc "rawPlusWord16Lit" "plusWord16#"))) ]
 
+word32PositiveChecks :: [(String, Bool)]
+word32PositiveChecks =
+  [("Word32 " ++ operation ++ " literal " ++ show number ++ " position=" ++ show literalFirst,
+    case projectSizedWordArithmeticLiteralPlan (wantedFor name) method docHash sourceHash
+        (word32Doc name operation literalFirst number) of
+      Left _ -> False
+      Right plan ->
+        let loads = if literalFirst then [OLdcLong number, OLLoad 2]
+                    else [OLLoad 2, OLdcLong number]
+            expectedCode32 = expectedCodeWithMask 4294967295 physical loads
+            raw = case (physical, literalFirst) of
+              (OLAdd, _) -> toInteger input + number
+              (OLSub, False) -> toInteger input - number
+              (OLSub, True) -> number - toInteger input
+              (OLMul, _) -> toInteger input * number
+              _ -> 0
+        in validatePlan plan == Right () && roundTrip plan
+            && pWorker plan == WorkerIdent "main" "Main" name "v"
+            && pMethod plan == MethodRef "hs/main/Main" "b7"
+            && pDocHash plan == docHash && pSrcHash plan == sourceHash
+            && pReserved plan == exactReserved
+            && pSlots plan == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+            && pAdmission plan == Admission (WorkerIdent "main" "Main" name "v")
+                 docHash sourceHash planGateV11
+            && pCode plan == expectedCode32 && length (pCode plan) == 19
+            && runPlan plan input (fromInteger number)
+                 == Right (fromInteger (raw `mod` 4294967296), fromInteger number))
+  | (name, operation, physical) <-
+      [("rawPlusWord32Lit", "plusWord32#", OLAdd),
+       ("rawSubWord32Lit", "subWord32#", OLSub),
+       ("rawTimesWord32Lit", "timesWord32#", OLMul)]
+  , number <- [0, 1, 2147483647, 2147483648, 4294967294, 4294967295]
+  , input <- [0, 1, 2147483647, 2147483648, 4294967294, 4294967295]
+  , literalFirst <- [False, True]]
+  ++ [("Word32 rejects boundary/cross-width " ++ show (operation, literal),
+      refused (projectSizedWordArithmeticLiteralPlan (wantedFor "rawPlusWord32Lit") method docHash sourceHash
+        (word32Doc "rawPlusWord32Lit" operation False literal)))
+      | (operation, literal) <- [("plusWord32#", 4294967296), ("plusWord16#", 1),
+                                  ("subWord16#", 1), ("timesWord16#", 1)]]
+  ++ [("Word32 rejects mismatched rep " ++ rep,
+      refused (projectSizedWordArithmeticLiteralPlan (wantedFor "rawPlusWord32Lit") method docHash sourceHash
+        (alter path (const (JArr [JStr rep]))
+          (word32Doc "rawPlusWord32Lit" "plusWord32#" False 1))))
+      | (path, rep) <- [(formalPath ++ [Key "reps"], "word16"),
+                        (rhsPath ++ [Key "type_reps"], "word16"),
+                        (bodyPath ++ [Key "result_reps"], "word16")]]
+  ++ [("Word32 rejects noncanonical literal spelling",
+      refused (projectSizedWordArithmeticLiteralPlan (wantedFor "rawPlusWord32Lit") method docHash sourceHash
+        (alter ([Key "bindings", Index 0, Key "rhs", Key "body", Key "args", Index 1, Key "lit"])
+          (put "value" (JStr "01")) (word32Doc "rawPlusWord32Lit" "plusWord32#" False 1))))]
+  ++ [("Word32 var-var lane refuses literal body",
+        refused (Binary1632.projectWord1632ArithmeticPlan (wantedFor "rawPlusWord32Lit")
+          method docHash sourceHash (word32Doc "rawPlusWord32Lit" "plusWord32#" False 1)))
+     ,("Word32 literal lane refuses var-var body",
+        refused (projectSizedWordArithmeticLiteralPlan (wantedFor "rawPlusWord32Lit") method docHash sourceHash
+          (word32VarVarDoc "rawPlusWord32Lit" "plusWord32#"))) ]
+
 main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
-  let checks = positiveChecks ++ modelChecks ++ word16PositiveChecks
+  let checks = positiveChecks ++ modelChecks ++ word16PositiveChecks ++ word32PositiveChecks
         ++ [(name, refused (project doc)) | (name, doc) <- negativeDocuments]
         ++ parameterChecks ++ layoutChecks ++ gateChecks ++ disjointChecks
       failures = [name | (name, passed) <- checks, not passed]

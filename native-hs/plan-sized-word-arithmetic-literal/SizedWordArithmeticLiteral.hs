@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Haskell-owned whole-method lowering of direct unary Word8#/Word16#
+-- | Haskell-owned whole-method lowering of direct unary Word8#/Word16#/Word32#
 -- arithmetic with exactly one same-width bounded unsigned number literal.
 --
 -- Caller prerequisites: bounded input and complete canonical/schema/header/
@@ -9,7 +9,7 @@
 -- bytes; they are not semantic proofs. MethodSpec is the compiler-recorded
 -- target, independently checked by the unchanged Java plan bridge.
 --
--- The pinned primops declare the corresponding Word8#/Word16# operators.
+-- The pinned primops declare the corresponding Word8#/Word16#/Word32# operators.
 -- Primops.Spec and SizedFamily retain distinct reps in the existing long
 -- word bank. EmitterSupport.narrow semantics are x & (2^width-1):
 -- arithmetic wraps at the declared width and zero-extends. The complete physical v1.1
@@ -18,9 +18,10 @@
 -- existing explicit Haskell-stack ABI.
 --
 -- Admit only a closed/reentrant/lifted top-level worker with ONE DISTINCT
--- ordinal-bearing local [word8]/[word16] formal and a direct
+-- ordinal-bearing local supported word formal and a direct
 -- plus/sub/times body over exactly that formal (in full identity) plus ONE
--- bounded canonical same-rep literal (Word8 0..255 or Word16 0..65535),
+-- bounded canonical same-rep literal (Word8 0..255, Word16 0..65535 or
+-- Word32 0..4294967295),
 -- either operand position with source order preserved. Existing var-var
 -- arithmetic lanes explicitly exclude literals, so this literal leg is
 -- disjoint: both-var, both-literal, two-formal wrappers, captures and
@@ -117,7 +118,7 @@ formal rep value = do
 -- unsigned word width, then carry the value to the existing OLdcLong wire
 -- vocabulary. Canonical spelling (no sign, no leading zeros, no whitespace)
 -- mirrors committed unsigned literal lanes; the selected primitive
--- supplies the actual Word8#/Word16# admission bound.
+-- supplies the actual Word8#/Word16#/Word32# admission bound.
 wordLiteral :: String -> Integer -> JVal -> Either String Integer
 wordLiteral expectedRep upperBound value = do
   literalFields <- object "operand.lit" value
@@ -126,7 +127,7 @@ wordLiteral expectedRep upperBound value = do
   rep <- text "type" literalFields
   unless (tag == "number" && rep == expectedRep) (Left "literal is not number/expected word rep")
   digits <- text "value" literalFields
-  unless (length digits <= 5 && canonical digits)
+  unless (length digits <= 10 && canonical digits)
     (Left "word literal is not bounded canonical unsigned ASCII decimal")
   let number = foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
   unless (number <= upperBound) (Left "word literal exceeds representation bound")
@@ -201,7 +202,10 @@ projectSizedWordArithmeticLiteralPlan want method docHash sourceHash doc = do
     ("primop", "plusWord16#") -> Right ("word16", 65535, OLAdd)
     ("primop", "subWord16#") -> Right ("word16", 65535, OLSub)
     ("primop", "timesWord16#") -> Right ("word16", 65535, OLMul)
-    _ -> Left ("operation is not direct supported Word8#/Word16# arithmetic: "
+    ("primop", "plusWord32#") -> Right ("word32", 4294967295, OLAdd)
+    ("primop", "subWord32#") -> Right ("word32", 4294967295, OLSub)
+    ("primop", "timesWord32#") -> Right ("word32", 4294967295, OLMul)
+    _ -> Left ("operation is not direct supported Word8#/Word16#/Word32# arithmetic: "
       ++ opKind ++ " " ++ opName)
   onlyFormal <- formal rep formalValue
   wordRep rep "type_reps" rhs
