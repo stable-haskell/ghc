@@ -1,0 +1,385 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Native-first two-worker DoubleAddLiteral source-to-JAR acceptance.
+
+The frozen fixture has one direct +## worker per literal position. Pinned
+native GHC runs first; the installed CLI must then record exactly two v1.10
+plans, and two copied-JAR launches must match native output and an independent
+exact-rational binary64 oracle. NaNs are compared by class only. Runtime
+acceptance remains UNRUN until the existing bounded source-to-JAR controller
+admits it.
+"""
+from __future__ import annotations
+
+import fractions
+import importlib.util
+import json
+import math
+import shutil
+import struct
+import sys
+import unittest
+import uuid
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+fp_add = _load("fp_add_helpers_for_double_literal", ROOT / "tests/e2e/test_native_fp_add_pipeline.py")
+collection = _load("collection_helpers_for_double_literal", ROOT / "tests/e2e/test_native_plan_collection_pipeline.py")
+demo, plan_mvp = fp_add.demo, fp_add.plan_mvp
+jvm_sandbox = fp_add.jvm_sandbox
+FIXTURE = ROOT / "native-hs/plan-double-add-literal/fixtures/double-add-literal/Main.hs"
+FIXTURE_SHA256 = "c6d12d5985eb69e9cbfc789e500a306e79838dfc02f0446060a06a4656870e7e"
+PAIR_PATH = collection.PAIR_PATH
+PAIR_RECEIPT_PATH = collection.PAIR_RECEIPT_PATH
+DOC_PATH = collection.DOC_PATH
+COMPILE_TIMEOUT = 300
+RUN_TIMEOUT = 120
+ONE_INPUTS = (0x0000000000000000, 0x8000000000000000, 0x0000000000000001,
+              0x000FFFFFFFFFFFFF, 0x0010000000000000, 0x3CA0000000000000,
+              0x3CA0000000000001, 0x4340000000000000, 0x4340000000000001,
+              0xBFF0000000000000, 0x7FEFFFFFFFFFFFFF, 0x7FF0000000000000,
+              0xFFF0000000000000, 0x7FF8123456789ABC, 0x7FF0000000000001)
+MAX_INPUTS = (0x0000000000000000, 0x8000000000000000, 0x0000000000000001,
+              0x7FEFFFFFFFFFFFFF, 0xFFEFFFFFFFFFFFFF, 0x7FF0000000000000,
+              0xFFF0000000000000, 0x7FF8123456789ABC, 0x7FF0000000000001)
+WORKERS = {
+    "rawAddOne": ("3ff0000000000000", 0x3FF0000000000000, False),
+    "rawAddMax": ("7fefffffffffffff", 0x7FEFFFFFFFFFFFFF, True),
+}
+
+
+def _sha(data: bytes) -> str:
+    return fp_add._sha(data)
+
+
+def _fixture_source(test: unittest.TestCase) -> bytes:
+    test.assertTrue(FIXTURE.is_file(), "missing original DoubleAddLiteral fixture; no substitute")
+    source = FIXTURE.read_bytes()
+    test.assertEqual(_sha(source), FIXTURE_SHA256, "frozen DoubleAddLiteral fixture changed")
+    return source
+
+
+def _infinity(negative: bool) -> int:
+    return 0xFFF0000000000000 if negative else 0x7FF0000000000000
+
+
+def _reference_add(input_bits: int, literal_bits: int) -> int | None:
+    """Exact rational sum rounded once to binary64; returns raw bits or NaN class."""
+    left = struct.unpack(">d", input_bits.to_bytes(8, "big"))[0]
+    right = struct.unpack(">d", literal_bits.to_bytes(8, "big"))[0]
+    if math.isnan(left) or math.isnan(right):
+        return None
+    if math.isinf(left) or math.isinf(right):
+        if math.isinf(left) and math.isinf(right) and math.copysign(1.0, left) != math.copysign(1.0, right):
+            return None
+        return _infinity(math.copysign(1.0, left if math.isinf(left) else right) < 0)
+    exact = fractions.Fraction.from_float(left) + fractions.Fraction.from_float(right)
+    try:
+        result = float(exact)
+    except OverflowError:
+        return _infinity(exact < 0)
+    return int.from_bytes(struct.pack(">d", result), "big")
+
+
+def _expected_rows() -> list[int | None]:
+    return ([_reference_add(value, WORKERS["rawAddOne"][1]) for value in ONE_INPUTS]
+            + [_reference_add(value, WORKERS["rawAddMax"][1]) for value in MAX_INPUTS])
+
+
+def _parse_rows(test: unittest.TestCase, data: bytes, label: str) -> list[int | None]:
+    test.assertTrue(data.endswith(b"\n"), f"{label}: expected terminal LF")
+    test.assertNotIn(b"\r", data, f"{label}: CR is not canonical")
+    rows = data[:-1].split(b"\n")
+    test.assertEqual(len(rows), len(ONE_INPUTS) + len(MAX_INPUTS))
+    values: list[int | None] = []
+    for index, row in enumerate(rows):
+        if row == b"NaN":
+            values.append(None)
+            continue
+        test.assertRegex(row.decode("ascii"), r"(?:0|[1-9][0-9]*)")
+        value = int(row)
+        test.assertGreaterEqual(value, 0, f"{label} row {index} is negative")
+        test.assertLess(value, 1 << 64, f"{label} row {index} exceeds raw binary64")
+        values.append(value)
+    return values
+
+
+def _signed64(bits: str) -> int:
+    unsigned = int(bits, 16)
+    return unsigned - (1 << 64) if unsigned >= (1 << 63) else unsigned
+
+
+def _expected_code(bits: str, literal_first: bool) -> list[dict]:
+    literal = {"op": "ldc_long", "value": str(_signed64(bits))}
+    literal_ops = [literal, {"op": "long_bits_to_double"}]
+    variable_ops = [{"op": "lload", "slot": 2}, {"op": "long_bits_to_double"}]
+    operands = literal_ops + variable_ops if literal_first else variable_ops + literal_ops
+    return ([{"op": "label", "name": "entry", "initialized": [0, 1]},
+        {"op": "aload", "slot": 1}, {"op": "getfield", "owner": "ghcjvm/rts/Fiber", "name": "w", "descriptor": "[J"},
+        {"op": "ldc_int", "value": 0}, {"op": "laload"}, {"op": "lstore", "slot": 2}]
+        + operands + [{"op": "dadd"}, {"op": "double_to_raw_long_bits"}, {"op": "lstore", "slot": 4},
+        {"op": "aload", "slot": 1}, {"op": "getfield", "owner": "ghcjvm/rts/Fiber", "name": "w", "descriptor": "[J"},
+        {"op": "ldc_int", "value": 0}, {"op": "lload", "slot": 4}, {"op": "lastore"},
+        {"op": "ldc_int", "value": 2}, {"op": "ireturn"}])
+
+
+def _check_pair(test: unittest.TestCase, jar: Path, source: bytes) -> dict:
+    with zipfile.ZipFile(jar) as archive:
+        names = archive.namelist()
+        for path in (PAIR_PATH, PAIR_RECEIPT_PATH, DOC_PATH):
+            test.assertEqual(names.count(path), 1, f"missing/duplicate {path}")
+        pair_bytes = collection._read_bounded(archive, PAIR_PATH)
+        plans, member_bytes = collection._decode_collection(pair_bytes)
+        receipt_bytes = collection._read_bounded(archive, PAIR_RECEIPT_PATH)
+        wrapper = collection._strict_wire(receipt_bytes)
+        test.assertEqual(set(wrapper), {"method_plan_collection_receipt_schema", "receipts"})
+        test.assertIs(type(wrapper["method_plan_collection_receipt_schema"]), int)
+        test.assertEqual(wrapper["method_plan_collection_receipt_schema"], 1)
+        receipts = wrapper["receipts"]
+        test.assertEqual(len(receipts), 2)
+        doc_bytes = archive.read(DOC_PATH)
+        document = json.loads(doc_bytes)
+        test.assertEqual((document.get("format"), document.get("version")), ("jstg", "2.2-draft"))
+        test.assertEqual(document.get("module"), {"unit": "main", "name": "Main"})
+        entries = []
+        for group in document["bindings"]:
+            if group.get("kind") == "bind":
+                entries.extend(group["binds"])
+        expected_by_name = {name: (bits, literal_first) for name, (bits, _, literal_first) in WORKERS.items()}
+        owner = plans[0]["method"]["owner"]
+        emitted, link_path = owner + ".class", owner + ".link.json"
+        test.assertEqual(names.count(emitted), 1)
+        test.assertEqual(names.count(link_path), 1)
+        class_bytes = archive.read(emitted)
+        test.assertTrue(class_bytes.startswith(b"\xca\xfe\xba\xbe"))
+        class_hash = _sha(class_bytes)
+        link = json.loads(archive.read(link_path))
+        test.assertEqual((link.get("format"), link.get("version"), link.get("unit"), link.get("module"), link.get("class")),
+                         ("ghc-jvm-link", 2, "main", "Main", owner))
+        links = link.get("bindings")
+        test.assertIsInstance(links, list)
+        selected, method_names = [], []
+        for plan, member, receipt in zip(plans, member_bytes, receipts):
+            worker = plan.get("worker")
+            test.assertEqual(set(worker), {"unit", "module", "name", "ns"})
+            test.assertEqual((worker["unit"], worker["module"], worker["ns"]), ("main", "Main", "v"))
+            name = worker["name"]
+            test.assertIn(name, expected_by_name)
+            bits, literal_first = expected_by_name[name]
+            test.assertEqual(plan.get("plan_schema"), 1)
+            test.assertEqual(plan.get("profile"), "mplan-blockInt-v1")
+            test.assertEqual(plan.get("descriptor"), "(Lghcjvm/rts/Fiber;)I")
+            test.assertEqual(plan.get("limits"), {"max_slots": 16, "max_instructions": 64, "max_labels": 16})
+            test.assertEqual(plan.get("reserved"), [
+                {"slot": 0, "cat": 1, "type": "ref", "role": "receiver"},
+                {"slot": 1, "cat": 1, "type": "ref", "role": "fiber"}])
+            test.assertEqual(plan.get("slots"), [{"start": 2, "cat": 2, "type": "long"},
+                                                  {"start": 4, "cat": 2, "type": "long"}])
+            test.assertEqual(plan.get("regions"), [])
+            test.assertEqual(plan.get("source_meta"), {})
+            test.assertEqual(plan.get("code"), _expected_code(bits, literal_first))
+            method = plan.get("method")
+            test.assertEqual(set(method), {"owner", "name"})
+            test.assertEqual(method.get("owner"), owner)
+            label = method.get("name")
+            test.assertRegex(label, r"^b(?:0|[1-9][0-9]*)$")
+            test.assertLessEqual(int(label[1:]), 2147483647)
+            method_names.append(label)
+            admission = plan.get("admission")
+            test.assertEqual(admission.get("gate"), "native-plan-v1.10")
+            test.assertEqual(admission.get("worker"), worker)
+            test.assertEqual(admission.get("source_sha256"), _sha(source))
+            test.assertEqual(admission.get("doc_sha256"), _sha(doc_bytes))
+            test.assertEqual(plan.get("source_sha256"), _sha(source))
+            test.assertEqual(plan.get("doc_sha256"), _sha(doc_bytes))
+            candidates = []
+            for entry in entries:
+                ident = entry["binder"]["id"]
+                if all(ident.get(key) == worker.get(key) for key in ("unit", "module", "name", "ns")):
+                    candidates.append((entry, ident))
+            test.assertEqual(len(candidates), 1, f"document must identify one exact {name} worker")
+            entry, full_identity = candidates[0]
+            rhs = entry["rhs"]
+            test.assertEqual(entry["binder"].get("reps"), ["lifted"])
+            test.assertEqual(rhs.get("kind"), "closure")
+            test.assertEqual(rhs.get("update"), "reentrant")
+            test.assertIn(rhs.get("ccs"), ("current", "dont-care"))
+            test.assertEqual(rhs.get("free"), [])
+            test.assertEqual(rhs.get("type_reps"), ["double"])
+            test.assertEqual(len(rhs.get("args", [])), 1)
+            formal = rhs["args"][0]
+            test.assertEqual(formal.get("reps"), ["double"])
+            body = rhs["body"]
+            test.assertEqual(body.get("e"), "op")
+            test.assertEqual(body.get("result_reps"), ["double"])
+            test.assertEqual(body.get("op"), {"k": "primop", "name": "+##"})
+            variable_arg = {"var": formal["id"]}
+            literal_arg = {"lit": {"l": "double", "bits": bits}}
+            test.assertEqual(body.get("args"),
+                [literal_arg, variable_arg] if literal_first else [variable_arg, literal_arg])
+            test.assertEqual(set(receipt), {"plan_receipt_schema", "worker", "source_sha256", "plan_sha256", "emitted_class", "class_sha256"})
+            test.assertIs(type(receipt.get("plan_receipt_schema")), int)
+            test.assertEqual(receipt.get("plan_receipt_schema"), 1)
+            test.assertEqual(receipt.get("worker"), worker)
+            test.assertEqual(receipt.get("source_sha256"), _sha(source))
+            test.assertEqual(receipt.get("plan_sha256"), _sha(member))
+            test.assertEqual(receipt.get("emitted_class"), emitted)
+            test.assertEqual(receipt.get("class_sha256"), class_hash)
+            matches = [item for item in links if item.get("id") == full_identity]
+            test.assertEqual(len(matches), 1, "link metadata must bind the full worker identity")
+            test.assertEqual(matches[0].get("kind"), "function")
+            test.assertEqual(matches[0].get("arity"), 1)
+            test.assertEqual(matches[0].get("arg_reps"), ["double"])
+            test.assertEqual(matches[0].get("result_reps"), ["double"])
+            selected.append({"worker": worker, "literal_bits": bits, "literal_first": literal_first,
+                             "method": method, "plan_sha256": _sha(member), "receipt": receipt})
+        test.assertEqual({item["worker"]["name"] for item in selected}, set(WORKERS))
+        test.assertEqual(len(set(method_names)), len(WORKERS))
+        test.assertEqual(plans[0]["method"]["owner"], plans[1]["method"]["owner"])
+        return {"selected": selected, "pair_sha256": _sha(pair_bytes),
+                "pair_receipt_sha256": _sha(receipt_bytes), "doc_sha256": _sha(doc_bytes),
+                "source_sha256": _sha(source), "class_sha256": class_hash}
+
+
+def _run_pipeline(test: unittest.TestCase) -> None:
+    source = _fixture_source(test)
+    cli = plan_mvp.need_leased(test)
+    test.assertTrue(fp_add.PINNED_GHC.is_file())
+    test.assertEqual(_sha(fp_add.PINNED_GHC.read_bytes()), fp_add.PINNED_GHC_SHA256)
+    log = demo.case_log(test)
+    work = {name: demo.fresh_work(test, f"double-add-literal-{name}-") for name in
+            ("native", "installed", "copy", "native-tmp", "native-home", "java-tmp", "java-home")}
+    for name in ("native", "installed"):
+        (work[name] / "Main.hs").write_bytes(source)
+        test.assertEqual((work[name] / "Main.hs").read_bytes(), source)
+    native_bin, jar = work["native"] / "double-add-literal-native", work["installed"] / "double-add-literal.jar"
+    native_env = demo.clean_env(tmpdir=work["native-tmp"], homedir=work["native-home"])
+    installed_env = demo.clean_env(tmpdir=work["java-tmp"], homedir=work["java-home"])
+    native_env.pop("GHCRTS", None)
+    installed_env.pop("GHCRTS", None)
+    native_compile = demo.run_child(test, log, "native-compile",
+        [str(fp_add.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)],
+        work["native"], COMPILE_TIMEOUT, native_env)
+    demo.retain_build(log, "native-compile", work["native"] / "Main.hs", native_bin)
+    test.assertEqual(native_compile.returncode, 0, f"fresh pinned native GHC failed: {log}")
+    native_run = jvm_sandbox.launch([str(native_bin), "+RTS", "-M384m", "-RTS"],
+        readable=jvm_sandbox.native_inputs(native_bin), jdk=None, timeout=RUN_TIMEOUT,
+        cpu_seconds=60, env_extra={"HOME": str(work["native-home"])})
+    demo.write_run_log(log, "native-run", argv=[str(native_bin), "+RTS", "-M384m", "-RTS"],
+                       cwd=work["native"], returncode=native_run.status,
+                       stdout=native_run.stdout, stderr=native_run.stderr)
+    test.assertIsNone(native_run.ended)
+    test.assertEqual(native_run.status, 0, f"native oracle failed: {log}")
+    test.assertEqual(native_run.stderr, b"")
+    native_values = _parse_rows(test, native_run.stdout, "native GHC")
+    test.assertEqual(native_values, _expected_rows(), "native GHC differs from exact-rational binary64 model")
+    installed_compile = demo.run_child(test, log, "installed-compile",
+        [cli, "+RTS", "-M384m", "-RTS", "-O1", collection.OPT_IN, "Main.hs", "-o", str(jar)],
+        work["installed"], COMPILE_TIMEOUT, installed_env)
+    demo.retain_build(log, "installed-compile", work["installed"] / "Main.hs", jar)
+    test.assertEqual(installed_compile.returncode, 0, f"fresh installed compile failed: {log}")
+    test.assertTrue(jar.is_file())
+    attribution = _check_pair(test, jar, source)
+    copied = work["copy"] / f"double-add-literal-{uuid.uuid4().hex}.jar"
+    shutil.copy2(jar, copied)
+    jar_hash = _sha(jar.read_bytes())
+    test.assertEqual(_sha(copied.read_bytes()), jar_hash)
+    java = demo.resolve_java()
+    outputs = []
+    for index in (1, 2):
+        tmp_before, home_before = demo.snapshot_tree(work["java-tmp"]), demo.snapshot_tree(work["java-home"])
+        argv = [java, "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)]
+        sandboxed = demo.sandboxed_argv(test, log, f"jar-{index}", argv, work["copy"], installed_env)
+        run = demo.run_child(test, log, f"jar-{index}", collection._limited(sandboxed),
+                             work["copy"], RUN_TIMEOUT, installed_env)
+        test.assertEqual(run.returncode, 0, f"copied JAR {index} failed: {log}")
+        test.assertEqual(run.stderr, b"", f"copied JAR {index} stderr: {log}")
+        values = _parse_rows(test, run.stdout, f"copied JAR {index}")
+        test.assertEqual(values, _expected_rows(), "JAR differs from exact-rational binary64 model")
+        test.assertEqual(run.stdout, native_run.stdout, "copied JAR differs from native GHC")
+        test.assertEqual(demo.without_jvm_admin(demo.snapshot_tree(work["java-tmp"]) - tmp_before), [])
+        test.assertEqual(demo.snapshot_tree(work["java-home"]) - home_before, set())
+        test.assertEqual(_sha(copied.read_bytes()), jar_hash)
+        outputs.append(run.stdout)
+    test.assertEqual(outputs[0], outputs[1])
+    test.assertEqual(list(work["copy"].iterdir()), [copied])
+    assets = sorted(path for path in demo.snapshot_tree(work["java-tmp"])
+                    if Path(path).name.startswith(demo.NATIVE_DIR_STEM))
+    test.assertEqual(assets, [])
+    (log / "attribution.json").write_text(json.dumps({
+        "fixture_sha256": _sha(source), "native_ghc_sha256": fp_add.PINNED_GHC_SHA256,
+        "native_stdout_sha256": _sha(native_run.stdout), "copied_jar_stdout_sha256": [_sha(out) for out in outputs],
+        "jar_sha256": jar_hash, "gate": "native-plan-v1.10", "selected_member_count": 2,
+        "expected_rows": len(_expected_rows()), "independent_reference": "exact rational sum rounded once to binary64",
+        "selected": attribution, "native_assets_after_launch": assets,
+    }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+
+class DoubleAddLiteralFixtureChecks(unittest.TestCase):
+    """No-tool controls; not Haskell, route, native, or JVM proof."""
+    def test_frozen_workers_cover_both_literal_positions(self) -> None:
+        source = _fixture_source(self).decode("utf-8")
+        self.assertEqual(source.count("x# +## 1.0##"), 1)
+        self.assertEqual(source.count("1.7976931348623157e308## +## x#"), 1)
+        self.assertIn("rawAddOne :: Double# -> Double#", source)
+        self.assertIn("rawAddMax :: Double# -> Double#", source)
+        self.assertIn("{-# NOINLINE rawAddOne #-}", source)
+        self.assertIn("{-# NOINLINE rawAddMax #-}", source)
+        self.assertIn("0x3ca0000000000000", source)
+        self.assertIn("0x7fefffffffffffff", source)
+        self.assertIn("0x7ff0000000000001", source)
+
+    def test_exact_rational_rounding_edges(self) -> None:
+        expected = _expected_rows()
+        self.assertEqual(len(expected), len(ONE_INPUTS) + len(MAX_INPUTS))
+        self.assertEqual(expected[0], 0x3FF0000000000000)
+        self.assertEqual(expected[1], 0x3FF0000000000000)
+        self.assertEqual(expected[5], 0x3FF0000000000000)
+        self.assertEqual(expected[6], 0x3FF0000000000001)
+        self.assertEqual(expected[7], 0x4340000000000000)
+        self.assertEqual(expected[8], 0x4340000000000002)
+        self.assertEqual(expected[9], 0x0000000000000000)
+        self.assertEqual(expected[len(ONE_INPUTS) + 3], 0x7FF0000000000000)
+        self.assertEqual(expected[len(ONE_INPUTS) + 4], 0x0000000000000000)
+        self.assertEqual(expected[11], 0x7FF0000000000000)
+        self.assertEqual(expected[12], 0xFFF0000000000000)
+        self.assertTrue(all(expected[index] is None for index in (13, 14, 22, 23)))
+
+    def test_raw_literal_wire_payload_is_signed_int64_and_unmasked(self) -> None:
+        self.assertEqual(_signed64("3ff0000000000000"), 4607182418800017408)
+        self.assertEqual(_signed64("8000000000000000"), -(1 << 63))
+        self.assertEqual(_signed64("fff8123456789abc"), -2231783815341380)
+        code = _expected_code("fff8123456789abc", True)
+        self.assertEqual(code[6:10], [
+            {"op": "ldc_long", "value": "-2231783815341380"},
+            {"op": "long_bits_to_double"},
+            {"op": "lload", "slot": 2},
+            {"op": "long_bits_to_double"},
+        ])
+        self.assertFalse(any(row["op"] in ("i2l", "land") for row in code))
+
+    def test_malformed_raw_rows_refused(self) -> None:
+        for raw in (b"\n", b"00\r\n", b"-1\n", b"18446744073709551616\n", b"0\nNaN"):
+            with self.assertRaises(AssertionError):
+                _parse_rows(self, raw, "mutated output")
+
+
+class NativeDoubleAddLiteralPipeline(unittest.TestCase):
+    def test_native_first_two_literal_workers(self) -> None:
+        _run_pipeline(self)
+
+
+if __name__ == "__main__":
+    unittest.main()
