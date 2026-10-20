@@ -66,6 +66,7 @@ fixture home = do
   forM_ [ rtsClasses layout, nativeDir layout, licensesDir layout
         , home </> "bin", jdk </> "bin", tools ] (createDirectoryIfMissing True)
   forM_ [ frontendExe layout, compilerJar layout, rtsJar layout, bcprovJar layout
+        , validatorJar layout
         , jdk </> "bin/java", home </> "bin/jvm-unknown-java25-ghc" ] $ \p -> do
     createDirectoryIfMissing True (takeDirectory p)
     writeFile p "fixture data only; never executed"
@@ -92,6 +93,7 @@ main = do
     let layout = discoveredLayout resources
     check "automatic existing bin prefix, paths with spaces" (installHome layout == home)
     check "current frozen jar/index layout" (compilerJar layout == home </> "libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar"
+      && validatorJar layout == home </> "libexec/ghc-jvm/jvm/ghc-jvm-validator.jar"
       && bootlibIndex layout == home </> "share/ghc-jvm/bootlib.index.json")
     check "discovery is explicitly partial" (not (null (pendingChecks resources)))
     check "expected current profile (no Java 21 alias)" (lookup "jdk_profile" expectedProfile == Just "jdk-25"

@@ -59,7 +59,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import Data.Word (Word8)
 import DriverBinding (bindSchemaFile, readToolRecord)
-import InstalledResources (InstalledLayout (..), schemaSha256)
+import InstalledResources (InstalledLayout (..), installLayout, schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
 import Pipeline (PipelineFailure (..))
 import ProcAdapter (ProcOutcome (..))
@@ -87,6 +87,7 @@ import SourceToJar
   , runSourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarPruned
+  , validatorClasspath
   , writeBytesExclusive
   )
 import SupervisedCapture (CapturedOutcome (..), CaptureCaps (..))
@@ -368,7 +369,16 @@ bootJavaLegs = do
     check
       "boot java failure renders readable"
       (renderFailure (JarBootJava "validator refused") == "validator refused")
-  return (first + second + third + fourth + fifth)
+  sixth <-
+    check
+      "validator jar is install-relative"
+      (validatorJar (installLayout "/p") == "/p/libexec/ghc-jvm/jvm/ghc-jvm-validator.jar")
+  seventh <-
+    check
+      "validator classpath keeps compiler entries and appends the engine jar"
+      (validatorClasspath (installLayout "/p")
+        == buildClasspath (installLayout "/p") ++ ":/p/libexec/ghc-jvm/jvm/ghc-jvm-validator.jar")
+  return (first + second + third + fourth + fifth + sixth + seventh)
 
 -- | Schema admission legs (file IO plus a stub digest provider, no
 -- tools): the schema is ordinary formatted JSON, so surrounding

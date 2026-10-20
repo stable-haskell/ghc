@@ -100,6 +100,7 @@ module SourceToJar
   , JarSuccess (..)
   , StageCommand (..)
   , buildClasspath
+  , validatorClasspath
   , checkUsage
   , entryDocFile
   , freshStageDir
@@ -318,6 +319,13 @@ buildClasspath :: InstalledLayout -> FilePath
 buildClasspath layout =
   compilerJar layout ++ ":" ++ rtsJar layout ++ ":" ++ bcprovJar layout
 
+-- | Validator launch classpath: the compiler classpath (which carries
+-- the ValidatorCli driver) plus the separate validator engine jar.
+-- The compiler invocation keeps 'buildClasspath' exactly, so its
+-- recorded evidence argv is unchanged.
+validatorClasspath :: InstalledLayout -> FilePath
+validatorClasspath layout = buildClasspath layout ++ ":" ++ validatorJar layout
+
 -- | Installed layout from discovered resources.
 layoutOf :: DiscoveredResources -> InstalledLayout
 layoutOf = discoveredLayout
@@ -504,9 +512,6 @@ entryWithWorker verifier bootJava timing spec ann req = do
 -- successfully allocated root on every path (normal exit, sync
 -- failure, async cancel, or a subdirectory-setup failure after the
 -- root exists). A removal failure never masks the run outcome.
-maskedRun :: Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-maskedRun = maskedRunWorker Nothing Nothing
-
 -- | Staged run carrying the opt-in boot Java config into the stages;
 -- allocation, masking and cleanup are identical to 'maskedRunWorker'.
 maskedRunBootJava :: Maybe BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
@@ -842,7 +847,7 @@ entryAutoMode mode pack verifier timing tools ann req = do
           return (Left (JarPublish (jrOutput req ++ ": pipeline internal failure: " ++ show err)))
 
 -- | Staged auto run with no async leak: same ownership discipline as
--- 'maskedRun' (fresh exclusively-owned root under one mask, always
+-- 'maskedRunWorker' (fresh exclusively-owned root under one mask, always
 -- removed). Both integrity strategies share this ownership boundary.
 maskedRunAuto :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
 maskedRunAuto mode pack = maskedRunAutoWorker mode pack Nothing
@@ -1825,7 +1830,7 @@ validateBootDocsJava cfg req resources java stage =
               Left why -> return (Left (JarBootJava why))
               Right polDir -> do
                 outcome <- runBootValidation RunInput
-                  { riLaunch = LaunchSpec java (bjMaxHeap cfg) [buildClasspath (layoutOf resources)]
+                  { riLaunch = LaunchSpec java (bjMaxHeap cfg) [validatorClasspath (layoutOf resources)]
                   , riContract = pinnedContract java (bjDeadlineMs cfg)
                   , riSupervisor = jrSupervisor req
                   , riEnvTool = "/usr/bin/env"

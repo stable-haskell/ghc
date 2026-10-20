@@ -71,7 +71,8 @@ data DiscoveryInput = DiscoveryInput
 
 data InstalledLayout = InstalledLayout
   { installHome :: FilePath, frontendExe :: FilePath, compilerJar :: FilePath
-  , rtsJar :: FilePath, bcprovJar :: FilePath, rtsClasses :: FilePath
+  , rtsJar :: FilePath, bcprovJar :: FilePath, validatorJar :: FilePath
+  , rtsClasses :: FilePath
   , nativeDir :: FilePath, licensesDir :: FilePath, validatorSchema :: FilePath
   , bootlibIndex :: FilePath, jdkRecord :: FilePath, frontendToolsRecord :: FilePath }
   deriving (Eq, Show)
@@ -128,7 +129,8 @@ installLayout home =
   let lib = home </> "libexec/ghc-jvm"; share = home </> "share/ghc-jvm"
   in InstalledLayout home (lib </> "frontend/bin/ghc-jvm-frontend")
        (lib </> "jvm/ghc-jvm-compiler.jar") (lib </> "jvm/ghc-jvm-rts.jar")
-       (lib </> "deps/bcprov-jdk18on-1.83.jar") (lib </> "jvm/rts")
+       (lib </> "deps/bcprov-jdk18on-1.83.jar") (lib </> "jvm/ghc-jvm-validator.jar")
+       (lib </> "jvm/rts")
        (lib </> "native") (lib </> "licenses") (lib </> "schemas/jstg-v2.schema.json")
        (share </> "bootlib.index.json") (lib </> "jdk-home.txt")
        (lib </> "frontend-tools-path.txt")
@@ -200,6 +202,7 @@ discover input = do
   absolute <- canonicalizePath =<< makeAbsolute home
   let layout = installLayout absolute
       files = [frontendExe layout, compilerJar layout, rtsJar layout, bcprovJar layout
+              , validatorJar layout
               , validatorSchema layout, bootlibIndex layout, jdkRecord layout, frontendToolsRecord layout]
   mapM_ requireFile files
   mapM_ requireDir [rtsClasses layout, nativeDir layout, licensesDir layout]
@@ -224,6 +227,7 @@ discover input = do
         , DigestRequest "compiler.jar snapshot" (compilerJar layout) Nothing
         , DigestRequest "rts.jar snapshot" (rtsJar layout) Nothing
         , DigestRequest "bcprov.jar snapshot" (bcprovJar layout) Nothing
+        , DigestRequest "validator.jar snapshot" (validatorJar layout) Nothing
         , DigestRequest "bootlib index snapshot" (bootlibIndex layout) Nothing ]
         ++ [DigestRequest "metadata snapshot" p Nothing | p <-
              [jdkRecord layout, frontendToolsRecord layout, nativeDir layout </> "native.json"]]

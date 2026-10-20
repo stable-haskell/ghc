@@ -48,6 +48,7 @@ import BootValidatorSnapshot
   )
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (bracket, catch)
+import Data.Bits ((.&.))
 import Data.Word (Word8)
 import System.Directory
   ( createDirectoryIfMissing
@@ -59,7 +60,7 @@ import System.Directory
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
-import System.Posix.Files (createSymbolicLink, fileMode, getFileStatus, setFileMode)
+import System.Posix.Files (createSymbolicLink, fileMode, getFileStatus, isRegularFile, setFileMode)
 import System.Posix.Resource
   ( Resource (..)
   , ResourceLimit (..)
@@ -379,7 +380,9 @@ checkWriterFresh stage = do
       st <- getFileStatus dest
       content <- readBounded dest
       check "exclusive writer round-trips fresh file" $
-        content == Right bytes && fileMode st == 0o400
+        content == Right bytes
+          && isRegularFile st
+          && fileMode st .&. 0o7777 == 0o400
 
 -- | Direct exclusive-writer seam: a pre-existing file refuses and stays
 -- byte-identical (never followed or truncated).
