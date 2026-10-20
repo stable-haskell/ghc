@@ -210,12 +210,14 @@ header profile `stable-ghc-9.14`, `jstg-2.2-draft`, `jvm64`,
 229. Export maps `BoxedRepUnlifted` to unlifted, `IntRep` to
 int, `AddrRep` to addr, retaining primop/primcall/foreign
 convention, safety, target label, and function bit; JSTG-V2
-keeps the existing three foreign forms (no full source
-signature/unit in the foreign record). Pinned primops admit
-`ByteArray#`/`MutableByteArray#` FFI under `UnliftedFFITypes`
-with pinned storage plus keep-alive rooting; `contents#` is an
-address/pinned-pointer route, not a managed span, and no
-managed-array primop exists. RTS `ByteArrayOps`/`ByteArray`
+keeps the existing three operation forms (primop, primcall,
+foreign) with no full source signature/unit in the record. Pinned primops admit
+`ByteArray#`/`MutableByteArray#` FFI under `UnliftedFFITypes`;
+safe native FFI needs pinned storage plus keep-alive rooting
+— a physical native pin, distinct from the RTS Pin monitor,
+and not a requirement on every bounded managed leaf;
+`contents#` is an address/pinned-pointer route, not a managed
+span, and no managed-array primop exists. RTS `ByteArrayOps`/`ByteArray`
 already check negatives/narrowing/logical length/widened
 addition, with whole-span snapshot/write under pin and
 mutability guards; freeze/thaw share storage/length/pin and

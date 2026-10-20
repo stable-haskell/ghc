@@ -5610,3 +5610,45 @@ oracle stay authoritative; only the previous compiler two-void
 refusal expectation is narrowly revised for this added behavior.
 Goal0013 stays blocked. Cross-reference: Goal29 applications.
 UNCHANGED: criteria, oracles. No push/heavy gate.
+
+## Inventory reconciliation + stale-note supersession (2026-10-20; SOURCE ONLY, UNRUN, no push)
+
+Current-source registry inventory at this tip
+(`primops/generated/table.jsonl` SHA
+`f7a583e986d4ddf0218d44ddab17ab44ec8fe5809812f1d768b1c5f7afeff21d`):
+1521 declaration rows, 1518 distinct external names, 1491
+marked implemented. The 1491 split is 735 scalar (non-SIMD
+sections) plus 756 concrete `SIMD Vectors` rows; the SIMD
+section totals 786 because 30 further rows are generic
+templates/already-scalar aliases left unmarked. Do not add
+the 756 a second time, do not flip the 30 template flags, and
+do not read 1491 as a qualification result.
+`primops/implemented-names.txt` (SHA
+`1567f0ef9b0bd6e75e90129499812fd5231d001e3cb6807ef93507e111b644c7`,
+1491 lines, all distinct) is exactly the marked-true name set.
+FP's audit groups the 756 concrete SIMD rows as MEM180,
+INTDIV48, ARITH114, FMAMINMAX84, STRUCT150, OFFADDR180, with
+compiler+RTS+Loader/claims source plus actual
+VecIntegralFamily/Ops/Primops registrations present. The old
+~4161 "helper/emitter/spec still owed" and queued-integration
+notes are historical and STALE; they are superseded here, not
+rewritten. These are source/registration counts only — not
+compatibility or differential outcomes.
+
+Qualification holds are unchanged and still owed: exact
+UNKNOWN-VV producer lowering; actual Haskell and native+JVM
+differentials plus the SelectCheck sweep; the AArch64 NCG
+quot/rem carve-out stays an accepted isolated `--jstg-only`
+exception, never a native differential PASS. `fdReady`
+already carries FdWaitOps/Family code — no duplicate
+implementation is dispatched. Retained ownership (checked-out
+family WTs, Goal29 compiled SIMD) is delivered source awaiting
+qualification, not active implementation. Narrow CAS8/16,
+Addr typed atomics, BCO/compact, listThreads, catchSTM, and
+inspection need concrete representation/owner/lifetime
+controls, some owner-held; they are not declared blocked from
+stale notes, and no new owner is invented here. Goal13 stays
+inactive; no full-compatibility claim. Zero active
+implementation writers: Muse is the doc/integration writer,
+Root owns qualification prep/coordination, and reader research
+is not implementation.
