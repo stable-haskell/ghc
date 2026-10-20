@@ -6302,3 +6302,61 @@ Each applied exactly the two SDK-reviewer blockers in their
 untouched. Oracles/normalizers/expectations unchanged. No shared
 edits, no heavy, no duplicates. Next: Root forwards the reviewer's
 complete semantic/oracle verdict, then intake/integration.
+
+## Div families integrated source+wire, qualification pending; P pre-admission held (2026-10-20; SOURCE ONLY, UNRUN, no push)
+
+CORRECTION of the note above: the div families were never
+"not integrated". Both five-file trees in LIVE are byte-identical
+to `5b754f4d`/`5d1dba16` (verified file-by-file; delivery SHAs are
+not ancestors only due to metadata-remap intake); PlanRoute
+already imports/registers both (`plan-model/PlanRoute.hs`
+456/457 + 585/586); all 6 Make targets exist (2 projector builds
++ 2 route builds + 2 E2E). What remains UNRUN is Haskell/native
+qualification — source and wiring are complete.
+
+Repairs intaken in `a6967a8d7` (byte-identical from retained
+authors, nothing else): both `*RouteCheck.hs` blocker fixes
+(unused `unless` import dropped, `Right ast` → `Right _`) plus
+the additional Double `Check.hs:34` signature
+`String->JVal->JVal`; Muse-owned Make gains the missing
+`-inative-hs/jstg-ast` in both projector recipes + closure
+comments (Ast lives only there; route recipes already had it).
+SDK full review otherwise CLEAR (no other consequential
+projector/oracle defect; native-FIRST Float proper rational
+round32 subnormal ties, Double exact rational binary64, NaN
+class only; pure fixture checks 5/6 PASS, no children).
+Authors idle-retained; Float E2E `resolve_java` must be explicitly
+bound Java25 in a later Root run.
+
+P `.../jvm-ghc-runtime-roots-installed-hello-first-20261020-yi25grh8`
+(FIRST600) NOT admitted: Root31791 exit 1 PRE-CHILD
+(`2026-10-20T19:55:15`), 7 admission-host samples, sustained
+bidirectional swap 5 intervals / free 23%, NO admission.json, NO
+phase-start, NO lease/reserved timestamps, NO Nix/compiler/test
+child; heavy FREE. This is a preserved pre-admission resource
+failure, NOT a product failure; no guard weakened, no general
+Nix infra expansion. Standing permission: ONE fresh manual
+resource admission ONLY AFTER 60s recovery evidence reads clear,
+same pending 600 (510+90), 0 auto, 0 infra, no extra reserved
+time, no old-GO replay.
+
+Bootstrap installer-query review (source read-only) CLEAR:
+bound Nix 2.35.3 own root in setup seeds, `local?read-only=true`
++ offline via NIX_REMOTE with exact argv, sanitized same-env
+second query, network denied, exact Nix exec only, owned writes;
+store+DB read grant is trusted-install-metadata-query only.
+Compiler StagePolicyIO unchanged; Nix/Python are not compilation
+deps. Fresh real query UNRUN; `C/...-installed-hello-first-....py`
+and P source/plan ready and exactly bound.
+
+Active counts corrected: 285's "4/6" counted completed/idle
+retained authors as writers. ACTUAL active now: Root
+(qualification/admission) + Muse (integration) = 2/6; div authors
+done and idle-retained; upstream normal5/6 idle-owned, NOT
+inflight (retained, no duplicates). Refill review: no genuinely
+ready independent source fix remains — div review found nothing
+further, shared paths are frozen pending Root's candidate
+outcome, and everything else specified is done or qual-blocked.
+Slots deliberately held; no invented work while swap stops heavy
+qualification. Next functional result stays Root-owned:
+real install → full207 → fresh Hello after recovery clear.
