@@ -261,62 +261,127 @@ passes them unchanged, and the `MutableByteArray# RealWorld
 safe-FFI physical pin/keepAlive stays distinct from the
 bounded unsafe leaf. Never reuse old POSIX/GMP/MD5 labels
 with different meaning; no blanket generic-FFI admission and
-no public Java interop.
+no public Java interop. Reader-verified pinned-compiler fact:
+native unlifted-array FFI formals lower closure to payload
+pointer — a JVM intrinsic lowering MUST pass the managed
+`ByteArray` object through the unlifted lane, so the same
+Haskell signature does not imply ordinary native FFI
+compatibility, and the native C payload oracle cannot
+establish the JVM object path (actual O0/O1/O2 proof owed).
+`Codegen.emitForeign` is a closed per-label chain over
+`Admission` predicates: the four labels each need an explicit
+profile row, emitter, and loader-runtime reachability — new
+source FFI declarations cannot run a generic ccall, foreign
+rows are not `Primops.spec` entries, and the native profile
+must refuse the new labels.
 
-2. Word domains, failure codes, and the race rule. Realm and
-incarnation are nonzero `Word`s; 0 is reserved and means "no
-token" (realm/capture return 0 on refusal, including bounded
-exhaustion at one outstanding snapshot per realm). Serials
-are never reused — JVM-lifetime realm serials, per-realm
-incarnation serials — so a stale handle can never alias a
-later snapshot. Writeback/release return `Int`: 0 success;
-writeback -1 length mismatch, -2 offset/bounds/narrowing,
--3 frozen destination or mutability violation, -4
-registered lifted cells in the source span, -5 stale/revoked
-token, -6 realm mismatch or closed realm; release 0
+2. Word domains, failure codes, and the bounded lease
+protocol (replaces the earlier validation-time linearization:
+a SUCCESSFUL release while a looked-up writeback is still
+in flight had undefined revocation meaning). Realm and
+incarnation are positive 63-bit serials, 1..Long.MAX_VALUE
+— no 0, no overflow, no reuse — represented `Word64`; no
+full-`Word` counter-wrap claim. Realm serials are
+JVM-lifetime unique, incarnation serials per-realm unique,
+so a stale handle can never alias a later snapshot. Realm
+and capture return 0 on any refusal (bad source, bounded
+exhaustion at one outstanding snapshot per realm):
+capture 0 is the documented generic refusal. Writeback/
+release return `Int` under a fixed source-defined mapping:
+0 success; writeback -1 length mismatch, -2
+offset/bounds/narrowing, -3 frozen destination or
+mutability violation, -4 registered lifted cells in the
+DESTINATION span (the old "source span" code was
+impossible — capture takes no original source argument;
+capture-side bad source already returns 0), -5 stale/
+revoked token, -6 realm mismatch or closed realm, -7 BUSY
+(concurrent entry use or closing realm); release 0
 invalidated, -1 stale/repeated/unknown token, -2 realm
-mismatch or closed realm. Haskell decodes the raw `Int`
-through a total function into `Either S0Failure ()`; unknown
-future codes map to a catch-all failure (fail closed).
-Validation under the table lock is the linearization point:
-revocation rejects NEW calls, while an already-admitted leaf
-holding DestPin completes against caller-owned destination
-bytes with its validation-time code — no silent
-cancellation, no cross-owner corruption (dest is
-caller-owned, snapshot bytes are immutable, the table drops
-its byte[] on release). Release and realm-close never take
-DestPin (invalidation is table-state only): SourcePin is
-released before token publication, the table lock before
-DestPin, no dual-pin lock. Capture copies at most 4096 bytes
-into an isolated RTS byte[] and retains no original
-array/closure/fiber; the snapshot is physically-owned data
-with no guest semantic edge. Abandoned bytes are reclaimed
-only by owned runIO final cleanup after allowed
-flush/finalizer uses (shutdown precedes finalizer drain, so
-no early clear). Table retention is physical byte[] only —
-never a guest array/closure/fiber edge — so there is no
-permanent guest root; exhaustion refuses instead of leaking.
-A realm that fails linker resolution behaves as closed
-(capture 0, writeback -6, release -2); callers never select
-a realm. No separate close label in this candidate; whether
-one is needed stays OPEN.
+mismatch or closed realm, -7 BUSY while a borrow is
+active. Haskell decodes the raw `Int` through a total
+function into `Either S0Failure ()`; unknown future codes
+map to a catch-all failure (fail closed). Runtime expected
+failures return defined codes, never uncaught Java
+exceptions across the FFI ABI.
+Writeback, under the SAME realm monitor, atomically looks
+up the LIVE entry and increments activeOps, then drops the
+monitor BEFORE DestPin; the whole preflight (length,
+offset, bounds, narrowing, mutability, destination
+lifted-cell scan) runs BEFORE the first store, then a
+bounded copy, then finally Pin release followed by
+activeOps decrement under the monitor. Release, under the
+monitor, returns BUSY without changing entry liveness
+while activeOps > 0, and atomically revokes/removes on 0
+for success. Thus NO write lands after a SUCCESSFUL
+release, with no waiting, parking, or spinning inside
+UNSAFE — and release can never falsely succeed while a
+borrow is active. Owned close runs only after scheduler
+quiescence plus allowed flush/finalizer uses: it
+transitions CLOSING first (new leases refuse), and with
+activeOps > 0 reports cleanup BUSY as failure — no
+clean-close claim, no force clear, no automatic retry or
+wait inside unsafe; the final active op's finally may
+dispose the physical detached bytes after Pin release. A
+normal quiescent close observes 0, then revokes and
+closes. Haskell single-owner bracket sequencing means
+writeback returns after the lease finally, so release then
+expects SUCCESS; a BUSY cleanup failure is surfaced and
+recorded while preserving the primary exception — never a
+silent release claim and never freeing the one-outstanding
+entry early. The bounded abandoned 4096-byte entry is
+retained until owned close. Release and realm-close never
+take DestPin (invalidation is table-state only): SourcePin
+is released before token publication, the table lock
+before DestPin, no dual-pin lock and no table-monitor to
+Pin inversion. Capture copies at most 4096 bytes of a
+strong plain span into an isolated RTS byte[] under the
+SAME Pin, refusing a registered lifted-cell intersection
+before the copy, and retains no original array/closure/
+fiber; the snapshot is physically-owned data with no guest
+semantic edge and no guest refs (the existing unchecked
+vector snapshot is not authorization; pure fingerprint
+state stays S1-open). Abandoned bytes are reclaimed only
+by owned runIO final cleanup after allowed flush/finalizer
+uses (shutdown precedes finalizer drain, so no early
+clear). A realm that fails linker resolution behaves as
+closed (capture 0, writeback -6, release -2); callers never
+select a realm. No separate close label in this candidate;
+whether one is needed stays OPEN. Concurrent token use is
+outside the S0 compiled claim; the lease protocol gets
+Java controlled-race fixtures, not multiprogram or
+cross-JVM transport claims.
 
 3. Descriptor plan (binds before execution; no claimed
 implementation). A new distinct hosted-service profile
 field/descriptor (candidate name `hosted-jdk25-v1`), never a
 relabel of stable-ghc-9.14/jvm64/jdk-25. The JSTG profile
 object and producer record are closed-key
-(`checkProfile`/`checkProducer`), so a new field refuses in
-old consumers automatically — fail closed, never an ignored
-unknown field — but the schema contract, both readers, and
-the Java-reader profile gate must be extended and verified
-together, not assumed. Producer CLI, resource bindings
-(`expectedProfile`, bootlib index), manifests, and the
-linker must all carry the hosted feature; the current
-markers lack the contract and gain no silent default. The
-whole validated target-program unit closure is allowlisted
-from the program record — no synthetic origin-declaring
-unit. The scoped ADR0015 exception names the target profile
+(`checkProfile`/`checkProducer`), and the Java reader
+enforces closed top/profile keys, the V2.6 profile gate,
+and V2.4 unknown-feature refusal (read at `Reader.java`
+top/profile keys, profile gate, and requires admission —
+the current reader already rejects a new profile, no
+Java-gate assumption). Use the EXISTING `profile_id` with
+the hosted candidate value distinct from `source_profile`
+`stable-ghc-9.14` (machine `jvm64`/word 64 unchanged) —
+no invented field just to represent the target ID; if the
+descriptor hash needs a genuinely NEW field, it is named
+as proposed with its closed-schema and semantic
+obligation defined, never claimed implemented. The new
+closed required feature/version candidate
+`managed-snapshot-v1` travels through `requires`, which
+old consumers refuse as unknown. Verified strict readers
+are facts; anything beyond them is obligation, not
+automatic — every production path needs target
+profile/feature preflight, and no automatic old-consumer
+refusal is claimed for a path that does not enforce it.
+Producer CLI, resource bindings (`expectedProfile`,
+bootlib index), manifests, and the linker must all carry
+the hosted feature; the current markers lack the contract
+and gain no silent default. The whole validated
+target-program unit closure is allowlisted from the
+program record — no synthetic origin-declaring unit, and
+no retagging of old cached native JSTG as hosted. The scoped ADR0015 exception names the target profile
 plus explicit overlaid modules/labels only; current native
 profile, package DB, and oracles are untouched. The
 target-only probe unit avoids patching ghc-internal now,
@@ -336,7 +401,9 @@ unchanged outside sentinels, native-oracle agreement) with
 every refusal case above including stale/repeated release
 and realm mismatch; wrong-kind honesty stays helper-level
 (one admitted kind) — a compiled-Haskell wrong-kind PASS is
-not claimed. The native oracle uses the exact scalar ABI
+not claimed. Cross-realm helper tests establish the lease
+protocol only, not concurrent-multiprogram or cross-JVM
+qualification. The native oracle uses the exact scalar ABI
 with ordinary payload pointers copied INSIDE the unsafe
 call, never retained; spans guarded and negatives refused in
 Haskell so C never sees them. Oracles stay protected. A
@@ -346,6 +413,13 @@ a waiver of token/lifetime/effect requirements.
 Open consequential decisions: the shareable-vs-rebuilt unit
 split; whether the one-outstanding bound generalizes beyond
 S0; whether a realm-close label is needed; proof of the
-pin/lock ordering and the Java-reader gate at implementation
-time. Only this candidate text commits — no freezing and no
-delivery claim.
+pin/lock ordering and the hosted-mode reader gate at
+implementation time. Actual O0/O1/O2 export shape, target
+profile/unit descriptor binding, and build are UNQUALIFIED:
+this is a source candidate only. The recorded basis is
+Root's full 257-delta review plus FP's consequential
+adversarial review with the bounded lease correction — not
+a runtime PASS. No source implementation dispatch until
+genuine adoption and prerequisites; no operator question is
+needed for this routine correction. Only this candidate
+text commits — no freezing and no delivery claim.
