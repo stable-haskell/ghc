@@ -3,9 +3,11 @@
 """Bounded macOS regression for the boot-validator read-only boundary."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -81,7 +83,9 @@ def _child_limits() -> None:
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
 
 
-def _run_child(argv: list[str], cwd: Path, home: Path) -> subprocess.CompletedProcess[str]:
+def _run_child(
+    argv: list[str], cwd: Path, home: Path, *, text: bool = True
+) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home), "LANG": "C"}
     child = subprocess.Popen(
         argv,
@@ -90,7 +94,7 @@ def _run_child(argv: list[str], cwd: Path, home: Path) -> subprocess.CompletedPr
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        text=text,
         start_new_session=True,
         preexec_fn=_child_limits,
     )
@@ -262,6 +266,142 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
             self.assertEqual(allowed.returncode, 0, allowed.stderr)
             self.assertEqual(allowed.stdout.encode("ascii"), baseline)
             self.assertEqual(document.read_bytes(), baseline)
+
+    @unittest.skipUnless(sys.platform == "darwin", "sandbox-exec version probe is macOS-specific")
+    def test_flat_fixed_policy_runs_bound_installed_validator_version(self) -> None:
+        if not Path(SANDBOX_EXEC).is_file():
+            self.skipTest("macOS sandbox-exec is unavailable")
+        cli_raw = os.environ.get("GHC_JVM_DEMO_CMD", "")
+        if not cli_raw:
+            self.skipTest("NOT ACCEPTANCE: set GHC_JVM_DEMO_CMD to the bound installed CLI")
+
+        cli = Path(cli_raw)
+        if (not cli.is_absolute() or cli.resolve(strict=True) != cli
+                or not cli.is_file() or not os.access(cli, os.X_OK)
+                or cli.parent.name != "bin"):
+            self.fail("GHC_JVM_DEMO_CMD must be a resolved executable in the install prefix bin directory")
+        prefix = cli.parent.parent
+        libexec = prefix / "libexec" / "ghc-jvm"
+        jdk_record = libexec / "jdk-home.txt"
+        record_bytes = jdk_record.read_bytes()
+        try:
+            record_text = record_bytes.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            self.fail(f"installed JDK record is not UTF-8: {exc}")
+        if not record_text.endswith("\n") or record_text.count("\n") != 1:
+            self.fail("installed JDK record must contain exactly one LF-terminated path")
+        jdk_home = Path(record_text[:-1])
+        java = jdk_home / "bin" / "java"
+        if (not jdk_home.is_absolute() or jdk_home.resolve(strict=True) != jdk_home
+                or java.resolve(strict=True) != java or not java.is_file()
+                or not os.access(java, os.X_OK)):
+            self.fail("installed JDK record must bind a resolved executable Java")
+
+        jars = [
+            ("compiler", libexec / "jvm" / "ghc-jvm-compiler.jar"),
+            ("rts", libexec / "jvm" / "ghc-jvm-rts.jar"),
+            ("bcprov", libexec / "deps" / "bcprov-jdk18on-1.83.jar"),
+            ("validator", libexec / "jvm" / "ghc-jvm-validator.jar"),
+        ]
+
+        def digest(path: Path) -> str:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 512 * 1024 * 1024:
+                raise ValueError(f"expected a bounded regular installed file: {path}")
+            value = hashlib.sha256()
+            with path.open("rb") as stream:
+                while block := stream.read(64 * 1024):
+                    value.update(block)
+            return value.hexdigest()
+
+        try:
+            java_sha = digest(java)
+            jar_bindings = [(role, path, digest(path)) for role, path in jars]
+        except (OSError, ValueError) as exc:
+            self.fail(f"installed Java/classpath binding is incomplete: {exc}")
+        classpath = os.pathsep.join(str(path) for _, path, _ in jar_bindings)
+        expected_line = (
+            "ghcjvm-validator-cli 1.0.0 contract "
+            "schema=jstg-v2.schema.json@"
+            "28acda00391db9e195c5201fa640b32a423f1b4690c31374768de2cac6cffb11 "
+            "engine=ghcjvm.validator/1.0.0\n"
+        ).encode("ascii")
+        source = POLICY_SOURCE.read_text(encoding="utf-8")
+        declaration = (
+            'validatorReadOnlyPolicy = unlines\n'
+            '  [ "(version 1)"\n'
+            '  , "(allow default)"\n'
+            '  , "(deny network*)"\n'
+            '  , "(deny file-write*)"\n'
+            '  ]'
+        )
+        self.assertIn(declaration, source)
+
+        with tempfile.TemporaryDirectory(prefix="boot-validator-flat-version-") as name:
+            root = Path(name).resolve()
+            policy = root / "read-only.sb"
+            policy.write_bytes(POLICY.encode("ascii"))
+            policy.chmod(0o400)
+            java_argv = [str(java), "-Xmx2g", "-cp", classpath,
+                         "ghcjvm.compiler.driver.ValidatorCli", "--version"]
+            argv = [
+                "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", f"HOME={root}",
+                f"TMPDIR={root}", "LANG=C", "LC_ALL=C", SANDBOX_EXEC,
+                "-f", str(policy), *java_argv,
+            ]
+            # Emit the exact caller-bound inputs so an admitted focused run
+            # retains its tool, classpath, policy, and argv identities.
+            print("BOOT_VALIDATOR_FLAT_VERSION_INPUTS=" + json.dumps({
+                "installed_cli": str(cli),
+                "prefix": str(prefix),
+                "jdk_record": {"path": str(jdk_record),
+                               "sha256": hashlib.sha256(record_bytes).hexdigest()},
+                "java": {"path": str(java), "sha256": java_sha},
+                "classpath": [{"role": role, "path": str(path), "sha256": sha}
+                              for role, path, sha in jar_bindings],
+                "policy": POLICY,
+                "argv": argv,
+                "cpu_seconds": 3,
+                "wall_seconds": 8,
+                "clean_environment": ["HOME", "LANG", "LC_ALL", "PATH", "TMPDIR"],
+            }, sort_keys=True), flush=True)
+            result = _run_child(argv, root, root, text=False)
+            print("BOOT_VALIDATOR_FLAT_VERSION_RESULT=" + json.dumps({
+                "returncode": result.returncode,
+                "stdout_hex": result.stdout.hex(),
+                "stderr_hex": result.stderr.hex(),
+            }, sort_keys=True), flush=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            self.assertEqual(result.stderr, b"")
+            self.assertEqual(result.stdout, expected_line)
+
+    @unittest.skipUnless(sys.platform == "darwin", "sandbox-exec network policy is macOS-specific")
+    def test_fixed_policy_denies_owned_loopback_connect(self) -> None:
+        if not Path(SANDBOX_EXEC).is_file():
+            self.skipTest("macOS sandbox-exec is unavailable")
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            with tempfile.TemporaryDirectory(prefix="boot-validator-loopback-policy-") as name:
+                root = Path(name).resolve()
+                policy = root / "read-only.sb"
+                policy.write_bytes(POLICY.encode("ascii"))
+                policy.chmod(0o400)
+                attempt = (
+                    "import socket,sys; s=socket.socket(); s.settimeout(1); "
+                    "\ntry: s.connect(('127.0.0.1',int(sys.argv[1])))"
+                    "\nexcept OSError as e: print('DENIED:'+str(e.errno))"
+                    "\nelse: print('CONNECTED')"
+                )
+                argv = [
+                    "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", f"HOME={root}",
+                    f"TMPDIR={root}", "LANG=C", "LC_ALL=C", SANDBOX_EXEC,
+                    "-f", str(policy), sys.executable, "-B", "-c", attempt, str(port),
+                ]
+                result = _run_child(argv, root, root, text=False)
+                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+                self.assertTrue(result.stdout.startswith(b"DENIED:"), result.stdout)
+                self.assertEqual(result.stderr, b"")
 
 
 if __name__ == "__main__":
