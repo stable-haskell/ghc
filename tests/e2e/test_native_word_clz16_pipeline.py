@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import unittest
 import uuid
 import zipfile
@@ -132,6 +133,27 @@ def _stack_peak_words(code):
         depth = depth - pop + push
         peak = max(peak, depth)
     return peak if depth == 0 else None
+
+
+def _read_plan_gate(jar):
+    """Read attribution metadata after the bound family checker validates the plan."""
+    with zipfile.ZipFile(jar) as archive:
+        names = archive.namelist()
+        if names.count(PLAN_PATH) != 1:
+            raise ValueError("method plan is missing or duplicated")
+        plan = common._json(archive.read(PLAN_PATH))
+    admission = plan.get("admission")
+    if not isinstance(admission, dict):
+        raise ValueError("method plan admission metadata is missing")
+    gate = admission.get("gate")
+    if type(gate) is not str or not gate:
+        raise ValueError("method plan admission gate is missing or malformed")
+    return gate
+
+
+def _write_attribution(path, record, jar):
+    document = {**record, "gate": _read_plan_gate(jar)}
+    path.write_text(json.dumps(document, sort_keys=True, indent=2) + "\n")
 
 
 def _check_receipt(test, jar, source):
@@ -350,11 +372,11 @@ def _run_case(test):
     test.assertEqual(list(work["copy"].iterdir()), [copied])
     assets = [p for p in demo.snapshot_tree(work["java-tmp"]) if Path(p).name.startswith(demo.NATIVE_DIR_STEM)]
     test.assertEqual(assets, [])
-    (log / "attribution.json").write_text(json.dumps({"source_sha256": SOURCE_SHA256,
+    _write_attribution(log / "attribution.json", {"source_sha256": SOURCE_SHA256,
         "native_stdout_sha256": _sha(native.stdout), "jar_sha256": jar_hash,
         "jar_stdout_sha256": [_sha(out) for out in outputs], "selected": attribution,
         "native_status": native.status, "jar_statuses": [0, 0], "launches": 2,
-        "observations": len(probes), "gate": "native-plan-v1.4"}, sort_keys=True, indent=2) + "\n")
+        "observations": len(probes)}, jar)
 
 
 class NativeWordClz16Pipeline(unittest.TestCase):
@@ -510,6 +532,28 @@ class WordClz16EvidenceChecks(unittest.TestCase):
             mutant = list(code)
             mutant[pos] = changed
             self.assertNotEqual(mutant, code)
+
+    def test_attribution_records_actual_gate_without_changing_clz16_admission(self):
+        # The family checker still enforces its exact v1.4 gate. The shared
+        # reporter reads the accepted plan's gate for attribution only.
+        with self.assertRaises(AssertionError):
+            _check_receipt(self, self._archive(plan_change=lambda plan:
+                plan["admission"].update(gate="native-plan-v1.12")), self.source)
+        accepted_family_jar = self._archive(plan_change=lambda plan:
+            plan["admission"].update(gate="native-plan-v1.12"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "attribution.json"
+            _write_attribution(path, {"launches": 2}, accepted_family_jar)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                             {"gate": "native-plan-v1.12", "launches": 2})
+        for malformed in (None, "", 12, ["native-plan-v1.12"]):
+            jar = self._archive(plan_change=lambda plan, value=malformed:
+                plan["admission"].update(gate=value))
+            with self.subTest(gate=malformed), self.assertRaises(ValueError):
+                _read_plan_gate(jar)
+        with self.assertRaises(ValueError):
+            _read_plan_gate(self._archive(plan_change=lambda plan:
+                plan["admission"].pop("gate")))
 
     def test_missing_admission_fails_before_spawning(self):
         selector = getattr(NativeWordClz16Pipeline, "test_Word16")
