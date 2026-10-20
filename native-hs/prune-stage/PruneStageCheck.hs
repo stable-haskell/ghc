@@ -186,7 +186,9 @@ isFilter _ = False
 isDigest (Left (PruneStagedDigest _ _ _ _ _)) = True
 isDigest _ = False
 
--- Every row drives the actual public runPruneStage, not a copy of its parser.
+-- The first two rows exercise runCapturedIn cwd transport directly. The
+-- remaining rows exercise the public runPruneStage cases with no staged
+-- policy binding; they do not qualify staged-prune cwd behavior.
 runChecks :: FilePath -> FilePath -> FilePath -> IO Int
 runChecks root supervisor java = do
   parentCwd <- getCurrentDirectory
