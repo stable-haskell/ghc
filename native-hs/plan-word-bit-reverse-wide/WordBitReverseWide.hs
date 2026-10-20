@@ -1,27 +1,25 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Separate wide Word bit-reversal source family, existing v1.2 LONG ops.
--- Only the original bitReverse32# is admitted. Narrower widths stay
--- outside: bitReverse8#/16# live in the narrow lane, and bitReverse64#
--- stays outside this slice. The pinned source shape is the exact primop
--- bitReverse32# applied directly to its formal, Word# -> Word#.
--- The owned JVM result chooses zero upper bits; native fixture observers
--- compare only declared low32 bits BEFORE stdout, not full native words.
+-- | Separate wide Word bit-reversal source family, frozen v1.12 LONG ops.
+-- Only the original bitReverse32#/64# are admitted. Narrower widths stay
+-- outside: bitReverse8#/16# live in the narrow lane. The pinned source
+-- shape is the exact primop bitReverse32#/64# applied directly to its
+-- formal, Word#/Word64# -> Word#.
+-- The owned JVM result chooses zero upper bits for the 32-bit lane;
+-- native fixture observers compare only declared low32 bits BEFORE
+-- stdout, not full native words. The 64-bit lane defines the full word.
 -- Caller owes the SAME bounded fully validated original typed document,
 -- jvm64 profile, original hash bindings and compiler-recorded method/banks.
 -- Hashes assert provenance, not source correctness or fresh capture.
 -- Actual original capture and native/JAR qualification remain BET/UNRUN.
--- CAP NOTE: the exact five-stage LONG lowering below emits 71 ops
--- (6 prologue + 4*12 masked stages + 10 final half-swap + 7 terminal),
--- which exceeds the frozen v1 limitMaxInstructions = 64; validatePlan
--- therefore refuses the built plan and no cap change is proposed here.
--- This count describes THIS lowering only; no smaller construction is
--- established and no minimum is claimed. The first 0x55555555 stage
--- masks away all high input bits, and defined_bits is 32, so the
--- fixture observes the low 32 bits. The projector keeps the
--- seam-compliant validate-then-return shape; buildWordBitReverseWidePlan
--- is exposed so checks can exercise the lowering meanwhile.
-module WordBitReverseWide (projectWordBitReverseWidePlan, buildWordBitReverseWidePlan) where
+-- LOWERING NOTE: each lane lowers to the canonical fixed @lreverse@
+-- call admitted ONLY under gate native-plan-v1.12: the 32-bit lane
+-- emits 18 ops (6 prologue + lload/lreverse/ldc_int 32/lushr/lstore +
+-- 7 terminal) and the 64-bit lane 16 ops (6 + lload/lreverse/lstore +
+-- 7 terminal). Both fit the frozen limitMaxInstructions = 64, so the
+-- validating projector admits them. The retired 71-op SWAR lowering is
+-- pinned as a cap-refusal regression in the Check module, never here.
+module WordBitReverseWide (projectWordBitReverseWidePlan) where
 
 import Control.Monad (unless)
 import Jstg.Ast
@@ -99,31 +97,30 @@ canonicalMethod ('b' : digits) = not (null digits)
   && (length digits < 10 || digits <= "2147483647")
 canonicalMethod _ = False
 
--- The original wide primop only. Narrower and wider reversals refuse.
-originalWide :: String -> Either String ()
-originalWide "bitReverse32#" = Right ()
-originalWide _ = Left "only the original wide bitReverse32# is admitted"
+data Width = Bits32 | Bits64
 
--- Canonical RIGHT term first. The first stage removes all high input bits.
--- Each intermediate stage stores back slot2; the final half-swap stores4.
--- Its unmasked right term relies on the established low-width invariant.
-reverseCode :: [Op]
-reverseCode =
-  let stages = [(1,1431655765),(2,858993459),(4,252645135),(8,16711935)]
-      stage (count, mask) =
-        [OLLoad 2,OLdcInt count,OLUShr,OLdcLong mask,OLAnd,
-         OLLoad 2,OLdcLong mask,OLAnd,OLdcInt count,OLShl,OLOr,OLStore 2]
-  in concatMap stage stages ++
-       [OLLoad 2,OLdcInt 16,OLUShr,OLLoad 2,OLdcLong 65535,
-        OLAnd,OLdcInt 16,OLShl,OLOr,OLStore 4]
+-- The original wide primops only. Narrower reversals refuse.
+-- The 64-bit primop takes a Word64# formal, mirroring the clz64# lane.
+originalWidth :: String -> Either String Width
+originalWidth "bitReverse32#" = Right Bits32
+originalWidth "bitReverse64#" = Right Bits64
+originalWidth _ = Left "only the original wide bitReverse32#/64# are admitted"
 
--- Pure build without plan validation, so checks can exercise the exact
--- lowering while the frozen instruction cap refuses admission.
-buildWordBitReverseWidePlan
+-- Canonical fixed-call lowering over the frozen v1.12 LONG reversal op.
+-- The 32-bit lane reverses the full word then shifts right by 32, so the
+-- result is the reversal of the low 32 input bits with zero upper bits;
+-- high input bits fall out of the shift. The 64-bit lane reverses the
+-- full word directly.
+reverseCode :: Width -> [Op]
+reverseCode Bits32 = [OLLoad 2, OLReverse, OLdcInt 32, OLUShr, OLStore 4]
+reverseCode Bits64 = [OLLoad 2, OLReverse, OLStore 4]
+
+projectWordBitReverseWidePlan
   :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
-buildWordBitReverseWidePlan wanted method docHash sourceHash doc = do
+projectWordBitReverseWidePlan wanted method docHash sourceHash doc = do
   let worker = WorkerIdent (wwUnit wanted) (wwModule wanted) (wwName wanted) (wwNs wanted)
-  admission <- emitAdmissionV12 worker docHash sourceHash
+  admissionV12 <- emitAdmissionV12 worker docHash sourceHash
+  let admission = admissionV12 {aGate = planGateV112}
   unless (wwNs wanted == "v") (Left "wanted namespace must be v")
   unless (astVersion doc == "2.2-draft" && astUnit doc == wwUnit wanted
       && astModule doc == wwModule wanted) (Left "document identity/version differs")
@@ -133,30 +130,30 @@ buildWordBitReverseWidePlan wanted method docHash sourceHash doc = do
   valueIdentity True (binderIdent top)
   unless (binderReps top == [AstRep "lifted"] && binderExported top /= Nothing)
     (Left "top binder must be lifted with an exported field")
-  (formal, body) <- case rhs of
+  (formal, formalReps, body) <- case rhs of
     AstClosure "reentrant" ccs [] [argument] expression (Just [AstRep "word"]) Nothing
       | elem ccs ["current", "dont-care"] -> do
           valueIdentity False (binderIdent argument)
-          unless (binderReps argument == [AstRep "word"] && binderExported argument == Nothing)
+          unless (binderExported argument == Nothing)
             (Left "formal representation/export differs")
-          Right (binderIdent argument, expression)
+          Right (binderIdent argument, binderReps argument, expression)
     _ -> Left "expected a closed nonprofiling reentrant unary Word closure without dead_end"
-  case body of
+  width <- case body of
     AstOp (PrimOp name) [AstVar ident] [AstRep "word"] Nothing -> do
-      _ <- originalWide name
+      selected <- originalWidth name
       valueIdentity False ident
       unless (ident == formal) (Left "bit-reverse complete formal differs")
+      case selected of
+        Bits32 -> unless (formalReps == [AstRep "word"])
+          (Left "formal representation/export differs")
+        Bits64 -> unless (formalReps == [AstRep "word64"])
+          (Left "formal representation/export differs")
+      Right selected
     _ -> Left "body must be one original direct wide bit reversal of its formal"
   let code = [OLabel "entry" [0,1],OALoad 1,OGetField,OLdcInt 0,OLALoad,OLStore 2]
-        ++ reverseCode
+        ++ reverseCode width
         ++ [OALoad 1,OGetField,OLdcInt 0,OLLoad 4,OLAStore,OLdcInt 2,OIReturn]
       plan = Plan worker (MethodRef (msOwner method) (msName method)) docHash sourceHash
         exactReserved [SlotDecl 2 2 TyLong,SlotDecl 4 2 TyLong] code admission
-  Right plan
-
-projectWordBitReverseWidePlan
-  :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan
-projectWordBitReverseWidePlan wanted method docHash sourceHash doc = do
-  plan <- buildWordBitReverseWidePlan wanted method docHash sourceHash doc
   validatePlan plan
   Right plan
