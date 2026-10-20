@@ -5504,3 +5504,81 @@ plus terminal-cleanup CLOSED, verified by Root, never by
 claim here. Native/shared files freeze after this intake
 for the qualification window; FP/Chr retain ownership
 through fixes.
+
+## AMENDMENT ADOPTED: bounded staged-policy harness correction + ONE manual infrastructure retry (261; SOURCE ONLY, UNRUN, no push)
+
+Source: `C/stage-policy-runtime-one-manual-retry-proposed.txt`
+SHA `afe8def9ba44f273ea65b6adcbc2cd6e366d24621451e9705f4fcf9211832b7d`;
+title changed proposed -> adopted here, substantive limits retained.
+
+P3 record (Root62797 exit1; Root heavy):
+`P3=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-stage-policy-compilefix-first-20261020-nvnb5kek`.
+IO strict build PASS 5.220957s, OS strict build PASS 6.562664s,
+pure17 runtime PASS; IO18 PASS / 3 FAIL (all three failed
+labels depend on `stagedHappy`); OS runtime UNRUN.
+P3 CLOSED/FREE 16:16:10.522041Z, terminal
+`694c563466759f24c37c2cbc7c6baaf778441297049d071d1b6a63a42e17419b`;
+1965 bindings, no drift/scratch, within caps. Product code
+unchanged; failure is harness setup, not demonstrated defect.
+
+P4 record (Root70559 exit1; Root heavy, diagnostic source):
+`P4=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-stage-policy-io-diagnostic-first-20261020-jsc2xea6`.
+Source `13acecd27db7d20a9bbf1fb5eb99902bc5b77506` (retained FP
+author WT) adds failure-only refusal/effective-value
+diagnostics in `StagePolicyIOCheck`; every assertion, label,
+and product-code line preserved. Intaken author-preserving
+as `3805b9ba5`, affected-file bytes verified identical.
+Strict IO build PASS 6.113076s with the diagnostic source;
+IO18 PASS / 3 FAIL with the exact initiating refusal
+`bound executable is not executable: /usr/bin/sandbox-exec`.
+P4 CLOSED/FREE 16:20:45.647905Z, terminal
+`52b2022f8ed04942f4112d8a0bc96a6857291b4db3aa2b65e5e30251c3e07efe`;
+1947 bindings, no drift/scratch, within caps.
+
+Narrow cause is a strong inference, NOT runtime proof:
+installed directory-1.3.8.5 `getAccessPermissions` probes
+`X_OK` via `Posix.fileAccess`; the P4 outer build.sb grants
+`/usr/bin/env` exec/read but omits `/usr/bin/sandbox-exec`
+(HOST regular/executable observed). Product
+`resolveExecTarget` is NOT weakened. The adopted external
+harness correction is ONLY these two IO-parent additions:
+`(allow process-exec (literal "/usr/bin/sandbox-exec"))`
+and `(allow file-read* (literal "/usr/bin/sandbox-exec"))`,
+binding the canonical system binary/hash; all 18 existing
+negatives unchanged. A two-rule retry confirms the missing
+access prerequisite but cannot isolate which rule mattered —
+recorded honestly. OS8 parent stays guarded HOST as
+adopted; children keep single-stage policies with owned
+outside-positive controls including loopback; no nested parent.
+
+Adopted scope: EXACTLY ONE manual infrastructure retry of
+the unchanged IO21, batched FIRST with OS8. Reuse P4's
+passed IO binary and P3's passed OS binary under exact
+source/Make/flags/tool/binary bindings (source `13ace`
+generation, `3805b9ba5` in-tree); carry passed pure17 plus
+113HOST without rerunning. No GHC/build. Cohort cap 0 -> 1
+manual (project default/hard 1, RESOURCE-BUDGETS table14);
+cumulative reserved 240 -> 480 with the original 240 CLOSED
+and charged, no credit; one fresh window at most
+240 = 150 work + 90 cleanup, automatic retries 0. All other
+caps unchanged: CPU60 / tree4GiB / 24 processes / 4 cores /
+32MiB / noout120 / query5+1 / one heavy / dynamic
+ownership-leases / host resources / cleanup. No further
+retry, time increase, old-window credit, or spent-approval
+reuse; no source-family relabel; no failure erasure.
+Root prepared P5 GOFALSE at
+`/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-stage-policy-runtime-manual1-20261020-6hl2_ifz`
+(719 files / 1933 pre-bindings / two read-only carried
+binaries); full final bindings, adoption hash, and fresh
+dynamic admission are Root's at GO — this committed
+revision satisfies RESOURCE-BUDGETS 3 BEFORE any increase.
+Current8c narrow0 is explicitly amended, not bypassed; no
+new approval packet (Chr found no exact rule requiring
+one; within existing user-authorized BUILD work).
+
+No other native product/harness change beyond the `13ace`
+diagnostics; Root owns the external harness and execution.
+Next native milestone: Root29 controls -> nativeCLI build
+-> installed fresh207 / standalone Hello. No installed
+compiler, full207, Hello, JAR, or compatibility claim from
+this check; no claim from S0 prep either.
