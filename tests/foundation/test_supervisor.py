@@ -75,6 +75,7 @@ class FullProcessCensusTests(unittest.TestCase):
                         spawn.assert_called_once_with(
                             list(argv), stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env={"LC_ALL": "C"},
                         )
                         group_signal.assert_not_called()
                         child.stdout.close.assert_called_once_with()

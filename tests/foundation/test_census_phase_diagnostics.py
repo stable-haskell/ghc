@@ -95,7 +95,8 @@ class CensusPhaseDiagnostics(unittest.TestCase):
             finally:
                 spawn.assert_called_once_with(
                     list(sup.FULL_PROCESS_CENSUS_ARGV if full else sup.PROCESS_CENSUS_ARGV),
-                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    env={"LC_ALL": "C"})
                 group_signal.assert_not_called()
                 sleep.assert_not_called()
 

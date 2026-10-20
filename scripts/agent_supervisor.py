@@ -137,6 +137,8 @@ def _query_process_census(
     parent pipe. Cleanup failures remain explicit diagnostics/exception notes;
     they never replace the original query failure. An unreapable child is
     reported as such, not asserted absent. No process group is signalled.
+    Queries use the C locale and system timezone, without ambient TZ overrides.
+    Callers recording lstart separately must use the same locale and timezone.
     """
     if argv not in (PROCESS_CENSUS_ARGV, FULL_PROCESS_CENSUS_ARGV):
         raise ValueError("only the two fixed census queries are permitted")
@@ -184,6 +186,9 @@ def _query_process_census(
             proc = subprocess.Popen(
                 list(argv), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                # Both queries use absolute ps paths. Keep credentials and
+                # ambient locale settings out of this observation-only child.
+                env={"LC_ALL": "C"},
             )
         with phase("communicate_seconds"):
             if _full_deadline_monotonic is None:
