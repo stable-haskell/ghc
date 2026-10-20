@@ -46,6 +46,7 @@ import System.Posix.Files
 import System.Posix.IO
   ( OpenMode (ReadWrite)
   , closeFd
+  , creat
   , defaultFileFlags
   , exclusive
   , fdToHandle
@@ -130,7 +131,8 @@ readAtMost limit handle = go limit []
 
 createPolicy :: FilePath -> IO OwnedPolicy
 createPolicy path = mask $ \_ -> do
-  fd <- openFd path ReadWrite (Just policyMode) defaultFileFlags { exclusive = True }
+  fd <- openFd path ReadWrite
+    (defaultFileFlags { creat = Just policyMode, exclusive = True })
   let removePath = removeIfPresent path
   status <- getFdStatus fd `onException` (closeFd fd `finally` removePath)
   owner <- getEffectiveUserID `onException` (closeFd fd `finally` removePath)
