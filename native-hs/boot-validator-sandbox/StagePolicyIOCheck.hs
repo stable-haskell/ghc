@@ -177,7 +177,7 @@ main = withOwnedScratch $ \root -> do
         Right (_, pathVar) -> pathVar == toolPathVar [toolDir]
         Left _ -> False
       readsCoverAll = case staged of
-        Right (reads, _) -> all (`elem` reads) [toolDir, docFile]
+        Right (readPaths, _) -> all (`elem` readPaths) [toolDir, docFile]
         Left _ -> False
   emptyTools <- fakeResources root [] [docFile] >>= stagePolicyEnv
   let emptyToolsRefuses = isLeft emptyTools

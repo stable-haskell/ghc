@@ -66,7 +66,7 @@ runStagePolicyOsProbe bindings = do
             Right () -> do
               checks <- runControls bound policyDir workRoot outsideWriteRoot
                 insideRead outsideRead outsideWrite
-              pure (("PASS bound executable/source hashes" :) <$> checks)
+              pure (("bound executable/source hashes" :) <$> checks)
 
 -- | Canonicalize data paths and resolve executable aliases once, matching
 -- the caller's binding discipline. The expected hashes come from the
