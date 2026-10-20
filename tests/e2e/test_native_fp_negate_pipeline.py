@@ -26,8 +26,9 @@ independent sign-bit expectations, including signed zero/subnormals/infinity.
 The fixture itself prints NaN classification only: no NaN payload/sign or
 signaling/quieting equivalence is claimed, and no observation is normalized.
 
-Compiler children enter a caller-byte-bound sandbox exactly once; this
-trusted controller stays outside. Existing sandbox/procgroup/cleanup helpers
+The admitted installed CLI is a trusted orchestrator; its tool children enter
+product-generated per-stage sandboxes once. Native GHC and other tools retain
+the caller-byte-bound sandbox. Existing sandbox/procgroup/cleanup helpers
 bound native and guest lifetimes. Missing original fixtures fail; missing
 lease/CLI loudly skips as NOT ACCEPTANCE. Pure partial-document/fake-class
 controls prove evidence refusals only. Actual GHC/frontend/native/CLI/JVM
@@ -91,9 +92,24 @@ def _compiler_profile(test):
 
 
 def _run_compiler(test, log, label, argv, cwd, timeout, env, profile):
-    # Same boundary as native CLI verbosity acceptance: the CPU shell execs
-    # one compiler sandbox; the trusted controller and guest wrappers stay out.
     command = [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *argv]
+    configured = os.environ.get("GHC_JVM_DEMO_CMD", "")
+    # Only the explicit admitted installed binary may orchestrate directly.
+    # Callers bind its bytes in their input receipts; Root authenticates that
+    # hash and supervises the whole tree. The lease alone is not admission.
+    # No label/basename or product bypass flag selects this route. Native GHC
+    # and all other tools keep the existing caller-bound sandbox.
+    if configured and Path(configured).is_absolute() and argv and Path(argv[0]).is_absolute():
+        executable = Path(argv[0]).resolve(strict=True)
+        if executable != PINNED_GHC.resolve(strict=True) and executable == Path(configured).resolve(strict=True):
+            leased = Path(plan_mvp.need_leased(test)).resolve(strict=True)
+            test.assertEqual(executable, leased, "configured CLI differs from leased command")
+            test.assertTrue(executable.is_file() and os.access(executable, os.X_OK),
+                            "installed native CLI must be executable")
+            with executable.open("rb") as stream:
+                test.assertIn(stream.read(4), (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\x7fELF"),
+                              "installed command must be a native executable")
+            command = list(argv)
     print("[fp-negate] " + label + ": starting compiler child", flush=True)
     result = demo.run_child(test, log, label, _limited(command), cwd, timeout, env,
                             tee_output=True)
@@ -588,7 +604,7 @@ class FpNegateEvidenceChecks(unittest.TestCase):
                 document["bindings"][0]["binds"][0]["rhs"]["ccs"] = "dont-care"
                 _check_receipt(self, case, self.archive(case, document=document), self.source)
 
-    def test_compiler_profile_required_and_single_sandbox_boundary(self):
+    def test_compiler_profile_required_and_flat_installed_route(self):
         for value in ("", "relative.sb", "/bad\nprofile", "/bad\0profile", "/bad\rprofile"):
             with self.subTest(value=value), mock.patch.object(os, "environ", {PROFILE_ENV: value}), self.assertRaises(AssertionError):
                 _compiler_profile(self)
@@ -596,13 +612,60 @@ class FpNegateEvidenceChecks(unittest.TestCase):
         with mock.patch.dict(os.environ, {PROFILE_ENV: str(profile)}), \
                 mock.patch.object(Path, "resolve", return_value=profile), mock.patch.object(Path, "is_file", return_value=True):
             self.assertEqual(_compiler_profile(self), profile)
-        for executable in (str(PINNED_GHC), "/owned/bin/jvm-unknown-java25-ghc"):
+        installed = Path("/owned/bin/jvm-unknown-java25-ghc")
+        for executable in (str(PINNED_GHC), str(installed), "/other/bin/jvm-unknown-java25-ghc", "/jdk/bin/java"):
             argv = [executable, "+RTS", "-M384m", "-RTS", "-O1", "Main.hs", "-o", "/owned/out"]
-            with self.subTest(executable=executable), mock.patch.object(demo, "run_child", return_value=object()) as child:
+            with self.subTest(executable=executable), \
+                    mock.patch.dict(os.environ, {"GHC_JVM_DEMO_CMD": str(installed)}), \
+                    mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda path, **_kw: path), \
+                    mock.patch.object(Path, "is_file", return_value=True), \
+                    mock.patch.object(os, "access", return_value=True), \
+                    mock.patch.object(Path, "open", mock.mock_open(read_data=b"\xcf\xfa\xed\xfe")), \
+                    mock.patch.object(plan_mvp, "need_leased", return_value=str(installed)) as lease, \
+                    mock.patch.object(demo, "run_child", return_value=object()) as child:
                 _run_compiler(self, Path("/log"), "compile", argv, Path("/cwd"), 37, {}, profile)
-                command = _limited([jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *argv])
-                child.assert_called_once_with(self, Path("/log"), "compile", command, Path("/cwd"), 37, {})
-                self.assertEqual(command.count(jvm_sandbox.SANDBOX_EXEC), 1)
+                direct = executable == str(installed)
+                command = _limited(argv if direct else [jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *argv])
+                child.assert_called_once_with(self, Path("/log"), "compile", command, Path("/cwd"), 37, {}, tee_output=True)
+                self.assertEqual(command.count(jvm_sandbox.SANDBOX_EXEC), 0 if direct else 1)
+                self.assertEqual(lease.call_count, 1 if direct else 0)
+
+    def test_native_oracle_stays_sandboxed_even_if_configured_as_cli(self):
+        argv = [str(PINNED_GHC), "Main.hs"]
+        profile = Path("/owned/profile")
+        with mock.patch.dict(os.environ, {"GHC_JVM_DEMO_CMD": str(PINNED_GHC)}), \
+                mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda path, **_kw: path), \
+                mock.patch.object(plan_mvp, "need_leased") as lease, \
+                mock.patch.object(demo, "run_child") as child:
+            _run_compiler(self, Path("/log"), "installed-compile", argv, Path("/cwd"), 37, {}, profile)
+            child.assert_called_once_with(self, Path("/log"), "installed-compile",
+                _limited([jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *argv]),
+                Path("/cwd"), 37, {}, tee_output=True)
+            lease.assert_not_called()
+
+    def test_installed_route_requires_existing_lease_before_spawn(self):
+        installed = Path("/owned/bin/jvm-unknown-java25-ghc")
+        with mock.patch.dict(os.environ, {"GHC_JVM_DEMO_CMD": str(installed), plan_mvp.LEASE_VAR: ""}), \
+                mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda path, **_kw: path), \
+                mock.patch.object(demo, "run_child") as child:
+            with self.assertRaises(unittest.SkipTest):
+                _run_compiler(self, Path("/log"), "compile", [str(installed)], Path("/cwd"), 37, {}, Path("/owned/profile"))
+            child.assert_not_called()
+
+    def test_installed_route_refuses_wrong_lease_or_wrapper_before_spawn(self):
+        installed = Path("/owned/bin/jvm-unknown-java25-ghc")
+        for leased, magic in (("/other/cli", b"\xcf\xfa\xed\xfe"), (str(installed), b"#!/b")):
+            with self.subTest(leased=leased, magic=magic), \
+                    mock.patch.dict(os.environ, {"GHC_JVM_DEMO_CMD": str(installed)}), \
+                    mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda path, **_kw: path), \
+                    mock.patch.object(Path, "is_file", return_value=True), \
+                    mock.patch.object(os, "access", return_value=True), \
+                    mock.patch.object(Path, "open", mock.mock_open(read_data=magic)), \
+                    mock.patch.object(plan_mvp, "need_leased", return_value=leased), \
+                    mock.patch.object(demo, "run_child") as child:
+                with self.assertRaises(AssertionError):
+                    _run_compiler(self, Path("/log"), "compile", [str(installed)], Path("/cwd"), 37, {}, Path("/owned/profile"))
+                child.assert_not_called()
 
     def test_actual_compiler_sites_require_the_byte_bound_profile(self):
         module = ast.parse(Path(__file__).read_text())
