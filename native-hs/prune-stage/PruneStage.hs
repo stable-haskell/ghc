@@ -76,6 +76,8 @@ data PrunedStage = PrunedStage
   , psPrunedSha256 :: !String
   , psValidateArgv :: ![String]
   , psPruneArgv :: ![String]
+  , psValidateActualArgv :: !(Maybe [String])
+  , psPruneActualArgv :: !(Maybe [String])
   , psAttestOutcome :: !CapturedOutcome
   , psPruneOutcome :: !CapturedOutcome
   } deriving (Eq, Show)
@@ -196,21 +198,29 @@ bracketPolicy (Just (Left why)) _ argv _ =
   pure (Left (PruneAttestation argv Nothing ("prune stage environment unavailable: " ++ why)))
 bracketPolicy (Just (Right (toolReads, pathVar))) req argv callback = do
   parent <- getTemporaryDirectory
-  fresh <- withFreshPolicyRoot parent "prune"
-  case fresh of
-    Left why -> pure (Left (PruneAttestation argv Nothing why))
-    Right dir -> do
-      let inputs = pruneStageInputs req toolReads pathVar
-      staged <- withStagedPolicy dir inputs $ \pair -> callback (Just pair)
-      case staged of
-        Left why -> pure (Left (PruneAttestation argv Nothing why))
-        Right outcome -> pure outcome
+  outcome <- withFreshPolicyRoot parent "prune" $ \dir -> do
+    let inputs = pruneStageInputs req toolReads pathVar
+    staged <- withStagedPolicy dir inputs $ \pair -> callback (Just pair)
+    pure $ case staged of
+      Left why -> Left (PruneAttestation argv Nothing why) :: Either PruneFailure PrunedStage
+      Right inner -> inner
+  pure $ case outcome of
+    Left why -> Left (PruneAttestation argv Nothing why)
+    Right inner -> inner
 
 -- | Wrap one prune child argv through the staged profile, or keep
 -- the bound original request when no policy is staged. The wrapped
 -- argv embeds the canonical tool target (the recorded alias stays
 -- in the caller's request), so receipts keep tool identity
--- alongside the actual wrapper argv.
+-- alongside the actual wrapper argv. 'actualFor' names the
+-- actually-executed wrapper argv for a receipt: @Just@ the
+-- launched @(tool : args)@ when a policy staged the child,
+-- @Nothing@ for legacy unstaged launches (where the original argv
+-- is what ran, already recorded alongside). Never mislabeled: the
+-- wrapper spelling is captured while the profile exists.
+actualFor :: Maybe (StageInputs, FilePath) -> SupervisedRequest -> Maybe [String]
+actualFor Nothing _ = Nothing
+actualFor (Just _) request = Just (srTool request : srToolArgs request)
 wrapFor :: Maybe (StageInputs, FilePath) -> PruneRequest -> [String] -> Either String SupervisedRequest
 wrapFor Nothing req args = Right (invocation req args)
 wrapFor (Just (inputs, profile)) req args =
@@ -242,11 +252,12 @@ attest bind req assembled staged = do
                 case decided of
                   Left why -> pure (Left (PruneAttestation argv (Just captured) why))
                   Right (Left why) -> pure (Left (PruneAttestation argv (Just captured) why))
-                  Right (Right sha) -> filterStage mpol reqT assembled staged sha argv captured
+                  Right (Right sha) ->
+                    filterStage mpol reqT assembled staged sha argv captured (actualFor mpol request)
 
 filterStage :: Maybe (StageInputs, FilePath) -> PruneRequest -> FilePath -> FilePath -> String -> [String]
-  -> CapturedOutcome -> IO (Either PruneFailure PrunedStage)
-filterStage mpol req assembled staged sha validateArgv validated = do
+  -> CapturedOutcome -> Maybe [String] -> IO (Either PruneFailure PrunedStage)
+filterStage mpol req assembled staged sha validateArgv validated validateActual = do
   let args = javaArgs req ++ ["ghcjvm.compiler.prune.Pruner", "--program", assembled,
         "--out", staged, "--validated-sha256", sha]
       argv = ptJava (prTools req) : args
@@ -261,32 +272,33 @@ filterStage mpol req assembled staged sha validateArgv validated = do
         Left why -> pure (failed Nothing why)
         Right request -> do
           observed <- sync (runCaptured request (prCaps req))
-      case observed of
-        Left why -> pure (failed Nothing why)
-        Right captured -> do
-          decided <- sync (evaluate (complete captured))
-          case decided of
-            Left why -> pure (failed (Just captured) why)
-            Right (Left why) -> pure (failed (Just captured) why)
-            Right (Right _) -> do
-              output <- sync (checkOutput assembled staged)
-              case output of
+          case observed of
+            Left why -> pure (failed Nothing why)
+            Right captured -> do
+              decided <- sync (evaluate (complete captured))
+              case decided of
                 Left why -> pure (failed (Just captured) why)
                 Right (Left why) -> pure (failed (Just captured) why)
-                Right (Right ()) -> do
-                  digest <- sync $ do
-                    result <- prDigest req staged
-                    -- Force the provider's whole returned digest/reason inside
-                    -- the synchronous boundary, not after returning a receipt.
-                    _ <- forceDecision result
-                    pure result
-                  case digest of
-                    Left why -> pure (Left (PruneStagedDigest validateArgv validated argv captured why))
-                    Right (Left why) -> pure (Left (PruneStagedDigest validateArgv validated argv captured why))
-                    Right (Right value)
-                      | not (sha256 value) -> pure (Left (PruneStagedDigest validateArgv validated argv captured
-                          "staged digest provider did not return 64 lowercase hexadecimal characters"))
-                      | otherwise -> pure (Right (PrunedStage staged sha value validateArgv argv validated captured))
+                Right (Right _) -> do
+                  output <- sync (checkOutput assembled staged)
+                  case output of
+                    Left why -> pure (failed (Just captured) why)
+                    Right (Left why) -> pure (failed (Just captured) why)
+                    Right (Right ()) -> do
+                      digest <- sync $ do
+                        result <- prDigest req staged
+                        -- Force the provider's whole returned digest/reason inside
+                        -- the synchronous boundary, not after returning a receipt.
+                        _ <- forceDecision result
+                        pure result
+                      case digest of
+                        Left why -> pure (Left (PruneStagedDigest validateArgv validated argv captured why))
+                        Right (Left why) -> pure (Left (PruneStagedDigest validateArgv validated argv captured why))
+                        Right (Right value)
+                          | not (sha256 value) -> pure (Left (PruneStagedDigest validateArgv validated argv captured
+                              "staged digest provider did not return 64 lowercase hexadecimal characters"))
+                          | otherwise -> pure (Right (PrunedStage staged sha value validateArgv argv
+                              validateActual (actualFor mpol request) validated captured))
 
 -- No synthetic success for a missing output, symlink, or hard-link to the
 -- original. The fixed owned-stage leaf is never a final publication path.

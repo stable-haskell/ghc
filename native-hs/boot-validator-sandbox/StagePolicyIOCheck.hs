@@ -10,7 +10,6 @@ module Main (main) where
 import CompilerPolicy (StageInputs (..))
 import Control.Exception (IOException, bracket, onException, try)
 import Data.Bits ((.&.))
-import Data.List (isPrefixOf)
 import InstalledResources
   ( BootDoc (..)
   , DiscoveredResources (..)
@@ -48,7 +47,7 @@ import System.Posix.Files
   , setFileMode
   )
 import System.Posix.User (getEffectiveUserID)
-import System.Posix.IO (OpenMode (WriteOnly), closeFd, defaultFileFlags, openFd)
+import System.Posix.IO (OpenFileFlags (..), OpenMode (WriteOnly), closeFd, defaultFileFlags, openFd)
 
 check :: String -> Bool -> IO Bool
 check label ok = do
@@ -153,7 +152,7 @@ main = withOwnedScratch $ \root -> do
   setFileMode writable 0o700
   plainFile <- touchFile (root </> "plain")
   fileRefused <- isLeft <$> validateWritableRoots [plainFile]
-  missingRootRefused <- isLeft <$> validateWritableRoots [root </> "no-such-root"]
+  missingRootRefuses <- isLeft <$> validateWritableRoots [root </> "no-such-root"]
 
   execMissing <- isLeft <$> resolveExecTarget (root </> "no-such-tool")
   execPlain <- isLeft <$> resolveExecTarget plainFile
@@ -186,7 +185,10 @@ main = withOwnedScratch $ \root -> do
       contents <- hGetContents h
       length contents `seq` pure contents
     names <- listDirectory policyDir
-    pure (profile, eff, "(deny default)" `isPrefixOf` bytes, names)
+    -- The renderer leads with the version line, then the default
+    -- deny: assert both in order, not a deny-prefix that never
+    -- matches the actual first line.
+    pure (profile, eff, take 2 (lines bytes) == ["(version 1)", "(deny default)"], names)
   let happyOk = case stagedHappy of
         Right (profile, eff, hasDeny, names) ->
           hasDeny && names == [takeFileName profile] && readable `elem` readablePaths eff

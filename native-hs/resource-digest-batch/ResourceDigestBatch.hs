@@ -26,10 +26,11 @@ import qualified Data.Text.Encoding as TextEncoding
 import Data.Word (Word8)
 import DriverBinding (supervisorTerminal)
 import Capture (DrainOutcome (..))
+import CompilerPolicy (StageInputs (..))
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import StagePolicyIO
   ( PolicyBind
-  , StageInputs (..)
+  , makePolicyDir
   , resolveExecTarget
   , withFreshPolicyRoot
   , withStagedPolicy
@@ -41,6 +42,7 @@ import SupervisedCapture
   , runCaptured
   )
 import System.Directory (getTemporaryDirectory)
+import System.FilePath ((</>))
 
 -- The limits bound argv, retained output, and the number of supervised
 -- launches even if a malformed caller supplies an enormous list. These are
@@ -115,31 +117,43 @@ digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
             , capStderr = stderrCapBytes
             , drainStderr = stderrDrainBytes
             }
-      staged <- case chunkBind of
-        Nothing -> pure (Right request)
+          runWrapped wrapped = do
+            captured <- runCaptured wrapped caps
+            pure (acceptCapturedOutput files captured)
+      case chunkBind of
+        Nothing -> runWrapped request
         Just (Left why) -> pure (Left ("digest stage environment unavailable: " ++ why))
         Just (Right (toolReads, pathVar)) -> do
           parent <- getTemporaryDirectory
-          fresh <- withFreshPolicyRoot parent "digest"
-          case fresh of
-            Left why -> pure (Left why)
-            Right dir -> do
-              let inputs = StageInputs
-                    { readablePaths = files ++ toolReads
-                    , writableRoots = [dir]
-                    , allowedExecs = [sup, sha, "/usr/bin/env", "/usr/bin/sandbox-exec"]
-                    , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", dir)]
-                    }
-              withStagedPolicy dir inputs $ \(eff, profile) ->
-                case wrapRequestArgv eff profile (sha : ["--binary", "--zero", "--"] ++ files) of
-                  Left why -> Left ("digest stage policy refused: " ++ why)
-                  Right [] -> Left "digest stage policy produced empty argv"
-                  Right (exe : args) -> Right (SupervisedRequest sup exe args timeoutSecs cpuSecs timeoutSecs)
-      case staged of
-        Left why -> pure (Left why)
-        Right wrapped -> do
-          captured <- runCaptured wrapped caps
-          pure (acceptCapturedOutput files captured)
+          outcome <- withFreshPolicyRoot parent "digest" $ \dir -> do
+            made <- makePolicyDir (dir </> "child-tmp")
+            case made of
+              Left why -> pure (Left why)
+              Right childTmp -> do
+                -- The policy lives in the fresh root while the child
+                -- TMPDIR is a private subdir: staging a policy inside
+                -- its own writable root is refused by checkPolicyDir.
+                let inputs = StageInputs
+                      { readablePaths = files ++ toolReads
+                      , writableRoots = [childTmp]
+                      , allowedExecs = [sup, sha, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+                      , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", childTmp)]
+                      }
+                staged <- withStagedPolicy dir inputs $ \(eff, profile) ->
+                  case wrapRequestArgv eff profile (sha : ["--binary", "--zero", "--"] ++ files) of
+                    Left why -> pure (Left ("digest stage policy refused: " ++ why))
+                    Right [] -> pure (Left "digest stage policy produced empty argv")
+                    Right (exe : args) ->
+                      -- The capture runs INSIDE the staging callback:
+                      -- returning a request and running it outside
+                      -- would execute after the profile is deleted.
+                      runWrapped (SupervisedRequest sup exe args timeoutSecs cpuSecs timeoutSecs)
+                pure $ case staged of
+                  Left why -> Left why
+                  Right inner -> inner
+          pure $ case outcome of
+            Left why -> Left why
+            Right inner -> inner
 
 -- | Validate a captured run and parse all records. This seam is pure so
 -- malformed and partial supervisor outcomes can be tested without processes.

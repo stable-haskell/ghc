@@ -5240,3 +5240,79 @@ prune attestation digest (`finishAssembly` Just-branch), `digestSource`,
 `plDigestProvider` fallback entries. Followup (not this slice):
 thread `PolicyBind` into `DriverBinding.shaProvider` or route
 those sites through `digestPaths`; no coverage claim until then.
+
+## FROZEN FP loan: SourceToJar policy-callable repairs (249; FP-owned to intake)
+
+Retained FP repairs ONLY `native-hs/native-driver/SourceToJar.hs`
+(+ optionally ONE new private focused check
+`native-hs/native-driver/SourceToJarStageCheck.hs`; Muse wires
+Make on intake) in an isolated 40ca worktree, source-only, no
+heavy. Shared files stay untouched by FP: `StagePolicyIO.hs`,
+`CompilerPolicy.hs`, `Pipeline.hs`, `PruneStage.hs`,
+`ResourceDigestBatch.hs`, `PipelineDigestBatch.hs`, `JarMain.hs`,
+`Makefile`, goals, oracles, install records. Muse (integration
+owner) does NOT edit `SourceToJar.hs` until FP delivery; Root
+dispatches FP on this read committed loan. Existing `StageInputs`
+/ `PolicyBind` / staging signatures stay frozen.
+
+Concrete defects to repair (line numbers at 40ca; required end
+states, FP chooses exact edits):
+
+1. `finishAssembly` prune branch (~711-725): `runPruneStage
+   (PruneRequest {...}) penv` passes request first; the signature
+   is `PolicyBind -> PruneRequest -> ...`. Swap to `runPruneStage
+   penv (PruneRequest {...})`.
+2. `autoAfterDocs` (978-979): body stages `runStage ... stage
+   penv` at ~997/~1028 but the signature binds neither `stage`
+   nor `penv`. Thread both through the signature and the two
+   call sites (~957/~966, both in scope in
+   `runStagesAutoWorker`).
+3. `runStagedPipeline` (~1811-1812): `staged :: Either String
+   (Either PipelineFailure PipelineSuccess)`; `Right outcome ->
+   pure (Right outcome)` nests and mismatches the declared
+   return. Flatten both layers to `Either PipelineFailure
+   PipelineSuccess`.
+4. `checkJava25` (1817-~1875): the `where probeStaged` block is
+   followed by top-level `case staged of` (malformed); `outcome`
+   is bound inside `Right request -> do` but cased outside;
+   recheck the `firstNonBlank` paren balance; `withFreshPolicyRoot
+   parent "jdk-probe"` is missing its callback argument.
+   Restructure: resolve the supervisor, stage the policy in a
+   fresh root with the probe TMPDIR in a `child-tmp` subdir
+   (never `writableRoots = [policyDir]`; `checkPolicyDir`
+   refuses), and run the capture INSIDE the `withStagedPolicy`
+   callback, keeping the unit return and the cap/EOF/major-25
+   verdict logic.
+5. `runStage` (~2111-2160): same two lifetime defects —
+   `withFreshPolicyRoot parent stageName` lacks its callback,
+   and the callback returns a request while `runCaptured` runs
+   outside after the profile is deleted. Run capture plus the
+   caps/EOF/exit verdict INSIDE the callback, keeping `IO
+   (Either String ())`.
+6. `javaStageInputs` (~1767): `readablePaths` omits the stage
+   and JSTG inputs while `compileCommand` consumes fresh JSTG
+   (~676: `bootPaths resources ++ files` from `collectDocs
+   jstgDir`) and `assembleCommand` consumes `programJar` plus
+   the rts/native/licenses install roots (~366-375). Bind the
+   exact request/layout input roots (stage dir, a new `jstgDir`
+   parameter, JDK home derived from the bound java target); no
+   broad grants. Keep `LC_ALL`/`PATH`/`TMPDIR` pinned and the
+   `Nothing`-legacy request shapes byte-identical.
+7. `freshStageDir` (584), jstg/ghc creation (~547-548,
+   ~885-886), `makeOwnedDir` (2093): umask-default modes with
+   no owned-0700 verification or fresh/empty provenance.
+   Create and verify owned-0700-empty at creation (mirror the
+   `makePolicyDir` discipline), preserving exclusive-create
+   semantics; `validateWritableRoots` requires exactly this.
+8. `JarSuccess` (308-314; constructions at 710/742/1183/1383):
+   `jsCompileArgv`/`jsAssembleArgv` hold original argv only.
+   Add actual-wrapper argv fields (`Maybe`, set inside the
+   staging callbacks while the profile exists, `Nothing` for
+   legacy; never mislabel originals), update all four
+   constructions, keep `SourceToJarLiveCheck`'s existing
+   original-argv assertions passing.
+
+Root+Muse+FP+Chr = 4 writers within 6 (all SDK, incl.
+descendants); readonly reviewers don't count. No new
+opcode/carrier/ABI/framework/goal/packet. Buildable tree after
+intake; FP retains authorship through corrections.

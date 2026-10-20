@@ -151,13 +151,26 @@ stagePolicyEnv resources = do
   let layout = discoveredLayout resources
       jars = [compilerJar layout, rtsJar layout, bcprovJar layout]
       docPaths = [bootPath doc | doc <- bootDocs resources]
+      -- Install roots the build children provably consume: the
+      -- assembly argv names the rts classes, native, and licenses
+      -- trees explicitly, and the frontend runs from its own tree
+      -- (bindir plus its libdir/packageDB siblings). Each is an
+      -- install-bound root from the discovery record, not a broad
+      -- grant; exact loader/dylib closure beyond these stays an
+      -- explicit OS-probe residual.
+      installRoots =
+        [ takeDirectory (takeDirectory (frontendExe layout))
+        , rtsClasses layout
+        , nativeDir layout
+        , licensesDir layout
+        ]
   dirs <- canonicalStagePaths (frontendToolsDirs resources)
   case dirs of
     Left why -> pure (Left why)
     Right [] -> pure (Left "frontend tools record is empty; refusing to launch children with an unpinned search path")
     Right canonicalDirs -> do
       reads <- canonicalStagePaths
-        (nub (takeDirectory (frontendExe layout) : jars ++ docPaths))
+        (nub (takeDirectory (frontendExe layout) : jars ++ docPaths ++ installRoots))
       case reads of
         Left why -> pure (Left why)
         Right canonicalReads ->
