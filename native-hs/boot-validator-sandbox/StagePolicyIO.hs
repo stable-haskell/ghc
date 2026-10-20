@@ -55,6 +55,17 @@ import System.Directory
   , removeFile
   )
 import System.FilePath (isAbsolute, normalise, takeDirectory, takeFileName, (</>), searchPathSeparator)
+import System.IO
+  ( Handle
+  , SeekMode (AbsoluteSeek)
+  , hClose
+  , hFlush
+  , hGetChar
+  , hIsEOF
+  , hPutStr
+  , hSeek
+  , hSetBinaryMode
+  )
 import System.IO.Error (catchIOError, isDoesNotExistError)
 import System.Posix.Files
   ( FileStatus
@@ -73,7 +84,7 @@ import System.Posix.IO
   , OpenMode (WriteOnly)
   , closeFd
   , defaultFileFlags
-  , fdWrite
+  , fdToHandle
   , openFd
   )
 import System.Posix.Process (getProcessID)
@@ -256,12 +267,17 @@ checkPolicyDir writableRoots dir = do
 
 -- | Write rendered bytes with O_EXCL at 0400 and remember the
 -- device/file identity so cleanup removes only the file created
--- here, mirroring the validator-policy discipline. The whole
--- create runs masked (no restore before the identity is pinned):
--- an async cancel cannot strand an unwitnessed file. The fd closes
--- exactly once on every path (no Handle conversion, so no
--- double-close of a recycled descriptor); the post-write identity
--- and mode verification refuses instead of claiming success.
+-- here. Lifecycle mirrors the accepted validator-policy file:
+-- exclusive create, fd-pinned identity, single-owner Handle write
+-- in binary mode with flush, seek-back byte verification, then
+-- exact mode/identity recheck and the single Handle close.
+-- Rendered policies are ASCII-only (the pure renderer rejects
+-- every non-ASCII interpolated path), so String IO is byte-exact.
+-- The whole create runs masked (no restore before the identity is
+-- pinned and cleanup is registered): an async cancel cannot
+-- strand an unwitnessed file. Every post-pin cleanup goes through
+-- the identity-guarded remover, so a replacement file is never
+-- deleted on a verification failure.
 stagePolicyBytes :: FilePath -> String -> IO (Either String (FilePath, DeviceID, FileID))
 stagePolicyBytes dir bytes = do
   let path = dir </> "stage-policy.sb"
@@ -273,42 +289,51 @@ stagePolicyBytes dir bytes = do
     create path = do
       fd <- openFd path WriteOnly
         (defaultFileFlags { creat = Just policyFileMode, exclusive = True })
-      let remove = removeFile path `catchIOError` \e ->
+      -- O_EXCL proves we created this path, so a plain removal is
+      -- safe only before the identity is pinned.
+      let removePlain = removeFile path `catchIOError` \e ->
             if isDoesNotExistError e then pure () else throwIO e
-      status <- getFdStatus fd `onException` (closeFd fd >> remove)
-      owner <- getEffectiveUserID `onException` (closeFd fd >> remove)
-      let mode = fromIntegral (fileMode status) :: Int
+      status <- getFdStatus fd `onException` (closeFd fd >> removePlain)
+      owner <- getEffectiveUserID `onException` (closeFd fd >> removePlain)
+      let pinned = (path, deviceID status, fileID status)
+          removePinned = removeStagedPolicy pinned
       if not (isRegularFile status) || fileOwner status /= owner
-        then do
-          closeFd fd >> remove
+        then (closeFd fd >> removePinned) >>
           ioError (userError "exclusive policy creation did not produce an owned regular file")
         else do
-          written <- try (writeAll fd bytes) :: IO (Either IOException ())
-          case written of
-            Left err -> do
-              closeFd fd >> remove
-              ioError err
-            Right () -> do
-              closeFd fd `onException` remove
-              verify path status remove
-    -- Rendered policies are ASCII-only (the pure renderer rejects
-    -- every non-ASCII interpolated path), so descriptor bytes and
-    -- characters coincide here.
-    writeAll fd remaining = do
-      n <- fdWrite fd remaining
-      let rest = drop (fromIntegral n) remaining
-      if null rest then pure () else writeAll fd rest
-    verify path status remove = do
-      current <- getSymbolicLinkStatus path
-      let mode = fromIntegral (fileMode current) :: Int
-      if isRegularFile current
-          && deviceID current == deviceID status
-          && fileID current == fileID status
-          && mode .&. 0o7777 == fromIntegral policyFileMode
-        then pure (deviceID status, fileID status)
-        else do
-          remove
-          ioError (userError "created policy file failed identity or mode verification")
+          handle <- fdToHandle fd `onException` (closeFd fd >> removePinned)
+          -- From here the Handle owns the descriptor: exactly one
+          -- close, through the Handle, on every path.
+          writeAndVerify handle bytes pinned `onException` (closeQuietly handle >> removePinned)
+    closeQuietly handle = hClose handle `catchIOError` \_ -> pure ()
+    writeAndVerify handle rendered pinned@(path, device, file) = do
+      hSetBinaryMode handle True
+      hPutStr handle rendered
+      hFlush handle
+      hSeek handle AbsoluteSeek 0
+      actual <- readAtMost (length rendered + 1) handle
+      current <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
+      case (actual, current) of
+        (Right text, Right st)
+          | text == rendered
+          , isRegularFile st
+          , deviceID st == device
+          , fileID st == file
+          , fromIntegral (fileMode st) .&. (0o7777 :: Int) == fromIntegral policyFileMode ->
+            hClose handle >> pure (device, file)
+        _ -> (closeQuietly handle >> removeStagedPolicy pinned) >>
+          ioError (userError "created policy file failed byte or identity verification")
+    readAtMost limit handle = go limit []
+      where
+        go remaining chars = do
+          eof <- hIsEOF handle
+          if eof
+            then pure (Right (reverse chars))
+            else if remaining == 0
+              then pure (Left "policy file exceeds the rendered byte count")
+              else do
+                char <- hGetChar handle
+                go (remaining - 1) (char : chars)
 
 removeStagedPolicy :: (FilePath, DeviceID, FileID) -> IO ()
 removeStagedPolicy (path, device, file) = do
@@ -337,17 +362,35 @@ makePolicyDir dir = mask_ $ do
         Right () -> do
           st <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
           case st of
-            Left err -> pure (Left ("cannot inspect created policy directory: " ++ show err))
+            -- createDirectory is atomic on absence, so this
+            -- directory is ours; an uninspectable fresh child is
+            -- removed rather than leaked (ENOENT means another
+            -- owner already took it, so there is nothing to do).
+            Left err
+              | isDoesNotExistError err ->
+                  pure (Left ("cannot inspect created policy directory: " ++ show err))
+              | otherwise -> do
+                  removeDirectoryRecursive dir `catchIOError` \_ -> pure ()
+                  pure (Left ("cannot inspect created policy directory: " ++ show err))
             Right status -> do
               owner <- getEffectiveUserID
               entries <- try (listDirectory dir) :: IO (Either IOException [FilePath])
               let mode = fromIntegral (fileMode status) :: Int
+                  -- createDirectory fails on preexisting paths, so
+                  -- this directory is ours; still, removal is
+                  -- identity-guarded against a same-user replacement.
+                  removeCreated =
+                    removeOwnedDir (dir, deviceID status, fileID status)
               case entries of
-                Left err -> pure (Left ("cannot inspect created policy directory: " ++ show err))
+                Left err -> do
+                  removeCreated
+                  pure (Left ("cannot inspect created policy directory: " ++ show err))
                 Right _ | fileOwner status == owner
                         , mode .&. 0o7777 == fromIntegral policyDirMode
                         , isDirectory status -> pure (Right dir)
-                Right _ -> pure (Left ("created policy directory failed ownership or mode verification: " ++ dir))
+                Right _ -> do
+                  removeCreated
+                  pure (Left ("created policy directory failed ownership or mode verification: " ++ dir))
 
 -- | Resolve readable paths to their canonical targets, keeping
 -- both the validated original spelling and the target: reads are
@@ -389,14 +432,18 @@ resolveExecPaths execs = do
 -- | Stage a rendered policy for one callback and hand it the
 -- EFFECTIVE inputs (resolved reads/execs, canonical writables)
 -- alongside the profile path, so argv wrapping and receipts use
--- exactly the allowlisted spellings. The policy directory must
+-- exactly the allowlisted spellings. The granted executables join
+-- the readable set as literals: a granted binary must be loadable
+-- for exec to succeed, and these spellings come from the allowlist
+-- itself, not from guessing (wider loader/dependency closure stays
+-- an explicit residual for OS probes). The policy directory must
 -- already exist (owned 0700 empty, verified here); writable roots
 -- must be exact canonical owned-0700 directories (aliases
--- refused). The policy file is created O_EXCL 0400 fully masked
--- and removed (by inode identity) afterwards, even on exceptions
--- and async cancellation: 'restore' runs only the file create
--- outcome handoff and the callback, both under the 'finally'
--- cleanup registration, so no cancel strands an unowned file.
+-- refused). The profile is created O_EXCL 0400 with no restore
+-- before its identity is pinned, and removed by inode identity
+-- afterwards, even on exceptions and async cancellation: only the
+-- callback is restored, under the 'finally' removal registration,
+-- so no cancel strands an unowned file.
 withStagedPolicy :: FilePath -> StageInputs -> ((StageInputs, FilePath) -> IO a) -> IO (Either String a)
 withStagedPolicy dir inputs callback = do
   canonicalWrites <- canonicalStagePaths (writableRoots inputs)
@@ -419,15 +466,33 @@ withStagedPolicy dir inputs callback = do
                   case writable of
                     Left why -> pure (Left why)
                     Right () -> mask $ \restore -> do
-                  let effective = inputs { readablePaths = resolvedReads, allowedExecs = resolvedExecs }
-                  staged <- restore (stagePolicyBytes dir (compilerPolicy effective))
-                  case staged of
-                    Left why -> pure (Left why)
-                    Right pinned -> do
-                      value <- restore (callback (effective, firstOf pinned)) `finally` removeStagedPolicy pinned
-                      pure (Right value)
+                      let effective = inputs
+                            { readablePaths = nub (resolvedReads ++ resolvedExecs)
+                            , allowedExecs = resolvedExecs
+                            }
+                      staged <- stagePolicyBytes dir (compilerPolicy effective)
+                      case staged of
+                        Left why -> pure (Left why)
+                        Right pinned -> do
+                          value <- restore (callback (effective, firstOf pinned)) `finally` removeStagedPolicy pinned
+                          pure (Right value)
   where
     firstOf (path, _, _) = path
+
+-- | Remove exactly the directory created here: the identity is
+-- rechecked (real directory, same device/file, owned by the
+-- current user) before any removal, so a replacement planted
+-- between creation and cleanup is never deleted.
+removeOwnedDir :: (FilePath, DeviceID, FileID) -> IO ()
+removeOwnedDir (path, device, file) = do
+  current <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
+  case current of
+    Right st | isDirectory st && deviceID st == device && fileID st == file -> do
+      owner <- getEffectiveUserID
+      if fileOwner st == owner
+        then removeDirectoryRecursive path `catchIOError` \_ -> pure ()
+        else pure ()
+    _ -> pure ()
 
 -- | Fresh owned-0700 policy root for sites with no caller stage
 -- (digest batches, version probes): a per-process sibling the
@@ -436,7 +501,9 @@ withStagedPolicy dir inputs callback = do
 -- share one; an existing path fails closed instead of being reused.
 -- Creation, callback, and removal run under one mask handoff: the
 -- callback is the only restored section, and removal is registered
--- with 'finally' before it starts.
+-- with 'finally' before it starts. The created directory is
+-- identity-pinned at creation and the pin is rechecked before
+-- removal, so cleanup can never delete an attacker's replacement.
 withFreshPolicyRoot :: FilePath -> String -> (FilePath -> IO a) -> IO (Either String a)
 withFreshPolicyRoot parent label callback = do
   canonical <- canonicalStagePaths [parent]
@@ -449,21 +516,33 @@ withFreshPolicyRoot parent label callback = do
         Right st
           | not (isDirectory st) ->
               pure (Left "policy parent must be a directory")
-          -- Deliberately no ownership check on the parent here: this
-          -- entry exists for dir-less sites (digest batches, version
-          -- probes) under the system temp dir. The created policy
-          -- directory itself is always owned mode-0700, and the
-          -- policy file inside it is O_EXCL 0400 with inode-pinned
-          -- removal, so a sticky shared parent grants nothing.
-          | otherwise -> mask $ \restore -> do
-              pid <- restore getProcessID
-              let dir = parent </> (takeFileName label ++ "-policy-" ++ show pid)
-              made <- restore (makePolicyDir dir)
-              case made of
-                Left why -> pure (Left why)
-                Right _ -> do
-                  value <- restore (callback dir) `finally` removeDirectoryRecursive dir
-                  pure (Right value)
+          | otherwise -> do
+              owner <- getEffectiveUserID
+              let mode = fromIntegral (fileMode st) :: Int
+                  -- Safe-directory rule: the parent is owned by us
+                  -- and not world-writable, or it is sticky
+                  -- (rename-restricted, like the system temp dir). A
+                  -- world-writable non-sticky parent would let
+                  -- another user preempt our fresh name or swap the
+                  -- directory for a replacement mid-flight.
+                  protected = (fileOwner st == owner && mode .&. 0o0002 == 0)
+                    || mode .&. 0o1000 /= 0
+              if not protected
+                then pure (Left "policy parent is world-writable without the sticky bit; refusing")
+                else mask $ \restore -> do
+                  pid <- getProcessID
+                  let dir = parent </> (takeFileName label ++ "-policy-" ++ show pid)
+                  made <- makePolicyDir dir
+                  case made of
+                    Left why -> pure (Left why)
+                    Right _ -> do
+                      pinned <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
+                      case pinned of
+                        Left err -> pure (Left ("cannot pin created policy root: " ++ show err))
+                        Right pinnedSt -> do
+                          let identity = (dir, deviceID pinnedSt, fileID pinnedSt)
+                          value <- restore (callback dir) `finally` removeOwnedDir identity
+                          pure (Right value)
 
 -- | Wrap one tool argv through the staged profile: env -i plus
 -- pinned env, then a single sandbox-exec level. The wrapped argv

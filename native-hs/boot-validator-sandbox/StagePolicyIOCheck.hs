@@ -213,6 +213,26 @@ main = withOwnedScratch $ \root -> do
   madeTwice <- makePolicyDir (root </> "once-policy")
   let exclusiveWins = (not (isLeft madeOnce)) && isLeft madeTwice
 
+  _ <- touchFile (policyDir </> "preexisting")
+  nonEmptyRefuses <- isLeft <$> withStagedPolicy policyDir (validInputs readable writable) (\_ -> pure ())
+  removeFile (policyDir </> "preexisting")
+
+  execResolved <- mapM resolveExecTarget ["/usr/bin/env", "/usr/bin/sandbox-exec"]
+  let execGrantsLoad = case (sequence execResolved, stagedHappy) of
+        (Right targets, Right (_, eff, _, _)) ->
+          all (`elem` readablePaths eff) targets
+        _ -> False
+
+  sequentialReuse <- do
+    first <- withFreshPolicyRoot root "reuse" pure
+    second <- withFreshPolicyRoot root "reuse" pure
+    pure (not (isLeft first) && not (isLeft second))
+
+  looseParent <- withPrivateDirectory root "looseparent" pure
+  setFileMode looseParent 0o777
+  looseRefuses <- isLeft <$> withFreshPolicyRoot looseParent "digest" (\_ -> pure ())
+  setFileMode looseParent 0o700
+
   outcomes <- mapM (uncurry check)
     [ ("canonical existing data path stages", canonicalOk == Right [readable])
     , ("symlink alias data path refuses", aliasRefused)
@@ -228,6 +248,10 @@ main = withOwnedScratch $ \root -> do
     , ("policy directory inside a writable root refuses", nestedPolicyRefuses)
     , ("fresh policy root is owned 0700 and removed afterwards", freshOk && freshRemoved)
     , ("policy directory creation is exclusive", exclusiveWins)
+    , ("non-empty policy directory refuses staging", nonEmptyRefuses)
+    , ("granted executables join the readable set as literals", execGrantsLoad)
+    , ("fresh policy root name is reusable after cleanup", sequentialReuse)
+    , ("world-writable non-sticky parent refuses", looseRefuses)
     ]
   if and outcomes
     then hPutStrLn stderr ("StagePolicyIOCheck: " ++ show (length outcomes) ++ " checks passed")

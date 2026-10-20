@@ -5166,7 +5166,7 @@ canonical-target exec spelling (documented in-module).
 
 Root one-heavy qualification batch (routine, GO only on fresh
 admission + lease + resources): `native-compiler-policy-check`
-(11) + `native-stage-policy-io-check-build` + run (14) +
+(17 after FP 0d80 count fix) + `native-stage-policy-io-check-build` + run (18) +
 targeted Darwin allow/deny probes; exact counts from actual
 source. Bounds: normal 240 (150 work + 90 cleanup) / Make60 /
 check20 / CPU60 / tree4GiB / 24proc / 4cores / 32MiB / noout120 /
@@ -5180,7 +5180,63 @@ No flat2 rework: recorded JDK alias resolves to its canonical
 target with the alias kept in discovery (announced when
 different), not refused.
 
-UNRUN: all new Haskell (helper 11 + IO 14 + affected
+UNRUN: all new Haskell (helper 17 + IO 18 + affected
 Pipeline/Prune/Digest/Driver/CLI modules), FIRST/native/JAR,
 full207/Hello. Legacy per-file `shaProvider` path stays
 non-sandboxed and is never presented as policy-covered.
+
+## FROZEN StagePolicyIO contract + Chr OS-probe loan + shaProvider coverage (248)
+
+FROZEN contract (e809 plus the identity/mask followup; no consumer
+until Root admits the batch): `withStagedPolicy ::
+FilePath -> StageInputs -> ((StageInputs, FilePath) -> IO a)
+-> IO (Either String a)` hands the callback the EFFECTIVE inputs
+(resolved reads: original + canonical target, granted execs added
+as read literals, canonical writables, execs resolved to targets)
+plus the profile path outside every child-writable root.
+`canonicalStagePaths` is strict (aliases refused on data paths);
+`resolveExecTarget` keeps the alias recorded and puts the target
+in argv/allowlist; `validateWritableRoots` demands exact canonical
+owned-0700 directories; `withFreshPolicyRoot` is masked with
+PID-unique names, a protected parent (owned-non-world-writable
+or sticky), and identity-pinned removal; `wrapRequestArgv` is the
+authorization gate (staging alone never authorizes); every refusal
+is a value before any launch. Granted binaries are readable as
+literals (derived from the allowlist); wider loader/dylib closure
+stays an explicit residual for OS probes, never guessed.
+
+Chr OS-probe loan envelope (Root dispatches the retained Chr
+author; Muse owns Make/shared wiring, no consumer binds the
+helper until the batch passes). Allowlist ONLY, isolated WT,
+source-only, no heavy: NEW
+`native-hs/stage-policy-os-probe/{StagePolicyOsProbe.hs,
+StagePolicyOsProbeCheck.hs, fixtures/os-probe/}`. The helper
+runs REAL staged children through the frozen contract using only
+existing `ProcAdapter`/`SupervisedCapture` plus pinned declared
+devtools (supervisor, sha256sum, install-bound java), bounded
+owned children with cleanup, no new broker/protocol/framework.
+Required behaviors: positive declared read (allowed doc), write
+(a pinned declared writer the author justifies from the install
+closure, else a reported finding, never an added tool), and exec;
+negative outside-read / outside-write / network, each paired
+with an outside-policy positive control proving the fixture
+works; denials must quote exact sandbox evidence
+(EPERM/EACCES-shaped, never a generic error). If a negative is
+indistinguishable from offline failure, report it unproven, do
+not pass it. Optional `--measure`-style timing stays frozen.
+Falsifiable result: helper + check sources, exact EPERM/EACCES
+bytes for every negative, loader-closure gaps named with
+evidence. Muse adds `native-stage-policy-os-probe-check-build`
+on intake.
+
+LEGACY shaProvider COVERAGE (not complete, stated honestly): the
+normal installed production path uses BOTH. Policy-covered: the
+Pipeline `ResourceDigests` stage via the batched
+`verifyResourceDigestsBatched` verifier (one fresh policy per
+chunk). UNSANDBOXED legacy per-file `shaProvider` still serves:
+prune attestation digest (`finishAssembly` Just-branch), `digestSource`,
+`autoBindings` record digests, boot-Java doc digests
+(`validateBootDocsJavaWithVerifier`), schema binding, and the
+`plDigestProvider` fallback entries. Followup (not this slice):
+thread `PolicyBind` into `DriverBinding.shaProvider` or route
+those sites through `digestPaths`; no coverage claim until then.
