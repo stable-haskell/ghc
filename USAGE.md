@@ -905,13 +905,14 @@ controller setup. Fresh capture, native observations, and the JAR
 launches are pending; the CURRENT roster records the demonstrated
 scope.
 
-The sized Int8/Int16 arithmetic-literal slice covers direct
-`plusInt8#`/`subInt8#`/`timesInt8#` and
-`plusInt16#`/`subInt16#`/`timesInt16#` with one matching-width
+The sized Int8/Int16/Int32 arithmetic-literal slice covers direct
+`plusInt8#`/`subInt8#`/`timesInt8#`,
+`plusInt16#`/`subInt16#`/`timesInt16#`, and
+`plusInt32#`/`subInt32#`/`timesInt32#` with one matching-width
 formal and one bounded canonical `number` literal (-128..127 for
-`int8`, -32768..32767 for `int16`; either operand position, source
-order preserved; the var-var lanes refuse literals, so no
-double-admit).
+`int8`, -32768..32767 for `int16`, -2147483648..2147483647 for
+`int32`; either operand position, source order preserved; the
+var-var lanes refuse literals, so no double-admit).
 Its focused build target is
 `native-sized-int-arithmetic-literal-check-build`; its first-runnable
 acceptance target is
