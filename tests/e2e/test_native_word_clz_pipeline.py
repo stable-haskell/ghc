@@ -347,7 +347,8 @@ def _check_receipt(test, jar, source):
                 "receipt_sha256": _sha(receipt_bytes), "class_sha256": _sha(class_bytes)}
 
 
-REUSED_FILES = {"clz64_binding_driver": Path(reused.__file__), "clz16_runtime_driver": Path(runtime.__file__)}
+REUSED_FILES = {"clz64_binding_driver": Path(reused.__file__), "clz16_runtime_driver": Path(runtime.__file__),
+                "clz32_binding_driver": Path(reused.reused.__file__)}
 
 
 def _family_binding(path):
@@ -623,6 +624,15 @@ class WordClzEvidenceChecks(unittest.TestCase):
             changed["reused_sources"][name]["sha256"] = "0" * 64
             with self.subTest(name=name), self.assertRaises(AssertionError):
                 _assert_family_bindings(self, {"test": changed})
+
+    def test_transitive_clz32_adapter_is_bound_live(self):
+        # The executed clz64 adapter delegates through the live clz32 module
+        # (reused.reused); its file must appear in the binding, established
+        # here from the loaded modules themselves rather than REUSED_FILES.
+        live = str(Path(reused.reused.__file__).resolve())
+        binding = _family_binding(Path(__file__))
+        bound = {str(Path(entry["path"]).resolve()) for entry in binding["reused_sources"].values()}
+        self.assertIn(live, bound)
 
     def test_missing_admission_and_profile_fail_before_children_not_skip(self):
         with mock.patch.object(runtime.plan_mvp, "need_leased", side_effect=unittest.SkipTest("not admitted")), \
