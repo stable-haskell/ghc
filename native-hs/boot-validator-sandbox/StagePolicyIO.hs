@@ -504,9 +504,11 @@ resolveReadPaths paths = do
 -- literals; argv must keep the original spelling because some executables
 -- (notably multicall binaries) select behavior from argv[0]. Aliases whose
 -- original path, physical parent, or target is child-writable are refused.
--- The caller must bind the tool closure read-only; the pre/post checks below
--- detect ordinary retargeting but cannot prevent a same-uid race between
--- those checks and execve.
+-- The caller must bind the entire executable symlink/component closure
+-- read-only for the callback. The checks here compare resolved pathnames
+-- before and after; they do not prove every intermediate component or bind
+-- target inodes/hashes, and cannot prevent a same-uid race between checks and
+-- execve.
 resolveExecPaths
   :: [FilePath] -> [FilePath]
   -> IO (Either String [(FilePath, FilePath)])
@@ -601,17 +603,18 @@ withStagedPolicy dir inputs callback = do
                       case staged of
                         Left why -> pure (Left why)
                         Right pinned -> do
-                          before <- verifyExecBindings execBindings
-                          case before of
-                            Left why -> do
-                              removeStagedPolicy pinned
-                              pure (Left why)
-                            Right () -> do
-                              value <- restore (callback (effective, firstOf pinned)) `finally` removeStagedPolicy pinned
-                              after <- verifyExecBindings execBindings
-                              pure $ case after of
-                                Left why -> Left why
-                                Right () -> Right value
+                          result <- (do
+                            before <- verifyExecBindings execBindings
+                            case before of
+                              Left why -> pure (Left why)
+                              Right () -> do
+                                value <- restore (callback (effective, firstOf pinned))
+                                after <- verifyExecBindings execBindings
+                                pure $ case after of
+                                  Left why -> Left why
+                                  Right () -> Right value
+                            ) `finally` removeStagedPolicy pinned
+                          pure result
   where
     firstOf (path, _, _) = path
 
