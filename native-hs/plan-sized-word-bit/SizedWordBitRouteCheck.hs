@@ -97,7 +97,7 @@ laneChecks :: (String, String) -> [(String, Bool)]
 laneChecks (lane, rep) =
   let raw = document (validRhs rep (binaryBody lane rep))
   in [(lane ++ " same reader document uniquely selects exact producer",case readAstDoc raw of
-      Right ast -> unique (\p -> projectSizedWordBitPlan wanted method docHash sourceHash ast==Right p) (route method raw)
+      Right _ -> unique (\p -> projectSizedWordBitPlan wanted method docHash sourceHash raw==Right p) (route method raw)
       Left _ -> False)
   ,(lane ++ " v1.1 fixed shape/bindings",unique (\p -> aGate (pAdmission p)==planGateV11 && length (pCode p)==22
       && pSlots p==[SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong] && pMethod p==MethodRef "hs/main/Main" "b7"
