@@ -19,15 +19,15 @@ module InstalledResources
   , JavaBinding (..), ResourceRefusal (..), RefusalCode (..)
   , BootDoc (..), DigestRequest (..), DigestSnapshot (..), DigestProvider
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
-  , parseBootIndex, parseFrontendTools, discoverInstalledResources
+  , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, discoverInstalledResources
   , discoverInstalledResourcesAt, verifyResourceDigests, refusalExitCode
   ) where
 
 import Control.Exception (Exception, IOException, evaluate, throwIO, try)
 import Control.Monad (forM, unless, when)
 import Data.Bits ((.&.), (.|.))
-import Data.Char (isSpace, ord)
-import Data.List (nub)
+import Data.Char (isAlphaNum, isSpace, ord)
+import Data.List (nub, stripPrefix)
 import Jstg.Json (JVal (..), parseJson)
 import System.Directory
   ( canonicalizePath, doesDirectoryExist, doesFileExist, getPermissions
@@ -74,7 +74,8 @@ data InstalledLayout = InstalledLayout
   , rtsJar :: FilePath, bcprovJar :: FilePath, validatorJar :: FilePath
   , rtsClasses :: FilePath
   , nativeDir :: FilePath, licensesDir :: FilePath, validatorSchema :: FilePath
-  , bootlibIndex :: FilePath, jdkRecord :: FilePath, frontendToolsRecord :: FilePath }
+  , bootlibIndex :: FilePath, jdkRecord :: FilePath, frontendToolsRecord :: FilePath
+  , toolRuntimeRootsRecord :: FilePath, toolRuntimeSeedsRecord :: FilePath }
   deriving (Eq, Show)
 
 data JavaBinding = AmbientJava FilePath | RecordedJava FilePath | SearchPathJava
@@ -96,7 +97,8 @@ type DigestProvider = FilePath -> IO (Either String String)
 data DiscoveredResources = DiscoveredResources
   { discoveredLayout :: InstalledLayout, discoveredJava :: JavaBinding
   , frontendToolsDirs :: [FilePath], bootDocs :: [BootDoc]
-  , digestRequests :: [DigestRequest], pendingChecks :: [String] }
+  , digestRequests :: [DigestRequest], pendingChecks :: [String]
+  , toolRuntimeRoots :: [FilePath], toolRuntimeSeeds :: [FilePath] }
   deriving (Eq, Show)
 
 -- | Pure precedence: --home, GHC_JVM_HOME, then executable prefix.
@@ -134,6 +136,7 @@ installLayout home =
        (lib </> "native") (lib </> "licenses") (lib </> "schemas/jstg-v2.schema.json")
        (share </> "bootlib.index.json") (lib </> "jdk-home.txt")
        (lib </> "frontend-tools-path.txt")
+       (lib </> "tool-runtime-read-roots.txt") (lib </> "tool-runtime-read-seeds.txt")
 
 -- | Pure parser of the existing schema-1 index. Relative docs are relative
 -- to the index directory; absolute docs and symlinks remain accepted, as
@@ -174,6 +177,49 @@ parseFrontendTools record raw = do
       (part, []) -> [part]
       (part, _:rest) -> part : splitRecord rest
 
+-- | CONTRACT: install-bound tool runtime read-roots.
+--
+-- A missing transitive Nix runtime closure (observed: coreutils'
+-- @sha256sum@ dying when dyld could not read @libgmp@ inside the
+-- stage sandbox) is a product sandbox scoping defect, not a
+-- loader bug. The install step records the finite transitive
+-- closures of the DECLARED stage tools (pinned hasher, pinned
+-- JDK java, top-level executables of each frontend-tools dir)
+-- via a read-only offline @nix path-info --recursive@ query into
+-- @tool-runtime-read-roots.txt@ (one canonical absolute
+-- @\/nix\/store\/@ root per line), plus the exact query seeds
+-- into @tool-runtime-read-seeds.txt@ for provenance. Bounds:
+-- file <= 1 MiB (reader-enforced), <= 4096 lines, each line <=
+-- 512 bytes, no NUL\/CR, absolute, normalised, inside
+-- @\/nix\/store\/@ with a valid store name. Discovery requires
+-- both records, validates both, existence-checks every root
+-- (file or directory), and digest-binds both files; the stage
+-- policy appends ONLY the roots to the read-only tool set --
+-- PATH, allowed executables, writable roots, and network stay
+-- unchanged, and there is deliberately no blanket
+-- @\/nix\/store@ grant.
+parseToolRuntimeRoots :: FilePath -> String -> Either ResourceRefusal [FilePath]
+parseToolRuntimeRoots record raw = do
+  unlessE (length raw <= 1048576) MalformedResource record "tool runtime record exceeds 1 MiB"
+  let roots = filter (not . null) (map strip (lines raw))
+  unlessE (not (null roots)) MalformedResource record "tool runtime record is empty"
+  unlessE (length roots <= 4096) MalformedResource record "tool runtime record lists too many roots"
+  mapM_ check roots
+  pure roots
+  where
+    check root = do
+      validPath record root
+      unlessE (length root <= 512) MalformedResource record "tool runtime record entry is overlong"
+      unlessE (not (any (`elem` "\r\n") root)) MalformedResource record "tool runtime record entry spans lines"
+      unlessE (isAbsolute root && normalise root == root) MalformedResource record "tool runtime record entry must be canonical absolute"
+      case stripPrefix "/nix/store/" root of
+        Nothing -> Left (ResourceRefusal MalformedResource record "tool runtime record entry is outside the Nix store")
+        Just name ->
+          unlessE
+            (not (null name) && all (`notElem` "/") name && all isStoreChar name)
+            MalformedResource record "tool runtime record entry is not a valid store name"
+    isStoreChar c = isAlphaNum c || c `elem` "+-_.?="
+
 -- | Environment lookup and executable discovery; no PATH tool lookup or
 -- execution. An explicit/home override never falls back to a different tree.
 discoverInstalledResources :: Maybe FilePath -> IO (Either ResourceRefusal DiscoveredResources)
@@ -203,13 +249,19 @@ discover input = do
   let layout = installLayout absolute
       files = [frontendExe layout, compilerJar layout, rtsJar layout, bcprovJar layout
               , validatorJar layout
-              , validatorSchema layout, bootlibIndex layout, jdkRecord layout, frontendToolsRecord layout]
+              , validatorSchema layout, bootlibIndex layout, jdkRecord layout, frontendToolsRecord layout
+              , toolRuntimeRootsRecord layout, toolRuntimeSeedsRecord layout]
   mapM_ requireFile files
   mapM_ requireDir [rtsClasses layout, nativeDir layout, licensesDir layout]
   requireExecutable (frontendExe layout)
   toolsRaw <- readRecord (frontendToolsRecord layout)
   dirs <- either throwIO pure (parseFrontendTools (frontendToolsRecord layout) toolsRaw)
   mapM_ requireDir dirs
+  rootsRaw <- readRecord (toolRuntimeRootsRecord layout)
+  roots <- either throwIO pure (parseToolRuntimeRoots (toolRuntimeRootsRecord layout) rootsRaw)
+  mapM_ requireAnyExist roots
+  seedsRaw <- readRecord (toolRuntimeSeedsRecord layout)
+  seeds <- either throwIO pure (parseToolRuntimeRoots (toolRuntimeSeedsRecord layout) seedsRaw)
   jdk <- readRecord (jdkRecord layout)
   java <- case firstNonempty (environmentJavaHome input) of
     Just p -> AmbientJava <$> javaPath (jdkRecord layout) p
@@ -231,13 +283,16 @@ discover input = do
         , DigestRequest "bootlib index snapshot" (bootlibIndex layout) Nothing ]
         ++ [DigestRequest "metadata snapshot" p Nothing | p <-
              [jdkRecord layout, frontendToolsRecord layout, nativeDir layout </> "native.json"]]
+        ++ [DigestRequest "tool runtime roots snapshot" (toolRuntimeRootsRecord layout) Nothing
+           ,DigestRequest "tool runtime seeds snapshot" (toolRuntimeSeedsRecord layout) Nothing ]
         ++ [DigestRequest "bootlib doc" (bootPath d) (Just (bootSha256 d)) | d <- docs]
         ++ assets
   pure (DiscoveredResources layout java dirs docs requests
     [ "All digestRequests require a caller-supplied raw-byte SHA-256 provider"
     , "Selected Java requires a successful exact-major-25 executable probe"
     , "Compiler/RTS jar ABI, native assets and license contents require production validation"
-    , "Boot-library JSTG semantic validation/reuse receipt is not established" ])
+    , "Boot-library JSTG semantic validation/reuse receipt is not established" ]
+    roots seeds)
   where
     nonempty = maybe False (not . null)
     firstNonempty (Just "") = Nothing
@@ -316,6 +371,15 @@ requireExecutable p = do
   mode <- fileMode <$> getFileStatus p
   let executeBits = ownerExecuteMode .|. groupExecuteMode .|. otherExecuteMode
   unless (mode .&. executeBits /= 0) (refuse UnreadableResource p "required file has no execute mode bits")
+
+-- | A closure root may be a directory or a plain file; either kind
+-- is a legitimate read grant, but a missing path refuses.
+requireAnyExist :: FilePath -> IO ()
+requireAnyExist p = do
+  either throwIO pure (validPath p p)
+  file <- doesFileExist p
+  dir <- doesDirectoryExist p
+  unless (file || dir) (refuse MissingResource p "required runtime root is missing")
 
 readRecord :: FilePath -> IO String
 readRecord p = withFile p ReadMode $ \h -> do

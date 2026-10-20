@@ -159,8 +159,11 @@ stagePolicyEnv resources = do
       -- trees explicitly, and the frontend runs from its own tree
       -- (bindir plus its libdir/packageDB siblings). Each is an
       -- install-bound root from the discovery record, not a broad
-      -- grant; exact loader/dylib closure beyond these stays an
-      -- explicit OS-probe residual.
+      -- grant. The transitive dylib/resource closure of the
+      -- declared stage tools arrives separately through the
+      -- install-bound tool runtime roots record (read-only; no
+      -- PATH, allowed-executable, writable-root, or network
+      -- change).
       installRoots =
         [ takeDirectory (takeDirectory (frontendExe layout))
         , rtsClasses layout
@@ -173,7 +176,7 @@ stagePolicyEnv resources = do
     Right [] -> pure (Left "frontend tools record is empty; refusing to launch children with an unpinned search path")
     Right canonicalDirs -> do
       readPaths <- canonicalStagePaths
-        (nub (takeDirectory (frontendExe layout) : jars ++ docPaths ++ installRoots))
+        (nub (takeDirectory (frontendExe layout) : jars ++ docPaths ++ installRoots ++ toolRuntimeRoots resources))
       case readPaths of
         Left why -> pure (Left why)
         Right canonicalReads ->
