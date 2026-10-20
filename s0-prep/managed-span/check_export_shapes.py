@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check actual ManagedSpan module exports, not the pure-list fixture models.
 
-SOURCE PREP: no exports or semantic checks have run here. The qualification
-owner must produce three fresh documents with the bound frontend under the existing
+The qualification owner must produce three fresh documents with the bound frontend under the existing
 sandbox/resource/cleanup driver. This checker starts no process, has no cache
 defaults, and does not establish freshness or compiler/source provenance.
 
@@ -118,7 +117,16 @@ def identity(value):
         raise Unsupported("foreign argument/reference has no binding identity")
     if not isinstance(value.get("name"), str):
         raise Unsupported("binding identity has no string name")
-    if value.get("ns") != "v" or set(value) - {"entity", "name", "ns", "ord", "unit", "module"}:
+    # Export.nsFields represents term record selectors as ns:f with the
+    # parent type name. Keep that parent in the canonical key. Type/data
+    # identities are not term graph nodes and must not pass this reader.
+    namespace = value.get("ns")
+    allowed = {"entity", "name", "ns", "ord", "unit", "module"}
+    if namespace == "f":
+        allowed.add("parent")
+        if not isinstance(value.get("parent"), str):
+            raise Unsupported("record-field binding identity lacks string parent")
+    if namespace not in {"v", "f"} or set(value) - allowed:
         raise Unsupported("unknown binding identity shape/namespace")
     if "ord" in value and (type(value["ord"]) is not int or value["ord"] < 0):
         raise Unsupported("binding ordinal is not a nonnegative integer")
@@ -249,6 +257,7 @@ def check_document(doc, level, unit, route):
     for name, (label, args, result) in CALLS.items():
         roots = [key for key, binding in bindings.items()
                  if binding["binder"]["id"].get("name") == name
+                 and binding["binder"]["id"].get("ns") == "v"
                  and binding["binder"].get("exported") is True]
         require(len(roots) == 1, f"missing/ambiguous exported wrapper {name}")
         reachable, pending = set(), roots[:]
