@@ -496,6 +496,7 @@ mutationChecks = case project32 document32 of
        -- Unlike the retired masked stages (whose low-width invariant made
        -- the final shift exact), the fixed call can return a negative
        -- word, so arithmetic shift is observably different here.
+       ]
     where
       change transform q = q {pCode = map transform (pCode q)}
       discriminates q = any (\word -> physical q word /= Just (reference word)) fixtureInputs
