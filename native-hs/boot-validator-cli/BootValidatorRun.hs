@@ -25,7 +25,9 @@
 -- The executor inherits nothing sensitive: the tool runs under
 -- /usr/bin/env -i with an explicit LC_ALL=C and caller PATH only.
 --
--- Source status only: no production caller is wired, so this module
+-- Source status only: the opt-in 'runSourceToJarBootJava' entry calls
+-- this consumer (UNRUN, uncompiled by any strict window so far), while
+-- the normal installed CLI does not wire it yet -- so this module
 -- claims nothing about production connection, and the read-only-child
 -- point is NOT fixed here. The 0500 stage lock around every invocation
 -- (0400 snapshots inside) is a tripwire only: a same-uid child can

@@ -967,10 +967,13 @@ argv with `/usr/bin/sandbox-exec -f <profile>` (no shell, bounded
 lexical validation; caller binds profile/Java inputs and keeps the
 existing supervisor envelope). Its focused build target is
 `native-boot-validator-sandbox-check-build` (base/filepath only).
-`BootValidatorRun` is helper-only today: no production caller invokes
-`runBootValidation`. When a future caller binds a policy directory,
-both the version pin and the validation run execute under the fixed
-policy, staged outside the snapshot stage. GHC execution UNRUN.
+`BootValidatorRun` has one opt-in production caller: the
+`runSourceToJarBootJava` entry validates installed boot documents
+through it (UNRUN, uncompiled, unqualified); the normal installed
+CLI does not wire it yet, and native-final validation stays owed.
+When a caller binds a policy directory, both the version pin and the
+validation run execute under the fixed policy, staged outside the
+snapshot stage. GHC execution UNRUN.
 
 The validator policy-file helper (`BootValidatorPolicyFile`)
 materializes the fixed policy bytes in a caller-owned private empty
