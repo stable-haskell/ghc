@@ -3,6 +3,7 @@
 """Bounded macOS regression for the boot-validator read-only boundary."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -291,11 +292,9 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
         if not record_text.endswith("\n") or record_text.count("\n") != 1:
             self.fail("installed JDK record must contain exactly one LF-terminated path")
         jdk_home = Path(record_text[:-1])
-        java = jdk_home / "bin" / "java"
-        if (not jdk_home.is_absolute() or jdk_home.resolve(strict=True) != jdk_home
-                or java.resolve(strict=True) != java or not java.is_file()
-                or not os.access(java, os.X_OK)):
-            self.fail("installed JDK record must bind a resolved executable Java")
+        java_alias = jdk_home / "bin" / "java"
+        if not jdk_home.is_absolute() or jdk_home.resolve(strict=True) != jdk_home:
+            self.fail("installed JDK record must bind a canonical absolute JDK package root")
 
         jars = [
             ("compiler", libexec / "jvm" / "ghc-jvm-compiler.jar"),
@@ -314,7 +313,12 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
             return value.hexdigest()
 
         try:
-            java_sha = digest(java)
+            java_target = java_alias.resolve(strict=True)
+            if (not java_target.is_relative_to(jdk_home) or not java_target.is_file()
+                    or not os.access(java_target, os.X_OK)):
+                self.fail("installed Java target must be executable inside the recorded JDK root")
+            java_sha = digest(java_target)
+            cli_sha = digest(cli)
             jar_bindings = [(role, path, digest(path)) for role, path in jars]
         except (OSError, ValueError) as exc:
             self.fail(f"installed Java/classpath binding is incomplete: {exc}")
@@ -339,9 +343,11 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="boot-validator-flat-version-") as name:
             root = Path(name).resolve()
             policy = root / "read-only.sb"
-            policy.write_bytes(POLICY.encode("ascii"))
+            policy_bytes = POLICY.encode("ascii")
+            policy.write_bytes(policy_bytes)
             policy.chmod(0o400)
-            java_argv = [str(java), "-Xmx2g", "-cp", classpath,
+            policy_sha = hashlib.sha256(policy_bytes).hexdigest()
+            java_argv = [str(java_target), "-Xmx2g", "-cp", classpath,
                          "ghcjvm.compiler.driver.ValidatorCli", "--version"]
             argv = [
                 "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", f"HOME={root}",
@@ -352,17 +358,22 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
             # retains its tool, classpath, policy, and argv identities.
             print("BOOT_VALIDATOR_FLAT_VERSION_INPUTS=" + json.dumps({
                 "installed_cli": str(cli),
+                "installed_cli_sha256": cli_sha,
                 "prefix": str(prefix),
                 "jdk_record": {"path": str(jdk_record),
                                "sha256": hashlib.sha256(record_bytes).hexdigest()},
-                "java": {"path": str(java), "sha256": java_sha},
+                "jdk_home": str(jdk_home),
+                "java_alias": str(java_alias),
+                "java": {"path": str(java_target), "sha256": java_sha},
                 "classpath": [{"role": role, "path": str(path), "sha256": sha}
                               for role, path, sha in jar_bindings],
-                "policy": POLICY,
+                "policy": {"path": str(policy), "contents": POLICY,
+                           "sha256": policy_sha},
                 "argv": argv,
                 "cpu_seconds": 3,
                 "wall_seconds": 8,
                 "clean_environment": ["HOME", "LANG", "LC_ALL", "PATH", "TMPDIR"],
+                "binding_hashes_are_identity_records_not_authentication_proofs": True,
             }, sort_keys=True), flush=True)
             result = _run_child(argv, root, root, text=False)
             print("BOOT_VALIDATOR_FLAT_VERSION_RESULT=" + json.dumps({
@@ -370,6 +381,27 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
                 "stdout_hex": result.stdout.hex(),
                 "stderr_hex": result.stderr.hex(),
             }, sort_keys=True), flush=True)
+            post_record = jdk_record.read_bytes()
+            post_cli_sha = digest(cli)
+            post_java_target = java_alias.resolve(strict=True)
+            post_java_sha = digest(post_java_target)
+            post_jars = [(role, path, digest(path)) for role, path, _ in jar_bindings]
+            post_policy = policy.read_bytes()
+            print("BOOT_VALIDATOR_FLAT_VERSION_POST_BINDINGS=" + json.dumps({
+                "jdk_record_sha256": hashlib.sha256(post_record).hexdigest(),
+                "installed_cli_sha256": post_cli_sha,
+                "java_target": str(post_java_target),
+                "java_sha256": post_java_sha,
+                "classpath": [{"role": role, "path": str(path), "sha256": sha}
+                              for role, path, sha in post_jars],
+                "policy_sha256": hashlib.sha256(post_policy).hexdigest(),
+            }, sort_keys=True), flush=True)
+            self.assertEqual(post_record, record_bytes, "installed JDK record changed during launch")
+            self.assertEqual(post_cli_sha, cli_sha, "installed CLI changed during launch")
+            self.assertEqual(post_java_target, java_target, "JDK Java alias target changed during launch")
+            self.assertEqual(post_java_sha, java_sha, "JDK Java target changed during launch")
+            self.assertEqual(post_jars, jar_bindings, "installed classpath changed during launch")
+            self.assertEqual(post_policy, policy_bytes, "fixed policy changed during launch")
             self.assertEqual(result.returncode, 0, result.stderr[-2000:])
             self.assertEqual(result.stderr, b"")
             self.assertEqual(result.stdout, expected_line)
@@ -381,17 +413,30 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
+            listener.settimeout(2)
             port = listener.getsockname()[1]
+            # Prove this owned loopback endpoint accepts a normal local
+            # connection before asking the sandbox to deny the same address.
+            with socket.create_connection(("127.0.0.1", port), timeout=2):
+                accepted, _ = listener.accept()
+                accepted.close()
             with tempfile.TemporaryDirectory(prefix="boot-validator-loopback-policy-") as name:
                 root = Path(name).resolve()
                 policy = root / "read-only.sb"
                 policy.write_bytes(POLICY.encode("ascii"))
                 policy.chmod(0o400)
                 attempt = (
-                    "import socket,sys; s=socket.socket(); s.settimeout(1); "
-                    "\ntry: s.connect(('127.0.0.1',int(sys.argv[1])))"
-                    "\nexcept OSError as e: print('DENIED:'+str(e.errno))"
-                    "\nelse: print('CONNECTED')"
+                    "import socket,sys\n"
+                    "s=None\n"
+                    "try:\n"
+                    " s=socket.socket(); s.settimeout(1); "
+                    "s.connect(('127.0.0.1',int(sys.argv[1])))\n"
+                    "except OSError as e:\n"
+                    " print('DENIED:'+str(e.errno))\n"
+                    "else:\n"
+                    " print('CONNECTED')\n"
+                    "finally:\n"
+                    " if s is not None: s.close()\n"
                 )
                 argv = [
                     "/usr/bin/env", "-i", "PATH=/usr/bin:/bin", f"HOME={root}",
@@ -400,7 +445,11 @@ class BootValidatorReadOnlySandboxTests(unittest.TestCase):
                 ]
                 result = _run_child(argv, root, root, text=False)
                 self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-                self.assertTrue(result.stdout.startswith(b"DENIED:"), result.stdout)
+                expected_denials = (
+                    f"DENIED:{errno.EPERM}\n".encode("ascii"),
+                    f"DENIED:{errno.EACCES}\n".encode("ascii"),
+                )
+                self.assertIn(result.stdout, expected_denials)
                 self.assertEqual(result.stderr, b"")
 
 
