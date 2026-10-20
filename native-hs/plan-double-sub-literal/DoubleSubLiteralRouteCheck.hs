@@ -134,7 +134,11 @@ checks =
           Right (UniqueAdmitted zero) -> pCode one /= pCode zero
             && pCode zero == expectedCode False 0
           _ -> False
-        _ -> False)]
+        _ -> False)
+  ,("positive-zero literal routes with exact signed ldc_long",
+      unique "rawSubPosZero" "b10" "0000000000000000" False 0)
+  ,("least-magnitude negative-subnormal literal (8000000000000001) routes with exact signed ldc_long",
+      unique "rawSubNegTiny" "b11" "8000000000000001" False (-9223372036854775807))]
   where
     mutateOp name (JObj fields) = JObj [(key, if key == "bindings" then alterBindings value else value)
       | (key, value) <- fields]

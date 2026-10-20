@@ -146,6 +146,8 @@ checks =
             && pCode zero == expectedCode "00000000" False -- only the projector controls its exact route
           _ -> False
         _ -> False)
+  , ("positive-zero subtrahend admits exact plan", unique "rawSubByTwo" "b10" "00000000")
+  , ("negative-zero subtrahend admits exact plan at a second label", unique "rawSubByTwo" "b11" "80000000")
   ]
   where
     alterOperation = alterOperationWith "divideFloat#"
