@@ -600,12 +600,14 @@ cwdConcurrent sup = do
   return (and results && parent == after)
   where
     worker :: MVar Bool -> String -> IO ()
-    worker box tag =
-      ( do
+    worker box tag = action `catch` onFailure
+      where
+        action :: IO ()
+        action = do
           ok <- withScratchDir tag (\dir -> fmap (/= Nothing) (pwdBytes sup dir))
           putMVar box ok
-      )
-        `catch` (\(_ :: SomeException) -> putMVar box False)
+        onFailure :: SomeException -> IO ()
+        onFailure _ = putMVar box False
 
 -- | Post-precheck failure is safe 126: a directory that stats fine
 -- but refuses chdir (mode 000 here) makes the child exit through
