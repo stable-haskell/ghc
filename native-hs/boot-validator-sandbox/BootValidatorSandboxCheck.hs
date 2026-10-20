@@ -30,7 +30,7 @@ main = do
         , ("NUL profile rejected", isLeft (wrapValidatorArgv "/tmp/bad\0profile.sb" tool))
         , ("oversized profile rejected", isLeft (wrapValidatorArgv ("/" ++ replicate 4096 'x') tool))
         , ("missing tool argv rejected", isLeft (wrapValidatorArgv profile []))
-        , ("relative executable rejected", isLeft (wrapValidatorArgv profile ("java" : tail tool)))
+        , ("relative executable rejected", isLeft (wrapValidatorArgv profile ("java" : drop 1 tool)))
         , ("NUL tool argument rejected", isLeft (wrapValidatorArgv profile ["/bin/java", "bad\0arg"]))
         , ("oversized tool argument rejected", isLeft (wrapValidatorArgv profile ["/bin/java", replicate 4097 'x']))
         ]
