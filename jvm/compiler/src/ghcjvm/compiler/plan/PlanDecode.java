@@ -67,7 +67,7 @@ public final class PlanDecode {
       "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
       "long_bits_to_double", "double_to_raw_long_bits", "i2l",
       "fcmpg", "fcmpl", "dcmpg", "dcmpl", "fmul", "dmul", "fdiv", "ddiv",
-      "f2d", "d2f", "dsqrt",
+      "f2d", "d2f", "dsqrt", "lreverse",
       "ifeq", "iflt", "goto", "label", "ireturn", "get_own_info", "put_next");
 
   /**
@@ -527,7 +527,7 @@ public final class PlanDecode {
           "fadd", "dadd", "int_bits_to_float", "float_to_raw_int_bits",
           "long_bits_to_double", "double_to_raw_long_bits", "i2l",
           "fcmpg", "fcmpl", "dcmpg", "dcmpl", "fmul", "dmul", "fdiv", "ddiv",
-          "f2d", "d2f", "dsqrt" -> {
+          "f2d", "d2f", "dsqrt", "lreverse" -> {
         exactKeys(m, BARE_KEYS, where);
         yield new Plan.SimpleOp(name);
       }

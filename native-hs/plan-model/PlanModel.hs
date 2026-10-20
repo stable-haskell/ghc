@@ -935,10 +935,10 @@ checkGateOp gate op
             Just name | gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 -> Left ("unknown op: " ++ name)
             _ ->
               case bitOpName op of
-                Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 -> Left ("unknown op: " ++ name)
+                Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 && gate /= planGateV112 -> Left ("unknown op: " ++ name)
                 _ ->
                   case shiftOpName op of
-                    Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 -> Left ("unknown op: " ++ name)
+                    Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 && gate /= planGateV112 -> Left ("unknown op: " ++ name)
                     _ ->
                       case convOpName op of
                         Just name | gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 -> Left ("unknown op: " ++ name)
