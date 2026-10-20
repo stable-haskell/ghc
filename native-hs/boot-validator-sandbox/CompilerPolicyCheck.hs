@@ -3,7 +3,7 @@
 module Main (main) where
 
 import CompilerPolicy (StageInputs (..), compilerPolicy, wrapStageArgv)
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (isInfixOf)
 import System.Exit (exitFailure)
 
 check :: String -> Bool -> IO Bool
@@ -85,7 +85,7 @@ main = do
           && not ("(allow default)" `isInfixOf` compilerPolicy inputs)
           && not ("(allow file-write* (subpath \"/nix/store/compiler source\"))" `isInfixOf` compilerPolicy inputs)
       inertChecks =
-        "(deny default)" `isPrefixOf` inert
+        inert == unlines ["(version 1)", "(deny default)", "(deny network*)"]
           && not ("allow file-read*" `isInfixOf` inert)
           && not ("allow file-write*" `isInfixOf` inert)
           && not ("allow process-exec" `isInfixOf` inert)

@@ -80,7 +80,9 @@ validAbsolutePath path =
     && not (hasNul path)
     && not (hasControl path)
   where
-    lastIsSeparator value = not (null value) && last value == '/'
+    lastIsSeparator value = case reverse value of
+      '/' : _ -> True
+      _ -> False
 
 -- | Values interpolated into SBPL are accepted only when they need no SBPL
 -- escaping. Refusal is safer than interpreting caller text as policy syntax.
@@ -241,7 +243,7 @@ wrapStageArgv inputs profile argv
   | not (validStageInputs inputs) = Left "stage inputs contain invalid paths or an unsafe pinned environment"
   | not (validProfileLocation inputs profile) = Left "policy path must be canonical, absolute, safe, and outside writable roots"
   | not (validArgv argv) = Left "tool argv must be absolute and contain bounded, nonempty, NUL-free arguments"
-  | head argv `notElem` allowedExecs inputs = Left "tool executable is not in the explicit executable allowlist"
+  | not (hasAllowedExecutable (allowedExecs inputs) argv) = Left "tool executable is not in the explicit executable allowlist"
   | otherwise = Right $
       [envExecutable, "-i"]
         ++ map renderEnv (pinnedEnv inputs)
@@ -249,3 +251,6 @@ wrapStageArgv inputs profile argv
         ++ argv
   where
     renderEnv (name, value) = name ++ "=" ++ value
+    hasAllowedExecutable allowed args = case args of
+      executable : _ -> executable `elem` allowed
+      [] -> False
