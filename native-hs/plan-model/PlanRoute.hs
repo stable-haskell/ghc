@@ -386,6 +386,7 @@ import WordClz8 (projectWordClz8Plan)
 import WordClz16 (projectWordClz16Plan)
 import WordClz32 (projectWordClz32Plan)
 import WordClz64 (projectWordClz64Plan)
+import WordClz (projectWordClzPlan)
 import Int1632Predicate (projectInt1632PredicatePlan)
 import Int8Predicate (projectInt8PredicatePlan)
 import Int1632Arithmetic (projectInt1632ArithmeticPlan)
@@ -992,6 +993,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectWordClz16Plan want method docHash srcHash ast
       , projectWordClz32Plan want method docHash srcHash ast
       , projectWordClz64Plan want method docHash srcHash ast
+      , projectWordClzPlan want method docHash srcHash ast
       , projectIntJoinPlan want method docHash srcHash ast
       , projectWordJoinPlan want method docHash srcHash ast
       , projectFloatConvertPlan want method docHash srcHash ast
