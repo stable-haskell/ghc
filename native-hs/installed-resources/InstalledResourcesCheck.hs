@@ -147,7 +147,9 @@ main = do
     writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashB ++ "\n" ++ unlines storeRoots)
     expectCode "stale producer record refuses" MalformedResource =<< discoverInstalledResourcesAt input
     writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashA ++ "\n" ++ unlines storeRoots)
-    writeFile (toolRuntimeSeedsRecord layout) (head storeRoots ++ "\n")
+    case storeRoots of
+      seed : _ -> writeFile (toolRuntimeSeedsRecord layout) (seed ++ "\n")
+      [] -> throwIO (userError "fixture requires a store seed root")
     expectCode "producer seed omitted from query seeds refuses" MalformedResource =<< discoverInstalledResourcesAt input
     writeFile (toolRuntimeSeedsRecord layout) (unlines storeRoots)
     check "explicit home wins" (selectInstallHome input {explicitHome = Just "chosen", environmentHome = Just "wrong"} == Right "chosen")

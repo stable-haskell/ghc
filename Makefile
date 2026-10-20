@@ -166,6 +166,22 @@ native-tool-runtime-roots-check-build: ## Strict single-job build of the tool-ru
 native-tool-runtime-roots-check: native-tool-runtime-roots-check-build ## Run the tool-runtime-roots parser check (pure legs, owned binary, stdin closed)
 	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/tool-runtime-roots-check" </dev/null
 
+.PHONY: native-installed-resources-check-build
+.NOTPARALLEL: native-installed-resources-check-build
+native-installed-resources-check-build: ## Strict single-job build of the installed-resources parser/layout check (same qualified argv/packages as native-tool-runtime-roots-check-build; exact -i closure installed-resources + jstg-reader; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/installedresourcescheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/installed-resources-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix \
+	  -inative-hs/installed-resources -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix installed-resources-check \
+	  native-hs/installed-resources/InstalledResourcesCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/installed-resources-check"
+
+.PHONY: native-installed-resources-check
+native-installed-resources-check: native-installed-resources-check-build ## Run the installed-resources parser/layout check (pure legs, owned binary, stdin closed)
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/installed-resources-check" </dev/null
+
 .PHONY: native-frontend-producer-check-build
 .NOTPARALLEL: native-frontend-producer-check-build
 native-frontend-producer-check-build: ## Strict single-job build of the frontend producer seed record helper checks (same qualified argv/packages as native-tool-runtime-roots-check-build; exact -i closure frontend-producer + installed-resources + jstg-reader; base-only helper/check modules; pure legs, no tools needed)
