@@ -3153,7 +3153,7 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	SEED_ROOTS=$$(printf '%s\n' $$SEED_ROOTS | LC_ALL=C sort -u | tr '\n' ' '); \
 	set -- $$SEED_ROOTS; nseedroots=$$#; \
 	if [ "$$nseedroots" -eq 0 ] || [ "$$nseedroots" -gt 1024 ]; then echo "install-tool-runtime-roots: seed root count out of bounds: $$nseedroots" >&2; exit 2; fi; \
-	if "$$NIX_BIN" path-info --recursive --offline $$SEED_ROOTS > "$$L/tool-runtime-read-roots.txt.raw"; then \
+	if "$$NIX_BIN" --store 'local?read-only=true' --extra-experimental-features 'nix-command read-only-local-store' path-info --recursive --offline $$SEED_ROOTS > "$$L/tool-runtime-read-roots.txt.raw"; then \
 	  :; \
 	else \
 	  rc=$$?; \
