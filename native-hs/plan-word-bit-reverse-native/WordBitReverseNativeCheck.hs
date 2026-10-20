@@ -128,6 +128,7 @@ reversePhysical value = foldl step 0 [0 .. 63]
 reference :: Word64 -> Word64
 reference value = fromInteger (foldl (\acc bit -> acc * 2 + bit) 0 (digits 64 (toInteger value)))
   where
+    digits :: Int -> Integer -> [Integer]
     digits 0 _ = []
     digits count n = mod n 2 : digits (count - 1) (div n 2)
 
