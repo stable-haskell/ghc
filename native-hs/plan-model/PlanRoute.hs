@@ -453,6 +453,8 @@ import FloatAddLiteral (projectFloatAddLiteralPlan)
 import DoubleAddLiteral (projectDoubleAddLiteralPlan)
 import FloatMulLiteral (projectFloatMulLiteralPlan)
 import DoubleMulLiteral (projectDoubleMulLiteralPlan)
+import FloatDivLiteral (projectFloatDivLiteralPlan)
+import DoubleDivLiteral (projectDoubleDivLiteralPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -579,7 +581,9 @@ laneOutcomes want method docHash srcHash doc =
   , ("FloatAddLiteral", admitWith Right (projectFloatAddLiteralPlan want method docHash srcHash doc))
   , ("DoubleAddLiteral", admitWith Right (projectDoubleAddLiteralPlan want method docHash srcHash doc))
   , ("FloatMulLiteral", admitWith Right (projectFloatMulLiteralPlan want method docHash srcHash doc))
-  , ("DoubleMulLiteral", admitWith Right (projectDoubleMulLiteralPlan want method docHash srcHash doc))]
+  , ("DoubleMulLiteral", admitWith Right (projectDoubleMulLiteralPlan want method docHash srcHash doc))
+  , ("FloatDivLiteral", admitWith Right (projectFloatDivLiteralPlan want method docHash srcHash doc))
+  , ("DoubleDivLiteral", admitWith Right (projectDoubleDivLiteralPlan want method docHash srcHash doc))]
   where
     negateLane = negateLaneFor want method docHash srcHash doc
     complementLane = complementLaneFor want method docHash srcHash doc
