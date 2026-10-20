@@ -31,6 +31,17 @@ inputs = StageInputs
 toolArgv :: [String]
 toolArgv = ["/nix/store/ghc/bin/ghc", "-c", "input file.hs", "-o", "output.o"]
 
+syntheticPaths :: Int -> [FilePath]
+syntheticPaths count = map syntheticPath [1 .. count]
+  where
+    syntheticPath index = "/private/tmp/current-profile/read/doc-" ++ show index
+
+longCanonicalPath :: Int -> FilePath
+longCanonicalPath index = prefix ++ replicate fillCount 'x' ++ show index
+  where
+    prefix = "/private/tmp/"
+    fillCount = 4096 - length prefix - length (show index)
+
 expectedPolicy :: String
 expectedPolicy = unlines
   [ "(version 1)"
@@ -74,6 +85,11 @@ main = do
       withBadHome = inputs { pinnedEnv = replace "HOME" "/Users/other" (pinnedEnv inputs) }
       withProfileInWritable = "/private/tmp/compiler stage/profile.sb"
       withUnlistedTool = ["/nix/store/other-ghc/bin/ghc", "--version"]
+      accepts paths = case wrapStageArgv (inputs { readablePaths = paths }) "/private/tmp/policy/compiler.sb" toolArgv of
+        Right _ -> True
+        Left _ -> False
+      exactCharacterPaths = map longCanonicalPath [1 .. 16]
+      overCharacterPaths = exactCharacterPaths ++ [longCanonicalPath 17]
       inert = compilerPolicy withUnsafeRead
       result = case wrapped of
         Left _ -> False
@@ -112,6 +128,14 @@ main = do
             && isLeft (wrapStageArgv withBadHome "/tmp/policy.sb" toolArgv))
         , ("empty PATH components refuse", isLeft (wrapStageArgv withBadPath "/tmp/policy.sb" toolArgv))
         , ("profile path with quote refuses", isLeft (wrapStageArgv inputs "/tmp/bad\"profile.sb" toolArgv))
+        , ("accepts 129 distinct read paths", accepts (syntheticPaths 129))
+        , ("accepts the current 207-document read profile", accepts (syntheticPaths 207))
+        , ("accepts the 512-path bound", accepts (syntheticPaths 512))
+        , ("refuses 513 paths", not (accepts (syntheticPaths 513)))
+        , ("accepts exactly 65536 path characters", sum (map length exactCharacterPaths) == 65536
+            && accepts exactCharacterPaths)
+        , ("refuses more than 65536 path characters", sum (map length overCharacterPaths) > 65536
+            && not (accepts overCharacterPaths))
         ]
   outcomes <- mapM (uncurry check) checks
   if and outcomes

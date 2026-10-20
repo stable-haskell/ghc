@@ -50,7 +50,7 @@ maxArgvChars :: Int
 maxArgvChars = 65536
 
 maxPathCount :: Int
-maxPathCount = 128
+maxPathCount = 512
 
 maxPathListChars :: Int
 maxPathListChars = 65536
