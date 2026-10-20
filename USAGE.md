@@ -1042,6 +1042,40 @@ any child. Fresh capture, native observations, and the JAR
 launches are pending; the CURRENT roster records the demonstrated
 scope.
 
+The Float subtract-literal slice covers direct `minusFloat#` with
+one `Float#` formal and one canonical 8-hex raw-bit literal in
+either operand position (ordered subtraction never commuted: the
+subtrahend sign bit flips via XOR then `OFAdd`; bits decoded as
+exact signed `Int32`, never through decimal or host FP; the
+two-formal v1.8 subtract lane refuses literals, so no
+double-admit). Its focused build targets are
+`native-float-sub-literal-check-build` plus the lane/classifier
+control `native-float-sub-literal-route-check-build`; its
+first-runnable acceptance target is
+`native-float-sub-literal-pipeline-check` (the
+`test_native_first_two_literal_workers` selector), under the same
+existing controller setup, likewise compiler-profile-bound before
+any child. Fresh capture, native observations, and the JAR
+launches are pending; the CURRENT roster records the demonstrated
+scope.
+
+The Double subtract-literal slice covers direct `-##` with one
+`Double#` formal and one canonical 16-hex raw-bit literal in
+either operand position (ordered subtraction never commuted: the
+subtrahend sign bit flips via XOR then `ODAdd`; bits decoded as
+exact signed `Int64`, raw 64-bit result with no Float-style mask,
+never through decimal or host FP; the two-formal v1.8 subtract
+lane refuses literals, so no double-admit). Its focused build
+targets are `native-double-sub-literal-check-build` plus the
+lane/classifier control
+`native-double-sub-literal-route-check-build`; its first-runnable
+acceptance target is `native-double-sub-literal-pipeline-check`
+(the `test_native_first_two_literal_workers` selector), under the
+same existing controller setup, likewise compiler-profile-bound
+before any child. Fresh capture, native observations, and the JAR
+launches are pending; the CURRENT roster records the demonstrated
+scope.
+
 The boot-validation slice natively re-checks every installed boot
 index document through the existing FullValidation pipeline with
 deterministic first failure (bounded reads, typed path/stage
