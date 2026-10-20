@@ -45,9 +45,8 @@ local :: String -> String -> JVal
 local name ordinal = JObj [("entity", JStr "binding"), ("name", JStr name),
   ("ns", JStr "v"), ("ord", JNum ordinal)]
 
-first, global :: JVal
+first :: JVal
 first = local "x" "0"
-global = globalFor "rawPlusWord8Lit"
 
 globalFor :: String -> JVal
 globalFor name = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
