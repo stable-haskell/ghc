@@ -4464,6 +4464,65 @@ STOP unrun. Current 80 checks + 177 CLI build PASS retained; no
 rebuild. Root prepares (full schema check + FP fresh read-only
 delta), GOs, and executes; Muse NO heavy.
 
+Actual 51153 (fact): G install PASS (.617663s, exact `8b5d`);
+primary full207 Hello FAILED (106.3478796s, exit 1, NO resource
+stop, peak 1849327616 / max4). New diagnostics exposed the EXACT
+failure: `env: /usr/bin/sandbox-exec: Operation not
+permitted` + `supervisor: tool-terminal si_code si_status 1
+126`. Version tool .167945s, NO validation-tool BEGIN. The exact
+outer compiler `.sb` has NO sandbox-exec process-exec rule (all
+rules read); env + java allowed. Thus the observed denied exec
+stage is `/usr/bin/sandbox-exec`; the prior unobserved RE
+inference stays RETRACTED. No full207 / JAR / Hello; optional
+UNRUN. G terminal
+`cd0447e3e4dfa662f7cb2ae37df8b67d901eb1bb09f23169964d5ee13868fd73`,
+FREE 12:27:36.736278Z (174 IDs / 75 groups / 4006 bindings, all
+rehash PASS, no drift / survivors / scratch, all queries
+closed, physical 12941939B). SAME 600 / manual1MAX CLOSED /
+SPENT, NO further full attempt under it. F schema RED and both
+historical failures preserved. Current compiler + 80 checks PASS
+carried.
+
+Actual timers, new run: predigest 2.065579s, snapshot
+68.975018s, version .167945s, whole 104.532827s; remainder
+post-hash ~33s. Old: predigest 34.24 / snapshot 32.31 / whole
+98.41. Different host/cache conditions; NO controlled speedup
+claim, snapshot worse; no end-to-end improvement established.
+
+Concrete next small seam FIRST, no another full attempt: repair
+the Root-owned outer test profile with ONLY the exact
+process-exec literal `/usr/bin/sandbox-exec`; preserve ALL deny
+/ network / write / resource rules. The existing maintained
+`tests/foundation/test_boot_validator_readonly_sandbox.py`
+already has the bounded 8s / CPU3 owned child, fixed policy, and
+9 write-path negative regression. LOAN explicitly reserved to
+retained FP author: this SINGLE test file (+ one new focused
+helper ONLY if needed, no framework) for the nested
+deny-default-outer -> env -> sandbox-exec -> same-validator-
+readonly-policy regression: failing-first omission, corrected
+exact-exec positive, preserve the 9 write-path negative
+controls, add a network-deny check if appropriate. No assertion
+weakening, no protected policy change. Author isolated worktree,
+no heavy / child until Root coordinates; pure fixture checks
+allowed. Root reviews and runs ONLY the focused nested probe
+when ready -- NOT full Hello, retry, or budget reset. A full
+attempt needs a separate explicit reviewable amendment because
+600 / manual1 is exhausted; do not silently relabel.
+
+Second useful independent opportunity, from the actual measured
+snapshot 69s (no optimization from intuition): retained Chr
+author may READ-ONLY propose a narrow
+`BootValidatorSnapshot` internal bounded copy / re-read
+implementation that avoids giant `[Word8]` staging while
+preserving exact captured-byte comparison, the 64MiB cap,
+O_EXCL, symlink refusals, async cleanup, modes, and post-hash
+guarantees; public `readBounded` / `exclusiveWriteBytes` API
+unchanged, no crypto, no new dependency. Source proposal plus
+fresh adversarial review BEFORE any decision; NOT active
+implementation until approved and loaned. No speculative format,
+no Goal30 boundary. Muse NO heavy, no children; authors
+retained; up to 6 all, one heavy. No push.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
