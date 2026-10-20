@@ -24,6 +24,7 @@ module BootValidatorCli
   , parseVersionLine
   , parseResultLine
   , interpretExit
+  , aggregateResults
   ) where
 
 -- | Caller-owned invocation contract. The jar/classpath binding is NOT
@@ -149,14 +150,34 @@ interpretExit 0 verdicts
   | otherwise = ExitNoEvidence "exit 0 with a non-valid line"
 interpretExit 1 verdicts
   | any isTimeout verdicts = ExitTimeout
-  | null verdicts = ExitNoEvidence "exit 1 with no parsable lines"
-  | otherwise = ExitRefused
+  | any isRefused verdicts = ExitRefused
+  | otherwise = ExitNoEvidence "exit 1 with no refusal row"
 interpretExit 2 _ = ExitUsage "validator CLI usage error"
 interpretExit code _ = ExitNoEvidence ("validator CLI unexpected exit: " ++ show code)
+
+-- | Coverage-checked aggregation for a future consumer: the parsed rows
+-- must cover EXACTLY the requested paths, one-to-one in order. Missing,
+-- duplicate, reordered or unexpected rows refuse here, so partial rows can
+-- never launder into an all-valid PASS. Exit meaning follows 'interpretExit'.
+aggregateResults :: Int -> [FilePath] -> [DocVerdict] -> Either String ExitMeaning
+aggregateResults code requested verdicts
+  | verdictPaths verdicts /= requested =
+      Left ("validator rows do not cover the requested paths one-to-one in order")
+  | otherwise = Right (interpretExit code verdicts)
+
+verdictPaths :: [DocVerdict] -> [FilePath]
+verdictPaths = map pathOf
+  where
+    pathOf (DocValid path) = path
+    pathOf (DocRefused path _ _ _) = path
 
 isValid :: DocVerdict -> Bool
 isValid (DocValid _) = True
 isValid _ = False
+
+isRefused :: DocVerdict -> Bool
+isRefused (DocRefused _ _ _ _) = True
+isRefused _ = False
 
 isTimeout :: DocVerdict -> Bool
 isTimeout (DocRefused _ rule _ _) = rule == "TIMEOUT"

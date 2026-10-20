@@ -9,7 +9,7 @@
 -- Use the existing bounded resource/sandbox runner.
 module Main (main) where
 
-import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), buildArgv, interpretExit, parseResultLine, parseVersionLine, pinnedContract)
+import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), aggregateResults, buildArgv, interpretExit, parseResultLine, parseVersionLine, pinnedContract)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -44,8 +44,8 @@ main = do
           == Right ["java", "--deadline-ms", "60000", "/b.json", "/a.json"]
     , check "version line pins contract" $
         parseVersionLine contract versionLine == Right ()
-    , check "version line refuses wrong schema sha" $
-        parseVersionLine contract (take 120 versionLine ++ "00 rest") /= Right ()
+    , check "version line refuses one mutated sha hex" $
+        parseVersionLine contract (take 63 versionLine ++ "3" ++ drop 64 versionLine) /= Right ()
     , check "version line refuses wrong shape" $
         parseVersionLine contract "ghcjvm-validator-cli 1.0.0" /= Right ()
     , check "valid line parses" $
@@ -70,9 +70,36 @@ main = do
     , check "exit 1 timeout is distinct" $
         interpretExit 1 [DocRefused "/a.json" "TIMEOUT" "#" "t"] == ExitTimeout
     , check "exit 1 empty is no evidence" $
-        interpretExit 1 [] == ExitNoEvidence "exit 1 with no parsable lines"
+        interpretExit 1 [] == ExitNoEvidence "exit 1 with no refusal row"
+    , check "exit 1 all valid is no evidence" $
+        interpretExit 1 [DocValid "/a.json"] == ExitNoEvidence "exit 1 with no refusal row"
     , check "exit 2 is usage" $
         interpretExit 2 [] == ExitUsage "validator CLI usage error"
+    , check "newline escape decodes" $
+        parseResultLine "VALID\t/a\\nb.json" == Right (DocValid "/a\nb.json")
+    , check "carriage return escape decodes" $
+        parseResultLine "VALID\t/a\\rb.json" == Right (DocValid "/a\rb.json")
+    , check "backslash escape decodes" $
+        parseResultLine "VALID\t/a\\\\b.json" == Right (DocValid "/a\\b.json")
+    , check "bad escape refuses" $
+        parseResultLine "VALID\t/a\\qb.json" /= Right (DocValid "/a\\qb.json")
+    , check "raw newline inside field refuses" $
+        parseResultLine "VALID\t/a\nb.json" /= Right (DocValid "/a\nb.json")
+    , check "aggregator accepts exact ordered coverage" $
+        aggregateResults 0 ["/a.json", "/b.json"] [DocValid "/a.json", DocValid "/b.json"]
+          == Right ExitAllValid
+    , check "aggregator refuses missing row" $
+        aggregateResults 0 ["/a.json", "/b.json"] [DocValid "/a.json"]
+          /= Right ExitAllValid
+    , check "aggregator refuses duplicate row" $
+        aggregateResults 0 ["/a.json"] [DocValid "/a.json", DocValid "/a.json"]
+          /= Right ExitAllValid
+    , check "aggregator refuses reordered rows" $
+        aggregateResults 0 ["/a.json", "/b.json"] [DocValid "/b.json", DocValid "/a.json"]
+          /= Right ExitAllValid
+    , check "aggregator refuses unexpected path" $
+        aggregateResults 0 ["/a.json"] [DocValid "/c.json"]
+          /= Right ExitAllValid
     ]
   if and results
     then hPutStrLn stderr ("BootValidatorCliCheck: " ++ show (length results) ++ " checks passed")
