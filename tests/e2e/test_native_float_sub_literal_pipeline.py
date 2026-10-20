@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Native-first two-worker FloatSubLiteral acceptance; actual run UNRUN.
+"""Native-first six-worker FloatSubLiteral source-to-JAR acceptance; actual run UNRUN.
 
-The fixture contains six direct unary minusFloat# workers: the original
+The fixture contains six direct minusFloat# workers: the original
 x-2.0 and 2.0-x plus four appended overflow/subnormal-RESULT workers
 (x-(-maxFinite), (-maxFinite)-x, x-minNormal, minNormal-x).
 The 28 original rows cover signed-zero and subnormal inputs, finite/literal
@@ -21,13 +21,17 @@ opposite sides, bringing the captured fixture to 36 rows. Negative-zero
 RESULT stays owed (pure/projector-only; no x-0 rows since GHC folds at O1
 even under NOINLINE). Zero/zero is checked only by the
 pure independent oracle; it is not present in this captured fixture. Under the existing outer native-plan lease, pinned native GHC runs
-first, then the installed compiler must emit exactly two bound v1.10 plans
-for the original 2.0 workers; the four appended workers are covered by the
-pure exact-rational oracle and the whole-binary native-versus-JAR stdout
-comparison with no plan/receipt change.
+first, then the installed compiler must emit exactly six bound v1.10 plans
+(len(WORKERS)), one per worker identity with its plan receipt; two
+copied-JAR launches must match native output and the independent
+exact-rational oracle.
 Only copied JAR launches are compared. NaN payload/sign are never compared;
 all other raw binary32 observations match both the independent exact-rational
-Python reference and native GHC. This test is not qualification until run through
+Python reference and native GHC. The four appended workers' native-backend
+plan qualification is OWED: the launched-protocol selection and receipt
+verification specified here is runtime-controller-gated and UNRUN, which is
+not the same as the ordinary Java runtime path. No completeness is claimed
+beyond the six selected workers. This test is not qualification until run through
 the existing bounded source-to-JAR controller.
 """
 from __future__ import annotations
@@ -81,10 +85,11 @@ TWO_SUB_INPUTS = (
     0x7F7FFFFF, 0xFF7FFFFF, 0x7F800000, 0xFF800000,
     0x7FC12345, 0x7F800001,
 )
-# Appended overflow/subnormal-RESULT case configs. The launched pipeline still
-# selects exactly the two 2.0 workers above; these configs feed only the pure
-# exact-rational oracle and the whole-binary stdout comparison, in fixture
-# main order. No NaNs in the new rows.
+# Appended overflow/subnormal-RESULT case configs. The launched pipeline selects
+# all six workers (WORKERS below); these configs feed the pure exact-rational
+# oracle and the whole-binary stdout comparison in fixture main order, and each
+# now also carries its own compiler-recorded plan plus receipt. No NaNs in the
+# new rows.
 BY_NEG_MAX_INPUTS = (
     0x7F7FFFFF,
 )
@@ -100,6 +105,10 @@ MIN_NORMAL_SUB_INPUTS = (
 WORKERS = {
     "rawSubByTwo": ("40000000", 0x40000000, False),
     "rawTwoSub": ("40000000", 0x40000000, True),
+    "rawSubByNegMaxFinite": ("ff7fffff", 0xFF7FFFFF, False),
+    "rawNegMaxFiniteSub": ("ff7fffff", 0xFF7FFFFF, True),
+    "rawSubByMinNormal": ("00800000", 0x00800000, False),
+    "rawMinNormalSub": ("00800000", 0x00800000, True),
 }
 NEW_WORKERS = {
     "rawSubByNegMaxFinite": ("ff7fffff", 0xFF7FFFFF, False),
@@ -272,15 +281,18 @@ def _check_pair(test: unittest.TestCase, jar: Path, source: bytes) -> dict:
             test.assertEqual(names.count(path), 1, f"missing/duplicate {path}")
         pair_bytes = collection._read_bounded(archive, PAIR_PATH)
         plans, member_bytes = collection._decode_collection(pair_bytes)
-        test.assertEqual(len(plans), 2)
-        test.assertEqual(len(member_bytes), 2)
+        test.assertEqual(len(WORKERS), 6)
+        test.assertEqual(len(plans), len(WORKERS))
+        test.assertEqual(len(member_bytes), len(WORKERS))
+        for name, entry in NEW_WORKERS.items():
+            test.assertEqual(WORKERS[name], entry)
         receipt_bytes = collection._read_bounded(archive, PAIR_RECEIPT_PATH)
         wrapper = collection._strict_wire(receipt_bytes)
         test.assertEqual(set(wrapper), {"method_plan_collection_receipt_schema", "receipts"})
         test.assertIs(type(wrapper["method_plan_collection_receipt_schema"]), int)
         test.assertEqual(wrapper["method_plan_collection_receipt_schema"], 1)
         receipts = wrapper["receipts"]
-        test.assertEqual(len(receipts), 2)
+        test.assertEqual(len(receipts), len(WORKERS))
         doc_bytes = archive.read(DOC_PATH)
         document = json.loads(doc_bytes)
         test.assertEqual((document.get("format"), document.get("version")), ("jstg", "2.2-draft"))
@@ -432,7 +444,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         "cpu_shell": Path("/bin/sh"),
     }.items()}
     (log / "inputs.json").write_text(json.dumps({
-        "files": bindings, "commands": commands, "selected_member_count": 2,
+        "files": bindings, "commands": commands, "selected_member_count": len(WORKERS),
         "expected_rows": len(_expected_rows()), "GHCRTS": "absent",
         "native_compile_cwd": str(work["native"]),
         "installed_compile_cwd": str(work["installed"]),
@@ -483,7 +495,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     (log / "attribution.json").write_text(json.dumps({
         "fixture_sha256": _sha(source), "native_ghc_sha256": fp_helpers.PINNED_GHC_SHA256,
         "native_stdout_sha256": _sha(native_run.stdout), "copied_jar_stdout_sha256": [_sha(out) for out in outputs],
-        "jar_sha256": jar_hash, "gate": "native-plan-v1.10", "selected_member_count": 2,
+        "jar_sha256": jar_hash, "gate": "native-plan-v1.10", "selected_member_count": len(WORKERS),
         "expected_rows": len(_expected_rows()), "independent_reference": "exact rational difference then direct binary32 ties-even round",
         "selected": attribution, "native_assets_after_launch": assets,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
