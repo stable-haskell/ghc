@@ -292,8 +292,9 @@ release return `Int` under a fixed source-defined mapping:
 offset/bounds/narrowing, -3 frozen destination or
 mutability violation, -4 registered lifted cells in the
 DESTINATION span (the old "source span" code was
-impossible — capture takes no original source argument;
-capture-side bad source already returns 0), -5 stale/
+impossible — writeback takes no original source argument
+(cCapture DOES take the source ByteArray); capture-side bad
+source already returns 0), -5 stale/
 revoked token, -6 realm mismatch or closed realm, -7 BUSY
 (concurrent entry use or closing realm); release 0
 invalidated, -1 stale/repeated/unknown token, -2 realm
@@ -423,3 +424,68 @@ a runtime PASS. No source implementation dispatch until
 genuine adoption and prerequisites; no operator question is
 needed for this routine correction. Only this candidate
 text commits — no freezing and no delivery claim.
+
+## S0 preparation plan/scope revision (Muse integrator, 2026-10-20; SOURCE PREP ONLY, UNRUN, no push)
+
+Existing Goal31 criteria are unchanged. This revision records
+what source preparation may proceed while native
+qualification waits on disk: new files only, no compilation,
+no service/runtime implementation, no qualification claim,
+no S0 completion, no activation of Goals 13/30. The ADR0015
+scoped decision stays a prerequisite of any overlay
+application; no ghc-internal overlay is applied and no new
+service executes in this preparation. Native Goals 29/30
+and the current-profile compiler stay primary; hosted prep
+never becomes a prerequisite of FIRST46 or native Hello.
+
+STABLE candidate interfaces (decided here, frozen for
+parallel prep; shared wiring stays Muse-serialized after
+the read-only review below — no exclusive path loans):
+I-A producer config: new typed helper
+`frontend/src/GhcJvm/Frontend/S0Profile.hs` plus focused
+fixtures under `frontend/test/s0-profile/` — profile
+descriptor type and renderer for
+profile_id `hosted-jdk25-v1`, source_profile
+`stable-ghc-9.14`, jvm64/word64, requires
+[`managed-snapshot-v1`]; default current-native bytes and
+behavior preserved; unknown profile/feature inputs fail
+closed. `Main.hs`/`Export.hs` wiring is Muse-owned and
+lands only after review. I-B target artifact: new files
+only under `s0-prep/target-artifact/` — recipe
+parameterization reusing the existing export derivation,
+retained rebuilt `.hi`/needed `.o`/native import
+resources, actual matching ghc-pkg registration (never
+fabricated ABI hashes or NULL fields), private TARGET
+package DB and unit-closure binding, hosted output paths
+separate from the native oracle DB; Nix/Makefile wiring is
+Muse-owned. I-C probe fixture: new files only under
+`s0-prep/managed-span/` — target-only ManagedSpan unit
+draft with the exact four candidate labels/signatures,
+Haskell O0/O1/O2 fixture sources (UNRUN), and bounded
+native payload-oracle prep in portable C11 (author reads
+`~/.config/ai/C_GUIDELINES.md` first; SPDX headers;
+LICENSE-compatible; no hand crypto; no unsafe
+out-of-bounds calls; no fake Hello; no generated numbered
+entry selection). Profile/wrong-kind/cross-realm coverage
+is honest helper-vs-compiled. Writers never touch shared
+Spec/Codegen/carriers/manifests/registration/driver/
+install paths, `SourceToJar`, `StagePolicyIO`, FIRST46
+sources, or the frozen batch worktree; zero new primop
+compatibility claims.
+
+Owners and bounds: Muse integrates (sole shared-path
+writer); Root coordinates qualification and owns status;
+retained FP/Chr stay available for qualification
+corrections (never duplicated); the compiler-policy and FP
+readers are complete/idle. Prep writers run ≤15min each,
+≤8MiB new files, isolated worktrees, disjoint allowlists,
+source only, no compilation; narrow non-compiling static
+checks with pinned tools only, never a false PASS as
+acceptance. One fresh scoped READONLY adversarial review
+of the profile/config/unit-binding decision lands before
+any shared wiring is adopted; the reviewed 4-label/failure
+code/span/lease assumptions carry unchanged. Writers do
+not cross the unfrozen interface and S1/runtime/services
+do not start before S0 proof. Next runnable result is
+unchanged: FIRST46 PASS, then fresh native build/install/
+JAR subject to caps.
