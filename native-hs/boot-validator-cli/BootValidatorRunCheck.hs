@@ -559,8 +559,24 @@ checkTimedSnapshotEndAsyncCleansUp stage = do
   let observed = case outcome of
         Left e -> fromException e == Just UserInterrupt
         Right _ -> False
+  -- The four inner snapshot stages now record inside the outer
+  -- interval (read, write, re-read, compare, all Returned at the
+  -- fixed zero clock), in reverse record order ahead of the outer
+  -- BEGIN; the outer END still throws and stays unrecorded. The
+  -- UserInterrupt propagation and owned-snapshot removal below are
+  -- the essential assertions and MUST stay.
   check "timed snapshot END async cancels with owned snapshots removed" $
-    observed && events == [TimingBegin BootValidatorSnapshot 0] && snapGone
+    observed && events ==
+      [ TimingEnd BootSnapshotCompare 0 0 Returned
+      , TimingBegin BootSnapshotCompare 0
+      , TimingEnd BootSnapshotReread 0 0 Returned
+      , TimingBegin BootSnapshotReread 0
+      , TimingEnd BootSnapshotWrite 0 0 Returned
+      , TimingBegin BootSnapshotWrite 0
+      , TimingEnd BootSnapshotRead 0 0 Returned
+      , TimingBegin BootSnapshotRead 0
+      , TimingBegin BootValidatorSnapshot 0
+      ] && snapGone
 
 -- | Same window, synchronous diagnostic: 'diagnostic' swallows it, so
 -- the original product verdict is preserved and the sink fault never

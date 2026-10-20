@@ -4731,6 +4731,29 @@ scope); this is a NEW small slice, not an old-600 retry and
 not an 80-rerun; no CLI / full207 / JAR / Hello. Root owns
 guard execution; Muse NO heavy. No packet.
 
+FIX BATCH ADOPTED (244, genuinely changed RunCheck fixture
++ SnapshotCheck -- carry unchanged 38-timing binary, all
+prod sources, and 41 evidence where relevant): ONE new
+FIRST batch 240 total = 150 work + 90 cleanup; each Make
+<= 60, each check <= 20; zero auto / zero infra / same
+caps as 243. NOT a 109 rerun, NOT an old-600 retry. Changed
+inputs: RunCheck corrected expected trace (9-event reverse
+trace) + SnapshotCheck (intaken). Root prepares once this
+source exists (it does -- commit follows); Root owns guard
+execution; Muse NO heavy. No fresh CLI / full207 / Hello
+attempt yet. No broad qualification, no packet.
+
+SHARED RunCheck FIX (244, integrator-owned, no approval
+needed): the 109 batch's single failure is an expected
+trace fixture outdated by the requested additive
+instrumentation -- NOT a cleanup bug (no evidence for one;
+UserInterrupt propagation + snap-gone assertions untouched
+and essential). Expected trace corrected to the COMPLETE
+reverse record (four inner BEGIN/END Returned in exact
+read/write/reread/compare order, then outer BEGIN, all at
+clock 0); no inner-phase filtering, no weakening; original
+failed bytes/logs preserved in the batch terminal record.
+
 Second useful independent opportunity, from the actual measured
 snapshot 69s (no optimization from intuition): retained Chr
 author may READ-ONLY propose a narrow

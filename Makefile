@@ -1546,6 +1546,16 @@ native-boot-validator-policy-check-build: ## Strict single-job build of the vali
 	  native-hs/boot-validator-sandbox/BootValidatorPolicyFileCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-policy-check"
 
+native-compiler-policy-check-build: ## Strict single-job build of the per-stage compiler policy/argv helper check (same qualified argv as native-boot-validator-policy-check-build with the base/directory/filepath/unix package set; exact -i closure boot-validator-sandbox; separate owned obj/dumps; staging legs use owned temp dirs, no tools needed; source lands via the compiler-policy loan intake, do NOT wire into aggregates before then)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/compilerpolicycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/compiler-policy-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix \
+	  -inative-hs/boot-validator-sandbox \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix compiler-policy-check \
+	  native-hs/boot-validator-sandbox/CompilerPolicyCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/compiler-policy-check"
+
 native-boot-validator-snapshot-timing-check-build: ## Strict single-job build of the snapshot phase-timing check (same qualified argv as native-boot-validator-run-check-build with the base/directory/filepath/unix package set; exact -i closure boot-validator-cli + native-pipeline; separate owned obj/dumps; timing IO legs use owned temp dirs, no tools needed; source lands via the snapshot-phase-timing loan intake, do NOT wire into aggregates before then)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorsnapshottimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-snapshot-timing-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
