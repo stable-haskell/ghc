@@ -38,6 +38,8 @@ local :: String -> Integer -> JVal
 local name ordinal=JObj [("entity",JStr "binding"),("name",JStr name),("ns",JStr "v"),("ord",JNum (show ordinal))]
 x :: JVal
 x=local "x" 0
+y :: JVal
+y=local "y" 1
 binder :: JVal -> String -> JVal
 binder i rep=JObj [("id",i),("reps",JArr [JStr rep])]
 var :: JVal -> JVal
@@ -50,6 +52,9 @@ closure update ccs resultRep free args expression=JObj [("kind",JStr "closure"),
   ,("free",JArr free),("args",JArr args),("type_reps",JArr [JStr resultRep]),("body",expression)]
 validRhs :: String -> JVal -> JVal
 validRhs rep body=closure "reentrant" "dont-care" rep [] [binder x rep] body
+validBinaryRhs :: String -> JVal -> JVal
+validBinaryRhs rep body=closure "reentrant" "dont-care" rep []
+  [binder x rep,binder y rep] body
 document :: String -> JVal -> JVal
 document worker rhs=JObj
   [("format",JStr "jstg"),("version",JStr "2.2-draft"),("module",JObj [("unit",JStr "main"),("name",JStr "Main")])
@@ -60,8 +65,7 @@ document worker rhs=JObj
         ,("name",JStr worker),("ns",JStr "v")]),("reps",JArr [JStr "lifted"]),("exported",JBool True)])
       ,("rhs",rhs)]])]])]
 legacyBinary :: String -> JVal
-legacyBinary name=JObj [("e",JStr "op"),("op",JObj [("k",JStr "primop"),("name",JStr name)])
-  ,("args",JArr [var x, var x]),("result_reps",JArr [JStr "int"])]
+legacyBinary name=operation name "int" [var x,var y]
 otherOp :: String -> String
 otherOp "int8"="negateInt16#"
 otherOp "int16"="negateInt32#"
@@ -121,15 +125,23 @@ checks = concatMap laneChecks lanes
       ,("extra formal",closure "reentrant" "dont-care" "int8" [] [binder x "int8", binder x "int8"] body8)
       ,("wrong primop",closure "reentrant" "dont-care" "int8" [] [binder x "int8"] (operation "+#" "int8" [var x]))
       ,("result input rep",closure "reentrant" "dont-care" "int8" [] [binder x "int8"] (operation "negateInt8#" "int" [var x]))]]
-  ++ [("unchanged legacy "++name,case readAstDoc old of
-      Right ast -> let previous=classifyWorker want8 method docHash sourceHash old
-                  in unique (const True) (Right previous) && same previous (classifyWorkerDoc want8 method docHash sourceHash ast old)
-      Left _ -> False) | name <- ["+#","negateInt#"],let old=document worker8 (validRhs "int" (legacyBinary name))]
+  ++ [("unchanged legacy +# remains admitted by both paths",case readAstDoc legacyAdd of
+      Right ast -> let previous=classifyWorker want8 method docHash sourceHash legacyAdd
+                  in unique (const True) (Right previous)
+                    && same previous (classifyWorkerDoc want8 method docHash sourceHash ast legacyAdd)
+      Left _ -> False)]
+  ++ [("unchanged unary negateInt# remains outside both paths",case readAstDoc legacyNegate of
+      Right ast -> let previous=classifyWorker want8 method docHash sourceHash legacyNegate
+                  in previous==OutsideNativeIR
+                    && same previous (classifyWorkerDoc want8 method docHash sourceHash ast legacyNegate)
+      Left _ -> False)]
   where
     worker8="rawNegateInt8"
     want8=wantedFor worker8
     raw8=document worker8 (validRhs "int8" (operation "negateInt8#" "int8" [var x]))
     body8=operation "negateInt8#" "int8" [var x]
+    legacyAdd=document worker8 (validBinaryRhs "int" (legacyBinary "+#"))
+    legacyNegate=document worker8 (validRhs "int" (operation "negateInt#" "int" [var x]))
 
 main :: IO ()
 main=do
