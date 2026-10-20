@@ -42,6 +42,7 @@ module BootValidatorSnapshot
   ( maxSnapshotBytes
   , SnapshotRefusal (..)
   , snapshotDocuments
+  , snapshotDocumentsTimed
   , cleanupSnapshots
   , exclusiveWriteBytes
   , lockStageForChild
@@ -49,7 +50,7 @@ module BootValidatorSnapshot
   , restoreStageWritable
   ) where
 
-import Control.Exception (IOException, catch, mask, onException)
+import Control.Exception (IOException, catch, evaluate, mask, onException)
 import Data.Bits ((.&.))
 import Data.IORef (newIORef, modifyIORef', readIORef)
 import Data.Word (Word8)
@@ -76,6 +77,7 @@ import System.Posix.IO
   , openFd
   )
 import System.Posix.User (getEffectiveUserID)
+import PipelineTiming (Phase (BootSnapshotCompare, BootSnapshotRead, BootSnapshotReread, BootSnapshotWrite), Timing, noTiming, withPhase)
 
 -- | Snapshot byte cap (64 MiB per document). This bounds the staging
 -- copy only; it is not a claim about Java heap fit.
@@ -93,25 +95,34 @@ newtype SnapshotRefusal = SnapshotRefusal String
 -- already written, so a failed staging never leaves partial state.
 snapshotDocuments
   :: FilePath -> [(FilePath, String)] -> IO (Either SnapshotRefusal [(FilePath, FilePath, String)])
-snapshotDocuments stageDir docs = do
+snapshotDocuments = snapshotDocumentsTimed noTiming
+
+-- | Additive timing entry for the original snapshot algorithm. Timing is
+-- observation only: the default entry above remains the exact noTiming
+-- wrapper, and each phase includes the same read/write/reread/forced-compare
+-- operation used by the original path.
+snapshotDocumentsTimed
+  :: Timing -> FilePath -> [(FilePath, String)]
+  -> IO (Either SnapshotRefusal [(FilePath, FilePath, String)])
+snapshotDocumentsTimed timing stageDir docs = do
   stagedRef <- newIORef []
   let note snap = modifyIORef' stagedRef (snap :)
       discard = readIORef stagedRef >>= cleanupSnapshots
-  outcome <- ((verifyStage stageDir >>= stageAll note) `catch` ioRefusal) `onException` discard
+  outcome <- ((verifyStage stageDir >>= stageAll timing note) `catch` ioRefusal) `onException` discard
   case outcome of
     Left refusal -> discard >> return (Left refusal)
     Right triples -> return (Right triples)
   where
     ioRefusal err = return (Left (SnapshotRefusal ("snapshot IO failed: " ++ take 256 (show (err :: IOException)))))
-    stageAll _ (Left refusal) = return (Left refusal)
-    stageAll track (Right cstage) = go track cstage 0 docs
-    go _ _ _ [] = return (Right [])
-    go note cstage index ((caller, expected) : rest) = do
-      staged <- stageOne note cstage index caller expected
+    stageAll _ _ (Left refusal) = return (Left refusal)
+    stageAll phaseTiming track (Right cstage) = go phaseTiming track cstage 0 docs
+    go _ _ _ _ [] = return (Right [])
+    go phaseTiming note cstage index ((caller, expected) : rest) = do
+      staged <- stageOne phaseTiming note cstage index caller expected
       case staged of
         Left refusal -> return (Left refusal)
         Right triple -> do
-          tailResult <- go note cstage (index + 1) rest
+          tailResult <- go phaseTiming note cstage (index + 1) rest
           return ((triple :) <$> tailResult)
 
 -- | Best-effort removal of staging files. Failures are swallowed: a
@@ -153,8 +164,8 @@ verifyStage stageDir = (do
             then Left (SnapshotRefusal ("staging directory is not empty, refused: " ++ stageDir))
             else Right cstage)
 
-stageOne :: (FilePath -> IO ()) -> FilePath -> Int -> FilePath -> String -> IO (Either SnapshotRefusal (FilePath, FilePath, String))
-stageOne note cstage index caller expected = do
+stageOne :: Timing -> (FilePath -> IO ()) -> FilePath -> Int -> FilePath -> String -> IO (Either SnapshotRefusal (FilePath, FilePath, String))
+stageOne timing note cstage index caller expected = do
   st <- getSymbolicLinkStatus caller
   if isSymbolicLink st
     then return (Left (SnapshotRefusal ("document is a symlink, refused: " ++ caller)))
@@ -165,19 +176,25 @@ stageOne note cstage index caller expected = do
         else case snapName index expected of
           Left reason -> return (Left (SnapshotRefusal reason))
           Right name -> do
-            bytes <- readBounded caller
+            bytes <- withPhase timing BootSnapshotRead (readBounded caller)
             case bytes of
               Left reason -> return (Left (SnapshotRefusal (reason ++ ": " ++ caller)))
               Right content -> do
                 let snap = cstage </> name
-                written <- exclusiveWriteBytes snap content (note snap)
+                written <- withPhase timing BootSnapshotWrite
+                  (exclusiveWriteBytes snap content (note snap))
                 case written of
                   Left reason -> return (Left (SnapshotRefusal (reason ++ ": " ++ caller)))
                   Right () -> do
-                    reread <- readBounded snap
+                    reread <- withPhase timing BootSnapshotReread (readBounded snap)
                     case reread of
-                      Right again | again == content -> return (Right (caller, snap, expected))
-                      _ -> return (Left (SnapshotRefusal ("staging copy failed verification: " ++ caller)))
+                      Right again -> do
+                        same <- withPhase timing BootSnapshotCompare
+                          (evaluate (again == content))
+                        if same
+                          then return (Right (caller, snap, expected))
+                          else return (Left (SnapshotRefusal ("staging copy failed verification: " ++ caller)))
+                      Left _ -> return (Left (SnapshotRefusal ("staging copy failed verification: " ++ caller)))
 
 -- | Snapshot file name carries the position and the pinned digest so
 -- a stale file from an earlier run can never be mistaken for this
