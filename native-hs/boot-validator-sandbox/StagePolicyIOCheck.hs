@@ -44,6 +44,7 @@ import System.Posix.Files
   , fileMode
   , fileOwner
   , getSymbolicLinkStatus
+  , isDirectory
   , setFileMode
   )
 import System.Posix.User (getEffectiveUserID)
@@ -94,6 +95,14 @@ fakeResources :: FilePath -> [FilePath] -> [FilePath] -> IO DiscoveredResources
 fakeResources root toolDirs docFiles = do
   frontend <- touchFile (root </> "frontend")
   jars <- mapM touchFile [root </> "compiler.jar", root </> "rts.jar", root </> "bcprov.jar"]
+  -- stagePolicyEnv grants the RTS classes, native, and licenses
+  -- trees with existence stats, so the fixtures must provide them
+  -- as owned 0700 directories (root itself covers the frontend
+  -- tree root); previously they were absent and every env
+  -- construction refused.
+  _ <- withPrivateDirectory root "rts" pure
+  _ <- withPrivateDirectory root "native" pure
+  _ <- withPrivateDirectory root "licenses" pure
   let layout = InstalledLayout
         { installHome = root
         , frontendExe = frontend
@@ -216,6 +225,30 @@ main = withOwnedScratch $ \root -> do
   madeTwice <- makePolicyDir (root </> "once-policy")
   let exclusiveWins = (not (isLeft madeOnce)) && isLeft madeTwice
 
+  -- A refused create on a preexisting directory must leave it
+  -- intact: the EEXIST loser names someone else's path, and the old
+  -- ownership-guessing cleanup deleted it.
+  victim <- withPrivateDirectory root "victim" pure
+  writeFile (victim </> "sentinel") "untouched\n"
+  refusedVictim <- makePolicyDir victim
+  sentinelKept <- try (readFile (victim </> "sentinel")) :: IO (Either IOException String)
+  victimThere <- try (getSymbolicLinkStatus victim) :: IO (Either IOException FileStatus)
+  neighbor <- makePolicyDir (root </> "neighbor-policy")
+  neighborThere <- case neighbor of
+    Left _ -> pure False
+    Right fresh -> do
+      st <- try (getSymbolicLinkStatus fresh) :: IO (Either IOException FileStatus)
+      case st of
+        Left _ -> pure False
+        Right _ -> do
+          _ <- try (removeDirectoryRecursive fresh) :: IO (Either IOException ())
+          gone <- try (getSymbolicLinkStatus fresh) :: IO (Either IOException FileStatus)
+          pure (isLeft gone)
+  let refusedLeavesVictim = isLeft refusedVictim
+        && sentinelKept == Right "untouched\n"
+        && (case victimThere of { Right st -> isDirectory st; Left _ -> False })
+        && neighborThere
+
   _ <- touchFile (policyDir </> "preexisting")
   nonEmptyRefuses <- isLeft <$> withStagedPolicy policyDir (validInputs readable writable) (\_ -> pure ())
   removeFile (policyDir </> "preexisting")
@@ -261,6 +294,7 @@ main = withOwnedScratch $ \root -> do
     , ("policy directory inside a writable root refuses", nestedPolicyRefuses)
     , ("fresh policy root is owned 0700 and removed afterwards", freshOk && freshRemoved)
     , ("policy directory creation is exclusive", exclusiveWins)
+    , ("refused create leaves the preexisting directory and sentinel intact", refusedLeavesVictim)
     , ("non-empty policy directory refuses staging", nonEmptyRefuses)
     , ("granted executables join the readable set as literals", execGrantsLoad)
     , ("fresh policy root name is reusable after cleanup", sequentialReuse)

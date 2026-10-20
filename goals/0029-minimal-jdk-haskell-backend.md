@@ -5363,3 +5363,45 @@ is preserved deterministically); unused Handle import dropped;
 system-temp-alias parents canonicalized once instead of
 refusing. IO checks grow to 20 (alias-parent acceptance,
 directory-exec refusal).
+
+## Stage-policy corrections + FP/SourceToJar loan intake (252; SOURCE ONLY, UNRUN)
+
+Corrected independent-review findings (Muse shared files only;
+SourceToJar.hs frozen for FP until intake, now intaken):
+`makePolicyDir` splits mkdir from post-create setup — a failed
+mkdir NEVER deletes (EEXIST names someone else's directory; uid
+is not creation identity), the created dev/ino pins at creation
+and is retained through chmod/verification, and all failure
+cleanup is identity-guarded via new internal
+`makePolicyDirPinned` (public `makePolicyDir` signature
+unchanged; unsafe `removeIfOurs` deleted). Fresh roots reuse the
+creation identity instead of re-statting (no failed-pin path).
+Close-then-remove on acquisition-failure paths uses `finally`
+(the old `onException` stranded the file exactly when the close
+succeeded); `OpenMode` import corrected to `ReadWrite`;
+`resolveReadPaths` `Right actual` re-indented under the inner
+case. Digest chunks use sibling `root/policy` +
+`root/child-tmp` (nesting the tmp dir inside the policy dir made
+every chunk refuse on non-empty). Prune stages the policy file
+directly in the empty fresh root — no sibling bug there. IO
+fixtures now provide the RTS/native/licenses trees the env
+grants; IO checks grow 20 -> 21 (preexisting-dir + sentinel
+survive a refused create; adjacent fresh dir cleans up).
+
+FP delivery `96c05d6` intaken author-preserving and byte-verified
+identical (intake `3c44e981`). Full review: no compile defects
+(imports/binders/all four JarSuccess constructions/flags check
+out by inspection; no positional consumers in checks). One named
+followup stays with FP: `verifyOwnedDir` demands a canonical
+stage path, but `freshStageDir` derives from raw `jrOutput`, so
+aliased outputs (macOS /tmp, /var) refuse — canonicalize the
+stage base's parent inside `freshStageDir` before the Hello
+trial. `JarSuccess` gains `jsCompileStageArgv` /
+`jsAssembleStageArgv` (Nothing on legacy paths); wrapped-argv
+capture runs INSIDE the staging callback in every loaned site.
+
+Counts (all UNRUN, owed to a Root batch after fresh admission):
+helper 17 + IO 21 + OS-probe 8. Occupancy: Root + Muse + FP
+active writers (3/6); Chr delivered/retained, idle. Next
+runnable result: Root batch (17+21+OS probes), then native CLI
+strict build, then fresh 207 source->JAR->Hello.

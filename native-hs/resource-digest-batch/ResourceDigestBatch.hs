@@ -125,32 +125,40 @@ digestPaths bind supervisor shaExe timeoutSecs cpuSecs paths =
         Just (Left why) -> pure (Left ("digest stage environment unavailable: " ++ why))
         Just (Right (toolReads, pathVar)) -> do
           parent <- getTemporaryDirectory
-          outcome <- withFreshPolicyRoot parent "digest" $ \dir -> do
-            made <- makePolicyDir (dir </> "child-tmp")
-            case made of
+          outcome <- withFreshPolicyRoot parent "digest" $ \root -> do
+            madePolicy <- makePolicyDir (root </> "policy")
+            case madePolicy of
               Left why -> pure (Left why)
-              Right childTmp -> do
-                -- The policy lives in the fresh root while the child
-                -- TMPDIR is a private subdir: staging a policy inside
-                -- its own writable root is refused by checkPolicyDir.
-                let inputs = StageInputs
-                      { readablePaths = files ++ toolReads
-                      , writableRoots = [childTmp]
-                      , allowedExecs = [sup, sha, "/usr/bin/env", "/usr/bin/sandbox-exec"]
-                      , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", childTmp)]
-                      }
-                staged <- withStagedPolicy dir inputs $ \(eff, profile) ->
-                  case wrapRequestArgv eff profile (sha : ["--binary", "--zero", "--"] ++ files) of
-                    Left why -> pure (Left ("digest stage policy refused: " ++ why))
-                    Right [] -> pure (Left "digest stage policy produced empty argv")
-                    Right (exe : args) ->
-                      -- The capture runs INSIDE the staging callback:
-                      -- returning a request and running it outside
-                      -- would execute after the profile is deleted.
-                      runWrapped (SupervisedRequest sup exe args timeoutSecs cpuSecs timeoutSecs)
-                pure $ case staged of
-                  Left why -> Left why
-                  Right inner -> inner
+              Right policyDir -> do
+                madeTmp <- makePolicyDir (root </> "child-tmp")
+                case madeTmp of
+                  Left why -> pure (Left why)
+                  Right childTmp -> do
+                    -- Sibling shape: the policy stages in the empty
+                    -- root/policy directory while the child TMPDIR is
+                    -- the sibling root/child-tmp. Nesting child-tmp
+                    -- inside the policy directory would make it
+                    -- non-empty and every chunk would refuse; a policy
+                    -- file inside its own writable root is refused by
+                    -- checkPolicyDir either way.
+                    let inputs = StageInputs
+                          { readablePaths = files ++ toolReads
+                          , writableRoots = [childTmp]
+                          , allowedExecs = [sup, sha, "/usr/bin/env", "/usr/bin/sandbox-exec"]
+                          , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", childTmp)]
+                          }
+                    staged <- withStagedPolicy policyDir inputs $ \(eff, profile) ->
+                      case wrapRequestArgv eff profile (sha : ["--binary", "--zero", "--"] ++ files) of
+                        Left why -> pure (Left ("digest stage policy refused: " ++ why))
+                        Right [] -> pure (Left "digest stage policy produced empty argv")
+                        Right (exe : args) ->
+                          -- The capture runs INSIDE the staging callback:
+                          -- returning a request and running it outside
+                          -- would execute after the profile is deleted.
+                          runWrapped (SupervisedRequest sup exe args timeoutSecs cpuSecs timeoutSecs)
+                    pure $ case staged of
+                      Left why -> Left why
+                      Right inner -> inner
           pure $ case outcome of
             Left why -> Left why
             Right inner -> inner

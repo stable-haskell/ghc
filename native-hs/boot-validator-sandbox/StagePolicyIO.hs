@@ -80,7 +80,7 @@ import System.Posix.Files
   )
 import System.Posix.IO
   ( OpenFileFlags (..)
-  , OpenMode (WriteOnly)
+  , OpenMode (ReadWrite)
   , closeFd
   , defaultFileFlags
   , fdToHandle
@@ -328,19 +328,21 @@ stagePolicyBytes dir bytes = do
         (defaultFileFlags { creat = Just policyFileMode, exclusive = True })
       -- O_EXCL proves we created this path, so a plain removal is
       -- safe only before the identity is pinned. Close-then-remove
-      -- chains use onException throughout: if the close itself
-      -- raises, the removal still runs instead of stranding the file.
+      -- chains on these failure paths use finally: the close runs,
+      -- then the removal runs whether the close succeeded or threw
+      -- (onException would skip the removal exactly when the close
+      -- succeeded and strand the file past the ioError below).
       let removePlain = removeFile path `catchIOError` \e ->
             if isDoesNotExistError e then pure () else throwIO e
-      status <- getFdStatus fd `onException` (closeFd fd `onException` removePlain)
+      status <- getFdStatus fd `onException` (closeFd fd `finally` removePlain)
       let pinned = (path, deviceID status, fileID status)
           removePinned = removeStagedPolicy pinned
-      owner <- getEffectiveUserID `onException` (closeFd fd `onException` removePinned)
+      owner <- getEffectiveUserID `onException` (closeFd fd `finally` removePinned)
       if not (isRegularFile status) || fileOwner status /= owner
-        then (closeFd fd `onException` removePinned) >>
+        then (closeFd fd `finally` removePinned) >>
           ioError (userError "exclusive policy creation did not produce an owned regular file")
         else do
-          handle <- fdToHandle fd `onException` (closeFd fd `onException` removePinned)
+          handle <- fdToHandle fd `onException` (closeFd fd `finally` removePinned)
           -- From here the Handle owns the descriptor: exactly one
           -- close, through the Handle, on every path.
           writeAndVerify handle bytes pinned `onException` (closeQuietly handle >> removePinned)
@@ -387,55 +389,80 @@ removeStagedPolicy (path, device, file) = do
 -- create-lock-verify sequence runs masked: every step is fast and
 -- non-blocking, and no cancel can strand an unverified directory.
 -- A lock or verification failure refuses instead of claiming an
--- unlocked directory.
+-- unlocked directory. A failed mkdir NEVER deletes: an EEXIST loss
+-- names someone else's directory, and uid equality is not creation
+-- identity, so even an owned-looking preexisting path is left
+-- untouched.
 makePolicyDir :: FilePath -> IO (Either String FilePath)
-makePolicyDir dir = mask_ $ do
+makePolicyDir dir = do
+  pinned <- makePolicyDirPinned dir
+  pure (fmap (\(fresh, _, _) -> fresh) pinned)
+
+-- | Creation twin of 'makePolicyDir' that also returns the pinned
+-- device/file identity captured at creation. Internal callers that
+-- must clean up afterwards (fresh roots) reuse exactly this
+-- identity instead of re-statting the path, so a replacement
+-- planted after creation is never deleted by cleanup.
+makePolicyDirPinned :: FilePath -> IO (Either String (FilePath, DeviceID, FileID))
+makePolicyDirPinned dir = mask_ $ do
   canonical <- canonicalStagePaths [takeDirectory dir]
   case canonical of
     Left why -> pure (Left why)
     Right _ -> do
-      created <- try (createDirectory dir >> setFileMode dir policyDirMode)
-        :: IO (Either IOException ())
-      case created of
-        Left err -> do
-          -- mkdir is atomic on absence, but a failed chmod after our
-          -- own mkdir still strands the directory, while an EEXIST
-          -- loss names someone else's: remove only what lstat proves
-          -- is an owned directory, never a foreign replacement.
-          removeIfOurs dir
+      made <- try (createDirectory dir) :: IO (Either IOException ())
+      case made of
+        -- mkdir alone, in its own try: a failure (EEXIST on a
+        -- preexisting directory, permission, missing parent) reports
+        -- with no deletion. The preexisting path is not provably
+        -- ours, and a failed post-create step below can only run
+        -- after mkdir succeeded, so the two cases can never share
+        -- cleanup.
+        Left err ->
           pure (Left ("cannot create policy directory " ++ dir ++ ": " ++ show err))
         Right () -> do
-          st <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
-          case st of
-            -- createDirectory is atomic on absence, so this
-            -- directory is ours; an uninspectable fresh child is
-            -- removed rather than leaked (ENOENT means another
-            -- owner already took it, so there is nothing to do).
-            Left err
-              | isDoesNotExistError err ->
-                  pure (Left ("cannot inspect created policy directory: " ++ show err))
-              | otherwise -> do
-                  removeDirectoryRecursive dir `catchIOError` \_ -> pure ()
-                  pure (Left ("cannot inspect created policy directory: " ++ show err))
-            Right status -> do
-              owner <- getEffectiveUserID
-              entries <- try (listDirectory dir) :: IO (Either IOException [FilePath])
-              let mode = fromIntegral (fileMode status) :: Int
-                  -- createDirectory fails on preexisting paths, so
-                  -- this directory is ours; still, removal is
-                  -- identity-guarded against a same-user replacement.
-                  removeCreated =
-                    removeOwnedDir (dir, deviceID status, fileID status)
-              case entries of
+          -- mkdir succeeded, masked, so this directory is ours.
+          -- Pin its identity immediately and retain it through
+          -- chmod and verification: every cleanup below removes
+          -- only this identity, never a path re-read.
+          created <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
+          case created of
+            Left err ->
+              pure (Left ("cannot inspect created policy directory: " ++ show err))
+            Right status0 -> do
+              let identity = (dir, deviceID status0, fileID status0)
+              locked <- try (setFileMode dir policyDirMode) :: IO (Either IOException ())
+              case locked of
                 Left err -> do
-                  removeCreated
-                  pure (Left ("cannot inspect created policy directory: " ++ show err))
-                Right _ | fileOwner status == owner
-                        , mode .&. 0o7777 == fromIntegral policyDirMode
-                        , isDirectory status -> pure (Right dir)
-                Right _ -> do
-                  removeCreated
-                  pure (Left ("created policy directory failed ownership or mode verification: " ++ dir))
+                  removeOwnedDir identity
+                  pure (Left ("cannot lock policy directory " ++ dir ++ ": " ++ show err))
+                Right () -> do
+                  final <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
+                  case final of
+                    Left err -> do
+                      removeOwnedDir identity
+                      pure (Left ("cannot verify created policy directory: " ++ show err))
+                    Right status
+                      | deviceID status /= deviceID status0 || fileID status /= fileID status0 -> do
+                          -- Replaced between creation and setup: our
+                          -- identity no longer lives at this path, so
+                          -- the guarded remover deletes nothing.
+                          removeOwnedDir identity
+                          pure (Left ("created policy directory replaced during setup: " ++ dir))
+                      | otherwise -> do
+                          owner <- getEffectiveUserID
+                          entries <- try (listDirectory dir) :: IO (Either IOException [FilePath])
+                          let mode = fromIntegral (fileMode status) :: Int
+                          case entries of
+                            Left err -> do
+                              removeOwnedDir identity
+                              pure (Left ("cannot inspect created policy directory: " ++ show err))
+                            Right _
+                              | fileOwner status == owner
+                              , mode .&. 0o7777 == fromIntegral policyDirMode
+                              , isDirectory status -> pure (Right identity)
+                              | otherwise -> do
+                                  removeOwnedDir identity
+                                  pure (Left ("created policy directory failed ownership or mode verification: " ++ dir))
 
 -- | Resolve readable paths to their canonical targets, keeping
 -- both the validated original spelling and the target: reads are
@@ -463,15 +490,15 @@ resolveReadPaths paths = do
               resolved <- try (canonicalizePath path) :: IO (Either IOException FilePath)
               pure $ case resolved of
                 Left err -> Left ("cannot resolve stage read path " ++ path ++ ": " ++ show err)
-            Right actual
-              -- The target is always granted (canonical, so lexically
-              -- valid within the length bound); the original spelling
-              -- is granted only when it is itself lexically valid, so
-              -- a non-normal alias can never poison the render.
-              | length actual > maxPathChars ->
-                  Left "resolved stage read path exceeds 4096 characters"
-              | normalise path == path -> Right [path, actual]
-              | otherwise -> Right [actual]
+                Right actual
+                  -- The target is always granted (canonical, so lexically
+                  -- valid within the length bound); the original spelling
+                  -- is granted only when it is itself lexically valid, so
+                  -- a non-normal alias can never poison the render.
+                  | length actual > maxPathChars ->
+                      Left "resolved stage read path exceeds 4096 characters"
+                  | normalise path == path -> Right [path, actual]
+                  | otherwise -> Right [actual]
 
 -- | Resolve allowed executables to their canonical targets (the
 -- alias stays recorded with the caller; the target is what the
@@ -546,22 +573,6 @@ removeOwnedDir (path, device, file) = do
         else pure ()
     _ -> pure ()
 
--- | Best-effort removal of a directory only lstat proves is an
--- owned directory: used when creation itself failed (a failed chmod
--- after our own mkdir, never an EEXIST loss naming someone
--- else's), so a leak is not left behind and a foreign replacement
--- is never touched.
-removeIfOurs :: FilePath -> IO ()
-removeIfOurs path = do
-  current <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
-  case current of
-    Right st | isDirectory st -> do
-      owner <- getEffectiveUserID
-      if fileOwner st == owner
-        then removeDirectoryRecursive path `catchIOError` \_ -> pure ()
-        else pure ()
-    _ -> pure ()
-
 -- | Fresh owned-0700 policy root for sites with no caller stage
 -- (digest batches, version probes): a per-process sibling the
 -- orchestrator owns, removed in full afterwards. The parent is
@@ -575,8 +586,9 @@ removeIfOurs path = do
 -- is registered with 'finally' before it starts. The created
 -- directory is identity-pinned at creation and the pin is
 -- rechecked before removal, so cleanup can never delete an
--- attacker's replacement; a failed pin removes only what lstat
--- proves is ours.
+-- attacker's replacement. The creation identity comes straight
+-- from 'makePolicyDirPinned': no post-hoc re-stat, so there is no
+-- failed-pin path that could guess ownership.
 withFreshPolicyRoot :: FilePath -> String -> (FilePath -> IO a) -> IO (Either String a)
 withFreshPolicyRoot parent label callback = do
   resolved <- try (canonicalizePath parent) :: IO (Either IOException FilePath)
@@ -610,19 +622,13 @@ withFreshPolicyRoot parent label callback = do
                 else mask $ \restore -> do
                   pid <- getProcessID
                   let dir = canonical </> (takeFileName label ++ "-policy-" ++ show pid)
-                  made <- makePolicyDir dir
+                  made <- makePolicyDirPinned dir
                   case made of
                     Left why -> pure (Left why)
-                    Right _ -> do
-                      pinned <- try (getSymbolicLinkStatus dir) :: IO (Either IOException FileStatus)
-                      case pinned of
-                        Left err -> do
-                          removeIfOurs dir
-                          pure (Left ("cannot pin created policy root: " ++ show err))
-                        Right pinnedSt -> do
-                          let identity = (dir, deviceID pinnedSt, fileID pinnedSt)
-                          value <- restore (callback dir) `finally` removeOwnedDir identity
-                          pure (Right value)
+                    Right (fresh, device, file) -> do
+                      let identity = (fresh, device, file)
+                      value <- restore (callback fresh) `finally` removeOwnedDir identity
+                      pure (Right value)
 
 -- | Wrap one tool argv through the staged profile: env -i plus
 -- pinned env, then a single sandbox-exec level. The wrapped argv
