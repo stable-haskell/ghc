@@ -26,6 +26,9 @@ module BootValidatorCli
   , parseResultLine
   , interpretExit
   , aggregateResults
+  , dropTrailingEmpty
+  , firstRefusalRow
+  , deadlineFits
   ) where
 
 -- | Caller-owned invocation contract. The jar/classpath binding is NOT
@@ -188,3 +191,23 @@ isRefused _ = False
 isTimeout :: DocVerdict -> Bool
 isTimeout (DocRefused _ rule _ _) = rule == "TIMEOUT"
 isTimeout _ = False
+
+-- | Drop exactly one trailing empty line (the CLI's final newline).
+-- Anything else, including interior blanks, is kept for the parser.
+dropTrailingEmpty :: [String] -> [String]
+dropTrailingEmpty [] = []
+dropTrailingEmpty rows = case reverse rows of
+  ("" : rest) -> reverse rest
+  _ -> rows
+
+-- | First refusal row, if any.
+firstRefusalRow :: [DocVerdict] -> Maybe DocVerdict
+firstRefusalRow [] = Nothing
+firstRefusalRow (row@(DocRefused _ _ _ _) : _) = Just row
+firstRefusalRow (_ : rest) = firstRefusalRow rest
+
+-- | True when the Java deadline (ms) is strictly below the supervisor
+-- timeout (s): the supervisor always outlives the tool budget.
+deadlineFits :: Integer -> Double -> Bool
+deadlineFits deadlineMs timeoutSecs =
+  timeoutSecs > 0 && fromIntegral deadlineMs / 1000 < timeoutSecs

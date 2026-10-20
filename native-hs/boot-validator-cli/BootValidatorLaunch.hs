@@ -17,6 +17,7 @@ module BootValidatorLaunch
   ( LaunchSpec (..)
   , validatorMainClass
   , buildLaunchArgv
+  , buildVersionArgv
   ) where
 
 import BootValidatorCli (CliContract (..), validateContractInputs)
@@ -34,6 +35,19 @@ data LaunchSpec = LaunchSpec
 -- | The actual ValidatorCli driver route. Never a wrapper or an alias.
 validatorMainClass :: String
 validatorMainClass = "ghcjvm.compiler.driver.ValidatorCli"
+
+-- | Runnable argv for the contract query: same launch shape, --version
+-- instead of documents. The CLI answers before requiring a deadline or
+-- documents, so no contract validation applies here.
+buildVersionArgv :: LaunchSpec -> [String]
+buildVersionArgv spec =
+  [ launchJava spec
+  , "-Xmx" ++ launchMaxHeap spec
+  , "-cp"
+  , joinClasspath (launchClasspath spec)
+  , validatorMainClass
+  , "--version"
+  ]
 
 -- | Exact runnable argv. Contract/document validation is shared with
 -- 'buildArgv', so the two shapes can never disagree on admission.
