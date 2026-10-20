@@ -102,6 +102,11 @@
             packages = with pkgs; [
               git
               gnumake
+              # install-tool-runtime-roots shells out to one bounded
+              # offline `nix path-info --recursive` query at install
+              # time; the recipe canonicalizes the found nix to its
+              # /nix/store target and refuses anything else.
+              nix
               python312
               python312Packages.jsonschema
               llvmPackages_21.llvm

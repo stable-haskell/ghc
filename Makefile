@@ -3049,15 +3049,26 @@ install-native-cli: ## Install native CLI + supervisor + tool records into an al
 	$(MAKE) install-tool-runtime-roots PREFIX="$(PREFIX)"; \
 	echo "install-native-cli: installed to $$P"
 
-install-tool-runtime-roots: ## Record transitive Nix runtime closures of declared stage tools for the stage sandbox (read-only offline query; no fetch/build). TOOL_RUNTIME_NIX=<cmd> overrides nix for failure-harness tests only; production resolves the pinned nix.
+install-tool-runtime-roots: ## Record transitive Nix runtime closures of declared stage tools for the stage sandbox (read-only offline query; no fetch/build). TOOL_RUNTIME_NIX=<cmd> overrides nix for failure-harness tests only; production canonicalizes PATH nix to its /nix/store target (dev shell provides pkgs.nix).
 	@if [ -z "$(PREFIX)" ]; then echo "install-tool-runtime-roots: PREFIX=<dir> is required" >&2; exit 2; fi
 	@set -eu; \
 	P="$(PREFIX)"; L="$$P/libexec/ghc-jvm"; \
 	if [ ! -f "$$L/jdk-home.txt" ]; then echo "install-tool-runtime-roots: no jdk-home.txt ($$P is not a validated install)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/frontend-tools-path.txt" ]; then echo "install-tool-runtime-roots: no frontend-tools record ($$P is not a validated install)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/sha256sum-path.txt" ]; then echo "install-tool-runtime-roots: no sha256sum record ($$P is not a validated install)" >&2; exit 2; fi; \
-	NIX_BIN="$${TOOL_RUNTIME_NIX:-$$(command -v nix)}"; \
-	if [ -z "$${TOOL_RUNTIME_NIX:-}" ]; then case "$$NIX_BIN" in /nix/store/*) ;; *) echo "install-tool-runtime-roots: nix is not the pinned Nix: $$NIX_BIN" >&2; exit 2;; esac; fi; \
+	if [ -z "$${TOOL_RUNTIME_NIX:-}" ]; then \
+	  NIX_RAW=$$(command -v nix 2>/dev/null || true); \
+	  if [ -z "$$NIX_RAW" ]; then echo "install-tool-runtime-roots: nix is not on PATH (dev shell must provide pkgs.nix)" >&2; exit 2; fi; \
+	  NIX_BIN="$$NIX_RAW"; NIX_DEPTH=0; \
+	  while [ "$$NIX_DEPTH" -lt 16 ] && [ -L "$$NIX_BIN" ]; do \
+	    NIX_LINK=$$(readlink "$$NIX_BIN" 2>/dev/null || true); \
+	    if [ -z "$$NIX_LINK" ]; then break; fi; \
+	    case "$$NIX_LINK" in /*) NIX_BIN="$$NIX_LINK";; *) NIX_BIN="$$(dirname "$$NIX_BIN")/$$NIX_LINK";; esac; \
+	    NIX_DEPTH=$$((NIX_DEPTH+1)); \
+	  done; \
+	  case "$$NIX_BIN" in /nix/store/*) ;; *) echo "install-tool-runtime-roots: resolved nix is not a Nix store binary: $$NIX_BIN (found at $$NIX_RAW)" >&2; exit 2;; esac; \
+	  if [ ! -x "$$NIX_BIN" ]; then echo "install-tool-runtime-roots: resolved nix is not executable: $$NIX_BIN" >&2; exit 2; fi; \
+	else NIX_BIN="$$TOOL_RUNTIME_NIX"; fi; \
 	SHA_BIN=$$(cat "$$L/sha256sum-path.txt"); \
 	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "install-tool-runtime-roots: sha256sum record is not a Nix store path" >&2; exit 2;; esac; \
 	if [ ! -x "$$SHA_BIN" ]; then echo "install-tool-runtime-roots: sha256sum record is not executable" >&2; exit 2; fi; \
