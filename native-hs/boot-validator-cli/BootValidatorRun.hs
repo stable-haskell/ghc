@@ -66,8 +66,9 @@ import BootValidatorPolicyFile (withValidatorPolicyFile)
 import BootValidatorSandbox (wrapValidatorArgv)
 import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, lockStageForChild, restoreStageWritable, snapshotDocuments)
 import Capture (CaptureFailure (..), DrainOutcome (..))
-import Control.Exception (IOException, catch, finally)
+import Control.Exception (IOException, catch, finally, mask, onException)
 import Data.Char (chr)
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Word (Word8)
 import PipelineTiming
   (Phase (BootValidatorSnapshot, BootValidatorValidationTool, BootValidatorVersionTool), Timing, noTiming, withPhase)
@@ -148,6 +149,17 @@ runBootValidation = runBootValidationTimed noTiming
 -- and after each invocation stay OUTSIDE the tool intervals, and
 -- stage lock/cleanup fall in the untimed gaps. Caps, refusals,
 -- order, and cleanup are unchanged.
+--
+-- Ownership handoff: the staged set is recorded in a local reference
+-- INSIDE the timed snapshot action, before any phase-END diagnostic
+-- can throw, and an outer 'onException' removes exactly that set if
+-- cancellation lands after snapshot success but before (or during)
+-- the inner 'finally' registration. The whole handoff runs masked
+-- except the deliberately interruptible operations (snapshot
+-- creation, phase diagnostics, stage lock, supervised runs), so
+-- genuine async still propagates and the original errors and
+-- refusals are untouched. Cleanup is best-effort and idempotent, so
+-- a late duplicate removal is harmless.
 runBootValidationTimed :: Timing -> RunInput -> IO (Either RunRefusal ())
 runBootValidationTimed timing input =
   case validateLaunchSpec (riLaunch input) of
@@ -156,18 +168,27 @@ runBootValidationTimed timing input =
       | not (deadlineFits (cliDeadlineMs (riContract input)) (riTimeoutSecs input)) ->
           return (Left (RunDeadline "java deadline must be strictly below the supervisor timeout"))
       | null (riDocs input) -> return (Left (RunContract "at least one document is required"))
-      | otherwise -> do
-          snapped <- withPhase timing BootValidatorSnapshot
-            (snapshotDocuments (riStageDir input) (riDocs input))
-          case snapped of
-            Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
-            Right snaps ->
-              (do locked <- lockStageForChild (riStageDir input)
-                  case locked of
-                    Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
-                    Right () -> runSnapped timing input snaps)
-              `finally` (do _ <- restoreStageWritable (riStageDir input)
-                            cleanupSnapshots (map stagedSnap snaps))
+      | otherwise -> mask $ \restore -> do
+          slot <- newIORef Nothing
+          let releaseSlot = readIORef slot >>= mapM_ (cleanupSnapshots . map stagedSnap)
+          let stageAndNote = do
+                result <- snapshotDocuments (riStageDir input) (riDocs input)
+                case result of
+                  Left _ -> return result
+                  Right snaps -> do
+                    writeIORef slot (Just snaps)
+                    return result
+          (do snapped <- restore (withPhase timing BootValidatorSnapshot stageAndNote)
+              case snapped of
+                Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
+                Right snaps ->
+                  (do locked <- restore (lockStageForChild (riStageDir input))
+                      case locked of
+                        Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
+                        Right () -> restore (runSnapped timing input snaps))
+                    `finally` (do _ <- restoreStageWritable (riStageDir input)
+                                  cleanupSnapshots (map stagedSnap snaps)))
+            `onException` releaseSlot
 
 stagedSnap :: StagedDoc -> FilePath
 stagedSnap (_, snap, _) = snap

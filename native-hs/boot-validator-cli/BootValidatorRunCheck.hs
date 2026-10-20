@@ -7,14 +7,18 @@
 -- launch preflight, and the sandbox plan/argv composition (env prefix
 -- outermost on both version and validation shapes, Darwin fail-closed
 -- branches); IO legs round-trip one snapshot through a staging
--- directory (byte equality, symlink refusal, cleanup removal). No tool
--- is spawned and no fixture digest oracle is invented here. The pure
--- legs cover the new branches; no current leg invokes 'runToolArgs'
--- or 'runBootValidation'. Fresh execution shape/native/JAR is UNRUN.
+-- directory (byte equality, symlink refusal, cleanup removal). Timed
+-- ownership legs invoke 'runBootValidationTimed' but every one throws
+-- or refuses before any tool launch, so no tool is spawned and no
+-- fixture digest oracle is invented here. The pure legs cover the new
+-- branches; no current leg invokes 'runToolArgs' or reaches a child
+-- through the untimed entry. Fresh execution shape/native/JAR is
+-- UNRUN.
 --
 -- Strict pinned GHC -Wall -Werror, base + directory + filepath + unix
 -- (same consumer set as native-jar-check-build), with -i
--- boot-validator-cli and -i proc-adapter. This module is NOT in the
+-- boot-validator-cli, -i boot-validator-sandbox, -i proc-adapter,
+-- and -i native-pipeline. This module is NOT in the
 -- base-only validator-CLI contract check closure.
 module Main (main) where
 
@@ -26,7 +30,8 @@ import BootValidatorLaunch
   , validateLaunchSpec
   )
 import BootValidatorRun
-  ( RunRefusal (..)
+  ( RunInput (..)
+  , RunRefusal (..)
   , applyPostEvidence
   , decodeUtf8
   , exactOutputLines
@@ -34,6 +39,7 @@ import BootValidatorRun
   , interpretVersion
   , requireStream
   , restoreSnapshotPaths
+  , runBootValidationTimed
   , sandboxPlan
   , sandboxedArgv
   , supervisorAdapterSecs
@@ -48,10 +54,28 @@ import BootValidatorSnapshot
   , snapshotDocuments
   )
 import Capture (CaptureFailure (..), DrainOutcome (..))
-import Control.Exception (bracket, catch)
+import Control.Exception
+  ( AsyncException (AsyncCancelled)
+  , SomeException
+  , bracket
+  , catch
+  , fromException
+  , throwIO
+  , toException
+  , try
+  )
 import Data.Bits ((.&.))
 import Data.Either (isLeft)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Word (Word8)
+import PipelineTiming
+  ( Phase (..)
+  , Timing
+  , TimingEvent (..)
+  , noTiming
+  , timingWithClock
+  )
+import SupervisedCapture (CaptureCaps (..))
 import System.Directory
   ( createDirectoryIfMissing
   , doesFileExist
@@ -59,7 +83,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.Exit (exitFailure)
+import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 import System.Posix.Files (createSymbolicLink, fileMode, getFileStatus, isRegularFile, setFileMode)
@@ -268,6 +292,10 @@ main = do
     , freshStage base "writer-symlink" >>= checkWriterSymlink
     , freshStage base "lock" >>= checkStageLockDeniesWrites
     , freshStage base "midwrite" >>= checkMidWriteFailureCleansUp
+    , freshStage base "timed-end-async" >>= checkTimedSnapshotEndAsyncCleansUp
+    , freshStage base "timed-end-sync" >>= checkTimedSnapshotEndSyncPropagates
+    , freshStage base "timed-gates" >>= checkTimedGatesPreserved
+    , freshStage base "timed-refusal" >>= checkTimedSnapshotRefusalClosesInterval
     ]
   removeDirectoryRecursive base `catchIO` return ()
   if and (results ++ ioResults) then return () else exitFailure
@@ -484,6 +512,107 @@ checkMidWriteFailureCleansUp stage = do
       gone <- not <$> doesFileExist dest
       check "mid-write failure leaves no snapshot" gone
     Right _ -> check "mid-write failure leaves no snapshot" False
+
+-- | Caller-bound run input for timed-ownership legs: the launch and
+-- deadline gates pass and the docs are tiny and owned, but no tool
+-- ever runs because every leg below throws or refuses first.
+testRunInput :: FilePath -> [(FilePath, String)] -> RunInput
+testRunInput stage docs = RunInput
+  { riLaunch = toolSpec
+  , riContract = contractOf
+  , riSupervisor = "/supervisor"
+  , riEnvTool = "/usr/bin/env"
+  , riPathVar = "/usr/bin:/bin"
+  , riTimeoutSecs = 120
+  , riCpuSecs = 60
+  , riAdapterSecs = 125
+  , riCaps = CaptureCaps 4096 4096 4096 4096
+  , riStageDir = stage
+  , riDocs = docs
+  , riDigest = const (return (Left "unused"))
+  , riPolicyDir = Nothing
+  }
+
+-- | Observation that throws the given exception on the snapshot END,
+-- after the snapshot action succeeded, and records every other
+-- event. The throw precedes every tool launch, so no child runs.
+snapshotEndThrow :: IORef [TimingEvent] -> SomeException -> Timing
+snapshotEndThrow log exc = timingWithClock (return 0) $ \event ->
+  case event of
+    TimingEnd BootValidatorSnapshot _ _ _ -> throwIO exc
+    _ -> modifyIORef' log (event :)
+
+-- | Fault injection for the fixed handoff: genuine async on the
+-- snapshot END must propagate unwrapped while the owned snapshots
+-- created just before it are removed.
+checkTimedSnapshotEndAsyncCleansUp :: FilePath -> IO Bool
+checkTimedSnapshotEndAsyncCleansUp stage = do
+  let source = stage </> ".." </> "endasync-source.json"
+  writeFile source "{}\n"
+  log <- newIORef []
+  outcome <- try (runBootValidationTimed
+    (snapshotEndThrow log (toException AsyncCancelled))
+    (testRunInput stage [(source, testDigest)]))
+  events <- readIORef log
+  snapGone <- not <$> doesFileExist (stage </> "doc-0-0123456789abcdef.jstg")
+  let observed = case outcome of
+        Left e -> fromException e == Just AsyncCancelled
+        Right _ -> False
+  check "timed snapshot END async cancels with owned snapshots removed" $
+    observed && events == [TimingBegin BootValidatorSnapshot 0] && snapGone
+
+-- | Same window, synchronous diagnostic: it must likewise propagate
+-- unwrapped (never converted to a refusal) with snapshots removed.
+checkTimedSnapshotEndSyncPropagates :: FilePath -> IO Bool
+checkTimedSnapshotEndSyncPropagates stage = do
+  let source = stage </> ".." </> "endsync-source.json"
+  writeFile source "{}\n"
+  log <- newIORef []
+  outcome <- try (runBootValidationTimed
+    (snapshotEndThrow log (toException (ExitFailure 7)))
+    (testRunInput stage [(source, testDigest)]))
+  events <- readIORef log
+  snapGone <- not <$> doesFileExist (stage </> "doc-0-0123456789abcdef.jstg")
+  let observed = case outcome of
+        Left e -> fromException e == Just (ExitFailure 7)
+        Right _ -> False
+  check "timed snapshot END sync diagnostic propagates with snapshots removed" $
+    observed && events == [TimingBegin BootValidatorSnapshot 0] && snapGone
+
+-- | Pure gates keep their exact refusals under both entries and run
+-- no phase: timing changes nothing before the snapshot action.
+checkTimedGatesPreserved :: FilePath -> IO Bool
+checkTimedGatesPreserved stage = do
+  log <- newIORef []
+  let benign = timingWithClock (return 0) (\event -> modifyIORef' log (event :))
+  emptyDocs <- runBootValidationTimed benign (testRunInput stage [])
+  events <- readIORef log
+  badLaunch <- runBootValidationTimed noTiming
+    ((testRunInput stage []) { riLaunch = LaunchSpec "" "512m" ["/c.jar"] })
+  check "timed entry preserves pure gates without running phases" $
+    emptyDocs == Left (RunContract "at least one document is required")
+      && events == []
+      && badLaunch == Left (RunContract "launch bindings invalid: java binary path must be nonempty")
+
+-- | Snapshot refusal still closes a Returned interval and stages
+-- nothing: the timing wraps only the attempt, never the refusal.
+checkTimedSnapshotRefusalClosesInterval :: FilePath -> IO Bool
+checkTimedSnapshotRefusalClosesInterval stage = do
+  let source = stage </> ".." </> "refused-source.json"
+      decoy = stage </> "decoy.jstg"
+  writeFile source "{}\n"
+  writeFile decoy "decoy\n"
+  log <- newIORef []
+  let benign = timingWithClock (return 0) (\event -> modifyIORef' log (event :))
+  outcome <- runBootValidationTimed benign (testRunInput stage [(source, testDigest)])
+  events <- readIORef log
+  snapGone <- not <$> doesFileExist (stage </> "doc-0-0123456789abcdef.jstg")
+  decoyKept <- doesFileExist decoy
+  check "timed snapshot refusal closes interval and stages nothing" $
+    outcome == Left (RunSnapshot ("staging directory is not empty, refused: " ++ stage))
+      && events == [TimingEnd BootValidatorSnapshot 0 0 Returned, TimingBegin BootValidatorSnapshot 0]
+      && snapGone
+      && decoyKept
 
 -- | Run an action with a 512-byte file-size limit (SIGXFSZ ignored):
 -- regular-file writes past the limit fail instead of growing the

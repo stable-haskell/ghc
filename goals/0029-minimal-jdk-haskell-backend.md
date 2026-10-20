@@ -3583,6 +3583,33 @@ on a clean return the interval elapsed values bound preparation
 against the tool runs. No root-cause or speedup claim is made from
 code inspection.
 
+Timed-handoff ownership fix (source-only, same slice; Haskell
+builds/checks UNRUN): Root read the 586 delta and found the timed
+path introduced a reachable I/O interruption point -- phase-END
+clock/sink I/O fires AFTER `snapshotDocuments` succeeded but
+BEFORE the `case` armed the `finally` cleanup, so cancellation
+there strands owned snapshot files (the old untimed path had only
+the narrow return-to-finally gap). Fix BEFORE any measurement:
+masked ownership transfer -- the staged set is recorded in a local
+reference INSIDE the timed snapshot action (before any END can
+throw) with an outer `onException` removing exactly that set;
+`mask` + `restore` keeps snapshot creation, END diagnostics, stage
+lock, and supervised runs interruptible, so genuine async still
+propagates and original errors/refusals are untouched (cleanup is
+best-effort idempotent, so a late duplicate removal is harmless).
+`BootValidatorRunCheck` gains 4 child-free legs with owned temp
+fixtures: END-thrown genuine async (`AsyncCancelled`) propagates
+unwrapped with snapshots removed; END-thrown sync diagnostic
+(`ExitFailure 7`) likewise; pure gates keep exact refusals under
+both entries with no phase run; snapshot refusal closes a Returned
+interval and stages nothing. Old helper-84 proof `06` remains the
+historical exact source only, NOT qualification of the newly
+changed `BootValidatorRun`/Timing code; affected run checks UNRUN
+and carry only the unchanged Policy/Sandbox claims under their
+exact deps. Install 600/79352 CLOSED, manual 1 SPENT, resource hold,
+old 90b85 separately pending NO-GO; no GO, cap reset, probe, retry,
+or new packet. Source-only divide lanes preserved untouched.
+
 ### Trial corrections and bindings (committed BEFORE Root runs it)
 
 Supervisor: the 99041 build produced ONLY the Haskell compiler, so
