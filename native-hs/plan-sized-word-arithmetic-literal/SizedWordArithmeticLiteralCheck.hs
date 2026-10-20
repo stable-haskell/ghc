@@ -1,0 +1,389 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Focused source admission and physical-method model checks. Synthetic
+-- documents deliberately omit the caller's full-document validation envelope;
+-- they are neither frontend exports nor an independent native oracle.
+-- The model interprets the emitted bank/locals/stack and JVM Int64 operations;
+-- expected results independently use Integer arithmetic modulo 256.
+--
+-- This is the FIRST-op slice: plusWord8# only. subWord8#/timesWord8# are
+-- refused here even though the var-var lane admits them; that lane in turn
+-- refuses every literal operand, so the two legs never double-admit.
+--
+-- Future strict build: pinned GHC -Wall -Werror -hide-all-packages -package base
+-- with -i plan-sized-word-arithmetic-literal, plan-model, jstg-reader,
+-- jstg-lowerer, worker-encoder. Use the existing bounded resource/sandbox runner.
+-- GHC compilation, fresh fixture capture and native/JAR execution are UNRUN.
+module Main (main) where
+
+import Data.Bits ((.&.))
+import Data.Int (Int64)
+import SizedWordArithmeticLiteral (projectSizedWordArithmeticLiteralPlan)
+import qualified Word8Arithmetic as Binary (projectWord8ArithmeticPlan)
+import Jstg.Json (JVal (..), parseJson)
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
+import PlanLower (emitAdmission)
+import PlanModel
+import System.Exit (exitFailure)
+import System.IO (BufferMode (LineBuffering), hPutStrLn, hSetBuffering, stderr, stdout)
+
+wanted :: WantedWorker
+wanted = WantedWorker "main" "Main" "rawPlusWord8Lit" "v"
+
+method :: MethodSpec
+method = MethodSpec "hs/main/Main" "b7" 0 1
+
+docHash, sourceHash :: String
+docHash = replicate 64 'a'
+sourceHash = replicate 64 'b'
+
+local :: String -> String -> JVal
+local name ordinal = JObj [("entity", JStr "binding"), ("name", JStr name),
+  ("ns", JStr "v"), ("ord", JNum ordinal)]
+
+first, global :: JVal
+first = local "x" "0"
+global = JObj [("entity", JStr "binding"), ("module", JStr "Main"),
+  ("name", JStr "rawPlusWord8Lit"), ("ns", JStr "v"), ("unit", JStr "main")]
+
+var, arg :: JVal -> JVal
+var ident = JObj [("var", ident)]
+arg ident = JObj [("id", ident), ("reps", JArr [JStr "word8"])]
+
+lit :: String -> JVal
+lit digits = JObj [("lit", JObj
+  [("l", JStr "number"), ("type", JStr "word8"), ("value", JStr digits)])]
+
+entry :: String -> [JVal] -> JVal
+entry operation operands = JObj
+  [("binder", JObj [("exported", JBool True), ("id", global), ("reps", JArr [JStr "lifted"])])
+  ,("rhs", JObj [("args", JArr [arg first]), ("body", JObj
+      [("args", JArr operands), ("e", JStr "op"),
+       ("op", JObj [("k", JStr "primop"), ("name", JStr operation)]),
+       ("result_reps", JArr [JStr "word8"])])
+    ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure"),
+     ("type_reps", JArr [JStr "word8"]), ("update", JStr "reentrant")])]
+
+document :: String -> [JVal] -> JVal
+document operation operands = JObj [("bindings", JArr [entry operation operands])]
+
+base :: JVal
+base = document "plusWord8#" [var first, lit "1"]
+
+data Step = Key String | Index Int
+  deriving (Show)
+
+-- A wrong path leaves the positive unchanged: its refusal assertion fails.
+alter :: [Step] -> (JVal -> JVal) -> JVal -> JVal
+alter [] change value = change value
+alter (Key name : rest) change (JObj fields) = JObj
+  [(key, if key == name then alter rest change value else value) | (key, value) <- fields]
+alter (Index index : rest) change (JArr values) = JArr
+  [if i == index then alter rest change value else value | (i, value) <- zip [0 ..] values]
+alter _ _ value = value
+
+put :: String -> JVal -> JVal -> JVal
+put name value (JObj fields) = JObj ((name, value) : filter ((/= name) . fst) fields)
+put _ _ value = value
+
+dropKey :: String -> JVal -> JVal
+dropKey name (JObj fields) = JObj (filter ((/= name) . fst) fields)
+dropKey _ value = value
+
+duplicate :: String -> JVal -> JVal -> JVal
+duplicate name value (JObj fields) = JObj ((name, value) : fields)
+duplicate _ _ value = value
+
+bindingPath, rhsPath, bodyPath, formalPath, operandPath :: [Step]
+bindingPath = [Key "bindings", Index 0]
+rhsPath = bindingPath ++ [Key "rhs"]
+bodyPath = rhsPath ++ [Key "body"]
+formalPath = rhsPath ++ [Key "args", Index 0]
+operandPath = bodyPath ++ [Key "args", Index 0]
+literalPath :: [Step]
+literalPath = bodyPath ++ [Key "args", Index 1, Key "lit"]
+
+project :: JVal -> Either String Plan
+project = projectSizedWordArithmeticLiteralPlan wanted method docHash sourceHash
+
+refused :: Either String a -> Bool
+refused (Left why) = not (null why)
+refused (Right _) = False
+
+accepted :: JVal -> (Plan -> Bool) -> Bool
+accepted doc predicate = case project doc of
+  Left _ -> False
+  Right plan -> validatePlan plan == Right () && predicate plan
+
+roundTrip :: Plan -> Bool
+roundTrip plan = case parseJson (encodePlan plan) >>= decodePlan of
+  Left _ -> False
+  Right back -> back == plan && validatePlan back == Right ()
+
+-- Boundary pool: zero, one, small values, the signed-byte edges 7f/80 and
+-- the top wrap edges fd/fe/ff. Both operand positions are admitted.
+literalEdges :: [Integer]
+literalEdges = [0, 1, 2, 3, 7, 127, 128, 253, 254, 255]
+
+expectedCode :: [Op] -> [Op]
+expectedCode loads =
+  [ OLabel "entry" [0, 1]
+  , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
+  ]
+  ++ loads ++ [OLAdd, OLdcLong 255, OLAnd, OLStore 4]
+  ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore, OLdcInt 2, OIReturn]
+
+positiveChecks :: [(String, Bool)]
+positiveChecks =
+  [("literal physical plusWord8# " ++ show number ++ " position " ++ side,
+      accepted (document "plusWord8#" operands)
+        (\plan -> pCode plan == expectedCode loads && length (pCode plan) == 19 && roundTrip plan))
+  | number <- literalEdges
+  , (side, operands, loads) <-
+      [ ("var-first", [var first, lit (show number)], [OLLoad 2, OLdcLong number])
+      , ("literal-first", [lit (show number), var first], [OLdcLong number, OLLoad 2]) ]]
+  ++ [("fixed slots and ABI", accepted base (\plan -> pReserved plan == exactReserved
+        && pSlots plan == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]))
+     ,("bound worker/method/hashes/v1.1", accepted base (\plan ->
+        pWorker plan == WorkerIdent "main" "Main" "rawPlusWord8Lit" "v"
+        && pMethod plan == MethodRef "hs/main/Main" "b7"
+        && pDocHash plan == docHash && pSrcHash plan == sourceHash
+        && pAdmission plan == Admission (pWorker plan) docHash sourceHash planGateV11))
+     ,("consistent local rename", accepted (changeFirst "name" (JStr "renamed")) roundTrip)
+     ,("max local ordinal full matching", accepted (changeFirst "ord" (JNum "2147483647")) roundTrip)
+     ,("top canonical ordinal", accepted
+        (alter (bindingPath ++ [Key "binder", Key "id"]) (put "ord" (JNum "7")) base) roundTrip)
+     ,("bind-group top selection", accepted (JObj [("bindings", JArr
+        [JObj [("kind", JStr "bind"), ("rec", JBool False),
+          ("binds", JArr [entry "plusWord8#" [var first, lit "1"]])]])]) roundTrip)
+     ,("object order irrelevant", accepted (reverseObjects base) roundTrip)
+     ,("existing uppercase hex contract", case projectSizedWordArithmeticLiteralPlan wanted method
+          (replicate 64 'A') (replicate 64 'B') base of
+            Left _ -> False
+            Right plan -> roundTrip plan)]
+  where
+    changeFirst key value = alter (formalPath ++ [Key "id"]) (put key value)
+      (alter (operandPath ++ [Key "var"]) (put key value) base)
+    reverseObjects (JObj fields) = JObj [(key, reverseObjects value) | (key, value) <- reverse fields]
+    reverseObjects (JArr values) = JArr (map reverseObjects values)
+    reverseObjects value = value
+
+-- Physical model: JVM long arithmetic wraps at 64 bits, then LONG bitwise
+-- AND zero-extends the result to [0,255]. Bank1 must remain unchanged.
+data Value = FiberValue | BankValue | Small Integer | Wide Int64
+  deriving (Eq, Show)
+
+runPlan :: Plan -> Int64 -> Int64 -> Either String (Int64, Int64)
+runPlan plan input literal = go (pCode plan) [] [] (input, literal)
+  where
+    go :: [Op] -> [Value] -> [(Int, Int64)] -> (Int64, Int64) -> Either String (Int64, Int64)
+    go (OLabel _ _ : ops) stack locals bank = go ops stack locals bank
+    go (OALoad 1 : ops) stack locals bank = go ops (FiberValue : stack) locals bank
+    go (OGetField : ops) (FiberValue : stack) locals bank = go ops (BankValue : stack) locals bank
+    go (OLdcInt n : ops) stack locals bank = go ops (Small n : stack) locals bank
+    go (OLdcLong n : ops) stack locals bank = go ops (Wide (fromInteger n) : stack) locals bank
+    go (OLALoad : ops) (Small 0 : BankValue : stack) locals bank = go ops (Wide (fst bank) : stack) locals bank
+    go (OLALoad : ops) (Small 1 : BankValue : stack) locals bank = go ops (Wide (snd bank) : stack) locals bank
+    go (OLStore slot : ops) (Wide n : stack) locals bank =
+      go ops stack ((slot, n) : filter ((/= slot) . fst) locals) bank
+    go (OLLoad slot : ops) stack locals bank = case lookup slot locals of
+      Nothing -> Left "read before local initialization"
+      Just n -> go ops (Wide n : stack) locals bank
+    go (OLAdd : ops) (Wide r : Wide l : stack) locals bank = go ops (Wide (l + r) : stack) locals bank
+    go (OLAnd : ops) (Wide r : Wide l : stack) locals bank = go ops (Wide (l .&. r) : stack) locals bank
+    go (OLAStore : ops) (Wide n : Small 0 : BankValue : stack) locals (_, other) = go ops stack locals (n, other)
+    go [OIReturn] [Small 2] _ bank = Right bank
+    go _ _ _ _ = Left "unsupported or malformed physical ABI sequence"
+
+unsigned8 :: Integer -> Int64
+unsigned8 number = fromInteger (number `mod` 256)
+
+modelInputs :: [Int64]
+modelInputs = [0, 1, 2, 3, 7, 63, 64, 127, 128, 129, 254, 255]
+
+modelChecks :: [(String, Bool)]
+modelChecks =
+  [("Integer modulo256 vs physical literal " ++ show number ++ " " ++ side ++ " input " ++ show input,
+      accepted doc (\plan ->
+        runPlan plan input (fromInteger number) == Right (unsigned8 (toInteger input + number), fromInteger number)))
+  | number <- literalEdges, input <- modelInputs
+  , (side, doc) <-
+      [ ("var-first", document "plusWord8#" [var first, lit (show number)])
+      , ("literal-first", document "plusWord8#" [lit (show number), var first]) ]]
+  ++ [("explicit overflow edge " ++ show (input, number),
+        accepted doc (\plan -> runPlan plan input (fromInteger number) == Right (expected, fromInteger number)))
+      | (input, number, expected) <-
+          [(255, 1, 0), (0, 255, 255), (255, 255, 254), (128, 128, 0),
+           (7, 2, 9), (2, 7, 9), (0, 0, 0), (254, 2, 0)]
+      , doc <- [document "plusWord8#" [var first, lit (show number)]]]
+  ++ [("model detects removed mask", accepted base (\plan ->
+        runPlan (plan {pCode = filter (`notElem` [OLdcLong 255, OLAnd]) (pCode plan)}) 255 1
+          == Right (256, 1)))
+     ,("model detects seven-bit mask", accepted base (\plan ->
+        runPlan (plan {pCode = map (\op -> if op == OLdcLong 255 then OLdcLong 127 else op) (pCode plan)}) 128 0
+          == Right (0, 0)))
+     ,("model detects literal substitution", accepted base (\plan ->
+        runPlan (plan {pCode = map (\op -> if op == OLdcLong 1 then OLdcLong 2 else op) (pCode plan)}) 0 1
+          == Right (2, 1)))]
+
+negativeDocuments :: [(String, JVal)]
+negativeDocuments =
+  [("wrong op subWord8#", document "subWord8#" [var first, lit "1"])
+  ,("wrong op timesWord8#", document "timesWord8#" [var first, lit "1"])
+  ,("both-var refuses", document "plusWord8#" [var first, var first])
+  ,("both-literal refuses", document "plusWord8#" [lit "0", lit "1"])
+  ,("literal-first wrong op", document "subWord8#" [lit "1", var first])
+  ,("literal operand", document "plusWord8#" [var first, lit "256"])
+  ,("negative literal", document "plusWord8#" [var first, lit "-1"])
+  ,("noncanonical zero literal", document "plusWord8#" [var first, lit "-0"])
+  ,("leading-zero literal", document "plusWord8#" [var first, lit "01"])
+  ,("double-zero literal", document "plusWord8#" [var first, lit "00"])
+  ,("signed literal", document "plusWord8#" [var first, lit "+1"])
+  ,("spaced literal", document "plusWord8#" [var first, lit " 1"])
+  ,("trailing-space literal", document "plusWord8#" [var first, lit "1 "])
+  ,("decimal literal", document "plusWord8#" [var first, lit "1.0"])
+  ,("empty literal", document "plusWord8#" [var first, lit ""])
+  ,("out-of-range literal", document "plusWord8#" [var first, lit "1000"])
+  ,("far out-of-range literal", document "plusWord8#" [var first, lit "99999999999999999999"])
+  ,("wrong literal type int", alter literalPath (put "type" (JStr "int")) base)
+  ,("wrong literal type word", alter literalPath (put "type" (JStr "word")) base)
+  ,("wrong literal type int8", alter literalPath (put "type" (JStr "int8")) base)
+  ,("wrong literal tag", alter literalPath (put "l" (JStr "char")) base)
+  ,("literal missing value", alter literalPath (dropKey "value") base)
+  ,("literal extra key", alter literalPath (put "extra" (JBool True)) base)
+  ,("literal duplicate value", alter literalPath (duplicate "value" (JStr "2")) base)
+  ,("literal numeric JSON value", alter literalPath (put "value" (JNum "1")) base)
+  ,("operand has var and lit", alter operandPath (put "lit" (JObj [])) base)
+  ,("two formals still refuse", alter rhsPath (put "args" (JArr [arg first, arg (local "y" "1")])) base)
+  ,("zero formals", alter rhsPath (put "args" (JArr [])) base)
+  ,("operand changed ord", alter (operandPath ++ [Key "var"]) (put "ord" (JNum "1")) base)
+  ,("capture", alter rhsPath (put "free" (JArr [first])) base)
+  ,("missing free", alter rhsPath (dropKey "free") base)
+  ,("nonclosure", alter rhsPath (put "kind" (JStr "con")) base)
+  ,("wrong operation kind", alter (bodyPath ++ [Key "op"]) (put "k" (JStr "foreign")) base)
+  ,("missing op name", alter (bodyPath ++ [Key "op"]) (dropKey "name") base)
+  ,("malformed document", JArr [])
+  ,("missing bindings", JObj [])
+  ,("empty bindings", JObj [("bindings", JArr [])])
+  ,("ambiguous worker", JObj [("bindings", JArr
+      [entry "plusWord8#" [var first, lit "1"], entry "plusWord8#" [lit "2", var first]])])
+  ,("operand extra field", alter operandPath (put "extra" (JBool True)) base)
+  ,("operand duplicate var", alter operandPath (duplicate "var" first) base)]
+  ++ [("missing required " ++ name, alter path (dropKey name) base)
+      | (path, names) <- [(bindingPath, ["binder", "rhs"]), (rhsPath, ["args", "body", "kind", "type_reps", "update"]),
+          (bodyPath, ["args", "e", "op", "result_reps"]), (formalPath, ["id", "reps"])]
+      , name <- names]
+  ++ [("duplicate shape " ++ show path, alter path (duplicate key value) base)
+      | (path, key, value) <- [([], "bindings", JArr []), (bindingPath, "rhs", JObj []),
+          (rhsPath, "body", JObj []), (bodyPath, "e", JStr "op"), (formalPath, "id", first),
+          (formalPath ++ [Key "id"], "name", JStr "x"), (bodyPath ++ [Key "op"], "name", JStr "plusWord8#")]]
+  ++ [("wrong identity " ++ show path ++ " " ++ key, alter path (put key value) base)
+      | path <- [bindingPath ++ [Key "binder", Key "id"], formalPath ++ [Key "id"], operandPath ++ [Key "var"]]
+      , (key, value) <- [("name", JStr "different"), ("ns", JStr "f"), ("entity", JStr "data-con"),
+          ("parent", JStr "P"), ("unit", JStr "other"), ("module", JStr "Other")]]
+  ++ [("consistent invalid local ordinal " ++ ordinal,
+        alter (formalPath ++ [Key "id"]) (put "ord" (JNum ordinal))
+          (alter (operandPath ++ [Key "var"]) (put "ord" (JNum ordinal)) base))
+      | ordinal <- ["-1", "01", "1.0", "2147483648", "", "\x0661"]]
+  ++ [("missing local identity " ++ name, alter (formalPath ++ [Key "id"]) (dropKey name) base)
+      | name <- ["ord", "entity", "name", "ns"]]
+  ++ [("wrong reps " ++ show path ++ " " ++ rep, alter path (put name (JArr [JStr rep])) base)
+      | (path, name) <- [(formalPath, "reps"), (rhsPath, "type_reps"), (bodyPath, "result_reps")]
+      , rep <- ["int", "word", "int8", "word16", "word64", "float", "lifted", "void"]]
+  ++ [("wrong top reps", alter (bindingPath ++ [Key "binder"]) (put "reps" (JArr [JStr "word8"])) base)
+     ,("empty rep list", alter formalPath (put "reps" (JArr [])) base)
+     ,("multi rep list", alter bodyPath (put "result_reps" (JArr [JStr "word8", JStr "word8"])) base)]
+  ++ [("wrong update " ++ mode, alter rhsPath (put "update" (JStr mode)) base)
+      | mode <- ["updatable", "single-shot", "unknown"]]
+  ++ [("nested body " ++ tag, alter bodyPath (put "e" (JStr tag)) base)
+      | tag <- ["case", "let", "let-no-escape", "app", "lit", "tick"]]
+  ++ [("different primop " ++ name, alter (bodyPath ++ [Key "op"]) (put "name" (JStr name)) base)
+      | name <- ["plusWord#", "minusWord#", "timesWord#", "plusInt8#", "subInt8#", "timesInt8#", "plusWord64#",
+          "narrow8Word#", "wordToWord8#", "notWord8#", "plusWord8", "uncheckedShiftLWord8#", "quotWord8#"]]
+  ++ [("formal arity " ++ show (length args), alter rhsPath (put "args" (JArr args)) base)
+      | args <- [[], [arg first, arg (local "y" "1")]]]
+  ++ [("operand arity " ++ show (length args), alter bodyPath (put "args" (JArr args)) base)
+      | args <- [[], [var first], [var first, lit "1", var first]]]
+
+parameterChecks :: [(String, Bool)]
+parameterChecks =
+  [("fixed bank refusal " ++ show x, refused
+      (projectSizedWordArithmeticLiteralPlan wanted (method {msBankX = x}) docHash sourceHash base))
+  | x <- [-1, 1, 2]]
+  ++ [("hash refusal " ++ show hash, refused (projectSizedWordArithmeticLiteralPlan wanted method hash sourceHash base))
+      | hash <- ["", replicate 63 'a', replicate 65 'a', replicate 64 'z']]
+  ++ [("source hash refusal", refused (projectSizedWordArithmeticLiteralPlan wanted method docHash "bad" base))]
+  ++ [("method name refusal " ++ name, refused
+        (projectSizedWordArithmeticLiteralPlan wanted (method {msName = name}) docHash sourceHash base))
+      | name <- ["", "b", "b-1", "b+1", "entry", "b\x0661"]]
+  ++ [("method owner refusal " ++ owner, refused
+        (projectSizedWordArithmeticLiteralPlan wanted (method {msOwner = owner}) docHash sourceHash base))
+      | owner <- ["", "java/lang/Object", "hs/", "hs/main.Main"]]
+  ++ [("wanted full identity refusal " ++ name, refused (projectSizedWordArithmeticLiteralPlan different method docHash sourceHash base))
+      | (name, different) <- [("unit", wanted {wwUnit = "other"}), ("module", wanted {wwModule = "Other"}),
+          ("name", wanted {wwName = "other"}), ("ns", wanted {wwNs = "f"})]]
+
+layoutChecks :: [(String, Bool)]
+layoutChecks = case project base of
+  Left _ -> [("layout prerequisites", False)]
+  Right plan ->
+    [("overlapping long slots", refused (validatePlan (plan {pSlots =
+        [SlotDecl 2 2 TyLong, SlotDecl 3 2 TyLong]})))
+    ,("upper TOP load", refused (validatePlan (plan {pCode = map (\op -> if op == OLLoad 2 then OLLoad 3 else op) (pCode plan)})))
+    ,("uninitialized result", refused (validatePlan (plan {pCode = filter (/= OLStore 4) (pCode plan)})))
+    ,("INT mask type", refused (validatePlan (plan {pCode = map (\op -> if op == OLdcLong 255 then OLdcInt 255 else op) (pCode plan)})))
+    ,("missing mask operand", refused (validatePlan (plan {pCode = filter (/= OLdcLong 255) (pCode plan)})))
+    ,("old gate cannot admit land", refused (validatePlan (plan {pAdmission = (pAdmission plan) {aGate = planGate}})))
+    ,("old raw gate cannot decode land", refused (parseJson (encodePlan (plan {pAdmission =
+        (pAdmission plan) {aGate = planGate}})) >>= decodePlan))
+    ,("return code malformed", case reverse (pCode plan) of
+       [] -> False -- Unexpected empty code must fail this control.
+       _ : prefix -> refused (validatePlan (plan {pCode = reverse prefix ++ [OLdcInt 0, OIReturn]})))
+    ,("instruction cap", refused (validatePlan (plan {pCode = pCode plan ++ replicate limitMaxInstructions OIReturn})))
+    ,("slot cap", refused (validatePlan (plan {pSlots = pSlots plan ++ [SlotDecl 16 2 TyLong]})))
+    ]
+
+-- The v1.1 gate carries the land/lor/lxor vocabulary; v1.2 retains every
+-- old op. Raw decode stays structural, so typed validation is the refusal
+-- point for older gates carrying newer ops.
+gateChecks :: [(String, Bool)]
+gateChecks = case project base of
+  Left _ -> [("gate prerequisites", False)]
+  Right plan ->
+    let withGate gate = plan {pAdmission = (pAdmission plan) {aGate = gate}}
+        decode = parseJson . encodePlan
+    in [("v1.1 explicit gate", aGate (pAdmission plan) == planGateV11 && roundTrip plan)
+       ,("v1 typed refusal", refused (validatePlan (withGate planGate)))
+       ,("v1 raw unknown op", (decode (withGate planGate) >>= decodePlan) == Left "unknown op: land")
+       ,("v1.2 old ops retained", validatePlan (withGate planGateV12) == Right ())
+       ,("future typed refusal", refused (validatePlan (withGate "native-plan-v2")))
+       ,("future raw unknown op", (decode (withGate "native-plan-v2") >>= decodePlan) == Left "unknown op: land")
+       ,("old admission emitter remains v1", emitAdmission worker docHash sourceHash
+          == Right (Admission worker docHash sourceHash planGate))
+       ]
+  where
+    worker = WorkerIdent "main" "Main" "rawPlusWord8Lit" "v"
+
+-- The var-var lane and this literal lane are disjoint: each refuses the
+-- other's positive shape, so no document double-admits.
+disjointChecks :: [(String, Bool)]
+disjointChecks =
+  [("binary var-var lane refuses literal body",
+      refused (Binary.projectWord8ArithmeticPlan wanted method docHash sourceHash base))
+  ,("literal lane refuses var-var body",
+      refused (project (document "plusWord8#" [var first, var (local "y" "1")])))
+  ,("literal lane refuses subWord8# var-var body",
+      refused (project (document "subWord8#" [var first, var (local "y" "1")])))]
+
+main :: IO ()
+main = do
+  hSetBuffering stdout LineBuffering
+  let checks = positiveChecks ++ modelChecks
+        ++ [(name, refused (project doc)) | (name, doc) <- negativeDocuments]
+        ++ parameterChecks ++ layoutChecks ++ gateChecks ++ disjointChecks
+      failures = [name | (name, passed) <- checks, not passed]
+  mapM_ (\(name, passed) -> if passed then putStrLn ("PASS " ++ name)
+    else hPutStrLn stderr ("FAIL " ++ name)) checks
+  if null failures
+    then putStrLn ("SizedWordArithmeticLiteralCheck: " ++ show (length checks) ++ " checks passed")
+    else exitFailure
