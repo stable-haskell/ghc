@@ -3893,6 +3893,36 @@ except the explicit env. No heavy, trace, retry, cap change, or
 SSH by Muse or children. Do not dispatch duplicate Root/SDK
 workers; both SDK authors idle after research.
 
+Census-env fix INTAKEN (`d983cc81f`, author-preserving
+cherry-pick of Root `55b69e473`; loan returns): all 5 files
+byte-identical to the delivery (sha256 verified), pycompile
+clean. Root evidence carried on unchanged bytes: 8 new controls
+failing-first (7 FAIL on env None/missing + 1 bad-query PASS
+before the fix; 8 PASS 0.010s after) and the affected pure-mock
+selection 44 PASS 0.051s (pinned 3.12.14, no host queries or
+children); no broad repeat, no packet. Fresh Chr read-only review
+SOURCE CLEAN (env fresh / parent unchanged / absolute ps / no
+PATH lookup / C-locale / host-default zone; no host or
+performance claim). This records the ACTUAL SOURCE FIX (child
+inherits only `LC_ALL=C`, never parent credentials) versus the
+UNFIXED spawn-latency problem: the 1082 census RED (Popen stage
+4.93s, TimeoutExpired) is NOT solved by this change and no
+performance claim is made.
+
+ONE minimal actual smoke of the NEW helper authorized (Root
+ONLY, after this intake; minimal real-system check of the
+security fix, not another compilation or synthetic framework):
+fixed full query, 5s job cut + 1s cleanup, outer 12s
+process-group backstop; input hashes bound; sanitized numeric /
+hash / lifecycle / phase metadata ONLY retained, no host argv
+raws; no perf claim, no loop, no FD trace, no build, no old-cohort
+retry. Spawn-latency problem stays UNSOLVED; B240 / old540 /
+install600 / helper780 / 90b85 holds unchanged; no budget reset
+and no new compiler retry yet. No further general supervisor
+expansion. Next functional Hello still needs the current native
+CLI build + boot207 + fresh Main/JAR; these checks are not
+labeled as that.
+
 Divide-literal batch integrated source-only (Haskell/route/FIRST/
 native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
 1147L) + `c7820f556` (Double, 5 NEW files/1074L) cherry-picked
