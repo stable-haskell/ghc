@@ -5673,3 +5673,36 @@ reuse; the real changed-source iteration runs bounded under
 normal BUILD, not as another unchanged infra retry. A small
 current-source qualification record lands only when the final
 FP commit is ready; no new goal or packet.
+
+## Accepted alias source + next changed-source qualification (264; SOURCE ONLY, UNRUN, no push)
+
+Accepted (Root full original + complete correction deltas read;
+Chr independent changed-delta review CLEAR on the final tip):
+the 4-commit alias lane `2f64529e` -> `20b705d8` -> `78ab4afcf`
+-> `0c96ba40`, intaken author-preserving; production
+import/layout/immediate-whole-body-finally fixed, the
+physical-parent-only regression uses a unique path, 25 checks
+UNRUN (never claimed PASS). The code preserves original argv
+plus both verified grants, refuses direct lexical /
+physical-parent / target child-writable cases, and runs
+pre/post target-pathname checks; the entire executable
+symlink/component closure must be caller-bound read-only —
+no complete intermediate-symlink graph, inode/hash,
+transient, or atomic-exec guarantee is claimed. Current Root
+qualification is limited to the exact pinned Nix aliases and
+direct copied installed binaries; no arbitrary mutable-alias
+qualification. The existing trusted-tool model prerequisite
+is genuine, never waived.
+
+Next (Root-owned, BEFORE GO): one normal changed-source
+qualification — 2 strict IO/OS builds + 25 IO / 8 OS
+controls, carrying pure17 and 113HOST by unchanged relevant
+module/recipe/tool bindings. Normal 240 = 150 work + 90
+cleanup; CPU60 / tree4GiB / 24 processes / 4 cores / 32MiB /
+noout120 / query5+1 / auto0 / infra0 / one heavy / fresh
+admission. Old P5 manual infra1 stays CLOSED and SPENT and
+cumulative 480 remains; no old credit, retry reset, or
+approval reuse. This is real source-bug repair with increased
+regression coverage, not an unchanged-infrastructure retry.
+No new goal or packet. Only actual outcomes can qualify the
+CLI, full207, or Hello.
