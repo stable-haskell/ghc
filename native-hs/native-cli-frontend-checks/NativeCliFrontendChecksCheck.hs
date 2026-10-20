@@ -67,6 +67,8 @@ layout = InstalledLayout
   , bootlibIndex = "/bound/index"
   , jdkRecord = "/bound/jdk-record"
   , frontendToolsRecord = "/bound/tools-record"
+  , toolRuntimeRootsRecord = "/bound/tool-runtime-read-roots.txt"
+  , toolRuntimeSeedsRecord = "/bound/tool-runtime-read-seeds.txt"
   }
 
 pipeline :: JarRequest -> PipelineRequest

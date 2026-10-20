@@ -51,6 +51,8 @@ layout = InstalledLayout
   , bootlibIndex = "/owned/home/bootlib.index.json"
   , jdkRecord = "/owned/home/jdk-home.txt"
   , frontendToolsRecord = "/owned/home/frontend-tools.txt"
+  , toolRuntimeRootsRecord = "/owned/home/tool-runtime-read-roots.txt"
+  , toolRuntimeSeedsRecord = "/owned/home/tool-runtime-read-seeds.txt"
   }
 
 requestA, requestB :: DigestRequest
@@ -65,6 +67,8 @@ resources = DiscoveredResources
   , bootDocs = []
   , digestRequests = [requestA, requestB]
   , pendingChecks = []
+  , toolRuntimeRoots = []
+  , toolRuntimeSeeds = []
   }
 
 check :: String -> Bool -> IO Int

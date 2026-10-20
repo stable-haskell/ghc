@@ -150,6 +150,8 @@ testLayout =
     , bootlibIndex = "/home/idx"
     , jdkRecord = "/home/jdk"
     , frontendToolsRecord = "/home/tools"
+    , toolRuntimeRootsRecord = "/home/roots.txt"
+    , toolRuntimeSeedsRecord = "/home/seeds.txt"
     }
 
 -- | Fixed probe documents: boot first in index order, then fresh.

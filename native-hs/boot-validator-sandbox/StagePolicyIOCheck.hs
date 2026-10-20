@@ -115,6 +115,8 @@ fakeResources root toolDirs docFiles = do
         , bootlibIndex = root </> "bootlib.index.json"
         , jdkRecord = root </> "jdk-home.txt"
         , frontendToolsRecord = root </> "frontend-tools-path.txt"
+        , toolRuntimeRootsRecord = root </> "tool-runtime-read-roots.txt"
+        , toolRuntimeSeedsRecord = root </> "tool-runtime-read-seeds.txt"
         }
   pure DiscoveredResources
     { discoveredLayout = layout
@@ -123,6 +125,8 @@ fakeResources root toolDirs docFiles = do
     , bootDocs = [BootDoc doc "0" | doc <- docFiles]
     , digestRequests = []
     , pendingChecks = []
+    , toolRuntimeRoots = []
+    , toolRuntimeSeeds = []
     }
 
 validInputs :: FilePath -> FilePath -> StageInputs

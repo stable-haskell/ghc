@@ -1,9 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Standalone, pure unit checks for parseToolRuntimeRoots.
--- Compile with provisioned GHC 9.14 (DO NOT RUN GHC here; source only):
--- ghc -Wall -Werror -hide-all-packages -package base -package filepath
---     -inative-hs/installed-resources -outputdir OWNED_DIR
---     native-hs/installed-resources/ToolRuntimeRootsCheck.hs -o OWNED_DIR/check
+-- Build with: make native-tool-runtime-roots-check-build
 -- No processes, no network, no filesystem access.
 module Main (main) where
 
@@ -19,9 +16,13 @@ expectCode label code result = check label $ case result of
   Left refusal -> refusalCode refusal == code && refusalExitCode refusal == 2
   Right _ -> False
 
+hashA, hashB :: String
+hashA = "0123456789abcdfghijklmnpqrsvwxyz"
+hashB = "hijklmnpqrsvwxyz0123456789abcdfg"
+
 rootA, rootB :: String
-rootA = "/nix/store/0y55d4qc8fmdhhmn3c890m0zbakspyrcj-coreutils-9.11"
-rootB = "/nix/store/xm36788bm9i0s7fd2x24ny6r215mf59p-gmp-with-cxx-6.3.0"
+rootA = "/nix/store/" ++ hashA ++ "-coreutils-9.11"
+rootB = "/nix/store/" ++ hashB ++ "-gmp-with-cxx-6.3.0"
 
 main :: IO ()
 main = do
@@ -42,4 +43,26 @@ main = do
     (parseToolRuntimeRoots "roots" "/nix/store/bad\0name\n")
   expectCode "bad store chars refuse" MalformedResource
     (parseToolRuntimeRoots "roots" "/nix/store/bad!name\n")
+  expectCode "blank line refuses" MalformedResource
+    (parseToolRuntimeRoots "roots" (rootA ++ "\n\n"))
+  expectCode "padded entry refuses" MalformedResource
+    (parseToolRuntimeRoots "roots" (" " ++ rootA ++ "\n"))
+  expectCode "trailing-space entry refuses" MalformedResource
+    (parseToolRuntimeRoots "roots" (rootA ++ " \n"))
+  expectCode "CR entry refuses" MalformedResource
+    (parseToolRuntimeRoots "roots" (rootA ++ "\r\n"))
+  expectCode "unicode-alnum entry refuses" MalformedResource
+    (parseToolRuntimeRoots "roots" ("/nix/store/\xe9" ++ replicate 31 'a' ++ "-name\n"))
+  expectCode "short-hash entry refuses" MalformedResource
+    (parseToolRuntimeRoots "roots" "/nix/store/abc-name\n")
+  expectCode "missing-dash entry refuses" MalformedResource
+    (parseToolRuntimeRoots "roots" ("/nix/store/" ++ replicate 32 'a' ++ "name\n"))
+  expectCode "duplicate entries refuse" MalformedResource
+    (parseToolRuntimeRoots "roots" (rootA ++ "\n" ++ rootA ++ "\n"))
+  check "covered seeds hold"
+    (seedRootsCoveredBy [rootA] [rootA, rootB])
+  check "missing seed fails coverage"
+    (not (seedRootsCoveredBy [rootA, rootB] [rootA]))
+  check "empty seeds are covered"
+    (seedRootsCoveredBy [] [rootA])
   putStrLn "PASS tool-runtime-roots checks"
