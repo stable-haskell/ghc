@@ -10,6 +10,7 @@
 module Main (main) where
 
 import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), aggregateResults, buildArgv, interpretExit, parseResultLine, parseVersionLine, pinnedContract)
+import BootValidatorLaunch (LaunchSpec (..), buildLaunchArgv, validatorMainClass)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -100,6 +101,21 @@ main = do
     , check "aggregator refuses unexpected path" $
         aggregateResults 0 ["/a.json"] [DocValid "/c.json"]
           == Left "validator rows do not cover the requested paths one-to-one in order"
+    , check "launch assembles exact runnable argv" $
+        buildLaunchArgv (LaunchSpec "/jdk/bin/java" "1g" ["/cli/classes", "/validator/classes"]) contract ["/b.json", "/a.json"]
+          == Right ["/jdk/bin/java", "-Xmx1g", "-cp", "/cli/classes:/validator/classes", validatorMainClass,
+            "--deadline-ms", "60000", "/b.json", "/a.json"]
+    , check "launch pins the driver main class" $
+        validatorMainClass == "ghcjvm.compiler.driver.ValidatorCli"
+    , check "launch gates empty classpath" $
+        buildLaunchArgv (LaunchSpec "/jdk/bin/java" "1g" []) contract ["/a.json"]
+          == Left "at least one classpath entry is required"
+    , check "launch gates empty heap" $
+        buildLaunchArgv (LaunchSpec "/jdk/bin/java" [] ["/cli/classes"]) contract ["/a.json"]
+          == Left "max heap must be nonempty"
+    , check "launch shares contract admission" $
+        buildLaunchArgv (LaunchSpec "/jdk/bin/java" "1g" ["/cli/classes"]) contract ["relative.json"]
+          == Left "document paths must be absolute"
     ]
   if and results
     then hPutStrLn stderr ("BootValidatorCliCheck: " ++ show (length results) ++ " checks passed")

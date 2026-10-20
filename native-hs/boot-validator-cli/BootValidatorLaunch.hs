@@ -1,0 +1,57 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Runnable launch argv for the compiler-owned Java validator CLI.
+--
+-- 'buildArgv' in BootValidatorCli is NOT a runnable Java command: it has no
+-- classpath or main class. This module assembles the exact pinned-JDK
+-- invocation from the actual ValidatorCli driver route, mirroring the
+-- established scripts pattern (java, -Xmx, -cp, main class, args):
+-- pinned JDK java, "-Xmx" heap, "-cp" over the caller-bound entries,
+-- main class ghcjvm.compiler.driver.ValidatorCli, then the exact deadline
+-- flag and absolute documents. No process is spawned here and no Python
+-- wrapper is involved. Classpath entries are caller-bound (build trees or
+-- the installed resource-relative libexec/ghc-jvm/jvm/*.jar); historical
+-- tmp paths are never hardcoded. Unix ":" separates entries on every
+-- supported runner.
+module BootValidatorLaunch
+  ( LaunchSpec (..)
+  , validatorMainClass
+  , buildLaunchArgv
+  ) where
+
+import BootValidatorCli (CliContract (..), validateContractInputs)
+
+-- | Caller-bound launch facts. 'launchClasspath' must include both the
+-- compiler classes (ValidatorCli driver) and the validator classes
+-- (engine), in that order; the future supervised caller binds the exact
+-- R5-built artifacts.
+data LaunchSpec = LaunchSpec
+  { launchJava :: !FilePath
+  , launchMaxHeap :: !String
+  , launchClasspath :: ![FilePath]
+  } deriving (Eq, Show)
+
+-- | The actual ValidatorCli driver route. Never a wrapper or an alias.
+validatorMainClass :: String
+validatorMainClass = "ghcjvm.compiler.driver.ValidatorCli"
+
+-- | Exact runnable argv. Contract/document validation is shared with
+-- 'buildArgv', so the two shapes can never disagree on admission.
+buildLaunchArgv :: LaunchSpec -> CliContract -> [FilePath] -> Either String [String]
+buildLaunchArgv spec contract documents = do
+  validateContractInputs contract documents
+  classpath <- case launchClasspath spec of
+    [] -> Left "at least one classpath entry is required"
+    entries
+      | any null entries -> Left "classpath entries must be nonempty"
+      | otherwise -> Right (joinClasspath entries)
+  heap <- case launchMaxHeap spec of
+    [] -> Left "max heap must be nonempty"
+    heap -> Right heap
+  Right ([launchJava spec, "-Xmx" ++ heap, "-cp", classpath, validatorMainClass,
+    "--deadline-ms", show (cliDeadlineMs contract)] ++ documents)
+
+joinClasspath :: [FilePath] -> String
+joinClasspath [] = ""
+joinClasspath [entry] = entry
+joinClasspath (entry : rest) = entry ++ ":" ++ joinClasspath rest

@@ -21,6 +21,7 @@ module BootValidatorCli
   , DocVerdict (..)
   , ExitMeaning (..)
   , buildArgv
+  , validateContractInputs
   , parseVersionLine
   , parseResultLine
   , interpretExit
@@ -71,11 +72,16 @@ data ExitMeaning
 -- | Exact argv: java, deadline flag, absolute documents in order. Relative
 -- documents refuse here, matching the CLI's absolute-path gate.
 buildArgv :: CliContract -> [FilePath] -> Either String [String]
-buildArgv contract documents
+buildArgv contract documents = do
+  validateContractInputs contract documents
+  Right ([cliJava contract, "--deadline-ms", show (cliDeadlineMs contract)] ++ documents)
+
+validateContractInputs :: CliContract -> [FilePath] -> Either String ()
+validateContractInputs contract documents
   | cliDeadlineMs contract < 1 = Left "deadline must be at least 1ms"
   | null documents = Left "at least one document is required"
   | not (all isAbsolute documents) = Left "document paths must be absolute"
-  | otherwise = Right ([cliJava contract, "--deadline-ms", show (cliDeadlineMs contract)] ++ documents)
+  | otherwise = Right ()
   where
     isAbsolute ('/' : _) = True
     isAbsolute _ = False
