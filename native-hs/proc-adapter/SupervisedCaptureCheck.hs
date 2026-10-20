@@ -84,6 +84,22 @@ isCleanRefusal out = case (coProc out, coStdout out, coStderr out) of
     not (null r1) && not (null r2)
   _ -> False
 
+-- | True when a drain carried every consumed byte to EOF with no
+-- cap or bound truncation: uncapped, bound unhit, and the kept
+-- byte count exactly the consumed count. EOF itself is asserted
+-- at each use site.
+drainComplete :: DrainOutcome -> Bool
+drainComplete d = not (doCapped d) && not (doHitDrainBound d) && length (doKept d) == doTotal d
+
+-- | True when a clean refusal names the working-directory seam on
+-- both drains (not a generic denial from another validator).
+refusalIsCwd :: CapturedOutcome -> Bool
+refusalIsCwd out = case (coStdout out, coStderr out) of
+  (Left (CaptureFailure _ r1), Left (CaptureFailure _ r2)) ->
+    "supervised-capture refused: working directory" `isPrefixOf` r1
+      && "supervised-capture refused: working directory" `isPrefixOf` r2
+  _ -> False
+
 check :: String -> IO Bool -> IO Bool
 check name action = do
   ok <- action
@@ -136,25 +152,25 @@ nulTool = do
 cwdRelative :: IO Bool
 cwdRelative = do
   out <- runCapturedIn "relative/dir" absRequest goodCaps
-  return (isCleanRefusal out)
+  return (isCleanRefusal out && refusalIsCwd out)
 
 -- | Empty working directory refuses before any fork.
 cwdEmpty :: IO Bool
 cwdEmpty = do
   out <- runCapturedIn "" absRequest goodCaps
-  return (isCleanRefusal out)
+  return (isCleanRefusal out && refusalIsCwd out)
 
 -- | NUL-bearing working directory refuses before any fork.
 cwdNul :: IO Bool
 cwdNul = do
   out <- runCapturedIn "/tmp/\0cwd" absRequest goodCaps
-  return (isCleanRefusal out)
+  return (isCleanRefusal out && refusalIsCwd out)
 
 -- | Missing working directory refuses before any fork.
 cwdMissing :: IO Bool
 cwdMissing = do
   out <- runCapturedIn "/tmp/cwdcheck-definitely-missing" absRequest goodCaps
-  return (isCleanRefusal out)
+  return (isCleanRefusal out && refusalIsCwd out)
 
 -- | Non-directory working directory refuses before any fork.
 -- '/bin/echo' is a fixed existing tool path, reused here as a
@@ -162,7 +178,7 @@ cwdMissing = do
 cwdNotDir :: IO Bool
 cwdNotDir = do
   out <- runCapturedIn "/bin/echo" absRequest goodCaps
-  return (isCleanRefusal out)
+  return (isCleanRefusal out && refusalIsCwd out)
 
 refusalChecks :: IO Bool
 refusalChecks = do
@@ -507,9 +523,11 @@ withScratchDir tag action = do
 -- the reference run resolves it through 'cd && pwd -P'
 -- (inherited-cwd path), the probed run through 'runCapturedIn';
 -- both must agree byte-for-byte, nonempty and newline-terminated,
--- with empty stderr at EOF. Equality through two independent
--- resolutions keeps the assertion symlink-proof: no guessed
--- prefix rewriting.
+-- with complete uncapped drains and empty stderr at EOF. Equality
+-- through two independent resolutions keeps the assertion
+-- symlink-proof: no guessed prefix rewriting. The reference script
+-- is FIXED ('cd "$1" ...'); the directory travels as positional
+-- argv, never interpolated into shell source.
 pwdBytes :: FilePath -> FilePath -> IO (Maybe [Word8])
 pwdBytes sup dir = do
   let caps = CaptureCaps 1024 4096 1024 4096
@@ -517,7 +535,7 @@ pwdBytes sup dir = do
         SupervisedRequest
           { srSupervisor = sup
           , srTool = "/bin/sh"
-          , srToolArgs = ["-c", "cd \"" ++ dir ++ "\" && pwd -P"]
+          , srToolArgs = ["-c", "cd \"$1\" && pwd -P", "cwdcheck", dir]
           , srTimeoutSecs = 10
           , srCpuSecs = 0
           , srAdapterSecs = 30
@@ -540,10 +558,14 @@ pwdBytes sup dir = do
       | doKept want == doKept got
           && not (null (doKept got))
           && last (doKept got) == fromIntegral (ord '\n')
+          && drainComplete want
+          && drainComplete got
           && doEOF want
           && doEOF got
           && doKept wantErr == []
           && doKept gotErr == []
+          && drainComplete wantErr
+          && drainComplete gotErr
           && doEOF wantErr
           && doEOF gotErr ->
           return (Just (doKept got))
@@ -555,14 +577,16 @@ pwdBytes sup dir = do
 
 -- | Children land in their own requested directories: two owned
 -- dirs give different exact pwds, and the caller's own directory
--- is unchanged.
+-- is unchanged. Both probes must resolve ('pwdBytes' returns
+-- 'Just' only for a nonempty result): a lone 'Nothing' would
+-- otherwise pass 'a /= b'.
 cwdTwoDirs :: FilePath -> IO Bool
 cwdTwoDirs sup = do
   parent <- getWorkingDirectory
   a <- withScratchDir "a" (pwdBytes sup)
   b <- withScratchDir "b" (pwdBytes sup)
   after <- getWorkingDirectory
-  return (parent == after && a /= b && a /= Nothing)
+  return (parent == after && a /= Nothing && b /= Nothing && a /= b)
 
 -- | Parent directory unchanged across four concurrent probes in
 -- distinct owned dirs; every child still reports its own exact pwd.
@@ -606,9 +630,11 @@ cwdNoSearch sup = withScratchDir "nosearch" $ \dir -> do
     CapturedOutcome (ProcRefused _) (Right stdoutDrained) (Right stderrDrained)
       | doKept stdoutDrained == []
           && doTotal stdoutDrained == 0
+          && drainComplete stdoutDrained
           && doEOF stdoutDrained
           && doKept stderrDrained == []
           && doTotal stderrDrained == 0
+          && drainComplete stderrDrained
           && doEOF stderrDrained ->
           return True
     _ -> do
