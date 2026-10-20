@@ -593,10 +593,10 @@ withStagedPolicy dir inputs callback = do
                     Left why -> pure (Left why)
                     Right () -> mask $ \restore -> do
                       let effectiveExecs = nub (concatMap (\(invocation, target) -> [invocation, target]) execBindings)
-                      let effective = inputs
-                        { readablePaths = nub (resolvedReads ++ effectiveExecs)
-                        , allowedExecs = effectiveExecs
-                        }
+                          effective = inputs
+                            { readablePaths = nub (resolvedReads ++ effectiveExecs)
+                            , allowedExecs = effectiveExecs
+                            }
                       staged <- stagePolicyBytes dir (compilerPolicy effective)
                       case staged of
                         Left why -> pure (Left why)

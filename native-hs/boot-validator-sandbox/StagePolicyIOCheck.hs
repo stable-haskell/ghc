@@ -25,6 +25,7 @@ import StagePolicyIO
   , validateWritableRoots
   , withFreshPolicyRoot
   , withStagedPolicy
+  , wrapRequestArgv
   )
 import System.Directory
   ( canonicalizePath
@@ -243,6 +244,19 @@ main = withOwnedScratch $ \root -> do
         { allowedExecs = [writableParentAlias, "/usr/bin/env", "/usr/bin/sandbox-exec"] })
       (\_ -> pure ())
 
+  let parentLinkAlias = root </> "writable-parent-link"
+      aliasUnderWritableParent = parentLinkAlias </> "alias-tool"
+  parentLinkCreated <- try (createSymbolicLink writable parentLinkAlias)
+    :: IO (Either IOException ())
+  aliasUnderParentCreated <- try (createSymbolicLink aliasTarget aliasUnderWritableParent)
+    :: IO (Either IOException ())
+  physicalParentRefuses <- case (parentLinkCreated, aliasUnderParentCreated) of
+    (Right (), Right ()) -> isLeft <$> withStagedPolicy policyDir
+      ((validInputs readable writable)
+        { allowedExecs = [aliasUnderWritableParent, "/usr/bin/env", "/usr/bin/sandbox-exec"] })
+      (\_ -> pure ())
+    _ -> pure False
+
   targetInWritable <- touchFile (writable </> "target-tool")
   setFileMode targetInWritable 0o700
   let aliasToWritableTarget = root </> "alias-to-writable-target"
@@ -383,7 +397,8 @@ main = withOwnedScratch $ \root -> do
     , ("executable alias and target both receive exact read/exec grants", aliasGrantsBoth)
     , ("wrapped argv preserves the original executable alias", aliasArgvKeepsName)
     , ("executable alias path, parent, or target under writable roots refuses",
-         writableParentRefuses && writableTargetRefuses && writableAliasPathRefuses)
+         writableParentRefuses && writableTargetRefuses && writableAliasPathRefuses
+           && physicalParentRefuses)
     , ("alias retarget during callback refuses the staged operation", retargetRefuses)
     , ("policy directory inside a writable root refuses", nestedPolicyRefuses)
     , ("fresh policy root is owned 0700 and removed afterwards", freshOk && freshRemoved)
