@@ -3923,6 +3923,52 @@ expansion. Next functional Hello still needs the current native
 CLI build + boot207 + fresh Main/JAR; these checks are not
 labeled as that.
 
+Actual ONE new-helper security smoke: PASS, no retries. Root ran
+the fixed full query (5s + 1s cleanup, outer 12s), no raw host
+argv persisted. Scope
+`S=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-census-env-smoke-20261020-3l7fig0j`,
+outcome SHA
+`4f4030da73cea2b5310de1c68255015a2bd1a91dc58e940084a917cf50418ad3`,
+source
+`608d697e9d9aa67c45ef5cb2baa89c226cb2685b20103545ba10a87ba1214120`;
+actual env `{'LC_ALL':'C'}`, complete 833 rows / 0.074301s /
+exit 0 / reaped closed. NOT a performance, speedup, proof that
+the 1082 stall is fixed, or current resource admission. Capture
+only counts / hash / lifecycle / phases. Source fix `d983cc81f`
++ 44 mocks carry; loan returned.
+
+Operational selection (standing BUILD ownership; existing
+user-offered runners 1/3/4/5, local/source preferred): runner1
+PREFERRED for prospective host-only build readiness. Authorized:
+ONE fresh READ-ONLY tool/resource readiness SSH, bounded 30s
+total, ConnectTimeout 5, BatchMode yes, StrictHostKeyChecking
+yes, no agent forward, no auto, NO failed-auth reconnect. Root
+ONLY. Collect: public OS/arch, host CPU / memory / swap / disk,
+and presence + hash of the EXACT already-declared GHC 9.8.4 /
+make / Python / timeout / JDK paths, Nix version if safe. No env,
+no secrets, no raw unrelated process args; no fetch, copy,
+install, or build. This is NEW-task readiness after the prior
+reconnect SUCCEEDED -- not a renaming of failed transport and
+not a reuse of old caps; the existing user-offered host
+authorization persists. The older "no more SSH needed" note was
+operational old-cohort closure plus local preference (164), NOT
+an operator ban: no exact standing operator instruction banning
+THIS new read-only check was found (AGENTS.md constrains only
+credential stripping, which this check respects; RESOURCE-BUDGETS
+names no remote ban), so no new packet or user-approval cycle is
+opened for this authorized read-only action; if such an exact ban
+is produced, hold for input rather than inferring approval.
+Prospective provisioning stays HOLD until concrete deps: ONLY the
+48 GHC closure is authorized; pinned Make 531 was absent
+historically -- do NOT fetch more tools outside the allowance;
+remote Nix-daemon transfer must remain owned and bounded after
+disconnect (cancellation not proven), no shared unbounded daemon
+jobs. Existing Make driver required, no second pipeline. This
+readiness does NOT authorize official-cache fetch or remote
+compile, and does NOT reopen B240 / old540 / install600 /
+helper780 / 90b85 / SSH retry. No new network job by Muse; no
+framework; no source edits except these goal/status notes.
+
 Divide-literal batch integrated source-only (Haskell/route/FIRST/
 native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
 1147L) + `c7820f556` (Double, 5 NEW files/1074L) cherry-picked
