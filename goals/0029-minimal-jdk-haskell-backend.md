@@ -6249,3 +6249,39 @@ real-records install → full207 BootJava → fresh Hello twice
 v2.35.3, SHA `f79228580…709c20cf`, setup-only PATH bind);
 flake unevaluated honestly; alias-loop cleanup deferred (exact
 store binary works). No push.
+
+## Root runtime-roots test-profile correction
+
+Root31943 exit 1 CLOSED/FREE `2026-10-20T19:42:32.309148Z`
+(`.../jvm-ghc-runtime-roots-strict-first-20261020-65aasi25`,
+1962 bindings nodrift, 386 ids / 10 groups absent, scratch clean,
+within hard). Actual three strict builds PASS and CARRY EXACT
+(no recompilation): roots 7.833657084s, StageIO 5.320735625s,
+native179 61.901517125s, CLI
+`90899b35dfa01d31f2528f493dcf9c1273a4d18ecc9bc6595eed21d9904b26de`,
+real 20/20 parser PASS (no rerun). StageIO25 yielded 20 PASS /
+5 FAIL solely because Root's outer `build.sb` omits the literal
+read+exec grants for `/usr/bin/sandbox-exec` (exact stderr `bound
+executable is not executable: /usr/bin/sandbox-exec`), while
+`StagePolicyIOCheck.validInputs` intentionally includes it and no
+nested child executes it. Verdict: Root test-profile fixture
+omission, NOT a product bug; original failed B closed retained.
+
+Adopted correction: Root-prepared
+`C/prepare-runtime-roots-profile-manual1-20261020.py` (unexecuted
+at amendment time; exact path bound here, Root supplies and runs
+it). Scope is ONLY adding the exact Root test-profile read+exec
+literal `/usr/bin/sandbox-exec` to the Qualified V profile's
+existing exact two grants. No production grant, no nested test,
+no product change — candidate stays SOURCE `209`, profile fix is
+test-fixture only.
+
+Authorized: ONE manual infra 0->1/1 correction (normal project
+hard 1; no operator approval round), additional 120 = 30 work +
+90 cleanup, cumulative 480 with B360 charged SPENT (no old time
+credit). No auto, no further retry; all other caps unchanged.
+Run ONLY StageIO25 and the maintained 2 installer-failure legs.
+Installer2 stays UNRUN until this correction passes. Full207 /
+Hello stay UNRUN; real offline nix query (setup-only explicit
+canonical path) stays queued after checks PASS. Negative E2E
+`17978` and its target stay intact. No push.
