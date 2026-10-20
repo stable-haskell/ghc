@@ -3662,6 +3662,32 @@ specific existing cap forbids this new changed-input check scope,
 that exact technical rule is named instead of silently resetting or
 vaguely holding.
 
+Divide-literal batch integrated source-only (Haskell/route/FIRST/
+native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
+1147L) + `c7820f556` (Double, 5 NEW files/1074L) cherry-picked
+author-preserving, zero shared edits, authors retained. Root
+review complete with SOURCE ONLY intake approval: Float is exact
+code-equivalence to reviewed FloatMul after names/op `OFDiv` and
+correct legacy-v1.8 substitution, new direct-fraction to binary32
+integer-nearest ties-even sound for normal/subnormal/overflow/
+signed-zero/NaN, E2E pair/profile/oracle/Java/post-bindings reuse
+the proven 2f70 contract with exact 2 workers; 0/0 is PURE ONLY and
+explicitly uncovered by compiled artifact. Double carries correct
+`/##`, raw64, source order, legacy v1.8, 2 workers at 1.5; FP fresh
+read-only source CLEAN (6 pure PASS carried + 1 integration-SKIP
+that is not acceptance); both compiles stay profile-bound before
+any child. Shared wiring `923c9ff2c` (Muse): 2 append-only
+`laneOutcomes` entries, `-i` dirs across the 46 full route
+closures (minimal single-lane check closures untouched), 4
+check/route build targets + 2 admitted pipeline targets, USAGE
+divide paragraphs. Verified source-only: diff-check, 6 Make
+dry-runs resolve, pycompile, 11 pure fixture controls PASS (5+6,
+0.029s, no child). No compat/new-JVM-registry claim. Both authors
+delivered/retained, NOT active implementation; Root+Muse = 2/6.
+No further ready slice is claimed: pending FIRST capture and
+admitted qualification are the binding constraint, and no invented
+source fills the remaining capacity.
+
 ### Trial corrections and bindings (committed BEFORE Root runs it)
 
 Supervisor: the 99041 build produced ONLY the Haskell compiler, so
