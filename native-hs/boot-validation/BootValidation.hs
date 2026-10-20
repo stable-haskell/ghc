@@ -1,0 +1,79 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Native semantic validation of installed boot index documents.
+--
+-- Caller prerequisites: the ordered document list comes from the validated
+-- installed index, the schema JVal is the bound JSTG schema program, and the
+-- per-document byte cap is the caller's resource policy. Hash binding of the
+-- index, schema and cap bytes stays with the caller; this module hashes
+-- nothing. Symlink/ownership policy of the document paths stays with the
+-- caller: 'readBoundedInput' opens exactly the given paths.
+--
+-- Every actual index document is validated through the existing native
+-- 'FullValidation' pipeline with deterministic first failure: the first
+-- document (in index order) whose stages are not all 'Pass' ends the run,
+-- and later documents are never read. Full success is reported only after
+-- every document passes. A metadata hash or a carried historical receipt is
+-- never acceptance here; missing, oversize, non-UTF8, malformed,
+-- noncanonical and semantically invalid documents refuse with the path and
+-- the failing stage. The 'Uncovered' verdict (including schema-preparation
+-- and document-bounds refusals) fails closed like 'Fail'.
+--
+-- This module introduces no new validator, receipt format or cache. Staged
+-- diagnostics ('validatePipelineStages') reuse the existing barrier order;
+-- the first non-'Pass' stage is reported and the unevaluated tail is never
+-- consulted.
+module BootValidation
+  ( BootFailure (..)
+  , validateBootDocuments
+  , validateBootTexts
+  ) where
+
+import BoundedInput (BoundedInput (..), InputFailure (..), readBoundedInput)
+import FullValidation (validatePipelineStages)
+import Jstg.Json (JVal)
+import Validate (Verdict (..))
+
+-- | Typed refusals carry the failing document path. 'BootSemantic' also
+-- carries the pipeline stage and its reason, so a carried historical pass
+-- can never be confused with a fresh semantic pass.
+data BootFailure
+  = BootInput !InputFailure
+  | BootSemantic !FilePath !String !String
+  deriving (Eq, Show)
+
+-- | Bounded read of every document in order, failing at the first refusal.
+-- Documents past the first failure are never opened.
+validateBootDocuments :: JVal -> Integer -> [FilePath] -> IO (Either BootFailure ())
+validateBootDocuments schema cap = go
+  where
+    go [] = return (Right ())
+    go (path : rest) = do
+      input <- readBoundedInput cap path
+      case input of
+        Left failure -> return (Left (BootInput failure))
+        Right available ->
+          case validateBootTexts schema [(path, decodedText available)] of
+            Left failure -> return (Left failure)
+            Right () -> go rest
+
+-- | Pure core over already-read document text. The first (path, text) pair
+-- whose pipeline stages are not all 'Pass' determines the failure.
+validateBootTexts :: JVal -> [(FilePath, String)] -> Either BootFailure ()
+validateBootTexts schema = go
+  where
+    go [] = Right ()
+    go ((path, raw) : rest) =
+      case firstRefusal (validatePipelineStages schema raw) of
+        Nothing -> go rest
+        Just (stage, verdict) -> Left (BootSemantic path stage (verdictReason verdict))
+
+firstRefusal :: [(String, Verdict)] -> Maybe (String, Verdict)
+firstRefusal [] = Nothing
+firstRefusal ((_, Pass) : rest) = firstRefusal rest
+firstRefusal ((stage, verdict) : _) = Just (stage, verdict)
+
+verdictReason :: Verdict -> String
+verdictReason Pass = "pass"
+verdictReason (Fail reason) = reason
+verdictReason (Uncovered reason) = "uncovered: " ++ reason
