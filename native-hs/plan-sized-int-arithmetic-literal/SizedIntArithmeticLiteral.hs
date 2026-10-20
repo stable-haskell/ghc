@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Haskell-owned whole-method lowering of direct unary Int8#/Int16#
+-- | Haskell-owned whole-method lowering of direct unary Int8#/Int16#/Int32#
 -- addition, subtraction and multiplication with one matching number literal.
 --
 -- Caller prerequisites: bounded input and complete canonical/schema/header/
@@ -10,16 +10,17 @@
 -- target, independently checked by the unchanged Java plan bridge.
 --
 -- Pinned primops.txt.pp:288/292/294 and 399/403/405 declare the direct
--- add/subtract/multiply primops at Int8# and Int16# widths. Primops.Spec and
--- SizedFamily retain distinct INT8/INT16 reps in the existing long word bank.
--- EmitterSupport.narrow signed8/signed16 semantics are (x << 56/48) >> 56/48:
--- arithmetic wraps modulo 256/65536 and sign-extends. The complete physical v1.2
+-- add/subtract/multiply primops at Int8#, Int16#, and Int32# widths.
+-- Primops.Spec and SizedFamily retain distinct INT8/INT16/INT32 reps in the
+-- existing long word bank. EmitterSupport.narrow signed widths use
+-- (x << 56/48/32) >> 56/48/32: arithmetic wraps modulo each width and
+-- sign-extends. The complete physical v1.2
 -- method below spells those existing operations; no Java lowering decision,
 -- opcode, carrier, runtime call or safepoint is introduced. RETURN2 uses the
 -- existing explicit Haskell-stack ABI.
 --
 -- Admit only a closed/reentrant/lifted top-level worker with ONE DISTINCT
--- ordinal-bearing local [int8]/[int16] formal and a matching-width direct
+-- ordinal-bearing local [int8]/[int16]/[int32] formal and a matching-width direct
 -- arithmetic primop over exactly that formal (in full identity) plus ONE
 -- bounded canonical signed literal, either operand position with source
 -- order preserved. The binary arithmetic lanes explicitly exclude literals,
@@ -197,7 +198,10 @@ projectSizedIntArithmeticLiteral want method docHash sourceHash doc = do
     ("primop", "plusInt16#") -> Right ("int16", 16, OLAdd)
     ("primop", "subInt16#") -> Right ("int16", 16, OLSub)
     ("primop", "timesInt16#") -> Right ("int16", 16, OLMul)
-    _ -> Left ("operation is not direct Int8#/Int16# add/subtract/multiply: " ++ opKind ++ " " ++ opName)
+    ("primop", "plusInt32#") -> Right ("int32", 32, OLAdd)
+    ("primop", "subInt32#") -> Right ("int32", 32, OLSub)
+    ("primop", "timesInt32#") -> Right ("int32", 32, OLMul)
+    _ -> Left ("operation is not direct Int8#/Int16#/Int32# add/subtract/multiply: " ++ opKind ++ " " ++ opName)
   let minimumValue = negate (2 ^ (width - 1))
       maxDigits = width `div` 3 + 2
   oneRep "type_reps" repName rhs

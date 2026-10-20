@@ -72,7 +72,9 @@ operations :: [Operation]
 operations = [ Operation "int8" "plusInt8#" 8 OLAdd (+), Operation "int8" "subInt8#" 8 OLSub (-)
              , Operation "int8" "timesInt8#" 8 OLMul (*)
              , Operation "int16" "plusInt16#" 16 OLAdd (+), Operation "int16" "subInt16#" 16 OLSub (-)
-             , Operation "int16" "timesInt16#" 16 OLMul (*) ]
+             , Operation "int16" "timesInt16#" 16 OLMul (*)
+             , Operation "int32" "plusInt32#" 32 OLAdd (+), Operation "int32" "subInt32#" 32 OLSub (-)
+             , Operation "int32" "timesInt32#" 32 OLMul (*) ]
 workerFor :: String -> String
 workerFor "plusInt8#" = "rawPlusInt8Lit"
 workerFor "subInt8#" = "rawSubInt8Lit"
@@ -80,15 +82,20 @@ workerFor "timesInt8#" = "rawTimesInt8Lit"
 workerFor "plusInt16#" = "rawPlusInt16Lit"
 workerFor "subInt16#" = "rawSubInt16Lit"
 workerFor "timesInt16#" = "rawTimesInt16Lit"
+workerFor "plusInt32#" = "rawPlusInt32Lit"
+workerFor "subInt32#" = "rawSubInt32Lit"
+workerFor "timesInt32#" = "rawTimesInt32Lit"
 workerFor _ = "unknown"
 
 boundaries :: Int -> [Integer]
 boundaries 8 = [-128,-127,-1,0,1,3,7,126,127]
-boundaries _ = [-32768,-32767,-1,0,1,32766,32767]
+boundaries 16 = [-32768,-32767,-1,0,1,32766,32767]
+boundaries _ = [-2147483648,-2147483647,-1,0,1,2147483646,2147483647]
 
 inputs :: Int -> [Integer]
 inputs 8 = [-128,-127,-1,0,1,126,127]
-inputs _ = [-32768,-32767,-1,0,1,32766,32767]
+inputs 16 = [-32768,-32767,-1,0,1,32766,32767]
+inputs _ = [-2147483648,-2147483647,-1,0,1,2147483646,2147483647]
 
 positiveChecks :: [(String,Bool)]
 positiveChecks =
@@ -116,6 +123,8 @@ positiveChecks =
      | (x,expected) <- [(-129,-128),(-128,-127),(-1,0),(0,1),(126,127),(127,-128),(128,-127),(255,0),(256,1)]]
   ++ [("signed int16 oracle " ++ show x, signed 16 (x+1) == expected)
      | (x,expected) <- [(-32769,-32768),(-32768,-32767),(-1,0),(0,1),(32766,32767),(32767,-32768),(32768,-32767),(65535,0)]]
+  ++ [("signed int32 oracle " ++ show x, signed 32 (x-1) == expected)
+     | (x,expected) <- [(-2147483649,2147483646),(-2147483648,2147483647),(-1,-2),(0,-1),(2147483646,2147483645),(2147483647,2147483646),(2147483648,2147483647),(4294967295,-2)]]
   ++ [("fixed v1.2 physical op and limits " ++ name, case projectFor worker (document worker rep name [var formalId,lit rep "1"]) of
        Right p -> length (pCode p) == 21 && length (pCode p) <= limitMaxInstructions
          && pAdmission p == Admission (pWorker p) docHash sourceHash planGateV12
@@ -146,7 +155,16 @@ negativeDocs =
       ("Int16 leading zero refuses","rawPlusInt16Lit",document "rawPlusInt16Lit" "int16" "plusInt16#" [var formalId,lit "int16" "01"]),
       ("Int16 op with Int8 reps refuses","rawPlusInt16Lit",documentRep "int8" "rawPlusInt16Lit" "plusInt16#" [var formalId,lit "int8" "1"]),
       ("Int8 op with Int16 literal refuses","rawPlusInt8Lit",document "rawPlusInt8Lit" "int8" "plusInt8#" [var formalId,lit "int16" "1"]),
-      ("Int16 op with Int8 literal refuses","rawPlusInt16Lit",document "rawPlusInt16Lit" "int16" "plusInt16#" [var formalId,lit "int8" "1"])]
+      ("Int16 op with Int8 literal refuses","rawPlusInt16Lit",document "rawPlusInt16Lit" "int16" "plusInt16#" [var formalId,lit "int8" "1"]),
+      ("Int32 below minimum refuses","rawPlusInt32Lit",document "rawPlusInt32Lit" "int32" "plusInt32#" [var formalId,lit "int32" "-2147483649"]),
+      ("Int32 above maximum refuses","rawPlusInt32Lit",document "rawPlusInt32Lit" "int32" "plusInt32#" [var formalId,lit "int32" "2147483648"]),
+      ("Int32 negative zero refuses","rawPlusInt32Lit",document "rawPlusInt32Lit" "int32" "plusInt32#" [var formalId,lit "int32" "-0"]),
+      ("Int32 leading zero refuses","rawPlusInt32Lit",document "rawPlusInt32Lit" "int32" "plusInt32#" [var formalId,lit "int32" "01"]),
+      ("Int32 plus sign refuses","rawPlusInt32Lit",document "rawPlusInt32Lit" "int32" "plusInt32#" [var formalId,lit "int32" "+1"]),
+      ("Int32 Int16 reps refuse","rawPlusInt32Lit",documentRep "int16" "rawPlusInt32Lit" "plusInt32#" [var formalId,lit "int16" "1"]),
+      ("Int32 op with Int16 literal refuses","rawPlusInt32Lit",document "rawPlusInt32Lit" "int32" "plusInt32#" [var formalId,lit "int16" "1"]),
+      ("Int32 both vars refuses","rawPlusInt32Lit",document "rawPlusInt32Lit" "int32" "plusInt32#" [var formalId,var formalId]),
+      ("Int32 both literals refuses","rawPlusInt32Lit",document "rawPlusInt32Lit" "int32" "plusInt32#" [lit "int32" "1",lit "int32" "2"])]
 
 main :: IO ()
 main = do

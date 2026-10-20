@@ -37,6 +37,8 @@ GATE = "native-plan-v1.2"
 LIMITS = {"max_slots": 16, "max_instructions": 64, "max_labels": 16}
 PROBES_8 = (0, 1, -1, 7, -9, -128, 127, -127, 126, -127, -64, 63, 126, 127)
 PROBES_16 = (0, 1, -1, 7, -9, -32768, 32767, -32767, 32766, -16384, 16383, 16384, 2048, -2048)
+PROBES_32 = (0, 1, -1, 7, -9, -2147483648, 2147483647, -2147483647, 2147483646,
+             -1073741824, 1073741823, 1073741824, 2147483646, -2147483646)
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,14 @@ CASES = (
         "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int16subliteral-rev/Main.hs", "e7e4ef69a711fbf30a381ebceb97599692f92417a4c767b218f99abe4ebbae03", "int16", 16, 1, True),
     LiteralCase("TimesInt16Literal", "rawTimesInt16Lit", "timesInt16#",
         "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int16timesliteral/Main.hs", "c164ba68a11981f31797adf63824c50b1ece2d286789f50c5e8de40eb012d37b", "int16", 16, 3),
+    LiteralCase("PlusInt32Literal", "rawPlusInt32Lit", "plusInt32#",
+        "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int32plusliteral/Main.hs", "982074c77b78d19385793c8af04516683c78217f93cc160f5781293118366d21", "int32", 32, -1),
+    LiteralCase("SubInt32Literal", "rawSubInt32Lit", "subInt32#",
+        "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int32subliteral/Main.hs", "ada8147932bd4adf2b64466887ce9a7e31f7b746d8e830607fe3a545ffe695ca", "int32", 32, 1),
+    LiteralCase("SubInt32LiteralRev", "rawSubInt32LitR", "subInt32#",
+        "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int32subliteral-rev/Main.hs", "d9b7f5ca4b6e3057068625ffbe1fdd49dd2b9ac8fae6c8f1f03653f11b934d90", "int32", 32, 1, True),
+    LiteralCase("TimesInt32Literal", "rawTimesInt32Lit", "timesInt32#",
+        "tests/e2e/fixtures/native-sized-int-arithmetic-literal/int32timesliteral/Main.hs", "b4bdc49e71710b7d938c573cc21e354e18440bcb5c122baa96cc2f28f39ea83c", "int32", 32, 3),
 )
 
 def _sha(data: bytes) -> str:
@@ -94,22 +104,24 @@ def _fixture(test, case):
     test.assertEqual(source, native_path.read_bytes())
     text = source.decode("utf-8")
     test.assertEqual(text.count("{-# NOINLINE " + case.worker + " #-}"), 1)
-    raw, suffix = ("Int8#", "Int8") if case.width == 8 else ("Int16#", "Int16")
+    raw, suffix = {8: ("Int8#", "Int8"), 16: ("Int16#", "Int16"), 32: ("Int32#", "Int32")}[case.width]
     test.assertIn(f"{case.worker} :: {raw} -> {raw}", text)
     literal = f"{case.literal}#{suffix}"
-    expression = f"{literal} x" if case.literal_first else f"x {literal}"
+    expression = f"{literal} x" if case.literal_first else (f"x ({literal})" if case.literal < 0 else f"x {literal}")
     test.assertIn(f"{case.worker} x = {case.primitive} {expression}", text)
     test.assertIn(f"import GHC.Exts ({raw}, {case.primitive})", text)
-    wrapper = "Int8 (I8#)" if case.width == 8 else "Int16 (I16#)"
+    wrapper = {8: "Int8 (I8#)", 16: "Int16 (I16#)", 32: "Int32 (I32#)"}[case.width]
     test.assertIn(f"import GHC.Int ({wrapper})", text)
-    return path, source, PROBES_8 if case.width == 8 else PROBES_16
+    return path, source, {8: PROBES_8, 16: PROBES_16, 32: PROBES_32}[case.width]
 
 
 def _apply_case(case, value):
     left, right = ((case.literal, int(value)) if case.literal_first else (int(value), case.literal))
     raw = {"plusInt8#": lambda: left + right, "subInt8#": lambda: left - right,
            "timesInt8#": lambda: left * right, "plusInt16#": lambda: left + right,
-           "subInt16#": lambda: left - right, "timesInt16#": lambda: left * right}[case.primitive]()
+           "subInt16#": lambda: left - right, "timesInt16#": lambda: left * right,
+           "plusInt32#": lambda: left + right, "subInt32#": lambda: left - right,
+           "timesInt32#": lambda: left * right}[case.primitive]()
     return _signed(raw, case.width)
 
 
@@ -132,7 +144,8 @@ def _expected_code(case):
     operands = ([op("ldc_long", value=str(case.literal)), op("lload", slot=2)]
                 if case.literal_first else [op("lload", slot=2), op("ldc_long", value=str(case.literal))])
     opcode = {"plusInt8#": "ladd", "subInt8#": "lsub", "timesInt8#": "lmul",
-              "plusInt16#": "ladd", "subInt16#": "lsub", "timesInt16#": "lmul"}[case.primitive]
+              "plusInt16#": "ladd", "subInt16#": "lsub", "timesInt16#": "lmul",
+              "plusInt32#": "ladd", "subInt32#": "lsub", "timesInt32#": "lmul"}[case.primitive]
     return [op("label", name="entry", initialized=[0, 1]), op("aload", slot=1), shared._getfield(),
         op("ldc_int", value=0), op("laload"), op("lstore", slot=2)] + operands + [op(opcode),
         op("ldc_int", value=64-case.width), op("lshl"), op("ldc_int", value=64-case.width), op("lshr"), op("lstore", slot=4),
@@ -364,6 +377,18 @@ class NativeSizedIntArithmeticLiteralPipeline(unittest.TestCase):
     def test_times_int16_literal(self):
         _bound_driver(CASES[7])(self)
 
+    def test_plus_int32_negative_literal(self):
+        _bound_driver(CASES[8])(self)
+
+    def test_sub_int32_literal(self):
+        _bound_driver(CASES[9])(self)
+
+    def test_sub_int32_literal_reverse(self):
+        _bound_driver(CASES[10])(self)
+
+    def test_times_int32_literal(self):
+        _bound_driver(CASES[11])(self)
+
 
 class SizedIntArithmeticLiteralEvidenceChecks(unittest.TestCase):
     """Pure source/oracle controls; integration methods above launch tools."""
@@ -390,6 +415,15 @@ class SizedIntArithmeticLiteralEvidenceChecks(unittest.TestCase):
         self.assertEqual([_apply_case(sub16, x) for x in (-32768, 0, 32767)], [32767, -1, 32766])
         self.assertEqual([_apply_case(reverse16, x) for x in (-32768, 0, 32767)], [-32767, 1, -32766])
         self.assertEqual([_apply_case(times16, x) for x in (-32768, -1, 10923, 32767)], [-32768, -3, -32767, 32765])
+        plus32, sub32, reverse32, times32 = CASES[8:]
+        self.assertEqual([_apply_case(plus32, x) for x in (-2147483648, -1, 0, 2147483647)],
+                         [2147483647, -2, -1, 2147483646])
+        self.assertEqual([_apply_case(sub32, x) for x in (-2147483648, 0, 2147483647)],
+                         [2147483647, -1, 2147483646])
+        self.assertEqual([_apply_case(reverse32, x) for x in (-2147483648, 0, 2147483647)],
+                         [-2147483647, 1, -2147483646])
+        self.assertEqual([_apply_case(times32, x) for x in (-2147483648, -1, 715827883, 2147483647)],
+                         [-2147483648, -3, -2147483647, 2147483645])
 
     def test_exact_plan_shapes_v12_gate_and_literal_order(self):
         for case in CASES:
@@ -398,10 +432,12 @@ class SizedIntArithmeticLiteralEvidenceChecks(unittest.TestCase):
                 self.assertEqual(len(code), 21)
                 self.assertEqual(code[6:9], ([{"op": "ldc_long", "value": str(case.literal)}, {"op": "lload", "slot": 2},
                     {"op": {"plusInt8#": "ladd", "subInt8#": "lsub", "timesInt8#": "lmul",
-                            "plusInt16#": "ladd", "subInt16#": "lsub", "timesInt16#": "lmul"}[case.primitive]}]
+                            "plusInt16#": "ladd", "subInt16#": "lsub", "timesInt16#": "lmul",
+                            "plusInt32#": "ladd", "subInt32#": "lsub", "timesInt32#": "lmul"}[case.primitive]}]
                     if case.literal_first else [{"op": "lload", "slot": 2}, {"op": "ldc_long", "value": str(case.literal)},
                     {"op": {"plusInt8#": "ladd", "subInt8#": "lsub", "timesInt8#": "lmul",
-                            "plusInt16#": "ladd", "subInt16#": "lsub", "timesInt16#": "lmul"}[case.primitive]}]))
+                            "plusInt16#": "ladd", "subInt16#": "lsub", "timesInt16#": "lmul",
+                            "plusInt32#": "ladd", "subInt32#": "lsub", "timesInt32#": "lmul"}[case.primitive]}]))
                 shift = 64 - case.width
                 self.assertEqual(code[9:14], [{"op": "ldc_int", "value": shift}, {"op": "lshl"},
                     {"op": "ldc_int", "value": shift}, {"op": "lshr"}, {"op": "lstore", "slot": 4}])
