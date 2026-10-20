@@ -71,6 +71,8 @@ public final class PlanWordReverseCheck {
   private static final String SLOTS1 = "{\"cat\":2,\"start\":2,\"type\":\"long\"}";
   private static final String SLOTS6 = SLOTS1
       + ",{\"cat\":2,\"start\":6,\"type\":\"long\"}";
+  private static final String SLOTS3 = SLOTS1
+      + ",{\"cat\":2,\"start\":4,\"type\":\"long\"}";
 
   private static final String L0 =
       "{\"initialized\":[0,1],\"name\":\"L0\",\"op\":\"label\"}";
@@ -94,6 +96,20 @@ public final class PlanWordReverseCheck {
   private static final String LAND = "{\"op\":\"land\"}";
   private static final String LUSHR = "{\"op\":\"lushr\"}";
 
+  private static final String V15_TARGET = "{\"class_entry\":\"hs/main/Main.class\","
+      + "\"identity\":{\"entity\":\"binding\",\"module\":\"Main\","
+      + "\"name\":\"wplus\",\"ns\":\"v\",\"unit\":\"main\"},"
+      + "\"method\":{\"name\":\"b1\",\"owner\":\"hs/main/Main\"}}";
+  private static final String V15_OWN_INFO =
+      "{\"op\":\"get_own_info\",\"target\":" + V15_TARGET + "}";
+  private static final String V15_TAIL_BODY = L0 + "," + READ1 + ","
+      + LD2 + ",{\"op\":\"ldc_long\",\"value\":\"2\"},"
+      + "{\"op\":\"ladd\"},{\"op\":\"lstore\",\"slot\":4},"
+      + A1 + "," + GET + "," + LDC0 + ","
+      + "{\"op\":\"lload\",\"slot\":4}," + LASTORE + ","
+      + A1 + ",{\"op\":\"aload\",\"slot\":0}," + V15_OWN_INFO + ","
+      + "{\"op\":\"put_next\"}," + LDC0 + ",{\"op\":\"ireturn\"}";
+
   private static final String BODY = L0 + "," + READ1 + ","
       + LD2 + "," + LREVERSE + "," + ST2 + "," + EXIT;
 
@@ -113,6 +129,26 @@ public final class PlanWordReverseCheck {
 
   private static String admission(String gate) {
     return ADMISSION.replace("native-plan-v1\"", gate + "\"");
+  }
+
+  /** A verified v1.5 carrier lets typed gate refusals reach later guards. */
+  private static Plan.PlanData v15TailCarrier() {
+    Plan.PlanData carrier = PlanDecode.decode(
+        doc(V15_TAIL_BODY, SLOTS3, "native-plan-v1.5"));
+    PlanVerify.verify(carrier);
+    return carrier;
+  }
+
+  private static Plan.PlanData withV15Reverse(Plan.PlanData carrier, String gate) {
+    List<Plan.Op> code = new ArrayList<>(carrier.code());
+    // After L0, READ1, and lload(2), leaving a long for lreverse to consume.
+    code.add(7, new Plan.SimpleOp("lreverse"));
+    Plan.Admission admission = new Plan.Admission(carrier.admission().worker(),
+        carrier.admission().docSha256(), carrier.admission().sourceSha256(), gate);
+    return new Plan.PlanData(carrier.planSchema(), carrier.worker(), carrier.method(),
+        carrier.sourceSha256(), carrier.docSha256(), carrier.profile(),
+        carrier.descriptor(), carrier.reserved(), carrier.slots(), code, admission,
+        carrier.limits());
   }
 
   private static String doc(String code, String slots, String gate) {
@@ -290,22 +326,27 @@ public final class PlanWordReverseCheck {
         doc(BODY, SLOTS1, "native-plan-future"));
 
     // Typed verify independently refuses older gates carrying lreverse
-    // for manually-built plans that bypass decode: the linear WORD
-    // body is gate-neutral apart from lreverse, so the only possible
-    // refusal is the v1.12 guard itself.
+    // for manually-built plans that bypass decode. The v1.5 row uses a
+    // verified terminal-tail carrier because that gate checks its shape
+    // before dataflow; each case must reach the lreverse gate guard.
+    Plan.PlanData v15Carrier = v15TailCarrier();
+    check("v1.5 tail carrier verifies", true);
     for (String oldGate : OLD_GATES) {
       boolean guardRefused = false;
       try {
-        PlanVerify.verify(new Plan.PlanData(
-            typed.planSchema(), typed.worker(),
-            typed.method(), typed.sourceSha256(),
-            typed.docSha256(), typed.profile(),
-            typed.descriptor(), typed.reserved(),
-            typed.slots(), typed.code(),
-            new Plan.Admission(typed.admission().worker(),
-                typed.admission().docSha256(),
-                typed.admission().sourceSha256(), oldGate),
-            typed.limits()));
+        Plan.PlanData oldGatePlan = oldGate.equals("native-plan-v1.5")
+            ? withV15Reverse(v15Carrier, oldGate)
+            : new Plan.PlanData(
+                typed.planSchema(), typed.worker(),
+                typed.method(), typed.sourceSha256(),
+                typed.docSha256(), typed.profile(),
+                typed.descriptor(), typed.reserved(),
+                typed.slots(), typed.code(),
+                new Plan.Admission(typed.admission().worker(),
+                    typed.admission().docSha256(),
+                    typed.admission().sourceSha256(), oldGate),
+                typed.limits());
+        PlanVerify.verify(oldGatePlan);
       } catch (PlanRefused expected) {
         guardRefused = expected.getMessage() != null
             && expected.getMessage().contains("`lreverse`")
@@ -422,15 +463,15 @@ public final class PlanWordReverseCheck {
     InvokeInstruction only = invokes.size() == 1 ? invokes.get(0) : null;
     check("fixed call is invokestatic java/lang/Long.reverse(J)J",
         only != null && only.opcode() == Opcode.INVOKESTATIC
-            && only.owner().equals(ClassDesc.of("java.lang.Long"))
+            && only.owner().asSymbol().equals(ClassDesc.of("java.lang.Long"))
             && only.name().stringValue().equals("reverse")
-            && only.type().descriptorString().equals("(J)J"));
+            && only.typeSymbol().descriptorString().equals("(J)J"));
     check("no caller fields: only the two bank getfields",
         fields.size() == 2 && fields.stream().allMatch(field ->
             field.opcode() == Opcode.GETFIELD
-                && field.owner().equals(ClassDesc.of("ghcjvm.rts.Fiber"))
+                && field.owner().asSymbol().equals(ClassDesc.of("ghcjvm.rts.Fiber"))
                 && field.name().stringValue().equals("w")
-                && field.type().descriptorString().equals("[J")));
+                && field.typeSymbol().descriptorString().equals("[J")));
 
     // Independent bit-scan oracle: full-64 inputs plus high-poisoned
     // 32-bit values. The loop never touches Long.reverse; a separate
@@ -494,13 +535,17 @@ public final class PlanWordReverseCheck {
             && wide.w[0] != (Integer.reverse(0) & 0xFFFFFFFFL));
 
     // 64/65-op boundary: stack-neutral ldc_long/lstore pads carry the
-    // 16-op body to exactly 64 (verifies and still runs) and 65
-    // (refuses on the instruction-count rule).
-    StringBuilder padded = new StringBuilder(BODY);
+    // 16-op body to exactly 64 (verifies and still runs). The 65-op
+    // body inserts lreverse on a zero-valued pad before its store, so
+    // it remains well formed and differs only by the instruction cap.
+    String prefix = L0 + "," + READ1 + "," + LD2 + ","
+        + LREVERSE + "," + ST2;
+    StringBuilder padded = new StringBuilder(prefix);
     for (int n = 0; n < 24; n++) {
       padded.append(",{\"op\":\"ldc_long\",\"value\":\"0\"},"
           + "{\"op\":\"lstore\",\"slot\":6}");
     }
+    padded.append(",").append(EXIT);
     String body64 = padded.toString();
     String doc64 = doc(body64, SLOTS6, Plan.GATE_V112);
     Plan.PlanData plan64 = PlanDecode.decode(doc64);
@@ -515,10 +560,22 @@ public final class PlanWordReverseCheck {
     check("64-op reverse body runs",
         Integer.valueOf(2).equals(edgeRc)
             && edge.w[0] == expectedReverse(0x0123456789ABCDEFL));
-    expectRefusedMsg("65-op reverse body refuses",
-        doc(body64 + ",{\"op\":\"ldc_int\",\"value\":0}",
-            SLOTS6, Plan.GATE_V112),
-        "max_instructions");
+    StringBuilder body65Builder = new StringBuilder(prefix);
+    for (int n = 0; n < 24; n++) {
+      body65Builder.append(",{\"op\":\"ldc_long\",\"value\":\"0\"}");
+      if (n == 0) {
+        body65Builder.append(",").append(LREVERSE);
+      }
+      body65Builder.append(",{\"op\":\"lstore\",\"slot\":6}");
+    }
+    body65Builder.append(",").append(EXIT);
+    String body65 = body65Builder.toString();
+    Plan.PlanData plan65 = PlanDecode.decode(
+        doc(body65, SLOTS6, Plan.GATE_V112));
+    check("65-op reverse body decodes beyond the boundary",
+        plan65.code().size() == 65);
+    expectRefusedMsg("65-op reverse body refuses only on the limit",
+        doc(body65, SLOTS6, Plan.GATE_V112), "instruction count exceeds");
 
     // Replay of a refused plan fails too.
     boolean replayRefused = false;
