@@ -4,7 +4,9 @@
 -- Only the original bitReverse32#/64# are admitted. Narrower widths stay
 -- outside: bitReverse8#/16# live in the narrow lane. The pinned source
 -- shape is the exact primop bitReverse32#/64# applied directly to its
--- formal, Word#/Word64# -> Word#.
+-- formal: Word# -> Word# for the 32-bit lane, Word64# -> Word64# for
+-- the 64-bit lane. Closure result and body result reps are width-specific
+-- too; the width dispatches on the primop name only.
 -- The owned JVM result chooses zero upper bits for the 32-bit lane;
 -- native fixture observers compare only declared low32 bits BEFORE
 -- stdout, not full native words. The 64-bit lane defines the full word.
@@ -130,24 +132,30 @@ projectWordBitReverseWidePlan wanted method docHash sourceHash doc = do
   valueIdentity True (binderIdent top)
   unless (binderReps top == [AstRep "lifted"] && binderExported top /= Nothing)
     (Left "top binder must be lifted with an exported field")
-  (formal, formalReps, body) <- case rhs of
-    AstClosure "reentrant" ccs [] [argument] expression (Just [AstRep "word"]) Nothing
+  (formal, formalReps, closureReps, body) <- case rhs of
+    AstClosure "reentrant" ccs [] [argument] expression (Just result) Nothing
       | elem ccs ["current", "dont-care"] -> do
           valueIdentity False (binderIdent argument)
           unless (binderExported argument == Nothing)
             (Left "formal representation/export differs")
-          Right (binderIdent argument, binderReps argument, expression)
+          Right (binderIdent argument, binderReps argument, result, expression)
     _ -> Left "expected a closed nonprofiling reentrant unary Word closure without dead_end"
   width <- case body of
-    AstOp (PrimOp name) [AstVar ident] [AstRep "word"] Nothing -> do
+    AstOp (PrimOp name) [AstVar ident] bodyReps Nothing -> do
       selected <- originalWidth name
       valueIdentity False ident
       unless (ident == formal) (Left "bit-reverse complete formal differs")
       case selected of
-        Bits32 -> unless (formalReps == [AstRep "word"])
-          (Left "formal representation/export differs")
-        Bits64 -> unless (formalReps == [AstRep "word64"])
-          (Left "formal representation/export differs")
+        Bits32 -> do
+          unless (formalReps == [AstRep "word"])
+            (Left "formal representation/export differs")
+          unless (closureReps == [AstRep "word"] && bodyReps == [AstRep "word"])
+            (Left "result representation differs")
+        Bits64 -> do
+          unless (formalReps == [AstRep "word64"])
+            (Left "formal representation/export differs")
+          unless (closureReps == [AstRep "word64"] && bodyReps == [AstRep "word64"])
+            (Left "result representation differs")
       Right selected
     _ -> Left "body must be one original direct wide bit reversal of its formal"
   let code = [OLabel "entry" [0,1],OALoad 1,OGetField,OLdcInt 0,OLALoad,OLStore 2]

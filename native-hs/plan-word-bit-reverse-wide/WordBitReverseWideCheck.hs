@@ -49,7 +49,9 @@ formal32 = AstBinder formalID [AstRep representation] Nothing
 formal64 = AstBinder formalID [AstRep "word64"] Nothing
 body32, body64 :: AstExpr
 body32 = AstOp (PrimOp operation32) [AstVar formalID] [AstRep representation] Nothing
-body64 = AstOp (PrimOp operation64) [AstVar formalID] [AstRep representation] Nothing
+-- The 64-bit lane rows are all word64: formal, closure result, and body
+-- result. A word body or closure result on bitReverse64# refuses.
+body64 = AstOp (PrimOp operation64) [AstVar formalID] [AstRep "word64"] Nothing
 document32, document64 :: AstDoc
 document32 = AstDoc "2.2-draft" "main" "Main" []
   [AstBindGroup False [AstBind (AstBinder topID32 [AstRep "lifted"] (Just False))
@@ -58,7 +60,7 @@ document32 = AstDoc "2.2-draft" "main" "Main" []
 document64 = AstDoc "2.2-draft" "main" "Main" []
   [AstBindGroup False [AstBind (AstBinder topID64 [AstRep "lifted"] (Just False))
     (AstClosure "reentrant" "dont-care" [] [formal64] body64
-      (Just [AstRep representation]) Nothing)]] [] [] []
+      (Just [AstRep "word64"]) Nothing)]] [] [] []
 project32, project64 :: AstDoc -> Either String Plan
 project32 = projectWordBitReverseWidePlan wanted32 method docHash sourceHash
 project64 = projectWordBitReverseWidePlan wanted64 method docHash sourceHash
@@ -196,6 +198,11 @@ positiveChecks =
       Right plan -> roundTrip plan; Left _ -> False)
   ,("wide64 uppercase hash contract", case projectWordBitReverseWidePlan wanted64 method
       (replicate 64 'A') (replicate 64 'B') document64 of Right plan -> roundTrip plan; Left _ -> False)
+  ,("wide64 full-word64 rows reverse edge bits", accepted64 document64 (\p ->
+      physical p 0x8000000000000000 == Just 1
+        && physical p 1 == Just 0x8000000000000000
+        && physical p 0x0123456789abcdef == Just (reference64 0x0123456789abcdef)
+        && physical p 0xfedcba9876543210 == Just (reference64 0xfedcba9876543210)))
   ,("PINNED: retired 71-op SWAR lowering still exceeds the 64-op cap",
       accepted32 document32 (\p -> length retiredCode == 71
         && validatePlan (p {pCode = retiredCode}) == Left "code exceeds max_instructions"))]
@@ -350,8 +357,10 @@ refusalChecks =
          (mapFormal (\b -> b {binderReps = [AstRep "word"]}) document64)))
      ,("wide32 rejects word64 closure type", isLeft (project32
          (mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep "word64"]}; _ -> error "closure mutation expected AstClosure") document32)))
-     ,("wide64 rejects word64 body rep", isLeft (project64
-         (setBody (AstOp (PrimOp operation64) [AstVar formalID] [AstRep "word64"] Nothing) document64)))]
+     ,("wide64 rejects word body rep", isLeft (project64
+         (setBody (AstOp (PrimOp operation64) [AstVar formalID] [AstRep "word"] Nothing) document64)))
+     ,("wide64 rejects word closure result", isLeft (project64
+         (mapRhs (\case r@AstClosure {} -> r {closureTypeReps = Just [AstRep "word"]}; _ -> error "closure mutation expected AstClosure") document64)))]
 
 -- Complete physical LONG bank/local/operand-stack model, separate from
 -- the source oracle. No Java API or hidden bit-reverse macro is used.
