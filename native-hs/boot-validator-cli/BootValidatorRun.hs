@@ -224,7 +224,7 @@ runValidation input snaps =
 -- | Pure validation reading: exact lines, parsed rows, snapshot paths
 -- restored to caller paths, exact ordered coverage, settled meaning.
 interpretValidation :: CliContract -> [StagedDoc] -> (Int, String, String) -> Either RunRefusal ()
-interpretValidation contract snaps (code, outText, _) =
+interpretValidation _contract snaps (code, outText, _) =
   case exactOutputLines outText of
     Left reason -> Left (RunExecutor reason)
     Right rows -> case parseAll parseResultLine rows of
