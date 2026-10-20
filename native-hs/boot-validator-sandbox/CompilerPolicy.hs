@@ -29,7 +29,7 @@ data StageInputs = StageInputs
   , writableRoots :: ![FilePath]
   , allowedExecs :: ![FilePath]
   , pinnedEnv :: ![(String, String)]
-  } deriving (Eq)
+  } deriving (Eq, Show)
 
 envExecutable :: FilePath
 envExecutable = "/usr/bin/env"
