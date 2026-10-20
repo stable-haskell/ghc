@@ -981,7 +981,7 @@ runBoundPipeline (Just verifier) = \timing -> runPipelineTimedWithVerifier timin
 -- distinct owned staging paths (the compiler additionally rejects
 -- aliases before mutation); a record failure fails the compile stage
 -- and never reaches publication.
-autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> PolicyBind -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
+autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PolicyBind -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
 autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBound got files programJar buildingJar recordFile srcPre = do
   let layout = layoutOf resources
       cp = buildClasspath layout
@@ -2147,7 +2147,7 @@ runStage layout jstgDir sup tool args timeout cpu caps stageName stage bind =
       result <- runStageRequest (SupervisedRequest sup tool args timeout cpu timeout)
       pure (fmap (const Nothing) result)
     Just (Left why) -> pure (Left (stageName ++ " stage environment unavailable: " ++ why))
-    Just (Right env@(toolReads, _)) -> do
+    Just (Right env) -> do
       toolT <- resolveExecTarget tool
       supT <- resolveExecTarget sup
       case (toolT, supT) of
