@@ -107,6 +107,15 @@ public final class Plan {
    */
   public static final String GATE_V110 = "native-plan-v1.10";
 
+  /**
+   * Additive v1.12 wire-dialect tag (reversal seam Goal29): the v1.2
+   * WORD grammar plus the single fixed {@code lreverse} op, popping
+   * one long stack value and pushing one long value via one fixed
+   * {@code java.lang.Long.reverse} call. Older validated readers
+   * refuse v1.12 plans.
+   */
+  public static final String GATE_V112 = "native-plan-v1.12";
+
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
 

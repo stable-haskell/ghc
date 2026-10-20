@@ -38,6 +38,7 @@ module PlanModel
   , planGateV19
   , planGateV110
   , planGateV111
+  , planGateV112
   , limitMaxSlots
   , limitMaxInstructions
   , limitMaxLabels
@@ -112,6 +113,7 @@ data Op
   | OLShl
   | OLShr
   | OLUShr
+  | OLReverse
   | OL2I
   | OIntBitsToFloat
   | OFloatToRawIntBits
@@ -308,6 +310,15 @@ planGateV110 = "native-plan-v1.10"
 planGateV111 :: String
 planGateV111 = "native-plan-v1.11"
 
+-- | Additive v1.12 single-word reversal seam (Goal29): the existing v1.2
+-- WORD vocabulary plus the single fixed @lreverse@ op below, admitted
+-- ONLY under this exact gate. Every older constant and equation stays
+-- byte-identical; older readers refuse v1.12 plans, and the Java adapter
+-- replays only the checked fixed @Long.reverse@ call. No FP, tail, or
+-- frame op is admitted here, and no limit or carrier changes.
+planGateV112 :: String
+planGateV112 = "native-plan-v1.12"
+
 -- | Limit caps: usage above any of these refuses.
 limitMaxSlots :: Int
 limitMaxSlots = 16
@@ -465,6 +476,7 @@ encodeOp OLXor = PObj [("op", PStr "lxor")]
 encodeOp OLShl = PObj [("op", PStr "lshl")]
 encodeOp OLShr = PObj [("op", PStr "lshr")]
 encodeOp OLUShr = PObj [("op", PStr "lushr")]
+encodeOp OLReverse = PObj [("op", PStr "lreverse")]
 encodeOp OL2I = PObj [("op", PStr "l2i")]
 encodeOp OIntBitsToFloat = PObj [("op", PStr "int_bits_to_float")]
 encodeOp OFloatToRawIntBits = PObj [("op", PStr "float_to_raw_int_bits")]
@@ -716,6 +728,7 @@ decodeOpBody "lxor" kvs = noOperands kvs >> Right OLXor
 decodeOpBody "lshl" kvs = noOperands kvs >> Right OLShl
 decodeOpBody "lshr" kvs = noOperands kvs >> Right OLShr
 decodeOpBody "lushr" kvs = noOperands kvs >> Right OLUShr
+decodeOpBody "lreverse" kvs = noOperands kvs >> Right OLReverse
 decodeOpBody "l2i" kvs = noOperands kvs >> Right OL2I
 decodeOpBody "int_bits_to_float" kvs = noOperands kvs >> Right OIntBitsToFloat
 decodeOpBody "float_to_raw_int_bits" kvs = noOperands kvs >> Right OFloatToRawIntBits
@@ -895,6 +908,11 @@ checkGateOp gate op
   -- FP refusal.
   | Just name <- sqrtOpName op, gate /= planGateV110 =
       Left ("unknown op: " ++ name)
+  -- Reversal is refused on every gate except exact v1.12 the same
+  -- way, before any broader family branch below can admit it. No
+  -- other vocabulary claims @lreverse@, so this guard is complete.
+  | Just name <- reverseOpName op, gate /= planGateV112 =
+      Left ("unknown op: " ++ name)
   | otherwise =
       -- v1.7 admits the full v1.6 vocabulary plus multiply, v1.8
       -- adds division, v1.9 adds conversions, and v1.10 adds sqrt;
@@ -959,6 +977,13 @@ f2dOpName _ = Nothing
 sqrtOpName :: Op -> Maybe String
 sqrtOpName ODSqrt = Just "dsqrt"
 sqrtOpName _ = Nothing
+
+-- | Reversal vocabulary: the single fixed word-reversal op, admitted
+-- ONLY under gate v1.12. Kept separate from every other family so all
+-- older branches keep refusing it, exactly like the sqrt precedent.
+reverseOpName :: Op -> Maybe String
+reverseOpName OLReverse = Just "lreverse"
+reverseOpName _ = Nothing
 
 tailOpName :: Op -> Maybe String
 tailOpName (OGetOwnInfo _) = Just "get_own_info"
@@ -1124,10 +1149,10 @@ checkTop p = do
     then Left "reserved is not exactly [receiver 0, fiber 1]"
     else Right ()
   let a = pAdmission p
-  -- v1.7, v1.8, v1.9, v1.10, and v1.11 are admitted below; the
-  -- message text stays byte-identical because four protected checks
-  -- assert it exactly.
-  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15 && aGate a /= planGateV16 && aGate a /= planGateV17 && aGate a /= planGateV18 && aGate a /= planGateV19 && aGate a /= planGateV110 && aGate a /= planGateV111
+  -- v1.7, v1.8, v1.9, v1.10, v1.11, and v1.12 are admitted below;
+  -- the message text stays byte-identical because four protected
+  -- checks assert it exactly.
+  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15 && aGate a /= planGateV16 && aGate a /= planGateV17 && aGate a /= planGateV18 && aGate a /= planGateV19 && aGate a /= planGateV110 && aGate a /= planGateV111 && aGate a /= planGateV112
     then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, native-plan-v1.4, native-plan-v1.5, or native-plan-v1.6"
     else Right ()
   gateVocabulary (aGate a) (pCode p)
@@ -1156,9 +1181,14 @@ checkTop p = do
 -- v1.10 adds the single fixed typed FP sqrt op and otherwise keeps
 -- the v1.9 return-only profile. Reject it explicitly on every
 -- earlier gate the same way.
+-- v1.12 adds the single fixed LONG reversal op on top of the v1.2
+-- WORD vocabulary. Reject it explicitly on every other gate the
+-- same way; decode refuses it everywhere except exact v1.12 before
+-- any early-Right vocabulary branch below can admit it.
 gateVocabulary :: String -> [Op] -> Either String ()
 gateVocabulary gate ops
   | any isFrameOp ops && gate /= planGateV111 = Left "frame op requires gate native-plan-v1.11"
+  | any isReverseOp ops && gate /= planGateV112 = Left "reverse op requires gate native-plan-v1.12"
   | gate == planGateV111 && any isOwnInfoOp ops = Left "tail ops require gate native-plan-v1.5"
   | gate == planGateV111 && any isSqrtOp ops = Left "sqrt op requires gate native-plan-v1.10"
   | gate == planGateV111 && any isF2dOp ops = Left "conversion op requires gate native-plan-v1.9"
@@ -1202,6 +1232,7 @@ gateVocabulary gate ops
   | any isCmpOp ops = Left "comparison op requires gate native-plan-v1.6"
   | gate == planGateV13 = mapM_ admitV13 ops
   | gate == planGateV12 = mapM_ admitV12 ops
+  | gate == planGateV112 = mapM_ admitV112 ops
   | gate == planGateV11 = mapM_ admitV11 ops
   | gate == planGate = mapM_ admitV1 ops
   | otherwise = Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, or native-plan-v1.4"
@@ -1228,6 +1259,9 @@ gateVocabulary gate ops
       Just _ -> True
       Nothing -> False
     isFrameOp op = case frameOpName op of
+      Just _ -> True
+      Nothing -> False
+    isReverseOp op = case reverseOpName op of
       Just _ -> True
       Nothing -> False
     isOwnInfoOp (OGetOwnInfo _) = True
@@ -1264,6 +1298,9 @@ gateVocabulary gate ops
       | isTailOp op =
           Left "tail op requires gate native-plan-v1.5"
       | op == OL2I = Right ()
+      | otherwise = admitV12 op
+    admitV112 op
+      | op == OLReverse = Right ()
       | otherwise = admitV12 op
 
 -- | Slot table: starts at 2, matching cat, disjoint intervals.
@@ -1727,6 +1764,7 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
     step OLShl s = shiftOp s
     step OLShr s = shiftOp s
     step OLUShr s = shiftOp s
+    step OLReverse s = convertOp "lreverse" StkLong StkLong s
     step OL2I s =
       case fStack s of
         (StkLong : rest) -> Right (s {fStack = StkInt : rest})
