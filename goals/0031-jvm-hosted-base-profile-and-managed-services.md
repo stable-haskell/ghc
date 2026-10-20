@@ -425,6 +425,26 @@ genuine adoption and prerequisites; no operator question is
 needed for this routine correction. Only this candidate
 text commits — no freezing and no delivery claim.
 
+Read-only review record (scoped, evidence-backed; narrows
+the descriptor claim above, changes no prerequisite).
+Java Reader: closed top/profile keys, V2.6 profile gate,
+and V2.4 unknown-feature refusal verified in tree — the
+current reader blanket-rejects the hosted profile, which
+is a coherent refusal but not a hosted-aware gate; the
+planned Reader edit (admit `hosted-jdk25-v1` +
+`managed-snapshot-v1`) is the gating item for coherence.
+Haskell validator: closed keys hold, but values are NOT
+gated — any profile_id/source_profile string passes
+structurally — so the fail-closed claim covers `requires`
+and the Java side only; a Haskell-side hosted value gate
+is OWED, not established. `parseBootIndex` is
+non-enforcing (never reads profile_id/source_profile/
+requires/expectedProfile): the hosted target
+profile/feature preflight must precede that parser, which
+currently admits any hosted bootlib index. I-A/I-B/I-C
+yielded unwired drafts as scoped; shared wiring stays
+Muse-owned and lands only after this review.
+
 ## S0 preparation plan/scope revision (Muse integrator, 2026-10-20; SOURCE PREP ONLY, UNRUN, no push)
 
 Existing Goal31 criteria are unchanged. This revision records
