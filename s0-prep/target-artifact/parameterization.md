@@ -39,7 +39,7 @@ New derivation arguments only (existing six inputs keep their meaning;
 
 | Argument | Meaning |
 |---|---|
-| `targetProfile` | Hosted profile id, e.g. candidate `hosted-jdk25-v1`. Never `stable-ghc-9.14`. Recorded in the manifest as `profile_id`, distinct from `source_profile`. |
+| `targetProfile` | Hosted profile id, e.g. candidate `hosted-jdk25-v1`. Never `stable-ghc-9.14`. Recorded in the manifest as the NEW key `profile_id`, alongside the EXISTING baseline key `ghc_source_profile` (kept verbatim, never renamed to or conflated with the JSTG-doc key `source_profile`, which lives in a different seam). |
 | `targetRequires` | Closed required feature list, e.g. `["managed-snapshot-v1"]`, travelling through the existing `requires` channel old consumers refuse as unknown. |
 | `overlayHash` | Bind of the overlaid target sources/configuration (sha256 hex). Empty means unmodified native rebuild; non-empty names the scoped ADR 0015 exception. |
 | `extraCPP` | Overlay `-D` flags only (e.g. target-only module switches). The XU-3 base flag list is retained verbatim, never edited. |
@@ -73,19 +73,33 @@ compile (relative `src/...` SrcLoc literals), count gate, empty
 ## 4. Matching `ghc-pkg` registration (never fabricated)
 
 - The registrar is the oracle's own `ghc-pkg`
-  (`${oracle}/bin/ghc-pkg`); no other `ghc-pkg`, no hand-written
-  `.conf` ABI fields.
-- Flow: copy the oracle's installed `*.conf` files for the rebuilt
-  units into the private TARGET DB (section 5) with `import-dirs`
-  rewritten to the retained target paths, then `ghc-pkg recache`
-  followed by `ghc-pkg register` of the rebuilt unit confs produced
-  by the actual build. ABI hashes are read back via `ghc-pkg field
-  <unit> abi` / `ghc-pkg dump` and recorded; a hash is never
-  invented, nulled, or copied from the native unit onto a rebuilt
-  one — a rebuilt unit whose ABI differs gets its computed hash.
-- Refusal: mixed-profile imports (a target unit importing a native
-  DB unit id, or vice versa) fail at wiring time by keeping the two
-  DB stacks disjoint (section 6), not by hash comparison.
+  (`${oracle}/bin/ghc-pkg`); no other `ghc-pkg`.
+- `ghc-pkg` stores a SUPPLIED hash; it never generates one.
+  The producer side — running the equivalent of `ghc
+  --abi-hash` over the rebuilt unit (or Cabal's hash
+  computation) and emitting the `<unit>.conf` carrying that
+  hash — is OWED by the target builder and is not claimed
+  here. A copied oracle conf with rewritten `import-dirs`
+  is NOT a fresh fully-bound target closure: each target
+  `<unit>.conf` is generated from the target build with
+  resolved target unit/interface/library/include/
+  dependency paths bound per target, never inherited host
+  paths.
+- Flow: generate target confs from the target build, then
+  `ghc-pkg recache` followed by `ghc-pkg register` naming
+  the TARGET_PKG_DB as the ONLY package database. Host
+  global and user DBs are explicitly excluded from the
+  stack (no `--global` selection, no `--user` registration,
+  no host DB writes; exact exclusion flags are bound at
+  implementation against the pinned ghc-pkg, not invented
+  here). ABI hashes are read back via `ghc-pkg field <unit>
+  abi` / `ghc-pkg dump` and recorded — a read-back of what
+  the producer supplied, never an invention, null, or a
+  native-unit hash copied onto a rebuilt one.
+- Refusal: mixed-profile imports (a target unit importing a
+  native DB unit id, or vice versa) fail at wiring time by
+  keeping the two DB stacks disjoint (section 6), not by
+  hash comparison.
 
 ## 5. Private TARGET package DB layout
 
@@ -106,21 +120,30 @@ to registration.
 
 - The whole validated target-program unit closure is allowlisted
   from the program record: the bootlib-style index lists every
-  target JSTG document with its sha256 plus a profile block carrying
-  `profile_id` (hosted value), `source_profile` (`stable-ghc-9.14`),
-  `jstg_abi`, and `requires` (`managed-snapshot-v1`).
-- Index shape follows the existing schema-1 convention
-  (`scripts/demo_bootlib_index.py`: `schema`, `profile` with
-  `ghc_version`/`ghc_src`/`frontend`/`frontend_sha256`/`jstg_abi`,
-  `docs` with `path`+`sha256`), extended only by the two profile
-  fields above — no synthetic origin-declaring unit, no retagging
-  of cached native JSTG as hosted.
+  target JSTG document with its sha256 plus a profile block. Three
+  seams, three key vocabularies, never conflated: the INDEX profile
+  block is the existing schema-1 keys (`ghc_version`, `ghc_src`,
+  `frontend`, `frontend_sha256`, `jstg_abi`) extended only by the
+  NEW keys `profile_id` (hosted value) and `requires` (closed
+  vocabulary, uniqueness enforced at generation — sorted unique
+  set, no duplicates, no unknowns); the ARTEFACT manifest keeps
+  the existing baseline key `ghc_source_profile` (verbatim, plus
+  new `profile_id`/`target_requires`/`overlay_hash` per the
+  fixture); per-DOC JSTG profile blocks keep their own seam's
+  keys (`source_profile`, ABI, features) where the schema
+  requires them.
+- No synthetic origin-declaring unit, no retagging of cached
+  native JSTG as hosted. Index doc rows are named by the
+  registered unit/interface association and must resolve
+  against the target DB registration — a row naming an
+  unregistered unit fails the fixture.
 - Enforcement note (obligation, not claim): the current
-  `parseBootIndex` pins `ghc_version 9.14` / `jstg-2.2-draft` and
-  knows no `profile_id`; the hosted gate must preflight
-  `profile_id`/`requires` before that parser admits anything. The
-  retention fixture (retention-fixture-spec.md) checks the fields
-  exist with exact values; admission wiring stays Muse-owned.
+  `parseBootIndex` pins `ghc_version 9.14` / `jstg-2.2-draft`
+  and knows no `profile_id`/`requires`; the hosted gate must
+  preflight `profile_id`/`requires` before that parser admits
+  anything. The retention fixture (retention-fixture-spec.md)
+  checks the fields exist with exact values; admission wiring
+  stays Muse-owned.
 
 ## 7. Hosted outputs separate from the native oracle DB
 
