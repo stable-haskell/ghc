@@ -140,10 +140,10 @@ main = do
     expectCode "producer record duplicate roots refuses" MalformedResource (parseFrontendProducerSeeds "producer"
       ("frontend " ++ hashA ++ "\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name\n"))
     expectCode "producer record 65 roots refuse" MalformedResource (parseFrontendProducerSeeds "producer"
-      (unlines (("frontend " ++ hashA) : ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- [1..65]])))
+      (unlines (("frontend " ++ hashA) : ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- ([1..65] :: [Int])])))
     check "producer record 64 roots pass" (parseFrontendProducerSeeds "producer"
-      (unlines (("frontend " ++ hashA) : ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- [1..64]]))
-      == Right (FrontendProducerSeeds hashA ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- [1..64]]))
+      (unlines (("frontend " ++ hashA) : ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- ([1..64] :: [Int])]))
+      == Right (FrontendProducerSeeds hashA ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- ([1..64] :: [Int])]))
     writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashB ++ "\n" ++ unlines storeRoots)
     expectCode "stale producer record refuses" MalformedResource =<< discoverInstalledResourcesAt input
     writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashA ++ "\n" ++ unlines storeRoots)

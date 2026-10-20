@@ -503,18 +503,51 @@ prepare-demo-tools: ## Record the declared frontend tool PATH (NIX_CC) into the 
 	CLANG_LINE=$$("$$NIX_CC/bin/clang" --version 2>&1 | head -1); \
 	echo "$$NIX_CC/bin" > "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"; \
 	echo "prepare-demo-tools: NIX_CC=$$NIX_CC ($$CLANG_LINE)"
+PROD_FRONTEND_BIN ?= $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend
+PROD_FRONTEND_ROOT ?=
+PROD_ORACLE_ROOT ?=
 .PHONY: prepare-demo-producer-seeds
-prepare-demo-producer-seeds: frontend ## Emit the SHA-bound frontend producer seed record into the demo snapshot inputs (offline derivation from the Nix-built frontend and accepted hash-bound oracle provenance; refuses on missing/invalid/stale inputs).
-	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo-producer-seeds: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend (explicit setup when missing: make frontend)" >&2; exit 2; fi
+prepare-demo-producer-seeds: ## Emit the SHA-bound frontend producer seed record into the demo snapshot inputs (offline; from the EXISTING bound producer, never a rebuild: refuses when the frontend binary, snapshot, or accepted oracle provenance is missing).
+	@if [ ! -x "$(PROD_FRONTEND_BIN)" ]; then echo "prepare-demo-producer-seeds: missing frontend binary $(PROD_FRONTEND_BIN) (explicit setup when missing: make frontend)" >&2; exit 2; fi
 	@if [ ! -f "artifacts/native-ghc/manifest.json" ]; then echo "prepare-demo-producer-seeds: missing accepted oracle provenance artifacts/native-ghc/manifest.json" >&2; exit 2; fi
 	@if [ ! -d "$(BUILD_ROOT)/demo-bootlib" ]; then echo "prepare-demo-producer-seeds: no snapshot; run make prepare-demo-stage first" >&2; exit 2; fi
-	@if [ ! -L "$(BUILD_ROOT)/frontend" ]; then echo "prepare-demo-producer-seeds: $(BUILD_ROOT)/frontend is not a Nix store symlink (rebuild with make frontend)" >&2; exit 2; fi
-	@set -eu; \
+	@set -eu; set -f; \
+	FE_BIN="$(PROD_FRONTEND_BIN)"; \
+	FE_SHA=$$(shasum -a 256 "$$FE_BIN" | cut -d' ' -f1); \
+	ORACLE="$(PROD_ORACLE_ROOT)"; \
+	if [ -z "$$ORACLE" ]; then ORACLE=$$($(PYTHON) -c 'import json; print(json.load(open("artifacts/native-ghc/manifest.json"))["nix_output_path"])'); fi; \
+	case "$$ORACLE" in /nix/store/?*) ;; *) echo "prepare-demo-producer-seeds: oracle is not a store path: $$ORACLE" >&2; exit 2;; esac; \
+	case "$$ORACLE" in /nix/store/*/*) echo "prepare-demo-producer-seeds: oracle is not a top-level root: $$ORACLE" >&2; exit 2;; esac; \
+	if [ ! -d "$$ORACLE" ]; then echo "prepare-demo-producer-seeds: oracle root is missing: $$ORACLE" >&2; exit 2; fi; \
+	FE_ROOT="$(PROD_FRONTEND_ROOT)"; \
+	if [ -z "$$FE_ROOT" ]; then \
+	  if [ -L "$(BUILD_ROOT)/frontend" ]; then FE_ROOT=$$(readlink "$(BUILD_ROOT)/frontend"); \
+	  else echo "prepare-demo-producer-seeds: $(BUILD_ROOT)/frontend is not a Nix store symlink; pass PROD_FRONTEND_ROOT=<store root>, or migrate a standalone frontend with migrate-830-producer-seeds" >&2; exit 2; fi; \
+	fi; \
+	case "$$FE_ROOT" in /nix/store/?*) ;; *) echo "prepare-demo-producer-seeds: frontend root is not a store path: $$FE_ROOT" >&2; exit 2;; esac; \
+	case "$$FE_ROOT" in /nix/store/*/*) echo "prepare-demo-producer-seeds: frontend root is not a top-level root: $$FE_ROOT" >&2; exit 2;; esac; \
+	PROD_ROOTS=$$(printf '%s\n' "$$FE_ROOT" "$$ORACLE" | LC_ALL=C sort -u | tr '\n' ' '); \
 	"$(PYTHON)" scripts/emit_frontend_producer_seeds.py \
-	  --frontend-bin "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" \
-	  --frontend-out "$$(readlink "$(BUILD_ROOT)/frontend")" \
-	  --manifest artifacts/native-ghc/manifest.json \
-	  --out "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt"
+	  --frontend "$$FE_BIN" --frontend-sha "$$FE_SHA" --roots $$PROD_ROOTS \
+	  --out "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt"; \
+	"$(PYTHON)" scripts/emit_frontend_producer_seeds.py --validate "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt"; \
+	echo "prepare-demo-producer-seeds: wrote $(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt"
+.PHONY: migrate-830-producer-seeds
+migrate-830-producer-seeds: ## Emit a producer seed record for a retained standalone (non-Nix) frontend from explicit accepted receipt paths (no defaults, no guessing): FRONTEND830=<binary> ORACLE830=<store root> OUT830=<record>. Records the actual oracle seed only.
+	@if [ -z "$(FRONTEND830)" ]; then echo "migrate-830-producer-seeds: FRONTEND830=<retained standalone frontend binary> is required" >&2; exit 2; fi
+	@if [ -z "$(ORACLE830)" ]; then echo "migrate-830-producer-seeds: ORACLE830=<accepted oracle store root> is required (Root supplies it from the accepted build receipts)" >&2; exit 2; fi
+	@if [ -z "$(OUT830)" ]; then echo "migrate-830-producer-seeds: OUT830=<record path to write> is required" >&2; exit 2; fi
+	@set -eu; set -f; \
+	if [ ! -f "$(FRONTEND830)" ]; then echo "migrate-830-producer-seeds: frontend binary is missing: $(FRONTEND830)" >&2; exit 2; fi; \
+	case "$(ORACLE830)" in /nix/store/?*) ;; *) echo "migrate-830-producer-seeds: oracle is not a store path: $(ORACLE830)" >&2; exit 2;; esac; \
+	case "$(ORACLE830)" in /nix/store/*/*) echo "migrate-830-producer-seeds: oracle is not a top-level root: $(ORACLE830)" >&2; exit 2;; esac; \
+	if [ ! -d "$(ORACLE830)" ]; then echo "migrate-830-producer-seeds: oracle root is missing: $(ORACLE830)" >&2; exit 2; fi; \
+	FE_SHA=$$(shasum -a 256 "$(FRONTEND830)" | cut -d' ' -f1); \
+	"$(PYTHON)" scripts/emit_frontend_producer_seeds.py \
+	  --frontend "$(FRONTEND830)" --frontend-sha "$$FE_SHA" --roots "$(ORACLE830)" \
+	  --out "$(OUT830)"; \
+	"$(PYTHON)" scripts/emit_frontend_producer_seeds.py --validate "$(OUT830)"; \
+	echo "migrate-830-producer-seeds: wrote $(OUT830) (actual oracle seed only, no Nix frontend output)"
 prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuild; caller records reuse bindings)
 	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend (explicit setup when missing: make frontend)" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-demo: missing jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
@@ -3140,6 +3173,7 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	if [ ! -f "$$L/frontend-tools-path.txt" ]; then echo "install-tool-runtime-roots: no frontend-tools record ($$P is not a validated install)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/sha256sum-path.txt" ]; then echo "install-tool-runtime-roots: no sha256sum record ($$P is not a validated install)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/frontend-producer-seeds.txt" ]; then echo "install-tool-runtime-roots: no frontend-producer-seeds record ($$P is not a validated install; run make prepare-demo-producer-seeds before install-demo)" >&2; exit 2; fi; \
+	if ! "$(PYTHON)" scripts/emit_frontend_producer_seeds.py --validate "$$L/frontend-producer-seeds.txt"; then echo "install-tool-runtime-roots: frontend producer record fails strict v1 validation; query not run, old records preserved" >&2; exit 2; fi; \
 	if [ -z "$${TOOL_RUNTIME_NIX:-}" ]; then \
 	  NIX_RAW=$$(command -v nix 2>/dev/null || true); \
 	  if [ -z "$$NIX_RAW" ]; then echo "install-tool-runtime-roots: nix is not on PATH (dev shell must provide pkgs.nix)" >&2; exit 2; fi; \
@@ -3171,6 +3205,7 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	  if [ "$$count" -eq 0 ]; then echo "install-tool-runtime-roots: no executables in frontend tools dir: $$d" >&2; exit 2; fi; \
 	done; \
 	unset IFS; \
+	set -f; \
 	nseeds=$$(printf '%s\n' $$SEED_EXECS | wc -l); \
 	if [ "$$nseeds" -gt 1024 ]; then echo "install-tool-runtime-roots: too many seed tools: $$nseeds" >&2; exit 2; fi; \
 	CR=$$(printf '\r'); \
@@ -3186,20 +3221,10 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	if [ "$$nseedroots" -eq 0 ] || [ "$$nseedroots" -gt 1024 ]; then echo "install-tool-runtime-roots: seed root count out of bounds: $$nseedroots" >&2; exit 2; fi; \
 	FE_EXE="$$P/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend"; \
 	if [ ! -x "$$FE_EXE" ]; then echo "install-tool-runtime-roots: installed frontend is not executable: $$FE_EXE" >&2; exit 2; fi; \
-	PROD_LINE1=$$(sed -n '1p' "$$L/frontend-producer-seeds.txt"); \
-	case "$$PROD_LINE1" in "frontend "*) ;; *) echo "install-tool-runtime-roots: frontend producer record has no frontend SHA line" >&2; exit 2;; esac; \
-	PROD_SHA=$$(printf '%s' "$$PROD_LINE1" | sed 's/^frontend //'); \
-	case "$$PROD_SHA" in *[!0-9a-f]*|"") echo "install-tool-runtime-roots: frontend producer record SHA is not lowercase hex" >&2; exit 2;; esac; \
-	if [ "$$(printf '%s' "$$PROD_SHA" | wc -c | tr -d ' ')" -ne 64 ]; then echo "install-tool-runtime-roots: frontend producer record SHA is not 64 digits" >&2; exit 2; fi; \
+	PROD_SHA=$$(sed -n '1p' "$$L/frontend-producer-seeds.txt" | sed 's/^frontend //'); \
 	FE_SHA=$$("$$SHA_BIN" "$$FE_EXE" | cut -d' ' -f1); \
-	if [ "$$FE_SHA" != "$$PROD_SHA" ]; then echo "install-tool-runtime-roots: frontend producer record is stale (installed frontend mismatch)" >&2; exit 2; fi; \
-	PROD_NLINES=$$(wc -l < "$$L/frontend-producer-seeds.txt" | tr -d ' '); \
-	if [ "$$PROD_NLINES" -lt 2 ] || [ "$$PROD_NLINES" -gt 65 ]; then echo "install-tool-runtime-roots: frontend producer record line count out of bounds: $$PROD_NLINES" >&2; exit 2; fi; \
+	if [ "$$FE_SHA" != "$$PROD_SHA" ]; then echo "install-tool-runtime-roots: frontend producer record is stale (installed frontend mismatch); query not run, old records preserved" >&2; exit 2; fi; \
 	PROD_SEEDS=$$(sed -n '2,$$p' "$$L/frontend-producer-seeds.txt"); \
-	for r in $$PROD_SEEDS; do \
-	  case "$$r" in /nix/store/?*) ;; *) echo "install-tool-runtime-roots: producer seed is not a store path: $$r" >&2; exit 2;; esac; \
-	  case "$$r" in /nix/store/*/*) echo "install-tool-runtime-roots: producer seed is not a top-level root: $$r" >&2; exit 2;; esac; \
-	done; \
 	SEED_ROOTS="$$SEED_ROOTS $$PROD_SEEDS"; \
 	SEED_ROOTS=$$(printf '%s\n' $$SEED_ROOTS | LC_ALL=C sort -u | tr '\n' ' '); \
 	set -- $$SEED_ROOTS; nseedroots=$$#; \

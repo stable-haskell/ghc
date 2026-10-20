@@ -69,6 +69,7 @@ layout = InstalledLayout
   , frontendToolsRecord = "/bound/tools-record"
   , toolRuntimeRootsRecord = "/bound/tool-runtime-read-roots.txt"
   , toolRuntimeSeedsRecord = "/bound/tool-runtime-read-seeds.txt"
+  , frontendProducerSeedsRecord = "/bound/frontend-producer-seeds.txt"
   }
 
 pipeline :: JarRequest -> PipelineRequest

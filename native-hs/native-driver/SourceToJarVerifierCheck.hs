@@ -53,6 +53,7 @@ layout = InstalledLayout
   , frontendToolsRecord = "/owned/home/frontend-tools.txt"
   , toolRuntimeRootsRecord = "/owned/home/tool-runtime-read-roots.txt"
   , toolRuntimeSeedsRecord = "/owned/home/tool-runtime-read-seeds.txt"
+  , frontendProducerSeedsRecord = "/owned/home/frontend-producer-seeds.txt"
   }
 
 requestA, requestB :: DigestRequest

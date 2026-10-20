@@ -33,6 +33,7 @@ sampleLayout =
     "/home/rts" "/home/native" "/home/lic" "/home/schema"
     "/home/boot.index" "/home/jdk.txt" "/home/tools.txt"
     "/home/roots.txt" "/home/seeds.txt"
+    "/home/producer-seeds.txt"
 
 sampleDiscovery :: DiscoveredResources
 sampleDiscovery =
@@ -45,6 +46,7 @@ sampleDiscovery =
     , DigestRequest "compiler.jar snapshot" "/home/c.jar" Nothing
     ]
     ["carrier obligation: production validation elsewhere"]
+    []
     []
     []
 

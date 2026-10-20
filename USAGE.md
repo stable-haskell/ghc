@@ -165,31 +165,49 @@ pragma, where the refusal names the module.
 The Nix-built frontend bakes the oracle store path into the binary, so
 the stage sandbox must be allowed to read the oracle tree even though
 the install only copies the frontend. `make prepare-demo-producer-seeds`
-emits `demo-bootlib/frontend-producer-seeds.txt` (offline; refuses on
-missing/invalid/stale provenance): line 1 is
-`frontend <64 lowercase hex>` naming the built frontend binary, and the
-remaining 1..64 lines are top-level `/nix/store/` roots (currently the
-Nix-built frontend output root plus the oracle root from the accepted
-hash-bound `artifacts/native-ghc/manifest.json`). `install-demo` carries
-the record into `$prefix/libexec/ghc-jvm/`; `install-tool-runtime-roots`
-refuses a missing record, re-hashes the installed frontend against the
-bound SHA (stale refuses), and appends the roots to the read-only
-offline `nix path-info --recursive` query before publishing. Discovery
-binds the record (SHA must equal the accepted index frontend hash) and
-requires its seeds in the recorded query seeds and closure roots; the
-stage grant then covers the oracle tree through the expanded closure
-with no new executable, write, PATH, or network grant.
+emits `demo-bootlib/frontend-producer-seeds.txt` from the EXISTING bound
+producer (never a rebuild; refuses when the frontend binary, the
+snapshot, or the accepted oracle provenance is missing): line 1 is
+`frontend <64 lowercase hex>` (the emitter hashes the actual
+`--frontend` file bytes and refuses on mismatch), and the remaining
+1..64 lines are top-level `/nix/store/` roots (the Nix-built frontend
+output root plus the oracle root from the accepted hash-bound
+`artifacts/native-ghc/manifest.json`, the same source the frontend Nix
+build bakes into `Paths.hs`). Overrides for existing producers:
+`PROD_FRONTEND_BIN=`, `PROD_FRONTEND_ROOT=`, `PROD_ORACLE_ROOT=`.
+A retained standalone (non-Nix) frontend is migrated explicitly with
+`make migrate-830-producer-seeds
+FRONTEND830=<binary> ORACLE830=<store root> OUT830=<record>`
+(no defaults: every path is supplied, the actual oracle seed is the
+only root recorded, and values come from Root-held accepted receipts).
+`install-demo` carries the record into `$prefix/libexec/ghc-jvm/`;
+`install-tool-runtime-roots` validates it with the helper's
+`--validate` mode (strict v1, exactly the native parser bounds) BEFORE
+the closure query, re-hashes the installed frontend against the bound
+SHA (stale refuses), and only then appends the roots to the read-only
+offline `nix path-info --recursive` query. A missing, invalid, stale,
+NUL-carrying, blank, duplicate, or whitespace-split record refuses with
+the query never invoked and old records preserved. Pathname expansion
+is disabled after the intentional frontend-tools enumeration, so a
+valid `?` root reaches the query as exact argv. Discovery binds the
+record (SHA must equal the accepted index frontend hash) and requires
+its seeds in the recorded query seeds and closure roots; the stage
+grant then covers the oracle tree through the expanded closure with no
+new executable, write, PATH, or network grant.
 
 ```sh
 make frontend prepare-demo-stage prepare-demo-producer-seeds
+python3 tests/e2e/test_frontend_producer_make_mock.py
 ```
 
-The offline emitter (`scripts/emit_frontend_producer_seeds.py`,
-`--frontend PATH --frontend-sha 64HEX --roots R1 [R2 ...] --out PATH`)
-and its pure grammar mirror (`native-hs/frontend-producer/`,
+The offline emitter and its pure grammar mirror
+(`native-hs/frontend-producer/`,
 `tests/e2e/test_frontend_producer_record.py`) pin the same v1 bounds;
 `make native-frontend-producer-check` runs the helper checks (Haskell
-build/run owned by Root).
+build/run owned by Root). The mock-Make suite above exercises the real
+recipes (prepare emit, validation gate, exact query argv with a `?`
+root, refusal-before-query, stale refusal, old-record preservation)
+with a logging query stub instead of the Nix daemon.
 
 ## Goal 0005 tooling
 

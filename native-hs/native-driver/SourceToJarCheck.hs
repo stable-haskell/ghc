@@ -152,6 +152,7 @@ testLayout =
     , frontendToolsRecord = "/home/tools"
     , toolRuntimeRootsRecord = "/home/roots.txt"
     , toolRuntimeSeedsRecord = "/home/seeds.txt"
+    , frontendProducerSeedsRecord = "/home/producer-seeds.txt"
     }
 
 -- | Fixed probe documents: boot first in index order, then fresh.
