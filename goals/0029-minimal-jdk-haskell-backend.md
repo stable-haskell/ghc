@@ -6285,3 +6285,20 @@ Installer2 stays UNRUN until this correction passes. Full207 /
 Hello stay UNRUN; real offline nix query (setup-only explicit
 canonical path) stays queued after checks PASS. Negative E2E
 `17978` and its target stay intact. No push.
+
+## Div literal -Wall blockers fixed in author trees (Muse integrator, 2026-10-20; SOURCE ONLY, UNRUN, no push)
+
+Two retained authors, continued via workflow in their own isolated
+WTs (uncommitted, nothing intaken — compiler-closure integration
+still waits for Root's complete review): Float-div
+(`/private/tmp/jvm-ghc-v112-java-check-fixes-20261020`,
+`5b754f4d0`) and Double-div
+(`/private/tmp/jvm-ghc-native-clz64-e2e-20261020`, `5d1dba16f`).
+Each applied exactly the two SDK-reviewer blockers in their
+`*RouteCheck.hs` (verified `git diff` in both trees, 1 file each,
+`diff --check` clean): dropped unused
+`import Control.Monad (unless)`; validation-only
+`(Right ast, …)` → `(Right _, …)` with the used `route` binding
+untouched. Oracles/normalizers/expectations unchanged. No shared
+edits, no heavy, no duplicates. Next: Root forwards the reviewer's
+complete semantic/oracle verdict, then intake/integration.
