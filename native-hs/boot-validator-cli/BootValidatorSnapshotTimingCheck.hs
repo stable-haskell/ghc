@@ -10,6 +10,7 @@ import Data.Word (Word64)
 import PipelineTiming
   ( Phase (..)
   , TimingEvent (..)
+  , TimingExit (Returned)
   , noTiming
   , timingWithClock
   )
@@ -23,6 +24,7 @@ import System.Directory
 import System.Exit (exitFailure)
 import System.FilePath ((</>), takeFileName)
 import System.IO (hClose, openTempFile)
+import System.Posix.Files (setFileMode)
 import BootValidatorSnapshot
   ( SnapshotRefusal (..)
   , readBounded
@@ -46,6 +48,7 @@ timedPhaseOrder = withTempDir $ \root -> do
       stage = root </> "stage"
   writeFile source "{\"document\":1}\n"
   createDirectory stage
+  setFileMode stage 0o700
   tick <- newIORef (0 :: Word64)
   events <- newIORef ([] :: [TimingEvent])
   let clock = do
@@ -77,14 +80,22 @@ defaultEntryMatchesNoTiming = withTempDir $ \root -> do
   writeFile source "unchanged bytes with a stable payload"
   createDirectory stageDefault
   createDirectory stageExplicit
+  setFileMode stageDefault 0o700
+  setFileMode stageExplicit 0o700
   defaultResult <- snapshotDocuments stageDefault [(source, digestA)]
   explicitResult <- snapshotDocumentsTimed noTiming stageExplicit [(source, digestA)]
   defaultBytes <- readResult defaultResult
   explicitBytes <- readResult explicitResult
+  sourceBytes <- readBounded source
   check "legacy snapshot entry remains the noTiming behavior"
-    (summary defaultResult == summary explicitResult
+    (successfulResult defaultResult && successfulResult explicitResult
+      && defaultBytes == sourceBytes && explicitBytes == sourceBytes
+      && summary defaultResult == summary explicitResult
       && defaultBytes == explicitBytes)
   where
+    successfulResult result = case result of
+      Right [(_, _, expected)] -> expected == digestA
+      _ -> False
     readResult result = case result of
       Right [(_, snap, _)] -> readBounded snap
       _ -> pure (Left "snapshot result shape/refusal")
@@ -102,6 +113,7 @@ timedPartialFailureCleans = withTempDir $ \root -> do
       stage = root </> "stage"
   writeFile source "first document"
   createDirectory stage
+  setFileMode stage 0o700
   tick <- newIORef (0 :: Word64)
   events <- newIORef ([] :: [TimingEvent])
   let clock = do
@@ -150,4 +162,5 @@ withTempDir action = do
       hClose handle
       removeFile path
       createDirectory path
+      setFileMode path 0o700
       pure path
