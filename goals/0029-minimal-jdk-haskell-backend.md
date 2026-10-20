@@ -6119,3 +6119,39 @@ change is genuinely current test scope, not an R GO
 replay. P/Q/D/R 960 stays reserved; plus the new 240
 is 1200 aggregate if prepared; no old time credit;
 Root guard physical-cohort precheck before GO.
+
+## Tool-runtime read-roots product slice intaken (SOURCE ONLY, no qualification claim)
+
+Blocker: fresh-install Hello failed at BootJava predigest —
+sandboxed sha256sum dyld-refused
+`/nix/store/xm36788bm9i0s7fd2x24ny6r215mf59p-gmp-with-cxx-6.3.0/lib/libgmp.10.dylib`
+(Root98650). Missing transitive Nix closure is a sandbox
+scoping defect, not a loader bug.
+
+Decision: install-bound finite closure record, not blanket
+`/nix/store`/PATH/exec/network changes. `install-tool-runtime-roots`
+(pinned `nix path-info --recursive`, read-only offline,
+declared seeds only) writes
+`tool-runtime-read-roots.txt` + `tool-runtime-read-seeds.txt`;
+discovery requires/validates/existence-checks/digest-binds
+both and appends ONLY roots to the read-only tool set.
+Bounds 1MiB/4096 lines/512B, store charset, fail-closed.
+Old prefixes without the records refuse — fresh install
+must generate them. No unqualified-profile activation;
+expected-pin auth stays UNMET.
+
+Commits (branch `agent/muse/0028-standalone-adopt-probe-20261019`,
+no push): `b60c15bee` slice (InstalledResources +78,
+StagePolicyIO +9, Makefile +41, UNRUN), `25065d4bd`
+intake: `ToolRuntimeRootsCheck.hs` (10 checks, GHC UNRUN),
+`test_tool_runtime_roots_format.py` (9/9 stdlib PASS in-tree),
+`tool-runtime-roots-check` Make target (dry-run only).
+Roster: Root6820 capture7 ACTIVE; Root98650 Hello CLOSED;
+Muse sole integrator. No heavy/GHC/Java by Muse.
+
+Open (Root-owned qualification): frontendExe transitive
+closure via seeded-closure overlap; supervisor store-dylib-free
+status; seed recipes for sha256sum/java verified source-only.
+Next runnable: Root strict builds + pinned hasher/denial probes,
+then fresh Hello on a prefix with generated records:
+`make tool-runtime-roots-check` (format) then install/Hello scope.
