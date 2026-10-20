@@ -9,10 +9,10 @@
 -- * 'nativeProfile': the current native-compatible default. Its profile
 --   renderer output must stay byte-identical to the existing 'profileJ'
 --   document in "GhcJvm.Frontend.Export" (same five keys, same values);
---   its requires list preserves native @ffi@.
+--   its empty feature minimum preserves exactly the caller-computed features.
 -- * 'hostedJdk25v1': the PROPOSAL-ONLY hosted candidate
 --   (@hosted-jdk25-v1@ over source profile @stable-ghc-9.14@,
---   @jvm64@\/word 64, requiring @ffi@ plus @managed-snapshot-v1@).
+--   @jvm64@\/word 64, adding @managed-snapshot-v1@ to computed features).
 --   The candidate name is not an adopted profile.
 --
 -- The closed feature vocabulary ('knownFeatures') is the sorted unique
@@ -31,6 +31,7 @@ module GhcJvm.Frontend.S0Profile
   , knownProfileIds
   , knownFeatures
   , renderS0Profile
+  , composeS0Requires
   , renderS0Requires
   , parseProfileId
   , checkFeature
@@ -41,8 +42,8 @@ import Data.List (nub, sort)
 
 import GhcJvm.Frontend.Json (J (..), obj)
 
--- | A JSTG profile descriptor: the closed profile-object keys plus the
--- required-feature list that the document carries under @requires@.
+-- | A JSTG profile descriptor: the closed profile-object keys plus a
+-- feature minimum to combine with the producer's computed @requires@.
 data S0Profile = S0Profile
   { s0ProfileId :: String
   -- ^ Value of the @profile_id@ key. Never relabels an existing profile.
@@ -55,8 +56,8 @@ data S0Profile = S0Profile
   , s0WordBits :: Int
   -- ^ Value of the @word_bits@ key.
   , s0Requires :: [String]
-  -- ^ Features the document must list under @requires@, kept as written;
-  -- 'renderS0Requires' normalises to the sorted unique union on output.
+  -- ^ Profile minimum, not the producer's computed features. Composition
+  -- validates both lists and sorts/deduplicates their union.
   } deriving (Eq, Show)
 
 -- | Fail-closed refusal of an unknown profile id or feature name.
@@ -74,12 +75,12 @@ nativeProfile = S0Profile
   , s0JstgAbi = "jstg-2.2-draft"
   , s0MachineModel = "jvm64"
   , s0WordBits = 64
-  , s0Requires = ["ffi"]
+  , s0Requires = []
   }
 
 -- | PROPOSAL ONLY, not adopted: the hosted @hosted-jdk25-v1@ candidate
--- over source profile @stable-ghc-9.14@, requiring @ffi@ plus
--- @managed-snapshot-v1@.
+-- over source profile @stable-ghc-9.14@, adding @managed-snapshot-v1@.
+-- Foreign operations supply @ffi@ through the computed list.
 hostedJdk25v1 :: S0Profile
 hostedJdk25v1 = S0Profile
   { s0ProfileId = "hosted-jdk25-v1"
@@ -87,7 +88,7 @@ hostedJdk25v1 = S0Profile
   , s0JstgAbi = "jstg-2.2-draft"
   , s0MachineModel = "jvm64"
   , s0WordBits = 64
-  , s0Requires = ["ffi", "managed-snapshot-v1"]
+  , s0Requires = ["managed-snapshot-v1"]
   }
 
 -- | Every profile id this source preparation admits. Anything else is
@@ -133,12 +134,21 @@ renderS0Profile p =
     , ("word_bits", JNum (s0WordBits p))
     ]
 
--- | Render the profile's required-feature list as a JSON array: the
--- sorted unique union of the profile's entries, so native keeps @ffi@
--- and hosted keeps @ffi@ plus @managed-snapshot-v1@ whatever order the
--- descriptor lists them in.
-renderS0Requires :: S0Profile -> J
-renderS0Requires p = JArr (map JStr (sortUniq (s0Requires p)))
+-- | Validate and combine caller-computed features with the profile minimum.
+-- The native minimum is empty, so it neither inserts @ffi@ nor drops any
+-- computed feature. Hosted adds @managed-snapshot-v1@. No unknown feature
+-- in either input may reach the renderer.
+composeS0Requires :: S0Profile -> [String] -> Either String [String]
+composeS0Requires p computed =
+  case checkRequires (computed ++ s0Requires p) of
+    Left err -> Left (show err)
+    Right features -> Right (sortUniq features)
+
+-- | Render the validated, sorted unique union as the document's separate
+-- @requires@ array. A refusal renders no JSON value.
+renderS0Requires :: S0Profile -> [String] -> Either String J
+renderS0Requires p computed =
+  JArr . map JStr <$> composeS0Requires p computed
 
 -- | Admit exactly the known profile ids; refuse anything else.
 parseProfileId :: String -> Either S0ProfileError S0Profile
