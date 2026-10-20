@@ -4535,6 +4535,36 @@ displacing the launch-boundary fix. FP retained for correction
 + flat-boundary regression; the failed nested positive will
 NOT become PASS by weakened expectations.
 
+Flat-boundary review COMPLETE (workflow 01a15959, one
+read-only child, 27 tool calls, complete:true). Verdict:
+REJECT-AS-ACCEPTANCE-PATH, with the shape confirmed. The
+flat single-level chain (supervisor -> env -> sandbox-exec ->
+java, fixed policy, owned outputs, digest pins) is correctly
+formed: trust roles explicit (orchestrator trusted, Java
+ValidatorCli+JVM untrusted child), inner policy unweakened (9
+negatives hold, Darwin-without-policy refuses), no
+FullValidation bypass (digest-break dominates, env never a
+verdict input), children bounded, outputs owned. Interface map:
+BootValidatorSandbox.hs (fixed policy + argv) +
+BootValidatorPolicyFile.hs (materialize) +
+BootValidatorSnapshot.hs (snapshots) + BootValidatorRun.hs
+(plan + flat argv + supervised launch) +
+SourceToJar.hs:1894-1950 (caller binding); no broker /
+framework / Nix change. REJECT reason: the real-user leg is
+unwired and never executed -- installed CLI does not call the
+opt-in leg and both sides self-report UNRUN -- so wire +
+execute before acceptance. Three items unresolved (207 count
+unconfirmed in scoped reads; SDK header absent from checkout;
+JVM under deny-write unobserved). Noted tension: the
+committed FP nested positive (test:259-264) asserts a nested
+launch that the SDK premise says cannot work -- that positive
+leg IS the failing-first evidence (58683 exit 71), preserved
+as failure, not a passing claim. REVIEWED DECISION: nested
+composition abandoned; next seam remains the outer-profile
+one-line sandbox-exec exec fix + focused probe first, full
+Hello only under a fresh explicit amendment. No new framework,
+no receipt shortcut.
+
 Concrete next small seam FIRST, no another full attempt: repair
 the Root-owned outer test profile with ONLY the exact
 process-exec literal `/usr/bin/sandbox-exec`; preserve ALL deny
