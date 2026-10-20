@@ -23,7 +23,9 @@ import System.IO (hFlush, hPutStrLn, stderr)
 -- | Finite labels, deliberately excluding file names and command lines.
 data Phase
   = SchemaBinding | SourceDigest | JdkProbe | ResourceDigests | Frontend
-  | FullValidation | SiblingValidation | BootJava | JstgPublication | JvmEmission
+  | FullValidation | SiblingValidation | BootJava | BootJavaPreDigest
+  | BootJavaSnapshot | BootJavaPolicy | BootJavaValidator | BootJavaPostDigest
+  | JstgPublication | JvmEmission
   | JvmReEmission | ArchiveBinding | Assembly | Pruning | Publication
   deriving (Eq, Show)
 
@@ -107,6 +109,11 @@ phaseName phase = case phase of
   FullValidation -> "native-full-validation"
   SiblingValidation -> "native-sibling-validation"
   BootJava -> "boot-java-validation"
+  BootJavaPreDigest -> "boot-java-pre-digest"
+  BootJavaSnapshot -> "boot-java-snapshot"
+  BootJavaPolicy -> "boot-java-policy"
+  BootJavaValidator -> "boot-java-validator"
+  BootJavaPostDigest -> "boot-java-post-digest"
   JstgPublication -> "jstg-publication"
   JvmEmission -> "jvm-emission"
   JvmReEmission -> "jvm-re-emission"

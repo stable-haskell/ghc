@@ -621,7 +621,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
               bootOk <- case bootJava of
                 Nothing -> return (Right ())
                 Just bj -> withPhase timing BootJava
-                  (validateBootDocsJava bj req resources java stage)
+                  (validateBootDocsJava bj timing req resources java stage)
               case bootOk of
                 Left failure -> return (Left failure)
                 Right () -> do
@@ -1857,7 +1857,7 @@ gateBootJava bootJava timing req resources java stage probe = case probe of
   Right () -> case bootJava of
     Nothing -> return (Right ())
     Just bj -> withPhase timing BootJava
-      (validateBootDocsJava bj req resources java stage)
+      (validateBootDocsJava bj timing req resources java stage)
 
 -- | Validate every installed boot document through the supervised Java
 -- validator: exact bound java and compiler:rts:bcprov:validator
@@ -1874,8 +1874,8 @@ gateBootJava bootJava timing req resources java stage probe = case probe of
 -- R5-verified; the independent OS probe carries the exact R5 hash
 -- binding separately. Native verdicts elsewhere are untouched.
 -- SOURCE ONLY, UNRUN.
-validateBootDocsJava :: BootJavaValidation -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure ())
-validateBootDocsJava cfg req resources java stage =
+validateBootDocsJava :: BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure ())
+validateBootDocsJava cfg timing req resources java stage =
   case validateBootJava cfg of
     Left why -> return (Left (JarBootJava why))
     Right () -> case jrDigestProvider req of
@@ -1884,20 +1884,23 @@ validateBootDocsJava cfg req resources java stage =
       Just digest -> case supervisorAdapterSecs (jrTimeoutSecs req) of
         Left refusal -> return (Left (JarBootJava (show refusal)))
         Right adapterSecs -> do
-          pre <- verifyResourceDigests (Just digest) resources
+          pre <- withPhase timing BootJavaPreDigest
+            (verifyResourceDigests (Just digest) resources)
           case pre of
             Left refusal ->
               return (Left (JarBootJava ("tool digest snapshot refused: " ++ show refusal)))
             Right preSnaps -> do
-              snap <- makeOwnedDir (stage </> "boot-snapshots")
+              snap <- withPhase timing BootJavaSnapshot
+                (makeOwnedDir (stage </> "boot-snapshots"))
               case snap of
                 Left why -> return (Left (JarBootJava why))
                 Right snapDir -> do
-                  pol <- makeOwnedDir (stage </> "validator-policy")
+                  pol <- withPhase timing BootJavaPolicy
+                    (makeOwnedDir (stage </> "validator-policy"))
                   case pol of
                     Left why -> return (Left (JarBootJava why))
                     Right polDir -> do
-                      outcome <- runBootValidation RunInput
+                      outcome <- withPhase timing BootJavaValidator (runBootValidation RunInput
                         { riLaunch = LaunchSpec java (bjMaxHeap cfg) [validatorClasspath (layoutOf resources)]
                         , riContract = pinnedContract java (bjDeadlineMs cfg)
                         , riSupervisor = jrSupervisor req
@@ -1915,11 +1918,12 @@ validateBootDocsJava cfg req resources java stage =
                         , riDocs = [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources]
                         , riDigest = digest
                         , riPolicyDir = Just polDir
-                        }
+                        })
                       case outcome of
                         Left refusal -> return (Left (JarBootJava (show refusal)))
                         Right () -> do
-                          post <- verifyResourceDigests (Just digest) resources
+                          post <- withPhase timing BootJavaPostDigest
+                            (verifyResourceDigests (Just digest) resources)
                           case post of
                             Left refusal ->
                               return (Left (JarBootJava ("tool post-run snapshot refused: " ++ show refusal)))

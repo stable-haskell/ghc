@@ -108,10 +108,36 @@ main = do
     "timing: BEGIN boot-java-validation monotonic_ns=123")
   check "fixed boot-java END rendering" (renderTimingEvent (TimingEnd BootJava 130 7 Returned) ==
     "timing: END boot-java-validation monotonic_ns=130 elapsed_ns=7 outcome=returned")
+  (innerTiming, innerEvents) <- observer [1000, 200, 260, 300, 390, 400, 520, 500, 650, 600, 800, 1300]
+  _ <- withPhase innerTiming BootJava $ do
+    _ <- withPhase innerTiming BootJavaPreDigest (return ())
+    _ <- withPhase innerTiming BootJavaSnapshot (return ())
+    _ <- withPhase innerTiming BootJavaPolicy (return ())
+    _ <- withPhase innerTiming BootJavaValidator (return ())
+    _ <- withPhase innerTiming BootJavaPostDigest (return ())
+  innerTrace <- innerEvents
+  check "inner boot-java phases nest inside outer interval in order" (innerTrace ==
+    [TimingBegin BootJava 1000,
+     TimingBegin BootJavaPreDigest 200, TimingEnd BootJavaPreDigest 260 60 Returned,
+     TimingBegin BootJavaSnapshot 300, TimingEnd BootJavaSnapshot 390 90 Returned,
+     TimingBegin BootJavaPolicy 400, TimingEnd BootJavaPolicy 520 120 Returned,
+     TimingBegin BootJavaValidator 500, TimingEnd BootJavaValidator 650 150 Returned,
+     TimingBegin BootJavaPostDigest 600, TimingEnd BootJavaPostDigest 800 200 Returned,
+     TimingEnd BootJava 1300 300 Returned])
+  check "fixed boot-java-pre-digest BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaPreDigest 123) ==
+    "timing: BEGIN boot-java-pre-digest monotonic_ns=123")
+  check "fixed boot-java-snapshot BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaSnapshot 123) ==
+    "timing: BEGIN boot-java-snapshot monotonic_ns=123")
+  check "fixed boot-java-policy BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaPolicy 123) ==
+    "timing: BEGIN boot-java-policy monotonic_ns=123")
+  check "fixed boot-java-validator BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaValidator 123) ==
+    "timing: BEGIN boot-java-validator monotonic_ns=123")
+  check "fixed boot-java-post-digest BEGIN rendering" (renderTimingEvent (TimingBegin BootJavaPostDigest 123) ==
+    "timing: BEGIN boot-java-post-digest monotonic_ns=123")
   (lazyTiming, lazyEvents) <- observer [0, 1]
   lazyValue <- withPhase lazyTiming Assembly (return (error "result forced" :: Int))
   lazyTrace <- lazyEvents
   check "wrapper does not force arbitrary product result"
     (const True lazyValue && lazyTrace ==
       [TimingBegin Assembly 0, TimingEnd Assembly 1 1 Returned])
-  putStrLn "pipeline-timing-checks 25"
+  putStrLn "pipeline-timing-checks 31"

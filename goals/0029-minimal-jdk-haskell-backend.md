@@ -3518,6 +3518,57 @@ fresh dynamic admission at Root GO. Old 90b85 frozen-b8 manual 2
 remains separately PENDING/NO-GO and is not conflated with this
 scope.
 
+Actual 79352 (fact; Root evidence only, no Muse execution): the
+manual-1 ENVFIX worked -- the selected acceptance case admitted and
+the native CLI began the schema/JDK/bootJava phases. First install
+84968 PASS carried, no reinstall. The actual boot-validation
+workload then STOPPED on sustained bidirectional swap after
+57.741147 s, exit -15, tree peak 1259257856 B, max 4; last host
+free 22-23% with five consecutive positive marginal swap samples.
+This does NOT establish the origin or cause of the host swap. No
+full-207 PASS, no fresh Main emission/JAR/Hello, no plain cases.
+Compiler captured stderr ends with BEGIN boot-java-validation and
+no END; raw tee duplicates are not actual stderr duplicates. All
+prior failures preserved. CLEAN/FREE 09:40:17.603718Z (terminal
+`f4d325c6…`): 217 IDs / 87 groups / 2954 bindings, no drift,
+survivors, or query failures; physical 10568542/33554432 including
+prior. Proof
+`CLIcoord/current-install-79352-resource-stop-verification.json`.
+Current 600 cohort CLOSED, manual INFRA 1 SPENT, no further retry;
+no GO and no blanket clearance. Old 90b85 distinct PENDING NO-GO.
+Carried PASS unchanged: compiler 171 + timing 25 + installed
+`df2d704e`; actual boot-207 UNQUALIFIED. Inference bounds from the
+captured stream: outer BEGIN proves the BootJava interval was
+entered (lines flush); a missing END is incomplete evidence, never
+success; the running sub-step is unattributable from the outer-only
+interval -- the committed inner-phase timers below address exactly
+this gap for the next legitimate probe. Swap origin is
+unattributable from these data.
+
+Inner boot-validation instrumentation (source-only, committed
+BEFORE any optimization; Haskell builds/checks UNRUN): five nested
+`withPhase` timers inside `validateBootDocsJava`, reusing the
+existing `--timings`/default-off mechanism with zero semantic
+change (order, caps, validation, refusals, hashes untouched;
+`TimingOff` is the identity; `runBootValidation`/`RunInput` API
+untouched): `boot-java-pre-digest` (tool pre-digest),
+`boot-java-snapshot` (owned snapshot dir), `boot-java-policy`
+(policy dir), `boot-java-validator` (supervised JVM run),
+`boot-java-post-digest` (tool post-digest). `Timing` is threaded
+through `validateBootDocsJava` (only its two internal call sites;
+no external callers) following the `gateBootJava` convention. New
+`Phase` constructors with exact kebab renderings keep
+`-Werror=incomplete-patterns` satisfied; the b226 acceptance
+fullmatch on the outer `boot-java-validation` lines is unaffected
+(inner names never match it). `PipelineTimingCheck` gains 6 legs
+(one nested-order trace + five BEGIN renderings): total 31 (25
+carried PASS + 6 new UNRUN). What the next legitimate probe would
+yield: the last flushed inner BEGIN before a stop identifies the
+entered-but-unclosed sub-step (preparation vs JVM), and on a clean
+return the five elapsed values split preparation from Java --
+without this, preparation-vs-Java attribution stays impossible. No
+root-cause or speedup claim is made from code inspection.
+
 ### Trial corrections and bindings (committed BEFORE Root runs it)
 
 Supervisor: the 99041 build produced ONLY the Haskell compiler, so
