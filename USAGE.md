@@ -924,6 +924,14 @@ build target is `native-boot-validation-check-build`. Genuine
 all-documents-Pass traversal is Root-qualification exercised with
 retained schema and index documents. GHC execution UNRUN.
 
+The boot-validator-cli slice holds pure command/result contracts for
+the compiler-owned Java validator CLI (pinned engine/schema, exact
+argv gate, strict TSV and exit-code parsing with `TIMEOUT`
+disambiguation). Its focused build target is
+`native-boot-validator-cli-check-build`. It spawns no process and has
+no consumer yet; supervised execution and jar binding stay future
+integration work. GHC execution UNRUN.
+
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter
