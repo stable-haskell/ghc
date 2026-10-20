@@ -107,6 +107,7 @@ valueIdent site value = do
 formal :: JVal -> Either String Ident
 formal value = do
   fields <- object "formal" value
+  exactKeys "formal" ["id", "reps"] fields
   int8Rep "reps" fields
   ident <- field "id" fields >>= valueIdent "formal.id"
   unless (identUnit ident == Nothing && identModule ident == Nothing

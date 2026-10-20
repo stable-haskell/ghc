@@ -34,13 +34,15 @@ arg :: JVal -> JVal
 arg ident = JObj [("id",ident),("reps",JArr [JStr "int8"])]
 lit :: String -> JVal
 lit value = JObj [("lit",JObj [("l",JStr "number"),("type",JStr "int8"),("value",JStr value)])]
-entryRep :: String -> String -> [JVal] -> JVal
-entryRep rep op operands = JObj
+entryWithFormal :: JVal -> String -> String -> [JVal] -> JVal
+entryWithFormal formalValue rep op operands = JObj
   [("binder",JObj [("exported",JBool True),("id",topId),("reps",JArr [JStr "lifted"])]),
-   ("rhs",JObj [("args",JArr [JObj [("id",formalId),("reps",JArr [JStr rep])]]),("body",JObj [("args",JArr operands),("e",JStr "op"),
+   ("rhs",JObj [("args",JArr [formalValue]),("body",JObj [("args",JArr operands),("e",JStr "op"),
      ("op",JObj [("k",JStr "primop"),("name",JStr op)]),("result_reps",JArr [JStr rep])]),
      ("ccs",JStr "dont-care"),("free",JArr []),("kind",JStr "closure"),
      ("type_reps",JArr [JStr rep]),("update",JStr "reentrant")])]
+entryRep :: String -> String -> [JVal] -> JVal
+entryRep rep = entryWithFormal (JObj [("id",formalId),("reps",JArr [JStr rep])]) rep
 entry :: String -> [JVal] -> JVal
 entry = entryRep "int8"
 document :: String -> [JVal] -> JVal
@@ -95,7 +97,11 @@ negativeDocs =
    ("leading zero refuses",document "plusInt8#" [var formalId,lit "01"]),
    ("below range refuses",document "plusInt8#" [var formalId,lit "-129"]),
    ("above range refuses",document "plusInt8#" [var formalId,lit "128"]),
-   ("wrong formal/result rep refuses",documentRep "int" "plusInt8#" [var formalId,lit "1"])]
+   ("wrong formal/result rep refuses",documentRep "int" "plusInt8#" [var formalId,lit "1"]),
+   ("extra formal field refuses",JObj [("bindings",JArr [entryWithFormal
+      (JObj [("id",formalId),("reps",JArr [JStr "int8"]),("exported",JBool True)])
+      "int8" "plusInt8#" [var formalId,lit "1"])])]
+
 
 
 main :: IO ()

@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
+import json
 import importlib.util
 import re
 import sys
 import types
+import zipfile
 import unittest
 from pathlib import Path
 
@@ -85,6 +88,39 @@ def _expected_code():
         op("ldc_int", value=2), op("ireturn")]
 
 
+
+def _fixture_worker(test, document, worker):
+    entries = [e for e in tree_helpers._top_entries(document) if
+        all(common._same(e["binder"]["id"].get(k), worker[k]) for k in shared.WORKER_KEYS)]
+    test.assertEqual(len(entries), 1)
+    selected = entries[0]
+    identity = selected["binder"]["id"]
+    test.assertTrue(common._identity(identity))
+    test.assertTrue(common._same(selected["binder"].get("reps"), ["lifted"]))
+    rhs = selected["rhs"]
+    test.assertEqual(set(rhs), {"kind", "update", "ccs", "free", "args", "body", "type_reps"})
+    test.assertEqual(rhs.get("kind"), "closure")
+    test.assertEqual(rhs.get("update"), "reentrant")
+    test.assertEqual(rhs.get("free"), [])
+    test.assertIn(rhs.get("ccs"), ("current", "dont-care"))
+    test.assertTrue(common._same(rhs.get("type_reps"), ["int8"]))
+    test.assertEqual(len(rhs.get("args", [])), 1)
+    formal = rhs["args"][0]
+    test.assertEqual(set(formal), {"id", "reps"})
+    test.assertTrue(common._local(formal["id"]))
+    test.assertTrue(common._ordinal(formal["id"].get("ord")))
+    test.assertTrue(common._same(formal.get("reps"), ["int8"]))
+    body = rhs["body"]
+    test.assertEqual(set(body), {"e", "op", "args", "result_reps"})
+    test.assertEqual(body.get("e"), "op")
+    test.assertTrue(common._same(body.get("result_reps"), ["int8"]))
+    test.assertTrue(common._same(body.get("op"), {"k": "primop", "name": "plusInt8#"}))
+    test.assertTrue(common._same(body.get("args"), [{"var": formal["id"]},
+        {"lit": {"l": "number", "type": "int8", "value": "1"}}]))
+    test.assertNotIn("dead_end", rhs)
+    return selected, formal
+
+
 def _check_receipt(test, case, jar, source):
     import zipfile
     with zipfile.ZipFile(jar) as archive:
@@ -130,31 +166,8 @@ def _check_receipt(test, case, jar, source):
         test.assertTrue(common._same(receipt.get("worker"), worker))
         test.assertEqual((document.get("format"), document.get("version")), ("jstg", "2.2-draft"))
         test.assertTrue(common._same(document.get("module"), {"unit": "main", "name": "Main"}))
-        entries = [e for e in tree_helpers._top_entries(document) if
-            all(common._same(e["binder"]["id"].get(k), worker[k]) for k in shared.WORKER_KEYS)]
-        test.assertEqual(len(entries), 1)
-        test.assertTrue(common._identity(entries[0]["binder"]["id"]))
-        test.assertTrue(common._same(entries[0]["binder"].get("reps"), ["lifted"]))
-        rhs = entries[0]["rhs"]
-        test.assertEqual(set(rhs), {"kind", "update", "ccs", "free", "args", "body", "type_reps"})
-        test.assertEqual(rhs.get("kind"), "closure")
-        test.assertEqual(rhs.get("update"), "reentrant")
-        test.assertEqual(rhs.get("free"), [])
-        test.assertIn(rhs.get("ccs"), ("current", "dont-care"))
-        test.assertTrue(common._same(rhs.get("type_reps"), ["int8"]))
-        test.assertEqual(len(rhs.get("args", [])), 1)
-        formal = rhs["args"][0]
-        test.assertTrue(common._local(formal["id"]))
-        test.assertTrue(common._ordinal(formal["id"].get("ord")))
-        test.assertTrue(common._same(formal.get("reps"), ["int8"]))
-        body = rhs["body"]
-        test.assertEqual(set(body), {"e", "op", "args", "result_reps"})
-        test.assertEqual(body.get("e"), "op")
-        test.assertTrue(common._same(body.get("result_reps"), ["int8"]))
-        test.assertTrue(common._same(body.get("op"), {"k": "primop", "name": "plusInt8#"}))
-        test.assertTrue(common._same(body.get("args"), [{"var": formal["id"]},
-            {"lit": {"l": "number", "type": "int8", "value": "1"}}]))
-        test.assertNotIn("dead_end", rhs)
+        selected_entry, formal = _fixture_worker(test, document, worker)
+        identity = selected_entry["binder"]["id"]
         test.assertEqual(receipt.get("plan_sha256"), _sha(plan_bytes))
         test.assertEqual(names.count("ghcjvm/rts/JarMain.class"), 1)
         manifest = archive.read("META-INF/MANIFEST.MF")
@@ -175,16 +188,74 @@ def _check_receipt(test, case, jar, source):
         selected = [b for b in link.get("bindings", []) if isinstance(b, dict) and
             all(common._same(b.get("id", {}).get(k), worker[k]) for k in shared.WORKER_KEYS)]
         test.assertEqual(len(selected), 1)
-        test.assertTrue(common._same(selected[0].get("id"), entries[0]["binder"]["id"]))
+        test.assertTrue(common._same(selected[0].get("id"), identity))
         test.assertEqual(selected[0].get("kind"), "function")
+        test.assertIs(type(selected[0].get("arity")), int)
         test.assertEqual(selected[0].get("arity"), 1)
         test.assertEqual("b" + str(selected[0].get("label")), method["name"])
         test.assertTrue(common._ordinal(selected[0].get("label")))
         test.assertTrue(common._same(selected[0].get("arg_reps"), ["int8"]))
         test.assertTrue(common._same(selected[0].get("result_reps"), ["int8"]))
         entry = tree_helpers._check_entry(test, archive, names, document)
-        common._require_reachable(test, document, entries[0]["binder"]["id"])
+        common._require_reachable(test, document, identity)
         return {"worker": worker, "method": plan["method"], "entry": entry}
+
+
+def _synthetic_document(*, extra_formal=False):
+    document = tree_helpers._sample_document()
+    raw = document["bindings"][0]["binds"][0]
+    identity = raw["binder"]["id"]
+    identity.update(unit="main", module="Main", name=WORKER, ns="v")
+    formal_id = {"entity": "binding", "name": "x", "ns": "v", "ord": 0}
+    formal = {"id": formal_id, "reps": ["int8"]}
+    if extra_formal:
+        formal["exported"] = True
+    rhs = raw["rhs"]
+    rhs.update(update="reentrant", ccs="dont-care", free=[], args=[formal], type_reps=["int8"])
+    rhs["body"] = {"e": "op", "op": {"k": "primop", "name": "plusInt8#"},
+                    "args": [{"var": copy.deepcopy(formal_id)},
+                             {"lit": {"l": "number", "type": "int8", "value": "1"}}],
+                    "result_reps": ["int8"]}
+    document["bindings"][2]["binds"][0]["rhs"]["body"]["args"] = [{"var": copy.deepcopy(identity)}]
+    return document
+
+
+def _synthetic_archive(source, *, arity=1):
+    document = _synthetic_document()
+    doc_bytes = canonical.render(document)
+    identity = document["bindings"][0]["binds"][0]["binder"]["id"]
+    worker = {key: identity[key] for key in shared.WORKER_KEYS}
+    class_bytes = b"\xca\xfe\xba\xbe synthetic bytes; never loaded"
+    method = {"owner": "hs/main/Main", "name": "b7"}
+    plan = {"plan_schema": 1, "profile": "mplan-blockInt-v1",
+        "descriptor": "(Lghcjvm/rts/Fiber;)I", "worker": worker, "method": method,
+        "doc_sha256": _sha(doc_bytes), "source_sha256": _sha(source), "limits": dict(LIMITS),
+        "reserved": [{"slot": 0, "cat": 1, "type": "ref", "role": "receiver"},
+                     {"slot": 1, "cat": 1, "type": "ref", "role": "fiber"}],
+        "slots": [{"start": 2, "cat": 2, "type": "long"}, {"start": 4, "cat": 2, "type": "long"}],
+        "regions": [], "source_meta": {}, "code": _expected_code(),
+        "admission": {"worker": copy.deepcopy(worker), "gate": GATE,
+                      "doc_sha256": _sha(doc_bytes), "source_sha256": _sha(source)}}
+    plan_bytes = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+    receipt = {"plan_receipt_schema": 1, "worker": copy.deepcopy(worker),
+        "source_sha256": _sha(source), "plan_sha256": _sha(plan_bytes),
+        "emitted_class": method["owner"] + ".class", "class_sha256": _sha(class_bytes)}
+    link = {"format": "ghc-jvm-link", "version": 2, "rts_abi": "ghc-jvm-rts-0.4-draft",
+        "unit": "main", "module": "Main", "class": method["owner"],
+        "bindings": [{"id": copy.deepcopy(identity), "kind": "function", "label": 7,
+                      "arity": arity, "arg_reps": ["int8"], "result_reps": ["int8"]}]}
+    values = {PLAN_PATH: plan_bytes, RECEIPT_PATH: canonical.render(receipt), DOC_PATH: doc_bytes,
+        method["owner"] + ".class": class_bytes,
+        method["owner"] + ".link.json": json.dumps(link, separators=(",", ":")).encode(),
+        tree_helpers.ENTRY_PATH: canonical.render(tree_helpers.EXPECTED_ENTRY),
+        "ghcjvm/rts/JarMain.class": b"synthetic launcher",
+        "META-INF/MANIFEST.MF": b"Manifest-Version: 1.0\r\nMain-Class: ghcjvm.rts.JarMain\r\n\r\n"}
+    jar = io.BytesIO()
+    with zipfile.ZipFile(jar, "w") as archive:
+        for path, payload in values.items():
+            archive.writestr(path, payload)
+    jar.seek(0)
+    return jar
 
 
 REUSED_FILES = base.REUSED_FILES
@@ -244,6 +315,24 @@ class SizedIntArithmeticLiteralEvidenceChecks(unittest.TestCase):
             {"op": "ldc_int", "value": 56}, {"op": "lshr"}, {"op": "lstore", "slot": 4}])
         self.assertEqual(GATE, "native-plan-v1.2")
         self.assertLessEqual(len(code), LIMITS["max_instructions"])
+
+    def test_formal_schema_rejects_extra_keys(self):
+        document = _synthetic_document()
+        worker = {"unit": "main", "module": "Main", "name": WORKER, "ns": "v"}
+        selected, formal = _fixture_worker(self, document, worker)
+        self.assertEqual(set(formal), {"id", "reps"})
+        mutant = _synthetic_document(extra_formal=True)
+        with self.assertRaises(AssertionError):
+            _fixture_worker(self, mutant, worker)
+
+    def test_link_arity_requires_json_integer_not_boolean(self):
+        source = (ROOT / FIXTURE).read_bytes()
+        result = _check_receipt(self, None, _synthetic_archive(source, arity=1), source)
+        self.assertEqual(result["worker"]["name"], WORKER)
+        # Rebuild every bound document/plan/receipt/class hash around the
+        # malformed link value; rejection must come from exact JSON typing.
+        with self.assertRaises(AssertionError):
+            _check_receipt(self, None, _synthetic_archive(source, arity=True), source)
 
     def test_bound_driver_reuses_original_runtime_code(self):
         driver = _bound_driver()
