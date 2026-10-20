@@ -3712,17 +3712,48 @@ corpus is sampling by design (a1990c348 added four representative
 rows), not a per-lane backlog. No unowned clearly-authorized
 disjoint source slice exists; dispatching a new family now would be
 saturation, not product work (fix/intake queue drained).
-Two nearest useful slices, NEITHER dispatched by Muse: (1) Clz32
-E2E acceptance -- authorized and disjoint (NEW E2E file mirroring
-the lane pipeline pattern + one pipeline Make target for
-`native-hs/plan-word-clz32/fixtures/word32/Main.hs`; wiring done),
-but OWNER-ASSIGNED to Root per the Goal29:1903 seam agreement;
-reserved, not duplicated. (2) HOST re-qualification of the
-corrected checks (timing33 + run68) under a successor scope --
-authorized but heavy/admission-gated after the 61369 refusal,
-Root-owned execution. Binding constraint for any new product work:
-pending FIRST capture + admitted qualification; SDK authors idle
-retained, Upstream idle retained, no reset of closed scopes.
+CORRECTION: the Clz32 E2E proposal above is FALSE -- Clz32 E2E is
+ALREADY IMPLEMENTED AND WIRED (`38b836a98` E2E, pipeline target
+`native-word-clz32-pipeline-check` at Makefile 3498-3504, Clz16
+runtime reused, fixture102 pinned). Not ready new work; do not
+duplicate or dispatch. The only forward slice is the HOST
+re-qualification below.
+
+Operational amendment (routine focused BUILD check; standing BUILD
+and project RESOURCE-BUDGETS ownership; no new goal, packet,
+framework, or user-approval cycle -- no ACTUAL current operator
+rule requiring user approval for this precise change was found;
+old 90b85 approval is explicitly NOT inferred): the corrected
+checks at `a7315378c` have never been executable-qualified --
+U68658 source-compile FAIL, then V61369 pre-admission host
+REFUSAL; old 600 window EXPIRED and fully charged,
+source-correction1 SPENT, infra0/auto0. A new bounded recovery
+observation is recorded PASS
+(`CLIcoord/timed-snapshot-host-recovery-20261020.json`: 13
+samples/60.02596054s, min free 39%, max 1 consecutive
+bidirectional interval, 0 errors) -- it is NOT current admission,
+retry authorization, or root-cause proof. Adopted EXACTLY: ONE
+manual resource-recovery re-admission (infra0->1, project default
+MAX1, no further retry) and cumulative RESERVED 600->780 (old 600
+fully charged, no credit); ONE fresh 180 total = 90 work + 90
+cleanup starting ONLY after freeze + review + fresh admission.
+SAME exact corrected production/test source closure
+(timing33+Run68 at `a7315378c`); no later family/CLI/install/
+frontend/JVM/JAR/Hello/broad suite. Build/run exactly the two
+focused HOST checker binaries with strict pinned GHC 9.8.4,
+build<=60/check<=20 clipped to remaining work. SAME CPU60/tree
+4GiB/24proc/4cores/32MiB ALL old+new, noout120, query5+1, one
+heavy, unknownSTOP, 0auto. No cache copy, no repeated passed
+binary (timing binary never completed, Run new source unrun).
+This EXPLICITLY changes reserved wall/re-admission under the
+committed-revision rule; no silent reset, extension, or misuse of
+old approvals. Existing source/infra failures preserved; install
+79352 and old 90b85 holds stay DISTINCT and untouched. Root
+prepares, freezes, reviews controls + admission and executes once;
+Muse NO heavy. This scope amendment does not qualify the checks;
+next functional Hello remains the actual current native pipeline /
+boot207 / supplied Main / JAR work, and these checks are not
+labeled as that.
 
 Divide-literal batch integrated source-only (Haskell/route/FIRST/
 native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
