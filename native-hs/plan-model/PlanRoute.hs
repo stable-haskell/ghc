@@ -422,6 +422,8 @@ import Word64OrderCase (projectWord64OrderCasePlan)
 import SizedWordCast (projectSizedWordCastPlan)
 import SizedIntCast (projectSizedIntCastPlan)
 import SizedWordComplement (projectSizedWordComplementPlan)
+import SizedIntNegate (projectSizedIntNegatePlan)
+import SizedWordBit (projectSizedWordBitPlan)
 import SizedWordShift (projectSizedWordShiftPlan)
 import SizedIntShift (projectSizedIntShiftPlan)
 import WordCaseTree (projectWordCaseTreePlan)
@@ -555,7 +557,9 @@ laneOutcomes want method docHash srcHash doc =
   , ("DynShiftRAInt", admitWith Right (dynShiftRAIntLane))
   , ("DynShiftRLInt", admitWith Right (dynShiftRLIntLane))
   , ("DynShiftLWord", admitWith Right (dynShiftLWordLane))
-  , ("DynShiftRLWord", admitWith Right (dynShiftRLWordLane))]
+  , ("DynShiftRLWord", admitWith Right (dynShiftRLWordLane))
+  , ("SizedIntNegate", admitWith Right (sizedIntNegateLane))
+  , ("SizedWordBit", admitWith Right (sizedWordBitLane))]
   where
     negateLane = negateLaneFor want method docHash srcHash doc
     complementLane = complementLaneFor want method docHash srcHash doc
@@ -626,6 +630,8 @@ laneOutcomes want method docHash srcHash doc =
     sizedWordCmplLane = projectSizedWordComplementPlan want method docHash srcHash doc
     sizedWordShiftLane = projectSizedWordShiftPlan want method docHash srcHash doc
     sizedIntShiftLane = projectSizedIntShiftPlan want method docHash srcHash doc
+    sizedIntNegateLane = projectSizedIntNegatePlan want method docHash srcHash doc
+    sizedWordBitLane = projectSizedWordBitPlan want method docHash srcHash doc
     dynShiftLIntLane = dynShiftLaneFor projectDynShiftLIntPlan want method docHash srcHash doc
     dynShiftRAIntLane = dynShiftLaneFor projectDynShiftRAIntPlan want method docHash srcHash doc
     dynShiftRLIntLane = dynShiftLaneFor projectDynShiftRLIntPlan want method docHash srcHash doc
