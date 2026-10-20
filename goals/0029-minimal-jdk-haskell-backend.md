@@ -4681,6 +4681,21 @@ ordering needs revision, an explicit Goal29 revision lands
 BEFORE execution. Closed 600 untouched: no full attempt until
 a real change + probes pass.
 
+HOST BATCH SCOPE ADOPTED (243, FIRST new assembled batch --
+commit before Root snapshots/runs): native-pipeline-timing-
+check-build THEN native-boot-validator-snapshot-timing-check-
+build THEN native-boot-validator-run-check-build; expect 38
+stdout + footer pipeline-timing-checks 38, 3 snapshot stdout
+with no footer, 68 Run stderr with no footer = 109 total.
+BOUNDS: 240 total = 150 work + 90 cleanup; each Make <= 60
+clipped to the shared work cut; each check <= 20; CPU60 /
+tree 4GiB / 24 proc / 4 cores / 32MiB physical / noout120 /
+query5+1 / fresh admission / one heavy / zero auto / zero
+infra. Exact current sources bound (e873c15ca + adopted
+scope); this is a NEW small slice, not an old-600 retry and
+not an 80-rerun; no CLI / full207 / JAR / Hello. Root owns
+guard execution; Muse NO heavy. No packet.
+
 Second useful independent opportunity, from the actual measured
 snapshot 69s (no optimization from intuition): retained Chr
 author may READ-ONLY propose a narrow
