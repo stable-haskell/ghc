@@ -4,6 +4,7 @@
 module Main (main) where
 
 import Data.Either (isLeft)
+import DoubleDivLiteral (projectDoubleDivLiteralPlan)
 import DoubleSubLiteral (projectDoubleSubLiteralPlan)
 import FpSubtract (projectFpSubtractPlan)
 import Jstg.Ast (readAstDoc)
@@ -117,8 +118,13 @@ checks =
       oldTwoFormalRefuses "rawSubByOneAndHalf" "b7" "3ff0000000000000" False)
   ,("phantom minusDouble# remains outside route",
       outside "rawSubByOneAndHalf" "b7" (mutateOp "minusDouble#" (rawDocument "rawSubByOneAndHalf" "3ff8000000000000" False)))
-  ,("different arithmetic operation remains outside route",
-      outside "rawSubByOneAndHalf" "b7" (mutateOp "/##" (rawDocument "rawSubByOneAndHalf" "3ff8000000000000" False)))
+  ,("different arithmetic operation is refused by sub and routes to div literal lane",
+      let mutated = mutateOp "/##" (rawDocument "rawSubByOneAndHalf" "3ff8000000000000" False)
+        in isLeft (projectDoubleSubLiteralPlan (worker "rawSubByOneAndHalf") (method "b7") hashA hashB mutated)
+          && case (route "rawSubByOneAndHalf" "b7" mutated
+              , projectDoubleDivLiteralPlan (worker "rawSubByOneAndHalf") (method "b7") hashA hashB mutated) of
+            (Right (UniqueAdmitted routed), Right divPlan) -> routed == divPlan
+            _ -> False)
   ,("malformed 15-digit bits refuse before route classification",
       refused "rawSubByOneAndHalf" "b7" (rawDocument "rawSubByOneAndHalf" "3ff800000000000" False))
   ,("literal bit mutation changes routed plan", case route "rawSubByOneAndHalf" "b7"

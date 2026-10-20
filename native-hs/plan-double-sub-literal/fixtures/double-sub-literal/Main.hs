@@ -47,6 +47,8 @@ rightInputs =
   , 0xfff0000000000000 -- -infinity
   , 0x7ff8123456789abc -- quiet NaN, class only
   , 0x7ff0000000000001 -- signaling NaN, class only
+  , 0x433fffffffffffff -- (2^53 - 1) - 1.5 lands exactly halfway, nearest-even
+  , 0x4340000000000000 -- 2^53 - 1.5 lands exactly halfway, nearest-even
   ]
 
 leftInputs =

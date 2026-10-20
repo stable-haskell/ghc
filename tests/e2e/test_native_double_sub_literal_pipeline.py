@@ -8,6 +8,13 @@ plans, and two copied-JAR launches must match native output and an independent
 exact-rational binary64 oracle. NaNs are compared by class only. Runtime
 acceptance remains UNRUN until the existing bounded source-to-JAR controller
 admits it.
+
+Coverage note (pure, not runtime proof): the original 1.5 corpus exercises
+no halfway rounding, no overflow to infinity, and no subnormal result. Two
+formal-minus-constant nearest-even halfway rows are appended below
+(0x433FFFFFFFFFFFFF and 0x4340000000000000, each expecting
+0x433FFFFFFFFFFFFE); overflow and subnormal-result categories remain owed
+and no completeness is claimed.
 """
 from __future__ import annotations
 
@@ -43,7 +50,7 @@ collection = _load("collection_helpers_for_double_sub_literal", ROOT / "tests/e2
 demo, plan_mvp = fp_add.demo, fp_add.plan_mvp
 jvm_sandbox = fp_add.jvm_sandbox
 FIXTURE = ROOT / "native-hs/plan-double-sub-literal/fixtures/double-sub-literal/Main.hs"
-FIXTURE_SHA256 = "379832c7ccf4ddfe0744c198e017d28703733183e13c908eba2fe8f01ebb6f40"
+FIXTURE_SHA256 = "92390410caf12bb9d88e54a6268f23b4df2f6b8859ba072e1c6b0b2fabf35bfc"
 PAIR_PATH = collection.PAIR_PATH
 PAIR_RECEIPT_PATH = collection.PAIR_RECEIPT_PATH
 DOC_PATH = collection.DOC_PATH
@@ -53,7 +60,9 @@ MINUEND_INPUTS = (0x0000000000000000, 0x8000000000000000, 0x0000000000000001,
                   0x000FFFFFFFFFFFFF, 0x0010000000000000, 0x3FF0000000000000,
                   0x4008000000000000, 0x7FEFFFFFFFFFFFFF, 0xFFEFFFFFFFFFFFFF,
                   0x7FF0000000000000, 0xFFF0000000000000,
-                  0x7FF8123456789ABC, 0x7FF0000000000001)
+                  0x7FF8123456789ABC, 0x7FF0000000000001,
+                  # Nearest-even halfway: (2**53 - 1) - 1.5 and 2**53 - 1.5.
+                  0x433FFFFFFFFFFFFF, 0x4340000000000000)
 SUBTRAHEND_INPUTS = (0x0000000000000000, 0x8000000000000000, 0x0000000000000001,
                      0x8000000000000001, 0x000FFFFFFFFFFFFF, 0x0010000000000000,
                      0x3FF8000000000000, 0xBFF8000000000000,
@@ -404,6 +413,8 @@ class DoubleSubLiteralFixtureChecks(unittest.TestCase):
         self.assertIn("0x000fffffffffffff", source)
         self.assertIn("0x7fefffffffffffff", source)
         self.assertIn("0x7ff0000000000001", source)
+        self.assertIn("0x433fffffffffffff", source)
+        self.assertIn("0x4340000000000000", source)
 
     def test_exact_rational_rounding_edges(self) -> None:
         expected = _expected_rows()
@@ -415,6 +426,9 @@ class DoubleSubLiteralFixtureChecks(unittest.TestCase):
         self.assertEqual(expected[6], 0x3FF8000000000000)
         self.assertEqual(expected[7], 0x7FEFFFFFFFFFFFFF)
         self.assertEqual(expected[8], 0xFFEFFFFFFFFFFFFF)
+        # Appended nearest-even halfway rows: x - 1.5 lands exactly halfway.
+        self.assertEqual(expected[len(MINUEND_INPUTS) - 2], 0x433FFFFFFFFFFFFE)
+        self.assertEqual(expected[len(MINUEND_INPUTS) - 1], 0x433FFFFFFFFFFFFE)
         second = len(MINUEND_INPUTS)
         self.assertEqual(expected[second], 0x3FF8000000000000)
         self.assertEqual(expected[second + 1], 0x3FF8000000000000)

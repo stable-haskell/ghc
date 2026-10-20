@@ -7,6 +7,7 @@ module Main (main) where
 import Data.Either (isLeft)
 import FloatDiv (projectFloatDivPlan)
 import FloatDivLiteral (projectFloatDivLiteralPlan)
+import FloatSubLiteral (projectFloatSubLiteralPlan)
 import Jstg.Ast (readAstDoc)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -107,9 +108,19 @@ checks =
   , ("original v1.8 binary projector still refuses a literal", isLeft
       (projectFloatDivPlan (worker "rawDivByTwo") (method "b7") hashA hashB
         (rawDocument "rawDivByTwo" "40000000")))
-  , ("wrong operation remains outside route", outside "rawDivByTwo" "b7"
+  , ("minusFloat# mutant refuses Div projector and enters Sub lane exactly",
+      let mutated = case rawDocument "rawDivByTwo" "40000000" of
+            JObj fields -> JObj [(key, if key == "bindings" then alterOperation value else value)
+              | (key, value) <- fields]
+            _ -> JNull
+      in isLeft (projectFloatDivLiteralPlan (worker "rawDivByTwo") (method "b7") hashA hashB mutated)
+        && case route "rawDivByTwo" "b7" mutated of
+          Right (UniqueAdmitted plan) ->
+            projectFloatSubLiteralPlan (worker "rawDivByTwo") (method "b7") hashA hashB mutated == Right plan
+          _ -> False)
+  , ("truly unknown primop remains outside route", outside "rawDivByTwo" "b7"
       (case rawDocument "rawDivByTwo" "40000000" of
-        JObj fields -> JObj [(key, if key == "bindings" then alterOperation value else value)
+        JObj fields -> JObj [(key, if key == "bindings" then alterOperationUnknown value else value)
           | (key, value) <- fields]
         _ -> JNull))
   , ("literal bit mutation changes the routed plan", case route "rawDivByTwo" "b7"
@@ -122,19 +133,21 @@ checks =
         _ -> False)
   ]
   where
-    alterOperation (JArr [JObj groupFields]) = JArr [JObj
-      [(key, if key == "binds" then alterBinds value else value) | (key, value) <- groupFields]]
-    alterOperation value = value
-    alterBinds (JArr [JObj bindFields]) = JArr [JObj
-      [(key, if key == "rhs" then alterRhs value else value) | (key, value) <- bindFields]]
-    alterBinds value = value
-    alterRhs (JObj rhsFields) = JObj
-      [(key, if key == "body" then alterBody value else value) | (key, value) <- rhsFields]
-    alterRhs value = value
-    alterBody (JObj bodyFields) = JObj
-      [(key, if key == "op" then JObj [("k", JStr "primop"), ("name", JStr "minusFloat#")] else value)
+    alterOperation = alterOperationWith "minusFloat#"
+    alterOperationUnknown = alterOperationWith "remFloat#"
+    alterOperationWith opName (JArr [JObj groupFields]) = JArr [JObj
+      [(key, if key == "binds" then alterBindsWith opName value else value) | (key, value) <- groupFields]]
+    alterOperationWith _ value = value
+    alterBindsWith opName (JArr [JObj bindFields]) = JArr [JObj
+      [(key, if key == "rhs" then alterRhsWith opName value else value) | (key, value) <- bindFields]]
+    alterBindsWith _ value = value
+    alterRhsWith opName (JObj rhsFields) = JObj
+      [(key, if key == "body" then alterBodyWith opName value else value) | (key, value) <- rhsFields]
+    alterRhsWith _ value = value
+    alterBodyWith opName (JObj bodyFields) = JObj
+      [(key, if key == "op" then JObj [("k", JStr "primop"), ("name", JStr opName)] else value)
         | (key, value) <- bodyFields]
-    alterBody value = value
+    alterBodyWith _ value = value
 
 main :: IO ()
 main = do

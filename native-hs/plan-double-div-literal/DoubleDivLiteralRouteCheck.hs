@@ -6,6 +6,7 @@ module Main (main) where
 import Data.Either (isLeft)
 import DoubleDiv (projectDoubleDivPlan)
 import DoubleDivLiteral (projectDoubleDivLiteralPlan)
+import DoubleSubLiteral (projectDoubleSubLiteralPlan)
 import Jstg.Ast (readAstDoc)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -110,8 +111,13 @@ checks =
         (rawDocument "rawDivByOneAndHalf" "3ff0000000000000" False)))
   ,("phantom divideDouble# remains outside route",
       outside "rawDivByOneAndHalf" "b7" (mutateOp "divideDouble#" (rawDocument "rawDivByOneAndHalf" "3ff8000000000000" False)))
-  ,("different arithmetic operation remains outside route",
-      outside "rawDivByOneAndHalf" "b7" (mutateOp "-##" (rawDocument "rawDivByOneAndHalf" "3ff8000000000000" False)))
+  ,("different arithmetic operation is refused by div and routes to sub literal lane",
+      let mutated = mutateOp "-##" (rawDocument "rawDivByOneAndHalf" "3ff8000000000000" False)
+        in isLeft (projectDoubleDivLiteralPlan (worker "rawDivByOneAndHalf") (method "b7") hashA hashB mutated)
+          && case (route "rawDivByOneAndHalf" "b7" mutated
+              , projectDoubleSubLiteralPlan (worker "rawDivByOneAndHalf") (method "b7") hashA hashB mutated) of
+            (Right (UniqueAdmitted routed), Right subPlan) -> routed == subPlan
+            _ -> False)
   ,("malformed 15-digit bits refuse before route classification",
       refused "rawDivByOneAndHalf" "b7" (rawDocument "rawDivByOneAndHalf" "3ff800000000000" False))
   ,("literal bit mutation changes routed plan", case route "rawDivByOneAndHalf" "b7"

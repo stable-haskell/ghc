@@ -3,8 +3,15 @@
 """Native-first two-worker FloatSubLiteral acceptance; actual run UNRUN.
 
 The fixture contains two direct unary minusFloat# workers: x-2.0 and 2.0-x.
-Together they cover signed zero, subnormal ties, finite/literal subtraction,
-infinity differences, finite overflow, and NaN class. Zero/zero is checked only by the
+The 28 original rows cover signed-zero and subnormal inputs, finite/literal
+subtraction, infinity differences, and NaN class. Input versus result
+categories are distinct: signed zeros and subnormals appear only as inputs.
+The original 2.0 rows contain no halfway (ties-to-even) results, no subnormal
+results, no finite-to-infinity overflow, and no negative-zero results; those
+result categories are owed. Two appended formal-minus-constant rows are exact
+halfway ties that round to even on opposite sides (0x4C000001 - 2.0 rounds
+down to 0x4C000000, 0x4C000002 - 2.0 rounds up to 0x4C000002), bringing the
+captured fixture to 30 rows. Zero/zero is checked only by the
 pure independent oracle; it is not present in this two-member captured fixture. Under the existing outer native-plan lease, pinned native GHC runs
 first, then the installed compiler must emit exactly two bound v1.10 plans.
 Only copied JAR launches are compared. NaN payload/sign are never compared;
@@ -45,7 +52,7 @@ collection = _load("collection_helpers_for_float_sub_literal", ROOT / "tests/e2e
 demo, plan_mvp = fp_helpers.demo, fp_helpers.plan_mvp
 jvm_sandbox = fp_helpers.jvm_sandbox
 FIXTURE = ROOT / "native-hs/plan-float-sub-literal/fixtures/float-sub-literal/Main.hs"
-FIXTURE_SHA256 = "2e2cf0dd451f997c6e527bdf9444df56b1bc93c7be366c2dbb60f8a2e362425b"
+FIXTURE_SHA256 = "5832fbed494bc36f4b482086755a1ceabfe9036eace3322d7cc482decc8cfaa4"
 PAIR_PATH = collection.PAIR_PATH
 PAIR_RECEIPT_PATH = collection.PAIR_RECEIPT_PATH
 DOC_PATH = collection.DOC_PATH
@@ -55,6 +62,7 @@ BY_TWO_INPUTS = (
     0x00000000, 0x80000000, 0x00000001, 0x00000003, 0x007FFFFF,
     0x00800000, 0x3F800000, 0x7F7FFFFF, 0xFF7FFFFF,
     0x7F800000, 0xFF800000, 0x7FC12345, 0x7F800001,
+    0x4C000001, 0x4C000002,  # appended exact-halfway ties (opposite even sides)
 )
 TWO_SUB_INPUTS = (
     0x00000000, 0x80000000, 0x00000001, 0x00000003, 0x007FFFFF,
@@ -204,12 +212,12 @@ def _expected_code(literal_bits: str, literal_first: bool) -> list[dict]:
                 [{"op": "lload", "slot": 2}, {"op": "l2i"}, {"op": "int_bits_to_float"},
                  {"op": "ldc_int", "value": flipped}, {"op": "int_bits_to_float"}])
     return ([{"op": "label", "name": "entry", "initialized": [0, 1]},
-        {"op": "aload", "slot": 1}, {"op": "getfield", "owner": "ghcjvm/rts/Fiber", "name": "w", "descriptor": "[J]"},
+        {"op": "aload", "slot": 1}, {"op": "getfield", "owner": "ghcjvm/rts/Fiber", "name": "w", "descriptor": "[J"},
         {"op": "ldc_int", "value": 0}, {"op": "laload"}, {"op": "lstore", "slot": 2}]
         + operands + [{"op": "fadd"},
         {"op": "float_to_raw_int_bits"}, {"op": "i2l"}, {"op": "ldc_long", "value": "4294967295"},
         {"op": "land"}, {"op": "lstore", "slot": 4}, {"op": "aload", "slot": 1},
-        {"op": "getfield", "owner": "ghcjvm/rts/Fiber", "name": "w", "descriptor": "[J]"},
+        {"op": "getfield", "owner": "ghcjvm/rts/Fiber", "name": "w", "descriptor": "[J"},
         {"op": "ldc_int", "value": 0}, {"op": "lload", "slot": 4}, {"op": "lastore"},
         {"op": "ldc_int", "value": 2}, {"op": "ireturn"}])
 
@@ -450,6 +458,8 @@ class FloatSubLiteralFixtureChecks(unittest.TestCase):
         self.assertIn("NOINLINE rawTwoSub", source)
         self.assertIn("0x00000001", source)
         self.assertIn("0x7f800001", source)
+        self.assertIn("0x4c000001", source)
+        self.assertIn("0x4c000002", source)
 
     def test_independent_exact_subtraction_edges(self) -> None:
         expected = _expected_rows()
@@ -474,6 +484,8 @@ class FloatSubLiteralFixtureChecks(unittest.TestCase):
         self.assertEqual(expected[by_two_end + 10], 0x7F7FFFFF)  # 2.0 - -max finite rounds back to max finite
         self.assertEqual(expected[by_two_end + 11], 0xFF800000)  # 2.0 - +infinity
         self.assertEqual(expected[by_two_end + 12], 0x7F800000)  # 2.0 - -infinity
+        self.assertEqual(expected[13], 0x4C000000)  # 0x4C000001 - 2.0 exact halfway rounds to even below
+        self.assertEqual(expected[14], 0x4C000002)  # 0x4C000002 - 2.0 exact halfway rounds to even above
         self.assertTrue(all(value is None for value in
                             (expected[11], expected[12], expected[by_two_end + 13], expected[by_two_end + 14])))
         self.assertEqual(_reference_sub(0x00000000, 0x00000000, False), 0x00000000)  # pure +0 - +0 control
@@ -481,6 +493,8 @@ class FloatSubLiteralFixtureChecks(unittest.TestCase):
         self.assertIsNone(_reference_sub(0x7F800000, 0x7F800000, False))  # pure +inf - +inf control
         self.assertIsNone(_reference_sub(0xFF800000, 0xFF800000, False))  # pure -inf - -inf control
         self.assertEqual(_reference_sub(0x00000000, 0x80000000, True), 0x80000000)  # pure -0 - +0 control
+        self.assertEqual(_reference_sub(0x4C000001, 0x40000000, False), 0x4C000000)  # pure appended tie rounds down
+        self.assertEqual(_reference_sub(0x4C000002, 0x40000000, False), 0x4C000002)  # pure appended tie rounds up
 
     def test_sign_flip_is_bitwise_xor(self) -> None:
         self.assertEqual(_flip_signed(1073741824), -1073741824)
