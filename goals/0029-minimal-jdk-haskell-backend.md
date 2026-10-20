@@ -3516,10 +3516,18 @@ It compiles fresh `Main.hs` with the explicit triple
 (`--boot-java-deadline-ms 60000 --boot-java-heap 2g
 --boot-java-path /usr/bin:/bin`) plus `--timings` (default-off
 preserved), requires rc 0 with `Main.jar` present, requires
-BootJava BEGIN and END-returned lines in compiler stderr (an END
-line alone is NOT PASS; the passing compile through the gate binds
-the route), copies ONLY the JAR to an unrelated owned dir, and runs
-it twice with exact `Hello JVM!\n`, empty runtime stderr, exit 0.
+exactly one fullmatch-anchored BootJava BEGIN then END-returned line
+in compiler stderr in order (substring/prefixed lines do not count;
+an END line alone is NOT PASS; the passing compile through the gate
+binds the route), copies ONLY the JAR to an unrelated owned dir,
+and runs it twice with exact `Hello JVM!\n`, empty runtime stderr,
+exit 0. The file map holds raw Paths only (`_record_inputs` binds
+them itself), the bootlib index is bound with the complete-207 shape
+asserts, owned tmp/home snapshots are relative-recursive, and a
+no-child `test_pure_setup_controls` leg exercises the map builder
+through the actual logger/stability check plus the anchored-pattern
+reject cases (prefixed/duplicate/reversed). That leg is a setup
+check only, never runtime qualification.
 Exact test command (under the admitted controller, same guard env
 as `native-installed-hello-check`):
 `python3 -B -u tests/e2e/test_native_boot_java_installed_hello_pipeline.py

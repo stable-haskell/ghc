@@ -30,10 +30,10 @@ Leg (real execution under the admitted controller; SKIPS LOUDLY when
 the admitted-controller env is absent, and a skip is NOT acceptance):
 
   boot-java-explicit-hello-twice: fresh Main.hs -> native-installed
-      compile with the explicit triple + --timings -> BootJava
-      BEGIN/END returned in compiler stderr + rc 0 -> ONLY the jar
-      copied elsewhere -> two clean-env runs: exact `Hello JVM!\n`
-      (11 B), empty stderr, rc 0 each.
+      compile with the explicit triple + --timings -> exactly one
+      anchored BootJava BEGIN then END-returned in compiler stderr +
+      rc 0 -> ONLY the jar copied elsewhere -> two clean-env runs:
+      exact `Hello JVM!\n` (11 B), empty stderr, rc 0 each.
 
 Admission mirrors `native-installed-hello-check`: requires
 `GHC_JVM_NATIVE_PLAN_LEASED=1` plus the installed native CLI
@@ -60,7 +60,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -89,9 +91,51 @@ EXPECTED_INDEX_SCHEMA = 1
 EXPECTED_INDEX_DOCS = 207
 
 
-def _dir_names(root: Path) -> list[str]:
-    """Owned-directory contents snapshot for the cleanup check."""
-    return sorted(entry.name for entry in root.iterdir())
+# Exact renderer shapes (bytes): the compiler emits
+# `timing: BEGIN boot-java-validation monotonic_ns=<digits>` and
+# `timing: END boot-java-validation monotonic_ns=<digits>
+# elapsed_ns=<digits> outcome=returned`. Full-line matches only:
+# substring/prefixed lines must NOT count.
+_BEGIN_RE = re.compile(
+    rb"timing: BEGIN boot-java-validation monotonic_ns=[0-9]+")
+_END_RE = re.compile(
+    rb"timing: END boot-java-validation monotonic_ns=[0-9]+"
+    rb" elapsed_ns=[0-9]+ outcome=returned")
+
+
+def _boot_java_positions(lines: list[bytes]) -> tuple[list[int], list[int]]:
+    """Positions of exactly-anchored BootJava BEGIN / END-returned lines."""
+    begins = [pos for pos, line in enumerate(lines)
+              if _BEGIN_RE.fullmatch(line)]
+    ends = [pos for pos, line in enumerate(lines)
+            if _END_RE.fullmatch(line)]
+    return begins, ends
+
+
+def _acceptance_files(cli: Path) -> dict[str, Path]:
+    """Raw-Path file map for the recorded inputs log.
+
+    Every value MUST stay a raw Path: `_record_inputs` binds each value
+    itself via `_file_binding`, so a pre-bound dict here would crash
+    that logger (and void the end-of-leg stability check).
+    """
+    # The boot-doc index lives in the installed prefix that provides
+    # this CLI (prefix/bin/<command>); derive it, never guess it.
+    prefix = Path(cli).parent.parent
+    return {
+        "acceptance_test": Path(__file__),
+        "bootlib_index": prefix / "share" / "ghc-jvm" / "bootlib.index.json",
+    }
+
+
+def _dir_snapshot(root: Path) -> list[str]:
+    """Relative recursive contents of an owned dir for the cleanup check.
+
+    Files and subdirectories (trailing slash), so residue nested inside
+    an existing subdirectory is still caught.
+    """
+    return sorted(entry.relative_to(root).as_posix() + ("/" if entry.is_dir() else "")
+                  for entry in root.rglob("*"))
 
 
 class NativeBootJavaInstalledHelloPipeline(unittest.TestCase):
@@ -119,12 +163,8 @@ class NativeBootJavaInstalledHelloPipeline(unittest.TestCase):
             "run-2": [str(pro.java), "-jar", str(copied)],
         }
         files = basics._stable_files(pro)
-        files["acceptance_test"] = basics._file_binding(Path(__file__))
-        # The boot-doc index lives in the installed prefix that provides
-        # this CLI (prefix/bin/<command>); derive it, never guess it.
-        prefix = Path(pro.cli).parent.parent
-        index_path = prefix / "share" / "ghc-jvm" / "bootlib.index.json"
-        files["bootlib_index"] = basics._file_binding(index_path)
+        files.update(_acceptance_files(pro.cli))
+        index_path = files["bootlib_index"]
         bindings = basics._record_inputs(self, logdir, files=files,
                                          commands=commands)
         # The trial must carry the complete 207-doc set, not one small
@@ -155,25 +195,22 @@ class NativeBootJavaInstalledHelloPipeline(unittest.TestCase):
         jar = work / "Main.jar"
         self.assertTrue(jar.is_file(), f"Main.jar missing after rc 0\nlog: {logdir}")
         # The gate ran through the actual caller route: exactly one
-        # BootJava interval opened and then closed returned, in order,
-        # AND the compile succeeded. An END line alone is NOT PASS.
+        # anchored BootJava interval opened and then closed returned,
+        # in order, AND the compile succeeded. An END line alone is
+        # NOT PASS (the returned outcome is part of the anchored
+        # END pattern, not a separate substring check).
         lines = cpl.stderr.split(b"\n")
-        begin_at = [pos for pos, line in enumerate(lines)
-                    if b"BEGIN boot-java-validation" in line]
-        end_at = [pos for pos, line in enumerate(lines)
-                  if b"END boot-java-validation" in line]
+        begin_at, end_at = _boot_java_positions(lines)
         self.assertEqual(len(begin_at), 1,
                          f"expected exactly one BootJava BEGIN, got {len(begin_at)}\nlog: {logdir}")
         self.assertEqual(len(end_at), 1,
                          f"expected exactly one BootJava END, got {len(end_at)}\nlog: {logdir}")
         self.assertLess(begin_at[0], end_at[0],
                         f"BootJava END precedes BEGIN\nlog: {logdir}")
-        self.assertIn(b"outcome=returned", lines[end_at[0]],
-                      f"BootJava END without returned: {lines[end_at[0]]!r}\nlog: {logdir}")
         basics._place_only_jar(self, pro, jar, copied)
         for label in ("run-1", "run-2"):
-            before_tmp = _dir_names(pro.tmp)
-            before_home = _dir_names(pro.home)
+            before_tmp = _dir_snapshot(pro.tmp)
+            before_home = _dir_snapshot(pro.home)
             run = basics._run_jar(self, pro, label, commands[label], elsewhere)
             self.assertEqual(run.returncode, 0,
                              f"{label} rc={run.returncode}\nlog: {logdir}")
@@ -182,11 +219,56 @@ class NativeBootJavaInstalledHelloPipeline(unittest.TestCase):
             self.assertEqual(len(run.stdout), 11)
             self.assertEqual(run.stderr, b"",
                              f"{label} stderr={run.stderr!r}\nlog: {logdir}")
-            self.assertEqual(_dir_names(pro.tmp), before_tmp,
+            self.assertEqual(_dir_snapshot(pro.tmp), before_tmp,
                              f"{label} left residue in owned tmp\nlog: {logdir}")
-            self.assertEqual(_dir_names(pro.home), before_home,
+            self.assertEqual(_dir_snapshot(pro.home), before_home,
                              f"{label} left residue in owned home\nlog: {logdir}")
         basics._assert_file_bindings(self, bindings)
+
+    def test_pure_setup_controls(self) -> None:
+        """No-child control for the acceptance setup (runs with NO
+        admission, GHC, JVM, or owned prefix): the file map must hold
+        raw Paths and round-trip through the ACTUAL recorded-inputs
+        logger plus the stability check, and the anchored timing
+        patterns must reject prefixed/duplicate/reversed lines. A PASS
+        here is a setup check only, never runtime qualification."""
+        with tempfile.TemporaryDirectory(
+                prefix="bootjava-setup-control-") as td:
+            owned = Path(td)
+            prefix = owned / "prefix"
+            cli = prefix / "bin" / "fake-cli"
+            cli.parent.mkdir(parents=True)
+            cli.write_bytes(b"fake")
+            index = prefix / "share" / "ghc-jvm" / "bootlib.index.json"
+            index.parent.mkdir(parents=True)
+            index.write_bytes(b"{}")
+            files = _acceptance_files(cli)
+            self.assertEqual(files["bootlib_index"], index)
+            for name, path in files.items():
+                self.assertIsInstance(path, Path,
+                                      f"{name} must be a raw Path: {path!r}")
+            logdir = owned / "log"
+            logdir.mkdir()
+            bindings = basics._record_inputs(
+                self, logdir, files=files, commands={"control": ["true"]})
+            self.assertTrue((logdir / "inputs.json").is_file())
+            basics._assert_file_bindings(self, bindings)
+        good_begin = (b"timing: BEGIN boot-java-validation"
+                      b" monotonic_ns=12")
+        good_end = (b"timing: END boot-java-validation"
+                    b" monotonic_ns=34 elapsed_ns=5 outcome=returned")
+        begins, ends = _boot_java_positions([good_begin, good_end])
+        self.assertEqual((begins, ends), ([0], [1]))
+        # A prefixed line must NOT match (anchored, not substring).
+        begins, _ = _boot_java_positions([b"x" + good_begin, good_end])
+        self.assertEqual(begins, [])
+        # Duplicate BEGINs break the exactly-one rule.
+        begins, _ = _boot_java_positions(
+            [good_begin, good_begin, good_end])
+        self.assertEqual(len(begins), 2)
+        # A reversed pair breaks the ordering rule.
+        begins, ends = _boot_java_positions([good_end, good_begin])
+        self.assertFalse(begins[0] < ends[0])
 
 
 if __name__ == "__main__":
