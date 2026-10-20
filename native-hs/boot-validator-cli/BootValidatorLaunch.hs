@@ -18,6 +18,7 @@ module BootValidatorLaunch
   , validatorMainClass
   , buildLaunchArgv
   , buildVersionArgv
+  , validateLaunchSpec
   ) where
 
 import BootValidatorCli (CliContract (..), validateContractInputs)
@@ -35,6 +36,18 @@ data LaunchSpec = LaunchSpec
 -- | The actual ValidatorCli driver route. Never a wrapper or an alias.
 validatorMainClass :: String
 validatorMainClass = "ghcjvm.compiler.driver.ValidatorCli"
+
+-- | Preflight for every launch shape, including the version query:
+-- the Java binary, heap flag and classpath bindings are caller facts
+-- and must be valid before any process is spawned. 'buildVersionArgv'
+-- performs no validation itself, so callers must run this first.
+validateLaunchSpec :: LaunchSpec -> Either String ()
+validateLaunchSpec spec
+  | null (launchJava spec) = Left "java binary path must be nonempty"
+  | null (launchMaxHeap spec) = Left "max heap must be nonempty"
+  | null (launchClasspath spec) = Left "at least one classpath entry is required"
+  | any null (launchClasspath spec) = Left "classpath entries must be nonempty"
+  | otherwise = Right ()
 
 -- | Runnable argv for the contract query: same launch shape, --version
 -- instead of documents. The CLI answers before requiring a deadline or

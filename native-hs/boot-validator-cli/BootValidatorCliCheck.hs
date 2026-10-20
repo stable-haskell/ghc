@@ -10,7 +10,7 @@
 module Main (main) where
 
 import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), aggregateResults, buildArgv, interpretExit, parseResultLine, parseVersionLine, pinnedContract)
-import BootValidatorLaunch (LaunchSpec (..), buildLaunchArgv, validatorMainClass)
+import BootValidatorLaunch (LaunchSpec (..), buildLaunchArgv, validateLaunchSpec, validatorMainClass)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -116,6 +116,14 @@ main = do
     , check "launch shares contract admission" $
         buildLaunchArgv (LaunchSpec "/jdk/bin/java" "1g" ["/cli/classes"]) contract ["relative.json"]
           == Left "document paths must be absolute"
+    , check "launch preflight accepts bound entries" $
+        validateLaunchSpec (LaunchSpec "/jdk/bin/java" "1g" ["/cli/classes"]) == Right ()
+    , check "launch preflight gates empty java" $
+        validateLaunchSpec (LaunchSpec "" "1g" ["/cli/classes"]) /= Right ()
+    , check "launch preflight gates empty heap" $
+        validateLaunchSpec (LaunchSpec "/jdk/bin/java" "" ["/cli/classes"]) /= Right ()
+    , check "launch preflight gates empty classpath" $
+        validateLaunchSpec (LaunchSpec "/jdk/bin/java" "1g" []) /= Right ()
     ]
   if and results
     then hPutStrLn stderr ("BootValidatorCliCheck: " ++ show (length results) ++ " checks passed")

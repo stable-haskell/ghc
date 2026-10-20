@@ -4,37 +4,49 @@
 --
 -- This is the CURRENT-profile intermediate route for boot documents the
 -- native 1MiB envelope cannot read: one supervised ValidatorCli invocation
--- over immutable snapshots, with contract pinning before validation and
--- exact ordered coverage after. Native in-envelope verdicts stay
--- authoritative: this consumer never runs after a native failure to make
--- it pass, and native 'Fail'/'Uncovered' never reach it as inputs.
--- Goal29 native-equivalent validation and Goal30 stay UNSATISFIED; this
--- helper is not final completion and claims no verdict parity.
+-- over private immutable snapshots, with launch preflight and contract
+-- pinning before validation and exact ordered coverage after. Native
+-- in-envelope verdicts stay authoritative: this consumer never runs after
+-- a native failure to make it pass, and native 'Fail'/'Uncovered' never
+-- reach it as inputs. Goal29 native-equivalent validation and Goal30 stay
+-- UNSATISFIED; this helper is not final completion and claims no verdict
+-- parity.
 --
 -- Caller prerequisites: the exact R5-built validator/compiler artifacts
 -- bound by path (installed resource-relative libexec/ghc-jvm/jvm/*.jar,
 -- never historical tmp), the supervisor binary, a same-envelope-or-tighter
--- Java deadline below the supervisor timeout, bounded capture caps, the
--- ordered document list with expected SHA-256 hex, and a digest provider
--- for pre/post immutability checks. Snapshots are content-addressed by
--- digest (pre must equal the index expectation, post must equal pre); no
--- copies are retained and no receipt is minted, migrated or spoofed.
+-- Java deadline below the supervisor timeout, bounded capture caps, an
+-- owned empty staging directory for snapshots, the ordered document list
+-- with expected SHA-256 hex, and a digest provider over snapshot paths.
+-- The tool reads exactly the private snapshot paths; snapshots are
+-- content-verified copies (never symlinks), digested before the run
+-- against the index expectation and re-digested after EVERY completed
+-- invocation, then removed. No receipt is minted, migrated or spoofed.
 -- The executor inherits nothing sensitive: the tool runs under
 -- /usr/bin/env -i with an explicit LC_ALL=C and caller PATH only.
+--
+-- Closure needs base + directory + filepath + unix (same consumer set
+-- as native-jar-check-build); this module is NOT in the base-only
+-- validator-CLI contract check closure. Execution is UNRUN.
 module BootValidatorRun
   ( RunInput (..)
   , RunRefusal (..)
   , runBootValidation
+  , decodeUtf8
+  , exactOutputLines
+  , restoreSnapshotPaths
+  , requireStream
   ) where
 
-import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), aggregateResults, buildLaunchArgv, deadlineFits, dropTrailingEmpty, firstRefusalRow, parseResultLine, parseVersionLine)
-import BootValidatorLaunch (LaunchSpec (..), buildVersionArgv)
-import Control.Exception (IOException, catch)
+import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), aggregateResults, deadlineFits, firstRefusalRow, parseResultLine, parseVersionLine)
+import BootValidatorLaunch (LaunchSpec (..), buildLaunchArgv, buildVersionArgv, validateLaunchSpec)
+import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, snapshotDocuments)
+import Capture (CaptureFailure (..), DrainOutcome (..))
+import Control.Exception (IOException, catch, finally)
 import Data.Char (chr)
 import Data.Word (Word8)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import SupervisedCapture (CaptureCaps, CapturedOutcome (..), runCaptured)
-import Capture (CaptureFailure (..), DrainOutcome (..))
 
 -- | Everything the run needs, all caller-bound. No paths, versions, hashes
 -- or budgets are invented here.
@@ -48,17 +60,19 @@ data RunInput = RunInput
   , riCpuSecs :: !Double
   , riAdapterSecs :: !Double
   , riCaps :: !CaptureCaps
+  , riStageDir :: !FilePath
   , riDocs :: ![(FilePath, String)]
   , riDigest :: !(FilePath -> IO (Either String String))
   }
 
 -- | Typed refusals. A Java-side verdict against a document is carried with
 -- the exact rule/path/message the CLI reported; anything else is executor,
--- contract, coverage or immutability evidence, never a verdict.
+-- contract, coverage, snapshot or immutability evidence, never a verdict.
 data RunRefusal
   = RunContract !String
   | RunDeadline !String
   | RunVersionPin !String
+  | RunSnapshot !String
   | RunDigest !FilePath !String
   | RunCoverage !String
   | RunJavaRefused !FilePath !String !String !String
@@ -66,50 +80,68 @@ data RunRefusal
   | RunExecutor !String
   deriving (Eq, Show)
 
--- | One supervised version-pin plus one supervised validation run.
--- Documents past the first immutability break are never launched; the CLI
--- runs at most twice total (pin, then validation).
+-- | Snapshot triple: caller path, private snapshot path, index digest.
+type StagedDoc = (FilePath, FilePath, String)
+
+-- | One supervised version-pin plus one supervised validation run over
+-- private snapshots. Staging files are removed on every path, including
+-- abandonment: cleanup runs under 'finally' and never alters the result.
 runBootValidation :: RunInput -> IO (Either RunRefusal ())
-runBootValidation input
-  | not (deadlineFits (cliDeadlineMs (riContract input)) (riTimeoutSecs input)) =
-      return (Left (RunDeadline "java deadline must be strictly below the supervisor timeout"))
-  | null (riDocs input) = return (Left (RunContract "at least one document is required"))
-  | otherwise = do
-      pinned <- runVersionPin input
-      case pinned of
+runBootValidation input =
+  case validateLaunchSpec (riLaunch input) of
+    Left reason -> return (Left (RunContract ("launch bindings invalid: " ++ reason)))
+    Right ()
+      | not (deadlineFits (cliDeadlineMs (riContract input)) (riTimeoutSecs input)) ->
+          return (Left (RunDeadline "java deadline must be strictly below the supervisor timeout"))
+      | null (riDocs input) -> return (Left (RunContract "at least one document is required"))
+      | otherwise -> do
+          snapped <- snapshotDocuments (riStageDir input) (riDocs input)
+          case snapped of
+            Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
+            Right snaps ->
+              runSnapped input snaps `finally` cleanupSnapshots (map stagedSnap snaps)
+
+stagedSnap :: StagedDoc -> FilePath
+stagedSnap (_, snap, _) = snap
+
+runSnapped :: RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
+runSnapped input snaps = do
+  pinned <- runVersionPin input
+  case pinned of
+    Left refusal -> return (Left refusal)
+    Right () -> do
+      pre <- checkSnapDigests input snaps "pre-run snapshot digest differs from the index expectation"
+      case pre of
         Left refusal -> return (Left refusal)
-        Right () -> do
-          pre <- checkDigests input (riDocs input)
-          case pre of
-            Left refusal -> return (Left refusal)
-            Right hashed -> runValidation input hashed
+        Right () -> runValidation input snaps
 
 runVersionPin :: RunInput -> IO (Either RunRefusal ())
 runVersionPin input = do
   outcome <- runToolArgs input (buildVersionArgv (riLaunch input))
   case outcome of
     Left refusal -> return (Left refusal)
-    Right (code, text) ->
-      case (code, dropTrailingEmpty (lines text)) of
-        (0, [version]) -> case parseVersionLine (riContract input) version of
+    Right (code, outText, _) ->
+      case (code, exactOutputLines outText) of
+        (0, Right [version]) -> case parseVersionLine (riContract input) version of
           Right () -> return (Right ())
           Left reason -> return (Left (RunVersionPin reason))
-        (0, _) -> return (Left (RunVersionPin "version output is not exactly one line"))
+        (0, Right _) -> return (Left (RunVersionPin "version output is not exactly one line"))
+        (0, Left reason) -> return (Left (RunVersionPin reason))
         _ -> return (Left (RunVersionPin ("version run exited " ++ show code)))
 
-checkDigests :: RunInput -> [(FilePath, String)] -> IO (Either RunRefusal [(FilePath, String)])
-checkDigests input = go
+-- | Pre-run pin: every snapshot must digest to its index expectation.
+-- The tool has not run yet, so these bytes are exactly what it will read.
+checkSnapDigests :: RunInput -> [StagedDoc] -> String -> IO (Either RunRefusal ())
+checkSnapDigests input snaps mismatchMessage = go snaps
   where
-    go [] = return (Right [])
-    go ((path, expected) : rest) = do
-      actual <- catchDigest (riDigest input path)
+    go [] = return (Right ())
+    go ((caller, snap, expected) : rest) = do
+      actual <- catchDigest (riDigest input snap)
       case actual of
-        Left reason -> return (Left (RunDigest path ("digest provider failed: " ++ reason)))
+        Left reason -> return (Left (RunDigest snap ("digest provider failed for " ++ caller ++ ": " ++ reason)))
         Right sha
-          | sha == expected -> do
-              tailResult <- go rest
-              return ((path, sha) : <$> tailResult)
-          | otherwise -> return (Left (RunDigest path "pre-run digest differs from the index expectation"))
+          | sha == expected -> go rest
+          | otherwise -> return (Left (RunDigest snap (mismatchMessage ++ " for " ++ caller)))
 
 catchDigest :: IO (Either String String) -> IO (Either String String)
 catchDigest action = action `catch` handler
@@ -117,24 +149,28 @@ catchDigest action = action `catch` handler
     handler :: IOException -> IO (Either String String)
     handler err = return (Left ("digest IO failed: " ++ take 256 (show err)))
 
-runValidation :: RunInput -> [(FilePath, String)] -> IO (Either RunRefusal ())
-runValidation input hashed = do
-  argv <- case buildLaunchArgv (riLaunch input) (riContract input) (map fst hashed) of
+runValidation :: RunInput -> [StagedDoc] -> IO (Either RunRefusal ())
+runValidation input snaps =
+  case buildLaunchArgv (riLaunch input) (riContract input) (map stagedSnap snaps) of
     Left reason -> return (Left (RunContract reason))
-    Right argv -> return (Right argv)
-  case argv of
-    Left refusal -> return (Left refusal)
     Right toolArgs -> do
       outcome <- runToolArgs input toolArgs
       case outcome of
         Left refusal -> return (Left refusal)
-        Right (code, text) ->
-          case parseAll parseResultLine (dropTrailingEmpty (lines text)) of
-            Left reason -> return (Left (RunExecutor ("unparsable validator output: " ++ reason)))
-            Right verdicts ->
-              case aggregateResults code (map fst hashed) verdicts of
+        Right (code, outText, _) ->
+          case exactOutputLines outText of
+            Left reason -> return (Left (RunExecutor reason))
+            Right rows -> case parseAll parseResultLine rows of
+              Left reason -> return (Left (RunExecutor ("unparsable validator output: " ++ reason)))
+              Right verdicts -> case restoreSnapshotPaths snaps verdicts of
                 Left reason -> return (Left (RunCoverage reason))
-                Right meaning -> settleMeaning input hashed meaning verdicts
+                Right callerVerdicts ->
+                  case aggregateResults code (map stagedCaller snaps) callerVerdicts of
+                    Left reason -> return (Left (RunCoverage reason))
+                    Right meaning -> settleMeaning input snaps meaning callerVerdicts
+
+stagedCaller :: StagedDoc -> FilePath
+stagedCaller (caller, _, _) = caller
 
 parseAll :: (a -> Either String b) -> [a] -> Either String [b]
 parseAll _ [] = Right []
@@ -144,32 +180,55 @@ parseAll f (x : xs) = case f x of
     Left reason -> Left reason
     Right ys -> Right (y : ys)
 
-settleMeaning :: RunInput -> [(FilePath, String)] -> ExitMeaning -> [DocVerdict] -> IO (Either RunRefusal ())
-settleMeaning input hashed ExitAllValid _ = checkPostDigests input hashed
-settleMeaning _ _ (ExitUsage reason) _ = return (Left (RunExecutor reason))
-settleMeaning _ _ (ExitNoEvidence reason) _ = return (Left (RunExecutor reason))
-settleMeaning _ _ ExitTimeout _ = return (Left RunJavaTimeout)
-settleMeaning _ _ ExitRefused verdicts = case firstRefusalRow verdicts of
-  Just (DocRefused path rule stage message) -> return (Left (RunJavaRefused path rule stage message))
-  _ -> return (Left (RunExecutor "exit refused with no refusal row"))
+-- | Settle a completed invocation. Snapshot immutability is re-verified
+-- FIRST on every completed path -- including refusals and timeouts --
+-- because a mid-run mutation taints whatever the tool reported; an
+-- immutability break therefore dominates the Java meaning. Stderr
+-- completeness was already proven in 'runToolArgs'; its content is
+-- diagnostic-only per the CLI contract and is not a verdict input.
+settleMeaning :: RunInput -> [StagedDoc] -> ExitMeaning -> [DocVerdict] -> IO (Either RunRefusal ())
+settleMeaning input snaps meaning verdicts = do
+  post <- checkSnapDigests input snaps "document changed during validation"
+  case post of
+    Left refusal -> return (Left refusal)
+    Right () -> case meaning of
+      ExitAllValid -> return (Right ())
+      ExitUsage reason -> return (Left (RunExecutor reason))
+      ExitNoEvidence reason -> return (Left (RunExecutor reason))
+      ExitTimeout -> return (Left RunJavaTimeout)
+      ExitRefused -> case firstRefusalRow verdicts of
+        Just (DocRefused path rule stage message) ->
+          return (Left (RunJavaRefused path rule stage message))
+        _ -> return (Left (RunExecutor "exit refused with no refusal row"))
 
--- | Post-run immutability: every digest must still match its pre-run value.
-checkPostDigests :: RunInput -> [(FilePath, String)] -> IO (Either RunRefusal ())
-checkPostDigests input hashed = go hashed
+-- | Rewrite snapshot paths in verdicts back to caller paths. A verdict
+-- naming a path outside the staged set is a coverage failure, never
+-- silently dropped or passed through.
+restoreSnapshotPaths :: [StagedDoc] -> [DocVerdict] -> Either String [DocVerdict]
+restoreSnapshotPaths snaps = mapM restore
   where
-    go [] = return (Right ())
-    go ((path, before) : rest) = do
-      actual <- catchDigest (riDigest input path)
-      case actual of
-        Left reason -> return (Left (RunDigest path ("post-run digest failed: " ++ reason)))
-        Right sha
-          | sha == before -> go rest
-          | otherwise -> return (Left (RunDigest path "document changed during validation"))
+    restore (DocValid path) = DocValid <$> lookupSnap path
+    restore (DocRefused path rule stage message) =
+      (\caller -> DocRefused caller rule stage message) <$> lookupSnap path
+    lookupSnap path = case [caller | (caller, snap, _) <- snaps, snap == path] of
+      [caller] -> Right caller
+      _ -> Left ("validator reported an unstaged path: " ++ path)
+
+-- | Exact line split: 'lines' already drops one normal trailing newline,
+-- so any remaining blank row -- trailing-extra or interior -- is a
+-- protocol deviation and refuses. Blank rows are never silently dropped.
+exactOutputLines :: String -> Either String [String]
+exactOutputLines text
+  | any null rows = Left "validator output contains a blank row"
+  | otherwise = Right rows
+  where
+    rows = lines text
 
 -- | Run one supervised tool invocation under env -i, returning the exit
--- code and decoded ASCII stdout. Non-ASCII bytes, capture failures and
--- abnormal endings refuse without a verdict.
-runToolArgs :: RunInput -> [String] -> IO (Either RunRefusal (Int, String))
+-- code and the strictly-decoded stdout and stderr texts. BOTH streams
+-- must be complete (EOF, no drain bound, no lost tail bytes); anything
+-- less is an executor refusal, never a verdict over a valid prefix.
+runToolArgs :: RunInput -> [String] -> IO (Either RunRefusal (Int, String, String))
 runToolArgs input toolArgs = do
   let request = SupervisedRequest
         { srSupervisor = riSupervisor input
@@ -187,14 +246,69 @@ runToolArgs input toolArgs = do
     ProcKilled signal -> return (Left (RunExecutor ("tool killed by signal " ++ show signal)))
     ProcRefused reason -> return (Left (RunExecutor ("supervisor refused: " ++ take 256 reason)))
 
-finishOutcome :: Int -> CapturedOutcome -> IO (Either RunRefusal (Int, String))
-finishOutcome code outcome = case coStdout outcome of
-  Left failure -> return (Left (RunExecutor ("stdout capture failed: " ++ take 256 (show failure))))
-  Right drain -> case decodeAscii (doKept drain) of
-    Left reason -> return (Left (RunExecutor reason))
-    Right text -> return (Right (code, text))
+finishOutcome :: Int -> CapturedOutcome -> IO (Either RunRefusal (Int, String, String))
+finishOutcome code outcome =
+  case (requireStream "stdout" (coStdout outcome), requireStream "stderr" (coStderr outcome)) of
+    (Left refusal, _) -> return (Left refusal)
+    (_, Left refusal) -> return (Left refusal)
+    (Right outBytes, Right errBytes) ->
+      case (decodeUtf8 outBytes, decodeUtf8 errBytes) of
+        (Left reason, _) -> return (Left (RunExecutor ("stdout is not strict UTF-8: " ++ reason)))
+        (_, Left reason) -> return (Left (RunExecutor ("stderr is not strict UTF-8: " ++ reason)))
+        (Right outText, Right errText) -> return (Right (code, outText, errText))
 
-decodeAscii :: [Word8] -> Either String String
-decodeAscii bytes
-  | all (<= 127) bytes = Right (map (chr . fromIntegral) bytes)
-  | otherwise = Left "validator stdout is not pure ASCII"
+-- | Both-stream completeness gate over the real capture types. Kept
+-- bytes are trusted only when the stream reached EOF inside its caps:
+-- no EOF, a hit drain bound, a capped prefix, or a nonzero discarded
+-- tail all refuse, so a valid prefix with a lost tail can never be
+-- mistaken for complete output.
+requireStream :: String -> Either CaptureFailure DrainOutcome -> Either RunRefusal [Word8]
+requireStream name (Left failure) =
+  Left (RunExecutor (name ++ " capture failed: " ++ take 256 (cfReason failure)))
+requireStream name (Right drain)
+  | not (doEOF drain) =
+      Left (RunExecutor (name ++ " stream has no EOF: output incomplete"))
+  | doHitDrainBound drain =
+      Left (RunExecutor (name ++ " stream hit the drain bound: output truncated"))
+  | doCapped drain || doDrained drain /= 0 =
+      Left (RunExecutor (name ++ " stream lost tail bytes"))
+  | otherwise = Right (doKept drain)
+
+-- | Strict UTF-8 decoder for the CLI's Unicode path/message contract.
+-- ASCII-only decoding would narrow real verdict rows; malformed input
+-- (truncation, overlongs, surrogates, past U+10FFFF) refuses with a
+-- precise scope instead of a semantic verdict.
+decodeUtf8 :: [Word8] -> Either String String
+decodeUtf8 [] = Right []
+decodeUtf8 (b : rest)
+  | b <= 0x7F = (chr (fromIntegral b) :) <$> decodeUtf8 rest
+  | b >= 0xC2 && b <= 0xDF = continuation 1 (fromIntegral b - 0xC0) rest
+  | b >= 0xE0 && b <= 0xEF = case rest of
+      (second : after)
+        | inRange (loEdge b) hiEdge second ->
+            continuation 2 (fromIntegral b - 0xE0) (second : after)
+        | otherwise -> Left "bad 3-byte sequence"
+      _ -> Left "truncated 3-byte sequence"
+  | b >= 0xF0 && b <= 0xF4 = case rest of
+      (second : after)
+        | inRange (loEdge4 b) hiEdge4 second ->
+            continuation 3 (fromIntegral b - 0xF0) (second : after)
+        | otherwise -> Left "bad 4-byte sequence"
+      _ -> Left "truncated 4-byte sequence"
+  | otherwise = Left "bad leading byte"
+  where
+    inRange lo hi x = x >= lo && x <= hi
+    loEdge 0xE0 = 0xA0
+    loEdge 0xED = 0x80
+    loEdge _ = 0x80
+    hiEdge 0xED = 0x9F
+    hiEdge _ = 0xBF
+    loEdge4 0xF0 = 0x90
+    loEdge4 _ = 0x80
+    hiEdge4 0xF4 = 0x8F
+    hiEdge4 _ = 0xBF
+    continuation 0 acc bytes = (chr acc :) <$> decodeUtf8 bytes
+    continuation n acc (x : xs)
+      | x >= 0x80 && x <= 0xBF = continuation (n - 1) (acc * 64 + fromIntegral x - 0x80) xs
+      | otherwise = Left "bad continuation byte"
+    continuation _ _ [] = Left "truncated sequence"

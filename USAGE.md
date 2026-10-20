@@ -905,9 +905,13 @@ controller setup. Fresh capture, native observations, and the JAR
 launches are pending; the CURRENT roster records the demonstrated
 scope.
 
-The sized Int8 arithmetic-literal slice covers direct `plusInt8#`
-with one `int8` formal and one bounded -128..127 `number`/`int8`
-literal (the var-var lane refuses literals, so no double-admit).
+The sized Int8/Int16 arithmetic-literal slice covers direct
+`plusInt8#`/`subInt8#`/`timesInt8#` and
+`plusInt16#`/`subInt16#`/`timesInt16#` with one matching-width
+formal and one bounded canonical `number` literal (-128..127 for
+`int8`, -32768..32767 for `int16`; either operand position, source
+order preserved; the var-var lanes refuse literals, so no
+double-admit).
 Its focused build target is
 `native-sized-int-arithmetic-literal-check-build`; its first-runnable
 acceptance target is
@@ -940,9 +944,17 @@ The boot-validator-cli slice holds pure command/result contracts for
 the compiler-owned Java validator CLI (pinned engine/schema, exact
 argv gate, strict TSV and exit-code parsing with `TIMEOUT`
 disambiguation). Its focused build target is
-`native-boot-validator-cli-check-build`. It spawns no process and has
-no consumer yet; supervised execution and jar binding stay future
-integration work. GHC execution UNRUN.
+`native-boot-validator-cli-check-build`. It spawns no process;
+supervised execution and jar binding stay future integration work.
+GHC execution UNRUN.
+
+The supervised boot-validator consumer (`BootValidatorRun` over
+private immutable snapshots, launch preflight, version pin, exact
+ordered coverage, both-stream completeness, strict UTF-8 decoding)
+has its focused build target
+`native-boot-validator-run-check-build` (base/directory/filepath/unix
+consumer package set; snapshot IO legs use an owned temp staging
+dir). No production caller is wired yet. GHC execution UNRUN.
 
 The metadata-prune-transport slice stages link pruning without a
 fallback graph: the native helper converts a canonical EXPORT
