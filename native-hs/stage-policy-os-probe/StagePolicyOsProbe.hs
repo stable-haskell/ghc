@@ -17,6 +17,7 @@ import Control.Exception (IOException, evaluate, try)
 import Data.Char (ord)
 import Data.List (isPrefixOf)
 import Data.Word (Word8)
+import DriverBinding (supervisorTerminal)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import StagePolicyIO
   ( makePolicyDir
@@ -243,9 +244,9 @@ runPolicy
   -> IO (Either String ())
 runPolicy bindings policyDir workRoot insideRead extraReads extraWrites mode args accepted = do
   let inputs = StageInputs
-        { readablePaths = [probeJdkHome bindings, probeFixture bindings, insideRead] ++ extraReads
+        { readablePaths = [probeJdkHome bindings, probeFixture bindings, insideRead, workRoot] ++ extraReads
         , writableRoots = workRoot : extraWrites
-        , allowedExecs = [probeJava bindings]
+        , allowedExecs = [probeJava bindings, "/usr/bin/env", "/usr/bin/sandbox-exec"]
         , pinnedEnv =
             [ ("PATH", takeDirectory (probeJava bindings))
             , ("LC_ALL", "C")
@@ -312,7 +313,7 @@ exactOutput :: [Word8] -> CapturedOutcome -> Bool
 exactOutput expected outcome =
   coProc outcome == ProcOk
     && exactDrain expected (coStdout outcome)
-    && exactDrain [] (coStderr outcome)
+    && exactDrain (ascii supervisorTerminal) (coStderr outcome)
 
 exactDrain :: [Word8] -> Either a DrainOutcome -> Bool
 exactDrain expected captured = case captured of
