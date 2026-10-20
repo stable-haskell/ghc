@@ -147,8 +147,24 @@ ghc-testsuite-adapter-check: ## Pure controls for the official upstream harness 
 	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_run.py -v
 
 .PHONY: tool-runtime-roots-check
-tool-runtime-roots-check: ## Format controls for tool-runtime-read-roots/Seeds records; stdlib only, no GHC/JVM
+tool-runtime-roots-check: ## Doc-mirror format controls for tool-runtime records; stdlib only, no GHC/JVM; NOT parser qualification (see native-tool-runtime-roots-check)
 	@$(PYTHON) -B tests/e2e/test_tool_runtime_roots_format.py -v
+
+.PHONY: native-tool-runtime-roots-check-build
+.NOTPARALLEL: native-tool-runtime-roots-check-build
+native-tool-runtime-roots-check-build: ## Strict single-job build of the tool-runtime-roots parser check (same qualified argv/packages as native-stage-policy-io-check-build with the base/directory/filepath/unix package set; exact -i closure installed-resources + jstg-reader; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/toolruntimerootscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/tool-runtime-roots-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix \
+	  -inative-hs/installed-resources -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix tool-runtime-roots-check \
+	  native-hs/installed-resources/ToolRuntimeRootsCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/tool-runtime-roots-check"
+
+.PHONY: native-tool-runtime-roots-check
+native-tool-runtime-roots-check: native-tool-runtime-roots-check-build ## Run the tool-runtime-roots parser check (pure legs, owned binary, stdin closed)
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/tool-runtime-roots-check" </dev/null
 
 .PHONY: ghc-testsuite-check
 ghc-testsuite-check: ## Run pinned official JVM normal/O0 cgrun003 inside the admitted controller
@@ -3033,43 +3049,69 @@ install-native-cli: ## Install native CLI + supervisor + tool records into an al
 	$(MAKE) install-tool-runtime-roots PREFIX="$(PREFIX)"; \
 	echo "install-native-cli: installed to $$P"
 
-install-tool-runtime-roots: ## Record transitive Nix runtime closures of declared stage tools for the stage sandbox (read-only offline query; no fetch/build)
+install-tool-runtime-roots: ## Record transitive Nix runtime closures of declared stage tools for the stage sandbox (read-only offline query; no fetch/build). TOOL_RUNTIME_NIX=<cmd> overrides nix for failure-harness tests only; production resolves the pinned nix.
 	@if [ -z "$(PREFIX)" ]; then echo "install-tool-runtime-roots: PREFIX=<dir> is required" >&2; exit 2; fi
 	@set -eu; \
 	P="$(PREFIX)"; L="$$P/libexec/ghc-jvm"; \
 	if [ ! -f "$$L/jdk-home.txt" ]; then echo "install-tool-runtime-roots: no jdk-home.txt ($$P is not a validated install)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/frontend-tools-path.txt" ]; then echo "install-tool-runtime-roots: no frontend-tools record ($$P is not a validated install)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/sha256sum-path.txt" ]; then echo "install-tool-runtime-roots: no sha256sum record ($$P is not a validated install)" >&2; exit 2; fi; \
-	NIX_BIN=$$(command -v nix); \
-	case "$$NIX_BIN" in /nix/store/*) ;; *) echo "install-tool-runtime-roots: nix is not the pinned Nix: $$NIX_BIN" >&2; exit 2;; esac; \
+	NIX_BIN="$${TOOL_RUNTIME_NIX:-$$(command -v nix)}"; \
+	if [ -z "$${TOOL_RUNTIME_NIX:-}" ]; then case "$$NIX_BIN" in /nix/store/*) ;; *) echo "install-tool-runtime-roots: nix is not the pinned Nix: $$NIX_BIN" >&2; exit 2;; esac; fi; \
 	SHA_BIN=$$(cat "$$L/sha256sum-path.txt"); \
 	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "install-tool-runtime-roots: sha256sum record is not a Nix store path" >&2; exit 2;; esac; \
 	if [ ! -x "$$SHA_BIN" ]; then echo "install-tool-runtime-roots: sha256sum record is not executable" >&2; exit 2; fi; \
 	JDK_HOME=$$(cat "$$L/jdk-home.txt"); \
 	JAVA_BIN="$$JDK_HOME/bin/java"; \
 	if [ ! -x "$$JAVA_BIN" ]; then echo "install-tool-runtime-roots: JDK java is not executable: $$JAVA_BIN" >&2; exit 2; fi; \
-	SEEDS="$$SHA_BIN $$JAVA_BIN"; \
+	SEED_EXECS="$$SHA_BIN $$JAVA_BIN"; \
 	IFS=":"; \
 	for d in $$(cat "$$L/frontend-tools-path.txt"); do \
 	  case "$$d" in /*) ;; *) echo "install-tool-runtime-roots: frontend tools entry is not absolute: $$d" >&2; exit 2;; esac; \
 	  if [ ! -d "$$d" ]; then echo "install-tool-runtime-roots: frontend tools dir is missing: $$d" >&2; exit 2; fi; \
 	  count=0; \
 	  for f in "$$d"/*; do \
-	    if [ -f "$$f" ] && [ -x "$$f" ]; then SEEDS="$$SEEDS $$f"; count=$$((count+1)); fi; \
+	    if [ -f "$$f" ] && [ -x "$$f" ]; then SEED_EXECS="$$SEED_EXECS $$f"; count=$$((count+1)); fi; \
 	  done; \
 	  if [ "$$count" -eq 0 ]; then echo "install-tool-runtime-roots: no executables in frontend tools dir: $$d" >&2; exit 2; fi; \
 	done; \
 	unset IFS; \
-	nseeds=$$(printf '%s\n' $$SEEDS | wc -l); \
+	nseeds=$$(printf '%s\n' $$SEED_EXECS | wc -l); \
 	if [ "$$nseeds" -gt 1024 ]; then echo "install-tool-runtime-roots: too many seed tools: $$nseeds" >&2; exit 2; fi; \
-	"$$NIX_BIN" path-info --recursive --offline $$SEEDS | LC_ALL=C sort -u > "$$L/tool-runtime-read-roots.txt.new"; \
-	if grep -qv '^/nix/store/' "$$L/tool-runtime-read-roots.txt.new"; then echo "install-tool-runtime-roots: closure query returned non-store paths" >&2; exit 2; fi; \
+	CR=$$(printf '\r'); \
+	case "$$SEED_EXECS" in *"$$CR"*) echo "install-tool-runtime-roots: seed tool path contains CR" >&2; exit 2;; esac; \
+	SEED_ROOTS=""; \
+	for s in $$SEED_EXECS; do \
+	  case "$$s" in /nix/store/*/*) ;; *) echo "install-tool-runtime-roots: seed tool is not a Nix store subpath: $$s" >&2; exit 2;; esac; \
+	  rest="$${s#/nix/store/}"; \
+	  SEED_ROOTS="$$SEED_ROOTS /nix/store/$${rest%%/*}"; \
+	done; \
+	SEED_ROOTS=$$(printf '%s\n' $$SEED_ROOTS | LC_ALL=C sort -u | tr '\n' ' '); \
+	set -- $$SEED_ROOTS; nseedroots=$$#; \
+	if [ "$$nseedroots" -eq 0 ] || [ "$$nseedroots" -gt 1024 ]; then echo "install-tool-runtime-roots: seed root count out of bounds: $$nseedroots" >&2; exit 2; fi; \
+	if "$$NIX_BIN" path-info --recursive --offline $$SEED_ROOTS > "$$L/tool-runtime-read-roots.txt.raw"; then \
+	  :; \
+	else \
+	  rc=$$?; \
+	  rm -f "$$L/tool-runtime-read-roots.txt.raw" "$$L/tool-runtime-read-roots.txt.new" "$$L/tool-runtime-read-seeds.txt.new"; \
+	  echo "install-tool-runtime-roots: closure query failed (exit $$rc); old records preserved" >&2; \
+	  exit 2; \
+	fi; \
+	if grep -qv '^/nix/store/' "$$L/tool-runtime-read-roots.txt.raw"; then \
+	  rm -f "$$L/tool-runtime-read-roots.txt.raw" "$$L/tool-runtime-read-roots.txt.new" "$$L/tool-runtime-read-seeds.txt.new"; \
+	  echo "install-tool-runtime-roots: closure query returned non-store paths; old records preserved" >&2; exit 2; \
+	fi; \
+	LC_ALL=C sort -u "$$L/tool-runtime-read-roots.txt.raw" > "$$L/tool-runtime-read-roots.txt.new"; \
 	nroots=$$(wc -l < "$$L/tool-runtime-read-roots.txt.new"); \
-	if [ "$$nroots" -eq 0 ] || [ "$$nroots" -gt 4096 ]; then echo "install-tool-runtime-roots: closure root count out of bounds: $$nroots" >&2; exit 2; fi; \
-	printf '%s\n' $$SEEDS | LC_ALL=C sort -u > "$$L/tool-runtime-read-seeds.txt.new"; \
+	if [ "$$nroots" -eq 0 ] || [ "$$nroots" -gt 4096 ]; then \
+	  rm -f "$$L/tool-runtime-read-roots.txt.raw" "$$L/tool-runtime-read-roots.txt.new" "$$L/tool-runtime-read-seeds.txt.new"; \
+	  echo "install-tool-runtime-roots: closure root count out of bounds: $$nroots; old records preserved" >&2; exit 2; \
+	fi; \
+	printf '%s\n' $$SEED_ROOTS | LC_ALL=C sort -u > "$$L/tool-runtime-read-seeds.txt.new"; \
 	mv -f "$$L/tool-runtime-read-roots.txt.new" "$$L/tool-runtime-read-roots.txt"; \
 	mv -f "$$L/tool-runtime-read-seeds.txt.new" "$$L/tool-runtime-read-seeds.txt"; \
-	echo "install-tool-runtime-roots: recorded $$nroots runtime roots from $$nseeds seeds"
+	rm -f "$$L/tool-runtime-read-roots.txt.raw"; \
+	echo "install-tool-runtime-roots: recorded $$nroots runtime roots from $$nseedroots seed roots"
 
 install-native-command: ## Opt-in normal-command install in a NEW PREFIX: full resource/native prepare (install-demo-native) then promotion of the native binary over bin/jvm-unknown-java25-ghc (-native dev-compat name kept); experimental, scoped USAGE evidence only, no deployment claim
 	@if [ -z "$(PREFIX)" ]; then echo "install-native-command: PREFIX=<new dir> is required" >&2; exit 2; fi

@@ -19,14 +19,15 @@ module InstalledResources
   , JavaBinding (..), ResourceRefusal (..), RefusalCode (..)
   , BootDoc (..), DigestRequest (..), DigestSnapshot (..), DigestProvider
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
-  , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, discoverInstalledResources
+  , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
+  , discoverInstalledResources
   , discoverInstalledResourcesAt, verifyResourceDigests, refusalExitCode
   ) where
 
 import Control.Exception (Exception, IOException, evaluate, throwIO, try)
 import Control.Monad (forM, unless, when)
 import Data.Bits ((.&.), (.|.))
-import Data.Char (isAlphaNum, isSpace, ord)
+import Data.Char (isSpace, ord)
 import Data.List (nub, stripPrefix)
 import Jstg.Json (JVal (..), parseJson)
 import System.Directory
@@ -177,7 +178,7 @@ parseFrontendTools record raw = do
       (part, []) -> [part]
       (part, _:rest) -> part : splitRecord rest
 
--- | CONTRACT: install-bound tool runtime read-roots.
+-- | CONTRACT (v2): install-bound tool runtime read-roots.
 --
 -- A missing transitive Nix runtime closure (observed: coreutils'
 -- @sha256sum@ dying when dyld could not read @libgmp@ inside the
@@ -187,38 +188,70 @@ parseFrontendTools record raw = do
 -- JDK java, top-level executables of each frontend-tools dir)
 -- via a read-only offline @nix path-info --recursive@ query into
 -- @tool-runtime-read-roots.txt@ (one canonical absolute
--- @\/nix\/store\/@ root per line), plus the exact query seeds
--- into @tool-runtime-read-seeds.txt@ for provenance. Bounds:
--- file <= 1 MiB (reader-enforced), <= 4096 lines, each line <=
--- 512 bytes, no NUL\/CR, absolute, normalised, inside
--- @\/nix\/store\/@ with a valid store name. Discovery requires
--- both records, validates both, existence-checks every root
--- (file or directory), and digest-binds both files; the stage
+-- @\/nix\/store\/@ root per line). The installer queries the
+-- TOP-LEVEL store roots derived from the declared executables
+-- (@\/nix\/store\/\<name\>@ prefixes); subpath query operands
+-- are NOT relied on. The exact queried roots are recorded into
+-- @tool-runtime-read-seeds.txt@ (same line format, the actual
+-- query argv), so the seeds file documents WHAT was queried.
+-- Executable provenance stays in the already digest-bound
+-- @sha256sum-path.txt@, @jdk-home.txt@ and
+-- @frontend-tools-path.txt@ records, which the installer reads.
+-- Bounds (reader-enforced): file <= 1 MiB, <= 4096 lines, each
+-- line <= 512 bytes, no empty lines, no whitespace of any kind
+-- (space, tab, CR and Unicode spaces are rejected BEFORE any
+-- trimming -- nothing is stripped), ASCII-only store charset,
+-- absolute, normalised, inside @\/nix\/store\/@ with an exact
+-- 32-character nix-base32 hash, a dash, and a nonempty name.
+-- Duplicate entries are rejected explicitly. Discovery requires
+-- both records, validates both with this same parser,
+-- existence-checks every root (file or directory), requires
+-- every seed to appear verbatim in the roots
+-- ('seedRootsCoveredBy': the recorded closure must contain its
+-- own query inputs), and digest-binds both files; the stage
 -- policy appends ONLY the roots to the read-only tool set --
--- PATH, allowed executables, writable roots, and network stay
--- unchanged, and there is deliberately no blanket
--- @\/nix\/store@ grant.
+-- never anything derived from the seeds alone. PATH, allowed
+-- executables, writable roots, and network stay unchanged, and
+-- there is deliberately no blanket @\/nix\/store@ grant.
 parseToolRuntimeRoots :: FilePath -> String -> Either ResourceRefusal [FilePath]
 parseToolRuntimeRoots record raw = do
   unlessE (length raw <= 1048576) MalformedResource record "tool runtime record exceeds 1 MiB"
-  let roots = filter (not . null) (map strip (lines raw))
-  unlessE (not (null roots)) MalformedResource record "tool runtime record is empty"
+  unlessE (not (null raw)) MalformedResource record "tool runtime record is empty"
+  let roots = lines raw
   unlessE (length roots <= 4096) MalformedResource record "tool runtime record lists too many roots"
   mapM_ check roots
+  unlessE (length (nub roots) == length roots) MalformedResource record "tool runtime record lists duplicate entries"
   pure roots
   where
     check root = do
+      unlessE (not (null root)) MalformedResource record "tool runtime record has a blank line"
       validPath record root
       unlessE (length root <= 512) MalformedResource record "tool runtime record entry is overlong"
-      unlessE (not (any (`elem` "\r\n") root)) MalformedResource record "tool runtime record entry spans lines"
+      unlessE (all (not . isSpace) root) MalformedResource record "tool runtime record entry contains whitespace"
       unlessE (isAbsolute root && normalise root == root) MalformedResource record "tool runtime record entry must be canonical absolute"
       case stripPrefix "/nix/store/" root of
         Nothing -> Left (ResourceRefusal MalformedResource record "tool runtime record entry is outside the Nix store")
         Just name ->
-          unlessE
-            (not (null name) && all (`notElem` "/") name && all isStoreChar name)
+          unlessE (validStoreName name)
             MalformedResource record "tool runtime record entry is not a valid store name"
-    isStoreChar c = isAlphaNum c || c `elem` "+-_.?="
+    -- | Exact Nix store name: 32 nix-base32 hash chars, a dash,
+    -- then a nonempty ASCII name. 'isAlphaNum' is deliberately
+    -- NOT used: it accepts Unicode. The nix base32 alphabet omits
+    -- e, o, t and u.
+    validStoreName name = case splitAt 32 name of
+      (hash, '-':rest) -> length hash == 32 && all (`elem` nix32chars) hash
+        && not (null rest) && all isStoreChar rest
+      _ -> False
+    nix32chars = "0123456789abcdfghijklmnpqrsvwxyz"
+    isStoreChar c = ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z')
+      || ('0' <= c && c <= '9') || c `elem` "+-_.?="
+
+-- | Pure consistency check: every recorded query seed must appear
+-- verbatim in the recorded closure output. A swapped or truncated
+-- roots file that drops a queried seed is refused even when every
+-- listed root is individually valid and present.
+seedRootsCoveredBy :: [FilePath] -> [FilePath] -> Bool
+seedRootsCoveredBy seeds roots = all (`elem` roots) seeds
 
 -- | Environment lookup and executable discovery; no PATH tool lookup or
 -- execution. An explicit/home override never falls back to a different tree.
@@ -262,6 +295,13 @@ discover input = do
   mapM_ requireAnyExist roots
   seedsRaw <- readRecord (toolRuntimeSeedsRecord layout)
   seeds <- either throwIO pure (parseToolRuntimeRoots (toolRuntimeSeedsRecord layout) seedsRaw)
+  -- The seeds file records the exact queried top-level roots, in the
+  -- same line format. The recorded closure must contain its own
+  -- query inputs; a roots file swapped for an unrelated closure is
+  -- refused here even when every listed root is individually valid.
+  unless (seedRootsCoveredBy seeds roots)
+    (refuse MalformedResource (toolRuntimeRootsRecord layout)
+      "tool runtime seeds are not covered by the recorded roots")
   jdk <- readRecord (jdkRecord layout)
   java <- case firstNonempty (environmentJavaHome input) of
     Just p -> AmbientJava <$> javaPath (jdkRecord layout) p
