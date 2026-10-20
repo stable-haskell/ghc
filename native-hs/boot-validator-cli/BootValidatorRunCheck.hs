@@ -3,11 +3,14 @@
 -- | Focused consumer-contract controls for the supervised boot validator.
 --
 -- Pure legs pin the strict UTF-8 decoder, the exact line gate, the
--- snapshot-path restoration, the both-stream completeness gate and the
--- launch preflight; IO legs round-trip one snapshot through a staging
+-- snapshot-path restoration, the both-stream completeness gate, the
+-- launch preflight, and the sandbox plan/argv composition (env prefix
+-- outermost on both version and validation shapes, Darwin fail-closed
+-- branches); IO legs round-trip one snapshot through a staging
 -- directory (byte equality, symlink refusal, cleanup removal). No tool
--- is spawned and no fixture digest oracle is invented here. Fresh
--- execution shape/native/JAR is UNRUN.
+-- is spawned and no fixture digest oracle is invented here. The pure
+-- legs cover the new branches; no current leg invokes 'runToolArgs'
+-- or 'runBootValidation'. Fresh execution shape/native/JAR is UNRUN.
 --
 -- Strict pinned GHC -Wall -Werror, base + directory + filepath + unix
 -- (same consumer set as native-jar-check-build), with -i
@@ -16,7 +19,12 @@
 module Main (main) where
 
 import BootValidatorCli (CliContract, DocVerdict (..), pinnedContract)
-import BootValidatorLaunch (LaunchSpec (..), validateLaunchSpec)
+import BootValidatorLaunch
+  ( LaunchSpec (..)
+  , buildLaunchArgv
+  , buildVersionArgv
+  , validateLaunchSpec
+  )
 import BootValidatorRun
   ( RunRefusal (..)
   , applyPostEvidence
@@ -26,6 +34,8 @@ import BootValidatorRun
   , interpretVersion
   , requireStream
   , restoreSnapshotPaths
+  , sandboxPlan
+  , sandboxedArgv
   )
 import BootValidatorSnapshot
   ( SnapshotRefusal (..)
@@ -68,6 +78,15 @@ check label ok = do
 -- contract check pins; no execution involved).
 contractOf :: CliContract
 contractOf = pinnedContract "java" 60000
+
+-- | Absolute tool bindings for the sandbox argv legs (the wrapper
+-- requires the first tool argument absolute; the env prefix is not).
+toolSpec :: LaunchSpec
+toolSpec = LaunchSpec "/x/java" "512m" ["/c.jar"]
+
+-- | The exact env -i prefix the consumer places outermost.
+envPrefix :: [String]
+envPrefix = ["-i", "LC_ALL=C", "PATH=/usr/bin:/bin"]
 
 -- | Independent transcription of the pinned --version line (mirrors
 -- the contract check's transcription, not process output).
@@ -163,6 +182,32 @@ main = do
         validateLaunchSpec (LaunchSpec "java" "512m" []) /= Right ()
     , check "launch preflight accepts bound entries" $
         validateLaunchSpec (LaunchSpec "java" "512m" ["/c.jar"]) == Right ()
+    , check "sandbox keeps env prefix outer on version argv" $
+        sandboxedArgv envPrefix "/p/policy.sb" (buildVersionArgv toolSpec)
+          == Right (envPrefix
+            ++ ["/usr/bin/sandbox-exec", "-f", "/p/policy.sb", "/x/java", "-Xmx512m", "-cp", "/c.jar", "ghcjvm.compiler.driver.ValidatorCli", "--version"])
+    , check "sandbox keeps env prefix outer on validation argv" $
+        case buildLaunchArgv toolSpec contractOf ["/stage/0-a.json"] of
+          Left _ -> False
+          Right toolArgs -> sandboxedArgv envPrefix "/p/policy.sb" toolArgs
+            == Right (envPrefix
+              ++ ["/usr/bin/sandbox-exec", "-f", "/p/policy.sb", "/x/java", "-Xmx512m", "-cp", "/c.jar", "ghcjvm.compiler.driver.ValidatorCli", "--deadline-ms", "60000", "/stage/0-a.json"])
+    , check "sandboxed argv refuses non-absolute tool" $
+        sandboxedArgv envPrefix "/p/policy.sb" ["java", "--version"]
+          == Left (RunPolicy "tool argv must start with an absolute executable and contain bounded, nonempty, NUL-free arguments")
+    , check "sandbox plan refuses missing policy on darwin" $
+        sandboxPlan "darwin" Nothing "/stage"
+          == Left (RunPolicy "a Darwin run requires a bound validator policy directory")
+    , check "sandbox plan runs direct off darwin" $
+        sandboxPlan "linux" Nothing "/stage" == Right Nothing
+    , check "sandbox plan refuses bound policy off darwin" $
+        sandboxPlan "linux" (Just "/pol") "/stage"
+          == Left (RunPolicy "a bound validator policy requires Darwin sandbox-exec")
+    , check "sandbox plan refuses policy inside stage" $
+        sandboxPlan "darwin" (Just "/stage") "/stage"
+          == Left (RunPolicy "policy directory must be outside the snapshot stage")
+    , check "sandbox plan admits outside policy on darwin" $
+        sandboxPlan "darwin" (Just "/pol") "/stage" == Right (Just "/pol")
     , check "post evidence preserves refusal when intact" $
         applyPostEvidence (Right ()) (Left (RunExecutor "boom")) == Left (RunExecutor "boom")
     , check "post evidence dominates refusal on break" $

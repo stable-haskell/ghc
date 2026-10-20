@@ -52,6 +52,8 @@ module BootValidatorRun
   , interpretVersion
   , restoreSnapshotPaths
   , requireStream
+  , sandboxPlan
+  , sandboxedArgv
   ) where
 
 import BootValidatorCli (CliContract (..), DocVerdict (..), ExitMeaning (..), aggregateResults, deadlineFits, firstRefusalRow, parseResultLine, parseVersionLine)
@@ -95,8 +97,9 @@ data RunInput = RunInput
   -- BOTH the version pin and the validation run under sandbox-exec with
   -- the exact fixed policy on Darwin; anywhere else a bound policy fails
   -- closed instead of running unsandboxed. 'Nothing' runs the tool
-  -- directly and is only for non-Darwin legs. The policy file is created
-  -- for one invocation and removed before the call returns; the
+  -- directly and is only for off-Darwin and tool-free legs: on Darwin a
+  -- missing policy is a refusal, never a raw launch. The policy file is
+  -- created for one invocation and removed before the call returns; the
   -- supervised child is reaped inside the policy extent, never after.
   }
 
@@ -278,31 +281,53 @@ exactOutputLines text
   where
     rows = lines text
 
+-- | Pure sandbox plan over an injected platform name, so checks drive
+-- every branch without spawning. 'Nothing' runs direct ONLY off
+-- Darwin: on Darwin a missing policy is a refusal, never a raw launch.
+sandboxPlan :: String -> Maybe FilePath -> FilePath -> Either RunRefusal (Maybe FilePath)
+sandboxPlan platform policyDir stageDir = case policyDir of
+  Nothing
+    | platform == "darwin" ->
+        Left (RunPolicy "a Darwin run requires a bound validator policy directory")
+    | otherwise -> Right Nothing
+  Just directory
+    | platform /= "darwin" ->
+        Left (RunPolicy "a bound validator policy requires Darwin sandbox-exec")
+    | normalise directory == normalise stageDir ->
+        Left (RunPolicy "policy directory must be outside the snapshot stage")
+    | otherwise -> Right (Just directory)
+
+-- | Pure argv composition: the env -i prefix stays outer and the
+-- sandbox wraps the absolute Java tool argv (the wrapper requires the
+-- first argument absolute, which the env flag is not). Pure so checks
+-- pin the exact order for both the version and validation shapes.
+sandboxedArgv :: [String] -> FilePath -> [String] -> Either RunRefusal [String]
+sandboxedArgv prefix profile toolArgs = case wrapValidatorArgv profile toolArgs of
+  Left why -> Left (RunPolicy why)
+  Right wrapped -> Right (prefix ++ wrapped)
+
 -- | Run one supervised tool invocation under env -i, returning the exit
 -- code and the strictly-decoded stdout and stderr texts. BOTH streams
 -- must be complete (EOF, no drain bound, no lost tail bytes); anything
 -- less is an executor refusal, never a verdict over a valid prefix.
+-- The sandbox plan refuses before any launch; see 'sandboxPlan'.
 runToolArgs :: RunInput -> [String] -> IO (Either RunRefusal (Int, String, String))
 runToolArgs input toolArgs = do
-  let envArgs = ["-i", "LC_ALL=C", "PATH=" ++ riPathVar input] ++ toolArgs
-  case riPolicyDir input of
-    Nothing -> launchTool input envArgs
-    Just directory
-      | os /= "darwin" ->
-          return (Left (RunPolicy "a bound validator policy requires Darwin sandbox-exec"))
-      | normalise directory == normalise (riStageDir input) ->
-          return (Left (RunPolicy "policy directory must be outside the snapshot stage"))
-      | otherwise -> do
-          decided <- withValidatorPolicyFile directory $ \profile ->
-            case wrapValidatorArgv profile envArgs of
-              Left why -> return (Left (RunPolicy why))
-              -- The supervised launch is synchronous: the child is reaped
-              -- inside the policy extent, so cleanup never unlinks the
-              -- policy under a live child.
-              Right argv -> launchTool input argv
-          case decided of
-            Left why -> return (Left (RunPolicy ("cannot stage validator policy: " ++ why)))
-            Right outcome -> return outcome
+  let prefix = ["-i", "LC_ALL=C", "PATH=" ++ riPathVar input]
+  case sandboxPlan os (riPolicyDir input) (riStageDir input) of
+    Left refusal -> return (Left refusal)
+    Right Nothing -> launchTool input (prefix ++ toolArgs)
+    Right (Just directory) -> do
+      decided <- withValidatorPolicyFile directory $ \profile ->
+        case sandboxedArgv prefix profile toolArgs of
+          Left refusal -> return (Left refusal)
+          -- The supervised launch is synchronous: the child is reaped
+          -- inside the policy extent, so cleanup never unlinks the
+          -- policy under a live child.
+          Right argv -> launchTool input argv
+      case decided of
+        Left why -> return (Left (RunPolicy ("cannot stage validator policy: " ++ why)))
+        Right outcome -> return outcome
 
 launchTool :: RunInput -> [String] -> IO (Either RunRefusal (Int, String, String))
 launchTool input argv = do
