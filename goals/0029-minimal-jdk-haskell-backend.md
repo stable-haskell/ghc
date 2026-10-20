@@ -5964,3 +5964,25 @@ exact unchanged source branch/inputs at Root's call.
 Prune staged branches still owed. After OS PASS: prompt
 native CLI / current install / fresh207 / Hello.
 Criteria and caps unchanged.
+
+## Native CLI first build RED: unused import (SOURCE RECORD, no qualification claim)
+
+Root94146 exit2 at
+`Z=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-cwd-native-cli-first-20261020-z5a37jg9`:
+176 objects built, then `native-jar-build` failed at
+`SourceToJar.hs:247:1 [GHC-66111] -Wunused-imports`
+(`System.Environment (lookupEnv)`), wall 69.51s.
+CLOSED/SPENT/FREE 18:17:04.105100Z, 1934 bindings, no
+drift, 345 ids / 3 groups absent, scratch empty, within
+cap. Original RED preserved; this GO spent, no old
+time/retry credit. Intaken fix `4e0c91d3` (in-tree
+`75c030956`, FP author, one-line import removal, file
+sha256 `241df057…` verified) is SOURCE ONLY — the
+corrected candidate builds next under a new
+`native-jar-build` scope (normal 300 = 210 + 90, build
+180, all caps, 0 auto / 0 infra), carrying proven
+paired .o/.hi and exact unchanged source/tool/flags
+through normal GHC dependency checking in NEW writable
+owned copies; closed Z never mutated. Install /
+fresh207 / Hello only after the candidate build;
+cancellation qualification still held.
