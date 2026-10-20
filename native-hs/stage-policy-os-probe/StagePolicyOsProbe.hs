@@ -30,7 +30,7 @@ import StagePolicyIO
 import SupervisedCapture
   ( CaptureCaps (..)
   , CapturedOutcome (..)
-  , runCaptured
+  , runCapturedIn
   )
 import System.Directory
   ( canonicalizePath
@@ -274,7 +274,7 @@ runPolicy bindings policyDir workRoot insideRead extraReads extraWrites mode arg
     case wrapRequestArgv effective profile (probeJava bindings : toolArgs) of
       Left why -> pure (Left ("policy argv refused: " ++ why))
       Right argv -> do
-        outcome <- runArgv (probeSupervisor bindings) argv
+        outcome <- runArgv workRoot (probeSupervisor bindings) argv
         pure (expectOneOf accepted outcome)
   pure $ case staged of
     Left why -> Left ("policy staging refused: " ++ why)
@@ -286,7 +286,7 @@ runUnconfined
 runUnconfined bindings workRoot mode args accepted = do
   let argv = cleanEnvArgv (probeJava bindings) workRoot
         (javaArgs bindings mode args)
-  outcome <- runArgv (probeSupervisor bindings) argv
+  outcome <- runArgv workRoot (probeSupervisor bindings) argv
   pure (expectOneOf accepted outcome)
 
 javaArgs :: ProbeBindings -> String -> [String] -> [String]
@@ -303,12 +303,15 @@ cleanEnvArgv executable tmp args =
 
 runRaw :: ProbeBindings -> FilePath -> FilePath -> [String] -> IO CapturedOutcome
 runRaw bindings tmp executable args =
-  runArgv (probeSupervisor bindings) (cleanEnvArgv executable tmp args)
+  runArgv tmp (probeSupervisor bindings) (cleanEnvArgv executable tmp args)
 
-runArgv :: FilePath -> [String] -> IO CapturedOutcome
-runArgv supervisor argv = case argv of
+-- | Use an existing owned canonical cwd for each child, never the parent's
+-- inherited cwd. Policy controls use their already-readable work root; the
+-- HOST loopback control uses the same root, and hash checks use the probe root.
+runArgv :: FilePath -> FilePath -> [String] -> IO CapturedOutcome
+runArgv cwd supervisor argv = case argv of
   [] -> ioError (userError "supervised probe argv unexpectedly empty")
-  executable : args -> runCaptured
+  executable : args -> runCapturedIn cwd
     SupervisedRequest
       { srSupervisor = supervisor
       , srTool = executable
