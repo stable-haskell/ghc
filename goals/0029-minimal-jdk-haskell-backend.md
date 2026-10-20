@@ -3349,3 +3349,126 @@ binary plus the corrected timing regression, then a fresh
 Main-to-standalone-JAR only once proper explicit
 validation/install-qualification scope is ready. No default-automatic
 and no broad-compatibility claims are made or complete.
+
+## MILESTONE: current native CLI strict build PASS + 25/25 timing (Root qualified 99041, EXIT0)
+
+Recorded from Root's qualification evidence (authoritative component
+proof: CLI coord `current-native-cli-timing-pass-verification.json`
+SHA `1abe2230374e…`); Muse performed no build and makes no
+independent claim. Sources at `0f6480ecc0977aca7a0176b65e5fc31b2177dc84`;
+receipt `675bf9ea…` (636 sources / 135 dirs). Strict `native-jar-build`:
+171 modules PASS, 66.489316290 s wall, RSS 656490496, max 8
+processes, empty err, no STOP. Binary
+`ROOT/build/native-cli/bin/jvm-unknown-java25-ghc-native` SHA
+`df2d704ec7b7e3b4edadf79e3081d966fdcd2d29b1d262f064e2f88e77595821`,
+ROOT
+`/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-current-native-cli-timing-20261020-668oe_d8`.
+PipelineTiming strict build 3.109594959 s / RSS 320684032, then 25/25
+checks PASS in 0.274218543 s / RSS 5079040 / max 1 / empty err;
+timing binary
+`775b8b6d29481e0c61ade0b136adb8ca13395939c447c582d085bc35d6afeb8f`.
+CLEAN FREE 08:51:09.593633Z terminal `e7732ac9…` (334 IDs / 8 groups /
+1956 bindings / 153 captures; rehash/size exact, no drift/survivors/
+scratch/query fails, within hard); physical 24731064/33554432 SHA
+`bb5381ed…`. Scope actually qualified: builds + 25 timing checks
+ONLY -- NOT the 23 Chr / 6 route checks, full-207, install, FIRST,
+native GHC, JAR, Hello, or native-validator parity. Budget: current
+CLI 540 fully charged CLOSED, manual INFRA 1 MAX, zero auto. Passed
+helper84 / R5Java3+54/254 carry unchanged. Do not rebuild this passed
+compiler or the R5 Java jars for unchanged inputs.
+
+## Reserved: new current-candidate install + fresh Hello first attempt (BEFORE Root prep)
+
+Genuinely new version qualification, NOT a replay: the candidate
+binary is built from `0f6480ecc` (PlanRoute export fix + BootJava
+phase rendering + chr wiring on top of the d41f line), while the old
+failures belong to `03694cc66`-era sources (usage/config errors) and
+the d41f-era swap STOP. The old frozen-b8 / 90b85 install attempt
+stays operator-PENDING NO-GO: never relabeled, never replayed, no
+retry laundering. R5 reconciliation: reuse the passed Java/native
+assets, licenses and frontend pins unchanged (R5 compiler `9bede506`,
+RTS `e4c7b973`, validator `d4bdb466`; frontend `830f1a5c…`;
+protected receipt `8cfaa4c3`; 207-doc boot index bindings) -- new
+owned COPY prefix only, no old-prefix/index/receipt modification and
+no arbitrary cached Hello.
+
+Install (exact shape; Root binds absolute paths at prep):
+`make install-native-cli PREFIX=<new-owned-COPY-prefix>
+NATIVE_CMD_NAME=jvm-unknown-java25-ghc
+NATIVE_JAR_BIN=<99041-qualified binary df2d704e…>
+SUPERVISOR_BIN=<qualified supervisor from the same Root build>`.
+PREFIX must be a staged copy carrying the validated install records
+(`jdk-home.txt`, schema, `frontend-tools-path.txt`,
+`supervisor-path.txt`, `sha256sum-path.txt`) as in the R5 prep
+pattern. The install sandbox profile must include the already-tested
+literal exec grant for the exact passed binary path (the 90b85 exact-CWD
+diagnosis: read/exec 0/1 before, 0/0 after) -- bound in INSTALL
+build.sb by Root, never the old failed profile.
+
+Boot-validation behavior, from current code (no execution): with an
+explicit triple, `gateBootJava` runs `validateBootDocsJava` BEFORE
+any compile -- ONE bulk supervised JVM launch (`LaunchSpec`: exact
+bound java, `-Xmx` ++ caller heap, `compiler:rts:bcprov:validator`
+classpath from discovery) covering ALL installed boot docs at once,
+never per-doc; policy dir is private under staging; pre/post OBSERVED
+digest snapshots must be equal or the build refuses; the deadline
+gate is `deadlineFits` (deadline strictly below supervisor timeout;
+CLI defaults timeout 600 s / cpu 60 s unless flagged); SearchPath
+java refuses; a native failure never falls back to Java. No env
+override exists anywhere in the CLI (`JarMain` reads no environment
+for boot facts), so explicit flags are the ONLY validation route and
+plain no-flags UX stays pending until automatic selection is proven
+wired -- the old 60000 ms / 512 m triple was parsing-only UNWIRED
+and no 512 m claim is made.
+
+Chosen explicit profile for the FIRST 207 validation, recorded BEFORE
+any run: deadline 2000 ms, heap `2g` (becomes `-Xmx2g` verbatim; code
+imposes no heap cap, only nonempty), PATH `/usr/bin:/bin` (the
+minimal env-prefix convention from the focused checks). Provenance:
+heap 2 g + 2000 ms deadlines are the exact bounds of Root's real
+component Java probes -- but proven ONLY on one small fixture, never
+on 207 docs including the 12.4 MB largest (per Root evidence), so the
+first full-corpus run is a bounded attempt, not a qualified claim.
+Honesty bounds kept: the native 1 MiB source / 256-depth envelope
+(`Jstg/Ast.hs`) means docs above envelope can only ever pass via the
+supervised Java route, never native FullValidation; expected-pin
+authentication stays UNMET; no performance claim, no hard-cap bypass,
+no fallback. If the supervisor kills the attempt (timeout or memory),
+that is a finding, not a hidden failure.
+
+Hello acceptance (maintained, unmodified): `make
+native-installed-hello-check` runs
+`tests/e2e/test_native_installed_cli_basics.py
+NativeInstalledCliBasics.test_01_fresh_hello_outside_checkout`
+under the admitted controller. Code-evident behavior: fresh `Main.hs`
+(`main = putStrLn "Hello JVM!"`) written to a fresh workdir outside
+the checkout; plain `[cli, "Main.hs"]` compile (no flags, so no boot
+validation under legacy-off); hash-equal copy of ONLY the result JAR
+to an unrelated owned dir; one sandboxed `java -jar` launch
+(deny-default profile, cpu60, sealed clean env: TMPDIR/HOME sealed,
+HELLO_*/CLASSPATH/JAVA_TOOL_OPTIONS refused, GHCRTS absent);
+assertions are exit 0, stdout exactly `Hello JVM!\n` (11 B), stderr
+empty. `test_02_changed_greeting_rerun_output` in the same file
+provides the second launch (changed greeting, recompile, rerun) with
+no new code. First-attempt scope: maintained `test_01` unchanged,
+plus `test_02` in the same admitted run (direct unittest invocation
+under identical controller bindings, no Makefile change); the
+explicit-flag 207 validation leg above runs only if admission and
+the 600 s bound permit, otherwise it queues separately with no
+silent expansion. No generated name guesses, no cached program. Fresh
+source, real entry point and RTS run/shutdown behavior ride on the
+carried oracles, not re-proven here.
+
+Bounds: ONE scope, work + cleanup <= 600 s total, zero auto; existing
+limits preserved (CPU60 / tree 4 GiB / 24 proc / 4 cores / 32MiB ALL
+OLD+NEW / no-out 120 / query 5+1 / one heavy / unknown STOP) unless
+an existing qualified stage is stricter. Reuse original accepted
+unchanged evidence; refresh dynamic admission only at Root GO. Root
+prep/execution owner; Muse runs no compiler/JVM/tests here and
+touches no prefix, old roots, or owned snapshots. If an FP delivery
+arrives first, its owned files stay untouched and `0f64` is NOT
+rebuilt before Hello; small approved slices integrate later. No extra
+approvals for routine BUILD; old specifically-held 90b85 is never
+overridden. Next functional milestone after this scope: the installed
+current binary plus fresh Hello, then explicit-validation/full-corpus
+qualification in its own scope.
