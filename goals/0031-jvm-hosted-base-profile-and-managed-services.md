@@ -188,7 +188,7 @@ evidence limits are inputs; historical implementation status is not a current
 assignment or qualification claim. Rebind the selected report and implementation
 baseline before dependent execution.
 
-## S0 profile/managed-call candidate (Muse integrator, 2026-10-20; PROPOSAL ONLY, UNRUN, no push)
+## S0 profile/managed-call candidate (Muse integrator, 2026-10-20; concrete S0 revision; PROPOSAL ONLY, UNRUN, no push)
 
 Reviewable candidate, not adoption: no interface is frozen, no
 overlay/service implementation starts, and no accepted ADR,
@@ -232,44 +232,120 @@ at admission — a late backend tag cannot authorize suspending
 an unsafe call. Carrier availability admits no service/token
 semantics; a valid array reference is not a revocable token.
 
-Proposal (candidates only; each needs independent review
-before any consumer depends on it):
-1. Scope an ADR0015 overlay exception narrowly: separately
-identified target profile plus explicit overlaid
-modules/labels. Candidate name `hosted-jdk25-v1` stays a
-candidate. Current native profile, raw MD5/device contracts,
-native GHC package DB, and oracles are untouched. Bind
-overlay/config/unit/import/ABI/required-feature/provider
-assets; unknown or mixed profiles refuse. State per label
-whether the existing foreign encoding with new profile-bound
-exact labels is proposed, or a new JSTG form — with the
-semantic-feature and ABI-validation change each needs. Never
-reuse old POSIX/GMP/MD5 labels with different meaning; no
-blanket generic-FFI admission and no public Java interop.
-2. Minimal managed array+offset+length bounded leaf over the
-existing unlifted lanes and checked operations, with full
-source effect and keep-alive rooting obligations. OPEN:
-typed token kind, incarnation, program realm,
-owner/release/revocation, and logical-vs-physical root
-classification (fiber lanes/stacks supply semantic roots;
-array leaves do not; new token holders need an explicit
-semantic-vs-physical edge classification). No invented wire
-format, token implementation, or opaque-`Addr` shortcut; the
-global stable table is not proof.
-3. One falsifiable compiled-Haskell O0/O1/O2 array-span
-roundtrip: nonzero offset, unchanged outside sentinels,
-native-oracle agreement; bad shape/label/safety/profile/
-overflow/frozen-destination and stale/wrong-kind/
-cross-program-token cases must refuse. Array copy alone does
-not complete S0. A bounded synchronous leaf may be an initial
-subslice, never a waiver of the token/lifetime/effect
-requirements. Later IO/suspension and S1 consumers wait for
-their actual prerequisites.
-4. Implementation paths and owners stay CANDIDATES until the
-profile/interface is adopted and target units build; no
-dispatch before genuine prerequisites.
+Candidate source/ABI (concrete; adopts nothing, freezes
+nothing, implements nothing — each item needs independent
+review before any consumer depends on it):
 
-Next falsifiable S0 milestone: the adopted profile plus the
-O0/O1/O2 span roundtrip with native-oracle agreement and the
-refusal cases above, all bound to a rebound runnable baseline
-— not array copy alone, and not this proposal text.
+1. Four NEW profile-bound exact `ccall unsafe` STATIC
+function labels in the target-only module
+`GHC.JVM.Internal.ManagedSpan`, carried by the existing
+JSTG `foreign` encoding (closed k/conv/safety/target/label/
+is_function keys; exact new strings need no reader change,
+no new JSTG operation, and no ghc-internal patch for a new
+module):
+`foreign import ccall unsafe "ghcjvm_s0_realm_v1" cRealm
+:: IO Word`
+`foreign import ccall unsafe "ghcjvm_s0_capture_v1" cCapture
+:: ByteArray# -> Int# -> Int# -> IO Word`
+`foreign import ccall unsafe "ghcjvm_s0_writeback_v1"
+cWriteback :: Word# -> Word# -> MutableByteArray# RealWorld
+-> Int# -> Int# -> IO Int`
+`foreign import ccall unsafe "ghcjvm_s0_release_v1" cRelease
+:: Word# -> Word# -> IO Int`
+Expected lanes: void->word; unlifted,int,int,void->word;
+word,word,unlifted,int,int,void->int; word,word,void->int.
+Actual O0/O1/O2 export shape is UNPROVED (first milestone).
+The pinned compiler accepts primitive unlifted FFI args and
+passes them unchanged, and the `MutableByteArray# RealWorld
+-> IO ()` shape has a real in-tree declaration precedent;
+safe-FFI physical pin/keepAlive stays distinct from the
+bounded unsafe leaf. Never reuse old POSIX/GMP/MD5 labels
+with different meaning; no blanket generic-FFI admission and
+no public Java interop.
+
+2. Word domains, failure codes, and the race rule. Realm and
+incarnation are nonzero `Word`s; 0 is reserved and means "no
+token" (realm/capture return 0 on refusal, including bounded
+exhaustion at one outstanding snapshot per realm). Serials
+are never reused — JVM-lifetime realm serials, per-realm
+incarnation serials — so a stale handle can never alias a
+later snapshot. Writeback/release return `Int`: 0 success;
+writeback -1 length mismatch, -2 offset/bounds/narrowing,
+-3 frozen destination or mutability violation, -4
+registered lifted cells in the source span, -5 stale/revoked
+token, -6 realm mismatch or closed realm; release 0
+invalidated, -1 stale/repeated/unknown token, -2 realm
+mismatch or closed realm. Haskell decodes the raw `Int`
+through a total function into `Either S0Failure ()`; unknown
+future codes map to a catch-all failure (fail closed).
+Validation under the table lock is the linearization point:
+revocation rejects NEW calls, while an already-admitted leaf
+holding DestPin completes against caller-owned destination
+bytes with its validation-time code — no silent
+cancellation, no cross-owner corruption (dest is
+caller-owned, snapshot bytes are immutable, the table drops
+its byte[] on release). Release and realm-close never take
+DestPin (invalidation is table-state only): SourcePin is
+released before token publication, the table lock before
+DestPin, no dual-pin lock. Capture copies at most 4096 bytes
+into an isolated RTS byte[] and retains no original
+array/closure/fiber; the snapshot is physically-owned data
+with no guest semantic edge. Abandoned bytes are reclaimed
+only by owned runIO final cleanup after allowed
+flush/finalizer uses (shutdown precedes finalizer drain, so
+no early clear). Table retention is physical byte[] only —
+never a guest array/closure/fiber edge — so there is no
+permanent guest root; exhaustion refuses instead of leaking.
+A realm that fails linker resolution behaves as closed
+(capture 0, writeback -6, release -2); callers never select
+a realm. No separate close label in this candidate; whether
+one is needed stays OPEN.
+
+3. Descriptor plan (binds before execution; no claimed
+implementation). A new distinct hosted-service profile
+field/descriptor (candidate name `hosted-jdk25-v1`), never a
+relabel of stable-ghc-9.14/jvm64/jdk-25. The JSTG profile
+object and producer record are closed-key
+(`checkProfile`/`checkProducer`), so a new field refuses in
+old consumers automatically — fail closed, never an ignored
+unknown field — but the schema contract, both readers, and
+the Java-reader profile gate must be extended and verified
+together, not assumed. Producer CLI, resource bindings
+(`expectedProfile`, bootlib index), manifests, and the
+linker must all carry the hosted feature; the current
+markers lack the contract and gain no silent default. The
+whole validated target-program unit closure is allowlisted
+from the program record — no synthetic origin-declaring
+unit. The scoped ADR0015 exception names the target profile
+plus explicit overlaid modules/labels only; current native
+profile, package DB, and oracles are untouched. The
+target-only probe unit avoids patching ghc-internal now,
+but later S1 overlays still need explicit exceptions, and
+unproven mixed native/hosted units refuse. Unchanged exact
+shareable units vs affected rebuilds: explicitly OPEN.
+
+4. Next source-preparation paths (CANDIDATES, no dispatch)
+and milestones. Paths: target-only ManagedSpan probe unit;
+RTS snapshot table plus the four label implementations;
+descriptor/reader seams above; O0/O1/O2 export-shape plus
+roundtrip fixture. Milestones, all bound to a rebound
+runnable baseline: actual compiled export lanes as
+declared; profile-bound label resolution with mixed-profile
+refusals; the O0/O1/O2 span roundtrip (nonzero offset,
+unchanged outside sentinels, native-oracle agreement) with
+every refusal case above including stale/repeated release
+and realm mismatch; wrong-kind honesty stays helper-level
+(one admitted kind) — a compiled-Haskell wrong-kind PASS is
+not claimed. The native oracle uses the exact scalar ABI
+with ordinary payload pointers copied INSIDE the unsafe
+call, never retained; spans guarded and negatives refused in
+Haskell so C never sees them. Oracles stay protected. A
+bounded synchronous leaf may be an initial subslice, never
+a waiver of token/lifetime/effect requirements.
+
+Open consequential decisions: the shareable-vs-rebuilt unit
+split; whether the one-outstanding bound generalizes beyond
+S0; whether a realm-close label is needed; proof of the
+pin/lock ordering and the Java-reader gate at implementation
+time. Only this candidate text commits — no freezing and no
+delivery claim.
