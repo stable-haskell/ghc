@@ -180,6 +180,7 @@ import InstalledResources
   , InstalledLayout (..)
   , JavaBinding (..)
   , discoverInstalledResources
+  , verifyResourceDigests
   )
 import qualified Jstg.Ast as Ast
 import Jstg.Gate (Ident (..))
@@ -1806,13 +1807,20 @@ validateBootJava cfg
   | otherwise = Right ()
 
 -- | Validate every installed boot document through the supervised Java
--- validator: exact bound java and compiler:rts:bcprov classpath from
--- discovery, contract pinned per invocation, index (path, sha) pairs
--- from the boot index, caller digest provider for pre/post evidence,
--- and owned snapshot plus policy directories under staging (policy
--- outside the snapshot stage). A missing digest provider refuses:
--- snapshot evidence requires digests. Native verdicts elsewhere are
--- untouched. SOURCE ONLY, UNRUN.
+-- validator: exact bound java and compiler:rts:bcprov:validator
+-- classpath from discovery, contract pinned per invocation, index
+-- (path, sha) pairs from the boot index, caller digest provider for
+-- pre/post evidence, and owned snapshot plus policy directories under
+-- staging (policy outside the snapshot stage). A missing digest
+-- provider refuses: snapshot evidence requires digests. Tool inputs
+-- are snapshot-digested immediately before launch and re-snapshotted
+-- after; a change refuses. Those snapshots are OBSERVED digests, never
+-- trusted-pin authentication: the install boundary is trusted immutable
+-- and the expected-pin obligation for tool jars is UNMET and named
+-- here, never claimed. In particular this code never calls tool bytes
+-- R5-verified; the independent OS probe carries the exact R5 hash
+-- binding separately. Native verdicts elsewhere are untouched.
+-- SOURCE ONLY, UNRUN.
 validateBootDocsJava :: BootJavaValidation -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure ())
 validateBootDocsJava cfg req resources java stage =
   case validateBootJava cfg of
@@ -1821,34 +1829,47 @@ validateBootDocsJava cfg req resources java stage =
       Nothing ->
         return (Left (JarBootJava "boot Java validation needs a digest provider; refusing"))
       Just digest -> do
-        snap <- makeOwnedDir (stage </> "boot-snapshots")
-        case snap of
-          Left why -> return (Left (JarBootJava why))
-          Right snapDir -> do
-            pol <- makeOwnedDir (stage </> "validator-policy")
-            case pol of
+        pre <- verifyResourceDigests (Just digest) resources
+        case pre of
+          Left refusal ->
+            return (Left (JarBootJava ("tool digest snapshot refused: " ++ show refusal)))
+          Right preSnaps -> do
+            snap <- makeOwnedDir (stage </> "boot-snapshots")
+            case snap of
               Left why -> return (Left (JarBootJava why))
-              Right polDir -> do
-                outcome <- runBootValidation RunInput
-                  { riLaunch = LaunchSpec java (bjMaxHeap cfg) [validatorClasspath (layoutOf resources)]
-                  , riContract = pinnedContract java (bjDeadlineMs cfg)
-                  , riSupervisor = jrSupervisor req
-                  , riEnvTool = "/usr/bin/env"
-                  , riPathVar = bjPathVar cfg
-                  , riTimeoutSecs = jrTimeoutSecs req
-                  , riCpuSecs = jrCpuSecs req
-                  -- The adapter budget mirrors the supervisor timeout,
-                  -- exactly as 'pipelineRequest' binds it.
-                  , riAdapterSecs = jrTimeoutSecs req
-                  , riCaps = jrCaps req
-                  , riStageDir = snapDir
-                  , riDocs = [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources]
-                  , riDigest = digest
-                  , riPolicyDir = Just polDir
-                  }
-                case outcome of
-                  Left refusal -> return (Left (JarBootJava (show refusal)))
-                  Right () -> return (Right ())
+              Right snapDir -> do
+                pol <- makeOwnedDir (stage </> "validator-policy")
+                case pol of
+                  Left why -> return (Left (JarBootJava why))
+                  Right polDir -> do
+                    outcome <- runBootValidation RunInput
+                      { riLaunch = LaunchSpec java (bjMaxHeap cfg) [validatorClasspath (layoutOf resources)]
+                      , riContract = pinnedContract java (bjDeadlineMs cfg)
+                      , riSupervisor = jrSupervisor req
+                      , riEnvTool = "/usr/bin/env"
+                      , riPathVar = bjPathVar cfg
+                      , riTimeoutSecs = jrTimeoutSecs req
+                      , riCpuSecs = jrCpuSecs req
+                      -- The adapter budget mirrors the supervisor timeout,
+                      -- exactly as 'pipelineRequest' binds it.
+                      , riAdapterSecs = jrTimeoutSecs req
+                      , riCaps = jrCaps req
+                      , riStageDir = snapDir
+                      , riDocs = [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources]
+                      , riDigest = digest
+                      , riPolicyDir = Just polDir
+                      }
+                    case outcome of
+                      Left refusal -> return (Left (JarBootJava (show refusal)))
+                      Right () -> do
+                        post <- verifyResourceDigests (Just digest) resources
+                        case post of
+                          Left refusal ->
+                            return (Left (JarBootJava ("tool post-run snapshot refused: " ++ show refusal)))
+                          Right postSnaps
+                            | postSnaps == preSnaps -> return (Right ())
+                            | otherwise ->
+                                return (Left (JarBootJava "tool inputs changed during validation; refusing"))
 
 -- | Fresh owned mode-0700 directory for one validation role. The
 -- snapshot/policy validators re-check ownership, mode and emptiness

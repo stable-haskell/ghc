@@ -140,6 +140,7 @@ testLayout =
     , compilerJar = "/home/c.jar"
     , rtsJar = "/home/r.jar"
     , bcprovJar = "/home/b.jar"
+    , validatorJar = "/home/v.jar"
     , rtsClasses = "/home/rts"
     , nativeDir = "/home/native"
     , licensesDir = "/home/lic"
@@ -378,7 +379,11 @@ bootJavaLegs = do
       "validator classpath keeps compiler entries and appends the engine jar"
       (validatorClasspath (installLayout "/p")
         == buildClasspath (installLayout "/p") ++ ":/p/libexec/ghc-jvm/jvm/ghc-jvm-validator.jar")
-  return (first + second + third + fourth + fifth + sixth + seventh)
+  eighth <-
+    check
+      "validator classpath over the fixture is exact"
+      (validatorClasspath testLayout == "/home/c.jar:/home/r.jar:/home/b.jar:/home/v.jar")
+  return (first + second + third + fourth + fifth + sixth + seventh + eighth)
 
 -- | Schema admission legs (file IO plus a stub digest provider, no
 -- tools): the schema is ordinary formatted JSON, so surrounding
