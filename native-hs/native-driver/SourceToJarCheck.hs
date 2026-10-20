@@ -59,7 +59,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import Data.Word (Word8)
 import DriverBinding (bindSchemaFile, readToolRecord)
-import InstalledResources (InstalledLayout (..), installLayout, schemaSha256)
+import InstalledResources (InstalledLayout (..), JavaBinding (..), installLayout, schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
 import Pipeline (PipelineFailure (..))
 import ProcAdapter (ProcOutcome (..))
@@ -69,6 +69,8 @@ import SourceToJar
   , JarFailure (..)
   , JarRequest (..)
   , StageCommand (..)
+  , autoBootJavaValidation
+  , resolveCliBootJava
   , validateBootJava
   , assembleCommand
   , autoArchiveCommand
@@ -346,8 +348,10 @@ renderLegs = do
         == "frontend failed: ProcExit 1\n--- stderr ---\nd\233j\224\n\n--- stdout ---\n")
   return (first + second + third + fourth)
 
--- | All-boot-Java intermediate legs (pure config gate plus refusal
--- rendering; no tool is spawned and no production entry is invoked).
+-- | All-boot-Java intermediate legs (pure config gate, automatic
+-- CLI default selection over the install-bound java binding, plus
+-- refusal rendering; no tool is spawned and no production entry is
+-- invoked).
 bootJavaLegs :: IO Int
 bootJavaLegs = do
   first <-
@@ -383,7 +387,37 @@ bootJavaLegs = do
     check
       "validator classpath over the fixture is exact"
       (validatorClasspath testLayout == "/home/c.jar:/home/r.jar:/home/b.jar:/home/v.jar")
-  return (first + second + third + fourth + fifth + sixth + seventh + eighth)
+  ninth <-
+    check
+      "automatic profile is the pinned intermediate triple"
+      (autoBootJavaValidation == BootJavaValidation 60000 "512m" "/usr/bin:/bin")
+  tenth <-
+    check
+      "automatic profile validates"
+      (validateBootJava autoBootJavaValidation == Right ())
+  eleventh <-
+    check
+      "absent flags bind automatic over ambient java"
+      (resolveCliBootJava (AmbientJava "/bin/java") Nothing == Right autoBootJavaValidation)
+  twelfth <-
+    check
+      "absent flags bind automatic over recorded java"
+      (resolveCliBootJava (RecordedJava "/jdk/bin/java") Nothing == Right autoBootJavaValidation)
+  thirteenth <-
+    check
+      "absent flags refuse search-path java loudly"
+      (resolveCliBootJava SearchPathJava Nothing /= Right autoBootJavaValidation)
+  fourteenth <-
+    check
+      "explicit triple wins over automatic"
+      (resolveCliBootJava (AmbientJava "/bin/java") (Just (BootJavaValidation 60000 "512m" "/p"))
+        == Right (BootJavaValidation 60000 "512m" "/p"))
+  fifteenth <-
+    check
+      "invalid explicit triple still refuses"
+      (resolveCliBootJava (AmbientJava "/bin/java") (Just (BootJavaValidation 0 "512m" "/p"))
+        /= Right autoBootJavaValidation)
+  return (first + second + third + fourth + fifth + sixth + seventh + eighth + ninth + tenth + eleventh + twelfth + thirteenth + fourteenth + fifteenth)
 
 -- | Schema admission legs (file IO plus a stub digest provider, no
 -- tools): the schema is ordinary formatted JSON, so surrounding
