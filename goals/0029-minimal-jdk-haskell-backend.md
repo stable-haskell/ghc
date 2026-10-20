@@ -4031,6 +4031,71 @@ install / full207 / frontend / oracle / JAR / Hello in THIS
 build retry. Carry 101 exact focused checks + `d983` 44 mocks /
 actual query; no rerun.
 
+Actual 34437 PASS (fact): current instrumented native CLI strict
+`native-jar-build`, all 177 modules + link. Scope
+`D=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-instrumented-cli-env-manual1-20261020-kn3a6koz`:
+exit 0, 67.316904792s, empty stderr, peak owned RSS 761249792,
+max 8, no stop. Exact `3b0190ff5` source (709 files / 7270052B;
+short `19f5f6745eced96676cf9c997e8c8c4`), source receipt
+`a88d9ad27d41326aba3cd9c72ee9b0829d5d1a12693458fc950b79f8a77a4840`.
+Binary `D/build/native-cli/bin/jvm-unknown-java25-ghc-native`
+SHA
+`3f9236ed5a09b6b4d617d8995af86ba42b094090cae2c25d5462f6451ae71710`.
+Terminal cleanup SHA
+`c5d7ce4b36c7a987004a5c1610022f7fcb43d3e387ca283ea3de0b800a040245`,
+FREE 11:18:20.642705Z: 346 IDs / 3 groups / 2679 bindings all
+rehashed by Root, no drift / survivors / scratch / within hard,
+all queries reaped closed, zero failed. Physical 14337620 /
+33554432 includes old B. Cumulative 480 manual1 CLOSED / SPENT /
+NO rerun. Old B census RED history unchanged. This is compiler
+BUILD only -- not install, full207, Hello, JAR, or speedup.
+
+FIRST qualification scope (routine BUILD; no new goal/packet/
+approval): use THIS exact PASS binary (`3f9236ed…`, new
+genuinely changed native candidate 177 with actual phase
+instrumentation -- not a renamed retry of the unchanged old
+binary). Install via the existing Make target into an owned
+prefix; then full207 Java boot validation FIRST with default-off
+timing enabled; then freshly supplied source -> standalone JAR /
+runMainIO / actual Hello. No plain `bootJavaOf Nothing`
+acceptance bypass. Old install600 / old 61564 SPENT and `b890b85` PENDING remain
+distinct CLOSED/HOLD. Use existing
+install/acceptance machinery plus qualified unchanged Java /
+native resource inputs; no rebuild, no repeated passed 101 / 44 /
+Java. Same prior install resources/caps with bounded work +
+cleanup (600 total incl 90 cleanup, CPU60 / tree 4GiB / 24 proc /
+4 cores / 32MiB ALL physical, noout120, query5+1, one heavy,
+fresh dynamic admission, 0auto). Root freezes exact source /
+resource / profile bindings, reviews, admits, and runs one
+heavy; Muse NO heavy / SSH. Carry old failed swap and observer
+diagnoses, do not claim solved; actual timings should localize
+the next blocker. Preserve full207 and refusals; do not alter
+validation acceptance.
+
+Source-work status (reconciled this turn, no dispatch): no new
+deliveries since the last reconciliation; all author lanes remain
+integrated with checks, route, and pipeline targets. The Div
+"integration-SKIP" was a review-process artifact, not a code gap
+-- no skip markers exist in either Div lane. No unwired
+projector, no failing check awaiting a fix, no authorized
+unowned slice. ACTIVE implementation: none (Root prepares
+qualification acceptance; Muse records/integrates). Completed:
+all literal/chr/clz32/convert/policy/sandbox/census-env lanes
+(authors retained for fixes). Queued: none unowned -- Clz32 E2E
+exists, Upstream harness owned by Upstream authors
+(heavy-gated), frame/v1.11 qualification Root-owned
+(heavy-gated). Research: CNF backlog recorded, no cross-seam
+implementation. Exact blockers instead of a Hello default: (a)
+interface -- every remaining product path (FIRST capture, HOST
+checks, Hello/JAR) requires admitted heavy execution, which only
+Root runs; (b) ownership -- the two retained SDK authors have no
+unowned disjoint slice, Upstream lanes are owned, and shared
+paths (Make/SourceToJar/PlanRoute/metadata) serialize through
+Muse. Dispatching now would be ghost counts. Writers stand at
+Root + Muse = 2/6 with zero active implementation and zero
+descendants; FP/Chr idle retained, native_installed_resources
+CLOSED, no reset.
+
 Divide-literal batch integrated source-only (Haskell/route/FIRST/
 native/JAR UNRUN): author commits `fb119ff60` (Float, 5 NEW files/
 1147L) + `c7820f556` (Double, 5 NEW files/1074L) cherry-picked
