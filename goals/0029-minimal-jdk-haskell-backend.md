@@ -6045,13 +6045,31 @@ cancellation machinery resolved. live7 RED 17.83s:
 supervisor injects a 48B `tool-terminal si_code
 si_status 1 0` stderr record into the exact capture.
 No test filter or expectation changes. Manual1 MAX
-SPENT; no further retry. FP is read-only diagnosing the
-`supervisor.c` status diagnostic and tool grants — no
-product decision yet. SUP `e403` unconditional
-normal-exit output needs a bounded real fix before
-fresh Hello (semantic stderr pollution); supervisor
-unchanged meanwhile. Live-capture qualification still
-FAIL; no full runtime claim.
+SPENT; no further retry. Live-capture qualification
+still FAIL; no full runtime claim.
+
+CORRECTION (278; the `aa7c641d9` "SUP e403 needs a
+bounded real fix" and "next supervisor delta" lines
+were a premature hypothesis and are retracted; the R
+finding itself stays historical): FP source/protocol
+read establishes the 48B terminal record is DOCUMENTED
+FROZEN supervisor behavior — tracked
+`jvm/compiler/native/supervisor.c` unconditionally
+diagnoses normal terminal via `diag_fmt`, the live
+check asserts exact `errPrefix ++ terminal`, and the
+fixture README defines the expected bytes. No C
+supervisor product change or contract change is needed;
+the older `SupervisedCaptureCheck` live7 expectations
+are stale/mismatched against that documented protocol.
+Remedy is TEST-ONLY (retained FP author): fixed exact
+stderr plus totals, never filter/drop; Root test
+profile grants exact /bin/echo and /bin/sleep, no
+broad signal grant; all other runtime policy untouched.
+R machinery3 PASS stands, live7 FAIL preserved,
+manual1 MAX closed. The fixture correction is
+independent of Hello — no debug-build claim, no
+direct-binary-to-source provenance claim unless
+receipt-verified.
 
 Flat installed-route helper intaken (`2ccd91d1`,
 in-tree `805874db9`, Chr author, blob-identical):
@@ -6061,11 +6079,17 @@ GHC priority, native-magic/exec checks) while GHC and
 all other tools keep the caller profile wrapper;
 per-stage policies are product-generated, so the old
 whole-CLI outer sandbox is dropped as stale
-double-sandbox. Five mocked controls (pinned GHC,
-missing lease, lookalike, script refusal), no actual
-children. UNRUN.
+double-sandbox. The five mocked route controls PASS in
+the author worktree (Root-reviewed; carried here by the
+exact identical blob) — earlier "UNRUN" referred to an
+integrated rerun only, which has not occurred.
 
-Next useful product task: the exact supervisor delta
-once the FP finding lands. CLI 179-build PASS stands;
-install600 first normal runs after this intake; old
-G600 never replayed.
+Install prep is READY_GO_FALSE at
+`.../jvm-ghc-current-installed-hello-first-20261020-frs9pz_8`
+(2239 bindings; 654 immutable assets / 207 docs;
+exact Z FIX `5b360d98…` binary; corrected flat helper
+`805874db9`; SUP e403 as an unchanged accepted asset).
+The FIRST normal-600 install / fresh207-Hello scope
+adopted in `d47f6a64` already covers this — NO new
+budget, retry, or approval. CLI 179-build PASS stands;
+old G600 never replayed.
