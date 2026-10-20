@@ -25,6 +25,8 @@ data Phase
   = SchemaBinding | SourceDigest | JdkProbe | ResourceDigests | Frontend
   | FullValidation | SiblingValidation | BootJava | BootJavaPreDigest
   | BootJavaDirSetup | BootJavaPostDigest | BootValidatorSnapshot
+  | BootSnapshotRead | BootSnapshotWrite | BootSnapshotReread
+  | BootSnapshotCompare
   | BootValidatorVersionTool | BootValidatorValidationTool
   | JstgPublication | JvmEmission
   | JvmReEmission | ArchiveBinding | Assembly | Pruning | Publication
@@ -114,6 +116,10 @@ phaseName phase = case phase of
   BootJavaDirSetup -> "boot-java-dir-setup"
   BootJavaPostDigest -> "boot-java-post-digest"
   BootValidatorSnapshot -> "boot-validator-snapshot"
+  BootSnapshotRead -> "boot-snapshot-read"
+  BootSnapshotWrite -> "boot-snapshot-write"
+  BootSnapshotReread -> "boot-snapshot-reread"
+  BootSnapshotCompare -> "boot-snapshot-compare"
   BootValidatorVersionTool -> "boot-validator-version-tool"
   BootValidatorValidationTool -> "boot-validator-validation-tool"
   JstgPublication -> "jstg-publication"

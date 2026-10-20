@@ -1546,6 +1546,16 @@ native-boot-validator-policy-check-build: ## Strict single-job build of the vali
 	  native-hs/boot-validator-sandbox/BootValidatorPolicyFileCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-policy-check"
 
+native-boot-validator-snapshot-timing-check-build: ## Strict single-job build of the snapshot phase-timing check (same qualified argv as native-boot-validator-run-check-build with the base/directory/filepath/unix package set; exact -i closure boot-validator-cli + native-pipeline; separate owned obj/dumps; timing IO legs use owned temp dirs, no tools needed; source lands via the snapshot-phase-timing loan intake, do NOT wire into aggregates before then)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorsnapshottimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-snapshot-timing-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix \
+	  -inative-hs/boot-validator-cli -inative-hs/native-pipeline \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-snapshot-timing-check \
+	  native-hs/boot-validator-cli/BootValidatorSnapshotTimingCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-snapshot-timing-check"
+
 native-int-arithmetic-literal-check-build: ## Strict single-job build of the Int arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-arithmetic-literal, plan-int-arithmetic, plan-int-bit-literal, plan-int-negate, plan-word-literal, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intarithmeticliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intarithmeticliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \

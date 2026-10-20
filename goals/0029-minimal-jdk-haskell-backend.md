@@ -4617,6 +4617,41 @@ consumers.
 - Full Hello stays CLOSED under exhausted 600/manual1; no
 further full window until a real change + probe passes.
 
+SHARED SEAM IMPLEMENTED (241, source-only, UNRUN): 4 finite
+phases BootSnapshotRead/Write/Reread/Compare + labels
+boot-snapshot-read/write/reread/compare in PipelineTiming
+(phaseName total, no other matcher); 5 focused controls in
+PipelineTimingCheck (4 render + ordered nesting inside the
+outer snapshot interval, count 33->38); standalone Make
+target native-boot-validator-snapshot-timing-check-build
+(closure boot-validator-cli + native-pipeline,
+base/directory/filepath/unix, separate obj/dumps, NOT wired
+into aggregates until the loaned source lands). BootValidatorRun
+wiring to snapshotDocumentsTimed deliberately NOT touched:
+the symbol does not exist in-tree (lands with Chr intake);
+referencing it now would break the build. Wiring stays
+scheduled with intake, preserving the outer interval and
+cancel handoff.
+
+CALLER BOUNDARY -- exact unresolved semantic decision (no
+patch written, no recital): the nesting lives ONLY in the
+acceptance harness (basics._compile/_run_compiler wraps the
+WHOLE CLI in the outer profile; BootValidatorRun then adds
+the inner level -> 71). The product path (user runs the CLI
+directly) is already flat. Allowing sandbox-exec in the outer
+profile does NOT flatten anything. No in-CLI flag or env
+sniff can distinguish nested-vs-top (env is untrusted; a
+--no-sandbox flag is a bypass footgun), and merging the two
+policies still re-inits. Two honest options, decision owed
+before execution: (a) sibling-stage protocol -- validation
+leaves the CLI process (new entry, controller runs the java
+stage single-level, digests connect stages; needs explicit
+Goal29 revision); (b) trusted-CLI revision -- boot legs run
+the CLI unsandboxed-but-supervised (single inner level only),
+explicitly accepting in-process TH/plugins unbounded in the
+revision while keeping every other oracle. FP's flat-component
+probe qualifies the component only, never the user path.
+
 Second useful independent opportunity, from the actual measured
 snapshot 69s (no optimization from intuition): retained Chr
 author may READ-ONLY propose a narrow

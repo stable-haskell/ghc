@@ -140,6 +140,32 @@ main = do
     "timing: BEGIN boot-java-post-digest monotonic_ns=123")
   check "fixed boot-validator-snapshot BEGIN rendering" (renderTimingEvent (TimingBegin BootValidatorSnapshot 123) ==
     "timing: BEGIN boot-validator-snapshot monotonic_ns=123")
+  check "fixed boot-snapshot-read BEGIN rendering" (renderTimingEvent (TimingBegin BootSnapshotRead 123) ==
+    "timing: BEGIN boot-snapshot-read monotonic_ns=123")
+  check "fixed boot-snapshot-write BEGIN rendering" (renderTimingEvent (TimingBegin BootSnapshotWrite 123) ==
+    "timing: BEGIN boot-snapshot-write monotonic_ns=123")
+  check "fixed boot-snapshot-reread BEGIN rendering" (renderTimingEvent (TimingBegin BootSnapshotReread 123) ==
+    "timing: BEGIN boot-snapshot-reread monotonic_ns=123")
+  check "fixed boot-snapshot-compare BEGIN rendering" (renderTimingEvent (TimingBegin BootSnapshotCompare 123) ==
+    "timing: BEGIN boot-snapshot-compare monotonic_ns=123")
+  -- The four snapshot stages below are sequential siblings INSIDE the
+  -- outer snapshot interval (read, write, re-read, compare), matching
+  -- snapshotDocumentsTimed stage order. They observe only; no storage
+  -- or comparison claim follows from an interval alone.
+  (snapTiming, snapEvents) <- observer [5, 15, 25, 45, 55, 75, 85, 95, 105, 125]
+  _ <- withPhase snapTiming BootValidatorSnapshot $ do
+    _ <- withPhase snapTiming BootSnapshotRead (return ())
+    _ <- withPhase snapTiming BootSnapshotWrite (return ())
+    _ <- withPhase snapTiming BootSnapshotReread (return ())
+    withPhase snapTiming BootSnapshotCompare (return ())
+  snapTrace <- snapEvents
+  check "snapshot read/write/reread/compare nest inside snapshot interval in order" (snapTrace ==
+    [TimingBegin BootValidatorSnapshot 5,
+     TimingBegin BootSnapshotRead 15, TimingEnd BootSnapshotRead 25 10 Returned,
+     TimingBegin BootSnapshotWrite 45, TimingEnd BootSnapshotWrite 55 10 Returned,
+     TimingBegin BootSnapshotReread 75, TimingEnd BootSnapshotReread 85 10 Returned,
+     TimingBegin BootSnapshotCompare 95, TimingEnd BootSnapshotCompare 105 10 Returned,
+     TimingEnd BootValidatorSnapshot 125 120 Returned])
   -- Tool intervals include sandbox-policy setup plus the supervised
   -- launch (policy lifecycle untouched, not split): never pure Java
   -- time, never claimed as such.
@@ -153,4 +179,4 @@ main = do
   check "wrapper does not force arbitrary product result"
     (const True lazyValue && lazyTrace ==
       [TimingBegin Assembly 0, TimingEnd Assembly 1 1 Returned])
-  putStrLn "pipeline-timing-checks 33"
+  putStrLn "pipeline-timing-checks 38"
