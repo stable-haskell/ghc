@@ -244,7 +244,6 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.Environment (lookupEnv)
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
 import System.IO (hClose)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
