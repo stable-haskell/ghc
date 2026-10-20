@@ -4357,6 +4357,38 @@ implementation; authors retained for compiler/test fixes if
 needed. Read-only partial-cache / scheduler checks may overlap,
 but no heavy or raw source writes. No push.
 
+Actual 78475 SUCCESS (fact): c241 helper 80 -- 4 resource
+verifier + 8 diagnostic + 68 affected Run, exact stream checks /
+hashes PASS. Scope
+`Q=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/jvm-ghc-boot-helpers-manual1-20261020-vy26xkhd`,
+`focused-helpers-outcome.json` SHA
+`a8cae2cc1c8274455af4e5bb70e29c9f5f71113ab882a1b3179f7523b446310a`.
+Builds 28.117238 / 5.630954 / 9.128561s; tests .458401 /
+.364962 / .430434s; exit 0, no stop. Normal GHC resumed the 135
+in place (no copy, no skip); all 268 preimages. Terminal
+`5ded85758f2eca442a62e523f5b5bb1eb38ac4df1da24212dcb3b6f844f4b552`,
+FREE 12:10:53.244438Z (158 IDs / 13 groups / 2010 bindings / no
+drift / scratch EMPTY / fd 4). Q720 manual1MAX CLOSED / SPENT /
+no further retry; P original 360 fully charged, failure
+preserved. No CLI / full207 / JAR / Hello or speedup claim.
+
+Current-candidate build adopted (routine BUILD; no new goal /
+packet / framework): Root prepares the existing bounded wrapper
+for ONE actual `native-jar-build` of current `c241` source (new
+source has batching + refusal diagnostics -- this is changed-
+candidate qualification, not a retry of unchanged M). Proposed
+300 total = 210 work + 90 cleanup, build 180 (previous cold
+helper ~143s showed the first 120 too short; latest CLI 67s).
+0auto 0infra for this FIRST current candidate; SAME CPU60 / tree
+4GiB / 24 proc / 4 cores / 32MiB ALL, noout120, query5+1,
+unknownSTOP, fresh dynamic admission, one heavy. Preserve prior
+D480 / M600 / helper720 closed, 90b85 PENDING, and all holds; no
+budget reset. No source / Make change needed. Root will run;
+Muse NO heavy. Installation / full207 acceptance can follow
+normal current-BUILD candidate qualification after the exact
+binary, with its own bounded run -- not under old closed M. Do
+not claim the 126 cause fixed by diagnostics.
+
 Source-work status (reconciled this turn, no dispatch): no new
 deliveries since the last reconciliation; all author lanes remain
 integrated with checks, route, and pipeline targets. The Div
