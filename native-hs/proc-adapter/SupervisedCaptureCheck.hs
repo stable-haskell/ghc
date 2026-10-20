@@ -238,6 +238,12 @@ burstCaps = CaptureCaps 64 4096 64 4096
 toBytes :: String -> [Word8]
 toBytes = map (fromIntegral . ord)
 
+-- | Fixed diagnostic emitted by the pinned supervisor after every
+-- clean tool exit. Keep it in exact stderr expectations; successful
+-- tool stderr precedes this protocol line.
+terminalDiagnostic :: [Word8]
+terminalDiagnostic = toBytes "supervisor: tool-terminal si_code si_status 1 0\n"
+
 -- | The exact line the fixture child emits: a FIXED literal,
 -- independent of platform and of the request argv (the old
 -- argv-modelled expectation broke on BSD @yes@, which repeats
@@ -289,7 +295,8 @@ latePositive sup = do
     (ProcOk, Right drained, Right errDrained)
       | doKept drained == toBytes "late-ok\n"
           && doEOF drained
-          && doKept errDrained == []
+          && doKept errDrained == terminalDiagnostic
+          && doTotal errDrained == length terminalDiagnostic
           && doEOF errDrained -> return True
     _ -> do
       hPutStrLn stderr ("unexpected late-positive outcome: " ++ show out)
@@ -536,7 +543,8 @@ devnullPositive sup = do
     (ProcOk, Right drained, Right errDrained)
       | doKept drained == toBytes "hello\n"
           && doEOF drained
-          && doKept errDrained == []
+          && doKept errDrained == terminalDiagnostic
+          && doTotal errDrained == length terminalDiagnostic
           && doEOF errDrained -> return True
     _ -> do
       hPutStrLn stderr ("unexpected devnull-positive outcome: " ++ show out)
@@ -568,13 +576,14 @@ exactBurst sup = do
   out <- runCaptured req caps
   let wantOut = toBytes (concatMap (burstLine "out") [1 .. 2000])
       wantErr = toBytes (concatMap (burstLine "err") [1 .. 2000])
+      wantSupervisorErr = wantErr ++ terminalDiagnostic
   case (coProc out, coStdout out, coStderr out) of
     (ProcOk, Right drained, Right errDrained)
       | doKept drained == wantOut
           && doTotal drained == length wantOut
           && doEOF drained
-          && doKept errDrained == wantErr
-          && doTotal errDrained == length wantErr
+          && doKept errDrained == wantSupervisorErr
+          && doTotal errDrained == length wantSupervisorErr
           && doEOF errDrained -> return True
     _ -> do
       hPutStrLn stderr ("unexpected exact-burst outcome: " ++ show (summarize out))
@@ -664,7 +673,8 @@ withScratchDir tag action = do
 -- the reference run resolves it through 'cd && pwd -P'
 -- (inherited-cwd path), the probed run through 'runCapturedIn';
 -- both must agree byte-for-byte, nonempty and newline-terminated,
--- with complete uncapped drains and empty stderr at EOF. Equality
+-- with complete uncapped drains and the exact supervisor terminal
+-- diagnostic at EOF. Equality
 -- through two independent resolutions keeps the assertion
 -- symlink-proof: no guessed prefix rewriting. The reference script
 -- is FIXED ('cd "$1" ...'); the directory travels as positional
@@ -703,8 +713,10 @@ pwdBytes sup dir = do
           && drainComplete got
           && doEOF want
           && doEOF got
-          && doKept wantErr == []
-          && doKept gotErr == []
+          && doKept wantErr == terminalDiagnostic
+          && doTotal wantErr == length terminalDiagnostic
+          && doKept gotErr == terminalDiagnostic
+          && doTotal gotErr == length terminalDiagnostic
           && drainComplete wantErr
           && drainComplete gotErr
           && doEOF wantErr
