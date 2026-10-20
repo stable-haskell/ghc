@@ -54,9 +54,9 @@ VALID_SOURCE = ROOT / "jstg2/fixtures/pos.C1Prim-O1.json"
 VALID_SHA256 = "786b0d672221b41a1da90fea9ca07d9dbaa8e1a1b532bf0cd453803c5cf29cce"
 INPUT_CAP = 1 << 30
 DOC_CAP = 1 << 20
-CPU_SECONDS = 20
-CHILD_TIMEOUT = 20
-CLI_DEADLINE_MS = 5000
+CPU_SECONDS = 5
+CHILD_TIMEOUT = 5
+CLI_DEADLINE_MS = 2000
 
 
 def _sha256(path: Path, cap: int = INPUT_CAP) -> str:
