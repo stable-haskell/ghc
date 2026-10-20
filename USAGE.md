@@ -200,6 +200,17 @@ make frontend prepare-demo-stage prepare-demo-producer-seeds
 python3 tests/e2e/test_frontend_producer_make_mock.py
 ```
 
+`prepare-demo-stage` chains the emission itself once the snapshot is
+staged whenever the default Nix frontend symlink (or an explicit
+`PROD_FRONTEND_ROOT=` override) is present, so the normal
+`prepare-demo`/`prepare-demo-stage` into `install-demo` route carries a
+mandatory record; without either it warns and leaves the snapshot
+record-free (emit explicitly or migrate), and `install-demo` still
+refuses a record-free snapshot loudly. A standalone retained frontend
+(with no store symlink at all) must use `migrate-830-producer-seeds`
+with Root-supplied receipt values; the migration target never invents
+a Nix frontend output.
+
 The offline emitter and its pure grammar mirror
 (`native-hs/frontend-producer/`,
 `tests/e2e/test_frontend_producer_record.py`) pin the same v1 bounds;

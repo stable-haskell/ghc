@@ -513,7 +513,7 @@ prepare-demo-producer-seeds: ## Emit the SHA-bound frontend producer seed record
 	@if [ ! -d "$(BUILD_ROOT)/demo-bootlib" ]; then echo "prepare-demo-producer-seeds: no snapshot; run make prepare-demo-stage first" >&2; exit 2; fi
 	@set -eu; set -f; \
 	FE_BIN="$(PROD_FRONTEND_BIN)"; \
-	FE_SHA=$$(shasum -a 256 "$$FE_BIN" | cut -d' ' -f1); \
+	FE_SHA=$$("$(PYTHON)" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$$FE_BIN"); \
 	ORACLE="$(PROD_ORACLE_ROOT)"; \
 	if [ -z "$$ORACLE" ]; then ORACLE=$$($(PYTHON) -c 'import json; print(json.load(open("artifacts/native-ghc/manifest.json"))["nix_output_path"])'); fi; \
 	case "$$ORACLE" in /nix/store/?*) ;; *) echo "prepare-demo-producer-seeds: oracle is not a store path: $$ORACLE" >&2; exit 2;; esac; \
@@ -542,13 +542,13 @@ migrate-830-producer-seeds: ## Emit a producer seed record for a retained standa
 	case "$(ORACLE830)" in /nix/store/?*) ;; *) echo "migrate-830-producer-seeds: oracle is not a store path: $(ORACLE830)" >&2; exit 2;; esac; \
 	case "$(ORACLE830)" in /nix/store/*/*) echo "migrate-830-producer-seeds: oracle is not a top-level root: $(ORACLE830)" >&2; exit 2;; esac; \
 	if [ ! -d "$(ORACLE830)" ]; then echo "migrate-830-producer-seeds: oracle root is missing: $(ORACLE830)" >&2; exit 2; fi; \
-	FE_SHA=$$(shasum -a 256 "$(FRONTEND830)" | cut -d' ' -f1); \
+	FE_SHA=$$("$(PYTHON)" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$(FRONTEND830)"); \
 	"$(PYTHON)" scripts/emit_frontend_producer_seeds.py \
 	  --frontend "$(FRONTEND830)" --frontend-sha "$$FE_SHA" --roots "$(ORACLE830)" \
 	  --out "$(OUT830)"; \
 	"$(PYTHON)" scripts/emit_frontend_producer_seeds.py --validate "$(OUT830)"; \
 	echo "migrate-830-producer-seeds: wrote $(OUT830) (actual oracle seed only, no Nix frontend output)"
-prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuild; caller records reuse bindings)
+prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuild; caller records reuse bindings) and emit the producer record when the default frontend is present
 	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend (explicit setup when missing: make frontend)" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-demo: missing jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
@@ -637,7 +637,12 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	  echo "bcprov_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar | cut -d' ' -f1)"; \
 	  echo "jdk_home=$$JAVA_HOME ($$JAVA_LINE)"; \
 	  cat "$$SNAP/reuse.txt"; } > "$$SNAP/provenance.txt"; \
-	echo "prepare-demo: snapshot $$SNAP + stage $$STAGE ready"
+	echo "prepare-demo: snapshot $$SNAP + stage $$STAGE ready"; \
+	if [ -L "$(BUILD_ROOT)/frontend" ] || [ -n "$(PROD_FRONTEND_ROOT)" ]; then \
+	  $(MAKE) prepare-demo-producer-seeds BUILD_ROOT="$(BUILD_ROOT)"; \
+	else \
+	  echo "prepare-demo-stage: no Nix frontend symlink (and no PROD_FRONTEND_ROOT override): snapshot has no producer record; emit explicitly with PROD_* overrides or migrate-830-producer-seeds" >&2; \
+	fi
 install-demo: validator-build-fast ## Install jvm-unknown-java25-ghc to PREFIX=<dir> (outside the checkout)
 	@if [ -z "$(PREFIX)" ]; then echo "install-demo: PREFIX=<dir> is required" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "install-demo: run make prepare-demo first" >&2; exit 2; fi

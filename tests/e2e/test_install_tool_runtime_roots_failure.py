@@ -28,7 +28,9 @@ fixture LOUDLY SKIPS unless that dir exists with >= 1 executable
 regular file. Each leg additionally proves the query path was
 reached: the fake nix touches a marker file, and the test asserts the
 marker exists and stderr carries the query-failure marker (never the
-seed-subpath refusal).
+seed-subpath refusal). The producer record names one existing tool
+seed root, so the merged query seeds are unchanged and the query path
+stays identical.
 
 No network, no real nix, no GHC, no Java execution: the sha256sum and
 java binaries are referenced by store path only, never executed; the
@@ -37,6 +39,7 @@ script. Skips are LOUD and attributed, never silent acceptance.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shlex
 import shutil
@@ -72,7 +75,13 @@ def _resolve_store_executable(prog: str) -> str:
     found = shutil.which(prog)
     if not found:
         raise _FixtureSkip(f"{prog!r} not found on PATH")
-    real = os.path.realpath(found)
+    if found.startswith("/nix/store/"):
+        # Keep the store path unresolved: applet symlinks (sha256sum ->
+        # coreutils) dispatch on the invocation name, and resolving to
+        # the multicall binary breaks hashing.
+        real = found
+    else:
+        real = os.path.realpath(found)
     if not real.startswith("/nix/store/"):
         raise _FixtureSkip(f"{prog!r} resolves to {real!r}, outside /nix/store")
     if not (os.path.isfile(real) and os.access(real, os.X_OK)):
@@ -159,6 +168,20 @@ class InstallToolRuntimeRootsFailure(unittest.TestCase):
             with open(os.path.join(libexec, "frontend-tools-path.txt"),
                       "w", encoding="utf-8") as fh:
                 fh.write(tools_dir + "\n")
+            frontend = os.path.join(
+                libexec, "frontend", "bin", "ghc-jvm-frontend")
+            os.makedirs(os.path.dirname(frontend))
+            with open(frontend, "wb") as fh:
+                fh.write(b"inert-fixture-frontend\n")
+            os.chmod(frontend, 0o755)
+            sha_root = ("/nix/store/"
+                        + sha_bin.split("/nix/store/", 1)[1].split("/", 1)[0])
+            frontend_sha = hashlib.sha256(
+                b"inert-fixture-frontend\n").hexdigest()
+            with open(os.path.join(
+                    libexec, "frontend-producer-seeds.txt"),
+                    "w", encoding="utf-8") as fh:
+                fh.write(f"frontend {frontend_sha}\n{sha_root}\n")
             roots_record = os.path.join(
                 libexec, "tool-runtime-read-roots.txt")
             seeds_record = os.path.join(

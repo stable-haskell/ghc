@@ -8,6 +8,7 @@ reach the query rather than refuse its seed paths first.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -87,6 +88,13 @@ class InstallToolRuntimeRootsQueryArgv(unittest.TestCase):
         seeds_record = libexec / "tool-runtime-read-seeds.txt"
         roots_record.write_bytes(SENTINEL_ROOTS)
         seeds_record.write_bytes(SENTINEL_SEEDS)
+        frontend = libexec / "frontend" / "bin" / "ghc-jvm-frontend"
+        frontend.parent.mkdir(parents=True)
+        frontend.write_bytes(b"inert-fixture-frontend\n")
+        os.chmod(frontend, 0o755)
+        frontend_sha = hashlib.sha256(b"inert-fixture-frontend\n").hexdigest()
+        (libexec / "frontend-producer-seeds.txt").write_text(
+            f"frontend {frontend_sha}\n{seed_roots[0]}\n", encoding="utf-8")
         recipe_path = os.pathsep.join(dict.fromkeys((
             os.path.dirname(sha_bin), os.path.dirname(grep_bin),
             "/usr/bin", "/bin",
