@@ -29,6 +29,7 @@ sampleLayout :: InstalledLayout
 sampleLayout =
   InstalledLayout
     "/home" "/home/fe" "/home/c.jar" "/home/r.jar" "/home/b.jar"
+    "/home/v.jar"
     "/home/rts" "/home/native" "/home/lic" "/home/schema"
     "/home/boot.index" "/home/jdk.txt" "/home/tools.txt"
 

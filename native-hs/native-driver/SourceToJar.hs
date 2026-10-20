@@ -466,9 +466,9 @@ runSourceToJarPrunedAnnouncedTimed timing ann tools adapterSecs req = do
 -- Pipeline's digest stage uses it, on Pipeline's own fresh discovery; source
 -- digests, schema binding, prune tools, staging and publication are unchanged.
 -- Pipeline owns the ResourceDigests interval; pass a timing-free verifier.
-runSourceToJarPrunedAnnouncedTimedWithVerifier :: Timing -> ResourceVerifier -> Announcer -> PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
-runSourceToJarPrunedAnnouncedTimedWithVerifier timing verifier ann tools adapterSecs req = do
-  outcome <- entryWithWorker (Just verifier) Nothing timing (Just (tools, adapterSecs)) ann req
+runSourceToJarPrunedAnnouncedTimedWithVerifier :: Maybe BootJavaValidation -> Timing -> ResourceVerifier -> Announcer -> PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
+runSourceToJarPrunedAnnouncedTimedWithVerifier bootJava timing verifier ann tools adapterSecs req = do
+  outcome <- entryWithWorker (Just verifier) bootJava timing (Just (tools, adapterSecs)) ann req
   case outcome of
     Left failure -> return (Left failure)
     Right (success, Just pruned) -> return (Right (success, pruned))
@@ -781,17 +781,17 @@ singleApplied _ = Left "single-worker mode produced an invalid applied receipt c
 runSourceToJarPairAnnouncedTimed :: Timing -> Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe [AutoApplied]))
 runSourceToJarPairAnnouncedTimed timing ann tools req
   | jrPrune req = return (Left (JarUsage "--native-plan-pair is incompatible with --prune"))
-  | otherwise = entryAutoMode PairAuto Right Nothing timing tools ann req
+  | otherwise = entryAutoMode PairAuto Right Nothing Nothing timing tools ann req
 
 -- | Pair entry with an explicit installed-resource integrity strategy. Only
 -- Pipeline's digest stage uses it, on Pipeline's own fresh discovery; the
 -- legacy digest provider remains bound for source stability and
 -- target-record work. Pipeline owns the ResourceDigests interval; pass a
 -- timing-free verifier.
-runSourceToJarPairAnnouncedTimedWithVerifier :: Timing -> ResourceVerifier -> Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe [AutoApplied]))
-runSourceToJarPairAnnouncedTimedWithVerifier timing verifier ann tools req
+runSourceToJarPairAnnouncedTimedWithVerifier :: Maybe BootJavaValidation -> Timing -> ResourceVerifier -> Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe [AutoApplied]))
+runSourceToJarPairAnnouncedTimedWithVerifier bootJava timing verifier ann tools req
   | jrPrune req = return (Left (JarUsage "--native-plan-pair is incompatible with --prune"))
-  | otherwise = entryAutoMode PairAuto Right (Just verifier) timing tools ann req
+  | otherwise = entryAutoMode PairAuto Right (Just verifier) bootJava timing tools ann req
 
 -- | 'runSourceToJar' with automatic single-worker selection. The
 -- announcer fires exactly twice on the success path just like the
@@ -814,9 +814,9 @@ runSourceToJarAutoAnnouncedTimed timing ann tools req = do
 -- | Automatic-selection entry with the same additive integrity strategy as
 -- the pruned entry. The legacy digest provider remains bound for source
 -- stability and target-record work; only Pipeline's resource verifier varies.
-runSourceToJarAutoAnnouncedTimedWithVerifier :: Timing -> ResourceVerifier -> Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-runSourceToJarAutoAnnouncedTimedWithVerifier timing verifier ann tools req = do
-  outcome <- entryAutoWorker (Just verifier) timing tools ann req
+runSourceToJarAutoAnnouncedTimedWithVerifier :: Maybe BootJavaValidation -> Timing -> ResourceVerifier -> Announcer -> AutoTools -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+runSourceToJarAutoAnnouncedTimedWithVerifier bootJava timing verifier ann tools req = do
+  outcome <- entryAutoWorker (Just verifier) bootJava timing tools ann req
   case outcome of
     Left failure -> return (Left failure)
     Right (success, applied) -> return (Right (success, applied))
@@ -826,20 +826,20 @@ runSourceToJarAutoAnnouncedTimedWithVerifier timing verifier ann tools req = do
 -- identity checks, masked staging, and genuine-async propagation are
 -- identical to every other consumer.
 entryAuto :: Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
-entryAuto = entryAutoWorker Nothing
+entryAuto = entryAutoWorker Nothing Nothing
 
-entryAutoWorker :: Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
+entryAutoWorker :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe AutoApplied))
 entryAutoWorker = entryAutoMode SingleAuto singleApplied
 
-entryAutoMode :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
-entryAutoMode mode pack verifier timing tools ann req = do
+entryAutoMode :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
+entryAutoMode mode pack verifier bootJava timing tools ann req = do
   result <- try (do
     pre <- preflight req
     case pre of
       Left failure -> return (Left failure)
       Right () -> case verifier of
-        Nothing -> maskedRunAuto mode pack timing tools ann req
-        Just _ -> maskedRunAutoWorker mode pack verifier timing tools ann req)
+        Nothing -> maskedRunAuto mode pack bootJava timing tools ann req
+        Just _ -> maskedRunAutoWorker mode pack verifier bootJava timing tools ann req)
   case result of
     Right outcome -> return outcome
     Left err
@@ -850,11 +850,11 @@ entryAutoMode mode pack verifier timing tools ann req = do
 -- | Staged auto run with no async leak: same ownership discipline as
 -- 'maskedRunWorker' (fresh exclusively-owned root under one mask, always
 -- removed). Both integrity strategies share this ownership boundary.
-maskedRunAuto :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
+maskedRunAuto :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe BootJavaValidation -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
 maskedRunAuto mode pack = maskedRunAutoWorker mode pack Nothing
 
-maskedRunAutoWorker :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
-maskedRunAutoWorker mode pack verifier timing tools ann req =
+maskedRunAutoWorker :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> AutoTools -> Announcer -> JarRequest -> IO (Either JarFailure (JarSuccess, Maybe applied))
+maskedRunAutoWorker mode pack verifier bootJava timing tools ann req =
   mask $ \restore -> do
     fresh <- freshStageDir (jrOutput req)
     case fresh of
@@ -864,8 +864,8 @@ maskedRunAutoWorker mode pack verifier timing tools ann req =
           createDirectoryIfMissing True (stage </> "jstg")
           createDirectoryIfMissing True (stage </> "ghc")
           restore (case verifier of
-            Nothing -> runStagesAuto mode pack timing tools ann req stage
-            Just _ -> runStagesAutoWorker mode pack verifier timing tools ann req stage))
+            Nothing -> runStagesAuto mode pack bootJava timing tools ann req stage
+            Just _ -> runStagesAutoWorker mode pack verifier bootJava timing tools ann req stage))
         `finally` (removeDirectoryRecursive stage `catch` ignoreIO)
   where
     ignoreIO :: IOException -> IO ()
@@ -876,11 +876,11 @@ maskedRunAutoWorker mode pack verifier timing tools ann req =
 -- the legacy path; only the compile step carries @--record-targets@
 -- and the continuation decides ordinary finish versus selected
 -- recompile. The first refusal wins.
-runStagesAuto :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe applied))
+runStagesAuto :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe BootJavaValidation -> Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe applied))
 runStagesAuto mode pack = runStagesAutoWorker mode pack Nothing
 
-runStagesAutoWorker :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe applied))
-runStagesAutoWorker mode pack verifier timing _tools ann req stage = do
+runStagesAutoWorker :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> AutoTools -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe applied))
+runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
   disco <- discoverInstalledResources (jrHome req)
   case disco of
     Left refusal -> return (Left (JarDiscovery (show refusal)))
@@ -890,8 +890,9 @@ runStagesAutoWorker mode pack verifier timing _tools ann req stage = do
         Left why -> return (Left (JarDiscovery why))
         Right java -> do
           probe <- withPhase timing JdkProbe (checkJava25 req java)
+            >>= gateBootJava bootJava timing req resources java stage
           case probe of
-            Left why -> return (Left (JarJdk why))
+            Left failure -> return (Left failure)
             Right () -> do
               let jstgDir = stage </> "jstg"
                   ghcDir = stage </> "ghc"
@@ -1805,6 +1806,18 @@ validateBootJava cfg
   | null (bjMaxHeap cfg) = Left "validator max heap must be nonempty"
   | null (bjPathVar cfg) = Left "validator PATH must be nonempty"
   | otherwise = Right ()
+
+-- | JDK-probe gate with opt-in boot Java validation: a probe failure
+-- refuses unchanged; otherwise the bound boot config validates before
+-- the caller proceeds. The legacy worker inlines the same shape; the
+-- auto worker shares this helper so its long stage tail stays flat.
+gateBootJava :: Maybe BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> Either String () -> IO (Either JarFailure ())
+gateBootJava bootJava timing req resources java stage probe = case probe of
+  Left why -> return (Left (JarJdk why))
+  Right () -> case bootJava of
+    Nothing -> return (Right ())
+    Just bj -> withPhase timing BootJava
+      (validateBootDocsJava bj req resources java stage)
 
 -- | Validate every installed boot document through the supervised Java
 -- validator: exact bound java and compiler:rts:bcprov:validator

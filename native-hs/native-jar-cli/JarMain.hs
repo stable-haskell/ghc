@@ -72,6 +72,7 @@ import PipelineTiming (Phase (SchemaBinding), noTiming, stderrTiming, withPhase)
 import PruneStage (PruneTools (..))
 import SourceToJar
   ( AutoTools (..)
+  , BootJavaValidation (..)
   , FrontendCheck (..)
   , JarFailure (..)
   , JarRequest (..)
@@ -79,6 +80,7 @@ import SourceToJar
   , runSourceToJarAutoAnnouncedTimedWithVerifier
   , runSourceToJarPairAnnouncedTimedWithVerifier
   , runSourceToJarPrunedAnnouncedTimedWithVerifier
+  , validateBootJava
   )
 import SupervisedCapture (CaptureCaps (..))
 import System.Directory (getCurrentDirectory)
@@ -117,6 +119,9 @@ data JarCliOpts = JarCliOpts
   , coFrontendChecks :: ![FrontendCheck]
   , coNativePlanPair :: !Bool
   , coSaveMainJstg :: !(Maybe FilePath)
+  , coBootJavaDeadlineMs :: !(Maybe Integer)
+  , coBootJavaHeap :: !(Maybe String)
+  , coBootJavaPath :: !(Maybe String)
   } deriving (Eq, Show)
 
 -- | Fixed stage caps (1MiB each way), matching the prototype CLI
@@ -148,6 +153,7 @@ usage prog =
     ++ " [--supervisor SV] [--sha256sum E]"
     ++ " [--timeout S] [--cpu S] [--max-jstg-bytes N] [--prune]"
     ++ " [--native-plan-pair] [--timings] [--save-main-jstg DIR]"
+    ++ " [--boot-java-deadline-ms N --boot-java-heap FLAG --boot-java-path PATH]"
     ++ " [--help] [--version]\n"
     ++ "  exactly one source file is required; OUT defaults to\n"
     ++ "  <Base>.jar beside the working directory; home, schema,\n"
@@ -161,7 +167,10 @@ usage prog =
     ++ "  --save-main-jstg DIR is default-off diagnostics: DIR must be absolute and\n"
     ++ "  fresh (any preexisting object refuses); DIR/Main.jstg.json carries the\n"
     ++ "  exact validated Main document supplied to emission and DIR/receipt.json\n"
-    ++ "  attests assembly only. Absent, behavior and streams are unchanged."
+    ++ "  attests assembly only. Absent, behavior and streams are unchanged.\n"
+    ++ "  --boot-java-* is default-off and all-or-nothing: with all three flags,\n"
+    ++ "  installed boot documents validate through supervised Java before\n"
+    ++ "  compilation (CURRENT INTERMEDIATE, UNRUN); absent, behavior is unchanged."
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
 -- @-O0@\/@-O1@\/@-O2@, with the last exact level winning. The default
@@ -188,6 +197,9 @@ parseArgs argv = go argv emptyOpts
         , coFrontendChecks = []
         , coNativePlanPair = False
         , coSaveMainJstg = Nothing
+        , coBootJavaDeadlineMs = Nothing
+        , coBootJavaHeap = Nothing
+        , coBootJavaPath = Nothing
         }
     go :: [String] -> JarCliOpts -> Either String JarCliOpts
     go [] opts = finish opts
@@ -221,6 +233,19 @@ parseArgs argv = go argv emptyOpts
     go ("--timings" : rest) opts = go rest (opts {coTimings = True})
     go ("--save-main-jstg" : v : rest) opts = go rest (opts {coSaveMainJstg = Just v})
     go ("--save-main-jstg" : []) _ = Left "missing value for --save-main-jstg"
+    go ("--boot-java-deadline-ms" : v : rest) opts =
+      case readMaybe v of
+        Just n | n > 0 -> go rest (opts {coBootJavaDeadlineMs = Just n})
+        _ -> Left ("--boot-java-deadline-ms needs a positive integer, got: " ++ v)
+    go ("--boot-java-deadline-ms" : []) _ = Left "missing value for --boot-java-deadline-ms"
+    go ("--boot-java-heap" : v : rest) opts
+      | null v = Left "--boot-java-heap needs a nonempty heap flag, got empty"
+      | otherwise = go rest (opts {coBootJavaHeap = Just v})
+    go ("--boot-java-heap" : []) _ = Left "missing value for --boot-java-heap"
+    go ("--boot-java-path" : v : rest) opts
+      | null v = Left "--boot-java-path needs a nonempty PATH, got empty"
+      | otherwise = go rest (opts {coBootJavaPath = Just v})
+    go ("--boot-java-path" : []) _ = Left "missing value for --boot-java-path"
     go (arg : rest) opts
       | "-" `isPrefixOf` arg = Left ("unknown or incomplete flag: " ++ arg)
       | null (coSource opts) = go rest (opts {coSource = arg})
@@ -230,7 +255,11 @@ parseArgs argv = go argv emptyOpts
       | null (coSource opts) = Left "missing source file"
       | coNativePlanPair opts && coPrune opts = Left "--native-plan-pair is incompatible with --prune"
       | coPrune opts && coSaveMainJstg opts /= Nothing = Left "--save-main-jstg applies to the automatic entry; refusing with --prune"
+      | not (allOrNone [coBootJavaDeadlineMs opts /= Nothing, coBootJavaHeap opts /= Nothing, coBootJavaPath opts /= Nothing]) =
+          Left "--boot-java-deadline-ms, --boot-java-heap and --boot-java-path must be given together"
       | otherwise = Right opts
+    allOrNone :: [Bool] -> Bool
+    allOrNone flags = and flags || not (or flags)
 
 -- | Resolve the source spelling against the working directory (the
 -- library keeps its absolute-only contract; the CLI resolves once up
@@ -247,6 +276,18 @@ resolvePaths opts = do
           | otherwise -> cwd </> given
         Nothing -> cwd </> (takeBaseName (coSource opts) ++ ".jar")
   return (src, out)
+
+-- | Opt-in boot Java validation from CLI flags: all three flags bind
+-- together (parser-gated) into a validated config; absent flags keep
+-- the legacy unwired behavior, byte for byte.
+bootJavaOf :: JarCliOpts -> Either String (Maybe BootJavaValidation)
+bootJavaOf opts = case (coBootJavaDeadlineMs opts, coBootJavaHeap opts, coBootJavaPath opts) of
+  (Nothing, Nothing, Nothing) -> Right Nothing
+  (Just deadline, Just heap, Just path) ->
+    case validateBootJava (BootJavaValidation deadline heap path) of
+      Left why -> Left why
+      Right () -> Right (Just (BootJavaValidation deadline heap path))
+  _ -> Left "--boot-java-deadline-ms, --boot-java-heap and --boot-java-path must be given together"
 
 -- | Explicit flag wins; otherwise the installed tool record binds (no
 -- PATH search, no guessing).
@@ -370,23 +411,28 @@ runJar opts = do
           -- library for API callers. The separate --native-plan-pair
           -- opt-in permits the frozen exact-two profile; the default
           -- remains single-worker auto, with no worker-name selector.
-          if coPrune opts
-            then case pruneTools resources of
-              Left why -> do
-                hPutStrLn stderr ("prune toolchain unbound: " ++ why)
-                return (ExitFailure 2)
-              Right tools -> do
-                outcome <-
-                  runSourceToJarPrunedAnnouncedTimedWithVerifier timing verifier (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
-                report outcome
-            else do
-              if coNativePlanPair opts
-                then do
-                  outcome <- runSourceToJarPairAnnouncedTimedWithVerifier timing verifier (withVerbosity opts announceProgress) AutoTools req
-                  report (fmap fst outcome)
+          case bootJavaOf opts of
+            Left why -> do
+              hPutStrLn stderr ("source-to-jar refused: " ++ why)
+              return (ExitFailure 2)
+            Right bootJava ->
+              if coPrune opts
+                then case pruneTools resources of
+                  Left why -> do
+                    hPutStrLn stderr ("prune toolchain unbound: " ++ why)
+                    return (ExitFailure 2)
+                  Right tools -> do
+                    outcome <-
+                      runSourceToJarPrunedAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
+                    report outcome
                 else do
-                  outcome <- runSourceToJarAutoAnnouncedTimedWithVerifier timing verifier (withVerbosity opts announceProgress) AutoTools req
-                  report (fmap fst outcome)
+                  if coNativePlanPair opts
+                    then do
+                      outcome <- runSourceToJarPairAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
+                      report (fmap fst outcome)
+                    else do
+                      outcome <- runSourceToJarAutoAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
+                      report (fmap fst outcome)
     report outcome =
       case outcome of
         Left failure -> do

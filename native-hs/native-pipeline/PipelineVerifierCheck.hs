@@ -183,20 +183,20 @@ wrapperChecks owned = do
         , Jar.jrSaveMainJstg = Nothing
         }
   autoOld <- Jar.runSourceToJarAutoAnnouncedTimed noTiming ann Jar.AutoTools req
-  autoNew <- Jar.runSourceToJarAutoAnnouncedTimedWithVerifier noTiming verifier ann Jar.AutoTools req
+  autoNew <- Jar.runSourceToJarAutoAnnouncedTimedWithVerifier Nothing noTiming verifier ann Jar.AutoTools req
   auto <- check "auto strategy preserves usage refusal before callback"
     (autoNew == autoOld && case autoNew of Left (Jar.JarUsage _) -> True; _ -> False)
   pruneOld <- Jar.runSourceToJarPrunedAnnouncedTimed noTiming ann tools 10 req
-  pruneNew <- Jar.runSourceToJarPrunedAnnouncedTimedWithVerifier noTiming verifier ann tools 10 req
+  pruneNew <- Jar.runSourceToJarPrunedAnnouncedTimedWithVerifier Nothing noTiming verifier ann tools 10 req
   prune <- check "pruned strategy preserves usage refusal before callback"
     (pruneNew == pruneOld && case pruneNew of Left (Jar.JarUsage _) -> True; _ -> False)
   pairOld <- Jar.runSourceToJarPairAnnouncedTimed noTiming ann Jar.AutoTools req
-  pairNew <- Jar.runSourceToJarPairAnnouncedTimedWithVerifier noTiming verifier ann Jar.AutoTools req
+  pairNew <- Jar.runSourceToJarPairAnnouncedTimedWithVerifier Nothing noTiming verifier ann Jar.AutoTools req
   pair <- check "pair strategy preserves usage refusal before callback"
     (pairNew == pairOld && case pairNew of Left (Jar.JarUsage _) -> True; _ -> False)
   let pruneReq = req {Jar.jrPrune = True}
   pairPruneOld <- Jar.runSourceToJarPairAnnouncedTimed noTiming ann Jar.AutoTools pruneReq
-  pairPruneNew <- Jar.runSourceToJarPairAnnouncedTimedWithVerifier noTiming verifier ann Jar.AutoTools pruneReq
+  pairPruneNew <- Jar.runSourceToJarPairAnnouncedTimedWithVerifier Nothing noTiming verifier ann Jar.AutoTools pruneReq
   pairPrune <- check "pair strategy preserves prune incompatibility before callback"
     (pairPruneNew == pairPruneOld && case pairPruneNew of Left (Jar.JarUsage _) -> True; _ -> False)
   count <- readIORef calls

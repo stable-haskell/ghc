@@ -14,7 +14,7 @@ import Jstg.Json (JVal (..))
 import qualified Main as Cli
 import Pipeline (PipelineRequest (..))
 import ProcAdapter (SupervisedRequest (..))
-import SourceToJar (FrontendCheck (..), JarRequest (..), pipelineRequest)
+import SourceToJar (BootJavaValidation (..), FrontendCheck (..), JarRequest (..), pipelineRequest)
 import SupervisedCapture (CaptureCaps (..))
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 
@@ -59,6 +59,7 @@ layout = InstalledLayout
   , compilerJar = "/bound/compiler.jar"
   , rtsJar = "/bound/rts.jar"
   , bcprovJar = "/bound/provider.jar"
+  , validatorJar = "/bound/validator.jar"
   , rtsClasses = "/bound/rts"
   , nativeDir = "/bound/native"
   , licensesDir = "/bound/licenses"
@@ -100,13 +101,29 @@ parserControls = do
     , ("flags-anywhere", before == after)
     , ("all-existing-fields-preserved", before {Cli.coFrontendChecks = []} == original)
     , ("repeats-preserved", Cli.coFrontendChecks repeated == [StgLint, CoreLint, StgLint, CmmLint, CoreLint])
-    ] ++ singles ++ orders ++
+    , ("boot-java-absent-by-default", Cli.bootJavaOf defaults == Right Nothing)
+    ] ++ singles ++ orders ++ bootJavaControls ++
     [("unsupported-" ++ show args, refused args) | args <-
       [["-dcore-lint"], ["-dcore-lint=1", source], ["-dstg-lint=0", source], ["-dcmm-lint=1", source],
        ["-dcore-lints", source], ["-dno-core-lint", source], ["-dlint", source],
        ["--ghc-arg", "-dcore-lint", source], ["--jstg-only", source], ["-fno-code", source],
        ["-odir", "/outside", source], ["-dcmm-lint", "1", source],
        ["-dcore-lint", "-O3", source], ["-dstg-lint", source, "Other.hs"]]]
+
+-- | Boot-Java CLI legs: all-or-nothing binding, positive deadline,
+-- and exact bound facts through the shared constructor.
+bootJavaControls :: [Control]
+bootJavaControls =
+  [ ("boot-java-partial-refused", refused [source, "--boot-java-deadline-ms", "60000"])
+  , ("boot-java-zero-deadline-refused",
+      refused [source, "--boot-java-deadline-ms", "0", "--boot-java-heap", "512m", "--boot-java-path", "/p"])
+  , ("boot-java-empty-heap-refused",
+      refused [source, "--boot-java-deadline-ms", "60000", "--boot-java-heap", "", "--boot-java-path", "/p"])
+  , ("boot-java-full-trio-binds-exact",
+      case Cli.parseArgs [source, "--boot-java-deadline-ms", "60000", "--boot-java-heap", "512m", "--boot-java-path", "/p"] of
+        Left _ -> False
+        Right opts -> Cli.bootJavaOf opts == Right (Just (BootJavaValidation 60000 "512m" "/p")))
+  ]
 
 argvControls :: IO [Control]
 argvControls = do
