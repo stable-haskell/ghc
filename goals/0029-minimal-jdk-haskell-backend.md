@@ -3134,27 +3134,33 @@ ONE concise corrected-SOURCE revision follows actual70377 (first current CLI bui
 ONE explicit manual-INFRA goal revision follows actual47997 (all 3 strict builds NOW PASS — Run carried, Sandbox 1.925s, Policy 2.472s; checks blocked by setup, not product: reused Run binary sat OUTSIDE the current profile's permitted build root, sandbox-exec EPERM before Haskell start; Policy/Sandbox checks not reached): explicit manual INFRA 2 -> 3 (MAX, no further infra retry), cumulative RESERVED 1440 -> 1620 (old 1440 fully charged, CLOSED, no credit); ONE fresh 180 = 90 work + 90 cleanup. Same EXACT 23-source closure at `725e25b75`, TESTS-ONLY: copy all 3 exact passed binaries hash-verified into the fresh owned build root (Run `ebef2fc5…f3e7`, Sandbox `a6c7ae1a…0d9af`, Policy `1dc95ed5…45398`), execute 3 checks (64 + 11 + 6) through the same unchanged rebased profile; ZERO compilers/Java/new code, no permission widening, no rebuild, no oracle change. CPU60 / tree 4GiB / 24 proc / 4 cores / 32MiB ALL OLD+NEW / no-out 120 / query 5+1 / one heavy / unknown-STOP unchanged; not_before binds actual FREE 07:35:05.496394Z (terminal `4ee3e23d…` verified) + fresh dynamic admission. This explicitly changes the retry cap per RESOURCE-BUDGETS 3 BEFORE the run; all previous denials remain. No further automatic retry. No new packet/framework per BUILD. Old 90b85 explicit operator-PENDING distinct, not reused approval.
 ONE concise corrected-SOURCE reservation follows actual71839 (Run 64/64 PASS at `725e`/`ebef` binding, kept as OLD binding; Sandbox 10 PASS + 1 REAL FAIL on existing "noncanonical profile rejected" — `normalise` retains parent components so `/tmp/validator/../profile.sb` passed the lexical gate; Policy UNRUN on stop-first-failure): cumulative RESERVED 1620 -> 1800 (old 1620 fully charged, CLOSED, no credit); ONE fresh 180 = 90 work + 90 cleanup, zero additional INFRA. Exact 23-source closure at `725e25b75` plus ONLY the `canonicalAbsolute` parent-component refusal below and 3 focused legs (`.` refusal, repeated-separator refusal, `..`-substring sibling positive). Product `canonicalAbsolute` now rejects any `..` component via `splitDirectories`, keeping existing normalise/isAbsolute/NUL/caps and exact argv; lexical only — no OS-realpath ownership claim, caller keeps resolved-bound-policy responsibility. Next builds ALL 3 strict HOST targets (all import Sandbox) and runs 64 + new Sandbox 14 + Policy 6; no cargo-cult broadsuite, affected-dependency rerun only. No Java rerun (actual 3 PASS carried; Java source/policy bytes unchanged, test bindings distinguish the new helper). CPU60 / tree 4GiB / 24 proc / 4 cores / 32MiB ALL OLD+NEW / no-out 120 / query 5+1 / one heavy / unknown-STOP unchanged; not_before binds ACTUAL CLEAN/FREE 07:38:20.089448Z (terminal `b6f8af90…` verified) + fresh dynamic admission. Manual INFRA 3 spent, no additional. No 207/SourceToJar/CLI/JAR/new framework/operator packet. Old 90b85 explicit operator-PENDING distinct.
 
-## DECIDED: automatic boot-Java INTERMEDIATE profile (Muse, 2026-10-20; SOURCE ONLY, UNRUN, no push)
+## CANDIDATE (NOT ACTIVE): automatic boot-Java profile plumbing (Muse, 2026-10-20; CORRECTED 2026-10-21 after Root RO review; SOURCE ONLY, UNRUN, no push)
 
 Smallest explicit installed-profile/interface choice for the
-compiler-owned slice (no new framework, no ceremony): the installed
-native CLI binds boot-Java validation AUTOMATICALLY from the existing
-install discovery when the user passes no `--boot-java-*` flags, so
-plain `jvm-unknown-java25-ghc Main.hs` needs no manual triple. The
-automatic profile is the pinned Java25 INTERMEDIATE triple deadline
-60000ms / heap 512m / PATH /usr/bin:/bin (the exact triple already
-accepted by the focused `validateBootJava` positive leg and the
-supervised-run contract: contract deadline 60000, launch heap 512m,
-env prefix PATH=/usr/bin:/bin). The Java executable and validator
-classpath stay install-bound from the EXISTING `DiscoveredResources`
-(`AmbientJava`/`RecordedJava` only; `SearchPathJava` refuses loudly,
-same refusal the downstream `javaExeOf` gate already makes). The
-explicit all-or-nothing triple still overrides byte-for-byte, and the
-all-or-nothing parser gate is unchanged. Library entries
-(`runSourceToJar*` with `Nothing`) keep the legacy unwired behavior;
-only the CLI resolves through the new `resolveCliBootJava`
+compiler-owned slice (no new framework, no ceremony). CORRECTION
+2026-10-21: Root's bounded RO review of fe949 found a consequential
+error -- the fe949 activation bound absent flags to constants that
+are NOT installed-profile facts (`JavaBinding` records executable
+choice only), and the positive unit/config checks prove parsing, not
+installed profile or full-207 qualification. That activation is
+REVERTED below; the typed plumbing is retained as an UNWIRED
+candidate. The candidate triple is deadline 60000ms / heap 512m /
+PATH /usr/bin:/bin (the exact triple already accepted by the focused
+`validateBootJava` positive leg and the supervised-run contract:
+contract deadline 60000, launch heap 512m, env prefix
+PATH=/usr/bin:/bin) -- a candidate default, NOT a qualified installed
+profile. The Java executable and validator classpath stay install-bound
+from the EXISTING `DiscoveredResources` (`AmbientJava`/`RecordedJava`
+only; `SearchPathJava` refuses loudly, same refusal the downstream
+`javaExeOf` gate already makes). The explicit all-or-nothing triple
+still overrides byte-for-byte, and the all-or-nothing parser gate is
+unchanged. Library entries (`runSourceToJar*` with `Nothing`) keep the
+legacy unwired behavior; the CLI passes the parsed `Maybe` through
+unchanged (absent stays legacy-off). The new `resolveCliBootJava`
 (`JavaBinding -> Maybe BootJavaValidation -> Either String
-BootJavaValidation`) in `SourceToJar`, wired in `JarMain.runJar`.
+BootJavaValidation`) in `SourceToJar` is retained as an UNWIRED
+candidate seam, NOT called from `JarMain.runJar`, until a genuinely
+qualified installed profile is bound.
 Pre/post tool snapshots stay OBSERVED digests, never expected-pin
 authentication: the install boundary is trusted immutable and the
 expected-pin obligation for tool jars is UNMET and named, never
@@ -3164,16 +3170,21 @@ only; native final Goal29/30 direction is unchanged. Qualified
 producer/source freshness/entry/runMainIO/stacks/full-export/library
 behavior and all oracles are untouched; no unqualified profile is
 enabled and no all-207/normal-CLI acceptance is claimed from source.
-Focused legs added to `SourceToJarCheck.bootJavaLegs` (8 -> 15:
-pinned triple, validates, absent binds over ambient/recorded,
-search-path refuses, explicit wins, invalid explicit refuses); the
-existing `boot-java-absent-by-default` parser leg is preserved
-(`bootJavaOf` still parses absent to `Nothing`; the thin argv layer
-is untouched). Strict GHC typecheck, focused-leg execution, and any
-fresh source-to-JAR qualification are owed to a Root strict window
-(HOLD stands; no heavy/toolchain smoke/207/JAR here). Root does a
-fresh bounded read-only review of this typed profile decision/delta
-before parallel consumers depend. Owner reconciliation for this
+Real automatic installed source-to-JAR behavior is NOT complete; it
+is the next milestone, with actual qualification queued behind the
+resource hold. Candidate legs added to `SourceToJarCheck.bootJavaLegs`
+(8 -> 15: candidate triple, validates, absent-binds over
+ambient/recorded, search-path refuses, explicit wins, invalid explicit
+refuses -- unit/config behavior of the candidate seam, NOT installed
+profile or corpus qualification); the existing
+`boot-java-absent-by-default` parser leg is preserved (`bootJavaOf`
+still parses absent to `Nothing`; the thin argv layer is untouched).
+Strict GHC typecheck, focused-leg execution, and any fresh
+source-to-JAR qualification are owed to a Root strict window (HOLD
+stands; no heavy/toolchain smoke/207/JAR here). Root's bounded RO
+review found the fe949 activation error (corrected here); a fresh
+review of the corrected delta is owed before parallel consumers
+depend. Owner reconciliation for this
 slice: no active Luna writer on `InstalledResources`/`JarMain`/
 `SourceToJar`/`DriverBinding`/install publisher (Luna retained on
 prune-helper/FP/stdio/parity lanes only); Upstream normal5/normal6

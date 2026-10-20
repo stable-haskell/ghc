@@ -1809,29 +1809,36 @@ validateBootJava cfg
   | null (bjPathVar cfg) = Left "validator PATH must be nonempty"
   | otherwise = Right ()
 
--- | Pinned INTERMEDIATE Java validator profile for the installed CLI
--- (CURRENT INTERMEDIATE, Java only; native final Goal29/30 unchanged).
--- Deadline 60000ms, heap 512m and PATH /usr/bin:/bin are the exact
--- triple already accepted by the focused 'validateBootJava' positive
--- leg and the supervised-run contract (contract deadline 60000,
--- launch heap 512m, env prefix PATH=/usr/bin:/bin): no new facts are
--- invented here, only the existing bound triple is named as the
--- default. The Java executable and validator classpath stay
--- install-bound from 'DiscoveredResources' (Ambient/Recorded only);
--- pre/post tool snapshots remain OBSERVED digests, never expected-pin
--- authentication (install boundary trusted immutable, pin-auth UNMET).
--- A native validation failure never falls back to Java.
+-- | CANDIDATE (NOT ACTIVE) default triple for a future automatic
+-- installed-CLI profile (CURRENT INTERMEDIATE direction only; native
+-- final Goal29/30 unchanged). Deadline 60000ms, heap 512m and PATH
+-- /usr/bin:/bin are the exact triple already accepted by the focused
+-- 'validateBootJava' positive leg and the supervised-run contract
+-- (contract deadline 60000, launch heap 512m, env prefix
+-- PATH=/usr/bin:/bin): no new facts are invented here, only the
+-- existing bound triple is named as the candidate. These constants
+-- are NOT installed-profile facts ('JavaBinding' records executable
+-- choice only) and the unit/config checks prove parsing, not
+-- installed profile or corpus qualification. The Java executable and
+-- validator classpath stay install-bound from 'DiscoveredResources'
+-- (Ambient/Recorded only); pre/post tool snapshots remain OBSERVED
+-- digests, never expected-pin authentication (install boundary
+-- trusted immutable, pin-auth UNMET). A native validation failure
+-- never falls back to Java.
 autoBootJavaValidation :: BootJavaValidation
 autoBootJavaValidation = BootJavaValidation 60000 "512m" "/usr/bin:/bin"
 
--- | CLI default selection over the EXISTING install-bound java
--- binding: an explicit validated triple wins unchanged; absent flags
--- bind the pinned INTERMEDIATE profile above. Search-path java
--- refuses in both cases (validation must never run against an
--- unbound toolchain; downstream 'javaExeOf' refuses it too, so this
--- is the same loud refusal one stage earlier). Library entries keep
--- their legacy unwired 'Nothing' behavior; only the CLI resolves
--- through here, so 'bootJavaOf' parsing stays the thin argv layer.
+-- | CANDIDATE (NOT ACTIVE) CLI default selection over the EXISTING
+-- install-bound java binding: an explicit validated triple wins
+-- unchanged; absent flags select the candidate profile above.
+-- UNWIRED: no caller resolves through here until a genuinely
+-- qualified installed profile is bound (the CLI passes its parsed
+-- 'Maybe' through, preserving legacy-off). Search-path java refuses
+-- in both cases (validation must never run against an unbound
+-- toolchain; downstream 'javaExeOf' refuses it too, so this is the
+-- same loud refusal one stage earlier). Library entries keep their
+-- legacy unwired 'Nothing' behavior; 'bootJavaOf' parsing stays the
+-- thin argv layer.
 resolveCliBootJava :: JavaBinding -> Maybe BootJavaValidation -> Either String BootJavaValidation
 resolveCliBootJava SearchPathJava _ =
   Left "java executable is not install-bound (search-path); refusing"

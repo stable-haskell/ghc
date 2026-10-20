@@ -348,10 +348,11 @@ renderLegs = do
         == "frontend failed: ProcExit 1\n--- stderr ---\nd\233j\224\n\n--- stdout ---\n")
   return (first + second + third + fourth)
 
--- | All-boot-Java intermediate legs (pure config gate, automatic
--- CLI default selection over the install-bound java binding, plus
--- refusal rendering; no tool is spawned and no production entry is
--- invoked).
+-- | All-boot-Java intermediate legs (pure config gate, CANDIDATE
+-- (NOT ACTIVE) default-selection seam over the install-bound java
+-- binding, plus refusal rendering; no tool is spawned and no
+-- production entry is invoked. The candidate legs prove unit/config
+-- behavior only, not installed profile or corpus qualification.)
 bootJavaLegs :: IO Int
 bootJavaLegs = do
   first <-
@@ -389,27 +390,27 @@ bootJavaLegs = do
       (validatorClasspath testLayout == "/home/c.jar:/home/r.jar:/home/b.jar:/home/v.jar")
   ninth <-
     check
-      "automatic profile is the pinned intermediate triple"
+      "candidate automatic triple is the bound config triple"
       (autoBootJavaValidation == BootJavaValidation 60000 "512m" "/usr/bin:/bin")
   tenth <-
     check
-      "automatic profile validates"
+      "candidate automatic triple validates"
       (validateBootJava autoBootJavaValidation == Right ())
   eleventh <-
     check
-      "absent flags bind automatic over ambient java"
+      "candidate selects automatic over ambient java"
       (resolveCliBootJava (AmbientJava "/bin/java") Nothing == Right autoBootJavaValidation)
   twelfth <-
     check
-      "absent flags bind automatic over recorded java"
+      "candidate selects automatic over recorded java"
       (resolveCliBootJava (RecordedJava "/jdk/bin/java") Nothing == Right autoBootJavaValidation)
   thirteenth <-
     check
-      "absent flags refuse search-path java loudly"
+      "candidate refuses search-path java loudly"
       (resolveCliBootJava SearchPathJava Nothing /= Right autoBootJavaValidation)
   fourteenth <-
     check
-      "explicit triple wins over automatic"
+      "explicit triple wins over candidate automatic"
       (resolveCliBootJava (AmbientJava "/bin/java") (Just (BootJavaValidation 60000 "512m" "/p"))
         == Right (BootJavaValidation 60000 "512m" "/p"))
   fifteenth <-

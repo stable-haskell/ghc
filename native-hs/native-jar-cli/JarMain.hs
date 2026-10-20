@@ -26,14 +26,14 @@
 --   supervisor and @sha256sum@ (default to the installed tool
 --   records @libexec\/ghc-jvm\/supervisor-path.txt@ and
 --   @sha256sum-path.txt@, written by the native install target;
---   flags override), boot-Java validation (absent flags bind the
---   pinned INTERMEDIATE profile from 'SourceToJar' over the
---   discovered install-bound java; the explicit all-or-nothing
---   triple overrides), source spelling resolved against the working
---   directory, output default (@takeBaseName SRC.jar@). Tool
---   bindings stay explicit: a missing\/unreadable\/relative record
---   or a search-path java refuses loudly (no PATH search for tools,
---   no guessing).
+--   flags override), source spelling resolved against the working
+--   directory, output default (@takeBaseName SRC.jar@). Boot-Java
+--   validation is default-off and all-or-nothing (explicit triple
+--   only; absent flags skip validation, legacy unwired). The
+--   candidate automatic profile lives UNWIRED in 'SourceToJar' until
+--   a genuinely qualified installed profile is bound. Tool bindings
+--   stay explicit: a missing\/unreadable\/relative record refuses
+--   loudly (no PATH search, no guessing).
 --
 -- Install path: the binary installs next to the Java CLI through the
 -- @install-demo-native@ PREFIX layout below (@bin\/@ plus the pinned
@@ -81,7 +81,6 @@ import SourceToJar
   , JarFailure (..)
   , JarRequest (..)
   , renderFailure
-  , resolveCliBootJava
   , runSourceToJarAutoAnnouncedTimedWithVerifier
   , runSourceToJarPairAnnouncedTimedWithVerifier
   , runSourceToJarPrunedAnnouncedTimedWithVerifier
@@ -173,12 +172,11 @@ usage prog =
     ++ "  fresh (any preexisting object refuses); DIR/Main.jstg.json carries the\n"
     ++ "  exact validated Main document supplied to emission and DIR/receipt.json\n"
     ++ "  attests assembly only. Absent, behavior and streams are unchanged.\n"
-    ++ "  --boot-java-* is automatic by default under the pinned INTERMEDIATE\n"
-    ++ "  profile (CURRENT INTERMEDIATE, UNRUN): absent flags bind deadline\n"
-    ++ "  60000ms, heap 512m and PATH /usr/bin:/bin over the discovered\n"
-    ++ "  install-bound java; the explicit all-or-nothing triple overrides.\n"
-    ++ "  Installed boot documents validate through supervised Java before\n"
-    ++ "  compilation; a search-path java refuses loudly."
+    ++ "  --boot-java-* is default-off and all-or-nothing: with all three flags,\n"
+    ++ "  installed boot documents validate through supervised Java before\n"
+    ++ "  compilation (CURRENT INTERMEDIATE, UNRUN); absent, behavior is unchanged.\n"
+    ++ "  (A candidate automatic profile exists UNWIRED in the library and is\n"
+    ++ "  NOT active: no constants are claimed as installed-profile facts.)"
 
 -- | Parse argv: flags anywhere, exactly one positional source, bare
 -- @-O0@\/@-O1@\/@-O2@, with the last exact level winning. The default
@@ -285,12 +283,13 @@ resolvePaths opts = do
         Nothing -> cwd </> (takeBaseName (coSource opts) ++ ".jar")
   return (src, out)
 
--- | Boot Java validation from CLI flags (thin argv layer): all three
--- flags bind together (parser-gated) into a validated config; absent
--- flags parse to 'Nothing' and the CLI resolves that to the pinned
--- automatic profile via 'resolveCliBootJava' (never silently
--- unwired on this path). Library entries keep the legacy unwired
--- behavior, byte for byte.
+-- | Explicit all-or-nothing boot Java validation from CLI flags:
+-- all three flags bind together (parser-gated) into a validated
+-- config; absent flags parse to 'Nothing' and validation stays
+-- skipped (legacy-off, byte for byte -- never silently bypassed,
+-- since validation here is opt-in, not mandatory). The candidate
+-- automatic profile in 'SourceToJar' is NOT resolved on this path
+-- until a genuinely qualified installed profile is bound.
 bootJavaOf :: JarCliOpts -> Either String (Maybe BootJavaValidation)
 bootJavaOf opts = case (coBootJavaDeadlineMs opts, coBootJavaHeap opts, coBootJavaPath opts) of
   (Nothing, Nothing, Nothing) -> Right Nothing
@@ -426,29 +425,24 @@ runJar opts = do
             Left why -> do
               hPutStrLn stderr ("source-to-jar refused: " ++ why)
               return (ExitFailure 2)
-            Right manual -> case resolveCliBootJava (discoveredJava resources) manual of
-              Left why -> do
-                hPutStrLn stderr ("source-to-jar refused: " ++ why)
-                return (ExitFailure 2)
-              Right definite ->
-                let bootJava = Just definite
-                in if coPrune opts
-                  then case pruneTools resources of
-                    Left why -> do
-                      hPutStrLn stderr ("prune toolchain unbound: " ++ why)
-                      return (ExitFailure 2)
-                    Right tools -> do
-                      outcome <-
-                        runSourceToJarPrunedAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
-                      report outcome
-                  else do
-                    if coNativePlanPair opts
-                      then do
-                        outcome <- runSourceToJarPairAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
-                        report (fmap fst outcome)
-                      else do
-                        outcome <- runSourceToJarAutoAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
-                        report (fmap fst outcome)
+            Right bootJava ->
+              if coPrune opts
+                then case pruneTools resources of
+                  Left why -> do
+                    hPutStrLn stderr ("prune toolchain unbound: " ++ why)
+                    return (ExitFailure 2)
+                  Right tools -> do
+                    outcome <-
+                      runSourceToJarPrunedAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) tools (pruneAdapterSecs opts) req
+                    report outcome
+                else do
+                  if coNativePlanPair opts
+                    then do
+                      outcome <- runSourceToJarPairAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
+                      report (fmap fst outcome)
+                    else do
+                      outcome <- runSourceToJarAutoAnnouncedTimedWithVerifier bootJava timing verifier (withVerbosity opts announceProgress) AutoTools req
+                      report (fmap fst outcome)
     report outcome =
       case outcome of
         Left failure -> do
