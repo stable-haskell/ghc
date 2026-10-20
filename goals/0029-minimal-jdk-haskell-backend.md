@@ -4716,6 +4716,60 @@ implements + tests; intake re-reviewed normally. No broker,
 no IPC, no waiver, no TH-bounding claim beyond the
 allowlist.
 
+TECHNICAL REVISION (245, genuine -- FP's real blocker, not
+a new packet): the pure helper as frozen CANNOT grant reads.
+Under deny-default the compiler cannot read its
+dependencies, package DB, source/JSTG roots, headers, or
+toolchain without caller-bound READABLE paths; granting
+ownedRoots as reads would make inputs WRITABLE, and
+allow-default + deny network/writes would grant arbitrary
+user reads (loan violation). REVISED frozen types --
+separate explicit lists, all from caller request/install
+fields canonicalized ONCE by integrator-owned IO (pure
+function proves no symlink/uid/0700/emptiness; those checks
+stay in the shared IO staging discipline):
+  data StageInputs = StageInputs
+    { readablePaths :: ![FilePath]  -- caller-bound inputs, read-only
+    , writableRoots :: ![FilePath]  -- caller-owned outputs/stages
+    , allowedExecs  :: ![FilePath]  -- tool + supervisor + env/sandbox-exec literals
+    , pinnedEnv     :: ![(String, String)]  -- exact env incl. TMPDIR forced inside owned roots
+    }
+  compilerPolicy :: StageInputs -> String
+  wrapStageArgv :: StageInputs -> FilePath -> [String] -> Either String [String]
+profile bytes rendered from all three lists (deny default,
+deny network, reads confined to readablePaths, writes to
+writableRoots, exec to allowedExecs); argv wrapped
+env -i + pinned env + single sandbox-exec level, fail-closed
+otherwise. Spawn-site rule (verified against actual
+callers): bindTool ORIGINAL frontend first; wrap the
+SupervisedRequest BEFORE runCaptured at every site
+(Pipeline frontend, prune invocation x2, driver
+checkJava25/runStage, digest batches; validator already
+done); receipt keeps ORIGINAL tool plus actual wrapper argv
+reported, never mismatched identity. Policy-file staging
+lifetimes reuse the existing validator-policy discipline.
+No manual policy arg, no ambient GHC_*/HOME/TMPDIR escapes,
+no arbitrary-arg derivation (confused deputy). IO
+canonicalize/symlink/uid/0700/empty checks are
+integrator-owned shared code, NOT the pure helper.
+
+READ/EXEC/ENV SEAM REVIEW (workflow 01a15979,
+complete:false -- verdict is "not yet implemented," which
+is exactly the FP loan scope, not a block): the delta
+helper is absent from the tree, so every caller today
+passes attacker-influenced paths and arbitrary absolute
+tools as unscoped argv (strongest instance PruneStage
+argv embedding; srTool accepts any absolute path; no
+pinnedEnv exists repo-wide). Minimal fix per review: land
+the pure three-list renderer above, wire invocation /
+runChunk / runStage / checkJava25 through it, then re-run
+this review. Corrected line numbers carried: Pipeline
+runStages :207-212, PruneStage invocation :150-153,
+SourceToJar checkJava25 :1709 / runStage :1972.
+Unresolved carried: GHC-needed writable paths and future
+driver spawn sites.
+allowlist.
+
 HOST BATCH SCOPE ADOPTED (243, FIRST new assembled batch --
 commit before Root snapshots/runs): native-pipeline-timing-
 check-build THEN native-boot-validator-snapshot-timing-check-
