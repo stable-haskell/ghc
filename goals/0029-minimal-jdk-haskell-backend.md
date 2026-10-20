@@ -3243,3 +3243,85 @@ CLOSED with zero auto, recovery HOLD and the memory request stay
 pending, old 90b85 stays distinct pending. Status RESERVED, not
 dispatched; the sdkRO feasibility author is not an active writer
 until dispatch. No duplicates.
+
+## Reserved: Float# literal-addition family, additive source envelope (SDK lane)
+
+Routine existing-goal reservation under the broader active Goal29
+(no accepted-ADR rewrite, no new framework, no approval packet):
+`plusFloat#` with ONE exact literal, additive to (never replacing)
+the existing `projectFloatAddPlan`/`DoubleAdd` and their v1.4
+literal-refusal bytes, which are preserved byte for byte. READ-ONLY
+feasibility by SDK v112_java_check_fixes found it possible using the
+ALREADY-EXISTING native-plan-v1.10 vocabulary: Root independently
+read ADR0028, PlanModel/PlanLower and Java PlanVerify/Collection and
+confirms the existing exact physical vocabulary covers `ldc_int`,
+`int_bits_to_float`, `fadd` plus unchanged float raw-bit return
+(`i2l` with the `4294967295` mask); no new op/gate/Java template or
+carrier is needed. Frozen seam: module `FloatAddLiteral`,
+`projectFloatAddLiteralPlan :: WantedWorker -> MethodSpec -> String
+-> String -> JVal -> Either String Plan`, mirroring the sibling lane
+contract. Gate: exactly closed reentrant unary `Float#` formal;
+direct `plusFloat#` with ONE exact full formal var and ONE canonical
+Float literal in either position; the literal is 8 lowercase hex bits
+decoded as exact signed Int32 (subtract 2^32 when bit31 is set) --
+never decimal or host-FP parsing. `emitAdmissionV110`/`validatePlan`,
+same MethodSpec X0/Y1 with owner/canonical method, wordbank 0, long
+locals, 64-op/16-slot/16-label caps, RETURN 2. Source order and the
+exact float raw-bit return mask are preserved. Refusals: two
+literals, mixed reps, captures/calls/cases/non-tail/extra ops are all
+out. Native differential covers ties, subnormals, plus/minus zero,
+overflow, infinity and NaN classification; no signaling-NaN payload
+claim is made. Fresh FIRST capture prerequisite is explicit and
+UNRUN; synthetic unit docs are not runnable proof.
+
+Owner on dispatch: SDK v112_java_check_fixes (Root direct SDK task
+only AFTER this reservation commit). Original clean isolated author
+worktree `/private/tmp/jvm-ghc-v112-java-check-fixes-20261020` at
+`eb0c0d7b5`; NEW branch from this reservation, old branch
+preserved. Writer owns ONLY NEW
+`native-hs/plan-float-add-literal/{FloatAddLiteral.hs,
+FloatAddLiteralCheck.hs, FloatAddLiteralRouteCheck.hs,
+fixtures/float-add-literal/Main.hs}` plus
+`tests/e2e/test_native_float_add_literal_pipeline.py`; shared
+`PlanRoute`/Make/USAGE/PlanModel/PlanLower/Java/ADRs/goals/manifests/
+oracles stay with Muse integration, no worker edits. Writer is
+source-only. SDK capacity permits two retained authors plus Root;
+`unavailable pending_init` is closed. Root inspects the bounded
+complete source envelope before dispatch. Status RESERVED, not
+dispatched. No duplicates.
+
+## Continuation reservation: current native CLI 360 -> 540 (BEFORE Root prep)
+
+One concise continuation reservation under the existing Goal29 (Root
+owns prep and actual execution; a fresh admission may still refuse --
+on refusal STOP and diagnose, no replay). Budget: current CLI
+360 -> 540 total; old 360 fully charged, CLOSED, no credit; ONE new
+180 = 90 work + 90 cleanup; explicit manual INFRA 0 -> 1 max, and no
+further automatic retry for the previous resource STOP (the
+PipelineTiming BootJava fix and the PlanRoute fix are both bound as
+source prerequisites). Scope: the existing strict `native-jar-build`
+plus the affected tiny native pipeline timing check build/run, and
+the run happens only if the existing targets resolve (verified in
+dry-run: `native-pipeline-timing-check-build` resolves with the
+pinned toolchain; `make -n native-jar-build` resolves). Explicitly
+out: install, frontend, full-207, JAR emission, native oracles.
+Sources: current chosen sources at this reservation commit plus only
+Root-bound deltas; Make is byte-identical to both old attempts
+(sha256 `630f46b2…`, 477199 B); recipe dry-run resolves the pinned
+GHC oracle 9.14 path (the recorded closure also contains GHC 9.8.4 --
+Root binds the exact pin at prep). FRESH build: do NOT copy the
+invalidated `.hi`/`.o` caches (the cache-reuse hypothesis failed;
+the `Flags changed` root cause is not established). Resource envelope
+unchanged: CPU60/tree4GiB/24proc/4cores/32MiB ALL, OLD+NEW, noout120,
+query5+1, one heavy, unknownSTOP. The new `not_before` binds the
+prior actual CLEAN FREE 08:00:59.410178Z plus the present committed
+scope, a fresh dynamic lease, and fresh process/resource/disk/cleanup
+gates; the recovery-1147 observation (13 samples, free 29-46%, zero
+swapouts, max bidirectional 0) is OBSERVATION ONLY, not admission,
+and the declining-free trend is retained, not certainty. Carried
+unchanged: helper84, R5Java3+54/254; no broad reruns, no old frozen
+install retry. Next functional milestone: the current native CLI
+binary plus the corrected timing regression, then a fresh
+Main-to-standalone-JAR only once proper explicit
+validation/install-qualification scope is ready. No default-automatic
+and no broad-compatibility claims are made or complete.
