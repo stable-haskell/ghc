@@ -3242,10 +3242,11 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	if [ "$$nseedroots" -eq 0 ] || [ "$$nseedroots" -gt 1024 ]; then echo "install-tool-runtime-roots: seed root count out of bounds: $$nseedroots" >&2; exit 2; fi; \
 	FE_EXE="$$P/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend"; \
 	if [ ! -x "$$FE_EXE" ]; then echo "install-tool-runtime-roots: installed frontend is not executable: $$FE_EXE" >&2; exit 2; fi; \
-	PROD_SHA=$$(sed -n '1p' "$$L/frontend-producer-seeds.txt" | sed 's/^frontend //'); \
+	IFS= read -r PROD_LINE < "$$L/frontend-producer-seeds.txt"; \
+	PROD_SHA=$${PROD_LINE#frontend }; \
 	FE_SHA=$$("$$SHA_BIN" "$$FE_EXE" | cut -d' ' -f1); \
 	if [ "$$FE_SHA" != "$$PROD_SHA" ]; then echo "install-tool-runtime-roots: frontend producer record is stale (installed frontend mismatch); query not run, old records preserved" >&2; exit 2; fi; \
-	PROD_SEEDS=$$(sed -n '2,$$p' "$$L/frontend-producer-seeds.txt"); \
+	PROD_SEEDS=""; PROD_SKIP=1; while IFS= read -r prodline || [ -n "$$prodline" ]; do if [ "$$PROD_SKIP" -eq 1 ]; then PROD_SKIP=0; continue; fi; PROD_SEEDS="$$PROD_SEEDS $$prodline"; done < "$$L/frontend-producer-seeds.txt"; \
 	SEED_ROOTS="$$SEED_ROOTS $$PROD_SEEDS"; \
 	SEED_ROOTS=$$(printf '%s\n' $$SEED_ROOTS | LC_ALL=C sort -u | tr '\n' ' '); \
 	set -- $$SEED_ROOTS; nseedroots=$$#; \
