@@ -6185,6 +6185,39 @@ owned-symlink design rejected as vacuous (seed-subpath gate fires
 first); fake-nix legs assert rc 2 + sentinel byte-identity +
 anti-vacuity marker guards, loud skips; Root executes.
 No compat claim, no unqualified-profile activation, expected-pin
-auth still UNMET. Next: Root strict affected builds + narrow
-probes, then fresh Hello; S0 export trial proceeds on the free
-heavy independently (see Goal31).
+auth still UNMET.
+
+## Installer nix bootstrap preflight + S0 status + next batch (2026-10-20; SOURCE ONLY, UNRUN)
+
+`44375c659` (Muse, 2 files): `command -v nix` can return a
+bootstrap alias (`/run/current-system/sw/bin/nix`) that failed the
+`/nix/store` pin before canonicalization (OLD/H controlled env has
+no nix on PATH at all). The recipe now resolves symlink chains
+textually (POSIX readlink/dirname loop, 16-hop cap), then pins and
+executable-checks the canonical target; absent nix refuses loudly
+with the pkgs.nix pointer. `TOOL_RUNTIME_NIX` stays an explicit
+fixture-only override — normal installs never read it. `pkgs.nix`
+declared in the devShell (same pinned input, no lock change);
+USAGE needed no change (no install section; dev-shell line covers
+setup). Pure-shell legs probed (chain resolution, absence
+refusal); recipe `sh -n` clean; no nix/GHC/Java execution.
+
+S0 status: follow-up `9605` intaken (`7919029a2`, byte-identical);
+S trial exit 1 preserved the ocLen fterm failure (evidence for the
+correction); F trial exit 0 — 9 pure PASS + changed reader on 3
+hash-bound docs PASS, authoritative
+`PASS_NATIVE_HEADER_EXPORT_SHAPES`. Native-header milestone
+reached (Goal31); no further S0 claims.
+
+Next Root qualification (routine build policy, explicit unchanged
+normal caps, ONE serialized batch, 0 auto): strict
+`native-tool-runtime-roots-check-build` (new parser cases) +
+`native-stage-policy-io-check-build` (updated fakes) +
+`native-jar-build`; then the maintained 2 installer-failure legs
+(no real nix/Java/GHC in those legs). Only after PASS: real
+offline closure query (already-realized canonical nix bootstrap,
+explicit bound path/version/hash under declared setup role),
+pinned-hasher + denial probes, fresh Hello on records-generated
+prefix. Carry capture7/native16/S0-docs/passed-bound evidence, no
+reruns; all closed H600/61564/manual windows stay spent. One heavy
+FREE. Still SOURCE-ONLY product candidate until actual build/test.

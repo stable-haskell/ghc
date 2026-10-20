@@ -712,3 +712,36 @@ Exact qualified 830 binary unchanged; producer/source profile
 bindings (1857 inputs) carried. Heavy use fills the independent
 heavy while product tool-runtime fixes proceed. Result recorded on
 completion; no S0 completion claim from this trial.
+
+## S0 follow-up intake + ordinary-export trial result (Muse integrator, 2026-10-20; SOURCE RECORD, no push)
+
+Intaken `7919029a2` (author branch tip `9605b47fd`, Moritz author,
+exact 2 paths byte-identical, `py_compile` clean): valid TERM
+record selector (`ns:f` + required string parent keeps parent
+identity), malformed/non-term ids refuse, `nsv` FFI wrappers
+strict; no CALLS/profile/route/graph weakening. 9 pure controls
+(author-reported PASS; Root reran — see below).
+
+Trial S (Root46533 exit 1, CLOSED/FREE `2026-10-20T19:17:11.083679Z`,
+1923 bindings, no drift, scratch clean; raw at
+`.../jvm-ghc-s0-ordinary-export-first-20261020-ejjbr1vh`, 1880 exact
+H1 source/tool bindings in receipt): fresh ordinary-route 830
+module exports O0/O1/O2 ALL PASS (1.013s/0.587s/0.628s), then the
+bc213-era reader returned UNSUPPORTED on the first actual `ocLen`
+fterm — ORIGINAL FAILURE PRESERVED, no replay. This is the
+concrete evidence that motivated the `9605` reader correction.
+
+Trial F (Root90358 exit 0, CLOSED/FREE `2026-10-20T19:22:50.787624Z`,
+1254 bindings, no drift, within hard caps; raw at
+`.../jvm-ghc-s0-field-reader-first-20261020-x5znm3p5`, cleanup
+`62aa7f41…`): 9 pure controls PASS (0.450s); changed reader on the
+actual 3 SAME hash-bound docs PASS (0.275s) — all 4 labels exact
+shapes, one occurrence each, `ByteArray#`/`MutableByteArray#`
+unlifted preserved. Authoritative:
+`s0-export-shapes-outcome.json` = `PASS_NATIVE_HEADER_EXPORT_SHAPES`
+(`producer_route` ordinary, `source_commit` 9605b47f…, producer
+aeffd14c5…). Fresh FIRST120 = 30+90, source 9605, 0 retry; S240 +
+F120 = 360 reserved explicit, old windows spent, no time credit.
+Goal31 actual-shape proof now qualifies NATIVE HEADER ONLY — source
+exports are observable (milestone, not just prep); no hosted/JVM/
+native-ABI/lifetime/S0-completion claim, genuine prereqs held.
