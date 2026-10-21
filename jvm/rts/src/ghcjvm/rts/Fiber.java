@@ -535,18 +535,22 @@ public final class Fiber implements Stack {
     return edge;
   }
 
-  /** How many underflow links are below the current segment tip. */
+  /**
+   * Count this segment and each canonical saved-segment link. A spill installs
+   * its {@link Fiber.SavedSegment} and {@link UnderflowFrame} in reference slots
+   * zero and one; later frames may be pushed above that pair without changing
+   * the link. Walk those links directly without copying or mutating the stack.
+   */
   int segmentCount() {
     int n = 1;
     Object[] walkR = rs;
     int walkRsp = rsp;
-    while (walkRsp > 0) {
-      Object top = walkR[walkRsp - 1];
-      if (!(top instanceof Info info) || info != UnderflowFrame.frame()) {
-        break;
-      }
-      walkRsp--;
-      SavedSegment prev = (SavedSegment) walkR[walkRsp - 1];
+    while (walkRsp >= 2
+        && walkR[1] == UnderflowFrame.frame()
+        && walkR[0] instanceof SavedSegment prev
+        && prev.rs != null
+        && prev.rsp >= 2
+        && prev.rsp <= prev.rs.length) {
       n++;
       walkR = prev.rs;
       walkRsp = prev.rsp;
