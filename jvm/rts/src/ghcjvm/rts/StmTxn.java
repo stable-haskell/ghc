@@ -502,9 +502,16 @@ public final class StmTxn {
                 token));
       }
       StmRetryGroup group = new StmRetryGroup(fiber, parked.get(0));
-      for (int i = 0; i < readOrder.size(); i++) {
-        readOrder.get(i).watchGrouped(fiber, parked.get(i), parked.get(0), group);
-        fiber.stmWatchTokens.add(new StmWatch(readOrder.get(i), token, parked.get(i), group));
+      // D-028 cancel boundary: group link and watchlist appends happen
+      // together under RtsLock while the ordered TVar commit locks are
+      // held (commitLocks -> RtsLock -> edge; no reverse acquisition —
+      // watchGrouped takes RtsLock reentrantly and no commit locks), so
+      // both sides of the state machine observe the same record set.
+      synchronized (RtsLock.LOCK) {
+        for (int i = 0; i < readOrder.size(); i++) {
+          readOrder.get(i).watchGrouped(fiber, parked.get(i), parked.get(0), group);
+          fiber.stmWatchTokens.add(new StmWatch(readOrder.get(i), token, parked.get(i), group));
+        }
       }
       return Outcome.RETRY;
     } finally {
@@ -533,22 +540,35 @@ public final class StmTxn {
     if (fiber.stmWatchTokens == null || fiber.stmWatchTokens.isEmpty()) {
       return;
     }
-    List<StmWatch> copy = new ArrayList<>(fiber.stmWatchTokens);
-    fiber.stmWatchTokens.clear();
-    for (StmWatch w : copy) {
-      w.tvar.cancelWatch(fiber, w.token);
-      StmRetryGroup group = w.group;
-      if (group == null) {
-        continue;
+    // D-028 cancel boundary: watchlist snapshot + clear, group
+    // pre-cancel, and edge cleanup run in ONE RtsLock section
+    // (cancelWatch/group/edge calls nest reentrantly; edge locks stay
+    // leaf-level, preserving RtsLock->edge order). Group pre-cancel
+    // comes BEFORE any grouped edge settlement: a concurrent claim
+    // then finds CANCELLED and loses, while a WAKE_CLAIMED group keeps
+    // its AWAKE canonical edge (its tryCancel fails; queue removal is
+    // harmless). No TVar commitLock is acquired here and nothing is
+    // posted in this section. The old per-watch cancelWatch-first
+    // order left a group-OPEN + canonical-CANCELLED window; that order
+    // was wrong and is replaced, not excused.
+    synchronized (RtsLock.LOCK) {
+      List<StmWatch> copy = new ArrayList<>(fiber.stmWatchTokens);
+      fiber.stmWatchTokens.clear();
+      for (StmWatch w : copy) {
+        StmRetryGroup group = w.group;
+        if (group != null) {
+          group.tryCancel();
+        }
       }
-      // D-028: cancel the group so a concurrent drain-turned-wake cannot claim
-      // it afterwards (no-op once wake-claimed), then settle every recorded
-      // edge. Drained deferred nodes are covered: each has a recorded edge
-      // here, so no extra TVar list is kept in the group helper. A
-      // wake-claimed canonical edge is AWAKE and skipped, so it survives.
-      group.tryCancel();
-      if (w.edge != group.canonical() || group.isCancelled()) {
-        w.edge.tryCancel();
+      for (StmWatch w : copy) {
+        w.tvar.cancelWatch(fiber, w.token);
+        StmRetryGroup group = w.group;
+        if (group == null) {
+          continue;
+        }
+        if (w.edge != group.canonical() || group.isCancelled()) {
+          w.edge.tryCancel();
+        }
       }
     }
   }

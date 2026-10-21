@@ -290,6 +290,106 @@ public final class StmMultiTVarRetryCheck {
     check("mtr-atomic-no-dup", wakeCount(t) == 1, t.toString());
   }
 
+  /**
+   * Cancel-first: park, cancel (group pre-cancel + edge cleanup), then
+   * drain and collect. The CANCELLED group must claim nothing: no
+   * pending wake, canonical CANCELLED, no wake posted.
+   */
+  private static void cancelFirstThenCollectNoWake() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    TVar a = Stm.newTVar(0, t);
+    TVar b = Stm.newTVar(0, t);
+    Fiber f = s.newFiber(0);
+    check("mtr-cfirst-park", parkAB(f, a, b, t) == StmTxn.Outcome.RETRY, "f=" + f.state);
+    Object canonical = f.waitToken;
+    check("mtr-cfirst-token", canonical != null, "token=" + canonical);
+    Stm.cancel(f);
+    check("mtr-cfirst-cancelled", f.state == FiberState.READY, "state=" + f.state);
+    List<TVar.Watch> deferred = new ArrayList<>();
+    a.commitLock.lock();
+    boolean applied;
+    try {
+      applied = a.applyWriteLocked(a.snapshot().version, 1, deferred);
+    } finally {
+      a.commitLock.unlock();
+    }
+    check("mtr-cfirst-drained", applied && deferred.size() == 1, "n=" + deferred.size());
+    List<MessageWakeup> pending = new ArrayList<>();
+    TVar.collectRetryWakes(deferred, pending);
+    check("mtr-cfirst-no-claim", pending.isEmpty(), "n=" + pending.size());
+    check(
+        "mtr-cfirst-canonical-cancelled",
+        canonical instanceof WaitEdge we && we.state() == WaitEdge.State.CANCELLED,
+        "token=" + canonical);
+    TVar.postRetryWakes(pending, t);
+    check("mtr-cfirst-no-wake", wakeCount(t) == 0, t.toString());
+  }
+
+  /**
+   * Both deferred orders post exactly one wake; repeated cleanup and a
+   * duplicate collect post nothing more.
+   */
+  private static void deferredOrdersAndRepeatCleanup() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    TVar a = Stm.newTVar(0, t);
+    TVar b = Stm.newTVar(0, t);
+    Fiber f = s.newFiber(0);
+    check("mtr-ord-park", parkAB(f, a, b, t) == StmTxn.Outcome.RETRY, "f=" + f.state);
+    List<TVar.Watch> deferred = new ArrayList<>();
+    b.commitLock.lock();
+    boolean appliedB;
+    try {
+      appliedB = b.applyWriteLocked(b.snapshot().version, 2, deferred);
+    } finally {
+      b.commitLock.unlock();
+    }
+    a.commitLock.lock();
+    boolean appliedA;
+    try {
+      appliedA = a.applyWriteLocked(a.snapshot().version, 1, deferred);
+    } finally {
+      a.commitLock.unlock();
+    }
+    check("mtr-ord-drained", appliedA && appliedB && deferred.size() == 2,
+        "n=" + deferred.size());
+    List<MessageWakeup> pending = new ArrayList<>();
+    TVar.collectRetryWakes(deferred, pending);
+    TVar.postRetryWakes(pending, t);
+    check("mtr-ord-one-wake", wakeCount(t) == 1 && pending.size() == 1, t.toString());
+    s.caps.get(0).drainInbox();
+    check("mtr-ord-ready", f.state == FiberState.READY, "state=" + f.state);
+    // Repeat cleanup and duplicate collect: nothing further posts.
+    StmTxn.clearWatchesOnWake(f);
+    List<MessageWakeup> again = new ArrayList<>();
+    TVar.collectRetryWakes(deferred, again);
+    TVar.postRetryWakes(again, t);
+    check("mtr-ord-no-dup", again.isEmpty() && wakeCount(t) == 1, t.toString());
+  }
+
+  /** Pre-group (null-group) records still clean up through cancelWatch only. */
+  private static void legacyNullGroupCleanup() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    TVar a = Stm.newTVar(0, t);
+    Fiber f = s.newFiber(0);
+    WaitEdge edge = new WaitEdge(
+        WaitEdge.Kind.STM_RETRY,
+        WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+        a,
+        f,
+        4242L);
+    a.watch(f, edge);
+    f.stmWatchTokens = new ArrayList<>();
+    f.stmWatchTokens.add(new StmTxn.StmWatch(a, 4242L));
+    StmTxn.clearWatchesOnWake(f);
+    check(
+        "mtr-legacy-cleaned",
+        f.stmWatchTokens.isEmpty() && edge.state() == WaitEdge.State.CANCELLED,
+        "tokens=" + f.stmWatchTokens.size() + " edge=" + edge.state());
+  }
+
   /** Per-TVar edges and RootSnapshot roots survive the group contract. */
   private static void edgesAndRootsPreserved() {
     List<String> t = new ArrayList<>();
@@ -366,6 +466,9 @@ public final class StmMultiTVarRetryCheck {
     oldTokenStaleAfterFreshRetry();
     edgesAndRootsPreserved();
     claimSettleAtomicVsCancel();
+    cancelFirstThenCollectNoWake();
+    deferredOrdersAndRepeatCleanup();
+    legacyNullGroupCleanup();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
