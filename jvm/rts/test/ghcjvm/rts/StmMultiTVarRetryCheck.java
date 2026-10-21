@@ -230,6 +230,66 @@ public final class StmMultiTVarRetryCheck {
     check("mtr-stale-fresh-wakes", f.state == FiberState.READY, "state=" + f.state);
   }
 
+  /**
+   * Claim/settle atomicity: collect (claim + settle, no post), then
+   * cancel, then post/apply. The old gap let cancel poison a claimed
+   * edge between claim and settle; now the claimed wake survives with
+   * the canonical AWAKE and posts exactly once, and a second
+   * collect-cancel-post round posts nothing more. Deterministic
+   * single-threaded lock-in of the corrected order (the race itself
+   * is closed by the atomic section, audited by lock coverage).
+   */
+  private static void claimSettleAtomicVsCancel() {
+    List<String> t = new ArrayList<>();
+    Scheduler s = new Scheduler(1);
+    TVar a = Stm.newTVar(0, t);
+    TVar b = Stm.newTVar(0, t);
+    Fiber f = s.newFiber(0);
+    check("mtr-atomic-park", parkAB(f, a, b, t) == StmTxn.Outcome.RETRY, "f=" + f.state);
+    Object canonical = f.waitToken;
+    check("mtr-atomic-token", canonical != null, "token=" + canonical);
+    List<TVar.Watch> deferred = new ArrayList<>();
+    a.commitLock.lock();
+    boolean applied;
+    try {
+      applied = a.applyWriteLocked(a.snapshot().version, 1, deferred);
+    } finally {
+      a.commitLock.unlock();
+    }
+    check("mtr-atomic-drained", applied && deferred.size() == 1, "n=" + deferred.size());
+    // Claim + settle WITHOUT posting.
+    List<MessageWakeup> pending = new ArrayList<>();
+    TVar.collectRetryWakes(deferred, pending);
+    check("mtr-atomic-collected", pending.size() == 1, "n=" + pending.size());
+    check(
+        "mtr-atomic-owner",
+        !pending.isEmpty() && pending.get(0).target() == f,
+        "pending=" + pending);
+    check(
+        "mtr-atomic-canonical-awake",
+        canonical instanceof WaitEdge we && we.state() == WaitEdge.State.AWAKE,
+        "token=" + canonical);
+    // Cancel AFTER claim/settle: must not undo the claimed wake.
+    Stm.cancel(f);
+    check(
+        "mtr-atomic-still-awake",
+        canonical instanceof WaitEdge we2 && we2.state() == WaitEdge.State.AWAKE,
+        "token=" + canonical);
+    TVar.postRetryWakes(pending, t);
+    check("mtr-atomic-one-wake", wakeCount(t) == 1, t.toString());
+    s.caps.get(0).drainInbox();
+    check(
+        "mtr-atomic-ready",
+        f.state == FiberState.READY && f.blockedOn == null,
+        "state=" + f.state);
+    // Second round posts nothing more: no duplicate wake.
+    List<MessageWakeup> pending2 = new ArrayList<>();
+    TVar.collectRetryWakes(deferred, pending2);
+    Stm.cancel(f);
+    TVar.postRetryWakes(pending2, t);
+    check("mtr-atomic-no-dup", wakeCount(t) == 1, t.toString());
+  }
+
   /** Per-TVar edges and RootSnapshot roots survive the group contract. */
   private static void edgesAndRootsPreserved() {
     List<String> t = new ArrayList<>();
@@ -305,6 +365,7 @@ public final class StmMultiTVarRetryCheck {
     cancelVsWriteCoordinated();
     oldTokenStaleAfterFreshRetry();
     edgesAndRootsPreserved();
+    claimSettleAtomicVsCancel();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);

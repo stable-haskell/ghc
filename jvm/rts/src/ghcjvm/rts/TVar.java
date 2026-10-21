@@ -244,23 +244,31 @@ public final class TVar {
         // No foreign blockedOn clear.
         continue;
       }
-      boolean claimed;
+      // D-028 race: claim AND settle canonical AWAKE under ONE RtsLock
+      // section (RtsLock->edge order preserved: tryAwake takes only the
+      // edge lock, exactly as every existing RtsLock-held caller does).
+      // A cancel landing before finds CANCELLED and loses below; a cancel
+      // landing after meets an AWAKE canonical edge its tryCancel cannot
+      // touch. No gap remains where cancel can poison a claimed edge.
+      // Retry-edge settlers audited at this tree all hold RtsLock; a
+      // foreign settler would turn a win into a silent loss (no post, no
+      // contradiction) — strictly safer than a contradictory post.
+      boolean won;
       synchronized (RtsLock.LOCK) {
-        claimed = group.tryClaimWake();
+        won = group.tryClaimWake() && group.canonical().tryAwake();
       }
-      if (!claimed) {
-        // Lost the group race (a sibling write claimed it) or cancel already
-        // abandoned the retry: settle this drained node without posting.
+      if (!won) {
+        // Lost the group race, already cancelled, or the edge settled
+        // first: settle this drained node without posting.
         w.edge.tryCancel();
         if (w.edge.resource instanceof TVar tv) {
           tv.pruneDeadEdges();
         }
         continue;
       }
-      // Winner: settle the canonical edge AWAKE, then clear/cancel every
-      // other watcher/edge of the group (queued or already drained) through
+      // Winner: the canonical edge is AWAKE; clear/cancel every other
+      // watcher/edge of the group (queued or already drained) through
       // the authoritative roots. The canonical AWAKE survives that cleanup.
-      group.canonical().tryAwake();
       StmTxn.clearWatchesOnWake(w.fiber);
       if (w.edge != group.canonical()) {
         w.edge.tryCancel();
