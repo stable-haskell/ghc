@@ -86,6 +86,13 @@ public final class Scheduler implements Waker {
     }
   }
 
+  /** True when the capability already has a live dispatch record. */
+  private boolean isDispatchOccupied(Capability c) {
+    synchronized (RtsLock.LOCK) {
+      return inDispatchFiber.containsKey(c.id);
+    }
+  }
+
   /**
    * True when the calling carrier thread already has a live dispatch on
    * any capability it holds. A nested scheduler entry on that thread is
@@ -1361,6 +1368,17 @@ public final class Scheduler implements Waker {
    * drain (FAULT in the Exception arm); Error propagates unrecorded.
    */
   void runOne(Capability c, Fiber f) {
+    // D-014: refuse an occupied capability as the FIRST runOne action,
+    // before the foreign-fault arm, next defaulting, or any effect: a
+    // direct nested entry on a faulted queued sibling must not apply
+    // terminal state or leave a stale queue. Pure check, no marker
+    // mutation; the atomic begin below still guards the actual dispatch.
+    if (isDispatchOccupied(c)) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
+      }
+      return;
+    }
     String foreignFault = f.faultMessage();
     if (foreignFault != null) {
       // Owner-applied foreign-lane fault: the lane worker recorded the
