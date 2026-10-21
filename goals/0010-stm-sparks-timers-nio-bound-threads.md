@@ -265,3 +265,23 @@ UNRUN. Inner-UPDATE, mask, underflow and reserve-failure controls remain
 uncovered. CatchRetry child-read retention and child-boundary-straddling
 updates remain unresolved; no full D-002 or Goal 0010 completion is claimed.
 No architecture/profile/public RTS ABI or acceptance criterion changes.
+
+## Additional current-profile defect dispositions (2026-10-21, source only)
+
+See the [single ledger's source reconciliation](../DEFECTS.md#current-d-005d-019d-030-source-reconciliation-2026-10-21)
+for exact candidate/source bindings and scope. D-005 remains a Java NIO/Scheduler
+unexpected-I/O-failure gap without a demonstrated compiled-Haskell path.
+D-019's reported handler/unwind mask mechanism is source-superseded by
+17f02a16a; current execution is still unrun. D-030's missing mask capture also
+appears in the pinned GHC source, which explicitly documents that bug. A real
+native/JVM mask-and-sharing discriminator is required before deciding behavior;
+the report's broad mask-restoration proposal is not adopted. Preserve existing
+oracles and acceptance meaning. These notes do not complete Goal 0010/0017/0029,
+alter goal statuses, or admit a runtime job.
+
+D-029's ancestor-log report is also source-superseded by 7bd918af1.
+The [ledger's existing-repair bindings](../DEFECTS.md#d-022d-029-existing-repairs-identified-2026-10-21)
+identify StmChildLogCheck coverage and the missing focused compiled
+parent-write/orElse-read case. D-022's exact catch-install boundary already
+has CatchCompiledGeomCheck.atomicReserve; no duplicate repair was dispatched.
+These source dispositions do not supply current runtime passes.
