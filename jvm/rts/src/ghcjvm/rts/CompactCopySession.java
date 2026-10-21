@@ -31,9 +31,15 @@ import java.util.IdentityHashMap;
  *
  * <p>Source-graph link holders that are already published (linker-built
  * static cycles) resolve through {@link Thunk#derefLinkHolder}; an
- * unpublished source holder faults loudly, as does any ordinary {@link
- * Thunk} (explicit partial: no ENTER continuation exists yet), any
- * non-constructor value, and any node the {@code closureSize#} rule refuses
+ * unpublished source holder faults loudly. Already-published ordinary
+ * {@link Thunk#INDIRECTION} values enqueue their acquired payload as one
+ * further {@code Visit}: each hop consumes the existing step budget and
+ * retains its payload in the explicit work stack across resumes. State and
+ * payload reads are not an atomic snapshot (the existing R3F-4 publication
+ * contract applies). UNEVALUATED/BLACKHOLE thunks still refuse: no ENTER or
+ * reclamation is attempted. Null, AP_STACK, raise closures and other
+ * non-constructor indirectees reach the ordinary validation/refusal path,
+ * as does any node the {@code closureSize#} rule refuses
  * (legacy descriptors, unknown lanes — the exact refusal text propagates).
  * Elided static scalars (see {@link CompactGraphOps#isEligibleStatic})
  * return the original untouched: no charge, no membership.
@@ -234,6 +240,11 @@ public final class CompactCopySession {
       node = resolved;
     }
     if (node instanceof Thunk thunk) {
+      if (thunk.stateAcquire() == Thunk.INDIRECTION) {
+        Object payload = thunk.payload();
+        work.push(new Visit(payload));
+        return;
+      }
       fault("REFUSED: compact graph copy of unevaluated thunk " + describeThunk(thunk)
           + " (explicit partial: ordinary thunks refuse until a real ENTER continuation exists)");
       return;
