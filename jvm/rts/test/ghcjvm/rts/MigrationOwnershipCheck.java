@@ -354,8 +354,9 @@ public final class MigrationOwnershipCheck {
    * phases in {@code stepCapability} order (same scope as
    * {@link OwnerStepSession#ownerStep}: {@code pollIngress} →
    * {@code drainOwnerInbox} → {@code takeNext} → {@code resumeStm} →
-   * {@code runOne}); the pause between {@code takeNext} and {@code runOne} is
-   * where the migrate commits. No parallel reimplementation of any phase.
+   * {@code runOne}), wrapped in the one production {@code OwnerActivity} the
+   * caller holds across the pause; the migrate therefore defers and the
+   * outer exit settles it. No parallel reimplementation of any phase.
    */
   private static Fiber pausedTakeNext(Scheduler s, int cap) {
     s.pollIngress();
@@ -390,20 +391,27 @@ public final class MigrationOwnershipCheck {
     DoneBody body = new DoneBody();
     f.next = body.self;
     s.bindCarrier(0);
+    // One production owner-activity scope across the whole pause: the
+    // nested drain/runOne phases share it, so the migrate DEFERS instead
+    // of committing, and the outer exit settles it. On old sources the
+    // request commits immediately, so the still-cap0 assertion is RED.
+    OwnerActivity act = OwnerActivity.begin(s, s.caps.get(0));
     try {
       Fiber got = pausedTakeNext(s, 0);
       check("pause dequeued the fiber", got == f, "got=" + got);
-      // No mid-step ownership assertion: the correction may defer the commit
-      // to the owner boundary. The end state below is correction-shape
-      // agnostic except that the requested migration must have committed.
       s.migrate(f, 1);
+      synchronized (RtsLock.LOCK) {
+        check("migrate under activity leaves cap", f.capId == 0, "capId=" + f.capId);
+      }
       finishOwnerStep(s, 0, f);
+      act.markNormal();
     } finally {
+      act.close();
       unbindQuietly(s, 0);
     }
+    check("settled migration committed", f.capId == 1, "capId=" + f.capId);
     check("single execution", body.executions.get() == 1, "n=" + body.executions.get());
     check("fiber DONE", f.state == FiberState.DONE, "state=" + f.state);
-    check("migration committed", f.capId == 1, "capId=" + f.capId);
     synchronized (RtsLock.LOCK) {
       check("source runq clean", runqOccurrences(s, 0, f) == 0, "stale on source");
       check("dest runq clean", runqOccurrences(s, 1, f) == 0, "stale duplicate on dest");
