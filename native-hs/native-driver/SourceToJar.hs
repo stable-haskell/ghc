@@ -108,6 +108,7 @@ module SourceToJar
   , compileCommand
   , assembleCommand
   , pipelineRequest
+  , compilerStageInputs
   , runSourceToJar
   , runSourceToJarAnnounced
   , runSourceToJarAnnouncedTimed
