@@ -4,20 +4,15 @@
 
 This is a thin maintained wrapper over the shared pipeline in
 test_native_async_stm_thunk_pipeline: it supplies ONLY the frozen D029
-fixture, hash, static ok lines, source markers, jar stem, and label. Every
-command, profile, sandbox, refusal, cleanup, and limit decision is inherited
-unchanged from the shared body, which also pins differential agreement
-(native O0 == O1 == JAR).
+fixture, hash, six exact expected lines, source markers, jar stem, and
+label. Every command, profile, sandbox, refusal, cleanup, and limit decision
+is inherited unchanged from the shared body, which also pins differential
+agreement (native O0 == O1 == JAR).
 
-Output accounting: the program always prints sixteen lines — twelve static
-"ok " lines (six require() guards per resume mode) plus four mask
-observation lines whose values are differential evidence, never golden
-(per the fixture's own contract). Coverage is therefore complete across
-two mechanisms with no weakening: the twelve ok lines are asserted exactly
-(in order, no extras allowed) and every remaining byte is pinned by the
-native/JVM byte agreement. Asserting a six-byte exact whole output would
-fail against the real sixteen lines; goldenizing the observation lines
-would contradict the fixture.
+The fixture prints exactly six lines (two require() guards per function:
+parentWriteVisible, nearestNestedWrite, retryDiscardsChildWrite; main calls
+each once, no informational output). All six are asserted exactly, with
+trailing newlines and no extra text, on native O0/O1 and both JAR launches.
 
 The fixture prints six static "ok " lines (two require() guards per
 function: parentWriteVisible, nearestNestedWrite, retryDiscardsChildWrite);
@@ -59,14 +54,13 @@ class _D029Case(base._Case):
     label = "stm-or-else-parent-write"
     fixture = ROOT / "tests/e2e/fixtures/stm_or_else_parent_write/Main.hs"
     fixture_sha256 = "f417a3bc4ba952a61907d3ba60b8d1094e4fec4f929d871d06d8a63a52512d1a"
-    expected_exact = None
-    expected_ok_lines = (
-        b"ok orElse reads enclosing and grandparent writes",
-        b"ok enclosing and grandparent writes commit",
-        b"ok nested orElse reads nearest pending write",
-        b"ok nearest nested write commits",
-        b"ok retry discards branch write and keeps enclosing write",
-        b"ok enclosing write commits after retry",
+    expected_exact = (
+        b"ok orElse reads enclosing and grandparent writes\n"
+        b"ok enclosing and grandparent writes commit\n"
+        b"ok nested orElse reads nearest pending write\n"
+        b"ok nearest nested write commits\n"
+        b"ok retry discards branch write and keeps enclosing write\n"
+        b"ok enclosing write commits after retry\n"
     )
     required_markers = (
         "parentWriteVisible",

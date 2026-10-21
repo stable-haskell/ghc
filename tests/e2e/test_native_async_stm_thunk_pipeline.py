@@ -18,9 +18,9 @@ The pipeline body reads its acceptance case from ``self.CASE``. The default
 case below preserves the original D002 contract exactly (same fixture, hash,
 expectations, commands, and limits); a maintained wrapper subclasses with
 one frozen fixture/hash/expectation set (see
-test_native_stm_or_else_parent_write_pipeline.py for D029). Differential
-agreement (native O0 == O1 == JAR) always holds; only the static expectation
-shape differs per case (full-bytes versus ok-lines).
+test_native_stm_or_else_parent_write_pipeline.py for D029). Every case
+carries complete fixed expected bytes, asserted exactly on native O0/O1 and
+both JAR launches alongside the native/JVM differential agreement.
 
 Actual GHC, native executable, installed compile, and JVM execution remain
 UNRUN until Root grants the normal resource admission.
@@ -70,17 +70,14 @@ class _Case:
     """Overridable acceptance-case parameters.
 
     Defaults preserve the original D002 contract exactly. A subclass
-    supplies one frozen fixture/hash/expectation set. When
-    expected_exact is None, only the static ok lines are asserted
-    exactly and the remaining program bytes are pinned purely
-    differentially (native O0 == O1 == JAR).
+    supplies one frozen fixture/hash/expectation set. Every case
+    carries complete fixed expected bytes, asserted exactly.
     """
 
     label = "async-stm-thunk"
     fixture = FIXTURE
     fixture_sha256 = FIXTURE_SHA256
-    expected_exact: bytes | None = EXPECTED_OUTPUT
-    expected_ok_lines: tuple[bytes, ...] = ()
+    expected_exact = EXPECTED_OUTPUT
     required_markers = (
         "ThreadBlocked BlockedOnSTM",
         "worker did not reach BlockedOnSTM; test cancellation not sent",
@@ -113,21 +110,13 @@ def _seal_env(test: unittest.TestCase, tmp: Path, home: Path) -> dict[str, str]:
     return env
 
 
-def _ok_lines(stdout: bytes) -> list:
-    return [line for line in stdout.split(b"\n") if line.startswith(b"ok ")]
-
-
 def _assert_runtime(test: unittest.TestCase, label: str, result,
                     case: type[_Case]) -> None:
     test.assertIsNone(result.ended, f"{label} ended abnormally: {result.ended!r}")
     test.assertEqual(result.status, 0, f"{label} status={result.status}")
     test.assertEqual(result.stderr, b"", f"{label} stderr={result.stderr!r}")
-    if case.expected_exact is not None:
-        test.assertEqual(result.stdout, case.expected_exact,
-                         f"{label} did not produce the five exact acceptance lines")
-    else:
-        test.assertEqual(_ok_lines(result.stdout), list(case.expected_ok_lines),
-                         f"{label} did not produce the expected {case.lines_noun} ok lines")
+    test.assertEqual(result.stdout, case.expected_exact,
+                     f"{label} did not produce the {case.lines_noun} exact acceptance lines")
 
 
 class NativeAsyncStmThunkPipeline(unittest.TestCase):
@@ -206,10 +195,7 @@ class NativeAsyncStmThunkPipeline(unittest.TestCase):
         definition_path = case.definition_file or Path(__file__)
         helpers["case_definition"] = definition_path
         bindings = {name: common._file_binding(path) for name, path in helpers.items()}
-        if case.expected_exact is not None:
-            expected_bytes = case.expected_exact
-        else:
-            expected_bytes = b"\n".join(case.expected_ok_lines) + b"\n"
+        expected_bytes = case.expected_exact
         (pro.logdir / "inputs.json").write_text(json.dumps({
             "files": bindings,
             "commands": commands,
@@ -271,13 +257,8 @@ class NativeAsyncStmThunkPipeline(unittest.TestCase):
                              f"copied JAR run {number} status={result.returncode}")
             self.assertEqual(result.stderr, b"",
                              f"copied JAR run {number} stderr={result.stderr!r}")
-            if case.expected_exact is not None:
-                self.assertEqual(result.stdout, case.expected_exact,
-                                 f"copied JAR run {number} must produce all five exact lines")
-            else:
-                self.assertEqual(_ok_lines(result.stdout), list(case.expected_ok_lines),
-                                 f"copied JAR run {number} must produce the expected"
-                                 f" {case.lines_noun} ok lines")
+            self.assertEqual(result.stdout, case.expected_exact,
+                             f"copied JAR run {number} must produce all {case.lines_noun} exact lines")
             self.assertEqual(result.stdout, native_results["o0"],
                              f"copied JAR run {number} differs from native GHC")
             self.assertEqual(result.stdout, native_results["o1"],
