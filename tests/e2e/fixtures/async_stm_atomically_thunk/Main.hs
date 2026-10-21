@@ -23,10 +23,11 @@ import GHC.Conc.Sync
 import System.Exit (exitFailure)
 import System.IO.Unsafe (unsafePerformIO)
 
--- The unsafePerformIO result is intentionally one shared thunk. Its IO action
+-- The unsafePerformIO result is intentionally one shared thunk. Its IO prefix
 -- starts outside STM, then writes and retries inside atomically. Cancelling
 -- its first force while parked must leave the TVar write uncommitted; forcing
--- the same binding later must re-enter atomically and commit it.
+-- the same binding later must re-enter the STM action and commit it without
+-- replaying the surrounding IO prefix.
 restartable :: TVar Bool -> TVar Int -> IORef Int -> Int
 restartable gate stored starts = unsafePerformIO $ do
   atomicModifyIORef' starts (\n -> let !next = n + 1 in (next, ()))
@@ -77,8 +78,13 @@ main = do
 
   takeMVar readyBox
   parked <- awaitStmPark worker 100000
-  -- throwTo is synchronous: after it returns the handler has observed this
-  -- exact async exception. takeMVar then observes the worker's catch result.
+  if parked
+    then pure ()
+    else do
+      putStrLn "FAIL worker did not reach BlockedOnSTM; test cancellation not sent"
+      exitFailure
+  -- throwTo synchronously delivers the async exception; takeMVar separately
+  -- observes the worker's caught result after its handler completes.
   throwTo worker ThreadKilled
   firstOutcome <- takeMVar resultBox
   startsAfterAbort <- readIORef starts
@@ -105,8 +111,8 @@ main = do
     , check "first STM write was aborted"
         (startsAfterAbort == 1 && valueAfterAbort == 0)
     , check "same thunk restarted and committed the transaction"
-        (secondValue == Just 74 && startsAfterRestart == 2 && valueAfterRestart == 73)
-    , check "later force shares without replaying the unsafe action"
-        (thirdValue == Just 74 && startsAfterShare == 2 && valueAfterShare == 73)
+        (secondValue == Just 74 && startsAfterRestart == 1 && valueAfterRestart == 73)
+    , check "later force shares without replaying the unsafe IO prefix"
+        (thirdValue == Just 74 && startsAfterShare == 1 && valueAfterShare == 73)
     ]
   if and checks then pure () else exitFailure
