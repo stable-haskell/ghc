@@ -9,7 +9,6 @@ import Control.Concurrent
   , newEmptyMVar
   , putMVar
   , takeMVar
-  , threadStatus
   , tryPutMVar
   , yield
   )
@@ -25,7 +24,11 @@ import Control.Exception
   )
 import Data.Typeable (Typeable)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import GHC.Conc.Sync (BlockReason (BlockedOnException, BlockedOnMVar), ThreadStatus (..))
+import GHC.Conc.Sync
+  ( BlockReason (BlockedOnException, BlockedOnMVar)
+  , ThreadStatus (..)
+  , threadStatus
+  )
 import System.Exit (exitFailure)
 import System.Timeout (timeout)
 
@@ -84,8 +87,10 @@ reap tid = do
     then pure ()
     else do
       _ <- timeout 1000000 (throwTo tid ThreadKilled)
-      _ <- waitFinished tid 100000
-      pure ()
+      finishedAfterKill <- waitFinished tid 100000
+      if finishedAfterKill
+        then pure ()
+        else ioError (userError "owned worker survived bounded cleanup")
 
 -- A target blocked on an interruptible MVar must receive E1 and release
 -- throwTo's sender. This is the independent positive delivery control.
@@ -170,7 +175,9 @@ cancellationControl = do
       , check "E1 cancellation does not unlink T's independent MVar wait"
           targetStillParkedAfterE2
       , check "T leaves the wait normally; canceled E1 is not delivered"
-          (targetOutcome == Right ())
+          (case targetOutcome of
+            Right () -> True
+            Left _ -> False)
       , check "T exits after the gate is released" targetFinished
       ]
 
