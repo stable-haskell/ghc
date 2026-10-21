@@ -6489,3 +6489,24 @@ report SHA `722a79ba…`, 107577 bytes). No ledger IDs are currently
 owned here — all 48 defects predate the native backend; product
 scope and qualification order unchanged. Pointer only. No product
 change.
+
+## Native-plan v1.13 interface freeze (2026-10-21, Goal29 step 5, routine)
+
+Reviewed contract (Root + v1.12 source-seam review CLEAR, no new
+architecture): new gate `native-plan-v1.13` = existing v1.2 WORD
+vocabulary PLUS ONLY the two bare ops `"ludiv"` / `"lurem"`.
+Haskell `planGateV113`, constructors `OLUDiv` / `OLURem`; Java
+`GATE_V113`. Each new op pops LONG, LONG and pushes LONG via the
+exact fixed `Long.divideUnsigned` / `Long.remainderUnsigned`
+`(JJ)J` calls — no generic calls, no carrier/limit/new-ABI
+change. All old gates, accepted sets, and refusals unchanged;
+old readers/gates refuse the new ops and the new gate. v1.13
+rejects FP/tail/frame/`lreverse` and every other newer family.
+Projector API:
+`WordQuotRem.projectWordQuotRemPlan :: WantedWorker -> MethodSpec -> String -> String -> AstDoc -> Either String Plan`
+— exact 2-Word closed reentrant form, direct `quotWord#` /
+`remWord#` only, actual AST operand order (division is
+noncommutative; duplicates/reversals preserved, never guessed),
+full identity/banks-X0Y1/raw-hash prereqs, all strict validation
+retained. `quotRemWord#` (multi-result) is OUT of this slice. No
+approval packet; authors depend on this text. No push.
