@@ -70,33 +70,45 @@ public final class OwnerStepSession {
    */
   public boolean ownerStep(int capId) {
     Capability c = scheduler.caps.get(capId);
-    scheduler.pollIngress();
-    // Always drain before takeNext (exploration alternatives deferred to W1.1-explore).
-    drain(capId);
-    Fiber f = scheduler.takeNext(c);
-    if (f == null) {
-      return false;
-    }
-    synchronized (RtsLock.LOCK) {
-      scheduler.trace.add("run " + f.id + " cap=" + c.id);
-    }
-    StmTxn.Outcome resumed = scheduler.resumeStm(f);
-    if (resumed == StmTxn.Outcome.RETRY) {
-      synchronized (RtsLock.LOCK) {
-        scheduler.trace.add("block " + f.id);
+    // D-015: one production owner activity across the whole claim/use/cleanup
+    // sequence — no unowned dequeue gap. Every normal exit marks; the close
+    // in finally settles or aborts.
+    OwnerActivity act = scheduler.beginOwnerActivity(c);
+    try {
+      scheduler.pollIngress();
+      // Always drain before takeNext (exploration alternatives deferred to W1.1-explore).
+      drain(capId);
+      Fiber f = scheduler.takeNext(c);
+      if (f == null) {
+        act.markNormal();
+        return false;
       }
+      synchronized (RtsLock.LOCK) {
+        scheduler.trace.add("run " + f.id + " cap=" + c.id);
+      }
+      StmTxn.Outcome resumed = scheduler.resumeStm(f);
+      if (resumed == StmTxn.Outcome.RETRY) {
+        synchronized (RtsLock.LOCK) {
+          scheduler.trace.add("block " + f.id);
+        }
+        act.markNormal();
+        return true;
+      }
+      if (resumed == StmTxn.Outcome.COMMITTED
+          || resumed == StmTxn.Outcome.ABORTED
+          || resumed == StmTxn.Outcome.CONFLICT) {
+        scheduler.ready(f);
+        act.markNormal();
+        return true;
+      }
+      scheduler.runOne(c, f);
+      // Map production wake accounting into ordered-trace vocabulary (R3/R16).
+      harvestWakeAccounting();
+      act.markNormal();
       return true;
+    } finally {
+      act.close();
     }
-    if (resumed == StmTxn.Outcome.COMMITTED
-        || resumed == StmTxn.Outcome.ABORTED
-        || resumed == StmTxn.Outcome.CONFLICT) {
-      scheduler.ready(f);
-      return true;
-    }
-    scheduler.runOne(c, f);
-    // Map production wake accounting into ordered-trace vocabulary (R3/R16).
-    harvestWakeAccounting();
-    return true;
   }
 
   /**

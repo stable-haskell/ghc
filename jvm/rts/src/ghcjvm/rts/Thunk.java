@@ -515,6 +515,11 @@ public final class Thunk implements Blocker {
 
   private int beginEvaluation(Fiber f) {
     if (!f.reserve(0, 2)) {
+      // D-013: the claim (CAS won in enter, owner recorded) is live but no
+      // update frame was pushed, so no unwind will sweep it. Revert to
+      // UNEVALUATED (owner-clear-before-CAS, waiters woken) before raising,
+      // or the thunk stays BLACKHOLE-owned forever.
+      revertBlackhole();
       return f.reserveFailed();
     }
     f.pushR(this);

@@ -142,18 +142,36 @@ public final class TVar {
    */
   public void watch(Fiber f, WaitEdge edge) {
     synchronized (RtsLock.LOCK) {
-      watchers.addLast(new Watch(f, edge));
-      edges.add(edge);
-      f.blockedOn = this;
-      f.waitToken = edge;
-      if (f.state == FiberState.RUNNING) {
-        f.state = FiberState.BLOCKED;
-      }
-      trace.add("stm-retry");
-      // Same dequeue-under-lock path as MVar.parkLocked (O2T-2).
-      if (f.scheduler != null) {
-        f.scheduler.block(f);
-      }
+      link(f, edge, edge, null);
+    }
+  }
+
+  /**
+   * Register one member watch of a grouped multi-TVar retry park (D-028).
+   * The per-TVar edge keeps its own resource, but every registration of the
+   * park exposes the SAME protocol token ({@code canonical}, the first edge)
+   * on {@code f.waitToken}; the linked {@link Watch} captures both the
+   * canonical token and the shared group state.
+   */
+  void watchGrouped(Fiber f, WaitEdge edge, WaitEdge canonical, StmRetryGroup group) {
+    synchronized (RtsLock.LOCK) {
+      link(f, edge, canonical, group);
+    }
+  }
+
+  /** Link one watch; caller holds {@link RtsLock#LOCK}. */
+  private void link(Fiber f, WaitEdge edge, WaitEdge canonical, StmRetryGroup group) {
+    watchers.addLast(new Watch(f, edge, canonical, group));
+    edges.add(edge);
+    f.blockedOn = this;
+    f.waitToken = canonical;
+    if (f.state == FiberState.RUNNING) {
+      f.state = FiberState.BLOCKED;
+    }
+    trace.add("stm-retry");
+    // Same dequeue-under-lock path as MVar.parkLocked (O2T-2).
+    if (f.scheduler != null) {
+      f.scheduler.block(f);
     }
   }
 
@@ -194,26 +212,88 @@ public final class TVar {
   }
 
   static void wakeDeferred(List<Watch> deferred, List<String> trace) {
+    List<MessageWakeup> pending = new ArrayList<>();
+    collectRetryWakes(deferred, pending);
+    postRetryWakes(pending, trace);
+  }
+
+  /**
+   * Claim exactly-once wakes for drained retry watchers (D-028). Runs under
+   * the caller's commit locks; takes only {@link RtsLock#LOCK} (the sole
+   * group linearization guard). Collects at most one {@link MessageWakeup}
+   * per retry group — posted later via {@link #postRetryWakes}, after the
+   * commit locks are released. Never posts here.
+   */
+  static void collectRetryWakes(List<Watch> deferred, List<MessageWakeup> out) {
     for (Watch w : deferred) {
-      if (!w.edge.tryAwake()) {
+      StmRetryGroup group = w.group;
+      if (group == null) {
+        // Pre-group producer: legacy per-edge settle.
+        if (!w.edge.tryAwake()) {
+          continue;
+        }
+        Fiber f = w.fiber;
+        // Drop all STM watches for this fiber (H1): a wake settles the retry.
+        // clearWatchesOnWake must not clear blockedOn (Addition B.2).
+        StmTxn.clearWatchesOnWake(f);
+        if (w.edge.resource instanceof TVar tv) {
+          tv.pruneDeadEdges();
+        }
+        // Decision 5: token is the link-time edge, not a read of f.waitToken.
+        out.add(new MessageWakeup(f, w.edge));
+        // No foreign blockedOn clear.
         continue;
       }
-      Fiber f = w.fiber;
-      // Drop all STM watches for this fiber (H1): a wake settles the retry.
-      // clearWatchesOnWake must not clear blockedOn (Addition B.2).
-      StmTxn.clearWatchesOnWake(f);
+      // D-028 race: claim AND settle canonical AWAKE under ONE RtsLock
+      // section (RtsLock->edge order preserved: tryAwake takes only the
+      // edge lock, matching the RtsLock-held settle paths). Cancel wins
+      // by pre-cancelling the group (CANCELLED) and the collector loses
+      // below; a cancel landing after meets an AWAKE canonical edge its
+      // tryCancel cannot touch. The matching cancel side (group
+      // pre-cancel before edge cleanup, same section shape) closes the
+      // mirror window. Residual: deterministic single-threaded lock-in
+      // only; runtime concurrency is UNRUN, not asserted.
+      boolean won;
+      synchronized (RtsLock.LOCK) {
+        won = group.tryClaimWake() && group.canonical().tryAwake();
+      }
+      if (!won) {
+        // Lost the group race, already cancelled, or the edge settled
+        // first: settle this drained node without posting.
+        w.edge.tryCancel();
+        if (w.edge.resource instanceof TVar tv) {
+          tv.pruneDeadEdges();
+        }
+        continue;
+      }
+      // Winner: the canonical edge is AWAKE; clear/cancel every other
+      // watcher/edge of the group (queued or already drained) through
+      // the authoritative roots. The canonical AWAKE survives that cleanup.
+      StmTxn.clearWatchesOnWake(w.fiber);
+      if (w.edge != group.canonical()) {
+        w.edge.tryCancel();
+      }
       if (w.edge.resource instanceof TVar tv) {
         tv.pruneDeadEdges();
       }
+      // Captured canonical token — never a late Fiber.waitToken read.
+      out.add(new MessageWakeup(w.fiber, group.canonical()));
+      // No foreign blockedOn clear.
+    }
+  }
+
+  /**
+   * Post claimed retry wakes. Called AFTER the commit locks are released, so
+   * owner wake delivery never runs under an object/commit lock.
+   */
+  static void postRetryWakes(List<MessageWakeup> pending, List<String> trace) {
+    for (MessageWakeup m : pending) {
       synchronized (RtsLock.LOCK) {
         trace.add("stm-wake");
       }
-      // Decision 5: token is the link-time edge, not a read of f.waitToken.
-      Object token = w.edge;
-      if (f.scheduler != null) {
-        f.scheduler.postToOwner(f, new MessageWakeup(f, token));
+      if (m.target().scheduler != null) {
+        m.target().scheduler.postToOwner(m.target(), m);
       }
-      // No foreign blockedOn clear.
     }
   }
 
@@ -230,10 +310,23 @@ public final class TVar {
   static final class Watch {
     final Fiber fiber;
     final WaitEdge edge;
+    /**
+     * D-028: canonical protocol token of the retry park (the watch's own edge
+     * for pre-group watches).
+     */
+    final WaitEdge canonical;
+    /** D-028: shared claim state of the retry park (null for pre-group watches). */
+    final StmRetryGroup group;
 
     Watch(Fiber fiber, WaitEdge edge) {
+      this(fiber, edge, edge, null);
+    }
+
+    Watch(Fiber fiber, WaitEdge edge, WaitEdge canonical, StmRetryGroup group) {
       this.fiber = fiber;
       this.edge = edge;
+      this.canonical = canonical == null ? edge : canonical;
+      this.group = group;
     }
   }
 }

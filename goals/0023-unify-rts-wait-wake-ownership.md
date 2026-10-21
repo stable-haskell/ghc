@@ -309,3 +309,93 @@ WAKE_CLAIMED group keeps its AWAKE canonical edge; a pre-cancelled
 (CANCELLED) group is lost by collectors. Criteria unchanged; this
 is the source contract the `b2240ab8`/`8f731fa9` code implements,
 not new acceptance.
+### D-015 adopted migration/ownership decision (2026-10-21; Root-reviewed exact-6ade source; source-only, UNRUN)
+
+Ordered deferred migration requests, NOT latest-destination
+coalescing: every accepted call is one request and emits migrate
+ONLY when it commits. Eligible idle requests complete immediately;
+active-owner requests return with cap/queue unchanged.
+`IdentityHashMap<Fiber, ArrayDeque<Integer>>` pending queues under
+`RtsLock`, empty queues removed; no queue cap, no eviction, no
+constant-space claim. Allocation failure precedes accepted
+publication; heap/resource caps unchanged.
+
+`Capability` gains administrative `ownerActivityThread` +
+`ownerActivityDepth` (NO sticky abort field). The ownership token
+carries capability/thread/outermost-or-nested/single-close
+validation; freeze a small package-private API (`beginOwnerActivity`,
+normal-completion mark, close/finally) with no checked-close burden.
+Nested release decrements only; the OUTERMOST outcome ALONE settles
+or aborts. A nested exception consumed by `runOne` DONE/fault/ack
+cleanup permits normal settlement. A `Throwable` escaping the
+outermost boundary aborts only pending queues whose fiber CURRENT
+`capId` is that capability; unrelated/moved queues preserved, the
+original propagates unchanged. Never synthesize runnable state,
+cleanup, or acks for an escaping `Error`, and never hide the
+original beneath close diagnostics.
+
+Activity starts before owner drain/dequeue and spans STM resume,
+`runOne`, status, ack, and cleanup; same-thread nesting shares,
+another thread cannot enter. Registration persists while `RtsLock`
+is released across dispatch, message application, and native waits.
+The publisher-only `pollIngress` need not acquire every cap; phase
+and order otherwise preserved.
+
+`drainInbox` protects whole poll-apply including public/direct
+callers; direct `applyInboxMessage` is protected too, with stale
+forwarding reading owner/range/lookup/append in the SAME lock
+section and no cached destination. Direct owner-synchronous
+`throwTo` selection+application registers activity atomically with
+the owner decision, never caching owner/harness first. The D-014
+separate in-dispatch marker and FIRST-action recursion refusal are
+preserved; raw phase adapters wrap the complete takeNext sequence
+so no unowned dequeue gap exists.
+
+On successful outer exit, settle eligible pending heads under lock,
+re-reading the CURRENT owner for EACH head (a prior move may land
+on an active cap): defer there, never drain all heads from the
+original source. Per-fiber request order and real runq membership
+hold: move ONE existing entry, never infer enqueue from RUNNING;
+BLOCKED keeps exact blocker/token/off-queue; DONE stays off-queue.
+
+Queued messages move in order BEFORE cap/harness publication,
+atomically; no old-owner in-flight apply survives transfer. The
+ADR-0013 lock-based handoff/HB is preserved through
+destination-activity/dequeue; administrative scope/request records
+are excluded from semantic-root enumeration and carry no Haskell
+continuation/exception state.
+
+Caught `Dispatcher` `Exception` keeps DONE/fault/ack behavior then
+settles normally; an escaping `Error` is never converted and gains
+no new DONE/ack/enqueue. Main/IO stepping via standalone
+scheduler-nullFiber/`step`/directMain drains is covered; no
+Main/Dispatcher rewrite. Criteria and oracles unchanged.
+
+### D-014 bounded production contract (decision, 2026-10-21; source-only, UNRUN)
+
+Fresh independent `compiler_policy_review` decision CLEAR for this
+bounded contract only (branch `agent/muse/0023-inbox-throwto-fix-20261021`,
+`Scheduler.java` only; `Capability.java` needed no change):
+per-capability ADMINISTRATIVE in-dispatch-fiber marker, all
+reads/writes under `RtsLock`, never held across
+`Dispatcher.run`, set before the call, finally-cleared for
+normal/Exception/Error (no new Error catch), carrying no Haskell
+state and no semantic root. `applyThrowToMessage` skips ONLY the
+two `ready(target)` calls when the target is the exact active
+fiber (pending enqueue, raise commit, sender ack untouched; no
+reject-all-RUNNING, so queued fibers and YIELD still work).
+Recursive carrier entry into this scheduler is refused whenever
+the current carrier already dispatches on ANY cap, before
+pollIngress/unbind/drain/dequeue, leaving queued siblings and
+carrier bindings unchanged (unsupported carrier run, not Haskell
+recursion; `runOne` marker set is defensive no-overwrite).
+Terminal raw DONE/FAULT/EXIT_REQUEST publish DONE under the lock
+BEFORE the post-return drain (existing DONE guard then meets
+drained self-messages); original trace/ack/revert/exit arms and
+idempotent DONE kept; marker cleared before BLOCK/YIELD drain so
+those legs still wake/requeue. D-015 migration held;
+`applyWake`/token contract EXACTLY unchanged. `Main.java`
+direct `Dispatcher.run` path untouched (no marker; old behavior).
+Adoption conditional on measured ActiveInboxThrowToCheck
+red/green plus fresh adversarial review; not integrated as
+qualified.

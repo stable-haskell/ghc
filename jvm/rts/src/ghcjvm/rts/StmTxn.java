@@ -421,6 +421,7 @@ public final class StmTxn {
 
   private Outcome commitUnderLocks(Fiber fiber, List<TVar> locked, List<TVar.Watch> deferred) {
     lockAll(locked);
+    List<MessageWakeup> pending = new ArrayList<>();
     try {
       for (Map.Entry<TVar, TVar.Snapshot> e : reads.entrySet()) {
         if (e.getKey().version() != e.getValue().version) {
@@ -440,11 +441,13 @@ public final class StmTxn {
         }
       }
       trace.add("stm-commit");
-      TVar.wakeDeferred(deferred, trace);
-      return Outcome.COMMITTED;
+      TVar.collectRetryWakes(deferred, pending);
     } finally {
       unlockAll(locked);
     }
+    // D-028: owner wake posts only after the commit locks are released.
+    TVar.postRetryWakes(pending, trace);
+    return Outcome.COMMITTED;
   }
 
   private List<TVar> lockOrder() {
@@ -485,16 +488,30 @@ public final class StmTxn {
       if (fiber.stmWatchTokens == null) {
         fiber.stmWatchTokens = new ArrayList<>();
       }
+      // D-028: DISTINCT per-TVar RESOURCE_TO_WAITER edges (correct
+      // edge.resource each), but ONE canonical protocol token — the first
+      // edge — shared by every registration of this retry.
+      List<WaitEdge> parked = new ArrayList<>(readOrder.size());
       for (TVar tv : readOrder) {
-        WaitEdge edge =
+        parked.add(
             new WaitEdge(
                 WaitEdge.Kind.STM_RETRY,
                 WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
                 tv,
                 fiber,
-                token);
-        tv.watch(fiber, edge);
-        fiber.stmWatchTokens.add(new StmWatch(tv, token));
+                token));
+      }
+      StmRetryGroup group = new StmRetryGroup(fiber, parked.get(0));
+      // D-028 cancel boundary: group link and watchlist appends happen
+      // together under RtsLock while the ordered TVar commit locks are
+      // held (commitLocks -> RtsLock -> edge; no reverse acquisition —
+      // watchGrouped takes RtsLock reentrantly and no commit locks), so
+      // both sides of the state machine observe the same record set.
+      synchronized (RtsLock.LOCK) {
+        for (int i = 0; i < readOrder.size(); i++) {
+          readOrder.get(i).watchGrouped(fiber, parked.get(i), parked.get(0), group);
+          fiber.stmWatchTokens.add(new StmWatch(readOrder.get(i), token, parked.get(i), group));
+        }
       }
       return Outcome.RETRY;
     } finally {
@@ -520,23 +537,60 @@ public final class StmTxn {
    * {@code applyWake} work (Addition B.2 / O2R-8).
    */
   public static void clearWatchesOnWake(Fiber fiber) {
-    if (fiber.stmWatchTokens == null || fiber.stmWatchTokens.isEmpty()) {
-      return;
-    }
-    List<StmWatch> copy = new ArrayList<>(fiber.stmWatchTokens);
-    fiber.stmWatchTokens.clear();
-    for (StmWatch w : copy) {
-      w.tvar.cancelWatch(fiber, w.token);
+    // D-028 cancel boundary: the null/empty guard, watchlist snapshot
+    // + clear, group pre-cancel, and edge cleanup ALL run in ONE
+    // RtsLock section (cancelWatch/group/edge calls nest reentrantly;
+    // edge locks stay leaf-level, preserving RtsLock->edge order), so
+    // no check-then-act gap remains between the guard and the snapshot.
+    // Group pre-cancel comes BEFORE any grouped edge settlement: a
+    // concurrent claim then finds CANCELLED and loses, while a
+    // WAKE_CLAIMED group keeps its AWAKE canonical edge (its tryCancel
+    // fails; queue removal is harmless). No TVar commitLock is acquired
+    // here and nothing is posted in this section. The old per-watch
+    // cancelWatch-first order left a group-OPEN + canonical-CANCELLED
+    // window; that order was wrong and is replaced, not excused.
+    synchronized (RtsLock.LOCK) {
+      if (fiber.stmWatchTokens == null || fiber.stmWatchTokens.isEmpty()) {
+        return;
+      }
+      List<StmWatch> copy = new ArrayList<>(fiber.stmWatchTokens);
+      fiber.stmWatchTokens.clear();
+      for (StmWatch w : copy) {
+        StmRetryGroup group = w.group;
+        if (group != null) {
+          group.tryCancel();
+        }
+      }
+      for (StmWatch w : copy) {
+        w.tvar.cancelWatch(fiber, w.token);
+        StmRetryGroup group = w.group;
+        if (group == null) {
+          continue;
+        }
+        if (w.edge != group.canonical() || group.isCancelled()) {
+          w.edge.tryCancel();
+        }
+      }
     }
   }
 
   public static final class StmWatch {
     public final TVar tvar;
     public final long token;
+    /** D-028: this watch's own per-TVar edge (null for pre-group records). */
+    public final WaitEdge edge;
+    /** D-028: shared claim state of the retry park (null for pre-group records). */
+    public final StmRetryGroup group;
 
     public StmWatch(TVar tvar, long token) {
+      this(tvar, token, null, null);
+    }
+
+    StmWatch(TVar tvar, long token, WaitEdge edge, StmRetryGroup group) {
       this.tvar = tvar;
       this.token = token;
+      this.edge = edge;
+      this.group = group;
     }
   }
 }
