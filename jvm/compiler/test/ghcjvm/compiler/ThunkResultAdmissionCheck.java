@@ -27,8 +27,8 @@ import java.util.Map;
  * lifted type_reps cannot hide the actual terminal result. No generated
  * class, GHC fixture, native output or runtime thunk is fabricated here.
  *
- * <p>Source-only, UNRUN. The pre-fix Admission is expected to admit the
- * negative cases; neither parent-RED nor corrected-GREEN has been executed.
+ * <p>Source-only, UNRUN. The original 147 checks were prepared against
+ * pre-fix Admission; neither parent-RED nor corrected-GREEN has been executed.
  */
 public final class ThunkResultAdmissionCheck {
   private ThunkResultAdmissionCheck() {}
@@ -296,10 +296,105 @@ public final class ThunkResultAdmissionCheck {
     }
   }
 
+  private static Map<String, Object> defaultTail(Map<String, Object> tail) {
+    return Map.of("e", "case", "scrut", literal(number("int", "1")),
+        "binder", Map.of("id", local("n", 0), "reps", List.of("int")),
+        "alt_type", Map.of("t", "prim", "rep", "int"),
+        "alts", List.of(Map.of("con", Map.of("c", "default"), "binders", List.of(), "rhs", tail)));
+  }
+
+  private static Doc tokenHeap(Map<String, Object> body, List<Map<String, Object>> cons,
+      List<Map<String, Object>> prefix) throws Exception {
+    Map<String, Object> rhs = closure("updatable", List.of(), body, List.of("lifted"));
+    rhs.put("free", List.of(local("s", 0)));
+    Map<String, Object> bind = Map.of("binder",
+        Map.of("id", local("t", 0), "reps", List.of("lifted")), "rhs", rhs);
+    Map<String, Object> let = Map.of("e", "let", "rec", false,
+        "binds", List.of(bind), "body", call(local("t", 0), List.of()));
+    List<Map<String, Object>> binds = new ArrayList<>(prefix);
+    binds.add(top("entry", closure("reentrant", List.of(voidFormal()), let, List.of("lifted"))));
+    return read(binds, cons, false);
+  }
+
+  private static void partialGuardBoundaries() throws Exception {
+    Map<String, Object> scalar = literal(number("int", "1"));
+    Map<String, Object> unit = Map.of("e", "con", "con", global("constructor", "d", "Unit"),
+        "args", List.of(), "arg_reps", List.of());
+    List<Map<String, Object>> cons = List.of(constructor("Unit", List.of(), false));
+    Map<String, Object> unusedFunction = Map.of("binder",
+        Map.of("id", local("u", 0), "reps", List.of("lifted")), "rhs",
+        closure("reentrant", List.of(voidFormal()), scalar, List.of("int")));
+    Map<String, Object> wrapped = Map.of("e", "let", "rec", false,
+        "binds", List.of(unusedFunction), "body", scalar);
+    check("transparent let scalar tail refuses", refusal(heap("updatable", null, false,
+        wrapped, List.of(), List.of(), false)) != null, "scalar tail admitted");
+    Map<String, Object> boxedLet = new LinkedHashMap<>(wrapped);
+    boxedLet.put("body", unit);
+    check("unused scalar function beside boxed tail admits", refusal(heap("updatable", null, false,
+        boxedLet, cons, List.of(), false)) == null, "unused function treated as returned value");
+    check("single DEFAULT scalar tail refuses", refusal(heap("updatable", null, false,
+        defaultTail(scalar), List.of(), List.of(), false)) != null, "scalar tail admitted");
+    check("single DEFAULT boxed tail admits", refusal(heap("updatable", null, false,
+        defaultTail(unit), cons, List.of(), false)) == null, "boxed tail refused");
+    Map<String, Object> unusedJoin = Map.of("binder",
+        Map.of("id", local("j", 0), "reps", List.of("lifted")), "rhs",
+        closure("jumped-to", List.of(), scalar, List.of("int")));
+    Map<String, Object> withJoin = Map.of("e", "let-no-escape", "rec", false,
+        "binds", List.of(unusedJoin), "body", unit);
+    check("unused scalar join beside boxed tail admits", refusal(heap("updatable", null, false,
+        withJoin, cons, List.of(), false)) == null, "unused join treated as returned value");
+    Map<String, Object> multi = new LinkedHashMap<>(defaultTail(scalar));
+    multi.put("alts", List.of(
+        Map.of("con", Map.of("c", "default"), "binders", List.of(), "rhs", scalar),
+        Map.of("con", Map.of("c", "lit", "lit", number("int", "0")),
+            "binders", List.of(), "rhs", scalar)));
+    check("multi-arm scalar case remains unproved", refusal(heap("updatable", null, false,
+        multi, List.of(), List.of(), false)) == null, "partial boundary widened");
+    check("address literal tail refuses", refusal(heap("single-entry", List.of("lifted"), false,
+        literal(Map.of("l", "null-addr")), List.of(), List.of(), false)) != null, "address admitted");
+    Map<String, Object> tuple = Map.of("e", "con", "con", global("constructor", "d", "Pair"),
+        "args", List.of(Map.of("lit", number("int", "1")), Map.of("lit", number("word", "2"))),
+        "arg_reps", List.of());
+    check("unboxed tuple heap tail refuses", refusal(heap("updatable", null, false, tuple,
+        List.of(constructor("Pair", List.of("int", "word"), true)), List.of(), false)) != null,
+        "unboxed tuple admitted as boxed value");
+    Map<String, Object> failure = top("failure", Map.of("kind", "con", "ccs", "dont-care",
+        "con", global("constructor", "d", "Unit"), "args", List.of()));
+    Map<String, Object> state = variable(local("s", 0));
+    for (String name : List.of("raise#", "raiseIO#", "raiseUnderflow#", "raiseOverflow#",
+        "raiseDivZero#", "retry#")) {
+      List<Object> args = new ArrayList<>();
+      if (name.equals("raise#") || name.equals("raiseIO#")) {
+        args.add(variable(global("binding", "v", "failure")));
+      }
+      if (!name.equals("raise#")) {
+        args.add(state);
+      }
+      check(name + " never-returning tail admits", refusal(tokenHeap(operation(name, args,
+          List.of("word")), cons, List.of(failure))) == null, "non-returning tail refused");
+    }
+    Map<String, Object> action = top("action", closure("reentrant", List.of(voidFormal()),
+        literal(number("word", "1")), List.of("word")));
+    List<Object> actionArgs = List.of(variable(global("binding", "v", "action")), state);
+    check("returning control-effect word tail refuses", refusal(tokenHeap(
+        operation("atomically#", actionArgs, List.of("word")), List.of(), List.of(action))) != null,
+        "isControlEffect incorrectly treated as non-returning");
+    check("BOXED control-effect result remains unproved", refusal(tokenHeap(
+        operation("atomically#", actionArgs, List.of("boxed")), List.of(), List.of(action))) == null,
+        "unknown levity treated as proven non-lifted");
+    check("unlifted allocation tail refuses", refusal(tokenHeap(operation("newByteArray#",
+        List.of(Map.of("lit", number("int", "0")), state), List.of("unlifted")),
+        List.of(), List.of())) != null, "unlifted reference admitted as lifted");
+    check("zero-result tail refuses", refusal(tokenHeap(operation("touch#",
+        List.of(variable(global("binding", "v", "failure")), state), List.of()),
+        cons, List.of(failure))) != null, "void result admitted");
+  }
+
   public static void main(String[] args) throws Exception {
     heapResults();
     functionsAndJoin();
     nonReturning();
+    partialGuardBoundaries();
     System.out.println("thunk-result-admission " + checks + " checks failures " + FAILURES.size());
     if (!FAILURES.isEmpty()) {
       throw new AssertionError(FAILURES.toString());

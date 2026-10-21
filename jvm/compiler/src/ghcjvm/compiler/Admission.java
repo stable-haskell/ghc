@@ -948,6 +948,7 @@ public final class Admission {
             c.resultCapacity(cl.typeReps());
             c.known = LocalFunctions.of(cl.body());
             c.expr(cl.body(), Map.of());
+            c.heapThunkResult(cl);
             c.results(cl.body(), cl.typeReps());
             break;
           }
@@ -1702,6 +1703,9 @@ public final class Admission {
                   capacity(b.binder().id(), cl.args());
                 }
                 expr(cl.body(), bodyEnv);
+                if (!let.noEscape() && isThunkShape(cl)) {
+                  heapThunkResult(cl);
+                }
               }
               case ConRhs con -> {
                 ccs(con.ccs());
@@ -1763,6 +1767,60 @@ public final class Admission {
         refuse("function value " + fn + " needs more than " + Abi.REGISTER_CAPACITY
             + " registers per lane for its free variables and arguments");
       }
+    }
+
+    /**
+     * Partial D-048 guard: inspect known returning tails of heap thunks,
+     * independently of optional closure type_reps. Apps, BOXED levity and
+     * multi-arm cases remain unproved. In particular, do not inspect unused
+     * function/join bodies as if they returned from the enclosing thunk.
+     */
+    void heapThunkResult(Closure closure) throws Refusal {
+      heapThunkTail(closure.body());
+    }
+
+    private void heapThunkTail(Expr e) throws Refusal {
+      switch (e) {
+        case LitE l -> heapThunkReps("rubbish".equals(l.lit().kind())
+            ? l.lit().rubbishReps() : argReps(new LitArg(l.lit())));
+        case OpE op -> {
+          // JSTG V8.1's five non-returning raise primops, plus the selected
+          // retry# handler. isControlEffect also includes returning actions.
+          if ("primop".equals(op.op().k()) && (switch (op.op().name()) {
+            case "raise#", "raiseIO#", "raiseUnderflow#", "raiseOverflow#",
+                "raiseDivZero#", "retry#" -> true;
+            default -> false;
+          })) {
+            return;
+          }
+          heapThunkReps(op.resultReps());
+        }
+        case ConE con -> {
+          Constructor descriptor = doc.constructors().get(con.con().key());
+          if (descriptor != null && descriptor.unboxed() != null) {
+            refuse("heap thunk returns an unboxed constructor");
+          }
+        }
+        case LetE let -> heapThunkTail(let.body());
+        case TickE tick -> heapThunkTail(tick.body());
+        case CaseE c -> {
+          if (c.alts().size() == 1 && "default".equals(c.alts().get(0).c())) {
+            heapThunkTail(c.alts().get(0).rhs());
+          }
+        }
+        case App app -> {} // No new callee/metadata or reachability inference.
+      }
+    }
+
+    private void heapThunkReps(List<Rep> reps) throws Refusal {
+      if (reps == null) {
+        return;
+      }
+      if (reps.size() == 1 && (reps.get(0).equals(Rep.LIFTED)
+          || reps.get(0).equals(Rep.BOXED))) {
+        return; // BOXED is unknown levity, not proof of a lifted result.
+      }
+      refuse("heap thunk has a known non-lifted result " + names(reps));
     }
 
     /**
