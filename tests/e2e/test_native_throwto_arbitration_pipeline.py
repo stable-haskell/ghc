@@ -37,10 +37,10 @@ class _ThrowToArbitrationCase(base._Case):
     definition_file = Path(__file__)
     label = "throwto-arbitration"
     fixture = ROOT / "tests/e2e/fixtures/throwto_arbitration/Main.hs"
-    fixture_sha256 = "0ce22bd6ede3bd84db1c3594aae739c94a7d88134e093b9744782077bc0aacfc"
+    fixture_sha256 = "60cfc58075da0d1a022199f1c621a4919ed3e1b2d9e045936e41207ef9c233bd"
     expected_exact = (
         b"ok interruptible blocked target reaches the observed MVar wait\n"
-        b"ok synchronous E1 delivery returns after target handles it\n"
+        b"ok synchronous E1 delivery returns after target receives it\n"
         b"ok target catches the exact E1 request\n"
         b"ok positive-control target exits\n"
         b"ok target reaches MVar wait before the first request\n"

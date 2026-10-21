@@ -114,7 +114,7 @@ deliveryControl = do
       finished <- within "delivery target finishes" (waitFinished target 100000)
       sequence
         [ check "interruptible blocked target reaches the observed MVar wait" parked
-        , check "synchronous E1 delivery returns after target handles it" (parked && sent == ())
+        , check "synchronous E1 delivery returns after target receives it" (parked && sent == ())
         , check "target catches the exact E1 request" (markerIs FirstRequest outcome)
         , check "positive-control target exits" finished
         ]) `finally` cleanup
@@ -138,10 +138,9 @@ cancellationControl = do
   let cleanup = do
         _ <- tryPutMVar gate ()
         sender <- readIORef senderRef
-        case sender of
+        (case sender of
           Just tid -> reap tid
-          Nothing -> pure ()
-        reap target
+          Nothing -> pure ()) `finally` reap target
   (`finally` cleanup) $ do
     takeWithin "masked target ready" targetReady
     targetParked <- within "target reaches uninterruptible MVar wait"
