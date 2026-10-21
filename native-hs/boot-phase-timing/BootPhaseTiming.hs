@@ -26,7 +26,7 @@ module BootPhaseTiming
   , withUntimedFallback
   ) where
 
-import Control.Exception (SomeException, catch, mask_, throwIO)
+import Control.Exception (AsyncException, SomeException, catch, fromException, mask_, throwIO, try)
 import PipelineTiming (Phase, Timing, withPhase)
 
 -- | General untimed-gap timer: observation only, identity under
@@ -74,8 +74,18 @@ withBootCleanup = withPhase
 -- and 'noTiming' identity are unchanged: the fallback runs only on
 -- the exception path, and the original result or exception is
 -- preserved either way.
+--
+-- The fallback is best-effort and bounded (one masked run): a
+-- synchronous fallback failure never replaces the original exception
+-- (the owned cores passed here report failures as values, so this arm
+-- only fires on a buggy fallback), while a genuine async fault out of
+-- the fallback itself still propagates instead of being swallowed.
 withUntimedFallback :: Timing -> Phase -> IO a -> IO a -> IO a
 withUntimedFallback timing phase attempted fallback =
   withPhase timing phase attempted `catch` \err -> do
-    _ <- mask_ fallback
-    throwIO (err :: SomeException)
+    fallbackOutcome <- try (mask_ fallback)
+    case fallbackOutcome of
+      Right _ -> throwIO (err :: SomeException)
+      Left fallbackErr -> case fromException fallbackErr :: Maybe AsyncException of
+        Just _ -> throwIO fallbackErr
+        Nothing -> throwIO (err :: SomeException)

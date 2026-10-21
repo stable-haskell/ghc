@@ -26,10 +26,10 @@ import Control.Concurrent
   )
 import Control.Exception
   ( AsyncException (..)
-  , SomeAsyncException (..)
   , SomeException
   , finally
   , fromException
+  , mask
   , throwIO
   , throwTo
   , toException
@@ -52,6 +52,7 @@ main = do
     [ beginAsyncSkipsTimedBodyRunsFallbackAndPropagates
     , endAsyncAfterSuccessStillRunsFallback
     , syncBodyFailureRethrowsOriginalAfterFallback
+    , fallbackThrowPreservesOriginal
     , successPathRunsCoreOnceWithNoFallback
     , genuineDeliveryReapsOwnedChildAndPropagates
     , cleanupModelRestoresAndRemoves
@@ -64,13 +65,13 @@ check label passed = do
   pure (if passed then 0 else 1)
 
 -- | Async shaped exactly as the RTS delivers it. 'ThreadKilled' is an
--- 'AsyncException', so 'toException' wraps it in 'SomeAsyncException'
--- first -- the same layer 'throwTo'/'killThread' delivery carries and
--- the layer the 'diagnostic' gate inside 'withPhase' keys on. A
--- synchronous exception would take the swallowed-sink path instead of
--- exercising this one.
+-- 'AsyncException', so 'toException' already keys the
+-- 'SomeAsyncException' layer (via 'asyncExceptionToException') that the
+-- 'diagnostic' gate inside 'withPhase' matches on -- the same layer
+-- 'throwTo'/'killThread' delivery carries. A synchronous exception
+-- would take the swallowed-sink path instead of exercising this one.
 injectedAsync :: SomeException
-injectedAsync = toException (SomeAsyncException (toException ThreadKilled))
+injectedAsync = toException ThreadKilled
 
 -- | Observation that throws the injected async on matching events and
 -- records every other event in order.
@@ -158,6 +159,31 @@ syncBodyFailureRethrowsOriginalAfterFallback = do
                      ]
     )
 
+-- | Fallback-throws regression: even when the masked fallback itself
+-- throws synchronously, the ORIGINAL exception still propagates (the
+-- fallback is best-effort, never a replacement). The fallback-ran flag
+-- is the retained evidence that the fallback ran and failed. On the
+-- old unguarded 'mask_' fallback this leg fails with the fallback's
+-- own "user error (fallback)" instead of the original.
+fallbackThrowPreservesOriginal :: IO Int
+fallbackThrowPreservesOriginal = do
+  events <- newIORef []
+  fallbackRan <- newIORef False
+  outcome <- try (withUntimedFallback (benignTiming events) BootJavaCleanup
+    (throwIO (userError "product"))
+    (writeIORef fallbackRan True >> throwIO (userError "fallback"))) :: IO (Either SomeException ())
+  recorded <- readIORef events
+  ranFallback <- readIORef fallbackRan
+  let preserved = case outcome of
+        Left err -> show err == "user error (product)"
+        Right _ -> False
+  check "fallback that throws still preserves the original exception"
+    ( ranFallback && preserved
+      && recorded == [ TimingBegin BootJavaCleanup 0
+                     , TimingEnd BootJavaCleanup 0 0 Raised
+                     ]
+    )
+
 -- | Success path: the value passes through, the fallback never runs,
 -- the interval closes as Returned, and 'noTiming' stays the identity.
 successPathRunsCoreOnceWithNoFallback :: IO Int
@@ -177,22 +203,31 @@ successPathRunsCoreOnceWithNoFallback = do
 -- | Genuine external async into the timed body (the owned-child
 -- shape): 'throwTo' kills the worker while it blocks in the timed
 -- body; the fallback kills and joins the owned thread, then the kill
--- propagates. No handshake sleeps: 'throwTo' queues until the next
--- interruptible point, and the died-box join is bounded by the
--- fallback guarantee.
+-- propagates. The setup runs masked and publishes a readiness
+-- handshake inside the masked region, which the parent waits on before
+-- 'throwTo': the kill can only land inside the timed body, never
+-- before the 'try' handler is installed or the model child published
+-- (which used to hang the parent on 'outcomeBox'). The died-box join
+-- stays bounded by the fallback guarantee.
 genuineDeliveryReapsOwnedChildAndPropagates :: IO Int
 genuineDeliveryReapsOwnedChildAndPropagates = do
   events <- newIORef []
   reaped <- newIORef False
   go <- newEmptyMVar
+  ready <- newEmptyMVar
   outcomeBox <- newEmptyMVar
-  worker <- forkIO $ do
+  worker <- forkIO $ mask $ \restore -> do
     died <- newEmptyMVar
     child <- forkIO ((takeMVar go >> return ()) `finally` putMVar died ())
-    result <- try (withUntimedFallback (benignTiming events) BootJavaSupervisorReap
+    -- Handshake inside the masked region: 'throwTo' cannot land before
+    -- the 'try' below is installed, and 'putMVar outcomeBox' below runs
+    -- masked once the kill is caught, so the parent never blocks forever.
+    putMVar ready ()
+    result <- try (restore (withUntimedFallback (benignTiming events) BootJavaSupervisorReap
       (takeMVar go)
-      (killThread child >> takeMVar died >> writeIORef reaped True))
+      (killThread child >> takeMVar died >> writeIORef reaped True)))
     putMVar outcomeBox result
+  takeMVar ready
   throwTo worker ThreadKilled
   outcome <- takeMVar outcomeBox
   wasReaped <- readIORef reaped
