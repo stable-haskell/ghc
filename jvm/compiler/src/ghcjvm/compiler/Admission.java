@@ -987,10 +987,11 @@ public final class Admission {
           if (!con.ticks().isEmpty()) {
             c.needFeature("ticks", "ticks");
           }
-          c.con(con.con());
+          Constructor constructor = c.con(con.con());
           for (Arg a : con.args()) {
             c.staticArg(a);
           }
+          c.boxedConstructorArgs(constructor, con.args());
         }
       }
     } catch (Refusal r) {
@@ -1111,6 +1112,96 @@ public final class Admission {
       }
       refs.add(id.key());
       return c;
+    }
+
+    /** V9.1 boxed physical fields; rep_arity is deliberately not a field count. */
+    private List<Rep> boxedFields(Constructor c, int count) throws Refusal {
+      if ("tuple".equals(c.unboxed())) {
+        return null;
+      }
+      List<Rep> fields = c.fieldReps();
+      if (fields == null) {
+        refuse("boxed constructor " + c.id() + " has no field representations");
+      }
+      if (fields.size() != count) {
+        refuse("boxed constructor " + c.id() + " has " + count
+            + " fields at use, expected " + fields.size());
+      }
+      for (Rep field : fields) {
+        if (field.isVoid()) {
+          refuse("boxed constructor " + c.id() + " has a void physical field");
+        }
+      }
+      return fields;
+    }
+
+    private void boxedConstructorArgs(Constructor c, List<Arg> args) throws Refusal {
+      List<Rep> fields = boxedFields(c, args.size());
+      if (fields == null) {
+        return;
+      }
+      for (int i = 0; i < args.size(); i++) {
+        List<Rep> have = constructorArgReps(args.get(i));
+        // Missing metadata is not evidence of LIFTED; leave it to the emitted-value backstop.
+        if (have != null) {
+          boxedFieldLane(c, i, fields.get(i), have, "argument");
+        }
+      }
+    }
+
+    private void boxedConstructorBinders(Constructor c, List<Binder> binders) throws Refusal {
+      List<Rep> fields = boxedFields(c, binders.size());
+      if (fields == null) {
+        return;
+      }
+      for (int i = 0; i < binders.size(); i++) {
+        boxedFieldLane(c, i, fields.get(i), binders.get(i).reps(), "binder");
+      }
+    }
+
+    private void boxedFieldLane(Constructor c, int i, Rep field, List<Rep> have,
+        String what) throws Refusal {
+      if (have == null || have.size() != 1 || have.get(0) == null || have.get(0).isVoid()) {
+        refuse("boxed constructor " + c.id() + " " + what + " " + i
+            + " must have exactly one non-void physical representation");
+      }
+      if (have.get(0).isRef() != field.isRef()) {
+        refuse("boxed constructor " + c.id() + " " + what + " " + i
+            + " has the wrong reference/word bank");
+      }
+    }
+
+    /** Positive operand evidence only; unlike argReps, never guess LIFTED. */
+    private List<Rep> constructorArgReps(Arg arg) {
+      if (arg instanceof LitArg la) {
+        Lit literal = la.lit();
+        return switch (literal.kind()) {
+          case "number" -> switch (literal.type()) {
+            case "int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64" ->
+                List.of(Rep.scalarNamed(literal.type()));
+            default -> null;
+          };
+          case "char" -> List.of(Rep.WORD);
+          case "float" -> List.of(Rep.FLOAT);
+          case "double" -> List.of(Rep.DOUBLE);
+          case "string", "null-addr", "label" -> List.of(Rep.ADDR);
+          case "rubbish" -> literal.rubbishReps();
+          default -> null;
+        };
+      }
+      VarArg variable = (VarArg) arg;
+      if (variable.id().isLocal()) {
+        return localReps.get(variable.id().key());
+      }
+      External external = doc.externals().get(variable.id().key());
+      if (external != null && external.reps() != null) {
+        return external.reps();
+      }
+      Top target = top(variable.id());
+      if (target == null) {
+        return null;
+      }
+      return target.kind() == TopKind.ADDR ? List.of(Rep.ADDR) : target.bind().binder().reps();
     }
 
     /**
@@ -1379,10 +1470,11 @@ public final class Admission {
         case App app -> app(app, env);
         case LitE l -> lit(l.lit());
         case ConE c -> {
-          con(c.con());
+          Constructor constructor = con(c.con());
           for (Arg a : c.args()) {
             arg(a, env);
           }
+          boxedConstructorArgs(constructor, c.args());
         }
         case OpE op -> {
           switch (op.op().k()) {
@@ -1529,7 +1621,8 @@ public final class Admission {
           for (Alt alt : c.alts()) {
             Map<String, Local> altEnv = new HashMap<>(inner);
             if (alt.c().equals("data")) {
-              con(alt.con());
+              Constructor constructor = con(alt.con());
+              boxedConstructorBinders(constructor, alt.binders());
             } else if (alt.c().equals("lit")) {
               // A string alternative is not an Addr value. Expression literals
               // and literal arguments are the H1 path.
@@ -1596,10 +1689,11 @@ public final class Admission {
                 if (!con.ticks().isEmpty()) {
                   needFeature("ticks", "ticks");
                 }
-                con(con.con());
+                Constructor constructor = con(con.con());
                 for (Arg a : con.args()) {
                   arg(a, rhsEnv);
                 }
+                boxedConstructorArgs(constructor, con.args());
               }
             }
           }
