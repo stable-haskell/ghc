@@ -26,9 +26,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * the owner step through the same production phases (no reimplementation);
  * (c) migrate requested from a {@link Blocker#cancel} callback inside the
  * post-return drain after the D-014 marker clears (the {@code finally} at the
- * end of dispatch runs before that drain); (d) a blocker-forced poll/apply
- * interleave (apply of M0 migrates, M1 forwards) plus a second post proving
- * complete apply, order, and exact counts; (e) two destinations commit in
+ * end of dispatch runs before that drain); (d) whole-drain deferred migration
+ * with zero forwards plus a separate stale-forward case, proving complete
+ * apply, order, and exact counts; (e) two destinations commit in
  * request order, a moved head stays pending while another owner is active
  * until owners drain it, and a concurrent cross-cap post still completes
  * within bound with exact counts (liveness only — never a lock-freedom
@@ -38,11 +38,10 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p><b>Execution status: UNRUN.</b> Source only; never compiled or executed
  * here (no javac/java/Nix/build/test/run in this slice). Milestone prediction
- * (UNRUN, claims no discrimination): on the old 6ade sources the
- * executing/dequeued migration witnesses (a)/(b) FAIL — migrate applies
- * synchronously mid-dispatch, so the destination run queue gains a duplicate
- * entry while the source still executes it; on the corrected production they
- * PASS. The actual RED/GREEN runs are both UNRUN until Root admits them.
+ * (UNRUN): the standalone old-API {@link MigrationExecutingRepro} predicts
+ * RED on 6ade and GREEN on corrected sources. This class additionally uses
+ * the new owner-activity API, so compiling it against 6ade is inapplicable,
+ * not a semantic RED. Actual RED/GREEN runs remain UNRUN until admission.
  */
 public final class MigrationOwnershipCheck {
   private MigrationOwnershipCheck() {}
@@ -289,86 +288,6 @@ public final class MigrationOwnershipCheck {
   }
 
   /**
-   * (a) Executing-code migrate: while the body runs inside
-   * {@code Dispatcher.run} on cap0, a migrate request must leave cap and both
-   * run queues unchanged until the owner boundary; the destination must never
-   * execute or duplicate the fiber. Owned stepper thread + latch variant.
-   */
-  private static void executingMigrate() throws InterruptedException {
-    prewarmMonitorAndPost();
-    Scheduler s = new Scheduler(2);
-    Fiber f = s.newFiber(0);
-    GateBody body = new GateBody();
-    f.next = body.self;
-    AtomicReference<Throwable> failure = new AtomicReference<>();
-    Thread stepper = new Thread(() -> {
-      try {
-        s.stepCapability(0);
-      } catch (Throwable thrown) {
-        failure.set(thrown);
-      } finally {
-        unbindQuietly(s, 0);
-      }
-    }, "mig-own-stepper");
-    stepper.setDaemon(true);
-    stepper.start();
-    // Release AND bounded join run after unlock on EVERY post-start failure
-    // (timeout, assertion, interruption): the gate failure stays primary with
-    // cleanup suppressed. Daemon status alone is never cleanup.
-    Throwable gateFailure = null;
-    try {
-      check("body entered dispatch",
-          body.entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "latch");
-      synchronized (RtsLock.LOCK) {
-        check("executing cap still 0", f.capId == 0, "capId=" + f.capId);
-        check("executing off dest runq", runqOccurrences(s, 1, f) == 0, "duplicated");
-      }
-      try {
-        s.migrate(f, 1);
-        synchronized (RtsLock.LOCK) {
-          check("migrate during dispatch leaves cap", f.capId == 0, "capId=" + f.capId);
-          check("migrate during dispatch leaves source runq",
-              runqOccurrences(s, 0, f) == 0, "requeued on source");
-          check("migrate during dispatch leaves dest runq",
-              runqOccurrences(s, 1, f) == 0, "executed/duplicated on dest");
-        }
-      } finally {
-        body.release.countDown();
-      }
-    } catch (RuntimeException | Error | InterruptedException gateThrown) {
-      gateFailure = gateThrown;
-    }
-    try {
-      joinBounded(stepper);
-    } catch (RuntimeException | Error | InterruptedException cleanupThrown) {
-      if (gateFailure != null) {
-        gateFailure.addSuppressed(cleanupThrown);
-      } else {
-        gateFailure = cleanupThrown;
-      }
-    } finally {
-      unbindQuietly(s, 1);
-    }
-    if (gateFailure instanceof InterruptedException interrupted) {
-      throw interrupted;
-    }
-    if (gateFailure instanceof RuntimeException gateRuntime) {
-      throw gateRuntime;
-    }
-    if (gateFailure instanceof Error gateError) {
-      throw gateError;
-    }
-    check("stepper clean", failure.get() == null, String.valueOf(failure.get()));
-    check("single execution", body.executions.get() == 1, "n=" + body.executions.get());
-    check("fiber DONE", f.state == FiberState.DONE, "state=" + f.state);
-    // The destination must have nothing to dispatch: no execution/duplication.
-    check("no destination dispatch", !s.stepCapability(1), "dispatched after DONE");
-    unbindQuietly(s, 1);
-    check("still single execution", body.executions.get() == 1, "n=" + body.executions.get());
-    System.out.println("ok migration-ownership executing");
-  }
-
-  /**
    * (b) Pause after production {@code takeNext}, migrate, then complete the
    * entire owner step. The adapter below calls ONLY the production activity
    * phases in {@code stepCapability} order (same scope as
@@ -477,20 +396,18 @@ public final class MigrationOwnershipCheck {
     }, "mig-own-cancel-stepper");
     stepper.setDaemon(true);
     stepper.start();
-    // Same release-and-join audit as executingMigrate: the entered-await
-    // sits inside the gate try so a pre-post failure still releases and
-    // joins with the primary preserved.
+    // Same release-and-join audit as MigrationExecutingRepro: the unconditional
+    // release in the outer finally covers the entered-await too, so a
+    // pre-post failure still releases before the join preserves primary.
     Throwable gateFailure = null;
     try {
       check("g entered dispatch",
           gate.entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "latch");
-      try {
-        s.postToOwner(f, wake);
-      } finally {
-        gate.release.countDown();
-      }
+      s.postToOwner(f, wake);
     } catch (RuntimeException | Error | InterruptedException gateThrown) {
       gateFailure = gateThrown;
+    } finally {
+      gate.release.countDown();
     }
     try {
       joinBounded(stepper);
@@ -994,69 +911,88 @@ public final class MigrationOwnershipCheck {
     }
   }
 
+  /** Requests migration while dispatched, then escapes the exact sentinel. */
+  private static final class MigratingErrorBody extends Code {
+    final Scheduler sched;
+    final Info self = Info.thunk(this, 0, "mig-own-pending-error");
+
+    MigratingErrorBody(Scheduler sched) {
+      this.sched = sched;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      sched.migrate(f, 1);
+      throw SENTINEL;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
   /**
-   * (g) Real pending queues: a nested-activity exception consumed by
-   * {@code runOne} DONE/fault/ack settles normally at the outer exit (the
-   * queued request commits, no sticky abort); an escaping Error aborts ONLY
-   * the failed capability's queue while an already-pending unrelated-cap
-   * queue survives to settle later.
+   * (g) A real owner step dequeues e before its Error. Its pending request
+   * must abort, while an already-pending unrelated-cap queue survives and
+   * settles later. Checks after that settlement distinguish a no-op abort.
    */
   private static void pendingQueueControls() {
-    // Nested consumed exception settles normally with its queued request.
-    Scheduler s = new Scheduler(2);
-    Fiber n = s.newFiber(0);
-    n.next = new ThrowingBody().self;
-    s.bindCarrier(0);
-    OwnerActivity outer = OwnerActivity.begin(s, s.caps.get(0));
-    s.migrate(n, 1);
-    try {
-      s.runOne(s.caps.get(0), n);
-      outer.markNormal();
-    } finally {
-      outer.close();
-      unbindQuietly(s, 0);
-    }
-    check("nested fault DONE", n.state == FiberState.DONE, "state=" + n.state);
-    check("nested fault recorded",
-        countPrefix(traceSnapshot(s), "fault " + n.id) == 1,
-        String.valueOf(traceSnapshot(s)));
-    check("queued request settled", n.capId == 1, "capId=" + n.capId);
-    Fiber h = s.newFiber(0);
-    h.next = new DoneBody().self;
-    check("sibling dispatches", s.stepCapability(0), "stuck after fault");
-    unbindQuietly(s, 0);
-    check("sibling DONE", h.state == FiberState.DONE, "state=" + h.state);
-    // Escaping Error with two pending queues on different capabilities.
     Scheduler t = new Scheduler(2);
     Fiber e = t.newFiber(0);
-    e.next = new ErrorBody().self;
+    e.next = new MigratingErrorBody(t).self;
     Fiber u = t.newFiber(1);
     u.next = new DoneBody().self;
     OwnerActivity act1 = OwnerActivity.begin(t, t.caps.get(1));
-    t.migrate(u, 0);
-    OwnerActivity act0 = OwnerActivity.begin(t, t.caps.get(0));
-    t.migrate(e, 1);
-    Throwable escaped = null;
     try {
-      t.runOne(t.caps.get(0), e);
-      act0.markNormal();
-    } catch (Error thrown) {
-      escaped = thrown;
-    } finally {
-      act0.close();
-    }
-    check("error escapes", escaped == SENTINEL, String.valueOf(escaped));
-    check("failed fiber not moved", e.capId == 0, "capId=" + e.capId);
-    check("failed fiber not DONE", e.state != FiberState.DONE, "state=" + e.state);
-    check("failed queue dropped, sibling pending",
-        u.capId == 1, "capId=" + u.capId);
-    try {
+      t.migrate(u, 0);
+      check("unrelated request pending before step", u.capId == 1, "capId=" + u.capId);
+      Throwable escaped = null;
+      try {
+        t.stepCapability(0);
+      } catch (Error thrown) {
+        escaped = thrown;
+      } finally {
+        unbindQuietly(t, 0);
+      }
+      check("error escapes", escaped == SENTINEL, String.valueOf(escaped));
+      check("failed fiber not moved", e.capId == 0, "capId=" + e.capId);
+      check("failed fiber not DONE", e.state != FiberState.DONE, "state=" + e.state);
+      check("failed fiber off both runqueues",
+          runqOccurrences(t, 0, e) == 0 && runqOccurrences(t, 1, e) == 0, "requeued");
+      check("unrelated request still pending", u.capId == 1, "capId=" + u.capId);
+      List<String> failed = traceSnapshot(t);
+      check("both requests accepted",
+          countPrefix(failed, "migrate-defer " + e.id + " cap=1") == 1
+              && countPrefix(failed, "migrate-defer " + u.id + " cap=0") == 1,
+          String.valueOf(failed));
+      check("no invented fault or ack",
+          countPrefix(failed, "fault ") == 0 && countPrefix(failed, "throwto-ack ") == 0,
+          String.valueOf(failed));
+      check("error exit unrecorded", t.exitStatus() == Abi.EXIT_OK,
+          "exit=" + t.exitStatus());
       act1.markNormal();
     } finally {
       act1.close();
-      unbindQuietly(t, 1);
     }
     check("unrelated settles later", u.capId == 0, "capId=" + u.capId);
+    // Selective abort, verified AFTER the unrelated settle: the failed fiber
+    // must STILL own cap0 with no committed migrate of its own and exactly
+    // one recorded abort. A pre-settle owner check alone would let an
+    // abort-no-op implementation pass (its queue would settle here instead).
+    List<String> end = traceSnapshot(t);
+    check("failed fiber STILL original owner", e.capId == 0, "capId=" + e.capId);
+    check("no committed migrate for failed fiber",
+        indexOf(end, "migrate " + e.id + " cap=") < 0, String.valueOf(end));
+    check("exact abort recorded",
+        countPrefix(end, "migrate-abort " + e.id) == 1, String.valueOf(end));
+    check("failed fiber still not DONE", e.state != FiberState.DONE, "state=" + e.state);
+    check("failed fiber still off both runqueues",
+        runqOccurrences(t, 0, e) == 0 && runqOccurrences(t, 1, e) == 0, "requeued");
+    check("unrelated request committed once",
+        countPrefix(end, "migrate " + u.id + " cap=0") == 1
+            && runqOccurrences(t, 0, u) == 1 && runqOccurrences(t, 1, u) == 0,
+        String.valueOf(end));
     System.out.println("ok migration-ownership pending-queues");
   }
 
@@ -1136,9 +1072,140 @@ public final class MigrationOwnershipCheck {
     System.out.println("ok migration-ownership close-discipline");
   }
 
+  /**
+   * (g2) TRUE nested failure with a real pending migration: the body runs
+   * through an actual step, requests its migration, then opens a nested
+   * owner activity and throws; the nested scope closes UNMARKED in its
+   * finally while the throwable escapes into runOne's existing
+   * DONE/fault/ack catch. The normal outer step then completes and settles
+   * the request — no sticky abort may poison it.
+   */
+  private static final class NestedThrowBody extends Code {
+    final Scheduler sched;
+    final int dest;
+    final Info self;
+
+    NestedThrowBody(Scheduler sched, int dest) {
+      this.sched = sched;
+      this.dest = dest;
+      this.self = Info.thunk(this, 0, "nested-throw");
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      // Deferred: the owner step is active.
+      sched.migrate(f, dest);
+      OwnerActivity nested = sched.beginOwnerActivity(sched.caps.get(f.capId));
+      try {
+        throw new RuntimeException("nested failure");
+      } finally {
+        // Abnormal nested close: depth only, never settlement.
+        nested.close();
+      }
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static void nestedFailureSettles() {
+    Scheduler s = new Scheduler(2);
+    Fiber n = s.newFiber(0);
+    n.next = new NestedThrowBody(s, 1).self;
+    s.bindCarrier(0);
+    try {
+      check("step dispatches", s.stepCapability(0), "idle");
+    } finally {
+      unbindQuietly(s, 0);
+    }
+    check("nested fault DONE", n.state == FiberState.DONE, "state=" + n.state);
+    check("nested fault recorded",
+        countPrefix(traceSnapshot(s), "fault " + n.id) == 1,
+        String.valueOf(traceSnapshot(s)));
+    check("pending request settled", n.capId == 1, "capId=" + n.capId);
+    check("nested fault exit", s.exitStatus() == Abi.EXIT_FAULT, "exit=" + s.exitStatus());
+    check("DONE off all runqueues",
+        runqOccurrences(s, 0, n) == 0 && runqOccurrences(s, 1, n) == 0, "requeued");
+    List<String> settled = traceSnapshot(s);
+    check("pending request committed once",
+        countPrefix(settled, "migrate-defer " + n.id + " cap=1") == 1
+            && countPrefix(settled, "migrate " + n.id + " cap=1") == 1
+            && countPrefix(settled, "migrate-abort " + n.id) == 0,
+        String.valueOf(settled));
+    Fiber h = s.newFiber(0);
+    DoneBody healthy = new DoneBody();
+    h.next = healthy.self;
+    try {
+      check("sibling dispatches", s.stepCapability(0), "sticky abort");
+    } finally {
+      unbindQuietly(s, 0);
+    }
+    check("sibling DONE", h.state == FiberState.DONE, "state=" + h.state);
+    check("sibling ran once", healthy.executions.get() == 1, "n=" + healthy.executions.get());
+    System.out.println("ok migration-ownership nested-failure");
+  }
+
+  /** Ordinary MessageThrowTo constructor refusals must precede registration. */
+  private static void invalidThrowToNoLeak() {
+    for (boolean nullSender : new boolean[] {true, false}) {
+      Scheduler s = new Scheduler(1);
+      Fiber sender = s.newFiber(0);
+      Fiber target = s.newFiber(0);
+      sender.next = ContinueResume.frame();
+      target.next = ContinueResume.frame();
+      s.bindCarrier(0);
+      try {
+        Capability c = s.caps.get(0);
+        List<String> before = traceSnapshot(s);
+        List<String> asyncBefore = c.async.events();
+        NullPointerException refusal = null;
+        try {
+          s.throwTo(nullSender ? null : sender, target,
+              nullSender ? new HsException(HsException.USER, "invalid-throwto") : null);
+        } catch (NullPointerException expected) {
+          refusal = expected;
+        }
+        check("invalid throwTo refused", refusal != null, "nullSender=" + nullSender);
+        check("constructor refusal preserved",
+            (nullSender ? "sender" : "exception").equals(refusal.getMessage()),
+            String.valueOf(refusal));
+        synchronized (RtsLock.LOCK) {
+          check("invalid throwTo registration clear",
+              c.ownerActivityDepth == 0 && c.ownerActivityThread == null, "leaked");
+          check("invalid throwTo inbox empty", c.inbox.isEmpty(), String.valueOf(c.inbox));
+          check("invalid throwTo carrier intact", c.carrier == Thread.currentThread(), "carrier");
+          check("invalid throwTo fibers still live",
+              sender.state == FiberState.RUNNING && target.state == FiberState.RUNNING,
+              "states=" + sender.state + "/" + target.state);
+          check("invalid throwTo runqueue unchanged",
+              c.runq.size() == 2 && c.runq.getFirst() == sender && c.runq.getLast() == target,
+              String.valueOf(c.runq));
+        }
+        check("invalid throwTo trace unchanged", traceSnapshot(s).equals(before),
+            String.valueOf(traceSnapshot(s)));
+        check("invalid throwTo async events unchanged", c.async.events().equals(asyncBefore),
+            String.valueOf(c.async.events()));
+        check("invalid throwTo no pending or raised exception",
+            !sender.hasPendingAsync() && !target.hasPendingAsync()
+                && sender.deferredAsync == null && target.deferredAsync == null
+                && sender.raised == null && target.raised == null,
+            "async state changed");
+        check("invalid throwTo neither fiber parked",
+            sender.blockedOn == null && target.blockedOn == null
+                && sender.waitToken == null && target.waitToken == null,
+            "parked");
+      } finally {
+        unbindQuietly(s, 0);
+      }
+    }
+    System.out.println("ok migration-ownership invalid-throwto");
+  }
+
   public static void main(String[] args) throws Exception {
     MigrationExecutingRepro.checkExecutingMigration();
-    executingMigrate();
+    nestedFailureSettles();
     dequeuedMigrate();
     cancelCallbackMigrate();
     pollApplyInterleave();
@@ -1148,6 +1215,7 @@ public final class MigrationOwnershipCheck {
     controls();
     pendingQueueControls();
     closeDiscipline();
+    invalidThrowToNoLeak();
     escapingError();
     System.out.println("ok migration-ownership-check");
   }

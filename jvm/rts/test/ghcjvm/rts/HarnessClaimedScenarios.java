@@ -196,23 +196,23 @@ public final class HarnessClaimedScenarios {
       // its repark use — no unowned dequeue gap.
       OwnerActivity o2Act = s.scheduler.beginOwnerActivity(s.scheduler.caps.get(0));
       boolean took;
+      boolean reparkOk = false;
       try {
         // takeNext under owner step
         Fiber taken = s.scheduler.takeNext(s.scheduler.caps.get(0));
         took = taken == f;
-      // repark
-      boolean reparkOk = false;
-      if (ready && took) {
-        f.next = parkOnce(b, parks, "o2-blocked-2", 101L);
-        try {
-          int st2 = Dispatcher.run(f);
-          reparkOk = st2 == Abi.BLOCK && parks.get() == 2;
-          s.notePark(f, "o2-blocked-2");
-        } catch (IllegalStateException e) {
-          reparkOk = false;
+        // repark
+        if (ready && took) {
+          f.next = parkOnce(b, parks, "o2-blocked-2", 101L);
+          try {
+            int st2 = Dispatcher.run(f);
+            reparkOk = st2 == Abi.BLOCK && parks.get() == 2;
+            s.notePark(f, "o2-blocked-2");
+          } catch (IllegalStateException e) {
+            reparkOk = false;
+          }
         }
-      }
-      o2Act.markNormal();
+        o2Act.markNormal();
       } finally {
         o2Act.close();
       }
