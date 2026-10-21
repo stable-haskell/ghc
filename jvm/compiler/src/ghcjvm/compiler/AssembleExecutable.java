@@ -6,8 +6,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -136,24 +138,32 @@ public final class AssembleExecutable {
    * copying the program jar's other metadata entries (which would
    * collide at assembly). The whitelisted evidence entries pass
    * the same unsafe-entry and stage-escape checks as every other
-   * entry.
+   * entry. Repeated non-directory names are refused before filtering,
+   * including metadata that would not otherwise be copied.
    */
   private static void extractProgram(Path program, Path stage) throws IOException {
+    Set<String> seen = new HashSet<>();
     try (JarFile jar = new JarFile(program.toFile())) {
       var entries = jar.entries();
       while (entries.hasMoreElements()) {
         JarEntry e = entries.nextElement();
         String name = e.getName();
-        if (e.isDirectory()
-            || (name.startsWith("META-INF/")
-                && !name.equals(WorkerBridge.RECEIPT_PATH)
-                && !name.equals(WorkerBridge.JSTG_PATH)
-                && !name.equals(PlanBridge.PLAN_PATH)
-                && !name.equals(PlanBridge.PLAN_RECEIPT_PATH)
-                && !name.equals(PlanCollectionBridge.PLAN_PATH)
-                && !name.equals(PlanCollectionBridge.RECEIPT_PATH)
-                && !name.equals(FrameBridge.FRAME_PATH)
-                && !name.equals(FrameBridge.FRAME_RECEIPT_PATH))) {
+        if (e.isDirectory()) {
+          continue;
+        }
+        // Refuse ambiguous input even when this entry would be filtered out.
+        if (!seen.add(name)) {
+          throw new IOException("program jar has duplicate entry " + name);
+        }
+        if (name.startsWith("META-INF/")
+            && !name.equals(WorkerBridge.RECEIPT_PATH)
+            && !name.equals(WorkerBridge.JSTG_PATH)
+            && !name.equals(PlanBridge.PLAN_PATH)
+            && !name.equals(PlanBridge.PLAN_RECEIPT_PATH)
+            && !name.equals(PlanCollectionBridge.PLAN_PATH)
+            && !name.equals(PlanCollectionBridge.RECEIPT_PATH)
+            && !name.equals(FrameBridge.FRAME_PATH)
+            && !name.equals(FrameBridge.FRAME_RECEIPT_PATH)) {
           continue;
         }
         if (name.contains("..") || name.startsWith("/")) {

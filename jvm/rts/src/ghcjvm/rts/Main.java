@@ -1029,6 +1029,9 @@ public final class Main {
       while (entries.hasMoreElements()) {
         JarEntry e = entries.nextElement();
         if (!e.isDirectory()) {
+          if (files.containsKey(e.getName())) {
+            throw new IOException("program jar has duplicate entry " + e.getName());
+          }
           try (var in = jf.getInputStream(e)) {
             files.put(e.getName(), in.readAllBytes());
           }
