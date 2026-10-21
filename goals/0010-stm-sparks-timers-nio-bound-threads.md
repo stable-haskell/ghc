@@ -233,3 +233,35 @@ D-037 (STM lock recursion — source-superseded-only: iterative
 lockAll/unlockAll observed, pointer `90c80b1b` untied, evidence
 owed). Notes only: D-028, D-031 (owned by 0023). No product
 change; no new acceptance requirements.
+
+## Current defect remediation scope (2026-10-21, source only)
+
+The [single defect ledger](../DEFECTS.md) carries per-ID bindings and
+limitations. D-001 has a current structural fix and an existing NIO race
+check; fresh execution remains pending. D-003 is currently demonstrated
+only in the Java helper path, not compiled catchRetry#. D-037 now has
+identified actual-StmTxn 20,000-TVar regressions introduced with iterative
+locking in `2c31f3292`; no aggregate historical result is promoted.
+
+D-002's first bounded implementation repairs only the outer ATOMICALLY
+boundary during asynchronous unwind. Pinned matching GHC
+`rts/RaiseAsync.c:1001-1042` requires replacing the aborted transaction's
+residual stack with a fresh `atomically(saved action)` call when an UPDATE
+can later resume it. The internal capture-free restart frame carries only
+one explicit action reference; it invokes existing `AtomicallyFrame.push`
+and `Stm.enterNullaryAction` under the resumer's current parent context.
+Reserve failure precedes transaction mutation. Previously published inner
+AP_STACKs, outer continuation/mask frames and thunk sharing remain intact.
+No old transaction or watch state is serialized into the seed.
+
+Source candidate `43c7ce61b08f8f87c239589dd73023f3f2810caa` changes
+only AsyncUnwind and the new internal AtomicallyRestartFrame. Independent
+regression `b011d994` followed by `1719396ce451dd08f4189265cf888f83079bc635`
+uses real Thunk/UPDATE/AtomicallyFrame/Dispatcher paths and checks abort
+isolation, fresh transaction identity, prefix/suffix preservation and sharing.
+Complete product/regression source review is independently SOURCE CLEAR.
+All compilation, parent RED, corrected GREEN and native/JVM execution are
+UNRUN. Inner-UPDATE, mask, underflow and reserve-failure controls remain
+uncovered. CatchRetry child-read retention and child-boundary-straddling
+updates remain unresolved; no full D-002 or Goal 0010 completion is claimed.
+No architecture/profile/public RTS ABI or acceptance criterion changes.

@@ -228,3 +228,29 @@ literal pointer and no intermediate dereference, it compares two
 in-span controls. It is not registered and has not been compiled or
 run; native O0/O1 and JVM comparisons remain UNRUN. D-011 stays OPEN.
 No acceptance criterion, ADR, oracle, or manifest is changed.
+
+### D-008 source repair and qualification queue (2026-10-21)
+
+The [single defect ledger](../DEFECTS.md) records the supported-input
+alignment mismatch and its exact source bindings. Pinned GHC requires
+power-of-two alignment and supplies at least word alignment. Candidate
+`cf897f4a389924989723352a2fa592f7e7d91309` retains effective alignment in
+shared Pin metadata and aligns the lazy native envelope and its exact
+logical view. Same-Pin replacement preserves it; fresh resize keeps the
+existing minimum alignment because GHC permits a fresh unpinned result.
+Allocation charges, storage gates, owner lifetime and public APIs stay intact.
+Impossible padding is checked before direct allocation, without changing
+successful lazy-constructor charging. Invalid non-power-of-two refusal is
+selected target safety, not a native oracle requirement.
+
+Independent repository regressions `2f04a94c` then
+`616f5ddcc7c78e637b4a7d4d31a276d2ad047014` observe actual native addresses
+through Java and compiled Haskell source using both contents primops,
+remAddr#, 8/64/4096 alignment and lifetime touches. Java also covers aliases,
+exact view replacement, bounds and oversized valid-alignment refusal.
+Product delta has independent SOURCE CLEAR review; Root read all four
+fixture files and the boundary delta, parsed TEST.toml and checked diffs.
+Compilation and all Java/native O0/O1/JVM execution remain UNRUN. Allocator
+coincidence prevents a guaranteed old-code address failure. Shared Make
+wiring and batch integration remain Muse-owned; no runtime qualification,
+new implemented-name count, acceptance change or D-008 closure is claimed.
