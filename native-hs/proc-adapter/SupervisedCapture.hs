@@ -120,7 +120,7 @@ module SupervisedCapture
   , runCapturedTimed
   ) where
 
-import BootPhaseTiming (withBootGap, withSupervisedReap, withSupervisedWait)
+import BootPhaseTiming (withBootGap, withSupervisedWait, withUntimedFallback)
 import Capture
   ( CaptureFailure (..)
   , CaptureState
@@ -801,13 +801,25 @@ runCapturedWithTimed timing mCwd req caps = do
                 mask_ $
                   catch
                     ( do
-                        _ <- try (cancelAndReap pid reaped) :: IO (Either SomeException ProcOutcome)
+                        result <- try (cancelAndReap pid reaped) :: IO (Either SomeException ProcOutcome)
                         closeCtlW
                         (startedOut, startedErr) <- readIORef marks
                         unless startedOut (ignoreIO (closeFd outR))
                         unless startedErr (ignoreIO (closeFd errR))
+                        -- The reap core already ran (timed, or via its
+                        -- untimed fallback) before any exception below:
+                        -- the fd closes still run first, then a genuine
+                        -- kill keeps propagating instead of being
+                        -- swallowed into a refusal-shaped silence.
+                        case result of
+                          Left err -> case fromAsync err of
+                            Just async -> throwIO async
+                            Nothing -> return ()
+                          Right _ -> return ()
                     )
-                    (\(_ :: SomeException) -> return ())
+                    (\err -> case fromAsync err of
+                      Just async -> throwIO async
+                      Nothing -> return ())
               supervised :: IO CapturedOutcome
               supervised =
                 ( do
@@ -880,21 +892,37 @@ runCapturedWithTimed timing mCwd req caps = do
     -- immediately: the number may already identify an unrelated
     -- process, and burning grace budgets on it would only delay
     -- the verdict.
+    --
+    -- The timed attempt carries an untimed mandatory fallback: a
+    -- timing/diagnostic fault at the reap BEGIN/END (including an
+    -- async fault surfacing from the sink, which 'withPhase' would
+    -- otherwise propagate without running the owned body) reruns the
+    -- same untimed core masked, then the original exception is
+    -- rethrown. Genuine cancellation still kills the caller, but
+    -- never before the owned child is cancelled and reaped.
     cancelAndReap :: ProcessID -> IORef Bool -> IO ProcOutcome
     cancelAndReap pid reaped =
-      withSupervisedReap timing BootJavaSupervisorReap (do
-        done <- mask_ (readIORef reaped)
-        if done
-          then
-            return
-              (ProcRefused "supervised-capture cancel skipped: supervisor already reaped; numeric pid may be reused")
-          else do
-            termRes <- mask_ $ do
-              res <- try (signalProcess sigTERM pid) :: IO (Either SomeException ())
-              case res of
-                Right () -> return (Right ())
-                Left err -> return (Left ("signal send failed: " ++ show err))
-            graceLoop pid reaped termRes cancelGraceSlices)
+      withUntimedFallback timing BootJavaSupervisorReap
+        (cancelAndReapCore pid reaped)
+        (cancelAndReapCore pid reaped)
+
+    -- | UNTIMED mandatory cancel/reap core: the only body that may own
+    -- the child. Never wrapped in timing itself; both the timed
+    -- attempt and the fallback run exactly this code.
+    cancelAndReapCore :: ProcessID -> IORef Bool -> IO ProcOutcome
+    cancelAndReapCore pid reaped = do
+      done <- mask_ (readIORef reaped)
+      if done
+        then
+          return
+            (ProcRefused "supervised-capture cancel skipped: supervisor already reaped; numeric pid may be reused")
+        else do
+          termRes <- mask_ $ do
+            res <- try (signalProcess sigTERM pid) :: IO (Either SomeException ())
+            case res of
+              Right () -> return (Right ())
+              Left err -> return (Left ("signal send failed: " ++ show err))
+          graceLoop pid reaped termRes cancelGraceSlices
 
     graceLoop :: ProcessID -> IORef Bool -> Either String () -> Int -> IO ProcOutcome
     graceLoop pid reaped termRes n = do

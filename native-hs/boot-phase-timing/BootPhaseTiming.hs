@@ -23,8 +23,10 @@ module BootPhaseTiming
   , withSupervisedWait
   , withSupervisedReap
   , withBootCleanup
+  , withUntimedFallback
   ) where
 
+import Control.Exception (SomeException, catch, mask_, throwIO)
 import PipelineTiming (Phase, Timing, withPhase)
 
 -- | General untimed-gap timer: observation only, identity under
@@ -60,3 +62,20 @@ withSupervisedReap = withPhase
 -- underlying actions, never converted into verdicts here.
 withBootCleanup :: Timing -> Phase -> IO a -> IO a
 withBootCleanup = withPhase
+
+-- | Timed attempt with an untimed mandatory fallback. The attempt runs
+-- under 'withPhase'; when it throws, the fallback reruns the owned
+-- core with no timing at all (masked), then the ORIGINAL exception is
+-- rethrown verbatim. The fallback path covers exactly the two faults
+-- 'withPhase' cannot clean up itself: a timing/diagnostic fault at a
+-- BEGIN/END (including an async fault surfacing from the sink, which
+-- propagates without running the owned body) and a genuine async
+-- delivery into the timed body. Success, product values, refusals,
+-- and 'noTiming' identity are unchanged: the fallback runs only on
+-- the exception path, and the original result or exception is
+-- preserved either way.
+withUntimedFallback :: Timing -> Phase -> IO a -> IO a -> IO a
+withUntimedFallback timing phase attempted fallback =
+  withPhase timing phase attempted `catch` \err -> do
+    _ <- mask_ fallback
+    throwIO (err :: SomeException)

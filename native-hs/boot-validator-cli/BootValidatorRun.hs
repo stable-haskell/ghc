@@ -66,7 +66,7 @@ import BootValidatorLaunch (LaunchSpec (..), buildLaunchArgv, buildVersionArgv, 
 import BootValidatorPolicyFile (withValidatorPolicyFile)
 import BootValidatorSandbox (wrapValidatorArgv)
 import BootValidatorSnapshot (SnapshotRefusal (..), cleanupSnapshots, lockStageForChild, restoreStageWritable, snapshotDocumentsTimed)
-import BootPhaseTiming (withBootCleanup)
+import BootPhaseTiming (withBootCleanup, withUntimedFallback)
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally, mask, onException)
 import Data.Char (chr, isControl, ord)
@@ -176,6 +176,13 @@ runBootValidationTimed timing input =
       | otherwise -> mask $ \restore -> do
           slot <- newIORef Nothing
           let releaseSlot = readIORef slot >>= mapM_ (cleanupSnapshots . map stagedSnap)
+          -- Mandatory cleanup core (UNTIMED): restore owner-write on the
+          -- stage, then remove the staged snapshots. Best-effort and
+          -- idempotent; the 'finally' below runs this same core as its
+          -- masked fallback on the exception path.
+          let cleanupStage staged = do
+                _ <- restoreStageWritable (riStageDir input)
+                cleanupSnapshots (map stagedSnap staged)
           -- Inner mask: snapshot creation itself runs restored
           -- (interruptible, keeps its own discard discipline); recording
           -- a Right result into the cleanup slot stays masked, so no
@@ -196,9 +203,11 @@ runBootValidationTimed timing input =
                       case locked of
                         Left (SnapshotRefusal reason) -> return (Left (RunSnapshot reason))
                         Right () -> restore (runSnapped timing input snaps))
-                    `finally` withBootCleanup timing BootJavaCleanup (do
-                      _ <- restoreStageWritable (riStageDir input)
-                      cleanupSnapshots (map stagedSnap snaps)))
+                    -- Timed attempt with the same core as untimed
+                    -- masked fallback: an async fault at this BEGIN/END
+                    -- still restores the stage and removes the snapshots
+                    -- before the original exception propagates.
+                    `finally` withUntimedFallback timing BootJavaCleanup (cleanupStage snaps) (cleanupStage snaps))
             `onException` releaseSlot
 
 stagedSnap :: StagedDoc -> FilePath
