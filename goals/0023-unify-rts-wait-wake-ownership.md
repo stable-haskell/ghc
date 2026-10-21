@@ -275,6 +275,21 @@ Blocked by: host swap HOLD (no admission/execution) and, for
 D-028 production work, the v112 identity/cancel/HRP contract.
 No acceptance or status-registry changes.
 
+### D-015 partial scope (2026-10-21, source-only, UNRUN)
+
+Bounded atomic-publication correction only: `Scheduler.postToOwner`
+owner-cap resolution, cap validation, lookup, inbox append, and
+trace in the SAME `RtsLock.LOCK` section, plus new
+`PostToOwnerMigrationCheck` (one isolated test writer, new test file
+only; gate try/finally cleanup correction included) and the
+`rts-post-owner-migration-check` prebuilt-artifact run leaf.
+Checked runtime candidate `6ade1fab9` (tree `c681609d`); review
+cleanup condition met for the test delta. No migrate protocol,
+active-owner bookkeeping, pending destination, volatile-only fix,
+or old-R6 workaround in this slice. D-015 stays open; no migration
+qualification claimed. No goal, criteria, ADR, oracle, or manifest
+change.
+
 ### D-028 cancellation boundary (decision, bounded source contract only)
 
 Cancel and claim are two sides of the same group state machine,
