@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -10,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 import java.util.zip.CRC32;
 
@@ -18,8 +20,8 @@ import java.util.zip.CRC32;
  * the additive frame's two exact resources ({@link FrameBridge#FRAME_PATH}
  * and {@link FrameBridge#FRAME_RECEIPT_PATH}) are admitted to the stage
  * byte-identical, unrelated {@code META-INF/} entries stay out, unsafe
- * entries are still refused, and duplicate entries cannot silently corrupt
- * staged bytes.
+ * entries are still refused, and repeated non-directory names are refused
+ * before staging the second entry, including filtered metadata.
  *
  * <p>Drives the REAL extraction path (private
  * {@code AssembleExecutable.extractProgram} via reflection):
@@ -100,9 +102,8 @@ final class AssembleFrameEvidenceCheck {
       }
       check("unsafe-entries-refused", dotdotRefused && slashRefused);
 
-      // (4): duplicate entries do not silently corrupt: extraction either
-      // throws or stages one of the two payloads intact -- never a mix.
-      // This observes existing behavior; it does not weaken it.
+      // (4): keep the original truthful duplicate fixture, now requiring
+      // refusal rather than accepting either intact payload.
       byte[] first = "frame-first".getBytes(StandardCharsets.UTF_8);
       byte[] second = "frame-second".getBytes(StandardCharsets.UTF_8);
       Path dup = work.resolve("dup.jar");
@@ -122,22 +123,97 @@ final class AssembleFrameEvidenceCheck {
           new byte[][] {classBytes, first, second, receiptBytes});
       Path dupStage = work.resolve("stage-dup");
       Files.createDirectories(dupStage);
-      boolean dupThrew = false;
-      byte[] dupStaged = null;
-      try {
-        extract(dup, dupStage);
-      } catch (IOException expected) {
-        dupThrew = true;
+      requireDuplicateRefusal(dup, dupStage, FrameBridge.FRAME_PATH);
+
+      String[] duplicateNames = {
+        "com/example/Foo.class", "com/example/Foo.link.json", EntryRecord.ENTRY_PATH,
+        FrameBridge.FRAME_RECEIPT_PATH, "META-INF/NOTES.txt"
+      };
+      for (int i = 0; i < duplicateNames.length; i++) {
+        for (boolean equal : new boolean[] {false, true}) {
+          Path input = work.resolve("duplicate-" + i + "-" + equal + ".jar");
+          writeRawZip(input, new String[] {duplicateNames[i], duplicateNames[i]},
+              new byte[][] {first, equal ? first : second});
+          Path duplicateStage = Files.createDirectory(
+              work.resolve("duplicate-stage-" + i + "-" + equal));
+          requireDuplicateRefusal(input, duplicateStage, duplicateNames[i]);
+        }
       }
-      if (!dupThrew) {
-        dupStaged = Files.readAllBytes(dupStage.resolve(FrameBridge.FRAME_PATH));
-      }
-      check("duplicate-no-silent-corrupt",
-          dupThrew || Arrays.equals(dupStaged, first) || Arrays.equals(dupStaged, second));
+
+      // Repeated directories stay ignored and unique payloads stay intact.
+      // Use filtered metadata for case-neighbor acceptance: on a case-folding
+      // host filesystem, case-neighbor extracted paths would alias. This
+      // duplicate-name slice does not change that separate path policy.
+      Path unique = work.resolve("unique.jar");
+      writeRawZip(unique,
+          new String[] {"com/", "com/", "com/Foo.class", "com/Other.class",
+            "META-INF/NOTES.txt", "META-INF/notes.txt"},
+          new byte[][] {new byte[0], new byte[0], first, second, decoyBytes, decoyBytes});
+      Path uniqueStage = Files.createDirectory(work.resolve("unique-stage"));
+      extract(unique, uniqueStage);
+      check("unique-payloads", Arrays.equals(
+          Files.readAllBytes(uniqueStage.resolve("com/Foo.class")), first)
+          && Arrays.equals(Files.readAllBytes(uniqueStage.resolve("com/Other.class")), second));
+      check("unique-filtered-meta-stays-out",
+          !Files.exists(uniqueStage.resolve("META-INF/NOTES.txt"))
+          && !Files.exists(uniqueStage.resolve("META-INF/notes.txt")));
+
+      assemblyFailurePreservesOutput(work, first, second);
 
       System.out.println("AssembleFrameEvidenceCheck: " + checks + " checks passed");
     } finally {
       deleteTree(work);
+    }
+  }
+
+  private static void requireDuplicateRefusal(Path jar, Path stage, String name)
+      throws Exception {
+    try (JarFile input = new JarFile(jar.toFile())) {
+      long count = input.stream().filter(e -> !e.isDirectory() && e.getName().equals(name)).count();
+      check("truthful-duplicate-fixture:" + name, count == 2);
+    }
+    try {
+      extract(jar, stage);
+      throw new AssertionError("duplicate accepted: " + name);
+    } catch (IOException expected) {
+      check("duplicate-exact-refusal:" + name,
+          ("program jar has duplicate entry " + name).equals(expected.getMessage()));
+    }
+  }
+
+  private static void assemblyFailurePreservesOutput(Path work, byte[] first, byte[] second)
+      throws Exception {
+    Path program = work.resolve("assembly-duplicate.jar");
+    String name = "com/example/Foo.class";
+    writeRawZip(program, new String[] {EntryRecord.ENTRY_PATH, name, name},
+        new byte[][] {EntryRecord.forMain("Main", true).toJson().getBytes(StandardCharsets.UTF_8),
+          first, second});
+    Path rts = Files.createDirectory(work.resolve("unused-rts"));
+    Path out = work.resolve("output.jar");
+    for (boolean previous : new boolean[] {false, true}) {
+      if (previous) {
+        Files.write(out, first); // Existing-artifact sentinel; no fake compiled-program claim.
+      }
+      ByteArrayOutputStream errors = new ByteArrayOutputStream();
+      PrintStream oldErr = System.err;
+      int status;
+      try (PrintStream captured = new PrintStream(errors, true, StandardCharsets.UTF_8)) {
+        System.setErr(captured);
+        status = AssembleExecutable.run(new String[] {"--program", program.toString(),
+            "--rts", rts.toString(), "--out", out.toString()});
+      } finally {
+        System.setErr(oldErr);
+      }
+      check("assembly-duplicate-status", status == 1);
+      check("assembly-duplicate-reason", errors.toString(StandardCharsets.UTF_8).equals(
+          "ghcjvm-assemble: program extract failed: program jar has duplicate entry "
+          + name + System.lineSeparator()));
+      check("assembly-output-preserved", previous
+          ? Arrays.equals(Files.readAllBytes(out), first) : !Files.exists(out));
+      try (var children = Files.list(work)) {
+        check("assembly-stage-cleaned",
+            children.noneMatch(p -> p.getFileName().toString().startsWith("ghcjvm-assemble")));
+      }
     }
   }
 
@@ -172,8 +248,8 @@ final class AssembleFrameEvidenceCheck {
   /**
    * Test-only raw ZIP writer (STORED, no compression) that permits the same
    * entry name twice: hand-rolled local headers plus one central-directory
-   * record per payload. Existing behavior is preserved -- the duplicate check
-   * below still accepts either a refusal or exactly one intact payload.
+   * record per payload. Fixture construction must not reject the duplicate
+   * before the real ingress runs; requireDuplicateRefusal checks enumeration.
    */
   private static void writeRawZip(Path jar, String[] names, byte[][] payloads)
       throws IOException {
