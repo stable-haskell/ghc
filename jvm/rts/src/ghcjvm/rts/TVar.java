@@ -246,13 +246,13 @@ public final class TVar {
       }
       // D-028 race: claim AND settle canonical AWAKE under ONE RtsLock
       // section (RtsLock->edge order preserved: tryAwake takes only the
-      // edge lock, exactly as every existing RtsLock-held caller does).
-      // A cancel landing before finds CANCELLED and loses below; a cancel
-      // landing after meets an AWAKE canonical edge its tryCancel cannot
-      // touch. No gap remains where cancel can poison a claimed edge.
-      // Retry-edge settlers audited at this tree all hold RtsLock; a
-      // foreign settler would turn a win into a silent loss (no post, no
-      // contradiction) — strictly safer than a contradictory post.
+      // edge lock, matching the RtsLock-held settle paths). Cancel wins
+      // by pre-cancelling the group (CANCELLED) and the collector loses
+      // below; a cancel landing after meets an AWAKE canonical edge its
+      // tryCancel cannot touch. The matching cancel side (group
+      // pre-cancel before edge cleanup, same section shape) closes the
+      // mirror window. Residual: deterministic single-threaded lock-in
+      // only; runtime concurrency is UNRUN, not asserted.
       boolean won;
       synchronized (RtsLock.LOCK) {
         won = group.tryClaimWake() && group.canonical().tryAwake();

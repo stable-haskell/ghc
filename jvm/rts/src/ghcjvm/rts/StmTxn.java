@@ -537,21 +537,22 @@ public final class StmTxn {
    * {@code applyWake} work (Addition B.2 / O2R-8).
    */
   public static void clearWatchesOnWake(Fiber fiber) {
-    if (fiber.stmWatchTokens == null || fiber.stmWatchTokens.isEmpty()) {
-      return;
-    }
-    // D-028 cancel boundary: watchlist snapshot + clear, group
-    // pre-cancel, and edge cleanup run in ONE RtsLock section
-    // (cancelWatch/group/edge calls nest reentrantly; edge locks stay
-    // leaf-level, preserving RtsLock->edge order). Group pre-cancel
-    // comes BEFORE any grouped edge settlement: a concurrent claim
-    // then finds CANCELLED and loses, while a WAKE_CLAIMED group keeps
-    // its AWAKE canonical edge (its tryCancel fails; queue removal is
-    // harmless). No TVar commitLock is acquired here and nothing is
-    // posted in this section. The old per-watch cancelWatch-first
-    // order left a group-OPEN + canonical-CANCELLED window; that order
-    // was wrong and is replaced, not excused.
+    // D-028 cancel boundary: the null/empty guard, watchlist snapshot
+    // + clear, group pre-cancel, and edge cleanup ALL run in ONE
+    // RtsLock section (cancelWatch/group/edge calls nest reentrantly;
+    // edge locks stay leaf-level, preserving RtsLock->edge order), so
+    // no check-then-act gap remains between the guard and the snapshot.
+    // Group pre-cancel comes BEFORE any grouped edge settlement: a
+    // concurrent claim then finds CANCELLED and loses, while a
+    // WAKE_CLAIMED group keeps its AWAKE canonical edge (its tryCancel
+    // fails; queue removal is harmless). No TVar commitLock is acquired
+    // here and nothing is posted in this section. The old per-watch
+    // cancelWatch-first order left a group-OPEN + canonical-CANCELLED
+    // window; that order was wrong and is replaced, not excused.
     synchronized (RtsLock.LOCK) {
+      if (fiber.stmWatchTokens == null || fiber.stmWatchTokens.isEmpty()) {
+        return;
+      }
       List<StmWatch> copy = new ArrayList<>(fiber.stmWatchTokens);
       fiber.stmWatchTokens.clear();
       for (StmWatch w : copy) {

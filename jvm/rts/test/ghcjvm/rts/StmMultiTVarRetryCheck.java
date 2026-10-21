@@ -291,9 +291,14 @@ public final class StmMultiTVarRetryCheck {
   }
 
   /**
-   * Cancel-first: park, cancel (group pre-cancel + edge cleanup), then
-   * drain and collect. The CANCELLED group must claim nothing: no
-   * pending wake, canonical CANCELLED, no wake posted.
+   * Cancel-before-collect: park on [a, b] (canonical is a's edge),
+   * drain the NON-CANONICAL sibling b into deferred WITHOUT
+   * collecting, then cancel (removes queued canonical a and
+   * pre-cancels the group), then collect the deferred b-node. The
+   * CANCELLED group must claim nothing: no pending wake, canonical
+   * CANCELLED, no wake posted. Honest order: cancel runs before
+   * COLLECT, after the write/drain — the deferred group is genuinely
+   * exercised, never an empty collect.
    */
   private static void cancelFirstThenCollectNoWake() {
     List<String> t = new ArrayList<>();
@@ -304,17 +309,17 @@ public final class StmMultiTVarRetryCheck {
     check("mtr-cfirst-park", parkAB(f, a, b, t) == StmTxn.Outcome.RETRY, "f=" + f.state);
     Object canonical = f.waitToken;
     check("mtr-cfirst-token", canonical != null, "token=" + canonical);
-    Stm.cancel(f);
-    check("mtr-cfirst-cancelled", f.state == FiberState.READY, "state=" + f.state);
     List<TVar.Watch> deferred = new ArrayList<>();
-    a.commitLock.lock();
+    b.commitLock.lock();
     boolean applied;
     try {
-      applied = a.applyWriteLocked(a.snapshot().version, 1, deferred);
+      applied = b.applyWriteLocked(b.snapshot().version, 1, deferred);
     } finally {
-      a.commitLock.unlock();
+      b.commitLock.unlock();
     }
     check("mtr-cfirst-drained", applied && deferred.size() == 1, "n=" + deferred.size());
+    Stm.cancel(f);
+    check("mtr-cfirst-cancelled", f.state == FiberState.READY, "state=" + f.state);
     List<MessageWakeup> pending = new ArrayList<>();
     TVar.collectRetryWakes(deferred, pending);
     check("mtr-cfirst-no-claim", pending.isEmpty(), "n=" + pending.size());
