@@ -281,14 +281,19 @@ Bounded atomic-publication correction only: `Scheduler.postToOwner`
 owner-cap resolution, cap validation, lookup, inbox append, and
 trace in the SAME `RtsLock.LOCK` section, plus new
 `PostToOwnerMigrationCheck` (one isolated test writer, new test file
-only; gate try/finally cleanup correction included) and the
+only; gate-failure cleanup correction included) and the
 `rts-post-owner-migration-check` prebuilt-artifact run leaf.
-Checked runtime candidate `6ade1fab9` (tree `c681609d`); review
-cleanup condition met for the test delta. No migrate protocol,
-active-owner bookkeeping, pending destination, volatile-only fix,
-or old-R6 workaround in this slice. D-015 stays open; no migration
-qualification claimed. No goal, criteria, ADR, oracle, or manifest
-change.
+Checked runtime candidate `6ade1fab9` (tree `c681609d`); root FINAL
+verdict SOURCE CLEAR on the product blob, the corrected test blob,
+and the cleanup delta (catch-then-join semantics accepted as
+meeting the cleanup behavior; the literal-finally recommendation
+explicitly superseded, not a waiver). All compile/test/parent RED/
+corrected GREEN/runtime executions UNRUN. Actors completed
+(integrator + one test writer, original lineage preserved); no
+further workers. No migrate protocol, active-owner bookkeeping,
+pending destination, volatile-only fix, or old-R6 workaround in
+this slice. D-015 stays open; no migration qualification claimed.
+No goal, criteria, ADR, oracle, or manifest change.
 
 ### D-028 cancellation boundary (decision, bounded source contract only)
 
