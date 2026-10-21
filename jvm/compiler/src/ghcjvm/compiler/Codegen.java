@@ -4613,7 +4613,8 @@ final class Codegen {
       return false;
     }
     External e = doc.externals().get(id.key());
-    return e != null && e.reps().isEmpty() && !doc.constructors().containsKey(Admission.conKeyOfWorker(id));
+    return e != null && e.reps() != null && e.reps().isEmpty()
+        && !doc.constructors().containsKey(Admission.conKeyOfWorker(id));
   }
 
   /** An argument that carries no runtime value: a zero-width local, or a global one. */
