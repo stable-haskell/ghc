@@ -194,6 +194,28 @@ public final class AlignedPinnedByteArrayCheck {
     } finally {
       Reference.reachabilityFence(empty);
     }
+    // Valid power of two, but its alignment padding exceeds the int-sized
+    // direct-buffer cap even for zero payload. Selected lazy construction
+    // succeeds; materialization must refuse before allocateDirect, without
+    // changing logical size or the declared-pinned state. No native claim.
+    ByteArray hugeAlignment = ByteArrayOps.newAlignedPinnedByteArray(0, 1L << 62);
+    try {
+      check("huge alignment constructs lazily", hugeAlignment.length() == 0
+          && hugeAlignment.capacity() == 0 && hugeAlignment.isPinned());
+      boolean refused = false;
+      try {
+        ByteArrayOps.mutableByteArrayContents(hugeAlignment);
+      } catch (OutOfMemoryError expected) {
+        check("huge alignment checked-padding refusal",
+            "pinned ByteArray backing 0".equals(expected.getMessage()));
+        refused = true;
+      }
+      check("huge alignment materialization refused", refused);
+      check("huge alignment refusal preserves state", hugeAlignment.length() == 0
+          && hugeAlignment.capacity() == 0 && hugeAlignment.isPinned());
+    } finally {
+      Reference.reachabilityFence(hugeAlignment);
+    }
     // No native execution uses these invalid alignments. Refusal is the
     // selected target safety contract outside the primop precondition.
     for (long alignment : new long[] {0, -1, Long.MIN_VALUE, 3, 12, 24, Long.MAX_VALUE}) {
