@@ -517,8 +517,8 @@ Owning-goal links: [Goal 0010](goals/0010-stm-sparks-timers-nio-bound-threads.md
 | D-001 | high | 0010 (0023) | source fix present: current waitReadable rechecks closed under RtsLock immediately before Fiber.park/link; close publishes closed before selecting linked waiters under that lock. The entrant refuses before mutation or is selected for exact-token close completion. Original report describes older code. No fresh runtime closure. | NioBlockerCheck.closeDuringRegisterRace (start-gated outcome check, not a forced exact-window reproducer) | structural fix/race test 46238b1bc; current execution pending | current source + existing regression identified; Java/native/JVM UNRUN | 90ac991917257cd2de8db5fab851ca1270b4b583 |
 | D-002 | high | 0010 (0023) | confirmed SOURCE mechanism on compiled atomically# path: aborted transaction frame is removed while residual snapshots can reach an outer UPDATE. Pinned RaiseAsync.c:1001-1042 requires restarting saved atomically(action), preserving inner published AP_STACKs and outer continuations. Bounded ATOMICALLY-only candidate prepared, complete product/regression changed-risk review independently SOURCE CLEAR; full D-002 OPEN. Existing CatchRetry read-retention and child-boundary-straddling UPDATE parity remain outside this slice. | original witness retained; AsyncStmThunkRecoveryCheck b011d994 -> 1719396ce451dd08f4189265cf888f83079bc635 checks AP_STACK, discarded write, fresh txn identity, prefix/suffix and later sharing; inner UPDATE/mask/underflow/reserve-failure controls uncovered | candidate 43c7ce61b08f8f87c239589dd73023f3f2810caa (AsyncUnwind + internal action-only explicit restart frame), UNRUN/unintegrated | pinned/current source checked; compile/parent RED/corrected GREEN/native/JVM UNRUN | 90ac991917257cd2de8db5fab851ca1270b4b583 |
 | D-003 | high | 0010 | reported helper defect still present in Stm.orElse resume composition; current search finds only tests/StmTraceDump callers. Compiled catchRetry# uses CatchRetryFrame instead. Supported public-Java-helper scope unresolved; no demonstrated compiled-user-path failure or compatibility claim. | original interleaving retained; StmCheck.stmOrElse checks initial retry/wake, not scheduled second retry | none; no automatic adoption of report fix | source-only caller/contract triage; all runtime UNRUN | 90ac991917257cd2de8db5fab851ca1270b4b583 |
-| D-004 | medium | 0009 (0023) | SOURCE-confirmed conditional lane-death submit gap plus dequeue/current-publication gap at current tip; no runtime reproduction. Normal task Throwable is caught, so report's generic Error-kills-worker claim is too broad. Compiled writes bypass this worker; admitted isatty reaches TTY lane. Not a current Hello stdout failure claim. Preserve completed-publication assumption; arbitrary VM failure during publication is not crash-proof recovery. | retained deterministic DeathBeforeAdd fixture aa0610047 plus DeviceCheck controls; synthetic death publication, not physical worker cancellation | existing agent/grok/hello-fd1-fix-r1 bedef735e9a8f735c854a94ec4f98c55def131d5 NOT ancestor of current: 9cbd8ddd2 post-add recheck, 47a4e4856 exactly-once completion, 647d54ef3 peek/publish/poll; reconcile before duplicate work | source/history only; historical GREEN labels not fresh evidence; runtime UNRUN | 90ac991917257cd2de8db5fab851ca1270b4b583 |
-| D-005 | medium | 0010 (0023) | reported — ingress drops NIO IOExceptions; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-004 | medium | 0009 (0023) | conditional worker-death gaps repaired in SOURCE only: post-enqueue death recheck, peek/publish/poll and exactly-once completion. Completed publication/postmortem handler is required; arbitrary VM failure or concurrent cancellation is not claimed. Compiled writes bypass worker; admitted isatty reaches TTY. No current Hello-failure proof or runtime closure. | DeviceCheck retained DeathBeforeAdd/CAS controls; d3d267c6 adds real parent-observed first-A/ack and pending/current checks before synthetic death, preserves flood/error/queue/permit assertions and bounded cleanup | retained r1 bedef735 replayed through ab57f1f4 (9 human commits; 647d path-filtered Worker only, mutation patch excluded), correction d3d267c6e5046edeb985f5d6c2539a5b7db77a0e; not LIVE product | full unchanged replay independently reviewed; one MED fixture ordering corrected, complete delta independently + Root SOURCE CLEAR; diff-check PASS; compile/parent RED/GREEN/runtime UNRUN | d3d267c6e5046edeb985f5d6c2539a5b7db77a0e / tree 7b0ce72cd2a5ac8a73e255eb4dc204005ab7a642 |
+| D-005 | medium | 0010 (0023) | source gap remains: pollIngress swallows unexpected IOException; closed/cancelled cases already return inside NioWait. A read failure after the final transport hint may leave a durable credit stranded until a new signal/close (inference, not reproduced). No production waitReadable/signal caller found; current compiled fd readiness uses a separate service. Not a demonstrated installed-Haskell failure. | proposed scripted ChannelOpener failure after hint consumption + Scheduler ingress probe, UNWRITTEN/UNRUN | none; cause-preserving failure proposal NOT adopted, Scheduler integration owner retains seam | current source/callers only; runtime/compiled Haskell UNRUN | 4e8ea66cd26edea21539719a86b29806f8371e69 / tree 76e6e3b90f869039ad19c9bd04d9f2461b06419a |
 | D-006 | medium | 0010 | reported — SparkPool counters/status racy; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-007 | medium | 0010 | reported — TVar.snapshot unbounded spin; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-008 | high | 0011 | confirmed SOURCE mismatch for valid power-of-two alignment >=16; source repair and independent maintained regressions prepared, SOURCE CLEAR. Shared Pin retains effective alignment through lazy materialization/in-place replacement; fresh resize retains existing minimum alignment. Non-power-of-two refusal is target safety outside native preconditions. No runtime qualification/closure. | AlignedPinnedByteArrayCheck + ByteArrayAlignedPinned Main/helper/TEST.toml, 2f04a94c -> 616f5ddcc7c78e637b4a7d4d31a276d2ad047014; actual addresses, aliases/lifetime, 8/64/4096, checked huge-alignment refusal; allocator coincidence means no guaranteed old address RED | source candidate cf897f4a389924989723352a2fa592f7e7d91309, UNRUN/unintegrated; no ABI/charge/owner/gate change | complete product delta independently SOURCE CLEAR; Root full fixture/delta read, TOML parse and diff-check PASS; compile/native O0/O1/JVM UNRUN; 0 new primop names | 90ac991917257cd2de8db5fab851ca1270b4b583 |
@@ -531,7 +531,7 @@ Owning-goal links: [Goal 0010](goals/0010-stm-sparks-timers-nio-bound-threads.md
 | D-016 | low | 0011 | reported — pinned copy not overlap-safe; latent (no production pin caller at report) | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-017 | low | 0007 | reported — reserve passes limit by underflow frame; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-018 | low | 0024 (0003) | reported — mismatched alt kinds validate; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
-| D-019 | high | 0008 | reported — catch# handler at saved mask; current check pending | R/I; executed CC-9/RC-8 (2026-09-21 research) | none | SC@f25 | f25bc266 (historical) |
+| D-019 | high | 0010 (origin 0008) | source-superseded: current CatchFrame enters using raise-context mask, installs restoration and AsyncUnwind applies crossed mask frames. Report describes older behavior. Existing source tests identified; no new runtime closure or whole-Goal claim. | CatchStmCheck mask/restoration cases plus existing CatchFrame checks; current execution/original reproducer pending; historical CC-9/RC-8 (2026-09-21 research) not promoted | source correction traced to 17f02a16ae9a2f511c7c188cf2892214128784a7 | independent current/pinned source comparison only; compilation/native/JVM UNRUN | 4e8ea66cd26edea21539719a86b29806f8371e69 / tree 76e6e3b90f869039ad19c9bd04d9f2461b06419a |
 | D-020 | medium | 0011 | reported — pinned grow drops native view; latent (no production pin caller at report) | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-021 | medium | 0025 | reported — duplicate static_defs link last; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-022 | high | 0007 (0008) | reported — catch-frame reserve leaves handler on stack; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
@@ -542,7 +542,7 @@ Owning-goal links: [Goal 0010](goals/0010-stm-sparks-timers-nio-bound-threads.md
 | D-027 | low | 0024 | reported — non-hex payload crashes compiler; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-028 | high | 0023 (origin 0010) | confirmed (SOURCE mechanism only, execution UNRUN; runtime UNRUN), FIRST BATCH — non-last-TVar wake stales, then all watches cancelled; frozen family-local identity/cancel/reachability contract needed first; shared-edge proposal NOT adopted (must preserve TVar-specific reachability, cancel races, first-waker, exactly-one-wake). Writer DELIVERED under frozen family-local contract (now completed/idle; no replacement spawned): branch `agent/muse/0023-stm-retry-group-20261021`, WT `/private/tmp/jvm-ghc-stm-retry-group-20261021` (owns StmTxn/TVar/one helper/new StmMultiTVarRetryCheck only; distinct per-TVar edges kept, canonical token, exactly-one wakeup, atomic cancel; no v112-covered production claims). Review race correction applied by integrator (followup arrived without tools; originals `58af0516e`/`a2ea8fd52` preserved): claim+settle canonical AWAKE under ONE RtsLock section at `a63e3ce2` + deterministic collect-cancel-post lock-in test. Cancel-side correction `b2240ab8`: clearWatchesOnWake now snapshots+clears, pre-cancels groups, then settles edges in ONE RtsLock section; park links group+appends together under RtsLock while commit locks held; old cancelWatch-first order replaced, not excused; +cancel-first/both-orders/repeat/legacy tests. Guard-inside-section + honest cancel-collect fixture `8f731fa9` (null/empty guard moved into the same section; fixture drains non-canonical b BEFORE cancel so the deferred group is genuinely exercised; TVar comment-only clarification kept intentionally, no body change) | R/I | fix `a2ea8fd52` + race `a63e3ce2` + cancel `b2240ab8` + guard `8f731fa9` (all UNRUN, unintegrated; assembled `0023-batch-candidate` @ `3927ae9f`) | SC@f25 | 632 CURRENT (SOURCE ONLY, runtime UNRUN) |
 | D-029 | high | 0010 | reported — orElse reads published TVar, not parent write; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
-| D-030 | high | 0008 | reported — ApStack resume at enterer mask; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-030 | high | 0010 (origin 0008) | selected-profile behavior decision needed: current resume snapshot has no captured mask, but pinned GHC explicitly documents the same unsafePerformIO/AP_STACK masking bug and its entry restores neither captured nor enterer mask. Broad save/restore proposal is NOT automatically native parity. Original claim that unwind only copies mask is source-superseded by current copy-and-apply behavior. No fresh differential mismatch. | compiled discriminator 0492e8ad313f070c96b2a5e44fbc0ddcbbc86f67 prepared: unsafePerformIO/inner mask_/actual takeMVar park/cancellation/reforce under distinct masks; raw mask observations and sharing, no desired golden; UNREGISTERED/UNRUN | none; broad mask fix NOT adopted; retained CatchStmCheck expectations must not be weakened | independent pinned/current source review; native O0/O1/JVM UNRUN | 4e8ea66cd26edea21539719a86b29806f8371e69 / tree 76e6e3b90f869039ad19c9bd04d9f2461b06419a |
 | D-031 | medium | 0023 (0010) | reported — blocked-indefinitely not tied to wait; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-032 | medium | 0024 | reported — quot/rem by zero skips Haskell stack; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-033 | medium | 0004 | reported — backend loader inits unchecked superclass (harness loader, not RTS loader); current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
@@ -581,3 +581,52 @@ Selected-pin evidence (triage observations, not qualifications):
   then `owner = f`, then `beginEvaluation(f)` (`Thunk.java` ~394-397).
 - D-010 current shape @632: eager `compareAndSet` blackholing
   (`Thunk.java` :394/:406); no duplicate-reachable path shown.
+
+### Current D-005/D-019/D-030 source reconciliation (2026-10-21)
+
+The checked assembled candidate is `4e8ea66cd26edea21539719a86b29806f8371e69`
+(tree `76e6e3b90f869039ad19c9bd04d9f2461b06419a`). It is isolated,
+source-integrated and **unqualified**, not the LIVE product. Root checked the
+earlier 1473 integration: all 28 product/test/probe files exactly match their
+source-reviewed tips; Make and additive Goal 0023 integration seams were read.
+The e136 runner is byte-identical and its documented
+`native-async-stm-thunk-pipeline-check` leaf uses the existing admitted-controller
+prerequisites. No imports, compiler, native oracle or JVM checks ran.
+
+D-005 is an unexpected-I/O-failure contract gap at the Java NIO/Scheduler SPI,
+not demonstrated current Haskell fd readiness. Scheduler.java blob at this
+candidate: `c3dcd8edc045bdea610ff1f97da521d3daab9f5f`.
+NioWait's credit/hint distinction motivates a discriminating probe, not a claim
+that all IOExceptions lose a wake. No new Scheduler fix is adopted.
+
+D-030's proposed mask capture would change a known pinned behavior.
+Pinned GHC source revision `2c2ebfa8a18a017f023d3681efc98e6731281abd`:
+`rts/Exception.cmm:71-78` explicitly describes this AP_STACK masking bug;
+`rts/Apply.cmm:667-733` restores payload/enters the function without mask
+currency; `rts/RaiseAsync.c:850-900` captures the frames. SHA-256:
+Exception.cmm `b52a268567002fba850f5f6dd9b678f473cac66b557cdd5b7fbca6f090be90ed`;
+Apply.cmm `7246a6ff1ad904f4e032214dcfe5a1189ee515c6a0ec682842e4db680c6cc5b9`;
+RaiseAsync.c `b455e72c7d980a635a69a19a8476447ae9bd80d31030a4ea76dd26999f03544c`.
+Current AsyncUnwind applies a crossed MaskFrame; CatchFrame uses raise-context
+masking and restores it (source change `17f02a16a`). Existing
+CatchStmCheck:1154-1233 retains resumer-mask suffix/captured-frame restoration.
+An independently recorded native/JVM discriminator must precede a behavior
+decision; do not rewrite these expectations or infer a mismatch from source.
+
+The original report/severities, 48 IDs and previous source observations remain
+historical evidence. These dispositions add no acceptance criterion or goal
+completion. D-002/008/013/014/015/028 source repairs, D-004 replay and the D-011
+unregistered probe remain unqualified; the held D-011 guard is not adopted.
+Host qualification HOLD, one-heavy policy and existing budgets stay intact.
+
+D-030 discriminator source `0492e8ad313f070c96b2a5e44fbc0ddcbbc86f67`
+adds only `tests/e2e/fixtures/ap_stack_mask_resume/Main.hs` (147 lines,
+SHA256 `354cb5ee3245846af4ec5f3acb3024d67d1a7350bca5ba5121b9e5749048ef80`).
+Two distinct tagged/ref-fresh thunks actually park on MVars before ordinary
+ThreadKilled delivery; re-force uses unmasked or uninterruptible context only
+after opening the gate. The fixture records masks and asserts preserved
+prefix/suffix/sharing, without imposing the report's proposed target policy.
+Complete fixture/pinned-API source review independently + Root SOURCE CLEAR.
+Registration, compilation, native O0/O1 and JVM execution are UNRUN.
+Iteration-bounded park observation and synchronous waits need the outer admitted
+wall timeout; no local execution claim.
