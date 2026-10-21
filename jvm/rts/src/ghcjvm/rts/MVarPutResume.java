@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * Explicit pending put: r[0] is its MVar and r[1] its payload. Queue removal
+ * for async cancellation preserves both so an AP_STACK can retry the put.
+ * Successful immediate/queued publication consumes both under RtsLock;
+ * null r[0] then means RETURN of VOID, without replaying the operation.
+ */
+public final class MVarPutResume extends Code implements ResumePoint {
+  private static final MVarPutResume CODE = new MVarPutResume();
+  private static final Info FRAME =
+      Info.block(CODE, 0, Abi.RETURN_POINT, "<mvar-put-resume>", 0, 2, 0, 0);
+
+  private MVarPutResume() {}
+
+  public static Info frame() { return FRAME; }
+
+  @Override public Info info() { return FRAME; }
+
+  @Override public Info info(int label) { return FRAME; }
+
+  @Override public int run(int label, Fiber f) {
+    Object pending = f.r[0];
+    if (pending == null) {
+      return Abi.RETURN;
+    }
+    if (!(pending instanceof MVar mvar)) {
+      return f.fault("MVar put resume without a pending MVar");
+    }
+    // put owns all post-park state; never inspect/mutate f after BLOCK.
+    int status = mvar.put(f);
+    return status == Abi.CONTINUE ? Abi.RETURN : status;
+  }
+}

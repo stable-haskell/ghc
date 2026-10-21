@@ -144,6 +144,7 @@ public final class MVar implements Blocker {
     synchronized (RtsLock.LOCK) {
       if ((int) STATE.get(this) == EMPTY) {
         putIntoEmptyLocked(v);
+        consumePut(f);
         return Abi.CONTINUE;
       }
       return parkLocked(f, putQ, false, "mvar-block-put");
@@ -180,10 +181,12 @@ public final class MVar implements Blocker {
     synchronized (RtsLock.LOCK) {
       if ((int) STATE.get(this) == EMPTY) {
         putIntoEmptyLocked(v);
+        consumePut(f);
         f.w[0] = 1;
         trace.add("mvar-try-put");
         return Abi.CONTINUE;
       }
+      consumePut(f);
       f.w[0] = 0;
       trace.add("mvar-try-put-fail");
       return Abi.CONTINUE;
@@ -262,7 +265,17 @@ public final class MVar implements Blocker {
     STATE.setRelease(this, FULL);
     trace.add("mvar-put");
     trace.add("mvar-wake-put");
-    postHandOff(putter, pv);
+    // The VOID put has completed. Consume its explicit pending operation
+    // before publishing the existing wake; unlike take/read it has no r[0]
+    // result. Cancellation that won earlier never reaches this queue entry.
+    consumePut(putter.fiber);
+    postWake(putter);
+  }
+
+  /** Caller holds RtsLock; null r[0] is the put-resume completion marker. */
+  private static void consumePut(Fiber f) {
+    f.r[0] = null;
+    f.r[1] = null;
   }
 
   /** Remove {@code f} from every waiter queue. Returns whether it was waiting. */
@@ -347,8 +360,14 @@ public final class MVar implements Blocker {
    */
   private void postHandOff(Waiter w, Object v) {
     Fiber fiber = w.fiber;
-    Object token = w.edge;
     fiber.r[0] = v;
+    postWake(w);
+  }
+
+  /** Existing token/owner wake, with its payload already published under the lock. */
+  private void postWake(Waiter w) {
+    Fiber fiber = w.fiber;
+    Object token = w.edge;
     if (fiber.scheduler != null) {
       fiber.scheduler.postToOwner(
           fiber, new MessageHandOffComplete(fiber, token, Integer.valueOf(0)));

@@ -51,6 +51,7 @@ public final class MVarFamily implements PrimopFamilySpi {
 
   private static final ClassDesc CD_OBJECT_ARR = CD_Object.arrayType();
   private static final ClassDesc CD_MVAR = ClassDesc.of("ghcjvm.rts.MVar");
+  private static final ClassDesc CD_PUT_RESUME = ClassDesc.of("ghcjvm.rts.MVarPutResume");
   private static final MethodTypeDesc MT_MVAR_INIT = MethodTypeDesc.of(CD_void);
   private static final MethodTypeDesc MT_MVAR_FIBER_I =
       MethodTypeDesc.of(CD_int, EmitterSupport.CD_FIBER);
@@ -87,6 +88,8 @@ public final class MVarFamily implements PrimopFamilySpi {
 
     // tryPutMVar#: MVar# → a → State# → (# State#, Int# #)
     out.put("tryPutMVar#", (cb, a, r) -> {
+      cb.aload(1);
+      cb.invokevirtual(EmitterSupport.CD_FIBER, "clearResultBank", MethodTypeDesc.of(CD_void));
       // value → f.r[1]
       cb.aload(1);
       cb.getfield(EmitterSupport.CD_FIBER, "r", CD_OBJECT_ARR);
@@ -167,8 +170,8 @@ public final class MVarFamily implements PrimopFamilySpi {
   /**
    * MV17-1 / RC-2 / INV-STACK-003: blocking {@code takeMVar#}/{@code readMVar#}/
    * {@code putMVar#}. Non-tail continuations push a return frame carrying live
-   * free variables before the RTS call; on BLOCK, {@link ghcjvm.rts.ContinueResume}
-   * returns {@link Abi#RETURN} into that frame. On CONTINUE without parking,
+   * free variables before the RTS call. Put uses an explicit pending MVar/value
+   * resume; take/read use {@link ghcjvm.rts.ContinueResume}. On CONTINUE without parking,
    * return through the same frame (or deliver to {@link Codegen.Tail}).
    */
   private static void emitMVarBlocking(
@@ -196,11 +199,21 @@ public final class MVarFamily implements PrimopFamilySpi {
     ctx.pushReturnFrameIfNeeded(k, m);
 
     CodeBuilder cb = m.cb;
-    // f.next = ContinueResume.frame()
+    // The caller's live state is now explicit, before the staging bank resets.
+    if (isPut) {
+      cb.aload(1);
+      cb.invokevirtual(Codegen.CD_FIBER, "clearResultBank", MethodTypeDesc.of(CD_void));
+    }
     cb.aload(1);
-    cb.invokestatic(Codegen.CD_CONTINUE_RESUME, "frame", Codegen.MT_CONTINUE_FRAME);
+    cb.invokestatic(isPut ? CD_PUT_RESUME : Codegen.CD_CONTINUE_RESUME,
+        "frame", Codegen.MT_CONTINUE_FRAME);
     cb.putfield(Codegen.CD_FIBER, "next", Codegen.CD_INFO);
     if (isPut) {
+      cb.aload(1);
+      cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
+      cb.iconst_0();
+      cb.aload(mvar.local().slot());
+      cb.aastore();
       cb.aload(1);
       cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
       cb.iconst_1();
