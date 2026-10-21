@@ -1148,12 +1148,21 @@ public final class Admission {
       switch (l.kind()) {
         case "number" -> {
           switch (l.type()) {
-            case "int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64" -> {}
+            case "int", "int64" -> decimalLiteral(l.value(), "9223372036854775808", "9223372036854775807", l.type());
+            case "int8" -> decimalLiteral(l.value(), "128", "127", l.type());
+            case "int16" -> decimalLiteral(l.value(), "32768", "32767", l.type());
+            case "int32" -> decimalLiteral(l.value(), "2147483648", "2147483647", l.type());
+            case "word", "word64" -> decimalLiteral(l.value(), null, "18446744073709551615", l.type());
+            case "word8" -> decimalLiteral(l.value(), null, "255", l.type());
+            case "word16" -> decimalLiteral(l.value(), null, "65535", l.type());
+            case "word32" -> decimalLiteral(l.value(), null, "4294967295", l.type());
             case "bignat" -> needFeature("bignat", "literal of type bignat is not supported");
             default -> refuse("literal of type " + l.type() + " is not supported");
           }
         }
-        case "char", "float", "double" -> {}
+        case "char" -> decimalLiteral(l.value(), null, "1114111", "char");
+        case "float" -> hexLiteral(l, 8);
+        case "double" -> hexLiteral(l, 16);
         // HELLO-NULLADDR: the nullAddr# pseudoop literal (primops.txt.pp:2390)
         // is an Addr# value in expression and argument positions. Static
         // constructors admit it through the exact {"null_addr":true}
@@ -1205,6 +1214,58 @@ public final class Admission {
           needFeature("ffi", "literal label is not supported");
         }
         default -> refuse("literal " + l.kind() + " is not supported");
+      }
+    }
+
+    /**
+     * V7.2 fixed-width decimal literals. Bounds are decimal magnitudes, so
+     * length and ASCII lexical comparison establish the range without parsing
+     * or normalizing any input. Char uses the existing code-point bound,
+     * including surrogate code points; a null negative bound means unsigned.
+     */
+    private void decimalLiteral(String value, String negativeBound, String positiveBound,
+        String type) throws Refusal {
+      if (value == null || value.isEmpty()) {
+        refuse("literal " + type + " is not canonical ASCII decimal");
+      }
+      boolean negative = value.charAt(0) == '-';
+      String bound = negative ? negativeBound : positiveBound;
+      if (bound == null) {
+        refuse("literal " + type + " is outside its unsigned range");
+      }
+      int start = negative ? 1 : 0;
+      int digits = value.length() - start;
+      // Bound work before scanning digits; no unbounded numeric parser runs.
+      if (digits == 0 || digits > bound.length()) {
+        refuse("literal " + type + " is outside its range");
+      }
+      if (value.charAt(start) == '0' && (negative || digits != 1)) {
+        refuse("literal " + type + " is not canonical ASCII decimal");
+      }
+      for (int i = start; i < value.length(); i++) {
+        char digit = value.charAt(i);
+        if (digit < '0' || digit > '9') {
+          refuse("literal " + type + " is not canonical ASCII decimal");
+        }
+      }
+      if (digits == bound.length() && value.substring(start).compareTo(bound) > 0) {
+        refuse("literal " + type + " is outside its range");
+      }
+    }
+
+    /** Exact lowercase raw-bit encoding; never parse or canonicalize NaNs. */
+    private void hexLiteral(Lit literal, int width) throws Refusal {
+      String bits = literal.bits();
+      String why = "literal " + literal.kind() + " bits must be exactly " + width
+          + " lowercase hexadecimal digits";
+      if (bits == null || bits.length() != width) {
+        refuse(why);
+      }
+      for (int i = 0; i < width; i++) {
+        char digit = bits.charAt(i);
+        if (!((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f'))) {
+          refuse(why);
+        }
       }
     }
 
