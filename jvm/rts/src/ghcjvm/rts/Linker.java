@@ -1189,6 +1189,9 @@ public final class Linker {
     for (Object d : Json.arr(manifests.get(b.module()).get("static_defs"), "static_defs")) {
       Map<String, Object> dm = Json.obj(d, "static_def");
       if (key(dm.get("id")).equals(k)) {
+        if (def != null) {
+          throw new Refused("duplicate static definition " + prettyKey(k));
+        }
         def = dm;
       }
     }
@@ -1305,6 +1308,10 @@ public final class Linker {
     Info info = constructors.get(k);
     if (info == null) {
       throw new Refused("missing constructor " + prettyKey(k));
+    }
+    if (info.fieldCount() != 0) {
+      throw new Refused("constructor " + prettyKey(k) + " has " + info.fieldCount()
+          + " fields; a nullary value requires 0");
     }
     return nullary.computeIfAbsent(k, x -> {
       Con value = Con.make(info, new long[0], new Object[0]);
