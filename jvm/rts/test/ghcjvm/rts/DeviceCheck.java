@@ -606,8 +606,10 @@ public final class DeviceCheck {
     // the report content instead of the fork timeout; the fork isolates
     // the poisoned lane. Stdout is the pipe under test (the report cannot
     // go there), so stdout is A's pipe-capacity flood of 'A' (asserted
-    // loosely) and the exact report goes to stderr.
-    Forked f = fork(ForkStdin.DEVNULL, "probe", "worker-race");
+    // loosely) and the exact report goes to stderr. The parent witnesses
+    // and retains its first A byte before acknowledging death injection;
+    // current alone is published before the worker starts the write.
+    Forked f = forkAfterFirstA("probe", "worker-race");
     String report = "race=1 r=named a=named qempty=1\n";
     String out = f.stdout();
     boolean flood = !out.isEmpty();
@@ -630,8 +632,9 @@ public final class DeviceCheck {
     // there. Stdout is the pipe under test (the report cannot go there),
     // so stdout is A's pipe-capacity flood of 'A' (asserted loosely) and
     // the exact report goes to stderr. The probe exits itself; the fork
-    // isolates the poisoned lane.
-    Forked f = fork(ForkStdin.DEVNULL, "probe", "worker-cas");
+    // isolates the poisoned lane. As above, death injection requires the
+    // parent's acknowledgement of a real first A byte.
+    Forked f = forkAfterFirstA("probe", "worker-cas");
     String report = "cas=1 double=1 repeat=1 success=1\n";
     String out = f.stdout();
     boolean flood = !out.isEmpty();
@@ -1108,6 +1111,102 @@ public final class DeviceCheck {
       p.getOutputStream().close();
     }
     return new Forked(p.exitValue(), out, err);
+  }
+
+  /**
+   * Witness one real A byte, acknowledge it, then leave stdout undrained
+   * until child exit. The retained byte remains part of the flood oracle.
+   * A watchdog bounds the initial read and the child's remaining lifetime.
+   * Cleanup closes all streams and bounds survivor reaping and watchdog
+   * joining; incomplete cleanup fails loudly. Only these two probes use it.
+   */
+  private static Forked forkAfterFirstA(String... args) throws Exception {
+    String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+    List<String> cmd = new ArrayList<>();
+    cmd.add(java);
+    cmd.add("-cp");
+    cmd.add(System.getProperty("java.class.path"));
+    cmd.add("ghcjvm.rts.DeviceCheck");
+    cmd.addAll(List.of(args));
+    Process p = new ProcessBuilder(cmd).start();
+    Thread watchdog = null;
+    Throwable primary = null;
+    try (var out = p.getInputStream();
+        var err = p.getErrorStream();
+        var ack = p.getOutputStream()) {
+      watchdog = new Thread(() -> {
+        try {
+          Thread.sleep(60000);
+        } catch (InterruptedException e) {
+          return;
+        }
+        p.destroyForcibly();
+      }, "device-first-A-watchdog");
+      watchdog.setDaemon(true);
+      watchdog.start();
+      int first = out.read();
+      if (first != 'A') {
+        throw new IllegalStateException("probe did not write its first A byte: " + List.of(args));
+      }
+      ack.write('A');
+      ack.flush();
+      if (!p.waitFor(60, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("probe timed out after first A byte: " + List.of(args));
+      }
+      ByteArrayOutputStream captured = new ByteArrayOutputStream();
+      captured.write(first);
+      captured.writeBytes(out.readAllBytes());
+      return new Forked(p.exitValue(), captured.toByteArray(), err.readAllBytes());
+    } catch (Exception | Error failure) {
+      primary = failure;
+      throw failure;
+    } finally {
+      if (watchdog != null) {
+        watchdog.interrupt();
+      }
+      if (p.isAlive()) {
+        p.destroyForcibly();
+      }
+      boolean interrupted = Thread.interrupted();
+      boolean reaped = false;
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (!reaped && System.nanoTime() < deadline) {
+        try {
+          reaped = p.waitFor(Math.max(1L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+          interrupted = true;
+        }
+      }
+      while (watchdog != null && watchdog.isAlive() && System.nanoTime() < deadline) {
+        try {
+          TimeUnit.NANOSECONDS.timedJoin(watchdog, Math.max(1L, deadline - System.nanoTime()));
+        } catch (InterruptedException e) {
+          interrupted = true;
+        }
+      }
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
+      if (!reaped || (watchdog != null && watchdog.isAlive())) {
+        IllegalStateException cleanup = new IllegalStateException("probe cleanup timed out: " + List.of(args));
+        if (primary != null) {
+          primary.addSuppressed(cleanup);
+        } else {
+          throw cleanup;
+        }
+      }
+    }
+  }
+
+  /** The parent has consumed exactly one A and will not drain more before exit. */
+  private static void awaitFirstAAcknowledgement() throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.in.available() == 0 && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    if (System.in.available() == 0 || System.in.read() != 'A') {
+      throw new IllegalStateException("missing parent first-A acknowledgement");
+    }
   }
 
   /** Like {@link #fork}, but the probe's stdout/stderr go to real files. */
@@ -1720,10 +1819,22 @@ public final class DeviceCheck {
     a.setDaemon(true);
     a.start();
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-    while (field(laneClass, lane, "current") == null && System.nanoTime() < deadline) {
+    while (field(laneClass, lane, "current") != aTask && System.nanoTime() < deadline) {
       Thread.sleep(10);
     }
-    boolean aInside = field(laneClass, lane, "current") != null;
+    awaitFirstAAcknowledgement();
+    deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (a.getState() != Thread.State.WAITING && a.isAlive() && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
+    // A byte proves entry into the channel write; the exact slot and
+    // parked submitter prove that A is still pending before the death.
+    boolean aInside = field(laneClass, lane, "current") == aTask
+        && a.getState() == Thread.State.WAITING
+        && ((Semaphore) field(taskClass, aTask, "gate")).availablePermits() == 0;
+    if (!aInside) {
+      throw new IllegalStateException("worker-race A is not pending after first-byte acknowledgement");
+    }
     java.lang.reflect.Field queueField = laneClass.getDeclaredField("queue");
     queueField.setAccessible(true);
     queueField.set(lane, new DeathBeforeAdd(worker, new AssertionError("dv6r-1 probe")));
@@ -1819,8 +1930,15 @@ public final class DeviceCheck {
     while (field(laneClass, laneD, "current") != aTask && System.nanoTime() < deadline) {
       Thread.sleep(10);
     }
+    awaitFirstAAcknowledgement();
+    deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (a.getState() != Thread.State.WAITING && a.isAlive() && System.nanoTime() < deadline) {
+      Thread.sleep(10);
+    }
     boolean dbl = false;
-    if (field(laneClass, laneD, "current") == aTask) {
+    if (field(laneClass, laneD, "current") == aTask
+        && a.getState() == Thread.State.WAITING
+        && ((Semaphore) gateField.get(aTask)).availablePermits() == 0) {
       Object t = writeCtor.newInstance(channel, new byte[] {'T'});
       Object queue = field(laneClass, laneD, "queue");
       queue.getClass().getMethod("add", Object.class).invoke(queue, t);
