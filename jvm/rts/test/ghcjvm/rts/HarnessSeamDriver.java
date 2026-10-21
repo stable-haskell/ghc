@@ -149,8 +149,12 @@ public final class HarnessSeamDriver {
       s.drain(0);
       check("seam: owner drain READY", f.state == FiberState.READY, "got " + f.state);
       check("seam: on runq", s.onRunq(f), "missing");
-      Fiber taken = s.scheduler.takeNext(s.scheduler.caps.get(0));
-      check("seam: takeNext", taken == f, "got " + taken);
+      // D-015: one production owner activity across the takeNext claim and
+      // its ownerStep use — no unowned dequeue gap.
+      OwnerActivity seamAct = s.scheduler.beginOwnerActivity(s.scheduler.caps.get(0));
+      try {
+        Fiber taken = s.scheduler.takeNext(s.scheduler.caps.get(0));
+        check("seam: takeNext", taken == f, "got " + taken);
       f.next =
           Info.block(
               new Code() {
@@ -187,6 +191,10 @@ public final class HarnessSeamDriver {
       check("seam: ownerStep ran", stepped, "false");
       check("seam: parked twice", parks.get() >= 1, "parks=" + parks.get());
       check("seam: ordered trace non-empty", !s.trace.events().isEmpty(), "empty");
+      seamAct.markNormal();
+      } finally {
+        seamAct.close();
+      }
     } finally {
       s.unbindAll();
     }

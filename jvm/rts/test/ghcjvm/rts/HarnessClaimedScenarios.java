@@ -192,9 +192,14 @@ public final class HarnessClaimedScenarios {
       s.post(f, new MessageWakeup(f, token));
       s.drain(0);
       boolean ready = f.state == FiberState.READY && s.onRunq(f);
-      // takeNext under owner step
-      Fiber taken = s.scheduler.takeNext(s.scheduler.caps.get(0));
-      boolean took = taken == f;
+      // D-015: one production owner activity across the takeNext claim and
+      // its repark use — no unowned dequeue gap.
+      OwnerActivity o2Act = s.scheduler.beginOwnerActivity(s.scheduler.caps.get(0));
+      boolean took;
+      try {
+        // takeNext under owner step
+        Fiber taken = s.scheduler.takeNext(s.scheduler.caps.get(0));
+        took = taken == f;
       // repark
       boolean reparkOk = false;
       if (ready && took) {
@@ -206,6 +211,10 @@ public final class HarnessClaimedScenarios {
         } catch (IllegalStateException e) {
           reparkOk = false;
         }
+      }
+      o2Act.markNormal();
+      } finally {
+        o2Act.close();
       }
       boolean ok = parked && ready && took && reparkOk && s.inboxEmpty(0);
       List<String> bits =
