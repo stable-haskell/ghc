@@ -2701,6 +2701,16 @@ native-boot-phase-timing-fallback-check-build: ## Strict single-job build of the
 	  native-hs/boot-phase-timing/BootPhaseTimingFallbackCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-phase-timing-fallback-check"
 
+native-frontend-exec-binding-check-build: ## Strict single-job build of the assembler exec-chain policy check (same qualified argv as native-pipeline-timing-check-build, base + filepath; exact -i closure frontend-exec-binding; separate owned obj/dumps; pure legs, no tools or filesystem needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/frontendexecbindingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-exec-binding-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package filepath \
+	  -inative-hs/frontend-exec-binding \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix frontend-exec-binding-check \
+	  native-hs/frontend-exec-binding/FrontendExecBindingCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/frontend-exec-binding-check"
+
 native-canonical-depth-check-build: ## Strict single-job build of the canonical depth-256 coverage check (same qualified argv/packages as native-jar-check-build; exact -i closure canonical-depth-check, jstg-validate (19 prod modules), jstg-reader; separate owned obj/dumps; caller binds exact pinned schema (byte identity caller-owned) + retained abb48786 document; run with +RTS -M384m -RTS; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/canonicaldepthcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/canonicaldepth-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \

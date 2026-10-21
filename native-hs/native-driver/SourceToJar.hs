@@ -179,6 +179,9 @@ import Data.Char (chr, isSpace)
 import Data.Bits ((.&.))
 import Data.List (isPrefixOf, isSuffixOf, nub, sort)
 import Data.Word (Word8)
+import Foreign.Marshal.Alloc (allocaBytes)
+import Foreign.Marshal.Array (peekArray)
+import FrontendExecBinding (ChainStep (..), assemblerName, chainStep, maxChainDepth)
 import qualified FullValidation
 import Validate (Verdict (..))
 import InstalledResources
@@ -247,7 +250,7 @@ import System.Directory
   , removeFile
   )
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
-import System.IO (hClose)
+import System.IO (hClose, hGetBuf, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, setFileMode)
 import System.Posix.User (getEffectiveUserID)
@@ -671,7 +674,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                       sup = jrSupervisor req
                       cp = buildClasspath layout
                   ann ("Compiling " ++ takeFileName (jrSource req))
-                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage penv
+                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
                   case jstg of
                     Left failure -> return (Left (JarJSTG failure))
                     Right got -> do
@@ -949,7 +952,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                 Left failure -> return (Left failure)
                 Right srcPre -> do
                   ann ("Compiling " ++ takeFileName (jrSource req))
-                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage penv
+                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
                   case jstg of
                     Left failure -> return (Left (JarJSTG failure))
                     Right got -> do
@@ -1776,23 +1779,109 @@ pipelineRequest req layout jstgDir ghcDir jstgFile =
     , plStagePolicy = Nothing
     }
 
+-- | Caller-side IO: the finite assembler exec chain for the recorded
+-- pinned tools dirs. U9 evidence names the @clang@ builder at
+-- @posix_spawnp@; the repo build tree already contracts
+-- @$TOOLS_DIR/clang@, and GHC resolves the builder through the pinned
+-- stage PATH, so the first-hit probe below mirrors that exact
+-- PATH-order resolution. Each link contributes its invocation
+-- spelling plus the canonical target from 'resolveExecTarget'
+-- (which enforces canonical absolute, regular file, and executable
+-- bit), matching the existing invocation/target pairing for the
+-- supervisor and the frontend. Chain shape -- binary terminus,
+-- direct and @env@ interpreters, depth bound -- is the pure
+-- 'FrontendExecBinding.chainStep' policy over caller-observed head
+-- bytes; any gap refuses fail-closed here, never as a sandbox spawn
+-- EPERM. Nothing here invents a tool, consults ambient PATH, or
+-- guesses a layout.
+resolveAssemblerExecs :: [FilePath] -> IO (Either String [FilePath])
+resolveAssemblerExecs dirs = do
+  start <- firstHit dirs assemblerName
+  case start of
+    Left why -> pure (Left why)
+    Right invocation -> go maxChainDepth invocation
+  where
+    go depth invocation
+      | depth <= 0 = pure (Left ("assembler interpreter chain exceeds bound, refusing: " ++ invocation))
+      | otherwise = do
+          target <- resolveExecTarget invocation
+          case target of
+            Left why -> pure (Left why)
+            Right canonical -> do
+              headBytes <- readHeadBytes canonical 2048
+              case headBytes of
+                Left why -> pure (Left why)
+                Right bytes -> case chainStep bytes of
+                  Left why -> pure (Left (why ++ " in " ++ canonical))
+                  Right ChainBinary -> pure (Right [invocation, canonical])
+                  Right (ChainNext interp) -> cons invocation canonical (go (depth - 1) interp)
+                  Right (ChainEnvPayload payload)
+                    | isAbsolute payload -> cons invocation canonical (go (depth - 1) payload)
+                    | otherwise -> do
+                        hit <- firstHit dirs payload
+                        case hit of
+                          Left why -> pure (Left why)
+                          Right found -> cons invocation canonical (go (depth - 1) found)
+    cons inv canon m = do
+      r <- m
+      pure (case r of
+        Left why -> Left why
+        Right xs -> Right (inv : canon : xs))
+
+-- | First PATH-order hit for a recorded pinned tool: absent entries
+-- advance to the next tools dir, while present entries resolve
+-- through 'resolveExecTarget' at the use site, so present-but-broken
+-- entries refuse with their precise reason instead of diverting to a
+-- shadowed copy. The bound tool cannot diverge from the tool's own
+-- PATH resolution.
+firstHit :: [FilePath] -> FilePath -> IO (Either String FilePath)
+firstHit dirs name = go dirs
+  where
+    go [] = pure (Left ("pinned tool '" ++ name ++ "' is not provided by any frontend tools dir; refusing sandboxed frontend launch"))
+    go (d : ds) = do
+      let candidate = d </> name
+      st <- try (getFileStatus candidate) :: IO (Either IOException FileStatus)
+      case st of
+        Left err
+          | isDoesNotExistError err -> go ds
+          | otherwise -> pure (Left ("cannot inspect pinned tool candidate " ++ candidate ++ ": " ++ show err))
+        Right _ -> pure (Right candidate)
+
+-- | Strict bounded read of a tool target head for shebang parsing:
+-- at most @limit@ bytes, no lazy IO. A read failure refuses; the
+-- caller never treats an unread head as a binary.
+readHeadBytes :: FilePath -> Int -> IO (Either String String)
+readHeadBytes path limit =
+  (withBinaryFile path ReadMode $ \h ->
+    allocaBytes limit $ \buf -> do
+      n <- hGetBuf h buf limit
+      bytes <- peekArray n buf :: IO [Word8]
+      pure (Right (map (chr . fromIntegral) bytes)))
+  `catch` ioLeft
+  where
+    ioLeft :: IOException -> IO (Either String String)
+    ioLeft err = pure (Left ("cannot read pinned tool target " ++ path ++ ": " ++ show err))
+
 -- | Caller-bound per-stage inputs for the Pipeline frontend child.
 -- Roots come from request + layout fields only, never argv-derived
 -- (the frontend argv carries -i/-o flags that must not widen the
 -- policy: confused deputy). Toolchain-readable paths and the pinned
 -- PATH arrive as the install-record-derived stage env (see
--- 'stagePolicyEnv'); ambient PATH is never consulted.
+-- 'stagePolicyEnv'); ambient PATH is never consulted. The assembler
+-- chain (@asmExecs@) is the exact 'resolveAssemblerExecs' output for
+-- the recorded pinned tools dirs, deduplicated defensively (the
+-- inputs require duplicate-free paths).
 compilerStageInputs
   :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
-  -> FilePath -> FilePath -> FilePath -> StageEnv
+  -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
   -> StageInputs
 compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
-    req jstgDir ghcDir stage (toolReads, pathVar) =
+    req jstgDir ghcDir stage asmExecs (toolReads, pathVar) =
   StageInputs
     { readablePaths = nub (takeDirectory (jrSource req) : ghcDir : toolReads)
     , writableRoots = [jstgDir, ghcDir, stage </> "child-tmp"]
-    , allowedExecs = [supInvocation, supTarget, frontendInvocation, frontendTarget,
-        "/usr/bin/env", "/usr/bin/sandbox-exec"]
+    , allowedExecs = nub ([supInvocation, supTarget, frontendInvocation, frontendTarget,
+        "/usr/bin/env", "/usr/bin/sandbox-exec"] ++ asmExecs)
     , pinnedEnv = [("LC_ALL", "C"), ("PATH", pathVar), ("TMPDIR", stage </> "child-tmp")]
     }
 
@@ -1821,23 +1910,25 @@ javaStageInputs layout supInvocation supTarget toolInvocation toolTarget
 -- sandboxed launch.
 runStagedPipeline
   :: Maybe ResourceVerifier -> Timing -> JarRequest -> InstalledLayout
-  -> FilePath -> FilePath -> FilePath -> FilePath -> PolicyBind
+  -> FilePath -> FilePath -> FilePath -> FilePath -> [FilePath] -> PolicyBind
   -> IO (Either PipelineFailure PipelineSuccess)
-runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage bind =
+runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage toolsDirs bind =
   case bind of
     Nothing -> runBoundPipeline verifier timing (pipelineRequest req layout jstgDir ghcDir jstgFile)
     Just (Left why) -> pure (Left (ToolUnbound (frontendExe layout) ("compiler stage environment unavailable: " ++ why)))
     Just (Right env) -> do
       feT <- resolveExecTarget (frontendExe layout)
       supT <- resolveExecTarget (jrSupervisor req)
-      case (feT, supT) of
-        (Left why, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend executable unresolvable: " ++ why)))
-        (_, Left why) -> pure (Left (ToolUnbound (jrSupervisor req) ("supervisor unresolvable: " ++ why)))
-        (Right fe, Right supTarget) -> do
+      asmT <- resolveAssemblerExecs toolsDirs
+      case (feT, supT, asmT) of
+        (Left why, _, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend executable unresolvable: " ++ why)))
+        (_, Left why, _) -> pure (Left (ToolUnbound (jrSupervisor req) ("supervisor unresolvable: " ++ why)))
+        (_, _, Left why) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend assembler unbound: " ++ why)))
+        (Right fe, Right supTarget, Right asmExecs) -> do
           let feInvocation = frontendExe layout
               supInvocation = jrSupervisor req
               inputs = compilerStageInputs feInvocation fe supInvocation supTarget
-                req jstgDir ghcDir stage env
+                req jstgDir ghcDir stage asmExecs env
               policyDir = stage </> "frontend-policy"
           madeTmp <- makeOwnedDir (stage </> "child-tmp")
           case madeTmp of
