@@ -43,6 +43,9 @@ public final class FiberSegmentCountCheck {
     check("restore middle segment", runUnderflow(linked));
     checkCount("restored bottom is one segment", linked, 1);
 
+    checkWordLaneSpill("word spill from zero reference slots", false, 0);
+    checkWordLaneSpill("word spill from stop-only reference extent", true, 1);
+
     System.out.println("FiberSegmentCountCheck: " + checks + " checks, " + failures + " failures");
     if (failures != 0) {
       System.exit(1);
@@ -81,6 +84,39 @@ public final class FiberSegmentCountCheck {
       fiber.pushR("pad");
     }
     return false;
+  }
+
+  /** Exercise spills caused by the word lane with short saved reference extents. */
+  private static void checkWordLaneSpill(String name, boolean withStop, int savedRefs) {
+    Fiber fiber = new Fiber(1 << 20, 1 << 20, false);
+    if (withStop) {
+      fiber.pushInfo(Stop.frame(0, 0));
+    }
+    for (int i = 0; i < Abi.INITIAL_STACK; i++) {
+      fiber.pushW(i);
+    }
+
+    long framesBefore = fiber.framesPushed;
+    boolean reserved = fiber.reserve(1, 0);
+    Fiber.StackView link = fiber.exportForClone();
+    Fiber.SavedSegment prev =
+        link.rsp >= 2 && link.rs[0] instanceof Fiber.SavedSegment segment ? segment : null;
+    check(
+        name + " spills and preserves saved ref extent",
+        reserved
+            && fiber.framesPushed == framesBefore + 1
+            && prev != null
+            && prev.rsp == savedRefs);
+    if (!reserved || prev == null) {
+      return;
+    }
+
+    fiber.pushW(0x51L);
+    check(name + " pushes PROFILE above new link", ProfileFrame.push(fiber, "word-spill"));
+    checkCount(name + " counts short-ref saved segment", fiber, 2);
+    popProfilesToLink(fiber);
+    check(name + " restores saved segment", runUnderflow(fiber));
+    checkCount(name + " restored short-ref segment is one", fiber, 1);
   }
 
   private static void popProfilesToLink(Fiber fiber) {

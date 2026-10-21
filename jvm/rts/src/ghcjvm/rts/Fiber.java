@@ -539,7 +539,9 @@ public final class Fiber implements Stack {
    * Count this segment and each canonical saved-segment link. A spill installs
    * its {@link Fiber.SavedSegment} and {@link UnderflowFrame} in reference slots
    * zero and one; later frames may be pushed above that pair without changing
-   * the link. Walk those links directly without copying or mutating the stack.
+   * the link. A saved segment with fewer than two live references is still
+   * counted, then naturally ends the walk. Walk links directly without copying
+   * or mutating the stack.
    */
   int segmentCount() {
     int n = 1;
@@ -549,7 +551,7 @@ public final class Fiber implements Stack {
         && walkR[1] == UnderflowFrame.frame()
         && walkR[0] instanceof SavedSegment prev
         && prev.rs != null
-        && prev.rsp >= 2
+        && prev.rsp >= 0
         && prev.rsp <= prev.rs.length) {
       n++;
       walkR = prev.rs;
