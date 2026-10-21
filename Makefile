@@ -3904,6 +3904,14 @@ native-async-stm-thunk-pipeline-check: ## Run the async STM thunk Haskell/native
 	  { echo "native-async-stm-thunk-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_async_stm_thunk_pipeline.py NativeAsyncStmThunkPipeline.test_async_stm_atomically_thunk -v
 
+.PHONY: native-ap-stack-mask-pipeline-check
+native-ap-stack-mask-pipeline-check: ## Run the AP_STACK mask Haskell/native/copied-JAR regression (test_mask_resume selector) inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-ap-stack-mask-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_ap_stack_mask_pipeline.py NativeApStackMaskPipeline.test_mask_resume -v
+
 .PHONY: native-sized-word-arithmetic-literal-pipeline-check
 native-sized-word-arithmetic-literal-pipeline-check: ## Run the original sized Word8 arithmetic-literal Haskell/native/copied-JAR regression inside an admitted controller
 	@set -eu; \
