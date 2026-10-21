@@ -52,6 +52,7 @@ public final class ActiveInboxThrowToCheck {
     throwDuringDispatch();
     directNestedRunOneRefused();
     nestedPublicEntriesRefused();
+    nestedFaultedSiblingRefused();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -369,10 +370,12 @@ public final class ActiveInboxThrowToCheck {
 
   /**
    * Cleanup: bodies that throw Exception and Error mid-dispatch. The
-   * Exception arm faults the fiber; an Error propagates to the
-   * caller. Afterwards the scheduler must stay usable — a stuck
-   * dispatch marker would refuse every subsequent top-level step, so
-   * a fresh fiber dispatching cleanly proves the finally cleared it.
+   * Exception arm faults the fiber but does not abort the process —
+   * siblings keep stepping and the exit status is retained. An Error
+   * propagates to the caller. Afterwards the scheduler must stay
+   * usable — a stuck dispatch marker would refuse every subsequent
+   * top-level step, so a fresh fiber dispatching cleanly proves the
+   * finally cleared it.
    */
   private static void throwDuringDispatch() {
     Scheduler s = new Scheduler(1);
@@ -387,13 +390,22 @@ public final class ActiveInboxThrowToCheck {
           first && boom.state == FiberState.DONE && boom.faultMessage() != null
               && s.exitStatus() == Abi.EXIT_FAULT,
           "first=" + first + " state=" + boom.state + " fault=" + boom.faultMessage());
-      // EXIT_FAULT halts further stepping by pre-existing design, so no
-      // reuse run follows here; reuse after an uncleared fault is proven
-      // by the Error case below.
+      // The process is not aborted by a fault: siblings keep stepping
+      // (runOne Javadoc; stepCapability gates on stopped, not
+      // exitStatus). The successor below rides newFiber's single
+      // auto-enqueue — no explicit add — runs exactly once, and the
+      // exit status is retained.
+      Fiber after = s.newFiber(0);
+      AtomicInteger runs = new AtomicInteger();
+      after.next = Info.block(new CountRuns(runs), 0, Abi.FUNCTION, "d14e-after", 0, 0, 0, 0);
+      boolean second = s.stepCapability(0);
+      boolean third = s.stepCapability(0);
       check(
-          "D-014e: fault halts the scheduler",
-          !s.stepCapability(0) && s.exitStatus() == Abi.EXIT_FAULT,
-          "exit=" + s.exitStatus());
+          "D-014e: successor runs exactly once, exit retained",
+          second && !third && runs.get() == 1 && after.state == FiberState.DONE
+              && runqSize(s, 0) == 0 && s.exitStatus() == Abi.EXIT_FAULT,
+          "second=" + second + " third=" + third + " runs=" + runs.get()
+              + " exit=" + s.exitStatus());
     } finally {
       try {
         s.unbindCarrier(0);
@@ -417,7 +429,6 @@ public final class ActiveInboxThrowToCheck {
       Fiber after = s2.newFiber(0);
       AtomicInteger runs = new AtomicInteger();
       after.next = Info.block(new CountRuns(runs), 0, Abi.FUNCTION, "d14r-after", 0, 0, 0, 0);
-      addRunq(s2, after);
       boolean second = s2.stepCapability(0);
       boolean third = s2.stepCapability(0);
       check(
@@ -541,6 +552,61 @@ public final class ActiveInboxThrowToCheck {
       }
       try {
         s.unbindCarrier(1);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+    }
+  }
+
+  /**
+   * First-action control: a nested runOne on a faulted queued sibling
+   * (fault recorded, terminal effects not yet applied) and on a
+   * next-null sibling must be refused BEFORE the foreign-fault arm,
+   * next defaulting, or any effect — sibling state, next, queue,
+   * exitStatus, and carrier unchanged, outer marker surviving. Fails
+   * while the arm applies terminal state to the nested target. The
+   * follow-up top-level steps then apply the legitimate path.
+   */
+  private static void nestedFaultedSiblingRefused() {
+    Scheduler s = new Scheduler(1);
+    try {
+      Fiber runner = s.newFiber(0);
+      Fiber faulted = s.newFiber(0);
+      Fiber bare = s.newFiber(0);
+      clearRunq(s);
+      AtomicInteger runnerRuns = new AtomicInteger();
+      faulted.fault("d14f");
+      FiberState faultedState = faulted.state;
+      int exitBefore = s.exitStatus();
+      runner.next =
+          Info.block(new NestedFaulted(s, faulted, bare, runnerRuns), 0, Abi.FUNCTION, "d14g-body", 0, 0, 0, 0);
+      addRunq(s, runner);
+      addRunq(s, faulted);
+      addRunq(s, bare);
+      boolean first = s.stepCapability(0);
+      check(
+          "D-014g: nested faulted/next-null entries refused without effects",
+          first && runnerRuns.get() == 1
+              && faulted.state == faultedState && "d14f".equals(faulted.faultMessage())
+              && bare.next == null
+              && runqSize(s, 0) == 2
+              && s.exitStatus() == exitBefore
+              && s.caps.get(0).carrier == Thread.currentThread(),
+          "first=" + first + " faultedState=" + faulted.state
+              + " bareNext=" + bare.next + " exit=" + s.exitStatus());
+      boolean second = s.stepCapability(0);
+      check(
+          "D-014g: faulted sibling settles through the legitimate path",
+          second && faulted.state == FiberState.DONE && s.exitStatus() == Abi.EXIT_FAULT,
+          "second=" + second + " state=" + faulted.state);
+      boolean third = s.stepCapability(0);
+      check(
+          "D-014g: bare sibling dispatches after",
+          third && bare.state == FiberState.DONE && runqSize(s, 0) == 0,
+          "third=" + third + " state=" + bare.state);
+    } finally {
+      try {
+        s.unbindCarrier(0);
       } catch (RuntimeException ignored) {
         // already unbound
       }
@@ -833,6 +899,35 @@ public final class ActiveInboxThrowToCheck {
       runs.incrementAndGet();
       boolean r = (mode == 0) ? s.step() : s.stepCapability(1);
       refused.set(!r);
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Body for the first-action control: nested runOne on two queued siblings. */
+  private static final class NestedFaulted extends Code {
+    private final Scheduler s;
+    private final Fiber faulted;
+    private final Fiber bare;
+    private final AtomicInteger runs;
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "d14g-body", 0, 0, 0, 0);
+
+    NestedFaulted(Scheduler s, Fiber faulted, Fiber bare, AtomicInteger runs) {
+      this.s = s;
+      this.faulted = faulted;
+      this.bare = bare;
+      this.runs = runs;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs.incrementAndGet();
+      s.runOne(s.caps.get(0), faulted);
+      s.runOne(s.caps.get(0), bare);
       return Abi.DONE;
     }
 
