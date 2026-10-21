@@ -34,11 +34,17 @@ module StagePolicyIO
   , toolPathVar
   , validateWritableRoots
   , withFreshPolicyRoot
+  , withStagedFrontendPolicy
   , withStagedPolicy
   , wrapRequestArgv
   ) where
 
-import CompilerPolicy (StageInputs (..), compilerPolicyWithDarwinRuntime, wrapStageArgv)
+import CompilerPolicy
+  ( StageInputs (..)
+  , compilerPolicyWithDarwinFrontend
+  , compilerPolicyWithDarwinRuntime
+  , wrapStageArgv
+  )
 import Control.Exception (IOException, finally, mask, mask_, onException, throwIO, try)
 import Data.Bits ((.&.))
 import Data.List (intercalate, nub)
@@ -580,7 +586,23 @@ verifyExecBindings bindings = do
 -- callback is restored, under the 'finally' removal registration,
 -- so no cancel strands an unowned file.
 withStagedPolicy :: FilePath -> StageInputs -> ((StageInputs, FilePath) -> IO a) -> IO (Either String a)
-withStagedPolicy dir inputs callback = do
+withStagedPolicy = withStagedPolicyWith compilerPolicyWithDarwinRuntime
+
+-- | Frontend-only staging sibling: the SAME body as
+-- 'withStagedPolicy' (same lexical/object/exec-binding/pre/post/
+-- lifecycle checks) with only the pure renderer swapped to
+-- 'compilerPolicyWithDarwinFrontend'. Existing generic/Java/digest/
+-- prune callers stay on 'withStagedPolicy'; only the frontend call
+-- selects this sibling. Reversible candidate: deleting the
+-- frontend call-site selection restores the old profile exactly.
+withStagedFrontendPolicy :: FilePath -> StageInputs -> ((StageInputs, FilePath) -> IO a) -> IO (Either String a)
+withStagedFrontendPolicy = withStagedPolicyWith compilerPolicyWithDarwinFrontend
+
+-- | Private shared parameterized renderer behind both staging
+-- siblings. Body semantics are exactly the old 'withStagedPolicy'
+-- body; the renderer argument is the ONLY parameter.
+withStagedPolicyWith :: (StageInputs -> String) -> FilePath -> StageInputs -> ((StageInputs, FilePath) -> IO a) -> IO (Either String a)
+withStagedPolicyWith render dir inputs callback = do
   canonicalWrites <- canonicalStagePaths (writableRoots inputs)
   case canonicalWrites of
     Left why -> pure (Left why)
@@ -606,10 +628,12 @@ withStagedPolicy dir inputs callback = do
                             { readablePaths = nub (resolvedReads ++ effectiveExecs)
                             , allowedExecs = effectiveExecs
                             }
-                      -- Production choice: macOS current profile renders the
-                      -- fixed Darwin runtime baseline; the generic pure
-                      -- renderer stays untouched for the strict seam.
-                      staged <- stagePolicyBytes dir (compilerPolicyWithDarwinRuntime effective)
+                      -- The pure renderer is the sibling's parameter:
+                      -- 'withStagedPolicy' passes the Darwin runtime
+                      -- renderer, 'withStagedFrontendPolicy' the
+                      -- frontend renderer. The generic pure renderer
+                      -- stays untouched for the strict seam.
+                      staged <- stagePolicyBytes dir (render effective)
                       case staged of
                         Left why -> pure (Left why)
                         Right pinned -> do

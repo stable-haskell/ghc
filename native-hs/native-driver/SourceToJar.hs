@@ -221,6 +221,7 @@ import StagePolicyIO
   , resolveExecTarget
   , stagePolicyEnv
   , withFreshPolicyRoot
+  , withStagedFrontendPolicy
   , withStagedPolicy
   , wrapRequestArgv
   )
@@ -1878,7 +1879,13 @@ compilerStageInputs
 compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
     req jstgDir ghcDir stage asmExecs (toolReads, pathVar) =
   StageInputs
-    { readablePaths = nub (takeDirectory (jrSource req) : ghcDir : toolReads)
+    -- Reversible frontend candidate: the canonical fresh owned
+    -- stage/child-tmp joins the frontend readable set (data reads
+    -- for the clang response file) alongside the existing entries.
+    -- The parent stage directory and the policy directory are NOT
+    -- added to readable or writable paths: the grant is the leaf
+    -- only, never the parent.
+    { readablePaths = nub (takeDirectory (jrSource req) : ghcDir : (stage </> "child-tmp") : toolReads)
     , writableRoots = [jstgDir, ghcDir, stage </> "child-tmp"]
     , allowedExecs = nub ([supInvocation, supTarget, frontendInvocation, frontendTarget,
         "/usr/bin/env", "/usr/bin/sandbox-exec"] ++ asmExecs)
@@ -1938,7 +1945,7 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage tools
               case madePol of
                 Left why -> pure (Left (ToolUnbound fe why))
                 Right _ -> do
-                  staged <- withStagedPolicy policyDir inputs $ \(eff, profile) ->
+                  staged <- withStagedFrontendPolicy policyDir inputs $ \(eff, profile) ->
                     runBoundPipelineIn ghcDir verifier timing
                       ((pipelineRequest req layout jstgDir ghcDir jstgFile)
                         { plStagePolicy = Just (StagedPolicy eff profile) })

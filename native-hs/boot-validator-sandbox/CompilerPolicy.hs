@@ -18,6 +18,7 @@ module CompilerPolicy
   ( StageInputs (..)
   , compilerPolicy
   , compilerPolicyWithDarwinRuntime
+  , compilerPolicyWithDarwinFrontend
   , darwinRuntimeBaseline
   , wrapStageArgv
   ) where
@@ -296,6 +297,19 @@ renderDarwinRuntimePolicy inputs = unlines $
 compilerPolicyWithDarwinRuntime :: StageInputs -> String
 compilerPolicyWithDarwinRuntime inputs
   | validStageInputs inputs = renderDarwinRuntimePolicy inputs
+  | otherwise = denyOnlyPolicy
+
+-- | Frontend-only macOS current-profile renderer: EXACTLY the Darwin
+-- runtime policy above plus one appended @(allow process-fork)@
+-- line. Valid inputs render the same bytes as
+-- 'compilerPolicyWithDarwinRuntime' with the fork line last;
+-- invalid inputs render the existing deny-only fallback with NO
+-- fork line. Reversible candidate: the generic 'compilerPolicy' and
+-- 'compilerPolicyWithDarwinRuntime' outputs are byte-unchanged, and
+-- only the frontend staging call selects this renderer.
+compilerPolicyWithDarwinFrontend :: StageInputs -> String
+compilerPolicyWithDarwinFrontend inputs
+  | validStageInputs inputs = renderDarwinRuntimePolicy inputs ++ "(allow process-fork)\n"
   | otherwise = denyOnlyPolicy
 
 -- | Prefix the tool argv with a clean environment and one sandbox invocation.
