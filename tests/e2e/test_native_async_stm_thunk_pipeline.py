@@ -91,6 +91,9 @@ class _Case:
     jar_stem = "AsyncStmThunk"
     expected_lines = 5
     lines_noun = "five"
+    # File that defines this case; bound into inputs.json and asserted
+    # unchanged at the end. None means this very module.
+    definition_file: Path | None = None
 
 
 def _fixture(test: unittest.TestCase, case: type[_Case]) -> bytes:
@@ -200,6 +203,8 @@ class NativeAsyncStmThunkPipeline(unittest.TestCase):
             "native_o1_source": work["native-o1"] / "Main.hs",
             "installed_source": work["installed"] / "Main.hs",
         }
+        definition_path = case.definition_file or Path(__file__)
+        helpers["case_definition"] = definition_path
         bindings = {name: common._file_binding(path) for name, path in helpers.items()}
         if case.expected_exact is not None:
             expected_bytes = case.expected_exact
