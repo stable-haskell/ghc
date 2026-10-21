@@ -14,6 +14,14 @@ compiler profile; missing admission is a failure, never acceptance):
   python3 -B -m unittest \
     test_native_async_stm_thunk_pipeline.NativeAsyncStmThunkPipeline.test_async_stm_atomically_thunk -v
 
+The pipeline body reads its acceptance case from ``self.CASE``. The default
+case below preserves the original D002 contract exactly (same fixture, hash,
+expectations, commands, and limits); a maintained wrapper subclasses with
+one frozen fixture/hash/expectation set (see
+test_native_stm_or_else_parent_write_pipeline.py for D029). Differential
+agreement (native O0 == O1 == JAR) always holds; only the static expectation
+shape differs per case (full-bytes versus ok-lines).
+
 Actual GHC, native executable, installed compile, and JVM execution remain
 UNRUN until Root grants the normal resource admission.
 """
@@ -58,19 +66,40 @@ EXPECTED_OUTPUT = (
 COMPILE_TIMEOUT = 300
 
 
-def _fixture(test: unittest.TestCase) -> bytes:
-    test.assertTrue(FIXTURE.is_file(), f"missing maintained fixture: {FIXTURE}")
-    source = FIXTURE.read_bytes()
-    test.assertEqual(hashlib.sha256(source).hexdigest(), FIXTURE_SHA256,
-                     "the true-park async STM fixture changed")
-    text = source.decode("utf-8")
-    for required in (
+class _Case:
+    """Overridable acceptance-case parameters.
+
+    Defaults preserve the original D002 contract exactly. A subclass
+    supplies one frozen fixture/hash/expectation set. When
+    expected_exact is None, only the static ok lines are asserted
+    exactly and the remaining program bytes are pinned purely
+    differentially (native O0 == O1 == JAR).
+    """
+
+    label = "async-stm-thunk"
+    fixture = FIXTURE
+    fixture_sha256 = FIXTURE_SHA256
+    expected_exact: bytes | None = EXPECTED_OUTPUT
+    expected_ok_lines: tuple[bytes, ...] = ()
+    required_markers = (
         "ThreadBlocked BlockedOnSTM",
         "worker did not reach BlockedOnSTM; test cancellation not sent",
         "throwTo worker ThreadKilled",
         "startsAfterRestart == 1",
         "startsAfterShare == 1",
-    ):
+    )
+    jar_stem = "AsyncStmThunk"
+    expected_lines = 5
+    lines_noun = "five"
+
+
+def _fixture(test: unittest.TestCase, case: type[_Case]) -> bytes:
+    test.assertTrue(case.fixture.is_file(), f"missing maintained fixture: {case.fixture}")
+    source = case.fixture.read_bytes()
+    test.assertEqual(hashlib.sha256(source).hexdigest(), case.fixture_sha256,
+                     "the maintained fixture changed")
+    text = source.decode("utf-8")
+    for required in case.required_markers:
         test.assertIn(required, text)
     return source
 
@@ -81,24 +110,36 @@ def _seal_env(test: unittest.TestCase, tmp: Path, home: Path) -> dict[str, str]:
     return env
 
 
-def _assert_runtime(test: unittest.TestCase, label: str, result) -> None:
+def _ok_lines(stdout: bytes) -> list:
+    return [line for line in stdout.split(b"\n") if line.startswith(b"ok ")]
+
+
+def _assert_runtime(test: unittest.TestCase, label: str, result,
+                    case: type[_Case]) -> None:
     test.assertIsNone(result.ended, f"{label} ended abnormally: {result.ended!r}")
     test.assertEqual(result.status, 0, f"{label} status={result.status}")
     test.assertEqual(result.stderr, b"", f"{label} stderr={result.stderr!r}")
-    test.assertEqual(result.stdout, EXPECTED_OUTPUT,
-                     f"{label} did not produce the five exact acceptance lines")
+    if case.expected_exact is not None:
+        test.assertEqual(result.stdout, case.expected_exact,
+                         f"{label} did not produce the five exact acceptance lines")
+    else:
+        test.assertEqual(_ok_lines(result.stdout), list(case.expected_ok_lines),
+                         f"{label} did not produce the expected {case.lines_noun} ok lines")
 
 
 class NativeAsyncStmThunkPipeline(unittest.TestCase):
+    CASE = _Case
+
     def test_async_stm_atomically_thunk(self) -> None:
-        source = _fixture(self)
+        case = self.CASE
+        source = _fixture(self, case)
         try:
-            pro = basics._prologue(self, "async-stm-thunk")
+            pro = basics._prologue(self, case.label)
         except unittest.SkipTest as exc:
             self.fail(f"acceptance prerequisites are missing; refusing skip: {exc}")
 
         work = {
-            name: demo.fresh_work(self, "async-stm-thunk-" + name + "-")
+            name: demo.fresh_work(self, case.label + "-" + name + "-")
             for name in ("native-o0", "native-o1", "installed", "copy", "run",
                          "native-o0-tmp", "native-o0-home", "native-o1-tmp",
                          "native-o1-home")
@@ -116,10 +157,10 @@ class NativeAsyncStmThunkPipeline(unittest.TestCase):
             for level in ("o0", "o1")
         }
         installed_env = pro.env
-        native_bins = {level: work[f"native-{level}"] / "async-stm-thunk"
+        native_bins = {level: work[f"native-{level}"] / case.label
                        for level in ("o0", "o1")}
-        jar = work["installed"] / "AsyncStmThunk.jar"
-        copied = work["copy"] / ("AsyncStmThunk-" + uuid.uuid4().hex + ".jar")
+        jar = work["installed"] / (case.jar_stem + ".jar")
+        copied = work["copy"] / (case.jar_stem + "-" + uuid.uuid4().hex + ".jar")
         commands = {
             "native_o0_compile": [str(PINNED_GHC), "+RTS", "-M384m", "-RTS",
                                   "-O0", "-rtsopts", "Main.hs", "-o",
@@ -148,7 +189,7 @@ class NativeAsyncStmThunkPipeline(unittest.TestCase):
             "sandbox_helper": Path(jvm_sandbox.__file__),
             "procgroup_helper": ROOT / "scripts/procgroup.py",
             "environment_helper": ROOT / "scripts/agent_env.py",
-            "fixture": FIXTURE,
+            "fixture": case.fixture,
             "compiler_profile": pro.profile,
             "pinned_native_ghc": PINNED_GHC,
             "installed_native_cli": pro.cli,
@@ -160,12 +201,16 @@ class NativeAsyncStmThunkPipeline(unittest.TestCase):
             "installed_source": work["installed"] / "Main.hs",
         }
         bindings = {name: common._file_binding(path) for name, path in helpers.items()}
+        if case.expected_exact is not None:
+            expected_bytes = case.expected_exact
+        else:
+            expected_bytes = b"\n".join(case.expected_ok_lines) + b"\n"
         (pro.logdir / "inputs.json").write_text(json.dumps({
             "files": bindings,
             "commands": commands,
-            "fixture_sha256": FIXTURE_SHA256,
-            "expected_stdout_sha256": hashlib.sha256(EXPECTED_OUTPUT).hexdigest(),
-            "expected_lines": 5,
+            "fixture_sha256": case.fixture_sha256,
+            "expected_stdout_sha256": hashlib.sha256(expected_bytes).hexdigest(),
+            "expected_lines": case.expected_lines,
             "native_optimization_levels": ["-O0", "-O1"],
             "installed_selection": "ordinary source compile; no forced worker or plan",
             "jar_copy_rule": "only the compiled jar is copied to the isolated run area",
@@ -188,7 +233,7 @@ class NativeAsyncStmThunkPipeline(unittest.TestCase):
             native = common._run_native_oracle(
                 self, run_log, commands[f"native_{level}_run"], native_bins[level],
                 work[f"native-{level}-home"])
-            _assert_runtime(self, f"native -{level}", native)
+            _assert_runtime(self, f"native -{level}", native, case)
             native_results[level] = native.stdout
         self.assertEqual(native_results["o0"], native_results["o1"],
                          "native GHC optimization levels disagree")
@@ -221,8 +266,13 @@ class NativeAsyncStmThunkPipeline(unittest.TestCase):
                              f"copied JAR run {number} status={result.returncode}")
             self.assertEqual(result.stderr, b"",
                              f"copied JAR run {number} stderr={result.stderr!r}")
-            self.assertEqual(result.stdout, EXPECTED_OUTPUT,
-                             f"copied JAR run {number} must produce all five exact lines")
+            if case.expected_exact is not None:
+                self.assertEqual(result.stdout, case.expected_exact,
+                                 f"copied JAR run {number} must produce all five exact lines")
+            else:
+                self.assertEqual(_ok_lines(result.stdout), list(case.expected_ok_lines),
+                                 f"copied JAR run {number} must produce the expected"
+                                 f" {case.lines_noun} ok lines")
             self.assertEqual(result.stdout, native_results["o0"],
                              f"copied JAR run {number} differs from native GHC")
             self.assertEqual(result.stdout, native_results["o1"],
@@ -235,7 +285,7 @@ class NativeAsyncStmThunkPipeline(unittest.TestCase):
         self.assertEqual(jar_outputs[0], jar_outputs[1])
         self.assertEqual(list(work["run"].iterdir()), [],
                          "copied JAR launches must leave the unrelated cwd empty")
-        self.assertEqual(hashlib.sha256(FIXTURE.read_bytes()).hexdigest(), FIXTURE_SHA256)
+        self.assertEqual(hashlib.sha256(case.fixture.read_bytes()).hexdigest(), case.fixture_sha256)
         common._assert_file_bindings(self, bindings)
         self.assertEqual(list(work["copy"].iterdir()), [copied])
 
