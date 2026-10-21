@@ -220,10 +220,11 @@ public final class LiteralAdmissionRangeCheck {
     refusal("Int8 literal argument refuses above maximum",
         admit(readDoc(doc(int8PlusBody(number("int8", "128")), "int8", "int8")), "entry"));
 
-    Admission.Verdict altOk = admitBody(caseExpression(number("int8", "127")), "int8", "int8");
+    Admission.Verdict altOk =
+        admit(readDoc(doc(caseExpression(number("int8", "127")), "int8", "int8")), "entry");
     check("Int8 literal alternative admits at maximum", altOk.refusal() == null, altOk.refusal());
     refusal("Int8 literal alternative refuses above maximum",
-        admitBody(caseExpression(number("int8", "128")), "int8", "int8"));
+        admit(readDoc(doc(caseExpression(number("int8", "128")), "int8", "int8")), "entry"));
   }
 
   private static String caseExpression(String alternative) {
@@ -238,7 +239,7 @@ public final class LiteralAdmissionRangeCheck {
   private static void staticWordCases() throws Exception {
     String original = Files.readString(STATIC_FIXTURE, StandardCharsets.UTF_8);
     String marker = "\"value\":\"11\"";
-    if (!original.contains(marker)) {
+    if (original.indexOf(marker) < 0 || original.indexOf(marker) != original.lastIndexOf(marker)) {
       throw new AssertionError("static literal fixture drift");
     }
     for (String value : List.of("0", "18446744073709551615")) {
