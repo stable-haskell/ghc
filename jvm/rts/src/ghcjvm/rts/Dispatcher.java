@@ -206,26 +206,30 @@ public final class Dispatcher {
     if (f.asyncHarness != null) {
       return f.asyncHarness.tryDeliver(f, site);
     }
-    // Deferred LOST delivery: preferential only while UNMASKED (TD-3).
-    if (f.deferredAsync != null && f.mask == Abi.UNMASKED) {
-      if (!AsyncHarness.maskAllows(f)) {
+    // Consume the one-shot gate and delegate above exactly once. Only
+    // already-revoked pending tombstones repeat this fallback loop.
+    while (true) {
+      // Deferred LOST delivery: preferential only while UNMASKED (TD-3).
+      if (f.deferredAsync != null && f.mask == Abi.UNMASKED) {
+        if (!AsyncHarness.maskAllows(f)) {
+          return -1;
+        }
+        return raiseDeferred(f, site);
+      }
+      if (!AsyncHarness.deliverable(f)) {
         return -1;
       }
-      return raiseDeferred(f, site);
+      AsyncReq req = f.pollAsync();
+      if (req == null) {
+        return -1;
+      }
+      // REVOKED requests are absent (DO-4); do not deliver.
+      if (req.state() == AsyncReq.State.REVOKED) {
+        continue;
+      }
+      CancelResult result = f.clearBlockForAsync();
+      return applyCancelResult(f, req, result, site);
     }
-    if (!AsyncHarness.deliverable(f)) {
-      return -1;
-    }
-    AsyncReq req = f.pollAsync();
-    if (req == null) {
-      return -1;
-    }
-    // REVOKED requests are absent (DO-4); do not deliver.
-    if (req.state() == AsyncReq.State.REVOKED) {
-      return pollAsync(f, site);
-    }
-    CancelResult result = f.clearBlockForAsync();
-    return applyCancelResult(f, req, result, site);
   }
 
   /** Package-private for {@link AsyncHarness}; same three-way outcome. */

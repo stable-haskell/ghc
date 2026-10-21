@@ -164,56 +164,60 @@ public final class AsyncHarness {
    * Masked LOST requests are ordinary LIFO pending peers.
    */
   public int tryDeliver(Fiber f, String site) {
-    if (f.deliveringAsync) {
-      return Abi.RAISE;
-    }
-    // UNMASKED + LOST preferential (RaiseAsync.c:276–279 / freeze throwto-ack).
-    if (f.deferredAsync != null && f.mask == UNMASKED) {
-      if (!maskAllows(f)) {
+    // Only already-revoked tombstones repeat this loop. A real request,
+    // including LOST / NOT_INTERRUPTIBLE, still ends this safe-point poll.
+    while (true) {
+      if (f.deliveringAsync) {
+        return Abi.RAISE;
+      }
+      // UNMASKED + LOST preferential (RaiseAsync.c:276–279 / freeze throwto-ack).
+      if (f.deferredAsync != null && f.mask == UNMASKED) {
+        if (!maskAllows(f)) {
+          return -1;
+        }
+        AsyncReq req = f.deferredAsync;
+        f.deferredAsync = null;
+        if (req.state() == AsyncReq.State.REVOKED) {
+          continue;
+        }
+        if (!req.claimRaised()) {
+          return f.fault("double delivery of deferred " + req);
+        }
+        // Never overwrite a committed raise (design §1).
+        if (f.raised != null && f.raised != req.exception) {
+          return f.fault("overwrite committed raise with deferred " + req);
+        }
+        f.deliveringAsync = true;
+        f.raised = req.exception;
+        f.deferredLostToken = null;
+        lastRaised = req;
+        record("deliver-deferred " + req + " at " + site + " mask=" + f.mask);
+        releaseSenderAtRaise(f, req);
+        return Abi.RAISE;
+      }
+      if (!deliverable(f)) {
         return -1;
       }
-      AsyncReq req = f.deferredAsync;
-      f.deferredAsync = null;
+      AsyncReq req = f.pollAsync();
+      if (req == null) {
+        return -1;
+      }
       if (req.state() == AsyncReq.State.REVOKED) {
-        return tryDeliver(f, site);
+        continue;
       }
-      if (!req.claimRaised()) {
-        return f.fault("double delivery of deferred " + req);
+      CancelResult result = f.clearBlockForAsync();
+      int status = Dispatcher.applyCancelResult(f, req, result, site);
+      if (status == Abi.RAISE) {
+        lastRaised = req;
+        record("deliver " + req + " at " + site + " mask=" + f.mask + " cancel=" + result);
+        // applyCancelResult already released the sender (TD-1).
+      } else if (result == CancelResult.LOST) {
+        record("defer-lost " + req + " at " + site);
+      } else if (result == CancelResult.NOT_INTERRUPTIBLE) {
+        record("keep-pending " + req + " at " + site);
       }
-      // Never overwrite a committed raise (design §1).
-      if (f.raised != null && f.raised != req.exception) {
-        return f.fault("overwrite committed raise with deferred " + req);
-      }
-      f.deliveringAsync = true;
-      f.raised = req.exception;
-      f.deferredLostToken = null;
-      lastRaised = req;
-      record("deliver-deferred " + req + " at " + site + " mask=" + f.mask);
-      releaseSenderAtRaise(f, req);
-      return Abi.RAISE;
+      return status;
     }
-    if (!deliverable(f)) {
-      return -1;
-    }
-    AsyncReq req = f.pollAsync();
-    if (req == null) {
-      return -1;
-    }
-    if (req.state() == AsyncReq.State.REVOKED) {
-      return tryDeliver(f, site);
-    }
-    CancelResult result = f.clearBlockForAsync();
-    int status = Dispatcher.applyCancelResult(f, req, result, site);
-    if (status == Abi.RAISE) {
-      lastRaised = req;
-      record("deliver " + req + " at " + site + " mask=" + f.mask + " cancel=" + result);
-      // applyCancelResult already released the sender (TD-1).
-    } else if (result == CancelResult.LOST) {
-      record("defer-lost " + req + " at " + site);
-    } else if (result == CancelResult.NOT_INTERRUPTIBLE) {
-      record("keep-pending " + req + " at " + site);
-    }
-    return status;
   }
 
   public void noteDeath(Fiber f) {
