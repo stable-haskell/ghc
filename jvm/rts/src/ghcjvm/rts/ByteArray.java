@@ -32,8 +32,9 @@ import java.nio.ByteOrder;
  * capacity, plus an automatic all-thread {@link MemorySegment} sliced to that
  * capacity; padding stays inaccessible. Plain byte/unaligned little-endian
  * accesses use the segment. Both representations use aligned {@code JAVA_INT}
- * / {@code JAVA_LONG} little-endian handles for atomics. Direct storage is a
- * base-8-aligned slice of exact capacity (at most 7 pad bytes skipped).
+ * / {@code JAVA_LONG} little-endian handles for atomics. Direct storage is
+ * aligned to its pinned allocation's requested boundary (at least 8 bytes);
+ * its logical slice keeps exact capacity inside the padded envelope.
  *
  * <p>ADR 0022 ordering (D2): the shared {@link Pin} monitor encloses the
  * frozen guard, logical bounds, representation selection, and one VarHandle
@@ -101,6 +102,8 @@ public final class ByteArray {
    */
   private static final class Pin {
     boolean pinned;
+    /** Effective alignment shared by freeze/thaw aliases of this allocation. */
+    final long alignment;
     ByteBuffer nativeView;
     /**
      * Canonical FFM view of {@link #nativeView} (same exact-capacity span),
@@ -109,9 +112,10 @@ public final class ByteArray {
     MemorySegment atomicView;
     /**
      * Padded physical envelope for narrow 8/16-bit CAS covers (W5): capacity
-     * {@code roundUp4(allocLogical)}, 8-aligned base, aliasing {@link
-     * #nativeView} over {@code [0, viewCapacity)}. The full-width cover CX
-     * stores all four bytes including preserved padding. Null iff no view.
+     * {@code roundUp4(allocLogical)}, allocation-aligned base (at least 8),
+     * aliasing {@link #nativeView} over {@code [0, viewCapacity)}. The
+     * full-width cover CX stores all four bytes including preserved padding.
+     * Null iff no view.
      */
     ByteBuffer nativeEnvelope;
     /**
@@ -137,8 +141,9 @@ public final class ByteArray {
      */
     Object atomicGate;
 
-    Pin(boolean pinned) {
+    Pin(boolean pinned, long alignment) {
       this.pinned = pinned;
+      this.alignment = alignment;
       this.nativeView = null;
       this.atomicView = null;
       this.nativeEnvelope = null;
@@ -174,12 +179,20 @@ public final class ByteArray {
   private final Pin pin;
 
   public ByteArray(int capacity) {
-    this(capacity, false);
+    this(capacity, false, 8L);
   }
 
   public ByteArray(int capacity, boolean pinned) {
+    this(capacity, pinned, 8L);
+  }
+
+  /** Package-private aligned allocation seam used by {@link ByteArrayOps}. */
+  ByteArray(int capacity, boolean pinned, long alignment) {
     if (capacity < 0) {
       throw new IllegalArgumentException("capacity " + capacity);
+    }
+    if (pinned && (alignment < 8L || (alignment & (alignment - 1L)) != 0L)) {
+      throw new IllegalArgumentException("alignment " + alignment);
     }
     this.words = new long[ceilWords(capacity)];
     this.heapEnvelope = MemorySegment.ofArray(this.words);
@@ -187,7 +200,7 @@ public final class ByteArray {
     this.capacity = capacity;
     this.logical = new Length(capacity);
     this.frozen = false;
-    this.pin = new Pin(pinned);
+    this.pin = new Pin(pinned, pinned ? alignment : 8L);
   }
 
   private ByteArray(
@@ -765,6 +778,10 @@ public final class ByteArray {
       logical.value = newLogical;
       return this;
     }
+    // GHC permits resize to return a fresh unpinned array when growth cannot
+    // happen in place. Keep this fresh-allocation path at the ordinary
+    // minimum alignment; only replacement of the same live pinned view
+    // retains the requested alignment.
     ByteArray grown = new ByteArray(newLogical, pin.pinned);
     copyBytesLocked(this, 0, grown, 0, logical.value);
     grown.logical.value = newLogical;
@@ -918,7 +935,7 @@ public final class ByteArray {
       }
       return new ByteArray(
           out.words, out.heapEnvelope, out.heapView, out.capacity,
-          new Length(len), true, new Pin(false));
+          new Length(len), true, new Pin(false, 8L));
     }
   }
 
@@ -967,7 +984,7 @@ public final class ByteArray {
       return;
     }
     int need = logical.value;
-    ByteBuffer envelope = allocateAlignedNative(roundUp4(need));
+    ByteBuffer envelope = allocateAlignedNative(roundUp4(need), pin.alignment);
     ByteBuffer view = sliceExact(envelope, need);
     if (need > 0) {
       MemorySegment.copy(
@@ -1083,7 +1100,7 @@ public final class ByteArray {
       cur.clear().limit(need);
       return;
     }
-    ByteBuffer grownEnv = allocateAlignedNative(roundUp4(need));
+    ByteBuffer grownEnv = allocateAlignedNative(roundUp4(need), pin.alignment);
     ByteBuffer grown = sliceExact(grownEnv, need);
     int n = Math.min(logical.value, cur.capacity());
     for (int i = 0; i < n; i++) {
@@ -1108,7 +1125,7 @@ public final class ByteArray {
   /**
    * Exact-capacity logical slice sharing {@code envelope[0, need)}. Requires
    * {@code 0 <= need <= envelope.capacity()}. The slice keeps the envelope's
-   * 8-aligned base and native order; writes alias the envelope prefix.
+   * requested-alignment base and native order; writes alias the prefix.
    */
   private static ByteBuffer sliceExact(ByteBuffer envelope, int need) {
     if (need < 0 || need > envelope.capacity()) {
@@ -1125,31 +1142,39 @@ public final class ByteArray {
   }
 
   /**
-   * Allocate a writable direct buffer of EXACT capacity {@code need} whose
-   * base address is 8-aligned (ADR 0022 D1 direct base8): over-allocate by at
-   * most 7 bytes, skip the misalignment pad, and slice. Checked arithmetic;
-   * fails loud instead of returning a misaligned view. The padded prefix is
-   * unreachable through the returned slice.
+   * Allocate a writable direct buffer with {@code need} bytes available from
+   * an address divisible by {@code alignment}. Over-allocate by at most
+   * {@code alignment - 1} bytes, skip the misalignment pad, and slice. Checked
+   * arithmetic and an address check prevent returning a misaligned
+   * envelope. Callers make the exact logical view from its prefix.
    */
-  private static ByteBuffer allocateAlignedNative(int need) {
+  private static ByteBuffer allocateAlignedNative(int need, long alignment) {
     if (need < 0) {
       throw new IllegalArgumentException("native backing " + need);
     }
-    long rawLen = (long) need + 7;
+    if (alignment < 8L || (alignment & (alignment - 1L)) != 0L) {
+      throw new IllegalArgumentException("native alignment " + alignment);
+    }
+    long mask = alignment - 1L;
+    long rawLen = (long) need + mask;
     if (rawLen > Integer.MAX_VALUE) {
       throw new OutOfMemoryError("pinned ByteArray backing " + need);
     }
     ByteBuffer raw = ByteBuffer.allocateDirect((int) rawLen).order(NATIVE_ORDER);
     long base = MemorySegment.ofBuffer(raw).address();
-    int pad = (int) ((8 - (base & 7)) & 7);
+    int pad = (int) ((alignment - (base & mask)) & mask);
+    long end = (long) pad + (long) need;
+    if (end > rawLen || end > Integer.MAX_VALUE) {
+      throw new OutOfMemoryError("pinned ByteArray aligned backing " + need);
+    }
     raw.position(pad);
-    raw.limit(pad + need);
+    raw.limit((int) end);
     ByteBuffer slice = raw.slice().order(NATIVE_ORDER);
     if (slice.capacity() != need) {
       throw new AssertionError("pinned slice capacity " + slice.capacity() + " != " + need);
     }
-    if ((MemorySegment.ofBuffer(slice).address() & 7) != 0) {
-      throw new AssertionError("pinned slice misaligned");
+    if ((MemorySegment.ofBuffer(slice).address() & mask) != 0L) {
+      throw new AssertionError("pinned slice misaligned for " + alignment);
     }
     return slice;
   }

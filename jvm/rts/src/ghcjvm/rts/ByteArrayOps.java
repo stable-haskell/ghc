@@ -18,11 +18,14 @@ public final class ByteArrayOps {
   }
 
   public static ByteArray newAlignedPinnedByteArray(long nBytes, long align) {
-    // Alignment is advisory on the JVM heap path; still mark pinned.
-    if (align <= 0) {
+    // GHC requires a power-of-two alignment. Its pinned allocator supplies at
+    // least word alignment, so requests below the 64-bit word size normalize
+    // to the existing 8-byte direct-storage minimum here as well.
+    if (align <= 0 || (align & (align - 1L)) != 0L) {
       throw new IllegalArgumentException("align " + align);
     }
-    return new ByteArray(checkSize(nBytes), true);
+    long effectiveAlignment = Math.max(8L, align);
+    return new ByteArray(checkSize(nBytes), true, effectiveAlignment);
   }
 
   public static long isPinned(Object ba) {
