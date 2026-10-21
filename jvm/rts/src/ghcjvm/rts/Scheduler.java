@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +40,57 @@ public final class Scheduler implements Waker {
   public final List<String> trace = Collections.synchronizedList(new ArrayList<>());
 
   public final List<Capability> caps = new ArrayList<>();
+
+  /**
+   * D-014: per-capability ADMINISTRATIVE in-dispatch marker. Names the
+   * fiber currently inside {@code Dispatcher.run} on each capability.
+   * All reads and writes take {@link RtsLock#LOCK}, and the lock is
+   * never held across {@code Dispatcher.run}. This carries no Haskell
+   * state and is not a semantic root: it only lets inbox application
+   * refuse to requeue the dispatching fiber and lets the entry points
+   * refuse recursive carrier runs. Set before the dispatch call,
+   * cleared in a finally for normal/Exception/Error returns.
+   */
+  private final HashMap<Integer, Fiber> inDispatchFiber = new HashMap<>();
+
+  /** Record the dispatching fiber; defensive no-overwrite on re-entry. */
+  private void markDispatchBegin(Capability c, Fiber f) {
+    synchronized (RtsLock.LOCK) {
+      inDispatchFiber.putIfAbsent(c.id, f);
+    }
+  }
+
+  /** Clear the dispatch record for the capability. */
+  private void markDispatchEnd(Capability c) {
+    synchronized (RtsLock.LOCK) {
+      inDispatchFiber.remove(c.id);
+    }
+  }
+
+  /** True when the fiber is the recorded dispatch on any capability. */
+  private boolean isDispatchingFiber(Fiber f) {
+    synchronized (RtsLock.LOCK) {
+      return inDispatchFiber.containsValue(f);
+    }
+  }
+
+  /**
+   * True when the calling carrier thread already has a live dispatch on
+   * any capability it holds. A nested scheduler entry on that thread is
+   * an unsupported recursive carrier run (it could unbind the outer
+   * capability); the entry points refuse it without touching queues or
+   * bindings.
+   */
+  private boolean carrierDispatchesOnAnyCap(Thread self) {
+    synchronized (RtsLock.LOCK) {
+      for (Capability c : caps) {
+        if (c.carrier == self && inDispatchFiber.containsKey(c.id)) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
 
   /**
    * Scheduler-owned program-name metadata for the belch/report legs (the
@@ -838,7 +890,14 @@ public final class Scheduler implements Waker {
     }
     if (target.raised != null) {
       // Already raised by a foreign sync path — owner only enqueues.
-      if (!ready(target)) {
+      // D-014: never requeue the fiber that is currently dispatching;
+      // its wakeup is the dispatch itself. Pending enqueue, raise
+      // commit, and sender ack proceed untouched.
+      if (isDispatchingFiber(target)) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("throwto-msg-skip-ready-dispatching " + target.id);
+        }
+      } else if (!ready(target)) {
         synchronized (RtsLock.LOCK) {
           trace.add("ready-refuse-after-throwto-msg " + target.id);
         }
@@ -848,7 +907,13 @@ public final class Scheduler implements Waker {
       int st = h.tryDeliver(target, "throwto-msg");
       if (st == Abi.RAISE && (wasBlocked || target.blockedOn == null)) {
         // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
-        if (!ready(target)) {
+        // D-014: same dispatching-fiber guard as above; no
+        // reject-all-RUNNING — queued fibers and YIELD need that state.
+        if (isDispatchingFiber(target)) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("throwto-msg-skip-ready-dispatching " + target.id);
+          }
+        } else if (!ready(target)) {
           synchronized (RtsLock.LOCK) {
             trace.add("ready-refuse-after-throwto-msg " + target.id);
           }
@@ -1305,27 +1370,47 @@ public final class Scheduler implements Waker {
       return;
     }
     f.next = f.next == null ? Stop.frame(0, 0) : f.next;
+    // D-014: record the dispatching fiber before the call; the finally
+    // clears it for normal, Exception, and Error returns alike (no new
+    // Error catch). The lock is never held across Dispatcher.run.
+    markDispatchBegin(c, f);
     int st;
     try {
-      st = Dispatcher.run(f);
-    } catch (Exception e) {
-      String msg = String.valueOf(e);
-      System.err.println("ghc-jvm: fault: " + msg);
-      f.fault(msg);
-      exitStatus = Abi.EXIT_FAULT;
-      recordRootStatus(f, Abi.FAULT);
-      synchronized (RtsLock.LOCK) {
-        f.state = FiberState.DONE;
-        trace.add("fault " + f.id);
+      try {
+        st = Dispatcher.run(f);
+      } catch (Exception e) {
+        String msg = String.valueOf(e);
+        System.err.println("ghc-jvm: fault: " + msg);
+        f.fault(msg);
+        exitStatus = Abi.EXIT_FAULT;
+        recordRootStatus(f, Abi.FAULT);
+        synchronized (RtsLock.LOCK) {
+          f.state = FiberState.DONE;
+          trace.add("fault " + f.id);
+        }
+        f.revertOwnedBlackholes();
+        ackThrowers(f, "dead");
+        drainOwnerInbox(c);
+        return;
       }
-      f.revertOwnedBlackholes();
-      ackThrowers(f, "dead");
-      drainOwnerInbox(c);
-      return;
+    } finally {
+      markDispatchEnd(c);
     }
     // Goal 0024 D1: record the raw root status BEFORE any drain.
     recordRootStatus(f, st);
+    // D-014: terminal raw statuses publish DONE under the lock BEFORE
+    // the post-return drain, closing the self-message and direct-DONE
+    // windows (a drained self throwTo then meets the existing DONE
+    // guard). The arms below keep their idempotent DONE publication
+    // and original trace/ack/revert work.
+    if (st == Abi.DONE || st == Abi.FAULT || st == Abi.EXIT_REQUEST) {
+      synchronized (RtsLock.LOCK) {
+        f.state = FiberState.DONE;
+      }
+    }
     // Named drain: after a BLOCK return completes (and before next dispatch).
+    // The marker is already cleared here, so BLOCK/YIELD legs still
+    // wake and requeue normally; they are not terminal.
     drainOwnerInbox(c);
     if (st == Abi.YIELD) {
       if (!ready(f)) {
@@ -1396,6 +1481,14 @@ public final class Scheduler implements Waker {
     }
     Capability c = caps.get(capId);
     Thread self = Thread.currentThread();
+    // D-014: refuse an unsupported recursive carrier run before it can
+    // unbind the outer capability. Queues and bindings stay untouched.
+    if (carrierDispatchesOnAnyCap(self)) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("recursive-carrier-refuse stepCapability cap=" + capId);
+      }
+      return false;
+    }
     unbindOtherCaps(c, self);
     bindCarrier(capId);
     pollIngress();
@@ -1444,6 +1537,15 @@ public final class Scheduler implements Waker {
    */
   public boolean step() {
     if (stopped) {
+      return false;
+    }
+    // D-014: refuse an unsupported recursive carrier run before
+    // pollIngress, drains, or dequeues. Queues and bindings stay
+    // untouched; this is not Haskell recursion.
+    if (carrierDispatchesOnAnyCap(Thread.currentThread())) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("recursive-carrier-refuse step");
+      }
       return false;
     }
     pollIngress();

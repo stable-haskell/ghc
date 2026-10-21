@@ -274,3 +274,32 @@ Next result: reviewed writer diffs + first runnable commands.
 Blocked by: host swap HOLD (no admission/execution) and, for
 D-028 production work, the v112 identity/cancel/HRP contract.
 No acceptance or status-registry changes.
+
+### D-014 bounded production contract (decision, 2026-10-21; source-only, UNRUN)
+
+Fresh independent `compiler_policy_review` decision CLEAR for this
+bounded contract only (branch `agent/muse/0023-inbox-throwto-fix-20261021`,
+`Scheduler.java` only; `Capability.java` needed no change):
+per-capability ADMINISTRATIVE in-dispatch-fiber marker, all
+reads/writes under `RtsLock`, never held across
+`Dispatcher.run`, set before the call, finally-cleared for
+normal/Exception/Error (no new Error catch), carrying no Haskell
+state and no semantic root. `applyThrowToMessage` skips ONLY the
+two `ready(target)` calls when the target is the exact active
+fiber (pending enqueue, raise commit, sender ack untouched; no
+reject-all-RUNNING, so queued fibers and YIELD still work).
+Recursive carrier entry into this scheduler is refused whenever
+the current carrier already dispatches on ANY cap, before
+pollIngress/unbind/drain/dequeue, leaving queued siblings and
+carrier bindings unchanged (unsupported carrier run, not Haskell
+recursion; `runOne` marker set is defensive no-overwrite).
+Terminal raw DONE/FAULT/EXIT_REQUEST publish DONE under the lock
+BEFORE the post-return drain (existing DONE guard then meets
+drained self-messages); original trace/ack/revert/exit arms and
+idempotent DONE kept; marker cleared before BLOCK/YIELD drain so
+those legs still wake/requeue. D-015 migration held;
+`applyWake`/token contract EXACTLY unchanged. `Main.java`
+direct `Dispatcher.run` path untouched (no marker; old behavior).
+Adoption conditional on measured ActiveInboxThrowToCheck
+red/green plus fresh adversarial review; not integrated as
+qualified.

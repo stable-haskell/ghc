@@ -3361,6 +3361,15 @@ rts-test: rts-test-build ## Run RTS Java harnesses (SelfCheck when present)
 rts-startup-check: rts-test-build ## Run StartupCheck bootstrap harness (Goal 0024 synthetic)
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StartupCheck
 
+rts-thunk-claim-reserve-check: rts-test-build ## Run ThunkClaimReserveFailureCheck D-013 entry-reserve regression (Goal 0023)
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThunkClaimReserveFailureCheck
+
+rts-active-inbox-throwto-check: rts-test-build ## Run ActiveInboxThrowToCheck D-014 self-dispatch repro (Goal 0023)
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ActiveInboxThrowToCheck
+
+rts-stm-multi-tvar-retry-check: rts-test-build ## Run StmMultiTVarRetryCheck D-028 non-last-write wake family (Goal 0023)
+	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StmMultiTVarRetryCheck
+
 rts-stdio-check: rts-test-build ## Run LibcStdioCheck libc putchar lane (Goal 0029)
 	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.LibcStdioCheck
 
