@@ -111,9 +111,10 @@ public final class ThunkResultAdmissionCheck {
     con.put("tycon", global("tycon", "t", name + "Type"));
     con.put("tag", 1);
     con.put("rep_arity", fields.size());
-    con.put("field_reps", fields);
     if (tuple) {
       con.put("unboxed", "tuple");
+    } else {
+      con.put("field_reps", fields);
     }
     return con;
   }
