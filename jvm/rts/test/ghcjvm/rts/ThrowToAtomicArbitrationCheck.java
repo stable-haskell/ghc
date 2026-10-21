@@ -450,7 +450,7 @@ public final class ThrowToAtomicArbitrationCheck {
       return get(submit(action), "owner command");
     }
 
-    private void stopOwnedThread() throws InterruptedException {
+    private void stopOwnedThread() {
       boolean interrupted = Thread.interrupted();
       boolean timedOut = false;
       long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_MILLIS);
@@ -480,7 +480,7 @@ public final class ThrowToAtomicArbitrationCheck {
       }
     }
 
-    @Override public void close() throws InterruptedException {
+    @Override public void close() {
       stopOwnedThread();
     }
   }
