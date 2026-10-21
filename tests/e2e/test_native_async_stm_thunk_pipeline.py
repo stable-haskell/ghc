@@ -44,7 +44,7 @@ def _load(name: str, path: Path):
 basics = _load("installed_cli_basics_for_async_stm_thunk",
                ROOT / "tests/e2e/test_native_installed_cli_basics.py")
 common = basics.common
-demo, plan_mvp, jvm_sandbox = basics.demo, basics.plan_mvp, basics.jvm_sandbox
+demo, plan_mvp, jvm_sandbox = basics.demo, basics.plan_mvp, common.jvm_sandbox
 PINNED_GHC, PINNED_GHC_SHA256 = basics.PINNED_GHC, basics.PINNED_GHC_SHA256
 FIXTURE = ROOT / "tests/e2e/fixtures/async_stm_atomically_thunk/Main.hs"
 FIXTURE_SHA256 = "ac1e954e75885458f875f2399f822b0fb1a16a0e018be517154778e097ea1edf"
