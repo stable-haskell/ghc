@@ -3163,6 +3163,9 @@ final class Codegen {
 
   private void conApp(ConE c, Cont k, Method m) throws Failure {
     Constructor con = doc.constructors().get(c.con().key());
+    if (con == null) {
+      throw new Failure("constructor " + c.con() + " has no descriptor");
+    }
     if ("tuple".equals(con.unboxed())) {
       // After unarisation a tuple application carries no zero-width argument,
       // and arg_reps is always empty in codegen-input STG (spec V6.2), so each
@@ -4117,6 +4120,9 @@ final class Codegen {
         cb.lstore(tag.slot());
         for (Alt a : alts) {
           Constructor con = doc.constructors().get(a.con().key());
+          if (con == null) {
+            throw new Failure("constructor " + a.con() + " has no descriptor");
+          }
           // Describe every constructor matched here, so the linker knows it
           // even when this module never allocates one.
           cons.computeIfAbsent(a.con().key(), x -> cons.size());
@@ -7759,6 +7765,11 @@ final class Codegen {
 
   private void allocate(Ident conId, List<Arg> args, Method m) throws Failure {
     Constructor con = doc.constructors().get(conId.key());
+    List<Rep> fields = boxedFields(con, conId);
+    if (args.size() != fields.size()) {
+      throw new Failure("constructor " + conId + " has " + args.size()
+          + " arguments, expected " + fields.size() + " physical fields");
+    }
     int ci = cons.computeIfAbsent(conId.key(), x -> cons.size());
     if (isSharedNullary(con, args)) {
       // NULLARY-STATIC-REUSE (Goal 0024): an admitted boxed nullary
@@ -7783,7 +7794,11 @@ final class Codegen {
     List<Val> refs = new ArrayList<>();
     for (int i = 0; i < args.size(); i++) {
       Val v = argVal(args.get(i), m);
-      Rep r = con.fieldReps().get(i);
+      Rep r = fields.get(i);
+      if (v.ref() != r.isRef()) {
+        throw new Failure("constructor " + conId + " argument " + i
+            + " has the wrong reference/word bank");
+      }
       (r.isRef() ? refs : words).add(v);
     }
     CodeBuilder cb = m.cb;
@@ -7831,8 +7846,22 @@ final class Codegen {
   }
 
   private void readFields(Local scrut, Constructor con, List<Binder> binders, Method m) throws Failure {
+    List<Rep> reps = boxedFields(con, con == null ? null : con.id());
+    if (binders.size() != reps.size()) {
+      throw new Failure("constructor " + con.id() + " has " + binders.size()
+          + " pattern binders, expected " + reps.size() + " physical fields");
+    }
+    // Check the entire binder layout before indexing metadata or emitting any
+    // field loads/stores. V9.1 deliberately does not equate rep_arity with it.
+    for (int i = 0; i < binders.size(); i++) {
+      List<Rep> actual = binders.get(i).reps();
+      if (actual == null || actual.size() != 1 || actual.getFirst().isVoid()
+          || actual.getFirst().isRef() != reps.get(i).isRef()) {
+        throw new Failure("constructor " + con.id() + " pattern binder " + i
+            + " does not match its physical field bank");
+      }
+    }
     CodeBuilder cb = m.cb;
-    List<Rep> reps = con.fieldReps();
     int words = 0;
     int refs = 0;
     for (Rep r : reps) {
@@ -7864,6 +7893,21 @@ final class Codegen {
       }
       store(l, cb);
     }
+  }
+
+  /** Boxed fields are physical slots, independent of GHC's rep_arity. */
+  private static List<Rep> boxedFields(Constructor con, Ident id) throws Failure {
+    if (con == null || con.unboxed() != null || con.fieldReps() == null) {
+      throw new Failure("boxed constructor " + id + " has no physical field metadata");
+    }
+    List<Rep> fields = con.fieldReps();
+    for (int i = 0; i < fields.size(); i++) {
+      if (fields.get(i) == null || fields.get(i).isVoid()) {
+        throw new Failure("boxed constructor " + id + " field " + i
+            + " has no physical representation");
+      }
+    }
+    return fields;
   }
 
   static ClassDesc shapeClass(Con.Shape shape) {
