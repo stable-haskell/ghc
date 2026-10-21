@@ -7,6 +7,7 @@ import ghcjvm.compiler.Jstg.Closure;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.rts.Json;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -85,7 +86,7 @@ public final class LiteralAdmissionRangeCheck {
         "\"requires\":[],\"tycons\":[],\"version\":\"2.0-draft\"}";
   }
 
-  private static Doc readDoc(String text) throws Reader.Refused {
+  private static Doc readDoc(String text) throws Json.Refused {
     return Reader.read(text.getBytes(StandardCharsets.UTF_8));
   }
 
@@ -111,7 +112,7 @@ public final class LiteralAdmissionRangeCheck {
   }
 
   private static Admission.Verdict admitBody(String literal, String argRep, String resultRep)
-      throws Reader.Refused {
+      throws Json.Refused {
     return admit(readDoc(doc(litExpr(literal), argRep, resultRep)), "entry");
   }
 
@@ -122,7 +123,7 @@ public final class LiteralAdmissionRangeCheck {
   }
 
   private static Lit directLiteral(String literal, String argRep, String resultRep)
-      throws Reader.Refused {
+      throws Json.Refused {
     Doc parsed = readDoc(doc(litExpr(literal), argRep, resultRep));
     Bind bind = ((BindGroup) parsed.bindings().getFirst()).binds().getFirst();
     return ((LitE) ((Closure) bind.rhs()).body()).lit();
