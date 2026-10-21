@@ -4008,13 +4008,26 @@ final class Codegen {
    */
   private void bindAndDispatch(CaseE c, List<Val> vals, Cont outer, Method m, boolean entered,
       ChainSlot slot) throws Failure {
+    String t = c.altType().t();
+    // Admission normally refuses cross-kind arms. Keep direct/forced-verdict
+    // lowering typed as well: never ignore an arm or read absent metadata.
+    for (Alt alt : c.alts()) {
+      boolean allowed = switch (t) {
+        case "poly" -> alt.c().equals("default");
+        case "prim" -> alt.c().equals("default") || alt.c().equals("lit");
+        case "alg", "multi" -> alt.c().equals("default") || alt.c().equals("data");
+        default -> true; // Existing alternative-type refusal remains below.
+      };
+      if (!allowed) {
+        throw new Failure("case " + t + " cannot dispatch alternative " + alt.c());
+      }
+    }
     CodeBuilder cb = m.cb;
     // A continuation shared by several alternatives becomes a join block, so
     // it is emitted once rather than once per alternative.
     if (c.alts().size() > 1 && outer instanceof Scrut s) {
       outer = materialize(s, m, c);
     }
-    String t = c.altType().t();
     // Unlifted/addr/vec BINDERS are ref-lane but never thunks: entering them
     // faults (ENTER of non-closure). An explicit LIFTED/BOXED binder stays
     // authoritative (enter preserved); only a void/empty binder falls back
