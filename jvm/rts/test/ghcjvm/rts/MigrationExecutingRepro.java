@@ -28,14 +28,11 @@ public final class MigrationExecutingRepro {
   static final long WAIT_MILLIS = 10_000L;
 
   private static int checks;
-  private static int failures;
 
   static void check(String name, boolean condition, String detail) {
     checks++;
     if (!condition) {
-      failures++;
-      System.err.println("FAIL " + name + " :: " + detail);
-      return;
+      throw new AssertionError(name + ": " + detail);
     }
     System.out.println("PASS " + name);
   }
@@ -104,6 +101,7 @@ public final class MigrationExecutingRepro {
    * defer and pass.
    */
   public static void checkExecutingMigration() throws InterruptedException {
+    checks = 0;
     Scheduler s = new Scheduler(2);
     Fiber f = s.newFiber(0);
     GateBody body = new GateBody();
@@ -120,8 +118,11 @@ public final class MigrationExecutingRepro {
     }, "mig-exec-stepper");
     stepper.setDaemon(true);
     stepper.start();
-    // Release AND bounded join run after unlock on EVERY post-start failure,
-    // with the gate failure primary and cleanup suppressed.
+    // The entered-await, pre asserts, migrate call, and post asserts ALL sit
+    // inside one gate try whose OUTER finally unconditionally releases the
+    // stepper gate: a failure/timeout/assertion/interruption at ANY
+    // post-start point still releases. The bounded join below runs OUTSIDE
+    // any lock with cleanup suppressed under the primary gate failure.
     Throwable gateFailure = null;
     try {
       check("body entered dispatch",
@@ -130,21 +131,19 @@ public final class MigrationExecutingRepro {
         check("executing cap still 0", f.capId == 0, "capId=" + f.capId);
         check("executing off dest runq", runqOccurrences(s, 1, f) == 0, "duplicated");
       }
-      try {
-        s.migrate(f, 1);
-        synchronized (RtsLock.LOCK) {
-          check("migrate during dispatch leaves cap", f.capId == 0,
-              "capId=" + f.capId);
-          check("migrate during dispatch leaves source runq",
-              runqOccurrences(s, 0, f) == 0, "requeued on source");
-          check("migrate during dispatch leaves dest runq",
-              runqOccurrences(s, 1, f) == 0, "executed/duplicated on dest");
-        }
-      } finally {
-        body.release.countDown();
+      s.migrate(f, 1);
+      synchronized (RtsLock.LOCK) {
+        check("migrate during dispatch leaves cap", f.capId == 0,
+            "capId=" + f.capId);
+        check("migrate during dispatch leaves source runq",
+            runqOccurrences(s, 0, f) == 0, "requeued on source");
+        check("migrate during dispatch leaves dest runq",
+            runqOccurrences(s, 1, f) == 0, "executed/duplicated on dest");
       }
     } catch (RuntimeException | Error | InterruptedException gateThrown) {
       gateFailure = gateThrown;
+    } finally {
+      body.release.countDown();
     }
     try {
       joinBounded(stepper);
@@ -171,16 +170,18 @@ public final class MigrationExecutingRepro {
     check("fiber DONE", f.state == FiberState.DONE, "state=" + f.state);
     check("no destination dispatch", !s.stepCapability(1), "dispatched after DONE");
     unbindQuietly(s, 1);
+    check("still single execution", body.executions.get() == 1, "n=" + body.executions.get());
   }
 
   /** Standalone entry: runs only the old-API witness, fails loud on red. */
   public static void main(String[] args) throws Exception {
-    checkExecutingMigration();
-    if (failures > 0) {
-      System.err.println("MIGRATION EXECUTING REPRO FAILED: " + failures
-          + " of " + checks);
+    try {
+      checkExecutingMigration();
+    } catch (AssertionError | RuntimeException failed) {
+      System.err.println("MIGRATION EXECUTING REPRO FAILED: " + failed.getMessage());
       System.exit(1);
+      return;
     }
-    System.out.println("ok migration-executing-repro");
+    System.out.println("ok migration-executing-repro (" + checks + " checks)");
   }
 }
