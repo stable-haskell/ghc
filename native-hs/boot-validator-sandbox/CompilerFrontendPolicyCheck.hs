@@ -181,7 +181,7 @@ main = do
           && not ("fork" `isInfixOf` compilerPolicyWithDarwinFrontend bad)
           && not ("allow file-read*" `isInfixOf` compilerPolicyWithDarwinFrontend bad)
           && not ("allow process-exec" `isInfixOf` compilerPolicyWithDarwinFrontend bad)
-      reads = readablePaths wiredInputs
+      readPaths = readablePaths wiredInputs
       writes = writableRoots wiredInputs
       execs = allowedExecs wiredInputs
       childTmp = frontendStage </> "child-tmp"
@@ -201,13 +201,16 @@ main = do
               && all (\bad -> not ("process-fork" `isInfixOf` compilerPolicy bad)
                 && not ("process-fork" `isInfixOf` compilerPolicyWithDarwinRuntime bad)) badFrontendInputs)
         , ("stage inputs carry the child-tmp read without widening",
-            childTmp `elem` reads
-              && takeDirectory frontendSource `elem` reads
-              && frontendStage `notElem` reads
+            readPaths == ["/private/tmp/frontend-src", "/private/tmp/frontend stage/ghc",
+              "/private/tmp/frontend stage/child-tmp", "/private/tmp/frontend-tools",
+              "/private/tmp/frontend-libs"]
+              && childTmp `elem` readPaths
+              && takeDirectory frontendSource `elem` readPaths
+              && frontendStage `notElem` readPaths
               && frontendStage `notElem` writes
-              && (frontendStage </> "frontend-policy") `notElem` reads
+              && (frontendStage </> "frontend-policy") `notElem` readPaths
               && writes == [frontendJstgDir, frontendGhcDir, childTmp]
-              && length reads == length (nub reads))
+              && length readPaths == length (nub readPaths))
         , ("rendered frontend policy denies network with finite exec",
             "(deny network*)" `isInfixOf` frontendRendered
               && not ("allow network" `isInfixOf` frontendRendered)
