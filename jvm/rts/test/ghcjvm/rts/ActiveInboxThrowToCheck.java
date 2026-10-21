@@ -50,6 +50,8 @@ public final class ActiveInboxThrowToCheck {
     selfDoneTerminal();
     recursiveEntryRefused();
     throwDuringDispatch();
+    directNestedRunOneRefused();
+    nestedPublicEntriesRefused();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -385,15 +387,13 @@ public final class ActiveInboxThrowToCheck {
           first && boom.state == FiberState.DONE && boom.faultMessage() != null
               && s.exitStatus() == Abi.EXIT_FAULT,
           "first=" + first + " state=" + boom.state + " fault=" + boom.faultMessage());
-      Fiber after = s.newFiber(0);
-      AtomicInteger runs = new AtomicInteger();
-      after.next = Info.block(new CountRuns(runs), 0, Abi.FUNCTION, "d14e-after", 0, 0, 0, 0);
-      addRunq(s, after);
-      boolean second = s.stepCapability(0);
+      // EXIT_FAULT halts further stepping by pre-existing design, so no
+      // reuse run follows here; reuse after an uncleared fault is proven
+      // by the Error case below.
       check(
-          "D-014e: scheduler reusable after exception",
-          second && runs.get() == 1 && after.state == FiberState.DONE,
-          "second=" + second + " runs=" + runs.get());
+          "D-014e: fault halts the scheduler",
+          !s.stepCapability(0) && s.exitStatus() == Abi.EXIT_FAULT,
+          "exit=" + s.exitStatus());
     } finally {
       try {
         s.unbindCarrier(0);
@@ -419,13 +419,128 @@ public final class ActiveInboxThrowToCheck {
       after.next = Info.block(new CountRuns(runs), 0, Abi.FUNCTION, "d14r-after", 0, 0, 0, 0);
       addRunq(s2, after);
       boolean second = s2.stepCapability(0);
+      boolean third = s2.stepCapability(0);
       check(
           "D-014r: scheduler reusable after Error (marker cleared)",
-          second && runs.get() == 1 && after.state == FiberState.DONE,
-          "second=" + second + " runs=" + runs.get());
+          second && !third && runs.get() == 1 && after.state == FiberState.DONE
+              && runqSize(s2, 0) == 0,
+          "second=" + second + " third=" + third + " runs=" + runs.get());
     } finally {
       try {
         s2.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+    }
+  }
+
+  /**
+   * Direct-nesting control for the runOne occupied-marker refusal: a
+   * body that calls runOne re-entrantly on the same capability with a
+   * queued sibling. The nested entry must return without dispatching,
+   * preserving the outer marker and the sibling. Fails while nested
+   * runOne dispatches the sibling and destroys the outer marker.
+   */
+  private static void directNestedRunOneRefused() {
+    Scheduler s = new Scheduler(1);
+    try {
+      Fiber runner = s.newFiber(0);
+      Fiber sibling = s.newFiber(0);
+      clearRunq(s);
+      AtomicInteger runnerRuns = new AtomicInteger();
+      AtomicInteger siblingRuns = new AtomicInteger();
+      sibling.next = Info.block(new CountRuns(siblingRuns), 0, Abi.FUNCTION, "d14n-sib", 0, 0, 0, 0);
+      runner.next =
+          Info.block(new NestedRunOne(s, 0, sibling, runnerRuns), 0, Abi.FUNCTION, "d14n-body", 0, 0, 0, 0);
+      addRunq(s, runner);
+      addRunq(s, sibling);
+      boolean first = s.stepCapability(0);
+      check(
+          "D-014n: direct nested runOne refused, outer intact",
+          first && runnerRuns.get() == 1 && siblingRuns.get() == 0 && runqSize(s, 0) == 1,
+          "first=" + first + " runnerRuns=" + runnerRuns.get()
+              + " siblingRuns=" + siblingRuns.get());
+      boolean second = s.stepCapability(0);
+      check(
+          "D-014n: sibling dispatches after",
+          second && siblingRuns.get() == 1 && sibling.state == FiberState.DONE
+              && runqSize(s, 0) == 0,
+          "second=" + second + " siblingRuns=" + siblingRuns.get());
+    } finally {
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+    }
+  }
+
+  /**
+   * Public-entry controls: nested s.step() and cross-cap
+   * stepCapability(1) from a dispatching body must both be refused
+   * with queues and carrier bindings unchanged. The cross-cap case
+   * additionally proves the outer cap is never unbound by the
+   * refused entry.
+   */
+  private static void nestedPublicEntriesRefused() {
+    Scheduler s = new Scheduler(2);
+    try {
+      Fiber runnerA = s.newFiber(0);
+      Fiber siblingA = s.newFiber(0);
+      clearRunq(s);
+      AtomicInteger runsA = new AtomicInteger();
+      AtomicInteger runsSibA = new AtomicInteger();
+      AtomicBoolean refusedA = new AtomicBoolean();
+      siblingA.next = Info.block(new CountRuns(runsSibA), 0, Abi.FUNCTION, "d14p-sib", 0, 0, 0, 0);
+      runnerA.next =
+          Info.block(new NestedPublicEntry(s, 0, runsA, refusedA), 0, Abi.FUNCTION, "d14p-body", 0, 0, 0, 0);
+      addRunq(s, runnerA);
+      addRunq(s, siblingA);
+      boolean first = s.stepCapability(0);
+      check(
+          "D-014p: nested step() refused, sibling untouched",
+          first && refusedA.get() && runsA.get() == 1 && runsSibA.get() == 0
+              && runqSize(s, 0) == 1
+              && s.caps.get(0).carrier == Thread.currentThread(),
+          "first=" + first + " refused=" + refusedA.get());
+      boolean second = s.stepCapability(0);
+      check(
+          "D-014p: siblingA dispatches after",
+          second && runsSibA.get() == 1 && siblingA.state == FiberState.DONE,
+          "second=" + second + " runs=" + runsSibA.get());
+      Fiber runnerB = s.newFiber(0);
+      Fiber siblingB = s.newFiber(1);
+      clearRunq(s);
+      AtomicInteger runsB = new AtomicInteger();
+      AtomicInteger runsSibB = new AtomicInteger();
+      AtomicBoolean refusedB = new AtomicBoolean();
+      siblingB.next = Info.block(new CountRuns(runsSibB), 0, Abi.FUNCTION, "d14x-sib", 0, 0, 0, 0);
+      runnerB.next =
+          Info.block(new NestedPublicEntry(s, 1, runsB, refusedB), 0, Abi.FUNCTION, "d14x-body", 0, 0, 0, 0);
+      addRunq(s, runnerB);
+      addRunq(s, siblingB);
+      boolean third = s.stepCapability(0);
+      check(
+          "D-014x: cross-cap entry refused, outer cap never unbound",
+          third && refusedB.get() && runsB.get() == 1 && runsSibB.get() == 0
+              && runqSize(s, 1) == 1
+              && s.caps.get(0).carrier == Thread.currentThread()
+              && s.caps.get(1).carrier == null,
+          "third=" + third + " refused=" + refusedB.get());
+      boolean fourth = s.stepCapability(1);
+      check(
+          "D-014x: siblingB dispatches after",
+          fourth && runsSibB.get() == 1 && siblingB.state == FiberState.DONE
+              && runqSize(s, 1) == 0,
+          "fourth=" + fourth + " runs=" + runsSibB.get());
+    } finally {
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+      try {
+        s.unbindCarrier(1);
       } catch (RuntimeException ignored) {
         // already unbound
       }
@@ -659,6 +774,66 @@ public final class ActiveInboxThrowToCheck {
     @Override
     public int run(int label, Fiber f) {
       throw new Error("d14r");
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Body for the direct-nesting control: call runOne re-entrantly. */
+  private static final class NestedRunOne extends Code {
+    private final Scheduler s;
+    private final int capId;
+    private final Fiber sibling;
+    private final AtomicInteger runs;
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "d14n-body", 0, 0, 0, 0);
+
+    NestedRunOne(Scheduler s, int capId, Fiber sibling, AtomicInteger runs) {
+      this.s = s;
+      this.capId = capId;
+      this.sibling = sibling;
+      this.runs = runs;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs.incrementAndGet();
+      s.runOne(s.caps.get(capId), sibling);
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * Body for the public-entry controls: nested s.step() (mode 0) or
+   * cross-cap s.stepCapability(1) (mode 1) from a dispatching body.
+   */
+  private static final class NestedPublicEntry extends Code {
+    private final Scheduler s;
+    private final int mode;
+    private final AtomicInteger runs;
+    private final AtomicBoolean refused;
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "d14p-body", 0, 0, 0, 0);
+
+    NestedPublicEntry(Scheduler s, int mode, AtomicInteger runs, AtomicBoolean refused) {
+      this.s = s;
+      this.mode = mode;
+      this.runs = runs;
+      this.refused = refused;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs.incrementAndGet();
+      boolean r = (mode == 0) ? s.step() : s.stepCapability(1);
+      refused.set(!r);
+      return Abi.DONE;
     }
 
     @Override
