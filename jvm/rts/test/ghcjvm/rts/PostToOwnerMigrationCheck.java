@@ -162,20 +162,45 @@ public final class PostToOwnerMigrationCheck {
       }
     }, "post-owner-m1");
     poster.setDaemon(true);
+    // The bounded join must run even when the gate below times out, asserts,
+    // or is interrupted — and always AFTER RtsLock is released, never under
+    // it. The gate failure stays primary when cleanup also fails (suppressed).
+    Throwable gateFailure = null;
     synchronized (RtsLock.LOCK) {
-      poster.start();
-      check("poster started", started.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "latch");
-      check("poster gated on RtsLock in postToOwner",
-          awaitPostGateOrCompletion(poster, completed), "completed before the gate");
-      s.migrate(f, 1);
-      check("migrate owner 1", f.capId == 1, "capId=" + f.capId);
-      check("migrate rebinds destination harness",
-          f.asyncHarness == s.caps.get(1).async, "harness=" + f.asyncHarness);
-      check("migrate keeps BLOCKED", f.state == FiberState.BLOCKED, "state=" + f.state);
-      check("migrate keeps wait token", f.waitToken == token, "token=" + f.waitToken);
-      check("migrate keeps blocker", f.blockedOn == m, "blockedOn=" + f.blockedOn);
+      try {
+        poster.start();
+        check("poster started", started.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "latch");
+        check("poster gated on RtsLock in postToOwner",
+            awaitPostGateOrCompletion(poster, completed), "completed before the gate");
+        s.migrate(f, 1);
+        check("migrate owner 1", f.capId == 1, "capId=" + f.capId);
+        check("migrate rebinds destination harness",
+            f.asyncHarness == s.caps.get(1).async, "harness=" + f.asyncHarness);
+        check("migrate keeps BLOCKED", f.state == FiberState.BLOCKED, "state=" + f.state);
+        check("migrate keeps wait token", f.waitToken == token, "token=" + f.waitToken);
+        check("migrate keeps blocker", f.blockedOn == m, "blockedOn=" + f.blockedOn);
+      } catch (RuntimeException | Error | InterruptedException gateThrown) {
+        gateFailure = gateThrown;
+      }
     }
-    joinBounded(poster);
+    try {
+      joinBounded(poster);
+    } catch (RuntimeException | Error | InterruptedException cleanupThrown) {
+      if (gateFailure != null) {
+        gateFailure.addSuppressed(cleanupThrown);
+      } else {
+        gateFailure = cleanupThrown;
+      }
+    }
+    if (gateFailure instanceof InterruptedException interrupted) {
+      throw interrupted;
+    }
+    if (gateFailure instanceof RuntimeException gateRuntime) {
+      throw gateRuntime;
+    }
+    if (gateFailure instanceof Error gateError) {
+      throw gateError;
+    }
     check("poster clean", failure.get() == null, String.valueOf(failure.get()));
 
     // (d) Route to the current owner: old inbox empty, destination holds M1 once.
@@ -235,11 +260,13 @@ public final class PostToOwnerMigrationCheck {
   }
 
   /**
-   * (f) Independent ordering case. The M1 poster is joined BEFORE migrate, so
-   * M1 is definitely published pre-migration; M2 posts after. The destination
-   * must hold exactly [M1, M2] by identity with the old inbox empty and two
-   * messages total across inboxes. Kept separate from the single-wake case so
-   * M2 can never conceal a lost M1 there (and vice versa).
+   * (f) Independent ordering case: a queued splice/order positive, NOT a
+   * forced two-message publication-race proof. The M1 poster is joined BEFORE
+   * migrate, so M1 is definitely published pre-migration and no race is
+   * forced here; M2 posts after. The destination must hold exactly [M1, M2]
+   * by identity with the old inbox empty and two messages total across
+   * inboxes. Kept separate from the single-wake case so M2 can never conceal
+   * a lost M1 there (and vice versa).
    */
   private static void orderingAfterJoin() throws InterruptedException {
     Scheduler s = new Scheduler(2);
