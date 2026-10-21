@@ -51,11 +51,11 @@ package ghcjvm.rts;
  * exercised only as a pure-function pin).
  *
  * <p>Pinned and aligned-pinned byte arrays share the exact same count:
- * pinning is a GC placement property, not a closure-shape property, and this
- * RTS represents all three with the identical {@link ByteArray} shape (one
- * boolean flag apart), so the guest-logical closure is {@code
- * 8*(2+ceil(n/8))} regardless of pin state or (advisory) alignment. Native
- * differential equality of any row is Root-owned and claimed nowhere here.
+ * pinning and requested alignment affect storage placement, not the
+ * guest-logical closure shape. The guest-logical closure is {@code
+ * 8*(2+ceil(n/8))} regardless of pin state or alignment; any direct-buffer
+ * padding is target storage, not guest-visible size. Native differential
+ * equality of any row is Root-owned and claimed nowhere here.
  *
  * <p>Negative sizes have no count: {@code newByteArrayBytes} refuses {@code
  * nBytes < 0} with {@link IndexOutOfBoundsException}, mirroring the {@link
@@ -176,12 +176,12 @@ public final class AllocationCharge {
   /**
    * Aligned-pinned variant of {@link #newByteArrayCharged}: allocates via
    * {@link ByteArrayOps#newAlignedPinnedByteArray} and charges the same shape
-   * count (alignment is advisory on this RTS and does not change the
+   * count (alignment padding changes only target storage, not the
    * guest-logical closure).
    *
    * @throws NullPointerException when {@code f} is null
-   * @throws IllegalArgumentException when {@code align <= 0} (from
-   *     allocation; no charge)
+   * @throws IllegalArgumentException when {@code align} is not a positive
+   *     power of two (from allocation; no charge)
    * @throws IndexOutOfBoundsException when {@code nBytes < 0} (from
    *     allocation; no charge)
    * @throws ArithmeticException when {@code nBytes} exceeds capacity (from
