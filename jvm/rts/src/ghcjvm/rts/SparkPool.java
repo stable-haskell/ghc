@@ -19,7 +19,7 @@ public final class SparkPool {
 
   public static final class Spark {
     public final Object thunk;
-    public Status status = Status.CREATED;
+    public volatile Status status = Status.CREATED;
     public final int birthCap;
 
     public Spark(Object thunk, int birthCap) {
@@ -30,10 +30,12 @@ public final class SparkPool {
 
   private final List<ArrayDeque<Spark>> local;
   private final List<String> trace;
-  public int created;
-  public int converted;
-  public int fizzled;
-  public int stolen;
+  // Writers use RtsLock.LOCK; volatile exposes each diagnostic counter, not
+  // an atomic snapshot across counters.
+  public volatile int created;
+  public volatile int converted;
+  public volatile int fizzled;
+  public volatile int stolen;
 
   public SparkPool(int ncaps, List<String> trace) {
     this.trace = trace;
@@ -63,11 +65,14 @@ public final class SparkPool {
 
   public Spark create(int cap, Object thunk) {
     Spark s = new Spark(thunk, cap);
-    synchronized (local.get(cap)) {
-      local.get(cap).addLast(s);
+    synchronized (RtsLock.LOCK) {
+      ArrayDeque<Spark> q = local.get(cap);
+      synchronized (q) {
+        q.addLast(s);
+      }
+      created++;
+      trace.add("spark-create");
     }
-    created++;
-    trace.add("spark-create");
     return s;
   }
 
@@ -76,44 +81,70 @@ public final class SparkPool {
    * {@code alreadyEvaluated} true ⇒ fizzle without running.
    */
   public Spark turn(int cap, int victim, boolean alreadyEvaluated) {
-    Spark s;
-    synchronized (local.get(cap)) {
-      s = local.get(cap).pollFirst();
-    }
-    if (s == null && victim != cap) {
-      synchronized (local.get(victim)) {
-        s = local.get(victim).pollLast();
+    synchronized (RtsLock.LOCK) {
+      Spark s;
+      synchronized (local.get(cap)) {
+        s = local.get(cap).pollFirst();
       }
-      if (s != null) {
-        stolen++;
-        trace.add("spark-steal");
-        s.status = Status.STOLEN;
+      if (s == null && victim != cap) {
+        synchronized (local.get(victim)) {
+          s = local.get(victim).pollLast();
+        }
+        if (s != null) {
+          stolen++;
+          trace.add("spark-steal");
+          s.status = Status.STOLEN;
+        }
       }
-    }
-    if (s == null) {
-      return null;
-    }
-    if (alreadyEvaluated) {
-      s.status = Status.FIZZLED;
-      fizzled++;
-      trace.add("spark-fizzle");
+      if (s == null) {
+        return null;
+      }
+      if (alreadyEvaluated) {
+        s.status = Status.FIZZLED;
+        fizzled++;
+        trace.add("spark-fizzle");
+        return s;
+      }
+      s.status = Status.CONVERTED;
+      converted++;
+      trace.add("spark-convert");
       return s;
     }
-    s.status = Status.CONVERTED;
-    converted++;
-    trace.add("spark-convert");
-    return s;
   }
 
   public int pending(int cap) {
-    return local.get(cap).size();
+    synchronized (RtsLock.LOCK) {
+      ArrayDeque<Spark> q = local.get(cap);
+      synchronized (q) {
+        return q.size();
+      }
+    }
   }
 
   public List<Integer> pendingAll() {
-    List<Integer> out = new ArrayList<>();
-    for (ArrayDeque<Spark> q : local) {
-      out.add(q.size());
+    synchronized (RtsLock.LOCK) {
+      List<Integer> out = new ArrayList<>();
+      for (ArrayDeque<Spark> q : local) {
+        synchronized (q) {
+          out.add(q.size());
+        }
+      }
+      return out;
     }
-    return out;
+  }
+
+  /**
+   * Reclassify a converted spark after its thunk becomes evaluated. This
+   * repair is intentionally trace-silent, preserving the turn-time trace.
+   */
+  void reclassifyFizzled(Spark spark) {
+    synchronized (RtsLock.LOCK) {
+      if (spark == null || spark.status != Status.CONVERTED) {
+        throw new IllegalStateException("spark is not converted");
+      }
+      spark.status = Status.FIZZLED;
+      converted--;
+      fizzled++;
+    }
   }
 }

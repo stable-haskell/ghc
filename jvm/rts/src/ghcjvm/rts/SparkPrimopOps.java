@@ -53,9 +53,9 @@ package ghcjvm.rts;
  *
  * <p>No Java-stack-held Haskell state at safe points (INV-STACK-001..004):
  * the pool travels explicitly as an argument; these helpers park nothing,
- * hold no continuation, and add no locking beyond the pool's own
- * per-deque synchronization (same granularity as the existing
- * {@code StmCheck} spark coverage).
+ * hold no continuation, and use the pool's shared RTS lock followed by
+ * its per-deque monitors for publication and accounting. Snapshotting the
+ * weak spark payloads remains a per-deque operation at the GC safe point.
  *
  * <p>Loud refusals: a null pool or payload fails with
  * {@link NullPointerException} naming the primop (a null reaching a
@@ -205,9 +205,7 @@ public final class SparkPrimopOps {
       if (!fizzled(current.thunk)) {
         return current;
       }
-      current.status = SparkPool.Status.FIZZLED;
-      pool.converted--;
-      pool.fizzled++;
+      pool.reclassifyFizzled(current);
     }
   }
 }
