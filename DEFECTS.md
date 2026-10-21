@@ -534,14 +534,14 @@ Owning-goal links: [Goal 0010](goals/0010-stm-sparks-timers-nio-bound-threads.md
 | D-019 | high | 0010 (origin 0008) | source-superseded: current CatchFrame enters using raise-context mask, installs restoration and AsyncUnwind applies crossed mask frames. Report describes older behavior. Existing source tests identified; no new runtime closure or whole-Goal claim. | CatchStmCheck mask/restoration cases plus existing CatchFrame checks; current execution/original reproducer pending; historical CC-9/RC-8 (2026-09-21 research) not promoted | source correction traced to 17f02a16ae9a2f511c7c188cf2892214128784a7 | independent current/pinned source comparison only; compilation/native/JVM UNRUN | 4e8ea66cd26edea21539719a86b29806f8371e69 / tree 76e6e3b90f869039ad19c9bd04d9f2461b06419a |
 | D-020 | medium | 0011 | reported — pinned grow drops native view; latent (no production pin caller at report) | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-021 | medium | 0025 | reported — duplicate static_defs link last; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
-| D-022 | high | 0007 (0008) | reported — catch-frame reserve leaves handler on stack; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-022 | high | 0007 (0008) | source-superseded: compiled catch# now calls pushCompiled once; it reserves 1W/3R before mutation, so reserve failure leaves the valid original stack. The historical handler-first sequence was a valid compiled-path defect, not malformed JSTG. No new fix or duplicate test needed. | CatchCompiledGeomCheck.atomicReserve checks failed push preserves Stop/top, raises STACK_OVERFLOW and permits a smaller direct frame; CatchStackOverflow compiled cases cover body overflow, not exact installation boundary | source repair/intake 17f02a16ae9a2f511c7c188cf2892214128784a7 | independent pinned/current source + existing discriminating regression identified; current compile/parent RED/GREEN/runtime UNRUN; historical green labels not inherited | b41a5dac3e7b37b2b81548647846a789d15f4cd6 / tree 853e24e8c6815c6fd43636e79bcff97b527efb46 |
 | D-023 | medium | 0004 | reported — emit_class checks before limit raise; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-024 | medium | 0004 | reported — duplicate join params bind last slot; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-025 | medium | 0011 | reported — frozen pin returns snapshot; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-026 | medium | 0025 | reported — nullaryValue builds field-less C0; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-027 | low | 0024 | reported — non-hex payload crashes compiler; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-028 | high | 0023 (origin 0010) | confirmed (SOURCE mechanism only, execution UNRUN; runtime UNRUN), FIRST BATCH — non-last-TVar wake stales, then all watches cancelled; frozen family-local identity/cancel/reachability contract needed first; shared-edge proposal NOT adopted (must preserve TVar-specific reachability, cancel races, first-waker, exactly-one-wake). Writer DELIVERED under frozen family-local contract (now completed/idle; no replacement spawned): branch `agent/muse/0023-stm-retry-group-20261021`, WT `/private/tmp/jvm-ghc-stm-retry-group-20261021` (owns StmTxn/TVar/one helper/new StmMultiTVarRetryCheck only; distinct per-TVar edges kept, canonical token, exactly-one wakeup, atomic cancel; no v112-covered production claims). Review race correction applied by integrator (followup arrived without tools; originals `58af0516e`/`a2ea8fd52` preserved): claim+settle canonical AWAKE under ONE RtsLock section at `a63e3ce2` + deterministic collect-cancel-post lock-in test. Cancel-side correction `b2240ab8`: clearWatchesOnWake now snapshots+clears, pre-cancels groups, then settles edges in ONE RtsLock section; park links group+appends together under RtsLock while commit locks held; old cancelWatch-first order replaced, not excused; +cancel-first/both-orders/repeat/legacy tests. Guard-inside-section + honest cancel-collect fixture `8f731fa9` (null/empty guard moved into the same section; fixture drains non-canonical b BEFORE cancel so the deferred group is genuinely exercised; TVar comment-only clarification kept intentionally, no body change) | R/I | fix `a2ea8fd52` + race `a63e3ce2` + cancel `b2240ab8` + guard `8f731fa9` (all UNRUN, unintegrated; assembled `0023-batch-candidate` @ `3927ae9f`) | SC@f25 | 632 CURRENT (SOURCE ONLY, runtime UNRUN) |
-| D-029 | high | 0010 | reported — orElse reads published TVar, not parent write; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-029 | high | 0010 | source-superseded: StmTxn.read/write search enclosing logs, inherit snapshot and nearest pending write (including null); real compiled catchRetry# uses these parented child logs, matching pinned native enclosing-trec semantics. No new product fix justified. | StmChildLogCheck.ancestorAndGrandparentValues covers nearest parent/root/grandparent values, null, caching and commit; compiled orElse coverage exists but lacks the exact parent-write-before-branch-read case | source 75cfa36b3186abff11b781686cda941e6da1740d integrated 7bd918af1b898a64297b83ae2d05b496f6c4db9b | independent current/native source comparison + tied unit check identified; actual native/JVM and focused compiled parent-write case UNRUN | b41a5dac3e7b37b2b81548647846a789d15f4cd6 / tree 853e24e8c6815c6fd43636e79bcff97b527efb46 |
 | D-030 | high | 0010 (origin 0008) | selected-profile behavior decision needed: current resume snapshot has no captured mask, but pinned GHC explicitly documents the same unsafePerformIO/AP_STACK masking bug and its entry restores neither captured nor enterer mask. Broad save/restore proposal is NOT automatically native parity. Original claim that unwind only copies mask is source-superseded by current copy-and-apply behavior. No fresh differential mismatch. | compiled discriminator 0492e8ad313f070c96b2a5e44fbc0ddcbbc86f67 prepared: unsafePerformIO/inner mask_/actual takeMVar park/cancellation/reforce under distinct masks; raw mask observations and sharing, no desired golden; UNREGISTERED/UNRUN | none; broad mask fix NOT adopted; retained CatchStmCheck expectations must not be weakened | independent pinned/current source review; native O0/O1/JVM UNRUN | 4e8ea66cd26edea21539719a86b29806f8371e69 / tree 76e6e3b90f869039ad19c9bd04d9f2461b06419a |
 | D-031 | medium | 0023 (0010) | reported — blocked-indefinitely not tied to wait; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 | D-032 | medium | 0024 | reported — quot/rem by zero skips Haskell stack; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
@@ -630,3 +630,35 @@ Complete fixture/pinned-API source review independently + Root SOURCE CLEAR.
 Registration, compilation, native O0/O1 and JVM execution are UNRUN.
 Iteration-bounded park observation and synchronous waits need the outer admitted
 wall timeout; no local execution claim.
+
+### D-022/D-029 existing repairs identified (2026-10-21, source only)
+
+At assembled `b41a5dac3e7b37b2b81548647846a789d15f4cd6`
+(tree `853e24e8c6815c6fd43636e79bcff97b527efb46`), the FD1 replay and
+correction are source-integrated with exact reviewed DeviceWorker/DeviceCheck
+bytes and a bounded prebuilt full-parent `rts-device-check` leaf. This adds no
+runtime pass. Handoff SHA-256 values and Git blob IDs use different algorithms;
+both were independently checked against their respective references.
+
+D-022: compiled ExceptionFamily calls CatchFrame.pushCompiled, which reserves
+1W/3R before mutation; CatchCompiledGeomCheck.atomicReserve covers the exact
+partial-install boundary. This is source change `17f02a16a`.
+Pinned Exception.cmm:406-419 likewise checks stack before installing catch.
+The later pop-catch reservation is separate and leaves a well-formed frame.
+Current blobs: ExceptionFamily `da1597f2cf9f1a029913d22d1319f268ec5857b6`,
+CatchFrame `cc8bb1085dfbb971e3503e8c338c55b8b9262c54`,
+Fiber `3aeb0c69ea5460d070010966e3543d64676dddbc`,
+CatchCompiledGeomCheck `6ea4256ddec6882ec6bc67da02bd704489df8fab`.
+
+D-029: StmTxn's nearest-ancestor lookup inherits pending writes and snapshots;
+pinned STM.c:1426-1462 copies the enclosing entry's expected/new values into
+the child. The compiled catchRetry#/CatchRetryFrame route reaches this code.
+The source repair is `75cfa36b3`/`7bd918af1`; current StmTxn blob
+`9a5e45381052b50f75128d67054d7c50e0dbd870`, StmChildLogCheck blob
+`f2999778db939d63e1bdc85c9ec83e1e96213f3c`.
+Reuse the existing unit checks. A fresh compiled parent-write/orElse-read case
+is a focused coverage gap, not a reason to duplicate the fixed product work.
+
+Both are source-superseded dispositions, not fresh regression passes or whole
+goal completion. D-002 child read-retention and D-030 mask/profile decisions
+remain separate. All new compilation/native/JVM execution is UNRUN.

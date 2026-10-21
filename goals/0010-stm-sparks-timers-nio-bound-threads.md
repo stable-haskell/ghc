@@ -278,3 +278,10 @@ native/JVM mask-and-sharing discriminator is required before deciding behavior;
 the report's broad mask-restoration proposal is not adopted. Preserve existing
 oracles and acceptance meaning. These notes do not complete Goal 0010/0017/0029,
 alter goal statuses, or admit a runtime job.
+
+D-029's ancestor-log report is also source-superseded by 7bd918af1.
+The [ledger's existing-repair bindings](../DEFECTS.md#d-022d-029-existing-repairs-identified-2026-10-21)
+identify StmChildLogCheck coverage and the missing focused compiled
+parent-write/orElse-read case. D-022's exact catch-install boundary already
+has CatchCompiledGeomCheck.atomicReserve; no duplicate repair was dispatched.
+These source dispositions do not supply current runtime passes.
