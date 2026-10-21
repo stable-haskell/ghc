@@ -782,18 +782,25 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       Capability from = caps.get(f.capId);
       Capability dest = caps.get(to);
+      ArrayDeque<Integer> backlog = pendingMigrations.get(f);
+      if (backlog != null && !backlog.isEmpty()) {
+        // A prior accepted request is still pending: queue behind it even
+        // when the current owner is idle. A newer request never commits
+        // ahead of older accepted heads.
+        backlog.addLast(to);
+        trace.add("migrate-defer " + f.id + " cap=" + to);
+        return;
+      }
       if (from.ownerActivityDepth == 0) {
         commitMigrationLocked(f, from, dest, to);
         return;
       }
-      ArrayDeque<Integer> q = pendingMigrations.get(f);
-      if (q == null) {
-        // Allocation precedes accepted publication: if this throws, no
-        // request is recorded and the fiber is untouched.
-        q = new ArrayDeque<>(4);
-        pendingMigrations.put(f, q);
-      }
+      // Allocation precedes accepted publication, and publication precedes
+      // any observable effect: if the deque or the append throws, no request
+      // is recorded and the fiber is untouched (no empty record to clean).
+      ArrayDeque<Integer> q = new ArrayDeque<>(4);
       q.addLast(to);
+      pendingMigrations.put(f, q);
       trace.add("migrate-defer " + f.id + " cap=" + to);
     }
   }
@@ -1855,6 +1862,7 @@ public final class Scheduler implements Waker {
     final Capability c;
     final boolean onOwner;
     final AsyncHarness h;
+    final MessageThrowTo msg;
     final OwnerActivity act;
     synchronized (RtsLock.LOCK) {
       c = caps.get(target.capId);
@@ -1862,9 +1870,12 @@ public final class Scheduler implements Waker {
       // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
       onOwner = owner != null && owner == Thread.currentThread();
       h = target.asyncHarness != null ? target.asyncHarness : c.async;
+      // D-015: build/validate the immutable message BEFORE registering any
+      // activity. MessageThrowTo rejects a null sender/exception, and that
+      // ordinary NPE must not leak a registered depth.
+      msg = new MessageThrowTo(target, sender, ex, true);
       act = onOwner ? OwnerActivity.begin(this, c) : null;
     }
-    MessageThrowTo msg = new MessageThrowTo(target, sender, ex, true);
     if (!onOwner) {
       // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
       // Never mutate shared AsyncHarness / target.pending (R-3).

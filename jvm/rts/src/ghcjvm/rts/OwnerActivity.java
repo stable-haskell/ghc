@@ -1,120 +1,122 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.Objects;
+
 /**
- * D-015 deferred-migration owner-activity token (production).
+ * Owner-activity scope token (D-015 deferred migration ownership).
  *
- * <p>An owner activity marks the span during which one carrier thread acts as
- * the owner of a capability: drain, dequeue, STM resume, dispatch, status
- * arms, ack, and cleanup. While any activity is live on a capability,
- * {@link Scheduler#migrate} defers requests for fibers owned by that
- * capability instead of moving them; the outermost exit settles (success) or
- * aborts (Throwable escape) the deferred queues.
+ * <p>An activity records that a capability is actively dispatching, draining,
+ * or applying on the owning thread, so a concurrent {@code migrate} request
+ * defers instead of racing the owner step. Tokens nest on the same thread;
+ * only the OUTERMOST close settles or aborts, and a nested close only
+ * decrements depth (no sticky abort).
  *
- * <p>Token API (package-private, no checked-close burden):
- * {@link Scheduler#beginOwnerActivity} opens or same-thread nests a scope,
- * {@link #markNormal} records normal completion, {@link #close} runs in a
- * {@code finally}. Same-thread nesting shares the registration (depth
- * counting); a thread that is not the current holder cannot enter while
- * another thread's activity is live (loud {@link IllegalStateException}).
+ * <p>Token/registration discipline, all enforced under {@link RtsLock#LOCK}:
+ * the token is allocated BEFORE the depth is registered, so an allocation
+ * failure cannot leak a registration. Each token captures the owning thread
+ * and its entry depth; {@code close} refuses a foreign thread, a repeated
+ * close, an underflow, and an out-of-order (non-LIFO) close WITHOUT mutating
+ * the live registration. Release of the registration and the successful
+ * settlement (or the affected-queue abort) happen in ONE atomic lock section
+ * at the safe handoff point — the outermost close — with the current owner
+ * and activity re-read per head by the settlement itself. The lock is never
+ * held across dispatch, message application, or native waits by this class.
  *
- * <p>Settlement rules: a nested {@code close} only decrements the depth —
- * the OUTERMOST outcome alone settles or aborts, so a nested exception that
- * {@code runOne} consumes into DONE/fault/ack cleanup still permits normal
- * settlement. An abnormal outermost exit aborts ONLY the pending queues
- * whose fiber's CURRENT capId is that capability (unrelated or already-moved
- * fibers are preserved) and propagates the original Throwable unchanged:
- * {@code close} never throws, never synthesizes runnable state, cleanup, or
- * acks, and never hides the original under close diagnostics.
- *
- * <p>Registration persists while {@link RtsLock#LOCK} is released across
- * dispatch, apply, and native waits: begin/end take the lock only for the
- * counter update; settle/abort take it for the queue work. Administrative
- * record only (like the D-014 dispatch marker): carries no Haskell state
- * and is excluded from semantic-root enumeration.
+ * <p>Outcome rule: call {@link #markNormal} when the scoped work completes
+ * without an escaping failure (including defined benign outcomes such as a
+ * dispatch guard refusal); an unmarked outermost close aborts ONLY the
+ * pending queues whose fiber CURRENTLY belongs to that capability and lets
+ * the original {@link Throwable} propagate unchanged. An abort-time
+ * bookkeeping failure is reported on a bounded best-effort diagnostic that
+ * can never mask the original; a normal-path settlement failure propagates
+ * loudly (this close may therefore throw on the normal path — callers in a
+ * {@code finally} with a pending failure should be aware of that).
  */
 final class OwnerActivity implements AutoCloseable {
   private final Scheduler scheduler;
   private final Capability capability;
+  private final Thread ownerThread;
+  private final int entryDepth;
   private boolean normal;
   private boolean closed;
 
-  private OwnerActivity(Scheduler scheduler, Capability capability) {
-    this.scheduler = scheduler;
-    this.capability = capability;
+  private OwnerActivity(
+      Scheduler scheduler, Capability capability, Thread ownerThread, int entryDepth) {
+    this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+    this.capability = Objects.requireNonNull(capability, "capability");
+    this.ownerThread = Objects.requireNonNull(ownerThread, "ownerThread");
+    this.entryDepth = entryDepth;
   }
 
   /**
-   * Open the owner activity on {@code capability} for the current thread, or
-   * nest into it when this thread already holds it. Never held across
-   * dispatch/apply/wait — only the registration counter update is locked.
-   *
-   * @throws NullPointerException when scheduler or capability is null
-   * @throws IllegalStateException when another thread holds the activity
+   * Open an activity on {@code capability} for the current thread. Nests when
+   * this thread already owns one; another thread's live activity refuses.
    */
   static OwnerActivity begin(Scheduler scheduler, Capability capability) {
-    if (scheduler == null) {
-      throw new NullPointerException("OwnerActivity scheduler");
-    }
-    if (capability == null) {
-      throw new NullPointerException("OwnerActivity capability");
-    }
-    Thread self = Thread.currentThread();
     synchronized (RtsLock.LOCK) {
-      if (capability.ownerActivityDepth == 0) {
-        capability.ownerActivityThread = self;
-        capability.ownerActivityDepth = 1;
-      } else if (capability.ownerActivityThread == self) {
-        capability.ownerActivityDepth++;
-      } else {
+      Thread self = Thread.currentThread();
+      Thread owner = capability.ownerActivityThread;
+      if (owner != null && owner != self) {
         throw new IllegalStateException(
-            "owner activity held by another thread cap=" + capability.id);
+            "owner activity owned by another thread cap=" + capability.id);
       }
+      int entry = capability.ownerActivityDepth;
+      // Allocate the token BEFORE registering depth: allocation failure
+      // cannot leak a registration.
+      OwnerActivity token = new OwnerActivity(scheduler, capability, self, entry);
+      capability.ownerActivityThread = self;
+      capability.ownerActivityDepth = entry + 1;
+      return token;
     }
-    return new OwnerActivity(scheduler, capability);
   }
 
-  /** Normal-completion mark: call exactly on the non-exceptional exit path. */
+  /** Mark normal completion of the scoped work (outermost outcome decides). */
   void markNormal() {
     normal = true;
   }
 
   /**
-   * Release one nesting level; the outermost release settles (marked normal)
-   * or aborts (anything else) the deferred migrations. Never throws: an
-   * abort-time bookkeeping failure is traced and the original Throwable
-   * keeps propagating; a settle-time failure on a normal path propagates
-   * loudly since there is nothing to hide.
+   * Close one nesting level. The outermost close releases the registration
+   * and, in the SAME atomic lock section, settles (normal) or aborts
+   * (abnormal, affected queues only). Refuses double close, foreign-thread
+   * close, underflow, and out-of-order close without touching the live
+   * registration.
    */
   @Override
   public void close() {
-    if (closed) {
-      return;
-    }
-    closed = true;
-    boolean outermost;
     synchronized (RtsLock.LOCK) {
-      int depth = capability.ownerActivityDepth - 1;
-      if (depth < 0) {
-        depth = 0;
+      if (closed) {
+        throw new IllegalStateException("owner activity double close");
       }
+      if (Thread.currentThread() != ownerThread) {
+        throw new IllegalStateException("owner activity foreign-thread close");
+      }
+      if (capability.ownerActivityDepth != entryDepth + 1) {
+        throw new IllegalStateException("owner activity out-of-order close");
+      }
+      closed = true;
+      int depth = entryDepth;
       capability.ownerActivityDepth = depth;
-      outermost = (depth == 0);
-      if (outermost) {
-        capability.ownerActivityThread = null;
+      if (depth != 0) {
+        // Nested release: depth only. The outermost outcome alone settles.
+        return;
       }
-    }
-    if (!outermost) {
-      // Nested release decrements only; the outermost outcome alone settles.
-      return;
-    }
-    if (normal) {
-      scheduler.settleOwnerActivity(capability);
-    } else {
+      capability.ownerActivityThread = null;
+      if (normal) {
+        // Normal-path settlement failure propagates loudly by contract.
+        scheduler.settleOwnerActivity(capability);
+        return;
+      }
       try {
         scheduler.abortOwnerActivity(capability);
-      } catch (Throwable t) {
-        scheduler.trace.add("owner-activity-abort-fault cap=" + capability.id);
+      } catch (Throwable abortFailure) {
+        try {
+          scheduler.trace.add(
+              "owner-abort-failed cap=" + capability.id + " " + abortFailure);
+        } catch (Throwable ignored) {
+          // Bounded best-effort diagnostic only: never mask the original.
+        }
       }
     }
   }
