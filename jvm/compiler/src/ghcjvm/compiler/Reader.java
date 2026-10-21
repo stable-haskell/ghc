@@ -196,6 +196,27 @@ public final class Reader {
     return s;
   }
 
+  /** Strict V5.1/V7.2 bytes: empty is valid, with no case or whitespace normalization. */
+  private static byte[] stringBytes(Object o, String field) throws Refused {
+    String hex = str(o, field);
+    String why = field + " must be even-length lowercase hexadecimal";
+    if ((hex.length() & 1) != 0) {
+      throw new Refused(why);
+    }
+    // Check every character, including a final LF accepted by some schema regexes.
+    for (int i = 0; i < hex.length(); i++) {
+      char digit = hex.charAt(i);
+      if (!((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f'))) {
+        throw new Refused(why);
+      }
+    }
+    try {
+      return HexFormat.of().parseHex(hex);
+    } catch (IllegalArgumentException e) {
+      throw new Refused(why);
+    }
+  }
+
   private static void exactKeys(Map<String, Object> m, Set<String> keys, String what) throws Refused {
     if (!m.keySet().equals(keys)) {
       throw new Refused(what + ": keys " + m.keySet() + " are not " + keys);
@@ -320,7 +341,8 @@ public final class Reader {
     String kind = str(get(m, "kind", "item"), "kind");
     return switch (kind) {
       case "bind" -> new BindGroup(bool(get(m, "rec", "bind"), "rec"), binds(get(m, "binds", "bind"), version));
-      case "string" -> new StringItem(binder(get(m, "binder", "string")), HexFormat.of().parseHex(str(get(m, "bytes", "string"), "bytes")));
+      case "string" -> new StringItem(binder(get(m, "binder", "string")),
+          stringBytes(get(m, "bytes", "string"), "V5.1: string item bytes"));
       default -> throw new Refused("V5.1: unknown item kind " + kind);
     };
   }
@@ -403,7 +425,8 @@ public final class Reader {
       case "number" -> new Lit(l, str(get(m, "type", "number"), "type"), str(get(m, "value", "number"), "value"), null, null, null, null, null);
       case "char" -> new Lit(l, null, str(get(m, "value", "char"), "value"), null, null, null, null, null);
       case "float", "double" -> new Lit(l, null, null, str(get(m, "bits", l), "bits"), null, null, null, null);
-      case "string" -> new Lit(l, null, null, null, HexFormat.of().parseHex(str(get(m, "bytes", "string"), "bytes")), null, null, null);
+      case "string" -> new Lit(l, null, null, null,
+          stringBytes(get(m, "bytes", "string"), "V7.2: string literal bytes"), null, null, null);
       case "null-addr" -> {
         // Exact shape: {l:null-addr} with no extra keys ("l" presence
         // was already enforced above, so size != 1 means extras).
