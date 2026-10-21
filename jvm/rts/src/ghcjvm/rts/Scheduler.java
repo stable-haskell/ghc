@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -52,6 +53,18 @@ public final class Scheduler implements Waker {
    * cleared in a finally for normal/Exception/Error returns.
    */
   private final HashMap<Integer, Fiber> inDispatchFiber = new HashMap<>();
+
+  /**
+   * D-015 deferred migration requests: per-fiber FIFO of destination
+   * capabilities, in acceptance order. Every accepted {@link #migrate} call
+   * appends exactly one request — ordered, never coalesced, no numerical
+   * cap, no eviction. Guarded by {@link RtsLock#LOCK}. Emptied queues are
+   * removed. Administrative record only (like the D-014 marker): carries no
+   * Haskell state and is excluded from semantic-root enumeration (the
+   * snapshot taker reads the registry, inboxes, and throwTo requests only).
+   */
+  private final IdentityHashMap<Fiber, ArrayDeque<Integer>> pendingMigrations =
+      new IdentityHashMap<>();
 
   /**
    * Record the dispatching fiber. Returns false when the capability
@@ -755,21 +768,138 @@ public final class Scheduler implements Waker {
     return caps.get(f.capId).runq.remove(f);
   }
 
+  /**
+   * Request migration of {@code f} to capability {@code to} (D-015 deferred
+   * ownership). Ordered, never coalesced: every accepted call appends one
+   * request, and the {@code migrate} trace fires ONLY on commit. A fiber
+   * whose current capability is idle commits immediately in the same atomic
+   * section as before. A fiber whose current capability holds an owner
+   * activity may be mid-dispatch or mid-apply, so the request is appended to
+   * that fiber's FIFO and the fiber's cap and queues are returned unchanged;
+   * the outermost activity exit settles it in order.
+   */
   public void migrate(Fiber f, int to) {
     synchronized (RtsLock.LOCK) {
-      // O2-7: drain messages for this fiber from the old inbox to the new head
-      // before publishing capId, preserving per-fiber FIFO.
       Capability from = caps.get(f.capId);
-      ArrayDequeDrain.moveFiberMessages(from.inbox, caps.get(to).inbox, f);
-      dequeueLocked(f);
-      f.capId = to;
-      // DO-5 / DN-3: pending/deferred live on Fiber; re-point harness to dest cap.
-      f.asyncHarness = caps.get(to).async;
-      f.scheduler = this;
-      if (f.blockedOn == null && f.state != FiberState.BLOCKED && f.state != FiberState.DONE) {
-        enqueueLocked(f);
+      Capability dest = caps.get(to);
+      if (from.ownerActivityDepth == 0) {
+        commitMigrationLocked(f, from, dest, to);
+        return;
       }
-      trace.add("migrate " + f.id + " cap=" + to);
+      ArrayDeque<Integer> q = pendingMigrations.get(f);
+      if (q == null) {
+        // Allocation precedes accepted publication: if this throws, no
+        // request is recorded and the fiber is untouched.
+        q = new ArrayDeque<>(4);
+        pendingMigrations.put(f, q);
+      }
+      q.addLast(to);
+      trace.add("migrate-defer " + f.id + " cap=" + to);
+    }
+  }
+
+  /**
+   * Commit one migration (D-015). Caller holds {@link RtsLock#LOCK}. Queued
+   * messages move in order BEFORE cap/harness publication, in the same
+   * atomic section. Moves at most ONE existing run-queue entry: the fiber
+   * re-queues on the destination only when it was actually queued and is
+   * still queue-eligible — RUNNING alone never implies enqueue, BLOCKED
+   * keeps its blocker/token and stays off-queue, DONE stays off-queue.
+   */
+  private void commitMigrationLocked(Fiber f, Capability from, Capability dest, int to) {
+    // O2-7: drain messages for this fiber from the old inbox to the new head
+    // before publishing capId, preserving per-fiber FIFO.
+    ArrayDequeDrain.moveFiberMessages(from.inbox, dest.inbox, f);
+    boolean wasQueued = from.runq.remove(f);
+    f.capId = to;
+    // DO-5 / DN-3: pending/deferred live on Fiber; re-point harness to dest cap.
+    f.asyncHarness = dest.async;
+    f.scheduler = this;
+    if (wasQueued
+        && f.blockedOn == null
+        && f.state != FiberState.BLOCKED
+        && f.state != FiberState.DONE
+        && !dest.runq.contains(f)) {
+      dest.runq.addLast(f);
+    }
+    trace.add("migrate " + f.id + " cap=" + to);
+  }
+
+  /**
+   * Open (or same-thread nest into) the owner activity for {@code c} (D-015
+   * token API). Pair the token with {@link OwnerActivity#markNormal} and
+   * {@link OwnerActivity#close} in a {@code finally}. A thread that is not
+   * the current holder cannot enter while another thread holds it.
+   */
+  OwnerActivity beginOwnerActivity(Capability c) {
+    return OwnerActivity.begin(this, c);
+  }
+
+  /**
+   * Settle deferred migrations on a successful outermost activity exit
+   * (D-015). Commits eligible pending heads under {@link RtsLock#LOCK} in
+   * per-fiber FIFO order, re-reading each fiber's CURRENT owner per head: a
+   * prior commit may have landed the fiber on an active capability, in which
+   * case the remaining heads stay deferred there — heads are never
+   * bulk-drained from the original source. Emptied queues are removed.
+   */
+  void settleOwnerActivity(Capability c) {
+    synchronized (RtsLock.LOCK) {
+      if (pendingMigrations.isEmpty()) {
+        return;
+      }
+      java.util.Iterator<java.util.Map.Entry<Fiber, ArrayDeque<Integer>>> it =
+          pendingMigrations.entrySet().iterator();
+      while (it.hasNext()) {
+        java.util.Map.Entry<Fiber, ArrayDeque<Integer>> e = it.next();
+        Fiber f = e.getKey();
+        ArrayDeque<Integer> q = e.getValue();
+        for (;;) {
+          Integer to = q.peekFirst();
+          if (to == null) {
+            break;
+          }
+          int cur = f.capId;
+          if (cur < 0 || cur >= caps.size() || to < 0 || to >= caps.size()) {
+            trace.add("migrate-stall " + f.id);
+            break;
+          }
+          Capability curCap = caps.get(cur);
+          if (curCap.ownerActivityDepth > 0) {
+            // Landed (or still) on an active capability: defer there.
+            break;
+          }
+          q.pollFirst();
+          commitMigrationLocked(f, curCap, caps.get(to), to);
+        }
+        if (q.isEmpty()) {
+          it.remove();
+        }
+      }
+    }
+  }
+
+  /**
+   * Abort deferred migrations on a Throwable escape from an outermost owner
+   * activity (D-015). Drops ONLY the pending queues whose fiber's CURRENT
+   * capId is {@code c}; queues for fibers now owned elsewhere are preserved.
+   * The escaping Throwable propagates unchanged; no fiber is readied,
+   * cleaned up, or acked here.
+   */
+  void abortOwnerActivity(Capability c) {
+    synchronized (RtsLock.LOCK) {
+      if (pendingMigrations.isEmpty()) {
+        return;
+      }
+      java.util.Iterator<java.util.Map.Entry<Fiber, ArrayDeque<Integer>>> it =
+          pendingMigrations.entrySet().iterator();
+      while (it.hasNext()) {
+        java.util.Map.Entry<Fiber, ArrayDeque<Integer>> e = it.next();
+        if (e.getKey().capId == c.id) {
+          it.remove();
+          trace.add("migrate-abort " + e.getKey().id);
+        }
+      }
     }
   }
 
@@ -805,32 +935,51 @@ public final class Scheduler implements Waker {
    * tail so successive forwards preserve per-fiber FIFO (Addition B.1 / O2R-6).
    */
   void applyInboxMessage(Capability self, Message msg) {
-    Fiber target = msg.target();
-    if (target.capId != self.id) {
-      if (target.capId < 0 || target.capId >= caps.size()) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("forward-drop bad-cap " + target.id);
-        }
-        return;
-      }
-      Capability dest = caps.get(target.capId);
+    // D-015: direct application is protected too — nested-share when the
+    // drain loop already holds the activity, own scope otherwise.
+    OwnerActivity act = beginOwnerActivity(self);
+    boolean normal = false;
+    try {
+      Fiber target = msg.target();
+      boolean stale;
       synchronized (RtsLock.LOCK) {
-        dest.inbox.addLast(msg);
-        trace.add(
-            "forward " + msg.getClass().getSimpleName() + " " + target.id + " → " + dest.id);
+        // Stale-forward decision with no cached destination: the owner
+        // re-read, range validation, caps lookup, inbox append, and trace
+        // all happen in this SAME lock section.
+        int current = target.capId;
+        if (current != self.id) {
+          if (current < 0 || current >= caps.size()) {
+            trace.add("forward-drop bad-cap " + target.id);
+          } else {
+            Capability dest = caps.get(current);
+            dest.inbox.addLast(msg);
+            trace.add(
+                "forward " + msg.getClass().getSimpleName() + " " + target.id + " → " + dest.id);
+          }
+          stale = true;
+        } else {
+          stale = false;
+        }
       }
-      return;
-    }
-    switch (msg) {
-      case MessageWakeup w -> applyWake(w.target(), w.token(), "wakeup");
-      case MessageHandOffComplete h -> applyWake(h.target(), h.token(), "handoff");
-      case MessageBlackHoleWake b -> applyWake(b.target(), b.token(), "bh-wake");
-      case MessageThrowTo th -> applyThrowToMessage(th);
-      case MessageBlockedIndefinitely bi -> applyBlockedIndefinitely(bi);
-      case MessageFdComplete fc -> applyFdComplete(fc);
-      case MessageFdReadyComplete fr -> applyFdReadyComplete(fr);
-      case MessageSafeIoComplete sc -> applySafeIoComplete(sc);
-      case MessageShutdown sh -> applyShutdownMessage(sh);
+      if (!stale) {
+        switch (msg) {
+          case MessageWakeup w -> applyWake(w.target(), w.token(), "wakeup");
+          case MessageHandOffComplete h -> applyWake(h.target(), h.token(), "handoff");
+          case MessageBlackHoleWake b -> applyWake(b.target(), b.token(), "bh-wake");
+          case MessageThrowTo th -> applyThrowToMessage(th);
+          case MessageBlockedIndefinitely bi -> applyBlockedIndefinitely(bi);
+          case MessageFdComplete fc -> applyFdComplete(fc);
+          case MessageFdReadyComplete fr -> applyFdReadyComplete(fr);
+          case MessageSafeIoComplete sc -> applySafeIoComplete(sc);
+          case MessageShutdown sh -> applyShutdownMessage(sh);
+        }
+      }
+      normal = true;
+    } finally {
+      if (normal) {
+        act.markNormal();
+      }
+      act.close();
     }
   }
 
@@ -1382,6 +1531,14 @@ public final class Scheduler implements Waker {
       }
       return;
     }
+    // D-015: the owner activity spans the whole runOne body — foreign-fault
+    // cleanup, dispatch, status arms, DONE/FAULT ack/cleanup, and the named
+    // drains below. Nested-share when the step adapter already holds it; a
+    // direct caller gets its own scope. A caught Dispatcher Exception still
+    // settles normally; an escaping Error aborts and propagates unchanged.
+    OwnerActivity act = beginOwnerActivity(c);
+    boolean runNormal = false;
+    try {
     String foreignFault = f.faultMessage();
     if (foreignFault != null) {
       // Owner-applied foreign-lane fault: the lane worker recorded the
@@ -1400,6 +1557,7 @@ public final class Scheduler implements Waker {
       f.revertOwnedBlackholes();
       ackThrowers(f, "dead");
       drainOwnerInbox(c);
+      runNormal = true;
       return;
     }
     f.next = f.next == null ? Stop.frame(0, 0) : f.next;
@@ -1413,6 +1571,7 @@ public final class Scheduler implements Waker {
       synchronized (RtsLock.LOCK) {
         trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
       }
+      runNormal = true;
       return;
     }
     int st;
@@ -1432,6 +1591,7 @@ public final class Scheduler implements Waker {
         f.revertOwnedBlackholes();
         ackThrowers(f, "dead");
         drainOwnerInbox(c);
+        runNormal = true;
         return;
       }
     } finally {
@@ -1501,6 +1661,13 @@ public final class Scheduler implements Waker {
         trace.add("status " + st + " " + f.id);
       }
     }
+    runNormal = true;
+    } finally {
+      if (runNormal) {
+        act.markNormal();
+      }
+      act.close();
+    }
   }
 
   /**
@@ -1533,34 +1700,41 @@ public final class Scheduler implements Waker {
     unbindOtherCaps(c, self);
     bindCarrier(capId);
     pollIngress();
-    // Named drain: before the next dispatch.
-    drainOwnerInbox(c);
-    Fiber f = takeNext(c);
-    if (f == null) {
-      return false;
-    }
-    synchronized (RtsLock.LOCK) {
-      trace.add("run " + f.id + " cap=" + c.id);
-    }
-    StmTxn.Outcome resumed = resumeStm(f);
-    if (resumed == StmTxn.Outcome.RETRY) {
-      synchronized (RtsLock.LOCK) {
-        trace.add("block " + f.id);
-      }
-      return true;
-    }
-    if (resumed == StmTxn.Outcome.COMMITTED
-        || resumed == StmTxn.Outcome.ABORTED
-        || resumed == StmTxn.Outcome.CONFLICT) {
-      if (!ready(f)) {
+    // D-015: one owner activity spans drain, dequeue, STM resume, runOne,
+    // and status/ack/cleanup — no unowned dequeue gap.
+    OwnerActivity act = beginOwnerActivity(c);
+    boolean worked = false;
+    try {
+      // Named drain: before the next dispatch.
+      drainOwnerInbox(c);
+      Fiber f = takeNext(c);
+      if (f != null) {
+        worked = true;
         synchronized (RtsLock.LOCK) {
-          trace.add("ready-refuse-stm " + f.id);
+          trace.add("run " + f.id + " cap=" + c.id);
+        }
+        StmTxn.Outcome resumed = resumeStm(f);
+        if (resumed == StmTxn.Outcome.RETRY) {
+          synchronized (RtsLock.LOCK) {
+            trace.add("block " + f.id);
+          }
+        } else if (resumed == StmTxn.Outcome.COMMITTED
+            || resumed == StmTxn.Outcome.ABORTED
+            || resumed == StmTxn.Outcome.CONFLICT) {
+          if (!ready(f)) {
+            synchronized (RtsLock.LOCK) {
+              trace.add("ready-refuse-stm " + f.id);
+            }
+          }
+        } else {
+          runOne(c, f);
         }
       }
-      return true;
+      act.markNormal();
+    } finally {
+      act.close();
     }
-    runOne(c, f);
-    return true;
+    return worked;
   }
 
   /**
@@ -1596,35 +1770,44 @@ public final class Scheduler implements Waker {
       Capability c = caps.get(idx);
       unbindOtherCaps(c, self);
       bindCarrier(c.id);
-      // O2-10: owner-only drain — this capability only.
-      drainOwnerInbox(c);
-      Fiber f = takeNext(c);
+      // D-015: one owner activity spans drain, dequeue, STM resume, runOne,
+      // and status/ack/cleanup — no unowned dequeue gap.
+      OwnerActivity act = beginOwnerActivity(c);
+      Fiber f = null;
+      try {
+        // O2-10: owner-only drain — this capability only.
+        drainOwnerInbox(c);
+        f = takeNext(c);
+        if (f != null) {
+          rr = (idx + 1) % caps.size();
+          synchronized (RtsLock.LOCK) {
+            trace.add("run " + f.id + " cap=" + c.id);
+          }
+          StmTxn.Outcome resumed = resumeStm(f);
+          if (resumed == StmTxn.Outcome.RETRY) {
+            synchronized (RtsLock.LOCK) {
+              trace.add("block " + f.id);
+            }
+          } else if (resumed == StmTxn.Outcome.COMMITTED
+              || resumed == StmTxn.Outcome.ABORTED
+              || resumed == StmTxn.Outcome.CONFLICT) {
+            if (!ready(f)) {
+              synchronized (RtsLock.LOCK) {
+                trace.add("ready-refuse-stm " + f.id);
+              }
+            }
+          } else {
+            runOne(c, f);
+          }
+        }
+        act.markNormal();
+      } finally {
+        act.close();
+      }
       if (f == null) {
         unbindCarrier(c, self);
         continue;
       }
-      rr = (idx + 1) % caps.size();
-      synchronized (RtsLock.LOCK) {
-        trace.add("run " + f.id + " cap=" + c.id);
-      }
-      StmTxn.Outcome resumed = resumeStm(f);
-      if (resumed == StmTxn.Outcome.RETRY) {
-        synchronized (RtsLock.LOCK) {
-          trace.add("block " + f.id);
-        }
-        return true;
-      }
-      if (resumed == StmTxn.Outcome.COMMITTED
-          || resumed == StmTxn.Outcome.ABORTED
-          || resumed == StmTxn.Outcome.CONFLICT) {
-        if (!ready(f)) {
-          synchronized (RtsLock.LOCK) {
-            trace.add("ready-refuse-stm " + f.id);
-          }
-        }
-        return true;
-      }
-      runOne(c, f);
       return true;
     }
     return false;
@@ -1664,12 +1847,24 @@ public final class Scheduler implements Waker {
       releaseThrowToSender(sender, target, "dead");
       return "dead";
     }
-    Capability c = caps.get(target.capId);
-    Thread owner = c.carrier;
-    // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
-    boolean onOwner = owner != null && owner == Thread.currentThread();
+    // D-015: owner selection under the lock — the target capId read, the
+    // caps lookup, the carrier read, and the harness resolution all happen
+    // in the SAME RtsLock section, and the owner-synchronous application
+    // below registers its activity atomically with that decision. Neither
+    // owner nor harness is cached first.
+    final Capability c;
+    final boolean onOwner;
+    final AsyncHarness h;
+    final OwnerActivity act;
+    synchronized (RtsLock.LOCK) {
+      c = caps.get(target.capId);
+      Thread owner = c.carrier;
+      // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
+      onOwner = owner != null && owner == Thread.currentThread();
+      h = target.asyncHarness != null ? target.asyncHarness : c.async;
+      act = onOwner ? OwnerActivity.begin(this, c) : null;
+    }
     MessageThrowTo msg = new MessageThrowTo(target, sender, ex, true);
-    AsyncHarness h = harnessOf(target);
     if (!onOwner) {
       // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
       // Never mutate shared AsyncHarness / target.pending (R-3).
@@ -1682,36 +1877,50 @@ public final class Scheduler implements Waker {
       }
       return "blocked";
     }
-    AsyncReq mine = h.throwTo(target, ex, "fiber" + sender.id, sender);
-    if (AsyncHarness.deliverable(target)) {
-      boolean wasBlocked = target.blockedOn != null;
-      int st = h.tryDeliver(target, "throwto");
-      if (st == Abi.RAISE) {
-        // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
-        // hand-off/wake is in flight — do not call ready(); the owner drain
-        // enqueues. Throw only when ready refuses a truly stranded state
-        // (unbound / foreign / DONE), not the linked pending-wake case (OU-2).
-        boolean linkedPendingWake =
-            target.state == FiberState.BLOCKED || target.waitToken != null;
-        if ((wasBlocked || target.blockedOn == null) && !linkedPendingWake) {
-          if (!ready(target)) {
-            throw new IllegalStateException(
-                "ready refused after throwTo deliver fiber=" + target.id);
+    String result;
+    boolean throwNormal = false;
+    try {
+      AsyncReq mine = h.throwTo(target, ex, "fiber" + sender.id, sender);
+      boolean deliveredNow = false;
+      if (AsyncHarness.deliverable(target)) {
+        boolean wasBlocked = target.blockedOn != null;
+        int st = h.tryDeliver(target, "throwto");
+        if (st == Abi.RAISE) {
+          // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
+          // hand-off/wake is in flight — do not call ready(); the owner drain
+          // enqueues. Throw only when ready refuses a truly stranded state
+          // (unbound / foreign / DONE), not the linked pending-wake case (OU-2).
+          boolean linkedPendingWake =
+              target.state == FiberState.BLOCKED || target.waitToken != null;
+          if ((wasBlocked || target.blockedOn == null) && !linkedPendingWake) {
+            if (!ready(target)) {
+              throw new IllegalStateException(
+                  "ready refused after throwTo deliver fiber=" + target.id);
+            }
           }
-        }
-        // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
-        if (mine.delivered()) {
-          return "delivered";
+          // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
+          deliveredNow = mine.delivered();
         }
       }
+      if (deliveredNow) {
+        result = "delivered";
+      } else {
+        // Still pending: park on throwTo Blocker (owner already enqueued; no post).
+        ThrowToBlocker blocker = new ThrowToBlocker(this, msg, mine, false);
+        ThrowToBlocker.arrangePark(sender, blocker);
+        synchronized (RtsLock.LOCK) {
+          trace.add("throwto-block " + sender.id + " target=" + target.id);
+        }
+        result = "blocked";
+      }
+      throwNormal = true;
+    } finally {
+      if (throwNormal) {
+        act.markNormal();
+      }
+      act.close();
     }
-    // Still pending: park on throwTo Blocker (owner already enqueued; no post).
-    ThrowToBlocker blocker = new ThrowToBlocker(this, msg, mine, false);
-    ThrowToBlocker.arrangePark(sender, blocker);
-    synchronized (RtsLock.LOCK) {
-      trace.add("throwto-block " + sender.id + " target=" + target.id);
-    }
-    return "blocked";
+    return result;
   }
 
   /**

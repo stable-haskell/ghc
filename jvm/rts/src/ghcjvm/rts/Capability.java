@@ -40,6 +40,19 @@ public final class Capability {
    */
   volatile Thread carrier;
 
+  /**
+   * D-015 deferred-migration owner-activity registration (administrative,
+   * like the D-014 dispatch marker on {@link Scheduler}). The holder thread
+   * and nesting depth of the current owner activity on this capability.
+   * Guarded by {@link RtsLock#LOCK}; the registration persists while the
+   * lock is released across dispatch, apply, and native waits. Managed only
+   * through {@link OwnerActivity}. Carries no Haskell state and is not a
+   * semantic root. There is no sticky abort field: only the outermost exit
+   * outcome settles or aborts.
+   */
+  Thread ownerActivityThread;
+  int ownerActivityDepth;
+
   /** Back-reference for apply / forward; set by {@link Scheduler}. */
   Scheduler scheduler;
 
@@ -100,15 +113,28 @@ public final class Capability {
     if (s == null) {
       return;
     }
-    for (;;) {
-      Message msg;
-      synchronized (RtsLock.LOCK) {
-        msg = inbox.pollFirst();
+    // D-015: the whole poll-apply loop runs inside an owner activity, also
+    // for public/direct callers (nested-share when the caller already holds
+    // one). Migration of fibers owned here defers until the outermost exit.
+    OwnerActivity act = s.beginOwnerActivity(this);
+    boolean normal = false;
+    try {
+      for (;;) {
+        Message msg;
+        synchronized (RtsLock.LOCK) {
+          msg = inbox.pollFirst();
+        }
+        if (msg == null) {
+          break;
+        }
+        s.applyInboxMessage(this, msg);
       }
-      if (msg == null) {
-        return;
+      normal = true;
+    } finally {
+      if (normal) {
+        act.markNormal();
       }
-      s.applyInboxMessage(this, msg);
+      act.close();
     }
   }
 }
