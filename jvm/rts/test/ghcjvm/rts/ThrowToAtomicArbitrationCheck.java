@@ -183,6 +183,7 @@ public final class ThrowToAtomicArbitrationCheck {
           scheduler.unbindCarrier(cap);
         }
       }, name);
+      thread.setDaemon(true);
       thread.start();
       if (!ready.await(2, TimeUnit.SECONDS)) {
         throw new IllegalStateException("owner did not bind: " + name);
@@ -208,7 +209,11 @@ public final class ThrowToAtomicArbitrationCheck {
     public void close() throws InterruptedException {
       jobs.put(stop);
       thread.join(2_000);
-      if (thread.isAlive()) throw new IllegalStateException("owner thread did not stop");
+      if (thread.isAlive()) {
+        thread.interrupt();
+        thread.join(250);
+        throw new IllegalStateException("owner thread did not stop");
+      }
     }
   }
 }
