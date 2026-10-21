@@ -274,3 +274,18 @@ Next result: reviewed writer diffs + first runnable commands.
 Blocked by: host swap HOLD (no admission/execution) and, for
 D-028 production work, the v112 identity/cancel/HRP contract.
 No acceptance or status-registry changes.
+
+### D-028 cancellation boundary (decision, bounded source contract only)
+
+Cancel and claim are two sides of the same group state machine,
+both guarded: claim + canonical-tryAwake run atomically under one
+`RtsLock` section, and snapshot + clear + group pre-cancel + edge
+cleanup run in one `RtsLock` section with pre-cancel BEFORE any
+grouped edge settlement (no `TVar` commitLock there, nothing
+posted). Registration links group + appends tokens together under
+`RtsLock` while ordered commit locks are held. Order lock:
+commitLocks → `RtsLock` → edge; no reverse acquisition. A
+WAKE_CLAIMED group keeps its AWAKE canonical edge; a pre-cancelled
+(CANCELLED) group is lost by collectors. Criteria unchanged; this
+is the source contract the `b2240ab8`/`8f731fa9` code implements,
+not new acceptance.
