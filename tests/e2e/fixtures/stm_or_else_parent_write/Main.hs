@@ -17,9 +17,11 @@ parentWriteVisible = do
     -- The inner branch is two child logs below the enclosing transaction;
     -- no intermediate write shadows the grandparent's pending value.
     nested <- orElse (orElse (readTVar value) (pure (-2))) (pure (-3))
-    final <- readTVar value
-    pure (direct, nested, final)
+    within <- readTVar value
+    pure (direct, nested, within)
+  committed <- atomically (readTVar value)
   check "orElse reads enclosing and grandparent writes" (observed == (1, 1, 1))
+  check "enclosing and grandparent writes commit" (committed == 1)
 
 nearestNestedWrite :: IO ()
 nearestNestedWrite = do
@@ -31,9 +33,11 @@ nearestNestedWrite = do
         writeTVar value 2
         orElse (readTVar value) (pure (-1)))
       (pure (-2))
-    final <- readTVar value
-    pure (nested, final)
+    within <- readTVar value
+    pure (nested, within)
+  committed <- atomically (readTVar value)
   check "nested orElse reads nearest pending write" (observed == (2, 2))
+  check "nearest nested write commits" (committed == 2)
 
 retryDiscardsChildWrite :: IO ()
 retryDiscardsChildWrite = do
@@ -43,10 +47,12 @@ retryDiscardsChildWrite = do
     selected <- orElse
       (writeTVar value 99 >> retry)
       (readTVar value)
-    final <- readTVar value
-    pure (selected, final)
+    within <- readTVar value
+    pure (selected, within)
+  committed <- atomically (readTVar value)
   check "retry discards branch write and keeps enclosing write"
     (observed == (5, 5))
+  check "enclosing write commits after retry" (committed == 5)
 
 main :: IO ()
 main = do
