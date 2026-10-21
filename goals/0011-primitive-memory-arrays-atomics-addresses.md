@@ -194,3 +194,16 @@ D-011 (addr wrap), D-016 (pinned copy overlap, latent),
 D-020 (pinned grow, latent), D-025 (frozen pin snapshot),
 D-035 (array-index bypass, with 0024). No product change; no new
 acceptance requirements.
+
+### D-011 partial scope: effective-dereference overflow (2026-10-21, source-only, UNRUN)
+
+Bounded fix only: STATIC `readCharOff` uses checked `token + offset`
+(refusal on overflow, same message as the NATIVE branch); NATIVE
+`readInt8Off`/`writeInt8Off` route through the existing checked
+`byteAddress` (`IndexOutOfBounds` on overflow, no mutation on the
+write path). Fixes actual dereference overflow, not general
+plusAddr wrap semantics: chained `plusAddr#` stays HELD, as do
+wordBits, MANAGED/PURE profiles, and carrier/FFI/CAS contracts.
+Regression `AddrEffectiveOffsetCheck` (candidate `d5ef8866d`/tree
+`6150a0c8`); D-011 remains OPEN. No goal, criteria, ADR, oracle, or
+manifest change.
