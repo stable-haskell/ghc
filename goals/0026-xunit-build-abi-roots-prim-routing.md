@@ -226,3 +226,9 @@ counts + regen + differential. No push.
 - **Target-defined behavior introduced:** pending
 - **Remaining uncertainty:** pending
 - **Next permitted goal:** pending
+
+## DEFECTS ledger crosslinks (2026-10-21 triage, docs-only)
+
+Ledger: `DEFECTS.md` appendix (immutable prefix = main untracked
+report SHA `722a79ba…`, 107577 bytes). No ledger IDs are currently
+owned here; pointer only. No product change.

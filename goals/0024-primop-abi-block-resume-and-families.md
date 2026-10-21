@@ -5652,3 +5652,14 @@ inactive; no full-compatibility claim. Zero active
 implementation writers: Muse is the doc/integration writer,
 Root owns qualification prep/coordination, and reader research
 is not implementation.
+
+## DEFECTS ledger crosslinks (2026-10-21 triage, docs-only)
+
+Ledger: `DEFECTS.md` appendix (immutable prefix = main untracked
+report SHA `722a79ba…`, 107577 bytes). IDs owned here, all
+`reported`, current checks pending: D-018 (mismatched alt
+kinds), D-027 (non-hex payload), D-032 (quot/rem by zero),
+D-038 (ctor vs field_reps), D-039 (undersat lane),
+D-043 (collapsed case tags), D-044 (duplicate join labels),
+D-046 (literal ranges). Note only: D-035 (owned by 0011). No
+product change; no new acceptance requirements.

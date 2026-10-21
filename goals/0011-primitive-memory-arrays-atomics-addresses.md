@@ -184,3 +184,13 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 - **Remaining uncertainty:** pending
 - **Detached clean-checkout result:** pending
 - **Next permitted goal or remediation:** pending
+
+## DEFECTS ledger crosslinks (2026-10-21 triage, docs-only)
+
+Ledger: `DEFECTS.md` appendix (immutable prefix = main untracked
+report SHA `722a79ba…`, 107577 bytes). IDs owned here, all
+`reported`, current checks pending: D-008 (aligned pin),
+D-011 (addr wrap), D-016 (pinned copy overlap, latent),
+D-020 (pinned grow, latent), D-025 (frozen pin snapshot),
+D-035 (array-index bypass, with 0024). No product change; no new
+acceptance requirements.

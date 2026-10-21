@@ -278,3 +278,12 @@ commit. This goal cuts no tag and moves no live test.
 - **Target-defined behavior introduced:** pending
 - **Remaining uncertainty:** pending
 - **Next permitted goal:** pending
+
+## DEFECTS ledger crosslinks (2026-10-21 triage, docs-only)
+
+Ledger: `DEFECTS.md` appendix (immutable prefix = main untracked
+report SHA `722a79ba…`, 107577 bytes). IDs owned here, all
+`reported`, current checks pending: D-021 (duplicate
+static_defs), D-026 (nullaryValue field-less C0), D-034
+(repeated jar entry). No product change; no new acceptance
+requirements.

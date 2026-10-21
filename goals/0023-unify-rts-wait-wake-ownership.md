@@ -240,3 +240,14 @@ Small buildable commits per WP; governor integrates only on exact-tip INTEGRATE.
 - **Target-defined behavior introduced:** pending
 - **Remaining uncertainty:** pending
 - **Next permitted goal:** Goal 0010 completion path; Goal 0012 after 0011+0023+0024
+
+## DEFECTS ledger crosslinks (2026-10-21 triage, docs-only)
+
+Ledger: `DEFECTS.md` appendix (immutable prefix = main untracked
+report SHA `722a79ba…`, 107577 bytes). IDs owned here: D-028
+(multi-TVar retry drops wake — reported, FIRST BATCH; current
+shape still per-TVar edges + last-wins waitToken; shared-edge
+proposal NOT adopted pending Root end-to-end confirmation),
+D-031 (blocked-indefinitely not tied to wait — reported). Notes
+only: D-001, D-005 (owned by 0010). No product change; no new
+acceptance requirements.

@@ -219,3 +219,17 @@ differential evidence. Live AC-STATUS: `oracle/0010/AC-STATUS.md` (VOID / active
 
 ~~Voided prior claim at `e9c52b3f` (stm-cases 182 / pre-review) retained only
 as historical context; do not cite it as evidence.~~
+
+## DEFECTS ledger crosslinks (2026-10-21 triage, docs-only)
+
+Ledger: `DEFECTS.md` appendix (immutable prefix = main untracked
+report SHA `722a79ba…`, 107577 bytes). IDs owned here, all
+`reported` unless noted, current checks pending: D-001 (NioWait
+close), D-002 (unwind drops txn frame), D-003 (orElse resume),
+D-005 (ingress drops IOExceptions), D-006 (SparkPool races),
+D-007 (snapshot spin), D-010 (noDuplicate — reported-unreproduced,
+no stack-copy proposal adopted), D-029 (orElse parent chain),
+D-037 (STM lock recursion — source-superseded-only: iterative
+lockAll/unlockAll observed, pointer `90c80b1b` untied, evidence
+owed). Notes only: D-028, D-031 (owned by 0023). No product
+change; no new acceptance requirements.
