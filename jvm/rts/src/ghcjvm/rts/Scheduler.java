@@ -774,8 +774,11 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * Publish {@code message} for the owner of {@code fiber} (WE-3). Takes
-   * {@link RtsLock#LOCK} for the inbox append (and trace).
+   * Publish {@code message} for the owner of {@code fiber} (WE-3, D-015
+   * atomic slice). The capId read, cap validation, {@code caps} lookup,
+   * inbox append, and trace all happen in the SAME
+   * {@link RtsLock#LOCK} section, so a concurrent migrate cannot
+   * interleave between the owner read and the publication.
    */
   @Override
   public void postToOwner(Fiber fiber, Message message) {
@@ -785,12 +788,12 @@ public final class Scheduler implements Waker {
     if (message.target() != fiber) {
       throw new IllegalArgumentException("postToOwner: message target mismatch");
     }
-    int id = fiber.capId;
-    if (id < 0 || id >= caps.size()) {
-      throw new IllegalArgumentException("postToOwner: bad capId " + id);
-    }
-    Capability c = caps.get(id);
     synchronized (RtsLock.LOCK) {
+      int id = fiber.capId;
+      if (id < 0 || id >= caps.size()) {
+        throw new IllegalArgumentException("postToOwner: bad capId " + id);
+      }
+      Capability c = caps.get(id);
       c.inbox.addLast(message);
       trace.add("post " + message.getClass().getSimpleName() + " " + fiber.id);
     }

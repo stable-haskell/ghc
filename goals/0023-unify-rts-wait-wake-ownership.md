@@ -275,6 +275,19 @@ Blocked by: host swap HOLD (no admission/execution) and, for
 D-028 production work, the v112 identity/cancel/HRP contract.
 No acceptance or status-registry changes.
 
+### D-015 partial scope (2026-10-21, source-only, UNRUN)
+
+Bounded atomic-publication correction only: `Scheduler.postToOwner`
+owner-cap resolution, cap validation, lookup, inbox append, and
+trace in the SAME `RtsLock.LOCK` section, plus new
+`PostToOwnerMigrationCheck` (one isolated test writer, WT
+`/private/tmp/jvm-ghc-post-owner-test-20261021`, new test file
+only) and the `rts-post-owner-migration-check` prebuilt-artifact
+run leaf. No migrate protocol, active-owner bookkeeping, pending
+destination, volatile-only fix, or old-R6 workaround in this slice.
+D-015 stays open; no migration qualification claimed. No goal,
+criteria, ADR, oracle, or manifest change.
+
 ### D-014 bounded production contract (decision, 2026-10-21; source-only, UNRUN)
 
 Fresh independent `compiler_policy_review` decision CLEAR for this
