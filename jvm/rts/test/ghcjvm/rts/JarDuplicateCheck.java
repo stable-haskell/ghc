@@ -78,7 +78,7 @@ public final class JarDuplicateCheck {
     Entry[] unique = {
       entry("hs/main/Unique.class", "opaque class bytes"),
       entry("hs/main/Unique.link.json", "opaque link metadata"),
-      entry("META-INF/ghc-jvm/entry.json", "opaque entry metadata"),
+      entry("META-INF/ghcjvm/entry.json", "opaque entry metadata"),
       entry("META-INF/NOTES.txt", "RTS readJar preserves even assembler-ignored metadata"),
       entry("native/resource.bin", "resource"), entry("empty.bin", "")
     };
@@ -89,8 +89,8 @@ public final class JarDuplicateCheck {
     Entry[] neighbors = {
       entry("hs/main/Case.class", "upper class"), entry("hs/main/case.class", "lower class"),
       entry("hs/main/Case.link.json", "upper link"), entry("hs/main/case.link.json", "lower link"),
-      entry("META-INF/ghc-jvm/Entry.json", "upper entry"),
-      entry("META-INF/ghc-jvm/entry.json", "lower entry"),
+      entry("META-INF/ghcjvm/Entry.json", "upper entry"),
+      entry("META-INF/ghcjvm/entry.json", "lower entry"),
       entry("META-INF/Notes.txt", "upper notes"), entry("META-INF/notes.txt", "lower notes")
     };
     Path caseJar = work.resolve("case-neighbors.jar");
@@ -188,7 +188,7 @@ public final class JarDuplicateCheck {
       positives(work);
       int index = 0;
       for (String name : List.of("hs/main/Duplicate.class", "hs/main/Duplicate.link.json",
-          "META-INF/ghc-jvm/entry.json", "META-INF/NOTES.txt")) {
+          "META-INF/ghcjvm/entry.json", "META-INF/NOTES.txt")) {
         duplicate(work, name, true, index++);
         duplicate(work, name, false, index++);
       }
