@@ -53,17 +53,29 @@ public final class Scheduler implements Waker {
    */
   private final HashMap<Integer, Fiber> inDispatchFiber = new HashMap<>();
 
-  /** Record the dispatching fiber; defensive no-overwrite on re-entry. */
-  private void markDispatchBegin(Capability c, Fiber f) {
+  /**
+   * Record the dispatching fiber. Returns false when the capability
+   * already has a live dispatch record — a nested entry must be
+   * refused BEFORE entering the dispatch call and its finally
+   * cleanup, or the inner cleanup would destroy the outer marker.
+   */
+  private boolean markDispatchBegin(Capability c, Fiber f) {
     synchronized (RtsLock.LOCK) {
-      inDispatchFiber.putIfAbsent(c.id, f);
+      if (inDispatchFiber.containsKey(c.id)) {
+        return false;
+      }
+      inDispatchFiber.put(c.id, f);
+      return true;
     }
   }
 
-  /** Clear the dispatch record for the capability. */
-  private void markDispatchEnd(Capability c) {
+  /**
+   * Clear the dispatch record, but ONLY the marker this invocation
+   * owns: a stale or foreign record is left untouched.
+   */
+  private void markDispatchEnd(Capability c, Fiber f) {
     synchronized (RtsLock.LOCK) {
-      inDispatchFiber.remove(c.id);
+      inDispatchFiber.remove(c.id, f);
     }
   }
 
@@ -1370,10 +1382,18 @@ public final class Scheduler implements Waker {
       return;
     }
     f.next = f.next == null ? Stop.frame(0, 0) : f.next;
-    // D-014: record the dispatching fiber before the call; the finally
-    // clears it for normal, Exception, and Error returns alike (no new
-    // Error catch). The lock is never held across Dispatcher.run.
-    markDispatchBegin(c, f);
+    // D-014: refuse an occupied dispatch record BEFORE entering the
+    // call and its finally cleanup (the public step/stepCapability
+    // guards stay the outer refusal; this is the direct-nested-runOne
+    // guard). Clearing removes ONLY this invocation's own marker, so a
+    // nested refusal can never destroy the outer record. Not an
+    // exception-type blocker: a refused nested entry simply returns.
+    if (!markDispatchBegin(c, f)) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("nested-runone-refuse cap=" + c.id + " fiber=" + f.id);
+      }
+      return;
+    }
     int st;
     try {
       try {
@@ -1394,7 +1414,7 @@ public final class Scheduler implements Waker {
         return;
       }
     } finally {
-      markDispatchEnd(c);
+      markDispatchEnd(c, f);
     }
     // Goal 0024 D1: record the raw root status BEFORE any drain.
     recordRootStatus(f, st);
