@@ -164,6 +164,17 @@ public final class AsyncHarness {
    * Masked LOST requests are ordinary LIFO pending peers.
    */
   public int tryDeliver(Fiber f, String site) {
+    synchronized (RtsLock.LOCK) {
+      return tryDeliverLocked(f, site);
+    }
+  }
+
+  /**
+   * The pending/deferred claim and its cancellation state share D2's lock.
+   * In particular, a sender cannot revoke between the target's revoked check
+   * and PENDING→RAISED claim.
+   */
+  private int tryDeliverLocked(Fiber f, String site) {
     // Only already-revoked tombstones repeat this loop. A real request,
     // including LOST / NOT_INTERRUPTIBLE, still ends this safe-point poll.
     while (true) {

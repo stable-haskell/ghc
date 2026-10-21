@@ -67,16 +67,18 @@ public final class ThrowToBlocker implements Blocker {
    */
   @Override
   public CancelResult cancel(Fiber fiber, Object token) {
-    if (linkedEdge != null && token != null && token != linkedEdge) {
+    synchronized (RtsLock.LOCK) {
+      if (linkedEdge != null && token != null && token != linkedEdge) {
+        return CancelResult.LOST;
+      }
+      if (request != null && request.claimRevoked()) {
+        if (token instanceof WaitEdge we) {
+          we.tryCancel();
+        }
+        return CancelResult.REMOVED;
+      }
       return CancelResult.LOST;
     }
-    if (request != null && request.claimRevoked()) {
-      if (token instanceof WaitEdge we) {
-        we.tryCancel();
-      }
-      return CancelResult.REMOVED;
-    }
-    return CancelResult.LOST;
   }
 
   /**

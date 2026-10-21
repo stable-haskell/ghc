@@ -194,6 +194,13 @@ public final class Dispatcher {
    * <p>Returns RAISE when delivered, else -1. Never uses Java interruption.
    */
   private static int pollAsync(Fiber f, String site) {
+    synchronized (RtsLock.LOCK) {
+      return pollAsyncLocked(f, site);
+    }
+  }
+
+  /** Keep the fallback path's check, dequeue, cancel, and request claim atomic. */
+  private static int pollAsyncLocked(Fiber f, String site) {
     // W1.6 DO-2: raise gate at top of pollAsync — never CONTINUE-to-DONE over
     // a committed deliveringAsync (inbox drain / throwTo may set it mid-loop).
     if (f.deliveringAsync) {
