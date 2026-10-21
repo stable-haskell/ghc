@@ -14,8 +14,9 @@ import ghcjvm.rts.ContinueResume;
 import ghcjvm.rts.Dispatcher;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.Info;
+import ghcjvm.rts.Loader;
 import ghcjvm.rts.MVar;
-import ghcjvm.rts.MVarPutResume;
+import ghcjvm.rts.ResumePoint;
 import ghcjvm.rts.Stop;
 import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
@@ -133,17 +134,13 @@ public final class MVarPutEmitCheck {
       try { build.invoke(cg, clb); }
       catch (IllegalAccessException | InvocationTargetException failed) { throw new IllegalStateException(failed); }
     });
-    ProbeLoader loader = new ProbeLoader();
-    Class<?> generated = loader.define(bytes);
+    String internalName = Codegen.classNameOf("put-test", module);
+    Loader loader = new Loader(Map.of(internalName, bytes));
+    Class<?> generated = loader.load(internalName, internalName);
     check("emitted class verifies", ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
         ClassHierarchyResolver.ofClassLoading(loader))).verify(bytes).isEmpty());
     return (Code) generated.getConstructor(Info[].class, Object[].class, Info[].class)
         .newInstance(new Info[0], new Object[0], new Info[0]);
-  }
-
-  private static final class ProbeLoader extends ClassLoader {
-    ProbeLoader() { super(MVarPutEmitCheck.class.getClassLoader()); }
-    Class<?> define(byte[] bytes) { return defineClass(null, bytes, 0, bytes.length); }
   }
 
   private static void execution(boolean tryPut, boolean full, boolean tail) throws Exception {
@@ -166,7 +163,8 @@ public final class MVarPutEmitCheck {
     taker.next = ContinueResume.frame();
     if (full && !tryPut) {
       check("emitted full put parks with exact two inputs", status == Abi.BLOCK
-          && f.next == MVarPutResume.frame() && f.r[0] == m && f.r[1] == payload
+          && f.next.code instanceof ResumePoint && f.next.wordArgs == 0 && f.next.refArgs == 2
+          && f.r[0] == m && f.r[1] == payload
           && Arrays.stream(f.r).skip(2).allMatch(value -> value == null));
       check("wake preserves first payload", m.take(taker) == Abi.CONTINUE && taker.r[0] == old);
       check("wake consumed input bank", Arrays.stream(f.r).allMatch(value -> value == null));
