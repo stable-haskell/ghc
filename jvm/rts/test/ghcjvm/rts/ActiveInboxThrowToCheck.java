@@ -47,6 +47,9 @@ public final class ActiveInboxThrowToCheck {
     queuedBeforeDispatch();
     yieldRequeuesRunning();
     blockedTargetDelivery();
+    selfDoneTerminal();
+    recursiveEntryRefused();
+    throwDuringDispatch();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
       System.exit(1);
@@ -72,7 +75,7 @@ public final class ActiveInboxThrowToCheck {
       AtomicBoolean handlerRan = new AtomicBoolean();
       AtomicInteger bodyRuns = new AtomicInteger();
       AtomicInteger handlerRuns = new AtomicInteger();
-      CountingHandler handler = new CountingHandler(handlerRan, handlerRuns);
+      CountingHandler handler = new CountingHandler(handlerRan, handlerRuns, "d14");
       handler.self = Info.block(handler, 0, Abi.FUNCTION, "d14-h", 0, 0, 0, 0);
       if (!CatchFrame.push(target, handler.self, Abi.UNMASKED)) {
         check("D-014: catch push", false, "reserve failed");
@@ -87,8 +90,10 @@ public final class ActiveInboxThrowToCheck {
       boolean second = s.stepCapability(0);
       check(
           "D-014: delivery caught by handler",
-          first && handlerRan.get() && target.raised != null,
-          "first=" + first + " saw=" + handlerRan.get() + " raised=" + target.raised);
+          first && handlerRan.get() && handler.payloadOk.get() && handler.raisedClear.get(),
+          "first=" + first + " saw=" + handlerRan.get()
+              + " payloadOk=" + handler.payloadOk.get()
+              + " raisedClear=" + handler.raisedClear.get());
       check(
           "D-014: run queue empty after dispatch",
           runqAfterFirst == 0,
@@ -130,7 +135,7 @@ public final class ActiveInboxThrowToCheck {
       AtomicBoolean handlerRan = new AtomicBoolean();
       AtomicInteger bodyRuns = new AtomicInteger();
       AtomicInteger handlerRuns = new AtomicInteger();
-      CountingHandler handler = new CountingHandler(handlerRan, handlerRuns);
+      CountingHandler handler = new CountingHandler(handlerRan, handlerRuns, "d14q");
       handler.self = Info.block(handler, 0, Abi.FUNCTION, "d14q-h", 0, 0, 0, 0);
       if (!CatchFrame.push(target, handler.self, Abi.UNMASKED)) {
         check("D-014q: catch push", false, "reserve failed");
@@ -146,8 +151,11 @@ public final class ActiveInboxThrowToCheck {
       boolean second = s.stepCapability(0);
       check(
           "D-014q: pre-dispatch delivery caught, body never ran",
-          first && handlerRan.get() && bodyRuns.get() == 0,
-          "first=" + first + " saw=" + handlerRan.get() + " bodyRuns=" + bodyRuns.get());
+          first && handlerRan.get() && handler.payloadOk.get() && handler.raisedClear.get()
+              && bodyRuns.get() == 0,
+          "first=" + first + " saw=" + handlerRan.get()
+              + " payloadOk=" + handler.payloadOk.get()
+              + " bodyRuns=" + bodyRuns.get());
       check(
           "D-014q: run queue empty, no second dispatch",
           runqAfterFirst == 0 && !second && handlerRuns.get() == 1,
@@ -224,13 +232,24 @@ public final class ActiveInboxThrowToCheck {
       blocked.mask = Abi.UNMASKED;
       AtomicBoolean blockedSaw = new AtomicBoolean();
       AtomicInteger blockedRuns = new AtomicInteger();
-      CountingHandler handler = new CountingHandler(blockedSaw, blockedRuns);
+      CountingHandler handler = new CountingHandler(blockedSaw, blockedRuns, "d14b");
       handler.self = Info.block(handler, 0, Abi.FUNCTION, "d14b-h", 0, 0, 0, 0);
       if (!CatchFrame.push(blocked, handler.self, Abi.UNMASKED)) {
         check("D-014b: catch push", false, "reserve failed");
         return;
       }
-      new MVar(s.trace).take(blocked);
+      // A fresh fiber has next == null; MVar.take must park onto a VALID
+      // continuation (TT-2 shape), or the park linkage is not live.
+      blocked.next = ContinueResume.frame();
+      MVar mvar = new MVar(s.trace);
+      mvar.take(blocked);
+      check(
+          "D-014b: blocked parks with exact BLOCK and live link token",
+          blocked.state == FiberState.BLOCKED
+              && blocked.blockedOn == mvar
+              && blocked.waitToken != null,
+          "state=" + blocked.state + " blockedOn=" + blocked.blockedOn
+              + " token=" + (blocked.waitToken != null));
       HsException ex = new HsException(HsException.USER, "d14b");
       PostToOther body = new PostToOther(s, blocked, sender, ex);
       main.next = Info.block(body, 0, Abi.FUNCTION, "d14b-body", 0, 0, 0, 0);
@@ -241,7 +260,8 @@ public final class ActiveInboxThrowToCheck {
       boolean third = s.stepCapability(0);
       check(
           "D-014b: blocked target delivered and ran",
-          first && second && blockedSaw.get() && blockedRuns.get() == 1,
+          first && second && blockedSaw.get() && handler.payloadOk.get() && handler.raisedClear.get()
+              && blockedRuns.get() == 1,
           "first=" + first + " second=" + second + " saw=" + blockedSaw.get()
               + " runs=" + blockedRuns.get());
       check(
@@ -255,6 +275,157 @@ public final class ActiveInboxThrowToCheck {
     } finally {
       try {
         s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+    }
+  }
+
+  /**
+   * Boundary: the fiber posts a throwTo to itself, then returns DONE
+   * directly (no CONTINUE). The post-return drain meets a DONE fiber
+   * and must release the sender without requeueing: no second
+   * dispatch, empty queue, no fault.
+   */
+  private static void selfDoneTerminal() {
+    Scheduler s = new Scheduler(1);
+    try {
+      Fiber target = s.newFiber(0);
+      Fiber sender = s.newFiber(0);
+      clearRunq(s);
+      AtomicInteger bodyRuns = new AtomicInteger();
+      HsException ex = new HsException(HsException.USER, "d14t");
+      PostThenDone body = new PostThenDone(s, target, sender, ex, bodyRuns);
+      target.next = Info.block(body, 0, Abi.FUNCTION, "d14t-body", 0, 0, 0, 0);
+      addRunq(s, target);
+      boolean first = s.stepCapability(0);
+      boolean second = s.stepCapability(0);
+      check(
+          "D-014t: self-post then DONE stays terminal",
+          first && !second && bodyRuns.get() == 1
+              && target.state == FiberState.DONE
+              && target.faultMessage() == null
+              && s.exitStatus() != Abi.EXIT_FAULT
+              && runqSize(s, 0) == 0,
+          "first=" + first + " second=" + second + " bodyRuns=" + bodyRuns.get()
+              + " state=" + target.state);
+    } finally {
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+    }
+  }
+
+  /**
+   * Refusal: a body that re-enters stepCapability on the same
+   * scheduler mid-dispatch with a queued sibling present. The nested
+   * entry must be refused (false) with the sibling and the carrier
+   * binding unchanged — an unsupported recursive carrier run, not
+   * Haskell recursion. Fails while re-entry dispatches the sibling.
+   */
+  private static void recursiveEntryRefused() {
+    Scheduler s = new Scheduler(1);
+    try {
+      Fiber runner = s.newFiber(0);
+      Fiber sibling = s.newFiber(0);
+      clearRunq(s);
+      AtomicInteger runnerRuns = new AtomicInteger();
+      AtomicInteger siblingRuns = new AtomicInteger();
+      AtomicBoolean nestedRefused = new AtomicBoolean();
+      sibling.next = Info.block(new CountRuns(siblingRuns), 0, Abi.FUNCTION, "d14r-sib", 0, 0, 0, 0);
+      runner.next =
+          Info.block(new ReentrantStep(s, runnerRuns, nestedRefused), 0, Abi.FUNCTION, "d14r-body", 0, 0, 0, 0);
+      addRunq(s, runner);
+      addRunq(s, sibling);
+      boolean first = s.stepCapability(0);
+      check(
+          "D-014r: nested entry refused, sibling untouched",
+          first && nestedRefused.get() && runnerRuns.get() == 1 && siblingRuns.get() == 0
+              && runqSize(s, 0) == 1,
+          "first=" + first + " refused=" + nestedRefused.get()
+              + " runnerRuns=" + runnerRuns.get() + " siblingRuns=" + siblingRuns.get());
+      check(
+          "D-014r: carrier binding unchanged",
+          s.caps.get(0).carrier == Thread.currentThread(),
+          "carrier=" + s.caps.get(0).carrier);
+      boolean second = s.stepCapability(0);
+      check(
+          "D-014r: sibling still dispatches after",
+          second && siblingRuns.get() == 1 && sibling.state == FiberState.DONE
+              && runqSize(s, 0) == 0,
+          "second=" + second + " siblingRuns=" + siblingRuns.get());
+    } finally {
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+    }
+  }
+
+  /**
+   * Cleanup: bodies that throw Exception and Error mid-dispatch. The
+   * Exception arm faults the fiber; an Error propagates to the
+   * caller. Afterwards the scheduler must stay usable — a stuck
+   * dispatch marker would refuse every subsequent top-level step, so
+   * a fresh fiber dispatching cleanly proves the finally cleared it.
+   */
+  private static void throwDuringDispatch() {
+    Scheduler s = new Scheduler(1);
+    try {
+      Fiber boom = s.newFiber(0);
+      clearRunq(s);
+      boom.next = Info.block(new ThrowException(), 0, Abi.FUNCTION, "d14e-body", 0, 0, 0, 0);
+      addRunq(s, boom);
+      boolean first = s.stepCapability(0);
+      check(
+          "D-014e: body exception faults the fiber",
+          first && boom.state == FiberState.DONE && boom.faultMessage() != null
+              && s.exitStatus() == Abi.EXIT_FAULT,
+          "first=" + first + " state=" + boom.state + " fault=" + boom.faultMessage());
+      Fiber after = s.newFiber(0);
+      AtomicInteger runs = new AtomicInteger();
+      after.next = Info.block(new CountRuns(runs), 0, Abi.FUNCTION, "d14e-after", 0, 0, 0, 0);
+      addRunq(s, after);
+      boolean second = s.stepCapability(0);
+      check(
+          "D-014e: scheduler reusable after exception",
+          second && runs.get() == 1 && after.state == FiberState.DONE,
+          "second=" + second + " runs=" + runs.get());
+    } finally {
+      try {
+        s.unbindCarrier(0);
+      } catch (RuntimeException ignored) {
+        // already unbound
+      }
+    }
+    Scheduler s2 = new Scheduler(1);
+    try {
+      Fiber boom = s2.newFiber(0);
+      clearRunq(s2);
+      boom.next = Info.block(new ThrowError(), 0, Abi.FUNCTION, "d14r-body", 0, 0, 0, 0);
+      addRunq(s2, boom);
+      boolean propagated = false;
+      try {
+        s2.stepCapability(0);
+      } catch (Error expected) {
+        propagated = true;
+      }
+      check("D-014r: body Error propagates to the caller", propagated, "propagated=" + propagated);
+      Fiber after = s2.newFiber(0);
+      AtomicInteger runs = new AtomicInteger();
+      after.next = Info.block(new CountRuns(runs), 0, Abi.FUNCTION, "d14r-after", 0, 0, 0, 0);
+      addRunq(s2, after);
+      boolean second = s2.stepCapability(0);
+      check(
+          "D-014r: scheduler reusable after Error (marker cleared)",
+          second && runs.get() == 1 && after.state == FiberState.DONE,
+          "second=" + second + " runs=" + runs.get());
+    } finally {
+      try {
+        s2.unbindCarrier(0);
       } catch (RuntimeException ignored) {
         // already unbound
       }
@@ -389,22 +560,139 @@ public final class ActiveInboxThrowToCheck {
     }
   }
 
-  private static final class CountingHandler extends Code {
-    final AtomicBoolean saw;
-    final AtomicInteger runs;
-    Info self;
+  /** Body for the DONE-terminal boundary: post to self, then DONE at once. */
+  private static final class PostThenDone extends Code {
+    private final Scheduler s;
+    private final Fiber target;
+    private final Fiber sender;
+    private final HsException ex;
+    private final AtomicInteger runs;
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "d14t-body", 0, 0, 0, 0);
 
-    CountingHandler(AtomicBoolean saw, AtomicInteger runs) {
-      this.saw = saw;
+    PostThenDone(Scheduler s, Fiber target, Fiber sender, HsException ex, AtomicInteger runs) {
+      this.s = s;
+      this.target = target;
+      this.sender = sender;
+      this.ex = ex;
       this.runs = runs;
     }
 
     @Override
     public int run(int label, Fiber f) {
-      // USER catch# delivers payload(), not the HsException wrapper.
-      saw.set(!(f.r[0] instanceof HsException));
+      runs.incrementAndGet();
+      s.postToOwner(target, new MessageThrowTo(target, sender, ex, true));
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Body for the refusal case: re-enter stepCapability mid-dispatch. */
+  private static final class ReentrantStep extends Code {
+    private final Scheduler s;
+    private final AtomicInteger runs;
+    private final AtomicBoolean nestedRefused;
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "d14r-body", 0, 0, 0, 0);
+
+    ReentrantStep(Scheduler s, AtomicInteger runs, AtomicBoolean nestedRefused) {
+      this.s = s;
+      this.runs = runs;
+      this.nestedRefused = nestedRefused;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs.incrementAndGet();
+      nestedRefused.set(!s.stepCapability(0));
+      return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Trivial DONE body with a run counter. */
+  private static final class CountRuns extends Code {
+    private final AtomicInteger runs;
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "d14c-body", 0, 0, 0, 0);
+
+    CountRuns(AtomicInteger runs) {
+      this.runs = runs;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
       runs.incrementAndGet();
       return Abi.DONE;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Body that throws a Java Exception mid-dispatch. */
+  private static final class ThrowException extends Code {
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "d14e-throw", 0, 0, 0, 0);
+
+    @Override
+    public int run(int label, Fiber f) {
+      throw new RuntimeException("d14e");
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Body that throws a Java Error mid-dispatch. */
+  private static final class ThrowError extends Code {
+    private final Info self = Info.block(this, 0, Abi.FUNCTION, "d14r-throw", 0, 0, 0, 0);
+
+    @Override
+    public int run(int label, Fiber f) {
+      throw new Error("d14r");
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static final class CountingHandler extends Code {
+    final AtomicBoolean saw;
+    final AtomicInteger runs;
+    final Object expectedPayload;
+    final AtomicBoolean payloadOk = new AtomicBoolean();
+    final AtomicBoolean raisedClear = new AtomicBoolean();
+    Info self;
+
+    CountingHandler(AtomicBoolean saw, AtomicInteger runs, Object expectedPayload) {
+      this.saw = saw;
+      this.runs = runs;
+      this.expectedPayload = expectedPayload;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      // USER catch# delivers payload(), not the HsException wrapper;
+      // installHandler already cleared raised/deliveringAsync (a
+      // raised != null observation after catch is impossible).
+      saw.set(!(f.r[0] instanceof HsException));
+      payloadOk.set(expectedPayload.equals(f.r[0]));
+      raisedClear.set(f.raised == null && !f.deliveringAsync);
+      runs.incrementAndGet();
+      // RETURN runs the MaskFrame restore then Stop; DONE here would
+      // skip Stop and never settle the fiber normally.
+      return Abi.RETURN;
     }
 
     @Override
