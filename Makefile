@@ -3892,6 +3892,14 @@ native-double-sub-literal-pipeline-check: ## Run the Double# subtract-literal Ha
 	  { echo "native-double-sub-literal-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_double_sub_literal_pipeline.py NativeDoubleSubLiteralPipeline.test_native_first_two_literal_workers -v
 
+.PHONY: native-async-stm-thunk-pipeline-check
+native-async-stm-thunk-pipeline-check: ## Run the async STM thunk Haskell/native/copied-JAR regression (test_async_stm_atomically_thunk selector) inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-async-stm-thunk-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_async_stm_thunk_pipeline.py NativeAsyncStmThunkPipeline.test_async_stm_atomically_thunk -v
+
 .PHONY: native-sized-word-arithmetic-literal-pipeline-check
 native-sized-word-arithmetic-literal-pipeline-check: ## Run the original sized Word8 arithmetic-literal Haskell/native/copied-JAR regression inside an admitted controller
 	@set -eu; \
