@@ -195,15 +195,36 @@ D-020 (pinned grow, latent), D-025 (frozen pin snapshot),
 D-035 (array-index bypass, with 0024). No product change; no new
 acceptance requirements.
 
-### D-011 partial scope: effective-dereference overflow (2026-10-21, source-only, UNRUN)
+### D-011 status: effective-offset candidate held; plusAddr contract disputed (2026-10-21)
 
-Bounded fix only: STATIC `readCharOff` uses checked `token + offset`
-(refusal on overflow, same message as the NATIVE branch); NATIVE
-`readInt8Off`/`writeInt8Off` route through the existing checked
-`byteAddress` (`IndexOutOfBounds` on overflow, no mutation on the
-write path). Fixes actual dereference overflow, not general
-plusAddr wrap semantics: chained `plusAddr#` stays HELD, as do
-wordBits, MANAGED/PURE profiles, and carrier/FFI/CAS contracts.
-Regression `AddrEffectiveOffsetCheck` (candidate `d5ef8866d`/tree
-`6150a0c8`); D-011 remains OPEN. No goal, criteria, ADR, oracle, or
-manifest change.
+The bounded candidate `d5ef8866d` (tree `6150a0c8`) adds checked
+effective-offset arithmetic to STATIC `readCharOff` and NATIVE
+`readInt8Off`/`writeInt8Off`, with `AddrEffectiveOffsetCheck`. It is
+SOURCE-only and UNRUN, and is HELD, NOT ADOPTED: it also refuses
+modulo-restored final addresses, whose validity depends on the selected
+profile contract. It does not decide chained `plusAddr#`, wordBits,
+MANAGED/PURE behavior, or carrier/FFI/CAS semantics.
+
+Pinned matching GHC source (revision
+`2c2ebfa8a18a017f023d3681efc98e6731281abd`,
+`/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source`) describes
+`Addr#` as a machine address (`compiler/GHC/Builtin/primops.txt.pp:
+2386-2399`); `plusAddr#` lowers to word-width `MO_Add`
+(`compiler/GHC/StgToCmm/Prim.hs:1218`,
+`compiler/GHC/Cmm/MachOp.hs:256`) and is catalogued `NoEffect`,
+`can_fail=false`. The only relevant address-add constant-folding rule
+found is right-zero identity (`compiler/GHC/Core/Opt/ConstantFold.hs:
+855`). These source facts make modulo restoration plausible, but do
+not by themselves establish the selected native profile's compatibility
+contract or runtime result. The Goal 0011 AC overflow wording does not
+settle that distinction.
+
+A maintained discriminator was prepared in
+`conformance/addr/AddrWordWrapRestore/Main.hs`
+(commit `44aeb01dd2d31a4fce4797318cf1a997cf52d0cb`): with a valid
+literal pointer and no intermediate dereference, it compares two
+`minBound` `plusAddr#` steps followed by a valid final read against
+`indexCharOffAddr# (plusAddr# p minBound) minBound`, alongside ordinary
+in-span controls. It is not registered and has not been compiled or
+run; native O0/O1 and JVM comparisons remain UNRUN. D-011 stays OPEN.
+No acceptance criterion, ADR, oracle, or manifest is changed.
