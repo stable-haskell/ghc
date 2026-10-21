@@ -40,6 +40,8 @@ public final class AsyncStmThunkRecoveryCheck {
     private final Info self;
     int runs;
     int transactionEntries;
+    StmTxn interruptedTransaction;
+    StmTxn successfulTransaction;
     boolean sawNullTransaction;
     String nullTransactionFailure;
     Object result;
@@ -58,6 +60,8 @@ public final class AsyncStmThunkRecoveryCheck {
       if (interruptFirstEntry && runs == 1) {
         if (f.currentTxn != null) {
           transactionEntries++;
+          interruptedTransaction = f.currentTxn;
+          Stm.writeTVar(f, tv, "uncommitted-value");
         }
         f.raised = new HsException(HsException.USER, payload);
         f.deliveringAsync = true;
@@ -73,6 +77,10 @@ public final class AsyncStmThunkRecoveryCheck {
         return f.fault("D-002 witness: resumed TVar action without transaction");
       }
       transactionEntries++;
+      successfulTransaction = f.currentTxn;
+      if (interruptFirstEntry) {
+        Stm.writeTVar(f, tv, "committed-value");
+      }
       result = Stm.readTVar(f, tv);
       f.r[0] = result;
       return Abi.RETURN;
@@ -86,19 +94,48 @@ public final class AsyncStmThunkRecoveryCheck {
 
   private static final class AtomicallyBody extends Code {
     private final TransactionAction action;
+    private final OuterSuffix suffix;
     private final Info self;
+    int runs;
 
-    AtomicallyBody(TransactionAction action) {
+    AtomicallyBody(TransactionAction action, OuterSuffix suffix) {
       this.action = action;
+      this.suffix = suffix;
       self = Info.thunk(this, 0, "d002-outer-thunk");
     }
 
     @Override
     public int run(int label, Fiber f) {
+      runs++;
+      if (suffix != null) {
+        if (!f.reserve(0, 1)) {
+          return f.reserveFailed();
+        }
+        f.pushInfo(suffix.self);
+      }
       if (!AtomicallyFrame.push(f, action.self)) {
         return f.reserveFailed();
       }
       return Stm.enterNullaryAction(f, action.self);
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static final class OuterSuffix extends Code {
+    private final Info self = Info.block(this, 0, Abi.RETURN_POINT, "d002-suffix", 0, 0, 0, 0);
+    int calls;
+    Object observed;
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.popR();
+      calls++;
+      observed = f.r[0];
+      return Abi.RETURN;
     }
 
     @Override
@@ -147,9 +184,11 @@ public final class AsyncStmThunkRecoveryCheck {
 
   private static void interruptedThunkRestartsAtomically() {
     Object payload = new Object();
-    TVar tv = Stm.newTVar("stable-value");
+    TVar tv = Stm.newTVar("initial-value");
     TransactionAction action = new TransactionAction(tv, true, payload);
-    Thunk thunk = new Thunk(new AtomicallyBody(action).self);
+    OuterSuffix suffix = new OuterSuffix();
+    AtomicallyBody body = new AtomicallyBody(action, suffix);
+    Thunk thunk = new Thunk(body.self);
 
     Fiber interrupted = fiber();
     CatchPayload firstCatch = new CatchPayload();
@@ -170,39 +209,66 @@ public final class AsyncStmThunkRecoveryCheck {
     check("D002 interrupt began inside a live transaction",
         action.transactionEntries == 1 && action.runs == 1,
         "runs=" + action.runs + " transactional=" + action.transactionEntries);
-    check("D002 async leaves the updatee forceable",
-        thunk.stateAcquire() == Thunk.INDIRECTION || thunk.stateAcquire() == Thunk.UNEVALUATED,
+    check("D002 updatee retains an AP_STACK and remains forceable",
+        thunk.stateAcquire() == Thunk.INDIRECTION && thunk.payload() instanceof ApStack,
         "state=" + thunk.stateAcquire());
     check("D002 async abort restores the outer transaction",
         interrupted.currentTxn == null,
         "currentTxn=" + interrupted.currentTxn);
+    check("D002 aborted transaction did not publish its write",
+        "initial-value".equals(Stm.readTVarIO(tv)),
+        "value=" + Stm.readTVarIO(tv));
+    check("D002 outer continuation is suspended until the re-force",
+        body.runs == 1 && suffix.calls == 0,
+        "bodyRuns=" + body.runs + " suffixCalls=" + suffix.calls);
 
     Fiber resumed = fiber();
     resumed.next = new ForceThunk(thunk).self;
     int resumedStatus = Dispatcher.run(resumed);
     check("D002 re-force runs the saved TVar action under a fresh transaction",
         resumedStatus == Abi.DONE && action.runs == 2 && action.transactionEntries == 2
-            && !action.sawNullTransaction && "stable-value".equals(action.result),
+            && interrupted.currentTxn == null && action.interruptedTransaction != null
+            && action.successfulTransaction != null
+            && action.interruptedTransaction != action.successfulTransaction
+            && !action.sawNullTransaction && "committed-value".equals(action.result)
+            && "committed-value".equals(Stm.readTVarIO(tv)),
         "status=" + resumedStatus + " runs=" + action.runs
             + " transactional=" + action.transactionEntries
             + " nullTxn=" + action.sawNullTransaction
             + " failure=" + action.nullTransactionFailure
-            + " result=" + action.result + " state=" + thunk.stateAcquire());
+            + " distinctTxn=" + (action.interruptedTransaction != action.successfulTransaction)
+            + " result=" + action.result + " stored=" + Stm.readTVarIO(tv)
+            + " state=" + thunk.stateAcquire());
+    check("D002 continuation suffix runs once after restart, not the thunk prefix",
+        body.runs == 1 && suffix.calls == 1 && suffix.observed == action.result,
+        "bodyRuns=" + body.runs + " suffixCalls=" + suffix.calls
+            + " suffixResult=" + suffix.observed);
     check("D002 re-force publishes the completed action result",
-        thunk.stateAcquire() == Thunk.INDIRECTION && "stable-value".equals(thunk.payload()),
+        thunk.stateAcquire() == Thunk.INDIRECTION
+            && "committed-value".equals(thunk.payload()),
         "state=" + thunk.stateAcquire() + " payload=" + thunk.payload());
+    Fiber shared = fiber();
+    shared.next = new ForceThunk(thunk).self;
+    int sharedStatus = Dispatcher.run(shared);
+    check("D002 later force shares result without replaying action or suffix",
+        sharedStatus == Abi.DONE && "committed-value".equals(shared.r[0])
+            && action.runs == 2 && body.runs == 1 && suffix.calls == 1,
+        "status=" + sharedStatus + " result=" + shared.r[0]
+            + " actionRuns=" + action.runs + " bodyRuns=" + body.runs
+            + " suffixCalls=" + suffix.calls);
   }
 
   private static void ordinaryTransactionalThunkStillUpdates() {
     TVar tv = Stm.newTVar("positive-control");
     TransactionAction action = new TransactionAction(tv, false, new Object());
-    Thunk thunk = new Thunk(new AtomicallyBody(action).self);
+    AtomicallyBody body = new AtomicallyBody(action, null);
+    Thunk thunk = new Thunk(body.self);
     Fiber f = fiber();
     f.next = new ForceThunk(thunk).self;
     int status = Dispatcher.run(f);
     check("positive: ordinary atomically thunk commits once",
         status == Abi.DONE && action.runs == 1 && action.transactionEntries == 1
-            && !action.sawNullTransaction,
+            && !action.sawNullTransaction && body.runs == 1,
         "status=" + status + " runs=" + action.runs
             + " transactional=" + action.transactionEntries
             + " nullTxn=" + action.sawNullTransaction);
