@@ -312,31 +312,51 @@ public final class MigrationOwnershipCheck {
     }, "mig-own-stepper");
     stepper.setDaemon(true);
     stepper.start();
-    check("body entered dispatch",
-        body.entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "latch");
-    synchronized (RtsLock.LOCK) {
-      check("executing cap still 0", f.capId == 0, "capId=" + f.capId);
-      check("executing off dest runq", runqOccurrences(s, 1, f) == 0, "duplicated");
-    }
-    // The release must fire even when the migration assertions below fail
-    // (RED run): the stepper is an owned daemon with a bounded wait, and the
-    // gate failure stays primary.
+    // Release AND bounded join run after unlock on EVERY post-start failure
+    // (timeout, assertion, interruption): the gate failure stays primary with
+    // cleanup suppressed. Daemon status alone is never cleanup.
+    Throwable gateFailure = null;
     try {
-      s.migrate(f, 1);
+      check("body entered dispatch",
+          body.entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "latch");
       synchronized (RtsLock.LOCK) {
-        check("migrate during dispatch leaves cap", f.capId == 0, "capId=" + f.capId);
-        check("migrate during dispatch leaves source runq",
-            runqOccurrences(s, 0, f) == 0, "requeued on source");
-        check("migrate during dispatch leaves dest runq",
-            runqOccurrences(s, 1, f) == 0, "executed/duplicated on dest");
+        check("executing cap still 0", f.capId == 0, "capId=" + f.capId);
+        check("executing off dest runq", runqOccurrences(s, 1, f) == 0, "duplicated");
       }
-    } finally {
-      body.release.countDown();
+      try {
+        s.migrate(f, 1);
+        synchronized (RtsLock.LOCK) {
+          check("migrate during dispatch leaves cap", f.capId == 0, "capId=" + f.capId);
+          check("migrate during dispatch leaves source runq",
+              runqOccurrences(s, 0, f) == 0, "requeued on source");
+          check("migrate during dispatch leaves dest runq",
+              runqOccurrences(s, 1, f) == 0, "executed/duplicated on dest");
+        }
+      } finally {
+        body.release.countDown();
+      }
+    } catch (RuntimeException | Error | InterruptedException gateThrown) {
+      gateFailure = gateThrown;
     }
     try {
       joinBounded(stepper);
+    } catch (RuntimeException | Error | InterruptedException cleanupThrown) {
+      if (gateFailure != null) {
+        gateFailure.addSuppressed(cleanupThrown);
+      } else {
+        gateFailure = cleanupThrown;
+      }
     } finally {
       unbindQuietly(s, 1);
+    }
+    if (gateFailure instanceof InterruptedException interrupted) {
+      throw interrupted;
+    }
+    if (gateFailure instanceof RuntimeException gateRuntime) {
+      throw gateRuntime;
+    }
+    if (gateFailure instanceof Error gateError) {
+      throw gateError;
     }
     check("stepper clean", failure.get() == null, String.valueOf(failure.get()));
     check("single execution", body.executions.get() == 1, "n=" + body.executions.get());
@@ -457,14 +477,39 @@ public final class MigrationOwnershipCheck {
     }, "mig-own-cancel-stepper");
     stepper.setDaemon(true);
     stepper.start();
-    check("g entered dispatch",
-        gate.entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "latch");
+    // Same release-and-join audit as executingMigrate: the entered-await
+    // sits inside the gate try so a pre-post failure still releases and
+    // joins with the primary preserved.
+    Throwable gateFailure = null;
     try {
-      s.postToOwner(f, wake);
-    } finally {
-      gate.release.countDown();
+      check("g entered dispatch",
+          gate.entered.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "latch");
+      try {
+        s.postToOwner(f, wake);
+      } finally {
+        gate.release.countDown();
+      }
+    } catch (RuntimeException | Error | InterruptedException gateThrown) {
+      gateFailure = gateThrown;
     }
-    joinBounded(stepper);
+    try {
+      joinBounded(stepper);
+    } catch (RuntimeException | Error | InterruptedException cleanupThrown) {
+      if (gateFailure != null) {
+        gateFailure.addSuppressed(cleanupThrown);
+      } else {
+        gateFailure = cleanupThrown;
+      }
+    }
+    if (gateFailure instanceof InterruptedException interrupted) {
+      throw interrupted;
+    }
+    if (gateFailure instanceof RuntimeException gateRuntime) {
+      throw gateRuntime;
+    }
+    if (gateFailure instanceof Error gateError) {
+      throw gateError;
+    }
     check("stepper clean", failure.get() == null, String.valueOf(failure.get()));
     check("g DONE", g.state == FiberState.DONE, "state=" + g.state);
     check("cancel ran once", lane.cancels == 1, "cancels=" + lane.cancels);
@@ -490,10 +535,13 @@ public final class MigrationOwnershipCheck {
   }
 
   /**
-   * (d) Blocker-forced poll/apply interleave: M0's apply migrates f to cap1
-   * from inside {@code cancel}, so M1 — polled from cap0 right after — must
-   * forward instead of applying locally. A second post then verifies complete
-   * apply, order, and exact counts. Single-threaded and deterministic.
+   * (d) Whole-drain order: the drain holds one owner activity, so M0's apply
+   * (which requests the cancel-time migration from inside {@code cancel})
+   * DEFERS it until BOTH M0 and M1 apply on cap0 — first applies, second
+   * no-ops — and the deferred request settles at the drain exit. Zero
+   * forwards, both inboxes empty, exact apply/noop counts. A forced stale
+   * forward is covered separately by {@code staleForwardRule}.
+   * Single-threaded and deterministic.
    */
   private static void pollApplyInterleave() {
     Scheduler s = new Scheduler(2);
@@ -513,39 +561,35 @@ public final class MigrationOwnershipCheck {
     check("cancel ran once", lane.cancels == 1, "cancels=" + lane.cancels);
     List<String> trace = traceSnapshot(s);
     int applied = 0;
+    int noop = 0;
     int forwarded = 0;
-    int appliedAt = -1;
-    int forwardedAt = -1;
-    for (int i = 0; i < trace.size(); i++) {
-      String line = trace.get(i);
+    for (String line : trace) {
       if (line.startsWith("wakeup ") && !line.contains("-") && line.endsWith(" " + f.id)) {
         applied++;
-        appliedAt = i;
+      }
+      if (line.startsWith("wakeup-noop")) {
+        noop++;
       }
       if (line.startsWith("forward ")) {
         forwarded++;
-        forwardedAt = i;
       }
     }
     check("exactly one apply", applied == 1, String.valueOf(trace));
-    check("exactly one forward", forwarded == 1, String.valueOf(trace));
-    check("apply before forward", appliedAt < forwardedAt, String.valueOf(trace));
+    check("exactly one noop", noop == 1, String.valueOf(trace));
+    check("zero forwards", forwarded == 0, String.valueOf(trace));
+    int deferredAt = indexOf(trace, "migrate-defer " + f.id + " cap=1");
+    int committedAt = indexOf(trace, "migrate " + f.id + " cap=1");
+    check("defer then commit in order",
+        deferredAt >= 0 && committedAt > deferredAt, String.valueOf(trace));
     synchronized (RtsLock.LOCK) {
-      check("source inbox drained", s.caps.get(0).inbox.isEmpty(), "inbox0");
-      check("forwarded M1 pending on dest",
-          s.caps.get(1).inbox.size() == 1 && s.caps.get(1).inbox.getFirst() == m1,
-          "inbox=" + s.caps.get(1).inbox);
+      check("both inboxes empty",
+          s.caps.get(0).inbox.isEmpty() && s.caps.get(1).inbox.isEmpty(), "inboxes");
+      check("settled onto dest", f.capId == 1, "capId=" + f.capId);
       check("f single on dest", runqOccurrences(s, 1, f) == 1, "dest copies");
+      check("f off source", runqOccurrences(s, 0, f) == 0, "source copies");
     }
-    // Drain the forwarded head: f is READY, so this apply must be a no-op
-    // without a second enqueue.
-    s.bindCarrier(1);
-    try {
-      s.drainOwnerInbox(s.caps.get(1));
-    } finally {
-      unbindQuietly(s, 1);
-    }
-    // Second post to the current owner: still no duplicate wake.
+    check("f READY", f.state == FiberState.READY, "state=" + f.state);
+    // Second post to the settled owner: still no duplicate wake.
     Message m2 = new MessageWakeup(f, token);
     s.postToOwner(f, m2);
     s.bindCarrier(1);
@@ -558,66 +602,134 @@ public final class MigrationOwnershipCheck {
     check("posts exact", countPrefix(end, "post MessageWakeup") == 3, String.valueOf(end));
     check("apply still one", countPrefix(end, "wakeup " + f.id) == 1, String.valueOf(end));
     check("noops exact", countPrefix(end, "wakeup-noop") == 2, String.valueOf(end));
-    check("forward still one", countPrefix(end, "forward ") == 1, String.valueOf(end));
+    check("forward still zero", countPrefix(end, "forward ") == 0, String.valueOf(end));
     synchronized (RtsLock.LOCK) {
-      check("both inboxes empty",
+      check("both inboxes empty at end",
           s.caps.get(0).inbox.isEmpty() && s.caps.get(1).inbox.isEmpty(), "inboxes");
       check("f still single on dest", runqOccurrences(s, 1, f) == 1, "dest copies");
     }
-    check("f READY", f.state == FiberState.READY, "state=" + f.state);
+    check("f READY at end", f.state == FiberState.READY, "state=" + f.state);
     System.out.println("ok migration-ownership poll-apply-interleave");
   }
 
   /**
-   * (e1) Two destinations commit in request order: per-fiber FIFO hops
-   * cap0 → cap1 → cap2 keep the wake at the later head with both earlier
-   * inboxes clean.
+   * Separate stale-forward positive (not the whole-drain expectation): a
+   * message already sitting in the old owner's inbox while the fiber is
+   * owned elsewhere must forward exactly once instead of applying locally.
+   * The stale entry is placed directly under lock via package seams (no
+   * production hook), simulating arrival just before a committed move.
+   */
+  private static void staleForwardRule() {
+    Scheduler s = new Scheduler(2);
+    Fiber f = s.newFiber(0);
+    f.next = ContinueResume.frame();
+    MVar m = new MVar(s.trace);
+    check("park BLOCK", m.take(f) == Abi.BLOCK, "rc");
+    Object token = f.waitToken;
+    s.migrate(f, 1);
+    check("moved idle", f.capId == 1, "capId=" + f.capId);
+    Message stale = new MessageWakeup(f, token);
+    synchronized (RtsLock.LOCK) {
+      s.caps.get(0).inbox.addLast(stale);
+    }
+    s.bindCarrier(0);
+    try {
+      s.drainOwnerInbox(s.caps.get(0));
+    } finally {
+      unbindQuietly(s, 0);
+    }
+    List<String> trace = traceSnapshot(s);
+    check("exactly one forward", countPrefix(trace, "forward ") == 1,
+        String.valueOf(trace));
+    check("no local apply", countPrefix(trace, "wakeup " + f.id) == 0,
+        String.valueOf(trace));
+    synchronized (RtsLock.LOCK) {
+      check("source inbox drained", s.caps.get(0).inbox.isEmpty(), "inbox0");
+      check("stale pending on dest",
+          s.caps.get(1).inbox.size() == 1 && s.caps.get(1).inbox.getFirst() == stale,
+          "inbox=" + s.caps.get(1).inbox);
+    }
+    check("f still BLOCKED", f.state == FiberState.BLOCKED, "state=" + f.state);
+    s.bindCarrier(1);
+    try {
+      s.drainOwnerInbox(s.caps.get(1));
+    } finally {
+      unbindQuietly(s, 1);
+    }
+    check("forwarded wake applies", f.state == FiberState.READY, "state=" + f.state);
+    System.out.println("ok migration-ownership stale-forward");
+  }
+
+  /**
+   * (e1) Two requests genuinely queue under a live first destination: cap1
+   * activity is ALREADY live before either request, so closing cap0 commits
+   * only the first head (later head stays PENDING on the live cap1), and
+   * closing cap1 commits the later head in request order. Moving both while
+   * idle would prove nothing about queueing.
    */
   private static void twoDestinationsInOrder() {
     Scheduler s = new Scheduler(3);
     Fiber k = s.newFiber(0);
-    DoneBody body = new DoneBody();
-    k.next = body.self;
+    k.next = ContinueResume.frame();
     MVar mk = new MVar(s.trace);
     check("park BLOCK", mk.take(k) == Abi.BLOCK, "rc");
     Object token = k.waitToken;
     Message w = new MessageWakeup(k, token);
     s.postToOwner(k, w);
-    s.migrate(k, 1);
-    s.migrate(k, 2);
-    check("owned by later dest", k.capId == 2, "capId=" + k.capId);
+    // First destination activity already live before any request for k.
+    s.bindCarrier(1);
+    OwnerActivity destAct = OwnerActivity.begin(s, s.caps.get(1));
+    OwnerActivity srcAct = OwnerActivity.begin(s, s.caps.get(0));
+    try {
+      s.migrate(k, 1);
+      s.migrate(k, 2);
+      synchronized (RtsLock.LOCK) {
+        check("both requests pending", k.capId == 0, "capId=" + k.capId);
+      }
+      srcAct.markNormal();
+    } finally {
+      srcAct.close();
+    }
+    // First head committed to cap1; the later head stays pending there
+    // because cap1 activity is still live.
+    check("first committed to dest", k.capId == 1, "capId=" + k.capId);
     check("keeps BLOCKED", k.state == FiberState.BLOCKED, "state=" + k.state);
     check("keeps token", k.waitToken == token, "token=" + k.waitToken);
+    List<String> mid = traceSnapshot(s);
+    int deferred = countPrefix(mid, "migrate-defer " + k.id);
+    int firstCommit = indexOf(mid, "migrate " + k.id + " cap=1");
+    check("both requests deferred once each", deferred == 2, String.valueOf(mid));
+    check("first commits after defers",
+        firstCommit > indexOf(mid, "migrate-defer " + k.id + " cap=2"),
+        String.valueOf(mid));
     synchronized (RtsLock.LOCK) {
       check("cap0 inbox clean", s.caps.get(0).inbox.isEmpty(), "inbox0");
+      check("cap2 inbox clean", s.caps.get(2).inbox.isEmpty(), "inbox2");
+      check("wake moved with first head",
+          s.caps.get(1).inbox.size() == 1 && s.caps.get(1).inbox.getFirst() == w,
+          "inbox=" + s.caps.get(1).inbox);
+    }
+    try {
+      destAct.markNormal();
+    } finally {
+      destAct.close();
+      unbindQuietly(s, 1);
+    }
+    // Later head commits in request order once the first destination exits.
+    List<String> end = traceSnapshot(s);
+    int secondCommit = indexOf(end, "migrate " + k.id + " cap=2");
+    check("later commits after first",
+        secondCommit > indexOf(end, "migrate " + k.id + " cap=1"),
+        String.valueOf(end));
+    check("owned by later dest", k.capId == 2, "capId=" + k.capId);
+    synchronized (RtsLock.LOCK) {
       check("cap1 inbox clean", s.caps.get(1).inbox.isEmpty(), "inbox1");
       check("later head holds wake once",
           s.caps.get(2).inbox.size() == 1 && s.caps.get(2).inbox.getFirst() == w,
           "inbox=" + s.caps.get(2).inbox);
     }
-    List<String> trace = traceSnapshot(s);
-    int first = indexOf(trace, "migrate " + k.id + " cap=1");
-    int second = indexOf(trace, "migrate " + k.id + " cap=2");
-    check("request order committed", first >= 0 && second > first, String.valueOf(trace));
-    // An earlier destination still active (cap1 bound, dispatching) leaves
-    // the later head pending: no cross-owner application happens.
-    Fiber j = s.newFiber(1);
-    DoneBody busy = new DoneBody();
-    j.next = busy.self;
-    s.bindCarrier(1);
-    try {
-      check("earlier owner dispatches", s.stepCapability(1), "idle");
-    } finally {
-      unbindQuietly(s, 1);
-    }
-    check("busy fiber DONE", j.state == FiberState.DONE, "state=" + j.state);
-    synchronized (RtsLock.LOCK) {
-      check("later head still pending",
-          s.caps.get(2).inbox.size() == 1 && s.caps.get(2).inbox.getFirst() == w,
-          "inbox=" + s.caps.get(2).inbox);
-    }
     check("k still BLOCKED", k.state == FiberState.BLOCKED, "state=" + k.state);
-    // The earlier owner exits; the later owner drains and applies exactly once.
+    // The later owner drains and applies exactly once.
     s.bindCarrier(2);
     try {
       s.drainOwnerInbox(s.caps.get(2));
@@ -882,14 +994,161 @@ public final class MigrationOwnershipCheck {
     }
   }
 
+  /**
+   * (g) Real pending queues: a nested-activity exception consumed by
+   * {@code runOne} DONE/fault/ack settles normally at the outer exit (the
+   * queued request commits, no sticky abort); an escaping Error aborts ONLY
+   * the failed capability's queue while an already-pending unrelated-cap
+   * queue survives to settle later.
+   */
+  private static void pendingQueueControls() {
+    // Nested consumed exception settles normally with its queued request.
+    Scheduler s = new Scheduler(2);
+    Fiber n = s.newFiber(0);
+    n.next = new ThrowingBody().self;
+    s.bindCarrier(0);
+    OwnerActivity outer = OwnerActivity.begin(s, s.caps.get(0));
+    s.migrate(n, 1);
+    try {
+      s.runOne(s.caps.get(0), n);
+      outer.markNormal();
+    } finally {
+      outer.close();
+      unbindQuietly(s, 0);
+    }
+    check("nested fault DONE", n.state == FiberState.DONE, "state=" + n.state);
+    check("nested fault recorded",
+        countPrefix(traceSnapshot(s), "fault " + n.id) == 1,
+        String.valueOf(traceSnapshot(s)));
+    check("queued request settled", n.capId == 1, "capId=" + n.capId);
+    Fiber h = s.newFiber(0);
+    h.next = new DoneBody().self;
+    check("sibling dispatches", s.stepCapability(0), "stuck after fault");
+    unbindQuietly(s, 0);
+    check("sibling DONE", h.state == FiberState.DONE, "state=" + h.state);
+    // Escaping Error with two pending queues on different capabilities.
+    Scheduler t = new Scheduler(2);
+    Fiber e = t.newFiber(0);
+    e.next = new ErrorBody().self;
+    Fiber u = t.newFiber(1);
+    u.next = new DoneBody().self;
+    OwnerActivity act1 = OwnerActivity.begin(t, t.caps.get(1));
+    t.migrate(u, 0);
+    OwnerActivity act0 = OwnerActivity.begin(t, t.caps.get(0));
+    t.migrate(e, 1);
+    Throwable escaped = null;
+    try {
+      t.runOne(t.caps.get(0), e);
+      act0.markNormal();
+    } catch (Error thrown) {
+      escaped = thrown;
+    } finally {
+      act0.close();
+    }
+    check("error escapes", escaped == SENTINEL, String.valueOf(escaped));
+    check("failed fiber not moved", e.capId == 0, "capId=" + e.capId);
+    check("failed fiber not DONE", e.state != FiberState.DONE, "state=" + e.state);
+    check("failed queue dropped, sibling pending",
+        u.capId == 1, "capId=" + u.capId);
+    try {
+      act1.markNormal();
+    } finally {
+      act1.close();
+      unbindQuietly(t, 1);
+    }
+    check("unrelated settles later", u.capId == 0, "capId=" + u.capId);
+    System.out.println("ok migration-ownership pending-queues");
+  }
+
+  /**
+   * Token discipline: foreign-thread, duplicate, and out-of-order closes
+   * refuse without mutating the live registration, and a refused begin
+   * leaks no registration.
+   */
+  private static void closeDiscipline() throws InterruptedException {
+    Scheduler s = new Scheduler(1);
+    s.bindCarrier(0);
+    OwnerActivity act = OwnerActivity.begin(s, s.caps.get(0));
+    AtomicReference<Throwable> refusedBegin = new AtomicReference<>();
+    AtomicReference<Throwable> foreignClose = new AtomicReference<>();
+    CountDownLatch done = new CountDownLatch(1);
+    Thread intruder = new Thread(() -> {
+      try {
+        OwnerActivity foreign = OwnerActivity.begin(s, s.caps.get(0));
+        foreign.close();
+      } catch (Throwable thrown) {
+        refusedBegin.set(thrown);
+      }
+      try {
+        act.close();
+      } catch (Throwable thrown) {
+        foreignClose.set(thrown);
+      } finally {
+        done.countDown();
+      }
+    }, "mig-own-foreign");
+    intruder.setDaemon(true);
+    intruder.start();
+    check("intruder ran", done.await(WAIT_MILLIS, TimeUnit.MILLISECONDS), "latch");
+    joinBounded(intruder);
+    check("foreign begin refused",
+        refusedBegin.get() instanceof IllegalStateException,
+        String.valueOf(refusedBegin.get()));
+    check("foreign close refused",
+        foreignClose.get() instanceof IllegalStateException,
+        String.valueOf(foreignClose.get()));
+    synchronized (RtsLock.LOCK) {
+      check("registration intact after foreign attempts",
+          s.caps.get(0).ownerActivityDepth == 1
+              && s.caps.get(0).ownerActivityThread == Thread.currentThread(),
+          "depth=" + s.caps.get(0).ownerActivityDepth);
+    }
+    OwnerActivity inner = OwnerActivity.begin(s, s.caps.get(0));
+    boolean outOfOrder = false;
+    try {
+      act.close();
+    } catch (IllegalStateException expected) {
+      outOfOrder = true;
+    }
+    check("out-of-order refused", outOfOrder, "closed outer early");
+    synchronized (RtsLock.LOCK) {
+      check("depth intact after out-of-order",
+          s.caps.get(0).ownerActivityDepth == 2, "depth");
+    }
+    inner.markNormal();
+    inner.close();
+    act.markNormal();
+    act.close();
+    boolean duplicate = false;
+    try {
+      act.close();
+    } catch (IllegalStateException expected) {
+      duplicate = true;
+    }
+    check("duplicate refused", duplicate, "closed twice");
+    synchronized (RtsLock.LOCK) {
+      check("registration cleared after normal close",
+          s.caps.get(0).ownerActivityDepth == 0
+              && s.caps.get(0).ownerActivityThread == null,
+          "leaked");
+    }
+    unbindQuietly(s, 0);
+    System.out.println("ok migration-ownership close-discipline");
+  }
+
   public static void main(String[] args) throws Exception {
+    MigrationExecutingRepro.checkExecutingMigration();
     executingMigrate();
     dequeuedMigrate();
     cancelCallbackMigrate();
     pollApplyInterleave();
+    staleForwardRule();
     twoDestinationsInOrder();
     crossCapPostLiveness();
     controls();
+    pendingQueueControls();
+    closeDiscipline();
     escapingError();
     System.out.println("ok migration-ownership-check");
   }
+}
