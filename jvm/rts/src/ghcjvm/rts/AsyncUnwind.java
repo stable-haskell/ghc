@@ -57,13 +57,21 @@ public final class AsyncUnwind {
         }
         continue;
       }
-      // ST4-8: abort in-flight STM and restore outer txn before packaging.
+      // D-002: an enclosing UPDATE must resume atomically(action), not a
+      // suffix whose transaction was aborted (pinned RaiseAsync ATOMICALLY).
       if (top == AtomicallyFrame.frame()) {
         f.popR(); // Info
-        f.popR(); // action
+        Object action = f.popR();
         StmTxn parent = (StmTxn) f.popR();
         Stm.cancel(f);
         f.currentTxn = parent;
+        // Discard ONLY the residual transaction suffix. AP_STACKs already
+        // published at inner UPDATEs remain intact; frames below this
+        // boundary are collected normally by the continuing walk. The seed
+        // carries the action, never the retired transaction or its parent.
+        accum.clear();
+        accum.add(new ApStack.FrameSnap(
+            AtomicallyRestartFrame.frame(), new long[0], new Object[] {action}));
         continue;
       }
       if (top == CatchRetryFrame.frame()) {
