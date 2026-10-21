@@ -126,6 +126,7 @@ public final class ThrowToAtomicArbitrationCheck {
       }
       f.next = ReturnResume.FRAME;
       f.mask = Abi.MASKED_INTERRUPTIBLE;
+      if (cap == 1) f.mask = Abi.MASKED_UNINTERRUPTIBLE;
       return f;
     }
 
@@ -176,6 +177,7 @@ public final class ThrowToAtomicArbitrationCheck {
 
     void runRaiseFirst() throws Exception {
       FutureTask<Integer> delivery = targetOwner.submit(() -> {
+        target.mask = Abi.MASKED_INTERRUPTIBLE;
         return target.asyncHarness.tryDeliver(target, "arbitration-target-E1");
       });
       await(wait.cancelEntered, "target entered the interruptible blocker cancellation");
@@ -188,7 +190,7 @@ public final class ThrowToAtomicArbitrationCheck {
       });
       await(e2Attempting, "U began the real U -> S throwTo");
       LockDecision decision = awaitEitherOwnerBlockedOrRevoke(
-          competing, senderOwner.thread.getId(), targetOwner.thread.getId());
+          competing, senderOwner.thread.threadId(), targetOwner.thread.threadId());
       wait.releaseCancel.countDown();
 
       if (decision == LockDecision.NO_DECISION) {
@@ -285,8 +287,10 @@ public final class ThrowToAtomicArbitrationCheck {
           "result=" + e2Result + " E1=" + e1Request.state()
               + " raised=" + sender.raised + " edge=" + senderEdge.state());
 
-      int targetStatus = targetOwner.call(() ->
-          target.asyncHarness.tryDeliver(target, "arbitration-skip-revoked-E1"));
+      int targetStatus = targetOwner.call(() -> {
+        target.mask = Abi.MASKED_INTERRUPTIBLE;
+        return target.asyncHarness.tryDeliver(target, "arbitration-skip-revoked-E1");
+      });
       check("revoke-first: target skips revoked E1 and keeps its real wait intact",
           targetStatus == -1 && e1Request.state() == AsyncReq.State.REVOKED
               && target.raised == null && target.pendingAsyncCount() == 0
@@ -423,7 +427,6 @@ public final class ThrowToAtomicArbitrationCheck {
         started = owner.ready.await(WAIT_MILLIS, TimeUnit.MILLISECONDS);
       } catch (InterruptedException interrupted) {
         owner.stopOwnedThread();
-        Thread.currentThread().interrupt();
         throw interrupted;
       }
       if (!started) {
@@ -448,11 +451,13 @@ public final class ThrowToAtomicArbitrationCheck {
     }
 
     private void stopOwnedThread() throws InterruptedException {
-      jobs.put(stop);
-      boolean interrupted = false;
+      boolean interrupted = Thread.interrupted();
       boolean timedOut = false;
       long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WAIT_MILLIS);
       try {
+        // The queue is unbounded, so add is nonblocking even if cleanup began
+        // with the caller's interrupt flag set.
+        jobs.add(stop);
         while (thread.isAlive()) {
           long remaining = deadline - System.nanoTime();
           if (remaining <= 0) {
