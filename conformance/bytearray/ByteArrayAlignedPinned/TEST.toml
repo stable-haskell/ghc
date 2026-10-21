@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Expected zero mismatches derives from the pinned alignment contract.
+# No expected/ output or transcript has been captured or fabricated here.
+owner_goal = "0011"
+opt_levels = ["-O0", "-O1"]
+args = "0"
+timeout_s = 60
+oracle_mode = "stdout"
+observes = ["value"]
+rts = "threaded"
+jvm_entry = "ByteArrayAlignedPinned.entry"
