@@ -466,73 +466,96 @@ pending — source moved since `f25bc266`, which is not closure.
 - Report sidequest (rounds 1–32): no earlier round claimed a -/+ test
   for these seams; the reproducer column below therefore cites the
   report's own interleaving except where the report says executed.
-- First bounded triage batch (SDK `compiler_policy_review` active for
-  D-013/014/015; Root read-only for D-028/D-036/D-010):
-  D-013, D-014, D-015, D-028, plus contract-disputed D-036 and
-  reachability-blocked D-010. Prioritize confirmed reachable
-  lost-wake/owner/recovery shapes when the SDK triage lands. No
-  product writer is dispatched until the Root follow-up; two disjoint
-  source writers (StmTxn/TVar vs Thunk/Scheduler) remain a later
-  option, not a current assignment. All 48 as new acceptance
-  requirements is explicitly NOT adopted.
+- First bounded triage batch, final triage: D-013, D-014, D-015,
+  D-028 are CONFIRMED at the SOURCE-mechanism level only
+  (execution UNRUN; runtime checks pending). D-036 stays
+  reported-contract-disputed, D-010 stays reported-unreproduced,
+  D-037 stays source-superseded-only. SDK `compiler_policy_review`
+  final read-only SOURCE-CONFIRMED D-013/D-014/both D-015
+  mechanisms at 632; Root `v112_java_check_fixes` holds the
+  D-028 group identity/cancel/HRP design (no D-028 production
+  writer until that contract is delivered). Detailed per-ID limits
+  live in the rows. D-013 and D-014 each have one isolated
+  source-only writer (see Goal28 CURRENT); D-015 is NOT
+  implementation in this batch; D-028 has no writer yet. All 48
+  as new acceptance requirements is explicitly NOT adopted; no
+  completed goal is reopened — other rows map origin goals with
+  current triage pending, not blanket activation.
 
 Columns: ID / severity / owning existing goal (secondary in
-parentheses) / disposition + rationale / reproducer-regression /
-fix commit / exact verification. `R/I` = the report's own
+parentheses; first-batch rows route CURRENT remediation to an
+active goal with the origin goal shown secondary) / disposition +
+rationale / reproducer-regression / fix commit / exact
+verification / checked commit. `R/I` = the report's own
 interleaving; no committed test (report sidequest: no −/+ test was
 claimed for these seams). `SC@f25` = source-checked at `f25bc266`
-(the report's verification label, preserved).
+(the report's verification label, preserved). Checked commit is
+the tree the row's current statement was read against:
+`f25bc266` (full pin `f25bc266`, the original review HEAD) for
+unreviewed rows; `632 CURRENT` (full pin
+`63233617fb0e5e5e4116137d4c908f72450dd4a5`, SOURCE ONLY, runtime
+UNRUN) for the 7 selected-read rows. A 632 read is a source
+observation, never a fix closure: source moved since `f25bc266`
+is not closure either way. Root's independent recompute found 41
+rows whose cited lines changed since `f25` and 7 rows whose cited
+lines are all unchanged (D-004, D-012, D-023, D-024, D-042,
+D-043, D-044) — recorded as a change census, not a fix closure.
+Owning-goal links: [Goal 0010](goals/0010-stm-sparks-timers-nio-bound-threads.md),
+[Goal 0011](goals/0011-primitive-memory-arrays-atomics-addresses.md),
+[Goal 0023](goals/0023-unify-rts-wait-wake-ownership.md),
+[Goal 0024](goals/0024-primop-abi-block-resume-and-families.md),
+[Goal 0025](goals/0025-xunit-cross-unit-linking.md).
 
-| ID | Sev | Owning goal | Disposition + rationale | Reproducer / regression | Fix commit | Verification |
-| --- | --- | --- | --- | --- | --- | --- |
-| D-001 | high | 0010 (0023) | reported — NIO close/wait race; current-contract + runtime check pending | R/I | none | SC@f25 |
-| D-002 | high | 0010 | reported — async unwind drops txn frame; current check pending | R/I | none | SC@f25 |
-| D-003 | high | 0010 | reported — scheduled orElse resume discards outcome; current check pending | R/I | none | SC@f25 |
-| D-004 | medium | 0009 | reported — device-worker death vs submit window; current check pending | R/I | none | SC@f25 |
-| D-005 | medium | 0010 (0023) | reported — ingress drops NIO IOExceptions; current check pending | R/I | none | SC@f25 |
-| D-006 | medium | 0010 | reported — SparkPool counters/status racy; current check pending | R/I | none | SC@f25 |
-| D-007 | medium | 0010 | reported — TVar.snapshot unbounded spin; current check pending | R/I | none | SC@f25 |
-| D-008 | high | 0011 | reported — aligned-pinned ignores alignment; current check pending | R/I | none | SC@f25 |
-| D-010 | high | 0010 | reported-unreproduced — empty noDuplicate emitter; needs a duplicate-reachable compiled path/stack or spark counterexample before the RTS stack-copy proposal; no broad compat claim | R/I (none yet) | none (proposal NOT adopted) | SC@f25; eager CAS blackholing still present @632 |
-| D-011 | high | 0011 | reported — addr wrap passes range check; current check pending | R/I | none | SC@f25 |
-| D-012 | medium | 0004 (0003) | reported — shared process recursion limit; current check pending | R/I | none | SC@f25 |
-| D-013 | high | 0006 (0007) | reported, FIRST BATCH — claim sticks on reserve failure; enter CAS+owner-before-reserve order still present @632 (`Thunk.java` ~394-397); SDK triage active | R/I | none | SC@f25 + F1 |
-| D-014 | high | 0008 | reported, FIRST BATCH — inbox throwTo re-queues running fiber; SDK triage active | R/I | none | SC@f25 + F2 |
-| D-015 | high | 0009 | reported, FIRST BATCH — migrate double-run / dropped wake; SDK triage active | R/I | none | SC@f25 + F3 |
-| D-016 | low | 0011 | reported — pinned copy not overlap-safe; latent (no production pin caller at report) | R/I | none | SC@f25 |
-| D-017 | low | 0007 | reported — reserve passes limit by underflow frame; current check pending | R/I | none | SC@f25 |
-| D-018 | low | 0024 (0003) | reported — mismatched alt kinds validate; current check pending | R/I | none | SC@f25 |
-| D-019 | high | 0008 | reported — catch# handler at saved mask; current check pending | R/I; executed CC-9/RC-8 (2026-09-21 research) | none | SC@f25 |
-| D-020 | medium | 0011 | reported — pinned grow drops native view; latent (no production pin caller at report) | R/I | none | SC@f25 |
-| D-021 | medium | 0025 | reported — duplicate static_defs link last; current check pending | R/I | none | SC@f25 |
-| D-022 | high | 0007 (0008) | reported — catch-frame reserve leaves handler on stack; current check pending | R/I | none | SC@f25 |
-| D-023 | medium | 0004 | reported — emit_class checks before limit raise; current check pending | R/I | none | SC@f25 |
-| D-024 | medium | 0004 | reported — duplicate join params bind last slot; current check pending | R/I | none | SC@f25 |
-| D-025 | medium | 0011 | reported — frozen pin returns snapshot; current check pending | R/I | none | SC@f25 |
-| D-026 | medium | 0025 | reported — nullaryValue builds field-less C0; current check pending | R/I | none | SC@f25 |
-| D-027 | low | 0024 | reported — non-hex payload crashes compiler; current check pending | R/I | none | SC@f25 |
-| D-028 | high | 0023 (0010) | reported, FIRST BATCH — multi-TVar retry drops wake; current shape still per-TVar edges + last-wins waitToken + identity applyWake @632; Root end-to-end confirmation pending; shared-edge proposal NOT adopted (must preserve TVar-specific reachability, cancel races, first-waker, exactly-one-wake) | R/I | none (proposal NOT adopted) | SC@f25 |
-| D-029 | high | 0010 | reported — orElse reads published TVar, not parent write; current check pending | R/I | none | SC@f25 |
-| D-030 | high | 0008 | reported — ApStack resume at enterer mask; current check pending | R/I | none | SC@f25 |
-| D-031 | medium | 0023 (0010) | reported — blocked-indefinitely not tied to wait; current check pending | R/I | none | SC@f25 |
-| D-032 | medium | 0024 | reported — quot/rem by zero skips Haskell stack; current check pending | R/I | none | SC@f25 |
-| D-033 | medium | 0004 | reported — backend loader inits unchecked superclass (harness loader, not RTS loader); current check pending | R/I | none | SC@f25 |
-| D-034 | medium | 0025 | reported — repeated jar entry replaces bytes; current check pending | R/I | none | SC@f25 |
-| D-035 | medium | 0011 (0024) | reported — array-index Java throw skips Haskell stack; current check pending | R/I | none | SC@f25 |
-| D-036 | high | 0008 | reported-contract-disputed — report premise (Thunk→INTERRUPTIBLE) contradicts pinned native GHC `RaiseAsync.c` BlockedOnBlackHole arm: `TSO_BLOCKEX` → `blockedThrowTo`, "BlockedOnBlackHole is not interruptible" (SHA `b455e72c…` below); under-mask BH uninterruptibility is native behavior; runtime DIFF UNRUN; unmasked delivery is a separate qualification case; NOT fixed/PASS | R/I (none yet) | none (fix direction NOT adopted) | SC@f25 kept as report; premise superseded by pin |
-| D-037 | medium | 0010 | source-superseded-only — current source has iterative `lockAll`/`unlockAll` (`StmTxn.java` ~337-355 @632, "no per-TVar recursion"); pointer commit `90c80b1b` touched `StmTxn.java`+`StmCheck.java` but is NOT tied to D-037; closure needs a fix commit + regression evidence | proxy overflow executed (report); StmTxn itself unexecuted | none tied (90c80b1b untied) | SC@f25; current shape observed, not qualified |
-| D-038 | medium | 0024 | reported — ctor use unchecked vs field_reps; current check pending | R/I | none | SC@f25 |
-| D-039 | medium | 0024 | reported — undersat call skips rep check; current check pending | R/I | none | SC@f25 |
-| D-040 | low | 0007 | reported — segmentCount misses spilled segments; current check pending | R/I | none | SC@f25 |
-| D-041 | medium | 0007 (0006) | reported — block transfer leaves stale ref registers; current check pending | R/I | none | SC@f25 |
-| D-042 | medium | 0004 | reported — backend loader inits unchecked superinterface (harness loader); current check pending | init probe executed (report: Temurin 25.0.3) | none | SC@f25 |
-| D-043 | medium | 0024 | reported — check_plan admits collapsed case tags; current check pending | R/I | none | SC@f25 |
-| D-044 | medium | 0024 | reported — duplicate join labels pass check_plan; current check pending | R/I | none | SC@f25 |
-| D-045 | low | 0008 | reported — revoked-drain recursion on Java stack; current check pending | R/I | none | SC@f25 |
-| D-046 | medium | 0024 (0003) | reported — unboxed literals skip range check; current check pending | R/I | none | SC@f25 |
-| D-047 | low | 0006 | reported — CAF published before static slots written; current check pending | R/I | none | SC@f25 |
-| D-048 | medium | 0006 (0007) | reported — update frame publishes r[0] for word result; current check pending | R/I | none | SC@f25 |
-| D-009 | medium | 0009 | reported — makeStableName# chases indirections unbounded; current check pending | R/I | none | SC@f25 |
+| ID | Sev | Owning goal | Disposition + rationale | Reproducer / regression | Fix commit | Verification | Checked commit |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| D-001 | high | 0010 (0023) | reported — NIO close/wait race; current-contract + runtime check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-002 | high | 0010 | reported — async unwind drops txn frame; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-003 | high | 0010 | reported — scheduled orElse resume discards outcome; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-004 | medium | 0009 | reported — device-worker death vs submit window; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-005 | medium | 0010 (0023) | reported — ingress drops NIO IOExceptions; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-006 | medium | 0010 | reported — SparkPool counters/status racy; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-007 | medium | 0010 | reported — TVar.snapshot unbounded spin; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-008 | high | 0011 | reported — aligned-pinned ignores alignment; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-010 | high | 0010 | reported-unreproduced — empty noDuplicate emitter; needs a duplicate-reachable compiled path/stack or spark counterexample before the RTS stack-copy proposal; no broad compat claim | R/I (none yet) | none (proposal NOT adopted) | SC@f25; eager CAS blackholing still present @632 | 632 CURRENT (SOURCE ONLY, runtime UNRUN) |
+| D-011 | high | 0011 | reported — addr wrap passes range check; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-012 | medium | 0004 (0003) | reported — shared process recursion limit; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-013 | high | 0023 (origin 0006/0007) | confirmed (SOURCE mechanism only, execution UNRUN), FIRST BATCH — ordinary enter CAS+owner precedes beginEvaluation reserve-2 failure; no UPDATE frame so revertOwnedBlackholes cannot find it; BlackholeStackOverflowCheck body/ApStack tests do NOT cover entry failure; frozen repair: revertBlackhole() then unchanged reserveFailed() in the reserve-false arm; owner-clear-before-CAS/wake/order preserved, no new state/hook; R3 not claimed as fix | R/I | none | SC@f25 + F1 | 632 CURRENT (SOURCE ONLY, runtime UNRUN) |
+| D-014 | high | 0023 (origin 0008) | confirmed (SOURCE mechanism only, execution UNRUN), FIRST BATCH — active-inbox delivery readies the CURRENTLY DISPATCHING target (Scheduler ~849-855 from Dispatcher ~50; ready ~580 allows; DONE ~1347 leaves entry); repro posts real MessageThrowTo to SELF executing fiber, CONTINUE, catch, Stop; assert queue empty, no second dispatch, no EXIT_FAULT; DO2/TT2 do not cover; do NOT reject-all-RUNNING (queued/YIELD need it); no production contract change until review | R/I | none | SC@f25 + F2 | 632 CURRENT (SOURCE ONLY, runtime UNRUN) |
+| D-015 | high | 0023 (origin 0009) | confirmed (SOURCE mechanism only, execution UNRUN) — migrate requeues executing fibers; postToOwner samples capId before lock; refuse/defer/handoff design needed; callers only SchedCheck/ThrowToDeliveryCheck; no installed migration witness; both subissues one ID, no half-fix closure; NOT implementation in this batch | R/I | none | SC@f25 + F3 | 632 CURRENT (SOURCE ONLY, runtime UNRUN) |
+| D-016 | low | 0011 | reported — pinned copy not overlap-safe; latent (no production pin caller at report) | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-017 | low | 0007 | reported — reserve passes limit by underflow frame; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-018 | low | 0024 (0003) | reported — mismatched alt kinds validate; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-019 | high | 0008 | reported — catch# handler at saved mask; current check pending | R/I; executed CC-9/RC-8 (2026-09-21 research) | none | SC@f25 | f25bc266 (historical) |
+| D-020 | medium | 0011 | reported — pinned grow drops native view; latent (no production pin caller at report) | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-021 | medium | 0025 | reported — duplicate static_defs link last; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-022 | high | 0007 (0008) | reported — catch-frame reserve leaves handler on stack; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-023 | medium | 0004 | reported — emit_class checks before limit raise; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-024 | medium | 0004 | reported — duplicate join params bind last slot; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-025 | medium | 0011 | reported — frozen pin returns snapshot; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-026 | medium | 0025 | reported — nullaryValue builds field-less C0; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-027 | low | 0024 | reported — non-hex payload crashes compiler; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-028 | high | 0023 (origin 0010) | confirmed (SOURCE mechanism only, execution UNRUN; runtime UNRUN), FIRST BATCH — non-last-TVar wake stales, then all watches cancelled; frozen family-local identity/cancel/reachability contract needed first; shared-edge proposal NOT adopted (must preserve TVar-specific reachability, cancel races, first-waker, exactly-one-wake); no writer until v112 contract delivered | R/I | none (proposal NOT adopted) | SC@f25 | 632 CURRENT (SOURCE ONLY, runtime UNRUN) |
+| D-029 | high | 0010 | reported — orElse reads published TVar, not parent write; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-030 | high | 0008 | reported — ApStack resume at enterer mask; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-031 | medium | 0023 (0010) | reported — blocked-indefinitely not tied to wait; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-032 | medium | 0024 | reported — quot/rem by zero skips Haskell stack; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-033 | medium | 0004 | reported — backend loader inits unchecked superclass (harness loader, not RTS loader); current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-034 | medium | 0025 | reported — repeated jar entry replaces bytes; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-035 | medium | 0011 (0024) | reported — array-index Java throw skips Haskell stack; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-036 | high | 0008 | reported-contract-disputed — report premise (Thunk→INTERRUPTIBLE) contradicts pinned native GHC `RaiseAsync.c` BlockedOnBlackHole arm: `TSO_BLOCKEX` → `blockedThrowTo`, "BlockedOnBlackHole is not interruptible" (SHA `b455e72c…` below); under-mask BH uninterruptibility is native behavior; runtime DIFF UNRUN; unmasked delivery is a separate qualification case; NOT fixed/PASS | R/I (none yet) | none (fix direction NOT adopted) | SC@f25 kept as report; premise superseded by pin | 632 CURRENT (SOURCE ONLY, runtime UNRUN) |
+| D-037 | medium | 0010 | source-superseded-only — current source has iterative `lockAll`/`unlockAll` (`StmTxn.java` ~337-355 @632, "no per-TVar recursion"); pointer commit `90c80b1b` touched `StmTxn.java`+`StmCheck.java` but is NOT tied to D-037; closure needs a fix commit + regression evidence | proxy overflow executed (report); StmTxn itself unexecuted | none tied (90c80b1b untied) | SC@f25; current shape observed, not qualified | 632 CURRENT (SOURCE ONLY, runtime UNRUN) |
+| D-038 | medium | 0024 | reported — ctor use unchecked vs field_reps; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-039 | medium | 0024 | reported — undersat call skips rep check; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-040 | low | 0007 | reported — segmentCount misses spilled segments; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-041 | medium | 0007 (0006) | reported — block transfer leaves stale ref registers; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-042 | medium | 0004 | reported — backend loader inits unchecked superinterface (harness loader); current check pending | init probe executed (report: Temurin 25.0.3) | none | SC@f25 | f25bc266 (historical) |
+| D-043 | medium | 0024 | reported — check_plan admits collapsed case tags; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-044 | medium | 0024 | reported — duplicate join labels pass check_plan; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-045 | low | 0008 | reported — revoked-drain recursion on Java stack; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-046 | medium | 0024 (0003) | reported — unboxed literals skip range check; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-047 | low | 0006 | reported — CAF published before static slots written; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-048 | medium | 0006 (0007) | reported — update frame publishes r[0] for word result; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
+| D-009 | medium | 0009 | reported — makeStableName# chases indirections unbounded; current check pending | R/I | none | SC@f25 | f25bc266 (historical) |
 
 Selected-pin evidence (triage observations, not qualifications):
 - D-036 pin: `/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/rts/RaiseAsync.c`,

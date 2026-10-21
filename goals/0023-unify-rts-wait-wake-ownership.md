@@ -251,3 +251,26 @@ proposal NOT adopted pending Root end-to-end confirmation),
 D-031 (blocked-indefinitely not tied to wait — reported). Notes
 only: D-001, D-005 (owned by 0010). No product change; no new
 acceptance requirements.
+
+### Routed first-batch remediation (2026-10-21 final triage, source-only)
+
+CURRENT remediation owners route here (origins shown secondary;
+origin goals are not reopened): D-013 → 0023 (origin 0006/0007),
+D-014 → 0023 (origin 0008), D-015 → 0023 (origin 0009, design
+only, NOT implementation this batch), D-028 stays here
+(origin 0010). D-036 routes nowhere (contract-disputed, 0008
+keeps the report); D-010 stays reported-unreproduced.
+Active authors: thunk-claim-fix-writer (branch
+`agent/muse/0023-thunk-claim-reserve-20261021`, WT
+`/private/tmp/jvm-ghc-thunk-claim-fix-20261021`: Thunk.java
+reserve-false arm + new ThunkClaimReserveFailureCheck);
+inbox-throwto-repro-writer (branch
+`agent/muse/0023-inbox-throwto-repro-20261021`, WT
+`/private/tmp/jvm-ghc-inbox-throwto-repro-20261021`: new
+ActiveInboxThrowToCheck only, production protected, fix-seam
+proposal in return message). Both source-only, EXECUTION UNRUN,
+retained for corrections; branches NOT integrated as qualified.
+Next result: reviewed writer diffs + first runnable commands.
+Blocked by: host swap HOLD (no admission/execution) and, for
+D-028 production work, the v112 identity/cancel/HRP contract.
+No acceptance or status-registry changes.
