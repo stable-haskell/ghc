@@ -1465,6 +1465,24 @@ public final class Admission {
       return false;
     }
 
+    /** Refuse dispatch-kind mismatches before visiting literal/constructor metadata. */
+    private void caseAlternativeKinds(CaseE c) throws Refusal {
+      String type = c.altType().t();
+      for (Alt alt : c.alts()) {
+        String kind = alt.c();
+        boolean compatible = switch (type) {
+          case "poly" -> "default".equals(kind);
+          case "prim" -> "default".equals(kind) || "lit".equals(kind);
+          case "alg", "multi" -> "default".equals(kind) || "data".equals(kind);
+          // Keep the existing alternative-type check and its diagnostic below.
+          default -> true;
+        };
+        if (!compatible) {
+          refuse("case " + type + " cannot dispatch alternative " + kind);
+        }
+      }
+    }
+
     void expr(Expr e, Map<String, Local> env) throws Refusal {
       switch (e) {
         case App app -> app(app, env);
@@ -1571,6 +1589,7 @@ public final class Admission {
           if (c.alts().isEmpty()) {
             emptyAltsDeadEnd(c);
           }
+          caseAlternativeKinds(c);
           expr(c.scrut(), env);
           reps(c.binder().reps(), "case binder");
           switch (c.altType().t()) {
