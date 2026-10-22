@@ -225,17 +225,26 @@ public final class TVar {
    * commit locks are released. Never posts here.
    */
   static void collectRetryWakes(List<Watch> deferred, List<MessageWakeup> out) {
+    collectRetryWakesSeam(deferred, out, null);
+  }
+
+  /** Exact claim boundary for bounded concurrency checks; production passes null. */
+  static void collectRetryWakesSeam(
+      List<Watch> deferred, List<MessageWakeup> out, Runnable afterSuccessfulClaim) {
     for (Watch w : deferred) {
       StmRetryGroup group = w.group;
       if (group == null) {
         // Pre-group producer: legacy per-edge settle.
-        if (!w.edge.tryAwake()) {
-          continue;
+        synchronized (RtsLock.LOCK) {
+          if (!w.edge.tryAwake()) {
+            continue;
+          }
+          if (afterSuccessfulClaim != null) afterSuccessfulClaim.run();
+          // Complete this generation before an owner can install a new retry.
+          // Cleanup does not clear blockedOn (Addition B.2).
+          StmTxn.clearWatchesOnWake(w.fiber);
         }
         Fiber f = w.fiber;
-        // Drop all STM watches for this fiber (H1): a wake settles the retry.
-        // clearWatchesOnWake must not clear blockedOn (Addition B.2).
-        StmTxn.clearWatchesOnWake(f);
         if (w.edge.resource instanceof TVar tv) {
           tv.pruneDeadEdges();
         }
@@ -244,18 +253,18 @@ public final class TVar {
         // No foreign blockedOn clear.
         continue;
       }
-      // D-028 race: claim AND settle canonical AWAKE under ONE RtsLock
-      // section (RtsLock->edge order preserved: tryAwake takes only the
-      // edge lock, matching the RtsLock-held settle paths). Cancel wins
-      // by pre-cancelling the group (CANCELLED) and the collector loses
-      // below; a cancel landing after meets an AWAKE canonical edge its
-      // tryCancel cannot touch. The matching cancel side (group
-      // pre-cancel before edge cleanup, same section shape) closes the
-      // mirror window. Residual: deterministic single-threaded lock-in
-      // only; runtime concurrency is UNRUN, not asserted.
+      // Claim, canonical settlement, and fiber watch cleanup share one
+      // section. Otherwise owner cancel/retry could install a new generation
+      // between claim and fiber-wide cleanup, and lose its fresh watches.
+      // commitLocks -> RtsLock -> edge remains the acquisition order;
+      // clearWatchesOnWake acquires no commit locks and never posts a wake.
       boolean won;
       synchronized (RtsLock.LOCK) {
         won = group.tryClaimWake() && group.canonical().tryAwake();
+        if (won) {
+          if (afterSuccessfulClaim != null) afterSuccessfulClaim.run();
+          StmTxn.clearWatchesOnWake(w.fiber);
+        }
       }
       if (!won) {
         // Lost the group race, already cancelled, or the edge settled
@@ -266,10 +275,7 @@ public final class TVar {
         }
         continue;
       }
-      // Winner: the canonical edge is AWAKE; clear/cancel every other
-      // watcher/edge of the group (queued or already drained) through
-      // the authoritative roots. The canonical AWAKE survives that cleanup.
-      StmTxn.clearWatchesOnWake(w.fiber);
+      // The canonical AWAKE survives cleanup; settle this drained member.
       if (w.edge != group.canonical()) {
         w.edge.tryCancel();
       }
