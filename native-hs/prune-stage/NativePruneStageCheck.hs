@@ -17,7 +17,7 @@
 module Main (main) where
 
 import Capture (CaptureFailure (..), DrainOutcome (..))
-import Control.Exception (IOException, bracket, try)
+import Control.Exception (IOException, bracket, onException, try)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as BS
 import Data.Char (ord)
@@ -34,16 +34,18 @@ import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitWith)
 import System.FilePath ((</>), isAbsolute, searchPathSeparator, takeDirectory)
 import System.IO (hPutStrLn, stderr)
-import System.Posix.Files (createLink, setFileSize)
+import System.Posix.Files (createLink, setFileMode, setFileSize)
 import Text.Read (readMaybe)
 
-data Mode = Good | ExportNoise | PlannerExit | ApplyExit | BadStagedAttestation
+data Mode
+  = Good | ExportNoise | PlannerExit | ApplyExit | BadStagedAttestation
+  | ExportBoundInputAlias
   deriving (Eq, Read, Show)
 
 data Fixture = Fixture
   { fxMode :: !Mode, fxOriginal :: !FilePath, fxStage :: !FilePath
   , fxExport :: !FilePath, fxPlan :: !FilePath, fxLog :: !FilePath
-  , fxControl :: !FilePath, fxPlanner :: !FilePath
+  , fxControl :: !FilePath, fxPlanner :: !FilePath, fxRuntimeInput :: !FilePath
   } deriving (Read, Show)
 
 sourceSha, exportSha, planSha, stagedSha, helperSha :: String
@@ -116,6 +118,7 @@ javaStep f rest = case rest of
         appendPhase f "export"
         case fxMode f of
           ExportNoise -> putStrLn "unexpected export output"
+          ExportBoundInputAlias -> createLink (fxRuntimeInput f) out
           _ -> writeUtf8 out "controlled metadata export\n"
   ["ghcjvm.compiler.prune.MetadataArchive", "apply", "--program", path,
     "--validated-sha256", sha, "--plan", plan, "--out", out]
@@ -184,9 +187,13 @@ makeCase root supervisor externalReads pathVar self name mode = do
       staged = stage </> "pruned.jar"
       planner = dir </> "native-planner"
       control = dir </> "fixture.config"
+      runtimeInput = dir </> "bound-runtime-input.bin"
   createDirectory dir
+  setFileMode dir 0o700
   createDirectory stage
+  setFileMode stage 0o700
   writeUtf8 original "source input\n"
+  when (mode == ExportBoundInputAlias) (writeUtf8 runtimeInput "preserve bound runtime input\n")
   createLink self planner
   source <- canonicalizePath original
   stageAbs <- canonicalizePath stage
@@ -194,7 +201,7 @@ makeCase root supervisor externalReads pathVar self name mode = do
   plannerAbs <- canonicalizePath planner
   let f = Fixture mode source stageAbs (stageAbs </> "metadata-export.json")
         (stageAbs </> "metadata-plan.json") (stageAbs </> "phases.log")
-        control plannerAbs
+        control plannerAbs runtimeInput
   writeUtf8 control (show f)
   let provider path
         | path == source = pure (Right sourceSha)
@@ -208,7 +215,8 @@ makeCase root supervisor externalReads pathVar self name mode = do
         , prSupervisor = supervisor, prAssembledJar = source, prStageDir = stageAbs
         , prTimeoutSecs = 60, prCpuSecs = 60, prAdapterSecs = 80
         , prCaps = CaptureCaps 4096 4096 8192 8192, prDigest = provider }
-      boundReads = nub ([java, plannerAbs, supervisor, source, control] ++ externalReads)
+      caseReads = if mode == ExportBoundInputAlias then [runtimeInput] else []
+      boundReads = nub ([java, plannerAbs, supervisor, source, control] ++ externalReads ++ caseReads)
   pure (req, Just (Right (boundReads, pathVar)), f)
 
 readPhases :: Fixture -> IO [String]
@@ -236,6 +244,27 @@ runChecks root supervisor externalReads pathVar self = do
     , failureCase "apply-exit-stops-before-postvalidation" ApplyExit 4
     , failureCase "staged-attestation-mismatch-is-final-phase-refusal" BadStagedAttestation 5
     ]
+  boundAlias <- do
+    (req, bind, f) <- makeCase root supervisor externalReads pathVar self
+      "bound-runtime-output-alias" ExportBoundInputAlias
+    before <- BS.readFile (fxRuntimeInput f)
+    result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
+    phases <- readPhases f
+    after <- BS.readFile (fxRuntimeInput f)
+    let expected = take 2 (expectedNativeArgvs req f)
+        independentBinding = case bind of
+          Just (Right (boundReads, _)) -> fxRuntimeInput f `elem` boundReads
+            && fxRuntimeInput f `notElem`
+              ([fxOriginal f, fxPlanner f, prSupervisor req, ptJava (prTools req)]
+                ++ ptClasspath (prTools req))
+          _ -> False
+        refusedByAliasGuard = case result of
+          Left (PruneNative ev why) -> why == "native prune output aliases another artifact"
+            && failureEvidence f ExportBoundInputAlias expected ev
+          _ -> False
+    check "export hardlink to bound runtime input refuses before planner and digest"
+      (independentBinding && refusedByAliasGuard
+        && phases == ["validate-original", "export"] && before == after)
   missingTool <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "missing-helper-binding" Good
     let badBind = case bind of
@@ -296,7 +325,7 @@ runChecks root supervisor externalReads pathVar self = do
           _ -> False
     check "capture cap applies across the whole five-stage sequence"
       (retainedCapFailure && length phases == 5)
-  pure (sum (positives : failures) + missingTool + noPolicy + collision + alias
+  pure (sum (positives : failures) + boundAlias + missingTool + noPolicy + collision + alias
         + oversized + deadline + aggregate)
   where
     evidenceMatches f expectedArgvs evidence =
@@ -349,6 +378,7 @@ runChecks root supervisor externalReads pathVar self = do
         && npePlan ev == Just (fxPlan f, planSha)
       BadStagedAttestation -> npeExport ev == Just (fxExport f, exportSha)
         && npePlan ev == Just (fxPlan f, planSha)
+      ExportBoundInputAlias -> npeExport ev == Nothing && npePlan ev == Nothing
       Good -> False
     phaseEvidence f mode steps = case (mode, steps) of
       (ExportNoise, [original, exported]) -> validOriginal f original
@@ -361,6 +391,8 @@ runChecks root supervisor externalReads pathVar self = do
       (BadStagedAttestation, [original, exported, planned, applied, stagedValidation]) ->
         validOriginal f original && quiet (npsOutcome exported) && quiet (npsOutcome planned)
         && quiet (npsOutcome applied) && failureOutcome f mode (npsOutcome stagedValidation)
+      (ExportBoundInputAlias, [original, exported]) -> validOriginal f original
+        && failureOutcome f mode (npsOutcome exported)
       _ -> False
     validOriginal f step = complete (npsOutcome step)
       && case npsOutcome step of
@@ -375,6 +407,8 @@ runChecks root supervisor externalReads pathVar self = do
       (BadStagedAttestation, Just c) -> coProc c == ProcOk
         && stdoutIs c (attestation (fxStage f </> "pruned.jar") sourceSha ++ "\n")
         && stderrEmpty c
+      (ExportBoundInputAlias, Just c) -> coProc c == ProcOk
+        && stdoutEmpty c && stderrEmpty c
       _ -> False
     filterName = map (\c -> if c == ' ' then '-' else c)
 
@@ -436,7 +470,10 @@ main = do
       | all isAbsolute [supervisor, work] && not (null pathVar) -> case readBindings bindings of
           Just externalReads -> do
             self <- getExecutablePath >>= canonicalizePath
-            result <- try (bracket (createDirectory work >> canonicalizePath work)
+            result <- try (bracket (do
+                createDirectory work
+                (setFileMode work 0o700 >> canonicalizePath work)
+                  `onException` removeDirectoryRecursive work)
               removeDirectoryRecursive (\root -> runChecks root supervisor externalReads pathVar self))
               :: IO (Either IOException Int)
             case result of
