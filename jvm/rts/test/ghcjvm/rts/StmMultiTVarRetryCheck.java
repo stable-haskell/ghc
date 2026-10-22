@@ -216,18 +216,56 @@ public final class StmMultiTVarRetryCheck {
     commitWrite(w, b, 1, t);
     s.caps.get(0).drainInbox();
     check("mtr-stale-first-ready", f.state == FiberState.READY, "state=" + f.state);
-    check("mtr-stale-repark", parkAB(f, a, b, t) == StmTxn.Outcome.RETRY, "f=" + f.state);
-    check("mtr-stale-token-fresh", f.waitToken != null && f.waitToken != oldToken,
-        "token=" + f.waitToken);
-    s.postToOwner(f, new MessageWakeup(f, oldToken));
-    s.caps.get(0).drainInbox();
-    check(
-        "mtr-stale-refused",
-        f.state == FiberState.BLOCKED && f.waitToken != null,
-        "state=" + f.state);
-    commitWrite(w, b, 2, t);
-    s.caps.get(0).drainInbox();
-    check("mtr-stale-fresh-wakes", f.state == FiberState.READY, "state=" + f.state);
+    int[] entries = {0};
+    StmTxn.Outcome[] reparked = {null};
+    Code repark = new Code() {
+      private final Info entry = Info.block(
+          this, 0, Abi.RETURN_POINT, "<stm-multi-tvar-repark>", 0, 0, 0, 0);
+
+      @Override
+      public Info info(int label) {
+        return entry;
+      }
+
+      @Override
+      public int run(int label, Fiber current) {
+        if (label != 0 || current != f || ++entries[0] != 1) {
+          throw new AssertionError("fresh retry must have one owner entry");
+        }
+        check("mtr-stale-repark-entry-running", current.state == FiberState.RUNNING,
+            "state=" + current.state);
+        current.next = ContinueResume.frame();
+        reparked[0] = parkAB(current, a, b, t);
+        if (reparked[0] != StmTxn.Outcome.RETRY) {
+          throw new AssertionError("fresh retry did not park: " + reparked[0]);
+        }
+        return Abi.BLOCK;
+      }
+    };
+    f.next = repark.info(0);
+    try {
+      // The writer is already queued before the woken waiter. Enter through
+      // Dispatcher so READY becomes RUNNING before TVar.link re-parks it.
+      for (int step = 0; step < 2 && entries[0] == 0; step++) {
+        s.stepCapability(0);
+      }
+      check("mtr-stale-repark-one-entry", entries[0] == 1, "entries=" + entries[0]);
+      check("mtr-stale-repark", reparked[0] == StmTxn.Outcome.RETRY, "f=" + f.state);
+      check("mtr-stale-repark-blocked", f.state == FiberState.BLOCKED, "state=" + f.state);
+      check("mtr-stale-token-fresh", f.waitToken != null && f.waitToken != oldToken,
+          "token=" + f.waitToken);
+      s.postToOwner(f, new MessageWakeup(f, oldToken));
+      s.caps.get(0).drainInbox();
+      check(
+          "mtr-stale-refused",
+          f.state == FiberState.BLOCKED && f.waitToken != null,
+          "state=" + f.state);
+      commitWrite(w, b, 2, t);
+      s.caps.get(0).drainInbox();
+      check("mtr-stale-fresh-wakes", f.state == FiberState.READY, "state=" + f.state);
+    } finally {
+      s.unbindCarrier(0);
+    }
   }
 
   /**
