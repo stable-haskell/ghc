@@ -1178,11 +1178,12 @@ then pass one JSON document per probe invocation. Timings stay off unless
 `--timings` is given:
 
 ```sh
+BOOT_DOC=/absolute/path/to/document.json
 make native-boot-envelope-census-check-build
 make native-boot-envelope-census-probe-build
 .build/native-cli/bin/bootenvelopecensuscheck
-.build/native-cli/bin/bootenvelopecensusprobe <boot-doc.json>
-.build/native-cli/bin/bootenvelopecensusprobe --timings <boot-doc.json>
+.build/native-cli/bin/bootenvelopecensusprobe "$BOOT_DOC"
+.build/native-cli/bin/bootenvelopecensusprobe --timings "$BOOT_DOC"
 ```
 
 GHC execution UNRUN.
