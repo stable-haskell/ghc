@@ -1337,3 +1337,14 @@ consumer. Its --documents SCHEMA MAX_BYTES DOCUMENT... mode accepts an explicit
 1..16777216 byte cap; schema reads retain a separate 1 MiB cap. These maintained
 checks remain unrun for the new semantic seam; all-207 syntax decode evidence
 does not establish schema/semantic acceptance or installed no-Python compilation.
+
+
+The native typed dispatcher now includes the delivered Int64, Word64, sized
+signed and sized unsigned quotient/remainder projectors. The focused build
+leaves are native-int64-quot-rem-check-build, native-word64-quot-rem-check-build,
+native-sized-int-quot-rem-check-build, native-sized-word-quot-rem-check-build
+and native-quot-rem-families-route-check-build. These migrate already registered
+RTS operations to native backend plans; they add no new RTS primop registrations.
+The 512 route controls, new family model checks and compiled Haskell pipeline
+cases remain UNRUN. Prior direct Int64 model evidence does not qualify the new
+dispatch wiring or native/JVM execution. No new IR/carrier contract is introduced.
