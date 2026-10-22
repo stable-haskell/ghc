@@ -44,6 +44,9 @@ main = do
         , ("uppercase control escape refuses", refuses "\"\\u000A\"")
         , ("escaped printable character refuses", refuses "\"\\u0020\"")
         , ("surrogate escape refuses", refuses "\"\\uD800\"")
+        , ("raw surrogate scalar refuses at zero-based character offset", malformedAt 1
+            ('"' : chr 0xD800 : "\""))
+        , ("unexpected EOF reports zero-based character offset", malformedAt 1 "[")
         , ("malformed trailing comma refuses", refuses "[0,]")
         , ("unterminated string refuses", refuses "\"abc")
         , ("key length exact boundary accepted", accepts (objectWithKey (replicate 64 'a'))
@@ -57,7 +60,7 @@ main = do
         , ("container width exact boundary accepted", accepts wideInput
             (JArr (replicate 32768 (JNum "0"))))
         , ("container width plus one refuses", limitExactly "container_width" 32769 32768 widePlusOne)
-        , ("container depth exact boundary accepted", accepts deep512 (nestedNull 512))
+        , ("container depth exact boundary accepted", accepts deep512 (nestedZero 512))
         , ("container depth plus one refuses", limitExactly "container_depth" 513 512 deep513)
         , ("raw input limit refuses before syntax allocation", limitExactly "raw_characters"
             16777217 16777216
@@ -98,12 +101,17 @@ widePlusOne :: String
 widePlusOne = "[" ++ intercalate "," (replicate 32769 "0") ++ "]"
 
 deep512, deep513 :: String
-deep512 = nestedNullText 512
-deep513 = nestedNullText 513
+deep512 = nestedZeroText 512
+deep513 = nestedZeroText 513
 
-nestedNullText :: Int -> String
-nestedNullText depth = replicate depth '[' ++ "null" ++ replicate depth ']'
+nestedZeroText :: Int -> String
+nestedZeroText depth = replicate depth '[' ++ "0" ++ replicate depth ']'
 
-nestedNull :: Int -> JVal
-nestedNull 0 = JNull
-nestedNull depth = JArr [nestedNull (depth - 1)]
+nestedZero :: Int -> JVal
+nestedZero 0 = JNum "0"
+nestedZero depth = JArr [nestedZero (depth - 1)]
+
+malformedAt :: Integer -> String -> Bool
+malformedAt wanted input = case decodeBootCanonical input of
+  Left (BootMalformed actual _) -> actual == wanted
+  _ -> False
