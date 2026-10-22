@@ -183,6 +183,8 @@ import Data.Word (Word8)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (peekArray)
 import FrontendExecBinding (ChainStep (..), assemblerName, chainStep, maxChainDepth)
+import FrontendWrapperSupport
+  ( maxWrapperBytes, supportPathBound, wrapperSupportExecutables, wrapperSupportFiles )
 import qualified FullValidation
 import Validate (Verdict (..))
 import InstalledResources
@@ -254,7 +256,7 @@ import System.Directory
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
 import System.IO (IOMode (ReadMode), hClose, hGetBuf, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
-import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, setFileMode)
+import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
 import System.Posix.User (getEffectiveUserID)
 import System.Posix.IO
   ( OpenMode (..)
@@ -1793,16 +1795,54 @@ pipelineRequest req layout jstgDir ghcDir jstgFile =
 -- supervisor and the frontend. Chain shape -- binary terminus,
 -- direct and @env@ interpreters, depth bound -- is the pure
 -- 'FrontendExecBinding.chainStep' policy over caller-observed head
--- bytes; any gap refuses fail-closed here, never as a sandbox spawn
--- EPERM. Nothing here invents a tool, consults ambient PATH, or
--- guesses a layout.
-resolveAssemblerExecs :: [FilePath] -> IO (Either String [FilePath])
-resolveAssemblerExecs dirs = do
+-- bytes. Script subprocesses are separate dependencies: the current
+-- immutable Nix clang profile is bound by 'FrontendWrapperSupport',
+-- including its existing orig-cc record and four literal call sites.
+-- Unknown shapes or unrecorded roots refuse before launch. No ambient
+-- PATH or executable-directory grant supplies a missing dependency.
+resolveAssemblerExecs :: [FilePath] -> [FilePath] -> IO (Either String [FilePath])
+resolveAssemblerExecs dirs toolReads = do
   start <- firstHit dirs assemblerName
   case start of
     Left why -> pure (Left why)
-    Right invocation -> go maxChainDepth invocation
+    Right invocation -> do
+      chain <- go maxChainDepth invocation
+      case chain of
+        Left why -> pure (Left why)
+        Right base@(_ : canonical : _) -> do
+          headResult <- readHeadBytes canonical 2048
+          case headResult >>= chainStep of
+            Left why -> pure (Left why)
+            Right ChainBinary -> pure (Right base)
+            Right _ -> addWrapperSupport base canonical
+        Right _ -> pure (Left "assembler chain has no canonical executable")
   where
+    -- Read-only runtime roots are not executable grants. The current pinned
+    -- script has four explicit executable dependencies beyond its shebang.
+    -- Observe its existing metadata and literal call sites, then validate each
+    -- invocation/target/interpreter just as the assembler itself is validated.
+    addWrapperSupport base canonical = case wrapperSupportFiles toolReads canonical of
+      Left why -> pure (Left why)
+      Right (origPath, utilsPath) -> do
+        orig <- readSupportFile origPath 513
+        wrapper <- readSupportFile canonical maxWrapperBytes
+        utils <- readSupportFile utilsPath maxWrapperBytes
+        case (orig, wrapper, utils) of
+          (Right o, Right w, Right u) ->
+            case wrapperSupportExecutables toolReads canonical o w u of
+              Left why -> pure (Left why)
+              Right paths -> addChains base paths
+          (Left why, _, _) -> pure (Left why)
+          (_, Left why, _) -> pure (Left why)
+          (_, _, Left why) -> pure (Left why)
+    addChains acc [] = pure (Right (nub acc))
+    addChains acc (path : paths) = do
+      result <- go maxChainDepth path
+      case result of
+        Left why -> pure (Left why)
+        Right chain
+          | all (supportPathBound toolReads) chain -> addChains (acc ++ chain) paths
+          | otherwise -> pure (Left "clang support target/interpreter is outside recorded runtime roots")
     go depth invocation
       | depth <= 0 = pure (Left ("assembler interpreter chain exceeds bound, refusing: " ++ invocation))
       | otherwise = do
@@ -1829,6 +1869,24 @@ resolveAssemblerExecs dirs = do
       pure (case r of
         Left why -> Left why
         Right xs -> Right (inv : canon : xs))
+
+-- Support metadata is immutable store input, never a workspace script or an
+-- alias. Bound the strict read including one overflow byte; a truncated file
+-- cannot accidentally satisfy a recognized call-site prefix.
+readSupportFile :: FilePath -> Int -> IO (Either String String)
+readSupportFile path limit = do
+  observed <- try $ do
+    status <- getSymbolicLinkStatus path
+    canonical <- canonicalizePath path
+    pure (isRegularFile status && canonical == path)
+  case observed :: Either IOException Bool of
+    Left err -> pure (Left ("cannot inspect clang support file " ++ path ++ ": " ++ show err))
+    Right False -> pure (Left ("clang support file must be a canonical regular file: " ++ path))
+    Right True -> do
+      result <- readHeadBytes path (limit + 1)
+      pure $ case result of
+        Right bytes | length bytes > limit -> Left ("clang support file exceeds read bound: " ++ path)
+        other -> other
 
 -- | First PATH-order hit for a recorded pinned tool: absent entries
 -- advance to the next tools dir, while present entries resolve
@@ -1927,7 +1985,7 @@ runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage tools
     Just (Right env) -> do
       feT <- resolveExecTarget (frontendExe layout)
       supT <- resolveExecTarget (jrSupervisor req)
-      asmT <- resolveAssemblerExecs toolsDirs
+      asmT <- resolveAssemblerExecs toolsDirs (fst env)
       case (feT, supT, asmT) of
         (Left why, _, _) -> pure (Left (ToolUnbound (frontendExe layout) ("frontend executable unresolvable: " ++ why)))
         (_, Left why, _) -> pure (Left (ToolUnbound (jrSupervisor req) ("supervisor unresolvable: " ++ why)))

@@ -18,6 +18,7 @@ import FrontendExecBinding
   , maxChainDepth
   )
 import System.Exit (exitFailure)
+import FrontendWrapperSupportCheck (wrapperSupportChecks)
 
 check :: String -> Bool -> IO Int
 check label passed = do
@@ -62,4 +63,5 @@ main = do
     , check "CRLF carriage does not become part of the interpreter"
         (chainStep "#!/bin/sh\r\n" == Right (ChainNext "/bin/sh"))
     ]
-  if sum failures == 0 then pure () else exitFailure
+  supportFailures <- mapM (uncurry check) wrapperSupportChecks
+  if sum (failures ++ supportFailures) == 0 then pure () else exitFailure
