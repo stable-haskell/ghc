@@ -3529,6 +3529,15 @@ compiler-plan-bridge-word-quot-rem-check: ## Run v1.13 single-plan bridge select
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-plan-bridge-word-quot-rem-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.PlanBridgeWordQuotRemCheck </dev/null
 
+.PHONY: native-checked-array-bounds-pipeline-check
+.NOTPARALLEL: native-checked-array-bounds-pipeline-check
+native-checked-array-bounds-pipeline-check: ## Run checked base-array native O0/O1 vs fresh installed copied-JAR controls inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-checked-array-bounds-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_checked_array_bounds_pipeline.py NativeCheckedArrayBoundsPipeline.test_checked_array_bounds -v
+
 rts-stdio-check: rts-test-build ## Run LibcStdioCheck libc putchar lane (Goal 0029)
 	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.LibcStdioCheck
 
