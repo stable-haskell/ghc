@@ -1163,8 +1163,8 @@ index document through the existing FullValidation pipeline with
 deterministic first failure (bounded reads, typed path/stage
 refusals; historical receipts never count as passes). Its focused
 build target is `native-boot-validation-check-build`. Genuine
-all-documents-Pass traversal is Root-qualification exercised with
-retained schema and index documents. GHC execution UNRUN.
+all-documents-Pass traversal remains UNRUN against the bound schema
+and ordered index documents; decoder-only evidence does not admit them.
 
 The native boot-only larger decoder (`BootCanonicalJson`,
 exposed additively as `FullValidation.validateBootPipelineStages`)
@@ -1327,3 +1327,13 @@ They exercise the existing v1.13 plan vocabulary and typed route. The maintained
 tests/e2e/test_native_int_quot_rem_pipeline.py uses the existing admitted
 native/JAR driver; a skip is unrun evidence. Fresh source capture and an actual
 selected-worker receipt remain separate from functional output agreement.
+
+
+Boot decoder and barrier regression build leaves are native-boot-canonical-json-check-build,
+native-boot-canonical-json-probe-build and native-boot-full-validation-check-build.
+They use the existing root Make driver with separate owned object/dump directories.
+The existing native-boot-validation-check-build builds the bounded file/document
+consumer. Its --documents SCHEMA MAX_BYTES DOCUMENT... mode accepts an explicit
+1..16777216 byte cap; schema reads retain a separate 1 MiB cap. These maintained
+checks remain unrun for the new semantic seam; all-207 syntax decode evidence
+does not establish schema/semantic acceptance or installed no-Python compilation.

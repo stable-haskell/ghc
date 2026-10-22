@@ -4303,3 +4303,39 @@ native-metadata-prune-transport-pipeline-check: ## Run the stage-only metadata-p
 	  test -n "$${GHC_JVM_METADATA_PRUNE_HELPER:-}" && test -n "$${GHC_JVM_METADATA_PRUNE_CLASSPATH:-}" || \
 	  { echo "native-metadata-prune-transport-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox, native helper binary and helper classpath inside an existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_metadata_prune_transport.py NativeMetadataPruneTransport.test_round_trip NativeMetadataPruneTransport.test_refusals -v
+
+.PHONY: native-boot-canonical-json-check-build
+.NOTPARALLEL: native-boot-canonical-json-check-build
+native-boot-canonical-json-check-build: ## Build bounded boot canonical JSON controls (strict single-job build; execution requires resource admission)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsoncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsoncheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package directory -package filepath \
+	  -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-canonical-json-check \
+	  native-hs/boot-canonical-json/BootCanonicalJsonCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-canonical-json-check"
+
+.PHONY: native-boot-canonical-json-probe-build
+.NOTPARALLEL: native-boot-canonical-json-probe-build
+native-boot-canonical-json-probe-build: ## Build bounded boot canonical JSON syntax probe with default-off phase timers (strict single-job build; execution requires resource admission)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsonprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsonprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package directory -package filepath \
+	  -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-canonical-json-probe \
+	  native-hs/boot-canonical-json/BootCanonicalJsonProbe.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-canonical-json-probe"
+
+.PHONY: native-boot-full-validation-check-build
+.NOTPARALLEL: native-boot-full-validation-check-build
+native-boot-full-validation-check-build: ## Build boot-only canonical and shared semantic-barrier regression controls (strict single-job build; execution requires resource admission)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootfullvalidationcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootfullvalidationcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package directory -package filepath \
+	  -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-full-validation-check \
+	  native-hs/boot-canonical-json/BootFullValidationCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-full-validation-check"

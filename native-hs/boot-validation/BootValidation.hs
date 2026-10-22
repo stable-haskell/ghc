@@ -20,7 +20,7 @@
 -- and document-bounds refusals) fails closed like 'Fail'.
 --
 -- This module introduces no new validator, receipt format or cache. Staged
--- diagnostics ('validatePipelineStages') reuse the existing barrier order;
+-- diagnostics ('validateBootPipelineStages') reuse the existing barrier order;
 -- the first non-'Pass' stage is reported and the unevaluated tail is never
 -- consulted.
 module BootValidation
@@ -40,7 +40,7 @@ import Validate (Verdict (..))
 data BootFailure
   = BootInput !InputFailure
   | BootSemantic !FilePath !String !String
-  deriving (Eq, Show)
+  deriving (Show)
 
 -- | Bounded read of every document in order, failing at the first refusal.
 -- Documents past the first failure are never opened. The caller cap must
