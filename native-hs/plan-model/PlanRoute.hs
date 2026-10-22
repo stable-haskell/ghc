@@ -588,8 +588,7 @@ laneOutcomes want method docHash srcHash doc =
   , ("FloatDivLiteral", admitWith Right (projectFloatDivLiteralPlan want method docHash srcHash doc))
   , ("DoubleDivLiteral", admitWith Right (projectDoubleDivLiteralPlan want method docHash srcHash doc))
   , ("FloatSubLiteral", admitWith Right (projectFloatSubLiteralPlan want method docHash srcHash doc))
-  , ("DoubleSubLiteral", admitWith Right (projectDoubleSubLiteralPlan want method docHash srcHash doc))
-  , ("WordQuotRem", admitWith Right (projectWordQuotRemPlan want method docHash srcHash doc))]
+  , ("DoubleSubLiteral", admitWith Right (projectDoubleSubLiteralPlan want method docHash srcHash doc))]
   where
     negateLane = negateLaneFor want method docHash srcHash doc
     complementLane = complementLaneFor want method docHash srcHash doc
