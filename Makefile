@@ -3394,6 +3394,124 @@ rts-async-stm-thunk-recovery-check: ## Run AsyncStmThunkRecoveryCheck D-002 thun
 rts-device-check: ## Run DeviceCheck full parent harness (FD1 worker-death/dequeue/current windows; self-forks probes via java.home + /dev/null; prebuilt artifacts only, no rebuild here; one batched rts-test-build after admission, then focused runs)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.DeviceCheck </dev/null
 
+# Prebuilt-only defect regressions: the admitted controller builds the assembled
+# candidate once, then invokes focused leaves without another compilation.
+.PHONY: rts-mvar-put-lifetime-check compiler-mvar-put-lifetime-check compiler-thunk-result-admission-check
+.NOTPARALLEL: rts-mvar-put-lifetime-check compiler-mvar-put-lifetime-check compiler-thunk-result-admission-check
+rts-mvar-put-lifetime-check: ## Run D-041 put staging/cancellation checks on admitted prebuilt RTS/test artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-mvar-put-lifetime-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.MVarPutRegisterCheck </dev/null
+
+compiler-mvar-put-lifetime-check: ## Run D-041 emitted put/tryPut checked-extent regressions on admitted prebuilt artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-mvar-put-lifetime-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.MVarPutEmitCheck </dev/null
+
+compiler-thunk-result-admission-check: ## Run D-048 malformed heap-thunk refusal and legal result controls on admitted prebuilt artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-thunk-result-admission-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.ThunkResultAdmissionCheck </dev/null
+
+.PHONY: rts-revoked-async-drain-check rts-jar-duplicate-check compiler-program-jar-duplicate-check
+.NOTPARALLEL: rts-revoked-async-drain-check rts-jar-duplicate-check compiler-program-jar-duplicate-check
+rts-revoked-async-drain-check: ## Run D-045 revoked-request stack-depth and delivery controls on admitted prebuilt RTS/test artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-revoked-async-drain-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RevokedAsyncDrainCheck </dev/null
+
+rts-jar-duplicate-check: ## Run D-034 runtime program-JAR exact-name refusal on admitted prebuilt RTS/test artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && test -d "$(BUILD_ROOT)/tmp" || { echo "rts-jar-duplicate-check: requires the existing admitted one-heavy controller and owned scratch directory" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.JarDuplicateCheck </dev/null
+
+compiler-program-jar-duplicate-check: ## Run D-034 real extraction, failed-publication and frame-evidence controls on admitted prebuilt artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && test -d "$(BUILD_ROOT)/tmp" || { echo "compiler-program-jar-duplicate-check: requires the existing admitted one-heavy controller and owned scratch directory" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.AssembleFrameEvidenceCheck </dev/null
+
+.PHONY: rts-throwto-revoke-arbitration-check compiler-literal-range-admission-check
+.NOTPARALLEL: rts-throwto-revoke-arbitration-check compiler-literal-range-admission-check
+rts-throwto-revoke-arbitration-check: ## Reproduce the existing throwTo claim/revoke window on admitted prebuilt artifacts (no repaired-runtime claim)
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-throwto-revoke-arbitration-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThrowToRevokeArbitrationCheck </dev/null
+
+compiler-literal-range-admission-check: ## Run D-046 direct-compiler literal refusal and legal lowering controls on admitted prebuilt artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && test -d "$(BUILD_ROOT)/tmp" || { echo "compiler-literal-range-admission-check: requires the existing admitted one-heavy controller and owned scratch directory" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.LiteralAdmissionRangeCheck </dev/null
+
+.PHONY: compiler-constructor-layout-check compiler-string-hex-refusal-check rts-throwto-atomic-arbitration-check
+.NOTPARALLEL: compiler-constructor-layout-check compiler-string-hex-refusal-check rts-throwto-atomic-arbitration-check
+compiler-constructor-layout-check: ## Run D-038 boxed layout admission, typed lowering backstops and positive bytecode verification on admitted prebuilt artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-constructor-layout-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.ConstructorLayoutAdmissionCheck </dev/null
+
+compiler-string-hex-refusal-check: ## Run D-027 Reader and compiler refusal/publication controls on admitted prebuilt artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && test -d "$(BUILD_ROOT)/tmp" || { echo "compiler-string-hex-refusal-check: requires the existing admitted one-heavy controller and owned scratch directory" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.ReaderHexRefusalCheck </dev/null
+
+rts-throwto-atomic-arbitration-check: ## Run repaired throwTo arbitration schedules on admitted prebuilt RTS/test artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-throwto-atomic-arbitration-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThrowToAtomicArbitrationCheck </dev/null
+
+
+.PHONY: native-mvar-put-lifetime-pipeline-check
+native-mvar-put-lifetime-pipeline-check: ## Run D-041 native O0/O1 vs installed-source copied-JAR put/cancel/replay acceptance inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-mvar-put-lifetime-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_mvar_put_lifetime_pipeline.py NativeMVarPutLifetimePipeline.test_put_lifetime -v
+
+.PHONY: native-throwto-arbitration-pipeline-check
+.NOTPARALLEL: native-throwto-arbitration-pipeline-check
+native-throwto-arbitration-pipeline-check: ## Run throwTo delivery/cancellation native O0/O1 vs fresh installed copied-JAR controls inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-throwto-arbitration-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_throwto_arbitration_pipeline.py NativeThrowToArbitrationPipeline.test_throwto_cancellation -v
+
+.PHONY: rts-catch-mask-restore-check compiler-case-alternative-admission-check rts-spark-accounting-check
+.NOTPARALLEL: rts-catch-mask-restore-check compiler-case-alternative-admission-check rts-spark-accounting-check
+rts-catch-mask-restore-check: ## Run existing catch-mask and D-017 spill-limit regressions on admitted prebuilt RTS/test artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-catch-mask-restore-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.CatchMaskRestoreCheck </dev/null
+
+compiler-case-alternative-admission-check: ## Run D-018 case-kind refusal and positive bytecode controls on admitted prebuilt compiler artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-case-alternative-admission-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.CaseAlternativeAdmissionCheck </dev/null
+
+rts-spark-accounting-check: ## Run D-006 spark publication/accounting controls on admitted prebuilt RTS/test artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-spark-accounting-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.SparkAccountingCheck </dev/null
+
+.PHONY: rts-linker-static-admission-check native-pinned-bytearray-overlap-pipeline-check
+.NOTPARALLEL: rts-linker-static-admission-check native-pinned-bytearray-overlap-pipeline-check
+rts-linker-static-admission-check: ## Run D-021/D-026 malformed static-manifest refusals on admitted prebuilt RTS/test artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-linker-static-admission-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.LinkerStaticAdmissionCheck </dev/null
+
+native-pinned-bytearray-overlap-pipeline-check: ## Run D-016 pinned overlap native O0/O1 vs fresh installed copied-JAR controls inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-pinned-bytearray-overlap-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_pinned_bytearray_overlap_pipeline.py NativePinnedByteArrayOverlapPipeline.test_pinned_overlap -v
+
+.PHONY: rts-fiber-segment-count-check
+.NOTPARALLEL: rts-fiber-segment-count-check
+rts-fiber-segment-count-check: ## Run D-040 attached stack-segment counting controls on admitted prebuilt RTS/test artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-fiber-segment-count-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.FiberSegmentCountCheck </dev/null
+
+.PHONY: rts-compact-indirection-check native-compact-settled-indirection-pipeline-check
+.NOTPARALLEL: rts-compact-indirection-check native-compact-settled-indirection-pipeline-check
+rts-compact-indirection-check: ## Run settled compact-indirection and refusal controls on admitted prebuilt RTS/test artifacts
+	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-compact-indirection-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.CompactIndirectionCheck </dev/null
+
+native-compact-settled-indirection-pipeline-check: ## Run settled compact Haskell native O0/O1 vs fresh installed copied-JAR controls inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-compact-settled-indirection-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_compact_settled_indirection_pipeline.py NativeCompactSettledIndirectionPipeline.test_settled_indirection -v
+
 rts-stdio-check: rts-test-build ## Run LibcStdioCheck libc putchar lane (Goal 0029)
 	@java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.LibcStdioCheck
 

@@ -78,6 +78,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/CatchRetryFrame",
       "ghcjvm/rts/CatchStmFrame",
       "ghcjvm/rts/ContinueResume",
+      "ghcjvm/rts/MVarPutResume",
       "ghcjvm/rts/FdWrite",
       "ghcjvm/rts/FingerprintMd5",
       "ghcjvm/rts/LibdwDisabled",
