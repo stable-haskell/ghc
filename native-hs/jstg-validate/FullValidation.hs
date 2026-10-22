@@ -49,8 +49,10 @@
 module FullValidation
   ( validatePipeline
   , validatePipelineStages
+  , validateBootPipelineStages
   ) where
 
+import BootCanonicalJson (BootDecodeFailure (..), decodeBootCanonical)
 import qualified CanonicalValidate
 import qualified Composer
 import qualified ExternalValidate
@@ -88,6 +90,22 @@ validatePipelineStages schema raw =
       Left err -> [("canonical", Pass), ("parse", Fail ("json syntax: " ++ err))]
       Right doc -> ("canonical", Pass) : ("parse", Pass) : takeBarriers (stages schema doc)
     other -> [("canonical", other)]
+
+-- | Boot-only admission over raw text: a SINGLE 'decodeBootCanonical'
+-- over the raw document, then the SAME private barrier stages below.
+-- Caller prerequisites: strict-UTF8-decoded 'String' and the 16 MiB
+-- byte cap already enforced before this call (the decoder checks its
+-- own character domain, not the caller's byte budget or encoding).
+-- 'BootMalformed' is a canonical 'Fail'; 'BootLimit' is a canonical
+-- 'Uncovered'. Diagnostics use fixed fields only (offset\/reason\/
+-- name\/counts), never input fragments. This adds no raw-'JVal'
+-- admission API and changes none of the existing stages.
+validateBootPipelineStages :: JVal -> String -> [Stage]
+validateBootPipelineStages schema raw =
+  case decodeBootCanonical raw of
+    Left (BootMalformed offset reason) -> [("canonical", Fail ("boot canonical at " ++ show offset ++ ": " ++ reason))]
+    Left (BootLimit offset name observed limit) -> [("canonical", Uncovered ("boot " ++ name ++ " at " ++ show offset ++ ": " ++ show observed ++ ">" ++ show limit))]
+    Right doc -> ("canonical", Pass) : ("parse", Pass) : takeBarriers (stages schema doc)
 
 -- | All barrier stages over the single parsed tree, in order.
 stages :: JVal -> JVal -> [Stage]

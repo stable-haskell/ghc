@@ -30,7 +30,7 @@ module BootValidation
   ) where
 
 import BoundedInput (BoundedInput (..), InputFailure (..), readBoundedInput)
-import FullValidation (validatePipelineStages)
+import FullValidation (validateBootPipelineStages)
 import Jstg.Json (JVal)
 import Validate (Verdict (..))
 
@@ -43,9 +43,14 @@ data BootFailure
   deriving (Eq, Show)
 
 -- | Bounded read of every document in order, failing at the first refusal.
--- Documents past the first failure are never opened.
+-- Documents past the first failure are never opened. The caller cap must
+-- lie in 0..16777216; any other cap refuses before any path is opened as
+-- 'BootInput (InvalidCap cap)' -- there is no implicit unbounded read.
+-- Strict UTF-8 and the byte cap stay enforced by 'readBoundedInput'.
 validateBootDocuments :: JVal -> Integer -> [FilePath] -> IO (Either BootFailure ())
-validateBootDocuments schema cap = go
+validateBootDocuments schema cap paths
+  | cap < 0 || cap > 16777216 = return (Left (BootInput (InvalidCap cap)))
+  | otherwise = go paths
   where
     go [] = return (Right ())
     go (path : rest) = do
@@ -58,13 +63,15 @@ validateBootDocuments schema cap = go
             Right () -> go rest
 
 -- | Pure core over already-read document text. The first (path, text) pair
--- whose pipeline stages are not all 'Pass' determines the failure.
+-- whose boot pipeline stages are not all 'Pass' determines the failure.
+-- The pure text caller owns the strict-UTF8 and 16 MiB byte-cap
+-- prerequisites; this establishes no full207 semantic qualification.
 validateBootTexts :: JVal -> [(FilePath, String)] -> Either BootFailure ()
 validateBootTexts schema = go
   where
     go [] = Right ()
     go ((path, raw) : rest) =
-      case firstRefusal (validatePipelineStages schema raw) of
+      case firstRefusal (validateBootPipelineStages schema raw) of
         Nothing -> go rest
         Just (stage, verdict) -> Left (BootSemantic path stage (verdictReason verdict))
 

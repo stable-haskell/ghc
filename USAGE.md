@@ -1166,6 +1166,13 @@ build target is `native-boot-validation-check-build`. Genuine
 all-documents-Pass traversal is Root-qualification exercised with
 retained schema and index documents. GHC execution UNRUN.
 
+The native boot-only larger decoder (`BootCanonicalJson`,
+exposed additively as `FullValidation.validateBootPipelineStages`)
+preserves the same semantic barrier stages; the Java boot
+production consumer remains intermediate until exact native
+qualification/wiring. Pure text callers own the strict-UTF8 and
+16 MiB byte-cap prerequisites.
+
 The boot-envelope census slice reports bounded parser counters for one
 caller-owned producer document per probe invocation (64MiB bound); it is
 envelope census only, not canonical/schema/JSTG admission and not native
