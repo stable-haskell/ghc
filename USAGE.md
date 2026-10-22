@@ -1348,3 +1348,9 @@ RTS operations to native backend plans; they add no new RTS primop registrations
 The 512 route controls, new family model checks and compiled Haskell pipeline
 cases remain UNRUN. Prior direct Int64 model evidence does not qualify the new
 dispatch wiring or native/JVM execution. No new IR/carrier contract is introduced.
+
+The additive `PruneStage.runPruneStageWithNativePlanner` component composes
+original validation, metadata export, the native planner, archive application,
+and staged validation under one bounded operation. This is source development;
+its focused checks and real-tool qualification remain unrun. It does not enable
+a new installed/default pruning route or retire the reference implementation.

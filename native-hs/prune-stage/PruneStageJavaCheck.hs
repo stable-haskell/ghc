@@ -50,6 +50,10 @@ persistCapture root name captured = do
 failureEvidence :: FilePath -> PruneFailure -> IO ()
 failureEvidence root failure = case failure of
   PruneUsage why -> hPutStrLn stderr why
+  PruneNative evidence why -> do
+    hPutStrLn stderr why
+    writeFile (root </> "native-prune.failure.txt") (show evidence ++ "\n")
+    mapM_ (\step -> maybe (pure ()) (save (show (npsPhase step))) (npsOutcome step)) (npeSteps evidence)
   PruneAttestation _ maybeCaptured why -> do
     hPutStrLn stderr why
     maybe (pure ()) (save "validate") maybeCaptured

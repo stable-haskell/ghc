@@ -2382,6 +2382,7 @@ renderPrune :: PruneFailure -> String
 renderPrune failure = tailCap 8192 (go failure)
   where
     go (PruneUsage why) = "prune usage: " ++ why
+    go (PruneNative evidence why) = "native prune refused: " ++ why ++ "\n" ++ show evidence
     go (PruneAttestation argv captured why) =
       "prune attestation refused: " ++ why
         ++ "\n--- argv ---\n" ++ unwords argv

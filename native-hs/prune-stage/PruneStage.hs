@@ -19,23 +19,28 @@
 module PruneStage
   ( PruneTools (..), PruneRequest (..), PrunedStage (..), PruneFailure (..)
   , runPruneStage
+  , NativePrunePhase (..), NativePruneStep (..), NativePruneEvidence (..)
+  , runPruneStageWithNativePlanner
   ) where
 
-import Capture (DrainOutcome (..), validateCap, validateDrainBound)
+import Capture (CaptureFailure (..), DrainOutcome (..), validateCap, validateDrainBound)
 import CompilerPolicy (StageInputs (..))
 import Control.Exception
   ( IOException, SomeAsyncException, SomeException, evaluate, fromException
   , throwIO, try )
 import Control.Monad (unless)
 import qualified Data.ByteString as BS
-import Data.List (intercalate)
+import Data.List (intercalate, nub)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import Data.Word (Word8)
+import Data.IORef (IORef, newIORef, readIORef, modifyIORef')
 import InstalledResources (DigestProvider)
 import Jstg.Json (JVal (..), parseJson)
 import ProcAdapter
-  ( ProcOutcome (..), SupervisedRequest (..), buildSupervisorArgv )
+  ( ProcOutcome (..), SupervisedRequest (..), buildSupervisorArgv
+  , minAdapterSecs )
+import GHC.Clock (getMonotonicTime)
 import StagePolicyIO
   ( PolicyBind
   , resolveExecTarget
@@ -49,8 +54,8 @@ import System.Directory (canonicalizePath, getTemporaryDirectory)
 import System.FilePath (takeDirectory, (</>), isAbsolute, searchPathSeparator)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files
-  ( deviceID, fileID, getFileStatus, getSymbolicLinkStatus, isDirectory
-  , isRegularFile )
+  ( deviceID, fileID, fileSize, getFileStatus, getSymbolicLinkStatus
+  , isDirectory, isRegularFile )
 
 data PruneTools = PruneTools
   { ptJava :: !FilePath, ptClasspath :: ![FilePath] }
@@ -80,17 +85,37 @@ data PrunedStage = PrunedStage
   , psPruneActualArgv :: !(Maybe [String])
   , psAttestOutcome :: !CapturedOutcome
   , psPruneOutcome :: !CapturedOutcome
+  , psNativeEvidence :: !(Maybe NativePruneEvidence)
   } deriving (Eq, Show)
 
 -- | Failures retain each attempted Java argv and captured outcome. A Nothing
 -- outcome means a synchronous failure before that invocation returned, not a
 -- fabricated tool exit. PruneStagedDigest means provider failure/invalid digest,
 -- never an independent expected-digest mismatch.
+data NativePrunePhase
+  = NativeOriginalValidation | NativeExport | NativePlanning
+  | NativeApply | NativeStagedValidation
+  deriving (Eq, Show)
+
+data NativePruneStep = NativePruneStep
+  { npsPhase :: !NativePrunePhase, npsArgv :: ![String]
+  , npsActualArgv :: !(Maybe [String])
+  , npsOutcome :: !(Maybe CapturedOutcome) }
+  deriving (Eq, Show)
+
+data NativePruneEvidence = NativePruneEvidence
+  { npePlanner :: !(Maybe (FilePath, String))
+  , npeExport :: !(Maybe (FilePath, String))
+  , npePlan :: !(Maybe (FilePath, String))
+  , npeSteps :: ![NativePruneStep] }
+  deriving (Eq, Show)
+
 data PruneFailure
   = PruneUsage !String
   | PruneAttestation ![String] !(Maybe CapturedOutcome) !String
   | PruneFilter ![String] !CapturedOutcome ![String] !(Maybe CapturedOutcome) !String
   | PruneStagedDigest ![String] !CapturedOutcome ![String] !CapturedOutcome !String
+  | PruneNative !NativePruneEvidence !String
   deriving (Eq, Show)
 
 -- | Synchronous failures become typed values; genuine async exceptions keep
@@ -303,7 +328,279 @@ filterStage mpol req assembled staged sha validateArgv validated validateActual 
                           | not (sha256 value) -> pure (Left (PruneStagedDigest validateArgv validated argv captured
                               "staged digest provider did not return 64 lowercase hexadecimal characters"))
                           | otherwise -> pure (Right (PrunedStage staged sha value validateArgv argv
-                              validateActual (actualFor mpol request) validated captured))
+                              validateActual (actualFor mpol request) validated captured Nothing))
+
+-- | Additive, staged-policy-only native planner route. Caller exclusively owns
+-- the immutable source and stage and independently binds all tool digests/runtime
+-- reads. This source slice does not activate the installed CLI. The reference
+-- route remains available, and has no native evidence.
+runPruneStageWithNativePlanner :: FilePath -> PolicyBind -> PruneRequest -> IO (Either PruneFailure PrunedStage)
+runPruneStageWithNativePlanner helper bind req = do
+  start <- getMonotonicTime
+  -- Local administrative receipt, never shared/global: policy postchecks and
+  -- cleanup may fail after the callback returned. Keep its latest evidence on
+  -- those failures too. Genuine async exceptions are rethrown by 'sync'.
+  receipt <- newIORef (NativePruneEvidence Nothing Nothing Nothing [])
+  nativeProtect receipt $ do
+    prepared <- nativePrepare helper bind req
+    case prepared of
+      Left why -> nativeRefuse receipt why
+      Right ctx -> do
+        parent <- getTemporaryDirectory
+        outcome <- withFreshPolicyRoot parent "native-prune" $ \dir -> do
+          staged <- withStagedPolicy dir (nativeInputs ctx) $ \pair ->
+            nativeStages start ctx pair receipt
+          case staged of
+            Left why -> nativeRefuse receipt why
+            Right inner -> pure inner
+        case outcome of
+          Left why -> nativeRefuse receipt why
+          Right inner -> pure inner
+
+data NativeCtx = NativeCtx
+  { ncHelper :: !FilePath, ncReq :: !PruneRequest
+  , ncAssembled :: !FilePath, ncStaged :: !FilePath
+  , ncExport :: !FilePath, ncPlan :: !FilePath
+  , ncToolReads :: ![FilePath], ncPathVar :: !FilePath }
+
+nativeSourceMaxBytes, nativeTransportMaxBytes :: Integer
+nativeSourceMaxBytes = 128 * 1024 * 1024
+nativeTransportMaxBytes = 64 * 1024 * 1024
+
+nativeRtsArgs :: [String]
+nativeRtsArgs = ["+RTS", "-M384m", "-N1", "-RTS"]
+
+nativePrepare :: FilePath -> PolicyBind -> PruneRequest -> IO (Either String NativeCtx)
+nativePrepare helper bind req = case bind of
+  Nothing -> pure (Left "native prune requires a staged policy binding")
+  Just (Left why) -> pure (Left ("native prune environment unavailable: " ++ why))
+  Just (Right (toolReads, pathVar)) -> case usage req of
+    Left why -> pure (Left why)
+    Right () -> do
+      helperResult <- resolveExecTarget helper
+      javaResult <- resolveExecTarget (ptJava (prTools req))
+      supResult <- resolveExecTarget (prSupervisor req)
+      case (helperResult, javaResult, supResult) of
+        (Left why, _, _) -> pure (Left why)
+        (_, Left why, _) -> pure (Left why)
+        (_, _, Left why) -> pure (Left why)
+        (Right planner, Right java, Right supervisor)
+          | planner `notElem` toolReads -> pure (Left "native planner missing exact caller read binding")
+          | otherwise -> do
+              assembled <- canonicalizePath (prAssembledJar req)
+              stage <- canonicalizePath (prStageDir req)
+              src <- getSymbolicLinkStatus assembled
+              dir <- getSymbolicLinkStatus stage
+              if not (isRegularFile src) || not (isDirectory dir)
+                then pure (Left "source must be a regular JAR and stage an owned directory")
+                else if fileSize src > fromIntegral nativeSourceMaxBytes
+                  then pure (Left "source exceeds 128MiB native-prune bound")
+                  else do
+                    let staged = stage </> "pruned.jar"
+                        exported = stage </> "native-prune.export.json"
+                        plan = stage </> "native-prune.plan.json"
+                    fresh <- mapM absent [staged, exported, plan]
+                    case [why | Left why <- fresh] of
+                      why : _ -> pure (Left why)
+                      [] -> pure (Right (NativeCtx planner
+                        (req { prTools = (prTools req) { ptJava = java }
+                             , prSupervisor = supervisor, prAssembledJar = assembled
+                             , prStageDir = stage })
+                        assembled staged exported plan toolReads pathVar))
+
+nativeInputs :: NativeCtx -> StageInputs
+nativeInputs ctx =
+  let base = pruneStageInputs (ncReq ctx) (ncToolReads ctx) (ncPathVar ctx)
+  in base { readablePaths = nub (ncHelper ctx : readablePaths base)
+          , allowedExecs = nub (ncHelper ctx : allowedExecs base) }
+
+nativeRefuse :: IORef NativePruneEvidence -> String -> IO (Either PruneFailure a)
+nativeRefuse receipt why = do
+  ev <- readIORef receipt
+  pure (Left (PruneNative ev why))
+
+nativeProtect :: IORef NativePruneEvidence -> IO (Either PruneFailure a) -> IO (Either PruneFailure a)
+nativeProtect receipt action = do
+  result <- sync action
+  case result of
+    Left why -> nativeRefuse receipt why
+    Right inner -> pure inner
+
+andThen :: IO (Either PruneFailure a) -> (a -> IO (Either PruneFailure b)) -> IO (Either PruneFailure b)
+andThen action next = do
+  result <- action
+  case result of
+    Left why -> pure (Left why)
+    Right value -> next value
+
+-- Every child reserves the SAME existing capture tail (10s cancel/reap,
+-- 5s drain join, two 1s collection backstops) plus 1s final margin. Neither
+-- work nor hard deadline is restarted after a stage or a refusal.
+nativeClip :: Double -> PruneRequest -> Double -> Either String (Double, Double)
+nativeClip start req now = do
+  let work = prTimeoutSecs req - (now - start) - 18
+      hard = prAdapterSecs req - (now - start) - 18
+  unless (work > 0 && hard >= minAdapterSecs && hard > work)
+    (Left "native prune operation has no remaining window above reserves/floors")
+  pure (work, hard)
+
+keptBytes :: Either CaptureFailure DrainOutcome -> Int
+keptBytes (Left failure) = length (doKept (cfPartial failure))
+keptBytes (Right bytes) = length (doKept bytes)
+
+nativeLaunch :: Double -> NativeCtx -> (StageInputs, FilePath)
+  -> IORef NativePruneEvidence -> NativePrunePhase -> [String]
+  -> IO (Either PruneFailure NativePruneStep)
+nativeLaunch start ctx (inputs, profile) receipt phase argv = nativeProtect receipt $ do
+  ev <- readIORef receipt
+  now <- getMonotonicTime
+  let req = ncReq ctx
+      originalCaps = prCaps req
+      captures = [captured | step <- npeSteps ev, Just captured <- [npsOutcome step]]
+      leftOut = capStdout originalCaps - sum (map (keptBytes . coStdout) captures)
+      leftErr = capStderr originalCaps - sum (map (keptBytes . coStderr) captures)
+  case nativeClip start req now of
+    Left why -> nativeRefuse receipt why
+    Right (work, hard)
+      | leftOut <= 0 || leftErr <= 0 -> nativeRefuse receipt "native prune aggregate capture allowance exhausted"
+      | otherwise -> do
+          let attempted = NativePruneStep phase argv Nothing Nothing
+              save step = modifyIORef' receipt (\v -> v { npeSteps = npeSteps ev ++ [step] })
+          save attempted
+          case wrapRequestArgv inputs profile argv of
+            Left why -> nativeRefuse receipt why
+            Right [] -> nativeRefuse receipt "native prune policy produced empty argv"
+            Right (exe : args) -> do
+              let launched = attempted { npsActualArgv = Just (exe : args) }
+                  request = (invocation req [])
+                    { srTool = exe, srToolArgs = args, srTimeoutSecs = work, srAdapterSecs = hard }
+                  caps = originalCaps { capStdout = leftOut, capStderr = leftErr }
+              -- Retain actual argv even if launch fails synchronously.
+              save launched
+              captured <- runCapturedIn (prStageDir req) request caps
+              let finished = launched { npsOutcome = Just captured }
+              save finished
+              case complete captured of
+                Left why -> nativeRefuse receipt why
+                Right _ -> pure (Right finished)
+
+-- O_EXCL producers and an exclusively owned directory are prerequisites.
+-- Before any hash/read/validation, lstat the fixed leaf, bound its size and
+-- reject symlinks/hardlinks to any other stage/input/tool artifact.
+nativeFile :: NativeCtx -> FilePath -> Integer -> IO (Either String ())
+nativeFile ctx path cap = do
+  out <- getSymbolicLinkStatus path
+  if not (isRegularFile out) || fileSize out > fromIntegral cap
+    then pure (Left "native prune output is nonregular or exceeds its byte bound")
+    else do
+      let req = ncReq ctx
+          others = filter (/= path) (nub
+            ([ncAssembled ctx, ncHelper ctx, ncExport ctx, ncPlan ctx, ncStaged ctx]
+              ++ ptClasspath (prTools req)))
+      aliases <- mapM (aliasesOutput out) others
+      pure $ if or aliases then Left "native prune output aliases another artifact" else Right ()
+  where
+    aliasesOutput out other = do
+      status <- try (getFileStatus other)
+      case status of
+        Left err | isDoesNotExistError err -> pure False
+                 | otherwise -> throwIO (err :: IOException)
+        Right seen -> pure (deviceID out == deviceID seen && fileID out == fileID seen)
+
+nativeDigest :: NativeCtx -> IORef NativePruneEvidence -> FilePath
+  -> ((FilePath, String) -> NativePruneEvidence -> NativePruneEvidence)
+  -> IO (Either PruneFailure String)
+nativeDigest ctx receipt path retain = nativeProtect receipt $ do
+  result <- prDigest (ncReq ctx) path >>= forceDecision
+  case result of
+    Left why -> nativeRefuse receipt why
+    Right sha | not (sha256 sha) -> nativeRefuse receipt "native prune provider returned an invalid SHA256"
+              | otherwise -> do
+                  modifyIORef' receipt (retain (path, sha))
+                  pure (Right sha)
+
+nativeCheckFile :: NativeCtx -> IORef NativePruneEvidence -> FilePath -> Integer
+  -> IO (Either PruneFailure ())
+nativeCheckFile ctx receipt path cap = nativeProtect receipt $ do
+  checked <- nativeFile ctx path cap
+  case checked of
+    Left why -> nativeRefuse receipt why
+    Right () -> pure (Right ())
+
+nativeEmptyStage :: Double -> NativeCtx -> (StageInputs, FilePath)
+  -> IORef NativePruneEvidence -> NativePrunePhase -> [String]
+  -> IO (Either PruneFailure NativePruneStep)
+nativeEmptyStage start ctx pair receipt phase argv =
+  nativeLaunch start ctx pair receipt phase argv `andThen` \step -> do
+    let empty = case npsOutcome step of
+          Just captured -> keptBytes (coStdout captured) == 0 && keptBytes (coStderr captured) == 0
+          Nothing -> False
+    if empty then pure (Right step)
+      else nativeRefuse receipt "native prune transform emitted unexpected stdout/stderr"
+
+nativeValidateStage :: Double -> NativeCtx -> (StageInputs, FilePath)
+  -> IORef NativePruneEvidence -> NativePrunePhase -> FilePath
+  -> IO (Either PruneFailure (String, NativePruneStep))
+nativeValidateStage start ctx pair receipt phase target =
+  nativeLaunch start ctx pair receipt phase argv `andThen` \step -> nativeProtect receipt $ do
+    case npsOutcome step of
+      Nothing -> nativeRefuse receipt "native prune validator capture missing"
+      Just captured -> do
+        parsed <- forceDecision (complete captured >>= attestation target)
+        case parsed of
+          Left why -> nativeRefuse receipt why
+          Right sha -> pure (Right (sha, step))
+  where
+    req = ncReq ctx
+    argv = ptJava (prTools req) : javaArgs req ++ ["ghcjvm.rts.PrePruneValidate", "--jar", target]
+
+nativeFresh :: IORef NativePruneEvidence -> FilePath -> IO (Either PruneFailure ())
+nativeFresh receipt path = nativeProtect receipt $ do
+  result <- absent path
+  case result of
+    Left why -> nativeRefuse receipt why
+    Right () -> pure (Right ())
+
+nativeStages :: Double -> NativeCtx -> (StageInputs, FilePath)
+  -> IORef NativePruneEvidence -> IO (Either PruneFailure PrunedStage)
+nativeStages start ctx pair receipt =
+  nativeDigest ctx receipt (ncHelper ctx) (\item ev -> ev { npePlanner = Just item }) `andThen` \_ ->
+  nativeValidateStage start ctx pair receipt NativeOriginalValidation (ncAssembled ctx) `andThen` \(originalSha, validated) ->
+  nativeFresh receipt (ncExport ctx) `andThen` \() ->
+  nativeEmptyStage start ctx pair receipt NativeExport
+    (java ["ghcjvm.compiler.prune.MetadataArchive", "export", "--program", ncAssembled ctx,
+           "--validated-sha256", originalSha, "--out", ncExport ctx]) `andThen` \_ ->
+  nativeCheckFile ctx receipt (ncExport ctx) nativeTransportMaxBytes `andThen` \() ->
+  nativeDigest ctx receipt (ncExport ctx) (\item ev -> ev { npeExport = Just item }) `andThen` \_ ->
+  nativeFresh receipt (ncPlan ctx) `andThen` \() ->
+  nativeEmptyStage start ctx pair receipt NativePlanning
+    (ncHelper ctx : ["--export", ncExport ctx, "--out", ncPlan ctx] ++ nativeRtsArgs) `andThen` \_ ->
+  nativeCheckFile ctx receipt (ncPlan ctx) nativeTransportMaxBytes `andThen` \() ->
+  nativeDigest ctx receipt (ncPlan ctx) (\item ev -> ev { npePlan = Just item }) `andThen` \_ ->
+  nativeFresh receipt (ncStaged ctx) `andThen` \() ->
+  nativeEmptyStage start ctx pair receipt NativeApply
+    (java ["ghcjvm.compiler.prune.MetadataArchive", "apply", "--program", ncAssembled ctx,
+           "--validated-sha256", originalSha, "--plan", ncPlan ctx, "--out", ncStaged ctx]) `andThen` \applied ->
+  nativeCheckFile ctx receipt (ncStaged ctx) nativeSourceMaxBytes `andThen` \() ->
+  nativeValidateStage start ctx pair receipt NativeStagedValidation (ncStaged ctx) `andThen` \(stagedSha, _) ->
+  nativeDigest ctx receipt (ncStaged ctx) (\_ ev -> ev) `andThen` \finalSha ->
+  if finalSha /= stagedSha
+    then nativeRefuse receipt "final provider digest differs from staged-validation SHA"
+    else do
+      now <- getMonotonicTime
+      ev <- readIORef receipt
+      if now - start > prTimeoutSecs req || now - start > prAdapterSecs req - 1
+        then nativeRefuse receipt "native prune final receipt exceeded operation window"
+        else case (npsOutcome validated, npsOutcome applied) of
+          (Just validatedCapture, Just appliedCapture) -> pure (Right
+            (PrunedStage (ncStaged ctx) originalSha finalSha
+              (npsArgv validated) (npsArgv applied)
+              (npsActualArgv validated) (npsActualArgv applied)
+              validatedCapture appliedCapture (Just ev)))
+          _ -> nativeRefuse receipt "native prune completed without required captures"
+  where
+    req = ncReq ctx
+    java args = ptJava (prTools req) : javaArgs req ++ args
 
 -- No synthetic success for a missing output, symlink, or hard-link to the
 -- original. The fixed owned-stage leaf is never a final publication path.
