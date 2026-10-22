@@ -252,7 +252,7 @@ import System.Directory
   , removeFile
   )
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
-import System.IO (hClose, hGetBuf, withBinaryFile)
+import System.IO (IOMode (ReadMode), hClose, hGetBuf, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, setFileMode)
 import System.Posix.User (getEffectiveUserID)
