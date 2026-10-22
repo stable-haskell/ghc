@@ -495,8 +495,9 @@ nativeFile ctx path cap = do
     else do
       let req = ncReq ctx
           others = filter (/= path) (nub
-            ([ncAssembled ctx, ncHelper ctx, ncExport ctx, ncPlan ctx, ncStaged ctx]
-              ++ ptClasspath (prTools req)))
+            ([ncAssembled ctx, ncHelper ctx, ncExport ctx, ncPlan ctx, ncStaged ctx,
+              ptJava (prTools req), prSupervisor req]
+              ++ ptClasspath (prTools req) ++ ncToolReads ctx))
       aliases <- mapM (aliasesOutput out) others
       pure $ if or aliases then Left "native prune output aliases another artifact" else Right ()
   where

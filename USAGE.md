@@ -1354,3 +1354,7 @@ original validation, metadata export, the native planner, archive application,
 and staged validation under one bounded operation. This is source development;
 its focused checks and real-tool qualification remain unrun. It does not enable
 a new installed/default pruning route or retire the reference implementation.
+Build the maintained component check with
+`nix develop -c make native-prune-stage-native-check-build`; its execution
+requires the explicitly bound supervisor/runtime inputs and owned work root
+documented in `native-hs/prune-stage/NativePruneStageCheck.hs`.
