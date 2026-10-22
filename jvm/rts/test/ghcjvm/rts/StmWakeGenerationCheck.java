@@ -92,19 +92,27 @@ public final class StmWakeGenerationCheck {
     throw new AssertionError("schedule unavailable: no matching monitor contention or owner completion");
   }
 
-  private static void joinOwned(Thread thread) {
-    try {
-      thread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
-      if (thread.isAlive()) {
+  /** Retry interrupted joins against one shared deadline; restore only after both. */
+  private static void joinOwned(Thread thread, long deadline, boolean[] interrupted) {
+    while (thread.isAlive()) {
+      long remaining = deadline - System.nanoTime();
+      if (remaining <= 0) {
         thread.interrupt();
-        thread.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+        throw new AssertionError("owned thread did not exit: " + thread.getName());
       }
-      require(!thread.isAlive(), "owned thread did not exit: " + thread.getName());
-    } catch (InterruptedException problem) {
-      thread.interrupt();
-      Thread.currentThread().interrupt();
-      throw new AssertionError("interrupted joining " + thread.getName(), problem);
+      // Reserve the final half of the fixed cleanup window for interrupt/reap.
+      if (remaining <= TimeUnit.SECONDS.toNanos(WAIT_SECONDS)) thread.interrupt();
+      try {
+        long slice = Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100));
+        thread.join(slice / 1_000_000, (int) (slice % 1_000_000));
+      } catch (InterruptedException problem) {
+        interrupted[0] = true;
+        thread.interrupt();
+        // InterruptedException cleared the caller flag. Keep joining within
+        // the original deadline instead of immediately abandoning cleanup.
+      }
     }
+    require(!thread.isAlive(), "owned thread did not exit: " + thread.getName());
   }
 
   private static void generationSurvives() throws Exception {
@@ -173,11 +181,24 @@ public final class StmWakeGenerationCheck {
       failure = problem;
     } finally {
       release.countDown();
-      try { joinOwned(collector); } catch (Throwable problem) {
-        if (failure == null) failure = problem; else failure.addSuppressed(problem);
-      }
-      try { joinOwned(owner); } catch (Throwable problem) {
-        if (failure == null) failure = problem; else failure.addSuppressed(problem);
+      boolean[] interrupted = {Thread.interrupted()};
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2 * WAIT_SECONDS);
+      try {
+        if (interrupted[0]) {
+          collector.interrupt();
+          owner.interrupt();
+        }
+        try { joinOwned(collector, deadline, interrupted); } catch (Throwable problem) {
+          if (failure == null) failure = problem; else failure.addSuppressed(problem);
+        }
+        try { joinOwned(owner, deadline, interrupted); } catch (Throwable problem) {
+          if (failure == null) failure = problem; else failure.addSuppressed(problem);
+        }
+      } finally {
+        if (interrupted[0]) {
+          if (failure == null) failure = new AssertionError("interrupted during owned-thread cleanup");
+          Thread.currentThread().interrupt();
+        }
       }
     }
     if (failure != null) throw new AssertionError("claim schedule failed", failure);
