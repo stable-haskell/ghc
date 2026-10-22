@@ -13,8 +13,8 @@ SKIPS LOUDLY when the admitted-controller env is absent, and a skip
 is NOT acceptance):
 
   01  fresh hello outside checkout -> native-installed compile -> ONLY
-      the built program copied elsewhere -> clean-env run: exact
-      `Hello JVM!\\n`, empty stderr, rc 0.
+      the built program copied elsewhere -> two clean-env runs of that
+      same copied jar: exact `Hello JVM!\\n`, empty stderr, rc 0 each.
   02  changed-greeting rerun: the NEW program is RUN and the changed
       RUN OUTPUT bytes are asserted (not just "artifact bytes differ").
   03  program args: generated args program run with argv, exact output.
@@ -330,8 +330,8 @@ class NativeInstalledCliBasics(unittest.TestCase):
 
     def test_01_fresh_hello_outside_checkout(self) -> None:
         """Fresh Main.hs outside checkout -> native-installed compile -> ONLY
-        the program copied elsewhere -> clean-env run: exact 11B stdout,
-        empty stderr, rc 0."""
+        the program copied elsewhere -> two clean-env runs of that same jar,
+        each with exact 11B stdout, empty stderr, rc 0 and clean owned dirs."""
         pro = _prologue(self, "hello")
         logdir = pro.logdir
         work = demo.fresh_work(self, "native-cli-hello-")
@@ -342,7 +342,8 @@ class NativeInstalledCliBasics(unittest.TestCase):
         copied = elsewhere / "Main.jar"
         commands = {
             "compile": [str(pro.cli), "Main.hs"],
-            "run": [str(pro.java), "-jar", str(copied)],
+            "run-1": [str(pro.java), "-jar", str(copied)],
+            "run-2": [str(pro.java), "-jar", str(copied)],
         }
         bindings = _record_inputs(self, logdir, files=_stable_files(pro),
                                   commands=commands)
@@ -353,11 +354,40 @@ class NativeInstalledCliBasics(unittest.TestCase):
         jar = work / "Main.jar"
         self.assertTrue(jar.is_file(), f"Main.jar missing after rc 0\nlog: {logdir}")
         _place_only_jar(self, pro, jar, copied)
-        run = _run_jar(self, pro, "run", commands["run"], elsewhere)
-        self.assertEqual(run.returncode, 0, f"run rc={run.returncode}\nlog: {logdir}")
-        self.assertEqual(run.stdout, HELLO_OUT, f"stdout={run.stdout!r}\nlog: {logdir}")
-        self.assertEqual(len(run.stdout), 11)
-        self.assertEqual(run.stderr, b"", f"stderr={run.stderr!r}\nlog: {logdir}")
+        for label in ("run-1", "run-2"):
+            tmp_before = demo.snapshot_tree(pro.tmp)
+            home_before = demo.snapshot_tree(pro.home)
+            run = _run_jar(self, pro, label, commands[label], elsewhere)
+            # run_child returns only after its owned process group is reaped;
+            # each invocation also gets its own command/stdout/stderr/profile
+            # files through the label passed to the existing runner.
+            self.assertEqual(run.returncode, 0,
+                             f"{label} rc={run.returncode}\nlog: {logdir}")
+            self.assertEqual(run.stdout, HELLO_OUT,
+                             f"{label} stdout={run.stdout!r}\nlog: {logdir}")
+            self.assertEqual(len(run.stdout), 11)
+            self.assertEqual(run.stderr, b"",
+                             f"{label} stderr={run.stderr!r}\nlog: {logdir}")
+            new_tmp = demo.without_jvm_admin(
+                demo.snapshot_tree(pro.tmp) - tmp_before)
+            new_home = sorted(demo.snapshot_tree(pro.home) - home_before)
+            (logdir / f"{label}.owned-new.txt").write_text(
+                f"tmp: {new_tmp}\nhome: {new_home}\n", encoding="utf-8")
+            self.assertEqual(new_tmp, [],
+                             f"{label} left owned-TMPDIR entries: {new_tmp}\n"
+                             f"log: {logdir}")
+            self.assertEqual(new_home, [],
+                             f"{label} left owned-HOME entries: {new_home}\n"
+                             f"log: {logdir}")
+            native_assets = sorted(
+                p for p in demo.snapshot_tree(pro.tmp)
+                if Path(p).name.startswith(demo.NATIVE_DIR_STEM))
+            self.assertEqual(native_assets, [],
+                             f"{label} left extracted native assets: "
+                             f"{native_assets}\nlog: {logdir}")
+            self.assertEqual(list(elsewhere.iterdir()), [copied],
+                             f"{label} changed the copy-only run directory\n"
+                             f"log: {logdir}")
         _assert_file_bindings(self, bindings)
 
     def test_02_changed_greeting_rerun_output(self) -> None:
