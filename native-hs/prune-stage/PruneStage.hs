@@ -355,7 +355,12 @@ runPruneStageWithNativePlanner helper bind req = do
             Right inner -> pure inner
         case outcome of
           Left why -> nativeRefuse receipt why
-          Right inner -> pure inner
+          Right (Left failure) -> pure (Left failure)
+          Right (Right success) -> do
+            now <- getMonotonicTime
+            if now - start > prTimeoutSecs req || now - start > prAdapterSecs req - 1
+              then nativeRefuse receipt "native prune policy cleanup exceeded operation window"
+              else pure (Right success)
 
 data NativeCtx = NativeCtx
   { ncHelper :: !FilePath, ncReq :: !PruneRequest
