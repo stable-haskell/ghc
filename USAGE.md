@@ -1312,3 +1312,11 @@ remains open. The controller closes stdin only after exit. This tests
 data-triggered wakeup before EOF; it does not assert byte consumption.
 The original protected wakeup test and Haskell source remain unchanged.
 Fresh native/compiler/JAR qualification of this stronger assertion is pending.
+
+
+The native signed Int# quotient/remainder slice has focused build leaves
+native-int-quot-rem-check-build and native-int-quot-rem-route-check-build.
+They exercise the existing v1.13 plan vocabulary and typed route. The maintained
+tests/e2e/test_native_int_quot_rem_pipeline.py uses the existing admitted
+native/JAR driver; a skip is unrun evidence. Fresh source capture and an actual
+selected-worker receipt remain separate from functional output agreement.

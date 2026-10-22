@@ -458,6 +458,7 @@ import DoubleDivLiteral (projectDoubleDivLiteralPlan)
 import FloatSubLiteral (projectFloatSubLiteralPlan)
 import DoubleSubLiteral (projectDoubleSubLiteralPlan)
 import WordQuotRem (projectWordQuotRemPlan)
+import IntQuotRem (projectIntQuotRemPlan)
 
 -- | Route one worker document to exactly one lane's plan. Pure: every
 -- refusal is a value, so malformed input can never escape as a
@@ -1050,6 +1051,7 @@ classifyWorkerDoc want method docHash srcHash ast doc =
       , projectDoubleSqrtPlan want method docHash srcHash ast
       , projectFpCompareCasePlan want method docHash srcHash ast
       , projectWordQuotRemPlan want method docHash srcHash ast
+      , projectIntQuotRemPlan want method docHash srcHash ast
       ]
   -- NOTE: the scrutinee above replaces the original two-projector tuple
   -- match. Arm-for-arm equivalence on the old inputs: two typed admissions
