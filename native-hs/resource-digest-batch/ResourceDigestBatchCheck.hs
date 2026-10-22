@@ -151,6 +151,31 @@ main = do
   check "stderr drain-bound hit refuses" (isLeft (acceptCapturedOutput ["a"] stderrBound))
   check "capture failure refuses" (isLeft (acceptCapturedOutput ["a"] hitBound))
 
+  -- Requiring a policy must be decided before touching tools or inputs.
+  -- Bottom-valued arguments make an accidental legacy fallback observable.
+  unbound <- policyShaProvider Nothing
+    (error "unbound supervisor evaluated") (error "unbound digest tool evaluated")
+    (error "unbound timeout evaluated") (error "unbound CPU limit evaluated")
+    (error "unbound input evaluated")
+  check "single-file provider refuses an absent policy before tool access"
+    (unbound == Left "digest stage policy binding required")
+  unavailable <- policyShaProvider (Just (Left "missing recorded runtime roots"))
+    (error "unavailable supervisor evaluated") (error "unavailable digest tool evaluated")
+    (error "unavailable timeout evaluated") (error "unavailable CPU limit evaluated")
+    (error "unavailable input evaluated")
+  check "single-file provider preserves unavailable-policy refusal without fallback"
+    (unavailable == Left "digest stage environment unavailable: missing recorded runtime roots")
+  badPath <- policyShaProvider (Just (Right ([], "")))
+    (error "invalid-path supervisor evaluated") (error "invalid-path digest tool evaluated")
+    1 1 "nul\0path"
+  check "bound single-file provider retains pre-launch path validation"
+    (isLeft badPath)
+  stdinPath <- policyShaProvider (Just (Right ([], "")))
+    (error "stdin-path supervisor evaluated") (error "stdin-path digest tool evaluated")
+    1 1 "-"
+  check "bound single-file provider refuses implicit stdin before tool access"
+    (isLeft stdinPath)
+
   args <- getArgs
   case args of
     [] -> putStrLn "SKIP real supervised sha256sum seam (pass SUPERVISOR SHA256SUM)"

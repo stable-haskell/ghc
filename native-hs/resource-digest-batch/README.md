@@ -56,6 +56,20 @@ helper alone provides no speedup evidence.
 
 ## Integration seam
 
+`policyShaProvider` is the additive single-file adapter for consumers which
+require a staged child. It refuses an absent or unavailable policy before
+examining tool paths, delegates one path to `digestPaths`, and accepts exactly
+one checked result. It has no unsandboxed fallback. The existing batch API and
+legacy `shaProvider` are unchanged. Policy coverage does not by itself prove
+that Python executables, libraries or helpers are unreadable.
+
+The four added refusal controls belong to the maintained
+`native-resource-digest-batch-check-build` target. Their compilation and
+execution, a positive staged-tool run, and installed CLI adoption are **UNRUN**.
+The adapter is not selected by the ordinary installed CLI yet; the integration
+owner must wire it at the schema/source/document provider boundary and qualify
+the effective child policies.
+
 Keep `DigestProvider` and its existing schema/source uses intact. Add a
 separate batch provider and all-or-nothing resource verifier that applies the
 current `DigestUnavailable`, `MalformedResource`, and `DigestMismatch`

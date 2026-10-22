@@ -14,6 +14,7 @@ module ResourceDigestBatch
   , maxBatchPathBytes
   , maxTotalPaths
   , digestPaths
+  , policyShaProvider
   , planDigestBatches
   , batchOutputCap
   , parseSha256ZeroOutput
@@ -71,6 +72,26 @@ data EncodedPath = EncodedPath
   { encodedPathText :: !FilePath
   , encodedPathBytes :: ![Word8]
   }
+
+-- | Single-file provider for callers which require a staged digest child.
+-- Unlike 'digestPaths', this entry never accepts the legacy 'Nothing' mode.
+-- It preserves the batch implementation's path-echo, complete-capture and
+-- supervisor checks, using one path and requiring exactly one result. A
+-- policy refusal never falls back to 'DriverBinding.shaProvider'. This is an
+-- additive integration seam; selecting it in an installed CLI is separate.
+-- Policy coverage alone does not prove Python execution or read exclusion.
+policyShaProvider :: PolicyBind -> FilePath -> FilePath -> Double -> Double
+  -> FilePath -> IO (Either String String)
+policyShaProvider Nothing _ _ _ _ _ =
+  pure (Left "digest stage policy binding required")
+policyShaProvider (Just (Left why)) _ _ _ _ _ =
+  pure (Left ("digest stage environment unavailable: " ++ why))
+policyShaProvider binding@(Just (Right _)) supervisor shaExe timeoutSecs cpuSecs path = do
+  result <- digestPaths binding supervisor shaExe timeoutSecs cpuSecs [path]
+  pure $ case result of
+    Left why -> Left why
+    Right [digest] -> Right digest
+    Right _ -> Left "digest stage returned an invalid single-file result count"
 
 -- | Hash every path with bounded GNU sha256sum batches. Results preserve the
 -- input order, including repeated paths. Any failed batch refuses the whole
