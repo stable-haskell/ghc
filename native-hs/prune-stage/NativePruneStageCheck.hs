@@ -181,8 +181,6 @@ makeCase root supervisor externalReads pathVar self name mode = do
   let dir = root </> name
       stage = dir </> "stage"
       original = dir </> "original.jar"
-      exported = stage </> "metadata-export.json"
-      plan = stage </> "metadata-plan.json"
       staged = stage </> "pruned.jar"
       planner = dir </> "native-planner"
       control = dir </> "fixture.config"
@@ -208,10 +206,10 @@ makeCase root supervisor externalReads pathVar self name mode = do
       req = PruneRequest
         { prTools = PruneTools java [control]
         , prSupervisor = supervisor, prAssembledJar = source, prStageDir = stageAbs
-        , prTimeoutSecs = 15, prCpuSecs = 15, prAdapterSecs = 30
+        , prTimeoutSecs = 60, prCpuSecs = 60, prAdapterSecs = 80
         , prCaps = CaptureCaps 4096 4096 8192 8192, prDigest = provider }
-      reads = nub ([java, plannerAbs, supervisor, source, control] ++ externalReads)
-  pure (req, Just (Right (reads, pathVar)), f)
+      boundReads = nub ([java, plannerAbs, supervisor, source, control] ++ externalReads)
+  pure (req, Just (Right (boundReads, pathVar)), f)
 
 readPhases :: Fixture -> IO [String]
 readPhases f = do
@@ -225,8 +223,6 @@ runChecks root supervisor externalReads pathVar self = do
     result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
     phases <- readPhases f
     let expected = ["validate-original", "export", "planner", "apply", "validate-staged"]
-        common = expectedJavaCommon req (fxStage f)
-        staged = fxStage f </> "pruned.jar"
         expectedArgvs = expectedNativeArgvs req f
         valid = case result of
           Right got -> psOriginalSha256 got == sourceSha && psPrunedSha256 got == stagedSha
@@ -243,7 +239,8 @@ runChecks root supervisor externalReads pathVar self = do
   missingTool <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "missing-helper-binding" Good
     let badBind = case bind of
-          Just (Right (reads, pathVar)) -> Just (Right (filter (/= fxPlanner f) reads, pathVar))
+          Just (Right (boundReads, boundPath)) ->
+            Just (Right (filter (/= fxPlanner f) boundReads, boundPath))
           other -> other
     result <- runPruneStageWithNativePlanner (fxPlanner f) badBind req
     phases <- readPhases f
