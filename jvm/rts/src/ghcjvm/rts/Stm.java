@@ -104,16 +104,27 @@ public final class Stm {
   /**
    * If this fiber was woken from STM retry, re-run the retained body once.
    * Called from {@link Scheduler#step} before {@link Dispatcher#run}.
+   * The owner enters RUNNING here so a second retry can park again.
    */
   public static StmTxn.Outcome resumeIfPending(Fiber fiber) {
-    Supplier<StmTxn.Outcome> operation = fiber.stmResumeBody;
-    List<String> trace = fiber.stmResumeTrace;
-    if (operation == null || trace == null) {
-      return null;
+    Supplier<StmTxn.Outcome> operation;
+    List<String> trace;
+    synchronized (RtsLock.LOCK) {
+      operation = fiber.stmResumeBody;
+      trace = fiber.stmResumeTrace;
+      if (operation == null || trace == null || fiber.blockedOn != null) {
+        return null; // unarmed or still parked
+      }
+      // Scheduler invokes this arm before Dispatcher performs its ordinary
+      // owner-entry transition. TVar.link can re-park only a RUNNING fiber.
+      if (fiber.state == FiberState.READY) {
+        fiber.state = FiberState.RUNNING;
+      } else if (fiber.state != FiberState.RUNNING) {
+        return null; // never revive a terminal or still-blocked fiber
+      }
     }
-    if (fiber.blockedOn != null) {
-      return null; // still parked
-    }
+    // The operation may acquire TVar commit locks, which precede RtsLock.
+    // Retain only the paired callback/trace here; never invoke it under LOCK.
     trace.add("stm-resume");
     return operation.get();
   }
