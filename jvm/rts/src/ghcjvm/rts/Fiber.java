@@ -215,10 +215,12 @@ public final class Fiber implements Stack {
   public StmTxn currentTxn;
 
   /**
-   * Body to re-run after an STM retry wake (H7). Cleared on commit/abort/cancel.
-   * Harness-level resume; Haskell UPDATE-frame STM is a later primop goal.
+   * Whole retained STM operation to re-run after a retry wake (H7).
+   * Helper-only resume: the supplier re-enters the originating helper
+   * ({@code atomically}, {@code atomicallyValue}, or {@code orElse}) with its
+   * original arguments. Cleared on terminal outcomes and on cancel.
    */
-  public java.util.function.Consumer<StmTxn> stmResumeBody;
+  public java.util.function.Supplier<StmTxn.Outcome> stmResumeBody;
 
   /** Trace list paired with {@link #stmResumeBody}. */
   public java.util.List<String> stmResumeTrace;

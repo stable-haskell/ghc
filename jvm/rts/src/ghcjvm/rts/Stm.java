@@ -4,6 +4,7 @@ package ghcjvm.rts;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * STM entry points (Goal 0010). Deterministic one-capability mode first;
@@ -90,7 +91,7 @@ public final class Stm {
         continue;
       }
       if (out == StmTxn.Outcome.RETRY) {
-        fiber.stmResumeBody = body;
+        fiber.stmResumeBody = () -> atomically(fiber, trace, body);
         fiber.stmResumeTrace = trace;
         trace.add("stm-resume-armed");
       } else {
@@ -105,16 +106,16 @@ public final class Stm {
    * Called from {@link Scheduler#step} before {@link Dispatcher#run}.
    */
   public static StmTxn.Outcome resumeIfPending(Fiber fiber) {
-    Consumer<StmTxn> body = fiber.stmResumeBody;
+    Supplier<StmTxn.Outcome> operation = fiber.stmResumeBody;
     List<String> trace = fiber.stmResumeTrace;
-    if (body == null || trace == null) {
+    if (operation == null || trace == null) {
       return null;
     }
     if (fiber.blockedOn != null) {
       return null; // still parked
     }
     trace.add("stm-resume");
-    return atomically(fiber, trace, body);
+    return operation.get();
   }
 
   static void clearResume(Fiber fiber) {
@@ -137,9 +138,11 @@ public final class Stm {
           continue;
         }
         if (out == StmTxn.Outcome.RETRY) {
-          fiber.stmResumeBody = t -> body.apply(t);
+          fiber.stmResumeBody = () -> atomicallyValue(fiber, trace, body).outcome;
           fiber.stmResumeTrace = trace;
           trace.add("stm-resume-armed");
+        } else {
+          clearResume(fiber);
         }
         return new Result<>(out, null);
       }
@@ -148,7 +151,7 @@ public final class Stm {
         continue;
       }
       if (out == StmTxn.Outcome.RETRY) {
-        fiber.stmResumeBody = t -> body.apply(t);
+        fiber.stmResumeBody = () -> atomicallyValue(fiber, trace, body).outcome;
         fiber.stmResumeTrace = trace;
         trace.add("stm-resume-armed");
       } else {
@@ -192,12 +195,11 @@ public final class Stm {
     outer.requestRetry();
     StmTxn.Outcome out = outer.finish(fiber, true);
     if (out == StmTxn.Outcome.RETRY) {
-      fiber.stmResumeBody =
-          t -> {
-            orElse(fiber, trace, left, right);
-          };
+      fiber.stmResumeBody = () -> orElse(fiber, trace, left, right);
       fiber.stmResumeTrace = trace;
       trace.add("stm-resume-armed");
+    } else {
+      clearResume(fiber);
     }
     return out;
   }
