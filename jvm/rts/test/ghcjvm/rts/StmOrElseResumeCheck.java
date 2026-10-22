@@ -33,6 +33,7 @@ public final class StmOrElseResumeCheck {
 
   private static void checkParked(
       String label, Fiber fiber, TVar expected, List<String> trace) {
+    check(label + " is blocked", fiber.state == FiberState.BLOCKED);
     check(label + " parks on expected TVar", fiber.blockedOn == expected);
     check(label + " retains watches", fiber.stmWatchTokens != null && !fiber.stmWatchTokens.isEmpty());
     check(label + " retains operation", fiber.stmResumeBody != null);
@@ -40,6 +41,7 @@ public final class StmOrElseResumeCheck {
   }
 
   private static void checkWoke(String label, Fiber fiber, List<String> trace) {
+    check(label + " is ready", fiber.state == FiberState.READY);
     check(label + " clears owner park", fiber.blockedOn == null);
     check(label + " clears watches", fiber.stmWatchTokens == null || fiber.stmWatchTokens.isEmpty());
     check(label + " keeps operation for resume", fiber.stmResumeBody != null);
