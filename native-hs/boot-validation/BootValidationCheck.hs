@@ -41,6 +41,10 @@ isSemantic :: Either BootFailure () -> Bool
 isSemantic (Left (BootSemantic _ _ _)) = True
 isSemantic _ = False
 
+isSuccess :: Either BootFailure () -> Bool
+isSuccess (Right ()) = True
+isSuccess _ = False
+
 isInput :: Either BootFailure () -> Bool
 isInput (Left (BootInput _)) = True
 isInput _ = False
@@ -52,6 +56,13 @@ semanticStage _ = "no-semantic-failure"
 failurePath :: Either BootFailure () -> FilePath
 failurePath (Left (BootSemantic path _ _)) = path
 failurePath _ = "no-semantic-failure"
+
+sameBootOutcome :: Either BootFailure () -> Either BootFailure () -> Bool
+sameBootOutcome (Right ()) (Right ()) = True
+sameBootOutcome (Left (BootSemantic pathA stageA reasonA))
+                (Left (BootSemantic pathB stageB reasonB)) =
+  pathA == pathB && stageA == stageB && reasonA == reasonB
+sameBootOutcome _ _ = False
 
 isCanonicalUncovered :: Either BootFailure () -> Bool
 isCanonicalUncovered (Left (BootSemantic _ "canonical" reason)) =
@@ -117,7 +128,7 @@ runControls = withOwnedScratch $ \scratch -> do
   oversizeSchema <- loadSchema 3 big
   malformedSchema <- loadSchema 1048576 (scratch </> "malformed.json")
   results <- sequence
-    [ check "empty index succeeds" (validateBootTexts schema [] == Right ())
+    [ check "empty index succeeds" (isSuccess (validateBootTexts schema []))
     , check "missing document is an input refusal" (isInput missingCase)
     , check "oversize document is an input refusal" (isInput bigCase)
     , check "non-UTF8 document is an input refusal" (isInput rawCase)
@@ -135,8 +146,13 @@ runControls = withOwnedScratch $ \scratch -> do
         (failurePath (validateBootTexts schema [("a", "nul"), ("b", "null")]) == "a"
           && failurePath (validateBootTexts schema [("b", "null"), ("a", "nul")]) == "b")
     , check "same input gives the same failure"
-        (validateBootTexts schema [("a", "nul"), ("b", "null")]
-          == validateBootTexts schema [("a", "nul"), ("b", "null")])
+        (sameBootOutcome
+          (validateBootTexts schema [("a", "nul"), ("b", "null")])
+          (validateBootTexts schema [("a", "nul"), ("b", "null")]))
+    , check "document cap accepts both supported endpoints"
+        (parseCap "1" == Just 1 && parseCap "16777216" == Just 16777216)
+    , check "document cap rejects values outside its supported range"
+        (parseCap "0" == Nothing && parseCap "16777217" == Nothing)
     , check "missing schema is a bounded-input refusal" (isSchemaInputFailure missingSchema)
     , check "oversize schema is a bounded-input refusal" (isSchemaInputFailure oversizeSchema)
     , check "malformed schema fails at parse" (isSchemaParseFailure malformedSchema)
