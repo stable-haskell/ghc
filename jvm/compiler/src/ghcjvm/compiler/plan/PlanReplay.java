@@ -59,6 +59,9 @@ public final class PlanReplay {
   /** Fixed Goal29 descriptor for {@code Long.reverse(J)J}. */
   private static final MethodTypeDesc J_J =
       MethodTypeDesc.of(CD_long, CD_long);
+  /** Fixed Goal29 descriptor for {@code Long.divideUnsigned(JJ)J} and {@code Long.remainderUnsigned(JJ)J}. */
+  private static final MethodTypeDesc JJ_J =
+      MethodTypeDesc.of(CD_long, CD_long, CD_long);
 
   /**
    * Verifies {@code plan} and replays it into {@code cb} in array order.
@@ -246,6 +249,8 @@ public final class PlanReplay {
           case "d2f" -> cb.d2f();
           case "dsqrt" -> cb.invokestatic(CD_MATH, "sqrt", D_D);
           case "lreverse" -> cb.invokestatic(CD_LONG, "reverse", J_J);
+          case "ludiv" -> cb.invokestatic(CD_LONG, "divideUnsigned", JJ_J);
+          case "lurem" -> cb.invokestatic(CD_LONG, "remainderUnsigned", JJ_J);
           case "i2l" -> cb.i2l();
           case "fcmpg" -> cb.fcmpg();
           case "fcmpl" -> cb.fcmpl();

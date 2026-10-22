@@ -39,6 +39,7 @@ module PlanModel
   , planGateV110
   , planGateV111
   , planGateV112
+  , planGateV113
   , limitMaxSlots
   , limitMaxInstructions
   , limitMaxLabels
@@ -114,6 +115,8 @@ data Op
   | OLShr
   | OLUShr
   | OLReverse
+  | OLUDiv
+  | OLURem
   | OL2I
   | OIntBitsToFloat
   | OFloatToRawIntBits
@@ -319,6 +322,17 @@ planGateV111 = "native-plan-v1.11"
 planGateV112 :: String
 planGateV112 = "native-plan-v1.12"
 
+-- | Additive v1.13 unsigned Word quot/rem seam (Goal29): the existing
+-- v1.2 WORD vocabulary plus ONLY the two fixed bare @ludiv@/@lurem@
+-- ops below, admitted ONLY under this exact gate. Every older
+-- constant and equation stays byte-identical; older readers refuse
+-- v1.13 plans, and the Java adapter replays only the checked fixed
+-- @Long.divideUnsigned@/@Long.remainderUnsigned@ calls. No FP, tail,
+-- frame, or @lreverse@ op is admitted here, and no limit, carrier,
+-- or new-ABI change.
+planGateV113 :: String
+planGateV113 = "native-plan-v1.13"
+
 -- | Limit caps: usage above any of these refuses.
 limitMaxSlots :: Int
 limitMaxSlots = 16
@@ -477,6 +491,8 @@ encodeOp OLShl = PObj [("op", PStr "lshl")]
 encodeOp OLShr = PObj [("op", PStr "lshr")]
 encodeOp OLUShr = PObj [("op", PStr "lushr")]
 encodeOp OLReverse = PObj [("op", PStr "lreverse")]
+encodeOp OLUDiv = PObj [("op", PStr "ludiv")]
+encodeOp OLURem = PObj [("op", PStr "lurem")]
 encodeOp OL2I = PObj [("op", PStr "l2i")]
 encodeOp OIntBitsToFloat = PObj [("op", PStr "int_bits_to_float")]
 encodeOp OFloatToRawIntBits = PObj [("op", PStr "float_to_raw_int_bits")]
@@ -729,6 +745,8 @@ decodeOpBody "lshl" kvs = noOperands kvs >> Right OLShl
 decodeOpBody "lshr" kvs = noOperands kvs >> Right OLShr
 decodeOpBody "lushr" kvs = noOperands kvs >> Right OLUShr
 decodeOpBody "lreverse" kvs = noOperands kvs >> Right OLReverse
+decodeOpBody "ludiv" kvs = noOperands kvs >> Right OLUDiv
+decodeOpBody "lurem" kvs = noOperands kvs >> Right OLURem
 decodeOpBody "l2i" kvs = noOperands kvs >> Right OL2I
 decodeOpBody "int_bits_to_float" kvs = noOperands kvs >> Right OIntBitsToFloat
 decodeOpBody "float_to_raw_int_bits" kvs = noOperands kvs >> Right OFloatToRawIntBits
@@ -913,6 +931,12 @@ checkGateOp gate op
   -- other vocabulary claims @lreverse@, so this guard is complete.
   | Just name <- reverseOpName op, gate /= planGateV112 =
       Left ("unknown op: " ++ name)
+  -- Unsigned quot/rem is refused on every gate except exact v1.13
+  -- the same way, before any broader family branch below can admit
+  -- it. No other vocabulary claims @ludiv@/@lurem@, so this guard is
+  -- complete.
+  | Just name <- quotRemOpName op, gate /= planGateV113 =
+      Left ("unknown op: " ++ name)
   | otherwise =
       -- v1.7 admits the full v1.6 vocabulary plus multiply, v1.8
       -- adds division, v1.9 adds conversions, and v1.10 adds sqrt;
@@ -935,10 +959,10 @@ checkGateOp gate op
             Just name | gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 -> Left ("unknown op: " ++ name)
             _ ->
               case bitOpName op of
-                Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 && gate /= planGateV112 -> Left ("unknown op: " ++ name)
+                Just name | gate /= planGateV11 && gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 && gate /= planGateV112 && gate /= planGateV113 -> Left ("unknown op: " ++ name)
                 _ ->
                   case shiftOpName op of
-                    Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 && gate /= planGateV112 -> Left ("unknown op: " ++ name)
+                    Just name | gate /= planGateV12 && gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 && gate /= planGateV112 && gate /= planGateV113 -> Left ("unknown op: " ++ name)
                     _ ->
                       case convOpName op of
                         Just name | gate /= planGateV13 && gate /= planGateV14 && gate /= planGateV15 && gate /= planGateV16 && gate /= planGateV17 && gate /= planGateV18 && gate /= planGateV19 && gate /= planGateV110 -> Left ("unknown op: " ++ name)
@@ -984,6 +1008,15 @@ sqrtOpName _ = Nothing
 reverseOpName :: Op -> Maybe String
 reverseOpName OLReverse = Just "lreverse"
 reverseOpName _ = Nothing
+
+-- | Unsigned quot/rem vocabulary: the two fixed LONG division ops,
+-- admitted ONLY under gate v1.13. Kept separate from every other
+-- family so all older branches keep refusing them, exactly like the
+-- reversal precedent.
+quotRemOpName :: Op -> Maybe String
+quotRemOpName OLUDiv = Just "ludiv"
+quotRemOpName OLURem = Just "lurem"
+quotRemOpName _ = Nothing
 
 tailOpName :: Op -> Maybe String
 tailOpName (OGetOwnInfo _) = Just "get_own_info"
@@ -1149,10 +1182,10 @@ checkTop p = do
     then Left "reserved is not exactly [receiver 0, fiber 1]"
     else Right ()
   let a = pAdmission p
-  -- v1.7, v1.8, v1.9, v1.10, v1.11, and v1.12 are admitted below;
-  -- the message text stays byte-identical because four protected
-  -- checks assert it exactly.
-  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15 && aGate a /= planGateV16 && aGate a /= planGateV17 && aGate a /= planGateV18 && aGate a /= planGateV19 && aGate a /= planGateV110 && aGate a /= planGateV111 && aGate a /= planGateV112
+  -- v1.7, v1.8, v1.9, v1.10, v1.11, v1.12, and v1.13 are admitted
+  -- below; the message text stays byte-identical because four
+  -- protected checks assert it exactly.
+  if aGate a /= planGate && aGate a /= planGateV11 && aGate a /= planGateV12 && aGate a /= planGateV13 && aGate a /= planGateV14 && aGate a /= planGateV15 && aGate a /= planGateV16 && aGate a /= planGateV17 && aGate a /= planGateV18 && aGate a /= planGateV19 && aGate a /= planGateV110 && aGate a /= planGateV111 && aGate a /= planGateV112 && aGate a /= planGateV113
     then Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, native-plan-v1.4, native-plan-v1.5, or native-plan-v1.6"
     else Right ()
   gateVocabulary (aGate a) (pCode p)
@@ -1185,10 +1218,15 @@ checkTop p = do
 -- WORD vocabulary. Reject it explicitly on every other gate the
 -- same way; decode refuses it everywhere except exact v1.12 before
 -- any early-Right vocabulary branch below can admit it.
+-- v1.13 adds the two fixed LONG unsigned quot/rem ops on top of the
+-- v1.2 WORD vocabulary. Reject them explicitly on every other gate
+-- the same way; FP, tail, frame, and @lreverse@ stay refused here
+-- through the existing guards and the v1.2 admission chain.
 gateVocabulary :: String -> [Op] -> Either String ()
 gateVocabulary gate ops
   | any isFrameOp ops && gate /= planGateV111 = Left "frame op requires gate native-plan-v1.11"
   | any isReverseOp ops && gate /= planGateV112 = Left "reverse op requires gate native-plan-v1.12"
+  | any isQuotRemOp ops && gate /= planGateV113 = Left "quot/rem op requires gate native-plan-v1.13"
   | gate == planGateV111 && any isOwnInfoOp ops = Left "tail ops require gate native-plan-v1.5"
   | gate == planGateV111 && any isSqrtOp ops = Left "sqrt op requires gate native-plan-v1.10"
   | gate == planGateV111 && any isF2dOp ops = Left "conversion op requires gate native-plan-v1.9"
@@ -1233,6 +1271,7 @@ gateVocabulary gate ops
   | gate == planGateV13 = mapM_ admitV13 ops
   | gate == planGateV12 = mapM_ admitV12 ops
   | gate == planGateV112 = mapM_ admitV112 ops
+  | gate == planGateV113 = mapM_ admitV113 ops
   | gate == planGateV11 = mapM_ admitV11 ops
   | gate == planGate = mapM_ admitV1 ops
   | otherwise = Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, or native-plan-v1.4"
@@ -1262,6 +1301,9 @@ gateVocabulary gate ops
       Just _ -> True
       Nothing -> False
     isReverseOp op = case reverseOpName op of
+      Just _ -> True
+      Nothing -> False
+    isQuotRemOp op = case quotRemOpName op of
       Just _ -> True
       Nothing -> False
     isOwnInfoOp (OGetOwnInfo _) = True
@@ -1301,6 +1343,10 @@ gateVocabulary gate ops
       | otherwise = admitV12 op
     admitV112 op
       | op == OLReverse = Right ()
+      | otherwise = admitV12 op
+    admitV113 op
+      | op == OLUDiv = Right ()
+      | op == OLURem = Right ()
       | otherwise = admitV12 op
 
 -- | Slot table: starts at 2, matching cat, disjoint intervals.
@@ -1765,6 +1811,8 @@ walk _ table code st = go (zip ([0 ..] :: [Int]) code) st
     step OLShr s = shiftOp s
     step OLUShr s = shiftOp s
     step OLReverse s = convertOp "lreverse" StkLong StkLong s
+    step OLUDiv s = arithOp s
+    step OLURem s = arithOp s
     step OL2I s =
       case fStack s of
         (StkLong : rest) -> Right (s {fStack = StkInt : rest})

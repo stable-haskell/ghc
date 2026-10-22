@@ -1102,6 +1102,28 @@ any child. Fresh capture, native observations, and the JAR
 launches are pending; the CURRENT roster records the demonstrated
 scope.
 
+The Word unsigned quot/rem slice covers direct `quotWord#` /
+`remWord#` over two `Word#` formals in either operand position
+(actual AST order preserved, including reversed and repeated
+formals; the `quotRemWord#` multi-result form refuses), emitting
+the exact 22-op v1.13 `ludiv` / `lurem` bank template replayed as
+the fixed `Long.divideUnsigned` / `Long.remainderUnsigned`
+`(JJ)J` calls under gate `native-plan-v1.13`. Its focused build
+target is `native-word-quot-rem-check-build`; its acceptance
+target is `native-word-quot-rem-pipeline-check` (the
+`test_WordQuot` / `test_WordRem` selectors), under the same
+existing controller setup, likewise compiler-profile-bound before
+any child. The pure fixture/oracle/shape controls run lease-free via
+`native-word-quot-rem-evidence-check` (the `WordQuotRemEvidenceChecks`
+class only, same existing Python file, no harness or build). The focused Java gate is `native-word-quot-rem-compiler-check`,
+which runs the prebuilt `PlanWordQuotRemCheck` class only (60s plus
+5s cleanup, Xmx256m, 4 CPUs, stdin closed; `compiler-test` itself
+only runs `CompilerAbiCheck`, so one assembled `compiler-test-build`
+elsewhere precedes focused runs). Divide-by-zero stays out of the live pool: only the
+boxed Catch control pins it. Fresh capture, native observations,
+and the JAR launches are pending; the CURRENT roster records the
+demonstrated scope.
+
 The Float subtract-literal slice covers direct `minusFloat#` with
 one `Float#` formal and one canonical 8-hex raw-bit literal in
 either operand position (ordered subtraction never commuted: the

@@ -116,6 +116,16 @@ public final class Plan {
    */
   public static final String GATE_V112 = "native-plan-v1.12";
 
+  /**
+   * Additive v1.13 wire-dialect tag (unsigned quot/rem seam Goal29):
+   * the v1.2 WORD grammar plus ONLY the two fixed {@code ludiv} /
+   * {@code lurem} ops, each popping two long stack values and pushing
+   * one long value via one fixed {@code java.lang.Long.divideUnsigned}
+   * / {@code java.lang.Long.remainderUnsigned} call. Older validated
+   * readers refuse v1.13 plans.
+   */
+  public static final String GATE_V113 = "native-plan-v1.13";
+
   /** Sole v1 field owner: {@code ghcjvm/rts/Fiber}. */
   public static final String FIBER_OWNER = "ghcjvm/rts/Fiber";
 
