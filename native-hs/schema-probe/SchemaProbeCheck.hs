@@ -9,7 +9,10 @@ module Main (main) where
 
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Control.Monad (unless)
+import Data.List (intercalate, isInfixOf)
 import Jstg.Json (JVal (..), parseJson)
+import SchemaProbeInput
+  ( DocumentMode (..), ProbeOptions (..), parseProbeArgs, parseProbeDocument )
 import SchemaValidate
   ( SchemaPhase (..), SchemaStats (..), validateSchema, validateSchemaWithStats )
 import System.Environment (getArgs)
@@ -89,6 +92,7 @@ main = do
                 ++ [(name ++ " dispatched task categories", categoryTotal stats == ssTasksDispatched stats)
                    | (name, _, _, (_, stats)) <- measured]
                 ++ traceChecks
+                ++ inputChecks
                 ++ [("bound actual positive normal/stats", validateSchema schema positive == Pass
                      && fst (validateSchemaWithStats schema positive) == Pass)]
           failures = [name | (name, ok) <- checks, not ok]
@@ -97,6 +101,58 @@ main = do
       unless (null failures) exitFailure
       putStrLn ("SchemaProbeCheck: " ++ show (length checks) ++ " checks passed")
     _ -> hPutStrLn stderr "usage: SchemaProbeCheck SCHEMA KNOWN_POSITIVE_DOC" >> exitFailure
+
+-- These cover the probe's input selector, not an alternate schema oracle.
+-- In particular boot canonical decoding must not bypass the existing schema
+-- node guard: the exact boundary passes and one extra value still refuses.
+inputChecks :: [(String, Bool)]
+inputChecks =
+  [ ("ordinary probe arguments preserve default mode", parsed [] OrdinaryDocument False False)
+  , ("ordinary timing arguments preserved", parsed ["--timings"] OrdinaryDocument True False)
+  , ("ordinary counter arguments preserved", parsed ["--stats"] OrdinaryDocument True True)
+  , ("explicit boot arguments select canonical input", parsed ["--boot"] CanonicalBootDocument False False)
+  , ("boot timing arguments select ordinary evaluator", parsed ["--boot", "--timings"] CanonicalBootDocument True False)
+  , ("boot counter arguments select measured evaluator", parsed ["--boot", "--stats"] CanonicalBootDocument True True)
+  , ("boot mode requires schema and document", inputRefuses (parseProbeArgs ["--boot"]))
+  , ("boot mode requires the documented flag order", inputRefuses
+      (parseProbeArgs ["--stats", "--boot", "schema", "document"]))
+  , ("boot mode does not ignore trailing options", inputRefuses
+      (parseProbeArgs ["--boot", "schema", "document", "--future"]))
+  , ("boot and ordinary parser agree on canonical values",
+      parseProbeDocument CanonicalBootDocument "{\"a\":[null,true,1,\"x\"]}"
+        == parseProbeDocument OrdinaryDocument "{\"a\":[null,true,1,\"x\"]}")
+  , ("ordinary diagnostic retains whitespace acceptance",
+      parseProbeDocument OrdinaryDocument " null " == Right JNull)
+  , ("boot diagnostic rejects noncanonical whitespace",
+      inputRefuses (parseProbeDocument CanonicalBootDocument " null "))
+  , ("ordinary diagnostic retains duplicate-key parse behavior",
+      parseProbeDocument OrdinaryDocument "{\"a\":null,\"a\":null}"
+        == Right (JObj [("a", JNull), ("a", JNull)]))
+  , ("boot diagnostic rejects duplicate keys",
+      inputRefuses (parseProbeDocument CanonicalBootDocument "{\"a\":null,\"a\":null}"))
+  , ("boot refusal does not echo input fragments", case
+        parseProbeDocument CanonicalBootDocument "{\"private_marker\":}" of
+      Left reason -> not ("private_marker" `isInfixOf` reason)
+      Right _ -> False)
+  , ("boot decode preserves exact schema node boundary",
+      bootVerdict (boundaryDocument 799) == Right Pass)
+  , ("boot decode preserves schema refusal one value above boundary",
+      bootVerdict (boundaryDocument 800) == Right (Uncovered "input node/depth bound exceeded"))
+  ]
+  where
+    parsed flags mode timings counters =
+      parseProbeArgs (flags ++ ["schema with spaces.json", "document with spaces.json"])
+        == Right (ProbeOptions mode timings counters "schema with spaces.json" "document with spaces.json")
+    bootVerdict raw = validateSchema (small []) <$> parseProbeDocument CanonicalBootDocument raw
+    -- Root +199*(array+1000 leaves)+(array+799 leaves) =200000 values.
+    -- Every array is well inside the independent boot width bound.
+    boundaryDocument finalLeaves = "[" ++ intercalate ","
+      (replicate 199 (arrayOf 1000) ++ [arrayOf finalLeaves]) ++ "]"
+    arrayOf count = "[" ++ intercalate "," (replicate count "null") ++ "]"
+
+inputRefuses :: Either a b -> Bool
+inputRefuses (Left _) = True
+inputRefuses (Right _) = False
 
 traceChecks :: [(String, Bool)]
 traceChecks =

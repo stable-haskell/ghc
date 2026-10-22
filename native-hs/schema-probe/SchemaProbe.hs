@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Explicit diagnostic program; normal compiler consumers keep validateSchema.
 --
--- SchemaProbe [--stats|--timings] SCHEMA DOC
+-- SchemaProbe [--boot] [--stats|--timings] SCHEMA DOC
 -- No flag: ordinary verdict only. --timings: same ordinary evaluator plus
 -- phase times. --stats: optional counters on the SAME evaluator plus times.
 -- Run plain/stats measurements in separate fresh processes; this program does
@@ -10,13 +10,16 @@
 -- Uncovered is a successful diagnostic report (exit 0), never an admission.
 -- Read/parse/usage failures exit 1. Caller binds exact schema/document bytes,
 -- toolchain and resource sandbox; owned regular inputs must remain unchanged.
+-- --boot selects the existing bounded canonical boot decoder and 16 MiB
+-- input cap; it does not change the schema evaluator or its protected bounds.
 --
 -- Existing boot dependencies: base-4.22, bytestring-0.12.2.0 (BSD-3-Clause),
 -- text-2.1.3 (BSD-2-Clause). Reuses BoundedInput and Jstg.Json read-only.
 -- Suggested strict build (owned -outputdir/-dumpdir required by caller):
 -- ghc --make -Wall -Werror -threaded -rtsopts -hide-all-packages
 --   -package base -package bytestring -package text -inative-hs/jstg-input
---   -inative-hs/jstg-reader -inative-hs/jstg-validate SchemaProbe.hs
+--   -inative-hs/jstg-reader -inative-hs/jstg-validate
+--   -inative-hs/boot-canonical-json -inative-hs/schema-probe SchemaProbe.hs
 {-# LANGUAGE BangPatterns #-}
 module Main (main) where
 
@@ -25,6 +28,9 @@ import Control.Exception (evaluate)
 import GHC.Clock (getMonotonicTimeNSec)
 import Jstg.Json (JVal (..), parseJson)
 import SchemaValidate (validateSchema, validateSchemaWithStats)
+import SchemaProbeInput
+  ( DocumentMode (..), ProbeOptions (..), documentByteCap
+  , parseProbeArgs, parseProbeDocument )
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -33,24 +39,28 @@ import Validate (Verdict (..))
 main :: IO ()
 main = do
   args <- getArgs
-  case args of
-    [schemaPath, docPath] -> probe False False schemaPath docPath
-    ["--timings", schemaPath, docPath] -> probe True False schemaPath docPath
-    ["--stats", schemaPath, docPath] -> probe True True schemaPath docPath
-    _ -> hPutStrLn stderr "usage: SchemaProbe [--stats|--timings] SCHEMA DOC" >> exitFailure
+  case parseProbeArgs args of
+    Right opts -> probe (poDocumentMode opts) (poTimings opts) (poCounters opts)
+      (poSchemaPath opts) (poDocumentPath opts)
+    Left usage -> hPutStrLn stderr usage >> exitFailure
 
-probe :: Bool -> Bool -> FilePath -> FilePath -> IO ()
-probe timings counters schemaPath docPath = do
+probe :: DocumentMode -> Bool -> Bool -> FilePath -> FilePath -> IO ()
+probe mode timings counters schemaPath docPath = do
   -- Same current caller budgets as DriverBinding (schema) and Pipeline (JSTG),
   -- not a newly invented profile limit. No stat-then-lazy-read seam.
   schemaInput <- timed timings "schema_read_utf8_force_text" forceInput
     (readInput 1048576 schemaPath)
   docInput <- timed timings "document_read_utf8_force_text" forceInput
-    (readInput (64 * 1024 * 1024) docPath)
+    (readInput (documentByteCap mode) docPath)
   schema <- timed timings "schema_parse_force_tree" forceValue
     (parseInput schemaPath schemaInput)
-  doc <- timed timings "document_parse_force_tree" forceValue
-    (parseInput docPath docInput)
+  doc <- timed timings (parseLabel mode) forceValue
+    (case parseProbeDocument mode (decodedText docInput) of
+      Left reason -> hPutStrLn stderr (docPath ++ ": parse: " ++ reason) >> exitFailure
+      Right value -> pure value)
+  case mode of
+    OrdinaryDocument -> pure ()
+    CanonicalBootDocument -> putStrLn "document_mode boot_canonical"
   if timings
     then do
       (schemaNodes, schemaDepth) <- timed True "schema_shape_walk" forceShape (pure (shape schema))
@@ -71,6 +81,10 @@ probe timings counters schemaPath docPath = do
       verdict <- timed timings "validate_schema" forceVerdict
         (pure (validateSchema schema doc))
       putStrLn ("verdict " ++ show verdict)
+
+parseLabel :: DocumentMode -> String
+parseLabel OrdinaryDocument = "document_parse_force_tree"
+parseLabel CanonicalBootDocument = "document_boot_canonical_decode_force_tree"
 
 readInput :: Integer -> FilePath -> IO BoundedInput
 readInput cap path = readBoundedInput cap path >>= require
