@@ -4404,3 +4404,17 @@ native-quot-rem-families-route-check-build: ## Build typed quotient/remainder fa
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix quot-rem-families-route-check \
 	  native-hs/plan-int64-quot-rem/QuotRemFamiliesRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/quot-rem-families-route-check"
+
+.PHONY: native-prune-stage-native-check-build
+.NOTPARALLEL: native-prune-stage-native-check-build
+native-prune-stage-native-check-build: ## Build native-planner stage ordering, evidence and refusal regressions (strict single job; run under an admitted controller with explicit supervisor/runtime bindings)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/prunestagenativecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunestagenative-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -inative-hs/prune-stage -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
+	  -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/native-pipeline \
+	  -inative-hs/boot-phase-timing \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-native-check \
+	  native-hs/prune-stage/NativePruneStageCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-native-check"

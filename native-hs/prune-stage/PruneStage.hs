@@ -397,8 +397,8 @@ nativePrepare helper bind req = case bind of
                   then pure (Left "source exceeds 128MiB native-prune bound")
                   else do
                     let staged = stage </> "pruned.jar"
-                        exported = stage </> "native-prune.export.json"
-                        plan = stage </> "native-prune.plan.json"
+                        exported = stage </> "metadata-export.json"
+                        plan = stage </> "metadata-plan.json"
                     fresh <- mapM absent [staged, exported, plan]
                     case [why | Left why <- fresh] of
                       why : _ -> pure (Left why)
@@ -574,7 +574,7 @@ nativeStages start ctx pair receipt =
   nativeDigest ctx receipt (ncExport ctx) (\item ev -> ev { npeExport = Just item }) `andThen` \_ ->
   nativeFresh receipt (ncPlan ctx) `andThen` \() ->
   nativeEmptyStage start ctx pair receipt NativePlanning
-    (ncHelper ctx : ["--export", ncExport ctx, "--out", ncPlan ctx] ++ nativeRtsArgs) `andThen` \_ ->
+    (ncHelper ctx : nativeRtsArgs ++ ["--export", ncExport ctx, "--out", ncPlan ctx]) `andThen` \_ ->
   nativeCheckFile ctx receipt (ncPlan ctx) nativeTransportMaxBytes `andThen` \() ->
   nativeDigest ctx receipt (ncPlan ctx) (\item ev -> ev { npePlan = Just item }) `andThen` \_ ->
   nativeFresh receipt (ncStaged ctx) `andThen` \() ->
