@@ -64,7 +64,7 @@
 module Main where
 
 import Data.List (isPrefixOf)
-import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord, shaProvider)
+import DriverBinding (bindSchemaFile, installedSchemaOf, isAbsolutePath, readToolRecord)
 import InstalledResources
   ( DiscoveredResources (..)
   , InstalledLayout (..)
@@ -73,6 +73,7 @@ import InstalledResources
   )
 import PipelineDigestBatch (verifyResourceDigestsBatched)
 import StagePolicyIO (stagePolicyEnv)
+import ResourceDigestBatch (policyShaProvider)
 import PipelineTiming (Phase (SchemaBinding), noTiming, stderrTiming, withPhase)
 import PruneStage (PruneTools (..))
 import SourceToJar
@@ -371,14 +372,11 @@ runJar opts = do
     timing = if coTimings opts then stderrTiming else noTiming
     runWith sup sha resources = do
       penv <- Just <$> stagePolicyEnv resources
-      let provider = shaProvider sup sha (coTimeoutSecs opts) (coCpuSecs opts)
-          -- Timing-free batched integrity strategy for Pipeline's own digest
-          -- stage: bounded GNU batches replace N sequential per-file launches.
-          -- Pipeline owns the ResourceDigests interval; the legacy provider
-          -- above stays bound for source stability and target-record work.
-          -- The batch path stages one fresh policy per chunk (or refuses);
-          -- the legacy per-file provider path stays non-sandboxed and is
-          -- never presented as policy-covered.
+      let provider = policyShaProvider penv sup sha (coTimeoutSecs opts) (coCpuSecs opts)
+          -- Both per-file schema/source/document digests and resource batches
+          -- require the recorded stage environment. No per-file policy failure
+          -- can fall back to the legacy unsandboxed provider. Runtime-root read
+          -- grants still need separate Python-exclusion qualification.
           verifier = verifyResourceDigestsBatched noTiming sup sha (coTimeoutSecs opts) (coCpuSecs opts) penv
           installed = installedSchemaOf resources
           schemaPath = case coSchema opts of
