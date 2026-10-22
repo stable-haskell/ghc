@@ -238,8 +238,8 @@ import IntPredicateLiteral (projectIntPredicateLiteralPlan)
 import Jstg.Ast
 import Jstg.Json (JVal (..), parseJson)
 import PlanAdmission (MethodSpec (..), WantedWorker (..), projectMvpWorker)
-import PlanModel (Admission (..), MethodRef (..), Op (..), Plan (..), planGateV16, validatePlan)
-import PlanRoute (LaneVerdict (..), classifyWorkerDoc, routeWorker)
+import PlanModel (Admission (..), MethodRef (..), Op (..), Plan (..), planGateV16, planGateV113, validatePlan)
+import PlanRoute (LaneVerdict (..), classifyWorker, classifyWorkerDoc, classifyWorkerDocWithTargets, routeWorker)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import Int64ToInt (projectInt64ToIntPlan)
@@ -471,6 +471,52 @@ word64Var ident = JObj [("var", ident)]
 
 word64Arg :: String -> JVal -> JVal
 word64Arg rep ident = JObj [("id", ident), ("reps", JArr [JStr rep])]
+
+-- | The same raw quot/rem document feeds both ingress paths; no sentinel.
+wordQuotRemRoute :: String -> Op -> Bool -> Bool
+wordQuotRemRoute primitive operation reversed =
+  let first = wordLocal "x"
+      second = JObj [("entity", JStr "binding"), ("name", JStr "y"),
+        ("ns", JStr "v"), ("ord", JNum "1")]
+      operands = if reversed then [wordVar second, wordVar first]
+        else [wordVar first, wordVar second]
+      entry = JObj
+        [("binder", JObj [("exported", JBool True), ("id", wordGlobal), ("reps", JArr [JStr "lifted"])])
+        ,("rhs", JObj [("args", JArr [wordArg first, wordArg second])
+          ,("body", JObj [("args", JArr operands), ("e", JStr "op")
+            ,("op", JObj [("k", JStr "primop"), ("name", JStr primitive)])
+            ,("result_reps", JArr [JStr "word"])])
+          ,("ccs", JStr "dont-care"), ("free", JArr []), ("kind", JStr "closure")
+          ,("type_reps", JArr [JStr "word"]), ("update", JStr "reentrant")])]
+      raw = JObj [("version", JStr "2.2-draft"), ("format", JStr "jstg")
+        ,("interface", JObj [("hash", JStr (replicate 32 '0')), ("imports", JArr [])])
+        ,("opt", JStr "-O1"), ("opt_flags", JArr []), ("requires", JArr [])
+        ,("producer", JObj [("frontend", JStr "synthetic route check; NOT capture"), ("ghc", JStr "9.14")])
+        ,("profile", JObj [("jstg_abi", JStr "jstg-2.2-draft"), ("machine_model", JStr "jvm64")
+          ,("profile_id", JStr "stable-ghc-9.14"), ("source_profile", JStr "stable-ghc-9.14"), ("word_bits", JNum "64")])
+        ,("module", JObj [("name", JStr "Main"), ("unit", JStr "main")])
+        ,("bindings", JArr [JObj [("kind", JStr "bind"), ("rec", JBool False), ("binds", JArr [entry])]])
+        ,("constructors", JArr []), ("tycons", JArr []), ("externals", JArr [])]
+      bankA = if reversed then 1 else 0
+      bankB = if reversed then 0 else 1
+      expectedCode = [OLabel "entry" [0,1], OALoad 1, OGetField, OLdcInt bankA, OLALoad, OLStore 2
+        ,OALoad 1, OGetField, OLdcInt bankB, OLALoad, OLStore 4
+        ,OLLoad 2, OLLoad 4, operation, OLStore 6
+        ,OALoad 1, OGetField, OLdcInt 0, OLLoad 6, OLAStore, OLdcInt 2, OIReturn]
+      accepted verdict = case verdict of
+        UniqueAdmitted plan -> aGate (pAdmission plan) == planGateV113
+          && pCode plan == expectedCode && validatePlan plan == Right ()
+        _ -> False
+      outside verdict = case verdict of OutsideNativeIR -> True; _ -> False
+      unusedResolver _ = error "quot/rem must not resolve a tail target"
+      badBanks = methodWord {msBankY = 2}
+  in case readAstDoc raw of
+    Left _ -> False
+    Right ast -> accepted (classifyWorkerDoc wantWord methodWord docHashA docHashB ast raw)
+      && accepted (classifyWorkerDocWithTargets wantWord methodWord docHashA docHashB unusedResolver ast raw)
+      && outside (classifyWorker wantWord methodWord docHashA docHashB raw)
+      && outside (classifyWorkerDoc wantWord badBanks docHashA docHashB ast raw)
+      && outside (classifyWorkerDocWithTargets wantWord badBanks docHashA docHashB unusedResolver ast raw)
 
 -- | Minimal direct plusWord# worker document: the binder/closure/op/operand
 -- shapes the Word projector admits. Not a frontend export.
@@ -2040,7 +2086,15 @@ main = do
   fails <-
     fmap sum
       (sequence
-        [ check
+        [ check "WordQuot typed route preserves forward operand order"
+            (wordQuotRemRoute "quotWord#" OLUDiv False)
+        , check "WordRem typed route preserves forward operand order"
+            (wordQuotRemRoute "remWord#" OLURem False)
+        , check "WordQuot typed route preserves reversed operand order"
+            (wordQuotRemRoute "quotWord#" OLUDiv True)
+        , check "WordRem typed route preserves reversed operand order"
+            (wordQuotRemRoute "remWord#" OLURem True)
+        , check
             "LT projector refuses actual ==# document"
             (case projectMvpWorker wantEq methodEq docHashA docHashB docEq of
               Left _ -> True
