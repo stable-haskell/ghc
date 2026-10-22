@@ -5,13 +5,17 @@
 Select under the existing admitted compiler controller with:
   python3 -B -m unittest -v test_native_no_python_pipeline.NativeNoPythonPipeline.test_fresh_source_without_python
 
-The trusted Python test harness stays outside the compiler sandbox. The
-installed native CLI child receives the caller-bound profile plus exact denies
-for the interpreter, its recorded Nix runtime/library closure, installed
-validator modules, and installed Python helpers. A counterfactual invocation
-of the recorded interpreter must be denied by that same profile before the
-compiler runs. This covers the normal fresh-source path only; metadata pruning
-and other optional routes are outside this test.
+The trusted Python test harness stays outside the compiler sandbox. Acceptance
+requires the returned compiler launcher to apply the caller-bound profile plus
+exact denies for the interpreter, its recorded Nix runtime/library closure,
+installed validator modules, and installed Python helpers. The shared native
+CLI runner currently launches its trusted orchestrator directly; that route
+fails this witness with "profile not applied", even if compilation succeeds.
+This check does not change that runner or introduce another sandbox. A
+counterfactual invocation of the recorded interpreter must also be denied by
+the derived profile before the compiler runs. This covers the normal
+fresh-source path only; metadata pruning and other optional routes are outside
+this test. Actual no-Python enforcement and qualification remain outstanding.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ import ast
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -201,6 +206,24 @@ def _restricted_profile(test: unittest.TestCase, base: Path, output: Path,
     return output
 
 
+def _assert_compiler_profile_applied(test: unittest.TestCase, result,
+                                     restricted: Path, compile_argv: list[str]) -> None:
+    """Check the returned effective launcher, not a planned profile binding.
+
+    demo.run_child returns procgroup's CompletedProcess with the actual argv;
+    its run log retains those same arguments, including any direct bypass.
+    """
+    expected = basics._limited([jvm_sandbox.SANDBOX_EXEC, "-f", str(restricted),
+                               *compile_argv])
+    actual = getattr(result, "args", None)
+    test.assertIsInstance(actual, list,
+                          "profile not applied: compiler launcher args unavailable or invalid")
+    test.assertTrue(all(isinstance(arg, str) for arg in actual),
+                    "profile not applied: compiler launcher args must be strings")
+    test.assertEqual(actual, expected,
+                     "profile not applied: actual compiler launcher differs from the required restricted launcher")
+
+
 class NativeNoPythonPipeline(unittest.TestCase):
     def test_fresh_source_without_python(self) -> None:
         pro = basics._prologue(self, "no-python")
@@ -227,6 +250,8 @@ class NativeNoPythonPipeline(unittest.TestCase):
             "run_a": [str(pro.java), "-jar", str(copied_a)],
             "run_b": [str(pro.java), "-jar", str(copied_b)],
         }
+        commands["required_compile_launcher"] = basics._limited(
+            [jvm_sandbox.SANDBOX_EXEC, "-f", str(restricted), *commands["compile"]])
         files = basics._stable_files(pro)
         files["no_python_test_module"] = Path(__file__).resolve(strict=True)
         files["generated_main_source"] = source
@@ -267,6 +292,7 @@ class NativeNoPythonPipeline(unittest.TestCase):
         tmp_before, home_before = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
         compile_result = basics._compile(self, pro, "compile-no-python", commands["compile"], work)
         demo.retain_build(pro.logdir, "compile-no-python", source, work / "Main.jar")
+        _assert_compiler_profile_applied(self, compile_result, restricted, commands["compile"])
         self.assertEqual(compile_result.returncode, 0,
                          f"native compile failed with Python denied; Python may be a real dependency\n"
                          f"stderr={compile_result.stderr!r}\nlog: {pro.logdir}")
@@ -300,6 +326,48 @@ class NativeNoPythonPipeline(unittest.TestCase):
 
 
 class NoPythonPureControls(unittest.TestCase):
+    def test_exact_protected_launcher_is_accepted(self) -> None:
+        profile = Path("/owned/no-python.sb")
+        compiler = ["/installed/bin/native-cli", "Main.hs"]
+        launcher = basics._limited([jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *compiler])
+        result = subprocess.CompletedProcess(launcher, 0, b"", b"")
+        _assert_compiler_profile_applied(self, result, profile, compiler)
+
+    def test_direct_native_bypass_is_refused_even_after_success(self) -> None:
+        compiler = ["/installed/bin/native-cli", "Main.hs"]
+        result = subprocess.CompletedProcess(basics._limited(compiler), 0, b"", b"")
+        with self.assertRaisesRegex(AssertionError, "profile not applied"):
+            _assert_compiler_profile_applied(self, result, Path("/owned/no-python.sb"), compiler)
+
+    def test_wrong_profile_is_refused(self) -> None:
+        compiler = ["/installed/bin/native-cli", "Main.hs"]
+        launcher = basics._limited([jvm_sandbox.SANDBOX_EXEC, "-f", "/owned/parent.sb", *compiler])
+        with self.assertRaisesRegex(AssertionError, "profile not applied"):
+            _assert_compiler_profile_applied(self, subprocess.CompletedProcess(launcher, 0),
+                                             Path("/owned/no-python.sb"), compiler)
+
+    def test_altered_compiler_argv_is_refused(self) -> None:
+        profile = Path("/owned/no-python.sb")
+        compiler = ["/installed/bin/native-cli", "Main.hs"]
+        for altered in (["/other/bin/native-cli", "Main.hs"],
+                        [compiler[0], "Other.hs"], [*compiler, "--prune"]):
+            with self.subTest(altered=altered):
+                launcher = basics._limited([jvm_sandbox.SANDBOX_EXEC, "-f", str(profile), *altered])
+                with self.assertRaisesRegex(AssertionError, "profile not applied"):
+                    _assert_compiler_profile_applied(self, subprocess.CompletedProcess(launcher, 0),
+                                                     profile, compiler)
+
+    def test_unavailable_or_invalid_launcher_args_are_refused(self) -> None:
+        compiler = ["/installed/bin/native-cli", "Main.hs"]
+        for result in (object(), subprocess.CompletedProcess(None, 0),
+                       subprocess.CompletedProcess("sandbox-exec -f no-python.sb", 0),
+                       subprocess.CompletedProcess([], 0),
+                       subprocess.CompletedProcess([b"/usr/bin/sandbox-exec"], 0),
+                       subprocess.CompletedProcess([1], 0)):
+            with self.subTest(result=result):
+                with self.assertRaisesRegex(AssertionError, "profile not applied"):
+                    _assert_compiler_profile_applied(self, result, Path("/owned/no-python.sb"), compiler)
+
     def test_profile_builder_keeps_counterfactual_denial_and_scope(self) -> None:
         tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
         target = next(node for node in tree.body if isinstance(node, ast.ClassDef)
