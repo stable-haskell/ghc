@@ -1,0 +1,378 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Source-plumbing checks for the additive native prune-stage route.
+--
+-- This fixture uses itself as a controlled fake Java tool and native planner,
+-- launched through the real supervisor/capture path. It checks ordering,
+-- exact argv, evidence retention and refusal boundaries only. It is not Java,
+-- ZIP, semantic-pruning, oracle, or installed-compiler qualification.
+--
+-- Build with -threaded -Wall -Werror and the existing boot packages. Runtime
+-- invocation is deliberately external and must provide an owned work root,
+-- the bound C supervisor, a pinned PATH, and each exact read-only runtime
+-- dependency needed by the test executable. Those are explicit command-line
+-- bindings; this check never grants a whole tool directory. Execution is
+-- UNRUN for this source delivery. The fixture digest provider returns fixed
+-- caller-bound tokens; those tokens check receipt plumbing, not file hashing.
+module Main (main) where
+
+import Capture (DrainOutcome (..))
+import Control.Exception (IOException, bracket, try)
+import Control.Monad (unless, when)
+import qualified Data.ByteString as BS
+import Data.Char (ord)
+import Data.List (intercalate)
+import Numeric (showHex)
+import qualified Data.Text as Text
+import qualified Data.Text.Encoding as Encoding
+import PruneStage
+import StagePolicyIO (PolicyBind)
+import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..))
+import System.Directory (canonicalizePath, createDirectory, doesPathExist, getExecutablePath, removeDirectoryRecursive)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (..), exitFailure, exitWith)
+import System.FilePath ((</>), isAbsolute, searchPathSeparator, takeDirectory)
+import System.IO (hPutStrLn, stderr)
+import System.Posix.Files (createLink, setFileSize)
+import Text.Read (readMaybe)
+
+data Mode = Good | ExportNoise | PlannerExit | ApplyExit | BadStagedAttestation
+  deriving (Eq, Read, Show)
+
+data Fixture = Fixture
+  { fxMode :: !Mode, fxOriginal :: !FilePath, fxStage :: !FilePath
+  , fxExport :: !FilePath, fxPlan :: !FilePath, fxLog :: !FilePath
+  , fxControl :: !FilePath, fxPlanner :: !FilePath
+  } deriving (Read, Show)
+
+sourceSha, exportSha, planSha, stagedSha, helperSha :: String
+sourceSha = replicate 64 'a'
+exportSha = replicate 64 'b'
+planSha = replicate 64 'c'
+stagedSha = replicate 64 'd'
+helperSha = replicate 64 'e'
+
+writeUtf8 :: FilePath -> String -> IO ()
+writeUtf8 path = BS.writeFile path . Encoding.encodeUtf8 . Text.pack
+
+jsonString :: String -> String
+jsonString value = '"' : concatMap escape value ++ "\""
+  where
+    escape '"' = "\\\""
+    escape '\\' = "\\\\"
+    escape c | ord c < 0x20 = "\\u" ++ replicate (4 - length hex) '0' ++ hex
+             | otherwise = [c]
+      where hex = let raw = showHex (ord c) ""
+                  in replicate (max 0 (4 - length raw)) '0' ++ raw
+
+attestation :: FilePath -> String -> String
+attestation path sha = "{\"validated\":true,\"jar\":" ++ jsonString path
+  ++ ",\"sha256\":" ++ jsonString sha ++ "}"
+
+appendPhase :: Fixture -> String -> IO ()
+appendPhase f name = appendFile (fxLog f) (name ++ "\n")
+
+fakeTool :: [String] -> IO ()
+fakeTool args = case args of
+  "-Xmx1g" : "-XX:ActiveProcessorCount=4" : tmp : "-cp" : cp : rest -> do
+    raw <- BS.readFile (takeWhile (/= searchPathSeparator) cp)
+    config <- case readMaybe (Text.unpack (Encoding.decodeUtf8 raw)) of
+      Nothing -> failFixture "invalid fixture configuration"
+      Just value -> pure value
+    unless (tmp == "-Djava.io.tmpdir=" ++ fxStage config)
+      (failFixture "Java temporary directory changed")
+    unless (cp == fxControl config) (failFixture "Java classpath/control binding changed")
+    javaStep config rest
+  "+RTS" : "-M384m" : "-N1" : "-RTS" : "--export" : exported : "--out" : plan : [] -> do
+    config <- readFixtureFromArgs exported plan
+    appendPhase config "planner"
+    case fxMode config of
+      PlannerExit -> hPutStrLn stderr "planned refusal" >> exitWith (ExitFailure 7)
+      _ -> writeUtf8 plan "controlled native plan\n"
+  _ -> failFixture "unexpected executable argv"
+
+-- The export and plan paths share a parent; the configuration file is found
+-- by the test process in phase logs rather than guessed from ambient cwd.
+readFixtureFromArgs :: FilePath -> FilePath -> IO Fixture
+readFixtureFromArgs exported plan = do
+  let config = takeDirectory (takeDirectory exported) </> "fixture.config"
+  raw <- BS.readFile config
+  case readMaybe (Text.unpack (Encoding.decodeUtf8 raw)) of
+    Just f | fxExport f == exported && fxPlan f == plan -> pure f
+    _ -> failFixture "planner paths/configuration changed"
+
+javaStep :: Fixture -> [String] -> IO ()
+javaStep f rest = case rest of
+  ["ghcjvm.rts.PrePruneValidate", "--jar", path]
+    | path == fxOriginal f -> do
+        appendPhase f "validate-original"
+        putStrLn (attestation path sourceSha)
+  ["ghcjvm.compiler.prune.MetadataArchive", "export", "--program", path,
+    "--validated-sha256", sha, "--out", out]
+    | path == fxOriginal f && sha == sourceSha && out == fxExport f -> do
+        appendPhase f "export"
+        case fxMode f of
+          ExportNoise -> putStrLn "unexpected export output"
+          _ -> writeUtf8 out "controlled metadata export\n"
+  ["ghcjvm.compiler.prune.MetadataArchive", "apply", "--program", path,
+    "--validated-sha256", sha, "--plan", plan, "--out", out]
+    | path == fxOriginal f && sha == sourceSha && plan == fxPlan f
+        && out == (fxStage f </> "pruned.jar") -> do
+        appendPhase f "apply"
+        case fxMode f of
+          ApplyExit -> hPutStrLn stderr "apply refused" >> exitWith (ExitFailure 8)
+          _ -> writeUtf8 out "controlled staged JAR\n"
+  ["ghcjvm.rts.PrePruneValidate", "--jar", path]
+    | path == (fxStage f </> "pruned.jar") -> do
+        appendPhase f "validate-staged"
+        putStrLn (attestation path (if fxMode f == BadStagedAttestation then sourceSha else stagedSha))
+  _ -> failFixture "unexpected Java argv"
+
+failFixture :: String -> IO a
+failFixture why = hPutStrLn stderr why >> exitWith (ExitFailure 99)
+
+check :: String -> Bool -> IO Int
+check label ok = do
+  if ok then putStrLn ("PASS " ++ label) else hPutStrLn stderr ("FAIL " ++ label)
+  pure (if ok then 0 else 1)
+
+clean :: CapturedOutcome -> Bool
+clean c = all cleanDrain [coStdout c, coStderr c]
+  where
+    cleanDrain (Right b) = doEOF b && not (doCapped b) && not (doHitDrainBound b)
+    cleanDrain _ = False
+
+complete :: Maybe CapturedOutcome -> Bool
+complete (Just c) = coProc c == ProcOk && clean c
+complete Nothing = False
+
+quiet :: Maybe CapturedOutcome -> Bool
+quiet (Just c) = complete (Just c) && streamEmpty (coStdout c) && streamEmpty (coStderr c)
+  where
+    streamEmpty (Right drained) = null (doKept drained)
+    streamEmpty _ = False
+quiet Nothing = False
+
+captured :: Maybe CapturedOutcome -> Bool
+captured (Just c) = all drainComplete [coStdout c, coStderr c]
+  where
+    drainComplete (Right drained) = doEOF drained && not (doCapped drained) && not (doHitDrainBound drained)
+    drainComplete _ = False
+captured Nothing = False
+
+doKeptOutcome :: CapturedOutcome -> Maybe BS.ByteString
+doKeptOutcome outcome = case coStdout outcome of
+  Right drained | doEOF drained && not (doCapped drained) && not (doHitDrainBound drained) ->
+    Just (BS.pack (doKept drained))
+  _ -> Nothing
+
+expectedJavaCommon :: PruneRequest -> FilePath -> [String]
+expectedJavaCommon req stage =
+  [ptJava (prTools req), "-Xmx1g", "-XX:ActiveProcessorCount=4",
+   "-Djava.io.tmpdir=" ++ stage, "-cp",
+   intercalate [searchPathSeparator] (ptClasspath (prTools req))]
+
+makeCase :: FilePath -> FilePath -> [FilePath] -> String -> FilePath -> String -> Mode
+  -> IO (PruneRequest, PolicyBind, Fixture)
+makeCase root supervisor externalReads pathVar self name mode = do
+  let dir = root </> name
+      stage = dir </> "stage"
+      original = dir </> "original.jar"
+      exported = stage </> "metadata-export.json"
+      plan = stage </> "metadata-plan.json"
+      staged = stage </> "pruned.jar"
+      planner = dir </> "native-planner"
+      control = dir </> "fixture.config"
+  createDirectory dir
+  createDirectory stage
+  BS.writeFile original "source input\n"
+  createLink self planner
+  source <- canonicalizePath original
+  stageAbs <- canonicalizePath stage
+  java <- canonicalizePath self
+  plannerAbs <- canonicalizePath planner
+  let f = Fixture mode source stageAbs (stageAbs </> "metadata-export.json")
+        (stageAbs </> "metadata-plan.json") (stageAbs </> "phases.log")
+        control plannerAbs
+  writeUtf8 control (show f)
+  let provider path
+        | path == source = pure (Right sourceSha)
+        | path == plannerAbs = pure (Right helperSha)
+        | path == fxExport f = pure (Right exportSha)
+        | path == fxPlan f = pure (Right planSha)
+        | path == staged = pure (Right stagedSha)
+        | otherwise = pure (Left ("unexpected digest request: " ++ path))
+      req = PruneRequest
+        { prTools = PruneTools java [control]
+        , prSupervisor = supervisor, prAssembledJar = source, prStageDir = stageAbs
+        , prTimeoutSecs = 15, prCpuSecs = 15, prAdapterSecs = 30
+        , prCaps = CaptureCaps 4096 4096 8192 8192, prDigest = provider }
+      reads = [java, plannerAbs, supervisor, source, control] ++ externalReads
+  pure (req, Just (Right (reads, pathVar)), f)
+
+readPhases :: Fixture -> IO [String]
+readPhases f = do
+  exists <- doesPathExist (fxLog f)
+  if exists then lines <$> readFile (fxLog f) else pure []
+
+runChecks :: FilePath -> FilePath -> [FilePath] -> String -> FilePath -> IO Int
+runChecks root supervisor externalReads pathVar self = do
+  positives <- do
+    (req, bind, f) <- makeCase root supervisor externalReads pathVar self "positive" Good
+    result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
+    phases <- readPhases f
+    let expected = ["validate-original", "export", "planner", "apply", "validate-staged"]
+        common = expectedJavaCommon req (fxStage f)
+        staged = fxStage f </> "pruned.jar"
+        expectedArgvs =
+          [ common ++ ["ghcjvm.rts.PrePruneValidate", "--jar", fxOriginal f]
+          , common ++ ["ghcjvm.compiler.prune.MetadataArchive", "export", "--program", fxOriginal f,
+              "--validated-sha256", sourceSha, "--out", fxExport f]
+          , [fxPlanner f, "+RTS", "-M384m", "-N1", "-RTS", "--export", fxExport f, "--out", fxPlan f]
+          , common ++ ["ghcjvm.compiler.prune.MetadataArchive", "apply", "--program", fxOriginal f,
+              "--validated-sha256", sourceSha, "--plan", fxPlan f, "--out", staged]
+          , common ++ ["ghcjvm.rts.PrePruneValidate", "--jar", staged]
+          ]
+        valid = case result of
+          Right got -> psOriginalSha256 got == sourceSha && psPrunedSha256 got == stagedSha
+            && maybe False (evidenceMatches f expectedArgvs) (psNativeEvidence got)
+          Left _ -> False
+    ok <- check "five-stage order, argv, complete captures and bound digests" (valid && phases == expected)
+    pure ok
+  failures <- sequence
+    [ failureCase "export-noise-stops-before-planner" ExportNoise 2
+    , failureCase "planner-exit-stops-before-apply" PlannerExit 3
+    , failureCase "apply-exit-stops-before-postvalidation" ApplyExit 4
+    , failureCase "staged-attestation-mismatch-is-final-phase-refusal" BadStagedAttestation 5
+    ]
+  missingTool <- do
+    (req, bind, f) <- makeCase root supervisor externalReads pathVar self "missing-helper-binding" Good
+    let badBind = case bind of
+          Just (Right (reads, pathVar)) -> Just (Right (filter (/= fxPlanner f) reads, pathVar))
+          other -> other
+    result <- runPruneStageWithNativePlanner (fxPlanner f) badBind req
+    phases <- readPhases f
+    check "unbound planner refuses before original validation" (isLeft result && null phases)
+  noPolicy <- do
+    (req, _, f) <- makeCase root supervisor externalReads pathVar self "no-policy" Good
+    result <- runPruneStageWithNativePlanner (fxPlanner f) Nothing req
+    phases <- readPhases f
+    check "missing staged policy refuses before initial validator" (isLeft result && null phases)
+  collision <- do
+    (req, bind, f) <- makeCase root supervisor externalReads pathVar self "existing-staged-leaf" Good
+    let output = fxStage f </> "pruned.jar"
+    BS.writeFile output "preserve existing output\n"
+    result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
+    phases <- readPhases f
+    kept <- BS.readFile output
+    check "existing staged output refuses before child and is preserved"
+      (isLeft result && null phases && kept == Encoding.encodeUtf8 (Text.pack "preserve existing output\n"))
+  alias <- do
+    (req, bind, f) <- makeCase root supervisor externalReads pathVar self "original-output-alias" Good
+    let output = fxStage f </> "pruned.jar"
+    createLink (fxOriginal f) output
+    result <- runPruneStageWithNativePlanner (fxPlanner f) bind
+      (req {prAssembledJar = output})
+    phases <- readPhases f
+    check "original/staged path alias refuses before initial validator" (isLeft result && null phases)
+  oversized <- do
+    (req, bind, f) <- makeCase root supervisor externalReads pathVar self "oversized-original" Good
+    setFileSize (fxOriginal f) (128 * 1024 * 1024 + 1)
+    result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
+    phases <- readPhases f
+    check "oversized source refuses before initial validator" (isLeft result && null phases)
+  deadline <- do
+    (req, bind, f) <- makeCase root supervisor externalReads pathVar self "insufficient-budget" Good
+    result <- runPruneStageWithNativePlanner (fxPlanner f) bind
+      (req {prTimeoutSecs = 17, prAdapterSecs = 17.5})
+    phases <- readPhases f
+    check "insufficient operation floor refuses before child" (isLeft result && null phases)
+  aggregate <- do
+    (req, bind, f) <- makeCase root supervisor externalReads pathVar self "aggregate-capture-bound" Good
+    let firstBytes = length (Encoding.encodeUtf8 (Text.pack (attestation (fxOriginal f) sourceSha ++ "\n")))
+        lastBytes = length (Encoding.encodeUtf8 (Text.pack (attestation (fxStage f </> "pruned.jar") stagedSha ++ "\n")))
+        aggregateCap = firstBytes + lastBytes - 1
+        caps = (prCaps req) {capStdout = aggregateCap}
+    result <- runPruneStageWithNativePlanner (fxPlanner f) bind (req {prCaps = caps})
+    phases <- readPhases f
+    let retainedCapFailure = case result of
+          Left (PruneNative ev _) -> case reverse (npeSteps ev) of
+            step : _ -> case npsOutcome step of
+              Just outcome -> case coStdout outcome of Left _ -> True; Right _ -> False
+              Nothing -> False
+            [] -> False
+          _ -> False
+    check "capture cap applies across the whole five-stage sequence"
+      (retainedCapFailure && length phases == 5)
+  pure (sum (positives : failures) + missingTool + noPolicy + collision + alias
+        + oversized + deadline + aggregate)
+  where
+    evidenceMatches f expectedArgvs evidence =
+      npePlanner evidence == Just (fxPlanner f, helperSha)
+        && npeExport evidence == Just (fxExport f, exportSha)
+        && npePlan evidence == Just (fxPlan f, planSha)
+        && case npeSteps evidence of
+          [original, exported, planned, applied, stagedValidation] ->
+            map npsPhase [original, exported, planned, applied, stagedValidation]
+                == [NativeOriginalValidation, NativeExport, NativePlanning, NativeApply, NativeStagedValidation]
+              && map npsArgv [original, exported, planned, applied, stagedValidation] == expectedArgvs
+              && all (\step -> maybe False (wrappedAs (npsArgv step)) (npsActualArgv step))
+                   [original, exported, planned, applied, stagedValidation]
+              && all (complete . npsOutcome) [original, exported, planned, applied, stagedValidation]
+              && all (quiet . npsOutcome) [exported, planned, applied]
+              && doKeptOutcomeFor original == Just (Encoding.encodeUtf8
+                   (Text.pack (attestation (fxOriginal f) sourceSha ++ "\n")))
+              && doKeptOutcomeFor stagedValidation == Just (Encoding.encodeUtf8
+                   (Text.pack (attestation (fxStage f </> "pruned.jar") stagedSha ++ "\n")))
+          _ -> False
+    doKeptOutcomeFor step = case npsOutcome step of
+      Just outcome -> doKeptOutcome outcome
+      Nothing -> Nothing
+    wrappedAs original actual = take 2 actual == ["/usr/bin/env", "-i"]
+      && "/usr/bin/sandbox-exec" `elem` actual && endsWith original actual
+    failureCase label mode reached = do
+      (req, bind, f) <- makeCase root supervisor externalReads pathVar self (filterName label) mode
+      result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
+      phases <- readPhases f
+      let stopsAt = case result of
+            Left (PruneNative ev _) -> length (npeSteps ev) == reached
+              && all (\step -> npsActualArgv step /= Nothing && captured (npsOutcome step)) (npeSteps ev)
+            _ -> False
+          expectedPrefix = take reached ["validate-original", "export", "planner", "apply", "validate-staged"]
+      check label (stopsAt && phases == expectedPrefix)
+    filterName = map (\c -> if c == ' ' then '-' else c)
+
+isLeft :: Either a b -> Bool
+isLeft (Left _) = True
+isLeft _ = False
+
+endsWith :: Eq a => [a] -> [a] -> Bool
+endsWith suffix whole = reverse suffix `prefixOf` reverse whole
+  where prefixOf [] _ = True
+        prefixOf _ [] = False
+        prefixOf (x:xs) (y:ys) = x == y && prefixOf xs ys
+
+main :: IO ()
+main = do
+  args <- getArgs
+  case args of
+    "--supervisor" : supervisor : "--work" : work : "--path-var" : pathVar : bindings
+      | all isAbsolute [supervisor, work] && not (null pathVar) -> case readBindings bindings of
+          Just externalReads -> do
+            self <- getExecutablePath >>= canonicalizePath
+            result <- try (bracket (createDirectory work >> canonicalizePath work)
+              removeDirectoryRecursive (\root -> runChecks root supervisor externalReads pathVar self))
+              :: IO (Either IOException Int)
+            case result of
+              Left err -> hPutStrLn stderr ("setup/cleanup failed: " ++ show err) >> exitFailure
+              Right failures -> when (failures /= 0) exitFailure
+          Nothing -> usage
+    _ -> usage
+  where
+    readBindings [] = Just []
+    readBindings ("--read" : path : rest)
+      | isAbsolute path = (path :) <$> readBindings rest
+    readBindings _ = Nothing
+    usage = do
+      hPutStrLn stderr "usage: NativePruneStageCheck --supervisor ABSOLUTE --work ABSENT_OWNED_DIR --path-var PINNED_PATH [--read ABSOLUTE_RUNTIME_FILE ...]"
+      exitWith (ExitFailure 2)
