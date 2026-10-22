@@ -40,9 +40,14 @@ makeDoc op rep resultRep = makeDocArgs op rep rep rep resultRep [localA, localB]
 
 makeDocArgs :: String -> String -> String -> String -> String -> [AstIdent] -> AstDoc
 makeDocArgs op firstRep secondRep closureRep resultRep operands =
+  makeDocWithIds op firstRep secondRep closureRep resultRep localA localB operands
+
+makeDocWithIds :: String -> String -> String -> String -> String
+               -> AstIdent -> AstIdent -> [AstIdent] -> AstDoc
+makeDocWithIds op firstRep secondRep closureRep resultRep firstId secondId operands =
   let top = AstIdent BindingEntity (Just "main") (Just "Main") "v" op Nothing Nothing
-      a = AstBinder localA [AstRep firstRep] Nothing
-      b = AstBinder localB [AstRep secondRep] Nothing
+      a = AstBinder firstId [AstRep firstRep] Nothing
+      b = AstBinder secondId [AstRep secondRep] Nothing
       args = map AstVar operands
       body = AstOp (PrimOp op) args [AstRep resultRep] Nothing
       rhs = AstClosure "reentrant" "dont-care" [] [a,b] body (Just [AstRep closureRep]) Nothing
@@ -135,6 +140,12 @@ operandControls =
         (wanted "quotWord8#") method hashA hashB
         (makeDocArgs "quotWord8#" "word8" "word8" "word8" "word8"
           [localA {identOrdinal = Just 1}, localB]) of
+      Left _ -> True
+      Right _ -> False)
+  , ("aliased binary declarations refuse", case projectSizedWordQuotRemPlan
+        (wanted "quotWord8#") method hashA hashB
+        (makeDocWithIds "quotWord8#" "word8" "word8" "word8" "word8"
+          localA localA [localA,localA]) of
       Left _ -> True
       Right _ -> False)
   ]

@@ -137,6 +137,7 @@ projectSizedWordQuotRemPlan wanted method docHash sourceHash doc = do
     _ -> Left "expected a closed nonprofiling reentrant binary WordN-to-WordN closure without dead_end"
   let first = binderIdent firstBinder
       second = binderIdent secondBinder
+  unless (first /= second) (Left "binary formal identities must be distinct")
   (widthMask, physical, dividendBank, divisorBank) <- case body of
     AstOp (PrimOp name) [AstVar dividend, AstVar divisor] [AstRep opResultRep] Nothing -> do
       valueIdentity False dividend
