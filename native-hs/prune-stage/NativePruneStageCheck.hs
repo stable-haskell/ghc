@@ -16,7 +16,7 @@
 -- caller-bound tokens; those tokens check receipt plumbing, not file hashing.
 module Main (main) where
 
-import Capture (DrainOutcome (..))
+import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as BS
@@ -26,6 +26,7 @@ import Numeric (showHex)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import PruneStage
+import ProcAdapter (ProcOutcome (..))
 import StagePolicyIO (PolicyBind)
 import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..))
 import System.Directory (canonicalizePath, createDirectory, doesPathExist, getExecutablePath, removeDirectoryRecursive)
@@ -187,7 +188,7 @@ makeCase root supervisor externalReads pathVar self name mode = do
       control = dir </> "fixture.config"
   createDirectory dir
   createDirectory stage
-  BS.writeFile original "source input\n"
+  writeUtf8 original "source input\n"
   createLink self planner
   source <- canonicalizePath original
   stageAbs <- canonicalizePath stage
@@ -226,15 +227,7 @@ runChecks root supervisor externalReads pathVar self = do
     let expected = ["validate-original", "export", "planner", "apply", "validate-staged"]
         common = expectedJavaCommon req (fxStage f)
         staged = fxStage f </> "pruned.jar"
-        expectedArgvs =
-          [ common ++ ["ghcjvm.rts.PrePruneValidate", "--jar", fxOriginal f]
-          , common ++ ["ghcjvm.compiler.prune.MetadataArchive", "export", "--program", fxOriginal f,
-              "--validated-sha256", sourceSha, "--out", fxExport f]
-          , [fxPlanner f, "+RTS", "-M384m", "-N1", "-RTS", "--export", fxExport f, "--out", fxPlan f]
-          , common ++ ["ghcjvm.compiler.prune.MetadataArchive", "apply", "--program", fxOriginal f,
-              "--validated-sha256", sourceSha, "--plan", fxPlan f, "--out", staged]
-          , common ++ ["ghcjvm.rts.PrePruneValidate", "--jar", staged]
-          ]
+        expectedArgvs = expectedNativeArgvs req f
         valid = case result of
           Right got -> psOriginalSha256 got == sourceSha && psPrunedSha256 got == stagedSha
             && maybe False (evidenceMatches f expectedArgvs) (psNativeEvidence got)
@@ -263,7 +256,7 @@ runChecks root supervisor externalReads pathVar self = do
   collision <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "existing-staged-leaf" Good
     let output = fxStage f </> "pruned.jar"
-    BS.writeFile output "preserve existing output\n"
+    writeUtf8 output "preserve existing output\n"
     result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
     phases <- readPhases f
     kept <- BS.readFile output
@@ -300,7 +293,7 @@ runChecks root supervisor externalReads pathVar self = do
     let retainedCapFailure = case result of
           Left (PruneNative ev _) -> case reverse (npeSteps ev) of
             step : _ -> case npsOutcome step of
-              Just outcome -> case coStdout outcome of Left _ -> True; Right _ -> False
+              Just outcome -> capped (coStdout outcome)
               Nothing -> False
             [] -> False
           _ -> False
@@ -336,12 +329,56 @@ runChecks root supervisor externalReads pathVar self = do
       (req, bind, f) <- makeCase root supervisor externalReads pathVar self (filterName label) mode
       result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
       phases <- readPhases f
-      let stopsAt = case result of
-            Left (PruneNative ev _) -> length (npeSteps ev) == reached
-              && all (\step -> npsActualArgv step /= Nothing && captured (npsOutcome step)) (npeSteps ev)
+      let expected = take reached (expectedNativeArgvs req f)
+          failureLooksRight = case result of
+            Left (PruneNative ev _) -> failureEvidence f mode expected ev
             _ -> False
           expectedPrefix = take reached ["validate-original", "export", "planner", "apply", "validate-staged"]
-      check label (stopsAt && phases == expectedPrefix)
+      check label (failureLooksRight && phases == expectedPrefix)
+    failureEvidence f mode expected ev =
+      case npeSteps ev of
+        [] -> False
+        steps ->
+          map npsArgv steps == expected
+            && all (\step -> maybe False (wrappedAs (npsArgv step)) (npsActualArgv step)) steps
+            && all (captured . npsOutcome) steps
+            && npePlanner ev == Just (fxPlanner f, helperSha)
+            && priorDigests f mode ev
+            && phaseEvidence f mode steps
+    priorDigests f mode ev = case mode of
+      ExportNoise -> npeExport ev == Nothing && npePlan ev == Nothing
+      PlannerExit -> npeExport ev == Just (fxExport f, exportSha) && npePlan ev == Nothing
+      ApplyExit -> npeExport ev == Just (fxExport f, exportSha)
+        && npePlan ev == Just (fxPlan f, planSha)
+      BadStagedAttestation -> npeExport ev == Just (fxExport f, exportSha)
+        && npePlan ev == Just (fxPlan f, planSha)
+      Good -> False
+    phaseEvidence f mode steps = case (mode, steps) of
+      (ExportNoise, [original, exported]) -> validOriginal f original
+        && failureOutcome f mode (npsOutcome exported)
+      (PlannerExit, [original, exported, planned]) -> validOriginal f original
+        && quiet (npsOutcome exported) && failureOutcome f mode (npsOutcome planned)
+      (ApplyExit, [original, exported, planned, applied]) -> validOriginal f original
+        && quiet (npsOutcome exported) && quiet (npsOutcome planned)
+        && failureOutcome f mode (npsOutcome applied)
+      (BadStagedAttestation, [original, exported, planned, applied, stagedValidation]) ->
+        validOriginal f original && quiet (npsOutcome exported) && quiet (npsOutcome planned)
+        && quiet (npsOutcome applied) && failureOutcome f mode (npsOutcome stagedValidation)
+      _ -> False
+    validOriginal f step = complete (npsOutcome step)
+      && case npsOutcome step of
+        Just c -> stdoutIs c (attestation (fxOriginal f) sourceSha ++ "\n") && stderrEmpty c
+        Nothing -> False
+    failureOutcome f mode maybeOutcome = case (mode, maybeOutcome) of
+      (ExportNoise, Just c) -> coProc c == ProcOk && stdoutIs c "unexpected export output\n" && stderrEmpty c
+      (PlannerExit, Just c) -> coProc c == ProcExit 7
+        && stdoutEmpty c && stderrIs c "planned refusal\n"
+      (ApplyExit, Just c) -> coProc c == ProcExit 8
+        && stdoutEmpty c && stderrIs c "apply refused\n"
+      (BadStagedAttestation, Just c) -> coProc c == ProcOk
+        && stdoutIs c (attestation (fxStage f </> "pruned.jar") sourceSha ++ "\n")
+        && stderrEmpty c
+      _ -> False
     filterName = map (\c -> if c == ' ' then '-' else c)
 
 isLeft :: Either a b -> Bool
@@ -353,6 +390,44 @@ endsWith suffix whole = reverse suffix `prefixOf` reverse whole
   where prefixOf [] _ = True
         prefixOf _ [] = False
         prefixOf (x:xs) (y:ys) = x == y && prefixOf xs ys
+
+expectedNativeArgvs :: PruneRequest -> Fixture -> [[String]]
+expectedNativeArgvs req f =
+  let common = expectedJavaCommon req (fxStage f)
+      staged = fxStage f </> "pruned.jar"
+  in [ common ++ ["ghcjvm.rts.PrePruneValidate", "--jar", fxOriginal f]
+     , common ++ ["ghcjvm.compiler.prune.MetadataArchive", "export", "--program", fxOriginal f,
+         "--validated-sha256", sourceSha, "--out", fxExport f]
+     , [fxPlanner f, "+RTS", "-M384m", "-N1", "-RTS", "--export", fxExport f, "--out", fxPlan f]
+     , common ++ ["ghcjvm.compiler.prune.MetadataArchive", "apply", "--program", fxOriginal f,
+         "--validated-sha256", sourceSha, "--plan", fxPlan f, "--out", staged]
+     , common ++ ["ghcjvm.rts.PrePruneValidate", "--jar", staged]
+     ]
+
+capped :: Either CaptureFailure DrainOutcome -> Bool
+capped (Left failure) = doCapped (cfPartial failure)
+capped (Right drained) = doCapped drained
+
+stdoutIs :: CapturedOutcome -> String -> Bool
+stdoutIs outcome expected = doKeptOutcome outcome == Just (Encoding.encodeUtf8 (Text.pack expected))
+
+stderrIs :: CapturedOutcome -> String -> Bool
+stderrIs outcome expected = case coStderr outcome of
+  Right drained | doEOF drained && not (doCapped drained) && not (doHitDrainBound drained) ->
+    BS.pack (doKept drained) == Encoding.encodeUtf8 (Text.pack expected)
+  _ -> False
+
+stderrEmpty :: CapturedOutcome -> Bool
+stderrEmpty outcome = case coStderr outcome of
+  Right drained -> doEOF drained && not (doCapped drained) && not (doHitDrainBound drained)
+    && null (doKept drained)
+  _ -> False
+
+stdoutEmpty :: CapturedOutcome -> Bool
+stdoutEmpty outcome = case coStdout outcome of
+  Right drained -> doEOF drained && not (doCapped drained) && not (doHitDrainBound drained)
+    && null (doKept drained)
+  _ -> False
 
 main :: IO ()
 main = do
