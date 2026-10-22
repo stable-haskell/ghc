@@ -83,7 +83,9 @@ fakeTool args = case args of
       (failFixture "Java temporary directory changed")
     unless (cp == fxControl config) (failFixture "Java classpath/control binding changed")
     javaStep config rest
-  "+RTS" : "-M384m" : "-N1" : "-RTS" : "--export" : exported : "--out" : plan : [] -> do
+  -- GHC consumes +RTS/-RTS before getArgs; the stage receipt separately
+  -- asserts those exact flags in the original helper argv.
+  "--export" : exported : "--out" : plan : [] -> do
     config <- readFixtureFromArgs exported plan
     appendPhase config "planner"
     case fxMode config of
@@ -289,8 +291,8 @@ runChecks root supervisor externalReads pathVar self = do
     check "insufficient operation floor refuses before child" (isLeft result && null phases)
   aggregate <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "aggregate-capture-bound" Good
-    let firstBytes = length (Encoding.encodeUtf8 (Text.pack (attestation (fxOriginal f) sourceSha ++ "\n")))
-        lastBytes = length (Encoding.encodeUtf8 (Text.pack (attestation (fxStage f </> "pruned.jar") stagedSha ++ "\n")))
+    let firstBytes = BS.length (Encoding.encodeUtf8 (Text.pack (attestation (fxOriginal f) sourceSha ++ "\n")))
+        lastBytes = BS.length (Encoding.encodeUtf8 (Text.pack (attestation (fxStage f </> "pruned.jar") stagedSha ++ "\n")))
         aggregateCap = firstBytes + lastBytes - 1
         caps = (prCaps req) {capStdout = aggregateCap}
     result <- runPruneStageWithNativePlanner (fxPlanner f) bind (req {prCaps = caps})
@@ -356,6 +358,8 @@ main :: IO ()
 main = do
   args <- getArgs
   case args of
+    "-Xmx1g" : _ -> fakeTool args
+    "--export" : _ -> fakeTool args
     "--supervisor" : supervisor : "--work" : work : "--path-var" : pathVar : bindings
       | all isAbsolute [supervisor, work] && not (null pathVar) -> case readBindings bindings of
           Just externalReads -> do
