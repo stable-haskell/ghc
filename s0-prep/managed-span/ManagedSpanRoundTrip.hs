@@ -10,9 +10,16 @@
 -- not used here.
 module Main (main) where
 
-import Control.Exception (mask, onException)
+import Control.Exception
+  ( Exception (displayException)
+  , SomeException
+  , mask
+  , throwIO
+  , try
+  )
 import Control.Monad (unless)
 import Data.Array.Byte (ByteArray (..), MutableByteArray (..))
+import Data.Typeable (Typeable)
 import GHC.Exts
   ( RealWorld
   , getSizeofMutableByteArray#
@@ -106,6 +113,38 @@ check label holds = unless holds $ do
   hPutStrLn stderr ("FAIL: " ++ label)
   exitFailure
 
+data SnapshotCleanupException = SnapshotCleanupException SomeException String
+  deriving (Show, Typeable)
+
+instance Exception SnapshotCleanupException where
+  displayException (SnapshotCleanupException primary cleanupFailure) =
+    "primary exception: " ++ displayException primary ++ "; snapshot cleanup failed: " ++ cleanupFailure
+
+tryAny :: IO a -> IO (Either SomeException a)
+tryAny = try
+
+runWithSnapshotCleanup :: IO a -> IO Int -> IO a
+runWithSnapshotCleanup action cleanup = do
+  outcome <- tryAny action
+  case outcome of
+    Right value -> pure value
+    Left primary -> do
+      cleanupOutcome <- tryAny cleanup
+      case cleanupOutcome of
+        Right 0 -> throwIO primary
+        Right status ->
+          throwIO
+            ( SnapshotCleanupException
+                primary
+                ("release returned status " ++ show status)
+            )
+        Left cleanupException ->
+          throwIO
+            ( SnapshotCleanupException
+                primary
+                (displayException cleanupException)
+            )
+
 main :: IO ()
 main = do
   realm <- cRealm
@@ -127,10 +166,8 @@ main = do
   mask $ \restore -> do
     token <- captureSpan source sourceOffset spanLength
     check "capture token is nonzero" (token /= 0)
-    let cleanup = do
-          _ <- releaseSnapshot realm token
-          pure ()
-    restore (do
+    let cleanup = releaseSnapshot realm token
+    runWithSnapshotCleanup (restore (do
       before <- readBytes destination destinationSize
       mismatch <- writeBackSpan realm token destination destinationOffset (spanLength - 1)
       afterMismatch <- readBytes destination destinationSize
@@ -142,7 +179,7 @@ main = do
       check "nonzero-offset span copied with outside sentinels intact"
         (written == 0 && afterWrite == expectedDestination)
       pure ()
-      ) `onException` cleanup
+      )) cleanup
     released <- releaseSnapshot realm token
     check "release invalidates the captured snapshot" (released == 0)
 
