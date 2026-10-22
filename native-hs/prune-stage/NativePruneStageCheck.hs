@@ -21,7 +21,7 @@ import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless, when)
 import qualified Data.ByteString as BS
 import Data.Char (ord)
-import Data.List (intercalate)
+import Data.List (intercalate, nub)
 import Numeric (showHex)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
@@ -207,7 +207,7 @@ makeCase root supervisor externalReads pathVar self name mode = do
         , prSupervisor = supervisor, prAssembledJar = source, prStageDir = stageAbs
         , prTimeoutSecs = 15, prCpuSecs = 15, prAdapterSecs = 30
         , prCaps = CaptureCaps 4096 4096 8192 8192, prDigest = provider }
-      reads = [java, plannerAbs, supervisor, source, control] ++ externalReads
+      reads = nub ([java, plannerAbs, supervisor, source, control] ++ externalReads)
   pure (req, Just (Right (reads, pathVar)), f)
 
 readPhases :: Fixture -> IO [String]
