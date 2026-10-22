@@ -19,7 +19,6 @@ import Control.Exception
   )
 import Control.Monad (unless)
 import Data.Array.Byte (ByteArray (..), MutableByteArray (..))
-import Data.Typeable (Typeable)
 import GHC.Exts
   ( RealWorld
   , getSizeofMutableByteArray#
@@ -114,7 +113,7 @@ check label holds = unless holds $ do
   exitFailure
 
 data SnapshotCleanupException = SnapshotCleanupException SomeException String
-  deriving (Show, Typeable)
+  deriving (Show)
 
 instance Exception SnapshotCleanupException where
   displayException (SnapshotCleanupException primary cleanupFailure) =
