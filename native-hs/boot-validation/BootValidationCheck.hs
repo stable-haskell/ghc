@@ -9,11 +9,11 @@
 -- The documents mode requires the caller-bound exact JSTG schema and at least
 -- one document in validated index order. It admits only if every bounded read
 -- and all ten FullValidation stages pass. MAX_BYTES is an explicit integer in
--- 1..1048576; larger files refuse rather than widening the canonical 1 MiB
--- preflight. The caller binds schema/document identities and order. The
--- 207-document boot corpus is NOT claimed to pass: 19 documents exceed this
--- envelope. Actual schema/document execution remains UNRUN until the bounded
--- pinned-GHC qualification window.
+-- 1..16777216; larger files refuse rather than widening the boot canonical
+-- decoder's 16 MiB character bound. Schema reads retain their separate 1 MiB
+-- cap. The caller binds schema/document identities and order. The 207-document
+-- boot corpus is NOT claimed to pass. Actual schema/document execution remains
+-- UNRUN until the bounded pinned-GHC qualification window.
 --
 -- Strict pinned GHC -Wall -Werror, base, bytestring, directory and filepath,
 -- with -i boot-validation, jstg-input, jstg-validate, jstg-reader.
@@ -23,6 +23,7 @@ import BootValidation (BootFailure (..), validateBootDocuments, validateBootText
 import BoundedInput (BoundedInput (..), InputFailure, readBoundedInput)
 import Control.Exception (bracket, onException)
 import qualified Data.ByteString as BS
+import Data.List (isPrefixOf)
 import Jstg.Json (JVal (..), parseJson)
 import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive,
                          removeFile)
@@ -51,6 +52,11 @@ semanticStage _ = "no-semantic-failure"
 failurePath :: Either BootFailure () -> FilePath
 failurePath (Left (BootSemantic path _ _)) = path
 failurePath _ = "no-semantic-failure"
+
+isCanonicalUncovered :: Either BootFailure () -> Bool
+isCanonicalUncovered (Left (BootSemantic _ "canonical" reason)) =
+  "uncovered:" `isPrefixOf` reason
+isCanonicalUncovered _ = False
 
 check :: String -> Bool -> IO Bool
 check label ok = do
@@ -97,11 +103,12 @@ runControls = withOwnedScratch $ \scratch -> do
   let missing = scratch </> "absent.json"
       big = scratch </> "oversize.json"
       raw = scratch </> "binary.json"
+      tooDeep = replicate 513 '[' ++ "0" ++ replicate 513 ']'
   writeFile big "null"
   BS.writeFile raw (BS.pack [0xFF, 0xFE, 0x00])
   writeFile (scratch </> "malformed.json") "nul"
   writeFile (scratch </> "noncanonical.json") "{\"b\":1,\"a\":0}"
-  writeFile (scratch </> "semantic.json") "null"
+  writeFile (scratch </> "semantic.json") "0"
   missingCase <- validateBootDocuments schema 1048576 [missing]
   bigCase <- validateBootDocuments schema 3 [big]
   rawCase <- validateBootDocuments schema 1048576 [raw]
@@ -114,12 +121,17 @@ runControls = withOwnedScratch $ \scratch -> do
     , check "missing document is an input refusal" (isInput missingCase)
     , check "oversize document is an input refusal" (isInput bigCase)
     , check "non-UTF8 document is an input refusal" (isInput rawCase)
-    , check "malformed document fails at parse"
-        (semanticStage (validateBootTexts schema [("m", "nul")]) == "parse")
+    , check "malformed document refuses at canonical preflight"
+        (semanticStage (validateBootTexts schema [("m", "nul")]) == "canonical")
+    , check "null document refuses at canonical preflight"
+        (semanticStage (validateBootTexts schema [("z", "null")]) == "canonical")
+    , check "canonical depth limit is an uncovered canonical refusal"
+        (isCanonicalUncovered (validateBootTexts schema [("d", tooDeep)]))
     , check "noncanonical document fails at canonical"
         (semanticStage (validateBootTexts schema [("n", "{\"b\":1,\"a\":0}")]) == "canonical")
-    , check "parsed-but-rejected document is semantic" (isSemantic semanticCase)
-    , check "first failure wins in order"
+    , check "canonical scalar reaches later semantic validation"
+        (isSemantic semanticCase && semanticStage semanticCase /= "canonical")
+    , check "first refusal wins in document order"
         (failurePath (validateBootTexts schema [("a", "nul"), ("b", "null")]) == "a"
           && failurePath (validateBootTexts schema [("b", "null"), ("a", "nul")]) == "b")
     , check "same input gives the same failure"
@@ -135,7 +147,7 @@ runControls = withOwnedScratch $ \scratch -> do
 
 parseCap :: String -> Maybe Integer
 parseCap raw = case reads raw of
-  [(cap, "")] | cap >= 1 && cap <= 1048576 -> Just cap
+  [(cap, "")] | cap >= 1 && cap <= 16777216 -> Just cap
   _ -> Nothing
 
 runDocuments :: FilePath -> Integer -> [FilePath] -> IO ()
@@ -172,5 +184,5 @@ main = do
     _ -> usage
   where
     usage = do
-      hPutStrLn stderr "usage: boot-validation-check [--controls | --documents SCHEMA MAX_BYTES DOCUMENT...]"
+      hPutStrLn stderr "usage: boot-validation-check [--controls | --documents SCHEMA MAX_BYTES_16M DOCUMENT...]"
       exitFailure
