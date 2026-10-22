@@ -1166,6 +1166,27 @@ build target is `native-boot-validation-check-build`. Genuine
 all-documents-Pass traversal is Root-qualification exercised with
 retained schema and index documents. GHC execution UNRUN.
 
+The boot-envelope census slice reports bounded parser counters for one
+caller-owned producer document per probe invocation (64MiB bound); it is
+envelope census only, not canonical/schema/JSTG admission and not native
+full207 qualification. Its focused build targets are
+`native-boot-envelope-census-check-build` (literal controls, pure legs)
+and `native-boot-envelope-census-probe-build`. Resolve each BOOT document
+path from the installed resource layout's `share/ghc-jvm/bootlib.index.json`
+`docs[].path` entry (relative paths resolve against the index directory),
+then pass one JSON document per probe invocation. Timings stay off unless
+`--timings` is given:
+
+```sh
+make native-boot-envelope-census-check-build
+make native-boot-envelope-census-probe-build
+.build/native-cli/bin/bootenvelopecensuscheck
+.build/native-cli/bin/bootenvelopecensusprobe <boot-doc.json>
+.build/native-cli/bin/bootenvelopecensusprobe --timings <boot-doc.json>
+```
+
+GHC execution UNRUN.
+
 The boot-validator-cli slice holds pure command/result contracts for
 the compiler-owned Java validator CLI (pinned engine/schema, exact
 argv gate, strict TSV and exit-code parsing with `TIMEOUT`

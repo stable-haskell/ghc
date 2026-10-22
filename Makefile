@@ -2784,6 +2784,30 @@ native-schema-workcheck-build: ## Strict single-job build of the schema tail-ref
 	  native-hs/schema-probe/SchemaWorkCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/schema-workcheck"
 
+.PHONY: native-boot-envelope-census-check-build
+.NOTPARALLEL: native-boot-envelope-census-check-build
+native-boot-envelope-census-check-build: ## Strict single-job build of the boot-envelope census literal-control check (same qualified argv/packages as native-canonical-depth-check-build; exact -i closure boot-envelope-census + jstg-input for BoundedInput; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensuscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensuscheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -inative-hs/boot-envelope-census -inative-hs/jstg-input \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix bootenvelopecensuscheck \
+	  native-hs/boot-envelope-census/BootEnvelopeCensusCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/bootenvelopecensuscheck"
+
+.PHONY: native-boot-envelope-census-probe-build
+.NOTPARALLEL: native-boot-envelope-census-probe-build
+native-boot-envelope-census-probe-build: ## Strict single-job build of the boot-envelope census probe (same qualified argv/packages/closure as native-boot-envelope-census-check-build; separate owned obj/dumps; one caller-owned JSON document per invocation, 64MiB bound; source-only, not admission)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensusprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensusprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -inative-hs/boot-envelope-census -inative-hs/jstg-input \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix bootenvelopecensusprobe \
+	  native-hs/boot-envelope-census/BootEnvelopeCensusProbe.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/bootenvelopecensusprobe"
+
 native-plan-auto-check-build: ## Strict single-job build of the plan-auto decision check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-auto, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, plan-int-bit, plan-int-bit-literal, plan-int64-to-int, plan-int-shift-literal, plan-word-shift-literal, plan-word-equality, plan-word-order, plan-int-arithmetic-literal, plan-int-complement, plan-int-predicate-literal, plan-word-predicate-literal, plan-int-to-int64, plan-word64-cast, plan-int-narrow, plan-word-narrow, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/planauto-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planauto-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
