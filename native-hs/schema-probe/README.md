@@ -39,3 +39,52 @@ Twenty-four additional maintained controls cover argument selection, legacy
 parsing, canonical refusals and the exact 200,000/200,001 schema-node boundary.
 Their compilation and execution are **UNRUN**; real boot measurements and
 production adoption remain outstanding.
+
+## Boot-schema pipeline regressions
+
+`schema-probecheck` additionally carries `bootPipelineChecks`: the maintained
+positive/refusal/boundary regressions for the boot-schema domain route through
+`FullValidation.validateBootPipelineStages` (canonical Unicode/escaping/
+numbers, key order, duplicate keys, width/depth/key/string size caps against
+the boot decoder domain, refusal-vs-barrier ordering with the exact barred
+tail, and evaluator stats-shape on the decoded document). The synthetic object
+schema there is not the bound JSTG schema; no synthetic outcome qualifies real
+boot input. The protected `SchemaValidate`/`FullValidation` oracles and the
+old `--boot` flag behavior are unchanged, as are the ordinary-domain
+200,000/200,001 expectations.
+
+## Largest-document probe and corpus denominator
+
+`boot-validation-check` adds two diagnostic modes over the same selected
+domain; both reference corpus inputs by path and report `SKIP` when the
+fixture is absent:
+
+```text
+boot-validation-check --probe-largest SCHEMA DOC [REF]
+boot-validation-check --corpus-denominator SCHEMA LIST MAX_BYTES_16M
+```
+
+`--probe-largest` stages one bound document (expected: the retained corpus
+member `GHC.Internal.Classes.jstg.json`, 12426420 B / 1184160 nodes, which
+fits the boot decoder domain) with stats, and compares the native summary
+against the caller-bound independent pinned-reference line when `REF` is
+given. `--corpus-denominator` classifies every listed document independently
+(`pass`, `input`, `canonical`, `canonical-boundary`, `unsupported`,
+`semantic:<stage>`) and reports the counts with the denominator; it exits zero
+as a report even when nothing passes. Neither mode claims corpus-wide
+qualification, full Goal 29, or Java-fallback removal: the Java fallback and
+the current default selection stay in place until native qualification, and the
+protected Python oracle remains the independent reference. Exact Make
+targets (pinned compiler, caller-bound immutable inputs, admitted
+controller/sandbox):
+
+```text
+native-boot-pipeline-probecheck-run
+native-boot-largest-doc-probe
+native-boot-corpus-denominator
+```
+
+Tiny synthetic fixtures live in `native-hs/boot-validation/fixtures/`
+(synthetic schema plus two canonical samples under 30 bytes); the retained
+corpus inputs are never copied into the repo. No new framework, dashboard,
+driver, dependency, or global bound is introduced.

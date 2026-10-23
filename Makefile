@@ -2825,6 +2825,30 @@ native-schema-probecheck-build: ## Strict single-job build of the schema probe c
 	  native-hs/schema-probe/SchemaProbeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/schema-probecheck"
 
+.PHONY: native-boot-pipeline-probecheck-run
+native-boot-pipeline-probecheck-run: native-schema-probecheck-build ## Run the schema probe check incl. boot-schema domain regressions (pure legs, owned binary, stdin closed)
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/schema-probecheck" </dev/null
+
+.PHONY: native-boot-largest-doc-probe
+native-boot-largest-doc-probe: native-boot-validation-check-build ## Stage one bound document through validateBootPipelineStages with stats (admitted controller; caller-bound schema/doc/ref)
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_BOOT_SCHEMA:-}" && test -n "$${GHC_JVM_BOOT_DOC:-}" || \
+	  { echo "native-boot-largest-doc-probe: requires the admitted one-heavy controller plus GHC_JVM_BOOT_SCHEMA and GHC_JVM_BOOT_DOC (optional GHC_JVM_BOOT_REF)"; exit 2; }; \
+	  if [ -n "$${GHC_JVM_BOOT_REF:-}" ]; then \
+	    timeout -k 10 900 "$(BUILD_ROOT)/native-cli/bin/boot-validation-check" --probe-largest "$$GHC_JVM_BOOT_SCHEMA" "$$GHC_JVM_BOOT_DOC" "$$GHC_JVM_BOOT_REF"; \
+	  else \
+	    timeout -k 10 900 "$(BUILD_ROOT)/native-cli/bin/boot-validation-check" --probe-largest "$$GHC_JVM_BOOT_SCHEMA" "$$GHC_JVM_BOOT_DOC"; \
+	  fi
+
+.PHONY: native-boot-corpus-denominator
+native-boot-corpus-denominator: native-boot-validation-check-build ## Classify the listed corpus independently (admitted controller; caller-bound schema/list/cap)
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_BOOT_SCHEMA:-}" && test -n "$${GHC_JVM_BOOT_CORPUS_LIST:-}" && test -n "$${GHC_JVM_BOOT_CAP:-}" || \
+	  { echo "native-boot-corpus-denominator: requires the admitted one-heavy controller plus GHC_JVM_BOOT_SCHEMA, GHC_JVM_BOOT_CORPUS_LIST and GHC_JVM_BOOT_CAP"; exit 2; }; \
+	  timeout -k 10 1800 "$(BUILD_ROOT)/native-cli/bin/boot-validation-check" --corpus-denominator "$$GHC_JVM_BOOT_SCHEMA" "$$GHC_JVM_BOOT_CORPUS_LIST" "$$GHC_JVM_BOOT_CAP"
+
 native-schema-workcheck-build: ## Strict single-job build of the schema tail-ref work check (same qualified argv/packages/closure as native-schema-probe-build; separate owned obj/dumps; source-only until G batch)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaworkcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaworkcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \

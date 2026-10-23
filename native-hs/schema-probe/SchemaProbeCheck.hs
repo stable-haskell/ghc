@@ -10,11 +10,13 @@ module Main (main) where
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Control.Monad (unless)
 import Data.List (intercalate, isInfixOf)
+import FullValidation (validateBootPipelineStages)
 import Jstg.Json (JVal (..), parseJson)
 import SchemaProbeInput
   ( DocumentMode (..), ProbeOptions (..), parseProbeArgs, parseProbeDocument )
 import SchemaValidate
-  ( SchemaPhase (..), SchemaStats (..), validateSchema, validateSchemaWithStats )
+  ( SchemaPhase (..), SchemaStats (..), validateSchema, validateSchemaWithStats
+  , validateBootSchemaWithStats )
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -93,6 +95,7 @@ main = do
                    | (name, _, _, (_, stats)) <- measured]
                 ++ traceChecks
                 ++ inputChecks
+                ++ bootPipelineChecks
                 ++ [("bound actual positive normal/stats", validateSchema schema positive == Pass
                      && fst (validateSchemaWithStats schema positive) == Pass)]
           failures = [name | (name, ok) <- checks, not ok]
@@ -169,6 +172,115 @@ inputChecks =
 inputRefuses :: Either a b -> Bool
 inputRefuses (Left _) = True
 inputRefuses (Right _) = False
+
+-- Boot-schema domain route through FullValidation.validateBootPipelineStages.
+-- Additive to the frozen boot barrier check: canonical Unicode / escaping /
+-- numbers / key order / duplicate keys / size-depth caps, refusal-vs-barrier
+-- ordering, and stats-shape of the selected-domain evaluator. The synthetic
+-- object schema below is NOT the bound JSTG schema; no synthetic outcome
+-- below qualifies real boot input.
+bootObjectSchema :: JVal
+bootObjectSchema = JObj [("$defs", JObj []), ("type", JStr "object")]
+
+bootStages :: String -> [(String, Verdict)]
+bootStages = validateBootPipelineStages bootObjectSchema
+
+bootStageNames :: [String]
+bootStageNames = ["canonical", "parse", "schema", "header", "features",
+  "externals", "metadata", "literals", "tables", "composed"]
+
+bootIsFail, bootIsUncovered :: Verdict -> Bool
+bootIsFail (Fail _) = True
+bootIsFail _ = False
+bootIsUncovered (Uncovered _) = True
+bootIsUncovered _ = False
+
+bootCanonicalOnly :: (Verdict -> Bool) -> [(String, Verdict)] -> Bool
+bootCanonicalOnly predicate [("canonical", verdict)] = predicate verdict
+bootCanonicalOnly _ _ = False
+
+-- Independently require the full expected pass prefix, exactly one refusal,
+-- and the unchanged literal barred tail. No stage after the refusal appears.
+bootStopsAt :: String -> (Verdict -> Bool) -> [(String, Verdict)] -> Bool
+bootStopsAt target predicate stages =
+  let prefix = takeWhile (/= target) bootStageNames
+  in case splitAt (length prefix) stages of
+    (before, [(name, verdict), ("barred", Uncovered reason)]) ->
+      before == [(stage, Pass) | stage <- prefix] && name == target
+        && predicate verdict && reason == "later stages not evaluated past refusal"
+    _ -> False
+
+bootPipelineChecks :: [(String, Bool)]
+bootPipelineChecks =
+  [ ("boot route canonical empty object reaches header barrier",
+      bootStopsAt "header" bootIsFail (bootStages "{}"))
+  , ("boot route canonical scalar reaches schema barrier",
+      bootStopsAt "schema" bootIsFail (bootStages "0"))
+  , ("boot route literal non-ASCII scalar decodes",
+      bootStopsAt "header" bootIsFail (bootStages "{\"caf\xe9\":0}"))
+  , ("boot route lowercase control escape decodes",
+      bootStopsAt "schema" bootIsFail (bootStages "\"\\u0001\""))
+  , ("boot route quote and backslash escapes decode",
+      bootStopsAt "schema" bootIsFail (bootStages "\"\\\"\\\\\""))
+  , ("boot route maximum natural decodes",
+      bootStopsAt "schema" bootIsFail (bootStages "2147483647"))
+  , ("boot route null is canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "null"))
+  , ("boot route negative is canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "-1"))
+  , ("boot route leading zero is canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "01"))
+  , ("boot route natural overflow is canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "2147483648"))
+  , ("boot route backslash-n is a non-canonical escape",
+      bootCanonicalOnly bootIsFail (bootStages "\"\\n\""))
+  , ("boot route uppercase hex escape is canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "\"\\u001F\""))
+  , ("boot route out-of-range u00 escape is canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "\"\\u0020\""))
+  , ("boot route raw control character is canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "\"\x01\""))
+  , ("boot route lone surrogate is canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "\"\xD800\""))
+  , ("boot route unordered keys are canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "{\"b\":0,\"a\":0}"))
+  , ("boot route duplicate keys are canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "{\"a\":0,\"a\":0}"))
+  , ("boot route trailing whitespace is canonical refusal",
+      bootCanonicalOnly bootIsFail (bootStages "0 "))
+  , ("boot route maximum width reaches schema barrier",
+      bootStopsAt "schema" bootIsFail (bootStages (bootArray 32768)))
+  , ("boot route excessive width is canonical uncovered",
+      bootCanonicalOnly bootIsUncovered (bootStages (bootArray 32769)))
+  , ("boot route maximum depth reaches schema barrier",
+      bootStopsAt "schema" bootIsFail (bootStages (bootNested 512)))
+  , ("boot route excessive depth is canonical uncovered",
+      bootCanonicalOnly bootIsUncovered (bootStages (bootNested 513)))
+  , ("boot route maximum key reaches header barrier",
+      bootStopsAt "header" bootIsFail (bootStages (bootKeyed 64)))
+  , ("boot route excessive key is canonical uncovered",
+      bootCanonicalOnly bootIsUncovered (bootStages (bootKeyed 65)))
+  , ("boot route maximum value string reaches schema barrier",
+      bootStopsAt "schema" bootIsFail (bootStages (bootQuoted 65536)))
+  , ("boot route excessive value string is canonical uncovered",
+      bootCanonicalOnly bootIsUncovered (bootStages (bootQuoted 65537)))
+  , ("boot route malformed input never evaluates schema",
+      bootCanonicalOnly bootIsFail
+        (validateBootPipelineStages
+          (error "schema evaluated before canonical refusal") "null"))
+  , ("boot route decoded document keeps evaluator stats shape",
+      case parseProbeDocument CanonicalBootDocument "{\"a\":0}" of
+        Right doc ->
+          let (verdict, stats) = validateBootSchemaWithStats bootObjectSchema doc
+          in verdict == Pass && not (ssFuelExhausted stats)
+            && ssTasksDispatched stats == categoryTotal stats
+        Left _ -> False)
+  ]
+  where
+    bootArray count = "[" ++ intercalate "," (replicate count "0") ++ "]"
+    bootNested count = replicate count '[' ++ "0" ++ replicate count ']'
+    bootQuoted count = '"' : replicate count 'x' ++ "\""
+    bootKeyed count = "{" ++ bootQuoted count ++ ":0}"
 
 traceChecks :: [(String, Bool)]
 traceChecks =
