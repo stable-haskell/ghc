@@ -35,6 +35,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import Data.Word (Word8)
 import Data.IORef (IORef, newIORef, readIORef, modifyIORef')
+import DriverBinding (supervisorTerminal)
 import InstalledResources (DigestProvider)
 import Jstg.Json (JVal (..), parseJson)
 import ProcAdapter
@@ -538,8 +539,16 @@ nativeEmptyStage :: Double -> NativeCtx -> (StageInputs, FilePath)
   -> IO (Either PruneFailure NativePruneStep)
 nativeEmptyStage start ctx pair receipt phase argv =
   nativeLaunch start ctx pair receipt phase argv `andThen` \step -> do
+    -- The supervised tool is quiet, but raw stderr still includes the one
+    -- mandatory C-supervisor success record. Preserve that capture verbatim;
+    -- do not strip arbitrary lines or accept a marker with tool diagnostics.
     let empty = case npsOutcome step of
-          Just captured -> keptBytes (coStdout captured) == 0 && keptBytes (coStderr captured) == 0
+          Just captured -> case complete captured of
+            Right [] -> case coStderr captured of
+              Right drained -> BS.pack (doKept drained)
+                == Encoding.encodeUtf8 (Text.pack supervisorTerminal)
+              Left _ -> False
+            _ -> False
           Nothing -> False
     if empty then pure (Right step)
       else nativeRefuse receipt "native prune transform emitted unexpected stdout/stderr"

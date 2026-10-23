@@ -22,6 +22,7 @@ import Control.Monad (unless, when)
 import qualified Data.ByteString as BS
 import Data.Char (ord)
 import Data.List (intercalate, nub)
+import DriverBinding (supervisorTerminal)
 import Numeric (showHex)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
@@ -239,11 +240,74 @@ complete (Just c) = coProc c == ProcOk && clean c
 complete Nothing = False
 
 quiet :: Maybe CapturedOutcome -> Bool
-quiet (Just c) = complete (Just c) && streamEmpty (coStdout c) && streamEmpty (coStderr c)
-  where
-    streamEmpty (Right drained) = null (doKept drained)
-    streamEmpty _ = False
+quiet (Just c) = complete (Just c) && stdoutEmpty c && stderrToolIs c 0 ""
 quiet Nothing = False
+
+-- Seventeen pure controls for this fixture's raw-capture oracle. Together
+-- with the original thirteen supervisor-backed cases this declares thirty
+-- checks; the latter separately exercise the production stage path.
+-- No stderr bytes are discarded: exact payload + one final, status-bound
+-- supervisor record is required, including for explicit tool failures.
+quietCaptureChecks :: IO Int
+quietCaptureChecks = do
+  quietFailures <- mapM one cases
+  payloadFailures <- mapM payloadCase payloadCases
+  pure (sum quietFailures + sum payloadFailures)
+  where
+    drained :: String -> DrainOutcome
+    drained text = let bytes = BS.unpack (Encoding.encodeUtf8 (Text.pack text))
+      in DrainOutcome bytes (length bytes) False 0 True False
+    outcome code out err = CapturedOutcome code (Right (drained out)) (Right (drained err))
+    good = outcome ProcOk "" supervisorTerminal
+    changedErr change = good {coStderr = Right (change (drained supervisorTerminal))}
+    cases =
+      [ ("quiet capture accepts exact supervisor success record", True, good)
+      , ("quiet capture refuses missing record", False, outcome ProcOk "" "")
+      , ("quiet capture refuses duplicate record", False,
+          outcome ProcOk "" (supervisorTerminal ++ supervisorTerminal))
+      , ("quiet capture refuses wrong terminal status", False,
+          outcome ProcOk "" (terminalFor 7))
+      , ("quiet capture refuses malformed record", False,
+          outcome ProcOk "" "supervisor: tool-terminal si_code si_status 1 zero\n")
+      , ("quiet capture refuses tool stderr before record", False,
+          outcome ProcOk "" ("unexpected tool stderr\n" ++ supervisorTerminal))
+      , ("quiet capture refuses noise after record", False,
+          outcome ProcOk "" (supervisorTerminal ++ "unexpected tail\n"))
+      , ("quiet capture refuses nonempty stdout", False,
+          outcome ProcOk "unexpected stdout\n" supervisorTerminal)
+      , ("quiet capture refuses process/status mismatch", False,
+          outcome (ProcExit 7) "" supervisorTerminal)
+      , ("quiet capture refuses capped stderr", False,
+          changedErr (\value -> value {doCapped = True}))
+      , ("quiet capture refuses stderr without EOF", False,
+          changedErr (\value -> value {doEOF = False}))
+      , ("quiet capture refuses stderr drain-bound hit", False,
+          changedErr (\value -> value {doHitDrainBound = True}))
+      , ("quiet capture refuses failed stderr capture", False,
+          good {coStderr = Left (CaptureFailure (drained supervisorTerminal) "controlled capture refusal")})
+      ]
+    payloadCases =
+      [ ("tool exit 7 retains payload and exact final record", True,
+          outcome (ProcExit 7) "" ("planned refusal\n" ++ terminalFor 7), 7, "planned refusal\n")
+      , ("tool exit 8 retains payload and exact final record", True,
+          outcome (ProcExit 8) "" ("apply refused\n" ++ terminalFor 8), 8, "apply refused\n")
+      , ("tool failure refuses wrong final status", False,
+          outcome (ProcExit 7) "" ("planned refusal\n" ++ terminalFor 8), 7, "planned refusal\n")
+      , ("tool failure refuses duplicate final record", False,
+          outcome (ProcExit 8) "" ("apply refused\n" ++ terminalFor 8 ++ terminalFor 8), 8, "apply refused\n")
+      ]
+    one (label, expected, observed) =
+      checked label (quiet (Just observed) == expected) observed
+    payloadCase (label, expected, observed, status, payload) =
+      checked label (stderrToolIs observed status payload == expected) observed
+    checked label ok observed = do
+      unless ok $ do
+        diagnostic "pure_capture_case" label
+        diagnostic "process_outcome" (show (coProc observed))
+        diagnosticStream "stdout" (coStdout observed)
+        diagnosticStream "stderr" (coStderr observed)
+        hFlush stderr
+      check label ok
 
 captured :: Maybe CapturedOutcome -> Bool
 captured (Just c) = all drainComplete [coStdout c, coStderr c]
@@ -312,6 +376,7 @@ readPhases f = do
 
 runChecks :: FilePath -> FilePath -> [FilePath] -> String -> FilePath -> IO Int
 runChecks root supervisor externalReads pathVar self = do
+  protocol <- quietCaptureChecks
   positives <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "positive" Good
     result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
@@ -411,7 +476,7 @@ runChecks root supervisor externalReads pathVar self = do
           _ -> False
     checkResult result phases "capture cap applies across the whole five-stage sequence"
       (retainedCapFailure && length phases == 5)
-  pure (sum (positives : failures) + boundAlias + missingTool + noPolicy + collision + alias
+  pure (protocol + sum (positives : failures) + boundAlias + missingTool + noPolicy + collision + alias
         + oversized + deadline + aggregate)
   where
     evidenceMatches f expectedArgvs evidence =
@@ -482,19 +547,19 @@ runChecks root supervisor externalReads pathVar self = do
       _ -> False
     validOriginal f step = complete (npsOutcome step)
       && case npsOutcome step of
-        Just c -> stdoutIs c (attestation (fxOriginal f) sourceSha ++ "\n") && stderrEmpty c
+        Just c -> stdoutIs c (attestation (fxOriginal f) sourceSha ++ "\n") && stderrToolIs c 0 ""
         Nothing -> False
     failureOutcome f mode maybeOutcome = case (mode, maybeOutcome) of
-      (ExportNoise, Just c) -> coProc c == ProcOk && stdoutIs c "unexpected export output\n" && stderrEmpty c
+      (ExportNoise, Just c) -> coProc c == ProcOk && stdoutIs c "unexpected export output\n" && stderrToolIs c 0 ""
       (PlannerExit, Just c) -> coProc c == ProcExit 7
-        && stdoutEmpty c && stderrIs c "planned refusal\n"
+        && stdoutEmpty c && stderrToolIs c 7 "planned refusal\n"
       (ApplyExit, Just c) -> coProc c == ProcExit 8
-        && stdoutEmpty c && stderrIs c "apply refused\n"
+        && stdoutEmpty c && stderrToolIs c 8 "apply refused\n"
       (BadStagedAttestation, Just c) -> coProc c == ProcOk
         && stdoutIs c (attestation (fxStage f </> "pruned.jar") sourceSha ++ "\n")
-        && stderrEmpty c
+        && stderrToolIs c 0 ""
       (ExportBoundInputAlias, Just c) -> coProc c == ProcOk
-        && stdoutEmpty c && stderrEmpty c
+        && stdoutEmpty c && stderrToolIs c 0 ""
       _ -> False
     filterName = map (\c -> if c == ' ' then '-' else c)
 
@@ -534,11 +599,14 @@ stderrIs outcome expected = case coStderr outcome of
     BS.pack (doKept drained) == Encoding.encodeUtf8 (Text.pack expected)
   _ -> False
 
-stderrEmpty :: CapturedOutcome -> Bool
-stderrEmpty outcome = case coStderr outcome of
-  Right drained -> doEOF drained && not (doCapped drained) && not (doHitDrainBound drained)
-    && null (doKept drained)
-  _ -> False
+terminalFor :: Int -> String
+terminalFor 0 = supervisorTerminal
+terminalFor status = "supervisor: tool-terminal si_code si_status 1 " ++ show status ++ "\n"
+
+stderrToolIs :: CapturedOutcome -> Int -> String -> Bool
+stderrToolIs outcome status payload =
+  coProc outcome == (if status == 0 then ProcOk else ProcExit status)
+    && stderrIs outcome (payload ++ terminalFor status)
 
 stdoutEmpty :: CapturedOutcome -> Bool
 stdoutEmpty outcome = case coStdout outcome of
