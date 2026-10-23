@@ -33,7 +33,7 @@ import System.Directory (canonicalizePath, createDirectory, doesPathExist, remov
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (ExitCode (..), exitFailure, exitWith)
 import System.FilePath ((</>), isAbsolute, searchPathSeparator, takeDirectory)
-import System.IO (hPutStrLn, stderr)
+import System.IO (hFlush, hPutStrLn, stderr)
 import System.Posix.Files (createLink, setFileMode, setFileSize)
 import Text.Read (readMaybe)
 
@@ -142,6 +142,92 @@ check label ok = do
   if ok then putStrLn ("PASS " ++ label) else hPutStrLn stderr ("FAIL " ++ label)
   pure (if ok then 0 else 1)
 
+-- Failure-only observations, emitted before the enclosing bracket removes the
+-- fixture. Keep the actual reason first, not buried in a large derived Show.
+-- No verdict, expected argv/digest, capture predicate or check count changes.
+checkResult :: Either PruneFailure PrunedStage -> [String] -> String -> Bool -> IO Int
+checkResult result phases label ok = do
+  unless ok $ do
+    diagnostic "check" label
+    case result of
+      Left failure -> case failure of
+        PruneUsage why -> diagnostic "result" ("PruneUsage: " ++ why)
+        PruneAttestation _ _ why -> diagnostic "result" ("PruneAttestation: " ++ why)
+        PruneFilter _ _ _ _ why -> diagnostic "result" ("PruneFilter: " ++ why)
+        PruneStagedDigest _ _ _ _ why -> diagnostic "result" ("PruneStagedDigest: " ++ why)
+        PruneNative _ why -> diagnostic "result" ("PruneNative: " ++ why)
+      Right got -> do
+        diagnostic "result" "Right PrunedStage (success/evidence predicate did not match)"
+        diagnostic "staged_jar" (show (psStagedJar got))
+        diagnostic "success_digests" (show (psOriginalSha256 got, psPrunedSha256 got))
+    diagnostic "actual_phases" (show phases)
+    case result of
+      Left (PruneNative evidence _) -> diagnosticEvidence evidence
+      Right got -> case psNativeEvidence got of
+        Just evidence -> diagnosticEvidence evidence
+        Nothing -> do
+          diagnostic "native_evidence" "Nothing"
+          diagnosticStep "attestation" (psValidateArgv got)
+            (psValidateActualArgv got) (Just (psAttestOutcome got))
+          diagnosticStep "prune" (psPruneArgv got)
+            (psPruneActualArgv got) (Just (psPruneOutcome got))
+      Left (PruneAttestation argv outcome _) -> diagnosticStep "attestation" argv Nothing outcome
+      Left (PruneFilter argv outcome pruneArgv pruneOutcome _) -> do
+        diagnosticStep "attestation" argv Nothing (Just outcome)
+        diagnosticStep "prune" pruneArgv Nothing pruneOutcome
+      Left (PruneStagedDigest argv outcome pruneArgv pruneOutcome _) -> do
+        diagnosticStep "attestation" argv Nothing (Just outcome)
+        diagnosticStep "prune" pruneArgv Nothing (Just pruneOutcome)
+      Left (PruneUsage _) -> pure ()
+    hFlush stderr
+  check label ok
+
+-- Each field has an explicit rendered-character bound. The bounded prefix
+-- carries an explicit truncation flag; bytes are shown escaped, never decoded
+-- as terminal control sequences. These are captured child streams, not env.
+diagnostic :: String -> String -> IO ()
+diagnostic field value = do
+  let prefix = take 8193 value
+      truncated = length prefix > 8192
+  hPutStrLn stderr ("DIAGNOSTIC " ++ field ++ " truncated=" ++ show truncated
+    ++ " " ++ take 8192 prefix)
+
+diagnosticEvidence :: NativePruneEvidence -> IO ()
+diagnosticEvidence evidence = do
+  diagnostic "observed_digests" (show
+    (npePlanner evidence, npeExport evidence, npePlan evidence))
+  let steps = npeSteps evidence
+  diagnostic "steps_truncated" (show (length steps > 5))
+  mapM_ (\step -> diagnosticStep (show (npsPhase step)) (npsArgv step)
+    (npsActualArgv step) (npsOutcome step)) (take 5 steps)
+
+diagnosticStep :: String -> [String] -> Maybe [String] -> Maybe CapturedOutcome -> IO ()
+diagnosticStep phase argv actual outcome = do
+  diagnostic "step" phase
+  diagnostic "original_argv" (show argv)
+  diagnostic "actual_argv" (show actual)
+  case outcome of
+    Nothing -> diagnostic "capture" "Nothing (no returned capture)"
+    Just capturedOutcome -> do
+      diagnostic "process_outcome" (show (coProc capturedOutcome))
+      diagnosticStream "stdout" (coStdout capturedOutcome)
+      diagnosticStream "stderr" (coStderr capturedOutcome)
+
+diagnosticStream :: String -> Either CaptureFailure DrainOutcome -> IO ()
+diagnosticStream name stream = do
+  drained <- case stream of
+    Right value -> diagnostic (name ++ "_capture") "Right" >> pure value
+    Left failure -> do
+      diagnostic (name ++ "_capture") ("Left: " ++ cfReason failure)
+      pure (cfPartial failure)
+  diagnostic (name ++ "_metadata") (show
+    (doTotal drained, doDrained drained, doEOF drained,
+     doCapped drained, doHitDrainBound drained))
+  let bytes = doKept drained
+  diagnostic (name ++ "_kept_bytes") (show (length bytes))
+  diagnostic (name ++ "_bytes_truncated") (show (length bytes > 4096))
+  diagnostic (name ++ "_bytes") (show (BS.pack (take 4096 bytes)))
+
 clean :: CapturedOutcome -> Bool
 clean c = all cleanDrain [coStdout c, coStderr c]
   where
@@ -236,7 +322,7 @@ runChecks root supervisor externalReads pathVar self = do
           Right got -> psOriginalSha256 got == sourceSha && psPrunedSha256 got == stagedSha
             && maybe False (evidenceMatches f expectedArgvs) (psNativeEvidence got)
           Left _ -> False
-    ok <- check "five-stage order, argv, complete captures and bound digests" (valid && phases == expected)
+    ok <- checkResult result phases "five-stage order, argv, complete captures and bound digests" (valid && phases == expected)
     pure ok
   failures <- sequence
     [ failureCase "export-noise-stops-before-planner" ExportNoise 2
@@ -262,7 +348,7 @@ runChecks root supervisor externalReads pathVar self = do
           Left (PruneNative ev why) -> why == "native prune output aliases another artifact"
             && failureEvidence f ExportBoundInputAlias expected ev
           _ -> False
-    check "export hardlink to bound runtime input refuses before planner and digest"
+    checkResult result phases "export hardlink to bound runtime input refuses before planner and digest"
       (independentBinding && refusedByAliasGuard
         && phases == ["validate-original", "export"] && before == after)
   missingTool <- do
@@ -273,12 +359,12 @@ runChecks root supervisor externalReads pathVar self = do
           other -> other
     result <- runPruneStageWithNativePlanner (fxPlanner f) badBind req
     phases <- readPhases f
-    check "unbound planner refuses before original validation" (isLeft result && null phases)
+    checkResult result phases "unbound planner refuses before original validation" (isLeft result && null phases)
   noPolicy <- do
     (req, _, f) <- makeCase root supervisor externalReads pathVar self "no-policy" Good
     result <- runPruneStageWithNativePlanner (fxPlanner f) Nothing req
     phases <- readPhases f
-    check "missing staged policy refuses before initial validator" (isLeft result && null phases)
+    checkResult result phases "missing staged policy refuses before initial validator" (isLeft result && null phases)
   collision <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "existing-staged-leaf" Good
     let output = fxStage f </> "pruned.jar"
@@ -286,7 +372,7 @@ runChecks root supervisor externalReads pathVar self = do
     result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
     phases <- readPhases f
     kept <- BS.readFile output
-    check "existing staged output refuses before child and is preserved"
+    checkResult result phases "existing staged output refuses before child and is preserved"
       (isLeft result && null phases && kept == Encoding.encodeUtf8 (Text.pack "preserve existing output\n"))
   alias <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "original-output-alias" Good
@@ -295,19 +381,19 @@ runChecks root supervisor externalReads pathVar self = do
     result <- runPruneStageWithNativePlanner (fxPlanner f) bind
       (req {prAssembledJar = output})
     phases <- readPhases f
-    check "original/staged path alias refuses before initial validator" (isLeft result && null phases)
+    checkResult result phases "original/staged path alias refuses before initial validator" (isLeft result && null phases)
   oversized <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "oversized-original" Good
     setFileSize (fxOriginal f) (128 * 1024 * 1024 + 1)
     result <- runPruneStageWithNativePlanner (fxPlanner f) bind req
     phases <- readPhases f
-    check "oversized source refuses before initial validator" (isLeft result && null phases)
+    checkResult result phases "oversized source refuses before initial validator" (isLeft result && null phases)
   deadline <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "insufficient-budget" Good
     result <- runPruneStageWithNativePlanner (fxPlanner f) bind
       (req {prTimeoutSecs = 17, prAdapterSecs = 17.5})
     phases <- readPhases f
-    check "insufficient operation floor refuses before child" (isLeft result && null phases)
+    checkResult result phases "insufficient operation floor refuses before child" (isLeft result && null phases)
   aggregate <- do
     (req, bind, f) <- makeCase root supervisor externalReads pathVar self "aggregate-capture-bound" Good
     let firstBytes = BS.length (Encoding.encodeUtf8 (Text.pack (attestation (fxOriginal f) sourceSha ++ "\n")))
@@ -323,7 +409,7 @@ runChecks root supervisor externalReads pathVar self = do
               Nothing -> False
             [] -> False
           _ -> False
-    check "capture cap applies across the whole five-stage sequence"
+    checkResult result phases "capture cap applies across the whole five-stage sequence"
       (retainedCapFailure && length phases == 5)
   pure (sum (positives : failures) + boundAlias + missingTool + noPolicy + collision + alias
         + oversized + deadline + aggregate)
@@ -360,7 +446,7 @@ runChecks root supervisor externalReads pathVar self = do
             Left (PruneNative ev _) -> failureEvidence f mode expected ev
             _ -> False
           expectedPrefix = take reached ["validate-original", "export", "planner", "apply", "validate-staged"]
-      check label (failureLooksRight && phases == expectedPrefix)
+      checkResult result phases label (failureLooksRight && phases == expectedPrefix)
     failureEvidence f mode expected ev =
       case npeSteps ev of
         [] -> False
