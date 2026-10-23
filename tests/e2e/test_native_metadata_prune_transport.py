@@ -3,11 +3,12 @@
 """Private S1 native metadata planning acceptance; actual execution UNRUN.
 
 Select NativeMetadataPruneTransport.test_round_trip or test_refusals separately
-under the existing admitted whole-tree controller. Both start with the original
+under the existing admitted whole-tree controller. By default both start with the original
 repository Hello, copied outside the checkout, and a fresh pinned native oracle
-BEFORE installed compilation. No builds, cached programs, forced plans or
-installed --prune claim. Missing setup FAILS before children; a lease marker is
-only a prerequisite, never admission proof. The external controller still owns
+BEFORE installed compilation. Fresh mode uses no cached programs. Neither mode
+builds tools, forces plans or claims installed --prune completion. Missing setup
+FAILS before children; a lease marker is only a prerequisite, never admission
+proof. The external controller still owns
 CPU/RSS/process/log/disk/work/cleanup bounds and stops on unknown census state.
 
 Required test-only inputs: GHC_JVM_NATIVE_PLAN_LEASED=1, GHC_JVM_DEMO_CMD,
@@ -26,6 +27,16 @@ a mechanically valid root-drop plan must fail production postvalidation.
 All phase commands/raw captures and transport/source/tool digests are retained,
 including on failure. Original inputs are rehashed in finally. Python is an
 independent test oracle, never a production compiler dependency.
+
+Optional test-only carry mode: GHC_JVM_METADATA_PRUNE_PREPARED_INPUTS names a
+bounded manifest, externally hash-bound by the controller, and
+GHC_JVM_METADATA_PRUNE_PREPARED_SHA256 supplies its exact digest. This carries
+only a recorded successful compilation/oracle/attestation/export prefix from
+an incomplete prior case. It is not fresh compiler qualification or admission.
+The historical native-run profile was not retained: its actual command and
+bound sandbox implementation remain evidence, never an invented profile hash.
+The current bound profile applies to newly executed tools. Complete export/ZIP
+attribution, native planning and every subsequent assertion still execute.
 
 Pure controls use small synthetic metadata/archives, never actual compiled
 evidence. All GHC/Java/native-helper/capture/JAR legs remain UNRUN until admitted.
@@ -72,6 +83,12 @@ ENTRY = "META-INF/ghcjvm/entry.json"
 COUNTS = ("modules", "original_bindings", "kept_bindings", "original_static_defs", "kept_static_defs")
 FORMAT = "ghc-jvm-metadata-prune-"
 HELPER_ENV, CP_ENV = "GHC_JVM_METADATA_PRUNE_HELPER", "GHC_JVM_METADATA_PRUNE_CLASSPATH"
+PREPARED_ENV = "GHC_JVM_METADATA_PRUNE_PREPARED_INPUTS"
+PREPARED_SHA_ENV = "GHC_JVM_METADATA_PRUNE_PREPARED_SHA256"
+PREPARED_CAP = 1024 * 1024
+# Exact original S1 acceptance source that produced the retained prefix.
+PREPARED_PRODUCER_SHA = "afa70d4cfb474689ab2921237098c7033099875700e6e2f22a2ddfaa967a01c0"
+PREPARED_PHASES = ("native-compile", "native-run", "installed-compile", "original-validate", "export")
 FIXTURE = ROOT / "tests/e2e/fixtures/source-to-jar-demo/hello/Main.hs"
 
 
@@ -88,6 +105,145 @@ def _binding(path):
     if not path.is_file():
         raise ValueError(f"not a regular bound input: {path}")
     return {"path": str(path), "sha256": _hash_file(path)}
+
+
+def _carry_binding(value):
+    if (not isinstance(value, dict) or set(value) != {"path", "sha256"}
+            or not isinstance(value["path"], str) or not Path(value["path"]).is_absolute()
+            or any(c in value["path"] for c in "\0\r\n")
+            or ".." in Path(value["path"]).parts
+            or not isinstance(value["sha256"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", value["sha256"]) is None):
+        raise ValueError("invalid prepared file binding")
+    return value
+
+
+def _read_carry(value, cap, materialize=True):
+    value = _carry_binding(value)
+    path = Path(value["path"])
+    if (path.is_symlink() or path.resolve(strict=True) != path
+            or not path.is_file() or path.stat().st_size > cap):
+        raise ValueError("prepared file changed, aliased or oversized: " + str(path))
+    digest, chunks, size = hashlib.sha256(), [], 0
+    with path.open("rb") as stream:
+        while True:
+            block = stream.read(min(65536, cap - size + 1))
+            if not block:
+                break
+            size += len(block)
+            if size > cap:
+                raise ValueError("prepared file exceeds its read bound")
+            digest.update(block)
+            if materialize:
+                chunks.append(block)
+    if digest.hexdigest() != value["sha256"]:
+        raise ValueError("prepared file digest changed: " + str(path))
+    return b"".join(chunks) if materialize else None
+
+
+def _verify_prepared(value, current, read=None):
+    """Validate a closed completed-prefix receipt, without starting any child.
+
+    File bindings originate in the external controller, not in a prior whole
+    test PASS. The read argument keeps literal controls free of filesystem IO.
+    """
+    read = _read_carry if read is None else read
+    if (not isinstance(value, dict) or set(value) !=
+            {"format", "version", "origin_root", "native_run_profile", "files", "phases"}
+            or value["format"] != "ghc-jvm-metadata-prune-prepared"
+            or type(value["version"]) is not int or value["version"] != 1
+            or value["native_run_profile"] != "not-retained"):
+        raise ValueError("invalid prepared manifest envelope")
+    origin = value["origin_root"]
+    if (not isinstance(origin, str) or not Path(origin).is_absolute()
+            or any(c.isspace() or c == "\0" for c in origin) or ".." in Path(origin).parts):
+        raise ValueError("invalid prepared original work path")
+    origin = Path(origin)
+    limits = {"inputs": PREPARED_CAP, "producer_test": PREPARED_CAP, "profile": PREPARED_CAP,
+              "native_source": PREPARED_CAP, "installed_source": PREPARED_CAP,
+              "native_program": JAR_CAP, "original": JAR_CAP, "export": FILE_CAP}
+    files, phases = value["files"], value["phases"]
+    if (not isinstance(files, dict) or set(files) != set(limits)
+            or not isinstance(phases, dict) or set(phases) != set(PREPARED_PHASES)):
+        raise ValueError("missing prepared files or successful-prefix records")
+    data = {}
+    for name, cap in limits.items():
+        _carry_binding(files[name])
+        data[name] = read(files[name], cap, name not in ("native_program", "original", "export"))
+    inputs = json.loads(data["inputs"], object_pairs_hook=shared._unique_json_object)
+    old = inputs.get("files") if isinstance(inputs, dict) else None
+    if (not isinstance(old, dict) or set(old) != set(current)
+            or type(inputs.get("source_count")) is not int or inputs["source_count"] != 1
+            or inputs.get("cpu_seconds") != 60 or inputs.get("compile_timeout") != common.COMPILE_TIMEOUT
+            or inputs.get("tool_timeout") != 120):
+        raise ValueError("prepared input receipt does not describe the supported prefix")
+    for name, bound in old.items():
+        _carry_binding(bound)
+        if name not in ("test", "profile") and bound["sha256"] != current[name]["sha256"]:
+            raise ValueError("prepared dependency changed: " + name)
+    if (old["test"]["sha256"] != PREPARED_PRODUCER_SHA
+            or files["producer_test"]["sha256"] != PREPARED_PRODUCER_SHA
+            or files["profile"]["sha256"] != old["profile"]["sha256"]
+            or inputs.get("source") != old["fixture"]["path"]):
+        raise ValueError("prepared producer, original profile or source binding changed")
+    for name in ("native_source", "installed_source"):
+        if files[name]["sha256"] != current["fixture"]["sha256"] or data[name] != demo.HELLO_SRC.encode():
+            raise ValueError("prepared source differs from the original fixture")
+    captures = {}
+    for name in PREPARED_PHASES:
+        row = phases[name]
+        if not isinstance(row, dict) or set(row) != {"command", "stdout", "stderr"}:
+            raise ValueError("missing prepared phase capture: " + name)
+        raw = {key: read(_carry_binding(bound), PREPARED_CAP) for key, bound in row.items()}
+        match = re.fullmatch(rb"([^\n]+)\nreturncode: 0\ncwd: ([^\n]+)\nstdout_bytes: ([0-9]+)\nstderr_bytes: ([0-9]+)\n", raw["command"])
+        if (match is None or int(match[3]) != len(raw["stdout"]) or int(match[4]) != len(raw["stderr"])
+                or raw["stderr"]):
+            raise ValueError("prepared phase did not complete successfully: " + name)
+        captures[name] = (match[1].decode("utf-8"), match[2].decode("utf-8"), raw["stdout"])
+    native, original = origin / "native/native", origin / "installed/Main.jar"
+    java = [old["java"]["path"], "-Xmx1g", "-XX:ActiveProcessorCount=4",
+            "-Djava.io.tmpdir=" + str(origin / "tmp"), "-cp",
+            os.pathsep.join(old[f"classpath-{i}"]["path"] for i in range(len([k for k in old if k.startswith("classpath-")]))) ]
+    def wrapped(argv):
+        return " ".join(common._limited([common.jvm_sandbox.SANDBOX_EXEC, "-f", old["profile"]["path"], *argv]))
+    expected = {
+        "native-compile": (wrapped([old["ghc"]["path"], "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", str(native)]), str(origin / "native")),
+        "installed-compile": (" ".join(common._limited([old["cli"]["path"], "+RTS", "-M384m", "-RTS", "-O1", "Main.hs", "-o", str(original)])), str(origin / "installed")),
+        "original-validate": (wrapped([*java, "ghcjvm.rts.PrePruneValidate", "--jar", str(original)]), str(origin / "stage")),
+        "export": (wrapped([*java, "ghcjvm.compiler.prune.MetadataArchive", "export", "--program", str(original), "--validated-sha256", files["original"]["sha256"], "--out", str(origin / "stage/export.json")]), str(origin / "stage"))}
+    for name, command in expected.items():
+        if captures[name][:2] != command:
+            raise ValueError("prepared phase command differs: " + name)
+    command, cwd, observed = captures["native-run"]
+    run = Path(cwd).parent
+    if (Path(cwd).name != "work" or run.parent != origin.parent
+            or re.fullmatch(r"ghc-jvm-run-[A-Za-z0-9_-]+", run.name) is None
+            or command != " ".join([common.jvm_sandbox.SANDBOX_EXEC, "-f", str(run / "profile.sb"), str(native), "+RTS", "-M384m", "-RTS"])
+            or observed != demo.HELLO_OUT or captures["export"][2]):
+        raise ValueError("prepared native oracle or quiet export changed")
+    attestation = json.loads(captures["original-validate"][2], object_pairs_hook=shared._unique_json_object)
+    if (not isinstance(attestation, dict) or attestation.get("validated") is not True
+            or attestation.get("jar") != str(original)
+            or attestation.get("sha256") != files["original"]["sha256"]):
+        raise ValueError("prepared original attestation does not bind the retained JAR")
+    return observed
+
+
+def _prepared_settings(environ):
+    path, digest = environ.get(PREPARED_ENV), environ.get(PREPARED_SHA_ENV)
+    if path is None and digest is None:
+        return None
+    if not path or not digest:
+        raise ValueError("prepared manifest requires its external SHA256 binding")
+    return _carry_binding({"path": path, "sha256": digest})
+
+
+def _source_evidence(mode):
+    if mode not in ("fresh", "carried"):
+        raise ValueError("unknown metadata-prune input mode")
+    fresh = mode == "fresh"
+    return {"input_mode": mode, "source_count": int(fresh), "native_observations": int(fresh),
+            "carried_source_count": int(not fresh), "carried_native_observations": int(not fresh)}
 
 
 def _encode(value):
@@ -302,8 +458,9 @@ class _Case:
         test.addCleanup(self.finalize)
         self.jvm = [str(self.java), "-Xmx1g", "-XX:ActiveProcessorCount=4",
                     "-Djava.io.tmpdir=" + str(self.work["tmp"]), "-cp", os.pathsep.join(map(str, self.cp))]
+        mode = "carried" if _prepared_settings(os.environ) else "fresh"
         (self.log / "inputs.json").write_text(json.dumps({"files": self.bindings,
-            "source_count": 1, "source": str(FIXTURE), "qualification": "private S1 only",
+            **_source_evidence(mode), "source": str(FIXTURE), "qualification": "private S1 only",
             "cpu_seconds": 60, "compile_timeout": common.COMPILE_TIMEOUT,
             "tool_timeout": 120, "controller": "externally admitted; env marker is prerequisite only"}, indent=2) + "\n")
 
@@ -351,6 +508,10 @@ class _Case:
         return _attestation(result, jar) if success else None
 
     def fresh(self):
+        prepared = _prepared_settings(os.environ)
+        self.input_mode = "carried" if prepared else "fresh"
+        if prepared is not None:
+            return self.carried(prepared)
         test = self.test
         source = FIXTURE.read_bytes()
         for name in ("native", "installed"):
@@ -377,6 +538,41 @@ class _Case:
         self.export = self.work["stage"] / "export.json"
         self.products["export"] = self.export
         self.archive("export", "export", self.original, self.export, self.sha)
+        return self.plan_export(observed.stdout)
+
+    def carried(self, prepared):
+        raw = _read_carry(prepared, PREPARED_CAP)
+        value = json.loads(raw, object_pairs_hook=shared._unique_json_object)
+        expected = _verify_prepared(value, self.bindings)
+        self.bindings["prepared-manifest"] = prepared
+        for name, bound in value["files"].items():
+            self.bindings["prepared/" + name] = bound
+        for name, row in value["phases"].items():
+            for role, bound in row.items():
+                self.bindings["prepared/" + name + "/" + role] = bound
+        files = value["files"]
+        self.original, self.export = self.work["installed"] / "Main.jar", self.work["stage"] / "export.json"
+        copies = (("native_source", self.work["native"] / "Main.hs", "native-source"),
+                  ("installed_source", self.work["installed"] / "Main.hs", "installed-source"),
+                  ("original", self.original, "original"), ("export", self.export, "export"))
+        for name, target, label in copies:
+            if target.exists() or target.is_symlink():
+                raise ValueError("prepared copy destination already exists")
+            shutil.copy2(files[name]["path"], target)
+            _owned_file(target, self.root)
+            self.test.assertEqual(_hash_file(target), files[name]["sha256"], "prepared copy changed: " + name)
+            self.products[label] = target
+            self.bindings[label] = _binding(target)
+        self.sha = files["original"]["sha256"]
+        self.phases.append({"phase": "carried-prefix", "state": "validated",
+            "manifest": prepared, "origin_root": value["origin_root"],
+            "completed_prefix": list(PREPARED_PHASES), "original_case": "incomplete",
+            "historical_native_run_profile": "not-retained",
+            "historical_compiler_profile": files["profile"], "current_profile": self.bindings["profile"]})
+        return self.plan_export(expected)
+
+    def plan_export(self, expected):
+        test = self.test
         self.export_value = _transport(_bounded(self.export, FILE_CAP), "export", self.sha)
         # Exact export->actual ZIP attribution, not just a self-consistent plan.
         with zipfile.ZipFile(self.original) as jar:
@@ -393,7 +589,7 @@ class _Case:
         self.phases.append({"phase": "transport-digests", "export": _binding(self.export), "plan": _binding(self.plan)})
         self.bindings["export"] = _binding(self.export)
         self.bindings["plan"] = _binding(self.plan)
-        return observed.stdout
+        return expected
 
 
 class NativeMetadataPruneTransport(unittest.TestCase):
@@ -434,7 +630,7 @@ class NativeMetadataPruneTransport(unittest.TestCase):
             outputs.append(common._sha(result.stdout))
         self.assertEqual(list(case.work["copy"].iterdir()), [copied])
         self.assertFalse([p for p in demo.snapshot_tree(case.work["tmp"]) if Path(p).name.startswith(demo.NATIVE_DIR_STEM)])
-        (case.log / "outcome.json").write_text(json.dumps({"source_count": 1, "native_observations": 1,
+        (case.log / "outcome.json").write_text(json.dumps({**_source_evidence(case.input_mode),
             "copied_launches": 2, "stdout_sha256": outputs, "staged": _binding(staged),
             "original": _binding(case.original), "parity": parity,
             "mandatory_staged_validation": True, "scope": "S1 private transport; not installed prune completion"}, indent=2) + "\n")
@@ -525,7 +721,7 @@ class NativeMetadataPruneTransport(unittest.TestCase):
         case.products.update({"root-drop-plan": plan, "root-drop-stage": staged})
         case.archive("root-drop-apply", "apply", case.original, staged, case.sha, plan)
         case.validate("root-drop-postvalidate", staged, success=False)
-        (case.log / "outcome.json").write_text(json.dumps({"source_count": 1, "refusal_selector": True,
+        (case.log / "outcome.json").write_text(json.dumps({**_source_evidence(case.input_mode), "refusal_selector": True,
             "root_drop_structurally_applied": True, "root_drop_postvalidation_refused": True,
             "copied_launches": 0}, indent=2) + "\n")
 
@@ -627,6 +823,161 @@ def _samples():
 
 class MetadataPruneTransportControls(unittest.TestCase):
     """No children, filesystem writes, compiled evidence or qualification."""
+    def prepared_sample(self):
+        # Literal virtual files only. The exact producer-source digest is a
+        # fixture binding; actual disk hashing is tested separately below.
+        payloads = {}
+        def bound(name, raw, digest=None):
+            path = "/prepared/" + name
+            payloads[path] = raw
+            return {"path": path, "sha256": digest or hashlib.sha256(raw).hexdigest()}
+        current = {name: bound(name, name.encode()) for name in
+                   ("test", "profile", "cli", "helper", "ghc", "java", "oracle", "sandbox", "classpath-0")}
+        current["fixture"] = bound("fixture", demo.HELLO_SRC.encode())
+        old = copy.deepcopy(current)
+        old["test"] = bound("producer.py", b"original acceptance", PREPARED_PRODUCER_SHA)
+        old["profile"] = bound("old-profile", b"old profile")
+        origin = Path("/previous/scratch/tmp/metadata-prune-transport-case")
+        files = {"producer_test": old["test"], "profile": old["profile"],
+                 "native_source": bound("native.hs", demo.HELLO_SRC.encode()),
+                 "installed_source": bound("installed.hs", demo.HELLO_SRC.encode()),
+                 "native_program": bound("native", b"native program"),
+                 "original": bound("original.jar", b"original JAR"),
+                 "export": bound("export.json", b"export transport")}
+        inputs = {"files": old, "source": old["fixture"]["path"], "source_count": 1,
+                  "cpu_seconds": 60, "compile_timeout": 300, "tool_timeout": 120}
+        files["inputs"] = bound("inputs.json", json.dumps(inputs).encode())
+        native, original = str(origin / "native/native"), str(origin / "installed/Main.jar")
+        # Frozen existing command-log format, including the real CPU wrapper.
+        prefix = ['/bin/sh', '-c', 'ulimit -t "$1" || exit 125; shift; exec "$@"',
+                  'sized-int-predicate-cpu-limit', '60']
+        def command(args, sandbox=True):
+            return " ".join(prefix + (["/usr/bin/sandbox-exec", "-f", old["profile"]["path"]] if sandbox else []) + args)
+        java = [old["java"]["path"], "-Xmx1g", "-XX:ActiveProcessorCount=4",
+                "-Djava.io.tmpdir=" + str(origin / "tmp"), "-cp", old["classpath-0"]["path"]]
+        attested = json.dumps({"validated": True, "jar": original, "sha256": files["original"]["sha256"]}).encode() + b"\n"
+        run = origin.parent / "ghc-jvm-run-case"
+        rows = {
+            "native-compile": (command([old["ghc"]["path"], "+RTS", "-M384m", "-RTS", "-O1", "-rtsopts", "Main.hs", "-o", native]), origin / "native", b"compiled\n"),
+            "native-run": (" ".join(["/usr/bin/sandbox-exec", "-f", str(run / "profile.sb"), native, "+RTS", "-M384m", "-RTS"]), run / "work", demo.HELLO_OUT),
+            "installed-compile": (command([old["cli"]["path"], "+RTS", "-M384m", "-RTS", "-O1", "Main.hs", "-o", original], False), origin / "installed", b"linked\n"),
+            "original-validate": (command([*java, "ghcjvm.rts.PrePruneValidate", "--jar", original]), origin / "stage", attested),
+            "export": (command([*java, "ghcjvm.compiler.prune.MetadataArchive", "export", "--program", original, "--validated-sha256", files["original"]["sha256"], "--out", str(origin / "stage/export.json")]), origin / "stage", b"")}
+        phases = {}
+        for name, (argv, cwd, stdout) in rows.items():
+            record = f"{argv}\nreturncode: 0\ncwd: {cwd}\nstdout_bytes: {len(stdout)}\nstderr_bytes: 0\n".encode()
+            phases[name] = {"command": bound(name + ".command", record),
+                            "stdout": bound(name + ".stdout", stdout), "stderr": bound(name + ".stderr", b"")}
+        value = {"format": "ghc-jvm-metadata-prune-prepared", "version": 1, "origin_root": str(origin),
+                 "native_run_profile": "not-retained", "files": files, "phases": phases}
+        def read(binding, cap, materialize=True):
+            raw = payloads[binding["path"]]
+            if len(raw) > cap:
+                raise ValueError("virtual file exceeds cap")
+            return raw if materialize else None
+        return value, current, payloads, read
+
+    def test_prepared_manifest_requires_explicit_digest_and_distinct_mode(self):
+        self.assertIsNone(_prepared_settings({}))
+        good = {PREPARED_ENV: "/owned/prepared.json", PREPARED_SHA_ENV: "a" * 64}
+        self.assertEqual(_prepared_settings(good), {"path": "/owned/prepared.json", "sha256": "a" * 64})
+        for bad in ({PREPARED_ENV: good[PREPARED_ENV]}, {PREPARED_SHA_ENV: "a" * 64},
+                    {**good, PREPARED_ENV: "relative"}, {**good, PREPARED_SHA_ENV: "A" * 64}):
+            with self.subTest(bad=bad), mock.patch.object(common, "_run_compiler") as child, self.assertRaises(ValueError):
+                _prepared_settings(bad)
+            child.assert_not_called()
+        self.assertEqual(_source_evidence("carried"), {"input_mode": "carried", "source_count": 0,
+            "native_observations": 0, "carried_source_count": 1, "carried_native_observations": 1})
+        self.assertEqual(_source_evidence("fresh")["source_count"], 1)
+        with self.assertRaises(ValueError):
+            _source_evidence("incomplete-pass")
+
+    def test_prepared_prefix_positive_and_dependency_source_record_refusals(self):
+        value, current, payloads, read = self.prepared_sample()
+        self.assertEqual(_verify_prepared(value, current, read), demo.HELLO_OUT)
+        mutations = [lambda v: v["phases"].pop("export"),
+                     lambda v: v["files"].pop("native_program"),
+                     lambda v: v.update(version=True),
+                     lambda v: v.update(native_run_profile="imagined-hash"),
+                     lambda v: v["files"]["native_source"].update(sha256="b" * 64),
+                     lambda v: v["files"]["producer_test"].update(sha256="b" * 64),
+                     lambda v: v["files"]["profile"].update(sha256="b" * 64)]
+        for mutate in mutations:
+            bad = copy.deepcopy(value)
+            mutate(bad)
+            with self.subTest(mutation=mutate), mock.patch.object(common, "_run_compiler") as child, self.assertRaises(ValueError):
+                _verify_prepared(bad, current, read)
+            child.assert_not_called()
+        for name in ("cli", "helper", "ghc", "java", "oracle", "sandbox", "classpath-0", "fixture"):
+            bad = copy.deepcopy(current)
+            bad[name]["sha256"] = "b" * 64
+            with self.subTest(dependency=name), self.assertRaises(ValueError):
+                _verify_prepared(value, bad, read)
+        for phase, role, change in (
+                ("native-run", "stdout", lambda raw: b"Jello JVM!\n"),
+                ("installed-compile", "command", lambda raw: raw.replace(b"returncode: 0", b"returncode: 1")),
+                ("export", "command", lambda raw: raw.replace(b"--validated-sha256", b"--wrong-sha")),
+                ("export", "stdout", lambda raw: b"unexpected export output"),
+                ("original-validate", "stdout", lambda raw: raw.replace(b'"validated": true', b'"validated": 1')),
+                ("original-validate", "stdout", lambda raw: raw.replace(b"installed/Main.jar", b"installed/Fake.jar"))):
+            path = value["phases"][phase][role]["path"]
+            changed = {path: change(payloads[path])}
+            if role == "stdout":
+                record = value["phases"][phase]["command"]["path"]
+                changed[record] = payloads[record].replace(f"stdout_bytes: {len(payloads[path])}".encode(),
+                                                         f"stdout_bytes: {len(changed[path])}".encode())
+            with mock.patch.dict(payloads, changed), self.subTest(phase=phase), self.assertRaises(ValueError):
+                _verify_prepared(value, current, read)
+
+    def test_prepared_disk_reader_refuses_changed_jar_export_and_unsafe_files(self):
+        path = Path("/bound/artifact")
+        raw = b"bound bytes"
+        binding = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+        with mock.patch.object(Path, "is_symlink", return_value=False), \
+                mock.patch.object(Path, "resolve", return_value=path), \
+                mock.patch.object(Path, "is_file", return_value=True), \
+                mock.patch.object(Path, "stat", return_value=SimpleNamespace(st_size=len(raw))):
+            with mock.patch.object(Path, "open", side_effect=lambda *args: io.BytesIO(raw)):
+                self.assertEqual(_read_carry(binding, len(raw)), raw)
+                self.assertIsNone(_read_carry(binding, len(raw), False))
+                with self.assertRaises(ValueError):
+                    _read_carry(binding, len(raw) - 1)
+            for label in ("original JAR", "export transport", "source", "native output"):
+                with self.subTest(changed=label), mock.patch.object(Path, "open", return_value=io.BytesIO(b"changed")), self.assertRaises(ValueError):
+                    _read_carry(binding, 64)
+            with mock.patch.object(Path, "is_symlink", return_value=True), self.assertRaises(ValueError):
+                _read_carry(binding, 64)
+            with mock.patch.object(Path, "resolve", return_value=Path("/elsewhere")), self.assertRaises(ValueError):
+                _read_carry(binding, 64)
+            with mock.patch.object(Path, "open", return_value=io.BytesIO(raw + b"growth")), self.assertRaises(ValueError):
+                _read_carry(binding, len(raw))
+
+    def test_prepared_carried_prefix_enters_same_plan_continuation_without_compiling(self):
+        value, current, payloads, read = self.prepared_sample()
+        manifest = {"path": "/bound/manifest.json", "sha256": "a" * 64}
+        def read_all(binding, cap, materialize=True):
+            return json.dumps(value).encode() if binding == manifest else read(binding, cap, materialize)
+        case = object.__new__(_Case)
+        case.test, case.root, case.log = self, Path("/owned"), Path("/log")
+        case.work = {name: Path("/owned") / name for name in ("native", "installed", "stage")}
+        case.bindings, case.products, case.phases = copy.deepcopy(current), {}, []
+        copies = {str(case.work["native"] / "Main.hs"): value["files"]["native_source"]["sha256"],
+                  str(case.work["installed"] / "Main.hs"): value["files"]["installed_source"]["sha256"],
+                  str(case.work["installed"] / "Main.jar"): value["files"]["original"]["sha256"],
+                  str(case.work["stage"] / "export.json"): value["files"]["export"]["sha256"]}
+        with mock.patch(__name__ + "._read_carry", side_effect=read_all), \
+                mock.patch.object(Path, "exists", return_value=False), mock.patch.object(Path, "is_symlink", return_value=False), \
+                mock.patch.object(shutil, "copy2") as copying, mock.patch(__name__ + "._owned_file"), \
+                mock.patch(__name__ + "._hash_file", side_effect=lambda p: copies[str(p)]), \
+                mock.patch(__name__ + "._binding", side_effect=lambda p: {"path": str(p), "sha256": copies[str(p)]}), \
+                mock.patch.object(case, "tool") as child, mock.patch.object(case, "plan_export", return_value=demo.HELLO_OUT) as continuation:
+            self.assertEqual(case.carried(manifest), demo.HELLO_OUT)
+        self.assertEqual(copying.call_count, 4)
+        continuation.assert_called_once_with(demo.HELLO_OUT)
+        child.assert_not_called()
+        self.assertEqual(case.phases[0]["original_case"], "incomplete")
+        self.assertEqual(case.phases[0]["historical_native_run_profile"], "not-retained")
+
     def test_typed_envelopes_and_independent_count_boundaries(self):
         export, plan = _samples()
         for kind, value in (("export", export), ("plan", plan)):
