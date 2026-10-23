@@ -119,7 +119,7 @@ javaStep f rest = case rest of
         appendPhase f "export"
         case fxMode f of
           ExportNoise -> putStrLn "unexpected export output"
-          ExportBoundInputAlias -> createLink (fxRuntimeInput f) out
+          ExportBoundInputAlias -> createLink (fxStage f </> ".bound-runtime-input") out
           _ -> writeUtf8 out "controlled metadata export\n"
   ["ghcjvm.compiler.prune.MetadataArchive", "apply", "--program", path,
     "--validated-sha256", sha, "--plan", plan, "--out", out]
@@ -343,7 +343,11 @@ makeCase root supervisor externalReads pathVar self name mode = do
   createDirectory stage
   setFileMode stage 0o700
   writeUtf8 original "source input\n"
-  when (mode == ExportBoundInputAlias) (writeUtf8 runtimeInput "preserve bound runtime input\n")
+  when (mode == ExportBoundInputAlias) $ do
+    writeUtf8 runtimeInput "preserve bound runtime input\n"
+    -- Prepare the alias before sandbox entry: the child links only within
+    -- its writable stage, while the original remains independently read-bound.
+    createLink runtimeInput (stage </> ".bound-runtime-input")
   createLink self planner
   source <- canonicalizePath original
   stageAbs <- canonicalizePath stage
