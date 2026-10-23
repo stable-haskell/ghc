@@ -5,6 +5,7 @@
 The commands, frontend and clang are version-only scripts, not compiled
 Haskell tools. The existing public runtime-root recorder is the sole mocked
 Make dependency: its Nix seed/query contract has separate maintained tests.
+The prebuilt planner is fixture data whose execution always fails the check.
 No GHC, Java, frontend compilation, Nix query or installation outside the
 temporary directory runs here. This tests installer composition, not compiler
 qualification. An explicit candidate Makefile supports disjoint author checks.
@@ -17,6 +18,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -48,6 +50,7 @@ class NativeInstallResourceLayout(unittest.TestCase):
         self.legacy_calls = self.root / "legacy-version-calls"
         self.runtime_calls = self.root / "runtime-root-calls"
         self.build_calls = self.root / "validator-build-calls"
+        self.planner_calls = self.root / "unexpected-planner-calls"
         # Submakes read this same fixture Makefile. Neither public installer
         # recipe nor the new private resource-copy target is overridden.
         self.write("Makefile", f"include {makefile}\n"
@@ -66,6 +69,10 @@ class NativeInstallResourceLayout(unittest.TestCase):
                    f"pathlib.Path({str(self.build_calls)!r}).write_text('validator fixture only\\n')\n")
         self.native = self.version_tool("tools/native-cli", "native", self.native_calls)
         self.supervisor = self.version_tool("tools/supervisor", "supervisor")
+        self.planner = self.write("tools/metadata-planner", f"#!{sys.executable}\n"
+                                  "from pathlib import Path\n"
+                                  f"Path({str(self.planner_calls)!r}).write_text('unexpected execution\\n')\n"
+                                  "raise SystemExit('fixture planner must never execute')\n", 0o755)
         frontend = self.version_tool("build/frontend/bin/ghc-jvm-frontend", "frontend")
         self.version_tool("tools/frontend-tools/clang", "clang")
         self.version_tool("tools/jdk/bin/java", "java")
@@ -131,10 +138,13 @@ class NativeInstallResourceLayout(unittest.TestCase):
             str(Path(self.make).parent), str(Path(shutil.which("sha256sum") or "").parent),
             "/usr/bin", "/bin"))), "HOME": str(self.root), "TMPDIR": str(self.root),
             "LC_ALL": "C", "PYTHONDONTWRITEBYTECODE": "1"}
-        return subprocess.run([self.make, "-j1", target, f"PREFIX={self.prefix}",
-                               f"BUILD_ROOT={self.build}", f"PYTHON={sys.executable}",
-                               f"NATIVE_JAR_BIN={self.native}", f"SUPERVISOR_BIN={self.supervisor}"],
-                              cwd=self.stage, env=env, capture_output=True, timeout=10)
+        result = subprocess.run([self.make, "-j1", target, f"PREFIX={self.prefix}",
+                                 f"BUILD_ROOT={self.build}", f"PYTHON={sys.executable}",
+                                 f"NATIVE_JAR_BIN={self.native}", f"SUPERVISOR_BIN={self.supervisor}",
+                                 f"NATIVE_METADATA_PLANNER_BIN={self.planner}"],
+                                cwd=self.stage, env=env, capture_output=True, timeout=10)
+        self.assertFalse(self.planner_calls.exists(), "installer must not execute the planner fixture")
+        return result
 
     def assert_resources(self):
         lib = self.prefix / "libexec/ghc-jvm"
@@ -167,6 +177,11 @@ class NativeInstallResourceLayout(unittest.TestCase):
             self.assertTrue(os.access(installed, os.X_OK), name)
         lib = self.prefix / "libexec/ghc-jvm"
         self.assertEqual((lib / "supervisor").read_bytes(), self.supervisor.read_bytes())
+        installed_planner = lib / "metadata-planner"
+        self.assertEqual(installed_planner.read_bytes(), self.planner.read_bytes())
+        self.assertEqual(stat.S_IMODE(installed_planner.stat().st_mode), 0o555)
+        self.assertEqual((lib / "metadata-planner.sha256").read_bytes(),
+                         (self.sha(installed_planner) + "\n").encode("ascii"))
         self.assertEqual((lib / "supervisor-path.txt").read_text().strip(), str(lib / "supervisor"))
         self.assertTrue((lib / "sha256sum-path.txt").read_text().strip().startswith("/nix/store/"))
         self.assertTrue(self.runtime_calls.is_file(), "runtime-root dependency must run")
