@@ -481,7 +481,19 @@ Hello row below, which stays UNRUN on fixtures only. Accepted N
 work. Supported setup enters through
 `nix develop -c make prepare-demo` for demo inputs and
 `make install-native-command PREFIX=<new-dir>` for the opt-in
-install, which keeps the `-native` dev-compat name.
+install, which installs the native binary under both the normal name and the
+`-native` dev-compat name. It copies the prepared compiler, RTS, validator,
+provider, native libraries, licenses, frontend and producer records, boot
+documents, index and validation receipt through `install-demo-resources`, then
+installs the supervisor and tool-runtime records. It does not install or first
+run the legacy Python command, helper modules, `jstg2`, or
+`validator-pythonpath.txt`. Setup still uses the existing build tools; this
+layout does not establish a global Python execution/read exclusion.
+
+`install-demo` remains the explicit legacy Python installation, and
+`install-demo-native` retains that legacy normal command alongside the native
+compatibility command. The shared `install-demo-resources` target only copies
+already-prepared inputs; it does not build a compiler or install a driver.
 Goal29 (whole native backend) is distinct from driver
 retirement and stays incomplete; the Java codegen/API writer
 stays intermediate. The A+B auto 3 cases passed combined on
