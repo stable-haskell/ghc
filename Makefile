@@ -182,6 +182,18 @@ native-installed-resources-check-build: ## Strict single-job build of the instal
 native-installed-resources-check: native-installed-resources-check-build ## Run the installed-resources parser/layout check (pure legs, owned binary, stdin closed)
 	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/installed-resources-check" </dev/null
 
+.PHONY: native-planner-resource-check-build
+.NOTPARALLEL: native-planner-resource-check-build
+native-planner-resource-check-build: ## Strict single-job build of the installed planner-resource check (same qualified argv/packages as native-installed-resources-check-build; exact -i closure installed-resources + jstg-reader; module Main in PlannerResourceCheck.hs; separate owned obj/dumps/bin; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/plannerresourcecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planner-resource-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix \
+	  -inative-hs/installed-resources -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix planner-resource-check \
+	  native-hs/installed-resources/PlannerResourceCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/planner-resource-check"
+
 .PHONY: native-frontend-producer-check-build
 .NOTPARALLEL: native-frontend-producer-check-build
 native-frontend-producer-check-build: ## Strict single-job build of the frontend producer seed record helper checks (same qualified argv/packages as native-tool-runtime-roots-check-build; exact -i closure frontend-producer + installed-resources + jstg-reader; base-only helper/check modules; pure legs, no tools needed)
