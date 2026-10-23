@@ -36,7 +36,15 @@ an incomplete prior case. It is not fresh compiler qualification or admission.
 The historical native-run profile was not retained: its actual command and
 bound sandbox implementation remain evidence, never an invented profile hash.
 The current bound profile applies to newly executed tools. Complete export/ZIP
-attribution, native planning and every subsequent assertion still execute.
+attribution and every subsequent assertion still execute; native planning also
+executes unless the completed-component receipt below is supplied.
+
+A current-producer manifest may additionally bind a completed native-plan
+receipt. That receipt proves only the earlier helper component returned zero
+on the same export; its old Java classpath is not a planner dependency. The
+current prefix still requires exact current dependencies. Reused plans are
+copied into owned work and parsed again, with primary-plan counters explicitly
+reporting zero new runs/one carried run. No failed whole case becomes a PASS.
 
 Pure controls use small synthetic metadata/archives, never actual compiled
 evidence. All GHC/Java/native-helper/capture/JAR legs remain UNRUN until admitted.
@@ -88,6 +96,7 @@ PREPARED_SHA_ENV = "GHC_JVM_METADATA_PRUNE_PREPARED_SHA256"
 PREPARED_CAP = 1024 * 1024
 # Exact original S1 acceptance source that produced the retained prefix.
 PREPARED_PRODUCER_SHA = "afa70d4cfb474689ab2921237098c7033099875700e6e2f22a2ddfaa967a01c0"
+PREPARED_CURRENT_PRODUCER_SHA = "d8aa7c13d8b8103b4be633815f142ea1efd3a3f2b7ac8129008a090b5d51005d"
 PREPARED_PHASES = ("native-compile", "native-run", "installed-compile", "original-validate", "export")
 FIXTURE = ROOT / "tests/e2e/fixtures/source-to-jar-demo/hello/Main.hs"
 
@@ -148,8 +157,8 @@ def _verify_prepared(value, current, read=None):
     test PASS. The read argument keeps literal controls free of filesystem IO.
     """
     read = _read_carry if read is None else read
-    if (not isinstance(value, dict) or set(value) !=
-            {"format", "version", "origin_root", "native_run_profile", "files", "phases"}
+    keys = {"format", "version", "origin_root", "native_run_profile", "files", "phases"}
+    if (not isinstance(value, dict) or set(value) not in (keys, keys | {"native_plan"})
             or value["format"] != "ghc-jvm-metadata-prune-prepared"
             or type(value["version"]) is not int or value["version"] != 1
             or value["native_run_profile"] != "not-retained"):
@@ -181,11 +190,16 @@ def _verify_prepared(value, current, read=None):
         _carry_binding(bound)
         if name not in ("test", "profile") and bound["sha256"] != current[name]["sha256"]:
             raise ValueError("prepared dependency changed: " + name)
-    if (old["test"]["sha256"] != PREPARED_PRODUCER_SHA
-            or files["producer_test"]["sha256"] != PREPARED_PRODUCER_SHA
+    producer = old["test"]["sha256"]
+    if (producer not in (PREPARED_PRODUCER_SHA, PREPARED_CURRENT_PRODUCER_SHA)
+            or files["producer_test"]["sha256"] != producer
             or files["profile"]["sha256"] != old["profile"]["sha256"]
             or inputs.get("source") != old["fixture"]["path"]):
         raise ValueError("prepared producer, original profile or source binding changed")
+    if "native_plan" in value:
+        if producer != PREPARED_CURRENT_PRODUCER_SHA:
+            raise ValueError("completed plan requires the current prepared producer")
+        _carry_binding(value["native_plan"])
     for name in ("native_source", "installed_source"):
         if files[name]["sha256"] != current["fixture"]["sha256"] or data[name] != demo.HELLO_SRC.encode():
             raise ValueError("prepared source differs from the original fixture")
@@ -229,6 +243,70 @@ def _verify_prepared(value, current, read=None):
     return observed
 
 
+def _verify_completed_plan(value, current, exported, read=None):
+    """Verify one completed helper component, not its enclosing failed case."""
+    read = _read_carry if read is None else read
+    if (not isinstance(value, dict) or set(value) != {"format", "version", "origin_root", "files"}
+            or value["format"] != "ghc-jvm-metadata-prune-completed-plan"
+            or type(value["version"]) is not int or value["version"] != 1):
+        raise ValueError("invalid completed-plan receipt")
+    origin = value["origin_root"]
+    if (not isinstance(origin, str) or not Path(origin).is_absolute()
+            or any(c.isspace() or c == "\0" for c in origin) or ".." in Path(origin).parts):
+        raise ValueError("invalid completed-plan original work path")
+    origin = Path(origin)
+    names = {"inputs", "producer_test", "profile", "helper", "export", "plan", "phases",
+             "command", "stdout", "stderr"}
+    files = value["files"]
+    if not isinstance(files, dict) or set(files) != names:
+        raise ValueError("missing completed-plan evidence")
+    data = {}
+    for name, bound in files.items():
+        cap = JAR_CAP if name == "helper" else FILE_CAP if name in ("export", "plan") else PREPARED_CAP
+        data[name] = read(_carry_binding(bound), cap, name not in ("helper", "export", "plan"))
+    inputs = json.loads(data["inputs"], object_pairs_hook=shared._unique_json_object)
+    old = inputs.get("files") if isinstance(inputs, dict) else None
+    # Deliberately do not compare Java/classpath/CLI/GHC here: this component
+    # invokes only the exact native helper. The current P13 prefix above keeps
+    # its ALL-dependency comparison, including the changed Java adapter.
+    dependencies = ("helper", "fixture", "common", "sandbox", "sandbox_exec", "shell", "procgroup",
+                    "environment", "oracle", "canonical")
+    if not isinstance(old, dict) or any(name not in old or name not in current for name in dependencies):
+        raise ValueError("completed-plan input receipt is incomplete")
+    for name in dependencies:
+        if _carry_binding(old[name])["sha256"] != current[name]["sha256"]:
+            raise ValueError("completed-plan dependency changed: " + name)
+    if (files["helper"]["sha256"] != current["helper"]["sha256"]
+            or files["export"]["sha256"] != exported["sha256"]
+            or _carry_binding(old.get("test"))["sha256"] != PREPARED_CURRENT_PRODUCER_SHA
+            or files["producer_test"]["sha256"] != PREPARED_CURRENT_PRODUCER_SHA
+            or files["profile"]["sha256"] != _carry_binding(old.get("profile"))["sha256"]):
+        raise ValueError("completed-plan helper/export/producer/profile binding differs")
+    exported_path, plan_path = origin / "stage/export.json", origin / "stage/plan.json"
+    argv = [old["helper"]["path"], "--export", str(exported_path), "--out", str(plan_path)]
+    actual = common._limited([common.jvm_sandbox.SANDBOX_EXEC, "-f", old["profile"]["path"], *argv])
+    record = " ".join(actual) + f"\nreturncode: 0\ncwd: {origin / 'stage'}\nstdout_bytes: 0\nstderr_bytes: 0\n"
+    if data["command"] != record.encode() or data["stdout"] != b"" or data["stderr"] != b"":
+        raise ValueError("completed native-plan command/status/streams differ")
+    phases = json.loads(data["phases"], object_pairs_hook=shared._unique_json_object)
+    if not isinstance(phases, list) or any(not isinstance(row, dict) for row in phases):
+        raise ValueError("invalid completed-plan phase records")
+    selected = [row for row in phases if row.get("phase") == "native-plan"]
+    digests = [row for row in phases if row.get("phase") == "transport-digests"]
+    if len(selected) != 1 or len(digests) != 1:
+        raise ValueError("missing or duplicate completed native-plan phase")
+    completed, hashes = selected[0], digests[0]
+    empty_sha = hashlib.sha256(b"").hexdigest()
+    if (completed.get("state") != "returned" or type(completed.get("returncode")) is not int
+            or completed["returncode"] != 0 or completed.get("argv") != argv
+            or completed.get("cwd") != str(origin / "stage")
+            or completed.get("stdout_sha256") != empty_sha or completed.get("stderr_sha256") != empty_sha
+            or hashes.get("export") != {"path": str(exported_path), "sha256": files["export"]["sha256"]}
+            or hashes.get("plan") != {"path": str(plan_path), "sha256": files["plan"]["sha256"]}):
+        raise ValueError("native-plan phase did not complete with the bound output")
+    return files["plan"]
+
+
 def _prepared_settings(environ):
     path, digest = environ.get(PREPARED_ENV), environ.get(PREPARED_SHA_ENV)
     if path is None and digest is None:
@@ -244,6 +322,13 @@ def _source_evidence(mode):
     fresh = mode == "fresh"
     return {"input_mode": mode, "source_count": int(fresh), "native_observations": int(fresh),
             "carried_source_count": int(not fresh), "carried_native_observations": int(not fresh)}
+
+
+def _planner_evidence(mode):
+    if mode not in ("executed", "carried"):
+        raise ValueError("unknown primary native-plan mode")
+    return {"primary_plan_mode": mode, "primary_plan_new_runs": int(mode == "executed"),
+            "primary_plan_carried_runs": int(mode == "carried")}
 
 
 def _encode(value):
@@ -544,6 +629,13 @@ class _Case:
         raw = _read_carry(prepared, PREPARED_CAP)
         value = json.loads(raw, object_pairs_hook=shared._unique_json_object)
         expected = _verify_prepared(value, self.bindings)
+        if "native_plan" in value:
+            receipt = value["native_plan"]
+            proof = json.loads(_read_carry(receipt, PREPARED_CAP), object_pairs_hook=shared._unique_json_object)
+            self.completed_plan = _verify_completed_plan(proof, self.bindings, value["files"]["export"])
+            self.completed_plan_receipt = receipt
+            self.bindings["completed-plan-receipt"] = receipt
+            self.bindings.update({"completed-plan/" + name: bound for name, bound in proof["files"].items()})
         self.bindings["prepared-manifest"] = prepared
         for name, bound in value["files"].items():
             self.bindings["prepared/" + name] = bound
@@ -583,13 +675,29 @@ class _Case:
                 test.assertEqual(row["metadata"].encode(), jar.read(row["path"]))
         self.plan = self.work["stage"] / "plan.json"
         self.products["plan"] = self.plan
-        self.tool("native-plan", [str(self.helper), "--export", str(self.export), "--out", str(self.plan)])
+        self.obtain_plan()
         self.plan_value = _transport(_bounded(self.plan, FILE_CAP), "plan", self.sha)
         test.assertEqual([r["path"] for r in self.plan_value["links"]], paths)
         self.phases.append({"phase": "transport-digests", "export": _binding(self.export), "plan": _binding(self.plan)})
         self.bindings["export"] = _binding(self.export)
         self.bindings["plan"] = _binding(self.plan)
         return expected
+
+    def obtain_plan(self):
+        bound = getattr(self, "completed_plan", None)
+        if bound is None:
+            self.tool("native-plan", [str(self.helper), "--export", str(self.export), "--out", str(self.plan)])
+            self.planner_mode = "executed"
+            return
+        if self.plan.exists() or self.plan.is_symlink():
+            raise ValueError("carried plan destination already exists")
+        shutil.copy2(bound["path"], self.plan)
+        _owned_file(self.plan, self.root)
+        self.test.assertEqual(_hash_file(self.plan), bound["sha256"], "carried native plan changed")
+        self.planner_mode = "carried"
+        self.phases.append({"phase": "carried-native-plan", "state": "validated",
+            "receipt": self.completed_plan_receipt, "source": bound, "component_returncode": 0,
+            "original_case": "incomplete", "new_run": False, "output": _binding(self.plan)})
 
 
 class NativeMetadataPruneTransport(unittest.TestCase):
@@ -630,7 +738,7 @@ class NativeMetadataPruneTransport(unittest.TestCase):
             outputs.append(common._sha(result.stdout))
         self.assertEqual(list(case.work["copy"].iterdir()), [copied])
         self.assertFalse([p for p in demo.snapshot_tree(case.work["tmp"]) if Path(p).name.startswith(demo.NATIVE_DIR_STEM)])
-        (case.log / "outcome.json").write_text(json.dumps({**_source_evidence(case.input_mode),
+        (case.log / "outcome.json").write_text(json.dumps({**_source_evidence(case.input_mode), **_planner_evidence(case.planner_mode),
             "copied_launches": 2, "stdout_sha256": outputs, "staged": _binding(staged),
             "original": _binding(case.original), "parity": parity,
             "mandatory_staged_validation": True, "scope": "S1 private transport; not installed prune completion"}, indent=2) + "\n")
@@ -721,7 +829,7 @@ class NativeMetadataPruneTransport(unittest.TestCase):
         case.products.update({"root-drop-plan": plan, "root-drop-stage": staged})
         case.archive("root-drop-apply", "apply", case.original, staged, case.sha, plan)
         case.validate("root-drop-postvalidate", staged, success=False)
-        (case.log / "outcome.json").write_text(json.dumps({**_source_evidence(case.input_mode), "refusal_selector": True,
+        (case.log / "outcome.json").write_text(json.dumps({**_source_evidence(case.input_mode), **_planner_evidence(case.planner_mode), "refusal_selector": True,
             "root_drop_structurally_applied": True, "root_drop_postvalidation_refused": True,
             "copied_launches": 0}, indent=2) + "\n")
 
@@ -832,7 +940,8 @@ class MetadataPruneTransportControls(unittest.TestCase):
             payloads[path] = raw
             return {"path": path, "sha256": digest or hashlib.sha256(raw).hexdigest()}
         current = {name: bound(name, name.encode()) for name in
-                   ("test", "profile", "cli", "helper", "ghc", "java", "oracle", "sandbox", "classpath-0")}
+                   ("test", "profile", "cli", "helper", "ghc", "java", "oracle", "sandbox", "classpath-0",
+                    "common", "procgroup", "environment", "canonical", "shell", "sandbox_exec")}
         current["fixture"] = bound("fixture", demo.HELLO_SRC.encode())
         old = copy.deepcopy(current)
         old["test"] = bound("producer.py", b"original acceptance", PREPARED_PRODUCER_SHA)
@@ -876,6 +985,176 @@ class MetadataPruneTransportControls(unittest.TestCase):
                 raise ValueError("virtual file exceeds cap")
             return raw if materialize else None
         return value, current, payloads, read
+
+    def completed_sample(self):
+        value, current, payloads, read = self.prepared_sample()
+        def bound(name, raw):
+            path = "/completed/" + name
+            payloads[path] = raw
+            return {"path": path, "sha256": hashlib.sha256(raw).hexdigest()}
+        inputs = json.loads(payloads[value["files"]["inputs"]["path"]])
+        inputs["files"]["test"]["sha256"] = PREPARED_CURRENT_PRODUCER_SHA
+        value["files"]["producer_test"]["sha256"] = PREPARED_CURRENT_PRODUCER_SHA
+        payloads[value["files"]["inputs"]["path"]] = json.dumps(inputs).encode()
+        old = copy.deepcopy(inputs["files"])
+        # A different old Java adapter cannot invalidate a helper-only result;
+        # the current successful prefix above still binds the current adapter.
+        old["classpath-0"]["sha256"] = "c" * 64
+        origin = Path("/previous-plan/scratch/tmp/metadata-prune-transport-case")
+        exported, planned = str(origin / "stage/export.json"), str(origin / "stage/plan.json")
+        argv = [old["helper"]["path"], "--export", exported, "--out", planned]
+        wrapped = common._limited([common.jvm_sandbox.SANDBOX_EXEC, "-f", old["profile"]["path"], *argv])
+        files = {"inputs": bound("inputs", json.dumps({"files": old}).encode()),
+                 "producer_test": copy.deepcopy(value["files"]["producer_test"]),
+                 "profile": copy.deepcopy(value["files"]["profile"]),
+                 "helper": copy.deepcopy(old["helper"]), "export": copy.deepcopy(value["files"]["export"]),
+                 "plan": bound("plan", b"literal plan bytes"),
+                 "command": bound("command", (" ".join(wrapped) + f"\nreturncode: 0\ncwd: {origin / 'stage'}\nstdout_bytes: 0\nstderr_bytes: 0\n").encode()),
+                 "stdout": bound("stdout", b""), "stderr": bound("stderr", b"")}
+        phases = [{"phase": "native-plan", "state": "returned", "returncode": 0, "argv": argv,
+                   "cwd": str(origin / "stage"), "stdout_sha256": common._sha(b""), "stderr_sha256": common._sha(b"")},
+                  {"phase": "transport-digests", "export": {"path": exported, "sha256": files["export"]["sha256"]},
+                   "plan": {"path": planned, "sha256": files["plan"]["sha256"]}}]
+        files["phases"] = bound("phases", json.dumps(phases).encode())
+        proof = {"format": "ghc-jvm-metadata-prune-completed-plan", "version": 1,
+                 "origin_root": str(origin), "files": files}
+        value["native_plan"] = bound("receipt", json.dumps(proof).encode())
+        return value, current, payloads, read, proof
+
+    def test_current_prefix_and_completed_component_have_separate_dependencies(self):
+        value, current, payloads, read, proof = self.completed_sample()
+        self.assertEqual(_verify_prepared(value, current, read), demo.HELLO_OUT)
+        self.assertEqual(_verify_completed_plan(proof, current, value["files"]["export"], read), proof["files"]["plan"])
+        changed = copy.deepcopy(current)
+        changed["classpath-0"]["sha256"] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "prepared dependency changed: classpath-0"):
+            _verify_prepared(value, changed, read)
+        # No equality between a previous profile and the newly bound profile.
+        changed = copy.deepcopy(current)
+        changed["profile"]["sha256"] = "e" * 64
+        self.assertEqual(_verify_prepared(value, changed, read), demo.HELLO_OUT)
+        self.assertEqual(_verify_completed_plan(proof, changed, value["files"]["export"], read), proof["files"]["plan"])
+        legacy, legacy_current, _, legacy_read = self.prepared_sample()
+        legacy["native_plan"] = value["native_plan"]
+        with self.assertRaisesRegex(ValueError, "current prepared producer"):
+            _verify_prepared(legacy, legacy_current, legacy_read)
+
+    def test_completed_plan_refuses_missing_evidence_and_binding_drift_before_child(self):
+        value, current, payloads, read, proof = self.completed_sample()
+        mutants = [lambda p: p.update(version=True), lambda p: p["files"].pop("stdout"),
+                   lambda p: p.update(origin_root="/previous/../wrong"),
+                   lambda p: p["files"]["producer_test"].update(sha256="b" * 64),
+                   lambda p: p["files"]["helper"].update(sha256="b" * 64),
+                   lambda p: p["files"]["profile"].update(sha256="b" * 64),
+                   lambda p: p["files"]["export"].update(sha256="b" * 64),
+                   lambda p: p["files"]["plan"].update(sha256="b" * 64)]
+        for mutate in mutants:
+            bad = copy.deepcopy(proof)
+            mutate(bad)
+            with self.subTest(mutation=mutate), mock.patch.object(common, "_run_compiler") as child, self.assertRaises(ValueError):
+                _verify_completed_plan(bad, current, value["files"]["export"], read)
+            child.assert_not_called()
+        for name in ("helper", "fixture", "common", "sandbox", "sandbox_exec", "shell", "procgroup", "environment", "oracle", "canonical"):
+            changed = copy.deepcopy(current)
+            changed[name]["sha256"] = "b" * 64
+            with self.subTest(dependency=name), self.assertRaisesRegex(ValueError, "dependency changed"):
+                _verify_completed_plan(proof, changed, value["files"]["export"], read)
+        for name in ("helper", "profile", "test"):
+            path = proof["files"]["inputs"]["path"]
+            old = json.loads(payloads[path])
+            old["files"][name]["sha256"] = "b" * 64
+            with self.subTest(old_binding=name), mock.patch.dict(payloads, {path: json.dumps(old).encode()}), self.assertRaises(ValueError):
+                _verify_completed_plan(proof, current, value["files"]["export"], read)
+
+    def test_completed_plan_refuses_nonzero_noisy_or_incomplete_component_records(self):
+        value, current, payloads, read, proof = self.completed_sample()
+        for role, change in (("command", lambda b: b.replace(b"returncode: 0", b"returncode: 1")),
+                             ("command", lambda b: b.replace(b"--export", b"--wrong")),
+                             ("command", lambda b: b.replace(b"old-profile", b"wrong-profile")),
+                             ("command", lambda b: b + b"\n"),
+                             ("stdout", lambda b: b"noise"), ("stderr", lambda b: b"warning")):
+            path = proof["files"][role]["path"]
+            with self.subTest(role=role, change=change), mock.patch.dict(payloads, {path: change(payloads[path])}), self.assertRaises(ValueError):
+                _verify_completed_plan(proof, current, value["files"]["export"], read)
+        phase_path = proof["files"]["phases"]["path"]
+        mutations = [lambda p: p.pop(), lambda p: p.append(copy.deepcopy(p[0])),
+                     lambda p: p[0].update(state="started"), lambda p: p[0].update(returncode=True),
+                     lambda p: p[0].update(returncode=1), lambda p: p[0].update(argv=["/other"]),
+                     lambda p: p[0].update(stdout_sha256="b" * 64),
+                     lambda p: p[1]["export"].update(sha256="b" * 64),
+                     lambda p: p[1]["plan"].update(sha256="b" * 64)]
+        for mutate in mutations:
+            phases = json.loads(payloads[phase_path])
+            mutate(phases)
+            with self.subTest(mutation=mutate), mock.patch.dict(payloads, {phase_path: json.dumps(phases).encode()}), self.assertRaises(ValueError):
+                _verify_completed_plan(proof, current, value["files"]["export"], read)
+
+    def test_plan_acquisition_copies_completed_component_without_new_run(self):
+        case = object.__new__(_Case)
+        case.test, case.root, case.plan = self, Path("/owned"), Path("/owned/stage/plan.json")
+        case.export, case.helper, case.phases = Path("/owned/stage/export.json"), Path("/helper"), []
+        case.completed_plan = {"path": "/bound/plan", "sha256": "a" * 64}
+        case.completed_plan_receipt = {"path": "/bound/proof", "sha256": "b" * 64}
+        with mock.patch.object(Path, "exists", return_value=False), mock.patch.object(Path, "is_symlink", return_value=False), \
+                mock.patch.object(shutil, "copy2") as copying, mock.patch(__name__ + "._owned_file"), \
+                mock.patch(__name__ + "._hash_file", return_value="a" * 64), \
+                mock.patch(__name__ + "._binding", return_value={"path": str(case.plan), "sha256": "a" * 64}), \
+                mock.patch.object(case, "tool") as child:
+            case.obtain_plan()
+        copying.assert_called_once_with("/bound/plan", case.plan)
+        child.assert_not_called()
+        self.assertEqual(_planner_evidence(case.planner_mode), {"primary_plan_mode": "carried",
+            "primary_plan_new_runs": 0, "primary_plan_carried_runs": 1})
+        self.assertEqual(case.phases[0]["phase"], "carried-native-plan")
+        self.assertFalse(case.phases[0]["new_run"])
+        self.assertEqual(case.phases[0]["original_case"], "incomplete")
+        with mock.patch.object(Path, "exists", return_value=True), mock.patch.object(case, "tool") as child, self.assertRaises(ValueError):
+            case.obtain_plan()
+        child.assert_not_called()
+        del case.completed_plan
+        with mock.patch.object(case, "tool") as child:
+            case.obtain_plan()
+        child.assert_called_once_with("native-plan", ["/helper", "--export", str(case.export), "--out", str(case.plan)])
+        self.assertEqual(_planner_evidence(case.planner_mode)["primary_plan_new_runs"], 1)
+        with self.assertRaises(ValueError):
+            _planner_evidence("assumed-success")
+
+    def test_carried_prefix_binds_proof_and_refuses_it_before_copy_or_child(self):
+        value, current, payloads, read, proof = self.completed_sample()
+        manifest = {"path": "/bound/manifest", "sha256": "a" * 64}
+        def read_all(binding, cap, materialize=True):
+            return json.dumps(value).encode() if binding == manifest else read(binding, cap, materialize)
+        case = object.__new__(_Case)
+        case.test, case.root = self, Path("/owned")
+        case.work = {name: case.root / name for name in ("native", "installed", "stage")}
+        case.bindings, case.products, case.phases = copy.deepcopy(current), {}, []
+        copies = {str(case.work["native"] / "Main.hs"): value["files"]["native_source"]["sha256"],
+                  str(case.work["installed"] / "Main.hs"): value["files"]["installed_source"]["sha256"],
+                  str(case.work["installed"] / "Main.jar"): value["files"]["original"]["sha256"],
+                  str(case.work["stage"] / "export.json"): value["files"]["export"]["sha256"]}
+        with mock.patch(__name__ + "._read_carry", side_effect=read_all), \
+                mock.patch.object(Path, "exists", return_value=False), mock.patch.object(Path, "is_symlink", return_value=False), \
+                mock.patch.object(shutil, "copy2") as copying, mock.patch(__name__ + "._owned_file"), \
+                mock.patch(__name__ + "._hash_file", side_effect=lambda p: copies[str(p)]), \
+                mock.patch(__name__ + "._binding", side_effect=lambda p: {"path": str(p), "sha256": copies[str(p)]}), \
+                mock.patch.object(case, "tool") as child, mock.patch.object(case, "plan_export", return_value=demo.HELLO_OUT) as continuation:
+            self.assertEqual(case.carried(manifest), demo.HELLO_OUT)
+            self.assertEqual(case.completed_plan, proof["files"]["plan"])
+            self.assertEqual(case.bindings["completed-plan-receipt"], value["native_plan"])
+            self.assertEqual({k.removeprefix("completed-plan/") for k in case.bindings if k.startswith("completed-plan/")}, set(proof["files"]))
+            self.assertEqual(copying.call_count, 4)
+            continuation.assert_called_once_with(demo.HELLO_OUT)
+            child.assert_not_called()
+            copying.reset_mock()
+            continuation.reset_mock()
+            proof["files"]["plan"]["sha256"] = "b" * 64
+            payloads[value["native_plan"]["path"]] = json.dumps(proof).encode()
+            case.bindings = copy.deepcopy(current)
+            with self.assertRaises(ValueError):
+                case.carried(manifest)
+            copying.assert_not_called()
+            continuation.assert_not_called()
+            child.assert_not_called()
 
     def test_prepared_manifest_requires_explicit_digest_and_distinct_mode(self):
         self.assertIsNone(_prepared_settings({}))
