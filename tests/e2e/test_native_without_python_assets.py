@@ -325,3 +325,7 @@ class NativeWithoutPythonAssets(unittest.TestCase):
             self.assertFalse(any(Path(p).name.startswith(demo.NATIVE_DIR_STEM) for p in demo.snapshot_tree(pro.tmp)))
         self.assertEqual(verify_fixture(record, cli), snapshot)
         basics._assert_file_bindings(self, bindings)
+
+
+if __name__ == "__main__":
+    unittest.main()

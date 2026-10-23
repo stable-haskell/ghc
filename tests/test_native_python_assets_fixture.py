@@ -8,6 +8,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -52,6 +54,19 @@ class PythonAssetsFixtureTests(unittest.TestCase):
 
     def copy(self, **kwargs):
         return fixture.copy_without_python_assets(self.source, self.dest, self.cli, **kwargs)
+
+    def test_direct_script_reports_one_unleased_skip(self):
+        result = subprocess.run(
+            [sys.executable, "-B", str(PATH), "-v"], cwd=self.root,
+            env={"HOME": str(self.root), "LC_ALL": "C"},
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("test_fresh_source", result.stderr)
+        self.assertIn("NOT ACCEPTANCE: admitted native controller required", result.stderr)
+        self.assertIn("Ran 1 test in ", result.stderr)
+        self.assertIn("OK (skipped=1)", result.stderr)
 
     def test_copy_removes_only_assets_and_preserves_original(self):
         before = fixture._inventory(self.source, fixture.COPY_MAX_BYTES)
