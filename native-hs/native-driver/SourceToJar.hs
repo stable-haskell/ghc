@@ -55,7 +55,8 @@
 -- * Metadata pruning through the legacy entry is NOT wired:
 --   @jrPrune = True@ via 'runSourceToJar' refuses loudly. The
 --   additive 'runSourceToJarPruned' entry wires supervised
---   attestation + filtering before atomic publication instead
+--   attestation, export, installed native planning, apply and staged
+--   validation before atomic publication instead
 --   (real-Java-Pruner and Python-oracle legs owed before any support
 --   claim). The Java @Pruner@ path itself is untouched.
 -- * Phase announcements (@Compiling@\/@Linking@ demo parity) stay
@@ -194,8 +195,10 @@ import InstalledResources
   , DiscoveredResources (..)
   , InstalledLayout (..)
   , JavaBinding (..)
+  , PlannerResource (..)
   , ResourceRefusal
   , discoverInstalledResources
+  , discoverPlannerResource
   , verifyResourceDigests
   )
 import qualified Jstg.Ast as Ast
@@ -233,7 +236,7 @@ import PruneStage
   , PruneRequest (..)
   , PruneTools (..)
   , PrunedStage (..)
-  , runPruneStage
+  , runPruneStageWithNativePlanner
   )
 import SupervisedCapture
   ( CaptureCaps (..)
@@ -471,10 +474,11 @@ runSourceToJarBootJava bj timing ann req = do
 -- entry implies pruning ('PruneTools' supplied); the legacy entry
 -- keeps its loud 'jrPrune' refusal unchanged. Both entries consume the same
 -- 'JarRequest', including its frontend checks; publication stays atomic and
--- final here, never inside the prune module. Real-Java-Pruner and
+-- final here, never inside the prune module. The selected install supplies
+-- the native planner and its expected SHA record. Real-Java-Pruner and
 -- Python-oracle legs are owed to qualification before any support
 -- claim; the adapter bound must exceed the tool timeout (enforced
--- inside 'runPruneStage').
+-- inside 'runPruneStageWithNativePlanner').
 runSourceToJarPruned :: PruneTools -> Double -> JarRequest -> IO (Either JarFailure (JarSuccess, PrunedStage))
 runSourceToJarPruned tools adapterSecs =
   runSourceToJarPrunedAnnounced silentAnnouncer tools adapterSecs
@@ -710,17 +714,17 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                       case assembled of
                                         Left why -> return (Left (JarAssemble why))
                                         Right assembleWrapped ->
-                                          finishAssembly timing spec req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped
+                                          finishAssembly timing resources spec req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then publish
 -- atomically as the final failable product step. With a prune spec,
--- the assembled JAR passes through supervised attestation +
--- filtering first and the STAGED output is what gets sized and
+-- the assembled JAR passes through the installed native planner's
+-- five-stage route first and the STAGED output is what gets sized and
 -- published; without one the assembled JAR publishes directly, so
 -- the legacy path is byte-for-byte the old behavior.
-finishAssembly :: Timing -> Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-finishAssembly timing Nothing req _ got cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped = do
+finishAssembly :: Timing -> DiscoveredResources -> Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+finishAssembly timing _ Nothing req _ got cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
@@ -732,25 +736,33 @@ finishAssembly timing Nothing req _ got cc ac buildingJar _ _ _ _ _ compileWrapp
           return
             (Right
               (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped, Nothing))
-finishAssembly timing (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped =
+finishAssembly timing resources (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped =
   case jrDigestProvider req of
     Nothing -> return (Left (JarUsage "prune needs a digest provider; refusing"))
     Just digest -> do
-      pruned <- withPhase timing Pruning $
-        runPruneStage penv
-          (PruneRequest
-            { prTools = tools
-            , prSupervisor = sup
-            , prAssembledJar = buildingJar
-            , prStageDir = stage
-            , prTimeoutSecs = timeout
-            , prCpuSecs = cpu
-            , prAdapterSecs = adapterSecs
-            , prCaps = caps
-            , prDigest = digest
-          })
+      pruned <- withPhase timing Pruning $ do
+        planner <- discoverPlannerResource (jrDigestProvider req) resources
+        case planner of
+          Left refusal -> return (Left (JarDiscovery (show refusal)))
+          Right bound -> do
+            let executablePath = plannerExecutable bound
+                nativeEnv = fmap (fmap (\(toolReads, pathVar) ->
+                  (nub (toolReads ++ [executablePath]), pathVar))) penv
+            fmap (either (Left . JarPrune . renderPrune) Right) $
+              runPruneStageWithNativePlanner executablePath nativeEnv
+                (PruneRequest
+                  { prTools = tools
+                  , prSupervisor = sup
+                  , prAssembledJar = buildingJar
+                  , prStageDir = stage
+                  , prTimeoutSecs = timeout
+                  , prCpuSecs = cpu
+                  , prAdapterSecs = adapterSecs
+                  , prCaps = caps
+                  , prDigest = digest
+                })
       case pruned of
-        Left failure -> return (Left (JarPrune (renderPrune failure)))
+        Left failure -> return (Left failure)
         Right ps -> do
           staged <- tryFileSize (psStagedJar ps)
           case staged of
