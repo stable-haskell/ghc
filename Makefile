@@ -659,6 +659,10 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	else \
 	  echo "prepare-demo-stage: no Nix frontend symlink (and no PROD_FRONTEND_ROOT override): snapshot has no producer record; emit explicitly with PROD_* overrides or migrate-830-producer-seeds" >&2; \
 	fi
+.PHONY: native-install-resource-layout-check
+native-install-resource-layout-check: ## Test public installer recipes with tiny version-only fixtures (no compiler/JVM or real runtime-root query)
+	@timeout -k 5 30 "$(PYTHON)" -B tests/test_native_install_resource_layout.py -v
+
 install-demo-resources: ## Copy prepared compiler/frontend/boot/native resources to PREFIX without a driver or legacy Python assets (no builds)
 	@if [ -z "$(PREFIX)" ]; then echo "install-demo-resources: PREFIX=<dir> is required" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "install-demo-resources: run make prepare-demo first" >&2; exit 2; fi

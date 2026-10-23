@@ -494,6 +494,12 @@ layout does not establish a global Python execution/read exclusion.
 `install-demo-native` retains that legacy normal command alongside the native
 compatibility command. The shared `install-demo-resources` target only copies
 already-prepared inputs; it does not build a compiler or install a driver.
+
+Run `nix develop -c make native-install-resource-layout-check` for the bounded
+installer fixture checks. They exercise the public recipes with version-only
+fixtures and a mocked runtime-root recorder; they do not qualify a real compiler
+or installed Haskell program.
+
 Goal29 (whole native backend) is distinct from driver
 retirement and stays incomplete; the Java codegen/API writer
 stays intermediate. The A+B auto 3 cases passed combined on
