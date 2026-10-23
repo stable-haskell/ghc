@@ -8,6 +8,8 @@ module MetadataPrunePlan
   ( PrunePlan (..)
   , PruneCounts (..)
   , planMetadataPrune
+  , filterPrunedLinks
+  , addCounts
   ) where
 
 import Control.Monad (filterM, foldM)
@@ -17,12 +19,15 @@ import LinkMetadata (JVal (..), renderCanonical)
 import MetadataReachability (Reachability (..), analyzeReachability)
 
 -- | Python's integer counts, without a machine-Int accumulation overflow.
+-- Fields are strict: any observed 'PruneCounts' cell already holds evaluated
+-- integers, so per-step forcing of a running total releases the filtered
+-- rows it absorbed instead of chaining unevaluated additions to assembly.
 data PruneCounts = PruneCounts
-  { moduleCount :: Integer
-  , originalBindings :: Integer
-  , keptBindings :: Integer
-  , originalStaticDefs :: Integer
-  , keptStaticDefs :: Integer
+  { moduleCount :: !Integer
+  , originalBindings :: !Integer
+  , keptBindings :: !Integer
+  , originalStaticDefs :: !Integer
+  , keptStaticDefs :: !Integer
   } deriving (Eq, Show)
 
 data PrunePlan = PrunePlan
@@ -39,20 +44,28 @@ data PrunePlan = PrunePlan
 planMetadataPrune :: JVal -> [JVal] -> Either String PrunePlan
 planMetadataPrune entry links = do
   reached <- analyzeReachability entry links
-  let keys = Set.fromList (reachableKeys reached)
+  (pruned, counts) <-
+    filterPrunedLinks (Set.fromList (reachableKeys reached)) links
+  pure (PrunePlan pruned counts reached)
+
+-- | Filter links against an already-resolved reachable-key set. Split out so
+-- a large transport can index a compact per-link skeleton once, resolve
+-- reachability, then filter (and render) one original at a time without
+-- retaining every original past its own filtering step.
+filterPrunedLinks :: Set.Set String -> [JVal] -> Either String ([JVal], PruneCounts)
+filterPrunedLinks keys links = do
   (reversed, counts) <- foldM (oneLink keys) ([], emptyCounts) links
-  pure (PrunePlan (reverse reversed) counts reached)
+  pure (reverse reversed, counts)
 
 emptyCounts :: PruneCounts
 emptyCounts = PruneCounts 0 0 0 0 0
 
+-- | Running-total accumulation. Fields are strict in the type, so callers
+-- must still force each step's result: forcing a total only evaluates what
+-- the fold demands, and an unforced step would re-chain the whole history.
 addCounts :: PruneCounts -> PruneCounts -> PruneCounts
-addCounts a b = PruneCounts
-  (moduleCount a + moduleCount b)
-  (originalBindings a + originalBindings b)
-  (keptBindings a + keptBindings b)
-  (originalStaticDefs a + originalStaticDefs b)
-  (keptStaticDefs a + keptStaticDefs b)
+addCounts (PruneCounts a b c d e) (PruneCounts a' b' c' d' e') =
+  PruneCounts (a + a') (b + b') (c + c') (d + d') (e + e')
 
 count :: [a] -> Integer
 count = Data.List.foldl' (\ !n _ -> n + 1) 0
@@ -75,7 +88,8 @@ oneLink keys (done, totals) (JObj fields) = do
         ("static_defs", maybe old id staticValue)
       replace other = other
       counts = PruneCounts 1 (count rows) (count kept) beforeStatic afterStatic
-  pure (JObj (map replace fields) : done, addCounts totals counts)
+      !totals' = addCounts totals counts
+  pure (JObj (map replace fields) : done, totals')
 oneLink _ _ _ = Left "indexed link is not an object"
 
 keepBinding :: Set.Set String -> JVal -> Either String Bool

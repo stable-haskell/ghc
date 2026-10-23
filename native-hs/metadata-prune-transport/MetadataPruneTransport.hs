@@ -22,6 +22,15 @@ module MetadataPruneTransport
   , transportFinishInner
   , planTransportReachability
   , renderTransportPlan
+  , slimLinkForIndex
+  , renderLinkBytes
+  , assemblePlan
+  , indexPass
+  , renderPass
+  , programShaOf
+  , ensureUniquePaths
+  , forceStringDeep
+  , forceJValDeep
   , forceTransportOuter
   , forceTransportParsed
   , forceTransportPlanned
@@ -44,7 +53,9 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPrunePlan
-  ( PruneCounts (..), PrunePlan (..), planMetadataPrune )
+  ( PruneCounts (..), PrunePlan (..), addCounts, filterPrunedLinks
+  , planMetadataPrune )
+import MetadataReachability (Reachability (..), analyzeReachability, forceKeyStrings)
 import MetadataPruneEnvelope
   ( EnvelopeValue (..), decodeEnvelopeString, parseEnvelopeCanonical )
 
@@ -88,9 +99,33 @@ validateLinkDocumentCount count
 planMetadataTransport :: BS.ByteString -> Either String BS.ByteString
 planMetadataTransport raw = do
   outer <- decodeTransportOuter raw
-  parsed <- decodeTransportInner outer
-  planned <- planTransportReachability parsed
-  renderTransportPlan planned
+  -- Same staged order as decodeTransportInner: entry size, parse,
+  -- round-trip and validation precede every link, and per-link
+  -- size/parse/round-trip errors precede the total-size and
+  -- duplicate-path checks.
+  (entryText, entrySize) <- transportEntrySized outer
+  entryDocument <- transportParseDocument "entry.json" entryText
+  entry <- transportCheckRoundTrip "entry.json" entryDocument
+  transportValidateEntry entry
+  rawLinks <- transportLinkValues outer
+  -- First pass: retain only the reachability skeleton per link, so each full
+  -- original (source text, decoded text and parsed value) is freed as
+  -- indexing proceeds instead of being co-retained with every later stage.
+  (paths, skeletons, docSizes) <- indexPass rawLinks
+  validateDecodedDocumentSizes (entrySize : docSizes)
+  ensureUniquePaths paths
+  reached <- either (Left . ("metadata plan refused: " ++)) Right
+    (analyzeReachability entry skeletons)
+  let keys = Set.fromList (reachableKeys reached)
+  -- Second pass: re-derive each validated original from its retained outer
+  -- lexeme, filter and render it, then drop it before the next link.
+  (payloads, outputSizes, counts) <- renderPass keys rawLinks
+  unless (length paths == length payloads)
+    (Left "metadata planner changed link coverage")
+  assemblePlan (programShaOf outer) counts payloads outputSizes
+
+programShaOf :: TransportOuter -> String
+programShaOf (TransportOuter programSha _ _) = programSha
 
 -- | Private typed boundaries shared by the pure API and opt-in CLI timers.
 -- The outer value retains opaque payload lexemes until their original inner
@@ -173,15 +208,15 @@ transportCheckRoundTrip :: String -> TransportDocument -> Either String JVal
 transportCheckRoundTrip what (TransportDocument source value) = do
   unless (renderCanonical value == source)
     (Left (what ++ ": canonical round trip changed document"))
-  pure value
+  -- Evaluate the validated value completely before its source text is
+  -- dropped: parsed values otherwise retain thunks that close over the
+  -- source String (and through it the decoded text and outer-transport
+  -- lexemes), pinning every already-validated document until a later stage
+  -- happens to evaluate them.
+  pure (forceJValDeep value `seq` value)
 
 forceTransportDocument :: TransportDocument -> Integer
-forceTransportDocument (TransportDocument _ value) = case value of
-  JObj _ -> 0
-  JArr _ -> 0
-  JStr _ -> 0
-  JNum _ -> 0
-  JBool _ -> 0
+forceTransportDocument (TransportDocument _ value) = forceJValDeep value `seq` 0
 
 transportValidateEntry :: JVal -> Either String ()
 transportValidateEntry = validateExecutableEntry
@@ -208,32 +243,50 @@ planTransportReachability (TransportParsed programSha paths entry links) = do
     (planMetadataPrune entry links)
   unless (length paths == length (prunedLinks planned))
     (Left "metadata planner changed link coverage")
-  pure (TransportPlanned programSha paths planned)
+  pure (forcePrunePlan planned `seq` TransportPlanned programSha paths planned)
 
 renderTransportPlan :: TransportPlanned -> Either String BS.ByteString
 renderTransportPlan (TransportPlanned programSha paths planned) = do
-  renderedLinks <- zipWithM renderLink paths (prunedLinks planned)
-  let outputLinks = map fst renderedLinks
-      outputDocSizes = map snd renderedLinks
-  validateDecodedDocumentSizes outputDocSizes
-  counts <- countsValue (pruneCounts planned)
-  let output = JObj
-        [ ("counts", counts)
-        , ("format", JStr "ghc-jvm-metadata-prune-plan")
-        , ("links", JArr outputLinks)
-        , ("program_sha256", JStr programSha)
-        , ("version", JNum 1)
+  renderedLinks <- zipWithM renderLinkBytes paths (prunedLinks planned)
+  assemblePlan programSha (pruneCounts planned)
+    (map fst renderedLinks) (map snd renderedLinks)
+
+-- | Assemble the canonical plan document from already-rendered exact chunks.
+-- Byte-identical to rendering the equivalent whole-document JVal: object keys
+-- are emitted in canonical (sorted) order with the same separators, and the
+-- only embedded dynamics (counts object, link objects, hex digest) are
+-- themselves canonical renderings, so no escaping decision is reimplemented
+-- here. Unlike whole-document rendering, neither the output JVal tree nor
+-- the giant intermediate String is ever materialized.
+assemblePlan :: String -> PruneCounts -> [BS.ByteString] -> [Integer] -> Either String BS.ByteString
+assemblePlan programSha counts payloads outputSizes = do
+  validateDecodedDocumentSizes outputSizes
+  countsRendered <- countsValue counts
+  let countsPayload = Encoding.encodeUtf8 (Text.pack (renderCanonical countsRendered))
+      linksPayload = BS.intercalate "," payloads
+      openCounts = encodeAscii "{\"counts\":"
+      openLinks = encodeAscii ",\"format\":\"ghc-jvm-metadata-prune-plan\",\"links\":["
+      openSha = encodeAscii "],\"program_sha256\":\""
+      closePlan = encodeAscii "\",\"version\":1}"
+      shaPayload = encodeAscii programSha
+      pieces =
+        [ openCounts, countsPayload, openLinks, linksPayload
+        , openSha, shaPayload, closePlan
         ]
-  outputSize <- canonicalSize output
-  validateTransportFileSize outputSize
-  let encoded = Encoding.encodeUtf8 (Text.pack (renderCanonical output))
-  unless (toInteger (BS.length encoded) == outputSize)
+      total = sum (map (toInteger . BS.length) pieces)
+      encoded = BS.concat pieces
+  validateTransportFileSize total
+  unless (toInteger (BS.length encoded) == total)
     (Left "canonical plan byte-count mismatch")
   pure encoded
+  where
+    encodeAscii = Encoding.encodeUtf8 . Text.pack
 
--- | Force only work needed to establish each stage boundary in the opt-in
--- path. Parsing/validation already traverses its inputs; do not walk their
--- decoded strings a second time. The default pure API calls none of these.
+-- | Boundary forcing for the opt-in timed path. Outer/parsed boundaries stay
+-- lazy by checked contract (they must not traverse already-validated
+-- payloads); document/planned boundaries evaluate deeply so each timed phase
+-- owns its work and releases its inputs. The default pure API forces each
+-- validated document and the resolved plan internally as well.
 forceTransportOuter :: Either String TransportOuter -> ()
 forceTransportOuter result = case result of
   Left why -> forceDiagnostic why `seq` ()
@@ -247,9 +300,11 @@ forceTransportParsed result = case result of
 forceTransportPlanned :: Either String TransportPlanned -> Integer
 forceTransportPlanned result = case result of
   Left why -> forceDiagnostic why
-  -- The counts consume each binding/static filter result. The transformed
-  -- link fields stay lazy and are materialized by canonical rendering.
-  Right (TransportPlanned _programSha _paths planned) -> forceCounts (pruneCounts planned)
+  -- Counts, reachability keys and every filtered link field are materialized
+  -- here, so the timed reachability/filter stage owns its work (and releases
+  -- the reachability index maps) instead of deferring it into rendering.
+  Right (TransportPlanned _programSha _paths planned) ->
+    forcePrunePlan planned `seq` forceCounts (pruneCounts planned)
 
 forceTransportBytes :: Either String BS.ByteString -> Integer
 forceTransportBytes result = case result of
@@ -279,6 +334,135 @@ renderLink path metadata = do
   size <- canonicalSize metadata
   unless (size <= decodedDocumentCap) (Left "filtered canonical link exceeds 32 MiB")
   pure (JObj [("metadata", JStr (renderCanonical metadata)), ("path", JStr path)], size)
+
+-- | Render one filtered link manifest to its exact canonical plan bytes.
+-- The payload is encoded eagerly so the intermediate String never escapes
+-- this step and each original/filtered value is freed link by link.
+renderLinkBytes :: String -> JVal -> Either String (BS.ByteString, Integer)
+renderLinkBytes path metadata = do
+  (linkObject, size) <- renderLink path metadata
+  let !payload = Encoding.encodeUtf8 (Text.pack (renderCanonical linkObject))
+  pure (payload, size)
+
+-- | First streaming pass: validate every link exactly as parseLinks does,
+-- but retain only its reachability skeleton. Paths are evaluated eagerly so
+-- they never pin the decoded text they were unpacked from.
+indexPass :: [EnvelopeValue] -> Either String ([String], [JVal], [Integer])
+indexPass values = do
+  (paths, skeletons, sizes) <- foldM add ([], [], []) values
+  pure (reverse paths, reverse skeletons, reverse sizes)
+  where
+    add (!paths, !documents, !sizes) value = do
+      (path, metadataText, size) <- transportLinkSized value
+      metadataDocument <- transportParseDocument ("link " ++ path) metadataText
+      metadata <- transportCheckRoundTrip ("link " ++ path) metadataDocument
+      let skeleton = slimLinkForIndex metadata
+      pure (forceJValDeep skeleton `seq` forceStringDeep path `seq`
+        (path : paths, skeleton : documents, size : sizes))
+
+-- | Second streaming pass: re-derive each validated original from its
+-- retained outer lexeme, filter it against the resolved reachable set, and
+-- render it, dropping it before the next link is processed.
+renderPass :: Set.Set String -> [EnvelopeValue] -> Either String ([BS.ByteString], [Integer], PruneCounts)
+renderPass keys rawLinks = do
+  (payloads, sizes, counts) <- foldM add ([], [], PruneCounts 0 0 0 0 0) rawLinks
+  pure (reverse payloads, reverse sizes, counts)
+  where
+    add (!payloads, !sizes, !totals) rawLink = do
+      (path, linkText, _) <- transportLinkSized rawLink
+      linkDocument <- transportParseDocument ("link " ++ path) linkText
+      full <- transportCheckRoundTrip ("link " ++ path) linkDocument
+      (filtered, counts) <- filterPrunedLinks keys [full]
+      case filtered of
+        [kept] -> do
+          (payload, outSize) <- renderLinkBytes path kept
+          let !totals' = addCounts totals counts
+          pure (payload : payloads, outSize : sizes, totals')
+        _ -> Left "metadata planner changed link coverage"
+
+-- | Reachability skeleton of one validated link manifest. Reachability only
+-- reads the module/format/version/rts_abi envelope, binding identity,
+-- reference and kind fields, constructor identities, and static-definition
+-- identity/argument references; every other field is opaque payload that
+-- filtering re-reads from the retained outer lexeme during the render pass.
+-- Non-object rows, non-array fields and absent keys are preserved as-is, so
+-- every refusal raised while indexing matches the unslimmed input exactly.
+slimLinkForIndex :: JVal -> JVal
+slimLinkForIndex (JObj fields) =
+  JObj [(key, slimTopField key value) | (key, value) <- fields, keepTopField key]
+slimLinkForIndex other = other
+
+keepTopField :: String -> Bool
+keepTopField key =
+  key == "module" || key == "format" || key == "version"
+    || key == "rts_abi" || key == "bindings"
+    || key == "constructors" || key == "static_defs"
+
+slimTopField :: String -> JVal -> JVal
+slimTopField "bindings" (JArr rows) = JArr (map slimBindingRow rows)
+slimTopField "constructors" (JArr rows) = JArr (map slimConstructorRow rows)
+slimTopField "static_defs" (JArr rows) = JArr (map slimStaticRow rows)
+slimTopField _ value = value
+
+slimBindingRow :: JVal -> JVal
+slimBindingRow (JObj fields) =
+  JObj [(key, value) | (key, value) <- fields, key == "id" || key == "refs" || key == "kind"]
+slimBindingRow other = other
+
+slimConstructorRow :: JVal -> JVal
+slimConstructorRow (JObj fields) =
+  JObj [(key, value) | (key, value) <- fields, key == "id"]
+slimConstructorRow other = other
+
+slimStaticRow :: JVal -> JVal
+slimStaticRow (JObj fields) =
+  JObj [(key, slimStaticField key value) | (key, value) <- fields, key == "id" || key == "args"]
+slimStaticRow other = other
+
+slimStaticField :: String -> JVal -> JVal
+slimStaticField "args" (JArr values) = JArr (map slimStaticArg values)
+slimStaticField _ value = value
+
+slimStaticArg :: JVal -> JVal
+slimStaticArg (JObj fields) =
+  JObj [(key, value) | (key, value) <- fields, key == "static" || key == "kind"]
+slimStaticArg other = other
+
+-- | Fully evaluate a resolved plan so the reachability index maps and any
+-- parse thunks shared with the original links are released before the render
+-- stage allocates the plan output.
+forcePrunePlan :: PrunePlan -> ()
+forcePrunePlan planned =
+  forcePrunedLinks (prunedLinks planned) `seq`
+    forceKeyStrings (rootKeys (planReachability planned)) `seq`
+      forceKeyStrings (reachableKeys (planReachability planned)) `seq`
+        forceCounts (pruneCounts planned) `seq` ()
+  where
+    forcePrunedLinks [] = ()
+    forcePrunedLinks (link : rest) = forceJValDeep link `seq` forcePrunedLinks rest
+
+-- | Fully evaluate a canonical value, including embedded Strings, so stage
+-- boundaries never retain parse thunks that close over source text (and
+-- through it the decoded text and outer-transport lexemes).
+forceJValDeep :: JVal -> ()
+forceJValDeep value = case value of
+  JObj fields -> forceFields fields
+  JArr values -> forceValues values
+  JStr text -> forceStringDeep text
+  JNum number -> number `seq` ()
+  JBool flag -> flag `seq` ()
+  where
+    forceFields [] = ()
+    forceFields ((key, field) : rest) =
+      forceStringDeep key `seq` forceJValDeep field `seq` forceFields rest
+    forceValues [] = ()
+    forceValues (headValue : rest) = forceJValDeep headValue `seq` forceValues rest
+
+-- | Fully evaluate a String's spine and characters so retained paths, keys
+-- and rendered fragments never pin the larger text they were decoded from.
+forceStringDeep :: String -> ()
+forceStringDeep [] = ()
+forceStringDeep (character : rest) = character `seq` forceStringDeep rest
 
 validateExecutableEntry :: JVal -> Either String ()
 validateExecutableEntry value = do

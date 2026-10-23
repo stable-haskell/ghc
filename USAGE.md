@@ -1294,8 +1294,17 @@ document count (`ok_completed_docs=`/`refused_completed_docs=`, bumped
 by entry validation and each link roundtrip) and the byte size measured
 at that point. Entry decode moved out of the old outer phase into the
 first inner document stage, so old outer timings are not comparable as
-identical work. Filtered link fields stay lazy until rendering, so
-phase bytes record outcomes, not allocation. The focused build target
+identical work. Across the index pass the retained set is the outer
+payload lexemes plus one compact reachability skeleton per validated
+link; the render pass re-derives each full original from its lexeme and
+keeps the rendered output chunks, and per-link counts are absorbed
+strictly as each link filters and renders. The measured peak under the
+unchanged 384MiB installed route is still pending; phase bytes record
+outcomes, not allocation. The reachability_filter phase now covers graph
+resolution plus key-set forcing only, and render_output covers the second
+per-link decode, parse, round-trip, filter, and render plus plan
+assembly; earlier phase timings measured different work and are not
+directly comparable as phase speedups. The focused build target
 `native-metadata-prune-timing-check-build` compiles the existing
 `MetadataPruneTimingCheck` family checker only; run the checker binary
 separately inside the existing admitted one-heavy controller.

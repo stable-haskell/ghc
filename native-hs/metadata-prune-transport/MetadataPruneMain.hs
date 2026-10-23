@@ -12,15 +12,19 @@ import Control.Exception
 import qualified Data.ByteString as BS
 import LinkMetadata (JVal (..))
 import MetadataPruneEnvelope (EnvelopeValue)
+import qualified Data.Set as Set
 import MetadataPruneTransport
-  ( TransportOuter, TransportParsed
+  ( TransportOuter
   , decodeTransportOuter, transportLinkValues, transportEntrySized
   , transportLinkSized, transportParseDocument, transportCheckRoundTrip
-  , transportValidateEntry, transportFinishInner, planTransportReachability
-  , renderTransportPlan, forceTransportOuter
+  , transportValidateEntry, forceTransportOuter
   , forceTransportDocument
-  , forceTransportPlanned, forceTransportBytes
+  , forceTransportBytes
+  , slimLinkForIndex, forceJValDeep, forceStringDeep
+  , renderPass, programShaOf, ensureUniquePaths, assemblePlan
+  , validateDecodedDocumentSizes
   , planMetadataTransport, transportFileCap )
+import MetadataReachability (analyzeReachability, reachableKeys)
 import MetadataPruneTiming
   ( TimingLog, newTimingLog, parseTimingFlag, emitTiming, timedPhase )
 import System.Directory (removeFile)
@@ -86,18 +90,27 @@ runTimedPlan timing bytes = do
   case outer of
     Left why -> pure (Left why)
     Right outerValue -> do
-      parsed <- runTimedInner timing inputSize outerValue
-      case parsed of
+      indexed <- runTimedInner timing inputSize outerValue
+      case indexed of
         Left why -> pure (Left why)
-        Right parsedValue -> do
-          planned <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
-            (forceStage forceTransportPlanned
-              (pure (planTransportReachability parsedValue)))
-          case planned of
+        Right (entry, paths, skeletons, sizes, entrySize) -> do
+          -- Same staged order as the normal route: per-document size and
+          -- duplicate-path validation precede reachability, and the render
+          -- pass re-derives each validated original from its retained outer
+          -- lexeme instead of co-retaining every link value.
+          case validateDecodedDocumentSizes (entrySize : sizes) >> ensureUniquePaths paths of
             Left why -> pure (Left why)
-            Right plannedValue -> timedPhase (Just timing) "render_output" inputSize
-              classifyBytes (forceStage forceTransportBytes
-                (pure (renderTransportPlan plannedValue)))
+            Right () -> do
+              keyed <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
+                (forceStage forceKeySet
+                  (pure (fmap (Set.fromList . reachableKeys) (analyzeReachability entry skeletons))))
+              case keyed of
+                Left why -> pure (Left ("metadata plan refused: " ++ why))
+                Right keys -> timedPhase (Just timing) "render_output" inputSize
+                  classifyBytes (forceStage forceTransportBytes (pure (do
+                    rawLinks <- transportLinkValues outerValue
+                    (payloads, outputSizes, counts) <- renderPass keys rawLinks
+                    assemblePlan (programShaOf outerValue) counts payloads outputSizes)))
   where
     classifyOuter result = stageOutcome "parsed" result
     classifyPlanned result = stageOutcome "planned" result
@@ -107,9 +120,12 @@ runTimedPlan timing bytes = do
 
 -- | Time each embedded document without changing the pure transport path.
 -- Envelope documents stay opaque until their original per-document decode
--- point, and links are processed one at a time in archive order.
+-- point, and links are processed one at a time in archive order. Only the
+-- reachability skeleton of each validated link is retained: the full
+-- original is freed as indexing proceeds, exactly as in the normal route.
 runTimedInner
-  :: TimingLog -> Integer -> TransportOuter -> IO (Either String TransportParsed)
+  :: TimingLog -> Integer -> TransportOuter
+  -> IO (Either String (JVal, [String], [JVal], [Integer], Integer))
 runTimedInner timing archiveBytes outer = do
   entrySized <- timedDocumentStage timing archiveBytes "entry" "decode_size"
     0 0 snd (pure (transportEntrySized outer))
@@ -139,10 +155,10 @@ runTimedInner timing archiveBytes outer = do
   where
     processLinks
       :: Integer -> JVal -> [EnvelopeValue] -> Integer -> Integer
-      -> [String] -> [JVal] -> [Integer] -> IO (Either String TransportParsed)
-    processLinks entrySize entry rawLinks ordinal completed paths docs sizes = case rawLinks of
-      [] -> pure (transportFinishInner outer entrySize
-        (reverse paths) entry (reverse docs) (reverse sizes))
+      -> [String] -> [JVal] -> [Integer]
+      -> IO (Either String (JVal, [String], [JVal], [Integer], Integer))
+    processLinks entrySize entry rawLinks ordinal completed paths skeletons sizes = case rawLinks of
+      [] -> pure (Right (entry, reverse paths, reverse skeletons, reverse sizes, entrySize))
       rawLink : rest -> do
         let label = "link" ++ show ordinal
             linkCompleted = completed
@@ -163,8 +179,11 @@ runTimedInner timing archiveBytes outer = do
                   (pure (transportCheckRoundTrip ("link " ++ path) linkValue))
                 case checked of
                   Left why -> pure (Left why)
-                  Right link -> processLinks entrySize entry rest (ordinal + 1)
-                    (linkCompleted + 1) (path : paths) (link : docs) (linkSize : sizes)
+                  Right link -> do
+                    let skeleton = slimLinkForIndex link
+                    _ <- evaluate (forceJValDeep skeleton `seq` forceStringDeep path)
+                    processLinks entrySize entry rest (ordinal + 1)
+                      (linkCompleted + 1) (path : paths) (skeleton : skeletons) (linkSize : sizes)
 
 timedDocumentStage
   :: TimingLog -> Integer -> String -> String -> Integer -> Integer -> (a -> Integer)
@@ -187,6 +206,14 @@ forceJVal value = case value of
   JStr _ -> 0
   JNum _ -> 0
   JBool _ -> 0
+
+-- | Demand a resolved reachable-key set in the timed reachability stage so
+-- the index maps are released before the render pass allocates its output.
+-- Keys are already fully evaluated character strings; 'Set.size' owns the
+-- set spine exactly as the timed phase owns the stage.
+forceKeySet :: Either String (Set.Set String) -> Integer
+forceKeySet (Left why) = toInteger (length why)
+forceKeySet (Right keys) = toInteger (Set.size keys)
 
 stageOutcome :: String -> Either String a -> (String, Integer)
 stageOutcome success result = case result of

@@ -15,6 +15,7 @@
 module MetadataReachability
   ( Reachability (..)
   , analyzeReachability
+  , forceKeyStrings
   ) where
 
 import Control.Monad (foldM)
@@ -45,7 +46,21 @@ analyzeReachability entry links = do
   (manifests, bindings, constructors) <- indexLinks links
   roots <- rootsFor declaring entryKey bindings
   reached <- reach roots bindings constructors (staticDefinitions manifests)
-  pure (Reachability (Set.toAscList roots) (Set.toAscList reached))
+  let !forcedRoots = forceKeyStrings (Set.toAscList roots)
+      !forcedReached = forceKeyStrings (Set.toAscList reached)
+  pure (Reachability forcedRoots forcedReached)
+
+-- | Fully evaluate canonical identity key Strings before they escape the
+-- index. Unevaluated keys are render thunks that keep the binding, manifest
+-- and constructor maps (and through them every supplied link value) alive
+-- until some later stage happens to compare them.
+forceKeyStrings :: [String] -> [String]
+forceKeyStrings keys = forceKeys keys `seq` keys
+  where
+    forceKeys [] = ()
+    forceKeys (key : rest) = forceChars key `seq` forceKeys rest
+    forceChars [] = ()
+    forceChars (character : rest) = character `seq` forceChars rest
 
 object :: String -> JVal -> Either String Fields
 object _ (JObj fields) = Right fields
