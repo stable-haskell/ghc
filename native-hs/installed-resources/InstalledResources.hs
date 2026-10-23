@@ -18,6 +18,7 @@ module InstalledResources
   ( DiscoveryInput (..), DiscoveredResources (..), InstalledLayout (..)
   , JavaBinding (..), ResourceRefusal (..), RefusalCode (..)
   , BootDoc (..), DigestRequest (..), DigestSnapshot (..), DigestProvider
+  , PlannerResource (..), parsePlannerSha256, discoverPlannerResource
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
   , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
   , FrontendProducerSeeds (..), parseFrontendProducerSeeds
@@ -40,7 +41,8 @@ import System.FilePath
 import System.IO
   ( IOMode (ReadMode), hFileSize, hGetContents, hSetEncoding, utf8, withFile )
 import System.Posix.Files
-  ( fileMode, getFileStatus, groupExecuteMode, otherExecuteMode, ownerExecuteMode )
+  ( fileMode, getFileStatus, groupExecuteMode, isRegularFile
+  , otherExecuteMode, ownerExecuteMode )
 
 data RefusalCode = MissingResource | UnreadableResource | MalformedResource
   | IncompatibleResource | InvalidResourcePath | DigestUnavailable | DigestMismatch
@@ -97,6 +99,16 @@ data DigestSnapshot = DigestSnapshot
 
 type DigestProvider = FilePath -> IO (Either String String)
 
+-- | Integrity-bound executable for a selected native metadata-pruning call.
+-- This is not a runnability, ABI, or semantic qualification receipt. The
+-- caller binds the returned executable into its existing stage policy and
+-- rechecks these snapshots at use if concurrent modification is possible.
+data PlannerResource = PlannerResource
+  { plannerExecutable :: FilePath
+  , plannerExpectedSha256 :: String
+  , plannerDigestSnapshots :: [DigestSnapshot] }
+  deriving (Eq, Show)
+
 data DiscoveredResources = DiscoveredResources
   { discoveredLayout :: InstalledLayout, discoveredJava :: JavaBinding
   , frontendToolsDirs :: [FilePath], bootDocs :: [BootDoc]
@@ -142,6 +154,76 @@ installLayout home =
        (lib </> "frontend-tools-path.txt")
        (lib </> "tool-runtime-read-roots.txt") (lib </> "tool-runtime-read-seeds.txt")
        (lib </> "frontend-producer-seeds.txt")
+
+-- | Exact installed SHA record: 64 lowercase hexadecimal digits and one LF.
+-- No path, whitespace trimming, alternate spelling, or ambient lookup is
+-- accepted. The executable's location is fixed by the selected install.
+parsePlannerSha256 :: FilePath -> String -> Either ResourceRefusal String
+parsePlannerSha256 record raw = do
+  unlessE (length raw == 65 && last raw == '\n' && isSha (take 64 raw))
+    MalformedResource record "planner SHA record must be exactly 64 lowercase hex digits followed by LF"
+  pure (take 64 raw)
+
+-- | Selected-prune-only IO admission of the fixed installed planner pair.
+-- Ordinary discovery deliberately does not read or require either file, so
+-- older and non-pruning installs retain their existing resource contract.
+-- The installer owns metadata-planner.sha256; its expected SHA is compared
+-- against the executable through the established raw-byte digest provider.
+-- The record itself is snapshotted, not independently authenticated here.
+-- Neither discovered code nor a version probe is executed by this API.
+discoverPlannerResource :: Maybe DigestProvider -> DiscoveredResources
+  -> IO (Either ResourceRefusal PlannerResource)
+discoverPlannerResource Nothing resources = pure (Left (ResourceRefusal
+  DigestUnavailable (plannerPath resources) "raw-byte SHA-256 provider is required"))
+discoverPlannerResource provider resources = protect executablePath $ do
+  let home = installHome (discoveredLayout resources)
+  either throwIO pure (validPath home home)
+  canonicalHome <- canonicalizePath home
+  unless (isAbsolute home && canonicalHome == home)
+    (refuse InvalidResourcePath home "planner install home must be canonical absolute")
+  mapM_ requirePlannerFile [record, executablePath]
+  requireExecutable executablePath
+  raw <- readPlannerRecord record
+  expected <- either throwIO pure (parsePlannerSha256 record raw)
+  let requests =
+        [ DigestRequest "native metadata planner SHA record snapshot" record Nothing
+        , DigestRequest "native metadata planner" executablePath (Just expected) ]
+  snapshots <- verifyResourceDigests provider (resources { digestRequests = requests })
+    >>= either throwIO pure
+  -- Bind the parsed record to the captured record snapshot, rather than
+  -- returning a digest of different record bytes observed during hashing.
+  after <- readPlannerRecord record
+  unless (after == raw) (refuse DigestMismatch record "planner SHA record changed during verification")
+  mapM_ requirePlannerFile [record, executablePath]
+  requireExecutable executablePath
+  pure (PlannerResource executablePath expected snapshots)
+  where
+    executablePath = plannerPath resources
+    record = executablePath ++ ".sha256"
+
+plannerPath :: DiscoveredResources -> FilePath
+plannerPath resources = installHome (discoveredLayout resources)
+  </> "libexec/ghc-jvm/metadata-planner"
+
+requirePlannerFile :: FilePath -> IO ()
+requirePlannerFile path = do
+  requireFile path
+  status <- getFileStatus path
+  unless (isRegularFile status)
+    (refuse MissingResource path "planner resource must be a regular file")
+  canonical <- canonicalizePath path
+  unless (canonical == path)
+    (refuse InvalidResourcePath path "planner resource must use its canonical installed path")
+
+readPlannerRecord :: FilePath -> IO String
+readPlannerRecord path = withFile path ReadMode $ \handle -> do
+  size <- hFileSize handle
+  unless (size == 65) (refuse MalformedResource path "planner SHA record must be exactly 65 bytes")
+  hSetEncoding handle utf8
+  text <- hGetContents handle
+  let bounded = take 66 text
+  _ <- evaluate (length bounded)
+  pure bounded
 
 -- | Pure parser of the existing schema-1 index. Relative docs are relative
 -- to the index directory; absolute docs and symlinks remain accepted, as
