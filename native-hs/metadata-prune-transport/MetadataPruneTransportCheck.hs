@@ -3,7 +3,8 @@
 -- | Focused planner, boundary, and owned-file publication controls.
 module Main (main) where
 
-import Control.Exception (IOException, catch, evaluate, finally, try)
+import BoundedInput (BoundedInput (..), readBoundedInput)
+import Control.Exception (IOException, catch, finally, try)
 import Control.Monad (unless)
 import Data.Char (chr, toUpper)
 import qualified Data.ByteString as BS
@@ -465,6 +466,7 @@ canonicalOutcomeRegressions = do
   assert "raw unicode round-trips byte-exactly"
     (parseCanonical (renderCanonical (JStr "λ😀")) == Right (JStr "λ😀"))
   where
+    nested :: Int -> JVal -> JVal
     nested 0 value = value
     nested depth value = JArr [nested (depth - 1) value]
 
@@ -672,19 +674,19 @@ opaqueExportMilestoneBound = do
   case maybePath of
     Nothing -> putStrLn "opaque export absent (GHC_JVM_OPAQUE_EXPORT_PATH unset): full-input equality skipped"
     Just path -> do
-      rawOutcome <- try (do
-        bytes <- BS.readFile path
-        _ <- evaluate (BS.length bytes)
-        pure bytes) :: IO (Either IOException BS.ByteString)
-      case rawOutcome of
-        Left _ -> ioError (userError ("opaque export selected but unreadable at " ++ path ++ ": full-input equality UNRUN"))
-        Right raw -> do
-          let size = toInteger (BS.length raw)
+      bounded <- readBoundedInput transportFileCap path
+      case bounded of
+        Left failure -> ioError (userError ("opaque export selected but unreadable at " ++ path ++ " (" ++ show failure ++ "): full-input equality UNRUN"))
+        Right input -> do
+          let raw = rawBytes input
+              size = toInteger (BS.length raw)
           assert "opaque export fits the 64MiB transport file cap" (size <= transportFileCap)
           assert "opaque export is exactly the bound 56261446-byte input" (size == 56261446)
           -- Exact digest identity of the bound input is still pending: the
-          -- size gate blocks tiny-input substitution here, and the admitted
-          -- paired batch binds the exact input SHA before execution.
+          -- capped read plus the size gate blocks tiny-input substitution
+          -- here, and the admitted paired batch binds the exact input SHA
+          -- (5a2c14107672e8e3c9ec518a852ab9cf78eb5ae8e0faacf8ca64110c950f6117)
+          -- before execution.
           normal <- case planMetadataTransport raw of
             Left why -> ioError (userError ("opaque export refused on the normal route: " ++ why))
             Right value -> pure value
@@ -698,9 +700,12 @@ opaqueExportMilestoneBound = do
 -- | Legacy-staged mirror of planMetadataTransport over the old full
 -- composition (decodeTransportInner, planTransportReachability,
 -- renderTransportPlan). Timing sinks to memory only; the byte output must
--- equal the normal two-pass route. This is reference-composition parity
--- against the independent legacy canonical assembly, NOT production timed
--- CLI qualification: the admitted paired batch runs the actual helper.
+-- equal the normal two-pass route. This is full-versus-skeleton
+-- graph/filter composition parity with shared rendering
+-- (renderLinkBytes/assemblePlan), NOT an independent expected-bytes oracle
+-- and NOT production timed CLI qualification: the retained P17 plan is the
+-- independent expected bytes, and the admitted paired batch runs the
+-- actual helper.
 legacyStagedPlanBytes :: BS.ByteString -> IO (Either String BS.ByteString)
 legacyStagedPlanBytes bytes = do
   timing <- newTimingLog
