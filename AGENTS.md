@@ -1,5 +1,40 @@
 # GHC-JVM repository instructions
 
+## Implementation ownership and supervision
+
+This user-directed operating model applies across sessions and supersedes
+contradictory older role prompts and workflow rules.
+
+- Codex is the supervising senior engineer: set substantial outcomes and
+  acceptance examples, review consequential decisions and integrated results,
+  coordinate shared host resources, and resolve real blockers.
+- Give Muse large end-to-end implementation blocks. Muse owns decomposition,
+  concurrent subagent workflows, implementation choices within agreed interfaces,
+  retained-author fixes, shared integration, and runnable delivery. Keep that
+  ownership through bounded commands, context resets, and qualification windows;
+  do not turn it into per-edit intake or reassign every routine correction.
+- Muse is explicitly authorized to delegate independent work to multiple agents.
+  Use isolated worktrees, disjoint paths, stable interfaces, and one integration
+  owner. Reconcile live, partial, and delivered work before replacing writers.
+  Do not add a middle-manager layer.
+- Separate source-agent allowances from compiler and generated-program limits.
+  Size finite CPU, model-step, bounded response-grace, and event-capture allowances
+  before launch from observed workflow use. Allow bounded in-flight responses to
+  finish; streaming metadata is not evidence of useful implementation progress.
+  Preserve accounting and diagnose repeated supervisor stops instead of
+  restarting the same assignment under another inadequate allowance.
+- Routine fixes stay within the continuing authorized outcome. Do not introduce
+  per-patch approval packets, new goals, or repeated historical qualification.
+  Escalate genuine architecture decisions, ownership collisions, and hard resource
+  breaches; keep consequential review and existing technical contracts intact.
+- Keep at most six concurrent writers in total, including Codex, Muse, and every
+  descendant, fewer when actual session or host capacity requires. Keep exactly
+  one shared heavy build/test job at a time. Preserve hard host/product limits,
+  sandboxing, cleanup, independent oracles, failures, and no-push rules.
+- Keep concise ownership, interfaces, next runnable outcome, and actual blockers
+  in the existing CURRENT/status/handoff. Report working code and discriminating
+  checks at meaningful milestones; reuse unchanged passed evidence.
+
 ## Purpose and precedence
 
 This repository implements a GHC-compatible Haskell target whose executable code is JVM bytecode and whose semantics are supplied by a JVM-hosted Haskell runtime.
