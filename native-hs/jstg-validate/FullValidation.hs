@@ -21,7 +21,9 @@
 --    substitution).
 -- 3. 'SchemaValidate.validateSchema' with the caller-bound exact
 --    pinned schema document (this module never fetches a schema
---    and never defaults one).
+--    and never defaults one). The boot pipeline
+--    ('validateBootPipelineStages') substitutes the boot document
+--    domain 'SchemaValidate.validateBootSchema' here and nowhere else.
 -- 4. 'HeaderValidate.validateHeader'.
 -- 5. 'FeatureValidate.validateFeatures' (V2.5).
 -- 6. 'ExternalValidate.validateExternals' (V4.3).
@@ -105,12 +107,24 @@ validateBootPipelineStages schema raw =
   case decodeBootCanonical raw of
     Left (BootMalformed offset reason) -> [("canonical", Fail ("boot canonical at " ++ show offset ++ ": " ++ reason))]
     Left (BootLimit offset name observed limit) -> [("canonical", Uncovered ("boot " ++ name ++ " at " ++ show offset ++ ": " ++ show observed ++ ">" ++ show limit))]
-    Right doc -> ("canonical", Pass) : ("parse", Pass) : takeBarriers (stages schema doc)
+    Right doc -> ("canonical", Pass) : ("parse", Pass) : takeBarriers (bootStages schema doc)
 
 -- | All barrier stages over the single parsed tree, in order.
 stages :: JVal -> JVal -> [Stage]
-stages schema doc =
-  [ ("schema", SchemaValidate.validateSchema schema doc)
+stages = stagesWith SchemaValidate.validateSchema
+
+-- | Boot barrier stages: identical order and slices; only the schema stage
+-- uses the boot document domain ('SchemaValidate.validateBootSchema').
+-- 'validateBootPipelineStages' is the ONLY selector of this list.
+bootStages :: JVal -> JVal -> [Stage]
+bootStages = stagesWith SchemaValidate.validateBootSchema
+
+-- | Barrier stage list parameterized by the schema-stage entry. Ordinary
+-- admission selects 'SchemaValidate.validateSchema'; boot admission selects
+-- 'SchemaValidate.validateBootSchema'; no other selector exists.
+stagesWith :: (JVal -> JVal -> Verdict) -> JVal -> JVal -> [Stage]
+stagesWith schemaStage schema doc =
+  [ ("schema", schemaStage schema doc)
   , ("header", HeaderValidate.validateHeader doc)
   , ("features", FeatureValidate.validateFeatures doc)
   , ("externals", ExternalValidate.validateExternals doc)

@@ -8,6 +8,8 @@
 module SchemaValidate
   ( validateSchema
   , validateSchemaWithStats
+  , validateBootSchema
+  , validateBootSchemaWithStats
   , SchemaStats (..)
   , SchemaPhase (..)
   ) where
@@ -195,22 +197,48 @@ emptyObserver = PairObserver [] 0 [] 0 False
 -- | Ordinary production entry: no counters are updated or emitted. Both entry
 -- points use the SAME evaluator, scheduling order and unchanged resource caps.
 validateSchema :: JVal -> JVal -> Verdict
-validateSchema schema doc = fst (validateWith Quiet schema doc)
+validateSchema schema doc = fst (validateWith Quiet bounded schema doc)
 
 -- | Explicit diagnostic entry. Verdict equality with 'validateSchema' is an
 -- obligation; no fuel, node, depth, schema or unsupported-feature limit changes.
 validateSchemaWithStats :: JVal -> JVal -> (Verdict, SchemaStats)
 validateSchemaWithStats schema doc =
-  case validateWith (Count emptyStats emptyObserver) schema doc of
+  case validateWith (Count emptyStats emptyObserver) bounded schema doc of
     (verdict, Count stats _) -> (verdict, stats)
     (verdict, Quiet) -> (verdict, emptyStats) -- Quiet cannot arise from Count.
 
-validateWith :: Counters -> JVal -> JVal -> (Verdict, Counters)
-validateWith counters schema doc = case prepare schema of
+-- | Boot-schema production entry for 'FullValidation.validateBootPipelineStages'
+-- ONLY: the SAME walker, evaluator, scheduling order, depth-4096, string/number
+-- and fuel rules as 'validateSchema'; only the document node fuel differs
+-- ('bootDocNodeBound'). No other caller may select this entry.
+validateBootSchema :: JVal -> JVal -> Verdict
+validateBootSchema schema doc = fst (validateWith Quiet boundedBoot schema doc)
+
+-- | Explicit diagnostic entry for the boot-schema stage. Verdict equality with
+-- 'validateBootSchema' is an obligation, exactly as for the ordinary pair.
+validateBootSchemaWithStats :: JVal -> JVal -> (Verdict, SchemaStats)
+validateBootSchemaWithStats schema doc =
+  case validateWith (Count emptyStats emptyObserver) boundedBoot schema doc of
+    (verdict, Count stats _) -> (verdict, stats)
+    (verdict, Quiet) -> (verdict, emptyStats) -- Quiet cannot arise from Count.
+
+-- | Ordinary production document domain: 200000 nodes. Unchanged.
+docNodeBound :: Int
+docNodeBound = 200000
+
+-- | PRIVATE boot document domain bound: 2097152 nodes. The retained boot
+-- corpus largest document carries 1184160 nodes, which exceeds the ordinary
+-- domain but fits here. Not exported; reachable only through
+-- 'validateBootSchema'/'validateBootSchemaWithStats'.
+bootDocNodeBound :: Int
+bootDocNodeBound = 2097152
+
+validateWith :: Counters -> (JVal -> Either String ()) -> JVal -> JVal -> (Verdict, Counters)
+validateWith counters boundDoc schema doc = case prepare schema of
   Left reason -> (Uncovered ("schema: " ++ reason), counters)
   Right defs ->
     let checked = phase DocumentBounds counters
-    in case bounded doc of
+    in case boundDoc doc of
       Left reason -> (Uncovered reason, checked)
       Right () ->
         let started = seed (phase SchemaEvaluation checked)
@@ -607,7 +635,13 @@ finish fuel result (Count stats observer) = (result, Count (stats
 -- Both walks have explicit worklists. Bounds cover nodes, nesting, individual
 -- strings/numbers and evaluation steps, including all applicator branches.
 bounded :: JVal -> Either String ()
-bounded root = walk 200000 [(0 :: Int, root)]
+bounded = boundedFuel docNodeBound
+
+boundedBoot :: JVal -> Either String ()
+boundedBoot = boundedFuel bootDocNodeBound
+
+boundedFuel :: Int -> JVal -> Either String ()
+boundedFuel limit root = walk limit [(0 :: Int, root)]
   where
     walk :: Int -> [(Int, JVal)] -> Either String ()
     walk _ [] = Right ()
