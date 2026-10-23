@@ -194,6 +194,10 @@ native-planner-resource-check-build: ## Strict single-job build of the installed
 	  native-hs/installed-resources/PlannerResourceCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/planner-resource-check"
 
+.PHONY: native-planner-resource-check
+native-planner-resource-check: native-planner-resource-check-build ## Run the installed planner-resource check (pure legs, owned binary, stdin closed)
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/planner-resource-check" </dev/null
+
 .PHONY: native-frontend-producer-check-build
 .NOTPARALLEL: native-frontend-producer-check-build
 native-frontend-producer-check-build: ## Strict single-job build of the frontend producer seed record helper checks (same qualified argv/packages as native-tool-runtime-roots-check-build; exact -i closure frontend-producer + installed-resources + jstg-reader; base-only helper/check modules; pure legs, no tools needed)
