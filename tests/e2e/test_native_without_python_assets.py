@@ -300,7 +300,7 @@ class NativeWithoutPythonAssets(unittest.TestCase):
         source.write_text(SOURCE, encoding="utf-8")
         elsewhere = demo.fresh_work(self, "native-without-python-assets-run-")
         copied = elsewhere / "Main.jar"
-        commands = {"compile": [str(pro.cli), "--home", snapshot["copy"], "Main.hs"],
+        commands = {"compile": [str(pro.cli), "Main.hs"],
                     "run-1": [str(pro.java), "-jar", str(copied)], "run-2": [str(pro.java), "-jar", str(copied)]}
         files = basics._stable_files(pro)
         files.update({"test_without_python_assets": Path(__file__).resolve(), "prepared_fixture": record,
