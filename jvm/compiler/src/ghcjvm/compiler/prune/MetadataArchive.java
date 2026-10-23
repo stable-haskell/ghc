@@ -369,6 +369,8 @@ public final class MetadataArchive {
         if (depth > maxDepth) {
           throw new PruneError(what + ": JSON nesting exceeds " + maxDepth);
         }
+      } else if (c == '}' || c == ']') {
+        depth--;
       }
     }
   }

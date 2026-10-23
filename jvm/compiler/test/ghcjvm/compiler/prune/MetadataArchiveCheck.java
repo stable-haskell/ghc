@@ -116,6 +116,7 @@ public final class MetadataArchiveCheck {
     runLeg("count boundaries", MetadataArchiveCheck::countBoundaries);
     runLeg("byte guards", MetadataArchiveCheck::byteGuards);
     runLeg("depth pre-scan", MetadataArchiveCheck::depthPreScan);
+    runLeg("wide and sibling depth", MetadataArchiveCheck::wideAndSiblingDepth);
     runLeg("link-count cap", MetadataArchiveCheck::linkCountCap);
     runLeg("publish no-clobber", MetadataArchiveCheck::publishNoClobber);
     runLeg("staged winner refuses", MetadataArchiveCheck::stagedWinnerRefuses);
@@ -673,6 +674,58 @@ public final class MetadataArchiveCheck {
     check("escapes do not confuse the pre-scan", escapedOk, "");
   }
 
+  private static void wideAndSiblingDepth() {
+    // More than 128 containers, but only two containers open at once.
+    // These independently catch missing '}' and missing ']' decrements.
+    String siblings = "[" + "{},".repeat(255) + "{}]";
+    Object arrays = MetadataArchive.parseBounded(
+        siblings.getBytes(StandardCharsets.UTF_8), "wide array");
+    check("256 sibling objects stay at depth 2",
+        arrays instanceof List<?> values && values.size() == 256
+            && values.stream().allMatch(Map.of()::equals), "");
+    StringBuilder object = new StringBuilder("{");
+    for (int i = 0; i < 256; i++) {
+      if (i > 0) {
+        object.append(',');
+      }
+      object.append('"').append('k').append(1000 + i).append("\":[]");
+    }
+    object.append('}');
+    Object fields = MetadataArchive.parseBounded(
+        object.toString().getBytes(StandardCharsets.UTF_8), "wide object");
+    check("256 sibling arrays stay at depth 2",
+        fields instanceof Map<?, ?> values && values.size() == 256
+            && values.values().stream().allMatch(List.of()::equals), "");
+
+    String branch = "[".repeat(127) + "]".repeat(127);
+    Object deepSiblings = MetadataArchive.parseBounded(
+        ("[" + branch + "," + branch + "]").getBytes(StandardCharsets.UTF_8), "siblings");
+    check("two depth-128 branches independently fit",
+        deepSiblings instanceof List<?> values && values.size() == 2, "");
+    boolean refused = false;
+    try {
+      MetadataArchive.parseBounded(
+          ("[" + "{},".repeat(256) + "[".repeat(128) + "]".repeat(128) + "]")
+              .getBytes(StandardCharsets.UTF_8), "late depth");
+    } catch (PruneError e) {
+      refused = "late depth: JSON nesting exceeds 128".equals(e.getMessage());
+    }
+    check("depth 129 after wide siblings still refuses", refused, "");
+
+    String quoted = "{[}]".repeat(256) + "\\\"" + "{[}]".repeat(256) + "\\";
+    Map<String, Object> escaped = Map.of("a", quoted);
+    check("many braces, escaped quote and backslashes stay inside string",
+        escaped.equals(MetadataArchive.parseBounded(
+            CanonicalJson.render(escaped).getBytes(StandardCharsets.UTF_8), "escaped braces")), "");
+    for (int depth : new int[] {128, 129}) {
+      String inner = "[".repeat(depth) + "]".repeat(depth);
+      Map<String, Object> wrapper = Map.of("metadata", inner);
+      check("inner depth " + depth + " does not count toward wrapper",
+          wrapper.equals(MetadataArchive.parseBounded(
+              CanonicalJson.render(wrapper).getBytes(StandardCharsets.UTF_8), "wrapper")), "");
+    }
+  }
+
   private static void linkCountCap() throws Exception {
     // Drives the production apply path: the 4097-link wrapper parses, then
     // the link-count guard fires before any metadata string is decoded.
@@ -693,6 +746,16 @@ public final class MetadataArchiveCheck {
         + "\"program_sha256\":\"" + sha + "\",\"version\":1}";
     check("4097 links refuse", runApply(dir, source, sha, plan, "capped.jar") == 1, "");
     check("4097 links write nothing", !Files.exists(dir.resolve("capped.jar")), "");
+    // Pin the intended guard: the old depth bug also returned status 1 here.
+    String reason = null;
+    try {
+      MetadataArchive.applyPlan(source, sha, dir.resolve("plan.json"), dir.resolve("capped-direct.jar"));
+    } catch (PruneError e) {
+      reason = e.getMessage();
+    }
+    check("4097 links reach the link-count guard",
+        "plan document exceeds 4096 links".equals(reason), String.valueOf(reason));
+    check("direct link-count refusal writes nothing", !Files.exists(dir.resolve("capped-direct.jar")), "");
   }
 
   private static void publishNoClobber() throws Exception {
