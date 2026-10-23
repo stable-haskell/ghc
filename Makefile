@@ -3429,8 +3429,23 @@ endif
 ifeq ($(strip $(SUPERVISOR_BIN)),)
 	@$(MAKE) supervisor-build
 endif
+ifeq ($(strip $(NATIVE_METADATA_PLANNER_BIN)),)
+	@$(MAKE) native-metadata-prune-transport-cli-build
+endif
 	@$(MAKE) install-native-cli PREFIX="$(PREFIX)" NATIVE_CMD_NAME=jvm-unknown-java25-ghc-native
 	@$(MAKE) install-native-cli PREFIX="$(PREFIX)" NATIVE_CMD_NAME=jvm-unknown-java25-ghc
+	@set -eu; \
+	L="$(PREFIX)/libexec/ghc-jvm"; PLANNER_BIN="$(or $(NATIVE_METADATA_PLANNER_BIN),$(BUILD_ROOT)/native-cli/bin/prune-transport-cli)"; \
+	case "$$PLANNER_BIN" in /*) ;; *) echo "install-native-command: metadata planner path must be absolute: $$PLANNER_BIN" >&2; exit 2;; esac; \
+	if [ ! -f "$$PLANNER_BIN" ] || [ ! -x "$$PLANNER_BIN" ]; then echo "install-native-command: metadata planner is not an executable file: $$PLANNER_BIN" >&2; exit 2; fi; \
+	SHA_BIN=$$(cat "$$L/sha256sum-path.txt"); \
+	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "install-native-command: sha256sum record is not a Nix store path" >&2; exit 2;; esac; \
+	if [ ! -x "$$SHA_BIN" ]; then echo "install-native-command: sha256sum record is not executable" >&2; exit 2; fi; \
+	install -m 555 "$$PLANNER_BIN" "$$L/metadata-planner"; \
+	DIGEST_LINE=$$("$$SHA_BIN" -- "$$L/metadata-planner"); DIGEST=$${DIGEST_LINE%% *}; \
+	case "$$DIGEST" in ''|*[!0-9a-f]*) echo "install-native-command: metadata planner digest is not lowercase hex" >&2; exit 2;; esac; \
+	if [ "$${#DIGEST}" -ne 64 ]; then echo "install-native-command: metadata planner digest must have 64 digits" >&2; exit 2; fi; \
+	printf '%s\n' "$$DIGEST" > "$$L/metadata-planner.sha256"
 
 install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) $(if $(SUPERVISOR_BIN),,supervisor-build) install-native-cli ## Full native setup: install-demo + CLI build + supervisor build + CLI install into PREFIX (working Python command untouched)
 	echo "install-demo-native: installed to $(PREFIX)"

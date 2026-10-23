@@ -485,8 +485,14 @@ install, which installs the native binary under both the normal name and the
 `-native` dev-compat name. It copies the prepared compiler, RTS, validator,
 provider, native libraries, licenses, frontend and producer records, boot
 documents, index and validation receipt through `install-demo-resources`, then
-installs the supervisor and tool-runtime records. It does not install or first
-run the legacy Python command, helper modules, `jstg2`, or
+installs the supervisor and tool-runtime records. It also builds the native
+metadata planner with `native-metadata-prune-transport-cli-build` unless
+`NATIVE_METADATA_PLANNER_BIN=/absolute/prebuilt/helper` is supplied. The helper
+is installed as `libexec/ghc-jvm/metadata-planner` with mode `0555`; the pinned
+hasher records the installed bytes in `metadata-planner.sha256` as exactly 64
+lowercase hexadecimal digits and a newline. This is a setup build dependency,
+not a helper invocation during installation. The install does not install or
+first run the legacy Python command, helper modules, `jstg2`, or
 `validator-pythonpath.txt`. Setup still uses the existing build tools; this
 layout does not establish a global Python execution/read exclusion.
 
@@ -494,6 +500,9 @@ layout does not establish a global Python execution/read exclusion.
 `install-demo-native` retains that legacy normal command alongside the native
 compatibility command. The shared `install-demo-resources` target only copies
 already-prepared inputs; it does not build a compiler or install a driver.
+The incremental `install-native-cli` target does not add the metadata planner.
+The native pruning route requires both fixed planner resources and refuses
+`--prune` when they are absent; ordinary compilation does not require them.
 
 Run `nix develop -c make native-install-resource-layout-check` for the bounded
 installer fixture checks. They exercise the public recipes with version-only
