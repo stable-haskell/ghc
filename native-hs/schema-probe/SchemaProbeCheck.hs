@@ -264,6 +264,18 @@ bootPipelineChecks =
       bootStopsAt "schema" bootIsFail (bootStages (bootQuoted 65536)))
   , ("boot route excessive value string is canonical uncovered",
       bootCanonicalOnly bootIsUncovered (bootStages (bootQuoted 65537)))
+  , ("boot route over-200000-node object reaches header barrier",
+    bootStopsAt "header" bootIsFail (bootStages (bootWide 100000)))
+  , ("ordinary route uncovers over-200000-node object at schema",
+    case parseProbeDocument CanonicalBootDocument (bootWide 100000) of
+      Right doc -> case validateSchema bootObjectSchema doc of
+        Uncovered _ -> True
+        _ -> False
+      Left _ -> False)
+  , ("boot route document bound admits limit array",
+    bootStopsAt "schema" bootIsFail (bootStages (bootArray 2097151)))
+  , ("boot route document bound refuses limit-plus-one array",
+    bootStopsAt "schema" bootIsUncovered (bootStages (bootArray 2097152)))
   , ("boot route malformed input never evaluates schema",
       bootCanonicalOnly bootIsFail
         (validateBootPipelineStages
@@ -281,6 +293,11 @@ bootPipelineChecks =
     bootNested count = replicate count '[' ++ "0" ++ replicate count ']'
     bootQuoted count = '"' : replicate count 'x' ++ "\""
     bootKeyed count = "{" ++ bootQuoted count ++ ":0}"
+    bootWide :: Int -> String
+    bootWide count = "{" ++ intercalate "," (map wideKey [0 .. count - 1]) ++ "}"
+      where
+        wideKey i = "\"k" ++ pad i ++ "\":0"
+        pad i = replicate (5 - length (show i)) '0' ++ show i
 
 traceChecks :: [(String, Bool)]
 traceChecks =

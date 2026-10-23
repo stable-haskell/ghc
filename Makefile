@@ -2826,8 +2826,8 @@ native-schema-probecheck-build: ## Strict single-job build of the schema probe c
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/schema-probecheck"
 
 .PHONY: native-boot-pipeline-probecheck-run
-native-boot-pipeline-probecheck-run: native-schema-probecheck-build ## Run the schema probe check incl. boot-schema domain regressions (pure legs, owned binary, stdin closed)
-	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/schema-probecheck" </dev/null
+native-boot-pipeline-probecheck-run: native-schema-probecheck-build ## Run the schema probe check incl. boot-schema domain regressions (pure legs, owned binary, known-positive fixture, stdin closed)
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/schema-probecheck" native-hs/boot-validation/fixtures/synthetic-schema.json native-hs/boot-validation/fixtures/sample-a.json </dev/null
 
 .PHONY: native-boot-largest-doc-probe
 native-boot-largest-doc-probe: native-boot-validation-check-build ## Stage one bound document through validateBootPipelineStages with stats (admitted controller; caller-bound schema/doc/ref)
