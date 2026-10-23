@@ -3,9 +3,9 @@
 -- | Focused planner, boundary, and owned-file publication controls.
 module Main (main) where
 
-import Control.Exception (IOException, catch, finally, try)
+import Control.Exception (IOException, catch, evaluate, finally, try)
 import Control.Monad (unless)
-import Data.Char (chr)
+import Data.Char (chr, toUpper)
 import qualified Data.ByteString as BS
 import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Text as Text
@@ -14,7 +14,10 @@ import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
 import MetadataPruneMain (outputAbsent, publishStagedNoReplace)
 import MetadataPruneEnvelope (EnvelopeValue (..), decodeEnvelopeString, parseEnvelopeCanonical)
 import MetadataPruneTransport
+import MetadataReachability (analyzeReachability)
+import MetadataPruneTiming (newTimingLog, timedPhaseWith)
 import System.Directory (doesFileExist, getTemporaryDirectory, removeFile)
+import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import System.IO (hClose, openBinaryTempFile)
 import System.Posix.Files (createSymbolicLink)
@@ -22,8 +25,11 @@ import System.Posix.Files (createSymbolicLink)
 main :: IO ()
 main = do
   positiveAndOpaqueRows
+  canonicalOutcomeRegressions
   orderedCoverage
   malformedRefusals
+  missingAndTamperedRefusals
+  skeletonReachParity
   stagedValidationOrder
   documentStageParityAndOrdering
   utf8SizeBoundaries
@@ -31,6 +37,8 @@ main = do
   exactSizeBoundaries
   canonicalCounts
   noClobberPublication
+  atomicPublicationMatchingOutputs
+  opaqueExportMilestoneBound
   putStrLn "MetadataPruneTransportCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -409,6 +417,313 @@ noClobberPublication = do
       pure path
     removeIfPresent path = removeFile path `catch` (\(_ :: IOException) -> pure ())
     doesExist = doesFileExist
+
+-- | Canonical accept/refuse outcomes with matching outputs. outerParserParity
+-- only checks that the two parsers agree; these rows pin the agreed decision
+-- and the exact rendered bytes against the LinkMetadata V1.1 rules (numbers
+-- 0..2^31-1, only \" \\ \u00xx escapes, code-point key order, no duplicates,
+-- depth 1..128, no null, BOM refused).
+canonicalOutcomeRegressions :: IO ()
+canonicalOutcomeRegressions = do
+  assert "zero parses" (parseCanonical "0" == Right (JNum 0))
+  assert "2^31-1 parses" (parseCanonical "2147483647" == Right (JNum 2147483647))
+  assert "2^31 is refused" (parseCanonical "2147483648" == Left "V1.1: number out of range")
+  assert "negative is refused" (parseCanonical "-1" == Left "V1.1: unexpected character '-'")
+  assert "leading zero is refused" (parseCanonical "01" == Left "V1.1: leading zero")
+  assert "fraction is refused" (parseCanonical "1.0" == Left "V1.1: fraction or exponent")
+  assert "exponent is refused" (parseCanonical "1e0" == Left "V1.1: fraction or exponent")
+  assert "null is refused" (parseCanonical "null" == Left "V1.1: unexpected character 'n'")
+  assert "control escapes parse" (parseCanonical "\"\\u0000\\u001f\"" == Right (JStr "\x00\x1f"))
+  assert "quote and backslash escapes parse" (parseCanonical "\"\\\"\\\\\"" == Right (JStr "\"\\"))
+  assert "non-control escape is refused"
+    (parseCanonical "\"\\u0020\"" == Left "V1.1: escaped a character that is not a control character")
+  assert "uppercase hex escape is refused"
+    (parseCanonical "\"\\u001F\"" == Left "V1.1: only \\u00xx escapes of control characters are canonical")
+  assert "short named escape is refused"
+    (parseCanonical "\"\\n\"" == Left "V1.1: non-canonical escape \\n")
+  assert "lone surrogate escape is refused"
+    (parseCanonical "\"\\uD800\"" == Left "V1.1: only \\u00xx escapes of control characters are canonical")
+  assert "raw control character is refused"
+    (parseCanonical "\"\SOH\"" == Left "V1.1: raw control character in string")
+  assert "byte-order mark is refused" (parseCanonical "\xFEFF{}" == Left "V1.1: byte-order mark")
+  assert "trailing input reports its offset"
+    (parseCanonical "\"a\"x" == Left "V1.1: trailing input at offset 3")
+  assert "unsorted keys are refused"
+    (parseCanonical "{\"b\":0,\"a\":1}" == Left "V1.1: keys not sorted at \"a\"")
+  assert "duplicate keys are refused"
+    (parseCanonical "{\"a\":1,\"a\":2}" == Left "V1.1: duplicate key \"a\"")
+  assert "nesting depth 128 is admitted"
+    (parseCanonical (replicate 128 '[' ++ "0" ++ replicate 128 ']') == Right (nested 128 (JNum 0)))
+  assert "nesting depth 129 is refused"
+    (parseCanonical (replicate 129 '[' ++ "0" ++ replicate 129 ']') == Left "V1.1: nesting deeper than 128")
+  assert "rendered control uses lowercase \\u00xx"
+    (renderCanonical (JStr "\x00\x1f\"\\") == "\"\\u0000\\u001f\\\"\\\\\"")
+  assert "rendered object sorts keys by code point"
+    (renderCanonical (JObj [("b", JNum 0), ("a", JNum 1)]) == "{\"a\":1,\"b\":0}")
+  assert "rendered astral characters stay raw UTF-8"
+    (renderCanonical (JStr "\x10000\xE000") == "\"\x10000\xE000\"")
+  assert "raw unicode round-trips byte-exactly"
+    (parseCanonical (renderCanonical (JStr "λ😀")) == Right (JStr "λ😀"))
+  where
+    nested 0 value = value
+    nested depth value = JArr [nested (depth - 1) value]
+
+-- | Missing-key and tampered-value refusals with matching diagnostics.
+-- Dropping any wrapper key fails the exact V1 key-set gate; every tampered
+-- scalar keeps its established staged-order diagnostic.
+missingAndTamperedRefusals :: IO ()
+missingAndTamperedRefusals = do
+  mapM_ missing ["entry", "links", "format", "program_sha256", "version"]
+  refusedAs "empty format keeps its diagnostic"
+    "export format: unexpected or missing value"
+    (tampered "format" (JStr ""))
+  refusedAs "uppercase program_sha256 is refused"
+    "export program_sha256: expected 64 lowercase hexadecimal characters"
+    (tampered "program_sha256" (JStr (map toUpper programSha)))
+  refusedAs "short program_sha256 is refused"
+    "export program_sha256: expected 64 lowercase hexadecimal characters"
+    (tampered "program_sha256" (JStr (take 63 programSha)))
+  refusedAs "non-hex program_sha256 is refused"
+    "export program_sha256: expected 64 lowercase hexadecimal characters"
+    (tampered "program_sha256" (JStr ('q' : drop 1 programSha)))
+  refusedAs "numeric version 2 is refused"
+    "export: version must be numeric 1"
+    (tampered "version" (JNum 2))
+  refusedAs "string version is refused"
+    "export: version must be numeric 1"
+    (tampered "version" (JStr "1"))
+  refusedAs "non-string entry is refused"
+    "export entry: expected a string"
+    (tampered "entry" (JNum 0))
+  refusedAs "array entry keeps its entry.json diagnostic"
+    "entry.json: expected an object"
+    (tampered "entry" (JStr "[]"))
+  refusedAs "numeric entry keeps its entry.json diagnostic"
+    "entry.json: expected an object"
+    (tampered "entry" (JStr "0"))
+  refusedAs "keyless entry object keeps its entry.json diagnostic"
+    "entry.json: object keys do not match the V1 schema"
+    (tampered "entry" (JStr "{}"))
+  refusedAs "schema 2 keeps its diagnostic"
+    "entry.json: schema must be numeric 1"
+    (planMetadataTransport (encode (validExport (entryValue (JNum 2)) [linkPair])))
+  refusedAs "io false keeps its diagnostic"
+    "entry.json: io must be true"
+    (planMetadataTransport (encode (validExport entryIoFalse [linkPair])))
+  refusedAs "link without path keeps its diagnostic"
+    "export link: object keys do not match the V1 schema"
+    (planMetadataTransport (encode (wrapLinks [JObj [("metadata", JStr metadata)]])))
+  refusedAs "empty link path is refused"
+    "export link path is unsafe or not a .link.json name"
+    (planMetadataTransport (encode (linkExport "" (JStr metadata))))
+  refusedAs "absolute link path is refused"
+    "export link path is unsafe or not a .link.json name"
+    (planMetadataTransport (encode (linkExport "/hs/main/Main.link.json" (JStr metadata))))
+  refusedAs "wrong link suffix is refused"
+    "export link path is unsafe or not a .link.json name"
+    (planMetadataTransport (encode (linkExport "hs/main/Main.json" (JStr metadata))))
+  refusedAs "non-string link metadata is refused"
+    "export link metadata: expected a string"
+    (planMetadataTransport (encode (linkExport "hs/main/Main.link.json" (JNum 0))))
+  where
+    good = validExport defaultEntry [linkPair]
+    linkPair = ("hs/main/Main.link.json", renderCanonical mainLink)
+    metadata = renderCanonical mainLink
+    entryIoFalse = JObj
+      [ ("declaring_module", JStr "Main"), ("entry", rootId)
+      , ("io", JBool False), ("schema", JNum 1)
+      ]
+    tampered name value = planMetadataTransport (encode (replaceField name value good))
+    linkExport path metadataValue =
+      wrapLinks [JObj [("metadata", metadataValue), ("path", JStr path)]]
+    wrapLinks links = JObj
+      [ ("entry", JStr (renderCanonical defaultEntry))
+      , ("format", JStr "ghc-jvm-metadata-prune-export")
+      , ("links", JArr links)
+      , ("program_sha256", JStr programSha)
+      , ("version", JNum 1)
+      ]
+    missing name = refusedAs ("missing " ++ name)
+      "export: object keys do not match the V1 schema"
+      (planMetadataTransport (encode (dropField name good)))
+    refusedAs label expected result = assert label (result == Left expected)
+    replaceField name replacement (JObj fields) =
+      JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
+    replaceField _ _ value = value
+    dropField name (JObj fields) =
+      JObj [(key, value) | (key, value) <- fields, key /= name]
+    dropField _ value = value
+
+-- | Skeleton parity: reachability resolved over compact per-link skeletons
+-- agrees exactly with reachability over the full originals, for both the
+-- accepted decision and the refusal diagnostic. The render pass always
+-- re-reads full originals, so this pins the index projection, not output.
+skeletonReachParity :: IO ()
+skeletonReachParity = do
+  agreeOn "accepted single-module export" [("hs/main/Main.link.json", mainLink)]
+  agreeOn "accepted two-module export"
+    [ ("hs/main/Main.link.json", mainLink)
+    , ("hs/unused/Unused.link.json", unusedLink)
+    ]
+  refuseSame "duplicate binding identity"
+    [ ("hs/main/Main.link.json", mainLink)
+    , ("hs/other/Other.link.json", dupModuleLink)
+    ]
+  where
+    agreeOn label pairs = do
+      (entry, full) <- parseLinksOf label pairs
+      assert (label ++ ": export is accepted") (not (isLeft (analyzeReachability entry full)))
+      let slim = map slimLinkForIndex full
+      assert (label ++ ": skeleton reachability agrees") (analyzeReachability entry slim == analyzeReachability entry full)
+    refuseSame label pairs = do
+      (entry, full) <- parseLinksOf label pairs
+      let slim = map slimLinkForIndex full
+          fullOutcome = analyzeReachability entry full
+      assert (label ++ ": full input is refused") (isLeft fullOutcome)
+      assert (label ++ ": skeleton refusal matches") (analyzeReachability entry slim == fullOutcome)
+    parseLinksOf label pairs = do
+      let raw = encode (validExport defaultEntry [(path, renderCanonical link) | (path, link) <- pairs])
+      outer <- case decodeTransportOuter raw of
+        Left why -> ioError (userError (label ++ ": export refused: " ++ why))
+        Right value -> pure value
+      entry <- case transportEntrySized outer of
+        Left why -> ioError (userError (label ++ ": entry sized refused: " ++ why))
+        Right (entryText, _) -> case transportParseDocument "entry.json" entryText of
+          Left why -> ioError (userError (label ++ ": entry parse refused: " ++ why))
+          Right doc -> case transportCheckRoundTrip "entry.json" doc of
+            Left why -> ioError (userError (label ++ ": entry roundtrip refused: " ++ why))
+            Right value -> pure value
+      rawLinks <- case transportLinkValues outer of
+        Left why -> ioError (userError (label ++ ": links refused: " ++ why))
+        Right values -> pure values
+      full <- mapM (parseFull label) rawLinks
+      pure (entry, full)
+    parseFull label rawLink = case transportLinkSized rawLink of
+      Left why -> ioError (userError (label ++ ": link sized refused: " ++ why))
+      Right (path, linkText, _) -> case transportParseDocument ("link " ++ path) linkText of
+        Left why -> ioError (userError (label ++ ": link parse refused: " ++ why))
+        Right doc -> case transportCheckRoundTrip ("link " ++ path) doc of
+          Left why -> ioError (userError (label ++ ": link roundtrip refused: " ++ why))
+          Right value -> pure value
+    dupModuleLink = case mainLink of
+      JObj fields ->
+        JObj [(if key == "module" then ("module", JStr "Other") else (key, value)) | (key, value) <- fields]
+      other -> other
+
+-- | Atomic publication carries the real planned bytes. The collision section
+-- above uses fixed strings; this row publishes an actual planned export,
+-- reads it back byte-exactly, and still refuses a second writer while
+-- removing every staging file.
+atomicPublicationMatchingOutputs :: IO ()
+atomicPublicationMatchingOutputs = do
+  let exportBytes = encode (validExport defaultEntry [("hs/main/Main.link.json", renderCanonical mainLink)])
+  plan <- accepted exportBytes
+  planBytes <- case planMetadataTransport exportBytes of
+    Left why -> ioError (userError ("valid export refused: " ++ why))
+    Right value -> pure value
+  directory <- getTemporaryDirectory
+  staged <- makeBytesStage directory planBytes
+  let destination = staged ++ ".final"
+      cleanup = mapM_ removeIfPresent [staged, destination]
+  (do
+      publishStagedNoReplace staged destination
+      published <- BS.readFile destination
+      assert "published bytes match the planned bytes exactly" (published == planBytes)
+      reread <- parsed (decodeUtf8 published)
+      assert "published plan matches the accepted in-memory plan" (reread == plan)
+      raced <- makeBytesStage directory (encodeText "second writer")
+      racedOutcome <- try (publishStagedNoReplace raced destination) :: IO (Either IOException ())
+      assert "second publication to the final path is refused" (isLeft racedOutcome)
+      kept <- BS.readFile destination
+      assert "first published bytes survive the refused race" (kept == planBytes)
+      stageRemains <- doesFileExist raced
+      assert "racing staging file is removed" (not stageRemains)
+      existing <- outputAbsent destination
+      assert "existing final output is refused" (isLeft existing)
+      removeIfPresent staged)
+    `finally` cleanup
+  where
+    makeBytesStage directory contents = do
+      (path, handle) <- openBinaryTempFile directory "metadata-transport-plan-"
+      BS.hPut handle contents
+      hClose handle
+      pure path
+    removeIfPresent path = removeFile path `catch` (\(_ :: IOException) -> pure ())
+
+-- | Full-input equality against the bound opaque export. P17 reference
+-- numbers (timed wall 48.824s vs normal 54.212s, RTS 45.208CPU vs 47.353CPU,
+-- alloc 94.6GB, residency 1.355GB vs 1.299GB, byte-identical 4201002B plans
+-- SHA16 16fcb38e16edf13ab68cd9c80e89d53ddbee3c947ccc0b26a514a6987199ce14;
+-- phases outer-parse 3.859, inner-decode/size 17.524, roundtrip 9.347,
+-- reach/filter 5.434, render 4.034; -M384m is pinned by the native planner
+-- argv assertion in NativePruneStageCheck) measured different work and are
+-- not a speedup or an installed-route qualification. The 56MiB input itself
+-- is caller-bound and never copied into the repo: set
+-- GHC_JVM_OPAQUE_EXPORT_PATH to run the full-input equality, unset skips it
+-- honestly. This check asserts file-cap admission and normal-vs-legacy
+-- byte equality only; the 384MiB heap milestone belongs to the admitted
+-- paired batch, which runs the actual helper under -M384m. This check
+-- binary itself runs unbounded and proves no heap bound.
+opaqueExportMilestoneBound :: IO ()
+opaqueExportMilestoneBound = do
+  assert "transport file cap admits the 56MiB opaque export class as a file"
+    (validateTransportFileSize (56 * 1024 * 1024) == Right ())
+  maybePath <- lookupEnv "GHC_JVM_OPAQUE_EXPORT_PATH"
+  case maybePath of
+    Nothing -> putStrLn "opaque export absent (GHC_JVM_OPAQUE_EXPORT_PATH unset): full-input equality skipped"
+    Just path -> do
+      rawOutcome <- try (do
+        bytes <- BS.readFile path
+        _ <- evaluate (BS.length bytes)
+        pure bytes) :: IO (Either IOException BS.ByteString)
+      case rawOutcome of
+        Left _ -> ioError (userError ("opaque export selected but unreadable at " ++ path ++ ": full-input equality UNRUN"))
+        Right raw -> do
+          let size = toInteger (BS.length raw)
+          assert "opaque export fits the 64MiB transport file cap" (size <= transportFileCap)
+          assert "opaque export is exactly the bound 56261446-byte input" (size == 56261446)
+          -- Exact digest identity of the bound input is still pending: the
+          -- size gate blocks tiny-input substitution here, and the admitted
+          -- paired batch binds the exact input SHA before execution.
+          normal <- case planMetadataTransport raw of
+            Left why -> ioError (userError ("opaque export refused on the normal route: " ++ why))
+            Right value -> pure value
+          legacy <- legacyStagedPlanBytes raw
+          assert "normal and legacy staged routes emit byte-identical plans" (legacy == Right normal)
+          case Encoding.decodeUtf8' normal of
+            Left why -> ioError (userError ("opaque plan is not UTF-8: " ++ show why))
+            Right planText -> assert "opaque plan round-trips canonically"
+              ((renderCanonical <$> parseCanonical (Text.unpack planText)) == Right (Text.unpack planText))
+
+-- | Legacy-staged mirror of planMetadataTransport over the old full
+-- composition (decodeTransportInner, planTransportReachability,
+-- renderTransportPlan). Timing sinks to memory only; the byte output must
+-- equal the normal two-pass route. This is reference-composition parity
+-- against the independent legacy canonical assembly, NOT production timed
+-- CLI qualification: the admitted paired batch runs the actual helper.
+legacyStagedPlanBytes :: BS.ByteString -> IO (Either String BS.ByteString)
+legacyStagedPlanBytes bytes = do
+  timing <- newTimingLog
+  let inputSize = toInteger (BS.length bytes)
+      silent = timedPhaseWith (\_ -> pure ())
+      outcome tag result = case result of
+        Left _ -> ("refused", 0)
+        Right _ -> (tag, inputSize)
+  outerResult <- silent (Just timing) "outer_parse" inputSize (outcome "parsed")
+    (pure (decodeTransportOuter bytes))
+  case outerResult of
+    Left why -> pure (Left why)
+    Right outerValue -> do
+      innerResult <- silent (Just timing) "inner" inputSize (outcome "inner")
+        (pure (decodeTransportInner outerValue))
+      case innerResult of
+        Left why -> pure (Left why)
+        Right parsedValue -> silent (Just timing) "render_output" inputSize bytesOutcome
+          (pure (planTransportReachability parsedValue >>= renderTransportPlan))
+  where
+    bytesOutcome result = case result of
+      Left _ -> ("refused", 0)
+      Right rendered -> ("rendered", toInteger (BS.length rendered))
 
 canonicalDecimal :: JVal -> Bool
 canonicalDecimal (JStr []) = False
