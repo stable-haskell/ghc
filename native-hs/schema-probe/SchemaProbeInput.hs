@@ -28,14 +28,19 @@ data ProbeOptions = ProbeOptions
 -- contain spaces. Boot selection is explicit and precedes the optional mode.
 parseProbeArgs :: [String] -> Either String ProbeOptions
 parseProbeArgs args = case args of
-  [schema, doc] -> options OrdinaryDocument False False schema doc
-  ["--timings", schema, doc] -> options OrdinaryDocument True False schema doc
-  ["--stats", schema, doc] -> options OrdinaryDocument True True schema doc
-  ["--boot", schema, doc] -> options CanonicalBootDocument False False schema doc
   ["--boot", "--timings", schema, doc] -> options CanonicalBootDocument True False schema doc
   ["--boot", "--stats", schema, doc] -> options CanonicalBootDocument True True schema doc
-  _ -> Left "usage: SchemaProbe [--boot] [--stats|--timings] SCHEMA DOC"
+  ["--boot", schema, doc] | schema `notElem` ["--boot", "--timings", "--stats"] ->
+    options CanonicalBootDocument False False schema doc
+  "--boot" : _ -> usage
+  ["--timings", schema, doc] -> options OrdinaryDocument True False schema doc
+  ["--stats", schema, doc] -> options OrdinaryDocument True True schema doc
+  "--timings" : _ -> usage
+  "--stats" : _ -> usage
+  [schema, doc] -> options OrdinaryDocument False False schema doc
+  _ -> usage
   where
+    usage = Left "usage: SchemaProbe [--boot] [--stats|--timings] SCHEMA DOC"
     options mode timings counters schema doc =
       Right (ProbeOptions mode timings counters schema doc)
 

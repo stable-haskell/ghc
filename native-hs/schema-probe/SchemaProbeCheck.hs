@@ -114,22 +114,38 @@ inputChecks =
   , ("boot timing arguments select ordinary evaluator", parsed ["--boot", "--timings"] CanonicalBootDocument True False)
   , ("boot counter arguments select measured evaluator", parsed ["--boot", "--stats"] CanonicalBootDocument True True)
   , ("boot mode requires schema and document", inputRefuses (parseProbeArgs ["--boot"]))
+  , ("incomplete boot mode cannot become ordinary input", inputRefuses
+      (parseProbeArgs ["--boot", "schema.json"]))
+  , ("incomplete boot stats cannot become a schema path", inputRefuses
+      (parseProbeArgs ["--boot", "--stats", "schema.json"]))
+  , ("incomplete boot timings cannot become a schema path", inputRefuses
+      (parseProbeArgs ["--boot", "--timings", "schema.json"]))
+  , ("repeated boot selector refuses", inputRefuses
+      (parseProbeArgs ["--boot", "--boot", "document.json"]))
+  , ("incomplete ordinary stats refuses", inputRefuses
+      (parseProbeArgs ["--stats", "schema.json"]))
+  , ("incomplete ordinary timings refuses", inputRefuses
+      (parseProbeArgs ["--timings", "schema.json"]))
   , ("boot mode requires the documented flag order", inputRefuses
       (parseProbeArgs ["--stats", "--boot", "schema", "document"]))
   , ("boot mode does not ignore trailing options", inputRefuses
       (parseProbeArgs ["--boot", "schema", "document", "--future"]))
   , ("boot and ordinary parser agree on canonical values",
-      parseProbeDocument CanonicalBootDocument "{\"a\":[null,true,1,\"x\"]}"
-        == parseProbeDocument OrdinaryDocument "{\"a\":[null,true,1,\"x\"]}")
+      let raw = "{\"a\":[0,true,1,\"x\"]}"
+          expected = Right (JObj [("a", JArr [JNum "0", JBool True, JNum "1", JStr "x"])])
+      in parseProbeDocument CanonicalBootDocument raw == expected
+        && parseProbeDocument OrdinaryDocument raw == expected)
   , ("ordinary diagnostic retains whitespace acceptance",
       parseProbeDocument OrdinaryDocument " null " == Right JNull)
   , ("boot diagnostic rejects noncanonical whitespace",
-      inputRefuses (parseProbeDocument CanonicalBootDocument " null "))
+      inputRefuses (parseProbeDocument CanonicalBootDocument " 0 "))
+  , ("boot diagnostic retains explicit null refusal",
+      inputRefuses (parseProbeDocument CanonicalBootDocument "null"))
   , ("ordinary diagnostic retains duplicate-key parse behavior",
       parseProbeDocument OrdinaryDocument "{\"a\":null,\"a\":null}"
         == Right (JObj [("a", JNull), ("a", JNull)]))
   , ("boot diagnostic rejects duplicate keys",
-      inputRefuses (parseProbeDocument CanonicalBootDocument "{\"a\":null,\"a\":null}"))
+      inputRefuses (parseProbeDocument CanonicalBootDocument "{\"a\":0,\"a\":0}"))
   , ("boot refusal does not echo input fragments", case
         parseProbeDocument CanonicalBootDocument "{\"private_marker\":}" of
       Left reason -> not ("private_marker" `isInfixOf` reason)
@@ -148,7 +164,7 @@ inputChecks =
     -- Every array is well inside the independent boot width bound.
     boundaryDocument finalLeaves = "[" ++ intercalate ","
       (replicate 199 (arrayOf 1000) ++ [arrayOf finalLeaves]) ++ "]"
-    arrayOf count = "[" ++ intercalate "," (replicate count "null") ++ "]"
+    arrayOf count = "[" ++ intercalate "," (replicate count "0") ++ "]"
 
 inputRefuses :: Either a b -> Bool
 inputRefuses (Left _) = True

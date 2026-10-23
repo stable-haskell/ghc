@@ -35,7 +35,7 @@ is introduced. A reported `Fail` or `Uncovered` exits zero as a diagnostic
 report; read, canonical-decode and usage failures exit nonzero. This program
 does not qualify the whole boot corpus or the installed compiler.
 
-Seventeen additional maintained controls cover argument selection, legacy
+Twenty-four additional maintained controls cover argument selection, legacy
 parsing, canonical refusals and the exact 200,000/200,001 schema-node boundary.
 Their compilation and execution are **UNRUN**; real boot measurements and
 production adoption remain outstanding.
