@@ -97,14 +97,15 @@
 --   the fresh native receipt ('validateBootDocsNative' with same-bytes
 --   schema\/index\/document binding, validated-or-refused, never silent,
 --   never Java-substituted), and every boot-document use rechecks the
---   receipt against freshly re-hashed bytes ('recheckBootReceipt',
---   drift refuses with no fallback). Discovery runs once here for
+--   stored receipt against a freshly derived context plus freshly
+--   re-hashed bytes ('recheckBootReceipt', drift refuses with no
+--   fallback). Discovery runs once here for
 --   install paths plus once inside 'Pipeline' for its stage
 --   (read-only both; the pipeline's own admission stays authoritative
 --   for its stage). Receipts are in-memory only and are never persisted:
 --   every run establishes a fresh pass, and 'checkBootReuse' is
---   consulted only at use sites against fresh hashes (proceed-or-refuse),
---   never to skip validation.
+--   consulted only at use sites against a fresh context and fresh
+--   hashes (proceed-or-refuse), never to skip validation.
 -- * Existing entries are timing-free. The additive @...AnnouncedTimed@
 --   entries accept an explicit observation sink; events never attest a
 --   phase's semantic success or replace its typed receipt. Sibling-validation
@@ -963,7 +964,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                           -- Java-opt-in runs carry no
                                           -- receipt and pass through
                                           -- unchanged.
-                                          bootSame <- recheckBootReceipt (jrDigestProvider req) bootReceipt
+                                          bootSame <- recheckBootReceipt req resources java bootReceipt
                                           case bootSame of
                                             Left failure -> return (Left failure)
                                             Right () -> do
@@ -1371,7 +1372,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
               -- hard error, never a fallback.
               let bootCc = compileCommandNoEntry java cp programJar (bootPaths resources)
               ann ("Linking " ++ takeFileName (jrOutput req))
-              bootSame <- recheckBootReceipt (jrDigestProvider req) bootReceipt
+              bootSame <- recheckBootReceipt req resources java bootReceipt
               case bootSame of
                 Left failure -> return (Left failure)
                 Right () -> do
@@ -1398,7 +1399,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
             Right Nothing -> do
               let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
               ann ("Linking " ++ takeFileName (jrOutput req))
-              bootSame <- recheckBootReceipt (jrDigestProvider req) bootReceipt
+              bootSame <- recheckBootReceipt req resources java bootReceipt
               case bootSame of
                 Left failure -> return (Left failure)
                 Right () -> do
@@ -1763,7 +1764,7 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
             Left why -> return (Left (JarAuto why))
             Right () -> do
               let rc = compileCommand java cp programAuto (bootPaths resources ++ files)
-              bootSame <- recheckBootReceipt (jrDigestProvider req) bootReceipt
+              bootSame <- recheckBootReceipt req resources java bootReceipt
               case bootSame of
                 Left failure -> return (Left failure)
                 Right () -> do
@@ -2660,10 +2661,13 @@ bindGateSchema provider boundDir req resources = do
 -- | Same-bytes index binding for the gate pairs: capture the installed
 -- boot index through the bounded strict-UTF8 read, hash those exact
 -- bytes, require the recorded index snapshot hash, then parse those same
--- bytes and require the discovered document pairs. The returned pairs are
--- therefore the snapshotted index bytes, and any index change since
--- discovery or since the dependency snapshot refuses here, before any
--- document is consulted.
+-- bytes and require the discovered document pairs plus the discovery
+-- frontend identity: the parsed 'frontend_sha256' must equal the verified
+-- frontend snapshot from dependency verification, so an index swapped in
+-- after discovery with a foreign frontend refuses even when the document
+-- pairs are unchanged. The returned pairs are therefore the snapshotted
+-- index bytes, and any index change since discovery or since the
+-- dependency snapshot refuses here, before any document is consulted.
 bindGateIndex :: DigestProvider -> FilePath -> [DigestSnapshot] -> DiscoveredResources -> IO (Either JarFailure [(FilePath, String)])
 bindGateIndex provider boundDir depSnaps resources = do
   let indexPath = bootlibIndex (layoutOf resources)
@@ -2681,10 +2685,16 @@ bindGateIndex provider boundDir depSnaps resources = do
                   return (Left (JarBootJava "boot index changed since dependency snapshot; refusing"))
               | otherwise -> case parseBootIndex indexPath (decodedText snapshot) of
                   Left refusal -> return (Left (JarBootJava ("boot index parse refused: " ++ show refusal)))
-                  Right (_, docs)
+                  Right (parsedFront, docs)
                     | docs /= bootDocs resources ->
                         return (Left (JarBootJava "boot index changed since discovery; refusing"))
-                    | otherwise -> return (Right [(bootPath doc, bootSha256 doc) | doc <- docs])
+                    | otherwise ->
+                        case [snapshotSha256 snap | snap <- depSnaps, digestPath (snapshotRequest snap) == frontendExe (layoutOf resources)] of
+                          [verifiedFront]
+                            | parsedFront /= verifiedFront ->
+                                return (Left (JarBootJava "boot index frontend changed since discovery; refusing"))
+                            | otherwise -> return (Right [(bootPath doc, bootSha256 doc) | doc <- docs])
+                          _ -> return (Left (JarBootJava "boot frontend snapshot missing from dependency verification; refusing"))
             _ -> return (Left (JarBootJava "boot index snapshot missing from dependency verification; refusing"))
 
 -- | Automatic-path native boot gate (Goal29 lane C): the installed boot
@@ -2739,7 +2749,10 @@ validateBootDocsNative verifier req resources java stage =
                       let hashNext bytes = do
                             n <- readIORef counter
                             writeIORef counter (n + 1)
-                            hashSnapshotBytes provider boundDir ("doc-" ++ show n ++ ".json") bytes
+                            hashed <- hashSnapshotBytes provider boundDir ("doc-" ++ show n ++ ".json") bytes
+                            case hashed of
+                              Left failure -> return (Left (show failure))
+                              Right sha -> return (Right sha)
                           context = BootNativeContext
                             { nativeContextSchema = jrSchema req
                             , nativeContextCap = jrMaxJstgBytes req
@@ -2778,32 +2791,58 @@ gateBootJavaAuto verifier bootJava timing req resources java stage probe = case 
         Right receipt -> return (Right (Just receipt))
 
 -- | At-use receipt check: the fresh native receipt still covers the boot
--- documents a compiler invocation is about to read. Each bound path is
--- re-hashed in index order through the caller provider and
--- 'checkBootReuse' must still accept the receipt over its recorded
--- context and the freshly observed bindings; any drift refuses as
--- 'JarBootJava' with no fallback to Java or Python validation. A missing
--- receipt (legacy direct-API entry or explicit Java opt-in) passes
--- through unchanged: those routes carry no native receipt by contract.
--- This never skips validation on a carried receipt -- it only proceeds
--- when the current bytes still match, otherwise it refuses.
-recheckBootReceipt :: Maybe DigestProvider -> Maybe BootNativeReceipt -> IO (Either JarFailure ())
-recheckBootReceipt _ Nothing = return (Right ())
-recheckBootReceipt Nothing (Just _) =
-  return (Left (JarBootJava "boot native receipt recheck needs a digest provider; refusing"))
-recheckBootReceipt (Just provider) (Just receipt@(BootNativeValidated ctx bindings)) = go bindings []
+-- documents a compiler invocation is about to read. A FRESH context is
+-- derived here from the current bound inputs -- the bound validator, the
+-- request cap, the request schema, the install-bound tool, the source
+-- profile and freshly re-verified non-document dependency snapshots --
+-- and each bound path is re-hashed in index order through the caller
+-- provider; 'checkBootReuse' must then still accept the STORED receipt
+-- over that fresh context and the freshly observed bindings, so any
+-- schema, cap, tool, profile or dependency drift refuses just like a
+-- document change. The receipt's own saved context is never consulted:
+-- comparing against it would make every field but the document hashes
+-- tautological. Any drift refuses as 'JarBootJava' with no fallback to
+-- Java or Python validation. A missing receipt (legacy direct-API entry
+-- or explicit Java opt-in) passes through unchanged: those routes carry
+-- no native receipt by contract. This never skips validation on a
+-- carried receipt -- it only proceeds when the current bytes still
+-- match, otherwise it refuses.
+recheckBootReceipt :: JarRequest -> DiscoveredResources -> FilePath -> Maybe BootNativeReceipt -> IO (Either JarFailure ())
+recheckBootReceipt _ _ _ Nothing = return (Right ())
+recheckBootReceipt _ _ _ (Just (BootNativeRefused reasons)) =
+  return (Left (JarBootJava ("boot native receipt refused; refusing reuse: " ++ intercalate "; " reasons)))
+recheckBootReceipt req resources java (Just receipt@(BootNativeValidated _ bindings)) =
+  case jrDigestProvider req of
+    Nothing ->
+      return (Left (JarBootJava "boot native receipt recheck needs a digest provider; refusing"))
+    Just provider -> do
+      let docPaths = [bootPath doc | doc <- bootDocs resources]
+          nonDocRequests = filter (\request -> digestPath request `notElem` docPaths) (digestRequests resources)
+      freshDeps <- verifyBootResourceDigests Nothing provider (resources { digestRequests = nonDocRequests })
+      case freshDeps of
+        Left refusal ->
+          return (Left (JarBootJava ("boot native dependency snapshot refused at reuse; refusing reuse: " ++ show refusal)))
+        Right depSnaps -> rehash provider depSnaps bindings []
   where
-    go [] acc
-      | checkBootReuse receipt ctx (reverse acc) = return (Right ())
-      | otherwise =
-          return (Left (JarBootJava "boot documents changed since validation; refusing reuse"))
-    go ((path, _) : rest) acc = do
+    rehash _provider depSnaps [] acc =
+      let freshBindings = reverse acc
+          fresh = BootNativeContext
+            { nativeContextSchema = jrSchema req
+            , nativeContextCap = jrMaxJstgBytes req
+            , nativeContextValidator = bootNativeValidatorId
+            , nativeContextTool = java
+            , nativeContextProfile = show expectedProfile
+            , nativeContextDependencies =
+                [snapshotSha256 snap | snap <- depSnaps] ++ [sha | (_, sha) <- freshBindings]
+            }
+      in if checkBootReuse receipt fresh freshBindings
+        then return (Right ())
+        else return (Left (JarBootJava "boot context or documents changed since validation; refusing reuse"))
+    rehash provider depSnaps ((path, _) : rest) acc = do
       got <- provider path
       case got of
         Left why -> return (Left (JarBootJava ("boot receipt recheck refused for " ++ path ++ ": " ++ why)))
-        Right sha -> go rest ((path, sha) : acc)
-recheckBootReceipt _ (Just (BootNativeRefused reasons)) =
-  return (Left (JarBootJava ("boot native receipt refused; refusing reuse: " ++ intercalate "; " reasons)))
+        Right sha -> rehash provider depSnaps rest ((path, sha) : acc)
 
 -- | Validate every installed boot document through the supervised Java
 -- validator: exact bound java and compiler:rts:bcprov:validator

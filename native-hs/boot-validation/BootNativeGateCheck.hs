@@ -338,7 +338,7 @@ reuseRows schema = do
   assert "dropped binding breaks reuse"
     (not (checkBootReuse validated ctx [("a", "digest-a")]))
   assert "added binding breaks reuse"
-    (not (checkBootReuse validated ctx (bindings ++ [("c", "digest-c")]))
+    (not (checkBootReuse validated ctx (bindings ++ [("c", "digest-c")])))
   assert "refused receipt never reuses"
     (not (checkBootReuse (BootNativeRefused ["stale refusal"]) ctx bindings))
   assert "reconstructed receipt with a foreign context never reuses"
