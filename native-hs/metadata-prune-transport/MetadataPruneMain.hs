@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
@@ -10,21 +11,22 @@ import Control.Exception
   ( IOException, SomeAsyncException, SomeException, bracketOnError, catch
   , displayException, evaluate, finally, fromException, throwIO, try )
 import qualified Data.ByteString as BS
-import LinkMetadata (JVal (..))
+import MetadataPruneCompact
+  ( CompactValue, analyzeCompactLinks, compactReachableKeys
+  , parseCompactDocument )
 import MetadataPruneEnvelope (EnvelopeValue)
 import qualified Data.Set as Set
+import qualified Data.Text as Text
 import MetadataPruneTransport
   ( TransportOuter
   , decodeTransportOuter, transportLinkValues, transportEntrySized
-  , transportLinkSized, transportParseDocument, transportCheckRoundTrip
-  , transportValidateEntry, forceTransportOuter
-  , forceTransportDocument
+  , transportLinkSized, forceTransportOuter
   , forceTransportBytes
-  , slimLinkForIndex, forceJValDeep, forceStringDeep
-  , renderPass, programShaOf, ensureUniquePaths, assemblePlan
+  , forceStringDeep, forceCompactDeep
+  , checkCompactRoundTrip, validateCompactEntry, slimCompactForIndex
+  , renderCompactPhase, programShaOf, ensureUniquePaths
   , validateDecodedDocumentSizes
   , planMetadataTransport, transportFileCap )
-import MetadataReachability (analyzeReachability, reachableKeys)
 import MetadataPruneTiming
   ( TimingLog, newTimingLog, parseTimingFlag, emitTiming, timedPhase )
 import System.Directory (removeFile)
@@ -93,24 +95,28 @@ runTimedPlan timing bytes = do
       indexed <- runTimedInner timing inputSize outerValue
       case indexed of
         Left why -> pure (Left why)
-        Right (entry, paths, skeletons, sizes, entrySize) -> do
+        Right (entry, paths, skeletons, copies, sizes, entrySize) -> do
           -- Same staged order as the normal route: per-document size and
           -- duplicate-path validation precede reachability, and the render
-          -- pass re-derives each validated original from its retained outer
-          -- lexeme instead of co-retaining every link value.
+          -- pass re-parses each retained owned copy (second decode, parse,
+          -- round-trip, filter and render) instead of co-retaining every
+          -- link value. Reachability here resolves the graph and key set
+          -- only; filtering happens inside the render pass.
           case validateDecodedDocumentSizes (entrySize : sizes) >> ensureUniquePaths paths of
             Left why -> pure (Left why)
             Right () -> do
+              -- Detach the small digest before reachability allocates: the
+              -- selector thunk retains the whole outer envelope until forced.
+              let programSha = programShaOf outerValue
+              _ <- evaluate (forceStringDeep programSha)
               keyed <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
                 (forceStage forceKeySet
-                  (pure (fmap (Set.fromList . reachableKeys) (analyzeReachability entry skeletons))))
+                  (pure (fmap compactReachableKeys (analyzeCompactLinks entry skeletons))))
               case keyed of
                 Left why -> pure (Left ("metadata plan refused: " ++ why))
                 Right keys -> timedPhase (Just timing) "render_output" inputSize
-                  classifyBytes (forceStage forceTransportBytes (pure (do
-                    rawLinks <- transportLinkValues outerValue
-                    (payloads, outputSizes, counts) <- renderPass keys rawLinks
-                    assemblePlan (programShaOf outerValue) counts payloads outputSizes)))
+                  classifyBytes (forceStage forceTransportBytes
+                    (pure (renderCompactPhase programSha keys copies)))
   where
     classifyOuter result = stageOutcome "parsed" result
     classifyPlanned result = stageOutcome "planned" result
@@ -119,46 +125,51 @@ runTimedPlan timing bytes = do
       Right output -> ("rendered", toInteger (BS.length output))
 
 -- | Time each embedded document without changing the pure transport path.
--- Envelope documents stay opaque until their original per-document decode
--- point, and links are processed one at a time in archive order. Only the
--- reachability skeleton of each validated link is retained: the full
--- original is freed as indexing proceeds, exactly as in the normal route.
+-- Documents are decoded, parsed and round-trip checked one at a time in
+-- archive order through the same compact primitives as the normal route.
+-- Only the reachability skeleton plus an owned text copy of each validated
+-- link is retained: parsed originals are freed as indexing proceeds, and
+-- the render pass re-parses the owned copies, exactly as in the normal
+-- route.
 runTimedInner
   :: TimingLog -> Integer -> TransportOuter
-  -> IO (Either String (JVal, [String], [JVal], [Integer], Integer))
+  -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
 runTimedInner timing archiveBytes outer = do
   entrySized <- timedDocumentStage timing archiveBytes "entry" "decode_size"
     0 0 snd (pure (transportEntrySized outer))
   case entrySized of
     Left why -> pure (Left why)
     Right (entryText, entrySize) -> do
+      -- Own the small entry text before parsing: later stages reference
+      -- only this copy, never the outer buffer (as in the normal route).
+      let !entryOwned = Text.copy entryText
       entryValue <- timedDocumentStage timing entrySize "entry" "unpack_parse"
-        0 0 forceTransportDocument (pure (transportParseDocument "entry.json" entryText))
+        0 0 forceCompactParsed (pure (parseCompactDocument "entry.json" entryOwned))
       case entryValue of
         Left why -> pure (Left why)
         Right parsedEntry -> do
           checkedEntry <- timedDocumentStage timing entrySize "entry" "roundtrip"
-            0 0 forceJVal
-            (pure (transportCheckRoundTrip "entry.json" parsedEntry))
+            0 0 forceCompactParsed
+            (pure (checkCompactRoundTrip "entry.json" entryOwned parsedEntry))
           case checkedEntry of
             Left why -> pure (Left why)
             Right canonicalEntry -> do
               validatedEntry <- timedDocumentStage timing entrySize "entry" "validate_entry"
                 0 1 (const 0) $ pure $ do
-                  transportValidateEntry canonicalEntry
+                  validateCompactEntry canonicalEntry
                   pure canonicalEntry
               case validatedEntry of
                 Left why -> pure (Left why)
                 Right validEntry -> case transportLinkValues outer of
                   Left why -> pure (Left why)
-                  Right rawLinks -> processLinks entrySize validEntry rawLinks 0 1 [] [] []
+                  Right rawLinks -> processLinks entrySize validEntry rawLinks 0 1 [] [] [] []
   where
     processLinks
-      :: Integer -> JVal -> [EnvelopeValue] -> Integer -> Integer
-      -> [String] -> [JVal] -> [Integer]
-      -> IO (Either String (JVal, [String], [JVal], [Integer], Integer))
-    processLinks entrySize entry rawLinks ordinal completed paths skeletons sizes = case rawLinks of
-      [] -> pure (Right (entry, reverse paths, reverse skeletons, reverse sizes, entrySize))
+      :: Integer -> CompactValue -> [EnvelopeValue] -> Integer -> Integer
+      -> [String] -> [CompactValue] -> [(String, Text.Text)] -> [Integer]
+      -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
+    processLinks entrySize entry rawLinks ordinal completed paths skeletons copies sizes = case rawLinks of
+      [] -> pure (Right (entry, reverse paths, reverse skeletons, reverse copies, reverse sizes, entrySize))
       rawLink : rest -> do
         let label = "link" ++ show ordinal
             linkCompleted = completed
@@ -168,22 +179,26 @@ runTimedInner timing archiveBytes outer = do
         case sized of
           Left why -> pure (Left why)
           Right (path, linkText, linkSize) -> do
+            -- Own the per-link text before parsing so the retained copy
+            -- and skeleton never pin the outer buffer (as indexPass does).
+            let !owned = Text.copy linkText
             parsed <- timedDocumentStage timing linkSize label "unpack_parse"
-              linkCompleted linkCompleted forceTransportDocument
-              (pure (transportParseDocument ("link " ++ path) linkText))
+              linkCompleted linkCompleted forceCompactParsed
+              (pure (parseCompactDocument ("link " ++ path) owned))
             case parsed of
               Left why -> pure (Left why)
-              Right linkValue -> do
+              Right linkParsed -> do
                 checked <- timedDocumentStage timing linkSize label "roundtrip"
-                  linkCompleted (linkCompleted + 1) forceJVal
-                  (pure (transportCheckRoundTrip ("link " ++ path) linkValue))
+                  linkCompleted (linkCompleted + 1) forceCompactParsed
+                  (pure (checkCompactRoundTrip ("link " ++ path) owned linkParsed))
                 case checked of
                   Left why -> pure (Left why)
                   Right link -> do
-                    let skeleton = slimLinkForIndex link
-                    _ <- evaluate (forceJValDeep skeleton `seq` forceStringDeep path)
+                    let skeleton = slimCompactForIndex link
+                    _ <- evaluate (forceCompactDeep skeleton `seq` forceStringDeep path)
                     processLinks entrySize entry rest (ordinal + 1)
-                      (linkCompleted + 1) (path : paths) (skeleton : skeletons) (linkSize : sizes)
+                      (linkCompleted + 1) (path : paths) (skeleton : skeletons)
+                      ((path, owned) : copies) (linkSize : sizes)
 
 timedDocumentStage
   :: TimingLog -> Integer -> String -> String -> Integer -> Integer -> (a -> Integer)
@@ -199,13 +214,12 @@ timedDocumentStage timing inputBytes document stage completedBefore completedAft
       Left why -> toInteger (length why)
       Right value -> outputSize value
 
-forceJVal :: JVal -> Integer
-forceJVal value = case value of
-  JObj _ -> 0
-  JArr _ -> 0
-  JStr _ -> 0
-  JNum _ -> 0
-  JBool _ -> 0
+-- | Measure a compact parse for a timed stage: refusals report their
+-- diagnostic length, validated values are deeply forced (so the stage owns
+-- its work and releases its input text) and report no extra bytes here.
+forceCompactParsed :: Either String CompactValue -> Integer
+forceCompactParsed (Left why) = toInteger (length why)
+forceCompactParsed (Right value) = forceCompactDeep value `seq` 0
 
 -- | Demand a resolved reachable-key set in the timed reachability stage so
 -- the index maps are released before the render pass allocates its output.

@@ -4346,6 +4346,19 @@ native-metadata-prune-transport-check-build: ## Strict metadata-prune-transport 
 	  native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-check"
 
+.PHONY: native-metadata-prune-compact-check-build
+.NOTPARALLEL: native-metadata-prune-compact-check-build
+native-metadata-prune-compact-check-build: ## Strict metadata-prune compact-core focused checks (no fixture or JVM execution)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/prunecompactcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunecompact-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-compact-check \
+	  -main-is Main \
+	  native-hs/metadata-prune-transport/MetadataPruneCompactCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-compact-check"
+
 .PHONY: native-metadata-prune-timing-check-build
 .NOTPARALLEL: native-metadata-prune-timing-check-build
 native-metadata-prune-timing-check-build: ## Strict metadata-prune timing focused checks (no fixture or JVM execution)

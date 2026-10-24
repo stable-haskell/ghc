@@ -1274,7 +1274,8 @@ fallback graph: the native helper converts a canonical EXPORT
 document to a PLAN (`planMetadataTransport`), and the Java adapter
 exports/applies staged JARs with mandatory production Linker
 postvalidation downstream. Its focused build targets are
-`native-metadata-prune-transport-check-build` and
+`native-metadata-prune-transport-check-build`,
+`native-metadata-prune-compact-check-build`, and
 `native-metadata-prune-transport-cli-build`; its stage-only acceptance
 target is `native-metadata-prune-transport-pipeline-check` (round-trip
 and refusal selectors), under the same existing controller setup plus
@@ -1294,13 +1295,15 @@ document count (`ok_completed_docs=`/`refused_completed_docs=`, bumped
 by entry validation and each link roundtrip) and the byte size measured
 at that point. Entry decode moved out of the old outer phase into the
 first inner document stage, so old outer timings are not comparable as
-identical work. Across the index pass the retained set is the outer
-payload lexemes plus one compact reachability skeleton per validated
-link; the render pass re-derives each full original from its lexeme and
-keeps the rendered output chunks, and per-link counts are absorbed
-strictly as each link filters and renders. The measured peak under the
-unchanged 384MiB installed route is still pending; phase bytes record
-outcomes, not allocation. The reachability_filter phase now covers graph
+identical work. Across the index pass the retained set is one owned
+per-link text copy plus one compact reachability skeleton per validated
+link; the small entry text and program digest are likewise detached, so
+the outer envelope and its lexemes are released before reachability
+allocates. The render pass re-parses each owned copy and keeps the
+rendered output chunks, and per-link counts are absorbed strictly as
+each link filters and renders. The measured peak under the unchanged
+384MiB installed route is still pending; phase bytes record outcomes,
+not allocation. The reachability_filter phase now covers graph
 resolution plus key-set forcing only, and render_output covers the second
 per-link decode, parse, round-trip, filter, and render plus plan
 assembly; earlier phase timings measured different work and are not
