@@ -1,0 +1,439 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""GOAL29 fresh-source acceptance over checked-in fixture sources.
+
+Fresh external sources from `fixtures-fresh-hello/` are COPIED to owned
+tmp dirs OUTSIDE the checkout and built via the installed
+jvm-unknown-java25-ghc driver path (the existing
+test_native_installed_cli_basics driver: prologue, frozen compiler
+boundary, deny-default jar runs, installed-java record, clean env). No
+second pipeline and no new orchestration: this file extends that driver
+path only, and fixtures are never compiled in place.
+
+Legs (all real execution under the admitted controller; every execution
+leg SKIPS LOUDLY when the admitted-controller env is absent, and a skip
+is NOT acceptance):
+
+  00  structure only (runs anywhere): fixture sources present and exact;
+      this file uses only the existing driver boundary.
+  01  fresh Hello fixture -> installed compile -> ONLY the built program
+      copied elsewhere -> two clean-env launches of that same copied
+      jar: exact `Hello JVM!\\n` (11 B), empty stderr, rc 0 each, with
+      owned-TMPDIR/HOME and copy-dir cleanup asserted per launch.
+  02  changed-greeting rebuild: the NEW program is RUN and the changed
+      RUN OUTPUT bytes (`Hello Again!\\n`) are asserted.
+  03  renamed-helper/NOINLINE-action: staged helper module used through
+      a renamed qualifier; exact `Hello Helper!\\n`, empty stderr, rc 0.
+  04  program args: staged args fixture run with argv, exact output.
+  05  exit code: staged exit fixture runs to rc 3, empty stdout/stderr.
+  06  failed fresh build leaves no JAR, no `.building` partial, no
+      `*.staging-*` dir, and no owned-TMPDIR scratch.
+  07  failed rebuild (missing-import shape) preserves the previous
+      successful artifact bytes, and the preserved program still runs.
+
+Admission (mirrors the `native-*-pipeline-check` guard via the shared
+prologue): every execution leg requires `GHC_JVM_NATIVE_PLAN_LEASED=1`
+plus the installed native CLI (`GHC_JVM_DEMO_CMD`) and the caller-bound
+compiler profile (`GHC_JVM_TEST_COMPILER_PROFILE`); otherwise the leg
+SKIPS LOUDLY.
+
+Out of scope (OPEN, Root-qualified): production-Python exclusion beyond
+the C70e51 exact-bound control in test_native_no_python_pipeline.py
+(referenced here, not duplicated), and metadata pruning / the optional
+--prune route.
+
+Status: UNRUN in the authoring shell (owed to the admitted heavy window
+owned by Root). The functional milestone (fresh build/install -> exact
+Hello JVM! newline) is the stated bar and is NOT declared met here.
+"""
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = Path(__file__).resolve().parent / "fixtures-fresh-hello"
+
+SPEC = importlib.util.spec_from_file_location(
+    "native_cli_basics_for_fresh_hello",
+    ROOT / "tests/e2e/test_native_installed_cli_basics.py")
+assert SPEC is not None and SPEC.loader is not None
+basics = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = basics
+SPEC.loader.exec_module(basics)
+demo = basics.demo
+
+HELLO_OUT = b"Hello JVM!\n"
+assert len(HELLO_OUT) == 11
+CHANGED_OUT = b"Hello Again!\n"
+assert len(CHANGED_OUT) == 13
+HELPER_OUT = b"Hello Helper!\n"
+assert len(HELPER_OUT) == 14
+ARGS_ARGV = ("alpha", "beta")
+ARGS_OUT = b"alpha\nbeta\n"
+assert len(ARGS_OUT) == 11
+EXIT_RC = 3
+
+
+def _stage(test: unittest.TestCase, work: Path,
+           mapping: dict[str, str]) -> Path:
+    """Copy fixture sources to an owned work dir OUTSIDE the checkout.
+
+    Fixture files are never compiled in place: the compiler only ever
+    sees the staged copies. Returns the work dir for chaining.
+    """
+    test.assertTrue(FIXTURES.is_dir(), f"fixtures dir missing: {FIXTURES}")
+    test.assertFalse(work.is_relative_to(ROOT),
+                     f"work dir must be outside the checkout: {work}")
+    for src_name, dst_name in mapping.items():
+        src = FIXTURES / src_name
+        test.assertTrue(src.is_file(), f"fixture missing: {src}")
+        test.assertFalse((work / dst_name).exists(),
+                         f"stage target already exists: {dst_name}")
+        shutil.copy2(src, work / dst_name)
+    return work
+
+
+def _fixture_files(pro: object, *names: str) -> dict[str, Path]:
+    """Stable inputs-log files: the shared driver bindings plus the
+    named fixture sources (mutable build outputs stay unbound)."""
+    files = basics._stable_files(pro)
+    for name in names:
+        files[f"fixture:{name}"] = FIXTURES / name
+    return files
+
+
+def _assert_exact_runs(test: unittest.TestCase, pro: object,
+                       elsewhere: Path, copied: Path, expected: bytes,
+                       prefix: str, extra_argv: tuple[str, ...] = ()) -> None:
+    """Two launches of the same copied jar: exact stdout, empty stderr,
+    rc 0, no owned-TMPDIR/HOME residue, no extracted native assets, and
+    the copy-only run directory still holding ONLY the copied jar."""
+    argv = [str(pro.java), "-jar", str(copied),
+            *(str(part) for part in extra_argv)]
+    for seq in (1, 2):
+        label = f"{prefix}-{seq}"
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        home_before = demo.snapshot_tree(pro.home)
+        run = basics._run_jar(test, pro, label, argv, elsewhere)
+        test.assertEqual(run.returncode, 0,
+                         f"{label} rc={run.returncode}\nlog: {pro.logdir}")
+        test.assertEqual(run.stdout, expected,
+                         f"{label} stdout={run.stdout!r}\nlog: {pro.logdir}")
+        test.assertEqual(run.stderr, b"",
+                         f"{label} stderr={run.stderr!r}\nlog: {pro.logdir}")
+        new_tmp = demo.without_jvm_admin(
+            demo.snapshot_tree(pro.tmp) - tmp_before)
+        new_home = sorted(demo.snapshot_tree(pro.home) - home_before)
+        (pro.logdir / f"{label}.owned-new.txt").write_text(
+            f"tmp: {new_tmp}\nhome: {new_home}\n", encoding="utf-8")
+        test.assertEqual(new_tmp, [],
+                         f"{label} left owned-TMPDIR entries: {new_tmp}\n"
+                         f"log: {pro.logdir}")
+        test.assertEqual(new_home, [],
+                         f"{label} left owned-HOME entries: {new_home}\n"
+                         f"log: {pro.logdir}")
+        native_assets = sorted(
+            p for p in demo.snapshot_tree(pro.tmp)
+            if Path(p).name.startswith(demo.NATIVE_DIR_STEM))
+        test.assertEqual(native_assets, [],
+                         f"{label} left extracted native assets: "
+                         f"{native_assets}\nlog: {pro.logdir}")
+        test.assertEqual(list(elsewhere.iterdir()), [copied],
+                         f"{label} changed the copy-only run directory\n"
+                         f"log: {pro.logdir}")
+
+
+class FreshHelloFixturesStructure(unittest.TestCase):
+    """Pure fixture reads: no lease, no compiler, no java. Runs anywhere."""
+
+    def test_00_fixture_sources_present_and_exact(self) -> None:
+        expected = {
+            "Hello.hs": 'putStrLn "Hello JVM!"',
+            "HelloChanged.hs": 'putStrLn "Hello Again!"',
+            "Salutation.hs": "greetAction",
+            "MainWithHelper.hs": "import qualified Salutation as Hello",
+            "Args.hs": "getArgs",
+            "ExitCode.hs": "exitWith (ExitFailure 3)",
+            "BadSyntax.hs": "main =",
+            "BadImport.hs": "import NoSuchModuleHere",
+            "README.md": "fixtures-fresh-hello",
+        }
+        for name, marker in expected.items():
+            with self.subTest(fixture=name):
+                text = (FIXTURES / name).read_text(encoding="utf-8")
+                self.assertIn(marker, text, f"fixture {name} lost its marker")
+        self.assertIn("{-# NOINLINE greetAction #-}",
+                      (FIXTURES / "Salutation.hs").read_text(encoding="utf-8"))
+        self.assertIn("module Main where",
+                      (FIXTURES / "MainWithHelper.hs").read_text(encoding="utf-8"))
+        self.assertEqual(len(HELLO_OUT), 11)
+        self.assertEqual(len(CHANGED_OUT), 13)
+        self.assertEqual(len(HELPER_OUT), 14)
+        self.assertEqual(len(ARGS_OUT), 11)
+
+    def test_00_acceptance_file_uses_only_the_existing_driver(self) -> None:
+        source = Path(__file__).read_text(encoding="utf-8")
+        for token in ("basics._prologue(", "basics._compile(",
+                      "basics._run_jar(", "shutil.copy2",
+                      "is_relative_to(ROOT)",
+                      "test_native_no_python_pipeline",
+                      "GHC_JVM_NATIVE_PLAN_LEASED"):
+            with self.subTest(token=token):
+                self.assertIn(token, source)
+        for banned in ("subprocess.", "Popen", "os.system", "os.spawn",
+                       "check_output", "check_call"):
+            with self.subTest(banned=banned):
+                self.assertNotIn(banned, source)
+
+
+class NativeFreshHelloAcceptance(unittest.TestCase):
+    maxDiff = 4096
+
+    def test_01_fresh_hello_fixture_exact(self) -> None:
+        """Staged Hello fixture -> installed compile -> ONLY the built
+        program copied elsewhere -> two clean-env launches of that same
+        copied jar, each exact 11 B stdout, empty stderr, rc 0, clean."""
+        pro = basics._prologue(self, "fresh-hello")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-hello-"),
+                      {"Hello.hs": "Main.hs"})
+        elsewhere = demo.fresh_work(self, "fresh-hello-run-")
+        copied = elsewhere / "Main.jar"
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run-1": [str(pro.java), "-jar", str(copied)],
+            "run-2": [str(pro.java), "-jar", str(copied)],
+        }
+        bindings = basics._record_inputs(
+            self, logdir, files=_fixture_files(pro, "Hello.hs"),
+            commands=commands)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"compile rc={cpl.returncode}\nlog: {logdir}")
+        jar = work / "Main.jar"
+        self.assertTrue(jar.is_file(), f"Main.jar missing after rc 0\nlog: {logdir}")
+        basics._place_only_jar(self, pro, jar, copied)
+        _assert_exact_runs(self, pro, elsewhere, copied, HELLO_OUT, "run")
+        basics._assert_file_bindings(self, bindings)
+
+    def test_02_changed_greeting_fixture_rerun_output(self) -> None:
+        """Changed-greeting rebuild: the NEW program is RUN and its
+        changed RUN OUTPUT bytes are asserted (not just artifact bytes)."""
+        pro = basics._prologue(self, "fresh-re")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-re-"),
+                      {"Hello.hs": "Main.hs"})
+        elsewhere1 = demo.fresh_work(self, "fresh-re-run1-")
+        elsewhere2 = demo.fresh_work(self, "fresh-re-run2-")
+        copied1 = elsewhere1 / "Main.jar"
+        copied2 = elsewhere2 / "Main.jar"
+        commands = {
+            "compile-1": [str(pro.cli), "Main.hs"],
+            "run-1": [str(pro.java), "-jar", str(copied1)],
+            "compile-2": [str(pro.cli), "Main.hs"],
+            "run-2": [str(pro.java), "-jar", str(copied2)],
+        }
+        bindings = basics._record_inputs(
+            self, logdir, files=_fixture_files(pro, "Hello.hs", "HelloChanged.hs"),
+            commands=commands)
+        c1 = basics._compile(self, pro, "compile-1", commands["compile-1"], work)
+        demo.retain_build(logdir, "compile-1", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(c1.returncode, 0,
+                         f"compile-1 rc={c1.returncode}\nlog: {logdir}")
+        jar1 = (work / "Main.jar").read_bytes()
+        basics._place_only_jar(self, pro, work / "Main.jar", copied1)
+        run1 = basics._run_jar(self, pro, "run-1", commands["run-1"], elsewhere1)
+        self.assertEqual((run1.returncode, run1.stdout, run1.stderr),
+                         (0, HELLO_OUT, b""), f"run-1\nlog: {logdir}")
+        shutil.copy2(FIXTURES / "HelloChanged.hs", work / "Main.hs")
+        c2 = basics._compile(self, pro, "compile-2", commands["compile-2"], work)
+        demo.retain_build(logdir, "compile-2", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(c2.returncode, 0,
+                         f"compile-2 rc={c2.returncode}\nlog: {logdir}")
+        jar2 = (work / "Main.jar").read_bytes()
+        self.assertNotEqual(jar2, jar1, "rebuild did not replace the artifact")
+        basics._place_only_jar(self, pro, work / "Main.jar", copied2)
+        run2 = basics._run_jar(self, pro, "run-2", commands["run-2"], elsewhere2)
+        self.assertEqual((run2.returncode, run2.stdout, run2.stderr),
+                         (0, CHANGED_OUT, b""), f"run-2\nlog: {logdir}")
+        basics._assert_file_bindings(self, bindings)
+
+    def test_03_renamed_helper_noinline_action(self) -> None:
+        """Staged helper module used through a renamed qualifier; the
+        executed helper action carries NOINLINE. Exact run output."""
+        pro = basics._prologue(self, "fresh-helper")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-helper-"),
+                      {"Salutation.hs": "Salutation.hs",
+                       "MainWithHelper.hs": "Main.hs"})
+        elsewhere = demo.fresh_work(self, "fresh-helper-run-")
+        copied = elsewhere / "Main.jar"
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run-1": [str(pro.java), "-jar", str(copied)],
+            "run-2": [str(pro.java), "-jar", str(copied)],
+        }
+        bindings = basics._record_inputs(
+            self, logdir,
+            files=_fixture_files(pro, "Salutation.hs", "MainWithHelper.hs"),
+            commands=commands)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"compile rc={cpl.returncode}\nlog: {logdir}")
+        basics._place_only_jar(self, pro, work / "Main.jar", copied)
+        _assert_exact_runs(self, pro, elsewhere, copied, HELPER_OUT, "run")
+        basics._assert_file_bindings(self, bindings)
+
+    def test_04_args_fixture_exact(self) -> None:
+        """Staged args fixture run with argv: exact per-arg line output."""
+        pro = basics._prologue(self, "fresh-args")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-args-"),
+                      {"Args.hs": "Main.hs"})
+        elsewhere = demo.fresh_work(self, "fresh-args-run-")
+        copied = elsewhere / "Main.jar"
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run-1": [str(pro.java), "-jar", str(copied),
+                      *ARGS_ARGV],
+            "run-2": [str(pro.java), "-jar", str(copied),
+                      *ARGS_ARGV],
+        }
+        bindings = basics._record_inputs(
+            self, logdir, files=_fixture_files(pro, "Args.hs"),
+            commands=commands)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"compile rc={cpl.returncode}\nlog: {logdir}")
+        basics._place_only_jar(self, pro, work / "Main.jar", copied)
+        _assert_exact_runs(self, pro, elsewhere, copied, ARGS_OUT, "run",
+                           extra_argv=ARGS_ARGV)
+        basics._assert_file_bindings(self, bindings)
+
+    def test_05_exit_code_fixture(self) -> None:
+        """Staged exit fixture: rc 3 with empty stdout and empty stderr,
+        and no owned-TMPDIR/HOME residue after the launch."""
+        pro = basics._prologue(self, "fresh-exit")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-exit-"),
+                      {"ExitCode.hs": "Main.hs"})
+        elsewhere = demo.fresh_work(self, "fresh-exit-run-")
+        copied = elsewhere / "Main.jar"
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run": [str(pro.java), "-jar", str(copied)],
+        }
+        bindings = basics._record_inputs(
+            self, logdir, files=_fixture_files(pro, "ExitCode.hs"),
+            commands=commands)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"compile rc={cpl.returncode}\nlog: {logdir}")
+        basics._place_only_jar(self, pro, work / "Main.jar", copied)
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        home_before = demo.snapshot_tree(pro.home)
+        run = basics._run_jar(self, pro, "run", commands["run"], elsewhere)
+        self.assertEqual(run.returncode, EXIT_RC,
+                         f"run rc={run.returncode}\nlog: {logdir}")
+        self.assertEqual(run.stdout, b"",
+                         f"run stdout={run.stdout!r}\nlog: {logdir}")
+        self.assertEqual(run.stderr, b"",
+                         f"run stderr={run.stderr!r}\nlog: {logdir}")
+        new_tmp = demo.without_jvm_admin(
+            demo.snapshot_tree(pro.tmp) - tmp_before)
+        new_home = sorted(demo.snapshot_tree(pro.home) - home_before)
+        self.assertEqual(new_tmp, [],
+                         f"run left owned-TMPDIR entries: {new_tmp}\n"
+                         f"log: {logdir}")
+        self.assertEqual(new_home, [],
+                         f"run left owned-HOME entries: {new_home}\n"
+                         f"log: {logdir}")
+        self.assertEqual(list(elsewhere.iterdir()), [copied],
+                         f"run changed the copy-only run directory\n"
+                         f"log: {logdir}")
+        basics._assert_file_bindings(self, bindings)
+
+    def test_06_failed_fresh_fixture_leaves_no_jar(self) -> None:
+        """Failed fresh build (syntax shape, with `-o OUT`) leaves no OUT,
+        no OUT.building, no `*.staging-*` dir, no jar/building partials,
+        and no owned-TMPDIR scratch."""
+        pro = basics._prologue(self, "fresh-part")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-part-"),
+                      {"BadSyntax.hs": "Main.hs"})
+        commands = {"compile": [str(pro.cli), "-o", "OUT.jar", "Main.hs"]}
+        bindings = basics._record_inputs(
+            self, logdir, files=_fixture_files(pro, "BadSyntax.hs"),
+            commands=commands)
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
+        self.assertNotEqual(cpl.returncode, 0, "bad source must fail")
+        self.assertFalse((work / "OUT.jar").exists(),
+                         f"failed build left OUT\nlog: {logdir}")
+        self.assertFalse((work / "OUT.jar.building").exists(),
+                         f"failed build left OUT.building\nlog: {logdir}")
+        leftovers = sorted(p for p in demo.snapshot_tree(work)
+                           if p.endswith(".jar") or p.endswith(".building")
+                           or ".staging-" in p
+                           or "scratch" in p.lower() or p.startswith("tmp"))
+        (logdir / "work-listing.txt").write_text(
+            "\n".join(sorted(demo.snapshot_tree(work))) + "\n", encoding="utf-8")
+        self.assertEqual(leftovers, [],
+                         f"failed build left partials: {leftovers}\nlog: {logdir}")
+        tmp_new = demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - tmp_before)
+        self.assertEqual(tmp_new, [],
+                         f"failed build left owned-TMPDIR scratch: "
+                         f"{tmp_new}\nlog: {logdir}")
+        basics._assert_file_bindings(self, bindings)
+
+    def test_07_failed_rebuild_fixture_preserves_artifact(self) -> None:
+        """Failed rebuild (missing-import shape) preserves the previous
+        successful artifact bytes, and the preserved program still runs."""
+        pro = basics._prologue(self, "fresh-neg")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-neg-"),
+                      {"Hello.hs": "Main.hs"})
+        elsewhere = demo.fresh_work(self, "fresh-neg-run-")
+        copied = elsewhere / "Main.jar"
+        commands = {
+            "compile-ok": [str(pro.cli), "Main.hs"],
+            "compile-bad": [str(pro.cli), "Main.hs"],
+            "run-preserved": [str(pro.java), "-jar", str(copied)],
+        }
+        bindings = basics._record_inputs(
+            self, logdir,
+            files=_fixture_files(pro, "Hello.hs", "BadImport.hs"),
+            commands=commands)
+        ok = basics._compile(self, pro, "compile-ok", commands["compile-ok"], work)
+        demo.retain_build(logdir, "compile-ok", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(ok.returncode, 0,
+                         f"compile-ok rc={ok.returncode}\nlog: {logdir}")
+        good = (work / "Main.jar").read_bytes()
+        basics._place_only_jar(self, pro, work / "Main.jar", copied)
+        shutil.copy2(FIXTURES / "BadImport.hs", work / "Main.hs")
+        bad = basics._compile(self, pro, "compile-bad", commands["compile-bad"],
+                              work)
+        demo.retain_build(logdir, "compile-bad", work / "Main.hs",
+                          work / "Main.jar")
+        self.assertNotEqual(bad.returncode, 0, "bad source must fail")
+        self.assertEqual((work / "Main.jar").read_bytes(), good,
+                         "failed rebuild clobbered the previous artifact\n"
+                         f"log: {logdir}")
+        run = basics._run_jar(self, pro, "run-preserved",
+                              commands["run-preserved"], elsewhere)
+        self.assertEqual((run.returncode, run.stdout, run.stderr),
+                         (0, HELLO_OUT, b""), f"log: {logdir}")
+        basics._assert_file_bindings(self, bindings)
+
+
+if __name__ == "__main__":
+    unittest.main()
