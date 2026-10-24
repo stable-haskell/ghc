@@ -37,6 +37,13 @@
 --   @Addr.staticBytes@;
 -- * the six data bindings keep their identities and document order;
 -- * the compiler entry is @Main.main@ with formal-1/empty representations.
+--
+-- 'assembleCollection' joins the same carriers beyond the Hello
+-- shape: any entry-method count, any bank geometry the collection
+-- profiles admit, general imports/statics/data tables, and any placed
+-- entry label. The geometry travels from the validated request through
+-- the shared 'CollectionGeometry' interface and must equal the
+-- request's own derivation; the exact-Hello path above is untouched.
 module ModuleScaffold
   ( ModuleAssembly (..)
   , StaticFacts (..)
@@ -59,15 +66,19 @@ module ModuleScaffold
   , staticFacts
   , checkPos
   , assembleModule
+  , CollectionAssembly (..)
+  , assembleCollection
   ) where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.List (nub)
 import qualified LinkMetadata as LM
+import FinishedBodyAdapter (adaptPureBody)
 import FinishedMethod
   ( FinishedMethod
   , FinishedOp (FLabel)
   , InfoKind (..)
+  , MethodInfo
   , fmBinding
   , fmCode
   , fmDescriptor
@@ -88,6 +99,30 @@ import FinishedMethod
   , validateFinishedMethod
   )
 import Jstg.Ast (AstDoc)
+import ModuleCollection
+  ( CollectionGeometry
+  , CollectionMethod
+  , bgCaptureFullWidth
+  , bgFormalArity
+  , bgIncomingR
+  , bgIncomingW
+  , bgSavedR
+  , bgSavedW
+  , cgData
+  , cgEntryLabel
+  , cgImports
+  , cgMethods
+  , cgOwner
+  , cgStatics
+  , cmBinding
+  , cmGeometry
+  , cmKind
+  , cmLabel
+  , collectEntryMethods
+  , collectionGeometry
+  )
+import ModuleRequest (ModuleRequest, mrDocHash, mrSrcHash)
+import PlanModel (Plan, mOwner, pDocHash, pMethod, pSrcHash, planDescriptor)
 import ModuleTailLower
   ( TailTables (..)
   , lowerHelloTailCalls
@@ -352,3 +387,178 @@ checkHex ctx text =
   where
     isLowerHexChar c =
       (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | One joined generic collection: the module owner, the carried hash
+-- provenance, the shared geometry the join agreed against the
+-- validated request, the entry methods in module-global order, and the
+-- single joined CAF registration (registry binding, statics slot and
+-- info slot). The canonical CAF key itself renders Java-side from the
+-- binding; Haskell records the placement the Loader cells.
+data CollectionAssembly = CollectionAssembly
+  { cAsmOwner :: String
+  , cAsmDocHash :: String
+  , cAsmSrcHash :: String
+  , cAsmGeometry :: CollectionGeometry
+  , cAsmMethods :: [FinishedMethod]
+  , cAsmCafBinding :: LM.Identity
+  , cAsmCafStatics :: Int
+  , cAsmCafInfo :: Int
+  } deriving (Eq, Show)
+
+-- | Join one generic collection beyond the Hello shape: the shared
+-- geometry, the validated request it was derived from, and one
+-- supplied entry method per placement in module-global order. The
+-- geometry must equal the request's own derivation, so a caller
+-- geometry can never smuggle a foreign layout in; the bound backend
+-- entry plans re-adapt through the pure body adapter (tail-transfer
+-- and frame bodies refuse there with their owning seam named) and the
+-- supplied methods must equal that re-adaptation, so a method adapted
+-- under one layout can never join an assembly bound to another. Then
+-- every structural gate reuses 'validateFinishedMethod' with the
+-- methods as their own module context. Anything else -- a count, name,
+-- owner, binding, table, entry or CAF disagreement, a per-method
+-- geometry disagreement, or a re-adaptation mismatch -- refuses with
+-- 'Left' and yields no assembly. The exact-Hello path above is
+-- untouched; this profile only opens the method count, the info
+-- geometry and the table layout.
+assembleCollection
+  :: CollectionGeometry
+  -> ModuleRequest
+  -> [FinishedMethod]
+  -> Either String CollectionAssembly
+assembleCollection geo req methods = do
+  derived <- collectionGeometry req
+  unless (derived == geo)
+    (Left "collection geometry disagrees with the validated request")
+  let docHash = mrDocHash req
+      srcHash = mrSrcHash req
+  checkHex "doc_sha256" docHash
+  checkHex "source_sha256" srcHash
+  checkHashAgreement docHash srcHash methods
+  placed <- collectEntryMethods req
+  mapM_ (checkPlacedPlan docHash srcHash (cgOwner geo)) placed
+  fresh <- mapM adaptPlaced placed
+  let placements = cgMethods geo
+  unless (length methods == length placements)
+    (Left "collection expects one entry method per placed binding")
+  unless (map fmName methods == ["b" ++ show (cmLabel cm) | cm <- placements])
+    (Left "collection methods are not the placed entry labels in module-global order")
+  mapM_ (checkCollectionOwner (cgOwner geo)) methods
+  unless (map fmBinding methods == map cmBinding placements)
+    (Left "collection bindings disagree with the placed methods")
+  checkDuplicateDecls methods
+  checkCollectionTables geo
+  checkCollectionEntry geo
+  (cafBinding, cafStatics, cafInfo) <- joinCollectionCaf geo methods
+  mapM_ (checkPlacedMethod (cgStatics geo)) (zip placements methods)
+  let provided = map cmBinding placements
+      labelMap = zip provided (map cmLabel placements)
+  mapM_ (validateFinishedMethod provided labelMap methods) methods
+  unless (fresh == methods)
+    (Left "collection methods are not the adaptation of the bound entry plans")
+  pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods cafBinding cafStatics cafInfo)
+
+-- | Every joined method lives under the collection owner.
+checkCollectionOwner :: String -> FinishedMethod -> Either String ()
+checkCollectionOwner owner m =
+  unless (fmOwner m == owner)
+    (Left ("foreign method owner: " ++ fmOwner m))
+
+-- | Every bound entry plan agrees with the request it rides: its own
+-- method ref names the collection owner, and its hashes bind the bound
+-- document. The producer already pins this at admission; the join
+-- re-pins it so a hand-built request cannot smuggle a foreign plan in.
+checkPlacedPlan :: String -> String -> String -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ()
+checkPlacedPlan docHash srcHash owner (_, _, plan, _) = do
+  unless (mOwner (pMethod plan) == owner)
+    (Left ("collection entry plan owner disagrees with the module owner: " ++ mOwner (pMethod plan)))
+  unless (pDocHash plan == docHash && pSrcHash plan == srcHash)
+    (Left "collection entry plan hashes differ from the request")
+
+-- | Re-adapt one bound entry plan through the pure body adapter. A
+-- plan carrying resolved tail transfers or reserve/resume frames
+-- refuses here with its owning seam named; no allocation or frame
+-- protocol is introduced.
+adaptPlaced :: (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String FinishedMethod
+adaptPlaced (ident, label, plan, infos) = adaptPureBody ident label infos plan
+
+-- | Table placement for the generic join: every table carries distinct
+-- full identities, and the erased @void#@ value is admitted in neither
+-- the imports nor the statics table. No table contents are pinned:
+-- the geometry derives them from the validated request.
+checkCollectionTables :: CollectionGeometry -> Either String ()
+checkCollectionTables geo = do
+  mapM_ distinctTable [("imports", cgImports geo), ("statics", cgStatics geo), ("data bindings", cgData geo)]
+  unless (voidIdentity `notElem` cgImports geo)
+    (Left "collection imports table carries the erased void#")
+  unless (voidIdentity `notElem` cgStatics geo)
+    (Left "collection statics table carries the erased void#")
+  where
+    distinctTable (what, ids) =
+      unless (nub ids == ids)
+        (Left ("collection " ++ what ++ " table is not distinct full identities"))
+
+-- | Entry placement: the recorded entry label resolves to exactly one
+-- placed method label. The @run@ dispatcher switches on this label;
+-- an unplaced entry would dispatch into a fault, so it refuses here.
+checkCollectionEntry :: CollectionGeometry -> Either String ()
+checkCollectionEntry geo =
+  unless (cgEntryLabel geo `elem` map cmLabel (cgMethods geo))
+    (Left "collection entry label is not a placed method label")
+
+-- | The single CAF join, mirroring the Hello join and the Loader
+-- contract: exactly one method binding lives in the statics table, and
+-- it declares a THUNK info. The statics slot is the identity position
+-- and the info slot is the method's recorded global index.
+joinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String (LM.Identity, Int, Int)
+joinCollectionCaf geo methods = do
+  let owners = [m | m <- methods, fmBinding m `elem` cgStatics geo]
+  case owners of
+    [caf] -> do
+      info <- case fmInfos caf of
+        [single] -> Right single
+        _ -> Left "collection CAF method does not declare exactly one info"
+      unless (miKind info == Thunk)
+        (Left "collection CAF method does not declare a THUNK info (declared-THUNK requirement)")
+      slot <- case [n | (n, ident) <- zip [0 :: Int ..] (cgStatics geo), ident == fmBinding caf] of
+        [found] -> Right found
+        _ -> Left "collection CAF binding is not exactly one statics position"
+      pure (fmBinding caf, slot, miIndex info)
+    _ -> Left "collection CAF join is not exactly one static-bound method"
+
+-- | One placed method agrees with its geometry: exactly one info whose
+-- index is the module-global label, whose kind, formal arity and
+-- incoming counts replay the placement, and whose saved counts and
+-- capture replay the seam pins. A frame resume refuses with its
+-- owning seam named; a THUNK off the static cell, or a non-THUNK on
+-- it, refuses at the cell join.
+checkPlacedMethod :: [LM.Identity] -> (CollectionMethod, FinishedMethod) -> Either String ()
+checkPlacedMethod statics (cm, m) =
+  checkCollectionMethod cm (cmBinding cm `elem` statics) m
+
+-- | Per-method collection agreement against one placement.
+checkCollectionMethod :: CollectionMethod -> Bool -> FinishedMethod -> Either String ()
+checkCollectionMethod cm isCaf m = do
+  let ctx = "collection." ++ fmName m
+      geo = cmGeometry cm
+  unless (fmDescriptor m == planDescriptor)
+    (Left ("method descriptor disagrees at " ++ ctx))
+  info <- case fmInfos m of
+    [single] -> Right single
+    _ -> Left ("method does not declare exactly one info at " ++ ctx)
+  when (miKind info == ReturnPoint)
+    (Left ("info kind is a frame resume at " ++ ctx ++ ": v1.11 reserve/resume frames join on a later seam"))
+  unless (miIndex info == fromInteger (cmLabel cm))
+    (Left ("info index disagrees at " ++ ctx))
+  unless (miKind info == cmKind cm)
+    (Left ("info kind disagrees at " ++ ctx))
+  unless (miFormalArity info == bgFormalArity geo)
+    (Left ("info arity disagrees at " ++ ctx))
+  unless (miIncomingW info == bgIncomingW geo && miIncomingR info == bgIncomingR geo)
+    (Left ("info incoming counts disagree at " ++ ctx))
+  unless (miSavedW info == bgSavedW geo && miSavedR info == bgSavedR geo)
+    (Left ("info saved counts disagree at " ++ ctx ++ ": explicit stacks join on the v1.11 frame seam"))
+  unless (miCaptureFullWidth info == bgCaptureFullWidth geo)
+    (Left ("info capture disagrees at " ++ ctx))
+  unless ((miKind info == Thunk) == isCaf)
+    (Left ("thunk placement disagrees with the static cell join at " ++ ctx))

@@ -340,6 +340,180 @@ public final class ModuleCodeWriter {
   }
 
   /**
+   * Builds the module {@code ClassFile} bytes for a generic collection:
+   * any entry-method count, any bank geometry the recorded infos
+   * declare, general imports/statics/data tables, and any placed entry
+   * label. The exact-Hello {@link #build} path is untouched; this
+   * profile only opens the method count, the info geometry and the
+   * table layout, sharing every emission helper below.
+   *
+   * @param spec the explicit module record; every label, index, owner,
+   *     and descriptor travels from it
+   * @return the class bytes, parseable by {@code ClassFile.of().parse}
+   */
+  public static byte[] buildCollection(ModuleSpec spec) {
+    if (spec == null) {
+      throw new FinishedModuleReplay.FinishedRefused("module needs a spec");
+    }
+    Parts parts = joinCollection(spec);
+    try {
+      return ClassFile.of().build(parts.thisClass(), clb -> buildClass(clb, parts));
+    } catch (FinishedModuleReplay.FinishedRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "module emission failed: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Joins the spec into validated emission inputs for a generic
+   * collection, mirroring the Haskell
+   * {@code ModuleScaffold.assembleCollection} gates: owner agreement,
+   * one info per method with the method name agreeing with its own
+   * info index (module-global placement, self-describing), ordered
+   * full-binding agreement with distinct identities and indices, entry
+   * resolution to a declared index, hash agreement, distinct tables
+   * with {@code void#} refused from imports and statics, the single
+   * CAF join (declared-THUNK), the operand-bounds gate, per-method
+   * verification with the joined methods as their own module context,
+   * and per-method collection agreement. A frame resume refuses with
+   * its owning seam named; saved counts and captures ride the recorded
+   * infos untouched, owned by the reserve/resume frame seam.
+   */
+  private static Parts joinCollection(ModuleSpec spec) {
+    if (spec.ownerBinaryName().isBlank()
+        || spec.ownerBinaryName().contains("/")
+        || spec.ownerBinaryName().contains(";")
+        || spec.ownerBinaryName().contains("[")) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "module owner is not a binary name: " + spec.ownerBinaryName());
+    }
+    // Inverse of Codegen.classNameOf (line 478-480): "hs.main.Main" to
+    // the internal "hs/main/Main".
+    String internalOwner = spec.ownerBinaryName().replace('.', '/');
+    List<FinishedModuleReplay.FinishedMethod> methods = spec.methods();
+    if (methods.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection needs at least one entry method");
+    }
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      if (!internalOwner.equals(m.owner())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "foreign method owner: " + m.owner() + "." + m.name());
+      }
+      if (m.infos().size() != 1) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "collection method does not declare exactly one info at module." + m.name());
+      }
+    }
+    if (spec.methodBindings().size() != methods.size()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection needs one method binding per entry method, got "
+              + spec.methodBindings().size() + " bindings for " + methods.size() + " methods");
+    }
+    for (int n = 0; n < methods.size(); n++) {
+      FinishedModuleReplay.FinishedMethod m = methods.get(n);
+      if (!m.name().equals("b" + m.infos().get(0).index())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "collection method name disagrees with its info index at position " + n);
+      }
+      if (!m.binding().equals(spec.methodBindings().get(n))) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "collection method binding disagrees at position " + n);
+      }
+    }
+    Set<FinishedModuleReplay.Binding> distinct = new LinkedHashSet<>(spec.methodBindings());
+    if (distinct.size() != spec.methodBindings().size()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection method bindings are not distinct full identities");
+    }
+    Set<Integer> indices = new LinkedHashSet<>();
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      indices.add(m.infos().get(0).index());
+    }
+    if (indices.size() != methods.size()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection info indices are not distinct");
+    }
+    if (!indices.contains(spec.entryLabel())) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "unknown entry label: " + spec.entryLabel());
+    }
+    String docHash = methods.get(0).docHash();
+    String srcHash = methods.get(0).srcHash();
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      if (!docHash.equals(m.docHash()) || !srcHash.equals(m.srcHash())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "module method provenance disagrees at " + m.owner() + "." + m.name());
+      }
+    }
+    if (new LinkedHashSet<>(spec.imports()).size() != spec.imports().size()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection imports table is not distinct full identities");
+    }
+    if (spec.imports().contains(VOID_ERASED)) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection imports table carries the erased void#");
+    }
+    if (new LinkedHashSet<>(spec.statics()).size() != spec.statics().size()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection statics table is not distinct full identities");
+    }
+    if (spec.statics().contains(VOID_ERASED)) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection statics table carries the erased void#");
+    }
+    if (new LinkedHashSet<>(spec.dataBindings()).size() != spec.dataBindings().size()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection data bindings are not distinct full identities");
+    }
+    CafSlot caf = joinCaf(spec, methods);
+    checkOperandBounds(spec, methods);
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      FinishedModuleReplay.verify(m, methods);
+    }
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      checkCollectionAgreement(m, spec.statics().contains(m.binding()));
+    }
+    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf);
+  }
+
+  /**
+   * Per-method collection agreement, mirroring the Haskell
+   * {@code ModuleScaffold.checkCollectionMethod}: the single info is
+   * no frame resume (those join with the v1.11 reserve/resume frame
+   * seam), a THUNK sits exactly on the static cell join, and every
+   * lane count is a carried value, never negative. Saved counts and
+   * captures are replayed verbatim from the record; the Haskell join
+   * binds them to the seam-pinned bank geometry.
+   */
+  private static void checkCollectionAgreement(
+      FinishedModuleReplay.FinishedMethod method, boolean isCafStatic) {
+    String ctx = "collection." + method.name();
+    FinishedModuleReplay.MethodInfo info = method.infos().get(0);
+    if (info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "info kind is a frame resume at " + ctx
+              + ": v1.11 reserve/resume frames join on a later seam");
+    }
+    boolean isThunk = info.kind().equals(FinishedModuleReplay.InfoKind.THUNK);
+    if (isThunk != isCafStatic) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "thunk placement disagrees with the static cell join at " + ctx);
+    }
+    if (info.index() < 0
+        || info.formalArity() < 0
+        || info.incomingW() < 0
+        || info.incomingR() < 0
+        || info.savedW() < 0
+        || info.savedR() < 0) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "info counts disagree at " + ctx);
+    }
+  }
+
+  /**
    * Per-position info agreement, mirroring
    * {@code ModuleScaffold.checkMethod}: exactly one owned info whose
    * index is the position, {@code b0} the THUNK of formal 0 and the rest
@@ -581,8 +755,8 @@ public final class ModuleCodeWriter {
     clb.withField("cons", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
     // One private method per finished method (Codegen line 726): the
     // descriptor travels verbatim from the recorded method, and the body
-    // replays through FinishedModuleReplay with the five as module
-    // context.
+    // replays through FinishedModuleReplay with the joined methods as
+    // their own module context.
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       MethodTypeDesc mt = MethodTypeDesc.ofDescriptor(m.descriptor());
       clb.withMethodBody(m.name(), mt, ClassFile.ACC_PRIVATE,
@@ -620,7 +794,17 @@ public final class ModuleCodeWriter {
       cb.aload(3); // Line 772.
       cb.putfield(thisClass, "cons", CD_INFO_ARR); // Line 773.
       cb.aload(0); // Line 774.
-      cb.ldc(parts.methods().size()); // Line 775.
+      // One array slot per declared info index: the exact-Hello join
+      // pins indices 0..4 so this equals the method count there, while
+      // a generic collection sizes to its highest placed index.
+      int infoSlots = 0;
+      for (FinishedModuleReplay.FinishedMethod m : parts.methods()) {
+        int want = m.infos().get(0).index() + 1;
+        if (want > infoSlots) {
+          infoSlots = want;
+        }
+      }
+      cb.ldc(infoSlots); // Line 775.
       cb.anewarray(CD_INFO); // Line 776.
       for (FinishedModuleReplay.FinishedMethod m : parts.methods()) {
         cb.dup(); // Line 778.
@@ -695,7 +879,10 @@ public final class ModuleCodeWriter {
    * arm per recorded info label invokes the matching private method
    * (Codegen {@code runSingle} lines 984-997 shape); the bad-label tail
    * mirrors lines 998-1002 exactly. Case values and targets both travel
-   * from the recorded methods.
+   * from the recorded methods. The switch spans the lowest to the
+   * highest placed index: the exact-Hello join pins 0..4 so this equals
+   * the method count there, while a generic collection with a placement
+   * gap faults the unplaced label through the bad-label tail.
    */
   private static void emitRun(ClassBuilder clb, Parts parts) {
     ClassDesc thisClass = parts.thisClass();
@@ -703,14 +890,22 @@ public final class ModuleCodeWriter {
       Label bad = cb.newLabel();
       List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
       List<Label> targets = new ArrayList<>();
-      for (FinishedModuleReplay.FinishedMethod m : parts.methods()) {
+      int low = Integer.MAX_VALUE;
+      int high = Integer.MIN_VALUE;
+      for (FinishedModuleReplay.FinishedMethod replayed : parts.methods()) {
         Label arm = cb.newLabel();
         targets.add(arm);
-        cases.add(java.lang.classfile.instruction.SwitchCase.of(
-            m.infos().get(0).index(), arm));
+        int index = replayed.infos().get(0).index();
+        if (index < low) {
+          low = index;
+        }
+        if (index > high) {
+          high = index;
+        }
+        cases.add(java.lang.classfile.instruction.SwitchCase.of(index, arm));
       }
       cb.iload(1); // Line 984.
-      cb.tableswitch(0, parts.methods().size() - 1, bad, cases); // Line 989.
+      cb.tableswitch(low, high, bad, cases); // Line 989.
       for (int i = 0; i < parts.methods().size(); i++) {
         FinishedModuleReplay.FinishedMethod m = parts.methods().get(i);
         cb.labelBinding(targets.get(i)); // Line 992.

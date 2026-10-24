@@ -12,8 +12,12 @@
 --   resolves against the document's bindings, declared constructors,
 --   declared externals or the accompanying import rows;
 -- * block plans arrive from the code-emitter backend keyed by
---   (binding, block label); a missing block plan refuses loudly
---   instead of falling back to Java STG lowering.
+--   (binding, local block label); a missing block plan refuses loudly
+--   instead of falling back to Java STG lowering. Local labels are
+--   lookup keys only: every looked-up plan must name its
+--   module-global placement (generated-class owner plus the
+--   document-order @"b"@-global label carried on the binding row), so
+--   a plan naming a local label refuses at the lookup gate;
 --
 -- Scope is exactly the observed capture shapes (@Main.jstg.json@,
 -- pinned GHC 9.14 -O0 -no-link, JSTG 2.2-draft): string items,
@@ -80,8 +84,14 @@ import ModuleBody
   , UpdateKind (Reentrant, Updatable)
   , validateBodyContract
   )
+import ModuleCollection
+  ( abIdentity
+  , admitTopIdentity
+  , entitySpelling
+  , nativeUniqueAdmitted
+  )
 import ModuleRequest
-import PlanModel (Plan)
+import PlanModel (Plan, mName, mOwner, pDocHash, pMethod, pSrcHash)
 
 -- | Per-block method plans supplied by the code-emitter backend,
 -- keyed by (binding identity, producer-assigned block label).
@@ -101,20 +111,24 @@ produceModule :: AstDoc -> String -> String -> BlockPlans -> Either String Produ
 produceModule doc docHash srcHash plans = do
   checkHex64 "doc_sha256" docHash
   checkHex64 "source_sha256" srcHash
+  admitted <- nativeUniqueAdmitted doc
   tops <- topBindings doc
+  unless (map abIdentity admitted == [ident | (ident, _, _) <- tops])
+    (Left "admission inventory disagrees with the top-level inventory")
   let inventory = [ident | (ident, _, _) <- tops]
-      classified = labelPlanned tops
-      plannedPairs = [(ident, item) | (ident, _, item, _, Just _) <- classified]
+      globalOwner = "hs/" ++ astUnit doc ++ "/" ++ astModule doc
+      plannedPairs = [(ident, item) | (ident, _, (item, _)) <- tops, isPlannedItem item]
   ctors <- assembleConstructors doc
   entry <- programEntry tops
-  sib <- sibTable classified
+  sib <- sibTable tops
   val <- valTable tops
   extDecl <- extTable doc
   skels <- mapM (skeletonOf sib val (extReps extDecl)) plannedPairs
   imports <- assembleImports extDecl skels
-  (statics, staticDefs) <- assembleStatics classified imports ctors
-  lits <- assembleLiterals classified
-  assembled <- mapM (assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels) classified
+  (statics, staticDefs) <- assembleStatics tops imports ctors
+  lits <- assembleLiterals tops
+  let globals = assignGlobalLabels skels
+  assembled <- mapM (assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner) tops
   let request = ModuleRequest
         { mrUnit = astUnit doc
         , mrModule = astModule doc
@@ -143,16 +157,30 @@ produceModule doc docHash srcHash plans = do
 extReps :: [(LM.Identity, Integer, [String])] -> [(String, [String])]
 extReps exts = [(LM.identityKey ident, reps) | (ident, _, reps) <- exts]
 
--- | Pair each planned top-level item with its method label,
--- assigned sequentially in document order starting at zero.
-labelPlanned :: [(LM.Identity, [String], (TopItem, Bool))] -> [(LM.Identity, [String], TopItem, Bool, Maybe Integer)]
-labelPlanned tops = go 0 tops
+-- | Whether a top-level item takes an executable method plan:
+-- reentrant closures with formals and updatable nullary CAFs. Strings
+-- and constructor statics carry no code and never take a plan.
+isPlannedItem :: TopItem -> Bool
+isPlannedItem (TopClosure (FunClass _ _ _ _) _) = True
+isPlannedItem (TopClosure (CafClass _ _) _) = True
+isPlannedItem _ = False
+
+-- | Assign module-global block labels across the planned skeletons in
+-- document order: every block (entry first, then resume blocks) takes
+-- the next global label, and each binding maps to its entry label plus
+-- its per-block globals. Backend 'BlockPlans' keys stay per-binding
+-- local labels, but every looked-up plan must name its module-global
+-- label -- a local @bN@ label is never module-global placement, so a
+-- plan naming one refuses at the lookup gate below instead of joining
+-- under a colliding name.
+assignGlobalLabels :: [(LM.Identity, [SkBlock])] -> [(String, (Integer, [Integer]))]
+assignGlobalLabels skels = go 0 skels
   where
     go _ [] = []
-    go next ((ident, reps, (item, exported)) : rest) = case item of
-      TopClosure (FunClass _ _ _ _) _ -> (ident, reps, item, exported, Just next) : go (next + 1) rest
-      TopClosure (CafClass _ _) _ -> (ident, reps, item, exported, Just next) : go (next + 1) rest
-      _ -> (ident, reps, item, exported, Nothing) : go next rest
+    go next ((ident, blocks) : rest) =
+      let count = toInteger (length blocks)
+          labels = [next .. next + count - 1]
+      in (LM.identityKey ident, (next, labels)) : go (next + count) rest
 
 -- | Declared VALUE representations per top-level identity key: a
 -- lifted closure is a lifted value even when it returns @Int#@, and an
@@ -316,10 +344,10 @@ assembleConstructors doc = do
 -- plus whether the binding is callable: functions and CAFs declare
 -- their type reps; address bindings denote addresses; static
 -- constructor cells denote lifted references.
-sibTable :: [(LM.Identity, [String], TopItem, Bool, Maybe Integer)] -> Either String [(String, ([String], Bool))]
-sibTable classified = mapM repOf classified
+sibTable :: [(LM.Identity, [String], (TopItem, Bool))] -> Either String [(String, ([String], Bool))]
+sibTable tops = mapM repOf tops
   where
-    repOf (ident, _, item, _, _) = case item of
+    repOf (ident, _, (item, _)) = case item of
       TopString _ -> Right (LM.identityKey ident, (["addr"], False))
       TopStatic _ _ -> Right (LM.identityKey ident, (["lifted"], False))
       TopClosure (FunClass _ _ _ resultReps) _ -> Right (LM.identityKey ident, (resultReps, True))
@@ -644,23 +672,22 @@ assembleImports extDecl skels = mapM importRow extDecl
 -- The constructor must be declared; every argument resolves against
 -- the address, constructor, binding or import pools.
 assembleStatics
-  :: [(LM.Identity, [String], TopItem, Bool, Maybe Integer)]
+  :: [(LM.Identity, [String], (TopItem, Bool))]
   -> [LM.Import]
   -> [LM.Constructor]
   -> Either String ([LM.StaticEntry], [LM.StaticDef])
-assembleStatics classified imports ctors = do
+assembleStatics tops imports ctors = do
   rows <- mapM staticRow statics
   pure (map fst rows, map snd rows)
   where
     statics =
       [ (ident, con, args)
-      | (ident, _, TopStatic con args, _, _) <- classified
+      | (ident, _, (TopStatic con args, _)) <- tops
       ]
-    addrIds = [ident | (ident, (TopString _, _)) <- topsOf classified]
+    addrIds = [ident | (ident, (TopString _, _)) <- tops]
     ctorIds = map LM.ctorId ctors
-    bindingIds = [ident | (ident, _, _, _, _) <- classified]
+    bindingIds = [ident | (ident, _, _) <- tops]
     importIds = map LM.importId imports
-    topsOf cs = [(ident, (item, exported)) | (ident, _, item, exported, _) <- cs]
     staticRow (ident, con, args) = do
       conIdent <- conIdentOf con
       unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
@@ -672,10 +699,10 @@ assembleStatics classified imports ctors = do
 -- label literals intern: every other literal kind in a static
 -- payload already refused in 'staticArgOf'.
 assembleLiterals
-  :: [(LM.Identity, [String], TopItem, Bool, Maybe Integer)]
+  :: [(LM.Identity, [String], (TopItem, Bool))]
   -> Either String [LiteralEntry]
-assembleLiterals classified =
-  pure (nub [LiteralEntry name "label" name | (_, _, TopStatic _ args, _, _) <- classified, AstLitArg (LabelLiteral name _) <- args])
+assembleLiterals tops =
+  pure (nub [LiteralEntry name "label" name | (_, _, (TopStatic _ args, _)) <- tops, AstLitArg (LabelLiteral name _) <- args])
 
 -- | The compiler-recorded whole-program entry: the single binding in
 -- the @:Main@ module named @main@. Libraries omit it; ambiguity
@@ -735,26 +762,13 @@ topBindings doc = mapM item (astItems doc)
 
 -- | Full identity for a top-level binder. Local binders (formals,
 -- scrutinee and pattern variables) carry no unit or module and can
--- never appear here.
+-- never appear here. The gate is the shared collection admission
+-- ('admitTopIdentity'), so the producer inventory and the collection
+-- inventory cannot drift.
 topIdent :: String -> AstBinder -> Either String LM.Identity
 topIdent ctx binder = do
-  let ident = binderIdent binder
-  unit <- requireTop (ctx ++ ".unit") (identUnit ident)
-  modul <- requireTop (ctx ++ ".module") (identModule ident)
-  unless (not (null (identName ident))) (Left (ctx ++ ": empty name"))
-  unless (not (null (identNamespace ident))) (Left (ctx ++ ": empty namespace"))
-  pure (LM.Identity (entitySpelling (identEntity ident)) unit modul
-    (identName ident) (identNamespace ident)
-    (fmap fromInteger (identOrdinal ident)) (identParent ident))
-  where
-    requireTop _ (Just text)
-      | not (null text) = Right text
-    requireTop field _ = Left ("top-level binder lacks " ++ field)
-
-entitySpelling :: Entity -> String
-entitySpelling BindingEntity = "binding"
-entitySpelling ConstructorEntity = "constructor"
-entitySpelling TyconEntity = "tycon"
+  (ident, _) <- admitTopIdentity ctx binder
+  pure ident
 
 -- | Exportedness is compiler-recorded: an absent flag refuses rather
 -- than guessing root membership.
@@ -794,9 +808,13 @@ classifyRhs ident rhs = case rhs of
 
 -- | Assemble one classified top-level item into its request binding
 -- plus, for planned closures, its body contract. Block plans come
--- from the emitter backend keyed by (binding, block label); a
+-- from the emitter backend keyed by (binding, local block label); a
 -- missing block plan refuses and names the gap instead of falling
--- back to Java STG lowering.
+-- back to Java STG lowering. Every looked-up plan must name the
+-- binding's module-global placement (generated-class owner plus the
+-- @"b"@-global label): local block labels are lookup keys only, never
+-- placement, so a plan carrying a local name refuses here instead of
+-- joining under a colliding method name.
 assemblePlanned
   :: String
   -> String
@@ -807,9 +825,11 @@ assemblePlanned
   -> [(String, ([String], Bool))]
   -> [(LM.Identity, Integer, [String])]
   -> [(LM.Identity, [SkBlock])]
-  -> (LM.Identity, [String], TopItem, Bool, Maybe Integer)
+  -> [(String, (Integer, [Integer]))]
+  -> String
+  -> (LM.Identity, [String], (TopItem, Bool))
   -> Either String (LM.Identity, ModuleBinding, Maybe BodyContract)
-assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels (ident, _, item, _, mlabel) = case item of
+assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner (ident, _, (item, _)) = case item of
   TopString bytes -> do
     -- Empty is even-length and valid: the empty string is a real item.
     unless (even (length bytes))
@@ -826,9 +846,9 @@ assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels 
     let binding = ModuleBinding ident LM.KindStatic Nothing Nothing Nothing
           Nothing Nothing Nothing refs Nothing Nothing
     pure (ident, binding, Nothing)
-  TopClosure cls rhs -> case mlabel of
-    Nothing -> Left ("internal: planned binding without a label: " ++ LM.identityKey ident)
-    Just label -> assembleClosure label cls rhs
+  TopClosure cls rhs -> case lookup (LM.identityKey ident) globals of
+    Nothing -> Left ("internal: planned binding without a module-global placement: " ++ LM.identityKey ident)
+    Just (entryGlobal, blockGlobals) -> assembleClosure entryGlobal blockGlobals cls rhs
   where
     addrIds = [i | i <- inventory, isStringBinding i]
     isStringBinding i = case lookup (LM.identityKey i) sib of
@@ -847,20 +867,20 @@ assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels 
     requireTop ref =
       unless (not (null (LM.identUnit ref)) && not (null (LM.identModule ref)))
         (Left ("reference without enclosing module: " ++ LM.prettyIdentity ref))
-    assembleClosure label cls rhs = do
+    assembleClosure entryGlobal blockGlobals cls rhs = do
       (update, ccs, formals, argSpells, resultReps) <- closureShape cls
       blocks <- lookupSkeleton ident skels
-      resolved <- mapM resolveBlock (zip ["b" ++ show n | n <- [0 :: Int ..]] blocks)
-      entryPlan <- lookupPlan ident "b0"
+      resolved <- mapM resolveBlock (zip3 ["b" ++ show n | n <- [0 :: Int ..]] blockGlobals blocks)
+      entryPlan <- lookupPlan ident "b0" entryGlobal
       captures <- closureCaptures formals rhs
       refs <- bindingRefs captures resolved
       let binding = ModuleBinding ident (if isFun cls then LM.KindFunction else LM.KindCaf)
-            (Just label)
+            (Just entryGlobal)
             (if isFun cls then Just (toInteger (length formals)) else Nothing)
             (if isFun cls then Just argSpells else Nothing)
             (if isFun cls then Just resultReps else Nothing)
             Nothing Nothing refs entryPlan
-            (Just (BodyInfo ("b" ++ show label ++ ".info")
+            (Just (BodyInfo ("b" ++ show entryGlobal ++ ".info")
               (if isFun cls then argSpells else [])
               captures
               (if length resolved > 1 then Just ident else Nothing)))
@@ -873,11 +893,11 @@ assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels 
     lookupSkeleton i table = case lookup i table of
       Just found -> Right found
       Nothing -> Left ("internal: skeleton missing for planned binding: " ++ LM.identityKey i)
-    resolveBlock (blockLabel, SkBlock role calls cons alts) = do
+    resolveBlock (blockLabel, globalLabel, SkBlock role calls cons alts) = do
       callSites <- mapM (resolveCall sib extDecl imports) calls
       conUses <- mapM conUseOf cons
       mapM_ altConOf alts
-      plan <- lookupPlan ident blockLabel
+      plan <- lookupPlan ident blockLabel globalLabel
       pure (blockLabel, role, callSites, conUses, alts, plan)
     conUseOf con = do
       conIdent <- conIdentOf con
@@ -888,9 +908,16 @@ assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels 
       conIdent <- conIdentOf con
       unless (LM.identityKey conIdent `elem` map (LM.identityKey . LM.ctorId) ctors)
         (Left ("alternative matches an undeclared constructor: " ++ LM.identityKey conIdent))
-    lookupPlan i blockLabel = case lookup (i, blockLabel) plans of
-      Just plan -> Right (Just plan)
-      Nothing -> Left ("missing block plan from the emitter backend: " ++ LM.identityKey i ++ " " ++ blockLabel)
+    lookupPlan binding blockLabel globalLabel = case lookup (binding, blockLabel) plans of
+      Nothing -> Left ("missing block plan from the emitter backend: " ++ LM.identityKey binding ++ " " ++ blockLabel)
+      Just plan -> do
+        unless (mOwner (pMethod plan) == globalOwner)
+          (Left ("block plan owner disagrees with module-global placement: " ++ LM.identityKey binding ++ " " ++ blockLabel))
+        unless (mName (pMethod plan) == "b" ++ show globalLabel)
+          (Left ("block plan name disagrees with module-global placement: " ++ LM.identityKey binding ++ " " ++ blockLabel ++ " (want b" ++ show globalLabel ++ ")"))
+        unless (pDocHash plan == docHash && pSrcHash plan == srcHash)
+          (Left ("block plan hashes differ from the request: " ++ LM.identityKey binding ++ " " ++ blockLabel))
+        pure (Just plan)
     bindingRefs captures resolved = do
       let mentioned = captures ++ concatMap refIdents resolved
       mapM_ requireTop mentioned

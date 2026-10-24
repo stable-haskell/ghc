@@ -45,9 +45,14 @@ import FinishedMethod
   )
 import Jstg.Ast
   ( AstBind (..)
+  , AstConstructor (..)
   , AstDoc (..)
   , AstIdent (..)
   , AstItem (..)
+  , AstRep (..)
+  , AstRhs (..)
+  , ConstructorLayout (..)
+  , astConstructors
   , astItems
   , binderIdent
   , readAstDoc
@@ -55,6 +60,7 @@ import Jstg.Ast
 import Jstg.Json (JVal (..), parseJson)
 import ModuleEnvelope
   ( Envelope (..)
+  , EnvelopeRefusal (..)
   , encodeEnvelope
   , hashFileBytes
   , hashInputText
@@ -74,8 +80,10 @@ import ModuleScaffold
 import ModuleTailLower (tailDescriptor, tailMaxLocals, tailOwner)
 import System.Directory (findExecutable, getTemporaryDirectory, removeFile)
 import System.Environment (getArgs)
+import System.Timeout (timeout)
 import System.IO
-  ( hClose
+  ( IOMode (WriteMode)
+  , hClose
   , hPutStr
   , hSetEncoding
   , hSetNewlineMode
@@ -83,7 +91,6 @@ import System.IO
   , openFile
   , openTempFile
   , utf8
-  , WriteMode
   )
 
 main :: IO ()
@@ -179,6 +186,14 @@ assert label condition = unless condition (ioError (userError label))
 isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
+
+isUnsupported :: Either EnvelopeRefusal a -> Bool
+isUnsupported (Left (UnsupportedShape _)) = True
+isUnsupported _ = False
+
+isInvalid :: Either EnvelopeRefusal a -> Bool
+isInvalid (Left (InvalidDocument _)) = True
+isInvalid _ = False
 
 -- Test-only tool lookup: the CLI under test takes the pinned tool
 -- explicitly, but this pure check has no install record, so it
@@ -551,6 +566,18 @@ refusalRows doc docText docDigest srcDigest = do
     Right parsed -> pure parsed
   assert "constructor tag disagreeing with its tycon refuses"
     (isLeft (produceEnvelope docDigest srcDigest badTagDoc))
+  assert "constructor tag disagreement is an invalid document"
+    (isInvalid (produceEnvelope docDigest srcDigest badTagDoc))
+  assert "unboxed layout declines as unsupported"
+    (isUnsupported (produceEnvelope docDigest srcDigest (unboxedDoc doc)))
+  assert "unboxed layout is not an invalid document"
+    (not (isInvalid (produceEnvelope docDigest srcDigest (unboxedDoc doc))))
+  assert "call result contradiction refuses"
+    (isLeft (produceEnvelope docDigest srcDigest (contradictResultDoc doc)))
+  assert "call result contradiction is an invalid document"
+    (isInvalid (produceEnvelope docDigest srcDigest (contradictResultDoc doc)))
+  assert "call result contradiction is not a scope decline"
+    (not (isUnsupported (produceEnvelope docDigest srcDigest (contradictResultDoc doc))))
   bigPath <- writeTempFile "oversize.doc" (replicate ((fromInteger maxInputBytes :: Int) + 1) 'x')
   bigOutcome <- readBoundedFile bigPath
   assert "oversize input refuses" (isLeft bigOutcome)
@@ -567,6 +594,27 @@ isEntryItem item = case item of
     identName (binderIdent binder) == "main"
       && identModule (binderIdent binder) == Just ":Main"
   _ -> False
+
+-- | First constructor with an unboxed layout: well-formed but outside
+-- the envelope scope, so the producer must decline it as
+-- @UnsupportedShape@ (exit 1), never as @InvalidDocument@.
+unboxedDoc :: AstDoc -> AstDoc
+unboxedDoc doc = case astConstructors doc of
+  [] -> doc
+  (AstConstructor cid tycon tag repArity _ : rest) ->
+    doc { astConstructors = AstConstructor cid tycon tag repArity (UnboxedLayout "tuple") : rest }
+
+-- | First closure with a disagreeing result spelling: the call result
+-- no longer matches the external declaration (the unpackCString#
+-- shape), so the document contradicts itself and must refuse as
+-- @InvalidDocument@ (exit 3), never as a scope decline.
+contradictResultDoc :: AstDoc -> AstDoc
+contradictResultDoc doc = doc { astItems = go (astItems doc) }
+  where
+    go [] = []
+    go (AstBindGroup rec [AstBind binder (AstClosure update ccs free args body _ deadEnd)] : rest) =
+      AstBindGroup rec [AstBind binder (AstClosure update ccs free args body (Just [AstRep "addr", AstRep "lifted"]) deadEnd)] : rest
+    go (item : rest) = item : go rest
 
 -- | Byte-exactness of the bounded reader plus digest agreement on
 -- inputs the admission path never exercises: CRLF framing survives
@@ -617,7 +665,11 @@ codecControls tool docText = do
 
 -- | A missing or failing digest child refuses loudly: the exchange
 -- binds no digest on a bad tool, and the file hasher reports the
--- tool instead of hashing without it.
+-- tool instead of hashing without it. Beyond the missing/false
+-- cases: a succeeding nonconsumer with no output is malformed, a
+-- consumer echoing non-hex is malformed, a never-reading hung child
+-- hits the bounded stage deadline instead of hanging, and an outer
+-- cancellation still leaves the pipes closed and the child reaped.
 digestFailureControls :: IO ()
 digestFailureControls = do
   missing <- hashInputText "/nonexistent/sha256sum-missing" "probe"
@@ -628,6 +680,29 @@ digestFailureControls = do
     Just exe -> pure exe
   failing <- hashInputText falseExe "probe"
   assert "failing digest child refuses" (isLeft failing)
+  trueTool <- findExecutable "true"
+  trueExe <- case trueTool of
+    Nothing -> ioError (userError "digest control needs true on PATH")
+    Just exe -> pure exe
+  nonconsumer <- hashInputText trueExe "probe"
+  assert "succeeding nonconsumer with no output refuses as malformed" (isLeft nonconsumer)
+  catTool <- findExecutable "cat"
+  catExe <- case catTool of
+    Nothing -> ioError (userError "digest control needs cat on PATH")
+    Just exe -> pure exe
+  echoed <- hashInputText catExe "probe"
+  assert "consumer echoing non-hex refuses as malformed" (isLeft echoed)
+  yesTool <- findExecutable "yes"
+  yesExe <- case yesTool of
+    Nothing -> ioError (userError "digest control needs yes on PATH")
+    Just exe -> pure exe
+  hung <- hashInputText yesExe "probe"
+  assert "never-reading hung child refuses bounded instead of hanging" (isLeft hung)
+  cancelled <- timeout 1000000 (hashInputText yesExe "probe")
+  assert "outer cancellation interrupts the hung exchange" (cancelled == Nothing)
+  shaTool <- resolveTool
+  afterCancel <- hashInputText shaTool "probe"
+  assert "exchange still works after cancellation" (not (isLeft afterCancel))
   probePath <- writeTempFile "probe.bin" "probe"
   failingFile <- hashFileBytes falseExe probePath
   assert "file digest with a failing tool refuses" (isLeft failingFile)

@@ -24,17 +24,21 @@ import java.util.Set;
  * gaps: an unknown op or an unlisted runtime reference refuses here
  * first.
  *
- * <p>Scope covers executable slices 1 and 2: straight-line code
- * plus labels, unconditional and {@code ifne} conditional branches
- * for two-way alternative dispatch, returns, loads/stores,
- * int/long constants, int-to-long conversion and long multiplication,
- * {@code pop}, reference array store, the frozen Fiber field triple,
- * the generated {@code infos} array, object creation with explicit
- * {@code <init>}, and the admitted allocation-charge and
- * {@code Pap.ofFunction} calls. Reads of the scaffold-owned
- * {@code imports}/{@code statics} module tables join with the exact
- * triple the current Codegen emits. Anything outside the whitelist
- * refuses; later slices join with their own grounding.
+ * <p>Scope covers executable slices 1 through 3: straight-line code
+ * plus labels, unconditional and {@code ifne}/{@code ifeq}/{@code iflt}
+ * conditional branches for two-way alternative dispatch and ordered
+ * comparisons, returns, loads/stores, int/long constants,
+ * int-to-long conversion and long multiplication, long add/sub/compare
+ * plus the bitwise/shift words, the typed FP stack (add/mul/div,
+ * conversions, comparisons) with the eight fixed JDK calls (the four
+ * FP bitcasts, {@code Long.reverse}, unsigned divide/remainder,
+ * {@code Math.sqrt}), {@code pop}, reference array store, the frozen
+ * Fiber field triple, the generated {@code infos} array, object
+ * creation with explicit {@code <init>}, and the admitted
+ * allocation-charge and {@code Pap.ofFunction} calls. Reads of the
+ * scaffold-owned {@code imports}/{@code statics} module tables join
+ * with the exact triple the current Codegen emits. Anything outside
+ * the whitelist refuses; later slices join with their own grounding.
  *
  * <p>Shape note: the binding join (the binding must be a provided
  * planned binding whose recorded label owns the method name) needs
@@ -117,12 +121,15 @@ public final class FinishedModuleReplay {
 
   /**
    * One physical JVM op with every operand explicit; the closed
-   * slices 1-2 grammar.
+   * slices 1-3 grammar.
    */
   public sealed interface Op
-      permits LabelOp, GotoOp, IfNeOp, LoadOp, StoreOp, LdcIntOp,
-          LdcLongOp, FieldOp, ArrayOp, NewOp, DupOp, PopOp, Pop2Op,
-          InvokeOp, IAddOp, I2LOp, LMulOp, IReturnOp, AReturnOp,
+      permits LabelOp, GotoOp, IfNeOp, IfEqOp, IfLtOp, LoadOp, StoreOp,
+          LdcIntOp, LdcLongOp, FieldOp, ArrayOp, NewOp, DupOp, PopOp,
+          Pop2Op, InvokeOp, IAddOp, I2LOp, LMulOp, LAddOp, LSubOp,
+          LCmpOp, LAndOp, LOrOp, LXorOp, LShlOp, LShrOp, LUshrOp, L2IOp,
+          FAddOp, DAddOp, FMulOp, DMulOp, FDivOp, DDivOp, F2DOp, D2FOp,
+          FCmpGOp, FCmpLOp, DCmpGOp, DCmpLOp, IReturnOp, AReturnOp,
           ReturnOp {}
 
   /** Symbolic method-local label. */
@@ -146,6 +153,22 @@ public final class FinishedModuleReplay {
     /** Compact constructor canonicalizing null rejection. */
     public IfNeOp {
       Objects.requireNonNull(target, "ifne.target");
+    }
+  }
+
+  /** Conditional branch to a method-local label for zero comparison. */
+  public record IfEqOp(String target) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public IfEqOp {
+      Objects.requireNonNull(target, "ifeq.target");
+    }
+  }
+
+  /** Conditional branch to a method-local label for ordered comparison. */
+  public record IfLtOp(String target) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public IfLtOp {
+      Objects.requireNonNull(target, "iflt.target");
     }
   }
 
@@ -231,6 +254,72 @@ public final class FinishedModuleReplay {
 
   /** Operand-free {@code lmul}. */
   public record LMulOp() implements Op {}
+
+  /** Operand-free {@code ladd}. */
+  public record LAddOp() implements Op {}
+
+  /** Operand-free {@code lsub}. */
+  public record LSubOp() implements Op {}
+
+  /** Operand-free {@code lcmp}. */
+  public record LCmpOp() implements Op {}
+
+  /** Operand-free {@code land}. */
+  public record LAndOp() implements Op {}
+
+  /** Operand-free {@code lor}. */
+  public record LOrOp() implements Op {}
+
+  /** Operand-free {@code lxor}. */
+  public record LXorOp() implements Op {}
+
+  /** Operand-free {@code lshl}. */
+  public record LShlOp() implements Op {}
+
+  /** Operand-free {@code lshr}. */
+  public record LShrOp() implements Op {}
+
+  /** Operand-free {@code lushr}. */
+  public record LUshrOp() implements Op {}
+
+  /** Operand-free {@code l2i}. */
+  public record L2IOp() implements Op {}
+
+  /** Operand-free {@code fadd}. */
+  public record FAddOp() implements Op {}
+
+  /** Operand-free {@code dadd}. */
+  public record DAddOp() implements Op {}
+
+  /** Operand-free {@code fmul}. */
+  public record FMulOp() implements Op {}
+
+  /** Operand-free {@code dmul}. */
+  public record DMulOp() implements Op {}
+
+  /** Operand-free {@code fdiv}. */
+  public record FDivOp() implements Op {}
+
+  /** Operand-free {@code ddiv}. */
+  public record DDivOp() implements Op {}
+
+  /** Operand-free {@code f2d}. */
+  public record F2DOp() implements Op {}
+
+  /** Operand-free {@code d2f}. */
+  public record D2FOp() implements Op {}
+
+  /** Operand-free {@code fcmpg}. */
+  public record FCmpGOp() implements Op {}
+
+  /** Operand-free {@code fcmpl}. */
+  public record FCmpLOp() implements Op {}
+
+  /** Operand-free {@code dcmpg}. */
+  public record DCmpGOp() implements Op {}
+
+  /** Operand-free {@code dcmpl}. */
+  public record DCmpLOp() implements Op {}
 
   /** Terminal {@code ireturn}. */
   public record IReturnOp() implements Op {}
@@ -322,6 +411,20 @@ public final class FinishedModuleReplay {
             "replay missing label `" + branch.target() + "`");
       }
       cb.ifne(target);
+    } else if (op instanceof IfEqOp branch) {
+      java.lang.classfile.Label target = labels.get(branch.target());
+      if (target == null) {
+        throw new FinishedRefused(
+            "replay missing label `" + branch.target() + "`");
+      }
+      cb.ifeq(target);
+    } else if (op instanceof IfLtOp branch) {
+      java.lang.classfile.Label target = labels.get(branch.target());
+      if (target == null) {
+        throw new FinishedRefused(
+            "replay missing label `" + branch.target() + "`");
+      }
+      cb.iflt(target);
     } else if (op instanceof LoadOp load) {
       switch (load.op()) {
         case "lload" -> cb.lload(load.slot());
@@ -389,6 +492,50 @@ public final class FinishedModuleReplay {
       cb.i2l();
     } else if (op instanceof LMulOp) {
       cb.lmul();
+    } else if (op instanceof LAddOp) {
+      cb.ladd();
+    } else if (op instanceof LSubOp) {
+      cb.lsub();
+    } else if (op instanceof LCmpOp) {
+      cb.lcmp();
+    } else if (op instanceof LAndOp) {
+      cb.land();
+    } else if (op instanceof LOrOp) {
+      cb.lor();
+    } else if (op instanceof LXorOp) {
+      cb.lxor();
+    } else if (op instanceof LShlOp) {
+      cb.lshl();
+    } else if (op instanceof LShrOp) {
+      cb.lshr();
+    } else if (op instanceof LUshrOp) {
+      cb.lushr();
+    } else if (op instanceof L2IOp) {
+      cb.l2i();
+    } else if (op instanceof FAddOp) {
+      cb.fadd();
+    } else if (op instanceof DAddOp) {
+      cb.dadd();
+    } else if (op instanceof FMulOp) {
+      cb.fmul();
+    } else if (op instanceof DMulOp) {
+      cb.dmul();
+    } else if (op instanceof FDivOp) {
+      cb.fdiv();
+    } else if (op instanceof DDivOp) {
+      cb.ddiv();
+    } else if (op instanceof F2DOp) {
+      cb.f2d();
+    } else if (op instanceof D2FOp) {
+      cb.d2f();
+    } else if (op instanceof FCmpGOp) {
+      cb.fcmpg();
+    } else if (op instanceof FCmpLOp) {
+      cb.fcmpl();
+    } else if (op instanceof DCmpGOp) {
+      cb.dcmpg();
+    } else if (op instanceof DCmpLOp) {
+      cb.dcmpl();
     } else if (op instanceof IReturnOp) {
       cb.ireturn();
     } else if (op instanceof AReturnOp) {
@@ -435,13 +582,25 @@ public final class FinishedModuleReplay {
   /**
    * The admitted static calls: the constructor allocation charge and
    * PAP construction for function values, each with the exact triple
-   * the current Codegen emits.
+   * the current Codegen emits, plus the additive pure-body slice: the
+   * fixed JDK calls the pure adapter may emit ({@code Long.reverse},
+   * unsigned {@code divideUnsigned}/{@code remainderUnsigned}, the four
+   * FP bitcasts, {@code Math.sqrt}), each verified against the JDK
+   * signature it names. No other static target admits.
    */
   private static final List<String[]> ADMITTED_STATICS = List.of(
       new String[] {"ghcjvm.rts.AllocationCharge", "chargeAfterSuccess",
           "(Lghcjvm/rts/Fiber;J)V"},
       new String[] {"ghcjvm.rts.Pap", "ofFunction",
-          "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"});
+          "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"},
+      new String[] {"java.lang.Long", "reverse", "(J)J"},
+      new String[] {"java.lang.Long", "divideUnsigned", "(JJ)J"},
+      new String[] {"java.lang.Long", "remainderUnsigned", "(JJ)J"},
+      new String[] {"java.lang.Float", "intBitsToFloat", "(I)F"},
+      new String[] {"java.lang.Float", "floatToRawIntBits", "(F)I"},
+      new String[] {"java.lang.Double", "longBitsToDouble", "(J)D"},
+      new String[] {"java.lang.Double", "doubleToRawLongBits", "(D)J"},
+      new String[] {"java.lang.Math", "sqrt", "(D)D"});
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen
@@ -507,6 +666,14 @@ public final class FinishedModuleReplay {
             "branch to undefined label at " + ctx + ": " + go.target());
       }
       if (op instanceof IfNeOp branch && !labels.contains(branch.target())) {
+        throw new FinishedRefused(
+            "branch to undefined label at " + ctx + ": " + branch.target());
+      }
+      if (op instanceof IfEqOp branch && !labels.contains(branch.target())) {
+        throw new FinishedRefused(
+            "branch to undefined label at " + ctx + ": " + branch.target());
+      }
+      if (op instanceof IfLtOp branch && !labels.contains(branch.target())) {
         throw new FinishedRefused(
             "branch to undefined label at " + ctx + ": " + branch.target());
       }
@@ -725,7 +892,8 @@ public final class FinishedModuleReplay {
           throw new FinishedRefused("bad label at " + ctx);
         }
       }
-    } else if (op instanceof GotoOp || op instanceof IfNeOp) {
+    } else if (op instanceof GotoOp || op instanceof IfNeOp
+        || op instanceof IfEqOp || op instanceof IfLtOp) {
       // Targets resolve against the label pre-pass above.
     } else if (op instanceof LoadOp load) {
       // The record shape alone does not admit the lane: an unknown
@@ -743,6 +911,17 @@ public final class FinishedModuleReplay {
         || op instanceof DupOp || op instanceof PopOp
         || op instanceof Pop2Op || op instanceof IAddOp
         || op instanceof I2LOp || op instanceof LMulOp
+        || op instanceof LAddOp || op instanceof LSubOp
+        || op instanceof LCmpOp || op instanceof LAndOp
+        || op instanceof LOrOp || op instanceof LXorOp
+        || op instanceof LShlOp || op instanceof LShrOp
+        || op instanceof LUshrOp || op instanceof L2IOp
+        || op instanceof FAddOp || op instanceof DAddOp
+        || op instanceof FMulOp || op instanceof DMulOp
+        || op instanceof FDivOp || op instanceof DDivOp
+        || op instanceof F2DOp || op instanceof D2FOp
+        || op instanceof FCmpGOp || op instanceof FCmpLOp
+        || op instanceof DCmpGOp || op instanceof DCmpLOp
         || op instanceof IReturnOp || op instanceof AReturnOp
         || op instanceof ReturnOp) {
       // Constants, stack shuffles, and returns carry no admittable
@@ -870,11 +1049,14 @@ public final class FinishedModuleReplay {
   private static final Set<String> NEW_KEYS = Set.of("class", "op");
 
   private static final Set<String> KNOWN_OPS = Set.of(
-      "label", "goto", "ifne", "lload", "aload", "iload", "lstore",
-      "astore", "istore", "ldc_int", "ldc_long", "getfield", "putfield",
-      "aaload", "laload", "aastore", "lastore", "new", "dup", "pop",
-      "pop2", "invokespecial", "invokestatic", "invokevirtual",
-      "iadd", "i2l", "lmul", "ireturn", "areturn", "return");
+      "label", "goto", "ifne", "ifeq", "iflt", "lload", "aload", "iload",
+      "lstore", "astore", "istore", "ldc_int", "ldc_long", "getfield",
+      "putfield", "aaload", "laload", "aastore", "lastore", "new", "dup",
+      "pop", "pop2", "invokespecial", "invokestatic", "invokevirtual",
+      "iadd", "i2l", "lmul", "ladd", "lsub", "lcmp", "land", "lor",
+      "lxor", "lshl", "lshr", "lushr", "l2i", "fadd", "dadd", "fmul",
+      "dmul", "fdiv", "ddiv", "f2d", "d2f", "fcmpg", "fcmpl", "dcmpg",
+      "dcmpl", "ireturn", "areturn", "return");
 
   /**
    * Decodes one finished-method document; refuses every wire-shape
@@ -1025,6 +1207,16 @@ public final class FinishedModuleReplay {
         yield new IfNeOp(nonEmpty(
             str(m.get("target"), where + ".target"), where + ".target"));
       }
+      case "ifeq" -> {
+        exactKeys(m, GOTO_KEYS, GOTO_KEYS, where);
+        yield new IfEqOp(nonEmpty(
+            str(m.get("target"), where + ".target"), where + ".target"));
+      }
+      case "iflt" -> {
+        exactKeys(m, GOTO_KEYS, GOTO_KEYS, where);
+        yield new IfLtOp(nonEmpty(
+            str(m.get("target"), where + ".target"), where + ".target"));
+      }
       case "lload", "aload", "iload" -> {
         exactKeys(m, SLOT_KEYS, SLOT_KEYS, where);
         yield new LoadOp(name, slot(m.get("slot"), where + ".slot"));
@@ -1093,6 +1285,94 @@ public final class FinishedModuleReplay {
       case "lmul" -> {
         exactKeys(m, BARE_KEYS, BARE_KEYS, where);
         yield new LMulOp();
+      }
+      case "ladd" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LAddOp();
+      }
+      case "lsub" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LSubOp();
+      }
+      case "lcmp" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LCmpOp();
+      }
+      case "land" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LAndOp();
+      }
+      case "lor" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LOrOp();
+      }
+      case "lxor" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LXorOp();
+      }
+      case "lshl" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LShlOp();
+      }
+      case "lshr" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LShrOp();
+      }
+      case "lushr" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LUshrOp();
+      }
+      case "l2i" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new L2IOp();
+      }
+      case "fadd" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new FAddOp();
+      }
+      case "dadd" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new DAddOp();
+      }
+      case "fmul" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new FMulOp();
+      }
+      case "dmul" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new DMulOp();
+      }
+      case "fdiv" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new FDivOp();
+      }
+      case "ddiv" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new DDivOp();
+      }
+      case "f2d" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new F2DOp();
+      }
+      case "d2f" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new D2FOp();
+      }
+      case "fcmpg" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new FCmpGOp();
+      }
+      case "fcmpl" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new FCmpLOp();
+      }
+      case "dcmpg" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new DCmpGOp();
+      }
+      case "dcmpl" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new DCmpLOp();
       }
       case "ireturn" -> {
         exactKeys(m, BARE_KEYS, BARE_KEYS, where);

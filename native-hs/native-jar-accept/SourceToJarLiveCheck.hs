@@ -95,7 +95,21 @@ check home supervisor sha fixtures owned maybeClasspath = do
   discovered <- discoverInstalledResources (Just home)
   resources <- case discovered of Left why -> ioError (userError (show why)); Right value -> return value
   let layout = discoveredLayout resources
-      expectedDigests = length (digestRequests resources)
+      -- Independent frozen resource-set pin (never self-derived):
+      -- 207 boot docs + 7 fixed (frontend, schema, compiler/rts/bcprov/
+      -- validator jars, bootlib index) + 3 metadata (jdk, frontend-tools,
+      -- native.json) + 3 tool-runtime (roots, seeds, producer seeds) + 2
+      -- native-producer (envelope binary, digest-tool record) + 1 native
+      -- asset = 223 total digest requests on the frozen install. The old
+      -- pre-tool-runtime total (217) is replaced here, not derived via
+      -- 'length', so a missing/extra request fails loudly.
+      expectedDigests = 223
+      -- Envelope use-site recheck (pre/post over the two native-producer
+      -- snapshots, see 'attemptNativeEnvelope') adds four provider calls
+      -- beyond Pipeline admission on every leg that reaches the envelope.
+      -- Success legs therefore pin the live total plus that recheck.
+      expectedEnvelopeExtra = 4
+      expectedSuccessDigests = expectedDigests + expectedEnvelopeExtra
       boot = [bootPath doc | doc <- bootDocs resources]
       -- The native tool's execution depends on the envelope binary
       -- plus the installer-owned record naming its digest helper;
@@ -109,15 +123,13 @@ check home supervisor sha fixtures owned maybeClasspath = do
     AmbientJava path -> return path
     RecordedJava path -> return path
     SearchPathJava -> ioError (userError "actual install must bind its Java executable")
-  -- NOTE: the pre-tool-runtime frozen total (217) is stale: the
-  -- install-bound tool-runtime roots/seeds plus frontend producer
-  -- seeds records added three snapshot requests (220 before native
-  -- assets), and the two native-producer bindings above add two
-  -- more. The frozen pins stay exact where the install is frozen
-  -- (207 boot docs, the two named requests, obligations); the
-  -- per-build equality gate below still pins the live total.
+  -- Independent frozen pin: the exact resource set (207 boot docs, the
+  -- two native-producer requests, obligations) plus the exact total
+  -- (223). Never self-derived via 'length': a missing/extra request
+  -- fails here, and the per-build gates below pin the live totals
+  -- (admission plus the envelope use-site recheck) independently.
   assert "frozen 207-doc install with native-producer bindings and explicit production obligations"
-    (length boot == 207 && envelopeReq `elem` digestRequests resources && shaRecordReq `elem` digestRequests resources && not (null (pendingChecks resources)))
+    (length boot == 207 && envelopeReq `elem` digestRequests resources && shaRecordReq `elem` digestRequests resources && not (null (pendingChecks resources)) && length (digestRequests resources) == expectedDigests)
   writeFile (owned </> "initial-discovery-obligations.txt") (show (pendingChecks resources) ++ "\n")
   boundSchema <- digestWith supervisor sha (validatorSchema layout)
   assert "exact installed schema binding" (boundSchema == Right schemaSha256)
@@ -144,6 +156,11 @@ check home supervisor sha fixtures owned maybeClasspath = do
         , jrSupervisor = supervisor, jrTimeoutSecs = 120, jrCpuSecs = 60
         , jrCaps = CaptureCaps 1048576 4194304 1048576 4194304
         , jrSource = source, jrOutput = out, jrOpt = "-O1", jrPrune = False, jrFrontendChecks = [], jrSaveMainJstg = Nothing }
+      -- Success legs reach the envelope and therefore pin the live
+      -- total plus its pre/post snapshot recheck (independent exact).
+      -- Failure legs refuse at the frontend before any envelope use, so
+      -- they pin exactly the admission total. Both gates are independent
+      -- exact counts, never self-derived lengths.
       run name request = do
         before <- readIORef count
         start <- getMonotonicTime
@@ -152,14 +169,25 @@ check home supervisor sha fixtures owned maybeClasspath = do
         after <- readIORef count
         writeFile (owned </> (name ++ ".outcome.txt")) (show outcome ++ "\n")
         putStrLn (name ++ " seconds=" ++ show (end-start) ++ " digestCalls=" ++ show (after-before) ++ " outcome=" ++ show outcome)
-        assert (name ++ ": reached admitted JSTG stage") (after-before == expectedDigests)
+        assert (name ++ ": reached admitted JSTG stage plus envelope recheck") (after-before == expectedSuccessDigests)
+        return outcome
+      runFailure name request = do
+        before <- readIORef count
+        start <- getMonotonicTime
+        outcome <- bounded name (runSourceToJar request)
+        end <- getMonotonicTime
+        after <- readIORef count
+        writeFile (owned </> (name ++ ".outcome.txt")) (show outcome ++ "\n")
+        putStrLn (name ++ " seconds=" ++ show (end-start) ++ " digestCalls=" ++ show (after-before) ++ " outcome=" ++ show outcome)
+        assert (name ++ ": frontend refusal pins exactly the admission total") (after-before == expectedDigests)
         return outcome
       -- Polymorphic counted run for the additive public-entry legs:
       -- same observations as 'run', but the digest gate is a lower
       -- bound (the auto/pair/pruned stages hash source stability,
       -- entry bindings and staged artifacts beyond the Pipeline
-      -- admission count) and the caller pins the entry's own
-      -- announcements plus the full receipt discipline.
+      -- admission count, plus the envelope pre/post recheck) and the
+      -- caller pins the entry's own announcements plus the full
+      -- receipt discipline including the required native claim.
       runCounted name action request = do
         before <- readIORef count
         start <- getMonotonicTime
@@ -190,6 +218,21 @@ check home supervisor sha fixtures owned maybeClasspath = do
           assert "receipt binds actual final JAR bytes" (jsOutput receipt == out && jsBytes receipt == size && size > 0 && jsJstgBytes receipt > 0)
           checkReceipt java layout boot out receipt
           clean out
+      -- Native-claim gate for the additive public-entry dispatch legs
+      -- (auto/pair/pruned): a legacy fallback (Nothing envelope) must
+      -- never PASS here. The greeting admits no worker, so the auto and
+      -- pair entries finish the ordinary product via the native claim;
+      -- the pruned entry runs the native-first flow. All three ride the
+      -- actual public entry points and must carry the actual native-claim
+      -- logical plus wrapper receipts.
+      successNativeOn name out result = case result of
+        Left why -> ioError (userError (name ++ ": " ++ show why))
+        Right receipt -> do
+          assert (name ++ ": native claim required (no legacy fallback)") (jsEnvelopeArgv receipt /= Nothing)
+          assert (name ++ ": native boot evidence required") (jsBootArgv receipt /= Nothing)
+          assert (name ++ ": native envelope staged evidence required") (jsEnvelopeStageArgv receipt /= Nothing)
+          assert (name ++ ": native boot staged evidence required") (jsBootStageArgv receipt /= Nothing)
+          successOn name out (Right receipt)
       success name result = successOn name output result
   createDirectory sourceDir
   createDirectory outputDir
@@ -213,11 +256,11 @@ check home supervisor sha fixtures owned maybeClasspath = do
       isFrontendFailure result = case result of
         Left (JarJSTG (FrontendFailed capture)) -> coProc capture == ProcExit 1
         _ -> False
-  failed <- run "failed-fresh" (req failedOut)
+  failed <- runFailure "failed-fresh" (req failedOut)
   assert "fresh invalid Haskell reaches real frontend failure" (isFrontendFailure failed)
   assert "failed fresh build creates no final JAR" . not =<< doesFileExist failedOut
   clean failedOut
-  rebuilt <- run "failed-rebuild" (req output)
+  rebuilt <- runFailure "failed-rebuild" (req output)
   assert "invalid rebuild reaches real frontend failure" (isFrontendFailure rebuilt)
   preserved <- BS.readFile output
   assert "failed rebuild preserves previous JAR byte-for-byte" (preserved == changedBytes)
@@ -238,13 +281,17 @@ check home supervisor sha fixtures owned maybeClasspath = do
       plant out = do
         createDirectory (out ++ ".stage")
         BS.writeFile (out ++ ".stage/user-owned.bin") sentinelBytes
+      -- All additive dispatch legs ride the actual public entry points
+      -- and MUST carry the actual native-claim logical plus wrapper
+      -- receipts. A legacy fallback (Nothing envelope) fails here loudly;
+      -- SKIP stays SKIP and never becomes PASS (see the classpath case).
       dispatch name out phases action request = do
         seen <- newIORef ([] :: [String])
         let ann line = modifyIORef' seen (line :) >> putStrLn line
         outcome <- runCounted name (action ann) request
         linesSeen <- reverse <$> readIORef seen
         phases linesSeen
-        successOn name out (fmap fst outcome)
+        successNativeOn name out (fmap fst outcome)
         copyFile out (owned </> (name ++ ".jar"))
   plant autoOut
   plant pairOut
@@ -258,9 +305,11 @@ check home supervisor sha fixtures owned maybeClasspath = do
     (\ann -> runSourceToJarPairAnnouncedTimed noTiming ann AutoTools) (req pairOut)
   pairLines <- readIORef pairPhases
   assert "pair entry announces exactly Compiling/Linking" (pairLines == ["Compiling Main.hs", "Linking Pair app.jar"])
-  case maybeClasspath of
-    Nothing -> writeFile (owned </> "pruned-dispatch.txt")
-      "SKIP: no PRUNE_CLASSPATH bound; pruned public-entry dispatch not exercised\n"
+  prunedSkipped <- case maybeClasspath of
+    Nothing -> do
+      writeFile (owned </> "pruned-dispatch.txt")
+        "SKIP: no PRUNE_CLASSPATH bound; pruned public-entry dispatch not exercised\n"
+      pure True
     Just classpath -> do
       let entries = splitSearchPath classpath
       assert "caller prune classpath entries must be absolute" (not (null entries) && all isAbsolute entries)
@@ -271,13 +320,16 @@ check home supervisor sha fixtures owned maybeClasspath = do
         ((req pruneOut) {jrPrune = True})
       pruneLines <- readIORef prunePhases
       assert "pruned entry announces exactly Compiling/Linking" (pruneLines == ["Compiling Main.hs", "Linking Pruned app.jar"])
+      pure False
   afterFds <- fds
   assert "no descriptors leak across four real source-to-JAR stages" (beforeFds == afterFds)
   writeFile (owned </> "fd-observations.txt") (show (beforeFds,afterFds) ++ "\n")
   finalFds <- fds
   assert "no descriptors leak across public-entry dispatch legs" (beforeFds == finalFds)
   writeFile (owned </> "fd-dispatch-observations.txt") (show (beforeFds,finalFds) ++ "\n")
-  putStrLn "PASS native SourceToJar legacy/auto/pair/pruned public-entry dispatches; copied-JAR runtime/native-oracle acceptance still REQUIRED"
+  if prunedSkipped
+    then putStrLn "SKIP pruned public-entry dispatch not exercised (no PRUNE_CLASSPATH); legacy/auto/pair legs passed with required native claims, copied-JAR runtime/native-oracle acceptance still REQUIRED"
+    else putStrLn "PASS native SourceToJar legacy/auto/pair/pruned public-entry dispatches; copied-JAR runtime/native-oracle acceptance still REQUIRED"
   where
     starts prefix value = take (length prefix) value == prefix
 

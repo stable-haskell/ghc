@@ -46,6 +46,16 @@ import java.util.Set;
  * and a formal mutant, and fidelity mutants proving the emission tracks
  * the input.
  *
+ * <p>The generic collection profile reuses decoded vectors only: b0
+ * plus a worker-geometry b1 and a b2 re-indexed to b5 (a placement gap
+ * at 2..4, entry at b5). It asserts the gapped three-method build, the
+ * sparse tableswitch, entry placement, the constructor and per-info
+ * fills, fidelity of names and lane counts, and refusal rows for an
+ * empty collection, an unplaced entry, a name outside its info index,
+ * a duplicate binding, duplicate indices, a THUNK off the static cell,
+ * a frame resume, void imports, duplicate statics, and negative lane
+ * counts.
+ *
  * <p>The pinned identities are written independently from
  * {@code native-hs/plan-model/ModuleScaffold.hs} (the same independence
  * the plan collection check keeps from its Haskell counterpart), so the
@@ -815,6 +825,422 @@ public final class ModuleCodeWriterCheck {
     return withMethods(spec, methods);
   }
 
+  /** Copies the spec with one method's info lane counts changed. */
+  private static ModuleCodeWriter.ModuleSpec withCounts(
+      ModuleCodeWriter.ModuleSpec spec, int method, int formal, int inW, int inR) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.MethodInfo info = base.infos().get(0);
+    FinishedModuleReplay.MethodInfo changed = new FinishedModuleReplay.MethodInfo(
+        info.index(), info.kind(), info.name(), formal,
+        inW, inR, info.savedW(), info.savedR(),
+        info.captureWordsFullWidth());
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        List.of(changed), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /**
+   * Copies the spec with one method re-indexed: the name follows the
+   * new module-global index while the binding and code travel
+   * unchanged, so a placement gap opens without inventing a body.
+   */
+  private static ModuleCodeWriter.ModuleSpec withIndex(
+      ModuleCodeWriter.ModuleSpec spec, int method, int index) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.MethodInfo info = base.infos().get(0);
+    FinishedModuleReplay.MethodInfo changed = new FinishedModuleReplay.MethodInfo(
+        index, info.kind(), info.name(), info.formalArity(),
+        info.incomingW(), info.incomingR(), info.savedW(), info.savedR(),
+        info.captureWordsFullWidth());
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), "b" + index, base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        List.of(changed), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /** Copies the spec with one method renamed, index and binding kept. */
+  private static ModuleCodeWriter.ModuleSpec withMethodName(
+      ModuleCodeWriter.ModuleSpec spec, int method, String name) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), name, base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        base.infos(), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /**
+   * The generic collection spec under test: b0 (THUNK CAF) plus b1
+   * carrying worker geometry (formal arity 2, two incoming words) and
+   * b2 re-indexed to b5, leaving a placement gap at 2..4. Entry is b5,
+   * proving entry placement is not pinned to b4. Every vector stays a
+   * decoded commit; only indices, names and lane counts are re-placed,
+   * never invented bodies.
+   */
+  private static ModuleCodeWriter.ModuleSpec collectionSpec(
+      ModuleCodeWriter.ModuleSpec hello) {
+    ModuleCodeWriter.ModuleSpec three = new ModuleCodeWriter.ModuleSpec(
+        hello.ownerBinaryName(),
+        hello.methods().subList(0, 3),
+        hello.methodBindings().subList(0, 3),
+        hello.imports(), hello.statics(), hello.dataBindings(), 1);
+    three = withCounts(three, 1, 2, 2, 0);
+    three = withIndex(three, 2, 5);
+    return withEntry(three, 5);
+  }
+
+  /**
+   * Asserts the gapped run body is the recorded tableswitch over the
+   * placed indices: low/high span the lowest to highest placed index,
+   * the case set is exactly the declared indices, arm {@code n} invokes
+   * the method whose recorded info index is {@code n}, the entry label
+   * reaches its own method, and the default target reaches the
+   * {@code Fiber.fault} tail.
+   */
+  private static void checkCollectionDispatch(
+      CodeModel runCode, String internalOwner, ModuleCodeWriter.ModuleSpec spec) {
+    TableSwitchInstruction sw = null;
+    if (runCode != null) {
+      for (CodeElement e : runCode.elementList()) {
+        if (e instanceof TableSwitchInstruction t) {
+          sw = t;
+          break;
+        }
+      }
+    }
+    check("collection run switches over labels", sw != null);
+    if (sw == null) {
+      return;
+    }
+    Set<Integer> want = new LinkedHashSet<>();
+    int low = Integer.MAX_VALUE;
+    int high = Integer.MIN_VALUE;
+    for (FinishedModuleReplay.FinishedMethod m : spec.methods()) {
+      int index = m.infos().get(0).index();
+      want.add(index);
+      if (index < low) {
+        low = index;
+      }
+      if (index > high) {
+        high = index;
+      }
+    }
+    check("collection run switch spans the placed indices",
+        sw.lowValue() == low && sw.highValue() == high);
+    Set<Integer> values = new LinkedHashSet<>();
+    for (SwitchCase c : sw.cases()) {
+      values.add(c.caseValue());
+    }
+    check("collection run switch cases are exactly the placed indices",
+        sw.cases().size() == want.size() && values.equals(want));
+    Map<Integer, String> indexToName = new HashMap<>();
+    for (FinishedModuleReplay.FinishedMethod m : spec.methods()) {
+      if (m.infos().size() == 1) {
+        indexToName.put(m.infos().get(0).index(), m.name());
+      }
+    }
+    Map<Label, String> armMethod = new HashMap<>();
+    Label current = null;
+    Label faultLabel = null;
+    for (CodeElement e : runCode.elementList()) {
+      if (e instanceof Label l) {
+        current = l;
+      } else if (e instanceof InvokeInstruction invoke
+          && invoke.opcode() == Opcode.INVOKEVIRTUAL) {
+        if (invoke.method().owner().asInternalName().equals(internalOwner)
+            && current != null) {
+          armMethod.putIfAbsent(current, invoke.method().name().stringValue());
+        }
+        if (invoke.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")
+            && invoke.method().name().stringValue().equals("fault")) {
+          faultLabel = current;
+        }
+      }
+    }
+    boolean arms = true;
+    for (SwitchCase c : sw.cases()) {
+      String name = indexToName.get(c.caseValue());
+      if (name == null || !name.equals(armMethod.get(c.target()))) {
+        arms = false;
+      }
+    }
+    check("collection run switch arms reach their own index", arms);
+    String entryWant = indexToName.get(spec.entryLabel());
+    String entryTarget = null;
+    for (SwitchCase c : sw.cases()) {
+      if (c.caseValue() == spec.entryLabel()) {
+        entryTarget = armMethod.get(c.target());
+      }
+    }
+    check("collection run entry label reaches its own method",
+        entryWant != null && entryWant.equals(entryTarget));
+    boolean tail = faultLabel != null && sw.defaultTarget() == faultLabel
+        && tailShape(runCode, faultLabel);
+    check("collection run default reaches the Fiber.fault tail", tail);
+  }
+
+  /**
+   * Asserts each placed fill matches its expected token window
+   * exactly, mirroring {@code checkFactoryFills} without the
+   * five-method pin: one DUP opens each fill and the window comparison
+   * pins operand order and count, so a dropped or reordered operand
+   * fails the row.
+   */
+  private static void checkCollectionFills(
+      CodeModel initCode, ModuleCodeWriter.ModuleSpec spec) {
+    List<String> actual = new ArrayList<>();
+    if (initCode != null) {
+      for (CodeElement e : initCode.elementList()) {
+        if (e instanceof Instruction) {
+          actual.add(token(e));
+        }
+      }
+    }
+    List<Integer> dups = new ArrayList<>();
+    for (int i = 0; i < actual.size(); i++) {
+      if (actual.get(i).equals("OP:DUP")) {
+        dups.add(i);
+      }
+    }
+    check("collection constructor has one info fill per placed method",
+        dups.size() == spec.methods().size());
+    if (dups.size() != spec.methods().size()) {
+      return;
+    }
+    boolean order = true;
+    for (int n = 0; n < spec.methods().size(); n++) {
+      List<String> want =
+          expectedFill(spec.methods().get(n).infos().get(0));
+      int from = dups.get(n);
+      int to = Math.min(from + want.size(), actual.size());
+      if (!actual.subList(from, to).equals(want)) {
+        order = false;
+        System.out.println("  collection fill "
+            + spec.methods().get(n).name() + " differs: want " + want
+            + " got " + actual.subList(from, to));
+      }
+    }
+    check("collection fills mirror emitBlockInfo operand order/count", order);
+  }
+
+  /** Asserts the generic constructor stores and the CAF registration shape. */
+  private static void collectionConstructorChecks(
+      CodeModel initCode, ModuleCodeWriter.ModuleSpec spec) {
+    Set<String> stores = new LinkedHashSet<>();
+    Map<String, String> storeTypes = new HashMap<>();
+    List<String> putOrder = new ArrayList<>();
+    boolean runtime = false;
+    boolean cafThunk = false;
+    boolean putIfAbsent = false;
+    String cafKey = null;
+    int cafKeyCount = 0;
+    if (initCode != null) {
+      for (CodeElement e : initCode.elementList()) {
+        if (e instanceof FieldInstruction field) {
+          if (field.opcode() == Opcode.PUTFIELD
+              && field.field().owner().asInternalName().equals("hs/main/Main")) {
+            stores.add(field.name().stringValue());
+            storeTypes.putIfAbsent(
+                field.name().stringValue(), field.type().stringValue());
+            putOrder.add(field.name().stringValue());
+          }
+          if (field.opcode() == Opcode.GETSTATIC
+              && field.field().owner().asInternalName().equals("ghcjvm/rts/CafRegistry")
+              && field.name().stringValue().equals("RUNTIME")) {
+            runtime = true;
+          }
+        }
+        if (e instanceof InvokeInstruction invoke) {
+          if (invoke.method().owner().asInternalName().equals("ghcjvm/rts/Thunk")
+              && invoke.method().name().stringValue().equals("cafThunk")) {
+            cafThunk = true;
+          }
+          if (invoke.method().owner().asInternalName().equals("ghcjvm/rts/CafRegistry")
+              && invoke.method().name().stringValue().equals("putIfAbsent")) {
+            putIfAbsent = true;
+          }
+        }
+        if (e instanceof ConstantInstruction c
+            && c.constantValue() instanceof String s
+            && s.startsWith("Main.{")) {
+          cafKey = s;
+          cafKeyCount++;
+        }
+      }
+    }
+    check("collection constructor stores imports/statics/cons/infos",
+        stores.equals(Set.of("imports", "statics", "cons", "infos")));
+    check("collection constructor stores each field exactly once in order",
+        putOrder.equals(List.of("imports", "statics", "cons", "infos")));
+    check("collection constructor registers CAF via putIfAbsent",
+        runtime && cafThunk && putIfAbsent);
+    check("collection constructor CAF key is the canonical b0 key",
+        cafKeyCount == 1
+            && cafKey.equals(
+                ModuleCodeWriter.canonicalKey(spec.methods().get(0).binding())));
+    checkCollectionFills(initCode, spec);
+  }
+
+  /** Runs the structural assertions against the parsed collection module. */
+  private static void collectionStructureChecks(
+      ClassModel model, ModuleCodeWriter.ModuleSpec spec) {
+    String internalOwner = spec.ownerBinaryName().replace('.', '/');
+    check("collection class name hs/main/Main",
+        model.thisClass().asInternalName().equals("hs/main/Main"));
+    check("collection superclass ghcjvm.rts.Code",
+        model.superclass().map(s -> s.asInternalName().equals("ghcjvm/rts/Code")).orElse(false));
+    check("collection class flags public final super",
+        model.flags().has(AccessFlag.PUBLIC)
+            && model.flags().has(AccessFlag.FINAL)
+            && model.flags().has(AccessFlag.SUPER));
+    checkField(model, "infos", "[Lghcjvm/rts/Info;");
+    checkField(model, "imports", "[Lghcjvm/rts/Info;");
+    checkField(model, "statics", "[Ljava/lang/Object;");
+    checkField(model, "cons", "[Lghcjvm/rts/Info;");
+    check("collection has exactly four fields", model.fields().size() == 4);
+    for (FinishedModuleReplay.FinishedMethod m : spec.methods()) {
+      MethodModel method = findMethod(model, m.name());
+      check("collection method " + m.name() + " (Fiber)I private",
+          method != null
+              && method.methodTypeSymbol().descriptorString().equals("(Lghcjvm/rts/Fiber;)I")
+              && method.flags().has(AccessFlag.PRIVATE));
+    }
+    MethodModel init = findMethod(model, "<init>");
+    check("collection constructor (Info[],Object[],Info[])V public",
+        init != null
+            && init.methodTypeSymbol().descriptorString().equals(
+                "([Lghcjvm/rts/Info;[Ljava/lang/Object;[Lghcjvm/rts/Info;)V")
+            && init.flags().has(AccessFlag.PUBLIC));
+    MethodModel run = findMethod(model, "run");
+    check("collection run (int,Fiber)I public",
+        run != null
+            && run.methodTypeSymbol().descriptorString().equals(
+                "(ILghcjvm/rts/Fiber;)I")
+            && run.flags().has(AccessFlag.PUBLIC));
+    MethodModel info = findMethod(model, "info");
+    check("collection info (int)Info public",
+        info != null
+            && info.methodTypeSymbol().descriptorString().equals(
+                "(I)Lghcjvm/rts/Info;")
+            && info.flags().has(AccessFlag.PUBLIC));
+    Set<String> targets = invokedOwnMethods(codeOf(run), "hs/main/Main");
+    Set<String> want = new LinkedHashSet<>();
+    for (FinishedModuleReplay.FinishedMethod m : spec.methods()) {
+      want.add(m.name());
+    }
+    check("collection run invokes exactly the placed methods",
+        targets.equals(want));
+    checkCollectionDispatch(codeOf(run), "hs/main/Main", spec);
+    checkInfoLookup(codeOf(info), "hs/main/Main");
+    collectionConstructorChecks(codeOf(init), spec);
+  }
+
+  /**
+   * Fidelity mutants for the generic profile: the info-name and the
+   * lane-count mutants must each build and each change the emission,
+   * and the renamed fill must still mirror its own record, proving the
+   * emission tracks the placed geometry instead of a hardcoded shape.
+   */
+  private static void collectionFidelity(ModuleCodeWriter.ModuleSpec spec) {
+    ModuleCodeWriter.ModuleSpec named = withInfoName(spec, 2, "b5MUT");
+    ModuleCodeWriter.ModuleSpec widened = withCounts(spec, 1, 2, 3, 0);
+    byte[] base;
+    byte[] mutNamed;
+    byte[] mutWide;
+    try {
+      base = ModuleCodeWriter.buildCollection(spec);
+      mutNamed = ModuleCodeWriter.buildCollection(named);
+      mutWide = ModuleCodeWriter.buildCollection(widened);
+      check("collection mutants still build", true);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("collection mutants still build", false);
+      System.out.println("  refused: " + e.getMessage());
+      return;
+    }
+    check("collection info-name mutant changes the emission",
+        !java.util.Arrays.equals(base, mutNamed));
+    check("collection lane-count mutant changes the emission",
+        !java.util.Arrays.equals(base, mutWide));
+    ClassModel namedModel = ClassFile.of().parse(mutNamed);
+    checkCollectionFills(codeOf(findMethod(namedModel, "<init>")), named);
+  }
+
+  /** Runs the generic-profile refusal rows. */
+  private static void collectionRefusals(ModuleCodeWriter.ModuleSpec spec) {
+    expectRefused("collection refuses no entry methods",
+        () -> ModuleCodeWriter.buildCollection(new ModuleCodeWriter.ModuleSpec(
+            spec.ownerBinaryName(), List.of(), List.of(),
+            spec.imports(), spec.statics(), spec.dataBindings(), 0)));
+    expectRefused("collection refuses an unplaced entry label",
+        () -> ModuleCodeWriter.buildCollection(withEntry(spec, 9)));
+    expectRefused("collection refuses a name outside its info index",
+        () -> ModuleCodeWriter.buildCollection(withMethodName(spec, 1, "b9")));
+    expectRefused("collection refuses a duplicate binding",
+        () -> ModuleCodeWriter.buildCollection(withBindingCopy(spec, 1, 0)));
+    expectRefused("collection refuses duplicate info indices",
+        () -> ModuleCodeWriter.buildCollection(withIndex(spec, 2, 1)));
+    expectRefusedContaining("collection refuses a THUNK off the static cell",
+        () -> ModuleCodeWriter.buildCollection(
+            withKind(spec, 1, FinishedModuleReplay.InfoKind.THUNK)),
+        "static cell");
+    expectRefusedContaining("collection refuses a frame resume",
+        () -> ModuleCodeWriter.buildCollection(
+            withKind(spec, 2, FinishedModuleReplay.InfoKind.RETURN_POINT)),
+        "v1.11");
+    List<FinishedModuleReplay.Binding> voidImports = new ArrayList<>(spec.imports());
+    voidImports.add(id("ghc-internal", "GHC.Internal.Prim", "void#"));
+    ModuleCodeWriter.ModuleSpec voidSpec = new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), spec.methods(), spec.methodBindings(),
+        List.copyOf(voidImports), spec.statics(), spec.dataBindings(),
+        spec.entryLabel());
+    expectRefused("collection refuses void# in imports",
+        () -> ModuleCodeWriter.buildCollection(voidSpec));
+    List<FinishedModuleReplay.Binding> dupStatics = new ArrayList<>(spec.statics());
+    dupStatics.set(3, dupStatics.get(0));
+    ModuleCodeWriter.ModuleSpec dupSpec = new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), spec.methods(), spec.methodBindings(),
+        spec.imports(), List.copyOf(dupStatics), spec.dataBindings(),
+        spec.entryLabel());
+    expectRefused("collection refuses duplicate statics",
+        () -> ModuleCodeWriter.buildCollection(dupSpec));
+    expectRefused("collection refuses negative lane counts",
+        () -> ModuleCodeWriter.buildCollection(withCounts(spec, 1, -1, 0, 0)));
+  }
+
+  /** Runs the generic collection profile: build, structure, fidelity, refusals. */
+  private static void collectionChecks(ModuleCodeWriter.ModuleSpec hello) {
+    ModuleCodeWriter.ModuleSpec spec = collectionSpec(hello);
+    byte[] bytes = null;
+    try {
+      bytes = ModuleCodeWriter.buildCollection(spec);
+      check("collection writer builds the gapped three-method module", true);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("collection writer builds the gapped three-method module", false);
+      System.out.println("  refused: " + e.getMessage());
+    }
+    ClassModel model = null;
+    if (bytes != null) {
+      try {
+        model = ClassFile.of().parse(bytes);
+        check("gapped collection class parses", true);
+      } catch (RuntimeException e) {
+        check("gapped collection class parses", false);
+        System.out.println("  parse failed: " + e.getMessage());
+      }
+    }
+    if (model != null) {
+      collectionStructureChecks(model, spec);
+    }
+    collectionFidelity(spec);
+    collectionRefusals(spec);
+  }
+
   /** Runs the refusal rows: gates, bindings, CAF kind, and table bounds. */
   private static void refusalRows(ModuleCodeWriter.ModuleSpec spec) {
     expectRefused("unknown entry label refused",
@@ -1372,6 +1798,7 @@ public final class ModuleCodeWriterCheck {
     canonicalKeyChecks(spec);
     fidelityMutants(spec);
     refusalRows(spec);
+    collectionChecks(spec);
     if (failures != 0) {
       throw new AssertionError(
           failures + " of " + checks + " module writer checks failed");

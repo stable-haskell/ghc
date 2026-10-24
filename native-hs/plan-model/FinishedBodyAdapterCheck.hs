@@ -415,5 +415,32 @@ positiveBodies = do
   assert "fcmpg present" (FFCmpG `elem` fmCode fpCmp)
   assert "fcmpl present" (FFCmpL `elem` fmCode fpCmp)
   assert "dcmpg present" (FDCmpG `elem` fmCode fpCmp)
-  assert "dc
-...[truncated 2085 chars]
+  assert "dcmpl present" (FDCmpL `elem` fmCode fpCmp)
+  joinBody <- checkAdapted "join" planJoin
+  assert "join lcmp present" (FLCmp `elem` fmCode joinBody)
+  assert "join ifeq present" (FIfEq "t" `elem` fmCode joinBody)
+  assert "join goto present" (FGoto "done" `elem` fmCode joinBody)
+
+-- | Adapt one representative body end to end: the plan validates,
+-- the adapter maps it, the finished carrier validates against its
+-- own declaration, and the canonical bytes round-trip with byte
+-- identity. Returns the adapted method for op-presence asserts.
+checkAdapted :: String -> Plan -> IO FinishedMethod
+checkAdapted ctx plan = do
+  case validatePlan plan of
+    Left why -> ioError (userError (ctx ++ ": plan refused: " ++ why))
+    Right () -> pure ()
+  adapted <- case adaptPureBody vIdent 7 [] plan of
+    Left why -> ioError (userError (ctx ++ ": adapter refused: " ++ why))
+    Right method -> pure method
+  let (provided, labelMap) = pools
+  case validateFinishedMethod provided labelMap [adapted] adapted of
+    Left why -> ioError (userError (ctx ++ ": finished validation refused: " ++ why))
+    Right () -> pure ()
+  let text = encodeFinishedMethod adapted
+  back <- case parseFinishedMethod text of
+    Left why -> ioError (userError (ctx ++ ": round-trip refused: " ++ why))
+    Right method -> pure method
+  assert (ctx ++ ": round-trips") (back == adapted)
+  assert (ctx ++ ": re-encodes byte-identically") (encodeFinishedMethod back == text)
+  pure adapted

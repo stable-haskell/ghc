@@ -19,7 +19,7 @@ module InstalledResources
   , JavaBinding (..), ResourceRefusal (..), RefusalCode (..)
   , BootDoc (..), DigestRequest (..), DigestSnapshot (..), DigestProvider
   , PlannerResource (..), parsePlannerSha256, discoverPlannerResource
-  , nativeEnvelopePath
+  , nativeEnvelopePath, envelopeSnapshotRequests
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
   , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
   , FrontendProducerSeeds (..), parseFrontendProducerSeeds
@@ -150,6 +150,22 @@ installLayout :: FilePath -> InstalledLayout
 -- the planner install location one level up.
 nativeEnvelopePath :: InstalledLayout -> FilePath
 nativeEnvelopePath layout = installHome layout </> "libexec/ghc-jvm/module-envelope"
+
+-- | The actual required envelope snapshots retained at discovery: the
+-- installed envelope binary plus the installer-owned record naming its
+-- digest helper. Both ride in 'digestRequests' (snapshots, never
+-- authenticated here) on envelope-capable installs. Callers must recheck
+-- these snapshots at use (pre/post equality under existing ownership
+-- assumptions); this helper returns exactly those two requests so the
+-- use-site recheck covers the same snapshot set, never a substitute.
+-- Absence yields an empty list; the caller then fails closed (no claim).
+envelopeSnapshotRequests :: DiscoveredResources -> [DigestRequest]
+envelopeSnapshotRequests resources =
+  [ request
+  | request <- digestRequests resources
+  , digestLabel request == "native module envelope"
+    || digestLabel request == "digest tool path record snapshot"
+  ]
 
 installLayout home =
   let lib = home </> "libexec/ghc-jvm"; share = home </> "share/ghc-jvm"

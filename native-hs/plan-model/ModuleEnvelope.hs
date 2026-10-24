@@ -66,7 +66,8 @@ module ModuleEnvelope
   , readBoundedFile
   ) where
 
-import Control.Exception (IOException, bracket, mask, onException, try)
+import Control.Concurrent (threadDelay)
+import Control.Exception (IOException, bracket, mask, onException, try, uninterruptibleMask_)
 import Control.Monad (unless)
 import Data.Char (ord)
 import Data.List (nub)
@@ -117,6 +118,7 @@ import System.IO
 import System.Process
   ( StdStream (CreatePipe)
   , createProcess
+  , getProcessExitCode
   , proc
   , readProcess
   , std_in
@@ -124,6 +126,7 @@ import System.Process
   , terminateProcess
   , waitForProcess
   )
+import System.Timeout (timeout)
 
 -- | Required envelope schema version. Version 1 is the first
 -- finished-module envelope the Java side consumes.
@@ -363,7 +366,7 @@ buildEnvelope
 buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
   classified <- unsupported (classifyItems doc)
   exts <- unsupported (extDeclOf doc)
-  ctors <- invalid (buildCtors doc)
+  ctors <- buildCtors doc
   let tops = [(LM.identityKey ident, reps) | (ident, reps) <- topReps classified]
       extTable = [(LM.identityKey ident, reps) | (ident, _, reps) <- exts]
       addrIds = [ident | DocString ident _ <- classified]
@@ -371,7 +374,7 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
       bindingIds = map docIdent classified
       importIds = [ident | (ident, _, _) <- exts]
   bindings <- unsupported (buildBindings addrIds ctorIds bindingIds importIds classified)
-  imports <- unsupported (buildImportRows tops extTable exts (asmImports asm) classified)
+  imports <- buildImportRows tops extTable exts (asmImports asm) classified
   defs <- invalid (buildStaticDefs classified ctors exts)
   let facts = asmFacts asm
       staticRows =
@@ -618,36 +621,43 @@ buildImportRows
   -> [(LM.Identity, Integer, [String])]
   -> [LM.Identity]
   -> [DocBinding]
-  -> Either String [LM.Import]
+  -> Either EnvelopeRefusal [LM.Import]
 buildImportRows tops exts extDecl importIds classified = mapM importRow importIds
   where
     importRow ident = do
       let key = LM.identityKey ident
       (_, declaredReps) <- case lookup key declared of
         Just found -> Right found
-        Nothing -> Left ("envelope import without a declared external: " ++ key)
+        Nothing -> Left (UnsupportedShape ("envelope import without a declared external: " ++ key))
       sites <- fmap concat (mapM (callSites key) classified)
       case sites of
-        [] -> Left ("envelope callable import without a call site: " ++ key)
+        [] -> Left (UnsupportedShape ("envelope callable import without a call site: " ++ key))
         (first : rest) -> do
           mapM_ (agree key first) rest
           let (arity, argReps, expected) = first
+          -- A call result disagreeing with the external declaration
+          -- contradicts the document itself (the unpackCString# shape):
+          -- an invalid document, never a scope decline.
           unless (expected == declaredReps)
-            (Left ("envelope call result disagrees with the external declaration: " ++ key))
+            (Left (InvalidDocument ("envelope call result disagrees with the external declaration: " ++ key)))
           Right (LM.Import ident (fromInteger arity) argReps (Just expected))
     declared = [(LM.identityKey ident, (arity, reps)) | (ident, arity, reps) <- extDecl]
     agree key (arity, argReps, expected) (arity', argReps', expected')
       | arity == arity' && argReps == argReps' && expected == expected' = Right ()
-      | otherwise = Left ("envelope call sites of one import disagree: " ++ key)
+      | otherwise = Left (UnsupportedShape ("envelope call sites of one import disagree: " ++ key))
     callSites key binding = case binding of
       DocCode _ _ formals resultReps body -> case body of
         AstApp fun args -> do
-          funIdent <- globalRef "envelope call target" fun
+          funIdent <- case globalRef "envelope call target" fun of
+            Left why -> Left (UnsupportedShape why)
+            Right identFound -> Right identFound
           if LM.identityKey funIdent == key
             then do
               let scope = [(scopeKey (binderIdent formal), map repSpelling (binderReps formal))
                           | formal <- formals]
-              argReps <- concat <$> mapM (valueRepOf scope tops exts) args
+              argReps <- case concat <$> mapM (valueRepOf scope tops exts) args of
+                Left why -> Left (UnsupportedShape why)
+                Right reps -> Right reps
               Right [(toInteger (length args), argReps, resultReps)]
             else Right []
         _ -> Right []
@@ -658,7 +668,7 @@ buildImportRows tops exts extDecl importIds classified = mapM importRow importId
 -- and refuse, and every constructor's tycon must be declared with
 -- a matching tag, exactly as the ordinary producer demands:
 -- admission never checks the tables, so this gate is load-bearing.
-buildCtors :: AstDoc -> Either String [LM.Constructor]
+buildCtors :: AstDoc -> Either EnvelopeRefusal [LM.Constructor]
 buildCtors doc = do
   tyconTable <- mapM convertTycon (astTycons doc)
   ctors <- mapM convert (astConstructors doc)
@@ -666,26 +676,35 @@ buildCtors doc = do
   pure ctors
   where
     convert (AstConstructor ident _ tag _ layout) = do
-      con <- ctorRef ident
+      con <- case ctorRef ident of
+        Left why -> Left (InvalidDocument why)
+        Right identFound -> Right identFound
+      -- An unboxed layout is well-formed but outside the envelope
+      -- scope: a decline, never an invalid document.
       reps <- case layout of
         FieldReps fields -> Right (map repSpelling fields)
-        UnboxedLayout kind -> Left ("envelope unboxed constructor layout is outside the producer scope: " ++ kind)
+        UnboxedLayout kind ->
+          Left (UnsupportedShape ("envelope unboxed constructor layout is outside the producer scope: " ++ kind))
       Right (LM.Constructor con (fromInteger tag) reps)
     convertTycon (AstTycon ident entries) = do
-      con <- tyconRef ident
+      con <- case tyconRef ident of
+        Left why -> Left (InvalidDocument why)
+        Right identFound -> Right identFound
       tags <- mapM convertEntry entries
       Right (LM.identityKey con, tags)
     convertEntry (ident, tag) = do
-      con <- ctorRef ident
+      con <- case ctorRef ident of
+        Left why -> Left (InvalidDocument why)
+        Right identFound -> Right identFound
       Right (LM.identityKey con, tag)
     checkTycon table ctor = do
       tycon <- tyconOf ctor
       case lookup tycon table of
-        Nothing -> Left "envelope constructor tycon is not declared"
+        Nothing -> Left (InvalidDocument "envelope constructor tycon is not declared")
         Just tags -> case lookup (LM.identityKey (LM.ctorId ctor)) tags of
           Just tag | tag == toInteger (LM.ctorTag ctor) -> Right ()
-          Just _ -> Left "envelope constructor tag disagrees with its tycon table entry"
-          Nothing -> Left "envelope constructor is missing from its tycon table entry"
+          Just _ -> Left (InvalidDocument "envelope constructor tag disagrees with its tycon table entry")
+          Nothing -> Left (InvalidDocument "envelope constructor is missing from its tycon table entry")
     tyconOf ctor = do
       let matches =
             [ LM.identityKey ident
@@ -695,7 +714,7 @@ buildCtors doc = do
             ]
       case matches of
         (key : _) -> Right key
-        [] -> Left "envelope constructor lacks a declaration"
+        [] -> Left (InvalidDocument "envelope constructor lacks a declaration")
     sameCon cid con = case ctorRef cid of
       Right ident -> LM.identityKey ident == LM.identityKey con
       Left _ -> False
@@ -963,26 +982,51 @@ utf8Width c
 -- lowercase hex, exactly as the program prints it. Both pipe ends
 -- are closed and the child is reaped on every path, including
 -- write, encoding, read and cancellation failures.
+-- | Bounded whole-stage deadline for one piped digest exchange:
+-- 10 seconds wall. The 1MiB snapshot hashes in milliseconds; a
+-- non-reading child (blocked pipe) or a hung tool hits this bound
+-- and refuses instead of hanging the stage.
+hashStageMicros :: Int
+hashStageMicros = 10000000
+
+-- | Bounded escalation poll after TERM: 50 polls of 100ms (5 seconds
+-- wall). The child is already closed and signalled; the poll reaps
+-- the exit without an unbounded wait.
+hashCleanupPollMicros :: Int
+hashCleanupPollMicros = 100000
+
+-- | Number of escalation polls before giving up the reap.
+hashCleanupPolls :: Int
+hashCleanupPolls = 50
+
 hashInputText :: FilePath -> String -> IO (Either String String)
 hashInputText tool text = do
-  outcome <- try runPipe
+  outcome <- try runBounded
   case outcome of
     Left err -> pure (Left ("sha256sum pipe failed: " ++ show (err :: IOException)))
     Right result -> pure result
   where
+    runBounded = do
+      mResult <- timeout hashStageMicros runPipe
+      case mResult of
+        Nothing -> pure (Left "sha256sum pipe timed out")
+        Just result -> pure result
     -- The exchange runs unmasked but every exit closes both pipe
     -- ends AND reaps the child: a write, encoding, read or
-    -- cancellation failure still terminates and waits for the
-    -- digest child instead of leaking a zombie or a held pipe.
+    -- cancellation failure still terminates and bounded-waits for
+    -- the digest child instead of leaking a zombie or a held pipe.
+    -- A blocked close (flushing to a non-reader) is interrupted by
+    -- the stage deadline above; the cleanup below cannot itself be
+    -- interrupted into a leak.
     runPipe = mask $ \restore -> do
       (mIn, mOut, _, procHandle) <-
         createProcess (proc tool []) { std_in = CreatePipe, std_out = CreatePipe }
       case (mIn, mOut) of
         (Just hin, Just hout) ->
           restore (exchange hin hout procHandle)
-            `onException` (shut hin >> shut hout >> reap procHandle)
+            `onException` cleanup hin hout procHandle
         _ -> do
-          reap procHandle
+          cleanupHandles Nothing Nothing procHandle
           pure (Left "sha256sum pipe handles are unavailable")
     exchange hin hout worker = do
       hSetEncoding hin utf8
@@ -999,12 +1043,30 @@ hashInputText tool text = do
         ExitSuccess -> pure (parseDigest "<sha256sum stdin>" out)
         ExitFailure status ->
           pure (Left ("sha256sum refused stdin bytes (exit " ++ show status ++ ")"))
-    shut handle = do
-      _ <- try (hClose handle) :: IO (Either IOException ())
-      pure ()
-    reap worker = do
+    cleanup hin hout worker =
+      uninterruptibleMask_ (cleanupHandles (Just hin) (Just hout) worker)
+    cleanupHandles mIn mOut worker = do
+      case mIn of
+        Just handle -> do
+          _ <- try (hClose handle) :: IO (Either IOException ())
+          pure ()
+        Nothing -> pure ()
+      case mOut of
+        Just handle -> do
+          _ <- try (hClose handle) :: IO (Either IOException ())
+          pure ()
+        Nothing -> pure ()
       _ <- try (terminateProcess worker) :: IO (Either IOException ())
-      _ <- waitForProcess worker
+      _ <- pollReap worker hashCleanupPolls
       pure ()
+    pollReap worker pollsLeft
+      | pollsLeft <= 0 = pure ()
+      | otherwise = do
+          mCode <- try (getProcessExitCode worker) :: IO (Either IOException (Maybe ExitCode))
+          case mCode of
+            Right (Just _) -> pure ()
+            _ -> do
+              threadDelay hashCleanupPollMicros
+              pollReap worker (pollsLeft - 1)
 
 

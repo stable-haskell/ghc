@@ -2,17 +2,25 @@
 package ghcjvm.compiler.finished;
 
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Checks for the finished-method carrier (slice 1): decode, verify,
- * and replay.
+ * Checks for the finished-method carrier (slices 1-3): decode, verify,
+ * and replay. Slice 3 adds the pure-body vocabulary (long add/sub,
+ * bitwise/shift, {@code ifeq}/{@code iflt}, the FP stack, and the eight
+ * fixed JDK calls); every new op is pinned to its exact
+ * {@code CodeBuilder} call by a recording stand-in, and near-miss
+ * triples refuse.
  *
  * <p>Positive legs decode and verify the illustrative entry/resume
  * pair (the entry pushes the resume info and banks a word, the resume
@@ -198,6 +206,85 @@ public final class FinishedModuleReplayCheck {
     check(name, refused);
   }
 
+  /** One recorded void call: builder method name plus argument values. */
+  private record Call(String name, List<Object> args) {}
+
+  /**
+   * A call-recording stand-in for a method body: every void
+   * {@link CodeBuilder} call is logged by name with its argument
+   * values, label creation hands out distinct labels, and anything
+   * else fails loud. This pins each replay arm to its exact builder
+   * call without executing anything; stack discipline stays the
+   * producer's job.
+   */
+  private static final class Recorder {
+    final List<Call> calls = new ArrayList<>();
+
+    CodeBuilder builder() {
+      return (CodeBuilder) Proxy.newProxyInstance(
+          Recorder.class.getClassLoader(),
+          new Class<?>[] {CodeBuilder.class},
+          (proxy, method, args) -> {
+            if (method.getDeclaringClass() == Object.class) {
+              return switch (method.getName()) {
+                case "toString" -> "calls";
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "equals" -> proxy == args[0];
+                default -> throw new UnsupportedOperationException(
+                    method.getName());
+              };
+            }
+            if (method.getReturnType() == Label.class) {
+              return Proxy.newProxyInstance(
+                  Recorder.class.getClassLoader(),
+                  new Class<?>[] {Label.class},
+                  (lp, lm, la) -> {
+                    if (lm.getDeclaringClass() == Object.class) {
+                      return switch (lm.getName()) {
+                        case "toString" -> "label";
+                        case "hashCode" -> System.identityHashCode(lp);
+                        case "equals" -> lp == la[0];
+                        default -> throw new UnsupportedOperationException(
+                            lm.getName());
+                      };
+                    }
+                    throw new UnsupportedOperationException(lm.getName());
+                  });
+            }
+            if (!method.getReturnType().equals(void.class)) {
+              throw new UnsupportedOperationException(method.getName());
+            }
+            Object[] seen = args == null ? new Object[0] : args.clone();
+            calls.add(new Call(method.getName(), List.of(seen)));
+            return null;
+          });
+    }
+  }
+
+  /** Replays one code fragment through the recorder; decode or verify failure is loud. */
+  private static Recorder replayCode(String code) {
+    FinishedModuleReplay.FinishedMethod method =
+        FinishedModuleReplay.decode(doc(code));
+    Recorder seen = new Recorder();
+    FinishedModuleReplay.replay(seen.builder(), method, List.of(method));
+    return seen;
+  }
+
+  /** The recorded builder call names in replay order. */
+  private static List<String> callNames(Recorder seen) {
+    List<String> names = new ArrayList<>();
+    for (Call call : seen.calls) {
+      names.add(call.name());
+    }
+    return names;
+  }
+
+  /** One canonical invokestatic JSON op with sorted keys. */
+  private static String staticCall(String owner, String name, String descriptor) {
+    return "{\"descriptor\":\"" + descriptor + "\",\"name\":\"" + name + "\","
+        + "\"op\":\"invokestatic\",\"owner\":\"" + owner + "\"}";
+  }
+
   /** Entry point; fails loud with a nonzero exit on any red check. */
   public static void main(String[] args) {
     String good = doc(SAMPLE_CODE);
@@ -338,6 +425,138 @@ public final class FinishedModuleReplayCheck {
         ClassFile.ACC_PRIVATE,
         cb -> FinishedModuleReplay.replay(cb, tables, List.of(tables))));
     check("module tables replay", true);
+
+    // Slice-3 pure-body vocabulary: every new bare op decodes,
+    // verifies, and replays to exactly one fixed CodeBuilder call,
+    // mirroring the scalar PlanReplay arms one for one.
+    String[][] bareOps = {
+        {"ladd", "ladd"}, {"lsub", "lsub"}, {"lcmp", "lcmp"},
+        {"land", "land"}, {"lor", "lor"}, {"lxor", "lxor"},
+        {"lshl", "lshl"}, {"lshr", "lshr"}, {"lushr", "lushr"},
+        {"l2i", "l2i"}, {"fadd", "fadd"}, {"dadd", "dadd"},
+        {"fmul", "fmul"}, {"dmul", "dmul"}, {"fdiv", "fdiv"},
+        {"ddiv", "ddiv"}, {"f2d", "f2d"}, {"d2f", "d2f"},
+        {"fcmpg", "fcmpg"}, {"fcmpl", "fcmpl"},
+        {"dcmpg", "dcmpg"}, {"dcmpl", "dcmpl"},
+    };
+    for (String[] leg : bareOps) {
+      Recorder seen = replayCode(
+          "{\"op\":\"" + leg[0] + "\"},{\"op\":\"return\"}");
+      check("replay " + leg[0] + " calls " + leg[1],
+          callNames(seen).equals(List.of(leg[1], "return_")));
+    }
+    String[][] branchOps = {{"ifeq", "ifeq"}, {"iflt", "iflt"}};
+    for (String[] leg : branchOps) {
+      Recorder seen = replayCode(
+          "{\"op\":\"" + leg[0] + "\",\"target\":\"t\"},"
+              + "{\"name\":\"t\",\"op\":\"label\"},{\"op\":\"return\"}");
+      check("replay " + leg[0] + " calls " + leg[1],
+          callNames(seen)
+              .equals(List.of(leg[1], "labelBinding", "return_")));
+    }
+
+    // The eight fixed JDK calls verify and replay through the existing
+    // invokestatic arm with the exact triple the adapter emits.
+    String[][] jdkStatics = {
+        {"java.lang.Long", "reverse", "(J)J"},
+        {"java.lang.Long", "divideUnsigned", "(JJ)J"},
+        {"java.lang.Long", "remainderUnsigned", "(JJ)J"},
+        {"java.lang.Float", "intBitsToFloat", "(I)F"},
+        {"java.lang.Float", "floatToRawIntBits", "(F)I"},
+        {"java.lang.Double", "longBitsToDouble", "(J)D"},
+        {"java.lang.Double", "doubleToRawLongBits", "(D)J"},
+        {"java.lang.Math", "sqrt", "(D)D"},
+    };
+    for (String[] leg : jdkStatics) {
+      Recorder seen = replayCode(
+          staticCall(leg[0], leg[1], leg[2]) + ",{\"op\":\"return\"}");
+      boolean exact = seen.calls.size() == 2
+          && seen.calls.get(0).name().equals("invokestatic")
+          && seen.calls.get(0).args().equals(List.of(
+              ClassDesc.of(leg[0]), leg[1],
+              MethodTypeDesc.ofDescriptor(leg[2])))
+          && seen.calls.get(1).name().equals("return_");
+      check("replay " + leg[1] + " " + leg[2], exact);
+    }
+
+    // The new vocabulary assembles through the real Class-File API
+    // too: a stack-plausible word/bitwise/compare method with a fixed
+    // JDK call builds and keeps the contract descriptor.
+    String newVocab = "{\"op\":\"ldc_long\",\"value\":12},"
+        + "{\"op\":\"ldc_long\",\"value\":10},"
+        + "{\"op\":\"land\"},"
+        + "{\"op\":\"pop2\"},"
+        + "{\"op\":\"ldc_long\",\"value\":1},"
+        + staticCall("java.lang.Long", "reverse", "(J)J") + ","
+        + "{\"op\":\"pop2\"},"
+        + "{\"op\":\"ldc_long\",\"value\":1},"
+        + "{\"op\":\"ldc_long\",\"value\":2},"
+        + "{\"op\":\"lcmp\"},"
+        + "{\"op\":\"iflt\",\"target\":\"t\"},"
+        + "{\"op\":\"ldc_int\",\"value\":100},"
+        + "{\"op\":\"goto\",\"target\":\"u\"},"
+        + "{\"name\":\"t\",\"op\":\"label\"},"
+        + "{\"op\":\"ldc_int\",\"value\":200},"
+        + "{\"name\":\"u\",\"op\":\"label\"},"
+        + "{\"op\":\"ireturn\"}";
+    FinishedModuleReplay.FinishedMethod vocab =
+        FinishedModuleReplay.decode(doc(newVocab));
+    FinishedModuleReplay.verify(vocab, List.of(vocab));
+    check("new vocabulary verifies", true);
+    byte[] vocabBytes = ClassFile.of().build(echo,
+        clb -> clb.withMethodBody("b0", mt, ClassFile.ACC_PRIVATE,
+            cb -> FinishedModuleReplay.replay(cb, vocab, List.of(vocab))));
+    MethodModel vocabParsed = ClassFile.of().parse(vocabBytes)
+        .methods().stream()
+        .filter(mm -> mm.methodName().stringValue().equals("b0"))
+        .findFirst().orElseThrow();
+    check("new vocabulary keeps b0 descriptor",
+        vocabParsed.methodTypeSymbol().descriptorString()
+            .equals("(Lghcjvm/rts/Fiber;)I"));
+
+    // Slice-3 refusals: unknown spellings, wrong key shapes, undefined
+    // new-branch targets, and near-miss triples all refuse.
+    expectDecodeRefused("unknown ladd spelling refuses",
+        good.replace("\"op\":\"dup\"", "\"op\":\"laddd\""));
+    expectDecodeRefused("unknown ifge spelling refuses",
+        good.replace(IFNE_S, "{\"op\":\"ifge\",\"target\":\"s\"}"));
+    expectDecodeRefused("bare op with slot refuses",
+        good.replace("{\"op\":\"pop\"}", "{\"op\":\"ladd\",\"slot\":1}"));
+    expectDecodeRefused("ifeq without target refuses",
+        good.replace(IFNE_S, "{\"op\":\"ifeq\"}"));
+    expectDecodeRefused("ifeq with slot refuses",
+        good.replace(IFNE_S, "{\"op\":\"ifeq\",\"slot\":1}"));
+    expectDecodeRefused("ifeq with number target refuses",
+        good.replace(IFNE_S, "{\"op\":\"ifeq\",\"target\":1}"));
+    String branchGood = doc("{\"op\":\"ifeq\",\"target\":\"t\"},"
+        + "{\"op\":\"iflt\",\"target\":\"t\"},"
+        + "{\"name\":\"t\",\"op\":\"label\"},"
+        + "{\"op\":\"return\"}");
+    FinishedModuleReplay.FinishedMethod branches =
+        FinishedModuleReplay.decode(branchGood);
+    FinishedModuleReplay.verify(branches, List.of(branches));
+    check("ifeq/iflt pair verifies", true);
+    expectVerifyRefused("undefined ifeq refuses",
+        branchGood.replace("{\"op\":\"ifeq\",\"target\":\"t\"}",
+            "{\"op\":\"ifeq\",\"target\":\"nowhere\"}"));
+    expectVerifyRefused("undefined iflt refuses",
+        branchGood.replace("{\"op\":\"iflt\",\"target\":\"t\"}",
+            "{\"op\":\"iflt\",\"target\":\"nowhere\"}"));
+    expectVerifyRefused("near-miss Long.reverse descriptor refuses",
+        doc(staticCall("java.lang.Long", "reverse", "(I)I")
+            + ",{\"op\":\"return\"}"));
+    expectVerifyRefused("near-miss Math.sqrt float refuses",
+        doc(staticCall("java.lang.Math", "sqrt", "(F)F")
+            + ",{\"op\":\"return\"}"));
+    expectVerifyRefused("wrong-desc Float bitcast refuses",
+        doc(staticCall("java.lang.Float", "intBitsToFloat", "(J)F")
+            + ",{\"op\":\"return\"}"));
+    expectVerifyRefused("unlisted Long.bitCount refuses",
+        doc(staticCall("java.lang.Long", "bitCount", "(J)I")
+            + ",{\"op\":\"return\"}"));
+    expectVerifyRefused("slash-owner JDK triple refuses",
+        doc(staticCall("java/lang/Long", "reverse", "(J)J")
+            + ",{\"op\":\"return\"}"));
     expectVerifyRefused("escaped table array refuses",
         tableGood.replace(
             INFOS_GET + ",{\"op\":\"ldc_int\",\"value\":2},", INFOS_GET + ","));
@@ -369,6 +588,9 @@ public final class FinishedModuleReplayCheck {
     // Replay refusals.
     expectReplayRefused("replay of refused method refuses",
         good.replace("\"target\":\"s\"", "\"target\":\"nowhere\""));
+    expectReplayRefused("replay of unlisted static refuses",
+        doc(staticCall("java.lang.Long", "bitCount", "(J)I")
+            + ",{\"op\":\"return\"}"));
     boolean nullBuilder = false;
     try {
       FinishedModuleReplay.replay(null, sample, List.of(sample));

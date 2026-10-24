@@ -220,6 +220,7 @@ import InstalledResources
   , ResourceRefusal
   , discoverInstalledResources
   , discoverPlannerResource
+  , envelopeSnapshotRequests
   , nativeEnvelopePath
   , verifyResourceDigests
   )
@@ -367,6 +368,103 @@ data JarSuccess = JarSuccess
   , jsEnvelopeStageArgv :: !(Maybe [String])
   , jsBootStageArgv :: !(Maybe [String])
   } deriving (Eq, Show)
+
+-- | Smart constructor for 'JarSuccess' that refuses field-order swaps
+-- loudly. The four envelope/boot slots share the same type
+-- (@Maybe [String]@), so positional construction silently swaps
+-- boot and envelope-stage evidence. All finish sites must go through
+-- here (record construction inside); a future swap fails as 'Left'
+-- instead of emitting swapped receipts. Discriminants: the envelope
+-- producer argv carries @--doc@\/@--source@\/@--sha256sum@ with the
+-- module-envelope tool and never Java @Main@; the boot argv carries
+-- @ghcjvm.compiler.Main@ with @--jar@ and never @--doc@\/@--sha256sum@
+-- \/--envelope; each staged argv must wrap (suffix) its logical argv.
+-- Legacy requires all four 'Nothing'; native requires all four 'Just'.
+mkJarSuccess :: FilePath -> Integer -> Int -> [String] -> [String]
+  -> Maybe [String] -> Maybe [String]
+  -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String]
+  -> Either String JarSuccess
+mkJarSuccess out bytes jstgBytes compileArgv assembleArgv
+  compileStage assembleStage envelopeArgv bootArgv envelopeStage bootStage = do
+  case (envelopeArgv, bootArgv, envelopeStage, bootStage) of
+    (Nothing, Nothing, Nothing, Nothing) -> pure ()
+    (Just _, Just _, Just _, Just _) -> pure ()
+    _ -> Left "envelope/boot receipts must be all Nothing (legacy) or all Just (native claim)"
+  case envelopeArgv of
+    Just env -> do
+      case env of
+        [] -> Left "envelope producer argv is empty"
+        (tool : _) ->
+          if "module-envelope" `isSuffixOf` tool
+            then pure ()
+            else Left "envelope producer tool is not the module-envelope binary"
+      mapM_ (\flag -> if flag `elem` env then pure () else Left ("envelope producer argv misses " ++ flag))
+        ["--doc", "--source", "--out", "--sha256sum"]
+      if "ghcjvm.compiler.Main" `elem` env
+        then Left "envelope producer argv must never carry Java Main"
+        else pure ()
+      if "ghcjvm.compiler.finished.ModuleEnvelopeMain" `elem` env
+        then Left "envelope producer argv must never carry the envelope Java consumer"
+        else pure ()
+    Nothing -> pure ()
+  case bootArgv of
+    Just boot -> do
+      if "ghcjvm.compiler.Main" `elem` boot
+        then pure ()
+        else Left "boot argv must carry ghcjvm.compiler.Main"
+      if "--jar" `elem` boot
+        then pure ()
+        else Left "boot argv must carry --jar"
+      if "--doc" `elem` boot
+        then Left "boot argv must never carry --doc"
+        else pure ()
+      if "--sha256sum" `elem` boot
+        then Left "boot argv must never carry --sha256sum"
+        else pure ()
+      if "--envelope" `elem` boot
+        then Left "boot argv must never carry --envelope"
+        else pure ()
+      if "--require-entry" `elem` boot
+        then Left "boot-only argv must never carry --require-entry"
+        else pure ()
+    Nothing -> pure ()
+  case (envelopeArgv, envelopeStage) of
+    (Just logical, Just staged) ->
+      if logical `isSuffixOf` staged
+        then pure ()
+        else Left "envelope staged argv must wrap the logical producer argv"
+    _ -> pure ()
+  case (bootArgv, bootStage) of
+    (Just logical, Just staged) ->
+      if logical `isSuffixOf` staged
+        then pure ()
+        else Left "boot staged argv must wrap the logical boot argv"
+    _ -> pure ()
+  case compileStage of
+    Just staged ->
+      if compileArgv `isSuffixOf` staged
+        then pure ()
+        else Left "compile staged argv must wrap the logical compile argv"
+    Nothing -> pure ()
+  case assembleStage of
+    Just staged ->
+      if assembleArgv `isSuffixOf` staged
+        then pure ()
+        else Left "assembly staged argv must wrap the logical assembly argv"
+    Nothing -> pure ()
+  pure JarSuccess
+    { jsOutput = out
+    , jsBytes = bytes
+    , jsJstgBytes = jstgBytes
+    , jsCompileArgv = compileArgv
+    , jsAssembleArgv = assembleArgv
+    , jsCompileStageArgv = compileStage
+    , jsAssembleStageArgv = assembleStage
+    , jsEnvelopeArgv = envelopeArgv
+    , jsBootArgv = bootArgv
+    , jsEnvelopeStageArgv = envelopeStage
+    , jsBootStageArgv = bootStage
+    }
 
 -- | One Java stage invocation: the full evidence argv (starting with
 -- the tool, kept for receipts) plus the supervised exec pair. Built
@@ -729,9 +827,20 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                 Nothing -> return (Right ())
                 Just bj -> withPhase timing BootJava
                   (validateBootDocsJavaWithVerifier verifier bj timing req resources java stage)
-              case bootOk of
-                Left failure -> return (Left failure)
-                Right () -> do
+              -- Pruned source-stability: reuse the true auto-path guard.
+              -- Digest the source BEFORE the frontend when a prune spec is
+              -- present, so the later envelope (which hashes the source
+              -- after the frontend) and the final publish can both require
+              -- the source still unchanged. Legacy (no prune spec) keeps no
+              -- pre digest and stays byte-for-byte. Stable-input assumption
+              -- only, never a same-byte proof or atomic-FS claim.
+              prunePre <- case spec of
+                Nothing -> pure (Right Nothing)
+                Just _ -> fmap (fmap Just) (withPhase timing SourceDigest (digestSource req))
+              case (prunePre, bootOk) of
+                (Left failure, _) -> return (Left failure)
+                (_, Left failure) -> return (Left failure)
+                (Right maybePre, Right ()) -> do
                   let jstgDir = stage </> "jstg"
                       ghcDir = stage </> "ghc"
                       jstgFile = entryDocFile jstgDir
@@ -776,36 +885,48 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                   -- retained as boot evidence alongside
                                   -- the envelope receipts, each with
                                   -- its observed wrapped/staged argv.
-                                  let assembleWith cc wrapped envEv envStageEv bootEv bootStageEv = do
-                                        let ac = assembleCommand java layout programJar buildingJar
-                                        assembled <- withPhase timing Assembly $
-                                          runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
-                                        case assembled of
-                                          Left why -> return (Left (JarAssemble why))
-                                          Right assembleWrapped ->
-                                            finishAssembly timing resources spec req stage got cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv envStageEv bootEv bootStageEv
-                                  envAttempt <- attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv
-                                  case envAttempt of
+                                  -- Pruned post-frontend stability: when a
+                                  -- prune spec is present, require the
+                                  -- source still equals the pre-frontend
+                                  -- digest before the envelope hashes it.
+                                  -- Reuses the true auto-path guard; legacy
+                                  -- (Nothing) skips and stays byte-for-byte.
+                                  stableAfter <- case maybePre of
+                                    Nothing -> pure (Right ())
+                                    Just pre -> withPhase timing SourceDigest (checkSourceStable req pre)
+                                  case stableAfter of
                                     Left failure -> return (Left failure)
-                                    Right maybeEnv -> do
-                                      let cc = case maybeEnv of
-                                            Nothing -> compileCommand java cp programJar (bootPaths resources ++ files)
-                                            Just _ -> compileCommandNoEntry java cp programJar (bootPaths resources)
-                                      ann ("Linking " ++ takeFileName (jrOutput req))
-                                      compiled <- withPhase timing JvmEmission $
-                                        runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
-                                      case compiled of
-                                        Left why -> return (Left (JarCompile why))
-                                        Right compileWrapped -> case maybeEnv of
-                                          Nothing -> assembleWith cc compileWrapped Nothing Nothing Nothing Nothing
-                                          Just envPaths -> do
-                                            let ec = envelopeJavaCommand java cp programJar (envJson envPaths)
-                                            enveloped <- withPhase timing JvmEmission $
-                                              runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
-                                            case enveloped of
-                                              Left why -> return (Left (JarCompile why))
-                                              Right envelopeWrapped ->
-                                                assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence cc)) (Just compileWrapped)
+                                    Right () -> do
+                                      let assembleWith cc wrapped envEv envStageEv bootEv bootStageEv = do
+                                            let ac = assembleCommand java layout programJar buildingJar
+                                            assembled <- withPhase timing Assembly $
+                                              runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
+                                            case assembled of
+                                              Left why -> return (Left (JarAssemble why))
+                                              Right assembleWrapped ->
+                                                finishAssembly timing resources spec maybePre req stage got cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv envStageEv bootEv bootStageEv
+                                      envAttempt <- attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv
+                                      case envAttempt of
+                                        Left failure -> return (Left failure)
+                                        Right maybeEnv -> do
+                                          let cc = case maybeEnv of
+                                                Nothing -> compileCommand java cp programJar (bootPaths resources ++ files)
+                                                Just _ -> compileCommandNoEntry java cp programJar (bootPaths resources)
+                                          ann ("Linking " ++ takeFileName (jrOutput req))
+                                          compiled <- withPhase timing JvmEmission $
+                                            runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
+                                          case compiled of
+                                            Left why -> return (Left (JarCompile why))
+                                            Right compileWrapped -> case maybeEnv of
+                                              Nothing -> assembleWith cc compileWrapped Nothing Nothing Nothing Nothing
+                                              Just envPaths -> do
+                                                let ec = envelopeJavaCommand java cp programJar (envJson envPaths)
+                                                enveloped <- withPhase timing JvmEmission $
+                                                  runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
+                                                case enveloped of
+                                                  Left why -> return (Left (JarCompile why))
+                                                  Right envelopeWrapped ->
+                                                    assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence cc)) compileWrapped
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then publish
@@ -821,8 +942,8 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
 -- output; only the final atomic publish replaces it, so a failed
 -- fresh build creates nothing and a failed rebuild keeps the old
 -- artifact byte-for-byte.
-finishAssembly :: Timing -> DiscoveredResources -> Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-finishAssembly timing _ Nothing req _ got cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv = do
+finishAssembly :: Timing -> DiscoveredResources -> Maybe (PruneTools, Double) -> Maybe String -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+finishAssembly timing _ Nothing _ req _ got cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
@@ -831,48 +952,59 @@ finishAssembly timing _ Nothing req _ got cc ac buildingJar _ _ _ _ _ compileWra
       case published of
         Left why -> return (Left (JarPublish why))
         Right () ->
-          return
-            (Right
-              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv, Nothing))
-finishAssembly timing resources (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv =
+          case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv of
+            Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
+            Right success -> return (Right (success, Nothing))
+finishAssembly timing resources (Just (tools, adapterSecs)) maybePre req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv =
   case jrDigestProvider req of
     Nothing -> return (Left (JarUsage "prune needs a digest provider; refusing"))
-    Just digest -> do
-      pruned <- withPhase timing Pruning $ do
-        planner <- discoverPlannerResource (jrDigestProvider req) resources
-        case planner of
-          Left refusal -> return (Left (JarDiscovery (show refusal)))
-          Right bound -> do
-            let executablePath = plannerExecutable bound
-                nativeEnv = fmap (fmap (\(toolReads, pathVar) ->
-                  (nub (toolReads ++ [executablePath]), pathVar))) penv
-            fmap (either (Left . JarPrune . renderPrune) Right) $
-              runPruneStageWithNativePlanner executablePath nativeEnv
-                (PruneRequest
-                  { prTools = tools
-                  , prSupervisor = sup
-                  , prAssembledJar = buildingJar
-                  , prStageDir = stage
-                  , prTimeoutSecs = timeout
-                  , prCpuSecs = cpu
-                  , prAdapterSecs = adapterSecs
-                  , prCaps = caps
-                  , prDigest = digest
-                })
-      case pruned of
-        Left failure -> return (Left failure)
-        Right ps -> do
-          staged <- tryFileSize (psStagedJar ps)
-          case staged of
-            Left why -> return (Left (JarPublish why))
-            Right n -> do
-              published <- withPhase timing Publication (tryPublish (jrOutput req) (psStagedJar ps))
-              case published of
-                Left why -> return (Left (JarPublish why))
-                Right () ->
-                  return
-                    (Right
-                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv, Just ps))
+    Just digest -> case maybePre of
+      Nothing -> return (Left (JarUsage "pruned build needs a pre-frontend source digest; refusing"))
+      Just srcPre -> do
+        pruned <- withPhase timing Pruning $ do
+          planner <- discoverPlannerResource (jrDigestProvider req) resources
+          case planner of
+            Left refusal -> return (Left (JarDiscovery (show refusal)))
+            Right bound -> do
+              let executablePath = plannerExecutable bound
+                  nativeEnv = fmap (fmap (\(toolReads, pathVar) ->
+                    (nub (toolReads ++ [executablePath]), pathVar))) penv
+              fmap (either (Left . JarPrune . renderPrune) Right) $
+                runPruneStageWithNativePlanner executablePath nativeEnv
+                  (PruneRequest
+                    { prTools = tools
+                    , prSupervisor = sup
+                    , prAssembledJar = buildingJar
+                    , prStageDir = stage
+                    , prTimeoutSecs = timeout
+                    , prCpuSecs = cpu
+                    , prAdapterSecs = adapterSecs
+                    , prCaps = caps
+                    , prDigest = digest
+                  })
+        case pruned of
+          Left failure -> return (Left failure)
+          Right ps -> do
+            staged <- tryFileSize (psStagedJar ps)
+            case staged of
+              Left why -> return (Left (JarPublish why))
+              Right n -> do
+                -- Pruned source-stability: reuse the true auto-path guard.
+                -- The envelope hashed the source after the frontend; require
+                -- it still equals the pre-frontend digest before publishing,
+                -- so the receipt never attests swapped bytes. Stable-input
+                -- assumption only, never a same-byte proof or atomic-FS claim.
+                stable <- withPhase timing SourceDigest (checkSourceStable req srcPre)
+                case stable of
+                  Left failure -> return (Left failure)
+                  Right () -> do
+                    published <- withPhase timing Publication (tryPublish (jrOutput req) (psStagedJar ps))
+                    case published of
+                      Left why -> return (Left (JarPublish why))
+                      Right () ->
+                        case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv of
+                          Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
+                          Right success -> return (Right (success, Just ps))
 
 -- ------------------------------------------------------------------
 -- Automatic native single-worker consumer (Goal 0029 direction).
@@ -1185,7 +1317,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                         runStage layout (takeDirectory jstgFile) sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
                       case assembled of
                         Left why -> return (Left (JarAssemble why))
-                        Right assembleWrapped -> finishOrdinaryAuto timing req got ec ac buildingJar srcPre jstgFile docBound envelopeWrapped assembleWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence bootCc)) (Just bootWrapped)
+                        Right assembleWrapped -> finishOrdinaryAuto timing req got ec ac buildingJar srcPre jstgFile docBound envelopeWrapped assembleWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence bootCc)) bootWrapped
             Right Nothing -> do
               let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
               ann ("Linking " ++ takeFileName (jrOutput req))
@@ -1378,9 +1510,9 @@ finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound com
               case published of
                 Left why -> return (Left (JarPublish why))
                 Right () ->
-                  return
-                    (Right
-                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv, Nothing))
+                  case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv of
+                    Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
+                    Right success -> return (Right (success, Nothing))
 
 -- | Entry module named in ExpectedBindings: the slice entry contract
 -- shared with 'entryDocFile' (this slice runs @Main.main@), never a
@@ -1578,10 +1710,9 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
                                       case published of
                                         Left why -> return (Left (JarPublish why))
                                         Right () ->
-                                          return
-                                            (Right
-                                              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac) compileWrapped assembleWrapped Nothing Nothing Nothing Nothing,
-                                                Just applied))
+                                          case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac) compileWrapped assembleWrapped Nothing Nothing Nothing Nothing of
+                                            Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
+                                            Right success -> return (Right (success, Just applied))
 
 selectedApplied :: Auto.TargetRecord -> SelectedPlans -> Either String [AutoApplied]
 selectedApplied decoded (SelectedOne worker _) = do
@@ -2551,7 +2682,12 @@ data EnvelopePaths = EnvelopePaths
 -- file, exit 2 (usage), exit 3 and above (read/hash/parse/write
 -- failures), timeouts, kills, caps, incomplete streams, or an
 -- unresolvable tool are hard compile errors — a claimed module must
--- never silently fall back to Java lowering.
+-- never silently fall back to Java lowering. The envelope binary plus
+-- the installer-owned digest-tool record are snapshot-bound at
+-- discovery ('envelopeSnapshotRequests') and rechecked at use
+-- (pre/post equality under existing ownership assumptions): a change
+-- refuses instead of claiming over swapped bytes. This is an observed
+-- snapshot comparison, not an atomic-FS or atomic-exec claim.
 attemptNativeEnvelope :: DiscoveredResources -> JarRequest -> FilePath -> FilePath
   -> Double -> Double -> CaptureCaps -> PolicyBind -> IO (Either JarFailure (Maybe EnvelopePaths))
 attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv = do
@@ -2572,66 +2708,102 @@ attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv = do
                 Left why -> pure (Left (JarCompile ("native envelope digest tool unresolvable: " ++ why)))
                 Right sha -> do
                   let env = stage </> "envelope.json"
+                      -- The actual logical invocation handed to the
+                      -- stager: the install alias spelling, never the
+                      -- resolved target. The resolved target still binds
+                      -- the staged exec grant below, but the receipt
+                      -- carries the alias form the invocation actually
+                      -- used (aliases can select multicall behavior, so
+                      -- the receipt must not substitute the target).
+                      -- Built once here so evidence and execution cannot
+                      -- drift; the wrapped argv below is observed, never
+                      -- reconstructed.
+                      logical = envelopeToolPath resources : args
                       args = ["--doc", jstgFile, "--source", jrSource req, "--out", env, "--sha256sum", sha]
-                  -- The producer runs through the staged native-tool
-                  -- policy (owned input/output/tool/hash/runtime
-                  -- bindings): the raw supervised launch bypasses
-                  -- 'PolicyBind'. A native tool never runs unpolicied --
-                  -- a missing binding fails closed, following the
-                  -- native-planner staging precedent. The producer
-                  -- spawns the declared sha256sum digest child before
-                  -- any claim/decline, so it stages through the
-                  -- existing fork-allowing frontend renderer (the
-                  -- Darwin runtime renderer excludes process-fork):
-                  -- same narrow native-producer inputs, only the
-                  -- renderer is the fork sibling. SHARED-INFRA GAP:
-                  -- 'StagePolicyIO' names that sibling frontend-only
-                  -- (see its comment); a neutrally named native
-                  -- producer staging entry is owed there -- this file
-                  -- is read-only on that module and cannot add it.
-                  staged <- case penv of
-                    Nothing ->
-                      pure (Left "native envelope requires a staged policy binding")
-                    Just (Left why) ->
-                      pure (Left ("native envelope stage environment unavailable: " ++ why))
-                    Just (Right stageEnv) -> do
-                      tempAlias <- getTemporaryDirectory
-                      parentResult <- try (canonicalizePath tempAlias) :: IO (Either IOException FilePath)
-                      case parentResult of
-                        Left err -> pure (Left ("cannot canonicalize stage policy parent: " ++ show err))
-                        Right parent -> do
-                          fresh <- withFreshPolicyRoot parent "envelope" $ \policyDir -> do
-                            let inputs = envelopeStageInputs (jrSupervisor req) sexec (envelopeToolPath resources) texe shaRaw sha (takeDirectory (jrSource req)) stage (takeDirectory jstgFile) stageEnv
-                            withStagedFrontendPolicy policyDir inputs $ \(eff, profile) ->
-                              case wrapRequestArgv eff profile (envelopeToolPath resources : args) of
-                                Left why -> pure (Left ("native envelope stage policy refused: " ++ why))
-                                Right [] -> pure (Left "native envelope stage policy produced empty argv")
-                                Right wrapped@(exe : rest) -> do
-                                  captured <- runCapturedIn stage
-                                    (SupervisedRequest (jrSupervisor req) exe rest timeout cpu timeout) caps
-                                  pure (Right (wrapped, captured))
-                          pure $ case fresh of
-                            Left why -> Left why
-                            Right inner -> either Left id inner
-                  case staged of
-                    Left why -> pure (Left (JarCompile why))
-                    Right (wrapped, captured) -> case (coStdout captured, coStderr captured) of
-                      (Right out, Right err)
-                        | doCapped out || doCapped err ->
-                            pure (Left (JarCompile "native envelope output passed the cap; refusing on lost diagnostics"))
-                        | not (doEOF out) || not (doEOF err) ->
-                            pure (Left (JarCompile "native envelope streams incomplete; refusing on lost diagnostics"))
-                        | otherwise -> decide env texe args wrapped captured (doKept err)
-                      _ -> pure (Left (JarCompile "native envelope streams undrained; refusing"))
+                  -- A native claim is snapshot-bound: without a caller
+                  -- digest provider the required snapshots cannot be
+                  -- retained/rechecked, so no claim is available and the
+                  -- caller falls back to the legacy Java lowering
+                  -- byte-for-byte. This preserves legacy installs that
+                  -- predate the snapshot bindings.
+                  case jrDigestProvider req of
+                    Nothing -> pure (Right Nothing)
+                    Just provider -> do
+                      let snapReqs = envelopeSnapshotRequests resources
+                      if length snapReqs /= 2
+                        then pure (Left (JarCompile "native envelope snapshots absent; refusing claim over unbound inputs"))
+                        else do
+                          pre <- verifyResourceDigests (Just provider) (resources { digestRequests = snapReqs })
+                          case pre of
+                            Left refusal -> pure (Left (JarCompile ("native envelope pre-run snapshot refused: " ++ show refusal)))
+                            Right preSnaps -> do
+                              -- The producer runs through the staged native-tool
+                              -- policy (owned input/output/tool/hash/runtime
+                              -- bindings): the raw supervised launch bypasses
+                              -- 'PolicyBind'. A native tool never runs unpolicied --
+                              -- a missing binding fails closed, following the
+                              -- native-planner staging precedent. The producer
+                              -- spawns the declared sha256sum digest child before
+                              -- any claim/decline, so it stages through the
+                              -- existing fork-allowing frontend renderer (the
+                              -- Darwin runtime renderer excludes process-fork):
+                              -- same narrow native-producer inputs, only the
+                              -- renderer is the fork sibling. SHARED-INFRA GAP:
+                              -- 'StagePolicyIO' names that sibling frontend-only
+                              -- (see its comment); a neutrally named native
+                              -- producer staging entry is owed there -- this file
+                              -- is read-only on that module and cannot add it.
+                              staged <- case penv of
+                                Nothing ->
+                                  pure (Left "native envelope requires a staged policy binding")
+                                Just (Left why) ->
+                                  pure (Left ("native envelope stage environment unavailable: " ++ why))
+                                Just (Right stageEnv) -> do
+                                  tempAlias <- getTemporaryDirectory
+                                  parentResult <- try (canonicalizePath tempAlias) :: IO (Either IOException FilePath)
+                                  case parentResult of
+                                    Left err -> pure (Left ("cannot canonicalize stage policy parent: " ++ show err))
+                                    Right parent -> do
+                                      fresh <- withFreshPolicyRoot parent "envelope" $ \policyDir -> do
+                                        let inputs = envelopeStageInputs (jrSupervisor req) sexec (envelopeToolPath resources) texe shaRaw sha (takeDirectory (jrSource req)) stage (takeDirectory jstgFile) stageEnv
+                                        withStagedFrontendPolicy policyDir inputs $ \(eff, profile) ->
+                                          case wrapRequestArgv eff profile logical of
+                                            Left why -> pure (Left ("native envelope stage policy refused: " ++ why))
+                                            Right [] -> pure (Left "native envelope stage policy produced empty argv")
+                                            Right wrapped@(exe : rest) -> do
+                                              captured <- runCapturedIn stage
+                                                (SupervisedRequest (jrSupervisor req) exe rest timeout cpu timeout) caps
+                                              pure (Right (wrapped, captured))
+                                      pure $ case fresh of
+                                        Left why -> Left why
+                                        Right inner -> either Left id inner
+                              case staged of
+                                Left why -> pure (Left (JarCompile why))
+                                Right (wrapped, captured) -> case (coStdout captured, coStderr captured) of
+                                  (Right out, Right err)
+                                    | doCapped out || doCapped err ->
+                                        pure (Left (JarCompile "native envelope output passed the cap; refusing on lost diagnostics"))
+                                    | not (doEOF out) || not (doEOF err) ->
+                                        pure (Left (JarCompile "native envelope streams incomplete; refusing on lost diagnostics"))
+                                    | otherwise -> do
+                                        post <- verifyResourceDigests (Just provider) (resources { digestRequests = snapReqs })
+                                        case post of
+                                          Left refusal -> pure (Left (JarCompile ("native envelope post-run snapshot refused: " ++ show refusal)))
+                                          Right postSnaps
+                                            | postSnaps /= preSnaps ->
+                                                pure (Left (JarCompile "native envelope inputs changed during execution; refusing"))
+                                            | otherwise -> decide env logical wrapped captured (doKept err)
+                                  _ -> pure (Left (JarCompile "native envelope streams undrained; refusing"))
   where
     -- Both receipt argv are observed from the run above, never
-    -- reconstructed: the logical tool argv passed into the stager
-    -- and the wrapped/staged argv the supervisor executed.
-    decide envFile toolExec toolArgs wrapped captured errKept = case coProc captured of
+    -- reconstructed: the actual logical invocation handed to the
+    -- stager (alias spelling) and the wrapped/staged argv the
+    -- supervisor executed.
+    decide envFile logicalArgv wrapped captured errKept = case coProc captured of
       ProcOk -> do
         present <- doesFileExist envFile `catch` (\(_ :: IOException) -> pure False)
         case present of
-          True -> pure (Right (Just (EnvelopePaths envFile (toolExec : toolArgs) wrapped)))
+          True -> pure (Right (Just (EnvelopePaths envFile logicalArgv wrapped)))
           False -> pure (Left (JarCompile "native envelope tool exited 0 without writing the envelope file"))
       ProcExit 1 ->
         pure (Right Nothing)
