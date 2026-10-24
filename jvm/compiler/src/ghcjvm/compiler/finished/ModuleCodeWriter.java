@@ -68,7 +68,10 @@ import java.util.Set;
  *   <li>Per-entry {@code Info} construction ({@code blockWithFormal},
  *       {@code block}, {@code thunkBlock} operand order):
  *       {@code emitBlockInfo}, lines 862-887, and
- *       {@code emitThunkBlockInfo}, lines 895-907.</li>
+ *       {@code emitThunkBlockInfo}, lines 895-907. The resume half
+ *       takes {@code blockWithFormal} with its recorded formal 0:
+ *       the {@code block} lanes-sum default would materialize 1
+ *       against the record.</li>
  * </ul>
  *
  * <p>Read-but-unverifiable substitutions, flagged for the later slice that
@@ -96,6 +99,10 @@ import java.util.Set;
  *       of the full identity map. The old {@code module + "." + name}
  *       resident never matches that lookup.</li>
  * </ul>
+ *
+ * <p>Scope: these joins are dispatch-shape controls only — they pin
+ * which labels dispatch to which roles with which recorded geometry,
+ * not frame execution.
  */
 public final class ModuleCodeWriter {
   private ModuleCodeWriter() {}
@@ -379,10 +386,12 @@ public final class ModuleCodeWriter {
    * with {@code void#} refused from imports and statics, the single
    * CAF join (declared-THUNK), the operand-bounds gate, per-method
    * verification with the joined methods as their own module context,
-   * and per-method collection agreement. One binding may repeat for a
-   * genuine entry/resume pair (distinct labels, entry FUNCTION versus
-   * resume RETURN_POINT roles, one info each with the resume geometry);
-   * a pair-less frame resume still refuses with the v1.11 seam named.
+   * and per-method collection agreement. Any number of bindings may
+   * repeat pairwise, one genuine entry/resume pair per continuation
+   * placement (distinct labels, entry FUNCTION versus resume
+   * RETURN_POINT roles, one info each with the resume geometry); each
+   * resume is checked against its own pair's entry only. A pair-less
+   * frame resume still refuses with the v1.11 seam named.
    * Saved counts and captures ride the recorded infos untouched, owned
    * by the reserve/resume frame seam.
    */
@@ -428,7 +437,7 @@ public final class ModuleCodeWriter {
             "collection method binding disagrees at position " + n);
       }
     }
-    List<Integer> pair = checkBindingIdentities(methods, spec.methodBindings());
+    List<List<Integer>> pairs = checkBindingIdentities(methods, spec.methodBindings());
     Set<Integer> indices = new LinkedHashSet<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       indices.add(m.infos().get(0).index());
@@ -477,7 +486,7 @@ public final class ModuleCodeWriter {
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
       checkCollectionAgreement(
-          m, spec.statics().contains(m.binding()), pairEntryInfo(methods, pair, n));
+          m, spec.statics().contains(m.binding()), pairEntryInfo(methods, pairs, n));
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf);
   }
@@ -486,41 +495,41 @@ public final class ModuleCodeWriter {
    * Collection binding coordination, mirroring the Haskell
    * {@code ModuleScaffold.groupPlacementMethods} split: one entry
    * method per placed binding, plus one resume method per continuation.
-   * Every binding occurs exactly once, except that one binding may
-   * occur exactly twice when the two methods form a genuine
-   * entry/resume pair (distinct module-global labels, entry FUNCTION
-   * versus resume RETURN_POINT roles, one info each). Any other
-   * duplication shape — three occurrences, two duplicated bindings, a
-   * shared info, the same label twice, two FUNCTIONs for one binding —
+   * Every binding occurs exactly once, except that a binding may occur
+   * exactly twice when the two methods form a genuine entry/resume
+   * pair (distinct module-global labels, entry FUNCTION versus resume
+   * RETURN_POINT roles, one info each with the resume geometry); the
+   * scaffold emits one such pair per continuation placement, so any
+   * number of disjoint genuine pairs is admitted. Any other
+   * duplication shape — three occurrences of one binding, a shared
+   * info, the same label twice, two FUNCTIONs for one binding —
    * refuses, so the legitimate uniqueness refusal is preserved.
    *
-   * @return the two duplicated positions in method order when the pair
-   *     is admitted, else an empty list
+   * @return the admitted pairs as two-position method-order lists, in
+   *     first-occurrence order, else an empty list
    */
-  private static List<Integer> checkBindingIdentities(
+  private static List<List<Integer>> checkBindingIdentities(
       List<FinishedModuleReplay.FinishedMethod> methods,
       List<FinishedModuleReplay.Binding> bindings) {
     Map<FinishedModuleReplay.Binding, List<Integer>> byBinding = new LinkedHashMap<>();
     for (int n = 0; n < bindings.size(); n++) {
       byBinding.computeIfAbsent(bindings.get(n), k -> new ArrayList<>()).add(n);
     }
-    List<List<Integer>> duplicated = new ArrayList<>();
+    List<List<Integer>> pairs = new ArrayList<>();
     for (List<Integer> positions : byBinding.values()) {
-      if (positions.size() > 1) {
-        duplicated.add(positions);
+      if (positions.size() == 1) {
+        continue;
       }
+      if (positions.size() != 2) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "collection method bindings are not distinct full identities");
+      }
+      int first = positions.get(0);
+      int second = positions.get(1);
+      checkEntryResumePair(methods.get(first), methods.get(second));
+      pairs.add(List.of(first, second));
     }
-    if (duplicated.isEmpty()) {
-      return List.of();
-    }
-    if (duplicated.size() != 1 || duplicated.get(0).size() != 2) {
-      throw new FinishedModuleReplay.FinishedRefused(
-          "collection method bindings are not distinct full identities");
-    }
-    int first = duplicated.get(0).get(0);
-    int second = duplicated.get(0).get(1);
-    checkEntryResumePair(methods.get(first), methods.get(second));
-    return List.of(first, second);
+    return List.copyOf(pairs);
   }
 
   /**
@@ -536,7 +545,8 @@ public final class ModuleCodeWriter {
    * here so the gate reads self-contained). A shared info record, a
    * repeated label, or any role shape but entry-plus-resume (two
    * FUNCTIONs, two resumes, any THUNK involvement) refuses naming the
-   * pair term, exactly as the uniqueness gate refused it before.
+   * pair term, exactly as the uniqueness gate refused it before. Every
+   * duplicated group passes this gate independently.
    */
   private static void checkEntryResumePair(
       FinishedModuleReplay.FinishedMethod first,
@@ -570,22 +580,28 @@ public final class ModuleCodeWriter {
 
   /**
    * Returns the entry half's info when method {@code n} is the resume
-   * half of the admitted pair (pair member whose own info is the
-   * RETURN_POINT), else null. A lone RETURN_POINT — pair-less, or the
-   * FUNCTION half — carries no entry context, so the agreement below
-   * keeps refusing it exactly as before.
+   * half of an admitted pair (pair member whose own info is the
+   * RETURN_POINT), else null. Each resume resolves against its own
+   * pair's entry only — never a neighbouring pair's — so a cross-pair
+   * entry reuse refuses at the geometry gate below. A lone
+   * RETURN_POINT — pair-less, or the FUNCTION half — carries no entry
+   * context, so the agreement below keeps refusing it exactly as
+   * before.
    */
   private static FinishedModuleReplay.MethodInfo pairEntryInfo(
-      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> pair, int n) {
-    if (pair.isEmpty() || !pair.contains(n)) {
-      return null;
+      List<FinishedModuleReplay.FinishedMethod> methods, List<List<Integer>> pairs, int n) {
+    for (List<Integer> pair : pairs) {
+      if (!pair.contains(n)) {
+        continue;
+      }
+      if (!methods.get(n).infos().get(0).kind()
+          .equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
+        return null;
+      }
+      int other = pair.get(0) == n ? pair.get(1) : pair.get(0);
+      return methods.get(other).infos().get(0);
     }
-    if (!methods.get(n).infos().get(0).kind()
-        .equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
-      return null;
-    }
-    int other = pair.get(0) == n ? pair.get(1) : pair.get(0);
-    return methods.get(other).infos().get(0);
+    return null;
   }
 
   /**
@@ -1005,7 +1021,11 @@ public final class ModuleCodeWriter {
    * Emits one {@code infos} array entry. The operand order mirrors
    * {@code Codegen.emitBlockInfo} (lines 862-887) and
    * {@code emitThunkBlockInfo} (lines 895-907); every operand travels
-   * from the recorded {@code MethodInfo}.
+   * from the recorded {@code MethodInfo}. The resume half deliberately
+   * diverges from the {@code emitBlockInfo} else arm: it takes the
+   * explicit-formal factory with its recorded formal 0 instead of the
+   * {@code block} lanes-sum default, which would materialize 1 (one
+   * incoming result word, no incoming refs) against the record.
    */
   private static void emitMethodInfo(
       CodeBuilder cb, ClassDesc thisClass, FinishedModuleReplay.FinishedMethod method) {
@@ -1034,7 +1054,11 @@ public final class ModuleCodeWriter {
     cb.ldc(info.name()); // Line 871.
     cb.ldc(info.incomingW()); // Line 872.
     cb.ldc(info.incomingR()); // Line 873.
-    if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)) {
+    if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
+        || info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
+      // Explicit formal arity (Codegen lines 874-880 for FUNCTION; the
+      // resume half carries its recorded formal 0 here instead of the
+      // lanes-sum default, which would materialize 1 against the record).
       cb.ldc(info.formalArity()); // Line 877.
       cb.ldc(info.savedW()); // Line 878.
       cb.ldc(info.savedR()); // Line 879.

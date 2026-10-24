@@ -65,12 +65,19 @@ import java.util.Set;
  * refs, the entry's capture width). It asserts the pair build, both
  * dispatched targets with correct roles (entry arm reaches the
  * FUNCTION method, resume arm reaches the RETURN_POINT method), the
- * resume {@code Info.block} fill, and the swapped method order build;
- * and refusal rows for a shared info, a repeated label, two FUNCTIONs
- * or two resumes or any THUNK half for one binding, a tripled
- * binding, two duplicated bindings, a pair on the static cell, and
+ * resume {@code Info.blockWithFormal} fill with its recorded
+ * formal 0, and the swapped method order build; a second profile admits
+ * two genuine pairs at once (each resume checked against its own entry
+ * only); and refusal rows for a shared info, a repeated label, two
+ * FUNCTIONs or two resumes or any THUNK half for one binding, a tripled
+ * binding, two duplicated bindings where one half rides the CAF cell,
+ * a cross-pair entry reuse, a pair on the static cell, and
  * resume geometry mutants (arity, incoming, saved, capture). A
  * pair-less frame resume still refuses exactly as before.
+ *
+ * <p>Scope: these rows are dispatch-shape controls only — they pin
+ * which labels dispatch to which roles with which recorded geometry,
+ * not frame execution.
  *
  * <p>The pinned identities are written independently from
  * {@code native-hs/plan-model/ModuleScaffold.hs} (the same independence
@@ -584,10 +591,13 @@ public final class ModuleCodeWriterCheck {
 
   /**
    * Builds the expected token window for one {@code infos} fill,
-   * mirroring the operand order and count of {@code Codegen.emitBlockInfo}
-   * lines 862-907: the DUP opening the fill, the slot label, the
-   * receiver, the info label, the kind or name head, the lane counts, the
-   * formal or slots, the factory call, and the aastore close.
+   * mirroring the operand order and count of the writer's
+   * {@code emitMethodInfo} (the {@code Codegen.emitBlockInfo} lines
+   * 862-907 shape, except the resume half takes the explicit-formal
+   * factory with its recorded formal 0): the DUP opening the fill,
+   * the slot label, the receiver, the info label, the kind or name
+   * head, the lane counts, the formal or slots, the factory call, and
+   * the aastore close.
    */
   private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info) {
     List<String> tokens = new ArrayList<>();
@@ -610,7 +620,11 @@ public final class ModuleCodeWriterCheck {
       tokens.add("C:" + info.name());
       tokens.add("C:" + info.incomingW());
       tokens.add("C:" + info.incomingR());
-      if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)) {
+      if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
+          || info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
+        // Explicit formal arity for both dispatch roles: the resume
+        // half carries its recorded formal 0 instead of the block
+        // lanes-sum default (which would materialize 1).
         tokens.add("C:" + info.formalArity());
         tokens.add("C:" + info.savedW());
         tokens.add("C:" + info.savedR());
@@ -1445,6 +1459,7 @@ public final class ModuleCodeWriterCheck {
     }
     if (model != null) {
       collectionStructureChecks(model, spec);
+      checkCollectionFills(codeOf(findMethod(model, "<init>")), spec);
       check("pair entry label dispatches with the FUNCTION role",
           entry.name().equals("b" + spec.entryLabel())
               && entryInfo.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION));
@@ -1458,7 +1473,11 @@ public final class ModuleCodeWriterCheck {
           ClassFile.of().parse(ModuleCodeWriter.buildCollection(swapped));
       check("pair admission is order-independent", true);
       collectionStructureChecks(swappedModel, swapped);
-    } catch (FinishedModuleReplay.FinishedRefused | RuntimeException e) {
+      checkCollectionFills(codeOf(findMethod(swappedModel, "<init>")), swapped);
+      // One common supertype: FinishedRefused extends
+      // IllegalArgumentException, so naming both alternatives would be a
+      // javac "related alternatives in a multi-catch" error.
+    } catch (RuntimeException e) {
       check("pair admission is order-independent", false);
       System.out.println("  refused: " + e.getMessage());
     }
@@ -1499,7 +1518,7 @@ public final class ModuleCodeWriterCheck {
         () -> ModuleCodeWriter.buildCollection(withSharedBinding(spec, 0, 1)));
     expectRefusedContaining("two duplicated bindings refuse",
         () -> ModuleCodeWriter.buildCollection(pairTwoDupSpec(hello)),
-        "distinct full identities");
+        "FUNCTION plus resume");
     List<FinishedModuleReplay.Binding> cellStatics = new ArrayList<>(spec.statics());
     cellStatics.set(3, spec.methodBindings().get(1));
     expectRefusedContaining("pair on the static cell refuses",
@@ -1522,7 +1541,8 @@ public final class ModuleCodeWriterCheck {
   /**
    * Four-method dense spec with two duplicated bindings (b2 riding
    * b1's binding, b3 riding b0's): names, indices, and the bindings
-   * table all agree, so only the duplication-count gate refuses.
+   * table all agree, so the b0/b3 group — a THUNK half, which no
+   * genuine entry/resume pair admits — refuses at the pair-role gate.
    */
   private static ModuleCodeWriter.ModuleSpec pairTwoDupSpec(ModuleCodeWriter.ModuleSpec hello) {
     ModuleCodeWriter.ModuleSpec four = new ModuleCodeWriter.ModuleSpec(
@@ -1531,6 +1551,102 @@ public final class ModuleCodeWriterCheck {
         hello.methodBindings().subList(0, 4),
         hello.imports(), hello.statics(), hello.dataBindings(), 1);
     return withSharedBinding(withSharedBinding(four, 2, 1), 3, 0);
+  }
+
+  /**
+   * Two-pair spec from the decoded hello vectors: b1 with b2 riding
+   * its binding as the RETURN_POINT resume, plus b3 with b4 riding
+   * its binding as a second RETURN_POINT resume (formal 0, one
+   * incoming word, no saved refs each). The pairs carry different
+   * capture widths — set explicitly on both halves of pair two — so a
+   * resume checked against the wrong entry refuses at the geometry
+   * gate. Entry is b3, proving entry resolution is not pinned to the
+   * first pair. Every vector stays a decoded commit; only the shared
+   * bindings, the resume kinds, the resume lane counts, and the
+   * pair-two capture widths are coordinated, never invented bodies.
+   */
+  private static ModuleCodeWriter.ModuleSpec pairTwoSpec(ModuleCodeWriter.ModuleSpec hello) {
+    ModuleCodeWriter.ModuleSpec one = withCounts(
+        withKind(withSharedBinding(hello, 2, 1), 2, FinishedModuleReplay.InfoKind.RETURN_POINT),
+        2, 0, 1, 0);
+    ModuleCodeWriter.ModuleSpec two = withCounts(
+        withKind(withSharedBinding(one, 4, 3), 4, FinishedModuleReplay.InfoKind.RETURN_POINT),
+        4, 0, 1, 0);
+    return withEntry(withCapture(withCapture(two, 3, true), 4, true), 3);
+  }
+
+  /**
+   * Runs the two-pair profile: record pins for both shared bindings,
+   * the distinct labels, the entry/resume roles, and the per-pair
+   * capture widths; the two-pair build with full structural checks
+   * including the resume fills; and refusal rows for a cross-pair
+   * entry reuse (the resumes swapped onto the other pair's binding, so
+   * each resume's capture disagrees with its new entry) and a
+   * second-pair geometry mutant. The triple and single-pair geometry
+   * rows in {@link #pairRefusals} cover the remaining shapes.
+   */
+  private static void pairMultiChecks(ModuleCodeWriter.ModuleSpec hello) {
+    ModuleCodeWriter.ModuleSpec spec = pairTwoSpec(hello);
+    FinishedModuleReplay.FinishedMethod entryOne = spec.methods().get(1);
+    FinishedModuleReplay.FinishedMethod resumeOne = spec.methods().get(2);
+    FinishedModuleReplay.FinishedMethod entryTwo = spec.methods().get(3);
+    FinishedModuleReplay.FinishedMethod resumeTwo = spec.methods().get(4);
+    check("two pairs share one binding each",
+        spec.methodBindings().get(1).equals(spec.methodBindings().get(2))
+            && spec.methodBindings().get(3).equals(spec.methodBindings().get(4))
+            && !spec.methodBindings().get(1).equals(spec.methodBindings().get(3)));
+    check("two pairs keep distinct labels",
+        entryOne.infos().get(0).index() != resumeOne.infos().get(0).index()
+            && entryTwo.infos().get(0).index() != resumeTwo.infos().get(0).index());
+    check("two pairs carry entry FUNCTION plus resume RETURN_POINT roles",
+        entryOne.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
+            && resumeOne.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)
+            && entryTwo.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
+            && resumeTwo.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT));
+    check("second pair resume carries its own entry capture width",
+        resumeTwo.infos().get(0).captureWordsFullWidth()
+            == entryTwo.infos().get(0).captureWordsFullWidth()
+            && resumeTwo.infos().get(0).captureWordsFullWidth()
+                != resumeOne.infos().get(0).captureWordsFullWidth());
+    byte[] bytes = null;
+    try {
+      bytes = ModuleCodeWriter.buildCollection(spec);
+      check("two-pair writer builds the module", true);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("two-pair writer builds the module", false);
+      System.out.println("  refused: " + e.getMessage());
+    }
+    ClassModel model = null;
+    if (bytes != null) {
+      try {
+        model = ClassFile.of().parse(bytes);
+        check("two-pair module class parses", true);
+      } catch (RuntimeException e) {
+        check("two-pair module class parses", false);
+        System.out.println("  parse failed: " + e.getMessage());
+      }
+    }
+    if (model != null) {
+      collectionStructureChecks(model, spec);
+      checkCollectionFills(codeOf(findMethod(model, "<init>")), spec);
+      check("two-pair entry label dispatches with the FUNCTION role",
+          entryTwo.name().equals("b" + spec.entryLabel())
+              && entryTwo.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.FUNCTION));
+      check("two-pair resume labels dispatch with the RETURN_POINT role",
+          resumeOne.name().equals("b" + resumeOne.infos().get(0).index())
+              && resumeOne.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)
+              && resumeTwo.name().equals("b" + resumeTwo.infos().get(0).index())
+              && resumeTwo.infos().get(0).kind()
+                  .equals(FinishedModuleReplay.InfoKind.RETURN_POINT));
+    }
+    ModuleCodeWriter.ModuleSpec crossed =
+        withSharedBinding(withSharedBinding(spec, 2, 3), 4, 1);
+    expectRefusedContaining("cross-pair binding reuse refuses",
+        () -> ModuleCodeWriter.buildCollection(crossed),
+        "capture");
+    expectRefusedContaining("second pair resume arity mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 4, 1)),
+        "arity");
   }
 
   /** Runs the generic collection profile: build, structure, fidelity, refusals. */
@@ -1562,6 +1678,7 @@ public final class ModuleCodeWriterCheck {
     collectionRefusals(spec);
     collectionBoundsChecks(spec);
     pairChecks(hello, spec);
+    pairMultiChecks(hello);
   }
 
   /** Runs the refusal rows: gates, bindings, CAF kind, and table bounds. */
