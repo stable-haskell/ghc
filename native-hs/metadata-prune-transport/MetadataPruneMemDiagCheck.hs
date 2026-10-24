@@ -10,7 +10,7 @@ import Control.Exception (catch)
 import Control.Monad (unless)
 import Data.List (isInfixOf, isPrefixOf)
 import MetadataPruneMemDiag
-import System.IO (WriteMode, hClose, hFlush, hPutStrLn, openFile)
+import System.IO (IOMode (WriteMode), hClose, hFlush, hPutStrLn, openFile)
 
 main :: IO ()
 main = do
