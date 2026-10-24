@@ -1302,6 +1302,32 @@ native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks 
 	  native-hs/plan-model/ModuleTailLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-tail-lower-check"
 
+.PHONY: native-module-scaffold-check-build
+.NOTPARALLEL: native-module-scaffold-check-build
+native-module-scaffold-check-build: ## Strict module scaffold assembly checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/modulescaffoldcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulescaffold-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-scaffold-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleScaffoldCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-scaffold-check"
+
+.PHONY: native-module-tail-vs-vector-check-build
+.NOTPARALLEL: native-module-tail-vs-vector-check-build
+native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptance checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailvsvectorcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletailvsvector-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-vs-vector-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleTailVsVectorCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-tail-vs-vector-check"
+
 .PHONY: native-finished-method-check-build
 .NOTPARALLEL: native-finished-method-check-build
 native-finished-method-check-build: ## Strict finished-method carrier checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
