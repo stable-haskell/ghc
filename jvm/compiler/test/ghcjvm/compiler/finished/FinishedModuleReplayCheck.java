@@ -287,6 +287,46 @@ public final class FinishedModuleReplayCheck {
         good.replace("\"target\":\"s\"", "\"target\":\"nowhere\""));
     expectVerifyRefused("undefined ifne refuses",
         good.replace(IFNE_S, "{\"op\":\"ifne\",\"target\":\"nowhere\"}"));
+    expectVerifyRefused("unknown module field refuses",
+        good.replace("\"name\":\"infos\"", "\"name\":\"cons\""));
+
+    // Scaffold-table vocabulary: import/static reads and Pap
+    // construction verify and replay with the exact Codegen triples.
+    String tableCode = "{\"name\":\"e\",\"op\":\"label\"},"
+        + "{\"op\":\"aload\",\"slot\":0},"
+        + "{\"descriptor\":\"[Lghcjvm/rts/Info;\",\"name\":\"imports\","
+        + "\"op\":\"getfield\",\"owner\":\"hs/u/M\"},"
+        + "{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"aaload\"},"
+        + "{\"op\":\"pop\"},"
+        + "{\"op\":\"aload\",\"slot\":0},"
+        + "{\"descriptor\":\"[Ljava/lang/Object;\",\"name\":\"statics\","
+        + "\"op\":\"getfield\",\"owner\":\"hs/u/M\"},"
+        + "{\"op\":\"ldc_int\",\"value\":1},"
+        + "{\"op\":\"aaload\"},"
+        + "{\"op\":\"pop\"},"
+        + "{\"op\":\"aload\",\"slot\":0},"
+        + INFOS_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":2},"
+        + "{\"op\":\"aaload\"},"
+        + "{\"descriptor\":\"(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;\","
+        + "\"name\":\"ofFunction\",\"op\":\"invokestatic\","
+        + "\"owner\":\"ghcjvm.rts.Pap\"},"
+        + "{\"op\":\"pop\"},"
+        + "{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ifne\",\"target\":\"s\"},"
+        + "{\"op\":\"goto\",\"target\":\"s\"},"
+        + "{\"name\":\"s\",\"op\":\"label\"},"
+        + "{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ireturn\"}";
+    FinishedModuleReplay.FinishedMethod tables =
+        FinishedModuleReplay.decode(doc(tableCode));
+    FinishedModuleReplay.verify(tables);
+    check("module tables verify", true);
+    ClassFile.of().build(echo, clb -> clb.withMethodBody("b0", mt,
+        ClassFile.ACC_PRIVATE,
+        cb -> FinishedModuleReplay.replay(cb, tables)));
+    check("module tables replay", true);
     expectVerifyRefused("duplicate label refuses",
         good.replace(LE, LS));
     expectVerifyRefused("slot outside max_locals refuses",

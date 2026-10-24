@@ -30,9 +30,11 @@ import java.util.Set;
  * int/long constants, int-to-long conversion and long multiplication,
  * {@code pop}, reference array store, the frozen Fiber field triple,
  * the generated {@code infos} array, object creation with explicit
- * {@code <init>}, and the single admitted allocation-charge call.
- * Anything outside the whitelist refuses; later slices join with
- * their own grounding.
+ * {@code <init>}, and the admitted allocation-charge and
+ * {@code Pap.ofFunction} calls. Reads of the scaffold-owned
+ * {@code imports}/{@code statics} module tables join with the exact
+ * triple the current Codegen emits. Anything outside the whitelist
+ * refuses; later slices join with their own grounding.
  *
  * <p>Shape note: the binding join (the binding must be a provided
  * planned binding whose recorded label owns the method name) needs
@@ -426,10 +428,26 @@ public final class FinishedModuleReplay {
       new String[] {"ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"},
       new String[] {"ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;"});
 
-  /** The single admitted static call for slice 1: the allocation charge. */
-  private static final String[] ADMITTED_STATIC = {
-      "ghcjvm.rts.AllocationCharge", "chargeAfterSuccess",
-      "(Lghcjvm/rts/Fiber;J)V"};
+  /**
+   * The admitted static calls: the constructor allocation charge and
+   * PAP construction for function values, each with the exact triple
+   * the current Codegen emits.
+   */
+  private static final List<String[]> ADMITTED_STATICS = List.of(
+      new String[] {"ghcjvm.rts.AllocationCharge", "chargeAfterSuccess",
+          "(Lghcjvm/rts/Fiber;J)V"},
+      new String[] {"ghcjvm.rts.Pap", "ofFunction",
+          "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"});
+
+  /**
+   * Scaffold-owned module tables, read exactly as the current Codegen
+   * emits: the imported-Info array and the static-value array. Reads
+   * of any other module field refuse; writes to generated tables
+   * refuse.
+   */
+  private static final List<String[]> ADMITTED_MODULE_FIELDS = List.of(
+      new String[] {"imports", "[Lghcjvm/rts/Info;"},
+      new String[] {"statics", "[Ljava/lang/Object;"});
 
   /** The single admitted virtual call for slice 1: pushing resume info. */
   private static final String[] ADMITTED_VIRTUAL = {
@@ -621,8 +639,15 @@ public final class FinishedModuleReplay {
           checkRtsClass(ctx, call.owner(), owner);
         }
         case "invokestatic" -> {
-          if (!isTriple(ADMITTED_STATIC, call.owner(), call.name(),
-              call.descriptor())) {
+          boolean admitted = false;
+          for (String[] triple : ADMITTED_STATICS) {
+            if (isTriple(triple, call.owner(), call.name(),
+                call.descriptor())) {
+              admitted = true;
+              break;
+            }
+          }
+          if (!admitted) {
             throw new FinishedRefused("unlisted static call at " + ctx + ": "
                 + call.owner() + "." + call.name());
           }
@@ -658,6 +683,13 @@ public final class FinishedModuleReplay {
     if (o.equals(owner) && n.equals("infos")
         && d.equals("[Lghcjvm/rts/Info;")) {
       return;
+    }
+    if (o.equals(owner)) {
+      for (String[] pair : ADMITTED_MODULE_FIELDS) {
+        if (pair[0].equals(n) && pair[1].equals(d)) {
+          return;
+        }
+      }
     }
     throw new FinishedRefused("unlisted field at " + ctx + ": " + o + "." + n);
   }

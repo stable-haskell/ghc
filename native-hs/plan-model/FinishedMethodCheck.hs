@@ -19,6 +19,7 @@ import FinishedMethod
 main :: IO ()
 main = do
   positiveRoundTrip
+  moduleTablesAdmit
   refusalRows
   validationRows
   putStrLn "FinishedMethodCheck: focused checks passed"
@@ -102,6 +103,51 @@ docHash = replicate 64 'a'
 srcHash :: String
 srcHash = replicate 64 'b'
 
+-- | The scaffold-table vocabulary: import/static reads and Pap
+-- construction validate with the exact Codegen triples, then return
+-- the continue word.
+tableMethod :: FinishedMethod
+tableMethod = FinishedMethod
+  vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
+  [thunkInfo]
+  [ FLabel "e"
+  , FLoadRef 0
+  , FGetField owner "imports" "[Lghcjvm/rts/Info;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FPop
+  , FLoadRef 0
+  , FGetField owner "statics" "[Ljava/lang/Object;"
+  , FLdcInt 1
+  , FArrayLoad
+  , FPop
+  , FLoadRef 0
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 2
+  , FArrayLoad
+  , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
+  , FPop
+  , FLdcInt 0
+  , FIfNe "s"
+  , FGoto "s"
+  , FLabel "s"
+  , FLdcInt 0
+  , FIReturn
+  ]
+
+moduleTablesAdmit :: IO ()
+moduleTablesAdmit = do
+  let text = encodeFinishedMethod tableMethod
+  case parseFinishedMethod text of
+    Left why -> ioError (userError ("table method refused: " ++ why))
+    Right back -> do
+      assert "table method round-trips" (back == tableMethod)
+      assert "table method re-encodes byte-identically"
+        (encodeFinishedMethod back == text)
+      let (provided, labelMap) = pools
+      assert "table method validates"
+        (validateFinishedMethod provided labelMap back == Right ())
+
 pools :: ([LM.Identity], [(LM.Identity, Integer)])
 pools = ([vIdent], [(vIdent, 0)])
 
@@ -155,6 +201,8 @@ validationRows = do
   bad "empty code refuses" (\m -> m { fmCode = [] })
   bad "undefined goto refuses" (code [FLabel "e", FGoto "nowhere"])
   bad "undefined ifne refuses" (code [FLabel "e", FIfNe "nowhere", FReturn])
+  bad "unknown module field refuses"
+    (code [FLabel "e", FLoadRef 0, FGetField owner "cons" "[Lghcjvm/rts/Info;", FReturn])
   bad "duplicate label refuses" (code [FLabel "e", FLabel "e", FReturn])
   bad "slot outside max_locals refuses" (code [FLoadRef 2, FReturn])
   bad "unlisted field refuses"

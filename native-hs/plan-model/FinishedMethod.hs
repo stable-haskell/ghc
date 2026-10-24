@@ -20,9 +20,12 @@
 -- two-way alternative dispatch, reference array store, @pop@,
 -- int-to-long conversion and long multiplication for the verified
 -- @main1@ shape, plus whole-collection @doc_sha256@/@source_sha256@
--- provenance. Switches, virtual calls beyond @Fiber.pushInfo@, and
--- external call lowering still refuse and join only with their own
--- grounding.
+-- provenance. The Hello tail-call vocabulary additionally admits reads
+-- of the scaffold-owned @imports@/@statics@ module tables and
+-- @Pap.ofFunction@ construction, each with the exact triple the
+-- current Codegen emits; everything else (switches, virtual calls
+-- beyond @Fiber.pushInfo@, general external call lowering) still
+-- refuses and joins only with its own grounding.
 --
 -- Method identity reuses the existing gate conventions
 -- (@PlanModel.checkTop@): owner @hs/\<unit\>/\<module slash\>@, name
@@ -465,12 +468,27 @@ fiberFields =
   , ("ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;")
   ]
 
--- | The single admitted static call for slice 1: the constructor
--- allocation charge, verified against
--- @ghcjvm.rts.AllocationCharge.chargeAfterSuccess(Fiber,long)@.
+-- | The admitted static calls: the constructor allocation charge,
+-- verified against
+-- @ghcjvm.rts.AllocationCharge.chargeAfterSuccess(Fiber,long)@, and
+-- PAP construction for function values, verified against
+-- @ghcjvm.rts.Pap.ofFunction(Info)@ as Codegen.functionVal emits it
+-- (Codegen 2615, @MT_PAP_OF_FUNCTION@).
 admittedStatics :: [(String, String, String)]
 admittedStatics =
   [ ("ghcjvm.rts.AllocationCharge", "chargeAfterSuccess", "(Lghcjvm/rts/Fiber;J)V")
+  , ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+  ]
+
+-- | Module-class tables the scaffold owns, read exactly as the
+-- current Codegen emits: the imported-Info array
+-- (Codegen.importLoad, 4591-4595) and the static-value array
+-- (Codegen static-value loader, 4691-4694 and 7801-7804). Reads of any
+-- other module field refuse; writes to generated tables refuse.
+admittedModuleFields :: [(String, String)]
+admittedModuleFields =
+  [ ("imports", "[Lghcjvm/rts/Info;")
+  , ("statics", "[Ljava/lang/Object;")
   ]
 
 -- | The single admitted virtual call for slice 1: pushing the resume
@@ -602,6 +620,7 @@ checkOp ctx owner maxLocals op = case op of
     checkField o n d
       | (o, n, d) `elem` fiberFields = Right ()
       | o == owner && n == "infos" && d == "[Lghcjvm/rts/Info;" = Right ()
+      | o == owner && (n, d) `elem` admittedModuleFields = Right ()
       | otherwise = Left ("unlisted field at " ++ ctx ++ ": " ++ o ++ "." ++ n)
     checkRtsClass cls =
       unless (cls == owner || "ghcjvm.rts." `isPrefixOf` cls)
