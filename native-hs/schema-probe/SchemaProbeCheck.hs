@@ -264,18 +264,24 @@ bootPipelineChecks =
       bootStopsAt "schema" bootIsFail (bootStages (bootQuoted 65536)))
   , ("boot route excessive value string is canonical uncovered",
       bootCanonicalOnly bootIsUncovered (bootStages (bootQuoted 65537)))
-  , ("boot route over-200000-node object reaches header barrier",
-    bootStopsAt "header" bootIsFail (bootStages (bootWide 100000)))
-  , ("ordinary route uncovers over-200000-node object at schema",
-    case parseProbeDocument CanonicalBootDocument (bootWide 100000) of
-      Right doc -> case validateSchema bootObjectSchema doc of
+  , ("boot route grouped 200202-node object passes schema to header barrier",
+      bootStopsAt "header" bootIsFail (bootStages bootGroupedMidRaw))
+  , ("ordinary route uncovers grouped 200202-node object at schema",
+      case parseProbeDocument CanonicalBootDocument bootGroupedMidRaw of
+        Right doc -> case validateSchema bootObjectSchema doc of
+          Uncovered _ -> True
+          _ -> False
+        Left _ -> False)
+  , ("boot schema admits exactly 2097152 grouped nodes",
+      fst (validateBootSchemaWithStats bootObjectSchema bootLimitDoc) == Pass)
+  , ("boot schema uncovers exactly 2097153 grouped nodes",
+      case fst (validateBootSchemaWithStats bootObjectSchema bootLimitPlusOneDoc) of
         Uncovered _ -> True
-        _ -> False
-      Left _ -> False)
-  , ("boot route document bound admits limit array",
-    bootStopsAt "schema" bootIsFail (bootStages (bootArray 2097151)))
-  , ("boot route document bound refuses limit-plus-one array",
-    bootStopsAt "schema" bootIsUncovered (bootStages (bootArray 2097152)))
+        _ -> False)
+  , ("boot route grouped limit tree passes schema to header barrier",
+      bootStopsAt "header" bootIsFail (bootStages bootLimitRaw))
+  , ("boot route grouped limit-plus-one tree is canonical uncovered",
+      bootCanonicalOnly bootIsUncovered (bootStages bootLimitPlusOneRaw))
   , ("boot route malformed input never evaluates schema",
       bootCanonicalOnly bootIsFail
         (validateBootPipelineStages
@@ -293,11 +299,25 @@ bootPipelineChecks =
     bootNested count = replicate count '[' ++ "0" ++ replicate count ']'
     bootQuoted count = '"' : replicate count 'x' ++ "\""
     bootKeyed count = "{" ++ bootQuoted count ++ ":0}"
-    bootWide :: Int -> String
-    bootWide count = "{" ++ intercalate "," (map wideKey [0 .. count - 1]) ++ "}"
-      where
-        wideKey i = "\"k" ++ pad i ++ "\":0"
-        pad i = replicate (5 - length (show i)) '0' ++ show i
+    -- Grouped canonical trees: every inner width stays far inside the
+    -- independent boot width bound, so node counts exercise the schema
+    -- and document barriers instead of the width barrier.
+    bootGroupedDoc :: [Int] -> JVal
+    bootGroupedDoc inners =
+      JObj [("a", JArr (map (\leaves -> JArr (replicate leaves (JNum 0))) inners)))]
+    -- 1 root + 1 outer + 200 inners + 200000 leaves = 200202 nodes;
+    -- maximum width 1000, depth 3, about 400KB of canonical text.
+    bootGroupedMidDoc = bootGroupedDoc (replicate 200 1000)
+    -- 2 + 2095 + (2094*1000 + 1055) = 2097152 nodes exactly.
+    bootLimitDoc = bootGroupedDoc (replicate 2094 1000 ++ [1055])
+    -- One leaf more than the boot document domain bound.
+    bootLimitPlusOneDoc = bootGroupedDoc (replicate 2094 1000 ++ [1056])
+    bootGroupedRaw :: [Int] -> String
+    bootGroupedRaw inners =
+      "{\"a\":[" ++ intercalate "," (map arrayOf inners) ++ "]}"
+    bootGroupedMidRaw = bootGroupedRaw (replicate 200 1000)
+    bootLimitRaw = bootGroupedRaw (replicate 2094 1000 ++ [1055])
+    bootLimitPlusOneRaw = bootGroupedRaw (replicate 2094 1000 ++ [1056])
 
 traceChecks :: [(String, Bool)]
 traceChecks =

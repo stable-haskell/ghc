@@ -244,8 +244,6 @@ runLargestDoc schemaPath docPath maybeRef = do
                       if want == got
                         then putStrLn "reference MATCH"
                         else refuse ("reference MISMATCH: native " ++ got ++ " reference " ++ want)
-  where
-    refuse message = hPutStrLn stderr ("BootValidationCheck: " ++ message) >> exitFailure
 
 summarizeStages :: [(String, Verdict)] -> String
 summarizeStages stages = case dropWhile (isPass . snd) stages of
@@ -299,8 +297,6 @@ runCorpusDenominator schemaPath listPath cap = do
                 ++ " unsupported=" ++ show (tally "unsupported")
                 ++ " other-semantic=" ++ show (length
                     [() | (_, found) <- results, "semantic:" `isPrefixOf` found]))
-  where
-    refuse message = hPutStrLn stderr ("BootValidationCheck: " ++ message) >> exitFailure
 
 classifyOne :: JVal -> Integer -> FilePath -> IO (FilePath, String)
 classifyOne boundSchema cap path = do
