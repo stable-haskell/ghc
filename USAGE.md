@@ -1307,7 +1307,19 @@ not allocation. The reachability_filter phase now covers graph
 resolution plus key-set forcing only, and render_output covers the second
 per-link decode, parse, round-trip, filter, and render plus plan
 assembly; earlier phase timings measured different work and are not
-directly comparable as phase speedups. The focused build target
+directly comparable as phase speedups. Memory diagnostics are a second
+default-off helper diagnostic: with `GHC_JVM_METADATA_PRUNE_MEMDIAG=1`
+the timed CLI additionally emits `metadata-prune-memdiag:` lines to
+stderr, one per link (`link:linkN` with that link's decoded size and
+transient bytes) plus `index_retained` (owned copies plus skeletons),
+`outer_retained` (raw plus decoded outer bytes), and a classifier
+`verdict` splitting outer retention against retained copies, skeletons
+and transient. The pure normal route stays line-silent; the timed path
+characterizes the shared primitives for both modes. The focused build
+target `native-metadata-prune-memdiag-check-build` compiles the
+`MetadataPruneMemDiagCheck` accounting checks only; run the checker
+binary separately inside the existing admitted one-heavy controller.
+The focused build target
 `native-metadata-prune-timing-check-build` compiles the existing
 `MetadataPruneTimingCheck` family checker only; run the checker binary
 separately inside the existing admitted one-heavy controller.

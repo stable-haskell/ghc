@@ -16,6 +16,7 @@ module MetadataPruneCompact
   ( CompactValue (..)
   , CompactReach (..)
   , parseCompactDocument
+  , compactCanonicalSize
   , renderCompactCanonical
   , analyzeCompactLinks
   , compactReachableKeys

@@ -13,8 +13,13 @@ import Control.Exception
 import qualified Data.ByteString as BS
 import MetadataPruneCompact
   ( CompactValue, analyzeCompactLinks, compactReachableKeys
-  , parseCompactDocument )
+  , compactCanonicalSize, parseCompactDocument )
 import MetadataPruneEnvelope (EnvelopeValue)
+import MetadataPruneMemDiag
+  ( DocAccount, accountLinkDoc, classifyDriver, decomposeResidency
+  , docTransientBytes, memDiagEnvVar, outerRetainedBytes
+  , parseMemDiagFlag, renderMemDiagLine, renderMemDiagVerdict
+  , sumDocAccounts )
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import MetadataPruneTransport
@@ -92,7 +97,11 @@ runTimedPlan timing bytes = do
   case outer of
     Left why -> pure (Left why)
     Right outerValue -> do
-      indexed <- runTimedInner timing inputSize outerValue
+      -- Default-off memory diagnostics: same primitives, extra stderr
+      -- lines only. The timed path characterizes the shared pipeline for
+      -- both CLI modes; the pure normal route stays line-silent.
+      memdiagOn <- parseMemDiagFlag <$> lookupEnv memDiagEnvVar
+      indexed <- runTimedInner timing inputSize outerValue memdiagOn
       case indexed of
         Left why -> pure (Left why)
         Right (entry, paths, skeletons, copies, sizes, entrySize) -> do
@@ -132,9 +141,9 @@ runTimedPlan timing bytes = do
 -- the render pass re-parses the owned copies, exactly as in the normal
 -- route.
 runTimedInner
-  :: TimingLog -> Integer -> TransportOuter
+  :: TimingLog -> Integer -> TransportOuter -> Bool
   -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
-runTimedInner timing archiveBytes outer = do
+runTimedInner timing archiveBytes outer memdiagOn = do
   entrySized <- timedDocumentStage timing archiveBytes "entry" "decode_size"
     0 0 snd (pure (transportEntrySized outer))
   case entrySized of
@@ -162,14 +171,26 @@ runTimedInner timing archiveBytes outer = do
                 Left why -> pure (Left why)
                 Right validEntry -> case transportLinkValues outer of
                   Left why -> pure (Left why)
-                  Right rawLinks -> processLinks entrySize validEntry rawLinks 0 1 [] [] [] []
+                  Right rawLinks -> processLinks entrySize validEntry rawLinks 0 1 [] [] [] [] []
   where
     processLinks
       :: Integer -> CompactValue -> [EnvelopeValue] -> Integer -> Integer
-      -> [String] -> [CompactValue] -> [(String, Text.Text)] -> [Integer]
+      -> [String] -> [CompactValue] -> [(String, Text.Text)] -> [Integer] -> [DocAccount]
       -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
-    processLinks entrySize entry rawLinks ordinal completed paths skeletons copies sizes = case rawLinks of
-      [] -> pure (Right (entry, reverse paths, reverse skeletons, reverse copies, reverse sizes, entrySize))
+    processLinks entrySize entry rawLinks ordinal completed paths skeletons copies sizes accounts = case rawLinks of
+      [] -> do
+        -- Default-off rollup: retained copies plus skeletons, the outer
+        -- pin, and the classifier verdict for this input shape.
+        if memdiagOn
+          then do
+            let (copiesBytes, skelBytes) = sumDocAccounts accounts
+            hPutStrLn stderr (renderMemDiagLine "index_retained" copiesBytes skelBytes)
+            hPutStrLn stderr (renderMemDiagLine "outer_retained" archiveBytes (outerRetainedBytes archiveBytes))
+            let current = case accounts of (first : _) -> first; [] -> accountLinkDoc 0 0 0 0
+                split = decomposeResidency archiveBytes accounts current
+            hPutStrLn stderr (renderMemDiagVerdict (classifyDriver split) split)
+          else pure ()
+        pure (Right (entry, reverse paths, reverse skeletons, reverse copies, reverse sizes, entrySize))
       rawLink : rest -> do
         let label = "link" ++ show ordinal
             linkCompleted = completed
@@ -196,9 +217,19 @@ runTimedInner timing archiveBytes outer = do
                   Right link -> do
                     let skeleton = slimCompactForIndex link
                     _ <- evaluate (forceCompactDeep skeleton `seq` forceStringDeep path)
+                    accounts' <- accountDiag label path linkSize skeleton accounts
                     processLinks entrySize entry rest (ordinal + 1)
                       (linkCompleted + 1) (path : paths) (skeleton : skeletons)
-                      ((path, owned) : copies) (linkSize : sizes)
+                      ((path, owned) : copies) (linkSize : sizes) accounts'
+    -- Default-off per-link account: skeleton bytes are measured exactly
+    -- from the retained skeleton, so the rollup needs no estimates.
+    accountDiag _ _ _ _ prior
+      | not memdiagOn = pure prior
+    accountDiag label _ linkSize skeleton prior = do
+      let skelSize = either (const 0) id (compactCanonicalSize skeleton)
+          account = accountLinkDoc linkSize linkSize skelSize linkSize
+      hPutStrLn stderr (renderMemDiagLine ("link:" ++ label) linkSize (docTransientBytes account))
+      pure (account : prior)
 
 timedDocumentStage
   :: TimingLog -> Integer -> String -> String -> Integer -> Integer -> (a -> Integer)
