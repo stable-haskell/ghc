@@ -9,16 +9,23 @@
 -- canonical sorted key order, and each refusal axis fails loudly:
 -- a non-Hello inventory, a missing @:Main.main@ entry, an
 -- admission-breaking byte tamper, an admission-preserving byte
--- tamper that no longer matches the carried digest (which is why
--- the CLI hashes the real file bytes), and an oversize input.
+-- tamper that no longer matches the carried digest, a dead-end
+-- closure, a dead-end external, a constructor tag disagreeing with
+-- its tycon table, and an oversize input.
 -- Reads the fixture document (first @argv@ entry, else the
--- repo-root-relative default below), a source file (second entry;
--- without one a fixed synthetic source is materialised through a
--- temporary file and hashed from disk like any real input), and the
--- committed tail vectors (third entry, else the default below);
--- no vectors or oracles are touched and no JVM execution happens.
+-- repo-root-relative default below) and a source file (second
+-- entry; without one a fixed synthetic source is hashed from
+-- memory like any real input) through the bounded reader, hashing
+-- the exact snapshot bytes that are parsed, plus the committed
+-- tail vectors (third entry, else the default below); no vectors
+-- or oracles are touched and no JVM execution happens. An optional
+-- @--write-envelope PATH@ pair emits the actual envelope JSON
+-- bytes to the caller-given path after every check passes, so
+-- Root chains real Haskell bytes into the Java consumer (no
+-- independently invented cross-language fixture).
 module Main (main) where
 
+import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless)
 import Data.List (isPrefixOf)
 import qualified LinkMetadata as LM
@@ -38,7 +45,6 @@ import FinishedMethod
   )
 import Jstg.Ast
   ( AstBind (..)
-  , AstBinder (..)
   , AstDoc (..)
   , AstIdent (..)
   , AstItem (..)
@@ -50,6 +56,7 @@ import ModuleEnvelope
   ( Envelope (..)
   , encodeEnvelope
   , hashFileBytes
+  , hashInputText
   , maxInputBytes
   , produceEnvelope
   , readBoundedFile
@@ -61,37 +68,98 @@ import ModuleScaffold
   , expectedStatics
   , moduleIdentity
   , trNameSIdentity
-  , voidIdentity
   )
 import ModuleTailLower (tailDescriptor, tailMaxLocals, tailOwner)
 import System.Directory (findExecutable, getTemporaryDirectory, removeFile)
 import System.Environment (getArgs)
-import System.IO (hClose, hPutStr, hSetEncoding, openTempFile, utf8)
+import System.IO
+  ( hClose
+  , hPutStr
+  , hSetEncoding
+  , openFile
+  , openTempFile
+  , utf8
+  , WriteMode (..)
+  )
 
 main :: IO ()
 main = do
   argv <- getArgs
-  (docPath, srcPathM, vectorDir) <- case argv of
+  (positionals, mOut) <- extractWriteMode argv
+  (docPath, srcPathM, vectorDir) <- case positionals of
     [] -> pure (defaultDoc, Nothing, defaultVectorDir)
     [doc] -> pure (doc, Nothing, defaultVectorDir)
     [doc, src] -> pure (doc, Just src, defaultVectorDir)
     [doc, src, dir] -> pure (doc, Just src, dir)
-    _ -> ioError (userError "usage: module-envelope-check [DOC [SRC [VECTORDIR]]]")
-  docText <- readFile docPath
+    _ -> ioError (userError ("usage: " ++ usageText))
+  tool <- resolveTool
+  (docText, docDigest) <- readAndHash tool docPath "doc"
+  srcDigest <- case srcPathM of
+    Just path -> snd <$> readAndHash tool path "source"
+    Nothing -> hashText tool scratchSource "synthetic source"
   doc <- case parseJson docText >>= readAstDoc of
     Left why -> ioError (userError ("hello fixture refused: " ++ why))
     Right parsed -> pure parsed
-  srcPath <- case srcPathM of
-    Just path -> pure path
-    Nothing -> writeScratchSource
-  docDigest <- mustHash docPath
-  srcDigest <- mustHash srcPath
   env <- case produceEnvelope docDigest srcDigest doc of
     Left why -> ioError (userError ("envelope refused: " ++ why))
     Right produced -> pure produced
   positive env docDigest srcDigest vectorDir
   refusalRows doc docText docDigest srcDigest
+  case mOut of
+    Nothing -> pure ()
+    Just path -> writeEnvelopeBytes path (encodeEnvelope env)
   putStrLn "ModuleEnvelopeCheck: focused checks passed"
+
+-- | Accepted invocation: three optional positionals plus one
+-- optional @--write-envelope PATH@ pair in any position.
+usageText :: String
+usageText = "module-envelope-check [DOC [SRC [VECTORDIR]]] [--write-envelope PATH]"
+
+-- | Split an optional @--write-envelope PATH@ pair out of the
+-- argument list. Any other shape refuses with usage.
+extractWriteMode :: [String] -> IO ([String], Maybe FilePath)
+extractWriteMode argv = go argv [] Nothing
+  where
+    go [] positionals mOut = pure (reverse positionals, mOut)
+    go ("--write-envelope" : path : rest) positionals Nothing
+      | not (null path) = go rest positionals (Just path)
+    go ("--write-envelope" : _) _ _ =
+      ioError (userError ("usage: " ++ usageText))
+    go (arg : rest) positionals mOut = go rest (arg : positionals) mOut
+
+-- | Read one input through the bounded reader and hash the exact
+-- snapshot bytes that were read: one open feeds both the parse
+-- and the digest, so the carried digests are same-byte proof.
+readAndHash :: FilePath -> FilePath -> String -> IO (String, String)
+readAndHash tool path ctx = do
+  outcome <- readBoundedFile path
+  text <- case outcome of
+    Left why -> ioError (userError ("input refused (" ++ ctx ++ " " ++ path ++ "): " ++ why))
+    Right body -> pure body
+  digest <- hashText tool text ctx
+  pure (text, digest)
+
+-- | Digest snapshot bytes through the pinned tool over stdin.
+hashText :: FilePath -> String -> String -> IO String
+hashText tool text ctx = do
+  outcome <- hashInputText tool text
+  case outcome of
+    Left why -> ioError (userError ("digest refused (" ++ ctx ++ "): " ++ why))
+    Right digest -> pure digest
+
+-- | Emit the actual envelope bytes for Root to chain into the
+-- Java consumer: explicit UTF-8, no trailing newline, matching
+-- the CLI file bytes exactly. Runs only after every check above
+-- passed, so a refusal never emits bytes.
+writeEnvelopeBytes :: FilePath -> String -> IO ()
+writeEnvelopeBytes path text = do
+  outcome <- try (bracket (openFile path WriteMode) hClose writeBody)
+    :: IO (Either IOException ())
+  case outcome of
+    Left err -> ioError (userError ("cannot write envelope bytes to " ++ path ++ ": " ++ show err))
+    Right () -> pure ()
+  where
+    writeBody handle = hSetEncoding handle utf8 >> hPutStr handle text
 
 defaultDoc :: FilePath
 defaultDoc = "tests/e2e/fixtures-finished-method/hello-main.jstg.json"
@@ -109,27 +177,32 @@ isLeft _ = False
 -- Test-only tool lookup: the CLI under test takes the pinned tool
 -- explicitly, but this pure check has no install record, so it
 -- resolves @sha256sum@ from PATH and fails loudly when absent.
-mustHash :: FilePath -> IO String
-mustHash path = do
+resolveTool :: IO FilePath
+resolveTool = do
   tool <- findExecutable "sha256sum"
   case tool of
     Nothing -> ioError (userError "digest refused: sha256sum is not available on PATH")
-    Just exe -> do
-      outcome <- hashFileBytes exe path
-      case outcome of
-        Left why -> ioError (userError ("digest refused: " ++ why))
-        Right digest -> pure digest
+    Just exe -> pure exe
 
--- | Fixed synthetic source, hashed from disk like any real input.
--- Documented as synthetic (mirroring the vector source-marker
--- precedent): the digest binds the actual file bytes, never an
--- in-memory claim.
+-- | Digest of a file written by this check (a tampered snapshot):
+-- the check wrote the exact bytes, so hashing the path binds
+-- them; parsed snapshots instead hash the bytes they were read
+-- as (see 'readAndHash').
+mustHash :: FilePath -> IO String
+mustHash path = do
+  tool <- resolveTool
+  outcome <- hashFileBytes tool path
+  case outcome of
+    Left why -> ioError (userError ("digest refused: " ++ why))
+    Right digest -> pure digest
+
+-- | Fixed synthetic source, hashed from memory like any real
+-- input. Documented as synthetic (mirroring the vector
+-- source-marker precedent): the digest binds the exact bytes the
+-- envelope was built with, never an in-memory claim about a file.
 scratchSource :: String
 scratchSource =
   "module Main where\n\nmain :: IO ()\nmain = putStrLn \"Hello JVD!\"\n"
-
-writeScratchSource :: IO FilePath
-writeScratchSource = writeTempFile "Main.hs" scratchSource
 
 writeTempFile :: String -> String -> IO FilePath
 writeTempFile template content = do
@@ -174,6 +247,8 @@ positive env docDigest srcDigest vectorDir = do
   assert "envelope manifest rows match the admitted document" (envBindings env == expectedRows)
   assert "envelope import rows match the admitted calls" (envImportRows env == expectedImportRows)
   assert "envelope static rows pin the table" (envStaticRows env == expectedStaticRows)
+  assert "envelope static kinds mirror staticVal"
+    (map LM.staticEntryKind (envStaticRows env) == ["addr", "binding", "caf", "binding"])
   assert "envelope constructors match the declaration" (envCtors env == expectedCtors)
   assert "envelope static defs match the document cells" (envStaticDefs env == expectedStaticDefs)
   checkMain3Bytes env
@@ -251,15 +326,16 @@ addrRow ident bytes = LM.Binding
   , LM.bindingRefusal = Nothing
   }
 
-cafRow :: LM.Identity -> Int -> [LM.Identity] -> [String] -> LM.Binding
-cafRow ident label refs result = LM.Binding
+-- | A CAF row carries no @result_reps@: the writer omits them.
+cafRow :: LM.Identity -> Int -> [LM.Identity] -> LM.Binding
+cafRow ident label refs = LM.Binding
   { LM.bindingId = ident
   , LM.bindingRefs = refs
   , LM.bindingKind = LM.KindCaf
   , LM.bindingLabel = Just label
   , LM.bindingArity = Nothing
   , LM.bindingArgReps = Nothing
-  , LM.bindingResultReps = Just result
+  , LM.bindingResultReps = Nothing
   , LM.bindingBytes = Nothing
   , LM.bindingRefusal = Nothing
   }
@@ -290,17 +366,19 @@ staticRow ident refs = LM.Binding
   , LM.bindingRefusal = Nothing
   }
 
--- | All eleven manifest binding rows in document order.
+-- | All eleven manifest binding rows in document order. VOID
+-- formals flatten to no physical words (the arity stays logical)
+-- and the erased @void#@ value names no reference.
 expectedRows :: [LM.Binding]
 expectedRows =
   [ addrRow (valueIdent "$trModule2") "4d61696e"
   , addrRow (valueIdent "$trModule4") "6d61696e"
   , addrRow (valueIdent "main3") "48656c6c6f204a564d21"
-  , cafRow (valueIdent "main2") 0 [unpack, valueIdent "main3"] ["lifted"]
-  , funRow (valueIdent "main1") 1 [hPutStr2, stdout, valueIdent "main2", trueVal] ["void"] ["lifted"]
-  , funRow (valueIdent "main") 2 [valueIdent "main1", voidIdentity] ["void"] ["lifted"]
-  , funRow (valueIdent "main4") 3 [runMainIO, valueIdent "main1", voidIdentity] ["void"] ["lifted"]
-  , funRow entryIdent 4 [valueIdent "main4", voidIdentity] ["void"] ["lifted"]
+  , cafRow (valueIdent "main2") 0 [unpack, valueIdent "main3"]
+  , funRow (valueIdent "main1") 1 [hPutStr2, stdout, valueIdent "main2", trueVal] [] ["lifted"]
+  , funRow (valueIdent "main") 2 [valueIdent "main1"] [] ["lifted"]
+  , funRow (valueIdent "main4") 3 [runMainIO, valueIdent "main1"] [] ["lifted"]
+  , funRow entryIdent 4 [valueIdent "main4"] [] ["lifted"]
   , staticRow (valueIdent "$trModule3") [trNameSIdentity, valueIdent "$trModule4"]
   , staticRow (valueIdent "$trModule1") [trNameSIdentity, valueIdent "$trModule2"]
   , staticRow (valueIdent "$trModule") [moduleIdentity, valueIdent "$trModule3", valueIdent "$trModule1"]
@@ -312,14 +390,25 @@ expectedRows =
 expectedImportRows :: [LM.Import]
 expectedImportRows =
   [ LM.Import unpack 1 ["addr"] (Just ["lifted"])
-  , LM.Import hPutStr2 4 ["lifted", "lifted", "lifted", "void"] (Just ["lifted"])
-  , LM.Import runMainIO 2 ["lifted", "void"] (Just ["lifted"])
+  , LM.Import hPutStr2 4 ["lifted", "lifted", "lifted"] (Just ["lifted"])
+  , LM.Import runMainIO 2 ["lifted"] (Just ["lifted"])
   ]
   where
     (unpack, hPutStr2, runMainIO) = callTriple
 
+-- | The four manifest statics with their @staticVal@ kinds: the
+-- address bytes ride @addr@, the imported value and the nullary
+-- constructor value ride @binding@, and the own THUNK cell rides
+-- @caf@.
 expectedStaticRows :: [LM.StaticEntry]
-expectedStaticRows = [LM.StaticEntry ident "static" | ident <- expectedStatics]
+expectedStaticRows =
+  [ LM.StaticEntry main3 "addr"
+  , LM.StaticEntry stdout "binding"
+  , LM.StaticEntry main2 "caf"
+  , LM.StaticEntry true "binding"
+  ]
+  where
+    (main3, stdout, main2, true) = staticQuad
 
 expectedCtors :: [LM.Constructor]
 expectedCtors =
@@ -349,7 +438,7 @@ checkEnvelopeOrder text = do
   bindings <- lookupKey manifest "bindings" >>= expectArrAt "envelope.manifest.bindings"
   assert "envelope manifest bindings length" (length bindings == 11)
   checkKeysAt "envelope string row" ["bytes", "id", "kind", "refs"] (bindings !! 0)
-  checkKeysAt "envelope caf row" ["id", "kind", "label", "refs", "result_reps"] (bindings !! 3)
+  checkKeysAt "envelope caf row" ["id", "kind", "label", "refs"] (bindings !! 3)
   checkKeysAt "envelope function row"
     ["arg_reps", "arity", "id", "kind", "label", "refs", "result_reps"] (bindings !! 4)
   checkKeysAt "envelope static row" ["id", "kind", "refs"] (bindings !! 8)
@@ -359,8 +448,9 @@ checkEnvelopeOrder text = do
   defs <- lookupKey manifest "static_defs" >>= expectArrAt "envelope.manifest.static_defs"
   assert "envelope manifest static defs length" (length defs == 3)
   checkKeysAt "envelope static def" ["args", "con", "id"] (head defs)
-  defArgs <- expectArrAt "envelope.manifest.static_defs[0].args"
-    =<< (lookupKey =<< expectObjAt "envelope.manifest.static_defs[0]" (head defs)) "args"
+  defObj <- expectObjAt "envelope.manifest.static_defs[0]" (head defs)
+  defArgsVal <- lookupKey defObj "args"
+  defArgs <- expectArrAt "envelope.manifest.static_defs[0].args" defArgsVal
   checkKeysAt "envelope static arg" ["kind", "static"] (head defArgs)
   statics <- lookupKey manifest "statics" >>= expectArrAt "envelope.manifest.statics"
   assert "envelope manifest statics length" (length statics == 4)
@@ -386,11 +476,11 @@ expectObj ctx text = case parseJson text of
   Right _ -> ioError (userError (ctx ++ ": envelope output is not an object"))
 
 expectObjAt :: String -> JVal -> IO [(String, JVal)]
-expectObjAt ctx (JObj kvs) = pure kvs
+expectObjAt _ (JObj kvs) = pure kvs
 expectObjAt ctx _ = ioError (userError ("expected object at " ++ ctx))
 
 expectArrAt :: String -> JVal -> IO [JVal]
-expectArrAt ctx (JArr values) = pure values
+expectArrAt _ (JArr values) = pure values
 expectArrAt ctx _ = ioError (userError ("expected array at " ++ ctx))
 
 lookupKey :: [(String, JVal)] -> String -> IO JVal
@@ -433,7 +523,28 @@ refusalRows doc docText docDigest srcDigest = do
   assert "tampered bytes no longer match the carried digest"
     (tamperedDigest /= envDocHash tamperedEnv)
   removeFile tamperedPath
-  bigPath <- writeTempFile "oversize.doc" (replicate (fromInteger maxInputBytes + 1) 'x')
+  let deadClosure = replace "\"ccs\":\"caf\",\"free\":[]" "\"ccs\":\"caf\",\"dead_end\":true,\"free\":[]" docText
+  assert "dead-end closure tamper changes the input" (deadClosure /= docText)
+  deadClosureDoc <- case parseJson deadClosure >>= readAstDoc of
+    Left why -> ioError (userError ("dead-end fixture failed to parse: " ++ why))
+    Right parsed -> pure parsed
+  assert "dead-end closure body refuses"
+    (isLeft (produceEnvelope docDigest srcDigest deadClosureDoc))
+  let deadExternal = replace "{\"arity\":1,\"details\":\"other\"" "{\"arity\":1,\"dead_end\":true,\"details\":\"other\"" docText
+  assert "dead-end external tamper changes the input" (deadExternal /= docText)
+  deadExternalDoc <- case parseJson deadExternal >>= readAstDoc of
+    Left why -> ioError (userError ("dead-end external fixture failed to parse: " ++ why))
+    Right parsed -> pure parsed
+  assert "dead-end external refuses"
+    (isLeft (produceEnvelope docDigest srcDigest deadExternalDoc))
+  let badTag = replace "\"rep_arity\":0,\"tag\":2" "\"rep_arity\":0,\"tag\":3" docText
+  assert "tag tamper changes the input" (badTag /= docText)
+  badTagDoc <- case parseJson badTag >>= readAstDoc of
+    Left why -> ioError (userError ("tag-tampered fixture failed to parse: " ++ why))
+    Right parsed -> pure parsed
+  assert "constructor tag disagreeing with its tycon refuses"
+    (isLeft (produceEnvelope docDigest srcDigest badTagDoc))
+  bigPath <- writeTempFile "oversize.doc" (replicate ((fromInteger maxInputBytes :: Int) + 1) 'x')
   bigOutcome <- readBoundedFile bigPath
   assert "oversize input refuses" (isLeft bigOutcome)
   removeFile bigPath

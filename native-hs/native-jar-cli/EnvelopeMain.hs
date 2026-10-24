@@ -4,19 +4,23 @@
 -- @Main.jstg.json@ Hello document plus its compiled source file in,
 -- one envelope JSON file out, with NO Java STG lowering.
 --
--- The CLI hashes both input files itself from the exact file bytes
--- (@sha256sum@ over the paths, never a self-reported hash), refuses
--- unreadable and oversize inputs, runs the 'ModuleEnvelope'
--- producer, and writes @--out@ ATOMICALLY (temporary file in the
--- output directory plus rename, never a partial file). Diagnostics
--- go to stderr; stdout carries nothing.
+-- Each input file is read ONCE through the bounded reader; the
+-- document is parsed from those snapshot bytes and both digests
+-- are piped to the pinned @sha256sum@ tool over stdin with no
+-- second path open (never a self-reported hash), so the carried
+-- digests are same-byte proof. Unreadable and oversize inputs
+-- refuse, then the 'ModuleEnvelope' producer runs, and @--out@ is
+-- written ATOMICALLY (temporary file in the output directory plus
+-- rename, never a partial file). Diagnostics go to stderr; stdout
+-- carries nothing.
 --
--- Exit codes: 0 admitted and written; 1 any refusal (usage of this
--- file as a library aside: unreadable input, oversize input,
--- missing digest tool, digest failure, document parse or admission
--- refusal, output write failure — all report on stderr and write no
--- output file); 2 caller usage errors. @--help@ prints usage on
--- stdout and exits 0.
+-- Exit codes: 0 admitted and written; 1 declined: the document
+-- parsed but the producer refused its shape (unsupported shape
+-- ONLY — never an IO fault); 2 caller usage errors; 3 any
+-- read/hash/parse/write IO failure (unreadable or oversize input,
+-- missing digest tool, digest failure, document parse failure,
+-- output write failure). @--help@ prints usage on stdout and
+-- exits 0.
 module Main where
 
 import Control.Exception (IOException, try)
@@ -24,7 +28,7 @@ import Jstg.Ast (readAstDoc)
 import Jstg.Json (parseJson)
 import ModuleEnvelope
   ( encodeEnvelope
-  , hashFileBytes
+  , hashInputText
   , produceEnvelope
   , readBoundedFile
   )
@@ -60,9 +64,12 @@ usage prog =
     ++ prog
     ++ " --doc Main.jstg.json --source Main.hs --out envelope.json --sha256sum /path/to/sha256sum\n"
     ++ "  Admit the Hello document and write its finished-module envelope.\n"
-    ++ "  Both inputs are hashed from their exact file bytes with the\n"
-    ++ "  pinned tool; inputs over 1MiB refuse. Diagnostics go to\n"
-    ++ "  stderr; the output file is written atomically, never partially.\n"
+    ++ "  Each input is read once and hashed from those exact bytes with\n"
+    ++ "  the pinned tool over stdin; inputs over 1MiB refuse.\n"
+    ++ "  Diagnostics go to stderr; the output file is written\n"
+    ++ "  atomically, never partially.\n"
+    ++ "  Exit codes: 0 admitted; 1 declined (unsupported shape only);\n"
+    ++ "  2 usage; 3 read/hash/parse/write failure.\n"
 
 main :: IO ()
 main = do
@@ -79,36 +86,37 @@ main = do
         exitWith (ExitFailure 2)
       Right cfg -> run prog cfg
 
--- | Admit, hash, produce and write. Any failure reports on stderr
--- with exit 1 and writes no output file.
+-- | Admit, hash, produce and write. Admission refusal (the
+-- producer declines the parsed shape) exits 1 and writes no output
+-- file; every IO failure exits 3.
 run :: String -> Config -> IO ()
 run prog cfg = do
   docText <- mustRead "doc" (cfgDoc cfg)
-  _ <- mustRead "source" (cfgSource cfg)
-  docHash <- mustHash (cfgSha cfg) (cfgDoc cfg)
-  srcHash <- mustHash (cfgSha cfg) (cfgSource cfg)
+  srcText <- mustRead "source" (cfgSource cfg)
+  docHash <- mustHash "doc" (cfgDoc cfg) docText
+  srcHash <- mustHash "source" (cfgSource cfg) srcText
   doc <- case parseJson docText >>= readAstDoc of
-    Left why -> die 1 (prog ++ ": refused: document parse failed: " ++ why)
+    Left why -> die 3 (prog ++ ": cannot parse doc input: " ++ why)
     Right parsed -> pure parsed
   env <- case produceEnvelope docHash srcHash doc of
-    Left why -> die 1 (prog ++ ": refused: " ++ why)
+    Left why -> die 1 (prog ++ ": declined: unsupported shape: " ++ why)
     Right admitted -> pure admitted
   mustWrite (cfgOut cfg) (encodeEnvelope env)
   where
     mustRead ctx path = do
       outcome <- readBoundedFile path
       case outcome of
-        Left why -> die 1 (prog ++ ": refused: cannot read " ++ ctx ++ " input: " ++ why)
+        Left why -> die 3 (prog ++ ": cannot read " ++ ctx ++ " input: " ++ why)
         Right text -> pure text
-    mustHash tool path = do
-      outcome <- hashFileBytes tool path
+    mustHash ctx path text = do
+      outcome <- hashInputText (cfgSha cfg) text
       case outcome of
-        Left why -> die 1 (prog ++ ": refused: " ++ why)
+        Left why -> die 3 (prog ++ ": cannot hash " ++ ctx ++ " input (" ++ path ++ "): " ++ why)
         Right digest -> pure digest
     mustWrite path text = do
       outcome <- writeAtomic path text
       case outcome of
-        Left why -> die 1 (prog ++ ": refused: cannot write output: " ++ why)
+        Left why -> die 3 (prog ++ ": cannot write output: " ++ why)
         Right () -> pure ()
     die code msg = hPutStrLn stderr msg >> exitWith (ExitFailure code)
 

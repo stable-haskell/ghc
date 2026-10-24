@@ -180,19 +180,25 @@ check home supervisor sha fixtures owned = do
 -- Independently spell the frozen reference argv, rather than using the
 -- implementation's command builders to assert their own result. Both Java
 -- stages must contain the executable exactly once, followed by actual args.
+-- The program JAR is located by its --jar operand, never by position: the
+-- native envelope-java argv carries a trailing --envelope operand that a
+-- fixed drop would misread as the program. The ordinary auto route builds
+-- its claim receipts with the same builders, so these pins cover the auto
+-- path's identical shapes as well.
 checkReceipt :: FilePath -> InstalledLayout -> [FilePath] -> FilePath -> JarSuccess -> IO ()
 checkReceipt java layout boot output receipt = do
   let cc = jsCompileArgv receipt
       ac = jsAssembleArgv receipt
       cp = compilerJar layout ++ ":" ++ rtsJar layout ++ ":" ++ bcprovJar layout
-  program <- case drop 8 cc of
-    path : _ -> return path
-    _ -> ioError (userError "compiler receipt missing --jar output")
+  program <- case dropWhile (/= "--jar") cc of
+    (_ : path : _) -> return path
+    _ -> ioError (userError "compiler receipt missing --jar operand")
   let stage = takeDirectory program
       fresh = stage </> "jstg/Main.jstg.json"
       expectedAC = [java,"--enable-native-access=ALL-UNNAMED","-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.AssembleExecutable","--program",program,"--rts",rtsClasses layout,"--dep",bcprovJar layout,"--native",nativeDir layout,"--licenses",licensesDir layout,"--out",stage </> "out.jar"]
   case jsEnvelopeArgv receipt of
     Nothing -> do
+      assert "legacy path carries no boot-only compile evidence" (jsBootArgv receipt == Nothing)
       let expectedCC = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.Main","--require-entry","--jar",program] ++ boot ++ [fresh]
       assert "exact compiler argv includes bootDocs in index order, no duplicated Java" (cc == expectedCC)
     Just envArgv -> do
@@ -208,8 +214,10 @@ checkReceipt java layout boot output receipt = do
       -- sha256sum record content, never a PATH guess.
       let env = stage </> "envelope.json"
           expectedEC = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.finished.ModuleEnvelopeMain","--jar",program,"--envelope",env]
+          expectedBoot = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.Main","--jar",program] ++ boot
           tool = installHome layout </> "libexec/ghc-jvm/module-envelope"
       assert "native envelope-java argv is exact, no Java lowering of fresh module" (cc == expectedEC)
+      assert "boot-only compile evidence pins boot docs without entry gate or fresh module" (jsBootArgv receipt == Just expectedBoot)
       shaRecord <- readFile (installHome layout </> "libexec/ghc-jvm/sha256sum-path.txt")
       case (envArgv, lines shaRecord) of
         ([t, "--doc", doc, "--source", src, "--out", out, "--sha256sum", sha], [pinned])

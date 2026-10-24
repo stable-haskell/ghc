@@ -37,38 +37,51 @@ import java.util.zip.ZipOutputStream;
  * entry record mirrors {@code Main.recordEntry}. No Reader, Admission,
  * Codegen, or PlanBridge call runs here.
  *
- * <p>Envelope schema (all keys exact, no extras):
+ * <p>Envelope schema, wire v2 (all keys exact, no extras; Haskell owns
+ * the wire, Java aligns without re-inference):
  *
  * <pre>
  * {"envelope_schema":1,"profile":"finished-module-v1","coverage":"full",
- *  "doc_hash":"&lt;64 lowercase hex&gt;","source_hash":"&lt;64 lowercase hex&gt;",
- *  "unit":"main","module":"Main","owner":"hs.main.Main","class":"hs/main/Main",
- *  "entry_label":4,"entry":{"entity":"binding","unit":"main","module":":Main",
- *  "name":"main","ns":"v"},
+ *  "doc_sha256":"&lt;64 lowercase hex&gt;","source_sha256":"&lt;64 lowercase hex&gt;",
+ *  "unit":"main","module":"Main","owner":"hs/main/Main","class":"hs/main/Main",
+ *  "entry_label":4,"entry":{"declaring_module":"Main","id":{...root...}},
  *  "methods":[{@code five finished-method documents}],
- *  "binding_rows":[{"id":{...},"refs":[{...}],"kind":"function|caf|addr|static",
- *  "label":n,"arity":a,"arg_reps":[...],"result_reps":[...],"bytes":"..."}],
- *  "imports":[{"id":{...},"arity":a,"arg_reps":[...],"result_reps":[...]}],
+ *  "imports":[{@code raw identities}],"statics":[{@code raw identities}],
+ *  "data_bindings":[{@code raw identities}],
+ *  "manifest":{"bindings":[{@code rows}],"imports":[{@code rows}],
  *  "statics":[{"id":{...},"kind":"binding|constructor|caf|addr"}],
- *  "data_bindings":[{@code six data identities}],
  *  "constructors":[{"id":{...},"tag":n,"field_reps":[...]}],
- *  "static_defs":[{"id":{...},"con":{...},"args":[{...}]}]}
+ *  "static_defs":[{"id":{...},"con":{...},"args":[{...}]}}}
  * </pre>
+ *
+ * <p>Both {@code owner} and {@code class} are the slash binary form
+ * ({@code tailOwner}); their agreement is plain equality, and the
+ * dotted binary name the writer takes is derived mechanically for the
+ * spec only. The top-level {@code imports}, {@code statics}, and
+ * {@code data_bindings} are raw identity lists; the full row shapes
+ * live under {@code manifest} only. {@code entry} is the declaring
+ * module plus the root id, validated and rendered through.
  *
  * <p>Kind fields mirror {@code Codegen.manifest} exactly: a {@code
  * function} row carries {@code label}, {@code arity}, {@code arg_reps}
  * and {@code result_reps} only when present; a {@code caf} row carries
- * {@code label}; an {@code addr} row carries {@code bytes}; a {@code
- * static} row carries neither. A {@code refused} row refuses the
- * envelope outright: this lane asserts full coverage, so a refused
- * binding never reaches the manifest.
+ * {@code label} only (a {@code result_reps} on a caf row refuses, kept
+ * as dead-but-harmless defense: the producer emits none); an {@code
+ * addr} row carries {@code bytes}; a {@code static} row carries
+ * neither. Static entry kinds pass through verbatim ({@code
+ * binding}, {@code constructor}, {@code caf}, {@code addr} per {@code
+ * Codegen.staticVal}). A {@code refused} row refuses the envelope
+ * outright: this lane asserts full coverage, so a refused binding
+ * never reaches the manifest.
  *
  * <p>The five {@code methods} decode through {@link
- * FinishedModuleReplay#decode}, and every method's {@code doc_hash} and
- * {@code source_hash} must equal the envelope hashes (record-equality
- * binding). The spec's method bindings come from the methods' own
- * bindings in order; imports, statics, and data bindings travel from
- * the envelope tables and are re-pinned by {@link ModuleCodeWriter}.
+ * FinishedModuleReplay#decode}, and every method's {@code doc_sha256}
+ * and {@code source_sha256} must equal the envelope hashes
+ * (record-equality binding). The spec's method bindings come from the
+ * methods' own bindings in order; imports, statics, and data bindings
+ * travel from the envelope's raw top-level tables (checked
+ * record-equal against the manifest rows) and are re-pinned by {@link
+ * ModuleCodeWriter}.
  *
  * <p>Exit status: 0 success; 2 usage; 1 any envelope, build, or JAR
  * failure (the input JAR is left untouched: entries are staged to a
@@ -179,10 +192,10 @@ public final class ModuleEnvelopeMain {
     Map<String, Object> env = EnvelopeJson.obj(
         EnvelopeJson.parse(text), "envelope");
     EnvelopeJson.exactKeys(env,
-        List.of("coverage", "constructors", "data_bindings", "doc_hash",
-            "source_hash", "envelope_schema", "profile", "unit", "module",
-            "owner", "class", "entry_label", "entry", "methods",
-            "binding_rows", "imports", "statics", "static_defs"),
+        List.of("class", "coverage", "data_bindings", "doc_sha256", "entry",
+            "entry_label", "envelope_schema", "imports", "manifest",
+            "methods", "module", "owner", "profile", "source_sha256",
+            "statics", "unit"),
         "envelope");
     if (EnvelopeJson.num(env.get("envelope_schema"), "envelope.envelope_schema")
         != ENVELOPE_SCHEMA) {
@@ -197,8 +210,8 @@ public final class ModuleEnvelopeMain {
       throw new FinishedModuleReplay.FinishedRefused(
           "unexpected envelope.coverage: " + env.get("coverage"));
     }
-    String docHash = hexHash(env.get("doc_hash"), "envelope.doc_hash");
-    String srcHash = hexHash(env.get("source_hash"), "envelope.source_hash");
+    String docHash = hexHash(env.get("doc_sha256"), "envelope.doc_sha256");
+    String srcHash = hexHash(env.get("source_sha256"), "envelope.source_sha256");
     String unit = EnvelopeJson.nonEmpty(
         EnvelopeJson.str(env.get("unit"), "envelope.unit"), "envelope.unit");
     String module = EnvelopeJson.nonEmpty(
@@ -207,45 +220,76 @@ public final class ModuleEnvelopeMain {
         EnvelopeJson.str(env.get("owner"), "envelope.owner"), "envelope.owner");
     String className = EnvelopeJson.nonEmpty(
         EnvelopeJson.str(env.get("class"), "envelope.class"), "envelope.class");
-    // Mechanical owner/class agreement: the internal name is the binary
-    // name with dots slashed, the inverse of Codegen.classNameOf.
-    if (!className.equals(owner.replace('.', '/'))) {
+    // Mechanical owner/class agreement on wire v2: both fields carry the
+    // slash binary form (tailOwner), so the agreement is plain equality.
+    // The writer takes the dotted binary name, derived mechanically for
+    // the spec only; a dotted owner would convert lossily, so it
+    // refuses instead.
+    if (!className.equals(owner)) {
       throw new FinishedModuleReplay.FinishedRefused(
-          "envelope class is not the internal form of owner: " + className);
+          "envelope class disagrees with owner: " + className);
     }
+    if (owner.contains(".")) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope owner is not slash binary form: " + owner);
+    }
+    String ownerBinary = owner.replace('/', '.');
     int entryLabel = EnvelopeJson.num(env.get("entry_label"), "envelope.entry_label");
     if (entryLabel < 0) {
       throw new FinishedModuleReplay.FinishedRefused(
           "envelope entry_label out of range: " + entryLabel);
     }
-    checkRootEntry(EnvelopeJson.obj(env.get("entry"), "envelope.entry"));
+    Map<String, Object> entryObj =
+        EnvelopeJson.obj(env.get("entry"), "envelope.entry");
+    EnvelopeJson.exactKeys(entryObj,
+        List.of("declaring_module", "id"), "envelope.entry");
+    String declaringModule = EnvelopeJson.nonEmpty(
+        EnvelopeJson.str(entryObj.get("declaring_module"),
+            "envelope.entry.declaring_module"),
+        "envelope.entry.declaring_module");
+    if (!declaringModule.equals(module)) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope entry declares " + declaringModule
+              + " but the module is " + module);
+    }
+    Map<String, Object> entryId =
+        EnvelopeJson.obj(entryObj.get("id"), "envelope.entry.id");
+    checkRootEntry(entryId);
     List<FinishedModuleReplay.FinishedMethod> methods =
         decodeMethods(env.get("methods"), docHash, srcHash);
     List<FinishedModuleReplay.Binding> bindings = new ArrayList<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       bindings.add(m.binding());
     }
+    Map<String, Object> manifestObj =
+        EnvelopeJson.obj(env.get("manifest"), "envelope.manifest");
+    EnvelopeJson.exactKeys(manifestObj,
+        List.of("bindings", "constructors", "imports", "static_defs",
+            "statics"),
+        "envelope.manifest");
     List<Map<String, Object>> bindingRows =
-        bindingRows(env.get("binding_rows"), methods);
+        bindingRows(manifestObj.get("bindings"), methods);
     List<FinishedModuleReplay.Binding> imports =
         identities(env.get("imports"), "envelope.imports");
-    List<Map<String, Object>> importRows = importRows(env.get("imports"));
+    List<Map<String, Object>> importRows = importRows(manifestObj.get("imports"));
     List<FinishedModuleReplay.Binding> statics =
         identities(env.get("statics"), "envelope.statics");
-    List<Map<String, Object>> staticRows = staticRows(env.get("statics"));
+    List<Map<String, Object>> staticRows = staticRows(manifestObj.get("statics"));
     List<FinishedModuleReplay.Binding> data =
         identities(env.get("data_bindings"), "envelope.data_bindings");
-    List<Map<String, Object>> constructors = constructorRows(env.get("constructors"));
-    List<Map<String, Object>> staticDefs = staticDefRows(env.get("static_defs"));
+    List<Map<String, Object>> constructors =
+        constructorRows(manifestObj.get("constructors"));
+    List<Map<String, Object>> staticDefs =
+        staticDefRows(manifestObj.get("static_defs"));
+    agreeTableIds(imports, importRows, "envelope.imports");
+    agreeTableIds(statics, staticRows, "envelope.statics");
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
-        owner, methods, bindings, imports, statics, data, entryLabel);
+        ownerBinary, methods, bindings, imports, statics, data, entryLabel);
     byte[] cls = ModuleCodeWriter.build(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
         constructors, staticDefs);
-    Map<String, Object> entryId =
-        EnvelopeJson.obj(env.get("entry"), "envelope.entry");
-    String entry = renderEntry(module, entryId);
+    String entry = renderEntry(declaringModule, entryId);
     Map<String, byte[]> entries = new LinkedHashMap<>();
     entries.put(className + ".class", cls);
     entries.put(className + ".link.json",
@@ -293,14 +337,44 @@ public final class ModuleEnvelopeMain {
    */
   private static void checkRootEntry(Map<String, Object> entry) {
     EnvelopeJson.exactKeys(entry,
-        List.of("entity", "module", "name", "ns", "unit"), "envelope.entry");
+        List.of("entity", "module", "name", "ns", "unit"), "envelope.entry.id");
     if (!"binding".equals(entry.get("entity"))
         || !"main".equals(entry.get("unit"))
         || !":Main".equals(entry.get("module"))
         || !"main".equals(entry.get("name"))
         || !"v".equals(entry.get("ns"))) {
       throw new FinishedModuleReplay.FinishedRefused(
-          "envelope.entry is not the :Main.main root identity");
+          "envelope.entry.id is not the :Main.main root identity");
+    }
+  }
+
+  /**
+   * Requires the top-level raw identity list and the manifest row table
+   * to name the same identities in the same order: two carried
+   * spellings of one table must agree record-wise (Haskell owns the
+   * values, Java owns the agreement).
+   */
+  private static void agreeTableIds(
+      List<FinishedModuleReplay.Binding> top, List<Map<String, Object>> rows,
+      String what) {
+    if (top.size() != rows.size()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          what + " names " + top.size()
+              + " identities but the manifest carries " + rows.size());
+    }
+    for (int i = 0; i < top.size(); i++) {
+      String want = renderBinding(top.get(i));
+      String got;
+      try {
+        got = Json.render(rows.get(i).get("id"));
+      } catch (IllegalArgumentException e) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            what + " manifest row id is not canonical JSON");
+      }
+      if (!want.equals(got)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            what + "[" + i + "] disagrees with the manifest row id");
+      }
     }
   }
 
@@ -351,7 +425,7 @@ public final class ModuleEnvelopeMain {
    */
   private static List<Map<String, Object>> bindingRows(
       Object value, List<FinishedModuleReplay.FinishedMethod> methods) {
-    List<Object> raw = EnvelopeJson.arr(value, "envelope.binding_rows");
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.bindings");
     List<Map<String, Object>> rows = new ArrayList<>();
     List<String> methodKeys = new ArrayList<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
@@ -362,7 +436,7 @@ public final class ModuleEnvelopeMain {
       seen.add(false);
     }
     for (int i = 0; i < raw.size(); i++) {
-      String where = "envelope.binding_rows[" + i + "]";
+      String where = "envelope.manifest.bindings[" + i + "]";
       Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
       Map<String, Object> id = EnvelopeJson.obj(
           EnvelopeJson.req(row, "id", where), where + ".id");
@@ -445,7 +519,7 @@ public final class ModuleEnvelopeMain {
     for (int n = 0; n < seen.size(); n++) {
       if (!seen.get(n)) {
         throw new FinishedModuleReplay.FinishedRefused(
-            "envelope.binding_rows is missing the method binding b" + n);
+            "envelope.manifest.bindings is missing the method binding b" + n);
       }
     }
     return rows;
@@ -567,12 +641,12 @@ public final class ModuleEnvelopeMain {
         ord, parent);
   }
 
-  /** Validates the import rows; identities feed the spec, rows the manifest. */
+  /** Validates the manifest import rows; the spec feeds from the raw top-level list. */
   private static List<Map<String, Object>> importRows(Object value) {
-    List<Object> raw = EnvelopeJson.arr(value, "envelope.imports");
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.imports");
     List<Map<String, Object>> rows = new ArrayList<>();
     for (int i = 0; i < raw.size(); i++) {
-      String where = "envelope.imports[" + i + "]";
+      String where = "envelope.manifest.imports[" + i + "]";
       Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
       EnvelopeJson.exactKeys(row,
           List.of("arg_reps", "arity", "id"), where,
@@ -591,12 +665,12 @@ public final class ModuleEnvelopeMain {
     return rows;
   }
 
-  /** Validates the static-slot rows (Codegen static-kind vocabulary). */
+  /** Validates the manifest static-slot rows (Codegen static-kind vocabulary). */
   private static List<Map<String, Object>> staticRows(Object value) {
-    List<Object> raw = EnvelopeJson.arr(value, "envelope.statics");
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.statics");
     List<Map<String, Object>> rows = new ArrayList<>();
     for (int i = 0; i < raw.size(); i++) {
-      String where = "envelope.statics[" + i + "]";
+      String where = "envelope.manifest.statics[" + i + "]";
       Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
       EnvelopeJson.exactKeys(row, List.of("id", "kind"), where,
           List.of("id", "kind"));
@@ -615,12 +689,12 @@ public final class ModuleEnvelopeMain {
     return rows;
   }
 
-  /** Validates the constructor-descriptor rows. */
+  /** Validates the manifest constructor-descriptor rows. */
   private static List<Map<String, Object>> constructorRows(Object value) {
-    List<Object> raw = EnvelopeJson.arr(value, "envelope.constructors");
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.constructors");
     List<Map<String, Object>> rows = new ArrayList<>();
     for (int i = 0; i < raw.size(); i++) {
-      String where = "envelope.constructors[" + i + "]";
+      String where = "envelope.manifest.constructors[" + i + "]";
       Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
       EnvelopeJson.exactKeys(row, List.of("field_reps", "id", "tag"), where,
           List.of("field_reps", "id", "tag"));
@@ -634,12 +708,12 @@ public final class ModuleEnvelopeMain {
     return rows;
   }
 
-  /** Validates the static-definition rows (Codegen static-argument shapes). */
+  /** Validates the manifest static-definition rows (Codegen static-argument shapes). */
   private static List<Map<String, Object>> staticDefRows(Object value) {
-    List<Object> raw = EnvelopeJson.arr(value, "envelope.static_defs");
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.static_defs");
     List<Map<String, Object>> rows = new ArrayList<>();
     for (int i = 0; i < raw.size(); i++) {
-      String where = "envelope.static_defs[" + i + "]";
+      String where = "envelope.manifest.static_defs[" + i + "]";
       Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
       EnvelopeJson.exactKeys(row, List.of("args", "con", "id"), where,
           List.of("args", "con", "id"));
@@ -752,14 +826,15 @@ public final class ModuleEnvelopeMain {
 
   /**
    * Renders the entry record exactly as {@code Main.recordEntry}: the
-   * declaring module, the envelope-carried root entry id (already
-   * pinned to the {@code :Main.main} root by {@code checkRootEntry}),
-   * {@code io} true, schema 1. The id travels from the envelope, it
-   * is never re-spelled here.
+   * envelope-carried declaring module, the envelope-carried root entry
+   * id (already pinned to the {@code :Main.main} root by {@code
+   * checkRootEntry}), {@code io} true, schema 1. Both travel from the
+   * envelope, they are never re-spelled here.
    */
-  private static String renderEntry(String module, Map<String, Object> id) {
+  private static String renderEntry(
+      String declaringModule, Map<String, Object> id) {
     Map<String, Object> record = new TreeMap<>();
-    record.put("declaring_module", module);
+    record.put("declaring_module", declaringModule);
     record.put("entry", id);
     record.put("io", Boolean.TRUE);
     record.put("schema", 1);
@@ -772,16 +847,30 @@ public final class ModuleEnvelopeMain {
   }
 
   /**
-   * Appends the owned entries into the program JAR atomically: existing
-   * entries are staged to a sibling temp with their bytes, times, and
-   * methods preserved, then the owned entries follow in sorted order
-   * with the fixed compiler entry time. An owned name already present
-   * in the input refuses before the move; any failure deletes the temp
-   * and leaves the input untouched.
+   * Appends the owned entries into the program JAR atomically: the
+   * staging temp is uniquely created in the JAR's own directory
+   * (mkstemp-style, mirroring {@code Main.writeTargetRecord}: no fixed
+   * sibling name is ever clobbered and no preexisting symlink is
+   * followed), existing entries are staged to it with their bytes,
+   * times, and methods preserved, then the owned entries follow in
+   * sorted order with the fixed compiler entry time, and the temp is
+   * renamed over the JAR. A JAR output that is itself a symlink refuses
+   * before anything is created, so the preserve-then-rename never
+   * follows symlinks; only the owned temp is ever deleted. An owned
+   * name already present in the input refuses before the move; any
+   * failure deletes the temp and leaves the input untouched.
    */
   private static void appendOwned(Path jar, Map<String, byte[]> owned)
       throws IOException {
-    Path tmp = jar.resolveSibling(jar.getFileName().toString() + ".tmp");
+    if (Files.isSymbolicLink(jar)) {
+      throw new IOException(
+          "jar output is a symlink; refusing to follow it: " + jar);
+    }
+    Path dir = jar.toAbsolutePath().getParent();
+    if (dir == null) {
+      throw new IOException("jar output has no parent directory: " + jar);
+    }
+    Path tmp = Files.createTempFile(dir, ".envelope", ".new");
     try {
       ZipFile in = null;
       try {

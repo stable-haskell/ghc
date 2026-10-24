@@ -33,7 +33,7 @@ import java.util.Set;
 /**
  * Driver for {@link ModuleCodeWriter}: decodes the five committed
  * {@code b0..b4} vectors under
- * {@code tests/e2e/fixtures-finished-methods/hello-tail-methods/} plus
+ * {@code tests/e2e/fixtures-finished-method/hello-tail-methods/} plus
  * the pinned method/import/static/data identities, runs the writer,
  * parses the bytes back, and asserts the five methods, the int
  * tableswitch entry dispatch (arm {@code n} reaches the recorded info
@@ -59,7 +59,7 @@ import java.util.Set;
  * jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriterCheck.java}
  * then {@code java -cp /tmp/mcw-classes
  * ghcjvm.compiler.finished.ModuleCodeWriterCheck
- * tests/e2e/fixtures-finished-methods/hello-tail-methods}.
+ * tests/e2e/fixtures-finished-method/hello-tail-methods}.
  */
 public final class ModuleCodeWriterCheck {
   private ModuleCodeWriterCheck() {}
@@ -1063,8 +1063,10 @@ public final class ModuleCodeWriterCheck {
       List<CodeElement> init, ModuleCodeWriter.ModuleSpec spec) {
     FinishedModuleReplay.Binding caf = spec.methods().get(0).binding();
     String internalOwner = spec.ownerBinaryName().replace('.', '/');
-    String key = caf.module() + "."
-        + ModuleCodeWriter.canonicalKey(caf);
+    // canonicalKey already carries the defining module prefix (module
+    // + "." + render); a second prefix would double it to
+    // "Main.Main.{...}", matching nothing the constructor emits.
+    String key = ModuleCodeWriter.canonicalKey(caf);
     int staticsSlot = spec.statics().indexOf(caf);
     int infoSlot = spec.methods().get(0).infos().get(0).index();
     boolean ok = staticsSlot == 2 && infoSlot == 0

@@ -16,31 +16,45 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 /**
- * Driver for {@link ModuleEnvelopeMain}: assembles the hello-slice
- * envelope in memory from the five committed {@code b0..b4} vectors
- * plus the pinned tables, runs the envelope pipeline, and drives the
- * REAL Linker static path ({@code new Linker(files)} plus {@code
+ * Driver for {@link ModuleEnvelopeMain} with two modes, both driving
+ * the REAL Linker static path ({@code new Linker(files)} plus {@code
  * link}) with the envelope-built class and manifest.
  *
- * <p>The envelope extras no committed fixture pins down (function
- * arities, representation rows, the entry-to-CAF ref edge) are check
- * plants, documented below: Haskell owns the true values, and the
- * check needs self-consistent ones for the entry-shape and
- * formal-arity gates. Everything the slice pins (hashes, identities,
- * labels, the CAF key, the entry root) is asserted, not planted.
+ * <p>Smoke mode (default): assembles a minimal hello-slice envelope in
+ * memory from the five committed {@code b0..b4} vectors plus the
+ * pinned tables, in wire v2 shape, and runs the envelope pipeline.
+ * The envelope extras no committed fixture pins down (function
+ * arities, representation rows, import rows, static kinds, the
+ * entry-to-CAF ref edge) are labeled check plants, documented on
+ * {@code envelope} below: Haskell owns the true values, and the smoke
+ * needs self-consistent ones for the entry-shape and formal-arity
+ * gates. Everything the slice pins (hashes, identities, labels, the
+ * CAF key, the entry root) is asserted, not planted.
+ *
+ * <p>Actual-output mode ({@code --envelope PATH}): feeds
+ * caller-supplied Haskell-produced bytes (from the Haskell
+ * {@code --write-envelope} mode) through the FULL
+ * decode→build→manifest→entry pipeline on those exact bytes, then the
+ * same Linker static path with call parameters read off the envelope
+ * itself. No planted arities, reps, or keys: this mode, not the smoke
+ * fixture, is the real Linker and root acceptance.
  *
  * <p>Coverage: the envelope pipeline end to end (entries, exact names,
  * manifest gates, entry record), the atomic JAR append (fresh create,
- * owned-name collision leaves the input untouched, usage rows), the
- * Linker constructor gates, class verification and instantiation, the
- * own-CAF fill with the second-cell guard, and registry identity
- * stability across links. Honest boundaries: cross-module CAF fills,
- * static-constructor builds, and guest execution are out of this
- * single-module slice (no second module, no static defs, no fiber is
- * ever run), as is the true Haskell-owned rep/arity content, which
- * the check plants self-consistently.
+ * owned-name collision / symlinked output / corrupt original each
+ * refuse with the input untouched and no temp left behind, usage
+ * rows), the Linker constructor gates, class verification and
+ * instantiation, the own-CAF fill with the second-cell guard, and
+ * registry identity stability across links. Honest boundaries:
+ * cross-module CAF fills, static-constructor builds, and guest
+ * execution are out of this single-module slice (no second module, no
+ * fiber is ever run); the smoke fixture additionally omits real
+ * address/static document rows, constructors, and static defs, and
+ * plants reps and static kinds, so only the actual-output run accepts
+ * the true Haskell-owned content.
  *
  * <p>Run from the worktree root (no JVM executes in the authoring
  * sandbox; Root compiles and runs):
@@ -51,7 +65,10 @@ import java.util.Map;
  * jvm/compiler/src/ghcjvm/compiler/finished/ModuleEnvelopeMainCheck.java}
  * then {@code java -cp $RTS_CLASSES:/tmp/menv-check
  * ghcjvm.compiler.finished.ModuleEnvelopeMainCheck
- * tests/e2e/fixtures-finished-method/hello-tail-methods}.
+ * tests/e2e/fixtures-finished-method/hello-tail-methods} for smoke, or
+ * {@code java -cp $RTS_CLASSES:/tmp/menv-check
+ * ghcjvm.compiler.finished.ModuleEnvelopeMainCheck --envelope ENVELOPE.json}
+ * for actual-output acceptance.
  */
 public final class ModuleEnvelopeMainCheck {
   private ModuleEnvelopeMainCheck() {}
@@ -85,10 +102,11 @@ public final class ModuleEnvelopeMainCheck {
   }
 
   /**
-   * One envelope binding row. Rep and arity values for the four
-   * function rows are check plants (self-consistent for the
+   * One smoke manifest binding row. Rep and arity values for the four
+   * function rows are smoke plants (self-consistent for the
    * entry-shape and formal-arity gates); labels, kinds, identities,
-   * and the entry-to-CAF ref edge are slice truth.
+   * and the entry-to-CAF ref edge are slice truth. The caf row carries
+   * no {@code result_reps}, matching what the producer emits.
    */
   private static Map<String, Object> bindingRow(
       Map<String, Object> binding, List<Object> refs, String kind, int label) {
@@ -105,26 +123,46 @@ public final class ModuleEnvelopeMainCheck {
     return row;
   }
 
-  /** Assembles the hello-slice envelope from the decoded vectors. */
+  /**
+   * Assembles the hello-slice SMOKE envelope from the decoded vectors,
+   * in wire v2 shape (nested {@code manifest}, {@code doc_sha256} /
+   * {@code source_sha256}, slash owner, {@code entry} as {@code
+   * declaring_module} plus {@code id}, raw top-level identity lists).
+   *
+   * <p>Labeled limits of this synthetic fixture: five method binding
+   * rows only (the real address and static document rows are omitted),
+   * no constructors, no static defs, and planted function arities,
+   * representation rows, import rows, and static kinds — Haskell owns
+   * the true values. Labels, row kinds (within the v2 vocabulary),
+   * identities, the entry-to-CAF ref edge, and the {@code Main.main}
+   * method versus packaged {@code :Main.main} entry distinction are
+   * slice truth, asserted downstream. Real Linker and root acceptance
+   * — full manifests, real reps, real static defs — comes only from
+   * the {@code --envelope} actual-output run, and say so: that mode,
+   * not this fixture, is the acceptance.
+   */
   private static Map<String, Object> envelope(
       List<Map<String, Object>> methods, String docHash, String srcHash) {
     Map<String, Object> env = new LinkedHashMap<>();
     env.put("envelope_schema", 1);
     env.put("profile", "finished-module-v1");
     env.put("coverage", "full");
-    env.put("doc_hash", docHash);
-    env.put("source_hash", srcHash);
+    env.put("doc_sha256", docHash);
+    env.put("source_sha256", srcHash);
     env.put("unit", "main");
     env.put("module", "Main");
-    env.put("owner", "hs.main.Main");
+    env.put("owner", "hs/main/Main");
     env.put("class", "hs/main/Main");
     env.put("entry_label", 4);
+    Map<String, Object> entryId = new LinkedHashMap<>();
+    entryId.put("entity", "binding");
+    entryId.put("unit", "main");
+    entryId.put("module", ":Main");
+    entryId.put("name", "main");
+    entryId.put("ns", "v");
     Map<String, Object> entry = new LinkedHashMap<>();
-    entry.put("entity", "binding");
-    entry.put("unit", "main");
-    entry.put("module", ":Main");
-    entry.put("name", "main");
-    entry.put("ns", "v");
+    entry.put("declaring_module", "Main");
+    entry.put("id", entryId);
     env.put("entry", entry);
     env.put("methods", new ArrayList<>(methods));
     String cafKey;
@@ -146,23 +184,37 @@ public final class ModuleEnvelopeMainCheck {
     rows.add(bindingRow(id("main", "Main", "main"), refsToCaf, "function", 2));
     rows.add(bindingRow(id("main", "Main", "main4"), List.of(), "function", 3));
     rows.add(bindingRow(id("main", ":Main", "main"), List.of(), "function", 4));
-    env.put("binding_rows", rows);
-    List<Object> imports = new ArrayList<>();
-    imports.add(importRow(id("ghc-internal", "GHC.Internal.CString", "unpackCString#")));
-    imports.add(importRow(id("ghc-internal", "GHC.Internal.IO.Handle.Text", "hPutStr2")));
-    imports.add(importRow(id("ghc-internal", "GHC.Internal.TopHandler", "runMainIO1")));
-    env.put("imports", imports);
-    List<Object> statics = new ArrayList<>();
-    statics.add(staticRow(id("main", "Main", "main3"), "binding"));
-    statics.add(staticRow(
+    List<Object> importRows = new ArrayList<>();
+    importRows.add(importRow(id("ghc-internal", "GHC.Internal.CString", "unpackCString#")));
+    importRows.add(importRow(id("ghc-internal", "GHC.Internal.IO.Handle.Text", "hPutStr2")));
+    importRows.add(importRow(id("ghc-internal", "GHC.Internal.TopHandler", "runMainIO1")));
+    List<Object> staticRows = new ArrayList<>();
+    staticRows.add(staticRow(id("main", "Main", "main3"), "binding"));
+    staticRows.add(staticRow(
         id("ghc-internal", "GHC.Internal.IO.Handle.FD", "stdout"), "binding"));
-    statics.add(staticRow(cafId(), "caf"));
+    staticRows.add(staticRow(cafId(), "caf"));
     // Unreached and inert for this link: the True constructor static is
-    // carried as a plain binding row so the check plants no guessed
-    // constructor descriptor; constructor-kind coverage stays an honest
-    // boundary (no static defs in this slice).
-    statics.add(staticRow(id("ghc-internal", "GHC.Internal.Types", "True"), "binding"));
-    env.put("statics", statics);
+    // carried as a plain binding row so the smoke plants no guessed
+    // constructor descriptor or static def; constructor-kind coverage
+    // stays an honest boundary of the smoke (only the actual-output
+    // run sees real constructors and static defs).
+    staticRows.add(staticRow(id("ghc-internal", "GHC.Internal.Types", "True"), "binding"));
+    Map<String, Object> manifest = new LinkedHashMap<>();
+    manifest.put("bindings", rows);
+    manifest.put("imports", importRows);
+    manifest.put("statics", staticRows);
+    manifest.put("constructors", List.of());
+    manifest.put("static_defs", List.of());
+    env.put("imports", List.of(
+        id("ghc-internal", "GHC.Internal.CString", "unpackCString#"),
+        id("ghc-internal", "GHC.Internal.IO.Handle.Text", "hPutStr2"),
+        id("ghc-internal", "GHC.Internal.TopHandler", "runMainIO1")));
+    env.put("manifest", manifest);
+    env.put("statics", List.of(
+        id("main", "Main", "main3"),
+        id("ghc-internal", "GHC.Internal.IO.Handle.FD", "stdout"),
+        cafId(),
+        id("ghc-internal", "GHC.Internal.Types", "True")));
     env.put("data_bindings", List.of(
         id("main", "Main", "$trModule2"),
         id("main", "Main", "$trModule4"),
@@ -170,12 +222,10 @@ public final class ModuleEnvelopeMainCheck {
         id("main", "Main", "$trModule3"),
         id("main", "Main", "$trModule1"),
         id("main", "Main", "$trModule")));
-    env.put("constructors", List.of());
-    env.put("static_defs", List.of());
     return env;
   }
 
-  /** One import row; shape extras are check plants (unreached). */
+  /** One smoke manifest import row; arity and reps are smoke plants (unreached by truth). */
   private static Map<String, Object> importRow(Map<String, Object> binding) {
     Map<String, Object> row = new LinkedHashMap<>();
     row.put("id", binding);
@@ -185,7 +235,7 @@ public final class ModuleEnvelopeMainCheck {
     return row;
   }
 
-  /** One static-slot row. */
+  /** One smoke manifest static-slot row; the kind is a smoke plant (Haskell owns the true static kinds). */
   private static Map<String, Object> staticRow(Map<String, Object> binding, String kind) {
     Map<String, Object> row = new LinkedHashMap<>();
     row.put("id", binding);
@@ -210,7 +260,7 @@ public final class ModuleEnvelopeMainCheck {
     byte[] manifestBytes = entries.get("hs/main/Main.link.json");
     check("class parses with superclass ghcjvm.rts.Code",
         ClassFile.of().parse(cls).superclass()
-            .map(s -> s.asInternalName().equals("ghcjvm.rts.Code")).orElse(false));
+            .map(s -> s.asInternalName().equals("ghcjvm/rts/Code")).orElse(false));
     Map<String, Object> manifest = Json.obj(
         Json.parse(manifestBytes), "manifest");
     check("manifest header mirrors Codegen.manifest",
@@ -289,6 +339,174 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
+  /**
+   * Acceptance on ACTUAL Haskell-produced envelope bytes (the Haskell
+   * {@code --write-envelope} mode): runs the FULL
+   * decode→build→manifest→entry pipeline on caller-supplied bytes,
+   * then the REAL Linker static path with the envelope-built class and
+   * manifest. Every call parameter is read off the envelope itself —
+   * the entry's declaring module, name, arity, and reps from its own
+   * manifest row, CAF keys from the manifest caf rows — so no planted
+   * arities, reps, or keys appear: this mode, not the smoke fixture,
+   * is the real Linker and root acceptance.
+   */
+  private static void realInputChecks(byte[] envelopeBytes) throws Exception {
+    Map<String, byte[]> entries;
+    try {
+      entries = ModuleEnvelopeMain.buildEntries(envelopeBytes);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("real envelope builds entries", false);
+      System.out.println("  build refused: " + e.getMessage());
+      return;
+    }
+    String classEntry = null;
+    String linkEntry = null;
+    boolean shaped = entries.size() == 3
+        && entries.containsKey("META-INF/ghcjvm/entry.json");
+    for (String name : entries.keySet()) {
+      if (name.equals("META-INF/ghcjvm/entry.json")) {
+        continue;
+      } else if (name.endsWith(".class") && classEntry == null) {
+        classEntry = name;
+      } else if (name.endsWith(".link.json") && linkEntry == null) {
+        linkEntry = name;
+      } else {
+        shaped = false;
+      }
+    }
+    check("real envelope builds the three owned entries",
+        shaped && classEntry != null && linkEntry != null);
+    if (classEntry == null || linkEntry == null) {
+      return;
+    }
+    byte[] cls = entries.get(classEntry);
+    byte[] manifestBytes = entries.get(linkEntry);
+    check("class parses with superclass ghcjvm.rts.Code",
+        ClassFile.of().parse(cls).superclass()
+            .map(s -> s.asInternalName().equals("ghcjvm/rts/Code")).orElse(false));
+    Map<String, Object> manifest = Json.obj(
+        Json.parse(manifestBytes), "manifest");
+    String unit = Json.str(manifest.get("unit"), "unit");
+    String module = Json.str(manifest.get("module"), "module");
+    String className = Json.str(manifest.get("class"), "class");
+    check("manifest header mirrors Codegen.manifest",
+        "ghc-jvm-link".equals(Json.str(manifest.get("format"), "format"))
+            && Json.num(manifest.get("version"), "version") == 2
+            && Abi.RTS_ABI.equals(Json.str(manifest.get("rts_abi"), "rts_abi"))
+            && !unit.isEmpty() && !module.isEmpty()
+            && (className + ".class").equals(classEntry)
+            && (className + ".link.json").equals(linkEntry));
+    Map<String, Object> env = Json.obj(Json.parse(envelopeBytes), "envelope");
+    Map<String, Object> envEntry = Json.obj(env.get("entry"), "entry");
+    String declaringModule =
+        Json.str(envEntry.get("declaring_module"), "declaring_module");
+    Map<String, Object> entryId = Json.obj(envEntry.get("id"), "id");
+    Map<String, Object> record = Json.obj(
+        Json.parse(entries.get("META-INF/ghcjvm/entry.json")), "entry.json");
+    check("entry record renders the envelope-carried id",
+        declaringModule.equals(
+            Json.str(record.get("declaring_module"), "declaring_module"))
+            && entryId.equals(Json.obj(record.get("entry"), "entry"))
+            && Boolean.TRUE.equals(record.get("io"))
+            && Json.num(record.get("schema"), "schema") == 1);
+    List<Object> bindings = Json.arr(manifest.get("bindings"), "bindings");
+    String entryKey;
+    try {
+      entryKey = Json.render(entryId);
+    } catch (IllegalArgumentException e) {
+      check("entry id is canonical JSON", false);
+      return;
+    }
+    check("entry id is canonical JSON", true);
+    Map<String, Object> entryRow = null;
+    for (Object box : bindings) {
+      Map<String, Object> row = Json.obj(box, "bindings[]");
+      try {
+        if (entryKey.equals(Json.render(row.get("id")))) {
+          entryRow = row;
+        }
+      } catch (IllegalArgumentException e) {
+        // A non-canonical row id fails the link below, loudly.
+      }
+    }
+    boolean entryIsFunction = false;
+    if (entryRow != null) {
+      try {
+        entryIsFunction =
+            "function".equals(Json.str(entryRow.get("kind"), "kind"));
+      } catch (Json.Refused | RuntimeException e) {
+        entryIsFunction = false;
+      }
+    }
+    check("manifest carries the entry binding row",
+        entryRow != null && entryIsFunction);
+    if (entryRow == null || !entryIsFunction) {
+      return;
+    }
+    String entryName = Json.str(entryId.get("name"), "name");
+    int arity = Json.num(entryRow.get("arity"), "arity");
+    List<String> argReps = repStrings(entryRow.get("arg_reps"), "arg_reps");
+    List<String> resultReps = entryRow.containsKey("result_reps")
+        ? repStrings(entryRow.get("result_reps"), "result_reps")
+        : List.of();
+    Map<String, byte[]> files = new LinkedHashMap<>();
+    files.put(classEntry, cls);
+    files.put(linkEntry, manifestBytes);
+    try {
+      Linker linker = new Linker(files);
+      Info entry =
+          linker.link(declaringModule, entryName, arity, argReps, resultReps);
+      check("link resolves the envelope entry", entry != null);
+      Map<String, Object> residents = new LinkedHashMap<>();
+      boolean registered = true;
+      for (Object box : bindings) {
+        Map<String, Object> row = Json.obj(box, "bindings[]");
+        if (!"caf".equals(Json.str(row.get("kind"), "kind"))) {
+          continue;
+        }
+        Map<String, Object> cafId = Json.obj(row.get("id"), "id");
+        String fullKey =
+            Json.str(cafId.get("module"), "module") + "." + Json.render(cafId);
+        Object resident = CafRegistry.RUNTIME.get(fullKey);
+        if (resident == null) {
+          System.out.println("  missing CAF resident " + fullKey);
+          registered = false;
+        } else {
+          residents.put(fullKey, resident);
+        }
+      }
+      check("CAF residents register under canonical full-identity keys",
+          registered);
+      // A second Linker over the same entries reuses every resident:
+      // the constructor's putIfAbsent and the fillCafs second-cell
+      // guard agree on the same cells instead of minting new ones.
+      Linker again = new Linker(files);
+      Info second =
+          again.link(declaringModule, entryName, arity, argReps, resultReps);
+      boolean stable = second != null;
+      for (Map.Entry<String, Object> resident : residents.entrySet()) {
+        if (CafRegistry.RUNTIME.get(resident.getKey()) != resident.getValue()) {
+          System.out.println("  CAF resident moved " + resident.getKey());
+          stable = false;
+        }
+      }
+      check("second link reuses the CAF residents", stable);
+    } catch (Linker.Refused | Loader.Rejected | Json.Refused | RuntimeException e) {
+      check("linker static path completes", false);
+      System.out.println("  link failed: " + e);
+    }
+  }
+
+  /** Reads a representation list off parsed JSON (every element a string). */
+  private static List<String> repStrings(Object value, String what) throws Json.Refused {
+    List<Object> raw = Json.arr(value, what);
+    List<String> out = new ArrayList<>();
+    for (Object item : raw) {
+      out.add(Json.str(item, what));
+    }
+    return out;
+  }
+
   /** A refused binding row refuses the envelope before any manifest. */
   private static void refusedRowCheck(String envelopeJson) {
     String tampered = envelopeJson.replaceFirst(
@@ -334,7 +552,62 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
-  /** Exercises the atomic JAR append: create, collide, usage. */
+  /** Asserts the scratch dir holds no envelope temp leftovers. */
+  private static void assertNoTemps(String name, Path dir) throws Exception {
+    boolean clean = true;
+    try (Stream<Path> listed = Files.list(dir)) {
+      for (Path p : listed.toList()) {
+        String n = p.getFileName().toString();
+        if (n.startsWith(".envelope") || n.endsWith(".new") || n.endsWith(".tmp")) {
+          System.out.println("  leftover temp: " + n);
+          clean = false;
+        }
+      }
+    }
+    check(name + " leaves no temp behind", clean);
+  }
+
+  /** A symlinked JAR output refuses without following the link. */
+  private static void symlinkJarCheck(Path envelopeFile, Path scratch) throws Exception {
+    Path target = scratch.resolve("link-target.jar");
+    byte[] before = new byte[] {1, 2, 3, 4};
+    Files.write(target, before);
+    Path aliased = scratch.resolve("aliased.jar");
+    Files.createSymbolicLink(aliased, target.getFileName());
+    try {
+      check("symlinked jar refuses",
+          ModuleEnvelopeMain.run(new String[] {
+              "--jar", aliased.toString(),
+              "--envelope", envelopeFile.toString()}) == 1);
+      check("symlink target untouched",
+          java.util.Arrays.equals(before, Files.readAllBytes(target)));
+      check("symlink left in place", Files.isSymbolicLink(aliased));
+      assertNoTemps("symlink refusal", scratch);
+    } finally {
+      Files.deleteIfExists(aliased);
+      Files.deleteIfExists(target);
+    }
+  }
+
+  /** A corrupt original JAR refuses with the input preserved. */
+  private static void corruptJarCheck(Path envelopeFile, Path scratch) throws Exception {
+    Path bad = scratch.resolve("corrupt.jar");
+    byte[] junk = "not a zip".getBytes(StandardCharsets.UTF_8);
+    Files.write(bad, junk);
+    try {
+      check("corrupt jar refuses",
+          ModuleEnvelopeMain.run(new String[] {
+              "--jar", bad.toString(),
+              "--envelope", envelopeFile.toString()}) == 1);
+      check("corrupt jar untouched",
+          java.util.Arrays.equals(junk, Files.readAllBytes(bad)));
+      assertNoTemps("corrupt refusal", scratch);
+    } finally {
+      Files.deleteIfExists(bad);
+    }
+  }
+
+  /** Exercises the atomic JAR append: create, collide, symlink, corrupt, usage. */
   private static void jarChecks(String envelopeJson, Path scratch) throws Exception {
     Path jar = scratch.resolve("program.jar");
     Path envelopeFile = scratch.resolve("envelope.json");
@@ -368,6 +641,9 @@ public final class ModuleEnvelopeMainCheck {
             "--jar", jar.toString(), "--envelope", envelopeFile.toString()}) == 1);
     check("collision leaves the input jar untouched",
         java.util.Arrays.equals(sealed, Files.readAllBytes(jar)));
+    assertNoTemps("collision", scratch);
+    symlinkJarCheck(envelopeFile, scratch);
+    corruptJarCheck(envelopeFile, scratch);
   }
 
   /** Reads one entry's bytes from a JAR file. */
@@ -388,6 +664,27 @@ public final class ModuleEnvelopeMainCheck {
    * controller.
    */
   public static void main(String[] args) throws Exception {
+    Path envelopePath = null;
+    for (int i = 0; i < args.length; i++) {
+      if (args[i].equals("--envelope")) {
+        if (i + 1 >= args.length) {
+          throw new IllegalArgumentException(
+              "usage: ModuleEnvelopeMainCheck [--envelope ENVELOPE.json | VECTORDIR]");
+        }
+        envelopePath = Path.of(args[i + 1]);
+      }
+    }
+    if (envelopePath != null) {
+      // Actual-output acceptance on caller-supplied Haskell-produced
+      // bytes; the smoke fixture never runs in this mode.
+      realInputChecks(Files.readAllBytes(envelopePath));
+      if (failures != 0) {
+        throw new AssertionError(
+            failures + " of " + checks + " envelope checks failed");
+      }
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " checks passed");
+      return;
+    }
     Path dir = Path.of(args.length > 0
         ? args[0]
         : "tests/e2e/fixtures-finished-method/hello-tail-methods");
@@ -426,8 +723,15 @@ public final class ModuleEnvelopeMainCheck {
       jarChecks(envelopeJson, scratch);
     } finally {
       Files.deleteIfExists(scratch.resolve("program.jar"));
-      Files.deleteIfExists(scratch.resolve("program.jar.tmp"));
       Files.deleteIfExists(scratch.resolve("envelope.json"));
+      try (Stream<Path> listed = Files.list(scratch)) {
+        for (Path p : listed.toList()) {
+          String n = p.getFileName().toString();
+          if (n.startsWith(".envelope") || n.endsWith(".tmp")) {
+            Files.deleteIfExists(p);
+          }
+        }
+      }
       Files.deleteIfExists(scratch);
     }
     if (failures != 0) {
