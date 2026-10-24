@@ -13,7 +13,7 @@ module Main (main) where
 
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Capture (DrainOutcome (..))
-import Control.Exception (IOException, catch)
+import Control.Exception (IOException, catch, evaluate)
 import Control.Monad (filterM, unless, when)
 import qualified Data.ByteString as BS
 import Data.Char (chr)
@@ -387,7 +387,18 @@ check home supervisor sha fixtures owned maybeClasspath = do
   -- (its admission hash plus its pre/post use-site recheck).
   preHelloObs <- do
     exists <- doesFileExist (owned </> "digest-observations.txt")
-    if exists then length . lines <$> readFile (owned </> "digest-observations.txt") else pure 0
+    if exists
+      then do
+        -- Strict snapshot BEFORE the Hello build appends: a lazy
+        -- 'length . lines <$> readFile' would leave the read handle
+        -- open across the Hello leg, retaining a read lock and letting
+        -- Hello's own lines leak into the offset (misattributing them
+        -- to the pre-Hello history, or vice versa). A strict byte read
+        -- closes the handle on return; the line count is forced here,
+        -- in IO, so the offset below is exactly the pre-Hello history.
+        raw <- BS.readFile (owned </> "digest-observations.txt")
+        evaluate (countSnapshotLines raw)
+      else pure 0
   createDirectory sourceDir
   createDirectory outputDir
   createDirectory unowned
@@ -397,23 +408,35 @@ check home supervisor sha fixtures owned maybeClasspath = do
   assert "fresh output absent before real source build" . not =<< doesFileExist output
   hello <- run "fresh-hello-spaces-unowned-stage" (req output)
   success "fresh hello" hello
-  -- The SHA-bound envelope pin is live, not merely asserted: the
-  -- Hello-scoped observations below exclude the stale-probe line, so
-  -- every envelope line here is Hello's own evidence. Pipeline
-  -- verifies every digest request before the envelope attempt, so
-  -- the first scoped envelope line is the admission hash; later
-  -- scoped envelope lines are the pre/post use-site recheck over
-  -- the same two snapshot requests. All of them must equal the
+  -- The SHA-bound envelope pin is live, not merely asserted. The
+  -- window below is exactly Hello's own evidence, never the whole
+  -- history: 'run' already pins Hello's provider-call total at
+  -- expectedSuccessDigests, the provider appends exactly one line per
+  -- call, and no other leg appends between the strict pre-Hello
+  -- snapshot and this read -- so the window must hold exactly that
+  -- many lines. A leaked pre-Hello line (e.g. the stale-probe
+  -- refusal) or a dropped Hello line fails loudly here instead of
+  -- being silently attributed to admission. Within the window,
+  -- Pipeline verifies every digest request before the envelope
+  -- attempt, so the first envelope line is the admission hash; the
+  -- remaining envelope lines are the pre/post use-site recheck over
+  -- the same two snapshot requests (admission evidence vs use-site
+  -- evidence, never merged). All of them must equal the
   -- independently read record SHA (a stale record would already
   -- have refused at admission, a mid-run swap at the recheck).
   obsText <- readFile (owned </> "digest-observations.txt")
   let helloLines = drop preHelloObs (lines obsText)
       envLines = filter (isInfixOf (nativeEnvelopePath layout)) helloLines
+  assert "hello observation window holds exactly hello's own provider lines"
+    (length helloLines == expectedSuccessDigests)
   assert "hello admission hashed the installed envelope binary" (not (null envLines))
+  let admissionLine = head envLines
+      recheckLines = tail envLines
   assert "hello admission envelope digest equals the frozen producer record SHA"
-    (envelopeRecordSha `isInfixOf` head envLines)
+    (envelopeRecordSha `isInfixOf` admissionLine)
+  assert "hello envelope use-site recheck ran after admission" (not (null recheckLines))
   assert "hello envelope use-site recheck agrees with the frozen producer record SHA"
-    (all (envelopeRecordSha `isInfixOf`) (tail envLines))
+    (all (envelopeRecordSha `isInfixOf`) recheckLines)
   copyFile output (owned </> "hello.jar")
   helloBytes <- BS.readFile output
   copyFile (fixtures </> "Changed.hs") source
@@ -503,6 +526,13 @@ check home supervisor sha fixtures owned maybeClasspath = do
     else putStrLn "PASS native SourceToJar legacy/auto/pair/pruned public-entry dispatches; copied-JAR runtime/native-oracle acceptance still REQUIRED"
   where
     starts prefix value = take (length prefix) value == prefix
+    -- 'length . lines' semantics over strict bytes: a trailing partial
+    -- line still counts (observations are newline-terminated, so this
+    -- is the newline count in practice; 10 is '\n').
+    countSnapshotLines bs
+      | BS.null bs = 0
+      | BS.last bs == 10 = BS.count 10 bs
+      | otherwise = BS.count 10 bs + 1
 
 -- Independently spell the frozen reference argv, rather than using the
 -- implementation's command builders to assert their own result. Both Java

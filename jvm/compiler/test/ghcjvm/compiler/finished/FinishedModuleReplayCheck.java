@@ -30,8 +30,8 @@ import java.util.Map;
  *
  * <p>Positive legs decode and verify the illustrative entry/resume
  * pair (the entry pushes the resume info and banks a word, the resume
- * allocates a constructor payload, charges it, and returns the
- * reference), then replay it through the Class-File API shape
+ * allocates a constructor payload, charges it, banks a word, and
+ * returns the int tag), then replay it through the Class-File API shape
  * ({@code private b0(Fiber)I}) and prove the emitted method keeps the
  * contract descriptor. Negative legs refuse one wire-shape or
  * whitelist rule at a time and prove replay of a refused method fails
@@ -72,6 +72,7 @@ public final class FinishedModuleReplayCheck {
       "\"formal_arity\":1", "\"formal_arity\":0");
 
   private static final String LE = "{\"name\":\"e\",\"op\":\"label\"}";
+  private static final String ALOAD0 = "{\"op\":\"aload\",\"slot\":0}";
   private static final String ALOAD1 = "{\"op\":\"aload\",\"slot\":1}";
   private static final String INFOS_GET =
       "{\"descriptor\":\"[Lghcjvm/rts/Info;\",\"name\":\"infos\",\"op\":\"getfield\","
@@ -97,7 +98,12 @@ public final class FinishedModuleReplayCheck {
       "{\"descriptor\":\"(Lghcjvm/rts/Fiber;J)V\",\"name\":\"chargeAfterSuccess\","
           + "\"op\":\"invokestatic\",\"owner\":\"ghcjvm.rts.AllocationCharge\"}";
 
-  private static final String SAMPLE_CODE = LE + "," + ALOAD1 + "," + INFOS_GET + ","
+  // The entry loads the owned infos array off the module receiver
+  // (slot 0) under the Fiber receiver (slot 1), so the Fiber stays
+  // beneath the loaded Info for the pushInfo consume; a bare
+  // Fiber-only prefix underflows the default stackmap build.
+  private static final String SAMPLE_CODE = LE + "," + ALOAD1 + "," + ALOAD0 + ","
+      + INFOS_GET + ","
       + "{\"op\":\"ldc_int\",\"value\":1},"
       + "{\"op\":\"aaload\"}," + PUSH_INFO + ","
       + ALOAD1 + "," + W_GET + ","
@@ -126,7 +132,15 @@ public final class FinishedModuleReplayCheck {
       + ALOAD1 + ","
       + "{\"op\":\"ldc_long\",\"value\":16},"
       + CHARGE + ","
-      + "{\"op\":\"areturn\"}";
+      // The (Fiber)I body cannot areturn the constructor reference:
+      // discard it, bank a word, and return the int tag.
+      + "{\"op\":\"pop\"},"
+      + ALOAD1 + "," + W_GET + ","
+      + "{\"op\":\"ldc_int\",\"value\":21},"
+      + "{\"op\":\"ldc_long\",\"value\":9},"
+      + "{\"op\":\"lastore\"},"
+      + "{\"op\":\"ldc_int\",\"value\":0},"
+      + "{\"op\":\"ireturn\"}";
 
   private static final String BASE = "{\"binding\":%%BINDING%%,"
       + "\"code\":[%%CODE%%],"
@@ -302,7 +316,7 @@ public final class FinishedModuleReplayCheck {
         FinishedModuleReplay.decode(good);
     FinishedModuleReplay.verify(sample, List.of(sample));
     check("entry/resume pair verifies", true);
-    check("entry/resume pair has 37 ops", sample.code().size() == 37);
+    check("entry/resume pair has 45 ops", sample.code().size() == 45);
     check("entry/resume pair keeps 3 infos", sample.infos().size() == 3);
     ClassDesc echo = ClassDesc.of("finishedcheck.Echo");
     MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
@@ -361,8 +375,8 @@ public final class FinishedModuleReplayCheck {
         good.replace("\"method_schema\":1,\"name\":\"b0\"",
             "\"name\":\"b0\",\"method_schema\":1"));
     expectDecodeRefused("duplicate key refuses",
-        good.replace("{\"op\":\"areturn\"}",
-            "{\"op\":\"areturn\",\"op\":\"areturn\"}"));
+        good.replace("{\"op\":\"ireturn\"}",
+            "{\"op\":\"ireturn\",\"op\":\"ireturn\"}"));
     expectDecodeRefused("unknown info kind refuses",
         good.replace("\"kind\":\"thunk\"", "\"kind\":\"caf\""));
     expectDecodeRefused("bad doc hash refuses",
@@ -562,13 +576,16 @@ public final class FinishedModuleReplayCheck {
               op.toUpperCase(Locale.ROOT), "POP", "LDC2_W", "L2I",
               "IRETURN")));
     }
+    // dcmpg/dcmpl consume two doubles and produce one category-1
+    // int, so the drain is a single POP (POP2 over the lone int is
+    // a verify error).
     for (String op : new String[] {"dcmpg", "dcmpl"}) {
       List<CodeElement> elements = replayElements(pushDouble + pushDouble
-          + "{\"op\":\"" + op + "\"},{\"op\":\"pop2\"}," + retInt);
+          + "{\"op\":\"" + op + "\"},{\"op\":\"pop\"}," + retInt);
       check("replay " + op + " calls " + op,
           instructionNames(elements).equals(List.of("LDC2_W",
               "INVOKESTATIC", "LDC2_W", "INVOKESTATIC",
-              op.toUpperCase(Locale.ROOT), "POP2", "LDC2_W", "L2I",
+              op.toUpperCase(Locale.ROOT), "POP", "LDC2_W", "L2I",
               "IRETURN")));
     }
     String[][] branchOps = {{"ifeq", "ifeq"}, {"iflt", "iflt"}};

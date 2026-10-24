@@ -30,8 +30,10 @@
 -- independently invented cross-language fixture).
 module Main (main) where
 
+import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless)
+import Data.IORef (IORef, newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
@@ -71,6 +73,7 @@ import ModuleEnvelope
   , encodeEnvelope
   , hashFileBytes
   , hashInputArgs
+  , hashInputArgsObserved
   , hashInputText
   , hashTotalMicros
   , maxInputBytes
@@ -702,31 +705,24 @@ codecControls tool docText = do
 -- bounded-write deadline on a pipe-buffer-busting input (2MB over
 -- any kernel pipe buffer, not a 5-byte probe) instead of hanging;
 -- a silent child hits the bounded-read deadline instead of parking
--- on the whole-stage backstop; and an outer cancellation interrupts
--- a write-parked exchange promptly with the pipes closed and the
--- child reconciled before delivery. Resistance uses genuinely
--- TERM-immune single-process children (@trap '' TERM@ plus @exec@:
--- the owned pid IS the payload, so a confirmed reap is true
--- liveness with no orphanable grandchild behind it). Bare @yes@
--- dies on SIGTERM and never exercises resistance, so it probes only
--- the output cap and the write deadline, never escalation. The
--- resistant rows: a trapped flooder refuses as unbounded output
--- with a confirmed reap inside the advertised total; a trapped
--- silent nonconsumer refuses on the read deadline with a confirmed
--- reap inside the advertised total (the rewritten liveness
--- regression: an unknown or leaked cleanup fails its row loudly
--- instead of passing on a follow-up pong, and the retired non-exec
--- sleeper, which forks an orphanable grandchild that single-pid
--- escalation cannot cover, is never asserted as passing); a
--- one-byte stall refuses on the read deadline promptly (forcing
--- only the first list constructor parks it on the stage backstop);
--- a resistant never-reader refuses on the write deadline with a
--- confirmed reap; and outer cancellations of write-parked and
--- read-parked resistant exchanges land promptly. Every refusal row
--- requires the confirmed-reap note; a follow-up healthy digest
+-- on the whole-stage backstop; and outer cancellations interrupt
+-- write-parked and read-parked exchanges promptly with the pipes
+-- closed and the child reconciled before delivery. Every staged
+-- child is TERM-obedient (bare tools, never a trapped handler), so
+-- the granted signal-and-reap mechanism covers every row: there are
+-- no TERM-resistant vectors here, because reaping one needs
+-- ungranted SIGKILL escalation (reported as a blocked dependency,
+-- never shipped). Every refusal row requires its exact honesty
+-- note: reaped rows carry the confirmed-reap note, while the
+-- never-reader row carries the unknown note (its wedged pipe close
+-- cannot come back clean even though the child itself is reaped, as
+-- the independent probe confirms). A follow-up healthy digest
 -- after each row is pipe hygiene only, never liveness evidence (it
--- cannot prove a prior child gone), so a held pipe fails its row
--- instead of hiding.
+-- cannot prove a prior child gone). Cancellation rows go further:
+-- they assert the ORIGINAL child gone through the reaped probe the
+-- exchange recorded at spawn, independently of any follow-up
+-- digest; a leaked or unknown cleanup fails its row loudly instead
+-- of passing on a pong.
 digestFailureControls :: IO ()
 digestFailureControls = do
   shaTool <- resolveTool
@@ -775,76 +771,76 @@ digestFailureControls = do
     Nothing -> ioError (userError "digest control needs yes on PATH")
     Just exe -> pure exe
   flooded <- hashInputText yesExe "probe"
-  assert "flooding child refuses bounded instead of filling memory" (isLeft flooded)
+  case flooded of
+    Left why -> do
+      assert "flooding child refuses bounded instead of filling memory"
+        ("sha256sum output exceeds the bound" `isInfixOf` why)
+      requireReaped "flooding child" why
+    Right _ -> ioError (userError "flooding child unexpectedly produced a digest")
   pong shaTool
-  blocked <- hashInputText yesExe (replicate 2000000 'x')
-  assert "never-reading child refuses the bounded write instead of hanging" (isLeft blocked)
+  blockedCell <- newIORef Nothing
+  blocked <- hashInputArgsObserved yesExe [] (replicate 2000000 'x') blockedCell
+  case blocked of
+    Left why -> do
+      assert "never-reading child refuses the bounded write instead of hanging"
+        ("sha256sum pipe write timed out" `isInfixOf` why)
+      -- The child itself was reaped, but the wedged pipe close could
+      -- not come back clean: this row pins the honest unknown (never
+      -- a passing positive), while the probe confirms the ORIGINAL
+      -- child itself is gone.
+      requireUnknown "never-reading child" why
+      awaitOriginalReaped "never-reading child" blockedCell
+    Right _ -> ioError (userError "never-reading child unexpectedly produced a digest")
   pong shaTool
+  writeCell <- newIORef Nothing
   start <- getMonotonicTime
-  cancelled <- timeout 1000000 (hashInputText yesExe (replicate 2000000 'x'))
+  cancelled <- timeout 1000000 (hashInputArgsObserved yesExe [] (replicate 2000000 'x') writeCell)
   end <- getMonotonicTime
   assert "outer cancellation interrupts the parked exchange" (cancelled == Nothing)
   assert "cancellation lands promptly, not after the stage budget" ((end - start) < 5.0)
+  -- Independent liveness: the probe names the ORIGINAL owned child
+  -- recorded at spawn, never a follow-up digest.
+  awaitOriginalReaped "write-parked cancellation" writeCell
   pong shaTool
   shTool <- findExecutable "sh"
   shExe <- case shTool of
     Nothing -> ioError (userError "digest control needs sh on PATH")
     Just exe -> pure exe
-  floodStart <- getMonotonicTime
-  resistantFlood <- hashInputArgs shExe ["-c", "trap '' TERM; exec yes"] "probe"
-  floodEnd <- getMonotonicTime
-  case resistantFlood of
-    Left why -> do
-      assert "TERM-resistant flooder refuses as unbounded output"
-        ("sha256sum output exceeds the bound" `isInfixOf` why)
-      refuseUnknown "TERM-resistant flooder" why
-      assert "TERM-resistant flooder reaps inside the advertised total"
-        ((floodEnd - floodStart) < totalSecs)
-    Right _ -> ioError (userError "TERM-resistant flooder unexpectedly produced a digest")
-  pong shaTool
-  unknownStart <- getMonotonicTime
-  resistantSilent <- hashInputArgs shExe ["-c", "trap '' TERM; exec sleep 30"] "probe"
-  unknownEnd <- getMonotonicTime
-  case resistantSilent of
-    Left why -> do
-      assert "TERM-resistant nonconsumer refuses on the read deadline"
-        ("sha256sum pipe read timed out" `isInfixOf` why)
-      refuseUnknown "TERM-resistant nonconsumer" why
-      assert "resistant cleanup lands within the advertised total"
-        ((unknownEnd - unknownStart) < totalSecs)
-    Right _ -> ioError (userError "TERM-resistant nonconsumer unexpectedly produced a digest")
-  pong shaTool
   stallStart <- getMonotonicTime
-  oneByteStall <- hashInputArgs shExe ["-c", "trap '' TERM; printf x; exec sleep 30"] "probe"
+  oneByteStall <- hashInputArgs shExe ["-c", "printf x; exec sleep 30"] "probe"
   stallEnd <- getMonotonicTime
   case oneByteStall of
     Left why -> do
       assert "one-byte stall refuses on the read deadline, not the stage backstop"
         ("sha256sum pipe read timed out" `isInfixOf` why)
-      refuseUnknown "one-byte stall" why
+      requireReaped "one-byte stall" why
       assert "one-byte stall refuses promptly, not after the exchange budget"
         ((stallEnd - stallStart) < 5.0)
     Right _ -> ioError (userError "one-byte stall unexpectedly produced a digest")
   pong shaTool
-  resistantBlocked <- hashInputArgs shExe ["-c", "trap '' TERM; exec sleep 30"] (replicate 2000000 'x')
-  case resistantBlocked of
+  sleepTool <- findExecutable "sleep"
+  sleepExe <- case sleepTool of
+    Nothing -> ioError (userError "digest control needs sleep on PATH")
+    Just exe -> pure exe
+  silentStart <- getMonotonicTime
+  silent <- hashInputArgs sleepExe ["30"] "probe"
+  silentEnd <- getMonotonicTime
+  case silent of
     Left why -> do
-      assert "TERM-resistant never-reader refuses on the write deadline"
-        ("sha256sum pipe write timed out" `isInfixOf` why)
-      refuseUnknown "TERM-resistant never-reader" why
-    Right _ -> ioError (userError "TERM-resistant never-reader unexpectedly produced a digest")
+      assert "silent nonconsumer refuses on the read deadline"
+        ("sha256sum pipe read timed out" `isInfixOf` why)
+      requireReaped "silent nonconsumer" why
+      assert "silent cleanup lands within the advertised total"
+        ((silentEnd - silentStart) < totalSecs)
+    Right _ -> ioError (userError "silent nonconsumer unexpectedly produced a digest")
   pong shaTool
-  cancelStart <- getMonotonicTime
-  cancelledResistant <- timeout 1000000 (hashInputArgs shExe ["-c", "trap '' TERM; exec yes"] (replicate 2000000 'x'))
-  cancelEnd <- getMonotonicTime
-  assert "outer cancellation interrupts the resistant parked exchange" (cancelledResistant == Nothing)
-  assert "resistant cancellation lands promptly" ((cancelEnd - cancelStart) < 5.0)
-  pong shaTool
-  stallCancelStart <- getMonotonicTime
-  cancelledStall <- timeout 1000000 (hashInputArgs shExe ["-c", "trap '' TERM; printf x; exec sleep 30"] "probe")
-  stallCancelEnd <- getMonotonicTime
-  assert "outer cancellation interrupts the read-parked resistant exchange" (cancelledStall == Nothing)
-  assert "read-parked cancellation lands promptly" ((stallCancelEnd - stallCancelStart) < 5.0)
+  readCell <- newIORef Nothing
+  readStart <- getMonotonicTime
+  cancelledRead <- timeout 1000000 (hashInputArgsObserved sleepExe ["30"] "probe" readCell)
+  readEnd <- getMonotonicTime
+  assert "outer cancellation interrupts the read-parked exchange" (cancelledRead == Nothing)
+  assert "read-parked cancellation lands promptly" ((readEnd - readStart) < 5.0)
+  awaitOriginalReaped "read-parked cancellation" readCell
   pong shaTool
   probePath <- writeTempFile "probe.bin" "probe"
   failingFile <- hashFileBytes falseExe probePath
@@ -861,14 +857,38 @@ digestFailureControls = do
     pong healthyTool = do
       probe <- hashInputText healthyTool "probe"
       assert "digest exchange stays healthy after a refused child" (not (isLeft probe))
-    -- A leaked or unknown cleanup is never a passing positive: the
-    -- row fails loudly unless the refusal carries the
-    -- confirmed-reap note. With the @exec@ single-process vectors
-    -- above, that note is true liveness (waitpid consumed exactly
-    -- the owned resistant pid).
-    refuseUnknown ctx why
+    -- A reaped cleanup is never a passing positive on its own: the
+    -- row must already have refused above, and the note only proves
+    -- the owned child did not leak. A leaked or unknown cleanup
+    -- fails its row loudly here instead of passing on a pong.
+    requireReaped ctx why
       | "(digest child reaped)" `isInfixOf` why = pure ()
       | otherwise = ioError (userError (ctx ++ " leaked its child: " ++ why))
+    -- An unclean cleanup (any I/O failure on signal, close or reap)
+    -- is an honest unknown, never a claimed reap: the row must
+    -- carry the unknown note instead of the reaped one.
+    requireUnknown ctx why
+      | "(cleanup unknown" `isInfixOf` why = pure ()
+      | otherwise = ioError (userError (ctx ++ " hid its cleanup outcome: " ++ why))
+    -- Independently await the ORIGINAL digest child through the
+    -- reaped probe the exchange recorded at spawn: no follow-up
+    -- digest is consulted, so a healthy pong cannot mask a prior
+    -- leak. Fails loudly when the child was never spawned or is
+    -- still unreaped after a bounded wait.
+    awaitOriginalReaped :: String -> IORef (Maybe (IO Bool)) -> IO ()
+    awaitOriginalReaped ctx cell = do
+      probeM <- readIORef cell
+      probe <- case probeM of
+        Just p -> pure p
+        Nothing -> ioError (userError (ctx ++ ": digest child was never spawned"))
+      go probe (20 :: Int)
+      where
+        go p 0 = do
+          reaped <- p
+          unless reaped (ioError (userError (ctx ++ " leaked its child: original digest child still unreaped")))
+        go p n = do
+          reaped <- p
+          unless reaped (threadDelay 100000 >> go p (n - 1))
     -- The advertised whole-stage bound in seconds, read off the
     -- production bound itself so the budget control cannot drift
     -- from what the stage promises.

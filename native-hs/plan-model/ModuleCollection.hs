@@ -735,7 +735,7 @@ resolveWrapperTargets geo provided ident plan =
               (Left (ctx ++ ": recorded method ref is not pinned to the placed (owner, b<label>) pair"))
             pure (tb, SiblingTarget label)
           Nothing -> Left (ctx ++ ": sibling target without a placed method")
-      | targetIdent tb `elem` map LM.importId (cgImports geo) =
+      | targetIdent tb `elem` cgImports geo =
           pure (tb, ImportTarget (targetIdent tb))
       | otherwise = Left (ctx ++ ": wrapper target resolves to neither the sibling placements nor the declared imports")
 
@@ -839,12 +839,12 @@ simStep table ctx st op = case op of
     _ <- requireSlot n TyInt "int load of non-int slot"
     pure st { cStack = CInt : cStack st }
   OLStore n -> do
-    _ <- requireSlot n TyLong "word store of non-long slot"
+    _ <- declareSlot n TyLong "word store of non-long slot"
     case cStack st of
       (CLong : rest) -> pure st { cInit = sort (n : cInit st), cStack = rest }
       _ -> Left ("word store without a saved word on the stack at " ++ ctx)
   OIStore n -> do
-    _ <- requireSlot n TyInt "int store of non-int slot"
+    _ <- declareSlot n TyInt "int store of non-int slot"
     case cStack st of
       (CInt : rest) -> pure st { cInit = sort (n : cInit st), cStack = rest }
       _ -> Left ("int store without a saved int on the stack at " ++ ctx)
@@ -859,6 +859,12 @@ simStep table ctx st op = case op of
   OGetField -> case cStack st of
     (CRef : rest) -> pure st { cStack = CRef : rest }
     _ -> Left ("getfield needs a receiver on the stack at " ++ ctx)
+  -- JVM @laload@ (and the frozen-plan @laload@ it replays) consumes
+  -- the index plus the array reference ONLY: a word below them is
+  -- @lastore@ shape, never a load. The pattern stays
+  -- @(CInt : CRef : rest)@ so the genuine bank-read prefix (which
+  -- leaves exactly index-on-array) admits and any piled-word shape
+  -- refuses.
   OLALoad -> case cStack st of
     (CInt : CRef : rest) -> pure st { cStack = CLong : rest }
     _ -> Left ("laload needs index and receiver on the stack at " ++ ctx)
@@ -918,6 +924,17 @@ simStep table ctx st op = case op of
             if n `elem` cInit st
               then pure found
               else Left ("load of uninitialized local at " ++ ctx)
+        | otherwise -> Left (message ++ " at " ++ ctx)
+      Nothing -> Left (message ++ " at " ++ ctx)
+    -- Stores INITIALIZE fresh declared locals: validate the slot
+    -- declaration and its type plus the incoming stack value, then
+    -- add the destination to the init set. Only LOADS demand prior
+    -- initialization, so the first store to a fresh local (the
+    -- genuine entry's first @long@ store) admits while any load of a
+    -- never-stored local still refuses above.
+    declareSlot n want message = case lookup n table of
+      Just found
+        | found == want -> pure found
         | otherwise -> Left (message ++ " at " ++ ctx)
       Nothing -> Left (message ++ " at " ++ ctx)
     arith = case cStack st of
@@ -1034,12 +1051,30 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
     (Left (ctx ++ ": continuation resume name is empty"))
   unless (calleeIdent /= ident)
     (Left (ctx ++ ": continuation callee is the caller itself"))
-  case [entry | entry@(_, _, calleePlan, calleeInfos) <- placed, calleeIdent == identOf entry, isPurePlan calleePlan calleeInfos] of
-    [_] -> Right ()
+  -- Callee proof, not just callee membership: the resolved callee
+  -- must be exactly one placed pure method AND that method's body
+  -- must pass the frozen validator -- the same gate the pure adapter
+  -- runs before mapping. Supplied embedded plans and
+  -- caller\/callee membership checks cannot prove emitted bodies on
+  -- their own; the production chain is AstDoc-matched content
+  -- (here), frozen-validated bodies (here for the callee, the
+  -- adapter for pure regions), lowering (the join re-adapts every
+  -- placed entry), and byte equality between the re-adaptation and
+  -- the supplied methods. Route classification itself
+  -- ('PlanRoute.classifyWorkerDoc') stays upstream at the
+  -- full-closure driver: importing it here would drag the whole
+  -- lane closure into the pinned exact-closure builds, so this
+  -- seam enforces the in-closure necessary condition every
+  -- route-admitted body already satisfies.
+  calleePlan <- case [candidate | (i, _, candidate, candidateInfos) <- placed, calleeIdent == i, isPurePlan candidate candidateInfos] of
+    [found] -> Right found
     _ -> Left (ctx ++ ": continuation callee is not exactly one placed pure method: " ++ LM.prettyIdentity calleeIdent)
+  case validatePlan calleePlan of
+    Right () -> Right ()
+    Left why -> Left (ctx ++ ": continuation callee body is not a validated pure body: " ++ why)
   (entryOps, resumeOps) <- splitRegions ctx resumeName (pCode plan)
   table <- checkSlotTable (pSlots plan)
-  spec <- matchRegions ctx table resumeName entryOps resumeOps
+  spec <- matchRegions ctx table resumeName calleeIdent pushWs calleeLabel entryOps resumeOps
   matchDocCase doc ident calleeIdent
   strings <- resolvePrintStrings geo doc
   unless (length (pCode plan) + 7 <= limitMaxInstructions)
@@ -1053,7 +1088,6 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
     , csStrings = strings
     }
   where
-    identOf (entryIdent, _, _, _) = entryIdent
     isPurePlan calleePlan calleeInfos =
       not (any isTailOp (pCode calleePlan))
       && not (any isFrameOp (pCode calleePlan))
@@ -1069,7 +1103,12 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
             (Left (c ++ ": recorded method ref is not pinned to the placed (owner, b<label>) pair"))
           pure (targetIdent tb, calleeLabel)
         Nothing -> Left (c ++ ": continuation callee is not a placed method")
-    matchRegions c slotTable resumeName entryPart resumePart = do
+    -- The entry/callee context below is threaded EXPLICITLY: a
+    -- @where@ helper cannot see variables bound in the outer @do@
+    -- block, so the callee identity, the saved-word count and the
+    -- resolved callee label arrive as parameters, never as out-of-
+    -- scope references.
+    matchRegions c slotTable resumeName calleeIdent pushWs calleeLabel entryPart resumePart = do
       (entryLead, entryDecl, afterLead) <- case entryPart of
         (OLabel name decl : rest) -> Right (name, decl, rest)
         _ -> Left (c ++ ": continuation entry does not start with a label")
@@ -1092,7 +1131,7 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
       postEnd <- simStraight slotTable c (ContSt (cInit preEnd) []) (pushRegion ++ setup ++ [OALoad 1, OALoad 0, OGetCalleeInfo transferTb, OPutNext, OLdcInt contStatus])
       unless (cStack postEnd == [CInt])
         (Left (c ++ ": entry does not end with an int status return"))
-      (resumeDecl, popRegion, suffix, resStatus) <- parseResumeBody c resumeName _w resumeOps
+      (resumeDecl, popRegion, suffix, resStatus) <- parseResumeBody c resumeName _w resumePart
       unless (resumeDecl == [0, 1])
         (Left (c ++ ": continuation resume declares exactly the receiver and fiber"))
       resumeEnd <- simStraight slotTable c (ContSt [0, 1] []) ([OALoad 1, OPopInfo] ++ popRegion ++ suffix ++ [OLdcInt resStatus])
@@ -1576,7 +1615,19 @@ validateRoutedBinding doc geo placed providedIds importIds r binding = do
         (Left (ctx ++ ": identity disagrees with the embedded plan worker"))
       unless (pDocHash plan == mrDocHash r && pSrcHash plan == mrSrcHash r)
         (Left (ctx ++ ": embedded plan hashes differ from the request"))
-      checkRoutedBody doc geo placed providedIds importIds ident label plan
+      -- The routed label comes from the actual placement context, not
+      -- from thin air: the binding must be exactly one placed entry,
+      -- and the request-recorded label must agree with that
+      -- placement, so a hand-built label can never route a foreign
+      -- body into the join.
+      placedLabel <- case [l | (i, l, _, _) <- placed, i == ident] of
+        [found] -> Right found
+        _ -> Left (ctx ++ ": routed binding without exactly one placed method")
+      case mbLabel binding of
+        Just recorded -> unless (recorded == placedLabel)
+          (Left (ctx ++ ": routed binding label disagrees with the placed method"))
+        Nothing -> Left (ctx ++ ": routed binding without a module-global label")
+      checkRoutedBody doc geo placed providedIds importIds ident placedLabel plan
   case mbInfo binding of
     Nothing -> pure ()
     Just info -> do

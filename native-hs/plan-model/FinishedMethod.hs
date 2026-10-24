@@ -65,7 +65,7 @@ module FinishedMethod
   , validateFinishedMethod
   ) where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.List (isPrefixOf, nub)
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
@@ -754,33 +754,31 @@ checkPapOperand ctx owner moduleMethods = go
     go (_ : rest) = go rest
     papTriple = ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
 
--- | Stack-effect discipline for the closed frame carriers. Fires only
+-- | Role-local discipline for the closed frame carriers. Fires only
 -- when a method carries one of the five new carriers, so pure bodies,
 -- tail wrappers and the slice-1 @pushInfo@ precedent validate exactly
--- as before. When the carriers are present the method must show the
--- whole closed shape: exactly one @reserve@ positioned before the
--- first fiber push (reserve-before-mutation), at least one
--- @reserveFailed@ each returned untouched (immediately followed by
--- @ireturn@), balanced word traffic (one @popW@ per @pushW@), every
--- return-Info pop discarded (@popR@ immediately followed by @pop@,
--- the PopInfo shape) and balanced Info traffic (one @popR@ per
--- @pushInfo@, the saved layout excluding the return Info).
+-- as before: the legacy pushInfo-only trigger boundary stays
+-- preserved. Entry and resume validate by ROLE, never by same-method
+-- aggregate counts: the genuine entry reserves and pushes with no
+-- pops, while the genuine resume pops with no reserve, so no
+-- same-method push\/pop balance can hold for either dispatched
+-- method.
+--
+-- An entry-role method (carries @reserve@) must show exactly one
+-- @reserve@ positioned before the first fiber push
+-- (reserve-before-mutation), with every @reserveFailed@ returned
+-- untouched (immediately followed by @ireturn@). A resume-role method
+-- (carries a return-Info or word pop) must show the PopInfo shape:
+-- every @popR@ discarded with @pop@. Saved-layout, Info and
+-- callsite-geometry agreement across the pair is the collection
+-- join's job against the native-resolved pair, never a method-local
+-- count.
 checkFrameDiscipline :: String -> [FinishedOp] -> Either String ()
 checkFrameDiscipline ctx code
   | not (any isFrameInvoke code) = Right ()
   | otherwise = do
-      unless (length reserveAt == 1)
-        (Left ("frame reserve is not exactly one reserve before mutation at " ++ ctx))
-      unless (null pushAt || head reserveAt < minimum pushAt)
-        (Left ("frame reserve does not precede the first push at " ++ ctx))
-      unless (not (null failedAt))
-        (Left ("frame reserve without a reserve_failed return at " ++ ctx))
-      mapM_ checkFailed failedAt
-      unless (pushWCount == popWCount)
-        (Left ("frame word pushes and pops are not balanced at " ++ ctx))
-      mapM_ checkPop popRAt
-      unless (pushInfoCount == popRCount)
-        (Left ("frame info pushes and pops are not balanced at " ++ ctx))
+      when hasReserve checkEntryRole
+      when hasPops checkResumeRole
   where
     indexed = zip ([0 :: Int ..]) code
     at triple = [i | (i, FInvokeVirtual o n d) <- indexed, (o, n, d) == triple]
@@ -792,16 +790,22 @@ checkFrameDiscipline ctx code
     popWTriple = ("ghcjvm.rts.Fiber", "popW", "()J")
     reserveAt = at reserveTriple
     failedAt = at failedTriple
-    pushWTripleAt = at pushWTriple
-    pushInfoAt = at pushInfoTriple
-    pushAt = pushWTripleAt ++ pushInfoAt
+    pushAt = at pushWTriple ++ at pushInfoTriple
     popRAt = at popRTriple
-    pushWCount = length pushWTripleAt
-    popWCount = length (at popWTriple)
-    pushInfoCount = length pushInfoAt
-    popRCount = length popRAt
+    popWAt = at popWTriple
+    hasReserve = not (null reserveAt)
+    hasPops = not (null popRAt) || not (null popWAt)
     isFrameInvoke (FInvokeVirtual o n d) = (o, n, d) `elem` frameVirtuals
     isFrameInvoke _ = False
+    checkEntryRole = do
+      unless (length reserveAt == 1)
+        (Left ("frame reserve is not exactly one reserve before mutation at " ++ ctx))
+      unless (null pushAt || head reserveAt < minimum pushAt)
+        (Left ("frame reserve does not precede the first push at " ++ ctx))
+      unless (not (null failedAt))
+        (Left ("frame reserve without a reserve_failed return at " ++ ctx))
+      mapM_ checkFailed failedAt
+    checkResumeRole = mapM_ checkPop popRAt
     checkFailed i = case drop (i + 1) code of
       (FIReturn : _) -> Right ()
       _ -> Left ("frame reserve_failed is not returned untouched at " ++ ctx)

@@ -76,7 +76,7 @@ module ModuleScaffold
   , assembleCollection
   ) where
 
-import Control.Monad (guard, unless, when)
+import Control.Monad (unless, when)
 import Data.List (nub)
 import qualified LinkMetadata as LM
 import FinishedBodyAdapter (adaptPureBody, adaptPureOp)
@@ -85,7 +85,10 @@ import FinishedMethod
   , FinishedOp
     ( FArrayLoad
     , FGetField
+    , FGoto
+    , FIfEq
     , FInvokeVirtual
+    , FIReturn
     , FLabel
     , FLdcInt
     , FLoadInt
@@ -138,6 +141,7 @@ import ModuleCollection
   , cgMethods
   , cgOwner
   , cgStatics
+  , checkImportWrapper
   , cmBinding
   , cmGeometry
   , cmKind
@@ -489,26 +493,72 @@ assembleCollection doc geo req methods = do
   checkHashAgreement docHash srcHash methods
   placed <- collectEntryMethods doc req
   mapM_ (checkPlacedPlan docHash srcHash (cgOwner geo)) placed
-  fresh <- mapM (adaptPlaced doc geo placed) placed
+  adapted <- mapM (adaptPlaced doc geo placed) placed
   let placements = cgMethods geo
-  unless (length methods == length placements)
-    (Left "collection expects one entry method per placed binding")
-  unless (map fmName methods == ["b" ++ show (cmLabel cm) | cm <- placements])
+      freshMethods = concat adapted
+      expectNames = concatMap (expectedPlacementMethods geo placed) placements
+      expectBindings = concatMap (expectedPlacementBindings geo placed) placements
+  unless (length methods == length expectNames)
+    (Left "collection expects one entry method per placed binding plus one resume method per continuation")
+  unless (map fmName methods == expectNames)
     (Left "collection methods are not the placed entry labels in module-global order")
   mapM_ (checkCollectionOwner (cgOwner geo)) methods
-  unless (map fmBinding methods == map cmBinding placements)
+  unless (map fmBinding methods == expectBindings)
     (Left "collection bindings disagree with the placed methods")
   checkDuplicateDecls methods
   checkCollectionTables geo
   checkCollectionEntry geo
   (cafBinding, cafStatics, cafInfo) <- joinCollectionCaf geo methods
-  mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) (zip placements methods)
+  grouped <- groupPlacementMethods geo placed placements methods
+  mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) grouped
   let provided = map cmBinding placements
-      labelMap = zip provided (map cmLabel placements)
+      labelMap = [(cmBinding cm, label) | cm <- placements, label <- placementLabels geo placed cm]
   mapM_ (validateFinishedMethod provided labelMap methods) methods
-  unless (fresh == methods)
+  unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods cafBinding cafStatics cafInfo)
+
+-- | Module-global labels dispatched by one placement: the entry label
+-- plus, for frame continuations, the allocated resume label. Derived
+-- from the native-resolved placement and the actual bound entry
+-- plans, never from adapted output, so the count, name and binding
+-- gates above stay independent of the emission they prove.
+placementLabels :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> CollectionMethod -> [Integer]
+placementLabels geo placed cm =
+  cmLabel cm : [resumeIndexFor geo (cmLabel cm) | isContinuationEntry]
+  where
+    isContinuationEntry = any isFrameEntry [plan | (i, _, plan, _) <- placed, i == cmBinding cm]
+    isFrameEntry plan = any isFrameOp (pCode plan)
+
+-- | Expected dispatchable method names for one placement in emission
+-- order: the entry method plus the resume method for continuations.
+expectedPlacementMethods :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> CollectionMethod -> [String]
+expectedPlacementMethods geo placed cm =
+  ["b" ++ show label | label <- placementLabels geo placed cm]
+
+-- | Expected owning binding per dispatched method: entry and resume
+-- methods share the placed entry binding (the label map carries both
+-- labels for that binding, and each dispatched method still declares
+-- exactly one Info).
+expectedPlacementBindings :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> CollectionMethod -> [LM.Identity]
+expectedPlacementBindings geo placed cm =
+  [cmBinding cm | _ <- placementLabels geo placed cm]
+
+-- | Split the supplied methods into one group per placement in
+-- module-global order: one entry method, plus the resume method where
+-- the placement is a frame continuation. A group of any other shape
+-- refuses here, before any per-method gate runs.
+groupPlacementMethods :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [CollectionMethod] -> [FinishedMethod] -> Either String [(CollectionMethod, [FinishedMethod])]
+groupPlacementMethods _ _ [] [] = Right []
+groupPlacementMethods geo placed (cm : cms) ms = do
+  let want = length (placementLabels geo placed cm)
+      (mine, rest) = splitAt want ms
+  unless (length mine == want)
+    (Left ("collection methods do not split into one entry method per placed binding plus one resume method per continuation: " ++ LM.prettyIdentity (cmBinding cm)))
+  more <- groupPlacementMethods geo placed cms rest
+  Right ((cm, mine) : more)
+groupPlacementMethods _ _ _ _ =
+  Left "collection methods do not split into one entry method per placed binding plus one resume method per continuation"
 
 -- | Every joined method lives under the collection owner.
 checkCollectionOwner :: String -> FinishedMethod -> Either String ()
@@ -565,14 +615,14 @@ isFrameOp _ = False
 -- protocol is introduced, and no JVM escape is invented: the template
 -- reuses only the admitted table-window, bank-store and dispatch
 -- shapes the validators already accept.
-adaptPlaced :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String FinishedMethod
+adaptPlaced :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
 adaptPlaced doc geo placed (ident, label, plan, infos) =
   case (any isTailOp (pCode plan), any isFrameOp (pCode plan)) of
     (_, True) -> continueOrRefuse doc geo placed (ident, label, plan, infos)
     (True, False) -> do
       targets <- resolveWrapperTargets geo (cgMethods geo) ident plan
-      adaptTailWrapper geo targets ident label infos plan
-    (False, False) -> adaptPureBody ident label infos plan
+      (: []) <$> adaptTailWrapper geo targets ident label infos plan
+    (False, False) -> (: []) <$> adaptPureBody ident label infos plan
 
 -- | Resolve every tail-transfer target of one wrapper plan against
 -- the actual collection. Sibling targets resolve by full identity
@@ -643,14 +693,14 @@ adaptTailWrapper geo targets ident label infos plan = do
     -- context: same budgets, slots, stack, definite-init, branches,
     -- bank templates and terminal ordering, never weaker checks.
     _ : _ -> checkImportWrapper sibPool importPool (cgOwner geo) ident label plan
-  where
-    sibPool = [cmBinding cm | cm <- cgMethods geo]
-    importPool = cgImports geo
   code <- concat <$> mapM (adaptTailOp geo targets ident) (pCode plan)
   unless (not (null code))
     (Left ("collection wrapper method without code: " ++ LM.prettyIdentity ident))
   Right (FinishedMethod ident (cgOwner geo) (mName (pMethod plan)) planDescriptor
     (pDocHash plan) (pSrcHash plan) (emittedMaxLocals code) infos code)
+  where
+    sibPool = [cmBinding cm | cm <- cgMethods geo]
+    importPool = cgImports geo
 
 -- | Boundary agreement for one tail-wrapper plan, mirroring the pure
 -- adapter's boundary (which stays untouched): the full placed
@@ -733,7 +783,7 @@ emittedMaxLocals code = maximum (2 : concatMap opSlots code)
 -- named. The guard carries the same strength as the frozen plan
 -- validator, so the join and the emission cannot admit different
 -- shapes.
-continueOrRefuse :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String FinishedMethod
+continueOrRefuse :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
 continueOrRefuse doc geo placed entry =
   case matchContinuation doc geo placed entry of
     Right spec -> lowerContinue geo entry spec
@@ -745,12 +795,17 @@ continueOrRefuse doc geo placed entry =
 -- reserve diamond, saved-word pushes, resume-info push, callee
 -- transfer and resume pops lower to the exact-triple
 -- 'FInvokeVirtual' carriers the finished-method allowlist and the
--- Java replay both admit. The emitted method carries the pair the
--- seam demands: the placed FUNCTION info plus the allocated
+-- Java replay both admit. Entry and resume lower to DISTINCT
+-- dispatchable methods with distinct module-global labels and one
+-- Info each: the entry method carries the placed FUNCTION info under
+-- the entry label, and the resume method carries the allocated
 -- RETURN_POINT resume info (index 'resumeIndexFor', one incoming
--- result word, saved counts from the entry's own pushes).
-lowerContinue :: CollectionGeometry -> (LM.Identity, Integer, Plan, [MethodInfo]) -> ContinueSpec -> Either String FinishedMethod
-lowerContinue geo (ident, _label, plan, infos) spec = do
+-- result word, saved counts from the entry's own pushes) under its
+-- own allocated label. The writer dispatches the first Info of each
+-- emitted method, so concatenating both regions into one two-Info
+-- method would dispatch only the entry and strand the resume.
+lowerContinue :: CollectionGeometry -> (LM.Identity, Integer, Plan, [MethodInfo]) -> ContinueSpec -> Either String [FinishedMethod]
+lowerContinue geo (ident, label, plan, infos) spec = do
   entryInfo <- case infos of
     [info] -> Right info
     _ -> Left ("collection continuation without exactly one placed info: " ++ LM.prettyIdentity ident)
@@ -758,16 +813,21 @@ lowerContinue geo (ident, _label, plan, infos) spec = do
       resumeIdx = csResumeIndex spec
   unless (0 <= resumeIdx && resumeIdx <= 2147483647)
     (Left (ctx ++ ": allocated resume index out of int range"))
+  unless (resumeIdx /= label)
+    (Left (ctx ++ ": allocated resume label collides with the entry label"))
   unless (0 <= csCalleeLabel spec && csCalleeLabel spec <= 2147483647)
     (Left (ctx ++ ": resolved callee label out of int range"))
   unless (not (null (csResumeName spec)))
     (Left (ctx ++ ": allocated resume without a symbolic name"))
   entryCode <- emitEntryRegion (cgOwner geo) spec (csEntryOps spec)
   resumeCode <- emitResumeRegion (cgOwner geo) spec (csResumeOps spec)
-  let code = entryCode ++ resumeCode
-  Right (FinishedMethod ident (cgOwner geo) (mName (pMethod plan)) planDescriptor
-    (pDocHash plan) (pSrcHash plan) (emittedMaxLocals code)
-    [entryInfo, resumeMethodInfo entryInfo spec] code)
+  Right [ FinishedMethod ident (cgOwner geo) (mName (pMethod plan)) planDescriptor
+            (pDocHash plan) (pSrcHash plan) (emittedMaxLocals entryCode)
+            [entryInfo] entryCode
+        , FinishedMethod ident (cgOwner geo) ("b" ++ show resumeIdx) planDescriptor
+            (pDocHash plan) (pSrcHash plan) (emittedMaxLocals resumeCode)
+            [resumeMethodInfo entryInfo spec] resumeCode
+        ]
 
 -- | Emit the entry region: the entry label, the replayed pure prefix,
 -- the reserve request before any mutation, the failure diamond
@@ -789,8 +849,8 @@ emitEntryRegion owner spec entryOps = do
     [tb] -> Right tb
     _ -> Left (ctx ++ ": entry region without exactly one callee")
   (setup, _transferTb, contStatus) <- parseEntryTail ctx (targetIdent calleeTb) afterPush
-  prefixCode <- concat <$> mapM adaptPureOp prefix
-  setupCode <- concat <$> mapM adaptPureOp setup
+  prefixCode <- mapM adaptPureOp prefix
+  setupCode <- mapM adaptPureOp setup
   pushCode <- emitPushes ctx owner (csResumeIndex spec) pushRegion
   let quadCode =
         [ FLoadRef 1
@@ -895,7 +955,7 @@ emitResumeRegion owner spec resumeOps = do
   let ctx = "continuation resume"
   (_decl, popRegion, suffixOps, resStatus) <-
     parseResumeBody ctx (csResumeName spec) (csSavedW spec) resumeOps
-  suffixCode <- concat <$> mapM adaptPureOp suffixOps
+  suffixCode <- mapM adaptPureOp suffixOps
   popsCode <- emitPops ctx popRegion
   Right ([FLabel (csResumeName spec), FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;", FPop]
     ++ popsCode ++ suffixCode ++ [FLdcInt (fromInteger resStatus), FIReturn])
@@ -972,20 +1032,22 @@ joinCollectionCaf geo methods = do
 -- capture replay the seam pins. A frame resume refuses with its
 -- owning seam named; a THUNK off the static cell, or a non-THUNK on
 -- it, refuses at the cell join.
-checkPlacedMethod :: [LM.Identity] -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (CollectionMethod, FinishedMethod) -> Either String ()
-checkPlacedMethod statics doc geo placed (cm, m) = do
+checkPlacedMethod :: [LM.Identity] -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (CollectionMethod, [FinishedMethod]) -> Either String ()
+checkPlacedMethod statics doc geo placed (cm, ms) = do
   entry <- case [e | e@(i, _, _, _) <- placed, i == cmBinding cm] of
     [e] -> Right e
     _ -> Left ("collection placement without exactly one placed entry: " ++ LM.prettyIdentity (cmBinding cm))
-  checkCollectionMethod cm (cmBinding cm `elem` statics) doc geo placed entry m
+  case ms of
+    [m] -> checkSinglePlacedMethod cm (cmBinding cm `elem` statics) m
+    [entryM, resumeM] -> checkContinuationPair cm (cmBinding cm `elem` statics) doc geo placed entry entryM resumeM
+    _ -> Left ("collection placement without one entry method or one entry/resume pair: " ++ LM.prettyIdentity (cmBinding cm))
 
--- | Per-method collection agreement against one placement. Pure and
--- tail-transfer methods declare exactly one info with placement
--- geometry. A continuation entry declares the pair the matched
--- continuation emits: the placed FUNCTION info plus the allocated
--- RETURN_POINT resume info, whose geometry the shared guard pins.
-checkCollectionMethod :: CollectionMethod -> Bool -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> FinishedMethod -> Either String ()
-checkCollectionMethod cm isCaf doc geo placed entry m = do
+-- | Per-method collection agreement for a single dispatched entry
+-- method. Pure and tail-transfer methods declare exactly one info
+-- with placement geometry; a lone resume info refuses here (it
+-- dispatches as its own method, joined through the pair below).
+checkSinglePlacedMethod :: CollectionMethod -> Bool -> FinishedMethod -> Either String ()
+checkSinglePlacedMethod cm isCaf m = do
   let ctx = "collection." ++ fmName m
       methodGeo = cmGeometry cm
   unless (fmDescriptor m == planDescriptor)
@@ -993,15 +1055,47 @@ checkCollectionMethod cm isCaf doc geo placed entry m = do
   case fmInfos m of
     [single] -> do
       when (miKind single == ReturnPoint)
-        (Left ("info kind is a frame resume at " ++ ctx ++ ": v1.11 reserve/resume frames join on a later seam"))
+        (Left ("info kind is a frame resume at " ++ ctx ++ ": resume methods dispatch through their continuation pair"))
       checkSingleInfo cm isCaf methodGeo ctx single
-    [first, second] -> do
-      spec <- case matchContinuation doc geo placed entry of
-        Right s -> Right s
-        Left err -> Left ("collection resume pair without a matched continuation at " ++ ctx ++ ": " ++ err)
-      checkSingleInfo cm isCaf methodGeo ctx first
-      checkResumeInfo spec first second ctx
-    _ -> Left ("method does not declare one info or one entry/resume pair at " ++ ctx)
+    _ -> Left ("method does not declare exactly one entry info at " ++ ctx)
+
+-- | Pair agreement for one continuation: the entry method declares
+-- the placed FUNCTION info, and the resume method -- a DISTINCT
+-- dispatchable method under the allocated module-global label --
+-- declares the allocated RETURN_POINT resume info whose geometry the
+-- shared guard pins. The join checks the ACTUAL native-resolved
+-- pair (pair shape, saved layout, Info geometry, callsite geometry):
+-- role-local method checks plus this pair agreement replace the old
+-- same-method aggregate counts, which no genuine dispatched shape
+-- can satisfy.
+checkContinuationPair :: CollectionMethod -> Bool -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> FinishedMethod -> FinishedMethod -> Either String ()
+checkContinuationPair cm isCaf doc geo placed entry entryM resumeM = do
+  let ctx = "collection." ++ fmName entryM ++ "+" ++ fmName resumeM
+      methodGeo = cmGeometry cm
+  spec <- case matchContinuation doc geo placed entry of
+    Right s -> Right s
+    Left err -> Left ("collection resume pair without a matched continuation at " ++ ctx ++ ": " ++ err)
+  unless (csResumeIndex spec == resumeIndexFor geo (cmLabel cm))
+    (Left ("resume index disagrees with the allocated continuation label at " ++ ctx))
+  unless (fmDescriptor entryM == planDescriptor)
+    (Left ("entry method descriptor disagrees at " ++ ctx))
+  unless (fmBinding entryM == cmBinding cm)
+    (Left ("entry method binding disagrees at " ++ ctx))
+  entryInfo <- case fmInfos entryM of
+    [single] -> Right single
+    _ -> Left ("entry method does not declare exactly one info at " ++ ctx)
+  when (miKind entryInfo == ReturnPoint)
+    (Left ("entry info kind is a frame resume at " ++ ctx))
+  checkSingleInfo cm isCaf methodGeo ctx entryInfo
+  unless (fmDescriptor resumeM == planDescriptor)
+    (Left ("resume method descriptor disagrees at " ++ ctx))
+  unless (fmBinding resumeM == cmBinding cm)
+    (Left ("resume method binding disagrees at " ++ ctx))
+  unless (fmName resumeM == "b" ++ show (csResumeIndex spec))
+    (Left ("resume method is not the allocated module-global label at " ++ ctx))
+  case fmInfos resumeM of
+    [resumeInfo] -> checkResumeInfo spec entryInfo resumeInfo ctx
+    _ -> Left ("resume method does not declare exactly one info at " ++ ctx)
 
 -- | Placement agreement for one entry info: the module-global index,
 -- the placement kind, formal arity, incoming and saved counts and
