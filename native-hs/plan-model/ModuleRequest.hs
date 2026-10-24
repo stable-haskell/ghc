@@ -691,15 +691,17 @@ validateModuleRequest r = do
     Just entry -> do
       unless (not (null (peDeclaringModule entry)))
         (Left "request.program_entry.declaring_module is empty")
-      -- The recorded entry is the @:Main.main@ wrapper, whose worker
-      -- module is @:Main@ while its declaring module is @Main@: the
-      -- agreement strips the synthetic @:@ instead of demanding byte
-      -- equality. The worker must be @main@ and must resolve to an
-      -- emitted binding; libraries omit the entry.
+      -- The recorded entry carries its declaring module separately from
+      -- the worker identity (the root wrapper lives in @:Main@ while
+      -- its declaring module is the owning module, e.g. @Main@):
+      -- agreement binds the declared module to the request's owning
+      -- module, never to a colon-stripped worker module. The worker
+      -- must be @main@ and must resolve to an emitted binding;
+      -- libraries omit the entry.
       unless (LM.identName (peWorker entry) == "main")
         (Left "request.program_entry.worker is not main")
-      unless (peDeclaringModule entry == dropWhile (== ':') (LM.identModule (peWorker entry)))
-        (Left "request.program_entry.declaring_module disagrees with the worker module")
+      unless (peDeclaringModule entry == mrModule r)
+        (Left "request.program_entry.declaring_module disagrees with the request module")
       requireMember "request.program_entry.worker" bindingIds (peWorker entry)
   -- Inventory agreement runs both ways for bindings and statics:
   -- every validated inventory entry must resolve to a provided
