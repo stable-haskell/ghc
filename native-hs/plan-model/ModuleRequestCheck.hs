@@ -45,7 +45,7 @@ testHashes = (replicate 64 'a', replicate 64 'b')
 miniPlan :: Plan
 miniPlan =
   Plan testWorker (MethodRef "hs/mymod/Main" "b0") docHash srcHash
-    exactReserved [] [OLabel "b0" [0, 1], OLdcInt 0, OIReturn]
+    exactReserved [] [OLabel "b0" [0, 1], OLdcInt 2, OIReturn]
     (Admission testWorker docHash srcHash planGate)
   where
     testWorker = WorkerIdent "test-unit" "hs/mymod/Main" "main" "v"

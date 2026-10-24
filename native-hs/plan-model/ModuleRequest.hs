@@ -175,28 +175,29 @@ encodeModuleRequest = renderJson . encodeModuleRequestValue
 encodeModuleRequestValue :: ModuleRequest -> PJson
 encodeModuleRequestValue r =
   PObj
-    [ ("bindings", PArr (map encodeBinding (mrBindings r)))
-    , ("block_entries", PArr (map encodeIdentity (mrBlockEntries r)))
-    , ("constructors", PArr (map encodeConstructor (mrConstructors r)))
-    , ("coverage", PStr moduleCoverage)
-    , ("doc_sha256", PStr (mrDocHash r))
-    , ("imports", PArr (map encodeImport (mrImports r)))
-    , ("inventory", PArr (map encodeIdentity (mrInventory r)))
-    , ("literals", PArr (map encodeLiteral (mrLiterals r)))
-    , ("module", PStr (mrModule r))
-    , ("module_schema", PInt moduleSchema)
-    , ("profile", PStr moduleProfile)
-    ]
-    -- Optional entries are omitted when absent, mirroring the manifest
-    -- codec: no nulls on the wire. Key order stays sorted.
-    ++ maybeField "program_entry" (fmap encodeProgramEntry (mrProgramEntry r))
-    ++ [ ("refused_bindings", PArr (map encodeRefused (mrRefusedBindings r)))
-    , ("refused_refs", PArr (map encodeIdentity (mrRefusedRefs r)))
-    , ("source_sha256", PStr (mrSrcHash r))
-    , ("static_defs", PArr (map encodeStaticDef (mrStaticDefs r)))
-    , ("statics", PArr (map encodeStatic (mrStatics r)))
-    , ("unit", PStr (mrUnit r))
-    ]
+    ( [ ("bindings", PArr (map encodeBinding (mrBindings r)))
+      , ("block_entries", PArr (map encodeIdentity (mrBlockEntries r)))
+      , ("constructors", PArr (map encodeConstructor (mrConstructors r)))
+      , ("coverage", PStr moduleCoverage)
+      , ("doc_sha256", PStr (mrDocHash r))
+      , ("imports", PArr (map encodeImport (mrImports r)))
+      , ("inventory", PArr (map encodeIdentity (mrInventory r)))
+      , ("literals", PArr (map encodeLiteral (mrLiterals r)))
+      , ("module", PStr (mrModule r))
+      , ("module_schema", PInt moduleSchema)
+      , ("profile", PStr moduleProfile)
+      ]
+        -- Optional entries are omitted when absent, mirroring the manifest
+        -- codec: no nulls on the wire. Key order stays sorted.
+        ++ maybeField "program_entry" (fmap encodeProgramEntry (mrProgramEntry r))
+        ++ [ ("refused_bindings", PArr (map encodeRefused (mrRefusedBindings r)))
+           , ("refused_refs", PArr (map encodeIdentity (mrRefusedRefs r)))
+           , ("source_sha256", PStr (mrSrcHash r))
+           , ("static_defs", PArr (map encodeStaticDef (mrStaticDefs r)))
+           , ("statics", PArr (map encodeStatic (mrStatics r)))
+           , ("unit", PStr (mrUnit r))
+           ]
+    )
 
 -- | Parse canonical request text strictly.
 parseModuleRequest :: String -> Either String ModuleRequest
@@ -658,15 +659,23 @@ validateModuleRequest r = do
       importIds = map LM.importId (mrImports r)
       providedIds = bindingIds ++ staticIds ++ ctorIds
       literalLabels = map litLabel (mrLiterals r)
-  uniqueKeys "request bindings/statics/constructors"
-    (map LM.identityKey providedIds)
+      plannedBindings = [binding | binding <- mrBindings r, hasBody binding]
+  -- Uniqueness is enforced WITHIN each table; a CAF binding may also be
+  -- indexed as a static row, with cross-table agreement checked by
+  -- references below (never a silent cross-table duplicate refusal).
+  uniqueKeys "request bindings" (map LM.identityKey bindingIds)
+  uniqueKeys "request statics" (map LM.identityKey staticIds)
+  uniqueKeys "request constructors" (map LM.identityKey ctorIds)
   uniqueKeys "request imports" (map LM.identityKey importIds)
   uniqueKeys "request literals" literalLabels
   uniqueKeys "request static definitions" (map (LM.identityKey . LM.staticDefId) (mrStaticDefs r))
+  -- Under "full" coverage no binding may carry the refused kind: refusals
+  -- live only in the (empty) refusal rows, never as silent bindings.
+  mapM_ (forbidRefusedKind "request.bindings[]") (mrBindings r)
   mapM_ (validateImport r) (mrImports r)
   mapM_ (validateStaticDef (mrBindings r) staticIds ctorIds literalLabels) (mrStaticDefs r)
   mapM_ (validateBinding r providedIds importIds) (mrBindings r)
-  uniqueKeys "request methods" (map (mName . pMethod . expectPlan) (mrBindings r))
+  uniqueKeys "request methods" (map (mName . pMethod . expectPlan) plannedBindings)
   uniqueKeys "request labels"
     [show label | binding <- mrBindings r, Just label <- [mbLabel binding]]
   mapM_ (requireMember "request.block_entries" bindingIds) (mrBlockEntries r)
@@ -675,8 +684,21 @@ validateModuleRequest r = do
     Just entry -> do
       unless (not (null (peDeclaringModule entry)))
         (Left "request.program_entry.declaring_module is empty")
+      unless (peDeclaringModule entry == LM.identModule (peWorker entry))
+        (Left "request.program_entry.declaring_module disagrees with the worker module")
       requireMember "request.program_entry.worker" bindingIds (peWorker entry)
+  -- Inventory agreement runs both ways: every validated inventory entry
+  -- must resolve to a provided binding/static/constructor, and every
+  -- provided binding/static/constructor must appear in the inventory, so
+  -- a co-omitted entry cannot pass. An empty inventory with bindings is
+  -- refused; the independent admission-time JSTG inventory check owns the
+  -- authoritative agreement.
+  unless (null (mrBindings r) || not (null (mrInventory r)))
+    (Left "request.inventory is empty while bindings are present")
   mapM_ (requireMember "request.inventory" providedIds) (mrInventory r)
+  mapM_ (requireMember "request.bindings-in-inventory" (mrInventory r)) bindingIds
+  mapM_ (requireMember "request.statics-in-inventory" (mrInventory r)) staticIds
+  mapM_ (requireMember "request.constructors-in-inventory" (mrInventory r)) ctorIds
 
 uniqueKeys :: String -> [String] -> Either String ()
 uniqueKeys ctx keys =
@@ -686,6 +708,20 @@ requireMember :: String -> [LM.Identity] -> LM.Identity -> Either String ()
 requireMember ctx pool ident =
   unless (ident `elem` pool)
     (Left ("unresolved reference at " ++ ctx ++ ": " ++ LM.prettyIdentity ident))
+
+-- | A binding carries an embedded plan exactly for the planned kinds.
+hasBody :: ModuleBinding -> Bool
+hasBody binding = case mbBody binding of
+  Just _ -> True
+  Nothing -> False
+
+-- | Under "full" coverage the refused binding kind is prohibited: the
+-- refusal rows above already enforce empty refusals, so a refused-kind
+-- binding would be a silent gap rather than an accounted refusal.
+forbidRefusedKind :: String -> ModuleBinding -> Either String ()
+forbidRefusedKind ctx binding = case mbKind binding of
+  LM.KindRefused -> Left (ctx ++ ": refused kind prohibited under full coverage")
+  _ -> Right ()
 
 -- | Imports are external: an import must not reference the request
 -- module itself. Representation lists are already pinned non-empty
