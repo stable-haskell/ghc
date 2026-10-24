@@ -7,6 +7,8 @@ The owned installation copy has no recorded Python driver/package/helpers. A
 fresh source must compile with that copy's native CLI/resources and its copied
 JAR must run twice. Global Python installations remain available; this is NOT
 the stronger test_native_no_python_pipeline exclusion claim. No Goal29 closure.
+Prune and boot-validator paths are staged in their own lanes
+(prune-transport, boot-java hello, boot-validator read-only), not here.
 The existing native helper supplies all child supervision and JAR sandboxes.
 The caller must budget the declared prefix snapshot as input, not raw output.
 

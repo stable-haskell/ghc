@@ -1426,5 +1426,40 @@ class MetadataPruneTransportControls(unittest.TestCase):
             _parity(jar(original), jar(after, b"changed"), jar(after))
 
 
+class PruneRouteContract(unittest.TestCase):
+    """Focused --prune route wiring (static; no toolchain, runs anywhere).
+
+    The strong no-Python witness explicitly scopes metadata pruning OUT
+    (its policy record says "outside this test", and a --prune argv is a
+    *refused* launcher variant in its pure controls, not a covered path).
+    This leg pins the --prune route to its own lane instead: the native
+    install surface provides the metadata planner plus digest and the
+    module envelope plus producer seeds (Makefile read-only; no Python
+    asset, ordering, or 'experimental' wording pinned), and this lane's
+    own transport outcome scope disclaims installed prune completion.
+    Execution of the planner/helper legs stays UNRUN here (owed to the
+    admitted heavy window owned by Root); a skip there is NOT acceptance.
+    """
+
+    def test_prune_route_wiring_is_native_and_outside_witness(self) -> None:
+        make = (ROOT / "Makefile").read_text(encoding="utf-8")
+        self.assertIn("install-native-command:", make,
+                      "native install target missing")
+        native_span = make[make.index("install-native-command:"):]
+        for needle in ("metadata-planner", "metadata-planner.sha256",
+                       "module-envelope", "envelope-producer-seeds.txt"):
+            self.assertIn(needle, native_span,
+                          f"native install surface lacks {needle}")
+        witness = (ROOT / "tests/e2e/test_native_no_python_pipeline.py").read_text(
+            encoding="utf-8")
+        self.assertIn('"metadata_pruning"', witness)
+        self.assertIn("outside this test", witness)
+        self.assertIn('"--prune"', witness,
+                      "--prune argv must stay a refused launcher variant in the witness")
+        transport = Path(__file__).read_text(encoding="utf-8")
+        self.assertIn("not installed prune completion", transport,
+                      "transport lane must keep disclaiming installed prune completion")
+
+
 if __name__ == "__main__":
     unittest.main()

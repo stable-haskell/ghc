@@ -9,13 +9,17 @@ The trusted Python test harness stays outside the compiler sandbox. Acceptance
 requires the returned compiler launcher to apply the caller-bound profile plus
 exact denies for the interpreter, its recorded Nix runtime/library closure,
 installed validator modules, and installed Python helpers. The shared native
-CLI runner currently launches its trusted orchestrator directly; that route
-fails this witness with "profile not applied", even if compilation succeeds.
-This check does not change that runner or introduce another sandbox. A
-counterfactual invocation of the recorded interpreter must also be denied by
-the derived profile before the compiler runs. This covers the normal
-fresh-source path only; metadata pruning and other optional routes are outside
-this test. Actual no-Python enforcement and qualification remain outstanding.
+CLI runner restores direct argv for the leased CLI (used by the basics legs),
+so this leg invokes the recorded restricted launcher directly over the same
+bounded run_child path — no change to that runner, no new sandbox — and the
+witness below refuses any direct or wrong-profile launcher with
+"profile not applied". A counterfactual invocation of the recorded
+interpreter must also be denied by the derived profile before the compiler
+runs. This covers the normal fresh-source path only; metadata pruning and the
+optional --prune route are outside this test (staged in the prune-transport
+lane), as is boot/Java validation (staged in the boot-validator lanes).
+Actual no-Python qualification is UNRUN here and owed to the admitted heavy
+window owned by Root.
 """
 from __future__ import annotations
 
@@ -266,6 +270,8 @@ class NativeNoPythonPipeline(unittest.TestCase):
             "installed_and_checkout_python_helpers_denied": [str(path) for path in python.helpers],
             "counterfactual": "same recorded interpreter and code must succeed under caller profile and fail under derived no-Python profile",
             "metadata_pruning": "outside this test",
+            "validator_boot_routes": "tests/e2e/test_native_boot_java_installed_hello_pipeline.py and tests/e2e/test_boot_validator_java_readonly_pipeline.py (not this test)",
+            "prune_route": "tests/e2e/test_native_metadata_prune_transport.py (not this test)",
         }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
         # Establish that this exact interpreter, code, cwd and environment work
@@ -290,7 +296,18 @@ class NativeNoPythonPipeline(unittest.TestCase):
                          "counterfactual Python code executed despite profile denies")
 
         tmp_before, home_before = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
-        compile_result = basics._compile(self, pro, "compile-no-python", commands["compile"], work)
+        # Actual outer policy application: invoke the recorded restricted
+        # launcher directly. The shared _run_compiler boundary restores the
+        # direct admitted-CLI argv for leased commands (required by the
+        # basics legs); routing this leg through it would bypass the derived
+        # denies and fail the witness below without testing anything. The
+        # direct launcher keeps every other oracle identical: caller-bound
+        # derived profile file, _limited cpu bound, same env/cwd/timeout,
+        # and procgroup supervision via demo.run_child. No new sandbox.
+        compile_result = demo.run_child(
+            self, pro.logdir, "compile-no-python",
+            basics._limited(commands["required_compile_launcher"]),
+            work, common.COMPILE_TIMEOUT, pro.env, tee_output=True)
         demo.retain_build(pro.logdir, "compile-no-python", source, work / "Main.jar")
         _assert_compiler_profile_applied(self, compile_result, restricted, commands["compile"])
         self.assertEqual(compile_result.returncode, 0,

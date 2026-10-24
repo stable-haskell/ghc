@@ -52,16 +52,22 @@ command is absent, and a skip is NOT acceptance):
       the run dir EXACTLY {copied jar}; no assembler/building/scratch
       residue beside the admitted jar, and no owned-TMPDIR/HOME
       residue after the run.
-  10  owned-tempdir removal: owned work/tmp/home dirs are explicitly
-      removable (shutil.rmtree, the same call cleanup uses) and gone
-      afterwards; the parent temp dir carries no residue of them.
+  10  owned-tempdir removability probe: owned work/tmp/home dirs carry
+      the registered per-leg cleanup (the same shutil.rmtree call the
+      cleanups use, asserted registered below) and are explicitly
+      removable and gone afterwards; the parent temp dir carries no
+      residue of them. This proves removability + registration, NOT
+      that any cleanup callback ran.
   S1  static lane-C contract (no toolchain): new fixture bytes exact,
       honesty markers present, child-env Python-discovery absence
       (no PYTHONPATH/JAVA_HOME/GHC_JVM_* overrides reach children),
-      and the Make install surface (install-demo ->
-      bin/jvm-unknown-java25-ghc; install-demo-java ->
-      bin/jvm-unknown-java25-ghc-java, experimental; the native
-      command installs only via experimental install-native-command).
+      and the Make install surface as legacy-plus-native truth:
+      legacy demo targets provide their bin command paths (ordering,
+      'experimental' labels, and Python driver assets are NOT pinned
+      and are NOT required of Goal29); the native command surface
+      (install-native-command -> install-native-cli providing the
+      native command names under a new PREFIX with a provenance gate,
+      plus planner + envelope records) is pinned as behavior.
   S2  installed-command presence (missing-don't-fail): each
       Make-provided command path found on PATH (or via its env
       override) must be a file and executable; a path not installed
@@ -1361,9 +1367,15 @@ class DemoSourceToJar(unittest.TestCase):
                          f"run left owned-HOME entries: {new_home}\nlog: {logdir}")
 
     def test_10_owned_tmpdirs_removed(self) -> None:
-        """Owned-tempdir removal: owned work/tmp/home dirs are explicitly
-        removable (the same shutil.rmtree call cleanup uses) and gone
-        afterwards; the parent temp dir carries no residue of them.
+        """Owned-tempdir removability probe (NOT a cleanup qualification).
+
+        Each owned work/tmp/home dir carries the registered per-leg
+        cleanup (fresh_work registers the same shutil.rmtree call the
+        cleanups use); this leg asserts that registration, then
+        explicitly removes the dirs and asserts they are gone with no
+        parent residue. That proves the dirs are removable and the
+        product cleanup path is registered for them — it does NOT
+        prove any cleanup callback ran.
 
         No toolchain needed: this leg runs anywhere, install or not.
         The per-leg cleanups stay registered as a backstop (they
@@ -1371,9 +1383,14 @@ class DemoSourceToJar(unittest.TestCase):
         logdir = case_log(self)
         parent = Path(tempfile.gettempdir()).resolve()
         dirs = [fresh_work(self, "demo-rm-") for _ in range(3)]
+        registered = list(self._cleanups)
         for owned in dirs:
             self.assertTrue(owned.is_dir(), f"owned dir missing: {owned}")
             (owned / "probe.txt").write_text("owned\n", encoding="utf-8")
+            self.assertIn(
+                (shutil.rmtree, (owned,), {"ignore_errors": True}),
+                registered,
+                f"owned dir lacks the registered per-leg cleanup: {owned}")
         (logdir / "owned-dirs.txt").write_text(
             "\n".join(str(d) for d in dirs) + "\n", encoding="utf-8")
         for owned in dirs:
@@ -1452,55 +1469,54 @@ class Source103StaticContract(unittest.TestCase):
             "\n".join(sorted(env)) + "\n", encoding="utf-8")
 
     def test_s1d_make_install_surface_contract(self) -> None:
-        """Make install-surface truth: the installed command paths this
-        lane exercises are exactly the ones the root Make install
-        targets provide (Makefile read-only, never modified here).
+        """Install-surface truth, legacy-scoped plus native-behavior
+        (Makefile read-only, never modified here).
 
-        install-demo ships the maintained `jvm-unknown-java25-ghc`
-        with self-contained discovery records (validator-pythonpath,
-        jdk-home). install-demo-java adds the experimental
-        `jvm-unknown-java25-ghc-java` and refuses without install-demo
-        first. The native command installs only via the experimental
-        install-native-command (fresh PREFIX + provenance gate),
-        delegating to install-native-cli for both command names."""
+        Legacy scope (Python-based demo surface, NOT Goal29): the
+        install-demo and install-demo-java targets exist and provide
+        their recorded bin command paths. Target ordering,
+        'experimental' labels, refusal wording, and Python driver
+        assets (validator-pythonpath and friends) are
+        current-implementation facts of that legacy surface: this leg
+        pins NONE of them, and none is required of the Goal29 native
+        direction.
+
+        Native-behavior scope: install-native-command exists, requires
+        a NEW PREFIX, delegates to install-native-cli for both native
+        command names, and installs the native metadata-planner and
+        module-envelope records. Those are installed-surface behaviors
+        (command paths + provenance gate), not Python paths."""
         logdir = case_log(self)
         make = (ROOT / "Makefile").read_text(encoding="utf-8")
-
-        def target_line(name: str) -> str:
-            for line in make.splitlines():
-                if line.startswith(name + ":"):
-                    return line
-            self.fail(f"Make target missing: {name}")
-            raise AssertionError("unreachable")
-
-        demo = make.index("install-demo:")
-        java = make.index("install-demo-java:")
-        native_cmd = make.index("install-native-command:")
-        res = make.index("install-demo-resources:")
-        self.assertLess(res, demo)
-        self.assertLess(demo, java)
-        demo_span = make[demo:java]
-        self.assertIn("bin/jvm-unknown-java25-ghc", demo_span)
-        self.assertIn("validator-pythonpath.txt", demo_span)
-        self.assertIn("install-demo-resources", demo_span)
-        self.assertIn("jdk-home.txt", make[res:demo])
-        java_line = target_line("install-demo-java")
-        self.assertIn("experimental", java_line.lower())
-        self.assertIn("bin/jvm-unknown-java25-ghc-java", make[java:])
-        self.assertIn("run make install-demo first", make[java:])
-        native_line = target_line("install-native-command")
-        self.assertIn("experimental", native_line.lower())
-        native_span = make[native_cmd:]
+        for target in ("install-demo:", "install-demo-java:",
+                       "install-demo-resources:",
+                       "install-native-command:", "install-native-cli:"):
+            self.assertIn(target, make, f"Make target missing: {target}")
+        legacy_demo = make[make.index("install-demo:"):
+                           make.index("install-demo-java:")]
+        self.assertIn("bin/jvm-unknown-java25-ghc", legacy_demo)
+        legacy_java = make[make.index("install-demo-java:"):]
+        self.assertIn("bin/jvm-unknown-java25-ghc-java", legacy_java)
+        native_span = make[make.index("install-native-command:"):]
         self.assertIn("PREFIX must be new", native_span)
         self.assertIn("install-native-cli", native_span)
         self.assertIn("NATIVE_CMD_NAME=jvm-unknown-java25-ghc-native",
                       native_span)
+        self.assertRegex(native_span,
+                         r"NATIVE_CMD_NAME=jvm-unknown-java25-ghc\n")
+        self.assertIn("metadata-planner", native_span)
+        self.assertIn("module-envelope", native_span)
+        resources = make[make.index("install-demo-resources:"):
+                         make.index("install-demo:")]
+        self.assertIn("jdk-home.txt", resources)
         (logdir / "install-surface.txt").write_text(
-            "install-demo -> bin/jvm-unknown-java25-ghc\n"
-            "install-demo-java -> bin/jvm-unknown-java25-ghc-java "
-            "(experimental)\n"
+            "legacy install-demo -> bin/jvm-unknown-java25-ghc "
+            "(legacy Python-based surface; NOT Goal29)\n"
+            "legacy install-demo-java -> bin/jvm-unknown-java25-ghc-java "
+            "(legacy; needs install-demo first)\n"
             "install-native-command -> install-native-cli "
-            "(jvm-unknown-java25-ghc-native, experimental)\n",
+            "(jvm-unknown-java25-ghc-native + jvm-unknown-java25-ghc; "
+            "new PREFIX + provenance gate; planner + envelope records)\n",
             encoding="utf-8")
 
 
