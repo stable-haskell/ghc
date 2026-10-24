@@ -69,9 +69,9 @@ import java.util.Set;
  *       {@code block}, {@code thunkBlock} operand order):
  *       {@code emitBlockInfo}, lines 862-887, and
  *       {@code emitThunkBlockInfo}, lines 895-907. The resume half
- *       takes {@code blockWithFormal} with its recorded formal 0:
- *       the {@code block} lanes-sum default would materialize 1
- *       against the record.</li>
+ *       of an admitted entry/resume pair takes {@code blockWithFormal}
+ *       with its recorded formal 1, the frozen pair profile for the
+ *       single incoming result word.</li>
  * </ul>
  *
  * <p>Read-but-unverifiable substitutions, flagged for the later slice that
@@ -546,7 +546,9 @@ public final class ModuleCodeWriter {
    * repeated label, or any role shape but entry-plus-resume (two
    * FUNCTIONs, two resumes, any THUNK involvement) refuses naming the
    * pair term, exactly as the uniqueness gate refused it before. Every
-   * duplicated group passes this gate independently.
+   * duplicated group passes this gate independently. The resume half
+   * carries the frozen pair formal arity 1 (the closed pair factory
+   * operand); any other formal refuses at admission, before geometry.
    */
   private static void checkEntryResumePair(
       FinishedModuleReplay.FinishedMethod first,
@@ -575,6 +577,11 @@ public final class ModuleCodeWriter {
     if (!entryResume && !resumeEntry) {
       throw new FinishedModuleReplay.FinishedRefused(
           "entry/resume pair roles are not entry FUNCTION plus resume RETURN_POINT at " + ctx);
+    }
+    FinishedModuleReplay.MethodInfo resumeHalf = entryResume ? b : a;
+    if (resumeHalf.formalArity() != 1) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "entry/resume pair resume formal arity is not the frozen one at " + ctx);
     }
   }
 
@@ -654,19 +661,22 @@ public final class ModuleCodeWriter {
    * {@code ModuleScaffold.checkResumeInfo}: the kind is already the
    * RETURN_POINT role, the symbolic resume name is non-empty (pinned
    * for every info by the carrier decoder before this gate runs),
-   * formal arity is zero (the resume takes no closure arguments, only
-   * the result word), exactly one incoming result word rides with no
-   * incoming refs, no saved refs ride, and the capture repeats the
-   * entry closure's width. The saved-word COUNT rides the entry's own
-   * pushes on the Haskell side and does not travel in this record, so
-   * only its non-negativity is pinned (shared tail above); the exact
-   * count stays owned by the Haskell byte-equality backstop.
+   * formal arity is the frozen pair one (the closed pair factory
+   * receives formal 1 for the single incoming result word; a lone
+   * RETURN_POINT still refuses at the collection agreement above, so
+   * no generic formal-0 record ever reaches this gate), exactly one
+   * incoming result word rides with no incoming refs, no saved refs
+   * ride, and the capture repeats the entry closure's width. The
+   * saved-word COUNT rides the entry's own pushes on the Haskell side
+   * and does not travel in this record, so only its non-negativity is
+   * pinned (shared tail above); the exact count stays owned by the
+   * Haskell byte-equality backstop.
    */
   private static void checkResumeGeometry(
       FinishedModuleReplay.MethodInfo info,
       FinishedModuleReplay.MethodInfo entryInfo,
       String ctx) {
-    if (info.formalArity() != 0) {
+    if (info.formalArity() != 1) {
       throw new FinishedModuleReplay.FinishedRefused(
           "resume info arity disagrees at " + ctx);
     }
@@ -1021,11 +1031,10 @@ public final class ModuleCodeWriter {
    * Emits one {@code infos} array entry. The operand order mirrors
    * {@code Codegen.emitBlockInfo} (lines 862-887) and
    * {@code emitThunkBlockInfo} (lines 895-907); every operand travels
-   * from the recorded {@code MethodInfo}. The resume half deliberately
-   * diverges from the {@code emitBlockInfo} else arm: it takes the
-   * explicit-formal factory with its recorded formal 0 instead of the
-   * {@code block} lanes-sum default, which would materialize 1 (one
-   * incoming result word, no incoming refs) against the record.
+   * from the recorded {@code MethodInfo}. The resume half of an
+   * admitted pair takes the explicit-formal factory with its recorded
+   * formal 1, the frozen pair profile for the single incoming result
+   * word, matching the frozen Codegen block shape.
    */
   private static void emitMethodInfo(
       CodeBuilder cb, ClassDesc thisClass, FinishedModuleReplay.FinishedMethod method) {
@@ -1057,8 +1066,8 @@ public final class ModuleCodeWriter {
     if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
         || info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
       // Explicit formal arity (Codegen lines 874-880 for FUNCTION; the
-      // resume half carries its recorded formal 0 here instead of the
-      // lanes-sum default, which would materialize 1 against the record).
+      // resume half carries its recorded formal 1 here, the frozen pair
+      // profile for the single incoming result word).
       cb.ldc(info.formalArity()); // Line 877.
       cb.ldc(info.savedW()); // Line 878.
       cb.ldc(info.savedR()); // Line 879.

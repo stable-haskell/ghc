@@ -61,12 +61,12 @@ import java.util.Set;
  *
  * <p>The entry/resume pair extension reuses the same decoded vectors:
  * b1 (worker FUNCTION) plus the b5 re-index carrying b1's binding as
- * the RETURN_POINT resume (formal 0, one incoming word, no saved
+ * the RETURN_POINT resume (frozen formal 1, one incoming word, no saved
  * refs, the entry's capture width). It asserts the pair build, both
  * dispatched targets with correct roles (entry arm reaches the
  * FUNCTION method, resume arm reaches the RETURN_POINT method), the
  * resume {@code Info.blockWithFormal} fill with its recorded
- * formal 0, and the swapped method order build; a second profile admits
+ * formal 1, and the swapped method order build; a second profile admits
  * two genuine pairs at once (each resume checked against its own entry
  * only); and refusal rows for a shared info, a repeated label, two
  * FUNCTIONs or two resumes or any THUNK half for one binding, a tripled
@@ -593,8 +593,8 @@ public final class ModuleCodeWriterCheck {
    * Builds the expected token window for one {@code infos} fill,
    * mirroring the operand order and count of the writer's
    * {@code emitMethodInfo} (the {@code Codegen.emitBlockInfo} lines
-   * 862-907 shape, except the resume half takes the explicit-formal
-   * factory with its recorded formal 0): the DUP opening the fill,
+   * 862-907 shape, except the pair resume half takes the explicit-formal
+   * factory with its recorded frozen formal 1): the DUP opening the fill,
    * the slot label, the receiver, the info label, the kind or name
    * head, the lane counts, the formal or slots, the factory call, and
    * the aastore close.
@@ -622,9 +622,9 @@ public final class ModuleCodeWriterCheck {
       tokens.add("C:" + info.incomingR());
       if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
           || info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
-        // Explicit formal arity for both dispatch roles: the resume
-        // half carries its recorded formal 0 instead of the block
-        // lanes-sum default (which would materialize 1).
+        // Explicit formal arity for both dispatch roles: the pair
+        // resume half carries its recorded frozen formal 1 through
+        // blockWithFormal, matching the frozen Codegen block shape.
         tokens.add("C:" + info.formalArity());
         tokens.add("C:" + info.savedW());
         tokens.add("C:" + info.savedR());
@@ -1393,7 +1393,7 @@ public final class ModuleCodeWriterCheck {
   /**
    * The genuine entry/resume pair spec: b0 (THUNK CAF) plus b1 as the
    * FUNCTION entry and the b5 re-index riding b1's binding as the
-   * RETURN_POINT resume (formal arity 0, one incoming result word, no
+   * RETURN_POINT resume (frozen formal arity 1, one incoming result word, no
    * saved refs, the entry's capture width). Entry is b1, proving the
    * entry label resolves to the FUNCTION half. Every vector stays a
    * decoded commit; only the shared binding, the resume kind, and the
@@ -1403,7 +1403,7 @@ public final class ModuleCodeWriterCheck {
     ModuleCodeWriter.ModuleSpec shared = withSharedBinding(base, 2, 1);
     ModuleCodeWriter.ModuleSpec resume =
         withKind(shared, 2, FinishedModuleReplay.InfoKind.RETURN_POINT);
-    return withEntry(withCounts(resume, 2, 0, 1, 0), 1);
+    return withEntry(withCounts(resume, 2, 1, 1, 0), 1);
   }
 
   /**
@@ -1434,8 +1434,8 @@ public final class ModuleCodeWriterCheck {
             && resumeInfo.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT));
     check("pair entry keeps its worker geometry",
         entryInfo.formalArity() == 2 && entryInfo.incomingW() == 2);
-    check("pair resume carries the resume geometry",
-        resumeInfo.formalArity() == 0
+    check("pair resume carries the frozen pair geometry",
+        resumeInfo.formalArity() == 1
             && resumeInfo.incomingW() == 1 && resumeInfo.incomingR() == 0
             && resumeInfo.savedR() == 0
             && resumeInfo.captureWordsFullWidth() == entryInfo.captureWordsFullWidth());
@@ -1524,8 +1524,11 @@ public final class ModuleCodeWriterCheck {
     expectRefusedContaining("pair on the static cell refuses",
         () -> ModuleCodeWriter.buildCollection(withStatics(spec, List.copyOf(cellStatics))),
         "static-bound");
-    expectRefusedContaining("pair resume arity mutant refuses",
-        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 2, 1)),
+    expectRefusedContaining("pair resume formal-0 mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 2, 0)),
+        "arity");
+    expectRefusedContaining("pair resume formal-2 mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 2, 2)),
         "arity");
     expectRefusedContaining("pair resume incoming mutant refuses",
         () -> ModuleCodeWriter.buildCollection(withCounts(spec, 2, 0, 2, 0)),
@@ -1556,7 +1559,7 @@ public final class ModuleCodeWriterCheck {
   /**
    * Two-pair spec from the decoded hello vectors: b1 with b2 riding
    * its binding as the RETURN_POINT resume, plus b3 with b4 riding
-   * its binding as a second RETURN_POINT resume (formal 0, one
+   * its binding as a second RETURN_POINT resume (frozen formal 1, one
    * incoming word, no saved refs each). The pairs carry different
    * capture widths — set explicitly on both halves of pair two — so a
    * resume checked against the wrong entry refuses at the geometry
@@ -1568,10 +1571,10 @@ public final class ModuleCodeWriterCheck {
   private static ModuleCodeWriter.ModuleSpec pairTwoSpec(ModuleCodeWriter.ModuleSpec hello) {
     ModuleCodeWriter.ModuleSpec one = withCounts(
         withKind(withSharedBinding(hello, 2, 1), 2, FinishedModuleReplay.InfoKind.RETURN_POINT),
-        2, 0, 1, 0);
+        2, 1, 1, 0);
     ModuleCodeWriter.ModuleSpec two = withCounts(
         withKind(withSharedBinding(one, 4, 3), 4, FinishedModuleReplay.InfoKind.RETURN_POINT),
-        4, 0, 1, 0);
+        4, 1, 1, 0);
     return withEntry(withCapture(withCapture(two, 3, true), 4, true), 3);
   }
 
@@ -1644,8 +1647,11 @@ public final class ModuleCodeWriterCheck {
     expectRefusedContaining("cross-pair binding reuse refuses",
         () -> ModuleCodeWriter.buildCollection(crossed),
         "capture");
-    expectRefusedContaining("second pair resume arity mutant refuses",
-        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 4, 1)),
+    expectRefusedContaining("second pair resume formal-0 mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 4, 0)),
+        "arity");
+    expectRefusedContaining("second pair resume formal-2 mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 4, 2)),
         "arity");
   }
 

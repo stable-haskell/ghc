@@ -6,7 +6,10 @@
 -- 'verifyEntrySelection' agreement it enforces, 'matchContinuation'
 -- and 'validateFinishedMethod'), the production carriers they feed
 -- ('collectionGeometry', 'resumeIndexFor', the canonical geometry
--- bytes) and the envelope refusal gate ('produceEnvelope').
+-- bytes) and the envelope refusal gate ('produceEnvelope'), plus
+-- the frozen-pair resume profile ('pairResumeMethodInfo' carries
+-- the frozen descriptor arity 1 literally; 'checkPairResumeInfo'
+-- refuses a mutated formal or a swapped entry descriptor).
 --
 -- Two hand-built modules drive the whole path from the bound document
 -- to the envelope carriers: a Hello-shaped five-method profile (whose
@@ -66,7 +69,12 @@ import ModuleCollection
   , parseCollectionGeometry
   , resumeIndexFor
   )
-import ModuleEnvelope (EnvelopeRefusal (..), produceEnvelope)
+import ModuleEnvelope
+  ( EnvelopeRefusal (..)
+  , checkPairResumeInfo
+  , pairResumeMethodInfo
+  , produceEnvelope
+  )
 import ModuleRequest
   ( ModuleBinding (..)
   , ModuleRequest (..)
@@ -91,6 +99,7 @@ main = do
   genericPairAssembly
   refusalRows
   roleValidationRows
+  pairResumeFormalControls
   putStrLn "ModuleProductionCheck: production-path checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -456,3 +465,48 @@ roleValidationRows = do
     (isLeft
       (validateFinishedMethod provided labels methods
         (pureMethod { fmBinding = ghostIdent })))
+
+-- | Frozen-pair resume formal profile: the authoritative entry info
+-- in the frozen FUNCTION arity2/W2/R0 shape and the matched
+-- continuation spec with the frozen saved-word count. Resume name
+-- and index are the authoritative allocated labels, matching the
+-- bridge convention (resume above every placed label).
+pairEntryInfo :: MethodInfo
+pairEntryInfo = MethodInfo 1 Function "b1" 2 2 0 0 0 False
+
+pairSpec :: ContinueSpec
+pairSpec = ContinueSpec
+  { csEntryLabel = 1
+  , csResumeName = "b3"
+  , csResumeIndex = 3
+  , csSavedW = 1
+  , csCalleeLabel = 0
+  , csEntryOps = []
+  , csResumeOps = []
+  , csStrings = []
+  }
+
+-- | Frozen-pair resume formal controls: the pair emission carries
+-- the frozen descriptor arity literally (formal 1 with incoming
+-- 1W/0R and saved 1W/0R), never the generic arity-0 reconstruction,
+-- and the pair agreement accepts exactly that shape while refusing
+-- a mutated formal (0, 2) or the swapped entry-shaped descriptor in
+-- the resume slot.
+pairResumeFormalControls :: IO ()
+pairResumeFormalControls = do
+  emitted <- requireRight "pair resume emission" (pairResumeMethodInfo pairEntryInfo pairSpec)
+  assert "pair resume carries the frozen formal 1" (miFormalArity emitted == 1)
+  assert "pair resume carries one incoming word, no refs"
+    (miIncomingW emitted == 1 && miIncomingR emitted == 0)
+  assert "pair resume carries one saved word, no refs"
+    (miSavedW emitted == 1 && miSavedR emitted == 0)
+  assert "pair resume repeats the entry capture width"
+    (miCaptureFullWidth emitted == miCaptureFullWidth pairEntryInfo)
+  requireRight "pair resume agreement accepts the frozen shape"
+    (checkPairResumeInfo pairSpec pairEntryInfo emitted "pair")
+  assert "pair resume agreement refuses formal 0"
+    (isLeft (checkPairResumeInfo pairSpec pairEntryInfo (emitted { miFormalArity = 0 }) "pair"))
+  assert "pair resume agreement refuses formal 2"
+    (isLeft (checkPairResumeInfo pairSpec pairEntryInfo (emitted { miFormalArity = 2 }) "pair"))
+  assert "pair resume agreement refuses the swapped entry descriptor"
+    (isLeft (checkPairResumeInfo pairSpec pairEntryInfo pairEntryInfo "pair"))

@@ -77,6 +77,8 @@ module ModuleEnvelope
   , EnvelopeRefusal (..)
   , produceEnvelope
   , produceEnvelopeNative
+  , pairResumeMethodInfo
+  , checkPairResumeInfo
   , refusalMessage
   , encodeEnvelope
   , hashFileBytes
@@ -121,7 +123,7 @@ import Jstg.Ast
   , Entity (..)
   )
 import Jstg.Json (JVal)
-import IntNonTailCallFrame (idRefs, idSavedRefs, idSavedWords, idWords, resumeInfoDescriptor)
+import IntNonTailCallFrame (idArity, idRefs, idSavedRefs, idSavedWords, idWords, resumeInfoDescriptor)
 import FinishedBodyAdapter (adaptPureBody)
 import ModuleCollection
   ( AdmittedBinding
@@ -599,13 +601,12 @@ pairLower doc geo placed resumeGlobal entryHalf resumeHalf entry@(ident, entryLa
 -- factory operand (never a defaulted zero).
 --
 -- Arity convention, stated once for the f914 pair: the frozen
--- descriptor's @idArity 1@ counts the PHYSICAL incoming word (the
--- call result riding the bank into the resume), while the emitted
--- @miFormalArity 0@ counts LOGICAL closure formals (the resume
--- closes over nothing: it takes no closure arguments, only the
--- result word). Both describe the same geometry; the spec's saved
--- words must already agree with the frozen descriptor, or emission
--- refuses instead of emitting a half-pinned pair.
+-- descriptor's @idArity 1@ is carried literally as @miFormalArity@.
+-- @idArity@ and @idWords@ are distinct fields of the frozen
+-- descriptor; the single incoming result word rides separately per
+-- the frozen @idWords@. The spec's saved words must already agree
+-- with the frozen descriptor, or emission refuses instead of
+-- emitting a half-pinned pair.
 pairResumeMethodInfo :: MethodInfo -> ContinueSpec -> Either String MethodInfo
 pairResumeMethodInfo entryInfo spec = do
   unless (csSavedW spec == idSavedWords resumeInfoDescriptor)
@@ -614,7 +615,7 @@ pairResumeMethodInfo entryInfo spec = do
     { miIndex = fromInteger (csResumeIndex spec)
     , miKind = ReturnPoint
     , miName = csResumeName spec
-    , miFormalArity = 0
+    , miFormalArity = idArity resumeInfoDescriptor
     , miIncomingW = idWords resumeInfoDescriptor
     , miIncomingR = idRefs resumeInfoDescriptor
     , miSavedW = idSavedWords resumeInfoDescriptor
@@ -626,8 +627,10 @@ pairResumeMethodInfo entryInfo spec = do
 -- through the existing 'lowerContinue', then the resume method's
 -- info is replaced by the pair-specific info built from the frozen
 -- descriptor above — the generic arity-0 reconstruction never rides
--- the pair artifact. (The replacement is byte-identical on the
--- frozen shape; the provenance, not the bytes, is what this pins.)
+-- the pair artifact. (The replacement differs from the generic
+-- emission in exactly the formal field, which carries the frozen
+-- descriptor arity 1 literally; every other count already agrees
+-- with the frozen shape.)
 -- A shape change in the generic emission — not two methods, or the
 -- entry without its placed info — refuses loudly instead of emitting
 -- a half-pinned pair.
@@ -892,12 +895,13 @@ checkPairAgreement doc geo placed pairs cm isCaf (ident, _, plan, infos) entryM 
 
 -- | Resume agreement for one continuation pair: the second info is
 -- the authoritative RETURN_POINT resume with exactly the frozen
--- resume geometry (one incoming result word carrying the factory 1
--- explicitly, one saved word, no refs, zero logical formals, the
--- entry's capture width). The arity demand is the logical formal
--- count (see 'pairResumeMethodInfo' for the one stated convention);
--- the incoming and saved counts are the frozen descriptor's own,
--- never a defaulted zero or a relaxed bound.
+-- resume geometry (formal 1 carried literally from the frozen
+-- descriptor, one incoming result word carrying the factory 1
+-- explicitly, one saved word, no refs, the entry's capture width).
+-- The arity demand is the frozen descriptor's own @idArity@ (see
+-- 'pairResumeMethodInfo' for the one stated convention); the
+-- incoming and saved counts are the frozen descriptor's own, never
+-- a defaulted zero or a relaxed bound.
 checkPairResumeInfo :: ContinueSpec -> MethodInfo -> MethodInfo -> String -> Either String ()
 checkPairResumeInfo spec entryInfo info ctx = do
   unless (miKind info == ReturnPoint)
@@ -906,7 +910,7 @@ checkPairResumeInfo spec entryInfo info ctx = do
     (Left ("resume info index disagrees at " ++ ctx))
   unless (miName info == csResumeName spec)
     (Left ("resume info name disagrees at " ++ ctx))
-  unless (miFormalArity info == 0)
+  unless (miFormalArity info == idArity resumeInfoDescriptor)
     (Left ("resume info arity disagrees at " ++ ctx))
   unless (miIncomingW info == idWords resumeInfoDescriptor && miIncomingR info == idRefs resumeInfoDescriptor)
     (Left ("resume info incoming counts disagree at " ++ ctx))
