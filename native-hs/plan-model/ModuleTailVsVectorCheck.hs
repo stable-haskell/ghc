@@ -47,6 +47,7 @@ import Jstg.Ast
   , readAstDoc
   )
 import Jstg.Json (JVal (..), parseJson)
+import ModuleScaffold (assembleModule)
 import ModuleTailLower
   ( infoColonMain
   , infoMain1
@@ -54,6 +55,7 @@ import ModuleTailLower
   , infoMain4
   , infoMainMain
   , lowerHelloTailCalls
+  , resolveTailTables
   , tailDescriptor
   , tailEntryLabel
   , tailMaxLocals
@@ -83,9 +85,10 @@ main = do
     (map fmName methods == map laneTag expectedLanes)
   assert "bindings follow the fixture identities"
     (map fmBinding methods == provided doc)
-  decodedFive <- mapM (uncurry (checkLane vectorDir doc)) (zip expectedLanes methods)
+  decodedFive <- mapM (uncurry (checkLane vectorDir)) (zip expectedLanes methods)
   mapM_ (validateAgainst doc methods) methods
   mapM_ (validateAgainst doc decodedFive) decodedFive
+  boundAssembly doc methods
   negativeRetarget doc methods decodedFive
   negativeDroppedOp doc decodedFive
   negativePermutedImports doc
@@ -190,8 +193,8 @@ importsLoads method = go (fmCode method)
     go (_ : rest) = go rest
     go [] = []
 
-checkLane :: FilePath -> AstDoc -> Lane -> FinishedMethod -> IO FinishedMethod
-checkLane vectorDir doc lane produced = do
+checkLane :: FilePath -> Lane -> FinishedMethod -> IO FinishedMethod
+checkLane vectorDir lane produced = do
   let tag = laneTag lane
   assert (tag ++ ": producer method carries the lane tag") (fmName produced == tag)
   raw <- readFile (vectorDir ++ "/" ++ tag ++ ".json")
@@ -264,6 +267,18 @@ validateAgainst doc context method =
     Left why -> ioError (userError ("collection validation refused "
       ++ fmName method ++ ": " ++ why))
     Right () -> pure ()
+
+-- | The real bound module entry is exercised, not bypassed: the
+-- produced methods join the scaffold assembly against the lowering's
+-- own resolved positions, with the same tables, hashes and methods.
+boundAssembly :: AstDoc -> [FinishedMethod] -> IO ()
+boundAssembly doc methods = do
+  tables <- case resolveTailTables doc testImports testStatics of
+    Left why -> ioError (userError ("bound assembly tables refused: " ++ why))
+    Right resolved -> pure resolved
+  case assembleModule realDocHash syntheticSrcMarker testImports testStatics tables methods of
+    Left why -> ioError (userError ("bound assembly refused: " ++ why))
+    Right _ -> pure ()
 
 -- | Canonical top-level, binding, info and per-op key order, read off
 -- the parsed vector document (the parser preserves key order) and

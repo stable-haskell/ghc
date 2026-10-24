@@ -15,17 +15,25 @@ import FinishedMethod
   ( FinishedMethod
   , FinishedOp (FLabel)
   , InfoKind (Thunk)
+  , MethodInfo
   , encodeFinishedMethod
   , fmBinding
   , fmCode
   , fmDescriptor
+  , fmDocHash
   , fmInfos
   , fmMaxLocals
   , fmName
   , fmOwner
+  , fmSrcHash
+  , miCaptureFullWidth
   , miFormalArity
+  , miIncomingR
+  , miIncomingW
   , miIndex
   , miKind
+  , miSavedR
+  , miSavedW
   , parseFinishedMethod
   , validateFinishedMethod
   )
@@ -67,6 +75,7 @@ import ModuleScaffold
 import ModuleTailLower
   ( TailTables (TailTables)
   , lowerHelloTailCalls
+  , resolveTailTables
   , tailOwner
   , tailTargets
   )
@@ -82,8 +91,9 @@ main = do
   doc <- case parseJson text >>= readAstDoc of
     Left why -> ioError (userError ("hello fixture refused: " ++ why))
     Right parsed -> pure parsed
-  asm <- positiveAssembly doc
-  refusalRows asm
+  (tables, asm) <- positiveAssembly doc
+  consistentPermuted doc
+  refusalRows tables asm
   putStrLn "ModuleScaffoldCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -122,15 +132,18 @@ wantedBindings doc =
   | (modul, name, _) <- tailTargets
   ]
 
-positiveAssembly :: AstDoc -> IO ModuleAssembly
+positiveAssembly :: AstDoc -> IO (TailTables, ModuleAssembly)
 positiveAssembly doc = do
   assert "pinned imports match the check triple" (testImports == expectedImports)
   assert "pinned statics match the check quadruple" (testStatics == expectedStatics)
+  tables <- case resolveTailTables doc testImports testStatics of
+    Left why -> ioError (userError ("scaffold tables refused: " ++ why))
+    Right resolved -> pure resolved
   methods <- case lowerHelloTailCalls docHash srcHash doc testImports testStatics of
     Left why -> ioError (userError ("hello tail lowering refused: " ++ why))
     Right lowered -> pure lowered
   assert "lowering yields five methods" (length methods == 5)
-  asm <- case assembleModule docHash srcHash testImports testStatics methods of
+  asm <- case assembleModule docHash srcHash testImports testStatics tables methods of
     Left why -> ioError (userError ("scaffold assembly refused: " ++ why))
     Right assembled -> pure assembled
   assert "assembly owns hs/main/Main" (asmOwner asm == tailOwner)
@@ -162,7 +175,26 @@ positiveAssembly doc = do
   let provided = wantedBindings doc
       labelMap = zip provided ([0, 1, 2, 3, 4] :: [Integer])
   mapM_ (checkMethod provided labelMap (asmMethods asm)) (asmMethods asm)
-  pure asm
+  pure (tables, asm)
+
+-- | A consistently permuted lowering joined with its own positions
+-- succeeds: the same document lowered against the reversed statics
+-- table carries the reversed loads, and the assembly bound to the
+-- reversed layout with the matching positions admits them.
+consistentPermuted :: AstDoc -> IO ()
+consistentPermuted doc = do
+  let permuted = reverse testStatics
+  tables <- case resolveTailTables doc testImports permuted of
+    Left why -> ioError (userError ("permuted tables refused: " ++ why))
+    Right resolved -> pure resolved
+  methods <- case lowerHelloTailCalls docHash srcHash doc testImports permuted of
+    Left why -> ioError (userError ("permuted lowering refused: " ++ why))
+    Right lowered -> pure lowered
+  case assembleModule docHash srcHash testImports permuted tables methods of
+    Left why -> ioError (userError ("consistent permuted assembly refused: " ++ why))
+    Right asm ->
+      assert "consistent permuted tables resolve triple plus reversed quadruple"
+        (asmTables asm == TailTables 0 1 2 3 2 1 0)
 
 checkMethod :: [LM.Identity] -> [(LM.Identity, Integer)] -> [FinishedMethod] -> FinishedMethod -> IO ()
 checkMethod provided labelMap methods method = do
@@ -217,52 +249,68 @@ dropEntry m = case fmCode m of
 duplicateEntry :: FinishedMethod -> FinishedMethod
 duplicateEntry m = m { fmCode = fmCode m ++ [FLabel "e"] }
 
-refusalRows :: ModuleAssembly -> IO ()
-refusalRows asm = do
+-- | Rewrite the head info of one method: the single-axis physical
+-- field mutants below share this shape.
+mapHeadInfo :: (MethodInfo -> MethodInfo) -> FinishedMethod -> FinishedMethod
+mapHeadInfo f m = case fmInfos m of
+  (info : rest) -> m { fmInfos = f info : rest }
+  _ -> m
+
+refusalRows :: TailTables -> ModuleAssembly -> IO ()
+refusalRows tables asm = do
   let methods = asmMethods asm
+      assemble = assembleModule docHash srcHash testImports testStatics tables
   assert "bad doc hash refuses"
-    (isLeft (assembleModule (replicate 64 'G') srcHash testImports testStatics methods))
+    (isLeft (assembleModule (replicate 64 'G') srcHash testImports testStatics tables methods))
   assert "bad source hash refuses"
-    (isLeft (assembleModule docHash (replicate 63 'a') testImports testStatics methods))
+    (isLeft (assembleModule docHash (replicate 63 'a') testImports testStatics tables methods))
+  assert "valid-but-mismatched doc hash refuses"
+    (isLeft (assembleModule docHash srcHash testImports testStatics tables
+      (withMethod 0 (\m -> m { fmDocHash = replicate 64 'c' }) methods)))
+  assert "valid-but-mismatched source hash refuses"
+    (isLeft (assembleModule docHash srcHash testImports testStatics tables
+      (withMethod 0 (\m -> m { fmSrcHash = replicate 64 'd' }) methods)))
   assert "wrong method count refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics (drop 1 methods)))
+    (isLeft (assemble docHash srcHash testImports testStatics tables (drop 1 methods)))
   assert "reordered methods refuse"
-    (isLeft (assembleModule docHash srcHash testImports testStatics (swapFirstTwo methods)))
+    (isLeft (assemble docHash srcHash testImports testStatics tables (swapFirstTwo methods)))
   assert "foreign owner refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 2 (\m -> m { fmOwner = "hs/main/Other" }) methods)))
+    (isLeft (assemble (withMethod 2 (\m -> m { fmOwner = "hs/main/Other" }) methods)))
   assert "duplicate info declaration refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 1 (setInfoIndex 0) methods)))
+    (isLeft (assemble (withMethod 1 (setInfoIndex 0) methods)))
   assert "info index disagreement refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 1 (setInfoIndex 7) methods)))
+    (isLeft (assemble (withMethod 1 (setInfoIndex 7) methods)))
   assert "info kind disagreement refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 1 (setInfoKind Thunk) methods)))
+    (isLeft (assemble (withMethod 1 (setInfoKind Thunk) methods)))
   assert "info arity disagreement refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 1 (setInfoArity 0) methods)))
+    (isLeft (assemble (withMethod 1 (setInfoArity 0) methods)))
+  assert "nonzero incoming_w refuses"
+    (isLeft (assemble (withMethod 1 (mapHeadInfo (\i -> i { miIncomingW = 1 })) methods)))
+  assert "nonzero incoming_r refuses"
+    (isLeft (assemble (withMethod 1 (mapHeadInfo (\i -> i { miIncomingR = 1 })) methods)))
+  assert "nonzero saved_w refuses"
+    (isLeft (assemble (withMethod 1 (mapHeadInfo (\i -> i { miSavedW = 1 })) methods)))
+  assert "nonzero saved_r refuses"
+    (isLeft (assemble (withMethod 1 (mapHeadInfo (\i -> i { miSavedR = 1 })) methods)))
+  assert "captured full word refuses"
+    (isLeft (assemble (withMethod 1 (mapHeadInfo (\i -> i { miCaptureFullWidth = True })) methods)))
   assert "binding disagreement refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 0 (\m -> m { fmBinding = stdoutIdentity }) methods)))
+    (isLeft (assemble (withMethod 0 (\m -> m { fmBinding = stdoutIdentity }) methods)))
   assert "descriptor disagreement refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 0 (\m -> m { fmDescriptor = "(Lghcjvm/rts/Fiber;)J" }) methods)))
+    (isLeft (assemble (withMethod 0 (\m -> m { fmDescriptor = "(Lghcjvm/rts/Fiber;)J" }) methods)))
   assert "maxLocals disagreement refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 0 (\m -> m { fmMaxLocals = 3 }) methods)))
+    (isLeft (assemble (withMethod 0 (\m -> m { fmMaxLocals = 3 }) methods)))
   assert "missing entry label refuses"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 0 dropEntry methods)))
+    (isLeft (assemble (withMethod 0 dropEntry methods)))
   assert "non-triple imports refuse"
-    (isLeft (assembleModule docHash srcHash (drop 1 testImports) testStatics methods))
+    (isLeft (assembleModule docHash srcHash (drop 1 testImports) testStatics tables methods))
   assert "missing static refuses"
-    (isLeft (assembleModule docHash srcHash testImports (drop 1 testStatics) methods))
+    (isLeft (assembleModule docHash srcHash testImports (drop 1 testStatics) tables methods))
+  assert "mismatched statics layout refuses"
+    (isLeft (assembleModule docHash srcHash testImports (reverse testStatics) tables methods))
   assert "void# in statics refuses"
-    (isLeft (assembleModule docHash srcHash testImports (testStatics ++ [voidIdentity]) methods))
+    (isLeft (assembleModule docHash srcHash testImports (testStatics ++ [voidIdentity]) tables methods))
   assert "duplicated static refuses"
-    (isLeft (assembleModule docHash srcHash testImports (testStatics ++ [main3Identity]) methods))
+    (isLeft (assembleModule docHash srcHash testImports (testStatics ++ [main3Identity]) tables methods))
   assert "duplicate method label refuses validation"
-    (isLeft (assembleModule docHash srcHash testImports testStatics
-      (withMethod 0 duplicateEntry methods)))
+    (isLeft (assemble (withMethod 0 duplicateEntry methods)))

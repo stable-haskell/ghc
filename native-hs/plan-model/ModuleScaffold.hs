@@ -10,10 +10,11 @@
 -- provenance, then reuses 'validateFinishedMethod' with the five methods
 -- as their own module context for every structural gate. Anything else —
 -- a wrong count or order, a foreign owner, a duplicate @(owner,index)@
--- declaration, an info index/kind/arity disagreement, a binding
--- disagreement with the five tail targets, a non-triple imports table,
--- statics missing a needed identity or carrying @void#@, or a bad hash
--- shape — refuses with 'Left' and yields no assembly.
+-- declaration, an info index/kind/formal/physical disagreement, a
+-- binding disagreement with the five tail targets, a non-triple
+-- imports table, a statics table in another layout or carrying @void#@,
+-- or a hash grammar or agreement failure — refuses with 'Left' and
+-- yields no assembly.
 --
 -- The CAF/static registration facts below are admitted DATA for the
 -- downstream Code emitter, recorded here so the emitter and this join
@@ -21,7 +22,8 @@
 --
 -- * the module extends @Code@ with @run(label,Fiber)->int@ and
 --   @info(label)->Info@, and its constructor takes
---   @(Info[],Object[],Object[])@;
+--   @(Info[],Object[],Info[])@ (imported infos, static values,
+--   constructor infos), exactly as the current Codegen emits;
 -- * each own FUNCTION info is built with an explicit @blockWithFormal@
 --   while the @b0@ THUNK uses @thunkBlock@;
 -- * function values ride @Pap.ofFunction@;
@@ -63,13 +65,20 @@ import FinishedMethod
   , fmBinding
   , fmCode
   , fmDescriptor
+  , fmDocHash
   , fmInfos
   , fmMaxLocals
   , fmName
   , fmOwner
+  , fmSrcHash
+  , miCaptureFullWidth
   , miFormalArity
+  , miIncomingR
+  , miIncomingW
   , miIndex
   , miKind
+  , miSavedR
+  , miSavedW
   , validateFinishedMethod
   )
 import ModuleTailLower
@@ -201,12 +210,18 @@ data ModuleAssembly = ModuleAssembly
   } deriving (Eq, Show)
 
 -- | Join one validated lowering run: document hash, source hash, imports
--- table, statics table, five methods. Hashes are carried, never computed.
--- Refuses every scaffold disagreement, then reuses
--- 'validateFinishedMethod' with the methods as their own module context,
--- so no second info map is hardcoded here.
-assembleModule :: String -> String -> [LM.Identity] -> [LM.Identity] -> [FinishedMethod] -> Either String ModuleAssembly
-assembleModule docHash srcHash importsTable staticsTable methods = do
+-- table, statics table, the lowering's resolved positions, five methods.
+-- Hashes are carried, never computed, and every joined method must carry
+-- exactly the bound hashes: grammar alone never admits foreign
+-- provenance. The statics table is checked against the lowering's own
+-- resolved positions, so a method body lowered against one layout can
+-- never join an assembly bound to another: the emitted @ldc@ indices
+-- stay bound to the actual same table layout. Refuses every other
+-- scaffold disagreement, then reuses 'validateFinishedMethod' with the
+-- methods as their own module context, so no second info map is
+-- hardcoded here.
+assembleModule :: String -> String -> [LM.Identity] -> [LM.Identity] -> TailTables -> [FinishedMethod] -> Either String ModuleAssembly
+assembleModule docHash srcHash importsTable staticsTable tables methods = do
   checkHex "doc_sha256" docHash
   checkHex "source_sha256" srcHash
   unless (length methods == 5)
@@ -220,7 +235,10 @@ assembleModule docHash srcHash importsTable staticsTable methods = do
   mapM_ (uncurry checkMethod) (zip methods [0 :: Int ..])
   unless (importsTable == expectedImports)
     (Left "scaffold imports table is not the callable triple in document order")
-  tables <- resolveStatics staticsTable
+  unless (ttUnpack tables == 0 && ttHPutStr2 tables == 1 && ttRunMainIO1 tables == 2)
+    (Left "scaffold imports positions are not the callable triple positions")
+  checkStaticsLayout staticsTable tables
+  checkHashAgreement docHash srcHash methods
   let provided = map fmBinding methods
       labelMap = zip provided ([0, 1, 2, 3, 4] :: [Integer])
   mapM_ (validateFinishedMethod provided labelMap methods) methods
@@ -244,7 +262,11 @@ checkDuplicateDecls methods = do
 -- | Per-method scaffold agreement at @bN@ position @n@: the shared
 -- descriptor and local count, the single tail entry label, and exactly
 -- one owned info whose index, kind and formal arity are pinned (@b0@ is
--- the THUNK of formal 0, the rest are FUNCTIONs of formal 1).
+-- the THUNK of formal 0, the rest are FUNCTIONs of formal 1). Every
+-- physical word count is pinned at zero: saturated tail calls pass no
+-- incoming or saved words, and no info captures a full word. A @VOID@
+-- formal counts toward the formal arity but passes no physical word, so
+-- it never admits a nonzero count here.
 checkMethod :: FinishedMethod -> Int -> Either String ()
 checkMethod m n = do
   let ctx = "scaffold." ++ fmName m
@@ -263,6 +285,16 @@ checkMethod m n = do
         (Left ("info kind disagrees at " ++ ctx))
       unless (miFormalArity info == expectedArity n)
         (Left ("info arity disagrees at " ++ ctx))
+      unless (miIncomingW info == 0)
+        (Left ("info incoming_w disagrees at " ++ ctx))
+      unless (miIncomingR info == 0)
+        (Left ("info incoming_r disagrees at " ++ ctx))
+      unless (miSavedW info == 0)
+        (Left ("info saved_w disagrees at " ++ ctx))
+      unless (miSavedR info == 0)
+        (Left ("info saved_r disagrees at " ++ ctx))
+      unless (not (miCaptureFullWidth info))
+        (Left ("info capture disagrees at " ++ ctx))
     _ -> Left ("method does not declare exactly one info at " ++ ctx)
 
 -- | Pinned info kind by @bN@ position: only @b0@ is a THUNK.
@@ -275,33 +307,37 @@ expectedArity :: Int -> Int
 expectedArity 0 = 0
 expectedArity _ = 1
 
--- | Resolve the whole scaffold table contract: the imports table is
--- exactly the callable triple (positions @0,1,2@ by construction), while
--- every needed value resolves by identity in the caller-supplied statics
--- table. The erased @void#@ is refused in the statics table; duplicates
--- refuse because the reference would be ambiguous.
-resolveStatics :: [LM.Identity] -> Either String TailTables
-resolveStatics table = do
+-- | Hash agreement: every joined method carries exactly the bound
+-- document and source hashes. Grammar alone never admits a method
+-- recorded under different provenance.
+checkHashAgreement :: String -> String -> [FinishedMethod] -> Either String ()
+checkHashAgreement docHash srcHash methods = do
+  unless (all ((== docHash) . fmDocHash) methods)
+    (Left "scaffold method doc_sha256 disagrees with the bound document hash")
+  unless (all ((== srcHash) . fmSrcHash) methods)
+    (Left "scaffold method source_sha256 disagrees with the bound source hash")
+
+-- | Check the supplied statics table against the lowering's own resolved
+-- positions: every needed identity must sit exactly where the method
+-- bodies' emitted @ldc@ indices address it. A table in another layout
+-- refuses even when it carries the same identities, while a
+-- consistently permuted lowering joined with its own positions
+-- succeeds. The erased @void#@ is refused; duplicates refuse because
+-- the reference would be ambiguous.
+checkStaticsLayout :: [LM.Identity] -> TailTables -> Either String ()
+checkStaticsLayout table tables = do
   unless (nub (map LM.identityKey table) == map LM.identityKey table)
     (Left "scaffold statics table duplicates an identity")
   when (voidIdentity `elem` table)
     (Left "scaffold statics table carries the erased void#")
-  main3Addr <- resolveStatic "main3" table main3Identity
-  stdoutPos <- resolveStatic "stdout" table stdoutIdentity
-  main2Pos <- resolveStatic "main2" table main2Identity
-  truePos <- resolveStatic "True" table trueIdentity
-  pure (TailTables 0 1 2 main3Addr stdoutPos main2Pos truePos)
-
--- | Locate one needed identity in the statics table by full equality.
--- Absence refuses; duplication refuses (the reference would be
--- ambiguous). The duplicate case is unreachable past the table-wide
--- gate above but stays total.
-resolveStatic :: String -> [LM.Identity] -> LM.Identity -> Either String Int
-resolveStatic what table want =
-  case [i | (i, got) <- zip [0 :: Int ..] table, got == want] of
-    [i] -> Right i
-    [] -> Left ("scaffold statics table is missing " ++ what)
-    _ -> Left ("scaffold statics table duplicates " ++ what)
+  checkPos "main3" (ttMain3Addr tables) main3Identity
+  checkPos "stdout" (ttStdout tables) stdoutIdentity
+  checkPos "main2" (ttMain2Val tables) main2Identity
+  checkPos "True" (ttTrueVal tables) trueIdentity
+  where
+    checkPos what pos want =
+      unless (pos < length table && table !! pos == want)
+        (Left ("scaffold statics layout disagrees at " ++ what))
 
 -- | Exact carrier hash grammar, mirroring the finished-method side:
 -- 64 lowercase hex characters, carried but never computed here.
