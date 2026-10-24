@@ -1,8 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Native finished-module envelope command: one validated fresh
--- @Main.jstg.json@ Hello document plus its compiled source file in,
--- one envelope JSON file out, with NO Java STG lowering.
+-- @Main.jstg.json@ document plus its compiled source file in, one
+-- envelope JSON file out, with NO Java STG lowering. Hello-shaped
+-- documents take the exact join; anything else takes the native
+-- collection route, which declines outside its scope.
 --
 -- Each input file is read ONCE through the bounded reader; the
 -- document is parsed from those snapshot bytes and both digests
@@ -33,7 +35,7 @@ import ModuleEnvelope
   ( EnvelopeRefusal (..)
   , encodeEnvelope
   , hashInputText
-  , produceEnvelope
+  , produceEnvelopeNative
   , readBoundedFile
   )
 import System.Directory (removeFile, renameFile)
@@ -99,10 +101,13 @@ run prog cfg = do
   srcText <- mustRead "source" (cfgSource cfg)
   docHash <- mustHash "doc" (cfgDoc cfg) docText
   srcHash <- mustHash "source" (cfgSource cfg) srcText
-  doc <- case parseJson docText >>= readAstDoc of
+  raw <- case parseJson docText of
+    Left why -> die 3 (prog ++ ": cannot parse doc input: " ++ why)
+    Right value -> pure value
+  doc <- case readAstDoc raw of
     Left why -> die 3 (prog ++ ": cannot parse doc input: " ++ why)
     Right parsed -> pure parsed
-  env <- case produceEnvelope docHash srcHash doc of
+  env <- case produceEnvelopeNative docHash srcHash raw doc of
     Left (UnsupportedShape why) -> die 1 (prog ++ ": declined: unsupported shape: " ++ why)
     Left (InvalidDocument why) -> die 3 (prog ++ ": declined: invalid document: " ++ why)
     Right admitted -> pure admitted

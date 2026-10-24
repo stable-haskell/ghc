@@ -73,6 +73,7 @@ module ModuleEnvelope
   , Envelope (..)
   , EnvelopeRefusal (..)
   , produceEnvelope
+  , produceEnvelopeNative
   , refusalMessage
   , encodeEnvelope
   , hashFileBytes
@@ -91,7 +92,7 @@ import Data.Char (ord)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, nub)
 import qualified LinkMetadata as LM
-import FinishedMethod (FinishedMethod (..), encodeFinishedMethodValue)
+import FinishedMethod (FinishedMethod (..), InfoKind (..), MethodInfo, encodeFinishedMethodValue)
 import Jstg.Ast
   ( AstArg (..)
   , AstBinder (..)
@@ -109,7 +110,24 @@ import Jstg.Ast
   , ConstructorLayout (..)
   , Entity (..)
   )
-import ModuleCollection (AdmittedBinding, abIdentity, nativeUniqueAdmitted)
+import Jstg.Json (JVal)
+import ModuleCollection
+  ( AdmittedBinding
+  , BankGeometry (..)
+  , CollectionGeometry (..)
+  , CollectionMethod (..)
+  , ContinueSpec
+  , abIdentity
+  , binaryOwner
+  , cafBankGeometry
+  , classifyAndMatchContinuation
+  , classifySelection
+  , collectionInfo
+  , isFrameOp
+  , nativeBankGeometry
+  , nativeUniqueAdmitted
+  , verifyEntrySelection
+  )
 import ModuleScaffold
   ( ModuleAssembly
   , asmFacts
@@ -123,7 +141,8 @@ import ModuleScaffold
   , voidIdentity
   )
 import ModuleTailLower (helloCallableIdentities, lowerHelloTailCalls, tailOwner)
-import PlanModel (PJson (..), renderJson)
+import PlanAdmission (MethodSpec (..), WantedWorker (..))
+import PlanModel (PJson (..), Plan, pCode, renderJson)
 import System.Exit (ExitCode (..))
 import System.IO
   ( IOMode (..)
@@ -287,6 +306,178 @@ selectEnvelopeRoute admitted doc =
     Right _
       | all (`elem` map abIdentity admitted) expectedBindings -> HelloRoute
       | otherwise -> CollectionRoute "envelope collection route is outside the producer scope: the five tail targets are not all admitted document bindings"
+
+-- | Produce the envelope through the native module route: the
+-- document-driven Hello join for Hello-shaped documents
+-- (byte-identical to 'produceEnvelope'), and the generic collection
+-- join below for anything else. The raw document value travels
+-- alongside the decoded document because route classification reads
+-- both (the lane projectors select over the raw value while the
+-- typed projectors read the decoded document). Every existing
+-- caller keeps 'produceEnvelope'.
+produceEnvelopeNative :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal Envelope
+produceEnvelopeNative docHash srcHash raw doc = do
+  invalid (checkLowerHex "doc_sha256" docHash)
+  invalid (checkLowerHex "source_sha256" srcHash)
+  admitted <- admissionGate doc
+  case selectEnvelopeRoute admitted doc of
+    HelloRoute -> helloEnvelope docHash srcHash doc
+    CollectionRoute _ -> collectionEnvelope docHash srcHash raw doc admitted
+
+-- | The generic collection join: the admitted bindings select one
+-- canonical per-method query each (worker from the recorded
+-- identity, module-global label in code document order, owner by the
+-- binary-owner law, word banks proved from the declared formals);
+-- the collection seam classifies every selection ('classifySelection');
+-- every placed entry re-pins the document-driven worker, identity
+-- and label agreement ('verifyEntrySelection', the gate
+-- 'collectEntryMethods' enforces); every frame-continuation entry
+-- classifies and matches from the bound document
+-- ('classifyAndMatchContinuation', its first real caller); and the
+-- existing scaffold assembly joins the terminal ('assembleModule',
+-- which covers the Hello geometry only, so every generic document
+-- declines there with the scope named). No Java lowering is ever
+-- consulted: any disagreement refuses with its kind, so drivers can
+-- tell a scope decline from a self-contradictory document.
+collectionEnvelope :: String -> String -> JVal -> AstDoc -> [AdmittedBinding] -> Either EnvelopeRefusal Envelope
+collectionEnvelope docHash srcHash raw doc admitted = do
+  classified <- unsupported (classifyItems doc)
+  (entryId, entryLabel) <- unsupported (nativeEntry doc classified)
+  selections <- mapM (unsupported . uncurry nativeSelection) (zip [0 :: Integer ..] [binding | binding@(DocCode _ _ _ _ _) <- classified])
+  placed <- mapM (classifyOne doc raw docHash srcHash) selections
+  mapM_ verifyOne placed
+  geo <- unsupported (nativeGeometry doc classified selections entryLabel)
+  mapM_ (unsupported . matchOne placed geo selections) (continuations placed)
+  asm <- case assembleModule docHash srcHash doc [] [] [] of
+    Right joined -> Right joined
+    Left why -> Left (UnsupportedShape ("envelope collection assembly is outside the producer scope: " ++ why))
+  buildEnvelope doc docHash srcHash asm [] entryId entryLabel
+  where
+    verifyOne :: (LM.Identity, Integer, Plan, [MethodInfo]) -> Either EnvelopeRefusal ()
+    verifyOne (ident, label, plan, _) = case verifyEntrySelection admitted ident label plan of
+      Right () -> Right ()
+      Left why -> Left (InvalidDocument ("envelope native selection disagrees with itself: " ++ why))
+    matchOne :: [(LM.Identity, Integer, Plan, [MethodInfo])] -> CollectionGeometry -> [(LM.Identity, Integer, WantedWorker, MethodSpec, CollectionMethod)] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
+    matchOne placedEntries geo selections (ident, label, _, infos) = do
+      (want, method) <- case [(w, m) | (i, _, w, m, _) <- selections, i == ident] of
+        [(w, m)] -> Right (w, m)
+        _ -> Left ("envelope native route continuation without exactly one selection: " ++ LM.prettyIdentity ident)
+      classifyAndMatchContinuation doc raw docHash srcHash want method geo placedEntries ident label infos
+
+-- | Derive one canonical selection from a code binding in document
+-- order: the worker replays the recorded identity; the label is the
+-- code document-order index (the same convention the manifest
+-- builder counts); the owner follows the binary-owner law; the
+-- method name is the module-global label; the banks are the fixed
+-- word pair proved from the declared formals below. Closures outside
+-- the function/CAF record (reentrant nullary closures, updatable
+-- closures with formals) are well-formed but outside the route
+-- scope.
+nativeSelection :: Integer -> DocBinding -> Either String (LM.Identity, Integer, WantedWorker, MethodSpec, CollectionMethod)
+nativeSelection label binding = case binding of
+  DocCode ident update formals _ _ -> do
+    kind <- case (update, formals) of
+      ("updatable", []) -> Right Thunk
+      ("reentrant", _ : _) -> Right Function
+      _ -> Left ("envelope native route closure kind is outside the producer scope: " ++ LM.identityKey ident)
+    spells <- mapM (formalSpell ident) formals
+    (bankX, bankY) <- nativeBanks ident spells
+    geometry <- case kind of
+      Function -> nativeBankGeometry ident spells
+      Thunk -> Right cafBankGeometry
+      _ -> Left ("envelope native route info kind is outside the producer scope: " ++ LM.identityKey ident)
+    let unit = LM.identUnit ident
+        modul = LM.identModule ident
+        want = WantedWorker unit modul (LM.identName ident) (LM.identNs ident)
+        method = MethodSpec (binaryOwner unit modul) ("b" ++ show label) bankX bankY
+    Right (ident, label, want, method, CollectionMethod ident label kind geometry)
+  _ -> Left "envelope native route selection expects code bindings only"
+
+-- | Declared spell of one formal: voids erase to the @"void"@
+-- marker the bank mapping counts toward the arity with no physical
+-- traffic; any other formal carries exactly one representation.
+formalSpell :: LM.Identity -> AstBinder -> Either String String
+formalSpell ident binder = case binderReps binder of
+  [] -> Right "void"
+  [rep] -> Right (repSpelling rep)
+  _ -> Left ("envelope native route formal without exactly one representation: " ++ LM.identityKey ident)
+
+-- | Prove the selection banks from the declared formals through the
+-- collection seam's own bank mapping (single source of truth: one
+-- spell is probed per formal position, never reclassified here). At
+-- most two formals, every one on the word bank: the fixed pair every
+-- projector pins. Anything else — a third formal, a reference or
+-- erased formal, an unknown spell — is well-formed but outside the
+-- route scope and refuses with its spell named.
+nativeBanks :: LM.Identity -> [String] -> Either String (Integer, Integer)
+nativeBanks ident spells = do
+  unless (length spells <= 2)
+    (Left ("envelope native route selection needs at most two formals: " ++ LM.prettyIdentity ident))
+  mapM_ (requireWordBank ident) spells
+  Right (0, 1)
+  where
+    requireWordBank ctx spell = case nativeBankGeometry ctx [spell] of
+      Right geo
+        | bgFormalArity geo == 1 && bgIncomingW geo == 1 && bgIncomingR geo == 0 -> Right ()
+      _ -> Left ("envelope native route formal without a word bank: " ++ spell ++ " (" ++ LM.prettyIdentity ctx ++ ")")
+
+-- | Classify one selection through the collection seam, allocating
+-- its single info. A refusing verdict is a scope decline with the
+-- binding named, never a guessed body.
+classifyOne :: AstDoc -> JVal -> String -> String -> (LM.Identity, Integer, WantedWorker, MethodSpec, CollectionMethod) -> Either EnvelopeRefusal (LM.Identity, Integer, Plan, [MethodInfo])
+classifyOne doc raw docHash srcHash (ident, _, want, method, cm) =
+  case classifySelection doc raw docHash srcHash want method of
+    Right plan -> Right (ident, cmLabel cm, plan, [collectionInfo cm])
+    Left why -> Left (UnsupportedShape (why ++ ": " ++ LM.prettyIdentity ident))
+
+-- | Frame-continuation entries: placed entries whose classified plan
+-- carries frame ops take the continuation path; every other entry
+-- joins through its own adapter downstream.
+continuations :: [(LM.Identity, Integer, Plan, [MethodInfo])] -> [(LM.Identity, Integer, Plan, [MethodInfo])]
+continuations placed = [entry | entry@(_, _, plan, _) <- placed, any isFrameOp (pCode plan)]
+
+-- | The compiler-recorded entry of the native route: exactly one
+-- code binding named @main@ in the document module. Anything else —
+-- a missing entry, two mains, an entry outside the module — is
+-- well-formed but outside the route scope.
+nativeEntry :: AstDoc -> [DocBinding] -> Either String (LM.Identity, Integer)
+nativeEntry doc classified =
+  case [(label, ident) | (label, ident) <- zip [0 :: Integer ..] codeIdents, isMain ident] of
+    [(label, ident)] -> Right (ident, label)
+    _ -> Left "envelope native route entry is not exactly one main binding of the document module"
+  where
+    codeIdents = [ident | DocCode ident _ _ _ _ <- classified]
+    isMain ident = LM.identUnit ident == astUnit doc
+      && LM.identModule ident == astModule doc
+      && LM.identName ident == "main"
+
+-- | Derive the shared collection geometry from recorded facts: the
+-- binary owner, the recorded entry label, one placement per
+-- selection, the declared imports, and the data/static identities in
+-- document order (strings, constructor values and CAF cells are
+-- statics; strings and constructor values are data). An undeclared
+-- external refuses with its own reason.
+nativeGeometry :: AstDoc -> [DocBinding] -> [(LM.Identity, Integer, WantedWorker, MethodSpec, CollectionMethod)] -> Integer -> Either String CollectionGeometry
+nativeGeometry doc classified selections entryLabel = do
+  exts <- extDeclOf doc
+  let methods = [cm | (_, _, _, _, cm) <- selections]
+      cafs = [cmBinding cm | cm <- methods, cmKind cm == Thunk]
+      isStatic binding = case binding of
+        DocString _ _ -> True
+        DocStatic _ _ _ -> True
+        DocCode ident _ _ _ _ -> ident `elem` cafs
+      isData binding = case binding of
+        DocString _ _ -> True
+        DocStatic _ _ _ -> True
+        DocCode _ _ _ _ _ -> False
+  Right (CollectionGeometry
+    { cgOwner = binaryOwner (astUnit doc) (astModule doc)
+    , cgEntryLabel = entryLabel
+    , cgMethods = methods
+    , cgImports = [ident | (ident, _, _) <- exts]
+    , cgStatics = [docIdent binding | binding <- classified, isStatic binding]
+    , cgData = [docIdent binding | binding <- classified, isData binding]
+    })
 
 -- | The exact Hello join, unchanged: the bound lowering plus the
 -- assembly (which resolves the tables internally and re-lowers the

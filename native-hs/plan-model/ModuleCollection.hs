@@ -74,6 +74,7 @@ module ModuleCollection
   , CollectionGeometry (..)
   , collectionPlacements
   , collectEntryMethods
+  , verifyEntrySelection
   , collectionGeometry
   , encodeCollectionGeometry
   , encodeCollectionGeometryValue
@@ -88,6 +89,7 @@ module ModuleCollection
   , ContinueSpec (..)
   , matchContinuation
   , classifyAndMatchContinuation
+  , classifySelection
   , findQuad
   , parseDiamond
   , splitPushRegion
@@ -1159,6 +1161,23 @@ classifyAndMatchContinuation doc raw docHash srcHash want method geo placed iden
     AmbiguousLanes -> Left ("collection production ambiguous across lanes: " ++ LM.prettyIdentity ident)
     LaneLowerRefused -> Left ("collection production lowering refused: " ++ LM.prettyIdentity ident)
   matchContinuation doc geo placed (ident, label, plan, infos)
+
+-- | Actual selection on this seam: classify one caller-supplied
+-- (worker, method) selection from the bound document through
+-- 'PlanRoute.classifyWorkerDoc', returning the admitted plan. The
+-- caller owns worker and method selection (the emission parameters
+-- the driver supplies, never invented here); this seam owns the
+-- classification call, reusing the existing chain with no second
+-- pipeline and no new framework. A non-unique or refusing
+-- classification is a refusal with this seam named, never a guessed
+-- body.
+classifySelection :: AstDoc -> JVal -> String -> String -> WantedWorker -> MethodSpec -> Either String Plan
+classifySelection doc raw docHash srcHash want method =
+  case classifyWorkerDoc want method docHash srcHash doc raw of
+    UniqueAdmitted admitted -> Right admitted
+    OutsideNativeIR -> Left "collection selection outside the native IR"
+    AmbiguousLanes -> Left "collection selection ambiguous across lanes"
+    LaneLowerRefused -> Left "collection selection lowering refused"
 
 -- | Split a continuation plan at its unique resume label: the entry
 -- region before it, the resume region starting with it.
