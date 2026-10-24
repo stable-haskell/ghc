@@ -11,14 +11,18 @@
 -- reader/admission/codegen, or fills gaps: an unknown table entry or
 -- an unlisted runtime reference refuses here first.
 --
--- Scope is the first executable slice (accepted Goal29 decision
--- @86955769@, criteria unchanged): straight-line code plus labels,
--- unconditional branches and returns, loads/stores, int/long
--- constants, the frozen Fiber field triple, the generated @infos@
--- array, object creation with explicit @\<init\>@, and the single
--- admitted allocation-charge call. Conditional branches, switches,
--- virtual calls beyond @Fiber.pushInfo@, and external call lowering
--- refuse in this slice and join only with their own grounding.
+-- Slice 1 (accepted Goal29 decision @86955769@, criteria unchanged)
+-- carries straight-line code plus labels, unconditional branches and
+-- returns, loads/stores, int/long constants, the frozen Fiber field
+-- triple, the generated @infos@ array, object creation with explicit
+-- @\<init\>@, and the single admitted allocation-charge call. Slice 2
+-- adds the @function@ info kind, the @ifne@ conditional branch for
+-- two-way alternative dispatch, reference array store, @pop@,
+-- int-to-long conversion and long multiplication for the verified
+-- @main1@ shape, plus whole-collection @doc_sha256@/@source_sha256@
+-- provenance. Switches, virtual calls beyond @Fiber.pushInfo@, and
+-- external call lowering still refuse and join only with their own
+-- grounding.
 --
 -- Method identity reuses the existing gate conventions
 -- (@PlanModel.checkTop@): owner @hs/\<unit\>/\<module slash\>@, name
@@ -51,6 +55,7 @@ import PlanModel
   , asInt
   , asObj
   , asStr
+  , checkHex64
   , field
   , renderJson
   )
@@ -65,11 +70,14 @@ methodSchema = 1
 methodProfile :: String
 methodProfile = "mplan-method-v1"
 
--- | Explicit info-table entry kinds for slice 1. A THUNK entry starts
--- a suspended closure body; a RETURN_POINT entry owns one suspended
--- continuation. Constructor, function and CAF info shapes arrive with
--- their own lowering slices.
-data InfoKind = Thunk | ReturnPoint
+-- | Explicit info-table entry kinds for slices 1-2. A THUNK entry
+-- starts a suspended closure body; a RETURN_POINT entry owns one
+-- suspended continuation; a FUNCTION entry owns one plain function
+-- body. Constructor, CAF and PAP info shapes arrive with their own
+-- lowering slices. The spellings map to the verified
+-- @ghcjvm.rts.Abi@ kind numbers (THUNK, RETURN_POINT, FUNCTION) in
+-- the mechanical writer, never here.
+data InfoKind = Thunk | ReturnPoint | Function
   deriving (Eq, Show)
 
 -- | One explicit RTS info record: index into the generated @infos@
@@ -97,6 +105,7 @@ data MethodInfo = MethodInfo
 data FinishedOp
   = FLabel String
   | FGoto String
+  | FIfNe String
   | FLoadWord Int
   | FLoadRef Int
   | FLoadInt Int
@@ -109,13 +118,17 @@ data FinishedOp
   | FPutField String String String
   | FArrayLoad
   | FArrayLoadLong
+  | FArrayStore
   | FArrayStoreLong
   | FNew String
   | FDup
+  | FPop
   | FInvokeSpecial String String String
   | FInvokeStatic String String String
   | FInvokeVirtual String String String
   | FIAdd
+  | FI2L
+  | FLMul
   | FIReturn
   | FAReturn
   | FReturn
@@ -129,6 +142,8 @@ data FinishedMethod = FinishedMethod
   , fmOwner :: String
   , fmName :: String
   , fmDescriptor :: String
+  , fmDocHash :: String
+  , fmSrcHash :: String
   , fmMaxLocals :: Int
   , fmInfos :: [MethodInfo]
   , fmCode :: [FinishedOp]
@@ -144,12 +159,14 @@ encodeFinishedMethodValue m = PObj
   [ ("binding", encodeIdent (fmBinding m))
   , ("code", PArr (map encodeOp (fmCode m)))
   , ("descriptor", PStr (fmDescriptor m))
+  , ("doc_sha256", PStr (fmDocHash m))
   , ("infos", PArr (map encodeInfo (fmInfos m)))
   , ("max_locals", PInt (toInteger (fmMaxLocals m)))
   , ("method_schema", PInt methodSchema)
   , ("name", PStr (fmName m))
   , ("owner", PStr (fmOwner m))
   , ("profile", PStr methodProfile)
+  , ("source_sha256", PStr (fmSrcHash m))
   ]
 
 encodeInfo :: MethodInfo -> PJson
@@ -168,11 +185,13 @@ encodeInfo info = PObj
 renderKind :: InfoKind -> String
 renderKind Thunk = "thunk"
 renderKind ReturnPoint = "return-point"
+renderKind Function = "function"
 
 encodeOp :: FinishedOp -> PJson
 encodeOp op = case op of
   FLabel name -> PObj [("name", PStr name), ("op", PStr "label")]
   FGoto target -> PObj [("op", PStr "goto"), ("target", PStr target)]
+  FIfNe target -> PObj [("op", PStr "ifne"), ("target", PStr target)]
   FLoadWord slot -> PObj [("op", PStr "lload"), ("slot", PInt (toInteger slot))]
   FLoadRef slot -> PObj [("op", PStr "aload"), ("slot", PInt (toInteger slot))]
   FLoadInt slot -> PObj [("op", PStr "iload"), ("slot", PInt (toInteger slot))]
@@ -189,9 +208,11 @@ encodeOp op = case op of
     , ("op", PStr "putfield"), ("owner", PStr owner)]
   FArrayLoad -> PObj [("op", PStr "aaload")]
   FArrayLoadLong -> PObj [("op", PStr "laload")]
+  FArrayStore -> PObj [("op", PStr "aastore")]
   FArrayStoreLong -> PObj [("op", PStr "lastore")]
   FNew cls -> PObj [("class", PStr cls), ("op", PStr "new")]
   FDup -> PObj [("op", PStr "dup")]
+  FPop -> PObj [("op", PStr "pop")]
   FInvokeSpecial owner name descriptor -> PObj
     [("descriptor", PStr descriptor), ("name", PStr name)
     , ("op", PStr "invokespecial"), ("owner", PStr owner)]
@@ -202,6 +223,8 @@ encodeOp op = case op of
     [("descriptor", PStr descriptor), ("name", PStr name)
     , ("op", PStr "invokevirtual"), ("owner", PStr owner)]
   FIAdd -> PObj [("op", PStr "iadd")]
+  FI2L -> PObj [("op", PStr "i2l")]
+  FLMul -> PObj [("op", PStr "lmul")]
   FIReturn -> PObj [("op", PStr "ireturn")]
   FAReturn -> PObj [("op", PStr "areturn")]
   FReturn -> PObj [("op", PStr "return")]
@@ -235,8 +258,8 @@ decodeFinishedMethod :: String -> JVal -> Either String FinishedMethod
 decodeFinishedMethod ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx
-    ["binding", "code", "descriptor", "infos", "max_locals"
-    , "method_schema", "name", "owner", "profile"] [] kvs
+    ["binding", "code", "descriptor", "doc_sha256", "infos", "max_locals"
+    , "method_schema", "name", "owner", "profile", "source_sha256"] [] kvs
   schema <- field "method_schema" kvs >>= asInt (ctx ++ ".method_schema")
   unless (schema == methodSchema)
     (Left ("unexpected method.method_schema: " ++ show schema))
@@ -247,13 +270,15 @@ decodeFinishedMethod ctx val = do
   code <- field "code" kvs >>= asArr (ctx ++ ".code")
     >>= mapM (decodeOp (ctx ++ ".code[]"))
   descriptor <- field "descriptor" kvs >>= asStr (ctx ++ ".descriptor")
+  docHash <- field "doc_sha256" kvs >>= reqHex64 (ctx ++ ".doc_sha256")
   infos <- field "infos" kvs >>= asArr (ctx ++ ".infos")
     >>= mapM (decodeInfo (ctx ++ ".infos[]"))
   maxLocals <- field "max_locals" kvs >>= asInt (ctx ++ ".max_locals")
     >>= checkWord (ctx ++ ".max_locals")
   owner <- field "owner" kvs >>= asStr (ctx ++ ".owner")
   name <- field "name" kvs >>= asStr (ctx ++ ".name")
-  pure (FinishedMethod binding owner name descriptor maxLocals infos code)
+  srcHash <- field "source_sha256" kvs >>= reqHex64 (ctx ++ ".source_sha256")
+  pure (FinishedMethod binding owner name descriptor docHash srcHash maxLocals infos code)
 
 decodeInfo :: String -> JVal -> Either String MethodInfo
 decodeInfo ctx val = do
@@ -281,6 +306,7 @@ parseKind :: String -> String -> Either String InfoKind
 parseKind ctx text = case text of
   "thunk" -> Right Thunk
   "return-point" -> Right ReturnPoint
+  "function" -> Right Function
   _ -> Left ("unknown info kind at " ++ ctx ++ ": " ++ text)
 
 decodeOp :: String -> JVal -> Either String FinishedOp
@@ -294,6 +320,9 @@ decodeOp ctx val = do
     "goto" -> do
       checkKeys ctx ["op", "target"] [] kvs
       FGoto <$> (field "target" kvs >>= reqNonempty (ctx ++ ".target"))
+    "ifne" -> do
+      checkKeys ctx ["op", "target"] [] kvs
+      FIfNe <$> (field "target" kvs >>= reqNonempty (ctx ++ ".target"))
     "lload" -> FLoadWord <$> slotField ctx kvs
     "aload" -> FLoadRef <$> slotField ctx kvs
     "iload" -> FLoadInt <$> slotField ctx kvs
@@ -316,15 +345,19 @@ decodeOp ctx val = do
     "putfield" -> uncurry3 FPutField <$> refFields ctx kvs
     "aaload" -> bare ctx kvs FArrayLoad
     "laload" -> bare ctx kvs FArrayLoadLong
+    "aastore" -> bare ctx kvs FArrayStore
     "lastore" -> bare ctx kvs FArrayStoreLong
     "new" -> do
       checkKeys ctx ["class", "op"] [] kvs
       FNew <$> (field "class" kvs >>= reqNonempty (ctx ++ ".class"))
     "dup" -> bare ctx kvs FDup
+    "pop" -> bare ctx kvs FPop
     "invokespecial" -> uncurry3 FInvokeSpecial <$> refFields ctx kvs
     "invokestatic" -> uncurry3 FInvokeStatic <$> refFields ctx kvs
     "invokevirtual" -> uncurry3 FInvokeVirtual <$> refFields ctx kvs
     "iadd" -> bare ctx kvs FIAdd
+    "i2l" -> bare ctx kvs FI2L
+    "lmul" -> bare ctx kvs FLMul
     "ireturn" -> bare ctx kvs FIReturn
     "areturn" -> bare ctx kvs FAReturn
     "return" -> bare ctx kvs FReturn
@@ -386,6 +419,13 @@ reqNonempty ctx val = do
   text <- asStr ctx val
   unless (not (null text)) (Left ("empty string at " ++ ctx))
   pure text
+
+reqHex64 :: String -> JVal -> Either String String
+reqHex64 ctx val = do
+  text <- reqNonempty ctx val
+  case checkHex64 ctx text of
+    Left why -> Left why
+    Right () -> Right text
 
 asBool :: String -> JVal -> Either String Bool
 asBool _ (JBool flag) = Right flag
@@ -453,7 +493,8 @@ validateFinishedMethod provided labelMap m = do
   let labels = [name | FLabel name <- fmCode m]
   unless (length (nub labels) == length labels)
     (Left ("duplicate label at " ++ ctx))
-  mapM_ (checkTarget labels ctx) [target | FGoto target <- fmCode m]
+  mapM_ (checkTarget labels ctx)
+    ([target | FGoto target <- fmCode m] ++ [target | FIfNe target <- fmCode m])
   unless (not (null (fmCode m)))
     (Left ("method without code at " ++ ctx))
   let indices = map miIndex (fmInfos m)
@@ -500,6 +541,7 @@ checkOp :: String -> String -> Int -> FinishedOp -> Either String ()
 checkOp ctx owner maxLocals op = case op of
   FLabel name -> unless (validLabel name) (Left ("bad label at " ++ ctx))
   FGoto _ -> Right ()
+  FIfNe _ -> Right ()
   FLoadWord slot -> slotOk slot
   FLoadRef slot -> slotOk slot
   FLoadInt slot -> slotOk slot
@@ -512,9 +554,11 @@ checkOp ctx owner maxLocals op = case op of
   FPutField o n d -> checkField o n d
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
+  FArrayStore -> Right ()
   FArrayStoreLong -> Right ()
   FNew cls -> checkRtsClass cls
   FDup -> Right ()
+  FPop -> Right ()
   FInvokeSpecial o n d -> do
     unless (n == "<init>") (Left ("invokespecial target is not <init> at " ++ ctx))
     unless (not (null d) && last d == 'V')
@@ -527,6 +571,8 @@ checkOp ctx owner maxLocals op = case op of
     unless ((o, n, d) `elem` admittedVirtuals)
       (Left ("unlisted virtual call at " ++ ctx ++ ": " ++ o ++ "." ++ n))
   FIAdd -> Right ()
+  FI2L -> Right ()
+  FLMul -> Right ()
   FIReturn -> Right ()
   FAReturn -> Right ()
   FReturn -> Right ()

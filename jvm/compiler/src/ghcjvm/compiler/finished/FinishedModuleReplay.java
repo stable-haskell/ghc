@@ -24,12 +24,15 @@ import java.util.Set;
  * gaps: an unknown op or an unlisted runtime reference refuses here
  * first.
  *
- * <p>Scope is the first executable slice: straight-line code plus
- * labels, unconditional branches and returns, loads/stores, int/long
- * constants, the frozen Fiber field triple, the generated
- * {@code infos} array, object creation with explicit {@code <init>},
- * and the single admitted allocation-charge call. Anything outside
- * the whitelist refuses; later slices join with their own grounding.
+ * <p>Scope covers executable slices 1 and 2: straight-line code
+ * plus labels, unconditional and {@code ifne} conditional branches
+ * for two-way alternative dispatch, returns, loads/stores,
+ * int/long constants, int-to-long conversion and long multiplication,
+ * {@code pop}, reference array store, the frozen Fiber field triple,
+ * the generated {@code infos} array, object creation with explicit
+ * {@code <init>}, and the single admitted allocation-charge call.
+ * Anything outside the whitelist refuses; later slices join with
+ * their own grounding.
  *
  * <p>Shape note: the binding join (the binding must be a provided
  * planned binding whose recorded label owns the method name) needs
@@ -88,12 +91,14 @@ public final class FinishedModuleReplay {
     }
   }
 
-  /** Explicit info-table entry kinds for slice 1. */
+  /** Explicit info-table entry kinds for slices 1 and 2. */
   public enum InfoKind {
     /** A suspended closure body entry. */
     THUNK,
     /** One suspended continuation entry. */
-    RETURN_POINT
+    RETURN_POINT,
+    /** One plain function body entry. */
+    FUNCTION
   }
 
   /** One explicit RTS info record: index, kind, name, arities, and capture. */
@@ -108,11 +113,14 @@ public final class FinishedModuleReplay {
     }
   }
 
-  /** One physical JVM op with every operand explicit; the closed slice-1 grammar. */
+  /**
+   * One physical JVM op with every operand explicit; the closed
+   * slices 1-2 grammar.
+   */
   public sealed interface Op
-      permits LabelOp, GotoOp, LoadOp, StoreOp, LdcIntOp, LdcLongOp,
-          FieldOp, ArrayOp, NewOp, DupOp, InvokeOp, IAddOp,
-          IReturnOp, AReturnOp, ReturnOp {}
+      permits LabelOp, GotoOp, IfNeOp, LoadOp, StoreOp, LdcIntOp,
+          LdcLongOp, FieldOp, ArrayOp, NewOp, DupOp, PopOp, InvokeOp,
+          IAddOp, I2LOp, LMulOp, IReturnOp, AReturnOp, ReturnOp {}
 
   /** Symbolic method-local label. */
   public record LabelOp(String name) implements Op {
@@ -127,6 +135,14 @@ public final class FinishedModuleReplay {
     /** Compact constructor canonicalizing null rejection. */
     public GotoOp {
       Objects.requireNonNull(target, "goto.target");
+    }
+  }
+
+  /** Conditional branch to a method-local label for two-way dispatch. */
+  public record IfNeOp(String target) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public IfNeOp {
+      Objects.requireNonNull(target, "ifne.target");
     }
   }
 
@@ -164,7 +180,10 @@ public final class FinishedModuleReplay {
     }
   }
 
-  /** Operand-free array op: {@code aaload}/{@code laload}/{@code lastore}. */
+  /**
+   * Operand-free array op: {@code aaload}/{@code laload} loads plus
+   * {@code aastore}/{@code lastore} stores.
+   */
   public record ArrayOp(String op) implements Op {
     /** Compact constructor canonicalizing null rejection. */
     public ArrayOp {
@@ -183,6 +202,9 @@ public final class FinishedModuleReplay {
   /** Operand-free {@code dup}. */
   public record DupOp() implements Op {}
 
+  /** Operand-free {@code pop}. */
+  public record PopOp() implements Op {}
+
   /** {@code invokespecial}/{@code invokestatic}/{@code invokevirtual}, verbatim. */
   public record InvokeOp(String op, String owner, String name, String descriptor)
       implements Op {
@@ -198,6 +220,12 @@ public final class FinishedModuleReplay {
   /** Operand-free {@code iadd}. */
   public record IAddOp() implements Op {}
 
+  /** Operand-free {@code i2l}. */
+  public record I2LOp() implements Op {}
+
+  /** Operand-free {@code lmul}. */
+  public record LMulOp() implements Op {}
+
   /** Terminal {@code ireturn}. */
   public record IReturnOp() implements Op {}
 
@@ -207,16 +235,22 @@ public final class FinishedModuleReplay {
   /** Terminal {@code return}. */
   public record ReturnOp() implements Op {}
 
-  /** One finished method: binding, identity, locals, infos, and the op stream. */
+  /**
+   * One finished method: binding, identity, whole-collection
+   * provenance hashes, locals, infos, and the op stream.
+   */
   public record FinishedMethod(
       Binding binding, String owner, String name, String descriptor,
-      int maxLocals, List<MethodInfo> infos, List<Op> code) {
+      String docHash, String srcHash, int maxLocals,
+      List<MethodInfo> infos, List<Op> code) {
     /** Compact constructor canonicalizing null rejection and copies. */
     public FinishedMethod {
       Objects.requireNonNull(binding, "binding");
       Objects.requireNonNull(owner, "owner");
       Objects.requireNonNull(name, "name");
       Objects.requireNonNull(descriptor, "descriptor");
+      Objects.requireNonNull(docHash, "docHash");
+      Objects.requireNonNull(srcHash, "srcHash");
       infos = List.copyOf(infos);
       code = List.copyOf(code);
     }
@@ -271,6 +305,13 @@ public final class FinishedModuleReplay {
             "replay missing label `" + go.target() + "`");
       }
       cb.goto_(target);
+    } else if (op instanceof IfNeOp branch) {
+      java.lang.classfile.Label target = labels.get(branch.target());
+      if (target == null) {
+        throw new FinishedRefused(
+            "replay missing label `" + branch.target() + "`");
+      }
+      cb.ifne(target);
     } else if (op instanceof LoadOp load) {
       switch (load.op()) {
         case "lload" -> cb.lload(load.slot());
@@ -301,6 +342,7 @@ public final class FinishedModuleReplay {
       switch (array.op()) {
         case "aaload" -> cb.aaload();
         case "laload" -> cb.laload();
+        case "aastore" -> cb.aastore();
         case "lastore" -> cb.lastore();
         default -> throw new FinishedRefused("replay unknown array " + array.op());
       }
@@ -308,6 +350,8 @@ public final class FinishedModuleReplay {
       cb.new_(binaryName(n.cls(), "new.class"));
     } else if (op instanceof DupOp) {
       cb.dup();
+    } else if (op instanceof PopOp) {
+      cb.pop();
     } else if (op instanceof InvokeOp call) {
       // Owner, name, and descriptor travel verbatim from the op: the
       // whitelist in verify() already admitted the exact triple, so
@@ -329,6 +373,10 @@ public final class FinishedModuleReplay {
       }
     } else if (op instanceof IAddOp) {
       cb.iadd();
+    } else if (op instanceof I2LOp) {
+      cb.i2l();
+    } else if (op instanceof LMulOp) {
+      cb.lmul();
     } else if (op instanceof IReturnOp) {
       cb.ireturn();
     } else if (op instanceof AReturnOp) {
@@ -407,6 +455,8 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused(
           "method.descriptor is not (Lghcjvm/rts/Fiber;)I at " + ctx);
     }
+    checkHexHash(ctx, "method.doc_sha256", method.docHash());
+    checkHexHash(ctx, "method.source_sha256", method.srcHash());
     if (method.maxLocals() < 2) {
       throw new FinishedRefused("method.max_locals below receiver+fiber at " + ctx);
     }
@@ -423,6 +473,10 @@ public final class FinishedModuleReplay {
       if (op instanceof GotoOp go && !labels.contains(go.target())) {
         throw new FinishedRefused(
             "branch to undefined label at " + ctx + ": " + go.target());
+      }
+      if (op instanceof IfNeOp branch && !labels.contains(branch.target())) {
+        throw new FinishedRefused(
+            "branch to undefined label at " + ctx + ": " + branch.target());
       }
     }
     if (method.code().isEmpty()) {
@@ -466,6 +520,20 @@ public final class FinishedModuleReplay {
         || (c >= '0' && c <= '9') || c == '_' || c == '$';
   }
 
+  /** Provenance hashes are 64 lowercase hex characters, mirroring the native decode. */
+  private static void checkHexHash(String ctx, String what, String hash) {
+    if (hash.length() != 64) {
+      throw new FinishedRefused(what + " is not 64 hex characters at " + ctx);
+    }
+    for (int i = 0; i < hash.length(); i++) {
+      char c = hash.charAt(i);
+      boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      if (!hex) {
+        throw new FinishedRefused(what + " is not 64 hex characters at " + ctx);
+      }
+    }
+  }
+
   private static void checkInfo(String ctx, MethodInfo info) {
     String ictx = ctx + ".info(" + info.index() + ")";
     if (info.index() < 0) {
@@ -497,7 +565,7 @@ public final class FinishedModuleReplay {
           throw new FinishedRefused("bad label at " + ctx);
         }
       }
-    } else if (op instanceof GotoOp) {
+    } else if (op instanceof GotoOp || op instanceof IfNeOp) {
       // Targets resolve against the label pre-pass above.
     } else if (op instanceof LoadOp load) {
       checkSlot(ctx, maxLocals, load.slot());
@@ -505,8 +573,10 @@ public final class FinishedModuleReplay {
       checkSlot(ctx, maxLocals, store.slot());
     } else if (op instanceof LdcIntOp || op instanceof LdcLongOp
         || op instanceof ArrayOp || op instanceof DupOp
-        || op instanceof IAddOp || op instanceof IReturnOp
-        || op instanceof AReturnOp || op instanceof ReturnOp) {
+        || op instanceof PopOp || op instanceof IAddOp
+        || op instanceof I2LOp || op instanceof LMulOp
+        || op instanceof IReturnOp || op instanceof AReturnOp
+        || op instanceof ReturnOp) {
       // Constants, array lanes, stack shuffles, and returns carry no
       // admittable reference.
     } else if (op instanceof FieldOp f) {
@@ -582,8 +652,9 @@ public final class FinishedModuleReplay {
   // ---- decode: wire shape only, mirroring decodeFinishedMethod ----
 
   private static final Set<String> TOP_KEYS = Set.of(
-      "binding", "code", "descriptor", "infos", "max_locals",
-      "method_schema", "name", "owner", "profile");
+      "binding", "code", "descriptor", "doc_sha256", "infos",
+      "max_locals", "method_schema", "name", "owner", "profile",
+      "source_sha256");
   private static final Set<String> BINDING_REQUIRED = Set.of(
       "entity", "module", "name", "ns", "unit");
   private static final Set<String> BINDING_ALLOWED = Set.of(
@@ -601,10 +672,11 @@ public final class FinishedModuleReplay {
   private static final Set<String> NEW_KEYS = Set.of("class", "op");
 
   private static final Set<String> KNOWN_OPS = Set.of(
-      "label", "goto", "lload", "aload", "iload", "lstore", "astore",
-      "istore", "ldc_int", "ldc_long", "getfield", "putfield", "aaload",
-      "laload", "lastore", "new", "dup", "invokespecial", "invokestatic",
-      "invokevirtual", "iadd", "ireturn", "areturn", "return");
+      "label", "goto", "ifne", "lload", "aload", "iload", "lstore",
+      "astore", "istore", "ldc_int", "ldc_long", "getfield", "putfield",
+      "aaload", "laload", "aastore", "lastore", "new", "dup", "pop",
+      "invokespecial", "invokestatic", "invokevirtual", "iadd", "i2l",
+      "lmul", "ireturn", "areturn", "return");
 
   /**
    * Decodes one finished-method document; refuses every wire-shape
@@ -657,6 +729,11 @@ public final class FinishedModuleReplay {
       code.add(op(obj(codeRaw.get(i), "method.code[" + i + "]"), i));
     }
     String descriptor = str(root.get("descriptor"), "method.descriptor");
+    String docHash =
+        hexHash(str(root.get("doc_sha256"), "method.doc_sha256"), "method.doc_sha256");
+    String srcHash = hexHash(
+        str(root.get("source_sha256"), "method.source_sha256"),
+        "method.source_sha256");
     List<Object> infosRaw = arr(root.get("infos"), "method.infos");
     List<MethodInfo> infos = new ArrayList<>();
     for (int i = 0; i < infosRaw.size(); i++) {
@@ -666,7 +743,8 @@ public final class FinishedModuleReplay {
     String owner = str(root.get("owner"), "method.owner");
     String name = str(root.get("name"), "method.name");
     return new FinishedMethod(
-        binding, owner, name, descriptor, maxLocals, infos, code);
+        binding, owner, name, descriptor, docHash, srcHash, maxLocals,
+        infos, code);
   }
 
   private static Binding binding(Map<String, Object> m, String what) {
@@ -699,6 +777,7 @@ public final class FinishedModuleReplay {
     InfoKind kind = switch (kindText) {
       case "thunk" -> InfoKind.THUNK;
       case "return-point" -> InfoKind.RETURN_POINT;
+      case "function" -> InfoKind.FUNCTION;
       default -> throw new FinishedRefused(
           "unknown info kind at " + where + ".kind: " + kindText);
     };
@@ -739,6 +818,11 @@ public final class FinishedModuleReplay {
         yield new GotoOp(nonEmpty(
             str(m.get("target"), where + ".target"), where + ".target"));
       }
+      case "ifne" -> {
+        exactKeys(m, GOTO_KEYS, GOTO_KEYS, where);
+        yield new IfNeOp(nonEmpty(
+            str(m.get("target"), where + ".target"), where + ".target"));
+      }
       case "lload", "aload", "iload" -> {
         exactKeys(m, SLOT_KEYS, SLOT_KEYS, where);
         yield new LoadOp(name, slot(m.get("slot"), where + ".slot"));
@@ -767,7 +851,7 @@ public final class FinishedModuleReplay {
             nonEmpty(str(m.get("descriptor"), where + ".descriptor"),
                 where + ".descriptor"));
       }
-      case "aaload", "laload", "lastore" -> {
+      case "aaload", "laload", "aastore", "lastore" -> {
         exactKeys(m, BARE_KEYS, BARE_KEYS, where);
         yield new ArrayOp(name);
       }
@@ -780,6 +864,10 @@ public final class FinishedModuleReplay {
         exactKeys(m, BARE_KEYS, BARE_KEYS, where);
         yield new DupOp();
       }
+      case "pop" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new PopOp();
+      }
       case "invokespecial", "invokestatic", "invokevirtual" -> {
         exactKeys(m, REF_KEYS, REF_KEYS, where);
         yield new InvokeOp(name,
@@ -791,6 +879,14 @@ public final class FinishedModuleReplay {
       case "iadd" -> {
         exactKeys(m, BARE_KEYS, BARE_KEYS, where);
         yield new IAddOp();
+      }
+      case "i2l" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new I2LOp();
+      }
+      case "lmul" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new LMulOp();
       }
       case "ireturn" -> {
         exactKeys(m, BARE_KEYS, BARE_KEYS, where);
@@ -861,6 +957,21 @@ public final class FinishedModuleReplay {
   private static String nonEmpty(String text, String what) {
     if (text.isEmpty()) {
       throw new FinishedRefused(what + " must be a nonempty string");
+    }
+    return text;
+  }
+
+  /** Provenance hashes are 64 lowercase hex characters at decode time too. */
+  private static String hexHash(String text, String what) {
+    if (text.length() != 64) {
+      throw new FinishedRefused(what + " is not 64 hex characters");
+    }
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      if (!hex) {
+        throw new FinishedRefused(what + " is not 64 hex characters");
+      }
     }
     return text;
   }

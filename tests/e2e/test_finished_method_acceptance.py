@@ -50,7 +50,7 @@ ADMITTED_STATIC = (
     "chargeAfterSuccess",
     "(Lghcjvm/rts/Fiber;J)V",
 )
-KNOWN_INFO_KINDS = {"thunk", "return-point"}
+KNOWN_INFO_KINDS = {"thunk", "return-point", "function"}
 
 
 def _key(ident):

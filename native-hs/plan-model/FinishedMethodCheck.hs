@@ -50,10 +50,12 @@ resumeInfo = MethodInfo 1 ReturnPoint "s" 0 1 0 0 0 False
 
 -- | Illustrative entry/resume pair: the entry pushes the resume info
 -- and banks a word, the resume allocates a constructor payload,
--- charges it, and returns the reference.
+-- charges it, and returns the reference. The entry tail also
+-- exercises the slice-2 vocabulary: a two-way @ifne@ dispatch, int
+-- and long arithmetic with @pop@, and a reference bank store.
 sampleMethod :: FinishedMethod
 sampleMethod = FinishedMethod
-  vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" 2
+  vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
   [thunkInfo, resumeInfo]
   [ FLabel "e"
   , FLoadRef 1
@@ -66,6 +68,22 @@ sampleMethod = FinishedMethod
   , FLdcInt 20
   , FLdcLong 7
   , FArrayStoreLong
+  , FLdcInt 5
+  , FLdcInt 6
+  , FIAdd
+  , FPop
+  , FLdcInt 6
+  , FI2L
+  , FLdcLong 7
+  , FLMul
+  , FPop
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FLoadRef 1
+  , FArrayStore
+  , FLoadInt 0
+  , FIfNe "s"
   , FGoto "s"
   , FLabel "s"
   , FNew "ghcjvm.rts.Con$W1"
@@ -77,6 +95,12 @@ sampleMethod = FinishedMethod
   , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
   , FAReturn
   ]
+
+docHash :: String
+docHash = replicate 64 'a'
+
+srcHash :: String
+srcHash = replicate 64 'b'
 
 pools :: ([LM.Identity], [(LM.Identity, Integer)])
 pools = ([vIdent], [(vIdent, 0)])
@@ -106,6 +130,14 @@ refusalRows = do
     (isLeft (parseFinishedMethod (swap "\"profile\":" "\"zzz\":1,\"profile\":" text)))
   assert "unknown info kind refuses"
     (isLeft (parseFinishedMethod (swap "\"kind\":\"thunk\"" "\"kind\":\"caf\"" text)))
+  assert "function kind parses"
+    (case parseFinishedMethod (swap "\"kind\":\"thunk\"" "\"kind\":\"function\"" text) of
+      Left why -> error why
+      Right back -> miKind (head (fmInfos back)) == Function)
+  assert "bad doc hash refuses"
+    (isLeft (parseFinishedMethod (swap docHash (replicate 64 'g') text)))
+  assert "missing doc hash refuses"
+    (isLeft (parseFinishedMethod (swap ("\"doc_sha256\":\"" ++ docHash ++ "\",") "" text)))
   assert "negative slot refuses"
     (isLeft (parseFinishedMethod (swap "\"slot\":1" "\"slot\":-1" text)))
 
@@ -122,6 +154,7 @@ validationRows = do
   bad "small max_locals refuses" (\m -> m { fmMaxLocals = 1 })
   bad "empty code refuses" (\m -> m { fmCode = [] })
   bad "undefined goto refuses" (code [FLabel "e", FGoto "nowhere"])
+  bad "undefined ifne refuses" (code [FLabel "e", FIfNe "nowhere", FReturn])
   bad "duplicate label refuses" (code [FLabel "e", FLabel "e", FReturn])
   bad "slot outside max_locals refuses" (code [FLoadRef 2, FReturn])
   bad "unlisted field refuses"

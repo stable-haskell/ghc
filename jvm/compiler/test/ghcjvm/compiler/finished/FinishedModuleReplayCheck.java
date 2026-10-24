@@ -45,6 +45,10 @@ public final class FinishedModuleReplayCheck {
       "{\"capture_words_full_width\":false,\"formal_arity\":0,"
           + "\"incoming_r\":1,\"incoming_w\":0,\"index\":1,\"kind\":\"return-point\","
           + "\"name\":\"s\",\"saved_r\":0,\"saved_w\":0}";
+  private static final String INFO2 =
+      "{\"capture_words_full_width\":false,\"formal_arity\":0,"
+          + "\"incoming_r\":0,\"incoming_w\":1,\"index\":2,\"kind\":\"function\","
+          + "\"name\":\"f\",\"saved_r\":0,\"saved_w\":0}";
 
   private static final String LE = "{\"name\":\"e\",\"op\":\"label\"}";
   private static final String ALOAD1 = "{\"op\":\"aload\",\"slot\":1}";
@@ -57,7 +61,11 @@ public final class FinishedModuleReplayCheck {
   private static final String W_GET =
       "{\"descriptor\":\"[J\",\"name\":\"w\",\"op\":\"getfield\","
           + "\"owner\":\"ghcjvm.rts.Fiber\"}";
+  private static final String R_GET =
+      "{\"descriptor\":\"[Ljava/lang/Object;\",\"name\":\"r\",\"op\":\"getfield\","
+          + "\"owner\":\"ghcjvm.rts.Fiber\"}";
   private static final String GOTO_S = "{\"op\":\"goto\",\"target\":\"s\"}";
+  private static final String IFNE_S = "{\"op\":\"ifne\",\"target\":\"s\"}";
   private static final String LS = "{\"name\":\"s\",\"op\":\"label\"}";
   private static final String NEW_CON =
       "{\"class\":\"ghcjvm.rts.Con$W1\",\"op\":\"new\"}";
@@ -74,7 +82,22 @@ public final class FinishedModuleReplayCheck {
       + ALOAD1 + "," + W_GET + ","
       + "{\"op\":\"ldc_int\",\"value\":20},"
       + "{\"op\":\"ldc_long\",\"value\":7},"
-      + "{\"op\":\"lastore\"}," + GOTO_S + ","
+      + "{\"op\":\"lastore\"},"
+      + "{\"op\":\"ldc_int\",\"value\":5},"
+      + "{\"op\":\"ldc_int\",\"value\":6},"
+      + "{\"op\":\"iadd\"},"
+      + "{\"op\":\"pop\"},"
+      + "{\"op\":\"ldc_int\",\"value\":6},"
+      + "{\"op\":\"i2l\"},"
+      + "{\"op\":\"ldc_long\",\"value\":7},"
+      + "{\"op\":\"lmul\"},"
+      + "{\"op\":\"pop\"},"
+      + ALOAD1 + "," + R_GET + ","
+      + "{\"op\":\"ldc_int\",\"value\":0},"
+      + ALOAD1 + ","
+      + "{\"op\":\"aastore\"},"
+      + "{\"op\":\"iload\",\"slot\":0},"
+      + IFNE_S + "," + GOTO_S + ","
       + LS + "," + NEW_CON + ","
       + "{\"op\":\"dup\"},"
       + "{\"op\":\"ldc_int\",\"value\":3},"
@@ -87,24 +110,28 @@ public final class FinishedModuleReplayCheck {
   private static final String BASE = "{\"binding\":%%BINDING%%,"
       + "\"code\":[%%CODE%%],"
       + "\"descriptor\":%%DESC%%,"
+      + "\"doc_sha256\":%%DOCHASH%%,"
       + "\"infos\":[%%INFOS%%],"
       + "\"max_locals\":%%LOCALS%%,"
       + "\"method_schema\":%%SCHEMA%%,"
       + "\"name\":%%NAME%%,"
       + "\"owner\":%%OWNER%%,"
-      + "\"profile\":%%PROFILE%%}";
+      + "\"profile\":%%PROFILE%%,"
+      + "\"source_sha256\":%%SRCHASH%%}";
 
   private static String doc(String code, String... kv) {
     Map<String, String> m = new LinkedHashMap<>();
     m.put("%%BINDING%%", BINDING);
     m.put("%%CODE%%", code);
     m.put("%%DESC%%", "\"(Lghcjvm/rts/Fiber;)I\"");
-    m.put("%%INFOS%%", INFO0 + "," + INFO1);
+    m.put("%%DOCHASH%%", "\"" + "a".repeat(64) + "\"");
+    m.put("%%INFOS%%", INFO0 + "," + INFO1 + "," + INFO2);
     m.put("%%LOCALS%%", "2");
     m.put("%%SCHEMA%%", "1");
     m.put("%%NAME%%", "\"b0\"");
     m.put("%%OWNER%%", "\"hs/u/M\"");
     m.put("%%PROFILE%%", "\"mplan-method-v1\"");
+    m.put("%%SRCHASH%%", "\"" + "b".repeat(64) + "\"");
     for (int i = 0; i < kv.length; i += 2) {
       m.put(kv[i], kv[i + 1]);
     }
@@ -172,8 +199,8 @@ public final class FinishedModuleReplayCheck {
         FinishedModuleReplay.decode(good);
     FinishedModuleReplay.verify(sample);
     check("entry/resume pair verifies", true);
-    check("entry/resume pair has 21 ops", sample.code().size() == 21);
-    check("entry/resume pair keeps 2 infos", sample.infos().size() == 2);
+    check("entry/resume pair has 37 ops", sample.code().size() == 37);
+    check("entry/resume pair keeps 3 infos", sample.infos().size() == 3);
     ClassDesc echo = ClassDesc.of("finishedcheck.Echo");
     MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
         ClassDesc.of("ghcjvm.rts.Fiber"));
@@ -213,6 +240,10 @@ public final class FinishedModuleReplayCheck {
             "{\"op\":\"areturn\",\"op\":\"areturn\"}"));
     expectDecodeRefused("unknown info kind refuses",
         good.replace("\"kind\":\"thunk\"", "\"kind\":\"caf\""));
+    expectDecodeRefused("bad doc hash refuses",
+        good.replace("\"" + "a".repeat(64) + "\"", "\"" + "g".repeat(64) + "\""));
+    expectDecodeRefused("missing doc hash refuses",
+        good.replace("\"doc_sha256\":\"" + "a".repeat(64) + "\",", ""));
     expectDecodeRefused("negative slot refuses",
         good.replace("\"slot\":1", "\"slot\":-1"));
     expectDecodeRefused("null document refuses", null);
@@ -230,6 +261,8 @@ public final class FinishedModuleReplayCheck {
     expectVerifyRefused("empty code refuses", doc(""));
     expectVerifyRefused("undefined goto refuses",
         good.replace("\"target\":\"s\"", "\"target\":\"nowhere\""));
+    expectVerifyRefused("undefined ifne refuses",
+        good.replace(IFNE_S, "{\"op\":\"ifne\",\"target\":\"nowhere\"}"));
     expectVerifyRefused("duplicate label refuses",
         good.replace(LE, LS));
     expectVerifyRefused("slot outside max_locals refuses",
