@@ -85,10 +85,14 @@ import java.util.Set;
  *       {@code wordSlots=savedW}, {@code refSlots=savedR}). Every count is
  *       pinned to zero for this slice, so the choice is unobservable in
  *       the emitted bytes.</li>
- *   <li>The CAF registry key prefix is the recorded binding module
- *       ({@code binding.module + "." + key}); {@code Codegen} line 791
- *       uses {@code doc.module()}, whose value for this slice is the same
- *       recorded {@code Main}.</li>
+ *   <li>The CAF registry key is the recorded binding module plus the
+ *       canonical full-identity render ({@code binding.module + "." +
+ *       key}); {@code Codegen} line 791 uses {@code doc.module()}, whose
+ *       value for this slice is the same recorded {@code Main}, and the
+ *       Linker resolves the resident under {@code cafKey(module, key) =
+ *       module + "." + key} where {@code key} is the {@code Json.render}
+ *       of the full identity map. The old {@code module + "." + name}
+ *       resident never matches that lookup.</li>
  * </ul>
  */
 public final class ModuleCodeWriter {
@@ -149,15 +153,17 @@ public final class ModuleCodeWriter {
 
   /**
    * The small explicit module record the writer consumes: the owner binary
-   * name, the five decoded finished methods with their infos, the three
-   * resolved import identities, the four resolved static identities in
-   * first-use order, the six data-binding identities in document order,
-   * and the integer entry label the runtime {@code run(int,Fiber)}
-   * dispatcher switches on. No string dispatch keys exist at runtime.
+   * name, the five decoded finished methods with their infos, the five
+   * expected full method bindings in b0..b4 order, the three resolved
+   * import identities, the four resolved static identities in first-use
+   * order, the six data-binding identities in document order, and the
+   * integer entry label the runtime {@code run(int,Fiber)} dispatcher
+   * switches on. No string dispatch keys exist at runtime.
    */
   public record ModuleSpec(
       String ownerBinaryName,
       List<FinishedModuleReplay.FinishedMethod> methods,
+      List<FinishedModuleReplay.Binding> methodBindings,
       List<FinishedModuleReplay.Binding> imports,
       List<FinishedModuleReplay.Binding> statics,
       List<FinishedModuleReplay.Binding> dataBindings,
@@ -166,10 +172,12 @@ public final class ModuleCodeWriter {
     public ModuleSpec {
       Objects.requireNonNull(ownerBinaryName, "spec.ownerBinaryName");
       Objects.requireNonNull(methods, "spec.methods");
+      Objects.requireNonNull(methodBindings, "spec.methodBindings");
       Objects.requireNonNull(imports, "spec.imports");
       Objects.requireNonNull(statics, "spec.statics");
       Objects.requireNonNull(dataBindings, "spec.dataBindings");
       methods = List.copyOf(methods);
+      methodBindings = List.copyOf(methodBindings);
       imports = List.copyOf(imports);
       statics = List.copyOf(statics);
       dataBindings = List.copyOf(dataBindings);
@@ -239,10 +247,10 @@ public final class ModuleCodeWriter {
   /**
    * Joins the spec into validated emission inputs. Mirrors the
    * {@code ModuleScaffold.assembleModule} gates: owner agreement, method
-   * count and document order, dispatch-key uniqueness, entry resolution,
-   * hash agreement, table layout, per-method verification with the five
-   * as their own module context, per-position info agreement, and the
-   * single CAF join.
+   * count, ordered full-binding agreement, entry resolution, hash
+   * agreement, table layout, the single CAF join (declared-THUNK), the
+   * operand-bounds gate, per-method verification with the five as their
+   * own module context, and per-position info agreement.
    */
   private static Parts join(ModuleSpec spec) {
     if (spec.ownerBinaryName().isBlank()
@@ -266,19 +274,16 @@ public final class ModuleCodeWriter {
             "foreign method owner: " + m.owner() + "." + m.name());
       }
     }
-    for (int n = 0; n < 5; n++) {
-      if (!methods.get(n).name().equals("b" + n)) {
-        throw new FinishedModuleReplay.FinishedRefused(
-            "module methods are not b0..b4 in document order at position " + n);
-      }
-    }
-    Set<String> keys = new LinkedHashSet<>();
-    for (FinishedModuleReplay.FinishedMethod m : methods) {
-      keys.add(dispatchKey(m));
-    }
-    if (keys.size() != 5) {
+    if (spec.methodBindings().size() != 5) {
       throw new FinishedModuleReplay.FinishedRefused(
-          "module dispatch keys are not unique");
+          "module needs exactly five method bindings, got "
+              + spec.methodBindings().size());
+    }
+    for (int n = 0; n < 5; n++) {
+      if (!methods.get(n).binding().equals(spec.methodBindings().get(n))) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "module method binding disagrees at position " + n);
+      }
     }
     if (spec.entryLabel() < 0 || spec.entryLabel() >= methods.size()) {
       throw new FinishedModuleReplay.FinishedRefused(
@@ -314,13 +319,15 @@ public final class ModuleCodeWriter {
       throw new FinishedModuleReplay.FinishedRefused(
           "module needs exactly six distinct data bindings");
     }
+    CafSlot caf = joinCaf(spec, methods);
+    checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       FinishedModuleReplay.verify(m, methods);
     }
     for (int n = 0; n < 5; n++) {
       checkScaffoldAgreement(methods.get(n), n);
     }
-    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, joinCaf(spec, methods));
+    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf);
   }
 
   /**
@@ -362,10 +369,86 @@ public final class ModuleCodeWriter {
   }
 
   /**
+   * The canonical CAF key of one binding: the recorded binding module
+   * plus the canonical render of the present binding fields, exactly the
+   * bytes the Linker resolves the resident under ({@code cafKey(module,
+   * key) = module + "." + key} with {@code key} the {@code Json.render}
+   * of the full identity map; {@code Codegen} line 791 and Linker line
+   * 1491). The present fields are {@code entity}, {@code unit}, {@code
+   * module}, {@code name}, {@code ns} always, plus {@code ord} as an int
+   * and {@code parent} as a string only when set; keys sort by Unicode
+   * code point and strings escape exactly as {@code rts/Json.java} lines
+   * 87-142 render them.
+   */
+  static String canonicalKey(FinishedModuleReplay.Binding binding) {
+    List<String[]> fields = new ArrayList<>();
+    fields.add(new String[] {"entity", quote(binding.entity())});
+    fields.add(new String[] {"unit", quote(binding.unit())});
+    fields.add(new String[] {"module", quote(binding.module())});
+    fields.add(new String[] {"name", quote(binding.name())});
+    fields.add(new String[] {"ns", quote(binding.ns())});
+    if (binding.ord() != null) {
+      fields.add(new String[] {"ord", Integer.toString(binding.ord())});
+    }
+    if (binding.parent() != null) {
+      fields.add(new String[] {"parent", quote(binding.parent())});
+    }
+    fields.sort((a, b) -> compareCodePoints(a[0], b[0]));
+    StringBuilder sb = new StringBuilder();
+    sb.append(binding.module()).append('.').append('{');
+    for (int i = 0; i < fields.size(); i++) {
+      if (i > 0) {
+        sb.append(',');
+      }
+      sb.append(quote(fields.get(i)[0])).append(':').append(fields.get(i)[1]);
+    }
+    return sb.append('}').toString();
+  }
+
+  /** Quotes one string exactly as {@code rts/Json.java} renders it. */
+  private static String quote(String s) {
+    StringBuilder sb = new StringBuilder();
+    sb.append('"');
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c == '"') {
+        sb.append("\\\"");
+      } else if (c == '\\') {
+        sb.append("\\\\");
+      } else if (c < 0x20) {
+        sb.append("\\u00")
+            .append(Character.forDigit(c >> 4, 16))
+            .append(Character.forDigit(c & 0xF, 16));
+      } else {
+        sb.append(c);
+      }
+    }
+    return sb.append('"').toString();
+  }
+
+  /** Orders strings by Unicode code point, mirroring {@code Json.compareCodePoints}. */
+  private static int compareCodePoints(String a, String b) {
+    int i = 0;
+    int j = 0;
+    while (i < a.length() && j < b.length()) {
+      int ca = a.codePointAt(i);
+      int cb = b.codePointAt(j);
+      if (ca != cb) {
+        return Integer.compare(ca, cb);
+      }
+      i += Character.charCount(ca);
+      j += Character.charCount(cb);
+    }
+    return Integer.compare(a.length() - i, b.length() - j);
+  }
+
+  /**
    * The single CAF join: exactly one method binding lives in the statics
-   * table. The registry key is the recorded binding module plus the
-   * binder key, the statics slot is the identity position, and the info
-   * slot is the method's recorded info index.
+   * table. The registry key is the canonical CAF key, the statics slot is
+   * the identity position, and the info slot is the method's recorded
+   * info index. The static-bound method must declare a THUNK info: the
+   * Linker only cells THUNK infos, so anything else refuses here naming
+   * the declared-THUNK requirement instead of emitting a bad resident.
    */
   private static CafSlot joinCaf(
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
@@ -380,27 +463,79 @@ public final class ModuleCodeWriter {
           "module CAF join is not exactly one static-bound method, got " + owners.size());
     }
     FinishedModuleReplay.FinishedMethod cafMethod = owners.get(0);
+    if (cafMethod.infos().isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "module CAF method declares no info, want the declared THUNK at "
+              + cafMethod.owner() + "." + cafMethod.name());
+    }
+    FinishedModuleReplay.MethodInfo info = cafMethod.infos().get(0);
+    if (!info.kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "module CAF method does not declare a THUNK info (declared-THUNK"
+              + " requirement), got " + info.kind() + " at "
+              + cafMethod.owner() + "." + cafMethod.name());
+    }
     return new CafSlot(
-        cafMethod.binding().module() + "." + cafMethod.binding().name(),
+        canonicalKey(cafMethod.binding()),
         spec.statics().indexOf(cafMethod.binding()),
-        cafMethod.infos().get(0).index());
+        info.index());
   }
 
   /**
-   * The recorded dispatch key of one method: its binding module plus its
-   * binding name (for example {@code Main.main}). Keys only prove the
-   * five methods are distinct bindings; runtime dispatch switches on the
-   * integer info labels, never on these strings.
+   * Operand-bounds gate, running in {@code build} before any replay
+   * emission: every module-table read window ({@code getfield} on the
+   * owned {@code infos}/{@code imports}/{@code statics} array followed by
+   * {@code ldc} and {@code aaload}, exactly the shape {@code
+   * FinishedModuleReplay.checkTableWindows} admits) must address a
+   * declared slot. The {@code infos} array is module-wide at runtime (one
+   * entry per method; Pap operands load other methods' infos, resolved by
+   * {@code checkPapOperand} against the module context), so its bound is
+   * the total declared info count, not the single-method count (b2 reads
+   * {@code infos[1]} while declaring one info); {@code imports} and
+   * {@code statics} are bounded by their spec tables. Negative indices
+   * are barred by the carrier decoder, and the explicit lower-bound check
+   * below restates that bar so the gate reads self-contained. Oversize
+   * refuses with {@code FinishedRefused}.
    */
-  private static String dispatchKey(FinishedModuleReplay.FinishedMethod method) {
-    String module = method.binding().module();
-    String name = method.binding().name();
-    if (module.isEmpty() || name.isEmpty()) {
-      throw new FinishedModuleReplay.FinishedRefused(
-          "method binding has an empty dispatch key at "
-              + method.owner() + "." + method.name());
+  private static void checkOperandBounds(
+      ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
+    int infoSlots = 0;
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      infoSlots += m.infos().size();
     }
-    return module + "." + name;
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      List<FinishedModuleReplay.Op> code = m.code();
+      for (int i = 0; i + 2 < code.size(); i++) {
+        if (!(code.get(i) instanceof FinishedModuleReplay.FieldOp field)
+            || !field.op().equals("getfield")
+            || !field.owner().equals(m.owner())) {
+          continue;
+        }
+        int bound;
+        if (field.name().equals("infos")
+            && field.descriptor().equals("[Lghcjvm/rts/Info;")) {
+          bound = infoSlots;
+        } else if (field.name().equals("imports")
+            && field.descriptor().equals("[Lghcjvm/rts/Info;")) {
+          bound = spec.imports().size();
+        } else if (field.name().equals("statics")
+            && field.descriptor().equals("[Ljava/lang/Object;")) {
+          bound = spec.statics().size();
+        } else {
+          continue;
+        }
+        if (!(code.get(i + 1) instanceof FinishedModuleReplay.LdcIntOp ldc)
+            || !(code.get(i + 2) instanceof FinishedModuleReplay.ArrayOp array)
+            || !array.op().equals("aaload")) {
+          continue;
+        }
+        if (ldc.value() < 0 || ldc.value() >= bound) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "table index out of bounds at method(" + m.owner() + "." + m.name() + "): "
+                  + field.name() + "[" + ldc.value() + "] with " + bound + " slots");
+        }
+      }
+    }
   }
 
   /**
@@ -488,7 +623,7 @@ public final class ModuleCodeWriter {
       cb.aload(2); // Line 788: the statics parameter.
       cb.ldc(caf.staticsIndex()); // Line 789.
       cb.getstatic(CD_CAF_REGISTRY, "RUNTIME", CD_CAF_REGISTRY); // Line 790.
-      cb.ldc(caf.key()); // Line 791: recorded binding module plus key.
+      cb.ldc(caf.key()); // Line 791: module plus the canonical full-identity key.
       cb.aload(0); // Line 792.
       cb.getfield(thisClass, "infos", CD_INFO_ARR); // Line 793.
       cb.ldc(caf.infoIndex()); // Line 794.

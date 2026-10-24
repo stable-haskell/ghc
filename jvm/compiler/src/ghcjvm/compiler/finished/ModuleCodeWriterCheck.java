@@ -12,10 +12,14 @@ import java.lang.classfile.Instruction;
 import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.classfile.instruction.SwitchCase;
 import java.lang.classfile.instruction.TableSwitchInstruction;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,12 +33,18 @@ import java.util.Set;
 /**
  * Driver for {@link ModuleCodeWriter}: decodes the five committed
  * {@code b0..b4} vectors under
- * {@code tests/e2e/fixtures-finished-method/hello-tail-methods/} plus
- * the pinned import/static/data identities, runs the writer, parses the
- * bytes back, and asserts the five methods, the int tableswitch entry
- * dispatch (arm {@code n} reaches recorded {@code bN}), the constructor
- * descriptor, and the field set; plus refusal rows for an unknown entry
- * label, a foreign method owner, and a wrong method count.
+ * {@code tests/e2e/fixtures-finished-methods/hello-tail-methods/} plus
+ * the pinned method/import/static/data identities, runs the writer,
+ * parses the bytes back, and asserts the five methods, the int
+ * tableswitch entry dispatch (arm {@code n} reaches the recorded info
+ * index {@code n}), the exact tableswitch case set plus the
+ * {@code defaultTarget} fault tail, the constructor descriptor and
+ * per-info factory operand order, the field set with descriptors, and
+ * the exact canonical CAF key; plus refusal rows for an unknown entry
+ * label, a foreign method owner, a wrong method count, a foreign
+ * binding, a duplicate binding, a CAF kind flip, oversize table indices,
+ * and a formal mutant, and fidelity mutants proving the emission tracks
+ * the input.
  *
  * <p>The pinned identities are written independently from
  * {@code native-hs/plan-model/ModuleScaffold.hs} (the same independence
@@ -49,7 +59,7 @@ import java.util.Set;
  * jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriterCheck.java}
  * then {@code java -cp /tmp/mcw-classes
  * ghcjvm.compiler.finished.ModuleCodeWriterCheck
- * tests/e2e/fixtures-finished-method/hello-tail-methods}.
+ * tests/e2e/fixtures-finished-methods/hello-tail-methods}.
  */
 public final class ModuleCodeWriterCheck {
   private ModuleCodeWriterCheck() {}
@@ -79,23 +89,102 @@ public final class ModuleCodeWriterCheck {
     check(name, false);
   }
 
+  /** Asserts the build refuses with a message naming the requirement. */
+  private static void expectRefusedContaining(String name, Runnable build, String want) {
+    try {
+      build.run();
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      boolean named = expected.getMessage() != null && expected.getMessage().contains(want);
+      if (!named) {
+        System.out.println("  refusal misses " + want + ": " + expected.getMessage());
+      }
+      check(name, named);
+      return;
+    } catch (RuntimeException e) {
+      System.out.println("  unexpected failure: " + e);
+    }
+    check(name, false);
+  }
+
   /** Makes one pinned seven-field binding identity. */
   private static FinishedModuleReplay.Binding id(String unit, String module, String name) {
     return new FinishedModuleReplay.Binding(
         "binding", unit, module, name, "v", null, null);
   }
 
+  /** The five expected full method bindings in b0..b4 order. */
+  private static List<FinishedModuleReplay.Binding> expectedMethodBindings() {
+    return List.of(
+        id("main", "Main", "main2"),
+        id("main", "Main", "main1"),
+        id("main", "Main", "main"),
+        id("main", "Main", "main4"),
+        id("main", ":Main", "main"));
+  }
+
+  /** Factory signatures rebuilt to mirror the writer's emission. */
+  private static final ClassDesc CD_INFO_RTS = ClassDesc.of("ghcjvm.rts.Info");
+
+  /** Block-factory descriptors, rebuilt rather than transcribed. */
+  private static final MethodTypeDesc MT_BLOCK_WITH_FORMAL = MethodTypeDesc.of(
+      CD_INFO_RTS,
+      ClassDesc.of("ghcjvm.rts.Code"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("Ljava/lang/String;"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"));
+
+  /** Thunk-factory descriptor, rebuilt rather than transcribed. */
+  private static final MethodTypeDesc MT_THUNK_BLOCK = MethodTypeDesc.of(
+      CD_INFO_RTS,
+      ClassDesc.of("ghcjvm.rts.Code"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("Ljava/lang/String;"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("Z"));
+
+  /** Plain-block descriptor, rebuilt rather than transcribed. */
+  private static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(
+      CD_INFO_RTS,
+      ClassDesc.of("ghcjvm.rts.Code"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("Ljava/lang/String;"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"),
+      ClassDesc.ofDescriptor("I"));
+
   /**
    * The hello module spec: owner binary name, the five decoded methods,
-   * the callable triple, the four first-use statics, the six data
-   * bindings in document order, and the compiler-recorded {@code :Main.main}
-   * entry label 4 (b4 owns info index 4).
+   * the five expected full method bindings in b0..b4 order, the callable
+   * triple, the four first-use statics, the six data bindings in document
+   * order, and the compiler-recorded {@code :Main.main} entry label 4
+   * (b4 owns info index 4).
    */
   private static ModuleCodeWriter.ModuleSpec helloSpec(
       List<FinishedModuleReplay.FinishedMethod> methods) {
+    List<FinishedModuleReplay.Binding> bindings = expectedMethodBindings();
+    boolean agree = methods.size() == 5;
+    if (agree) {
+      for (int n = 0; n < 5; n++) {
+        if (!methods.get(n).binding().equals(bindings.get(n))) {
+          agree = false;
+        }
+      }
+    }
+    check("vectors carry the five expected bindings", agree);
     return new ModuleCodeWriter.ModuleSpec(
         "hs.main.Main",
         methods,
+        bindings,
         List.of(
             id("ghc-internal", "GHC.Internal.CString", "unpackCString#"),
             id("ghc-internal", "GHC.Internal.IO.Handle.Text", "hPutStr2"),
@@ -134,16 +223,17 @@ public final class ModuleCodeWriterCheck {
   }
 
   /** Asserts one private final field with the exact descriptor. */
-  private static void checkField(ClassModel model, String name) {
+  private static void checkField(ClassModel model, String name, String descriptor) {
     boolean ok = false;
     for (FieldModel f : model.fields()) {
       if (f.fieldName().stringValue().equals(name)
+          && f.fieldTypeSymbol().descriptorString().equals(descriptor)
           && f.flags().has(AccessFlag.PRIVATE)
           && f.flags().has(AccessFlag.FINAL)) {
         ok = true;
       }
     }
-    check("field " + name + " private final", ok);
+    check("field " + name + " " + descriptor + " private final", ok);
   }
 
   /** Collects methods of this class invoked from the given body. */
@@ -154,27 +244,62 @@ public final class ModuleCodeWriterCheck {
     }
     for (CodeElement e : code.elementList()) {
       if (e instanceof InvokeInstruction invoke
-          && invoke.owner().displayName().replace('.', '/').equals(internalOwner)) {
-        targets.add(invoke.name().stringValue());
+          && invoke.method().owner().asInternalName().equals(internalOwner)) {
+        targets.add(invoke.method().name().stringValue());
       }
     }
     return targets;
   }
 
+  /** Mirrors the HeapClosureEmitCheck load idiom for one load slot. */
+  private static boolean isLoadSlot(CodeElement e, String prefix, int slot) {
+    return e instanceof LoadInstruction load
+        && load.opcode().name().startsWith(prefix)
+        && load.slot() == slot;
+  }
+
+  /** Renders one body element as a comparable token for fill matching. */
+  private static String token(CodeElement e) {
+    if (e instanceof ConstantInstruction c) {
+      return "C:" + c.constantValue();
+    }
+    if (e instanceof InvokeInstruction invoke) {
+      return "INVOKE:" + invoke.opcode().name() + ":"
+          + invoke.method().owner().asInternalName() + "."
+          + invoke.method().name().stringValue() + ":"
+          + invoke.method().type().stringValue();
+    }
+    if (e instanceof FieldInstruction field) {
+      return "FIELD:" + field.opcode().name() + ":"
+          + field.field().owner().asInternalName() + "."
+          + field.name().stringValue() + ":"
+          + field.type().stringValue();
+    }
+    if (e instanceof LoadInstruction load) {
+      return "LOAD:" + load.opcode().name() + ":" + load.slot();
+    }
+    if (e instanceof Instruction in) {
+      return "OP:" + in.opcode().name();
+    }
+    return "OTHER:" + e.getClass().getSimpleName();
+  }
+
   /** Runs the structural assertions against the parsed module. */
-  private static void structureChecks(ClassModel model, int entryLabel) {
+  private static void structureChecks(
+      ClassModel model, ModuleCodeWriter.ModuleSpec spec) {
+    int entryLabel = spec.entryLabel();
     check("class name hs/main/Main",
-        model.thisClass().name().stringValue().equals("hs/main/Main"));
+        model.thisClass().asInternalName().equals("hs/main/Main"));
     check("superclass ghcjvm.rts.Code",
-        model.superclass().map(s -> s.name().stringValue()).orElse("").equals("ghcjvm.rts.Code"));
+        model.superclass().map(s -> s.asInternalName().equals("ghcjvm/rts/Code")).orElse(false));
     check("class flags public final super",
         model.flags().has(AccessFlag.PUBLIC)
             && model.flags().has(AccessFlag.FINAL)
             && model.flags().has(AccessFlag.SUPER));
-    checkField(model, "infos");
-    checkField(model, "imports");
-    checkField(model, "statics");
-    checkField(model, "cons");
+    checkField(model, "infos", "[Lghcjvm/rts/Info;");
+    checkField(model, "imports", "[Lghcjvm/rts/Info;");
+    checkField(model, "statics", "[Ljava/lang/Object;");
+    checkField(model, "cons", "[Lghcjvm/rts/Info;");
     check("exactly four fields", model.fields().size() == 4);
     for (int n = 0; n < 5; n++) {
       String name = "b" + n;
@@ -205,19 +330,22 @@ public final class ModuleCodeWriterCheck {
     Set<String> targets = invokedOwnMethods(codeOf(run), "hs/main/Main");
     check("run invokes b0..b4",
         targets.equals(Set.of("b0", "b1", "b2", "b3", "b4")));
-    checkRunDispatch(codeOf(run), "hs/main/Main", entryLabel);
+    checkRunDispatch(codeOf(run), "hs/main/Main", entryLabel, spec.methods());
     checkInfoLookup(codeOf(info), "hs/main/Main");
-    constructorChecks(codeOf(init));
+    constructorChecks(codeOf(init), spec);
   }
 
   /**
-   * Asserts the run body is the recorded tableswitch: low 0, high 4, and
-   * arm {@code n} invokes the recorded {@code bN}, so the recorded entry
-   * label reaches its method. The bad-label tail is witnessed by a
-   * {@code Fiber.fault} invoke in the same body.
+   * Asserts the run body is the recorded tableswitch: low 0, high 4, the
+   * exact case set {0,1,2,3,4} with arm {@code n} invoking the method
+   * whose recorded info index is {@code n}, and the default target
+   * reaching the {@code Fiber.fault} tail. The tail call is outside the
+   * replay grammar (only {@code Fiber.pushInfo} is admittable), so it is
+   * asserted structurally (Codegen {@code runSingle} lines 973-1003).
    */
   private static void checkRunDispatch(
-      CodeModel runCode, String internalOwner, int entryLabel) {
+      CodeModel runCode, String internalOwner, int entryLabel,
+      List<FinishedModuleReplay.FinishedMethod> methods) {
     TableSwitchInstruction sw = null;
     if (runCode != null) {
       for (CodeElement e : runCode.elementList()) {
@@ -232,97 +360,172 @@ public final class ModuleCodeWriterCheck {
       return;
     }
     check("run switch covers 0..4", sw.lowValue() == 0 && sw.highValue() == 4);
+    Set<Integer> values = new LinkedHashSet<>();
+    for (SwitchCase c : sw.cases()) {
+      values.add(c.caseValue());
+    }
+    check("run switch cases are exactly 0..4",
+        sw.cases().size() == 5 && values.equals(Set.of(0, 1, 2, 3, 4)));
+    Map<Integer, String> indexToName = new HashMap<>();
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      if (m.infos().size() == 1) {
+        indexToName.put(m.infos().get(0).index(), m.name());
+      }
+    }
     Map<Label, String> armMethod = new HashMap<>();
     Label current = null;
-    boolean faultTail = false;
+    Label faultLabel = null;
     for (CodeElement e : runCode.elementList()) {
       if (e instanceof Label l) {
         current = l;
       } else if (e instanceof InvokeInstruction invoke
           && invoke.opcode() == Opcode.INVOKEVIRTUAL) {
-        String owner = invoke.owner().displayName().replace('.', '/');
-        if (owner.equals(internalOwner) && current != null
-            && invoke.name().stringValue().startsWith("b")) {
-          armMethod.putIfAbsent(current, invoke.name().stringValue());
+        if (invoke.method().owner().asInternalName().equals(internalOwner)
+            && current != null) {
+          armMethod.putIfAbsent(current, invoke.method().name().stringValue());
         }
-        if (owner.equals("ghcjvm/rts/Fiber")
-            && invoke.name().stringValue().equals("fault")) {
-          faultTail = true;
+        if (invoke.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")
+            && invoke.method().name().stringValue().equals("fault")) {
+          faultLabel = current;
         }
       }
     }
     boolean arms = true;
     for (SwitchCase c : sw.cases()) {
-      if (!("b" + c.caseValue()).equals(armMethod.get(c.target()))) {
+      String want = indexToName.get(c.caseValue());
+      if (want == null || !want.equals(armMethod.get(c.target()))) {
         arms = false;
       }
     }
-    check("run switch arms reach b0..b4", arms);
+    check("run switch arms reach their own index", arms);
+    String entryWant = indexToName.get(entryLabel);
     String entryTarget = null;
     for (SwitchCase c : sw.cases()) {
       if (c.caseValue() == entryLabel) {
         entryTarget = armMethod.get(c.target());
       }
     }
-    check("run entry label reaches b" + entryLabel,
-        ("b" + entryLabel).equals(entryTarget));
-    check("run bad label faults", faultTail);
+    check("run entry label reaches its own method",
+        entryWant != null && entryWant.equals(entryTarget));
+    boolean tail = faultLabel != null && sw.defaultTarget() == faultLabel
+        && tailShape(runCode, faultLabel);
+    check("run default reaches the Fiber.fault tail", tail);
   }
 
   /**
-   * Asserts the info body is the direct indexed read: exactly the five
-   * loads and stores of the Codegen shape, with the middle element the
-   * {@code infos} field read. The two stack pushes are implied by the
-   * field read and the array load.
+   * Asserts the bad-label tail is structurally the fault sequence: the
+   * default-target label is immediately followed by exactly aload_2, the
+   * message ldc, the {@code Fiber.fault} call, and ireturn.
+   */
+  private static boolean tailShape(CodeModel runCode, Label bad) {
+    List<CodeElement> elements = runCode.elementList();
+    int at = -1;
+    for (int i = 0; i < elements.size(); i++) {
+      if (elements.get(i) == bad) {
+        at = i;
+      }
+    }
+    if (at < 0) {
+      return false;
+    }
+    List<Instruction> rest = new ArrayList<>();
+    for (int i = at + 1; i < elements.size(); i++) {
+      if (elements.get(i) instanceof Instruction in) {
+        rest.add(in);
+      }
+    }
+    if (rest.size() != 4) {
+      return false;
+    }
+    if (!isLoadSlot(rest.get(0), "ALOAD", 2)) {
+      return false;
+    }
+    if (!(rest.get(1) instanceof ConstantInstruction ldc)
+        || !ldc.constantValue().equals("no block with this label")) {
+      return false;
+    }
+    if (!(rest.get(2) instanceof InvokeInstruction invoke)
+        || invoke.opcode() != Opcode.INVOKEVIRTUAL
+        || !invoke.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")
+        || !invoke.method().name().stringValue().equals("fault")) {
+      return false;
+    }
+    return rest.get(3).opcode() == Opcode.IRETURN;
+  }
+
+  /**
+   * Asserts the info body is the direct indexed read: the operand load
+   * order first (aload_0 for the receiver, iload_1 for the index), then
+   * the five-element Codegen shape with the {@code infos} field read in
+   * the middle. The two stack pushes are implied by the field read and
+   * the array load.
    */
   private static void checkInfoLookup(CodeModel infoCode, String internalOwner) {
-    boolean direct = false;
+    boolean prefix = false;
+    boolean body = false;
     if (infoCode != null) {
       List<CodeElement> elements = infoCode.elementList();
-      direct = elements.size() == 5
+      prefix = elements.size() == 5
+          && isLoadSlot(elements.get(0), "ALOAD", 0)
+          && isLoadSlot(elements.get(2), "ILOAD", 1);
+      if (elements.size() == 5
           && elements.get(1) instanceof FieldInstruction field
           && field.opcode() == Opcode.GETFIELD
-          && field.owner().displayName().replace('.', '/').equals(internalOwner)
+          && field.field().owner().asInternalName().equals(internalOwner)
           && field.name().stringValue().equals("infos")
           && elements.get(3) instanceof Instruction i3
           && i3.opcode() == Opcode.AALOAD
           && elements.get(4) instanceof Instruction i4
-          && i4.opcode() == Opcode.ARETURN;
+          && i4.opcode() == Opcode.ARETURN) {
+        body = true;
+      }
     }
-    check("info reads infos by direct index", direct);
+    check("info loads receiver then operand", prefix);
+    check("info reads infos by direct index", prefix && body);
   }
 
   /** Asserts the constructor stores and the CAF registration shape. */
-  private static void constructorChecks(CodeModel initCode) {
+  private static void constructorChecks(
+      CodeModel initCode, ModuleCodeWriter.ModuleSpec spec) {
     Set<String> stores = new LinkedHashSet<>();
     Map<String, String> storeTypes = new HashMap<>();
+    List<String> putOrder = new ArrayList<>();
     boolean runtime = false;
     boolean cafThunk = false;
     boolean putIfAbsent = false;
+    String cafKey = null;
+    int cafKeyCount = 0;
     if (initCode != null) {
       for (CodeElement e : initCode.elementList()) {
         if (e instanceof FieldInstruction field) {
           if (field.opcode() == Opcode.PUTFIELD
-              && field.owner().displayName().replace(".", "/").equals("hs/main/Main")) {
+              && field.field().owner().asInternalName().equals("hs/main/Main")) {
             stores.add(field.name().stringValue());
             storeTypes.putIfAbsent(
-                field.name().stringValue(), field.type().descriptorString());
+                field.name().stringValue(), field.type().stringValue());
+            putOrder.add(field.name().stringValue());
           }
           if (field.opcode() == Opcode.GETSTATIC
-              && field.owner().displayName().replace(".", "/").equals("ghcjvm.rts.CafRegistry")
+              && field.field().owner().asInternalName().equals("ghcjvm/rts/CafRegistry")
               && field.name().stringValue().equals("RUNTIME")) {
             runtime = true;
           }
         }
         if (e instanceof InvokeInstruction invoke) {
-          if (invoke.owner().displayName().replace(".", "/").equals("ghcjvm.rts.Thunk")
-              && invoke.name().stringValue().equals("cafThunk")) {
+          if (invoke.method().owner().asInternalName().equals("ghcjvm/rts/Thunk")
+              && invoke.method().name().stringValue().equals("cafThunk")) {
             cafThunk = true;
           }
-          if (invoke.owner().displayName().replace(".", "/").equals("ghcjvm.rts.CafRegistry")
-              && invoke.name().stringValue().equals("putIfAbsent")) {
+          if (invoke.method().owner().asInternalName().equals("ghcjvm/rts/CafRegistry")
+              && invoke.method().name().stringValue().equals("putIfAbsent")) {
             putIfAbsent = true;
           }
+        }
+        if (e instanceof ConstantInstruction c
+            && c.constantValue() instanceof String s
+            && s.startsWith("Main.{")) {
+          cafKey = s;
+          cafKeyCount++;
         }
       }
     }
@@ -334,16 +537,133 @@ public final class ModuleCodeWriterCheck {
             && "[Lghcjvm/rts/Info;".equals(storeTypes.get("infos")));
     check("constructor stores statics as Object[]",
         "[Ljava/lang/Object;".equals(storeTypes.get("statics")));
+    check("constructor stores each field exactly once in order",
+        putOrder.equals(List.of("imports", "statics", "cons", "infos")));
     check("constructor registers CAF via putIfAbsent",
         runtime && cafThunk && putIfAbsent);
+    String exactKey =
+        "Main.{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main2\",\"ns\":\"v\",\"unit\":\"main\"}";
+    check("constructor CAF key is the exact canonical string",
+        exactKey.equals(cafKey) && cafKeyCount == 1);
+    check("writer canonicalKey agrees with the exact string",
+        ModuleCodeWriter.canonicalKey(spec.methods().get(0).binding()).equals(exactKey));
+    checkFactoryFills(initCode, spec);
+  }
+
+  /**
+   * Builds the expected token window for one {@code infos} fill,
+   * mirroring the operand order and count of {@code Codegen.emitBlockInfo}
+   * lines 862-907: the DUP opening the fill, the slot label, the
+   * receiver, the info label, the kind or name head, the lane counts, the
+   * formal or slots, the factory call, and the aastore close.
+   */
+  private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info) {
+    List<String> tokens = new ArrayList<>();
+    tokens.add("OP:DUP");
+    tokens.add("C:" + info.index());
+    tokens.add("LOAD:ALOAD_0:0");
+    tokens.add("C:" + info.index());
+    if (info.kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
+      tokens.add("C:" + info.name());
+      tokens.add("C:" + info.incomingW());
+      tokens.add("C:" + info.incomingR());
+      tokens.add("C:" + info.savedW());
+      tokens.add("C:" + info.savedR());
+      tokens.add("C:" + (info.captureWordsFullWidth() ? 1 : 0));
+      tokens.add("INVOKE:INVOKESTATIC:ghcjvm/rts/Info.thunkBlock:"
+          + MT_THUNK_BLOCK.descriptorString());
+    } else {
+      int kind = info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION) ? 1 : 2;
+      tokens.add("C:" + kind);
+      tokens.add("C:" + info.name());
+      tokens.add("C:" + info.incomingW());
+      tokens.add("C:" + info.incomingR());
+      if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)) {
+        tokens.add("C:" + info.formalArity());
+        tokens.add("C:" + info.savedW());
+        tokens.add("C:" + info.savedR());
+        tokens.add("INVOKE:INVOKESTATIC:ghcjvm/rts/Info.blockWithFormal:"
+            + MT_BLOCK_WITH_FORMAL.descriptorString());
+      } else {
+        tokens.add("C:" + info.savedW());
+        tokens.add("C:" + info.savedR());
+        tokens.add("INVOKE:INVOKESTATIC:ghcjvm/rts/Info.block:"
+            + MT_BLOCK.descriptorString());
+      }
+    }
+    tokens.add("OP:AASTORE");
+    return tokens;
+  }
+
+  /**
+   * Asserts each of the five fills matches its expected token window
+   * exactly: one DUP opens each fill (the CAF tail has none), and the
+   * window comparison pins operand order and count, so a dropped or
+   * reordered operand fails the row.
+   */
+  private static void checkFactoryFills(
+      CodeModel initCode, ModuleCodeWriter.ModuleSpec spec) {
+    List<String> actual = new ArrayList<>();
+    if (initCode != null) {
+      for (CodeElement e : initCode.elementList()) {
+        if (e instanceof Instruction) {
+          actual.add(token(e));
+        }
+      }
+    }
+    List<Integer> dups = new ArrayList<>();
+    for (int i = 0; i < actual.size(); i++) {
+      if (actual.get(i).equals("OP:DUP")) {
+        dups.add(i);
+      }
+    }
+    check("constructor has five info fills", dups.size() == 5);
+    if (dups.size() != 5) {
+      return;
+    }
+    boolean order = true;
+    for (int n = 0; n < 5; n++) {
+      List<String> want = expectedFill(spec.methods().get(n).infos().get(0));
+      int from = dups.get(n);
+      int to = Math.min(from + want.size(), actual.size());
+      if (!actual.subList(from, to).equals(want)) {
+        order = false;
+        System.out.println("  fill b" + n + " differs: want " + want
+            + " got " + actual.subList(from, to));
+      }
+    }
+    check("constructor fills mirror emitBlockInfo operand order/count", order);
+  }
+
+  /** Tokenizes the constructor body of freshly built class bytes. */
+  private static List<String> initTokens(byte[] bytes) {
+    ClassModel model = ClassFile.of().parse(bytes);
+    CodeModel code = codeOf(findMethod(model, "<init>"));
+    List<String> tokens = new ArrayList<>();
+    if (code != null) {
+      for (CodeElement e : code.elementList()) {
+        if (e instanceof Instruction) {
+          tokens.add(token(e));
+        }
+      }
+    }
+    return tokens;
+  }
+
+  /** Rebuilds the spec with the same methods and new method bindings. */
+  private static ModuleCodeWriter.ModuleSpec withMethods(
+      ModuleCodeWriter.ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
+    return new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), methods, spec.methodBindings(), spec.imports(),
+        spec.statics(), spec.dataBindings(), spec.entryLabel());
   }
 
   /** Copies the spec with a different entry label. */
   private static ModuleCodeWriter.ModuleSpec withEntry(
       ModuleCodeWriter.ModuleSpec spec, int entry) {
     return new ModuleCodeWriter.ModuleSpec(
-        spec.ownerBinaryName(), spec.methods(), spec.imports(), spec.statics(),
-        spec.dataBindings(), entry);
+        spec.ownerBinaryName(), spec.methods(), spec.methodBindings(), spec.imports(),
+        spec.statics(), spec.dataBindings(), entry);
   }
 
   /**
@@ -376,21 +696,199 @@ public final class ModuleCodeWriterCheck {
         base.srcHash(), base.maxLocals(), base.infos(), code);
     List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
     methods.set(0, moved);
-    return new ModuleCodeWriter.ModuleSpec(
-        spec.ownerBinaryName(), methods, spec.imports(), spec.statics(),
-        spec.dataBindings(), spec.entryLabel());
+    return withMethods(spec, methods);
   }
 
-  /** Runs the three refusal rows. */
+  /** Copies the spec with one method's binding name changed. */
+  private static ModuleCodeWriter.ModuleSpec withBindingName(
+      ModuleCodeWriter.ModuleSpec spec, int method, String name) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.Binding renamed = new FinishedModuleReplay.Binding(
+        base.binding().entity(), base.binding().unit(), base.binding().module(),
+        name, base.binding().ns(), base.binding().ord(), base.binding().parent());
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        renamed, base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /** Copies the spec with one method carrying another method's binding. */
+  private static ModuleCodeWriter.ModuleSpec withBindingCopy(
+      ModuleCodeWriter.ModuleSpec spec, int dst, int src) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(dst);
+    methods.set(dst, new FinishedModuleReplay.FinishedMethod(
+        methods.get(src).binding(), base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /** Copies the spec with one method's info kind changed. */
+  private static ModuleCodeWriter.ModuleSpec withKind(
+      ModuleCodeWriter.ModuleSpec spec, int method,
+      FinishedModuleReplay.InfoKind kind) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.MethodInfo info = base.infos().get(0);
+    FinishedModuleReplay.MethodInfo changed = new FinishedModuleReplay.MethodInfo(
+        info.index(), kind, info.name(), info.formalArity(),
+        info.incomingW(), info.incomingR(), info.savedW(), info.savedR(),
+        info.captureWordsFullWidth());
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        List.of(changed), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /** Copies the spec with one method's info formal arity changed. */
+  private static ModuleCodeWriter.ModuleSpec withFormal(
+      ModuleCodeWriter.ModuleSpec spec, int method, int formal) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.MethodInfo info = base.infos().get(0);
+    FinishedModuleReplay.MethodInfo changed = new FinishedModuleReplay.MethodInfo(
+        info.index(), info.kind(), info.name(), formal,
+        info.incomingW(), info.incomingR(), info.savedW(), info.savedR(),
+        info.captureWordsFullWidth());
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        List.of(changed), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /** Copies the spec with one method's info name changed (name lane). */
+  private static ModuleCodeWriter.ModuleSpec withInfoName(
+      ModuleCodeWriter.ModuleSpec spec, int method, String name) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.MethodInfo info = base.infos().get(0);
+    FinishedModuleReplay.MethodInfo renamed = new FinishedModuleReplay.MethodInfo(
+        info.index(), info.kind(), name, info.formalArity(),
+        info.incomingW(), info.incomingR(), info.savedW(), info.savedR(),
+        info.captureWordsFullWidth());
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        List.of(renamed), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /**
+   * Copies the spec with one module-table read index changed: the
+   * {@code occurrence}-th owned {@code getfield} window on
+   * {@code field} in the method's code carries {@code value}.
+   */
+  private static ModuleCodeWriter.ModuleSpec withTableIndex(
+      ModuleCodeWriter.ModuleSpec spec, int method, String field,
+      int occurrence, int value) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    List<FinishedModuleReplay.Op> code = new ArrayList<>(base.code());
+    int seen = 0;
+    for (int i = 0; i + 2 < code.size(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.FieldOp f
+          && f.op().equals("getfield")
+          && f.owner().equals(base.owner())
+          && f.name().equals(field)
+          && code.get(i + 1) instanceof FinishedModuleReplay.LdcIntOp
+          && code.get(i + 2) instanceof FinishedModuleReplay.ArrayOp a
+          && a.op().equals("aaload")) {
+        if (seen == occurrence) {
+          code.set(i + 1, new FinishedModuleReplay.LdcIntOp(value));
+          break;
+        }
+        seen++;
+      }
+    }
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(), base.infos(), code));
+    return withMethods(spec, methods);
+  }
+
+  /** Runs the refusal rows: gates, bindings, CAF kind, and table bounds. */
   private static void refusalRows(ModuleCodeWriter.ModuleSpec spec) {
     expectRefused("unknown entry label refused",
         () -> ModuleCodeWriter.build(withEntry(spec, 9)));
     expectRefused("foreign method owner refused",
         () -> ModuleCodeWriter.build(withForeignOwner(spec)));
     ModuleCodeWriter.ModuleSpec four = new ModuleCodeWriter.ModuleSpec(
-        spec.ownerBinaryName(), spec.methods().subList(0, 4), spec.imports(),
-        spec.statics(), spec.dataBindings(), spec.entryLabel());
+        spec.ownerBinaryName(), spec.methods().subList(0, 4), spec.methodBindings(),
+        spec.imports(), spec.statics(), spec.dataBindings(), spec.entryLabel());
     expectRefused("wrong method count refused", () -> ModuleCodeWriter.build(four));
+    expectRefused("foreign binding refused",
+        () -> ModuleCodeWriter.build(withBindingName(spec, 0, "zzz")));
+    expectRefused("duplicate binding refused",
+        () -> ModuleCodeWriter.build(withBindingCopy(spec, 1, 0)));
+    expectRefusedContaining("caf kind flip refused naming declared THUNK",
+        () -> ModuleCodeWriter.build(
+            withKind(spec, 0, FinishedModuleReplay.InfoKind.FUNCTION)),
+        "THUNK");
+    expectRefused("oversize infos index refused",
+        () -> ModuleCodeWriter.build(withTableIndex(spec, 2, "infos", 0, 5)));
+    expectRefused("oversize imports index refused",
+        () -> ModuleCodeWriter.build(withTableIndex(spec, 3, "imports", 0, 3)));
+    expectRefused("oversize statics index refused",
+        () -> ModuleCodeWriter.build(withTableIndex(spec, 1, "statics", 0, 4)));
+  }
+
+  /**
+   * Fidelity mutants without name changes: the info-name mutant must
+   * appear verbatim in the emission with exactly one token of
+   * difference, proving the emission tracks the input record instead of
+   * a hardcoded constant. The formal lane is join-pinned, so a formal
+   * mutant documents that pin by refusing.
+   */
+  private static void fidelityMutants(ModuleCodeWriter.ModuleSpec spec) {
+    ModuleCodeWriter.ModuleSpec mutant = withInfoName(spec, 2, "eMUT");
+    byte[] baseBytes;
+    byte[] mutBytes;
+    try {
+      baseBytes = ModuleCodeWriter.build(spec);
+      mutBytes = ModuleCodeWriter.build(mutant);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("info-name mutant still builds", false);
+      System.out.println("  refused: " + e.getMessage());
+      return;
+    }
+    check("info-name mutant still builds", true);
+    List<String> baseTokens = initTokens(baseBytes);
+    List<String> mutTokens = initTokens(mutBytes);
+    List<Integer> diffs = new ArrayList<>();
+    if (baseTokens.size() == mutTokens.size()) {
+      for (int i = 0; i < baseTokens.size(); i++) {
+        if (!baseTokens.get(i).equals(mutTokens.get(i))) {
+          diffs.add(i);
+        }
+      }
+    }
+    boolean exact = diffs.size() == 1
+        && baseTokens.get(diffs.get(0)).equals("C:e")
+        && mutTokens.get(diffs.get(0)).equals("C:eMUT");
+    if (!exact) {
+      System.out.println("  base size " + baseTokens.size()
+          + " mut size " + mutTokens.size() + " diffs " + diffs);
+    }
+    check("mutated info name appears verbatim (exact one-token difference)", exact);
+    expectRefused("mutated formal refused (join pins formal)",
+        () -> ModuleCodeWriter.build(withFormal(spec, 1, 2)));
+  }
+
+  /** Asserts the canonical key unit checks: exact and ord/parent order. */
+  private static void canonicalKeyChecks(ModuleCodeWriter.ModuleSpec spec) {
+    String exactKey =
+        "Main.{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"main2\",\"ns\":\"v\",\"unit\":\"main\"}";
+    check("canonicalKey renders the CAF binding exactly",
+        ModuleCodeWriter.canonicalKey(spec.methods().get(0).binding()).equals(exactKey));
+    FinishedModuleReplay.Binding ordained = new FinishedModuleReplay.Binding(
+        "binding", "u", "M", "n", "v", 3, "p");
+    check("canonicalKey orders ord/parent by code point",
+        ModuleCodeWriter.canonicalKey(ordained).equals(
+            "M.{\"entity\":\"binding\",\"module\":\"M\",\"name\":\"n\",\"ns\":\"v\","
+                + "\"ord\":3,\"parent\":\"p\",\"unit\":\"u\"}"));
   }
 
   /**
@@ -446,8 +944,10 @@ public final class ModuleCodeWriterCheck {
       }
     }
     if (model != null) {
-      structureChecks(model, spec.entryLabel());
+      structureChecks(model, spec);
     }
+    canonicalKeyChecks(spec);
+    fidelityMutants(spec);
     refusalRows(spec);
     if (failures != 0) {
       throw new AssertionError(

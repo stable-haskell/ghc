@@ -5,16 +5,21 @@
 --
 -- The assembly owns no lowering and emits no code: it pins the module
 -- context (the enclosing owner, the five methods in @b0@..@b4@ order with
--- per-position info agreement), the callable-import triple and the four
--- resolved statics with @void#@ erasure, and the carried 64-char hash
--- provenance, then reuses 'validateFinishedMethod' with the five methods
--- as their own module context for every structural gate. Anything else —
--- a wrong count or order, a foreign owner, a duplicate @(owner,index)@
--- declaration, an info index/kind/formal/physical disagreement, a
--- binding disagreement with the five tail targets, a non-triple
--- imports table, a statics table in another layout or carrying @void#@,
--- or a hash grammar or agreement failure — refuses with 'Left' and
--- yields no assembly.
+-- per-position info agreement), resolves the callable-import triple and
+-- the four statics positions internally from the bound document and
+-- tables through 'resolveTailTables' (the single source of truth), and
+-- carries the 64-char hash provenance, then reuses
+-- 'validateFinishedMethod' with the five methods as their own module
+-- context for every structural gate. A binding gate re-lowers the bound
+-- document against the same tables and demands equality, so a method body
+-- lowered against one layout can never join an assembly bound to another.
+-- Anything else — a wrong count or order, a foreign owner, a duplicate
+-- @(owner,index)@ declaration, an info index/kind/formal/physical
+-- disagreement, a binding disagreement with the five tail targets, a
+-- non-triple imports table, a statics table in another layout or carrying
+-- @void#@, a method that is not the lowering of the bound tables, or a
+-- hash grammar or agreement failure — refuses with 'Left' and yields no
+-- assembly.
 --
 -- The CAF/static registration facts below are admitted DATA for the
 -- downstream Code emitter, recorded here so the emitter and this join
@@ -52,10 +57,11 @@ module ModuleScaffold
   , trNameSIdentity
   , moduleIdentity
   , staticFacts
+  , checkPos
   , assembleModule
   ) where
 
-import Control.Monad (unless, when)
+import Control.Monad (unless)
 import Data.List (nub)
 import qualified LinkMetadata as LM
 import FinishedMethod
@@ -81,8 +87,11 @@ import FinishedMethod
   , miSavedW
   , validateFinishedMethod
   )
+import Jstg.Ast (AstDoc)
 import ModuleTailLower
   ( TailTables (..)
+  , lowerHelloTailCalls
+  , resolveTailTables
   , tailDescriptor
   , tailEntryLabel
   , tailMaxLocals
@@ -209,21 +218,35 @@ data ModuleAssembly = ModuleAssembly
   , asmFacts :: StaticFacts
   } deriving (Eq, Show)
 
--- | Join one validated lowering run: document hash, source hash, imports
--- table, statics table, the lowering's resolved positions, five methods.
--- Hashes are carried, never computed, and every joined method must carry
--- exactly the bound hashes: grammar alone never admits foreign
--- provenance. The statics table is checked against the lowering's own
--- resolved positions, so a method body lowered against one layout can
--- never join an assembly bound to another: the emitted @ldc@ indices
--- stay bound to the actual same table layout. Refuses every other
--- scaffold disagreement, then reuses 'validateFinishedMethod' with the
--- methods as their own module context, so no second info map is
--- hardcoded here.
-assembleModule :: String -> String -> [LM.Identity] -> [LM.Identity] -> TailTables -> [FinishedMethod] -> Either String ModuleAssembly
-assembleModule docHash srcHash importsTable staticsTable tables methods = do
+-- | Join one validated lowering run: document hash, source hash, the
+-- lowered document, imports table, statics table, five methods. Hashes
+-- are carried, never computed, and every joined method must carry exactly
+-- the bound hashes: grammar alone never admits foreign provenance. The
+-- scaffold tables resolve internally through 'resolveTailTables', the
+-- single source of truth, and the binding gate re-lowers the bound
+-- document against the same tables and demands equality: a method body
+-- lowered against one layout can never join an assembly bound to another,
+-- so the emitted @ldc@ indices stay bound to the actual same table
+-- layout. Refuses every other scaffold disagreement, then reuses
+-- 'validateFinishedMethod' with the methods as their own module context,
+-- so no second info map is hardcoded here.
+assembleModule :: String -> String -> AstDoc -> [LM.Identity] -> [LM.Identity] -> [FinishedMethod] -> Either String ModuleAssembly
+assembleModule docHash srcHash doc importsTable staticsTable methods = do
   checkHex "doc_sha256" docHash
   checkHex "source_sha256" srcHash
+  checkHashAgreement docHash srcHash methods
+  tables <- resolveTailTables doc importsTable staticsTable
+  unless (importsTable == expectedImports)
+    (Left "scaffold imports table is not the callable triple in document order")
+  unless (ttUnpack tables == 0 && ttHPutStr2 tables == 1 && ttRunMainIO1 tables == 2)
+    (Left "scaffold imports positions are not the callable triple positions")
+  checkPos "main3" staticsTable (ttMain3Addr tables) main3Identity
+  checkPos "stdout" staticsTable (ttStdout tables) stdoutIdentity
+  checkPos "main2" staticsTable (ttMain2Val tables) main2Identity
+  checkPos "True" staticsTable (ttTrueVal tables) trueIdentity
+  fresh <- lowerHelloTailCalls docHash srcHash doc importsTable staticsTable
+  unless (fresh == methods)
+    (Left "scaffold methods are not the lowering of the bound tables")
   unless (length methods == 5)
     (Left "scaffold expects exactly the five tail methods b0..b4")
   unless (map fmName methods == expectedNames)
@@ -233,12 +256,6 @@ assembleModule docHash srcHash importsTable staticsTable tables methods = do
     (Left "scaffold bindings disagree with the five tail targets")
   checkDuplicateDecls methods
   mapM_ (uncurry checkMethod) (zip methods [0 :: Int ..])
-  unless (importsTable == expectedImports)
-    (Left "scaffold imports table is not the callable triple in document order")
-  unless (ttUnpack tables == 0 && ttHPutStr2 tables == 1 && ttRunMainIO1 tables == 2)
-    (Left "scaffold imports positions are not the callable triple positions")
-  checkStaticsLayout staticsTable tables
-  checkHashAgreement docHash srcHash methods
   let provided = map fmBinding methods
       labelMap = zip provided ([0, 1, 2, 3, 4] :: [Integer])
   mapM_ (validateFinishedMethod provided labelMap methods) methods
@@ -317,27 +334,14 @@ checkHashAgreement docHash srcHash methods = do
   unless (all ((== srcHash) . fmSrcHash) methods)
     (Left "scaffold method source_sha256 disagrees with the bound source hash")
 
--- | Check the supplied statics table against the lowering's own resolved
--- positions: every needed identity must sit exactly where the method
--- bodies' emitted @ldc@ indices address it. A table in another layout
--- refuses even when it carries the same identities, while a
--- consistently permuted lowering joined with its own positions
--- succeeds. The erased @void#@ is refused; duplicates refuse because
--- the reference would be ambiguous.
-checkStaticsLayout :: [LM.Identity] -> TailTables -> Either String ()
-checkStaticsLayout table tables = do
-  unless (nub (map LM.identityKey table) == map LM.identityKey table)
-    (Left "scaffold statics table duplicates an identity")
-  when (voidIdentity `elem` table)
-    (Left "scaffold statics table carries the erased void#")
-  checkPos "main3" (ttMain3Addr tables) main3Identity
-  checkPos "stdout" (ttStdout tables) stdoutIdentity
-  checkPos "main2" (ttMain2Val tables) main2Identity
-  checkPos "True" (ttTrueVal tables) trueIdentity
-  where
-    checkPos what pos want =
-      unless (pos < length table && table !! pos == want)
-        (Left ("scaffold statics layout disagrees at " ++ what))
+-- | Pin one internally resolved table position: the wanted identity must
+-- sit exactly where the resolved position addresses it, so the method
+-- bodies' emitted @ldc@ indices stay bound to the actual same table
+-- layout. A negative index refuses instead of throwing on '(!!)'.
+checkPos :: String -> [LM.Identity] -> Int -> LM.Identity -> Either String ()
+checkPos what table pos want =
+  unless (0 <= pos && pos < length table && table !! pos == want)
+    (Left ("scaffold statics layout disagrees at " ++ what))
 
 -- | Exact carrier hash grammar, mirroring the finished-method side:
 -- 64 lowercase hex characters, carried but never computed here.

@@ -2,8 +2,8 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Collection-level bound-module acceptance for the Hello tail-call
 -- collection: the mutants no single-method row can cover. The clean five
--- lower through the real 'lowerHelloTailCalls' producer, resolve through
--- 'resolveTailTables' and join through 'assembleModule' (never a
+-- lower through the real 'lowerHelloTailCalls' producer and join through
+-- 'assembleModule' (which resolves and re-lowers internally, never a
 -- reimplementation); every mutant below reuses that same bound path and
 -- must refuse at its named gate:
 --
@@ -13,8 +13,8 @@
 -- * two methods sharing one info index refuse duplicate declaration;
 -- * the five with the @b1@/@b3@ info records swapped refuse per-method
 --   kind/arity/index agreement;
--- * a Pap call into @b1@'s info index validated from outside the five
---   refuses Pap operand binding (unrelated existence never admits);
+-- * a Pap call into @b1@'s info index validated against the singleton
+--   @[b3]@ context refuses a missing-@b1@-declaration;
 -- * the five assembled under swapped doc/src hashes refuse hash
 --   agreement;
 -- * a collection whose @b3@ Pap operand index is retargeted to the thunk
@@ -40,9 +40,7 @@ import Jstg.Ast
 import Jstg.Json (parseJson)
 import ModuleScaffold (asmMethods, assembleModule)
 import ModuleTailLower
-  ( TailTables
-  , lowerHelloTailCalls
-  , resolveTailTables
+  ( lowerHelloTailCalls
   , tailTargets
   )
 import System.Environment (getArgs)
@@ -63,16 +61,13 @@ main = do
   assert "five tail methods" (length methods == 5)
   assert "methods are b0..b4 in document order"
     (map fmName methods == ["b0", "b1", "b2", "b3", "b4"])
-  tables <- case resolveTailTables doc testImports testStatics of
-    Left why -> ioError (userError ("collection tables refused: " ++ why))
-    Right resolved -> pure resolved
-  positiveAssembly doc tables methods
-  negativeSixthDuplicate tables methods
-  negativeSharedInfoIndex tables methods
-  negativeSwappedInfos tables methods
+  positiveAssembly doc methods
+  negativeSixthDuplicate doc methods
+  negativeSharedInfoIndex doc methods
+  negativeSwappedInfos doc methods
   negativeForgedPapOutside doc methods
-  negativeSwappedHashes tables methods
-  negativePapRetargetToThunk doc tables methods
+  negativeSwappedHashes doc methods
+  negativePapRetargetToThunk doc methods
   putStrLn "ModuleCollectionMutantCheck: collection acceptance passed"
 
 assert :: String -> Bool -> IO ()
@@ -93,7 +88,7 @@ realDocHash = "59f0943124b6b91b889c9f42f55036503ce8ff2c9175e27658183824c7f504c5"
 -- the real capture's source hash is recorded in the fixtures
 -- PROVENANCE file and must never be substituted here.
 syntheticSrcMarker :: String
-syntheticSrcMarker = "7b7f9d2aa18bdea145fe5b31589f5715f5b7f165ebb755d19b422c4bcf65ce03"
+syntheticSrcMarker = "7b7f9d2aa18bdea145fe5b31589d5715f5b7f165ebb755d19b422c4bcf65ce03"
 
 -- | The admitted callable import table: exactly the three called
 -- externals in document order.
@@ -167,9 +162,9 @@ retargetPapOperand target m = m { fmCode = go (fmCode m) }
 
 -- | The clean five join the bound assembly and every member validates
 -- against the five as their own module context.
-positiveAssembly :: AstDoc -> TailTables -> [FinishedMethod] -> IO ()
-positiveAssembly doc tables methods = do
-  asm <- case assembleModule realDocHash syntheticSrcMarker testImports testStatics tables methods of
+positiveAssembly :: AstDoc -> [FinishedMethod] -> IO ()
+positiveAssembly doc methods = do
+  asm <- case assembleModule realDocHash syntheticSrcMarker doc testImports testStatics methods of
     Left why -> ioError (userError ("clean collection refused assembly: " ++ why))
     Right assembled -> pure assembled
   assert "assembly keeps five methods" (length (asmMethods asm) == 5)
@@ -187,54 +182,54 @@ validateClean doc context method =
 -- | Six methods (the five plus a forged @b1@ duplicate) refuse the
 -- five-method count gate; the duplicate-declaration gate itself is
 -- covered by 'negativeSharedInfoIndex' on a five-method collection.
-negativeSixthDuplicate :: TailTables -> [FinishedMethod] -> IO ()
-negativeSixthDuplicate tables methods = do
+negativeSixthDuplicate :: AstDoc -> [FinishedMethod] -> IO ()
+negativeSixthDuplicate doc methods = do
   let sixth = methods ++ [methods !! 1]
   assert "six-method collection is really six" (length sixth == 6)
   assert "six-method collection refuses the count gate"
-    (isLeft (assembleModule realDocHash syntheticSrcMarker testImports testStatics tables sixth))
+    (isLeft (assembleModule realDocHash syntheticSrcMarker doc testImports testStatics sixth))
 
 -- | Two methods declaring the same info index refuse at the duplicate
 -- @(owner,index)@ declaration gate.
-negativeSharedInfoIndex :: TailTables -> [FinishedMethod] -> IO ()
-negativeSharedInfoIndex tables methods =
+negativeSharedInfoIndex :: AstDoc -> [FinishedMethod] -> IO ()
+negativeSharedInfoIndex doc methods =
   assert "two methods sharing info index 1 refuse"
-    (isLeft (assembleModule realDocHash syntheticSrcMarker testImports testStatics tables
+    (isLeft (assembleModule realDocHash syntheticSrcMarker doc testImports testStatics
       (withMethod 3 (setInfoIndex 1) methods)))
 
 -- | The five with the @b1@/@b3@ info records swapped refuse per-method
 -- agreement: @b1@ no longer declares index 1 as a formal-1 FUNCTION.
-negativeSwappedInfos :: TailTables -> [FinishedMethod] -> IO ()
-negativeSwappedInfos tables methods =
+negativeSwappedInfos :: AstDoc -> [FinishedMethod] -> IO ()
+negativeSwappedInfos doc methods =
   assert "b1/b3 info records swapped refuse per-method agreement"
-    (isLeft (assembleModule realDocHash syntheticSrcMarker testImports testStatics tables
+    (isLeft (assembleModule realDocHash syntheticSrcMarker doc testImports testStatics
       (swapMethodInfos 1 3 methods)))
 
--- | A Pap call into @b1@'s info index validated from outside the five
--- refuses: @b3@ is admitted inside the five, but the same call against
--- a singleton context (where @b1@'s declaration is unrelated and
--- absent) must not admit. Unrelated existence never admits.
+-- | A Pap call into @b1@'s info index validated against the singleton
+-- context @[b3]@ refuses a missing-@b1@-declaration: @b3@ is admitted
+-- inside the five, but the singleton context lacks @b1@'s declaration,
+-- so the operand cannot bind. A missing declaration never admits.
 negativeForgedPapOutside :: AstDoc -> [FinishedMethod] -> IO ()
 negativeForgedPapOutside doc methods = case drop 3 methods of
   (b3 : _) -> do
     case validateFinishedMethod (provided doc) (labelMap doc) methods b3 of
       Left why -> ioError (userError ("b3 refused inside the five: " ++ why))
       Right () -> pure ()
-    assert "Pap into b1's info from outside the five refuses"
+    assert "Pap into b1's info without b1's declaration refuses"
       (isLeft (validateFinishedMethod (provided doc) (labelMap doc) [b3] b3))
   _ -> ioError (userError "forged Pap negative needs the five methods")
 
 -- | Assembling the five under swapped doc/src hashes refuses agreement:
 -- carried provenance must equal the bound hashes.
-negativeSwappedHashes :: TailTables -> [FinishedMethod] -> IO ()
-negativeSwappedHashes tables methods =
+negativeSwappedHashes :: AstDoc -> [FinishedMethod] -> IO ()
+negativeSwappedHashes doc methods =
   assert "methods assembled under swapped doc/src hashes refuse agreement"
-    (isLeft (assembleModule syntheticSrcMarker realDocHash testImports testStatics tables methods))
+    (isLeft (assembleModule syntheticSrcMarker realDocHash doc testImports testStatics methods))
 
 -- | Retargeting @b3@'s Pap operand index to the thunk (index 0) refuses
 -- operand binding: the thunk is not a declared formal function.
-negativePapRetargetToThunk :: AstDoc -> TailTables -> [FinishedMethod] -> IO ()
-negativePapRetargetToThunk doc tables methods = case drop 3 methods of
+negativePapRetargetToThunk :: AstDoc -> [FinishedMethod] -> IO ()
+negativePapRetargetToThunk doc methods = case drop 3 methods of
   (b3 : _) -> do
     let mutated = retargetPapOperand 0 b3
     assert "retarget actually changes b3" (fmCode mutated /= fmCode b3)
@@ -242,5 +237,5 @@ negativePapRetargetToThunk doc tables methods = case drop 3 methods of
     assert "b3 Pap retargeted to the thunk refuses operand binding"
       (isLeft (validateFinishedMethod (provided doc) (labelMap doc) context (context !! 3)))
     assert "retargeted collection refuses assembly"
-      (isLeft (assembleModule realDocHash syntheticSrcMarker testImports testStatics tables context))
+      (isLeft (assembleModule realDocHash syntheticSrcMarker doc testImports testStatics context))
   _ -> ioError (userError "Pap retarget negative needs the five methods")

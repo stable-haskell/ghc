@@ -55,7 +55,6 @@ import ModuleTailLower
   , infoMain4
   , infoMainMain
   , lowerHelloTailCalls
-  , resolveTailTables
   , tailDescriptor
   , tailEntryLabel
   , tailMaxLocals
@@ -269,14 +268,11 @@ validateAgainst doc context method =
     Right () -> pure ()
 
 -- | The real bound module entry is exercised, not bypassed: the
--- produced methods join the scaffold assembly against the lowering's
--- own resolved positions, with the same tables, hashes and methods.
+-- produced methods join the scaffold assembly, which resolves the
+-- tables internally and re-lowers the same document, hashes and tables.
 boundAssembly :: AstDoc -> [FinishedMethod] -> IO ()
-boundAssembly doc methods = do
-  tables <- case resolveTailTables doc testImports testStatics of
-    Left why -> ioError (userError ("bound assembly tables refused: " ++ why))
-    Right resolved -> pure resolved
-  case assembleModule realDocHash syntheticSrcMarker testImports testStatics tables methods of
+boundAssembly doc methods =
+  case assembleModule realDocHash syntheticSrcMarker doc testImports testStatics methods of
     Left why -> ioError (userError ("bound assembly refused: " ++ why))
     Right _ -> pure ()
 
