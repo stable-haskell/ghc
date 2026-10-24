@@ -936,10 +936,12 @@ native-jar-build: ## Strict single-job build of the experimental native source-t
 	  native-hs/native-jar-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(NATIVE_JAR_BIN_DEFAULT)"
 
-# Shared PlanRoute projector lane closure (exact mirror of the -i list in
-# native-plan-route-check-build; ModuleCollection imports PlanRoute, so every
-# target compiling it transitively needs these lanes, jstg-lowerer and
-# worker-encoder included; narrow roots keep their own -i roots alongside).
+# Shared PlanRoute projector lane closure (the -i list of
+# native-plan-route-check-build plus plan-int-nontail-frame and
+# plan-int-nontail-call for PlanRoute.classifyFrameWorker; ModuleCollection
+# imports PlanRoute, so every target compiling it transitively needs these
+# lanes, jstg-lowerer and worker-encoder included; narrow roots keep their
+# own -i roots alongside).
 PLAN_ROUTE_LANE_INCLUDES := \
  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic \
   -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three \
@@ -994,7 +996,8 @@ PLAN_ROUTE_LANE_INCLUDES := \
   -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement \
   -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift \
   -inative-hs/plan-word-shift -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer \
-  -inative-hs/worker-encoder
+  -inative-hs/worker-encoder \
+  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call
 
 .PHONY: native-module-envelope-build
 .NOTPARALLEL: native-module-envelope-build
