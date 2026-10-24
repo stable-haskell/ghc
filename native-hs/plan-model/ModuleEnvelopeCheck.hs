@@ -705,24 +705,39 @@ codecControls tool docText = do
 -- bounded-write deadline on a pipe-buffer-busting input (2MB over
 -- any kernel pipe buffer, not a 5-byte probe) instead of hanging;
 -- a silent child hits the bounded-read deadline instead of parking
--- on the whole-stage backstop; and outer cancellations interrupt
+-- on the whole-stage backstop; a one-byte stall refuses on the read
+-- deadline promptly (forcing only the first list constructor parks
+-- it on the stage backstop); and outer cancellations interrupt
 -- write-parked and read-parked exchanges promptly with the pipes
--- closed and the child reconciled before delivery. Every staged
--- child is TERM-obedient (bare tools, never a trapped handler), so
--- the granted signal-and-reap mechanism covers every row: there are
--- no TERM-resistant vectors here, because reaping one needs
--- ungranted SIGKILL escalation (reported as a blocked dependency,
--- never shipped). Every refusal row requires its exact honesty
--- note: reaped rows carry the confirmed-reap note, while the
--- never-reader row carries the unknown note (its wedged pipe close
--- cannot come back clean even though the child itself is reaped, as
--- the independent probe confirms). A follow-up healthy digest
--- after each row is pipe hygiene only, never liveness evidence (it
--- cannot prove a prior child gone). Cancellation rows go further:
--- they assert the ORIGINAL child gone through the reaped probe the
--- exchange recorded at spawn, independently of any follow-up
--- digest; a leaked or unknown cleanup fails its row loudly instead
--- of passing on a pong.
+-- closed and the child reconciled before delivery. Resistance uses
+-- genuinely TERM-immune single-process children (@trap '' TERM@
+-- plus @exec@: the owned pid IS the payload, so a confirmed reap is
+-- true liveness with no orphanable grandchild behind it). Bare
+-- @yes@ dies on SIGTERM and never exercises resistance, so it
+-- probes only the output cap and the write deadline, never
+-- escalation. The resistant rows: a trapped flooder refuses as
+-- unbounded output with a confirmed reap inside the advertised
+-- total; a trapped silent nonconsumer refuses on the read deadline
+-- with a confirmed reap inside the advertised total (the rewritten
+-- liveness regression: an unknown or leaked cleanup fails its row
+-- loudly instead of passing on a follow-up pong, and the retired
+-- non-exec sleeper, which forks an orphanable grandchild that
+-- single-pid escalation cannot cover, is never asserted as
+-- passing); a trapped one-byte stall refuses on the read deadline
+-- promptly; a resistant never-reader refuses on the write deadline
+-- with a confirmed reap; and outer cancellations of write-parked
+-- and read-parked resistant exchanges land promptly with the
+-- ORIGINAL child reaped. Every refusal row requires its exact
+-- honesty note: reaped rows carry the confirmed-reap note, while
+-- the obedient never-reader row carries the unknown note (its
+-- wedged pipe close cannot come back clean even though the child
+-- itself is reaped, as the independent probe confirms). A follow-up
+-- healthy digest after each row is pipe hygiene only, never
+-- liveness evidence (it cannot prove a prior child gone).
+-- Cancellation rows go further: they assert the ORIGINAL child gone
+-- through the reaped probe the exchange recorded at spawn,
+-- independently of any follow-up digest; a leaked or unknown
+-- cleanup fails its row loudly instead of passing on a pong.
 digestFailureControls :: IO ()
 digestFailureControls = do
   shaTool <- resolveTool
@@ -770,6 +785,10 @@ digestFailureControls = do
   yesExe <- case yesTool of
     Nothing -> ioError (userError "digest control needs yes on PATH")
     Just exe -> pure exe
+  shTool <- findExecutable "sh"
+  shExe <- case shTool of
+    Nothing -> ioError (userError "digest control needs sh on PATH")
+    Just exe -> pure exe
   flooded <- hashInputText yesExe "probe"
   case flooded of
     Left why -> do
@@ -777,6 +796,20 @@ digestFailureControls = do
         ("sha256sum output exceeds the bound" `isInfixOf` why)
       requireReaped "flooding child" why
     Right _ -> ioError (userError "flooding child unexpectedly produced a digest")
+  pong shaTool
+  floodCell <- newIORef Nothing
+  floodStart <- getMonotonicTime
+  resistantFlood <- hashInputArgsObserved shExe ["-c", "trap '' TERM; exec yes"] "probe" floodCell
+  floodEnd <- getMonotonicTime
+  case resistantFlood of
+    Left why -> do
+      assert "TERM-resistant flooder refuses as unbounded output"
+        ("sha256sum output exceeds the bound" `isInfixOf` why)
+      requireReaped "TERM-resistant flooder" why
+      awaitOriginalReaped "TERM-resistant flooder" floodCell
+      assert "TERM-resistant flooder reaps inside the advertised total"
+        ((floodEnd - floodStart) < totalSecs)
+    Right _ -> ioError (userError "TERM-resistant flooder unexpectedly produced a digest")
   pong shaTool
   blockedCell <- newIORef Nothing
   blocked <- hashInputArgsObserved yesExe [] (replicate 2000000 'x') blockedCell
@@ -792,6 +825,16 @@ digestFailureControls = do
       awaitOriginalReaped "never-reading child" blockedCell
     Right _ -> ioError (userError "never-reading child unexpectedly produced a digest")
   pong shaTool
+  neverCell <- newIORef Nothing
+  resistantBlocked <- hashInputArgsObserved shExe ["-c", "trap '' TERM; exec sleep 30"] (replicate 2000000 'x') neverCell
+  case resistantBlocked of
+    Left why -> do
+      assert "TERM-resistant never-reader refuses on the write deadline"
+        ("sha256sum pipe write timed out" `isInfixOf` why)
+      requireReaped "TERM-resistant never-reader" why
+      awaitOriginalReaped "TERM-resistant never-reader" neverCell
+    Right _ -> ioError (userError "TERM-resistant never-reader unexpectedly produced a digest")
+  pong shaTool
   writeCell <- newIORef Nothing
   start <- getMonotonicTime
   cancelled <- timeout 1000000 (hashInputArgsObserved yesExe [] (replicate 2000000 'x') writeCell)
@@ -802,10 +845,14 @@ digestFailureControls = do
   -- recorded at spawn, never a follow-up digest.
   awaitOriginalReaped "write-parked cancellation" writeCell
   pong shaTool
-  shTool <- findExecutable "sh"
-  shExe <- case shTool of
-    Nothing -> ioError (userError "digest control needs sh on PATH")
-    Just exe -> pure exe
+  cancelCell <- newIORef Nothing
+  cancelStart <- getMonotonicTime
+  cancelledResistant <- timeout 1000000 (hashInputArgsObserved shExe ["-c", "trap '' TERM; exec yes"] (replicate 2000000 'x') cancelCell)
+  cancelEnd <- getMonotonicTime
+  assert "outer cancellation interrupts the resistant parked exchange" (cancelledResistant == Nothing)
+  assert "resistant cancellation lands promptly" ((cancelEnd - cancelStart) < 5.0)
+  awaitOriginalReaped "resistant write-parked cancellation" cancelCell
+  pong shaTool
   stallStart <- getMonotonicTime
   oneByteStall <- hashInputArgs shExe ["-c", "printf x; exec sleep 30"] "probe"
   stallEnd <- getMonotonicTime
@@ -817,6 +864,20 @@ digestFailureControls = do
       assert "one-byte stall refuses promptly, not after the exchange budget"
         ((stallEnd - stallStart) < 5.0)
     Right _ -> ioError (userError "one-byte stall unexpectedly produced a digest")
+  pong shaTool
+  stallCell <- newIORef Nothing
+  stallResStart <- getMonotonicTime
+  resistantStall <- hashInputArgsObserved shExe ["-c", "trap '' TERM; printf x; exec sleep 30"] "probe" stallCell
+  stallResEnd <- getMonotonicTime
+  case resistantStall of
+    Left why -> do
+      assert "resistant one-byte stall refuses on the read deadline, not the stage backstop"
+        ("sha256sum pipe read timed out" `isInfixOf` why)
+      requireReaped "resistant one-byte stall" why
+      awaitOriginalReaped "resistant one-byte stall" stallCell
+      assert "resistant one-byte stall refuses promptly, not after the exchange budget"
+        ((stallResEnd - stallResStart) < 5.0)
+    Right _ -> ioError (userError "resistant one-byte stall unexpectedly produced a digest")
   pong shaTool
   sleepTool <- findExecutable "sleep"
   sleepExe <- case sleepTool of
@@ -834,6 +895,20 @@ digestFailureControls = do
         ((silentEnd - silentStart) < totalSecs)
     Right _ -> ioError (userError "silent nonconsumer unexpectedly produced a digest")
   pong shaTool
+  silentCell <- newIORef Nothing
+  unknownStart <- getMonotonicTime
+  resistantSilent <- hashInputArgsObserved shExe ["-c", "trap '' TERM; exec sleep 30"] "probe" silentCell
+  unknownEnd <- getMonotonicTime
+  case resistantSilent of
+    Left why -> do
+      assert "TERM-resistant nonconsumer refuses on the read deadline"
+        ("sha256sum pipe read timed out" `isInfixOf` why)
+      requireReaped "TERM-resistant nonconsumer" why
+      awaitOriginalReaped "TERM-resistant nonconsumer" silentCell
+      assert "resistant cleanup lands within the advertised total"
+        ((unknownEnd - unknownStart) < totalSecs)
+    Right _ -> ioError (userError "TERM-resistant nonconsumer unexpectedly produced a digest")
+  pong shaTool
   readCell <- newIORef Nothing
   readStart <- getMonotonicTime
   cancelledRead <- timeout 1000000 (hashInputArgsObserved sleepExe ["30"] "probe" readCell)
@@ -841,6 +916,14 @@ digestFailureControls = do
   assert "outer cancellation interrupts the read-parked exchange" (cancelledRead == Nothing)
   assert "read-parked cancellation lands promptly" ((readEnd - readStart) < 5.0)
   awaitOriginalReaped "read-parked cancellation" readCell
+  pong shaTool
+  stallCancelCell <- newIORef Nothing
+  stallCancelStart <- getMonotonicTime
+  cancelledStall <- timeout 1000000 (hashInputArgsObserved shExe ["-c", "trap '' TERM; printf x; exec sleep 30"] "probe" stallCancelCell)
+  stallCancelEnd <- getMonotonicTime
+  assert "outer cancellation interrupts the read-parked resistant exchange" (cancelledStall == Nothing)
+  assert "read-parked resistant cancellation lands promptly" ((stallCancelEnd - stallCancelStart) < 5.0)
+  awaitOriginalReaped "read-parked resistant cancellation" stallCancelCell
   pong shaTool
   probePath <- writeTempFile "probe.bin" "probe"
   failingFile <- hashFileBytes falseExe probePath

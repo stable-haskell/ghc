@@ -769,16 +769,21 @@ checkPapOperand ctx owner moduleMethods = go
 -- (reserve-before-mutation), with every @reserveFailed@ returned
 -- untouched (immediately followed by @ireturn@). A resume-role method
 -- (carries a return-Info or word pop) must show the PopInfo shape:
--- every @popR@ discarded with @pop@. Saved-layout, Info and
+-- every @popR@ discarded with @pop@. A frame carrier satisfying
+-- neither role gate -- a push without reserve, or a failure report
+-- without reserve -- refuses: neither is ever a valid method on its
+-- own. Saved-layout, Info and
 -- callsite-geometry agreement across the pair is the collection
 -- join's job against the native-resolved pair, never a method-local
 -- count.
 checkFrameDiscipline :: String -> [FinishedOp] -> Either String ()
 checkFrameDiscipline ctx code
   | not (any isFrameInvoke code) = Right ()
-  | otherwise = do
-      when hasReserve checkEntryRole
+  | hasReserve = do
+      checkEntryRole
       when hasPops checkResumeRole
+  | hasPops = checkResumeRole
+  | otherwise = Left ("frame carrier without a reserve or pop role at " ++ ctx)
   where
     indexed = zip ([0 :: Int ..]) code
     at triple = [i | (i, FInvokeVirtual o n d) <- indexed, (o, n, d) == triple]

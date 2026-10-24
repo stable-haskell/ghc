@@ -15,8 +15,10 @@ import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -377,9 +379,12 @@ public final class ModuleCodeWriter {
    * with {@code void#} refused from imports and statics, the single
    * CAF join (declared-THUNK), the operand-bounds gate, per-method
    * verification with the joined methods as their own module context,
-   * and per-method collection agreement. A frame resume refuses with
-   * its owning seam named; saved counts and captures ride the recorded
-   * infos untouched, owned by the reserve/resume frame seam.
+   * and per-method collection agreement. One binding may repeat for a
+   * genuine entry/resume pair (distinct labels, entry FUNCTION versus
+   * resume RETURN_POINT roles, one info each with the resume geometry);
+   * a pair-less frame resume still refuses with the v1.11 seam named.
+   * Saved counts and captures ride the recorded infos untouched, owned
+   * by the reserve/resume frame seam.
    */
   private static Parts joinCollection(ModuleSpec spec) {
     if (spec.ownerBinaryName().isBlank()
@@ -423,11 +428,7 @@ public final class ModuleCodeWriter {
             "collection method binding disagrees at position " + n);
       }
     }
-    Set<FinishedModuleReplay.Binding> distinct = new LinkedHashSet<>(spec.methodBindings());
-    if (distinct.size() != spec.methodBindings().size()) {
-      throw new FinishedModuleReplay.FinishedRefused(
-          "collection method bindings are not distinct full identities");
-    }
+    List<Integer> pair = checkBindingIdentities(methods, spec.methodBindings());
     Set<Integer> indices = new LinkedHashSet<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       indices.add(m.infos().get(0).index());
@@ -473,29 +474,147 @@ public final class ModuleCodeWriter {
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       FinishedModuleReplay.verify(m, methods);
     }
-    for (FinishedModuleReplay.FinishedMethod m : methods) {
-      checkCollectionAgreement(m, spec.statics().contains(m.binding()));
+    for (int n = 0; n < methods.size(); n++) {
+      FinishedModuleReplay.FinishedMethod m = methods.get(n);
+      checkCollectionAgreement(
+          m, spec.statics().contains(m.binding()), pairEntryInfo(methods, pair, n));
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf);
   }
 
   /**
+   * Collection binding coordination, mirroring the Haskell
+   * {@code ModuleScaffold.groupPlacementMethods} split: one entry
+   * method per placed binding, plus one resume method per continuation.
+   * Every binding occurs exactly once, except that one binding may
+   * occur exactly twice when the two methods form a genuine
+   * entry/resume pair (distinct module-global labels, entry FUNCTION
+   * versus resume RETURN_POINT roles, one info each). Any other
+   * duplication shape — three occurrences, two duplicated bindings, a
+   * shared info, the same label twice, two FUNCTIONs for one binding —
+   * refuses, so the legitimate uniqueness refusal is preserved.
+   *
+   * @return the two duplicated positions in method order when the pair
+   *     is admitted, else an empty list
+   */
+  private static List<Integer> checkBindingIdentities(
+      List<FinishedModuleReplay.FinishedMethod> methods,
+      List<FinishedModuleReplay.Binding> bindings) {
+    Map<FinishedModuleReplay.Binding, List<Integer>> byBinding = new LinkedHashMap<>();
+    for (int n = 0; n < bindings.size(); n++) {
+      byBinding.computeIfAbsent(bindings.get(n), k -> new ArrayList<>()).add(n);
+    }
+    List<List<Integer>> duplicated = new ArrayList<>();
+    for (List<Integer> positions : byBinding.values()) {
+      if (positions.size() > 1) {
+        duplicated.add(positions);
+      }
+    }
+    if (duplicated.isEmpty()) {
+      return List.of();
+    }
+    if (duplicated.size() != 1 || duplicated.get(0).size() != 2) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "collection method bindings are not distinct full identities");
+    }
+    int first = duplicated.get(0).get(0);
+    int second = duplicated.get(0).get(1);
+    checkEntryResumePair(methods.get(first), methods.get(second));
+    return List.of(first, second);
+  }
+
+  /**
+   * Genuine entry/resume pair agreement for two methods sharing one
+   * placed binding, mirroring the Haskell
+   * {@code ModuleScaffold.checkContinuationPair} shape the
+   * {@code lowerContinue} guard emits: the pair dispatches as two
+   * DISTINCT methods — distinct module-global labels (info indices,
+   * hence distinct {@code b<label>} names, which the join pins before
+   * this gate runs), distinct roles (exactly one entry FUNCTION and
+   * one resume RETURN_POINT, in either method position), and one info
+   * per method (pinned by the join before this gate runs; restated
+   * here so the gate reads self-contained). A shared info record, a
+   * repeated label, or any role shape but entry-plus-resume (two
+   * FUNCTIONs, two resumes, any THUNK involvement) refuses naming the
+   * pair term, exactly as the uniqueness gate refused it before.
+   */
+  private static void checkEntryResumePair(
+      FinishedModuleReplay.FinishedMethod first,
+      FinishedModuleReplay.FinishedMethod second) {
+    String ctx = "collection." + first.name() + "+" + second.name();
+    if (first.infos().size() != 1 || second.infos().size() != 1) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "entry/resume pair does not declare one info per method at " + ctx);
+    }
+    FinishedModuleReplay.MethodInfo a = first.infos().get(0);
+    FinishedModuleReplay.MethodInfo b = second.infos().get(0);
+    if (a.equals(b)) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "entry/resume pair shares one info at " + ctx);
+    }
+    if (a.index() == b.index()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "entry/resume pair repeats one dispatch label at " + ctx);
+    }
+    boolean entryResume =
+        a.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
+            && b.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT);
+    boolean resumeEntry =
+        a.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)
+            && b.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION);
+    if (!entryResume && !resumeEntry) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "entry/resume pair roles are not entry FUNCTION plus resume RETURN_POINT at " + ctx);
+    }
+  }
+
+  /**
+   * Returns the entry half's info when method {@code n} is the resume
+   * half of the admitted pair (pair member whose own info is the
+   * RETURN_POINT), else null. A lone RETURN_POINT — pair-less, or the
+   * FUNCTION half — carries no entry context, so the agreement below
+   * keeps refusing it exactly as before.
+   */
+  private static FinishedModuleReplay.MethodInfo pairEntryInfo(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> pair, int n) {
+    if (pair.isEmpty() || !pair.contains(n)) {
+      return null;
+    }
+    if (!methods.get(n).infos().get(0).kind()
+        .equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
+      return null;
+    }
+    int other = pair.get(0) == n ? pair.get(1) : pair.get(0);
+    return methods.get(other).infos().get(0);
+  }
+
+  /**
    * Per-method collection agreement, mirroring the Haskell
-   * {@code ModuleScaffold.checkCollectionMethod}: the single info is
-   * no frame resume (those join with the v1.11 reserve/resume frame
-   * seam), a THUNK sits exactly on the static cell join, and every
-   * lane count is a carried value, never negative. Saved counts and
-   * captures are replayed verbatim from the record; the Haskell join
-   * binds them to the seam-pinned bank geometry.
+   * {@code ModuleScaffold.checkSinglePlacedMethod}: a lone single info
+   * is no frame resume (a pair-less RETURN_POINT still refuses with
+   * the v1.11 seam named — resumes dispatch only through their
+   * continuation pair), a THUNK sits exactly on the static cell join,
+   * and every lane count is a carried value, never negative. The
+   * resume half of an admitted entry/resume pair instead carries the
+   * allocated RETURN_POINT resume with the resume geometry below.
+   * Saved counts and captures replay verbatim from the record; the
+   * Haskell join binds them to the seam-pinned bank geometry.
+   *
+   * @param entryInfo the entry half's info when {@code method} is the
+   *     resume half of the admitted pair, else null
    */
   private static void checkCollectionAgreement(
-      FinishedModuleReplay.FinishedMethod method, boolean isCafStatic) {
+      FinishedModuleReplay.FinishedMethod method, boolean isCafStatic,
+      FinishedModuleReplay.MethodInfo entryInfo) {
     String ctx = "collection." + method.name();
     FinishedModuleReplay.MethodInfo info = method.infos().get(0);
     if (info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
-      throw new FinishedModuleReplay.FinishedRefused(
-          "info kind is a frame resume at " + ctx
-              + ": v1.11 reserve/resume frames join on a later seam");
+      if (entryInfo == null) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "info kind is a frame resume at " + ctx
+                + ": v1.11 reserve/resume frames join on a later seam");
+      }
+      checkResumeGeometry(info, entryInfo, ctx);
     }
     boolean isThunk = info.kind().equals(FinishedModuleReplay.InfoKind.THUNK);
     if (isThunk != isCafStatic) {
@@ -510,6 +629,42 @@ public final class ModuleCodeWriter {
         || info.savedR() < 0) {
       throw new FinishedModuleReplay.FinishedRefused(
           "info counts disagree at " + ctx);
+    }
+  }
+
+  /**
+   * Resume geometry for the resume half of an admitted entry/resume
+   * pair, mirroring the record-carried pins of the Haskell
+   * {@code ModuleScaffold.checkResumeInfo}: the kind is already the
+   * RETURN_POINT role, the symbolic resume name is non-empty (pinned
+   * for every info by the carrier decoder before this gate runs),
+   * formal arity is zero (the resume takes no closure arguments, only
+   * the result word), exactly one incoming result word rides with no
+   * incoming refs, no saved refs ride, and the capture repeats the
+   * entry closure's width. The saved-word COUNT rides the entry's own
+   * pushes on the Haskell side and does not travel in this record, so
+   * only its non-negativity is pinned (shared tail above); the exact
+   * count stays owned by the Haskell byte-equality backstop.
+   */
+  private static void checkResumeGeometry(
+      FinishedModuleReplay.MethodInfo info,
+      FinishedModuleReplay.MethodInfo entryInfo,
+      String ctx) {
+    if (info.formalArity() != 0) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "resume info arity disagrees at " + ctx);
+    }
+    if (info.incomingW() != 1 || info.incomingR() != 0) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "resume info incoming counts disagree at " + ctx);
+    }
+    if (info.savedR() != 0) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "resume info saved counts disagree at " + ctx);
+    }
+    if (info.captureWordsFullWidth() != entryInfo.captureWordsFullWidth()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "resume info capture disagrees at " + ctx);
     }
   }
 

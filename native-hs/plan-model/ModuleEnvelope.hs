@@ -85,7 +85,7 @@ module ModuleEnvelope
   ) where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (IOException, bracket, evaluate, mask, onException, try)
+import Control.Exception (IOException, bracket, catch, evaluate, mask, onException, try)
 import Control.Monad (unless)
 import Data.Char (ord)
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -136,15 +136,17 @@ import System.IO
   , openFile
   , utf8
   )
+import System.Posix.Signals (Signal, sigKILL, sigTERM, signalProcess)
 import System.Process
   ( ProcessHandle
   , StdStream (CreatePipe)
   , createProcess
+  , getPid
   , getProcessExitCode
   , proc
+  , readProcess
   , std_in
   , std_out
-  , terminateProcess
   , waitForProcess
   )
 import System.Timeout (timeout)
@@ -1065,24 +1067,38 @@ utf8Width c
 -- Cleanup order is load-bearing: the input handle is never closed
 -- before the child is signalled, because closing flushes buffered
 -- bytes and blocks forever against a non-reading child, defeating
--- every deadline. Instead the owned child is SIGTERMed FIRST via
--- the granted 'terminateProcess' primitive, both pipe ends are then
--- closed each with its own bounded deadline, and the exit is reaped
--- with a short TERM-grace poll plus a committed blocking reap
--- inside a force window. Every blocking step is bounded and
--- interruptible (never uninterruptible), so an outer cancellation
--- is delivered promptly instead of wedged behind a flushing close;
--- async failures re-raise after the emergency cleanup, so a
--- cancelled exchange never reports a digest. The reap is confirmed:
--- a child still unreaped after the force window is reported as an
--- honest unknown, never claimed as reaped. There is no SIGKILL
--- escalation in this closure: signalling beyond TERM needs POSIX
--- ('System.Posix', i.e. the @unix@ package, which the envelope Root
--- build closure does not wire), so a TERM-resistant child survives
--- every granted step and is reported unknown instead of killed by an
--- ungranted helper. Every signal names only the owned,
--- still-unreaped child handle; no path signals after a confirmed
--- reap, so a recycled pid is unreachable.
+-- every deadline. Instead the owned child is SIGTERMed FIRST and
+-- then SIGKILL-escalated through POSIX ('System.Posix.Signals',
+-- i.e. the @unix@ package; a TERM-resistant child is never assumed
+-- dead), both pipe ends are then closed each with its own bounded
+-- deadline, and the exit is reaped with a short TERM-grace poll
+-- plus a forceful SIGKILL-backed committed blocking reap. Every
+-- blocking step is bounded and interruptible (never
+-- uninterruptible), so an outer cancellation is delivered promptly
+-- instead of wedged behind a flushing close; async failures
+-- re-raise after the emergency cleanup, so a cancelled exchange
+-- never reports a digest. The reap is confirmed: a child still
+-- unreaped after escalation is reported as an honest unknown,
+-- never claimed as reaped.
+--
+-- Owned-child signal policy (the exact surface this closure relies
+-- on): every signal is 'signalProcess' applied to the pid read off
+-- the owned still-unreaped child handle via 'getPid' on that path
+-- — SIGTERM first, SIGKILL for the escalation and its force-reap
+-- re-issue, SIGTERM-only for the grace re-signals. No
+-- process-group kill, no @kill@ program, no shell, no pid-file or
+-- table walk, and no signal after a confirmed reap. A zombie holds
+-- its pid (the kernel cannot recycle the pid of an unreaped
+-- child), so no signal here can name another process. No TERM or
+-- KILL permission is claimed as granted: a failed TERM delivery (or
+-- pid lookup), close or reap marks its step unclean and the outcome
+-- reports honestly unknown, never a pass; the KILL escalation is
+-- best-effort with the confirmed reap as the terminal evidence (a
+-- failed escalation with a surviving child is unknown, while a
+-- failed escalation followed by a confirmed reap is still a true
+-- reap — the wait consumed exactly the owned handle). Where the
+-- platform denies every signal, a resistant child survives and is
+-- reported unknown instead of killed by an ungranted helper.
 -- | Bounded exchange-phase budget for one piped digest exchange:
 -- 10 seconds wall. The 1MiB snapshot hashes in milliseconds; each
 -- phase below carries its own tighter bound. This bounds the
@@ -1129,15 +1145,15 @@ maxDigestOutChars = 4096
 
 -- | Bounded TERM-grace poll: 10 polls of 100ms (1 second wall)
 -- before the forceful reap below. The child was already SIGTERMed
--- before any close; the poll re-signals TERM while the child stays
--- alive (the first signal may have raced the spawn, and only the
--- owned still-unreaped handle is ever signalled) and reaps the exit
--- without an unbounded wait. The grace stays short on purpose: a
--- TERM-obedient child is already gone, so waiting longer only
--- delays the honest unknown for a resistant one, which no granted
--- step can kill. A child still unreaped at the end of the grace is
--- NOT yet reported: the forceful reap gets the last word, and only
--- then is the unknown honest.
+-- and SIGKILL-escalated before any close; the poll re-signals TERM
+-- while the child stays alive (a TERM-resistant child is never
+-- assumed dead, and only the owned still-unreaped handle is ever
+-- signalled) and reaps the exit without an unbounded wait. The
+-- grace stays short on purpose: past the SIGKILL escalation a
+-- child is either already reaped or unkillable, so waiting longer
+-- only delays the honest unknown. A child still unreaped at the
+-- end of the grace is NOT yet reported: the forceful reap gets the
+-- last word, and only then is the unknown honest.
 hashCleanupPollMicros :: Int
 hashCleanupPollMicros = 100000
 
@@ -1145,25 +1161,38 @@ hashCleanupPollMicros = 100000
 hashCleanupPolls :: Int
 hashCleanupPolls = 10
 
+-- | Bounded SIGKILL-escalation deadline: 2 seconds wall. The target
+-- is the owned pid only (see 'escalateKill' below): the pid comes
+-- from 'getPid' on the still-unreaped child handle, so the kernel
+-- cannot have recycled it. A POSIX @kill@ performs no blocking
+-- operations, so the bound is a backstop, never a wait; a denied
+-- or failed delivery settles at the reap below, never as a claimed
+-- kill.
+hashKillMicros :: Int
+hashKillMicros = 2000000
+
 -- | Bounded forceful-reap window: 3 seconds wall. By the time it
--- runs the owned child has been SIGTERMed and grace-polled, so the
--- committed blocking reap here confirms the exit for certain for
--- any TERM-obedient child; a child still alive after this window
--- (TERM-resistant, which no granted primitive can kill) is reported
--- unknown instead of abandoned. The wait stays interruptible under
--- the surrounding 'mask' (and is time-boxed regardless), so an
--- outer cancellation still lands.
+-- runs the owned child has been SIGTERMed and SIGKILL-escalated
+-- (which no process can ignore or trap), so the committed blocking
+-- reap here confirms the exit for certain: a child that died on
+-- signal (a TERM-obedient child on TERM, a TERM-immune flooder on
+-- the escalation) is reaped here, and only a child still alive
+-- after this window is reported unknown. The wait stays
+-- interruptible under the surrounding 'mask' (and is time-boxed
+-- regardless), so an outer cancellation still lands.
 hashForceMicros :: Int
 hashForceMicros = 3000000
 
 -- | Worst-case owned-child cleanup after any exit: two bounded
--- closes plus the TERM grace plus the forceful reap window. Every
--- failure path and the async emergency path fit inside this, by
--- construction from the bounds above.
+-- closes plus the TERM grace plus two bounded SIGKILL escalations
+-- (one in 'cleanup', one re-escalation in 'forceReap') plus the
+-- forceful reap window. Every failure path and the async emergency
+-- path fit inside this, by construction from the bounds above.
 hashCleanupMicros :: Int
 hashCleanupMicros =
   2 * hashCloseMicros
     + hashCleanupPolls * hashCleanupPollMicros
+    + 2 * hashKillMicros
     + hashForceMicros
 
 -- | Honestly advertised whole-stage bound for one piped digest
@@ -1186,12 +1215,15 @@ hashInputText tool = hashInputArgs tool []
 -- | SHA-256 digest of snapshot bytes already read, piped to the
 -- external tool with the caller-supplied argument vector and no
 -- second path open. Production passes no arguments; the test-only
--- callers pass vectors staging TERM-obedient children (a silent
--- sleeper, a one-byte-then-silent stall). The exchange, bounds,
--- cleanup and reap are exactly the production mechanism in both
--- cases: no separate supervisor. Any I/O failure on any cleanup
--- step (signal, close or reap) reports the honest unknown, never a
--- claimed reap.
+-- callers stage TERM-obedient children (a silent sleeper, a
+-- one-byte-then-silent stall) plus genuinely TERM-resistant ones
+-- through a @sh -c@ trapping vector. The exchange, bounds, cleanup
+-- and POSIX escalation+reap are exactly the production mechanism in
+-- both cases: no separate supervisor and no shell-exec kill — the
+-- SIGKILL escalation below is the production mechanism. A failed
+-- TERM delivery, close or reap reports the honest unknown, never a
+-- claimed reap; the KILL escalation is best-effort with the
+-- confirmed reap as the terminal evidence.
 hashInputArgs :: FilePath -> [String] -> String -> IO (Either String String)
 hashInputArgs tool args text = do
   probeCell <- newIORef Nothing
@@ -1233,10 +1265,11 @@ hashInputArgsObserved tool args text probeCell = do
           pure (Left ("sha256sum pipe timed out" ++ reapNote reaped))
         Just result -> pure result
     -- The exchange runs masked but every exit SIGTERMs the owned
-    -- child FIRST via the granted primitive, bounded-closes both
-    -- pipe ends AND confirms the reap: a write, encoding, read or
-    -- cancellation failure still reconciles the owned digest child
-    -- instead of leaking a zombie or a held pipe. Cleanup stays
+    -- child FIRST at its POSIX pid and SIGKILL-escalates a resistant
+    -- one, bounded-closes both pipe ends AND confirms the reap: a
+    -- write, encoding, read or cancellation failure still reconciles
+    -- the owned digest child instead of leaking a zombie or a held
+    -- pipe. Cleanup stays
     -- interruptible (plain 'mask', never uninterruptible), so an
     -- outer cancellation is delivered at the next bounded step
     -- instead of wedged behind a flushing close; the emergency path
@@ -1320,10 +1353,10 @@ hashInputArgsObserved tool args text probeCell = do
                       -- unknown regardless of what that finds.
                       _ <- cleanup Nothing Nothing worker
                       pure (Left "sha256sum exit wait failed (cleanup unknown: digest child not reaped)")
-    -- Async emergency: reconcile the owned child (SIGTERM FIRST
-    -- via the granted primitive, bounded closes, grace plus
-    -- forceful reap), record the confirmed reap for the timeout
-    -- path, then re-raise, so a cancelled exchange is never
+    -- Async emergency: reconcile the owned child (SIGTERM FIRST at
+    -- the owned POSIX pid plus SIGKILL escalation, bounded closes,
+    -- grace plus forceful reap), record the confirmed reap for the
+    -- timeout path, then re-raise, so a cancelled exchange is never
     -- mistaken for a digest. The reconcile still runs synchronously
     -- to completion before the re-raise: by the time the
     -- cancellation is delivered, no pipe is held and the child is
@@ -1331,22 +1364,27 @@ hashInputArgsObserved tool args text probeCell = do
     emergency reapedVar hin hout worker = do
       reaped <- cleanup (Just hin) (Just hout) worker
       writeIORef reapedVar reaped
-    -- Owned-child cleanup: SIGTERM FIRST via the granted
-    -- 'terminateProcess' primitive (it never blocks; closing the
-    -- input first would flush buffered bytes into a possibly
-    -- non-reading child and wedge), then each pipe end closed with
-    -- its own bounded deadline, then the TERM-grace poll plus the
-    -- forceful committed reap below. Every step is exception-safe
-    -- and the whole runs interruptible, so an outer cancellation
-    -- still lands. Returns True only on a confirmed reap with every
-    -- step clean: any IOException (or abandoned close) on any step
-    -- is an honest unknown, never a claimed reap. Every signal here
-    -- names only the owned still-unreaped handle: the entry signal
-    -- runs before any reap on its path, the grace re-signal runs
-    -- only while the poll still observes the child alive, and no
-    -- path signals after a confirmed reap.
+    -- Owned-child cleanup: SIGTERM FIRST at the owned POSIX pid (it
+    -- never blocks; closing the input first would flush buffered
+    -- bytes into a possibly non-reading child and wedge), then the
+    -- SIGKILL escalation of the owned pid (a TERM-resistant child is
+    -- never assumed dead), then each pipe end closed with its own
+    -- bounded deadline, then the TERM-grace poll plus the forceful
+    -- committed reap below. Every step is exception-safe and the
+    -- whole runs interruptible, so an outer cancellation still
+    -- lands. Returns True only on a confirmed reap with every
+    -- checked step clean: a failed TERM delivery (or pid lookup),
+    -- an abandoned close, or any poll/reap failure is an honest
+    -- unknown, never a claimed reap. The KILL escalation is
+    -- best-effort: its outcome is settled by the confirmed reap that
+    -- follows. Every signal here names only the owned still-unreaped
+    -- handle's pid: the entry signal runs before any reap on its
+    -- path, the escalation runs before any close on its path, the
+    -- grace re-signal runs only while the poll still observes the
+    -- child alive, and no path signals after a confirmed reap.
     cleanup mIn mOut worker = do
-      termClean <- tryTerminate worker
+      termClean <- trySignal worker sigTERM
+      escalateKill worker
       inClean <- case mIn of
         Just handle -> closeBounded handle
         Nothing -> pure True
@@ -1355,14 +1393,25 @@ hashInputArgsObserved tool args text probeCell = do
         Nothing -> pure True
       reaped <- reapBounded worker hashCleanupPolls
       pure (termClean && inClean && outClean && reaped)
-    -- One granted signal attempt, reporting cleanliness: a failed
-    -- delivery is an honest unknown below, never silently dropped.
-    tryTerminate :: ProcessHandle -> IO Bool
-    tryTerminate worker = do
-      outcome <- try (terminateProcess worker) :: IO (Either IOException ())
-      case outcome of
-        Right () -> pure True
-        Left _ -> pure False
+    -- One owned-pid signal attempt, reporting cleanliness: the pid
+    -- comes from 'getPid' on the still-unreaped owned handle, so
+    -- the kernel cannot have recycled it, and a failed delivery is
+    -- an honest unknown below, never silently dropped. No TERM or
+    -- KILL permission is claimed as granted: where the platform
+    -- denies the signal this answers False and the outcome reports
+    -- unknown. Pinned to 'IOException' through the handler below, so
+    -- no pid type is named and no extension is needed.
+    trySignal :: ProcessHandle -> Signal -> IO Bool
+    trySignal worker sig =
+      (do
+        mPid <- getPid worker
+        case mPid of
+          Just pid -> (signalProcess sig pid >> pure True) `catch` refuseSignal
+          Nothing -> pure False)
+      `catch` refuseSignal
+      where
+        refuseSignal :: IOException -> IO Bool
+        refuseSignal _ = pure False
     -- One pipe end with a bounded deadline, reporting cleanliness:
     -- the input flush blocks against a non-reading child, so a
     -- wedged close is abandoned (the child was already signalled)
@@ -1377,15 +1426,16 @@ hashInputArgsObserved tool args text probeCell = do
         Just (Right ()) -> pure True
         _ -> pure False
     -- Bounded reap with TERM-grace plus a committed forceful reap:
-    -- while the child stays alive the poll only re-signals TERM (the
-    -- first signal may have raced the spawn, and only the owned
-    -- still-unreaped handle is ever signalled) without an unbounded
-    -- wait; once the grace is spent the cleanup commits to a
-    -- blocking reap inside the force window instead of abandoning
-    -- the child. Only a child both reaped and cleanly polled counts
-    -- True: any I/O failure while polling still runs the reap to
-    -- completion below (never abandons the child) but reports the
-    -- honest unknown.
+    -- the SIGKILL escalation already ran in 'cleanup', so while the
+    -- child stays alive the poll only re-signals TERM (the first
+    -- signal may have raced the spawn, and a TERM-resistant child
+    -- is never assumed dead; only the owned still-unreaped handle
+    -- is ever signalled) without an unbounded wait; once the grace
+    -- is spent the cleanup commits to a blocking reap inside the
+    -- force window instead of abandoning the child. Only a child
+    -- both reaped and cleanly polled counts True: any I/O failure
+    -- while polling still runs the reap to completion below (never
+    -- abandons the child) but reports the honest unknown.
     reapBounded worker pollsLeft = do
       poll <- try (getProcessExitCode worker) :: IO (Either IOException (Maybe ExitCode))
       case poll of
@@ -1393,31 +1443,51 @@ hashInputArgsObserved tool args text probeCell = do
         Right Nothing
           | pollsLeft <= 0 -> forceReap worker
           | otherwise -> do
-              reClean <- tryTerminate worker
+              reClean <- trySignal worker sigTERM
               threadDelay hashCleanupPollMicros
               rest <- reapBounded worker (pollsLeft - 1)
               pure (reClean && rest)
         Left _
           | pollsLeft <= 0 -> forceReap worker >> pure False
           | otherwise -> do
-              _ <- tryTerminate worker
+              _ <- trySignal worker sigTERM
               threadDelay hashCleanupPollMicros
               _ <- reapBounded worker (pollsLeft - 1)
               pure False
-    -- Forceful reap: one committed blocking reap inside the force
-    -- window. 'waitForProcess' definitively reaps the child, so
-    -- success here is a confirmed reap; expiry (or an I/O failure
-    -- on the wait) is the honest unknown. Time-boxed and
-    -- interruptible, reusing the same owned process handle and the
-    -- same note contract as every other path. No signal is sent
-    -- here: the TERM grace above already signalled the owned
-    -- still-unreaped child, and signalling after a reap could name
-    -- a recycled pid.
+    -- Forceful escalation: re-issue SIGKILL to the owned pid (the
+    -- first escalation may have raced the spawn or a denial, and a
+    -- TERM-resistant child is never assumed dead), then one
+    -- committed blocking reap inside the force window.
+    -- 'waitForProcess' definitively reaps the child, so success
+    -- here is a confirmed reap (true liveness: the wait consumed
+    -- exactly the owned handle); expiry (or an I/O failure on the
+    -- wait) is the honest unknown. Time-boxed and interruptible,
+    -- reusing the same owned process handle and the same note
+    -- contract as every other path. No signal is sent after the
+    -- wait: signalling a reaped pid could name a recycled process.
     forceReap worker = do
+      escalateKill worker
       mCode <- timeout hashForceMicros (try (waitForProcess worker) :: IO (Either IOException ExitCode))
       case mCode of
         Just (Right _) -> pure True
         _ -> pure False
+    -- Owned SIGKILL escalation through POSIX: the target is the
+    -- 'getPid' pid of the still-unreaped owned handle (see
+    -- 'trySignal'), so the helper can only ever name our child —
+    -- an unreaped pid cannot be recycled by the kernel, and no
+    -- signal runs after a confirmed reap on any path. No
+    -- process-group kill, no table walk, no signal to anything
+    -- else, no shell: the KILL delivery itself runs under the
+    -- escalation deadline above (a backstop, never a wait), and a
+    -- denied or failed delivery settles at the reap, never as a
+    -- claimed kill. The test-only vectors pair this with @exec@
+    -- single-process children, so the owned pid IS the resistant
+    -- process and a confirmed reap is true liveness with no
+    -- orphanable grandchild behind it.
+    escalateKill :: ProcessHandle -> IO ()
+    escalateKill worker = do
+      _ <- timeout hashKillMicros (trySignal worker sigKILL)
+      pure ()
     reapNote True = " (digest child reaped)"
     reapNote False = " (cleanup unknown: digest child not reaped)"
 

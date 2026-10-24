@@ -59,6 +59,19 @@ import java.util.Set;
  * read (infos[6]) refuse, and a Hello byte-identity pin proving the
  * collection path replays Hello-shaped specs byte-identically.
  *
+ * <p>The entry/resume pair extension reuses the same decoded vectors:
+ * b1 (worker FUNCTION) plus the b5 re-index carrying b1's binding as
+ * the RETURN_POINT resume (formal 0, one incoming word, no saved
+ * refs, the entry's capture width). It asserts the pair build, both
+ * dispatched targets with correct roles (entry arm reaches the
+ * FUNCTION method, resume arm reaches the RETURN_POINT method), the
+ * resume {@code Info.block} fill, and the swapped method order build;
+ * and refusal rows for a shared info, a repeated label, two FUNCTIONs
+ * or two resumes or any THUNK half for one binding, a tripled
+ * binding, two duplicated bindings, a pair on the static cell, and
+ * resume geometry mutants (arity, incoming, saved, capture). A
+ * pair-less frame resume still refuses exactly as before.
+ *
  * <p>The pinned identities are written independently from
  * {@code native-hs/plan-model/ModuleScaffold.hs} (the same independence
  * the plan collection check keeps from its Haskell counterpart), so the
@@ -879,6 +892,99 @@ public final class ModuleCodeWriterCheck {
   }
 
   /**
+   * Copies the spec with one method riding another method's binding in
+   * both the method record and the bindings table: the coordinated
+   * shared-binding shape (unlike {@link #withBindingCopy}, which
+   * copies only the record and keeps the table disagreeing).
+   */
+  private static ModuleCodeWriter.ModuleSpec withSharedBinding(
+      ModuleCodeWriter.ModuleSpec spec, int dst, int src) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(dst);
+    FinishedModuleReplay.Binding binding = methods.get(src).binding();
+    methods.set(dst, new FinishedModuleReplay.FinishedMethod(
+        binding, base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        base.infos(), base.code()));
+    List<FinishedModuleReplay.Binding> bindings = new ArrayList<>(spec.methodBindings());
+    bindings.set(dst, binding);
+    return new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), methods, List.copyOf(bindings), spec.imports(),
+        spec.statics(), spec.dataBindings(), spec.entryLabel());
+  }
+
+  /** Copies the spec with one method's info saved counts changed. */
+  private static ModuleCodeWriter.ModuleSpec withSaved(
+      ModuleCodeWriter.ModuleSpec spec, int method, int savedW, int savedR) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.MethodInfo info = base.infos().get(0);
+    FinishedModuleReplay.MethodInfo changed = new FinishedModuleReplay.MethodInfo(
+        info.index(), info.kind(), info.name(), info.formalArity(),
+        info.incomingW(), info.incomingR(), savedW, savedR,
+        info.captureWordsFullWidth());
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        List.of(changed), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /** Copies the spec with one method's info capture width changed. */
+  private static ModuleCodeWriter.ModuleSpec withCapture(
+      ModuleCodeWriter.ModuleSpec spec, int method, boolean fullWidth) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(method);
+    FinishedModuleReplay.MethodInfo info = base.infos().get(0);
+    FinishedModuleReplay.MethodInfo changed = new FinishedModuleReplay.MethodInfo(
+        info.index(), info.kind(), info.name(), info.formalArity(),
+        info.incomingW(), info.incomingR(), info.savedW(), info.savedR(),
+        fullWidth);
+    methods.set(method, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        List.of(changed), base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /** Copies the spec with one method carrying another method's infos. */
+  private static ModuleCodeWriter.ModuleSpec withInfoCopy(
+      ModuleCodeWriter.ModuleSpec spec, int dst, int src) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    FinishedModuleReplay.FinishedMethod base = methods.get(dst);
+    List<FinishedModuleReplay.MethodInfo> infos = methods.get(src).infos();
+    methods.set(dst, new FinishedModuleReplay.FinishedMethod(
+        base.binding(), base.owner(), base.name(), base.descriptor(),
+        base.docHash(), base.srcHash(), base.maxLocals(),
+        infos, base.code()));
+    return withMethods(spec, methods);
+  }
+
+  /** Copies the spec with a replaced statics table. */
+  private static ModuleCodeWriter.ModuleSpec withStatics(
+      ModuleCodeWriter.ModuleSpec spec, List<FinishedModuleReplay.Binding> statics) {
+    return new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), spec.methods(), spec.methodBindings(), spec.imports(),
+        statics, spec.dataBindings(), spec.entryLabel());
+  }
+
+  /** Copies the spec with two method positions swapped with their bindings. */
+  private static ModuleCodeWriter.ModuleSpec withMethodOrder(
+      ModuleCodeWriter.ModuleSpec spec, int a, int b) {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(spec.methods());
+    List<FinishedModuleReplay.Binding> bindings = new ArrayList<>(spec.methodBindings());
+    FinishedModuleReplay.FinishedMethod held = methods.get(a);
+    methods.set(a, methods.get(b));
+    methods.set(b, held);
+    FinishedModuleReplay.Binding kept = bindings.get(a);
+    bindings.set(a, bindings.get(b));
+    bindings.set(b, kept);
+    return new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), methods, List.copyOf(bindings), spec.imports(),
+        spec.statics(), spec.dataBindings(), spec.entryLabel());
+  }
+
+  /**
    * The generic collection spec under test: b0 (THUNK CAF) plus b1
    * carrying worker geometry (formal arity 2, two incoming words) and
    * b2 re-indexed to b5, leaving a placement gap at 2..4. Entry is b5,
@@ -1270,6 +1376,163 @@ public final class ModuleCodeWriterCheck {
         () -> ModuleCodeWriter.buildCollection(withTableIndex(spec, 2, "infos", 0, 6)));
   }
 
+  /**
+   * The genuine entry/resume pair spec: b0 (THUNK CAF) plus b1 as the
+   * FUNCTION entry and the b5 re-index riding b1's binding as the
+   * RETURN_POINT resume (formal arity 0, one incoming result word, no
+   * saved refs, the entry's capture width). Entry is b1, proving the
+   * entry label resolves to the FUNCTION half. Every vector stays a
+   * decoded commit; only the shared binding, the resume kind, and the
+   * resume lane counts are coordinated, never invented bodies.
+   */
+  private static ModuleCodeWriter.ModuleSpec pairSpec(ModuleCodeWriter.ModuleSpec base) {
+    ModuleCodeWriter.ModuleSpec shared = withSharedBinding(base, 2, 1);
+    ModuleCodeWriter.ModuleSpec resume =
+        withKind(shared, 2, FinishedModuleReplay.InfoKind.RETURN_POINT);
+    return withEntry(withCounts(resume, 2, 0, 1, 0), 1);
+  }
+
+  /**
+   * Runs the entry/resume pair profile: record pins for the shared
+   * binding, the distinct labels, the entry/resume roles and the
+   * resume geometry; the pair build with full structural checks; the
+   * swapped method order build (admission is order-independent); and
+   * the pair refusal rows. The generic dispatch rows inside the
+   * structural checks prove every admitted method's first info
+   * dispatches (the two pair methods yield the two dispatched targets
+   * at their own labels); the role rows below name which half each
+   * target carries.
+   */
+  private static void pairChecks(
+      ModuleCodeWriter.ModuleSpec hello, ModuleCodeWriter.ModuleSpec base) {
+    ModuleCodeWriter.ModuleSpec spec = pairSpec(base);
+    FinishedModuleReplay.FinishedMethod entry = spec.methods().get(1);
+    FinishedModuleReplay.FinishedMethod resume = spec.methods().get(2);
+    FinishedModuleReplay.MethodInfo entryInfo = entry.infos().get(0);
+    FinishedModuleReplay.MethodInfo resumeInfo = resume.infos().get(0);
+    check("pair shares one binding across entry and resume",
+        spec.methodBindings().get(1).equals(spec.methodBindings().get(2))
+            && !spec.methodBindings().get(0).equals(spec.methodBindings().get(1)));
+    check("pair labels are distinct",
+        entryInfo.index() != resumeInfo.index());
+    check("pair roles are entry FUNCTION plus resume RETURN_POINT",
+        entryInfo.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
+            && resumeInfo.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT));
+    check("pair entry keeps its worker geometry",
+        entryInfo.formalArity() == 2 && entryInfo.incomingW() == 2);
+    check("pair resume carries the resume geometry",
+        resumeInfo.formalArity() == 0
+            && resumeInfo.incomingW() == 1 && resumeInfo.incomingR() == 0
+            && resumeInfo.savedR() == 0
+            && resumeInfo.captureWordsFullWidth() == entryInfo.captureWordsFullWidth());
+    byte[] bytes = null;
+    try {
+      bytes = ModuleCodeWriter.buildCollection(spec);
+      check("pair writer builds the entry/resume module", true);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("pair writer builds the entry/resume module", false);
+      System.out.println("  refused: " + e.getMessage());
+    }
+    ClassModel model = null;
+    if (bytes != null) {
+      try {
+        model = ClassFile.of().parse(bytes);
+        check("pair module class parses", true);
+      } catch (RuntimeException e) {
+        check("pair module class parses", false);
+        System.out.println("  parse failed: " + e.getMessage());
+      }
+    }
+    if (model != null) {
+      collectionStructureChecks(model, spec);
+      check("pair entry label dispatches with the FUNCTION role",
+          entry.name().equals("b" + spec.entryLabel())
+              && entryInfo.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION));
+      check("pair resume label dispatches with the RETURN_POINT role",
+          resume.name().equals("b" + resumeInfo.index())
+              && resumeInfo.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT));
+    }
+    ModuleCodeWriter.ModuleSpec swapped = withMethodOrder(spec, 1, 2);
+    try {
+      ClassModel swappedModel =
+          ClassFile.of().parse(ModuleCodeWriter.buildCollection(swapped));
+      check("pair admission is order-independent", true);
+      collectionStructureChecks(swappedModel, swapped);
+    } catch (FinishedModuleReplay.FinishedRefused | RuntimeException e) {
+      check("pair admission is order-independent", false);
+      System.out.println("  refused: " + e.getMessage());
+    }
+    pairRefusals(hello, base, spec);
+  }
+
+  /**
+   * Refusal rows for every non-genuine duplication shape: a shared
+   * info record, a repeated dispatch label, two FUNCTIONs, two
+   * resumes, any THUNK half, a tripled binding, two duplicated
+   * bindings, a pair on the static cell, and resume geometry mutants
+   * for arity, incoming, saved, and capture counts. The pair-less
+   * frame resume keeps refusing under the existing collection row.
+   */
+  private static void pairRefusals(
+      ModuleCodeWriter.ModuleSpec hello,
+      ModuleCodeWriter.ModuleSpec base, ModuleCodeWriter.ModuleSpec spec) {
+    ModuleCodeWriter.ModuleSpec sharedInfo = withMethodName(
+        withInfoCopy(withSharedBinding(base, 2, 1), 2, 1), 2, "b1");
+    expectRefusedContaining("pair sharing one info refuses",
+        () -> ModuleCodeWriter.buildCollection(sharedInfo),
+        "shares one info");
+    expectRefusedContaining("pair repeating one label refuses",
+        () -> ModuleCodeWriter.buildCollection(withIndex(withSharedBinding(base, 2, 1), 2, 1)),
+        "repeats one dispatch label");
+    expectRefusedContaining("pair of two FUNCTIONs refuses",
+        () -> ModuleCodeWriter.buildCollection(withSharedBinding(base, 2, 1)),
+        "FUNCTION plus resume");
+    expectRefusedContaining("pair of two resumes refuses",
+        () -> ModuleCodeWriter.buildCollection(
+            withKind(spec, 1, FinishedModuleReplay.InfoKind.RETURN_POINT)),
+        "FUNCTION plus resume");
+    expectRefusedContaining("pair with a THUNK half refuses",
+        () -> ModuleCodeWriter.buildCollection(
+            withKind(spec, 1, FinishedModuleReplay.InfoKind.THUNK)),
+        "FUNCTION plus resume");
+    expectRefused("pair binding three times refuses",
+        () -> ModuleCodeWriter.buildCollection(withSharedBinding(spec, 0, 1)));
+    expectRefusedContaining("two duplicated bindings refuse",
+        () -> ModuleCodeWriter.buildCollection(pairTwoDupSpec(hello)),
+        "distinct full identities");
+    List<FinishedModuleReplay.Binding> cellStatics = new ArrayList<>(spec.statics());
+    cellStatics.set(3, spec.methodBindings().get(1));
+    expectRefusedContaining("pair on the static cell refuses",
+        () -> ModuleCodeWriter.buildCollection(withStatics(spec, List.copyOf(cellStatics))),
+        "static-bound");
+    expectRefusedContaining("pair resume arity mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 2, 1)),
+        "arity");
+    expectRefusedContaining("pair resume incoming mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withCounts(spec, 2, 0, 2, 0)),
+        "incoming");
+    expectRefusedContaining("pair resume saved mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withSaved(spec, 2, 0, 1)),
+        "saved");
+    expectRefusedContaining("pair resume capture mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withCapture(spec, 2, true)),
+        "capture");
+  }
+
+  /**
+   * Four-method dense spec with two duplicated bindings (b2 riding
+   * b1's binding, b3 riding b0's): names, indices, and the bindings
+   * table all agree, so only the duplication-count gate refuses.
+   */
+  private static ModuleCodeWriter.ModuleSpec pairTwoDupSpec(ModuleCodeWriter.ModuleSpec hello) {
+    ModuleCodeWriter.ModuleSpec four = new ModuleCodeWriter.ModuleSpec(
+        hello.ownerBinaryName(),
+        hello.methods().subList(0, 4),
+        hello.methodBindings().subList(0, 4),
+        hello.imports(), hello.statics(), hello.dataBindings(), 1);
+    return withSharedBinding(withSharedBinding(four, 2, 1), 3, 0);
+  }
+
   /** Runs the generic collection profile: build, structure, fidelity, refusals. */
   private static void collectionChecks(ModuleCodeWriter.ModuleSpec hello) {
     collectionHelloIdentity(hello);
@@ -1298,6 +1561,7 @@ public final class ModuleCodeWriterCheck {
     collectionFidelity(spec);
     collectionRefusals(spec);
     collectionBoundsChecks(spec);
+    pairChecks(hello, spec);
   }
 
   /** Runs the refusal rows: gates, bindings, CAF kind, and table bounds. */

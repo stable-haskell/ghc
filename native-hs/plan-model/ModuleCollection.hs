@@ -87,6 +87,7 @@ module ModuleCollection
   , checkImportWrapper
   , ContinueSpec (..)
   , matchContinuation
+  , classifyAndMatchContinuation
   , findQuad
   , parseDiamond
   , splitPushRegion
@@ -163,6 +164,7 @@ import ModuleRequest
   , peWorker
   , validateModuleRequest
   )
+import PlanAdmission (MethodSpec, WantedWorker)
 import PlanModel
   ( Admission (..)
   , MethodRef (mName, mOwner)
@@ -195,6 +197,7 @@ import PlanModel
   , renderJson
   , validatePlan
   )
+import PlanRoute (LaneVerdict (..), classifyWorkerDoc)
 
 -- | Required collection schema version. Version 1 is the first
 -- generic native module profile; it moves only with consequential
@@ -1060,12 +1063,12 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
   -- (here), frozen-validated bodies (here for the callee, the
   -- adapter for pure regions), lowering (the join re-adapts every
   -- placed entry), and byte equality between the re-adaptation and
-  -- the supplied methods. Route classification itself
-  -- ('PlanRoute.classifyWorkerDoc') stays upstream at the
-  -- full-closure driver: importing it here would drag the whole
-  -- lane closure into the pinned exact-closure builds, so this
-  -- seam enforces the in-closure necessary condition every
-  -- route-admitted body already satisfies.
+  -- the supplied methods. Route classification
+  -- ('PlanRoute.classifyWorkerDoc') runs on this seam through
+  -- 'classifyAndMatchContinuation', which classifies the entry body
+  -- from the bound document and runs this guard on the classified
+  -- body; the pinned exact-closure builds widen their '-i' closures
+  -- to the lane set for that import.
   calleePlan <- case [candidate | (i, _, candidate, candidateInfos) <- placed, calleeIdent == i, isPurePlan candidate candidateInfos] of
     [found] -> Right found
     _ -> Left (ctx ++ ": continuation callee is not exactly one placed pure method: " ++ LM.prettyIdentity calleeIdent)
@@ -1139,6 +1142,24 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
         (Left (c ++ ": resume does not end with an int status return"))
       pure (ContinueSpec label resumeName 0 pushWs calleeLabel entryPart resumePart [])
 
+-- | Actual production on this seam: classify one entry body from the
+-- bound document through 'PlanRoute.classifyWorkerDoc', then run the
+-- existing continuation production ('matchContinuation') on the
+-- classified body in its placed context. The caller owns worker and
+-- method selection (the emission parameters the driver supplies,
+-- never invented here); this seam owns the classification call and
+-- the guard, reusing the existing chain with no second pipeline and
+-- no new framework. A non-unique or refusing classification is a
+-- refusal with this seam named, never a guessed body.
+classifyAndMatchContinuation :: AstDoc -> JVal -> String -> String -> WantedWorker -> MethodSpec -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> LM.Identity -> Integer -> [MethodInfo] -> Either String ContinueSpec
+classifyAndMatchContinuation doc raw docHash srcHash want method geo placed ident label infos = do
+  plan <- case classifyWorkerDoc want method docHash srcHash doc raw of
+    UniqueAdmitted admitted -> Right admitted
+    OutsideNativeIR -> Left ("collection production outside the native IR: " ++ LM.prettyIdentity ident)
+    AmbiguousLanes -> Left ("collection production ambiguous across lanes: " ++ LM.prettyIdentity ident)
+    LaneLowerRefused -> Left ("collection production lowering refused: " ++ LM.prettyIdentity ident)
+  matchContinuation doc geo placed (ident, label, plan, infos)
+
 -- | Split a continuation plan at its unique resume label: the entry
 -- region before it, the resume region starting with it.
 splitRegions :: String -> String -> [Op] -> Either String ([Op], [Op])
@@ -1157,7 +1178,7 @@ splitRegions ctx resumeName code = case break isResume code of
 -- and the two request counts. Everything before it must be a
 -- straight-line prefix op (no bank writes before reserve).
 findQuad :: String -> [Op] -> Either String ([Op], [Op], Int, Int, [Op])
-findQuad ctx (OALoad 1 : OLdcInt w : OLdcInt r : OReserve w' r' : rest)
+findQuad _ctx (OALoad 1 : OLdcInt w : OLdcInt r : OReserve w' r' : rest)
   | toInteger w' == w && toInteger r' == r =
       Right ([], [OALoad 1, OLdcInt w, OLdcInt r, OReserve w' r'], w', r', rest)
 findQuad ctx (op : rest)
@@ -1172,7 +1193,7 @@ findQuad ctx [] = Left (ctx ++ ": entry reserves nothing before mutation")
 -- exact; only the label names and the initialized sets vary (the
 -- simulation checks the sets against the diamond entry state).
 parseDiamond :: String -> [Op] -> Either String (String, [Int], String, [Int], [Op])
-parseDiamond ctx (OIfeq f : OGoto ok : OLabel f' df : OALoad 1 : OReserveFailed : OIReturn : OLabel ok' dok : rest)
+parseDiamond _ctx (OIfeq f : OGoto ok : OLabel f' df : OALoad 1 : OReserveFailed : OIReturn : OLabel ok' dok : rest)
   | f == f' && ok == ok' = Right (f, df, ok, dok, rest)
 parseDiamond ctx _ = Left (ctx ++ ": reserve diamond is not the pinned failure shape")
 
@@ -1662,7 +1683,7 @@ routedUniqueKeys ctx keys =
 -- The combined entry-plus-resume plan shape never reaches the frozen
 -- gate, so the guard is the only path, never a weaker one.
 checkRoutedBody :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [LM.Identity] -> [LM.Identity] -> LM.Identity -> Integer -> Plan -> Either String ()
-checkRoutedBody doc geo placed providedIds importIds ident label plan =
+checkRoutedBody doc geo placed _providedIds importIds ident label plan =
   case classifyEntry sibPool importPool plan of
     OrdinaryEntry -> validatePlan plan
     ImportWrapperEntry -> checkImportWrapper sibPool importPool (cgOwner geo) ident label plan

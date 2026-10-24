@@ -153,6 +153,7 @@ import ModuleCollection
   , parseDiamond
   , parseEntryTail
   , parseResumeBody
+  , resumeIndexFor
   , splitPushRegion
   , targetIdent
   )
@@ -951,7 +952,7 @@ checkResumeInfo spec entryInfo info ctx = do
 -- the int status return. Locals do not cross methods, so every load
 -- below reads a slot the resume itself restored.
 emitResumeRegion :: String -> ContinueSpec -> [Op] -> Either String [FinishedOp]
-emitResumeRegion owner spec resumeOps = do
+emitResumeRegion _owner spec resumeOps = do
   let ctx = "continuation resume"
   (_decl, popRegion, suffixOps, resStatus) <-
     parseResumeBody ctx (csResumeName spec) (csSavedW spec) resumeOps

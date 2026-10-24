@@ -936,26 +936,86 @@ native-jar-build: ## Strict single-job build of the experimental native source-t
 	  native-hs/native-jar-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(NATIVE_JAR_BIN_DEFAULT)"
 
+# Shared PlanRoute projector lane closure (exact mirror of the -i list in
+# native-plan-route-check-build; ModuleCollection imports PlanRoute, so every
+# target compiling it transitively needs these lanes, jstg-lowerer and
+# worker-encoder included; narrow roots keep their own -i roots alongside).
+PLAN_ROUTE_LANE_INCLUDES := \
+ -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic \
+  -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three \
+  -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word \
+  -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast \
+  -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit \
+  -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal \
+  -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order \
+  -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement \
+  -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal \
+  -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain \
+  -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic \
+  -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate \
+  -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not \
+  -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic \
+  -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add \
+  -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case \
+  -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs \
+  -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide \
+  -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap \
+  -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz \
+  -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 \
+  -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide \
+  -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal \
+  -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal \
+  -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr \
+  -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal \
+  -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal \
+  -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal \
+  -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal \
+  -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem \
+  -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem \
+  -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate \
+  -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate \
+  -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic \
+  -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case \
+  -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join \
+  -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree \
+  -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree \
+  -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree \
+  -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree \
+  -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain \
+  -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal \
+  -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal \
+  -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal \
+  -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal \
+  -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal \
+  -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase \
+  -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast \
+  -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit \
+  -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call \
+  -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement \
+  -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift \
+  -inative-hs/plan-word-shift -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer \
+  -inative-hs/worker-encoder
+
 .PHONY: native-module-envelope-build
 .NOTPARALLEL: native-module-envelope-build
-native-module-envelope-build: ## Strict single-job build of the native finished-module envelope producer CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
+native-module-envelope-build: ## Strict single-job build of the native finished-module envelope producer CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli; plus shared PlanRoute lane closure for ModuleCollection)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope \
 	  native-hs/native-jar-cli/EnvelopeMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
 
 .PHONY: native-module-envelope-check-build
 .NOTPARALLEL: native-module-envelope-check-build
-native-module-envelope-check-build: ## Strict envelope producer checks (exact -i closure plan-model, link-metadata, jstg-ast, jstg-reader; separate owned obj/dumps; pure legs plus fixture hashing, no tools needed)
+native-module-envelope-check-build: ## Strict envelope producer checks (exact -i closure plan-model, link-metadata, jstg-ast, jstg-reader, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs plus fixture hashing, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -package directory -package filepath -package process \
-	  -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope-check \
 	  -main-is Main \
 	  native-hs/plan-model/ModuleEnvelopeCheck.hs \
@@ -1304,12 +1364,12 @@ native-module-body-check-build: ## Strict additive body/block contract checks (e
 
 .PHONY: native-module-produce-check-build
 .NOTPARALLEL: native-module-produce-check-build
-native-module-produce-check-build: ## Strict structural producer checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-module-produce-check-build: ## Strict structural producer checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproducecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduce-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-produce-check \
 	  -main-is Main \
 	  native-hs/plan-model/ModuleProduceCheck.hs \
@@ -1329,12 +1389,12 @@ native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks 
 
 .PHONY: native-module-scaffold-check-build
 .NOTPARALLEL: native-module-scaffold-check-build
-native-module-scaffold-check-build: ## Strict module scaffold assembly checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-module-scaffold-check-build: ## Strict module scaffold assembly checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulescaffoldcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulescaffold-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-scaffold-check \
 	  -main-is Main \
 	  native-hs/plan-model/ModuleScaffoldCheck.hs \
@@ -1342,12 +1402,12 @@ native-module-scaffold-check-build: ## Strict module scaffold assembly checks (e
 
 .PHONY: native-module-tail-vs-vector-check-build
 .NOTPARALLEL: native-module-tail-vs-vector-check-build
-native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptance checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptance checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailvsvectorcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletailvsvector-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-vs-vector-check \
 	  -main-is Main \
 	  native-hs/plan-model/ModuleTailVsVectorCheck.hs \
@@ -1355,16 +1415,29 @@ native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptanc
 
 .PHONY: native-module-collection-mutant-check-build
 .NOTPARALLEL: native-module-collection-mutant-check-build
-native-module-collection-mutant-check-build: ## Strict bound-collection mutant checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-module-collection-mutant-check-build: ## Strict bound-collection mutant checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutantcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutant-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-collection-mutant-check \
 	  -main-is Main \
 	  native-hs/plan-model/ModuleCollectionMutantCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-collection-mutant-check"
+
+.PHONY: native-module-production-check-build
+.NOTPARALLEL: native-module-production-check-build
+native-module-production-check-build: ## Strict production-path regression checks (same closure/packages as native-module-collection-mutant-check-build; hand-built modules through the collection seam plus envelope refusal gate; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproductioncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduction-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-production-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleProductionCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-production-check"
 
 .PHONY: native-finished-method-check-build
 .NOTPARALLEL: native-finished-method-check-build
