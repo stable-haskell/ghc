@@ -80,7 +80,7 @@ import ModuleBody
   , UpdateKind (Reentrant, Updatable)
   , validateBodyContract
   )
-import ModuleRequest (..)
+import ModuleRequest
 import PlanModel (Plan)
 
 -- | Per-block method plans supplied by the code-emitter backend,
@@ -538,7 +538,7 @@ skeletonOf
   -> [(String, [String])]
   -> (LM.Identity, TopItem)
   -> Either String (LM.Identity, [SkBlock])
-skeletonOf sib val ext (ident, item) = case item of
+skeletonOf _sib val ext (ident, item) = case item of
   TopClosure (FunClass _ args _ resultReps) rhs -> do
     scope <- formalScope args
     body <- closureBody ident rhs

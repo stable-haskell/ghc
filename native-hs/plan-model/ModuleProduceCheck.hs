@@ -61,6 +61,7 @@ import ModuleRequest
 import PlanModel
   ( Admission (..)
   , MethodRef (..)
+  , Op (..)
   , Plan (..)
   , WorkerIdent (..)
   , exactReserved
