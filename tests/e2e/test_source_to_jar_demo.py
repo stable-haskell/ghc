@@ -18,13 +18,55 @@ command is absent, and a skip is NOT acceptance):
   03b program-args fixture (`args/Main.hs`): run with argv, output asserted.
   03c local-import fixture (`localimport/Main.hs` + `Greeting.hs` in the
       same dir): run, output asserted.
-  04a syntax error -> nonzero rc + NO final jar.
+  03d args element boundaries: the args program run with an argv
+      element containing a space (`["hello world", "x"]`): the space
+      stays INSIDE one element; exact output asserted. (Source103
+      lane C; the program bytes are this module's ARGS_SRC constant,
+      written inline: the `fixtures/source-to-jar-demo/args` dir is
+      not materialized in sparse lane windows, and this leg must stay
+      executable there. Fixture drift is owned by leg 03b in full
+      checkouts.)
+  04a syntax error -> nonzero rc + NO final jar + loud (nonempty)
+      refusal on stderr.
+  04e unsupported shape (a module with no `main` entry): nonzero rc
+      + NO final jar + loud (nonempty) refusal on stderr. The
+      installed product records an entry identity for every admitted
+      executable (entry.json: io true, declaring_module Main); a
+      main-less Main.hs is outside the admitted shape.
   04b unknown option -> rc 2 exactly.
   04c failed fresh build (with `-o OUT`) leaves no OUT, no OUT.building,
       no `*.staging-*` assembler staging dir, no jar/building partials,
       and no scratch in the owned TMPDIR.
   04d failed rebuild preserves the previous successful artifact bytes,
-      and the preserved jar still runs.
+      and the preserved jar still runs; the failed compile is loud
+      (nonempty) on stderr.
+  07  result-case (Source103 lane C fixture `fixtures-source103-
+      result-case/Main.hs`): NOINLINE worker with branches called by
+      Main; exact multi-line result output, empty stderr, rc 0.
+  08  literal-IO-branch (Source103 lane C fixture
+      `fixtures-source103-literal-branch/Main.hs`): case on integer
+      literals selecting string literals printed via IO; exact
+      output, empty stderr, rc 0.
+  09  success-path stray-file scan: after a successful fresh
+      compile+run the work dir holds EXACTLY {Main.hs, Main.jar} and
+      the run dir EXACTLY {copied jar}; no assembler/building/scratch
+      residue beside the admitted jar, and no owned-TMPDIR/HOME
+      residue after the run.
+  10  owned-tempdir removal: owned work/tmp/home dirs are explicitly
+      removable (shutil.rmtree, the same call cleanup uses) and gone
+      afterwards; the parent temp dir carries no residue of them.
+  S1  static lane-C contract (no toolchain): new fixture bytes exact,
+      honesty markers present, child-env Python-discovery absence
+      (no PYTHONPATH/JAVA_HOME/GHC_JVM_* overrides reach children),
+      and the Make install surface (install-demo ->
+      bin/jvm-unknown-java25-ghc; install-demo-java ->
+      bin/jvm-unknown-java25-ghc-java, experimental; the native
+      command installs only via experimental install-native-command).
+  S2  installed-command presence (missing-don't-fail): each
+      Make-provided command path found on PATH (or via its env
+      override) must be a file and executable; a path not installed
+      yet SKIPS LOUDLY naming the installing Make target as blocker
+      (never asserted to pass or fail).
   05  two-launch cleanup: the copied jar runs twice (both rc 0 + exact
       output); no leftover owned processes or extracted native-asset
       dirs attributable to the runs. Leftover detection is `pgrep -f
@@ -136,6 +178,92 @@ LOCAL_GREETING_SRC = (
 LOCAL_OUT = b"Hello Local!\n"
 
 BAD_SRC = "module Main where\nmain = \n"
+
+# A module with no `main` entry: valid Haskell, but outside the admitted
+# executable shape (every admitted jar records an entry identity with
+# io true and declaring_module Main). The installed compile must refuse
+# it loudly: nonzero rc, NO final jar. Exact refusal WORDING is
+# product-owned (recorded to the leg log, never fabricated here); only
+# its presence on stderr is pinned.
+NOENTRY_SRC = (
+    "-- SPDX-License-Identifier: Apache-2.0\n"
+    "module Main where\n"
+    "helper :: Int -> Int\n"
+    "helper n = n + 1\n"
+)
+
+# Source103 lane-C result-case program: a NOINLINE worker with branches
+# CALLED BY Main; Main prints the computed results. Plain Haskell
+# (no unboxed primops), the same envelope the installed command
+# already admits for NOINLINE worker programs. Outputs hand-verified:
+# classify 41 -> 1; classify (-7) -> -1; classify 0 -> 0.
+RESULT_SRC = (
+    "-- SPDX-License-Identifier: Apache-2.0\n"
+    "module Main where\n"
+    "\n"
+    "{-# NOINLINE classify #-}\n"
+    "classify :: Int -> Int\n"
+    "classify n = if n > 0 then 1 else if n < 0 then -1 else 0\n"
+    "\n"
+    "main :: IO ()\n"
+    "main = do\n"
+    "  print (classify 41)\n"
+    "  print (classify (-7))\n"
+    "  print (classify 0)\n"
+)
+RESULT_OUT = b"1\n-1\n0\n"
+
+# Source103 lane-C literal-IO-branch program: a case on integer
+# literals selecting string literals, printed via IO. Outputs
+# hand-verified: pick 0 -> "zero"; pick 1 -> "one"; pick 7 -> "many".
+BRANCH_SRC = (
+    "-- SPDX-License-Identifier: Apache-2.0\n"
+    "module Main where\n"
+    "\n"
+    "pick :: Int -> String\n"
+    "pick n = case n of\n"
+    "  0 -> \"zero\"\n"
+    "  1 -> \"one\"\n"
+    "  _ -> \"many\"\n"
+    "\n"
+    "main :: IO ()\n"
+    "main = do\n"
+    "  putStrLn (pick 0)\n"
+    "  putStrLn (pick 1)\n"
+    "  putStrLn (pick 7)\n"
+)
+BRANCH_OUT = b"zero\none\nmany\n"
+
+# Args element-boundary edge: one argv element carries a space, proving
+# propagation preserves element boundaries (not just element count).
+SPACE_ARGV = ["hello world", "x"]
+SPACE_OUT = b"hello world\nx\n"
+
+# Source103 lane-C fixture dirs (created by this lane; present on disk
+# in lane windows). Exact bytes are pinned by the static contract and
+# re-asserted by install_fixture at each leg.
+SOURCE103_RESULT = ROOT / "tests" / "e2e" / "fixtures-source103-result-case"
+SOURCE103_BRANCH = ROOT / "tests" / "e2e" / "fixtures-source103-literal-branch"
+
+# Installed command paths the root Make install targets provide
+# (read-only contract; the Makefile is never modified by this lane):
+#   make install-demo          -> bin/jvm-unknown-java25-ghc
+#                                (env override: GHC_JVM_DEMO_CMD, else PATH)
+#   make install-demo-java     -> bin/jvm-unknown-java25-ghc-java
+#                                (EXPERIMENTAL, needs install-demo first;
+#                                env override: GHC_JVM_JAVA_TOOLCHAIN_CMD)
+#   make install-native-command -> bin/jvm-unknown-java25-ghc-native
+#                                (EXPERIMENTAL: fresh PREFIX + envelope
+#                                provenance gate; scoped USAGE evidence)
+# A path not installed yet is missing-don't-fail (LOUD SKIP naming the
+# installing target), never asserted to pass or fail.
+INSTALL_COMMANDS = (
+    ("jvm-unknown-java25-ghc", "GHC_JVM_DEMO_CMD", "install-demo"),
+    ("jvm-unknown-java25-ghc-java", "GHC_JVM_JAVA_TOOLCHAIN_CMD",
+     "install-demo-java (experimental; needs install-demo first)"),
+    ("jvm-unknown-java25-ghc-native", "NATIVE_CLI",
+     "install-native-command (experimental; fresh PREFIX + provenance gate)"),
+)
 
 # Must match NativeAssets.DIR_STEM ("ghcjvm-native-"): extraction dirs are
 # <stem><pid>-<nonce> under the observed java.io.tmpdir.
@@ -641,10 +769,50 @@ class DemoSourceToJar(unittest.TestCase):
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, LOCAL_OUT, b""), f"log: {logdir}")
 
+    def test_03d_program_args_element_boundaries(self) -> None:
+        """Args element boundaries: an argv element containing a space
+        stays ONE element through `java -jar`; exact output asserted.
+
+        Leg 03b proves argv COUNT propagates; this leg proves element
+        BOUNDARIES survive (a space must not split or merge elements).
+        The program bytes are this module's ARGS_SRC constant written
+        inline (same bytes the args fixture carries): the
+        `fixtures/source-to-jar-demo/args` dir is not materialized in
+        sparse lane windows, so install_fixture cannot run here;
+        fixture drift stays owned by leg 03b in full checkouts."""
+        cmd = need_cmd(self)
+        logdir = case_log(self)
+        work = fresh_work(self, "demo-argsbd-")
+        tmp = fresh_work(self, "demo-argsbd-tmp-")
+        home = fresh_work(self, "demo-argsbd-home-")
+        (work / "Main.hs").write_text(ARGS_SRC, encoding="utf-8")
+        self.assertEqual((work / "Main.hs").read_text(encoding="utf-8"),
+                         ARGS_SRC, f"inline args source drifted\nlog: {logdir}")
+        env = clean_env(tmpdir=tmp, homedir=home)
+        cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
+                        COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0, f"rc={cpl.returncode}\nlog: {logdir}")
+        self.assertTrue((work / "Main.jar").is_file(),
+                        f"spaced-args jar missing after rc 0\nlog: {logdir}")
+        elsewhere = fresh_work(self, "demo-argsbd-run-")
+        shutil.copy(work / "Main.jar", elsewhere / "Main.jar")
+        run = run_child(self, logdir, "run",
+                        [resolve_java(), "-jar", "Main.jar", *SPACE_ARGV],
+                        elsewhere, RUN_TIMEOUT, env)
+        self.assertEqual(run.returncode, 0, f"rc={run.returncode}\nlog: {logdir}")
+        self.assertEqual(run.stdout, SPACE_OUT,
+                         f"stdout={run.stdout!r} want={SPACE_OUT!r}\nlog: {logdir}")
+        self.assertEqual(run.stderr, b"", f"stderr={run.stderr!r}\nlog: {logdir}")
+
     # -- legs 04: failures close loudly and leave no partials -------------
 
     def test_04a_syntax_error_no_jar(self) -> None:
-        """Syntax error -> nonzero rc + NO final jar."""
+        """Syntax error -> nonzero rc + NO final jar + loud stderr refusal.
+
+        The diagnostic WORDING is product-owned (kept whole in the leg
+        log); only its presence on stderr is pinned: a silent nonzero
+        exit is not an acceptable refusal."""
         cmd = need_cmd(self)
         logdir = case_log(self)
         work = fresh_work(self, "demo-bad-")
@@ -656,6 +824,9 @@ class DemoSourceToJar(unittest.TestCase):
                         clean_env(tmpdir=tmp, homedir=home))
         retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
         self.assertNotEqual(cpl.returncode, 0, "bad source must fail")
+        self.assertTrue(cpl.stderr,
+                        "syntax refusal was silent: nonzero rc with empty "
+                        f"stderr is not a diagnostic\nlog: {logdir}")
         self.assertFalse((work / "Main.jar").exists(),
                          f"failed build left a FINAL jar\nlog: {logdir}")
 
@@ -715,7 +886,8 @@ class DemoSourceToJar(unittest.TestCase):
 
     def test_04d_failed_rebuild_preserves_artifact(self) -> None:
         """Failed rebuild preserves the previous successful artifact bytes,
-        and the preserved jar still runs."""
+        and the preserved jar still runs; the failed compile is loud
+        (nonempty) on stderr."""
         cmd = need_cmd(self)
         logdir = case_log(self)
         work = fresh_work(self, "demo-neg-")
@@ -734,6 +906,9 @@ class DemoSourceToJar(unittest.TestCase):
                         work, COMPILE_TIMEOUT, env)
         retain_build(logdir, "compile-bad", work / "Main.hs", work / "Main.jar")
         self.assertNotEqual(bad.returncode, 0)
+        self.assertTrue(bad.stderr,
+                        "failed rebuild was silent: nonzero rc with empty "
+                        f"stderr is not a diagnostic\nlog: {logdir}")
         self.assertEqual((work / "Main.jar").read_bytes(), good,
                          f"failed rebuild clobbered the previous artifact\n"
                          f"log: {logdir}")
@@ -742,6 +917,33 @@ class DemoSourceToJar(unittest.TestCase):
                         RUN_TIMEOUT, env)
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, HELLO_OUT, b""), f"log: {logdir}")
+
+    def test_04e_unsupported_shape_no_entry_refused(self) -> None:
+        """Unsupported shape (module without `main`) -> nonzero rc +
+        NO final jar + loud stderr refusal.
+
+        Valid Haskell, but outside the admitted executable shape: every
+        admitted jar records an entry identity (io true,
+        declaring_module Main), so a main-less Main.hs cannot link to
+        an executable. The diagnostic WORDING is product-owned (kept
+        whole in the leg log); only its presence on stderr is pinned."""
+        cmd = need_cmd(self)
+        logdir = case_log(self)
+        work = fresh_work(self, "demo-noentry-")
+        tmp = fresh_work(self, "demo-noentry-tmp-")
+        home = fresh_work(self, "demo-noentry-home-")
+        (work / "Main.hs").write_text(NOENTRY_SRC, encoding="utf-8")
+        cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
+                        COMPILE_TIMEOUT,
+                        clean_env(tmpdir=tmp, homedir=home))
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertNotEqual(cpl.returncode, 0,
+                            "main-less module must be refused")
+        self.assertTrue(cpl.stderr,
+                        "unsupported-shape refusal was silent: nonzero rc "
+                        f"with empty stderr is not a diagnostic\nlog: {logdir}")
+        self.assertFalse((work / "Main.jar").exists(),
+                         f"refused shape left a FINAL jar\nlog: {logdir}")
 
     # -- leg 05: two-launch cleanup ----------------------------------------
 
@@ -1041,6 +1243,301 @@ class DemoSourceToJar(unittest.TestCase):
                          f"stdout={rec.stdout!r}\nlog: {logdir}")
         self.assertEqual(rec.stderr, b"",
                          f"stderr={rec.stderr!r}\nlog: {logdir}")
+
+    # -- legs 07/08: Source103 lane-C case programs ------------------------
+
+    def test_07_result_case_exact(self) -> None:
+        """Result-case: NOINLINE worker with branches called by Main;
+        ONLY the jar copied elsewhere; clean-env `java -jar` prints the
+        exact hand-verified result bytes, empty stderr, rc 0."""
+        cmd = need_cmd(self)
+        logdir = case_log(self)
+        work = fresh_work(self, "demo-result-")
+        tmp = fresh_work(self, "demo-result-tmp-")
+        home = fresh_work(self, "demo-result-home-")
+        install_fixture(self, SOURCE103_RESULT / "Main.hs",
+                        work / "Main.hs", RESULT_SRC)
+        env = clean_env(tmpdir=tmp, homedir=home)
+        cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
+                        COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"compile rc={cpl.returncode}\nlog: {logdir}")
+        self.assertTrue((work / "Main.jar").is_file(),
+                        f"Main.jar missing after rc 0\nlog: {logdir}")
+        elsewhere = fresh_work(self, "demo-result-run-")
+        shutil.copy(work / "Main.jar", elsewhere / "Main.jar")
+        run = run_child(self, logdir, "run",
+                        [resolve_java(), "-jar", "Main.jar"], elsewhere,
+                        RUN_TIMEOUT, clean_env(tmpdir=tmp, homedir=home))
+        self.assertEqual(run.returncode, 0, f"run rc={run.returncode}\nlog: {logdir}")
+        self.assertEqual(run.stdout, RESULT_OUT,
+                         f"stdout={run.stdout!r} want={RESULT_OUT!r}\nlog: {logdir}")
+        self.assertEqual(run.stderr, b"", f"stderr={run.stderr!r}\nlog: {logdir}")
+
+    def test_08_literal_io_branch_exact(self) -> None:
+        """Literal-IO-branch: case on integer literals selecting string
+        literals printed via IO; ONLY the jar copied elsewhere;
+        clean-env `java -jar` prints the exact hand-verified bytes,
+        empty stderr, rc 0."""
+        cmd = need_cmd(self)
+        logdir = case_log(self)
+        work = fresh_work(self, "demo-branch-")
+        tmp = fresh_work(self, "demo-branch-tmp-")
+        home = fresh_work(self, "demo-branch-home-")
+        install_fixture(self, SOURCE103_BRANCH / "Main.hs",
+                        work / "Main.hs", BRANCH_SRC)
+        env = clean_env(tmpdir=tmp, homedir=home)
+        cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
+                        COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"compile rc={cpl.returncode}\nlog: {logdir}")
+        self.assertTrue((work / "Main.jar").is_file(),
+                        f"Main.jar missing after rc 0\nlog: {logdir}")
+        elsewhere = fresh_work(self, "demo-branch-run-")
+        shutil.copy(work / "Main.jar", elsewhere / "Main.jar")
+        run = run_child(self, logdir, "run",
+                        [resolve_java(), "-jar", "Main.jar"], elsewhere,
+                        RUN_TIMEOUT, clean_env(tmpdir=tmp, homedir=home))
+        self.assertEqual(run.returncode, 0, f"run rc={run.returncode}\nlog: {logdir}")
+        self.assertEqual(run.stdout, BRANCH_OUT,
+                         f"stdout={run.stdout!r} want={BRANCH_OUT!r}\nlog: {logdir}")
+        self.assertEqual(run.stderr, b"", f"stderr={run.stderr!r}\nlog: {logdir}")
+
+    # -- legs 09/10: ownership and cleanup ---------------------------------
+
+    def test_09_success_leaves_no_stray_files(self) -> None:
+        """Success-path stray-file scan: after a successful fresh
+        compile+run the work dir holds EXACTLY {Main.hs, Main.jar} and
+        the run dir EXACTLY {copied jar}; no assembler/building/scratch
+        residue beside the admitted jar, and no owned-TMPDIR/HOME
+        residue after the run (modulo JVM hsperfdata).
+
+        Leg 04c proves the same for FAILED builds; this leg proves the
+        success path is equally clean. The full listings are written
+        to the leg log first, so Root adjudicates any product-owned
+        sidecar explicitly instead of failing blind."""
+        cmd = need_cmd(self)
+        logdir = case_log(self)
+        work = fresh_work(self, "demo-clean-")
+        tmp = fresh_work(self, "demo-clean-tmp-")
+        home = fresh_work(self, "demo-clean-home-")
+        (work / "Main.hs").write_text(HELLO_SRC, encoding="utf-8")
+        self.assertEqual((work / "Main.hs").read_text(encoding="utf-8"),
+                         HELLO_SRC, f"inline hello source drifted\nlog: {logdir}")
+        env = clean_env(tmpdir=tmp, homedir=home)
+        cpl = run_child(self, logdir, "compile", [cmd, "Main.hs"], work,
+                        COMPILE_TIMEOUT, env)
+        retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"compile rc={cpl.returncode}\nlog: {logdir}")
+        work_files = sorted(snapshot_tree(work))
+        (logdir / "work-listing.txt").write_text(
+            "\n".join(work_files) + "\n", encoding="utf-8")
+        self.assertEqual(work_files, ["Main.hs", "Main.jar"],
+                         f"success left stray work files: {work_files}\n"
+                         f"log: {logdir}")
+        elsewhere = fresh_work(self, "demo-clean-run-")
+        shutil.copy(work / "Main.jar", elsewhere / "Main.jar")
+        tmp_before = snapshot_tree(tmp)
+        home_before = snapshot_tree(home)
+        run = run_child(self, logdir, "run",
+                        [resolve_java(), "-jar", "Main.jar"], elsewhere,
+                        RUN_TIMEOUT, env)
+        self.assertEqual((run.returncode, run.stdout, run.stderr),
+                         (0, HELLO_OUT, b""), f"log: {logdir}")
+        run_files = sorted(snapshot_tree(elsewhere))
+        (logdir / "run-listing.txt").write_text(
+            "\n".join(run_files) + "\n", encoding="utf-8")
+        self.assertEqual(run_files, ["Main.jar"],
+                         f"run left stray run-dir files: {run_files}\n"
+                         f"log: {logdir}")
+        new_tmp = without_jvm_admin(snapshot_tree(tmp) - tmp_before)
+        new_home = sorted(snapshot_tree(home) - home_before)
+        self.assertEqual(new_tmp, [],
+                         f"run left owned-TMPDIR entries: {new_tmp}\nlog: {logdir}")
+        self.assertEqual(new_home, [],
+                         f"run left owned-HOME entries: {new_home}\nlog: {logdir}")
+
+    def test_10_owned_tmpdirs_removed(self) -> None:
+        """Owned-tempdir removal: owned work/tmp/home dirs are explicitly
+        removable (the same shutil.rmtree call cleanup uses) and gone
+        afterwards; the parent temp dir carries no residue of them.
+
+        No toolchain needed: this leg runs anywhere, install or not.
+        The per-leg cleanups stay registered as a backstop (they
+        tolerate an already-removed dir)."""
+        logdir = case_log(self)
+        parent = Path(tempfile.gettempdir()).resolve()
+        dirs = [fresh_work(self, "demo-rm-") for _ in range(3)]
+        for owned in dirs:
+            self.assertTrue(owned.is_dir(), f"owned dir missing: {owned}")
+            (owned / "probe.txt").write_text("owned\n", encoding="utf-8")
+        (logdir / "owned-dirs.txt").write_text(
+            "\n".join(str(d) for d in dirs) + "\n", encoding="utf-8")
+        for owned in dirs:
+            shutil.rmtree(owned)
+            self.assertFalse(owned.exists(),
+                             f"owned dir not removed: {owned}")
+        after = {p.name for p in parent.iterdir()}
+        for owned in dirs:
+            self.assertNotIn(owned.name, after,
+                             f"residue of {owned.name} in {parent}")
+
+
+class Source103StaticContract(unittest.TestCase):
+    """Lane-C static contract: no toolchain, runs anywhere.
+
+    Fixture bytes, honesty markers, the child-env Python-discovery
+    absence seam, and the Make install-surface truth pins. None of
+    these executes a compiler, JVM, make, or helper."""
+
+    maxDiff = 4096
+
+    def test_s1a_result_fixture_bytes_exact(self) -> None:
+        logdir = case_log(self)
+        self.assertEqual((SOURCE103_RESULT / "Main.hs").read_text(
+            encoding="utf-8"), RESULT_SRC,
+            f"result-case fixture drifted: {SOURCE103_RESULT}")
+        readme = (SOURCE103_RESULT / "README.md").read_text(encoding="utf-8")
+        for marker in ("Source103", "skip is not acceptance", "UNRUN",
+                       "fresh originals"):
+            self.assertIn(marker, readme,
+                            f"README missing honesty marker: {marker}")
+        (logdir / "result-fixture.txt").write_text(
+            f"bytes={len(RESULT_SRC)} want-out={RESULT_OUT!r}\n",
+            encoding="utf-8")
+
+    def test_s1b_branch_fixture_bytes_exact(self) -> None:
+        logdir = case_log(self)
+        self.assertEqual((SOURCE103_BRANCH / "Main.hs").read_text(
+            encoding="utf-8"), BRANCH_SRC,
+            f"literal-branch fixture drifted: {SOURCE103_BRANCH}")
+        readme = (SOURCE103_BRANCH / "README.md").read_text(encoding="utf-8")
+        for marker in ("Source103", "skip is not acceptance", "UNRUN",
+                       "fresh originals"):
+            self.assertIn(marker, readme,
+                            f"README missing honesty marker: {marker}")
+        (logdir / "branch-fixture.txt").write_text(
+            f"bytes={len(BRANCH_SRC)} want-out={BRANCH_OUT!r}\n",
+            encoding="utf-8")
+
+    def test_s1c_child_env_carries_no_python_discovery(self) -> None:
+        """Child-env Python-discovery absence: the child environment the
+        driver legs hand to the installed compiler carries no
+        PYTHONPATH/JAVA_HOME/GHC_JVM_* overrides, so a pass cannot mask
+        missing self-contained install discovery behind an inherited
+        production Python or JDK.
+
+        This pins the ENV seam only (the actual dict handed to
+        children). Full exec-denial proof (no interpreter reachable at
+        exec, absolute paths included) is staged in the Java-toolchain
+        lane's milestone legs, owned elsewhere: this lane invents no
+        second denial harness and weakens nothing to source screening."""
+        logdir = case_log(self)
+        tmp = Path(tempfile.mkdtemp(prefix="demo-s1c-tmp-")).resolve()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        home = Path(tempfile.mkdtemp(prefix="demo-s1c-home-")).resolve()
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        env = clean_env(tmpdir=tmp, homedir=home)
+        for var in ("PYTHONPATH", "JAVA_HOME", "GHC_JVM_HOME",
+                    "GHC_JVM_SRC", "GHC_JVM_PROFILE"):
+            self.assertNotIn(var, env,
+                             f"child env leaks discovery override {var}: "
+                             "a pass would mask missing install discovery")
+        self.assertEqual(env["TMPDIR"], str(tmp))
+        self.assertEqual(env["HOME"], str(home))
+        (logdir / "child-env-keys.txt").write_text(
+            "\n".join(sorted(env)) + "\n", encoding="utf-8")
+
+    def test_s1d_make_install_surface_contract(self) -> None:
+        """Make install-surface truth: the installed command paths this
+        lane exercises are exactly the ones the root Make install
+        targets provide (Makefile read-only, never modified here).
+
+        install-demo ships the maintained `jvm-unknown-java25-ghc`
+        with self-contained discovery records (validator-pythonpath,
+        jdk-home). install-demo-java adds the experimental
+        `jvm-unknown-java25-ghc-java` and refuses without install-demo
+        first. The native command installs only via the experimental
+        install-native-command (fresh PREFIX + provenance gate),
+        delegating to install-native-cli for both command names."""
+        logdir = case_log(self)
+        make = (ROOT / "Makefile").read_text(encoding="utf-8")
+
+        def target_line(name: str) -> str:
+            for line in make.splitlines():
+                if line.startswith(name + ":"):
+                    return line
+            self.fail(f"Make target missing: {name}")
+            raise AssertionError("unreachable")
+
+        demo = make.index("install-demo:")
+        java = make.index("install-demo-java:")
+        native_cmd = make.index("install-native-command:")
+        res = make.index("install-demo-resources:")
+        self.assertLess(res, demo)
+        self.assertLess(demo, java)
+        demo_span = make[demo:java]
+        self.assertIn("bin/jvm-unknown-java25-ghc", demo_span)
+        self.assertIn("validator-pythonpath.txt", demo_span)
+        self.assertIn("install-demo-resources", demo_span)
+        self.assertIn("jdk-home.txt", make[res:demo])
+        java_line = target_line("install-demo-java")
+        self.assertIn("experimental", java_line.lower())
+        self.assertIn("bin/jvm-unknown-java25-ghc-java", make[java:])
+        self.assertIn("run make install-demo first", make[java:])
+        native_line = target_line("install-native-command")
+        self.assertIn("experimental", native_line.lower())
+        native_span = make[native_cmd:]
+        self.assertIn("PREFIX must be new", native_span)
+        self.assertIn("install-native-cli", native_span)
+        self.assertIn("NATIVE_CMD_NAME=jvm-unknown-java25-ghc-native",
+                      native_span)
+        (logdir / "install-surface.txt").write_text(
+            "install-demo -> bin/jvm-unknown-java25-ghc\n"
+            "install-demo-java -> bin/jvm-unknown-java25-ghc-java "
+            "(experimental)\n"
+            "install-native-command -> install-native-cli "
+            "(jvm-unknown-java25-ghc-native, experimental)\n",
+            encoding="utf-8")
+
+
+class InstallSurfacePresence(unittest.TestCase):
+    """Installed-command presence, missing-don't-fail.
+
+    Each Make-provided command path (INSTALL_COMMANDS) found on PATH
+    (or via its env override) must be a file and executable. A path
+    not installed yet SKIPS LOUDLY naming the installing Make target
+    as the blocker: never asserted to pass, never asserted to fail."""
+
+    def test_s2_each_provided_command_present_or_skipped(self) -> None:
+        logdir = case_log(self)
+        missing: list[str] = []
+        present: list[str] = []
+        for prog, override, target in INSTALL_COMMANDS:
+            forced = os.environ.get(override)
+            found = forced or shutil.which(prog)
+            if found is None:
+                missing.append(
+                    f"{prog} (override {override} unset, not on PATH): "
+                    f"BLOCKED on `make {target} PREFIX=<dir>`")
+                continue
+            with self.subTest(command=prog):
+                self.assertTrue(Path(found).is_file(),
+                                f"{prog} at {found} is not a file")
+                self.assertTrue(os.access(found, os.X_OK),
+                                f"{prog} at {found} is not executable")
+            present.append(f"{prog} -> {found}")
+        (logdir / "install-presence.txt").write_text(
+            "present:\n" + "\n".join(present + [""])
+            + "missing:\n" + "\n".join(missing + [""]),
+            encoding="utf-8")
+        if missing:
+            self.skipTest(
+                "SKIP (NOT ACCEPTANCE): installed command(s) missing:\n"
+                + "\n".join(missing))
 
 
 if __name__ == "__main__":
