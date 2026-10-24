@@ -676,7 +676,13 @@ validateModuleRequest r = do
   mapM_ (validateImport r) (mrImports r)
   mapM_ (validateStaticDef (mrBindings r) staticIds ctorIds literalLabels) (mrStaticDefs r)
   mapM_ (validateBinding r providedIds importIds) (mrBindings r)
-  uniqueKeys "request methods" (map (mName . pMethod . expectPlan) plannedBindings)
+  -- Methods live in generated classes: uniqueness is the
+  -- (owner, name) pair, so per-binding owners may repeat block labels
+  -- while same-class collisions still refuse.
+  uniqueKeys "request methods"
+    [ mOwner (pMethod (expectPlan binding)) ++ "." ++ mName (pMethod (expectPlan binding))
+    | binding <- plannedBindings
+    ]
   uniqueKeys "request labels"
     [show label | binding <- mrBindings r, Just label <- [mbLabel binding]]
   mapM_ (requireMember "request.block_entries" bindingIds) (mrBlockEntries r)
@@ -709,7 +715,10 @@ validateModuleRequest r = do
   -- cannot hide a gap.
   unless (null (mrBindings r) || not (null (mrInventory r)))
     (Left "request.inventory is empty while bindings are present")
-  mapM_ (requireMember "request.inventory" providedIds) (mrInventory r)
+  -- The forward pool is bindings plus statics only: a constructor
+  -- identity in the binding-only inventory is refused, never passed
+  -- through the constructor table.
+  mapM_ (requireMember "request.inventory" (bindingIds ++ staticIds)) (mrInventory r)
   mapM_ (requireMember "request.bindings-in-inventory" (mrInventory r)) bindingIds
   mapM_ (requireMember "request.statics-in-inventory" (mrInventory r)) staticIds
 
@@ -798,7 +807,9 @@ validateBinding r providedIds importIds binding = do
       requirePlanned ctx binding
     -- Static rows resolve through the static definition table plus
     -- refs; like addresses they carry no executable body, and a dummy
-    -- plan is refused rather than silently accepted.
+    -- plan is refused rather than silently accepted. A static binding
+    -- without its matching static definition refuses: the table owns
+    -- the payload, never the binding alone.
     LM.KindStatic -> do
       forbidPresent ctx "label" (mbLabel binding)
       forbidPresent ctx "arity" (mbArity binding)
@@ -808,6 +819,8 @@ validateBinding r providedIds importIds binding = do
       forbidPresent ctx "refusal" (mbRefusal binding)
       forbidPresent ctx "body" (mbBody binding)
       forbidPresent ctx "info" (mbInfo binding)
+      unless (ident `elem` map LM.staticDefId (mrStaticDefs r))
+        (Left (ctx ++ ": static binding without a matching static definition"))
     LM.KindAddr -> do
       forbidPresent ctx "label" (mbLabel binding)
       forbidPresent ctx "arity" (mbArity binding)

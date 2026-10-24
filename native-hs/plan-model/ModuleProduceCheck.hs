@@ -10,10 +10,75 @@ module Main (main) where
 
 import Control.Monad (unless)
 import qualified LinkMetadata as LM
-import Jstg.Ast (..)
-import ModuleBody (..)
-import ModuleProduce (..)
-import ModuleRequest (..)
+import Jstg.Ast
+  ( AstAlt (AstAlt)
+  , AstAltCon (DefaultAlt)
+  , AstAltType (PrimAlt)
+  , AstArg (AstLitArg, AstVar)
+  , AstBinder (AstBinder)
+  , AstBind (AstBind)
+  , AstConstructor (AstConstructor)
+  , AstDoc (AstDoc)
+  , AstExpr (AstApp, AstCase, AstCon, AstLit, AstOp)
+  , AstExternal (AstExternal)
+  , AstIdent (AstIdent)
+  , AstItem (AstBindGroup, AstString)
+  , AstLiteral (LabelLiteral, NumberLiteral)
+  , AstOperation (ForeignStatic, PrimOp)
+  , AstRep (AstRep)
+  , AstRhs (AstClosure, AstConRhs)
+  , AstTycon (AstTycon)
+  , ConstructorLayout (FieldReps)
+  , Entity (BindingEntity, ConstructorEntity, TyconEntity)
+  , binderIdent
+  )
+import ModuleBody
+  ( BodyBlock (BodyBlock)
+  , BodyContract (BodyContract)
+  , BodyRole (EntryBlock, ResumeBlock, SharedBlock)
+  , CallFun (CallPrimop)
+  , CallSite (CallSite)
+  , ConUse (ConUse)
+  , UpdateKind (Reentrant, Updatable)
+  , bbConUses
+  , bcBinding
+  , bcBlocks
+  , bcEntry
+  , encodeBodyContract
+  , parseBodyContract
+  , validateBodyContract
+  )
+import ModuleProduce
+  ( BlockPlans
+  , ProducedModule (ProducedModule)
+  , pmContracts
+  , pmRequest
+  , produceModule
+  )
+import ModuleRequest
+  ( BodyInfo (BodyInfo)
+  , LiteralEntry (LiteralEntry)
+  , ModuleBinding (ModuleBinding)
+  , ModuleRequest (ModuleRequest)
+  , ProgramEntry (ProgramEntry)
+  , RefusedBinding (RefusedBinding)
+  , mbArgReps
+  , mbArity
+  , mbBody
+  , mbId
+  , mbRefs
+  , mrBindings
+  , mrBlockEntries
+  , mrDocHash
+  , mrImports
+  , mrInventory
+  , mrLiterals
+  , mrProgramEntry
+  , mrRefusedBindings
+  , encodeModuleRequest
+  , parseModuleRequest
+  , validateModuleRequest
+  )
 import PlanModel
   ( Admission (..)
   , MethodRef (..)
@@ -70,8 +135,11 @@ eIdent name = AstIdent BindingEntity (Just "b") (Just "Ext") "v" name Nothing No
 sBinder :: String -> String -> AstBinder
 sBinder name _bytes = AstBinder (bIdent name) [rep "addr"] (Just True)
 
+-- | A function binder denotes a lifted value even when the body
+-- returns @Int#@: value reps (binder spells) stay separate from call
+-- result reps.
 fBinder :: AstBinder
-fBinder = AstBinder (bIdent "f") [rep "int"] (Just True)
+fBinder = AstBinder (bIdent "f") [rep "lifted"] (Just True)
 
 xBinder :: AstBinder
 xBinder = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0)) [rep "int"] Nothing
@@ -146,11 +214,13 @@ miniDoc = AstDoc "2.2" unit modul []
   , AstExternal (eIdent "val") 0 "absent" "other" (Just [rep "lifted"]) Nothing
   ]
 
--- | Method owner in the existing @hs/<unit>/<module>@ shape the plan
--- gate requires; the worker identity keeps real module spellings.
+-- | Method owner per binding in the existing @hs/<unit>/<module>@
+-- gate shape: each binding emits its own generated class, so block
+-- labels may repeat across bindings while (owner, name) pairs stay
+-- unique. The worker identity keeps real module spellings.
 miniPlan :: WorkerIdent -> String -> Plan
 miniPlan worker method =
-  Plan worker (MethodRef ("hs/" ++ unit ++ "/" ++ modul) method) docHash srcHash
+  Plan worker (MethodRef ("hs/" ++ wUnit worker ++ "/" ++ wModule worker ++ "/" ++ wName worker) method) docHash srcHash
     exactReserved [] [OLabel "b0" [0, 1], OLdcInt 2, OIReturn]
     (Admission worker docHash srcHash planGate)
 
@@ -278,7 +348,7 @@ refusalRows = do
       ]
       [] [] []
     mainBinder = AstBinder (AstIdent BindingEntity (Just unit) (Just ":Main") "v" "main" Nothing Nothing) [rep "lifted"] (Just True)
-    mainRhs = AstClosure "updatable" "caf" [] hBody (Just [rep "lifted"]) Nothing
+    mainRhs = AstClosure "updatable" "caf" [] [] hBody (Just [rep "lifted"]) Nothing
     twoMainsPlans =
       [ ((LM.Identity "binding" unit ":Main" "main" "v" Nothing Nothing, "b0"), miniPlan (WorkerIdent unit ":Main" "main" "v") "b0")
       , ((LM.Identity "binding" unit ":Main" "main" "v" Nothing Nothing, "b1"), miniPlan (WorkerIdent unit ":Main" "main" "v") "b1")

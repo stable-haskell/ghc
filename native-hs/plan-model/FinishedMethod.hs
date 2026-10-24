@@ -381,8 +381,9 @@ checkKeys ctx required optional kvs = do
   where
     allowed = required ++ optional
 
-reqNonempty :: String -> String -> Either String String
-reqNonempty ctx text = do
+reqNonempty :: String -> JVal -> Either String String
+reqNonempty ctx val = do
+  text <- asStr ctx val
   unless (not (null text)) (Left ("empty string at " ++ ctx))
   pure text
 

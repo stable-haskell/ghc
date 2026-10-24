@@ -24,6 +24,7 @@ main = do
   envelopeRoundTrip
   positiveValidation
   emptyLiteralValid
+  staticPositive
   refusalRows
   putStrLn "ModuleRequestCheck: focused checks passed"
 
@@ -199,6 +200,15 @@ refusalRows = do
       {mrBindings = [miniFuncBinding {mbBody = Nothing}]}))))
   assert "addr with body refuses"
     (isLeft (validateModuleRequest addrRequest)))
+  assert "static without static def refuses"
+    (isLeft (validateModuleRequest (miniRequest
+      { mrBindings = [staticBinding]
+      , mrBlockEntries = [testIdent]
+      , mrInventory = [testIdent]
+      })))
+  assert "constructor in inventory refuses"
+    (isLeft (validateModuleRequest (miniRequest
+      {mrInventory = [testIdent, conIdent]})))
   where
     addrRequest = miniRequest
       { mrBindings =
@@ -207,6 +217,31 @@ refusalRows = do
           ]
       , mrBlockEntries = [testIdent]
       , mrInventory = [testIdent]
+      }
+    staticBinding =
+      ModuleBinding testIdent LM.KindStatic Nothing Nothing Nothing
+        Nothing Nothing Nothing [] Nothing Nothing
+    conIdent = LM.Identity "constructor" "test-unit" "hs/mymod/Main" "Mk" "d" Nothing Nothing
+
+-- | A static binding with its matching definition, constructor row
+-- and refs validates: the table owns the payload.
+staticPositive :: IO ()
+staticPositive =
+  assert "static with static def validates"
+    (validateModuleRequest staticRequest == Right ())
+  where
+    conIdent = LM.Identity "constructor" "test-unit" "hs/mymod/Main" "Mk" "d" Nothing Nothing
+    con = LM.Constructor conIdent 0 []
+    staticBinding =
+      ModuleBinding testIdent LM.KindStatic Nothing Nothing Nothing
+        Nothing Nothing Nothing [conIdent] Nothing Nothing
+    staticRequest = miniRequest
+      { mrBindings = [staticBinding]
+      , mrBlockEntries = [testIdent]
+      , mrInventory = [testIdent]
+      , mrStatics = [LM.StaticEntry testIdent "static"]
+      , mrStaticDefs = [LM.StaticDef testIdent conIdent []]
+      , mrConstructors = [con]
       }
 
 -- | Single textual substitution; the test inputs are fixed strings, so
