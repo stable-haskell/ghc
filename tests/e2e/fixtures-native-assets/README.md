@@ -17,5 +17,7 @@ This directory holds fixtures for the native-only selector of
   provenance and the no-original-prefix config scan are identical in both
   modes; the fresh-source / EXPECTED / direct-trusted-native / two-copied-JAR
   / cleanup assertions are unchanged.
-* No executable or generated helpers live here; controller-owned snapshot
-  records are written here by the admitted controller at acceptance time.
+* No executable or generated helpers live here; the fixture directory
+  itself stays 0755. Output/snapshot records are NOT written into this
+  fixture directory; the admitted controller writes them into an external
+  controller-owned 0700 directory at acceptance time.

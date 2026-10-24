@@ -415,7 +415,7 @@ def verify_native_only_fixture(record: Path, cli: Path) -> dict:
         raise ValueError("unexpected fixture record fields")
     if snapshot["mode"] != "native-only":
         raise ValueError("fixture record is not a native-only snapshot")
-    if snapshot["removed"]:
+    if snapshot["removed"] != {}:
         raise ValueError("native-only snapshot must record an empty removal set")
     source, dest = Path(snapshot["original"]), Path(snapshot["copy"])
     _real(source)
