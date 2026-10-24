@@ -16,10 +16,10 @@ import MetadataPruneCompact
   , compactCanonicalSize, parseCompactDocument )
 import MetadataPruneEnvelope (EnvelopeValue)
 import MetadataPruneMemDiag
-  ( DocAccount, accountLinkDoc, classifyDriver, decomposeResidency
-  , docTransientBytes, memDiagEnvVar, outerRetainedBytes
-  , parseMemDiagFlag, renderMemDiagLine, renderMemDiagVerdict
-  , sumDocAccounts )
+  ( BoundaryObservation (..), DocAccount, accountLinkDoc
+  , docTransientBytes, memDiagEnvVar
+  , parseMemDiagFlag, renderBoundaryLine, renderMemDiagLine
+  , sumDocAccounts, writeMemDiagLine )
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import MetadataPruneTransport
@@ -179,21 +179,24 @@ runTimedInner timing archiveBytes outer memdiagOn = do
       -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
     processLinks entrySize entry rawLinks ordinal completed paths skeletons copies sizes accounts = case rawLinks of
       [] -> do
-        -- Default-off rollup: retained copies plus skeletons, the outer
-        -- pin, and the classifier verdict for this input shape.
+        -- Default-off rollup: honest logical size counters only. No
+        -- residency claim; any failure cause remains unproven.
         if memdiagOn
           then do
             let (copiesBytes, skelBytes) = sumDocAccounts accounts
-            hPutStrLn stderr (renderMemDiagLine "index_retained" copiesBytes skelBytes)
-            hPutStrLn stderr (renderMemDiagLine "outer_retained" archiveBytes (outerRetainedBytes archiveBytes))
-            let current = case accounts of (first : _) -> first; [] -> accountLinkDoc 0 0 0 0
-                split = decomposeResidency archiveBytes accounts current
-            hPutStrLn stderr (renderMemDiagVerdict (classifyDriver split) split)
+            writeMemDiagLine (renderMemDiagLine "index_retained" copiesBytes skelBytes)
+            writeMemDiagLine
+              (renderBoundaryLine
+                (BoundaryObservation "index_retained" archiveBytes copiesBytes copiesBytes skelBytes))
           else pure ()
         pure (Right (entry, reverse paths, reverse skeletons, reverse copies, reverse sizes, entrySize))
       rawLink : rest -> do
         let label = "link" ++ show ordinal
             linkCompleted = completed
+        _ <- if memdiagOn
+          then writeMemDiagLine
+            (renderBoundaryLine (BoundaryObservation ("pre_decode:" ++ label) archiveBytes 0 0 0))
+          else pure ()
         sized <- timedDocumentStage timing archiveBytes label "decode_size"
           linkCompleted linkCompleted (\(_, _, size) -> size)
           (pure (transportLinkSized rawLink))
@@ -228,7 +231,10 @@ runTimedInner timing archiveBytes outer memdiagOn = do
     accountDiag label _ linkSize skeleton prior = do
       let skelSize = either (const 0) id (compactCanonicalSize skeleton)
           account = accountLinkDoc linkSize linkSize skelSize linkSize
-      hPutStrLn stderr (renderMemDiagLine ("link:" ++ label) linkSize (docTransientBytes account))
+      writeMemDiagLine (renderMemDiagLine ("link:" ++ label) linkSize (docTransientBytes account))
+      writeMemDiagLine
+        (renderBoundaryLine
+          (BoundaryObservation ("link:" ++ label) linkSize linkSize linkSize skelSize))
       pure (account : prior)
 
 timedDocumentStage

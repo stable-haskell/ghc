@@ -1,12 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Focused pure checks pinning the memory-diagnostic accounting
+-- | Focused pure checks pinning the honest memory-diagnostic accounting
 -- identities over small constructed inputs. No fixture, JVM, or
--- full-corpus execution.
+-- full-corpus execution. Nothing here identifies the cause of any
+-- observed prune failure; those causes remain unproven.
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.List (isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import MetadataPruneMemDiag
 
 main :: IO ()
@@ -15,12 +16,12 @@ main = do
   skeletonBound
   transientIdentity
   retainedTotals
-  outerRetentionDominance
-  p20ShapedSplitClassifiesOuter
-  innerHeavyClassifyInner
+  equalSizeDifferentNodesShowsOverhead
   flagParsing
   lineFormat
-  verdictFormat
+  boundaryFormat
+  cumulativeFormat
+  safeWriterSurvives
   putStrLn "MetadataPruneMemDiagCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -59,40 +60,21 @@ retainedTotals = do
   assert "skeletons sum skeleton lengths" (skeletons == 120 + 300 + 40)
   assert "retained total within decoded cap" (copies + skeletons <= decodedTotalCap)
 
--- | A 64 MiB raw export pins ~192 MiB (raw plus UTF-16 text) before any
--- link work, already 3x the decoded total cap: the outer envelope alone
--- explains residency the inner pass cannot reach.
-outerRetentionDominance :: IO ()
-outerRetentionDominance = do
-  let raw = 64 * 1024 * 1024
-  assert "outer text is twice raw" (outerTextBytes raw == 2 * raw)
-  assert "outer pin exceeds decoded cap" (outerRetainedBytes raw > decodedTotalCap)
-
--- | A P20-shaped split (349 MB resident with decoded total capped at
--- 64 MiB and a ~1 MB link transient) classifies as outer-envelope
--- driven. This pins the classifier, not the P20 cause: the actual
--- driver verdict needs the instrumented run.
-p20ShapedSplitClassifiesOuter :: IO ()
-p20ShapedSplitClassifiesOuter = do
-  let split = ResidencySplit
-        { splitOuter = 349 * 1024 * 1024 - 64 * 1024 * 1024
-        , splitCopies = 60 * 1024 * 1024
-        , splitSkeletons = 4 * 1024 * 1024
-        , splitTransient = 2 * 1030840
-        }
-  assert "p20-shaped split classifies outer-envelope driven" (classifyDriver split == OuterEnvelopeDriver)
-
--- | A synthetic inner-heavy split (large retained ASTs, tiny outer pin)
--- classifies as inner driven, so the classifier discriminates.
-innerHeavyClassifyInner :: IO ()
-innerHeavyClassifyInner = do
-  let split = ResidencySplit
-        { splitOuter = 10
-        , splitCopies = 50 * 1024 * 1024
-        , splitSkeletons = 20 * 1024 * 1024
-        , splitTransient = 1
-        }
-  assert "inner-heavy residency is inner driven" (classifyDriver split == InnerAstDriver)
+-- | Two links with identical serialized sizes but different node counts
+-- retain different skeleton bytes: per-link overhead is observable in the
+-- accounts without identifying any failure cause.
+equalSizeDifferentNodesShowsOverhead :: IO ()
+equalSizeDifferentNodesShowsOverhead = do
+  let fewLargeNodes = accountLinkDoc 1000 1000 900 1000
+      manySmallNodes = accountLinkDoc 1000 1000 200 1000
+  assert "same serialized size" (docFullBytes fewLargeNodes == docFullBytes manySmallNodes)
+  assert "same decoded size" (docDecodedBytes fewLargeNodes == docDecodedBytes manySmallNodes)
+  assert "skeleton overhead differs by node count"
+    (docSkeletonBytes fewLargeNodes /= docSkeletonBytes manySmallNodes)
+  let (copiesFew, skelFew) = sumDocAccounts [fewLargeNodes, fewLargeNodes]
+      (copiesMany, skelMany) = sumDocAccounts [manySmallNodes, manySmallNodes]
+  assert "owned copies match at equal serialized size" (copiesFew == copiesMany)
+  assert "retained skeletons differ at equal serialized size" (skelFew /= skelMany)
 
 flagParsing :: IO ()
 flagParsing = do
@@ -107,8 +89,22 @@ lineFormat = do
   assert "line carries memdiag prefix" ("metadata-prune-memdiag:" `isPrefixOf` line)
   assert "line carries phase" ("phase=outer_retained" `isPrefixOf` drop (length ("metadata-prune-memdiag: ")) line)
 
-verdictFormat :: IO ()
-verdictFormat =
-  assert "verdict line is exact"
-    (renderMemDiagVerdict OuterEnvelopeDriver (ResidencySplit 285 60 4 2)
-      == "metadata-prune-memdiag: verdict=OuterEnvelopeDriver outer=285 copies=60 skeletons=4 transient=2")
+boundaryFormat :: IO ()
+boundaryFormat =
+  assert "boundary line is exact"
+    (renderBoundaryLine (BoundaryObservation "pre_decode" 100 0 0 0)
+      == "metadata-prune-memdiag: phase=pre_decode input_bytes=100 decoded_bytes=0 owned_bytes=0 skeleton_bytes=0")
+
+cumulativeFormat :: IO ()
+cumulativeFormat = do
+  let line = renderCumulativeGcLine (CumulativeGcCounters 123 4 56)
+  assert "cumulative line is exact"
+    (line == "metadata-prune-memdiag: cumulative allocated_bytes=123 gc_count=4 last_gc_live_bytes=56")
+  assert "cumulative line is labeled cumulative" ("cumulative" `isInfixOf` line)
+
+-- | The safe writer swallows 'IOException', so reaching the next line is
+-- the check: diagnostic IO never fails the check run.
+safeWriterSurvives :: IO ()
+safeWriterSurvives = do
+  writeMemDiagLine "metadata-prune-memdiag: phase=selftest input_bytes=0 output_bytes=0"
+  assert "diagnostic write returns" True
