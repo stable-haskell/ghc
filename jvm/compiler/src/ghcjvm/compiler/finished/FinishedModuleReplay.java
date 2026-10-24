@@ -1,0 +1,1133 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.finished;
+
+import java.lang.classfile.CodeBuilder;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Mechanical replay for the finished-method carrier (slice 1): the
+ * executable physical JVM method contract owned by Haskell.
+ *
+ * <p>A {@code FinishedMethod} is a COMPLETE ORDERED physical JVM op
+ * stream for exactly one emitted method. Haskell chooses every
+ * operand, local, label, owner, name, descriptor, and transfer; this
+ * class replays each op into exactly one {@link CodeBuilder} call and
+ * owns no fixed Code ABI constructor/run/info scaffolding. It never
+ * infers STG semantics, calls the reader/admission/codegen, or fills
+ * gaps: an unknown op or an unlisted runtime reference refuses here
+ * first.
+ *
+ * <p>Scope is the first executable slice: straight-line code plus
+ * labels, unconditional branches and returns, loads/stores, int/long
+ * constants, the frozen Fiber field triple, the generated
+ * {@code infos} array, object creation with explicit {@code <init>},
+ * and the single admitted allocation-charge call. Anything outside
+ * the whitelist refuses; later slices join with their own grounding.
+ *
+ * <p>Shape note: the binding join (the binding must be a provided
+ * planned binding whose recorded label owns the method name) needs
+ * the module envelope tables, so it belongs to the module assembler,
+ * not to this standalone replay. {@link #verify} enforces every
+ * method-local rule of {@code validateFinishedMethod}; the decoded
+ * binding still travels in the record so the assembler can join it.
+ *
+ * <p>Fail-closed: every malformed shape and every contract deviation
+ * surfaces as {@link FinishedRefused}; null, raw cast, format, or
+ * index exceptions never escape.
+ */
+public final class FinishedModuleReplay {
+  private FinishedModuleReplay() {}
+
+  /** Required {@code method_schema} value: slice 1. */
+  public static final int METHOD_SCHEMA = 1;
+
+  /** Required wire profile tag, distinct from the scalar plan profiles. */
+  public static final String PROFILE = "mplan-method-v1";
+
+  /** Required method descriptor: instance {@code b<label>(Fiber)I}. */
+  public static final String DESCRIPTOR = "(Lghcjvm/rts/Fiber;)I";
+
+  /** Maximum finished-method document size in bytes (methods are tiny). */
+  public static final int MAX_BYTES = 1 << 20;
+
+  /**
+   * Fail-closed refusal for the finished-method carrier: every
+   * malformed shape, whitelist miss, verification failure, and replay
+   * misuse surfaces as this type. A local type (rather than the plan
+   * package's refusal, which is accessible but carries a
+   * {@code plan-v1} message prefix) keeps the carrier attribution
+   * exact.
+   */
+  public static final class FinishedRefused extends IllegalArgumentException {
+    private static final long serialVersionUID = 1L;
+
+    /** Refuses with a reason; never a null, raw-format, or index exception. */
+    public FinishedRefused(String reason) {
+      super("finished-method refused: " + reason);
+    }
+  }
+
+  /** Full seven-field binding identity from the manifest codec. */
+  public record Binding(
+      String entity, String unit, String module, String name, String ns,
+      Integer ord, String parent) {
+    /** Compact constructor canonicalizing null rejection. */
+    public Binding {
+      Objects.requireNonNull(entity, "binding.entity");
+      Objects.requireNonNull(unit, "binding.unit");
+      Objects.requireNonNull(module, "binding.module");
+      Objects.requireNonNull(name, "binding.name");
+      Objects.requireNonNull(ns, "binding.ns");
+    }
+  }
+
+  /** Explicit info-table entry kinds for slice 1. */
+  public enum InfoKind {
+    /** A suspended closure body entry. */
+    THUNK,
+    /** One suspended continuation entry. */
+    RETURN_POINT
+  }
+
+  /** One explicit RTS info record: index, kind, name, arities, and capture. */
+  public record MethodInfo(
+      int index, InfoKind kind, String name, int formalArity,
+      int incomingW, int incomingR, int savedW, int savedR,
+      boolean captureWordsFullWidth) {
+    /** Compact constructor canonicalizing null rejection. */
+    public MethodInfo {
+      Objects.requireNonNull(kind, "info.kind");
+      Objects.requireNonNull(name, "info.name");
+    }
+  }
+
+  /** One physical JVM op with every operand explicit; the closed slice-1 grammar. */
+  public sealed interface Op
+      permits LabelOp, GotoOp, LoadOp, StoreOp, LdcIntOp, LdcLongOp,
+          FieldOp, ArrayOp, NewOp, DupOp, InvokeOp, IAddOp,
+          IReturnOp, AReturnOp, ReturnOp {}
+
+  /** Symbolic method-local label. */
+  public record LabelOp(String name) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public LabelOp {
+      Objects.requireNonNull(name, "label.name");
+    }
+  }
+
+  /** Unconditional branch to a method-local label. */
+  public record GotoOp(String target) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public GotoOp {
+      Objects.requireNonNull(target, "goto.target");
+    }
+  }
+
+  /** {@code lload}/{@code aload}/{@code iload} with a slot operand. */
+  public record LoadOp(String op, int slot) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public LoadOp {
+      Objects.requireNonNull(op, "load.op");
+    }
+  }
+
+  /** {@code lstore}/{@code astore}/{@code istore} with a slot operand. */
+  public record StoreOp(String op, int slot) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public StoreOp {
+      Objects.requireNonNull(op, "store.op");
+    }
+  }
+
+  /** {@code ldc} of an int32 constant. */
+  public record LdcIntOp(int value) implements Op {}
+
+  /** {@code ldc} of an int64 constant. */
+  public record LdcLongOp(long value) implements Op {}
+
+  /** {@code getfield}/{@code putfield} with owner/name/descriptor strings. */
+  public record FieldOp(String op, String owner, String name, String descriptor)
+      implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public FieldOp {
+      Objects.requireNonNull(op, "field.op");
+      Objects.requireNonNull(owner, "field.owner");
+      Objects.requireNonNull(name, "field.name");
+      Objects.requireNonNull(descriptor, "field.descriptor");
+    }
+  }
+
+  /** Operand-free array op: {@code aaload}/{@code laload}/{@code lastore}. */
+  public record ArrayOp(String op) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public ArrayOp {
+      Objects.requireNonNull(op, "array.op");
+    }
+  }
+
+  /** {@code new} of a runtime class name. */
+  public record NewOp(String cls) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public NewOp {
+      Objects.requireNonNull(cls, "new.class");
+    }
+  }
+
+  /** Operand-free {@code dup}. */
+  public record DupOp() implements Op {}
+
+  /** {@code invokespecial}/{@code invokestatic}/{@code invokevirtual}, verbatim. */
+  public record InvokeOp(String op, String owner, String name, String descriptor)
+      implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public InvokeOp {
+      Objects.requireNonNull(op, "invoke.op");
+      Objects.requireNonNull(owner, "invoke.owner");
+      Objects.requireNonNull(name, "invoke.name");
+      Objects.requireNonNull(descriptor, "invoke.descriptor");
+    }
+  }
+
+  /** Operand-free {@code iadd}. */
+  public record IAddOp() implements Op {}
+
+  /** Terminal {@code ireturn}. */
+  public record IReturnOp() implements Op {}
+
+  /** Terminal {@code areturn}. */
+  public record AReturnOp() implements Op {}
+
+  /** Terminal {@code return}. */
+  public record ReturnOp() implements Op {}
+
+  /** One finished method: binding, identity, locals, infos, and the op stream. */
+  public record FinishedMethod(
+      Binding binding, String owner, String name, String descriptor,
+      int maxLocals, List<MethodInfo> infos, List<Op> code) {
+    /** Compact constructor canonicalizing null rejection and copies. */
+    public FinishedMethod {
+      Objects.requireNonNull(binding, "binding");
+      Objects.requireNonNull(owner, "owner");
+      Objects.requireNonNull(name, "name");
+      Objects.requireNonNull(descriptor, "descriptor");
+      infos = List.copyOf(infos);
+      code = List.copyOf(code);
+    }
+  }
+
+  /**
+   * Verifies {@code method} and replays it into {@code cb} in array order.
+   *
+   * @param cb the method body builder owned by the caller (parent-owned
+   *     Code ABI glue selects the method, not this class)
+   * @param method the decoded finished method to replay
+   */
+  public static void replay(CodeBuilder cb, FinishedMethod method) {
+    if (cb == null || method == null) {
+      throw new FinishedRefused("replay needs a builder and a method");
+    }
+    verify(method);
+    try {
+      replayChecked(cb, method);
+    } catch (FinishedRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new FinishedRefused("replay internal refusal: " + e);
+    }
+  }
+
+  private static void replayChecked(CodeBuilder cb, FinishedMethod method) {
+    Map<String, java.lang.classfile.Label> labels = new java.util.HashMap<>();
+    for (Op op : method.code()) {
+      if (op instanceof LabelOp label) {
+        labels.computeIfAbsent(label.name(), name -> cb.newLabel());
+      }
+    }
+    for (Op op : method.code()) {
+      replayOne(cb, labels, op);
+    }
+  }
+
+  private static void replayOne(
+      CodeBuilder cb, Map<String, java.lang.classfile.Label> labels, Op op) {
+    if (op instanceof LabelOp label) {
+      java.lang.classfile.Label at = labels.get(label.name());
+      if (at == null) {
+        throw new FinishedRefused(
+            "replay missing label `" + label.name() + "`");
+      }
+      cb.labelBinding(at);
+    } else if (op instanceof GotoOp go) {
+      java.lang.classfile.Label target = labels.get(go.target());
+      if (target == null) {
+        throw new FinishedRefused(
+            "replay missing label `" + go.target() + "`");
+      }
+      cb.goto_(target);
+    } else if (op instanceof LoadOp load) {
+      switch (load.op()) {
+        case "lload" -> cb.lload(load.slot());
+        case "aload" -> cb.aload(load.slot());
+        case "iload" -> cb.iload(load.slot());
+        default -> throw new FinishedRefused("replay unknown load " + load.op());
+      }
+    } else if (op instanceof StoreOp store) {
+      switch (store.op()) {
+        case "lstore" -> cb.lstore(store.slot());
+        case "astore" -> cb.astore(store.slot());
+        case "istore" -> cb.istore(store.slot());
+        default -> throw new FinishedRefused("replay unknown store " + store.op());
+      }
+    } else if (op instanceof LdcIntOp c) {
+      cb.ldc(Integer.valueOf(c.value()));
+    } else if (op instanceof LdcLongOp c) {
+      cb.ldc(Long.valueOf(c.value()));
+    } else if (op instanceof FieldOp f) {
+      ClassDesc owner = binaryName(f.owner(), "field.owner");
+      ClassDesc type = fieldType(f.descriptor());
+      switch (f.op()) {
+        case "getfield" -> cb.getfield(owner, f.name(), type);
+        case "putfield" -> cb.putfield(owner, f.name(), type);
+        default -> throw new FinishedRefused("replay unknown field " + f.op());
+      }
+    } else if (op instanceof ArrayOp array) {
+      switch (array.op()) {
+        case "aaload" -> cb.aaload();
+        case "laload" -> cb.laload();
+        case "lastore" -> cb.lastore();
+        default -> throw new FinishedRefused("replay unknown array " + array.op());
+      }
+    } else if (op instanceof NewOp n) {
+      cb.new_(binaryName(n.cls(), "new.class"));
+    } else if (op instanceof DupOp) {
+      cb.dup();
+    } else if (op instanceof InvokeOp call) {
+      // Owner, name, and descriptor travel verbatim from the op: the
+      // whitelist in verify() already admitted the exact triple, so
+      // this only converts the wire text to API symbols, choosing no
+      // semantics.
+      ClassDesc owner = binaryName(call.owner(), "invoke.owner");
+      MethodTypeDesc type;
+      try {
+        type = MethodTypeDesc.ofDescriptor(call.descriptor());
+      } catch (RuntimeException e) {
+        throw new FinishedRefused(
+            "replay bad method descriptor `" + call.descriptor() + "`");
+      }
+      switch (call.op()) {
+        case "invokespecial" -> cb.invokespecial(owner, call.name(), type);
+        case "invokestatic" -> cb.invokestatic(owner, call.name(), type);
+        case "invokevirtual" -> cb.invokevirtual(owner, call.name(), type);
+        default -> throw new FinishedRefused("replay unknown call " + call.op());
+      }
+    } else if (op instanceof IAddOp) {
+      cb.iadd();
+    } else if (op instanceof IReturnOp) {
+      cb.ireturn();
+    } else if (op instanceof AReturnOp) {
+      cb.areturn();
+    } else if (op instanceof ReturnOp) {
+      cb.return_();
+    } else {
+      throw new FinishedRefused("replay unknown op shape");
+    }
+  }
+
+  /**
+   * Converts a wire class name to an API symbol. RTS names arrive in
+   * binary (dotted) form while method owners arrive in internal
+   * (slash) form; the single mechanical slash-to-dot mapping covers
+   * both, exactly as the scalar plan replay does.
+   */
+  private static ClassDesc binaryName(String text, String what) {
+    try {
+      return ClassDesc.of(text.replace('/', '.'));
+    } catch (RuntimeException e) {
+      throw new FinishedRefused("replay bad class name at " + what);
+    }
+  }
+
+  /** Parses a wire field descriptor verbatim; malformed text refuses. */
+  private static ClassDesc fieldType(String descriptor) {
+    try {
+      return ClassDesc.ofDescriptor(descriptor);
+    } catch (RuntimeException e) {
+      throw new FinishedRefused(
+          "replay bad field descriptor `" + descriptor + "`");
+    }
+  }
+
+  // ---- verification: the method-local rules of validateFinishedMethod ----
+
+  /** The frozen Fiber field triple the writer may touch. */
+  private static final List<String[]> FIBER_FIELDS = List.of(
+      new String[] {"ghcjvm.rts.Fiber", "w", "[J"},
+      new String[] {"ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"},
+      new String[] {"ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;"});
+
+  /** The single admitted static call for slice 1: the allocation charge. */
+  private static final String[] ADMITTED_STATIC = {
+      "ghcjvm.rts.AllocationCharge", "chargeAfterSuccess",
+      "(Lghcjvm/rts/Fiber;J)V"};
+
+  /** The single admitted virtual call for slice 1: pushing resume info. */
+  private static final String[] ADMITTED_VIRTUAL = {
+      "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"};
+
+  /**
+   * Verifies every method-local contract rule: gate shapes, label
+   * discipline, slot bounds, info agreement, and the
+   * runtime-reference whitelist. The binding-against-tables join
+   * (provided binding plus recorded-label agreement) needs the module
+   * envelope tables and is enforced by the module assembler, which
+   * owns those tables.
+   *
+   * @param method the decoded method to verify
+   */
+  public static void verify(FinishedMethod method) {
+    if (method == null) {
+      throw new FinishedRefused("verify needs a method");
+    }
+    String ctx = "method(" + method.owner() + "." + method.name() + ")";
+    if (!isMethodOwner(method.owner())) {
+      throw new FinishedRefused(
+          "method.owner is not hs/<unit>/<module slash> at " + ctx);
+    }
+    if (!isMethodName(method.name())) {
+      throw new FinishedRefused("method.name is not b<label> at " + ctx);
+    }
+    if (!DESCRIPTOR.equals(method.descriptor())) {
+      throw new FinishedRefused(
+          "method.descriptor is not (Lghcjvm/rts/Fiber;)I at " + ctx);
+    }
+    if (method.maxLocals() < 2) {
+      throw new FinishedRefused("method.max_locals below receiver+fiber at " + ctx);
+    }
+    List<String> labels = new ArrayList<>();
+    for (Op op : method.code()) {
+      if (op instanceof LabelOp label) {
+        labels.add(label.name());
+      }
+    }
+    if (labels.stream().distinct().count() != labels.size()) {
+      throw new FinishedRefused("duplicate label at " + ctx);
+    }
+    for (Op op : method.code()) {
+      if (op instanceof GotoOp go && !labels.contains(go.target())) {
+        throw new FinishedRefused(
+            "branch to undefined label at " + ctx + ": " + go.target());
+      }
+    }
+    if (method.code().isEmpty()) {
+      throw new FinishedRefused("method without code at " + ctx);
+    }
+    List<Integer> indices = new ArrayList<>();
+    for (MethodInfo info : method.infos()) {
+      indices.add(info.index());
+    }
+    if (indices.stream().distinct().count() != indices.size()) {
+      throw new FinishedRefused("duplicate info index at " + ctx);
+    }
+    for (MethodInfo info : method.infos()) {
+      checkInfo(ctx, info);
+    }
+    for (Op op : method.code()) {
+      checkOp(ctx, method.owner(), method.maxLocals(), op);
+    }
+  }
+
+  /** Owner shape mirroring the scalar plan gate: {@code hs/} prefix, no dots. */
+  private static boolean isMethodOwner(String owner) {
+    return owner.startsWith("hs/") && !owner.contains(".") && owner.length() > 3;
+  }
+
+  /** Method names are {@code b} plus a canonical block label. */
+  private static boolean isMethodName(String name) {
+    if (name.length() < 2 || name.charAt(0) != 'b') {
+      return false;
+    }
+    for (int i = 1; i < name.length(); i++) {
+      if (!isLabelChar(name.charAt(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isLabelChar(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c == '_' || c == '$';
+  }
+
+  private static void checkInfo(String ctx, MethodInfo info) {
+    String ictx = ctx + ".info(" + info.index() + ")";
+    if (info.index() < 0) {
+      throw new FinishedRefused("negative info index at " + ictx);
+    }
+    if (info.name().isEmpty()) {
+      throw new FinishedRefused("empty info name at " + ictx);
+    }
+    checkNonNegative(ictx, "formal_arity", info.formalArity());
+    checkNonNegative(ictx, "incoming_w", info.incomingW());
+    checkNonNegative(ictx, "incoming_r", info.incomingR());
+    checkNonNegative(ictx, "saved_w", info.savedW());
+    checkNonNegative(ictx, "saved_r", info.savedR());
+  }
+
+  private static void checkNonNegative(String ictx, String key, int n) {
+    if (n < 0) {
+      throw new FinishedRefused("negative " + key + " at " + ictx);
+    }
+  }
+
+  private static void checkOp(String ctx, String owner, int maxLocals, Op op) {
+    if (op instanceof LabelOp label) {
+      if (label.name().isEmpty()) {
+        throw new FinishedRefused("bad label at " + ctx);
+      }
+      for (int i = 0; i < label.name().length(); i++) {
+        if (!isLabelChar(label.name().charAt(i))) {
+          throw new FinishedRefused("bad label at " + ctx);
+        }
+      }
+    } else if (op instanceof GotoOp) {
+      // Targets resolve against the label pre-pass above.
+    } else if (op instanceof LoadOp load) {
+      checkSlot(ctx, maxLocals, load.slot());
+    } else if (op instanceof StoreOp store) {
+      checkSlot(ctx, maxLocals, store.slot());
+    } else if (op instanceof LdcIntOp || op instanceof LdcLongOp
+        || op instanceof ArrayOp || op instanceof DupOp
+        || op instanceof IAddOp || op instanceof IReturnOp
+        || op instanceof AReturnOp || op instanceof ReturnOp) {
+      // Constants, array lanes, stack shuffles, and returns carry no
+      // admittable reference.
+    } else if (op instanceof FieldOp f) {
+      checkField(ctx, owner, f.owner(), f.name(), f.descriptor());
+    } else if (op instanceof NewOp n) {
+      checkRtsClass(ctx, n.cls(), owner);
+    } else if (op instanceof InvokeOp call) {
+      switch (call.op()) {
+        case "invokespecial" -> {
+          if (!"<init>".equals(call.name())) {
+            throw new FinishedRefused(
+                "invokespecial target is not <init> at " + ctx);
+          }
+          if (!call.descriptor().endsWith("V")) {
+            throw new FinishedRefused(
+                "invokespecial descriptor is not a void method at " + ctx);
+          }
+          checkRtsClass(ctx, call.owner(), owner);
+        }
+        case "invokestatic" -> {
+          if (!isTriple(ADMITTED_STATIC, call.owner(), call.name(),
+              call.descriptor())) {
+            throw new FinishedRefused("unlisted static call at " + ctx + ": "
+                + call.owner() + "." + call.name());
+          }
+        }
+        case "invokevirtual" -> {
+          if (!isTriple(ADMITTED_VIRTUAL, call.owner(), call.name(),
+              call.descriptor())) {
+            throw new FinishedRefused("unlisted virtual call at " + ctx + ": "
+                + call.owner() + "." + call.name());
+          }
+        }
+        default -> throw new FinishedRefused("unknown call at " + ctx);
+      }
+    } else {
+      throw new FinishedRefused("unknown op at " + ctx);
+    }
+  }
+
+  private static void checkSlot(String ctx, int maxLocals, int slot) {
+    if (slot < 0 || slot >= maxLocals) {
+      throw new FinishedRefused(
+          "slot outside max_locals at " + ctx + ": " + slot);
+    }
+  }
+
+  private static void checkField(
+      String ctx, String owner, String o, String n, String d) {
+    for (String[] triple : FIBER_FIELDS) {
+      if (isTriple(triple, o, n, d)) {
+        return;
+      }
+    }
+    if (o.equals(owner) && n.equals("infos")
+        && d.equals("[Lghcjvm/rts/Info;")) {
+      return;
+    }
+    throw new FinishedRefused("unlisted field at " + ctx + ": " + o + "." + n);
+  }
+
+  private static void checkRtsClass(String ctx, String cls, String owner) {
+    if (cls.equals(owner) || cls.startsWith("ghcjvm.rts.")) {
+      return;
+    }
+    throw new FinishedRefused("class outside ghcjvm.rts at " + ctx + ": " + cls);
+  }
+
+  private static boolean isTriple(String[] triple, String o, String n, String d) {
+    return triple[0].equals(o) && triple[1].equals(n) && triple[2].equals(d);
+  }
+
+  // ---- decode: wire shape only, mirroring decodeFinishedMethod ----
+
+  private static final Set<String> TOP_KEYS = Set.of(
+      "binding", "code", "descriptor", "infos", "max_locals",
+      "method_schema", "name", "owner", "profile");
+  private static final Set<String> BINDING_REQUIRED = Set.of(
+      "entity", "module", "name", "ns", "unit");
+  private static final Set<String> BINDING_ALLOWED = Set.of(
+      "entity", "module", "name", "ns", "ord", "parent", "unit");
+  private static final Set<String> INFO_KEYS = Set.of(
+      "capture_words_full_width", "formal_arity", "incoming_r",
+      "incoming_w", "index", "kind", "name", "saved_r", "saved_w");
+  private static final Set<String> LABEL_KEYS = Set.of("name", "op");
+  private static final Set<String> GOTO_KEYS = Set.of("op", "target");
+  private static final Set<String> SLOT_KEYS = Set.of("op", "slot");
+  private static final Set<String> LDC_KEYS = Set.of("op", "value");
+  private static final Set<String> REF_KEYS =
+      Set.of("descriptor", "name", "op", "owner");
+  private static final Set<String> BARE_KEYS = Set.of("op");
+  private static final Set<String> NEW_KEYS = Set.of("class", "op");
+
+  private static final Set<String> KNOWN_OPS = Set.of(
+      "label", "goto", "lload", "aload", "iload", "lstore", "astore",
+      "istore", "ldc_int", "ldc_long", "getfield", "putfield", "aaload",
+      "laload", "lastore", "new", "dup", "invokespecial", "invokestatic",
+      "invokevirtual", "iadd", "ireturn", "areturn", "return");
+
+  /**
+   * Decodes one finished-method document; refuses every wire-shape
+   * deviation. Every semantic contract rule lives in {@link #verify}.
+   *
+   * @param json the exact finished-method document text
+   * @return the typed method (unchecked against contract rules)
+   */
+  public static FinishedMethod decode(String json) {
+    if (json == null) {
+      throw new FinishedRefused("null method document");
+    }
+    if (json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+        > MAX_BYTES) {
+      throw new FinishedRefused("method document exceeds " + MAX_BYTES + " bytes");
+    }
+    Object root;
+    try {
+      root = FinishedJson.parse(json);
+    } catch (FinishedRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new FinishedRefused("method JSON unreadable: " + e);
+    }
+    try {
+      return decodeRoot(obj(root, "method"));
+    } catch (FinishedRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new FinishedRefused("method decode internal refusal: " + e);
+    }
+  }
+
+  private static FinishedMethod decodeRoot(Map<String, Object> root) {
+    exactKeys(root, TOP_KEYS, TOP_KEYS, "method");
+    long schema = longVal(root.get("method_schema"), "method.method_schema");
+    if (schema != METHOD_SCHEMA) {
+      throw new FinishedRefused(
+          "unexpected method.method_schema: " + schema);
+    }
+    String profile = str(root.get("profile"), "method.profile");
+    if (!PROFILE.equals(profile)) {
+      throw new FinishedRefused("unexpected method.profile: " + profile);
+    }
+    Binding binding =
+        binding(obj(root.get("binding"), "method.binding"), "method.binding");
+    List<Object> codeRaw = arr(root.get("code"), "method.code");
+    List<Op> code = new ArrayList<>();
+    for (int i = 0; i < codeRaw.size(); i++) {
+      code.add(op(obj(codeRaw.get(i), "method.code[" + i + "]"), i));
+    }
+    String descriptor = str(root.get("descriptor"), "method.descriptor");
+    List<Object> infosRaw = arr(root.get("infos"), "method.infos");
+    List<MethodInfo> infos = new ArrayList<>();
+    for (int i = 0; i < infosRaw.size(); i++) {
+      infos.add(info(obj(infosRaw.get(i), "method.infos[" + i + "]"), i));
+    }
+    int maxLocals = word(root.get("max_locals"), "method.max_locals");
+    String owner = str(root.get("owner"), "method.owner");
+    String name = str(root.get("name"), "method.name");
+    return new FinishedMethod(
+        binding, owner, name, descriptor, maxLocals, infos, code);
+  }
+
+  private static Binding binding(Map<String, Object> m, String what) {
+    exactKeys(m, BINDING_REQUIRED, BINDING_ALLOWED, what);
+    Integer ord = null;
+    if (m.containsKey("ord")) {
+      long n = longVal(m.get("ord"), what + ".ord");
+      if (n < 0 || n > Integer.MAX_VALUE) {
+        throw new FinishedRefused(what + ".ord out of range");
+      }
+      ord = (int) n;
+    }
+    String parent = null;
+    if (m.containsKey("parent")) {
+      parent = str(m.get("parent"), what + ".parent");
+    }
+    return new Binding(
+        nonEmpty(str(m.get("entity"), what + ".entity"), what + ".entity"),
+        nonEmpty(str(m.get("module"), what + ".module"), what + ".module"),
+        nonEmpty(str(m.get("name"), what + ".name"), what + ".name"),
+        nonEmpty(str(m.get("ns"), what + ".ns"), what + ".ns"),
+        nonEmpty(str(m.get("unit"), what + ".unit"), what + ".unit"),
+        ord, parent);
+  }
+
+  private static MethodInfo info(Map<String, Object> m, int index) {
+    String where = "method.infos[" + index + "]";
+    exactKeys(m, INFO_KEYS, INFO_KEYS, where);
+    String kindText = str(m.get("kind"), where + ".kind");
+    InfoKind kind = switch (kindText) {
+      case "thunk" -> InfoKind.THUNK;
+      case "return-point" -> InfoKind.RETURN_POINT;
+      default -> throw new FinishedRefused(
+          "unknown info kind at " + where + ".kind: " + kindText);
+    };
+    Object flag = m.get("capture_words_full_width");
+    if (!(flag instanceof Boolean fullWidth)) {
+      throw new FinishedRefused(
+          where + ".capture_words_full_width must be a boolean");
+    }
+    return new MethodInfo(
+        word(m.get("index"), where + ".index"),
+        kind,
+        nonEmpty(str(m.get("name"), where + ".name"), where + ".name"),
+        word(m.get("formal_arity"), where + ".formal_arity"),
+        word(m.get("incoming_w"), where + ".incoming_w"),
+        word(m.get("incoming_r"), where + ".incoming_r"),
+        word(m.get("saved_w"), where + ".saved_w"),
+        word(m.get("saved_r"), where + ".saved_r"),
+        fullWidth);
+  }
+
+  private static Op op(Map<String, Object> m, int index) {
+    String where = "method.code[" + index + "]";
+    Object rawOp = m.get("op");
+    if (!(rawOp instanceof String name)) {
+      throw new FinishedRefused(where + ".op must be a string");
+    }
+    if (!KNOWN_OPS.contains(name)) {
+      throw new FinishedRefused(where + " unknown method op `" + name + "`");
+    }
+    return switch (name) {
+      case "label" -> {
+        exactKeys(m, LABEL_KEYS, LABEL_KEYS, where);
+        yield new LabelOp(nonEmpty(
+            str(m.get("name"), where + ".name"), where + ".name"));
+      }
+      case "goto" -> {
+        exactKeys(m, GOTO_KEYS, GOTO_KEYS, where);
+        yield new GotoOp(nonEmpty(
+            str(m.get("target"), where + ".target"), where + ".target"));
+      }
+      case "lload", "aload", "iload" -> {
+        exactKeys(m, SLOT_KEYS, SLOT_KEYS, where);
+        yield new LoadOp(name, slot(m.get("slot"), where + ".slot"));
+      }
+      case "lstore", "astore", "istore" -> {
+        exactKeys(m, SLOT_KEYS, SLOT_KEYS, where);
+        yield new StoreOp(name, slot(m.get("slot"), where + ".slot"));
+      }
+      case "ldc_int" -> {
+        exactKeys(m, LDC_KEYS, LDC_KEYS, where);
+        long v = longVal(m.get("value"), where + ".value");
+        if (v < Integer.MIN_VALUE || v > Integer.MAX_VALUE) {
+          throw new FinishedRefused(where + ".value out of int32 range");
+        }
+        yield new LdcIntOp((int) v);
+      }
+      case "ldc_long" -> {
+        exactKeys(m, LDC_KEYS, LDC_KEYS, where);
+        yield new LdcLongOp(longVal(m.get("value"), where + ".value"));
+      }
+      case "getfield", "putfield" -> {
+        exactKeys(m, REF_KEYS, REF_KEYS, where);
+        yield new FieldOp(name,
+            nonEmpty(str(m.get("owner"), where + ".owner"), where + ".owner"),
+            nonEmpty(str(m.get("name"), where + ".name"), where + ".name"),
+            nonEmpty(str(m.get("descriptor"), where + ".descriptor"),
+                where + ".descriptor"));
+      }
+      case "aaload", "laload", "lastore" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new ArrayOp(name);
+      }
+      case "new" -> {
+        exactKeys(m, NEW_KEYS, NEW_KEYS, where);
+        yield new NewOp(nonEmpty(
+            str(m.get("class"), where + ".class"), where + ".class"));
+      }
+      case "dup" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new DupOp();
+      }
+      case "invokespecial", "invokestatic", "invokevirtual" -> {
+        exactKeys(m, REF_KEYS, REF_KEYS, where);
+        yield new InvokeOp(name,
+            nonEmpty(str(m.get("owner"), where + ".owner"), where + ".owner"),
+            nonEmpty(str(m.get("name"), where + ".name"), where + ".name"),
+            nonEmpty(str(m.get("descriptor"), where + ".descriptor"),
+                where + ".descriptor"));
+      }
+      case "iadd" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new IAddOp();
+      }
+      case "ireturn" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new IReturnOp();
+      }
+      case "areturn" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new AReturnOp();
+      }
+      case "return" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new ReturnOp();
+      }
+      default -> throw new FinishedRefused(where + " unknown method op `" + name + "`");
+    };
+  }
+
+  // ---- scalar helpers ----
+
+  private static void exactKeys(
+      Map<String, Object> m, Set<String> required, Set<String> allowed,
+      String what) {
+    for (String key : m.keySet()) {
+      if (!allowed.contains(key)) {
+        throw new FinishedRefused(what + " has extra key `" + key + "`");
+      }
+    }
+    for (String key : required) {
+      if (!m.containsKey(key)) {
+        throw new FinishedRefused(what + " is missing key `" + key + "`");
+      }
+    }
+    String prev = null;
+    for (String key : m.keySet()) {
+      if (prev != null && key.compareTo(prev) <= 0) {
+        throw new FinishedRefused(
+            what + " keys are not in canonical sorted order");
+      }
+      prev = key;
+    }
+  }
+
+  private static Map<String, Object> obj(Object v, String what) {
+    if (v instanceof Map<?, ?> map) {
+      @SuppressWarnings("unchecked")
+      Map<String, Object> typed = (Map<String, Object>) map;
+      return typed;
+    }
+    throw new FinishedRefused(what + " must be a JSON object");
+  }
+
+  private static List<Object> arr(Object v, String what) {
+    if (v instanceof List<?> list) {
+      @SuppressWarnings("unchecked")
+      List<Object> typed = (List<Object>) list;
+      return typed;
+    }
+    throw new FinishedRefused(what + " must be a JSON array");
+  }
+
+  private static String str(Object v, String what) {
+    if (v instanceof String text) {
+      return text;
+    }
+    throw new FinishedRefused(what + " must be a JSON string");
+  }
+
+  private static String nonEmpty(String text, String what) {
+    if (text.isEmpty()) {
+      throw new FinishedRefused(what + " must be a nonempty string");
+    }
+    return text;
+  }
+
+  private static long longVal(Object v, String what) {
+    if (v instanceof Long n) {
+      return n;
+    }
+    throw new FinishedRefused(what + " must be a JSON integer");
+  }
+
+  /** Local index in {@code 0..65535}. */
+  private static int word(Object v, String what) {
+    long n = longVal(v, what);
+    if (n < 0 || n > 65535) {
+      throw new FinishedRefused(what + " out of local range");
+    }
+    return (int) n;
+  }
+
+  /** Slot operand in {@code 0..65535} (narrowed against max_locals at verify). */
+  private static int slot(Object v, String what) {
+    long n = longVal(v, what);
+    if (n < 0 || n > 65535) {
+      throw new FinishedRefused(what + " out of local range");
+    }
+    return (int) n;
+  }
+
+  /**
+   * Minimal strict JSON reader for finished-method documents: the same
+   * subset the scalar plan reader covers (objects, arrays, strings
+   * with the standard escapes, integers, {@code true}, {@code false},
+   * {@code null}), with duplicate object keys, trailing content, and
+   * nesting deeper than 64 levels refused. Object insertion order is
+   * preserved ({@link LinkedHashMap}) so the decoder enforces
+   * canonical (sorted-keys) order. Integers that fit in a {@code long}
+   * come back as {@link Long}; any other number comes back as
+   * {@link Double} and is refused by the decoder.
+   */
+  private static final class FinishedJson {
+    private static final int MAX_DEPTH = 64;
+
+    private final String text;
+    private int pos;
+
+    private FinishedJson(String text) {
+      this.text = text;
+    }
+
+    /** Parses one complete JSON value; refuses trailing content. */
+    static Object parse(String text) {
+      FinishedJson reader = new FinishedJson(text);
+      Object value = reader.value(0);
+      reader.ws();
+      if (reader.pos != text.length()) {
+        throw new FinishedRefused(
+            "method JSON has trailing content at offset " + reader.pos);
+      }
+      return value;
+    }
+
+    private Object value(int depth) {
+      if (depth > MAX_DEPTH) {
+        throw new FinishedRefused("method JSON nests deeper than " + MAX_DEPTH);
+      }
+      ws();
+      if (pos >= text.length()) {
+        throw new FinishedRefused("unexpected end of method JSON input");
+      }
+      char c = text.charAt(pos);
+      return switch (c) {
+        case '{' -> object(depth);
+        case '[' -> array(depth);
+        case '"' -> string();
+        case 't' -> literal("true", Boolean.TRUE);
+        case 'f' -> literal("false", Boolean.FALSE);
+        case 'n' -> literal("null", null);
+        default -> number();
+      };
+    }
+
+    private Map<String, Object> object(int depth) {
+      // pos at '{'.
+      pos++;
+      Map<String, Object> out = new LinkedHashMap<>();
+      ws();
+      if (pos < text.length() && text.charAt(pos) == '}') {
+        pos++;
+        return out;
+      }
+      while (true) {
+        ws();
+        if (pos >= text.length() || text.charAt(pos) != '"') {
+          throw new FinishedRefused("method JSON object key must be a string");
+        }
+        String key = string();
+        if (out.containsKey(key)) {
+          throw new FinishedRefused(
+              "method JSON duplicate object key `" + key + "`");
+        }
+        ws();
+        if (pos >= text.length() || text.charAt(pos) != ':') {
+          throw new FinishedRefused(
+              "method JSON object key `" + key + "` lacks `:`");
+        }
+        pos++;
+        out.put(key, value(depth + 1));
+        ws();
+        if (pos >= text.length()) {
+          throw new FinishedRefused("method JSON object ends mid-entry");
+        }
+        char c = text.charAt(pos++);
+        if (c == ',') {
+          continue;
+        }
+        if (c == '}') {
+          return out;
+        }
+        throw new FinishedRefused(
+            "method JSON object wants `,` or `}`, got `" + c + "`");
+      }
+    }
+
+    private List<Object> array(int depth) {
+      // pos at '['.
+      pos++;
+      List<Object> out = new ArrayList<>();
+      ws();
+      if (pos < text.length() && text.charAt(pos) == ']') {
+        pos++;
+        return out;
+      }
+      while (true) {
+        out.add(value(depth + 1));
+        ws();
+        if (pos >= text.length()) {
+          throw new FinishedRefused("method JSON array ends mid-entry");
+        }
+        char c = text.charAt(pos++);
+        if (c == ',') {
+          continue;
+        }
+        if (c == ']') {
+          return out;
+        }
+        throw new FinishedRefused(
+            "method JSON array wants `,` or `]`, got `" + c + "`");
+      }
+    }
+
+    private String string() {
+      // pos at opening '"'.
+      StringBuilder sb = new StringBuilder();
+      pos++;
+      while (true) {
+        if (pos >= text.length()) {
+          throw new FinishedRefused("method JSON string is unterminated");
+        }
+        char c = text.charAt(pos++);
+        if (c == '"') {
+          return sb.toString();
+        }
+        if (c == '\\') {
+          if (pos >= text.length()) {
+            throw new FinishedRefused("method JSON string ends mid-escape");
+          }
+          char e = text.charAt(pos++);
+          switch (e) {
+            case '"', '\\', '/' -> sb.append(e);
+            case 'b' -> sb.append('\b');
+            case 'f' -> sb.append('\f');
+            case 'n' -> sb.append('\n');
+            case 'r' -> sb.append('\r');
+            case 't' -> sb.append('\t');
+            case 'u' -> {
+              if (pos + 4 > text.length()) {
+                throw new FinishedRefused("method JSON short \\u escape");
+              }
+              int cp = 0;
+              for (int i = 0; i < 4; i++) {
+                int d = Character.digit(text.charAt(pos++), 16);
+                if (d < 0) {
+                  throw new FinishedRefused("method JSON bad \\u escape");
+                }
+                cp = cp * 16 + d;
+              }
+              sb.append((char) cp);
+            }
+            default -> throw new FinishedRefused(
+                "method JSON bad escape `\\" + e + "`");
+          }
+          continue;
+        }
+        if (c < 0x20) {
+          throw new FinishedRefused("method JSON raw control char in string");
+        }
+        sb.append(c);
+      }
+    }
+
+    private Object literal(String word, Object value) {
+      if (text.startsWith(word, pos)) {
+        pos += word.length();
+        return value;
+      }
+      throw new FinishedRefused(
+          "method JSON bad literal near offset " + pos);
+    }
+
+    private Object number() {
+      int start = pos;
+      if (pos < text.length()
+          && (text.charAt(pos) == '-' || text.charAt(pos) == '+')) {
+        pos++;
+      }
+      while (pos < text.length() && Character.isDigit(text.charAt(pos))) {
+        pos++;
+      }
+      boolean integral = true;
+      if (pos < text.length() && text.charAt(pos) == '.') {
+        integral = false;
+        pos++;
+        while (pos < text.length() && Character.isDigit(text.charAt(pos))) {
+          pos++;
+        }
+      }
+      if (pos < text.length()
+          && (text.charAt(pos) == 'e' || text.charAt(pos) == 'E')) {
+        integral = false;
+        pos++;
+        if (pos < text.length()
+            && (text.charAt(pos) == '-' || text.charAt(pos) == '+')) {
+          pos++;
+        }
+        while (pos < text.length() && Character.isDigit(text.charAt(pos))) {
+          pos++;
+        }
+      }
+      String raw = text.substring(start, pos);
+      if (raw.isEmpty() || raw.equals("-") || raw.equals("+")) {
+        throw new FinishedRefused(
+            "method JSON bad number near offset " + start);
+      }
+      if (integral) {
+        try {
+          return Long.valueOf(raw);
+        } catch (NumberFormatException e) {
+          return Double.valueOf(raw);
+        }
+      }
+      try {
+        return Double.valueOf(raw);
+      } catch (NumberFormatException e) {
+        throw new FinishedRefused("method JSON bad number `" + raw + "`");
+      }
+    }
+
+    private void ws() {
+      while (pos < text.length()) {
+        char c = text.charAt(pos);
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+          pos++;
+          continue;
+        }
+        return;
+      }
+    }
+  }
+}

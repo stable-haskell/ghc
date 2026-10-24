@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.finished;
+
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.MethodModel;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Checks for the finished-method carrier (slice 1): decode, verify,
+ * and replay.
+ *
+ * <p>Positive legs decode and verify the illustrative entry/resume
+ * pair (the entry pushes the resume info and banks a word, the resume
+ * allocates a constructor payload, charges it, and returns the
+ * reference), then replay it through the Class-File API shape
+ * ({@code private b0(Fiber)I}) and prove the emitted method keeps the
+ * contract descriptor. Negative legs refuse one wire-shape or
+ * whitelist rule at a time and prove replay of a refused method fails
+ * too. No live execution: running the method needs the RTS classes,
+ * which the Code ABI scaffold owns.
+ *
+ * <p>Run: {@code javac --release 25 -Xlint:all -Werror -d <classes>
+ * jvm/compiler/src/ghcjvm/compiler/finished/*.java
+ * jvm/compiler/test/ghcjvm/compiler/finished/FinishedModuleReplayCheck.java
+ * && java -cp <classes>
+ * ghcjvm.compiler.finished.FinishedModuleReplayCheck}.
+ */
+public final class FinishedModuleReplayCheck {
+  private FinishedModuleReplayCheck() {}
+
+  private static int checks;
+  private static int failures;
+
+  private static final String BINDING =
+      "{\"entity\":\"binding\",\"module\":\"M\",\"name\":\"v\",\"ns\":\"v\",\"unit\":\"u\"}";
+  private static final String INFO0 =
+      "{\"capture_words_full_width\":false,\"formal_arity\":1,"
+          + "\"incoming_r\":0,\"incoming_w\":0,\"index\":0,\"kind\":\"thunk\","
+          + "\"name\":\"e\",\"saved_r\":0,\"saved_w\":0}";
+  private static final String INFO1 =
+      "{\"capture_words_full_width\":false,\"formal_arity\":0,"
+          + "\"incoming_r\":1,\"incoming_w\":0,\"index\":1,\"kind\":\"return-point\","
+          + "\"name\":\"s\",\"saved_r\":0,\"saved_w\":0}";
+
+  private static final String LE = "{\"name\":\"e\",\"op\":\"label\"}";
+  private static final String ALOAD1 = "{\"op\":\"aload\",\"slot\":1}";
+  private static final String INFOS_GET =
+      "{\"descriptor\":\"[Lghcjvm/rts/Info;\",\"name\":\"infos\",\"op\":\"getfield\","
+          + "\"owner\":\"hs/u/M\"}";
+  private static final String PUSH_INFO =
+      "{\"descriptor\":\"(Lghcjvm/rts/Info;)V\",\"name\":\"pushInfo\","
+          + "\"op\":\"invokevirtual\",\"owner\":\"ghcjvm.rts.Fiber\"}";
+  private static final String W_GET =
+      "{\"descriptor\":\"[J\",\"name\":\"w\",\"op\":\"getfield\","
+          + "\"owner\":\"ghcjvm.rts.Fiber\"}";
+  private static final String GOTO_S = "{\"op\":\"goto\",\"target\":\"s\"}";
+  private static final String LS = "{\"name\":\"s\",\"op\":\"label\"}";
+  private static final String NEW_CON =
+      "{\"class\":\"ghcjvm.rts.Con$W1\",\"op\":\"new\"}";
+  private static final String INIT_CON =
+      "{\"descriptor\":\"(I)V\",\"name\":\"<init>\",\"op\":\"invokespecial\","
+          + "\"owner\":\"ghcjvm.rts.Con$W1\"}";
+  private static final String CHARGE =
+      "{\"descriptor\":\"(Lghcjvm/rts/Fiber;J)V\",\"name\":\"chargeAfterSuccess\","
+          + "\"op\":\"invokestatic\",\"owner\":\"ghcjvm.rts.AllocationCharge\"}";
+
+  private static final String SAMPLE_CODE = LE + "," + ALOAD1 + "," + INFOS_GET + ","
+      + "{\"op\":\"ldc_int\",\"value\":1},"
+      + "{\"op\":\"aaload\"}," + PUSH_INFO + ","
+      + ALOAD1 + "," + W_GET + ","
+      + "{\"op\":\"ldc_int\",\"value\":20},"
+      + "{\"op\":\"ldc_long\",\"value\":7},"
+      + "{\"op\":\"lastore\"}," + GOTO_S + ","
+      + LS + "," + NEW_CON + ","
+      + "{\"op\":\"dup\"},"
+      + "{\"op\":\"ldc_int\",\"value\":3},"
+      + INIT_CON + ","
+      + ALOAD1 + ","
+      + "{\"op\":\"ldc_long\",\"value\":16},"
+      + CHARGE + ","
+      + "{\"op\":\"areturn\"}";
+
+  private static final String BASE = "{\"binding\":%%BINDING%%,"
+      + "\"code\":[%%CODE%%],"
+      + "\"descriptor\":%%DESC%%,"
+      + "\"infos\":[%%INFOS%%],"
+      + "\"max_locals\":%%LOCALS%%,"
+      + "\"method_schema\":%%SCHEMA%%,"
+      + "\"name\":%%NAME%%,"
+      + "\"owner\":%%OWNER%%,"
+      + "\"profile\":%%PROFILE%%}";
+
+  private static String doc(String code, String... kv) {
+    Map<String, String> m = new LinkedHashMap<>();
+    m.put("%%BINDING%%", BINDING);
+    m.put("%%CODE%%", code);
+    m.put("%%DESC%%", "\"(Lghcjvm/rts/Fiber;)I\"");
+    m.put("%%INFOS%%", INFO0 + "," + INFO1);
+    m.put("%%LOCALS%%", "2");
+    m.put("%%SCHEMA%%", "1");
+    m.put("%%NAME%%", "\"b0\"");
+    m.put("%%OWNER%%", "\"hs/u/M\"");
+    m.put("%%PROFILE%%", "\"mplan-method-v1\"");
+    for (int i = 0; i < kv.length; i += 2) {
+      m.put(kv[i], kv[i + 1]);
+    }
+    String out = BASE;
+    for (Map.Entry<String, String> e : m.entrySet()) {
+      out = out.replace(e.getKey(), e.getValue());
+    }
+    return out;
+  }
+
+  private static void check(String name, boolean ok) {
+    checks++;
+    if (!ok) {
+      failures++;
+      System.err.println("FAIL " + name);
+      return;
+    }
+    System.out.println("PASS " + name);
+  }
+
+  private static void expectDecodeRefused(String name, String json) {
+    boolean refused = false;
+    try {
+      FinishedModuleReplay.decode(json);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
+  }
+
+  private static void expectVerifyRefused(String name, String json) {
+    boolean refused = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(json);
+      FinishedModuleReplay.verify(method);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
+  }
+
+  private static void expectReplayRefused(String name, String json) {
+    boolean refused = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(json);
+      ClassDesc owner = ClassDesc.of("finishedcheck.Bad");
+      MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
+          ClassDesc.of("ghcjvm.rts.Fiber"));
+      ClassFile.of().build(owner, clb -> clb.withMethodBody("b0", mt,
+          ClassFile.ACC_PRIVATE, cb -> FinishedModuleReplay.replay(cb, method)));
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = true;
+    }
+    check(name, refused);
+  }
+
+  /** Entry point; fails loud with a nonzero exit on any red check. */
+  public static void main(String[] args) {
+    String good = doc(SAMPLE_CODE);
+
+    // Positive legs: the entry/resume pair decodes, verifies, and replays.
+    FinishedModuleReplay.FinishedMethod sample =
+        FinishedModuleReplay.decode(good);
+    FinishedModuleReplay.verify(sample);
+    check("entry/resume pair verifies", true);
+    check("entry/resume pair has 21 ops", sample.code().size() == 21);
+    check("entry/resume pair keeps 2 infos", sample.infos().size() == 2);
+    ClassDesc echo = ClassDesc.of("finishedcheck.Echo");
+    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
+        ClassDesc.of("ghcjvm.rts.Fiber"));
+    byte[] bytes = ClassFile.of().build(echo, clb -> {
+      clb.withMethodBody("<init>",
+          MethodTypeDesc.of(ConstantDescs.CD_void), ClassFile.ACC_PUBLIC,
+          cb -> {
+            cb.aload(0);
+            cb.invokespecial(ConstantDescs.CD_Object, "<init>",
+                MethodTypeDesc.of(ConstantDescs.CD_void));
+            cb.return_();
+          });
+      clb.withMethodBody("b0", mt, ClassFile.ACC_PRIVATE,
+          cb -> FinishedModuleReplay.replay(cb, sample));
+    });
+    MethodModel parsed = ClassFile.of().parse(bytes)
+        .methods().stream().filter(mm -> mm.methodName().stringValue().equals("b0"))
+        .findFirst().orElseThrow();
+    check("replay keeps b0 descriptor",
+        parsed.methodTypeSymbol().descriptorString()
+            .equals("(Lghcjvm/rts/Fiber;)I"));
+
+    // Wire-shape refusals (decode layer).
+    expectDecodeRefused("bad schema refuses",
+        doc(SAMPLE_CODE, "%%SCHEMA%%", "2"));
+    expectDecodeRefused("bad profile refuses",
+        good.replace("mplan-method-v1", "mplan-method-v2"));
+    expectDecodeRefused("unknown op refuses",
+        good.replace("\"op\":\"dup\"", "\"op\":\"monitorenter\""));
+    expectDecodeRefused("extra top key refuses", good.substring(0,
+        good.length() - 1) + ",\"zzz\":1}");
+    expectDecodeRefused("unsorted top keys refuse",
+        good.replace("\"method_schema\":1,\"name\":\"b0\"",
+            "\"name\":\"b0\",\"method_schema\":1"));
+    expectDecodeRefused("duplicate key refuses",
+        good.replace("{\"op\":\"areturn\"}",
+            "{\"op\":\"areturn\",\"op\":\"areturn\"}"));
+    expectDecodeRefused("unknown info kind refuses",
+        good.replace("\"kind\":\"thunk\"", "\"kind\":\"caf\""));
+    expectDecodeRefused("negative slot refuses",
+        good.replace("\"slot\":1", "\"slot\":-1"));
+    expectDecodeRefused("null document refuses", null);
+    expectDecodeRefused("trailing content refuses", good + " {}");
+
+    // Contract refusals (verify layer: decode succeeds, verify refuses).
+    expectVerifyRefused("bad owner refuses",
+        doc(SAMPLE_CODE, "%%OWNER%%", "\"Main\""));
+    expectVerifyRefused("bad name refuses",
+        doc(SAMPLE_CODE, "%%NAME%%", "\"entry\""));
+    expectVerifyRefused("bad descriptor refuses",
+        doc(SAMPLE_CODE, "%%DESC%%", "\"(I)I\""));
+    expectVerifyRefused("small max_locals refuses",
+        doc(SAMPLE_CODE, "%%LOCALS%%", "1"));
+    expectVerifyRefused("empty code refuses", doc(""));
+    expectVerifyRefused("undefined goto refuses",
+        good.replace("\"target\":\"s\"", "\"target\":\"nowhere\""));
+    expectVerifyRefused("duplicate label refuses",
+        good.replace(LE, LS));
+    expectVerifyRefused("slot outside max_locals refuses",
+        good.replace(ALOAD1, "{\"op\":\"aload\",\"slot\":2}"));
+    expectVerifyRefused("unlisted field refuses",
+        good.replace(W_GET,
+            "{\"descriptor\":\"Ljava/io/PrintStream;\",\"name\":\"out\","
+                + "\"op\":\"getfield\",\"owner\":\"java.lang.System\"}"));
+    expectVerifyRefused("unlisted class refuses",
+        good.replace(NEW_CON, "{\"class\":\"java.lang.Object\",\"op\":\"new\"}"));
+    expectVerifyRefused("non-init invokespecial refuses",
+        good.replace("\"name\":\"<init>\"", "\"name\":\"run\""));
+    expectVerifyRefused("unlisted static refuses",
+        good.replace("chargeAfterSuccess", "otherCall"));
+    expectVerifyRefused("unlisted virtual refuses",
+        good.replace("\"name\":\"pushInfo\"", "\"name\":\"other\""));
+    expectVerifyRefused("duplicate info index refuses",
+        good.replace("\"index\":1", "\"index\":0"));
+
+    // Replay refusals.
+    expectReplayRefused("replay of refused method refuses",
+        good.replace("\"target\":\"s\"", "\"target\":\"nowhere\""));
+    boolean nullBuilder = false;
+    try {
+      FinishedModuleReplay.replay(null, sample);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      nullBuilder = true;
+    }
+    check("null builder refuses", nullBuilder);
+    boolean nullMethod = false;
+    try {
+      ClassFile.of().build(echo, clb -> clb.withMethodBody("b0", mt,
+          ClassFile.ACC_PRIVATE,
+          cb -> FinishedModuleReplay.replay(cb, null)));
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      nullMethod = true;
+    }
+    check("null method refuses", nullMethod);
+
+    System.out.println("checks=" + checks + " failures=" + failures);
+    if (failures != 0) {
+      System.exit(1);
+    }
+  }
+}
