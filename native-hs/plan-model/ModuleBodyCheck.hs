@@ -42,6 +42,9 @@ unit = "main"
 modul :: String
 modul = "Main"
 
+owner :: String
+owner = "hs/" ++ unit ++ "/" ++ modul
+
 docHash :: String
 docHash = replicate 64 'a'
 
@@ -87,7 +90,7 @@ calleeContract = BodyContract
   []
   "b0"
   [ BodyBlock "b0" EntryBlock
-      (miniPlan calleeWorker (MethodRef modul "b0"))
+      (miniPlan calleeWorker (MethodRef owner "b0"))
       [CallSite (CallPrimop "+#") 2 ["int", "int"] ["int"]]
       []
   ]
@@ -104,11 +107,11 @@ satContract = BodyContract
   []
   "b0"
   [ BodyBlock "b0" EntryBlock
-      (miniPlan satWorker (MethodRef modul "b0"))
+      (miniPlan satWorker (MethodRef owner "b0"))
       [CallSite (CallBinding callerIdent) 2 ["int", "int"] ["int"]]
       []
   , BodyBlock "b1" ResumeBlock
-      (miniPlan satWorker (MethodRef modul "b1"))
+      (miniPlan satWorker (MethodRef owner "b1"))
       []
       [ConUse intHash 1 ["int"]]
   ]
@@ -161,11 +164,11 @@ unknownIdent = LM.Identity "binding" unit modul "missing" "v" Nothing Nothing
 duplicateBlocks :: [BodyBlock]
 duplicateBlocks =
   [ BodyBlock "b0" EntryBlock
-      (miniPlan calleeWorker (MethodRef modul "b0"))
+      (miniPlan calleeWorker (MethodRef owner "b0"))
       [CallSite (CallPrimop "+#") 2 ["int", "int"] ["int"]]
       []
   , BodyBlock "b0" SharedBlock
-      (miniPlan calleeWorker (MethodRef modul "b1"))
+      (miniPlan calleeWorker (MethodRef owner "b1"))
       [] []
   ]
 
@@ -178,7 +181,7 @@ validationRows = do
   assert "worker disagreement refuses"
     (isLeft (validateBodyContract provided imports ctors
       (calleeContract { bcBlocks = [BodyBlock "b0" EntryBlock
-        (miniPlan satWorker (MethodRef modul "b0"))
+        (miniPlan satWorker (MethodRef owner "b0"))
         [CallSite (CallPrimop "+#") 2 ["int", "int"] ["int"]] []] })))
   assert "hash mismatch refuses"
     (isLeft (validateBodyContract provided imports ctors
@@ -192,12 +195,12 @@ validationRows = do
   assert "unresolved call binding refuses"
     (isLeft (validateBodyContract provided imports ctors
       (satContract { bcBlocks = [BodyBlock "b0" EntryBlock
-        (miniPlan satWorker (MethodRef modul "b0"))
+        (miniPlan satWorker (MethodRef owner "b0"))
         [CallSite (CallBinding unknownIdent) 0 [] []] []] })))
   assert "constructor tag mismatch refuses"
     (isLeft (validateBodyContract provided imports ctors
       (satContract { bcBlocks = [BodyBlock "b0" EntryBlock
-        (miniPlan satWorker (MethodRef modul "b0")) []
+        (miniPlan satWorker (MethodRef owner "b0")) []
         [ConUse intHash 7 ["int"]]] })))
   assert "empty blocks refuse"
     (isLeft (validateBodyContract provided imports ctors

@@ -530,10 +530,10 @@ encodeBinding binding = PObj $ case mbKind binding of
     , ("label", PInt (expectNum "label" (mbLabel binding)))
     , ("refs", PArr (map encodeIdentity (mbRefs binding)))
     ]
+  -- Static rows resolve through the static definition table plus
+  -- refs; they carry no executable body and never a dummy plan.
   LM.KindStatic ->
-    [ ("body", encodePlanValue (expectPlan binding))
-    , ("id", encodeIdentity (mbId binding))
-    , ("info", encodeBodyInfo (expectInfo binding))
+    [ ("id", encodeIdentity (mbId binding))
     , ("kind", PStr "static")
     , ("refs", PArr (map encodeIdentity (mbRefs binding)))
     ]
@@ -608,7 +608,7 @@ bindingKeys :: LM.BindingKind -> ([String], [String])
 bindingKeys kind = case kind of
   LM.KindFunction -> (["id", "kind", "refs", "label", "arity", "arg_reps", "body", "info"], ["result_reps"])
   LM.KindCaf -> (["id", "kind", "refs", "label", "body", "info"], [])
-  LM.KindStatic -> (["id", "kind", "refs", "body", "info"], [])
+  LM.KindStatic -> (["id", "kind", "refs"], [])
   LM.KindAddr -> (["id", "kind", "refs", "bytes"], [])
   LM.KindRefused -> (["id", "kind", "refs", "refusal"], [])
 
@@ -684,21 +684,33 @@ validateModuleRequest r = do
     Just entry -> do
       unless (not (null (peDeclaringModule entry)))
         (Left "request.program_entry.declaring_module is empty")
-      unless (peDeclaringModule entry == LM.identModule (peWorker entry))
+      -- The recorded entry is the @:Main.main@ wrapper, whose worker
+      -- module is @:Main@ while its declaring module is @Main@: the
+      -- agreement strips the synthetic @:@ instead of demanding byte
+      -- equality. The worker must be @main@ and must resolve to an
+      -- emitted binding; libraries omit the entry.
+      unless (LM.identName (peWorker entry) == "main")
+        (Left "request.program_entry.worker is not main")
+      unless (peDeclaringModule entry == dropWhile (== ':') (LM.identModule (peWorker entry)))
         (Left "request.program_entry.declaring_module disagrees with the worker module")
       requireMember "request.program_entry.worker" bindingIds (peWorker entry)
-  -- Inventory agreement runs both ways: every validated inventory entry
-  -- must resolve to a provided binding/static/constructor, and every
-  -- provided binding/static/constructor must appear in the inventory, so
-  -- a co-omitted entry cannot pass. An empty inventory with bindings is
-  -- refused; the independent admission-time JSTG inventory check owns the
-  -- authoritative agreement.
+  -- Inventory agreement runs both ways for bindings and statics:
+  -- every validated inventory entry must resolve to a provided
+  -- binding/static/constructor, and every provided binding/static must
+  -- appear in the inventory, so a co-omitted entry cannot pass. An
+  -- empty inventory with bindings is refused; the independent
+  -- admission-time JSTG inventory check owns the authoritative
+  -- agreement. Constructors are not top-level bindings: imported
+  -- constructor descriptors never join the binding inventory. A used
+  -- constructor is covered at its use site instead (a block
+  -- constructor use, matched alternative or static definition naming
+  -- an undeclared constructor refuses loudly), so dead table weight
+  -- cannot hide a gap.
   unless (null (mrBindings r) || not (null (mrInventory r)))
     (Left "request.inventory is empty while bindings are present")
   mapM_ (requireMember "request.inventory" providedIds) (mrInventory r)
   mapM_ (requireMember "request.bindings-in-inventory" (mrInventory r)) bindingIds
   mapM_ (requireMember "request.statics-in-inventory" (mrInventory r)) staticIds
-  mapM_ (requireMember "request.constructors-in-inventory" (mrInventory r)) ctorIds
 
 uniqueKeys :: String -> [String] -> Either String ()
 uniqueKeys ctx keys =
@@ -783,6 +795,9 @@ validateBinding r providedIds importIds binding = do
       forbidPresent ctx "bytes" (mbBytes binding)
       forbidPresent ctx "refusal" (mbRefusal binding)
       requirePlanned ctx binding
+    -- Static rows resolve through the static definition table plus
+    -- refs; like addresses they carry no executable body, and a dummy
+    -- plan is refused rather than silently accepted.
     LM.KindStatic -> do
       forbidPresent ctx "label" (mbLabel binding)
       forbidPresent ctx "arity" (mbArity binding)
@@ -790,7 +805,8 @@ validateBinding r providedIds importIds binding = do
       forbidPresent ctx "result_reps" (mbResultReps binding)
       forbidPresent ctx "bytes" (mbBytes binding)
       forbidPresent ctx "refusal" (mbRefusal binding)
-      requirePlanned ctx binding
+      forbidPresent ctx "body" (mbBody binding)
+      forbidPresent ctx "info" (mbInfo binding)
     LM.KindAddr -> do
       forbidPresent ctx "label" (mbLabel binding)
       forbidPresent ctx "arity" (mbArity binding)
