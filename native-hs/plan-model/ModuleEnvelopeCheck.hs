@@ -738,6 +738,13 @@ codecControls tool docText = do
 -- through the reaped probe the exchange recorded at spawn,
 -- independently of any follow-up digest; a leaked or unknown
 -- cleanup fails its row loudly instead of passing on a pong.
+-- Hygiene rows close the loop: a healthy exchange reaps its
+-- ORIGINAL child through its own probe (the real positive);
+-- the note gates are pinned both ways against the exact
+-- production literals (reaped accepts only the confirmed-reap
+-- note, unknown accepts only the unknown note, so an unknown or
+-- a refusal is NEVER a cleanup-PASS); and a missing tool
+-- records no probe, with its await failing loudly.
 digestFailureControls :: IO ()
 digestFailureControls = do
   shaTool <- resolveTool
@@ -924,6 +931,35 @@ digestFailureControls = do
   assert "outer cancellation interrupts the read-parked resistant exchange" (cancelledStall == Nothing)
   assert "read-parked resistant cancellation lands promptly" ((stallCancelEnd - stallCancelStart) < 5.0)
   awaitOriginalReaped "read-parked resistant cancellation" stallCancelCell
+  pong shaTool
+  healthyCell <- newIORef Nothing
+  healthy <- hashInputArgsObserved shaTool [] "probe" healthyCell
+  case healthy of
+    Left why -> ioError (userError ("healthy digest refused: " ++ why))
+    Right digest -> do
+      assert "healthy digest is 64 lowercase hex" (isLowerHex64 digest)
+      awaitOriginalReaped "healthy digest" healthyCell
+  pong shaTool
+  reapedAccepts <- try (requireReaped "meta" "probe (digest child reaped)") :: IO (Either IOException ())
+  assert "reaped gate accepts the confirmed-reap note" (not (isLeft reapedAccepts))
+  reapedRejects <- try (requireReaped "meta" "probe (cleanup unknown: digest child not reaped)") :: IO (Either IOException ())
+  assert "reaped gate rejects the unknown note: unknown is never cleanup-PASS" (isLeft reapedRejects)
+  unknownAccepts <- try (requireUnknown "meta" "probe (cleanup unknown: digest child not reaped)") :: IO (Either IOException ())
+  assert "unknown gate accepts the unknown note" (not (isLeft unknownAccepts))
+  unknownRejects <- try (requireUnknown "meta" "probe (digest child reaped)") :: IO (Either IOException ())
+  assert "unknown gate rejects the reaped note" (isLeft unknownRejects)
+  pong shaTool
+  unspawnedCell <- newIORef Nothing
+  unspawned <- hashInputArgsObserved "/nonexistent/sha256sum-missing" [] "probe" unspawnedCell
+  case unspawned of
+    Left _ -> do
+      cellState <- readIORef unspawnedCell
+      case cellState of
+        Nothing -> pure ()
+        Just _ -> ioError (userError "missing tool unexpectedly recorded a child probe")
+      unspawnedAwait <- try (awaitOriginalReaped "unspawned digest child" unspawnedCell) :: IO (Either IOException ())
+      assert "unspawned probe never passes as reaped" (isLeft unspawnedAwait)
+    Right _ -> ioError (userError "missing tool unexpectedly produced a digest")
   pong shaTool
   probePath <- writeTempFile "probe.bin" "probe"
   failingFile <- hashFileBytes falseExe probePath
