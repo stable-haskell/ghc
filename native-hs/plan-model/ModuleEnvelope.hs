@@ -121,6 +121,7 @@ import Jstg.Ast
   , Entity (..)
   )
 import Jstg.Json (JVal)
+import IntNonTailCallFrame (idRefs, idSavedRefs, idSavedWords, idWords, resumeInfoDescriptor)
 import FinishedBodyAdapter (adaptPureBody)
 import ModuleCollection
   ( AdmittedBinding
@@ -585,9 +586,61 @@ pairLower :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [Meth
 pairLower doc geo placed resumeGlobal entryHalf resumeHalf entry@(ident, entryLabel, _, infos) =
   case matchPairContinuation doc geo placed (ident, entryLabel, resumeGlobal, entryHalf, resumeHalf) infos of
     Left why -> Left (UnsupportedShape why)
-    Right spec -> case lowerContinue geo entry spec of
+    Right spec -> case lowerPairContinue geo entry spec of
       Left why -> Left (UnsupportedShape why)
       Right methods -> Right methods
+
+-- | Pair-specific resume MethodInfo: the RETURN_POINT info is built
+-- from the ACTUAL frozen resume descriptor ('resumeInfoDescriptor'),
+-- never reconstructed through the generic arity-0 path. Index, name
+-- and allocation come from the matched spec; capture repeats the
+-- entry closure's; every count is the frozen descriptor's own, with
+-- the single incoming result word carried explicitly as the Info
+-- factory operand (never a defaulted zero).
+--
+-- Arity convention, stated once for the f914 pair: the frozen
+-- descriptor's @idArity 1@ counts the PHYSICAL incoming word (the
+-- call result riding the bank into the resume), while the emitted
+-- @miFormalArity 0@ counts LOGICAL closure formals (the resume
+-- closes over nothing: it takes no closure arguments, only the
+-- result word). Both describe the same geometry; the spec's saved
+-- words must already agree with the frozen descriptor, or emission
+-- refuses instead of emitting a half-pinned pair.
+pairResumeMethodInfo :: MethodInfo -> ContinueSpec -> Either String MethodInfo
+pairResumeMethodInfo entryInfo spec = do
+  unless (csSavedW spec == idSavedWords resumeInfoDescriptor)
+    (Left ("pair resume emission disagrees with the frozen resume geometry: " ++ csResumeName spec))
+  Right MethodInfo
+    { miIndex = fromInteger (csResumeIndex spec)
+    , miKind = ReturnPoint
+    , miName = csResumeName spec
+    , miFormalArity = 0
+    , miIncomingW = idWords resumeInfoDescriptor
+    , miIncomingR = idRefs resumeInfoDescriptor
+    , miSavedW = idSavedWords resumeInfoDescriptor
+    , miSavedR = idSavedRefs resumeInfoDescriptor
+    , miCaptureFullWidth = miCaptureFullWidth entryInfo
+    }
+
+-- | Pair-specific continuation emission: entry and resume lower
+-- through the existing 'lowerContinue', then the resume method's
+-- info is replaced by the pair-specific info built from the frozen
+-- descriptor above — the generic arity-0 reconstruction never rides
+-- the pair artifact. (The replacement is byte-identical on the
+-- frozen shape; the provenance, not the bytes, is what this pins.)
+-- A shape change in the generic emission — not two methods, or the
+-- entry without its placed info — refuses loudly instead of emitting
+-- a half-pinned pair.
+lowerPairContinue :: CollectionGeometry -> (LM.Identity, Integer, Plan, [MethodInfo]) -> ContinueSpec -> Either String [FinishedMethod]
+lowerPairContinue geo entry spec = do
+  methods <- lowerContinue geo entry spec
+  case methods of
+    [entryM, resumeM] -> case fmInfos entryM of
+      [entryInfo] -> do
+        resumeInfo <- pairResumeMethodInfo entryInfo spec
+        Right [entryM, resumeM { fmInfos = [resumeInfo] }]
+      _ -> Left ("pair emission without exactly one placed entry info: " ++ csResumeName spec)
+    _ -> Left ("pair emission without exactly one entry plus one resume method: " ++ csResumeName spec)
 
 -- | Join one pair module beside the unchanged generic0 path: the same
 -- gates as 'assembleCollection' — geometry, hashes, placed entries,
@@ -685,7 +738,7 @@ adaptPairPlaced doc geo placed pairs entry@(ident, label, plan, infos) =
   case [b | b@(i, _, _, _, _) <- pairs, i == ident] of
     [(_, _, r, entryHalf, resumeHalf)] -> case matchPairContinuation doc geo placed (ident, label, r, entryHalf, resumeHalf) infos of
       Left why -> Left why
-      Right spec -> lowerContinue geo entry spec
+      Right spec -> lowerPairContinue geo entry spec
     _ | any isFrameOp (pCode plan) -> continueOrRefuse doc geo placed entry
     _ -> (: []) <$> adaptPureBody ident label infos plan
 
@@ -838,10 +891,13 @@ checkPairAgreement doc geo placed pairs cm isCaf (ident, _, plan, infos) entryM 
     _ -> Left ("resume method does not declare exactly one info at " ++ ctx)
 
 -- | Resume agreement for one continuation pair: the second info is
--- the authoritative RETURN_POINT resume with the resume geometry
--- (one incoming result word carrying the factory 1 explicitly, saved
--- counts from the entry's own pushes, zero arity, the entry's
--- capture width).
+-- the authoritative RETURN_POINT resume with exactly the frozen
+-- resume geometry (one incoming result word carrying the factory 1
+-- explicitly, one saved word, no refs, zero logical formals, the
+-- entry's capture width). The arity demand is the logical formal
+-- count (see 'pairResumeMethodInfo' for the one stated convention);
+-- the incoming and saved counts are the frozen descriptor's own,
+-- never a defaulted zero or a relaxed bound.
 checkPairResumeInfo :: ContinueSpec -> MethodInfo -> MethodInfo -> String -> Either String ()
 checkPairResumeInfo spec entryInfo info ctx = do
   unless (miKind info == ReturnPoint)
@@ -852,9 +908,9 @@ checkPairResumeInfo spec entryInfo info ctx = do
     (Left ("resume info name disagrees at " ++ ctx))
   unless (miFormalArity info == 0)
     (Left ("resume info arity disagrees at " ++ ctx))
-  unless (miIncomingW info == 1 && miIncomingR info == 0)
+  unless (miIncomingW info == idWords resumeInfoDescriptor && miIncomingR info == idRefs resumeInfoDescriptor)
     (Left ("resume info incoming counts disagree at " ++ ctx))
-  unless (miSavedW info == csSavedW spec && miSavedR info == 0)
+  unless (miSavedW info == idSavedWords resumeInfoDescriptor && miSavedR info == idSavedRefs resumeInfoDescriptor)
     (Left ("resume info saved counts disagree at " ++ ctx))
   unless (miCaptureFullWidth info == miCaptureFullWidth entryInfo)
     (Left ("resume info capture disagrees at " ++ ctx))

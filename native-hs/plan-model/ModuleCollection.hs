@@ -192,6 +192,7 @@ import PlanModel
   , asInt
   , asObj
   , asStr
+  , expandedEmissions
   , planField
   , limitMaxInstructions
   , limitMaxSlots
@@ -1046,18 +1047,21 @@ resolvePlacedCallee geo placed c tb = do
 -- instead.
 matchContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
 matchContinuation doc geo placed entry@(_, label, _, _) =
-  matchCoreContinuation doc geo placed (resumeIndexFor geo label) entry
+  matchCoreContinuation doc geo placed (resumeIndexFor geo label) Nothing entry
 
 -- | The pair continuation entry: the admitted entry and resume halves
 -- compose transiently into the combined body the guard proves, with
 -- the authoritative resume label — never an extra derived index —
 -- carried into the spec. The halves themselves stay untouched; the
--- combined plan never escapes this seam.
+-- combined plan never escapes this seam. The emission budget binds
+-- each actually-emitted half-method separately (its own ops plus its
+-- own table-load expansion), never the combined pair shape no single
+-- method carries.
 matchPairContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Integer, Plan, Plan) -> [MethodInfo] -> Either String ContinueSpec
 matchPairContinuation doc geo placed (ident, entryLabel, resumeIdx, entryHalf, resumeHalf) infos = do
   let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
   combined <- combinePairHalves ctx entryHalf resumeHalf entryLabel
-  matchCoreContinuation doc geo placed resumeIdx (ident, entryLabel, combined, infos)
+  matchCoreContinuation doc geo placed resumeIdx (Just (entryHalf, resumeHalf)) (ident, entryLabel, combined, infos)
 
 -- | Transient combined plan for one admitted pair: the entry code
 -- plus the resume code under the entry half's method with the union
@@ -1096,9 +1100,13 @@ combinePairHalves ctx entryHalf resumeHalf entryLabel = do
 -- layout, stack and initialization discipline, label and terminal
 -- shape, callee and string resolution, and budget. The resume index
 -- arrives explicitly: the generic entry passes the allocated index,
--- the pair entry its authoritative resume label.
-matchCoreContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> Integer -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
-matchCoreContinuation doc geo placed resumeIdx (ident, label, plan, infos) = do
+-- the pair entry its authoritative resume label. The halves arrive
+-- alongside: 'Nothing' on the generic path (the combined emission
+-- budget binds the one combined method, exactly as before), or the
+-- admitted halves on the pair path (each half-method is budgeted on
+-- its own ops plus its own table-load expansion).
+matchCoreContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> Integer -> Maybe (Plan, Plan) -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
+matchCoreContinuation doc geo placed resumeIdx halves (ident, label, plan, infos) = do
   let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
   checkTailIdentity (cgOwner geo) ident label plan
   unless (aGate (pAdmission plan) == planGateV111)
@@ -1166,8 +1174,13 @@ matchCoreContinuation doc geo placed resumeIdx (ident, label, plan, infos) = do
   spec <- matchRegions ctx table resumeName calleeIdent pushWs calleeLabel entryOps resumeOps
   matchDocCase doc ident calleeIdent
   strings <- resolvePrintStrings geo doc
-  unless (length (pCode plan) + 7 <= limitMaxInstructions)
-    (Left (ctx ++ ": continuation exceeds the instruction bound of " ++ show limitMaxInstructions))
+  case halves of
+    Nothing ->
+      unless (length (pCode plan) + 7 <= limitMaxInstructions)
+        (Left (ctx ++ ": continuation exceeds the instruction bound of " ++ show limitMaxInstructions))
+    Just (entryHalf, resumeHalf) -> do
+      checkHalfBudget ctx "entry" entryHalf
+      checkHalfBudget ctx "resume" resumeHalf
   Right spec
     { csEntryLabel = label
     , csCalleeLabel = calleeLabel
@@ -1177,6 +1190,16 @@ matchCoreContinuation doc geo placed resumeIdx (ident, label, plan, infos) = do
     , csStrings = strings
     }
   where
+    -- One actually-emitted half-method is bounded by its own ops plus
+    -- its own table-load expansion (the frozen emitted-instruction
+    -- expansion: @get_callee_info@\/@resume_info@ emit three
+    -- instructions each, @pop_info@ two), mirroring the frozen flow
+    -- budget per body instead of the combined shape no single method
+    -- carries. The frozen entry (40 ops) expands to 44 and the frozen
+    -- resume (20 ops) to 21, both under the unchanged cap.
+    checkHalfBudget c which half =
+      unless (expandedEmissions (pCode half) <= limitMaxInstructions)
+        (Left (c ++ ": pair " ++ which ++ " half exceeds the instruction bound of " ++ show limitMaxInstructions))
     -- The entry/callee context below is threaded EXPLICITLY: a
     -- @where@ helper cannot see variables bound in the outer @do@
     -- block, so the callee identity, the saved-word count and the
@@ -1898,24 +1921,46 @@ routedUniqueKeys :: String -> [String] -> Either String ()
 routedUniqueKeys ctx keys =
   unless (length (nub keys) == length keys) (Left ("duplicated entry at " ++ ctx))
 
+-- | Whether one routed frame body carries its own resume region: the
+-- single @resume_info@ reference names a label the body itself
+-- leads. Legacy combined generic0 shapes do (entry plus resume
+-- regions in one plan); relocated pair entry halves do not (the
+-- resume half carries the lead label, never the entry half).
+hasResumeRegion :: Plan -> Bool
+hasResumeRegion plan = case [name | OResumeInfo name <- pCode plan] of
+  [resumeName] -> any (isLead resumeName) (pCode plan)
+  _ -> False
+  where
+    isLead want (OLabel name _) = name == want
+    isLead _ _ = False
+
 -- | The routed body step: ordinary bodies validate through the frozen
 -- plan gate (same function, same strength); import wrappers validate
--- through the exact wrapper profile; frame continuations validate
--- their relocated entry half through the frozen gate ('validatePlan'
--- admits single bodies) plus the half-local entry pins
--- ('checkRoutedContinuation'), which carry the same strength for the
--- entry side. The combined pair shape never reaches the frozen gate
--- (it carries three ireturns where the gate admits one or two, and
--- the request carries halves by construction), and the full pair
--- guard runs once at the pair assembly over the retained halves —
--- never here, never twice, never a weaker path.
+-- through the exact wrapper profile; frame bodies route by shape. A
+-- body carrying its own resume region is a legacy combined generic0
+-- shape: it validates through the pre-existing continuation guard
+-- ('matchContinuation'), exactly as before the pair bridge — the
+-- combined shape (three ireturns where the frozen v1.11 gate admits
+-- one or two) never reaches the frozen gate. A frame body without
+-- its own resume region is a relocated pair entry half: it validates
+-- through the frozen gate ('validatePlan' admits single bodies) plus
+-- the half-local entry pins ('checkRoutedContinuation'), which carry
+-- the same strength for the entry side. Pair halves are validated on
+-- their own per-half bounds, never the combined pair shape through
+-- the frozen gate, and the full pair guard runs once at the pair
+-- assembly over the retained halves — never here, never twice, never
+-- a weaker path.
 checkRoutedBody :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [LM.Identity] -> [LM.Identity] -> LM.Identity -> Integer -> Plan -> Either String ()
 checkRoutedBody doc geo placed _providedIds importIds ident label plan =
   case classifyEntry sibPool importPool plan of
     OrdinaryEntry -> validatePlan plan
     ImportWrapperEntry -> checkImportWrapper sibPool importPool (cgOwner geo) ident label plan
     FrameContinuationEntry -> case [infos | (i, _, _, infos) <- placed, i == ident] of
-      [infos] -> checkRoutedContinuation doc geo placed ident plan infos
+      [infos]
+        | hasResumeRegion plan -> case matchContinuation doc geo placed (ident, label, plan, infos) of
+            Left err -> Left err
+            Right _ -> Right ()
+        | otherwise -> checkRoutedContinuation doc geo placed ident plan infos
       _ -> Left ("collection." ++ LM.prettyIdentity ident ++ ": continuation entry without exactly one placed method")
   where
     sibPool = [entryIdent | (entryIdent, _, _, _) <- placed]
