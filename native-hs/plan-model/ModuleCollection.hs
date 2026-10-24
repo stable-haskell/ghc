@@ -90,6 +90,7 @@ module ModuleCollection
   , matchContinuation
   , classifyAndMatchContinuation
   , classifySelection
+  , classifySelectionVerdict
   , findQuad
   , parseDiamond
   , splitPushRegion
@@ -1173,11 +1174,24 @@ classifyAndMatchContinuation doc raw docHash srcHash want method geo placed iden
 -- body.
 classifySelection :: AstDoc -> JVal -> String -> String -> WantedWorker -> MethodSpec -> Either String Plan
 classifySelection doc raw docHash srcHash want method =
+  case classifySelectionVerdict doc raw docHash srcHash want method of
+    Right plan -> Right plan
+    Left OutsideNativeIR -> Left "collection selection outside the native IR"
+    Left AmbiguousLanes -> Left "collection selection ambiguous across lanes"
+    Left LaneLowerRefused -> Left "collection selection lowering refused"
+
+-- | Verdict-preserving selection: the same 'classifyWorkerDoc' call as
+-- 'classifySelection', but the lane verdict itself is returned so the
+-- caller keeps a genuine scope decline ('OutsideNativeIR') apart from
+-- an ambiguous admission ('AmbiguousLanes') or a contradictory
+-- admission ('LaneLowerRefused'). String diagnostics alone cannot
+-- carry that distinction without re-parsing, which would let an
+-- integrity failure fall through into a scope fallback.
+classifySelectionVerdict :: AstDoc -> JVal -> String -> String -> WantedWorker -> MethodSpec -> Either LaneVerdict Plan
+classifySelectionVerdict doc raw docHash srcHash want method =
   case classifyWorkerDoc want method docHash srcHash doc raw of
     UniqueAdmitted admitted -> Right admitted
-    OutsideNativeIR -> Left "collection selection outside the native IR"
-    AmbiguousLanes -> Left "collection selection ambiguous across lanes"
-    LaneLowerRefused -> Left "collection selection lowering refused"
+    verdict -> Left verdict
 
 -- | Split a continuation plan at its unique resume label: the entry
 -- region before it, the resume region starting with it.

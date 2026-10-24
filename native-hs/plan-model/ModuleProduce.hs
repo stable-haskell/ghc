@@ -129,7 +129,7 @@ produceModule doc docHash srcHash plans = do
       globalOwner = binaryOwner (astUnit doc) (astModule doc)
       plannedPairs = [(ident, item) | (ident, _, (item, _)) <- tops, isPlannedItem item]
   ctors <- assembleConstructors doc
-  entry <- programEntry tops
+  entry <- programEntry doc tops
   sib <- sibTable tops
   val <- valTable tops
   extDecl <- extTable doc
@@ -747,24 +747,42 @@ assembleLiterals
 assembleLiterals tops =
   pure (nub [LiteralEntry name "label" name | (_, _, (TopStatic _ args, _)) <- tops, AstLitArg (LabelLiteral name _) <- args])
 
--- | The compiler-recorded whole-program entry: the single binding in
--- the @:Main@ module named @main@. Libraries omit it; ambiguity
--- refuses in 'Either', never by crashing.
-programEntry :: [(LM.Identity, [String], (TopItem, Bool))] -> Either String (Maybe ProgramEntry)
-programEntry tops = case entries of
-  [] -> Right Nothing
-  -- The recorded entry wrapper lives in the @:Main@ module; its
-  -- declaring module is @Main@. No caller hardcodes which binding the
-  -- wrapper applies: entry discovery names the wrapper only.
-  [ident] -> Right (Just (ProgramEntry ident (dropWhile (== ':') (LM.identModule ident))))
-  _ -> Left "ambiguous program entry: more than one :Main.main binding"
+-- | The compiler-recorded whole-program entry: the exact GHC-exported
+-- ROOT_MAIN root binder identity (entity @binding@, unit @main@,
+-- module @:Main@, name @main@, namespace @v@, unnumbered -- the fixed
+-- module GHC records even under @-main-is@), admitted FUNCTION/THUNK.
+-- This is never a guess at @Main.main@: the identity test is exact,
+-- and the owning document module rides separately (even when it is
+-- not @Main@). The method label resolves by exact identity match
+-- downstream ('collectionGeometry' pins the recorded worker to
+-- exactly one placed method). Libraries omit the root; a recorded
+-- root that is neither a function nor a CAF, or more than one
+-- runnable root, refuses in 'Either', never by crashing.
+programEntry :: AstDoc -> [(LM.Identity, [String], (TopItem, Bool))] -> Either String (Maybe ProgramEntry)
+programEntry doc tops = case (shaped, runnable) of
+  ([], _) -> Right Nothing
+  (_, [ident]) -> Right (Just (ProgramEntry ident (astModule doc)))
+  (first : _, []) -> Left ("program entry root is neither a function nor a CAF: "
+    ++ LM.prettyIdentity first ++ " in " ++ astModule doc)
+  _ -> Left "ambiguous program entry: more than one runnable :Main.main binding"
   where
-    entries =
-      [ ident
-      | (ident, _, _) <- tops
-      , LM.identModule ident == ":Main"
-      , LM.identName ident == "main"
-      ]
+    shaped = [ident | (ident, _, _) <- tops, isRootMain ident]
+    runnable = [ident | (ident, _, (item, _)) <- tops, isRootMain ident, isPlannedItem item]
+
+-- | The exact GHC-exported ROOT_MAIN root binder identity, mirroring
+-- the Java entry authority (@Main.recordEntry@: entity @binding@,
+-- unit @main@, module @:Main@, name @main@, namespace @v@,
+-- unnumbered, admitted FUNCTION/THUNK). The parent is not gated,
+-- exactly as on the Java side; executability is gated separately by
+-- 'isPlannedItem' at the 'programEntry' call site.
+isRootMain :: LM.Identity -> Bool
+isRootMain ident =
+  LM.identEntity ident == "binding"
+  && LM.identUnit ident == "main"
+  && LM.identModule ident == ":Main"
+  && LM.identName ident == "main"
+  && LM.identNs ident == "v"
+  && LM.identOrd ident == Nothing
 
 -- | One classified top-level item: a string item with its hex bytes,
 -- a static constructor right-hand side with its raw constructor

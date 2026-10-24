@@ -121,7 +121,7 @@ import ModuleCollection
   , CollectionGeometry (..)
   , abIdentity
   , binaryOwner
-  , classifySelection
+  , classifySelectionVerdict
   , collectEntryMethods
   , collectionGeometry
   , isFrameOp
@@ -149,7 +149,7 @@ import ModuleScaffold
 import ModuleTailLower (helloCallableIdentities, lowerHelloTailCalls)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanModel (MethodRef (..), PJson (..), Plan, TargetBinding (..), pCode, renderJson)
-import PlanRoute (classifyFrameWorker)
+import PlanRoute (LaneVerdict (..), classifyFrameWorker)
 import System.Exit (ExitCode (..))
 import System.IO
   ( IOMode (..)
@@ -334,13 +334,16 @@ produceEnvelopeNative docHash srcHash raw doc = do
 
 -- | The generic collection join: the admitted bindings select one
 -- canonical per-method query each (worker from the recorded
--- identity, module-global label in code document order, owner by the
--- binary-owner law, word banks proved from the declared formals
--- below); the collection seam classifies every selection
--- ('classifySelection'); selections the route lanes refuse are
--- probed on the real v1.11 frame path ('PlanRoute.classifyFrameWorker'
--- with the selection-derived resolver) so an admitted frame pair is
--- refused with its own seam named instead of a generic decline;
+-- identity, module-global label in code document order, owner from
+-- the owning document's global owner, word banks proved from the
+-- declared formals below); the collection seam classifies every
+-- selection verdict-preservingly ('classifySelectionVerdict'): a
+-- genuine scope decline ('OutsideNativeIR') is probed on the real
+-- v1.11 frame path ('PlanRoute.classifyFrameWorker' with the
+-- selection-derived resolver), while an ambiguous admission
+-- ('AmbiguousLanes') or a refusing admission ('LaneLowerRefused')
+-- is an integrity failure that refuses at once and never falls
+-- through into the frame path;
 -- the request contract is built by reusing the existing
 -- 'ModuleProduce' construction over the classified per-binding
 -- plans (no second pipeline); every placed entry is document-driven
@@ -355,8 +358,8 @@ produceEnvelopeNative docHash srcHash raw doc = do
 collectionEnvelope :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal Envelope
 collectionEnvelope docHash srcHash raw doc = do
   classified <- unsupported (classifyItems doc)
-  selections <- mapM (unsupported . uncurry nativeSelection) (zip [0 :: Integer ..] [binding | binding@(DocCode _ _ _ _ _) <- classified])
-  planned <- mapM (unsupported . attemptOne selections) selections
+  selections <- mapM (unsupported . uncurry (nativeSelection doc)) (zip [0 :: Integer ..] [binding | binding@(DocCode _ _ _ _ _) <- classified])
+  planned <- mapM (attemptOne selections) selections
   req <- requestFromProduce docHash srcHash doc planned
   placed <- invalid (collectEntryMethods doc req)
   geo <- unsupported (collectionGeometry req)
@@ -364,31 +367,63 @@ collectionEnvelope docHash srcHash raw doc = do
   casm <- assemblyFromJoin doc geo req methods
   buildCollectionEnvelope doc req casm
   where
-    attemptOne all (ident, label, want, method) =
-      case classifySelection doc raw docHash srcHash want method of
+    attemptOne placed (ident, label, want, method) =
+      case classifySelectionVerdict doc raw docHash srcHash want method of
         Right plan -> Right (ident, label, plan)
-        Left why -> attemptFrame all (ident, label, want, method) why
-    attemptFrame all (ident, label, want, method) why =
-      case classifyFrameWorker want method docHash srcHash (resolveFrameCallee doc all) doc of
-        Right _ -> Left ("envelope v1.11 frame continuation is outside the producer scope: "
+        Left OutsideNativeIR -> attemptFrame placed (ident, label, want, method)
+        Left AmbiguousLanes ->
+          Left (InvalidDocument ("envelope selection is ambiguous across lanes: " ++ LM.prettyIdentity ident))
+        Left LaneLowerRefused ->
+          Left (InvalidDocument ("envelope selection lowering refused: " ++ LM.prettyIdentity ident))
+    -- Frame fallback for a genuine scope decline only: the real v1.11
+    -- path runs with the selection-derived resolver, so an admitted
+    -- projection is proved against the bound document, never guessed.
+    -- A successful projection still declines, by name: the request
+    -- backend keys emitter plans per (binding, local block label)
+    -- and 'lookupPlan' demands each plan name its DISTINCT
+    -- module-global label, while the frozen v1.11 pair shares ONE
+    -- method ref across its entry and resume halves
+    -- ('validateNonTailCallPlan' pins both to the same bound ref) --
+    -- and the admitted frame body is a top-level case, so its skeleton
+    -- carries a resume block the single entry plan cannot cover. No
+    -- truthful distinctly-named resume block plan exists, and the
+    -- envelope invents none. The lowering seam itself already carries
+    -- pairs ('continueOrRefuse'/'matchContinuation'/'lowerContinue'
+    -- split the combined entry plan and emit entry plus resume methods
+    -- with the frozen RETURN_POINT shape); only the request-backend
+    -- keying blocks the pair. Minimal contract delta (Root decision):
+    -- admit a first-class pair in the backend block plans for v1.11
+    -- continuation bindings -- the combined entry-plus-resume plan
+    -- under the entry block plus the proven 'NonTailCallPlan' for
+    -- linkage -- and exempt that binding's resume skeleton blocks
+    -- from the per-block distinct-label lookup (their contract reuses
+    -- the combined entry plan). Until that lands, the boundary
+    -- declines loudly instead of silently completing.
+    attemptFrame placed (ident, label, want, method) =
+      case classifyFrameWorker want method docHash srcHash (resolveFrameCallee doc placed) doc of
+        Right _ -> Left (UnsupportedShape ("envelope v1.11 frame continuation needs a request pair contract the backend does not carry: "
           ++ LM.prettyIdentity ident
-          ++ " (the request backend carries one plan per block)")
-        Left _ -> Left (why ++ ": " ++ LM.prettyIdentity ident)
+          ++ " (one plan per block with distinct module-global labels, but the frozen pair shares one method ref)"))
+        Left why -> Left (UnsupportedShape ("envelope v1.11 frame continuation is outside the producer scope: "
+          ++ LM.prettyIdentity ident ++ ": " ++ why))
 
 -- | Derive one canonical selection from a code binding in document
 -- order: the worker replays the recorded identity; the label is the
 -- code document-order index (the convention the request backend
--- counts module-global labels over); the owner follows the
--- binary-owner law; the method name is the module-global label; the
--- banks are the fixed word pair proved from the declared formals
--- below. The placement geometry itself stays with the request
--- backend ('collectionPlacements' derives it from the validated
--- request); this seam only derives the classification query.
--- Closures outside the function/CAF record (reentrant nullary
--- closures, updatable closures with formals) are well-formed but
--- outside the route scope.
-nativeSelection :: Integer -> DocBinding -> Either String (LM.Identity, Integer, WantedWorker, MethodSpec)
-nativeSelection label binding = case binding of
+-- counts module-global labels over); the owner is the OWNING
+-- document's global owner -- the exact owner the request backend's
+-- lookup gate requires ('binaryOwner' over the document's unit and
+-- module, never over the binder's module, so a root recorded under
+-- a synthetic module still joins its owning document); the method
+-- name is the module-global label; the banks are the fixed word pair
+-- proved from the declared formals below. The placement geometry
+-- itself stays with the request backend ('collectionPlacements'
+-- derives it from the validated request); this seam only derives the
+-- classification query. Closures outside the function/CAF record
+-- (reentrant nullary closures, updatable closures with formals) are
+-- well-formed but outside the route scope.
+nativeSelection :: AstDoc -> Integer -> DocBinding -> Either String (LM.Identity, Integer, WantedWorker, MethodSpec)
+nativeSelection doc label binding = case binding of
   DocCode ident update formals _ _ -> do
     case (update, formals) of
       ("updatable", []) -> Right ()
@@ -399,7 +434,7 @@ nativeSelection label binding = case binding of
     let unit = LM.identUnit ident
         modul = LM.identModule ident
         want = WantedWorker unit modul (LM.identName ident) (LM.identNs ident)
-        method = MethodSpec (binaryOwner unit modul) ("b" ++ show label) bankX bankY
+        method = MethodSpec (binaryOwner (astUnit doc) (astModule doc)) ("b" ++ show label) bankX bankY
     Right (ident, label, want, method)
   _ -> Left "envelope native route selection expects code bindings only"
 
@@ -848,7 +883,11 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
   let facts = asmFacts asm
       staticRows =
         [LM.StaticEntry ident (staticKindOf classified ident) | ident <- asmStatics asm]
-  entryModule <- case dropWhile (== ':') (LM.identModule entryId) of
+  -- The declaring module is the owning document's module, never a
+  -- guess stripped off the entry identity (R26114: OwningDoc.module()
+  -- is separate, main-is-other included). Byte-identical on the Hello
+  -- join, which admits only unit main / module Main documents.
+  entryModule <- case astModule doc of
     [] -> Left (UnsupportedShape "envelope entry declaring module is empty")
     modul -> Right modul
   Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash methods
