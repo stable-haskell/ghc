@@ -88,6 +88,8 @@ module ModuleCollection
   , checkImportWrapper
   , ContinueSpec (..)
   , matchContinuation
+  , matchPairContinuation
+  , relocatePairPlans
   , classifyAndMatchContinuation
   , classifySelection
   , classifySelectionVerdict
@@ -105,7 +107,7 @@ module ModuleCollection
 
 import Control.Monad (foldM, unless)
 import Data.Char (isHexDigit)
-import Data.List (dropWhile, elemIndex, nub, sort)
+import Data.List (elemIndex, nub, sort)
 import qualified LinkMetadata as LM
 import FinishedMethod (InfoKind (..), MethodInfo (..))
 import Jstg.Ast
@@ -127,6 +129,13 @@ import Jstg.Ast
   , identOrdinal
   , identParent
   , identUnit
+  )
+import IntNonTailCallFrame
+  ( InfoDescriptor (..)
+  , NonTailCallPlan (..)
+  , entryInfoDescriptor
+  , resumeInfoDescriptor
+  , validateNonTailCallPlan
   )
 import Jstg.Json (JVal, parseJson)
 import ModuleBody (decodeIdentity, encodeIdentity)
@@ -170,10 +179,10 @@ import ModuleRequest
 import PlanAdmission (MethodSpec, WantedWorker)
 import PlanModel
   ( Admission (..)
-  , MethodRef (mName, mOwner)
+  , MethodRef (..)
   , Op (..)
   , PJson (..)
-  , Plan
+  , Plan (..)
   , SlotDecl (..)
   , SlotType (..)
   , TargetBinding (..)
@@ -1005,6 +1014,78 @@ isSetupOp :: Op -> Bool
 isSetupOp OLAStore = True
 isSetupOp op = contPureOp op
 
+-- | Whether one placed body is a pure callee candidate: no tail or
+-- frame vocabulary and exactly one info record.
+isPurePlacedBody :: Plan -> [MethodInfo] -> Bool
+isPurePlacedBody calleePlan calleeInfos =
+  not (any isTailOp (pCode calleePlan))
+  && not (any isFrameOp (pCode calleePlan))
+  && length calleeInfos == 1
+
+-- | Pin one recorded callee target to exactly one placed method: the
+-- target names a placed identity, and its recorded method ref is the
+-- placed (owner, @b\<label\>@) pair, so the join never invents a
+-- target.
+resolvePlacedCallee :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> String -> TargetBinding -> Either String (LM.Identity, Integer)
+resolvePlacedCallee geo placed c tb = do
+  unless (targetIdent tb `elem` map (\(i, _, _, _) -> i) placed)
+    (Left (c ++ ": continuation callee is not a placed method: " ++ LM.prettyIdentity (targetIdent tb)))
+  case lookup (targetIdent tb) [(i, l) | (i, l, _, _) <- placed] of
+    Just calleeLabel -> do
+      unless (mOwner (tbMethod tb) == cgOwner geo)
+        (Left (c ++ ": recorded method owner disagrees with the collection owner"))
+      unless (mName (tbMethod tb) == "b" ++ show calleeLabel)
+        (Left (c ++ ": recorded method ref is not pinned to the placed (owner, b<label>) pair"))
+      pure (targetIdent tb, calleeLabel)
+    Nothing -> Left (c ++ ": continuation callee is not a placed method")
+
+-- | The generic continuation entry: one combined plan per placed
+-- binding, with the resume label allocated above every placed label,
+-- exactly as before. Behaviour is unchanged; the pair bridge uses
+-- 'matchPairContinuation' with the authoritative resume label
+-- instead.
+matchContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
+matchContinuation doc geo placed entry@(_, label, _, _) =
+  matchCoreContinuation doc geo placed (resumeIndexFor geo label) entry
+
+-- | The pair continuation entry: the admitted entry and resume halves
+-- compose transiently into the combined body the guard proves, with
+-- the authoritative resume label — never an extra derived index —
+-- carried into the spec. The halves themselves stay untouched; the
+-- combined plan never escapes this seam.
+matchPairContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Integer, Plan, Plan) -> [MethodInfo] -> Either String ContinueSpec
+matchPairContinuation doc geo placed (ident, entryLabel, resumeIdx, entryHalf, resumeHalf) infos = do
+  let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
+  combined <- combinePairHalves ctx entryHalf resumeHalf entryLabel
+  matchCoreContinuation doc geo placed resumeIdx (ident, entryLabel, combined, infos)
+
+-- | Transient combined plan for one admitted pair: the entry code
+-- plus the resume code under the entry half's method with the union
+-- of the frozen half slots. The halves must agree on worker, hashes,
+-- reserved slots and admission; the combined plan is never stored,
+-- requested or validated as a plan — only guarded and emitted
+-- through.
+combinePairHalves :: String -> Plan -> Plan -> Integer -> Either String Plan
+combinePairHalves ctx entryHalf resumeHalf entryLabel = do
+  unless (pWorker entryHalf == pWorker resumeHalf)
+    (Left (ctx ++ ": pair halves disagree on worker"))
+  unless (pDocHash entryHalf == pDocHash resumeHalf && pSrcHash entryHalf == pSrcHash resumeHalf)
+    (Left (ctx ++ ": pair halves disagree on hashes"))
+  unless (pReserved entryHalf == pReserved resumeHalf)
+    (Left (ctx ++ ": pair halves disagree on reserved slots"))
+  unless (pAdmission entryHalf == pAdmission resumeHalf)
+    (Left (ctx ++ ": pair halves disagree on admission"))
+  unless (mName (pMethod entryHalf) == "b" ++ show entryLabel)
+    (Left (ctx ++ ": pair entry half is not the allocated entry label"))
+  unless (pSlots entryHalf == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong])
+    (Left (ctx ++ ": pair entry half slots differ from the frozen physical locals"))
+  unless (pSlots resumeHalf == [SlotDecl 2 2 TyLong, SlotDecl 6 2 TyLong])
+    (Left (ctx ++ ": pair resume half slots differ from the frozen physical locals"))
+  Right (entryHalf
+    { pCode = pCode entryHalf ++ pCode resumeHalf
+    , pSlots = [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong, SlotDecl 6 2 TyLong]
+    })
+
 -- | The full continuation guard: boundary, gate, info, carrier
 -- counts, callee agreement, pinned entry/resume shapes, linear
 -- dataflow, document case and string slots, and the emission
@@ -1013,9 +1094,11 @@ isSetupOp op = contPureOp op
 -- admit this shape (the v1.11 check is the whole frozen template),
 -- so this profile carries the same strength explicitly: slot
 -- layout, stack and initialization discipline, label and terminal
--- shape, callee and string resolution, and budget.
-matchContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
-matchContinuation doc geo placed (ident, label, plan, infos) = do
+-- shape, callee and string resolution, and budget. The resume index
+-- arrives explicitly: the generic entry passes the allocated index,
+-- the pair entry its authoritative resume label.
+matchCoreContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> Integer -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
+matchCoreContinuation doc geo placed resumeIdx (ident, label, plan, infos) = do
   let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
   checkTailIdentity (cgOwner geo) ident label plan
   unless (aGate (pAdmission plan) == planGateV111)
@@ -1048,7 +1131,7 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
   unless (toInteger reserveW == toInteger pushWs && toInteger reserveR == 1)
     (Left (ctx ++ ": reserve request is the saved words plus the return info"))
   (calleeIdent, calleeLabel) <- case callees of
-    [tb] -> resolveCallee ctx tb
+    [tb] -> resolvePlacedCallee geo placed ctx tb
     _ -> Left (ctx ++ ": continuation carries exactly one callee")
   resumeName <- case resumeNames of
     [name] -> Right name
@@ -1072,7 +1155,7 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
   -- from the bound document and runs this guard on the classified
   -- body; the pinned exact-closure builds widen their '-i' closures
   -- to the lane set for that import.
-  calleePlan <- case [candidate | (i, _, candidate, candidateInfos) <- placed, calleeIdent == i, isPurePlan candidate candidateInfos] of
+  calleePlan <- case [candidate | (i, _, candidate, candidateInfos) <- placed, calleeIdent == i, isPurePlacedBody candidate candidateInfos] of
     [found] -> Right found
     _ -> Left (ctx ++ ": continuation callee is not exactly one placed pure method: " ++ LM.prettyIdentity calleeIdent)
   case validatePlan calleePlan of
@@ -1089,26 +1172,11 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
     { csEntryLabel = label
     , csCalleeLabel = calleeLabel
     , csResumeName = resumeName
-    , csResumeIndex = resumeIndexFor geo label
+    , csResumeIndex = resumeIdx
     , csSavedW = pushWs
     , csStrings = strings
     }
   where
-    isPurePlan calleePlan calleeInfos =
-      not (any isTailOp (pCode calleePlan))
-      && not (any isFrameOp (pCode calleePlan))
-      && length calleeInfos == 1
-    resolveCallee c tb = do
-      unless (targetIdent tb `elem` map (\(i, _, _, _) -> i) placed)
-        (Left (c ++ ": continuation callee is not a placed method: " ++ LM.prettyIdentity (targetIdent tb)))
-      case lookup (targetIdent tb) [(i, l) | (i, l, _, _) <- placed] of
-        Just calleeLabel -> do
-          unless (mOwner (tbMethod tb) == cgOwner geo)
-            (Left (c ++ ": recorded method owner disagrees with the collection owner"))
-          unless (mName (tbMethod tb) == "b" ++ show calleeLabel)
-            (Left (c ++ ": recorded method ref is not pinned to the placed (owner, b<label>) pair"))
-          pure (targetIdent tb, calleeLabel)
-        Nothing -> Left (c ++ ": continuation callee is not a placed method")
     -- The entry/callee context below is threaded EXPLICITLY: a
     -- @where@ helper cannot see variables bound in the outer @do@
     -- block, so the callee identity, the saved-word count and the
@@ -1145,6 +1213,122 @@ matchContinuation doc geo placed (ident, label, plan, infos) = do
         (Left (c ++ ": resume does not end with an int status return"))
       pure (ContinueSpec label resumeName 0 pushWs calleeLabel entryPart resumePart [])
 
+-- | Checked relocation of one admitted frozen pair onto physical
+-- module-global labels: the entry half takes the authoritative entry
+-- label, the resume half the authoritative resume label. Worker,
+-- hashes, reserved slots, slots per half, code per half, admission,
+-- callee and descriptors are preserved exactly — only the method
+-- refs name the allocated physical labels, never a guessed or
+-- defaulted name. The retained pair is validated again here
+-- ('validateNonTailCallPlan' pins both halves, both frozen
+-- descriptors and the entry\/resume linkage), and the relocated
+-- halves must compose back into entry plus resume regions in order,
+-- so a missing resume (no region to split), a swapped pair (regions
+-- in the wrong order) or a mutated descriptor (anything but the
+-- frozen pair) refuses with this seam named. The frozen resume arity
+-- rides explicitly: the return Info factory must carry exactly one
+-- incoming word, never a defaulted zero. Labels come from the one
+-- authoritative placement — entry and resume must be distinct, the
+-- entry label must be placed, the resume label must collide with no
+-- placed label — and the callee must be exactly one selected method
+-- whose recorded ref is the placed (owner, @b\<label\>@) pair, like
+-- the guard pins it. No extra allocator runs here and the frozen
+-- pair is never mutated; only relocated copies leave this function.
+relocatePairPlans :: NonTailCallPlan -> [(LM.Identity, Integer)] -> String -> String -> String -> Integer -> Integer -> Either String (Plan, Plan)
+relocatePairPlans pair selections owner docHash srcHash entryGlobal resumeGlobal = do
+  let worker = fWorker pair
+      ctx = "pair relocation (" ++ wUnit worker ++ "." ++ wModule worker ++ "." ++ wName worker ++ ")"
+  case validateNonTailCallPlan pair of
+    Right () -> Right ()
+    Left why -> Left (ctx ++ ": admitted pair fails its own linkage: " ++ why)
+  unless (fDocHash pair == docHash && fSrcHash pair == srcHash)
+    (Left (ctx ++ ": admitted pair hashes differ from the carried document"))
+  unless (mOwner (fMethod pair) == owner)
+    (Left (ctx ++ ": admitted pair method owner differs from the owning document owner"))
+  unless (fEntryInfo pair == entryInfoDescriptor)
+    (Left (ctx ++ ": admitted entry descriptor differs from frozen FUNCTION arity2/W2/R0"))
+  unless (fResumeInfo pair == resumeInfoDescriptor)
+    (Left (ctx ++ ": admitted resume descriptor differs from frozen RETURN_POINT arity1/W1/R0/savedW1/R0"))
+  unless (idArity (fResumeInfo pair) == 1)
+    (Left (ctx ++ ": admitted resume descriptor arity is not exactly one"))
+  unless (pSlots (fEntry pair) == [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong])
+    (Left (ctx ++ ": admitted entry slots differ from the frozen physical locals"))
+  unless (pSlots (fResume pair) == [SlotDecl 2 2 TyLong, SlotDecl 6 2 TyLong])
+    (Left (ctx ++ ": admitted resume slots differ from the frozen physical locals"))
+  unless (pReserved (fEntry pair) == pReserved (fResume pair))
+    (Left (ctx ++ ": admitted pair halves disagree on reserved slots"))
+  unless (entryGlobal /= resumeGlobal)
+    (Left (ctx ++ ": allocated entry and resume labels collide"))
+  callerIdent <- case [i | (i, l) <- selections, l == entryGlobal] of
+    [found] -> Right found
+    _ -> Left (ctx ++ ": allocated entry label is not exactly one selected method")
+  unless (not (resumeGlobal `elem` map snd selections))
+    (Left (ctx ++ ": allocated resume label collides with a selected method label"))
+  calleeTb <- case [tb | OGetCalleeInfo tb <- pCode (fEntry pair)] of
+    [tb] -> Right tb
+    _ -> Left (ctx ++ ": admitted entry carries exactly one callee")
+  let calleeIdent = targetIdent calleeTb
+  calleeLabel <- case lookup calleeIdent selections of
+    Just found -> Right found
+    _ -> Left (ctx ++ ": admitted callee is not exactly one selected method: " ++ LM.prettyIdentity calleeIdent)
+  unless (mOwner (tbMethod calleeTb) == owner && mName (tbMethod calleeTb) == "b" ++ show calleeLabel)
+    (Left (ctx ++ ": admitted callee ref is not pinned to the selected (owner, b<label>) pair"))
+  unless (calleeIdent /= callerIdent)
+    (Left (ctx ++ ": admitted callee is the caller itself"))
+  unless (wUnit worker == LM.identUnit callerIdent && wModule worker == LM.identModule callerIdent && wName worker == LM.identName callerIdent && wNs worker == LM.identNs callerIdent)
+    (Left (ctx ++ ": admitted pair worker disagrees with the selected identity"))
+  resumeLead <- case pCode (fResume pair) of
+    (OLabel name _ : _) | not (null name) -> Right name
+    _ -> Left (ctx ++ ": admitted resume does not lead with a named label")
+  (entryPart, resumePart) <- splitRegions ctx resumeLead (pCode (fEntry pair) ++ pCode (fResume pair))
+  unless (entryPart == pCode (fEntry pair) && resumePart == pCode (fResume pair))
+    (Left (ctx ++ ": admitted halves do not compose into entry plus resume regions"))
+  let entryHalf = Plan worker (MethodRef owner ("b" ++ show entryGlobal))
+        (fDocHash pair) (fSrcHash pair) (pReserved (fEntry pair)) (pSlots (fEntry pair))
+        (pCode (fEntry pair)) (fAdmission pair)
+      resumeHalf = Plan worker (MethodRef owner ("b" ++ show resumeGlobal))
+        (fDocHash pair) (fSrcHash pair) (pReserved (fResume pair)) (pSlots (fResume pair))
+        (pCode (fResume pair)) (fAdmission pair)
+  pure (entryHalf, resumeHalf)
+
+-- | The routed frame-entry step for the pair bridge: the request
+-- carries the relocated ENTRY HALF (the combined pair shape never
+-- reaches the frozen gate, and the request has no resume half in
+-- scope), so the frozen validator proves the half itself while the
+-- half-local entry pins hold the entry side — one FUNCTION info,
+-- exactly one callee resolving to a placed pure sibling with its own
+-- validated body, exactly one resume reference, no self-call, and
+-- the caller case on its callee. Full pair linkage — split regions,
+-- dataflow, case, strings — runs once at the pair assembly over the
+-- retained halves, never here and never twice.
+checkRoutedContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> LM.Identity -> Plan -> [MethodInfo] -> Either String ()
+checkRoutedContinuation doc geo placed ident plan infos = do
+  let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
+  case infos of
+    [info] -> unless (miKind info == Function)
+      (Left (ctx ++ ": continuation entry carries exactly one FUNCTION info"))
+    _ -> Left (ctx ++ ": continuation entry carries exactly one FUNCTION info")
+  case validatePlan plan of
+    Right () -> Right ()
+    Left why -> Left (ctx ++ ": continuation entry half is not a validated body: " ++ why)
+  calleeTb <- case [tb | OGetCalleeInfo tb <- pCode plan] of
+    [tb] -> Right tb
+    _ -> Left (ctx ++ ": continuation carries exactly one callee")
+  (calleeIdent, _) <- resolvePlacedCallee geo placed ctx calleeTb
+  calleeBody <- case [candidate | (i, _, candidate, candidateInfos) <- placed, calleeIdent == i, isPurePlacedBody candidate candidateInfos] of
+    [found] -> Right found
+    _ -> Left (ctx ++ ": continuation callee is not exactly one placed pure method: " ++ LM.prettyIdentity calleeIdent)
+  case validatePlan calleeBody of
+    Right () -> Right ()
+    Left why -> Left (ctx ++ ": continuation callee body is not a validated pure body: " ++ why)
+  case [name | OResumeInfo name <- pCode plan] of
+    [resumeName] -> unless (not (null resumeName))
+      (Left (ctx ++ ": continuation resume name is empty"))
+    _ -> Left (ctx ++ ": continuation carries exactly one resume reference")
+  unless (calleeIdent /= ident)
+    (Left (ctx ++ ": continuation callee is the caller itself"))
+  matchDocCase doc ident calleeIdent
+
 -- | Actual production on this seam: classify one entry body from the
 -- bound document through 'PlanRoute.classifyWorkerDoc', then run the
 -- existing continuation production ('matchContinuation') on the
@@ -1179,6 +1363,7 @@ classifySelection doc raw docHash srcHash want method =
     Left OutsideNativeIR -> Left "collection selection outside the native IR"
     Left AmbiguousLanes -> Left "collection selection ambiguous across lanes"
     Left LaneLowerRefused -> Left "collection selection lowering refused"
+    Left (UniqueAdmitted _) -> Left "collection selection admits against its own verdict"
 
 -- | Verdict-preserving selection: the same 'classifyWorkerDoc' call as
 -- 'classifySelection', but the lane verdict itself is returned so the
@@ -1589,8 +1774,15 @@ validateRoutedRequest doc geo placed request = do
         (Left "request.program_entry.declaring_module is empty")
       unless (LM.identName (peWorker entry) == "main")
         (Left "request.program_entry.worker is not main")
-      unless (peDeclaringModule entry == dropWhile (== ':') (LM.identModule (peWorker entry)))
-        (Left "request.program_entry.declaring_module disagrees with the worker module")
+      -- The recorded declaring module is the owning request module,
+      -- recorded at produce time from the owning document ('astModule'
+      -- at 'programEntry', carried as 'mrModule' here) — never the
+      -- colon-stripped worker module. The worker identity itself stays
+      -- the exact compiler-exported root (name, membership and the
+      -- produce-time exactness gate); no binder-exported criterion is
+      -- added here.
+      unless (peDeclaringModule entry == mrModule request)
+        (Left "request.program_entry.declaring_module disagrees with the owning request module")
       routedRequireMember "request.program_entry.worker" bindingIds (peWorker entry)
   unless (null (mrBindings request) || not (null (mrInventory request)))
     (Left "request.inventory is empty while bindings are present")
@@ -1709,21 +1901,21 @@ routedUniqueKeys ctx keys =
 -- | The routed body step: ordinary bodies validate through the frozen
 -- plan gate (same function, same strength); import wrappers validate
 -- through the exact wrapper profile; frame continuations validate
--- through the continuation guard, which carries the same strength as
--- the frozen validator in generalized form (the frozen gate admits
--- only the exact template instance: exact entry and return_point
--- labels, exact slots, exact reserve request and ireturn counts).
--- The combined entry-plus-resume plan shape never reaches the frozen
--- gate, so the guard is the only path, never a weaker one.
+-- their relocated entry half through the frozen gate ('validatePlan'
+-- admits single bodies) plus the half-local entry pins
+-- ('checkRoutedContinuation'), which carry the same strength for the
+-- entry side. The combined pair shape never reaches the frozen gate
+-- (it carries three ireturns where the gate admits one or two, and
+-- the request carries halves by construction), and the full pair
+-- guard runs once at the pair assembly over the retained halves —
+-- never here, never twice, never a weaker path.
 checkRoutedBody :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [LM.Identity] -> [LM.Identity] -> LM.Identity -> Integer -> Plan -> Either String ()
 checkRoutedBody doc geo placed _providedIds importIds ident label plan =
   case classifyEntry sibPool importPool plan of
     OrdinaryEntry -> validatePlan plan
     ImportWrapperEntry -> checkImportWrapper sibPool importPool (cgOwner geo) ident label plan
     FrameContinuationEntry -> case [infos | (i, _, _, infos) <- placed, i == ident] of
-      [infos] -> case matchContinuation doc geo placed (ident, label, plan, infos) of
-        Left err -> Left err
-        Right _ -> Right ()
+      [infos] -> checkRoutedContinuation doc geo placed ident plan infos
       _ -> Left ("collection." ++ LM.prettyIdentity ident ++ ": continuation entry without exactly one placed method")
   where
     sibPool = [entryIdent | (entryIdent, _, _, _) <- placed]

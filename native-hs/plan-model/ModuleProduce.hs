@@ -40,6 +40,7 @@
 module ModuleProduce
   ( BlockPlans
   , ProducedModule (..)
+  , bindingPlacement
   , produceModule
   ) where
 
@@ -127,17 +128,12 @@ produceModule doc docHash srcHash plans = do
     (Left "admission inventory disagrees with the top-level inventory")
   let inventory = [ident | (ident, _, _) <- tops]
       globalOwner = binaryOwner (astUnit doc) (astModule doc)
-      plannedPairs = [(ident, item) | (ident, _, (item, _)) <- tops, isPlannedItem item]
   ctors <- assembleConstructors doc
   entry <- programEntry doc tops
-  sib <- sibTable tops
-  val <- valTable tops
-  extDecl <- extTable doc
-  skels <- mapM (skeletonOf sib val (extReps extDecl)) plannedPairs
+  (sib, skels, globals, extDecl) <- skeletonPlacement tops doc
   imports <- assembleImports extDecl skels
   (statics, staticDefs) <- assembleStatics tops imports ctors
   lits <- assembleLiterals tops
-  let globals = assignGlobalLabels skels
   assembled <- mapM (assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner (stringIdsOf tops)) tops
   let request = ModuleRequest
         { mrUnit = astUnit doc
@@ -199,6 +195,40 @@ assignGlobalLabels skels = go 0 skels
       let count = toInteger (length blocks)
           labels = [next .. next + count - 1]
       in (LM.identityKey ident, (next, labels)) : go (next + count) rest
+
+-- | Skeleton plus module-global labels for every planned binding:
+-- the one authoritative block placement 'produceModule' joins. The
+-- sibling, value and external tables derive from the same top-level
+-- inventory in the same order, so selection, relocation and the
+-- request share the placement instead of re-deriving labels.
+skeletonPlacement
+  :: [(LM.Identity, [String], (TopItem, Bool))]
+  -> AstDoc
+  -> Either String ([(String, ([String], Bool))], [(LM.Identity, [SkBlock])], [(String, (Integer, [Integer]))], [(LM.Identity, Integer, [String])])
+skeletonPlacement tops doc = do
+  sib <- sibTable tops
+  val <- valTable tops
+  extDecl <- extTable doc
+  let plannedPairs = [(ident, item) | (ident, _, (item, _)) <- tops, isPlannedItem item]
+  skels <- mapM (skeletonOf sib val (extReps extDecl)) plannedPairs
+  pure (sib, skels, assignGlobalLabels skels, extDecl)
+
+-- | Authoritative block placement for one planned binding: the
+-- document-order entry global, the per-block module-global labels in
+-- block order, and the skeleton roles in block order. The pair bridge
+-- selects, relocates and requests against this placement before
+-- projection, so the one allocator owns every label it uses.
+bindingPlacement :: AstDoc -> LM.Identity -> Either String (Integer, [Integer], [BodyRole])
+bindingPlacement doc ident = do
+  tops <- topBindings doc
+  (_, skels, globals, _) <- skeletonPlacement tops doc
+  blocks <- case lookup ident skels of
+    Just found -> Right found
+    Nothing -> Left ("block placement without a planned binding: " ++ LM.identityKey ident)
+  (entryGlobal, blockGlobals) <- case lookup (LM.identityKey ident) globals of
+    Just found -> Right found
+    Nothing -> Left ("internal: planned binding without a module-global placement: " ++ LM.identityKey ident)
+  pure (entryGlobal, blockGlobals, map skRole blocks)
 
 -- | Declared VALUE representations per top-level identity key: a
 -- lifted closure is a lifted value even when it returns @Int#@, and an

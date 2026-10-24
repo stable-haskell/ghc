@@ -90,12 +90,19 @@ module ModuleEnvelope
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, catch, evaluate, mask, onException, try)
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.Char (ord)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, nub)
 import qualified LinkMetadata as LM
-import FinishedMethod (FinishedMethod (..), MethodInfo, encodeFinishedMethodValue)
+import ModuleBody (BodyRole (..))
+import FinishedMethod
+  ( FinishedMethod (..)
+  , InfoKind (..)
+  , MethodInfo (..)
+  , encodeFinishedMethodValue
+  , validateFinishedMethod
+  )
 import Jstg.Ast
   ( AstArg (..)
   , AstBinder (..)
@@ -119,16 +126,25 @@ import ModuleCollection
   ( AdmittedBinding
   , BankGeometry (..)
   , CollectionGeometry (..)
+  , CollectionMethod
+  , ContinueSpec (..)
   , abIdentity
   , binaryOwner
+  , cgMethods
   , classifySelectionVerdict
+  , cmBinding
+  , cmGeometry
+  , cmKind
+  , cmLabel
   , collectEntryMethods
   , collectionGeometry
   , isFrameOp
+  , matchPairContinuation
   , nativeBankGeometry
   , nativeUniqueAdmitted
+  , relocatePairPlans
   )
-import ModuleProduce (ProducedModule (..), produceModule)
+import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
 import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..))
 import ModuleScaffold
   ( CollectionAssembly (..)
@@ -143,12 +159,13 @@ import ModuleScaffold
   , expectedBindings
   , expectedImports
   , expectedStatics
+  , lowerContinue
   , sfDataOrder
   , voidIdentity
   )
 import ModuleTailLower (helloCallableIdentities, lowerHelloTailCalls)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
-import PlanModel (MethodRef (..), PJson (..), Plan, TargetBinding (..), pCode, renderJson)
+import PlanModel (MethodRef (..), PJson (..), Plan, TargetBinding (..), pCode, pDocHash, pMethod, pSrcHash, planDescriptor, renderJson)
 import PlanRoute (LaneVerdict (..), classifyFrameWorker)
 import System.Exit (ExitCode (..))
 import System.IO
@@ -334,9 +351,10 @@ produceEnvelopeNative docHash srcHash raw doc = do
 
 -- | The generic collection join: the admitted bindings select one
 -- canonical per-method query each (worker from the recorded
--- identity, module-global label in code document order, owner from
--- the owning document's global owner, word banks proved from the
--- declared formals below); the collection seam classifies every
+-- identity, authoritative module-global entry label from the request
+-- backend placement, owner from the owning document's global owner,
+-- word banks proved from the declared formals below); the collection
+-- seam classifies every
 -- selection verdict-preservingly ('classifySelectionVerdict'): a
 -- genuine scope decline ('OutsideNativeIR') is probed on the real
 -- v1.11 frame path ('PlanRoute.classifyFrameWorker' with the
@@ -344,13 +362,17 @@ produceEnvelopeNative docHash srcHash raw doc = do
 -- ('AmbiguousLanes') or a refusing admission ('LaneLowerRefused')
 -- is an integrity failure that refuses at once and never falls
 -- through into the frame path;
--- the request contract is built by reusing the existing
--- 'ModuleProduce' construction over the classified per-binding
--- plans (no second pipeline); every placed entry is document-driven
--- ('collectEntryMethods' re-pins worker, identity and label
--- agreement); entry and resume methods lower through the existing
--- scaffold paths ('continueOrRefuse' for frame continuations, the
--- pure adapter otherwise); and the existing 'assembleCollection'
+-- while a frame binding admitted by the projector takes the pair
+-- bridge (authoritative placement, checked relocation, pair
+-- assembly); the request contract is built by reusing the existing
+-- 'ModuleProduce' construction over the supplied per-binding block
+-- plans (entry plus relocated resume halves, no second pipeline);
+-- every placed entry is document-driven ('collectEntryMethods'
+-- re-pins worker, identity and label agreement); entry and resume
+-- methods lower through the pair bridge (pair guard plus the existing
+-- emission) or the existing scaffold paths ('continueOrRefuse' for
+-- frame continuations, the pure adapter otherwise); and the existing
+-- 'assembleCollection'
 -- joins the terminal, followed by the checked mechanical envelope
 -- consumer. No Java lowering is ever consulted: scope declines name
 -- their kind and integrity failures name their contradiction, so
@@ -358,59 +380,87 @@ produceEnvelopeNative docHash srcHash raw doc = do
 collectionEnvelope :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal Envelope
 collectionEnvelope docHash srcHash raw doc = do
   classified <- unsupported (classifyItems doc)
-  selections <- mapM (unsupported . uncurry (nativeSelection doc)) (zip [0 :: Integer ..] [binding | binding@(DocCode _ _ _ _ _) <- classified])
-  planned <- mapM (attemptOne selections) selections
-  req <- requestFromProduce docHash srcHash doc planned
+  let codeBindings = [binding | binding@(DocCode _ _ _ _ _) <- classified]
+  placements <- mapM (unsupported . placementFor) codeBindings
+  selections <- mapM (unsupported . uncurry (nativeSelection doc)) [(entryGlobal, binding) | ((_, entryGlobal, _, _), binding) <- zip placements codeBindings]
+  planned <- mapM (attemptOne selections placements) selections
+  blockPlans <- unsupported (pairBlockPlans placements planned)
+  req <- requestFromProduce docHash srcHash doc blockPlans
   placed <- invalid (collectEntryMethods doc req)
   geo <- unsupported (collectionGeometry req)
-  methods <- concat <$> mapM (unsupported . lowerPlaced doc geo placed) placed
-  casm <- assemblyFromJoin doc geo req methods
+  let pairs = [(ident, e, r, entryHalf, resumeHalf) | (ident, e, entryHalf, Just (r, resumeHalf)) <- planned]
+  methods <- concat <$> mapM (lowerOne geo placed pairs) placed
+  casm <- if null pairs
+    then assemblyFromJoin doc geo req methods
+    else case assemblePairCollection doc req pairs methods of
+      Left why -> Left (assemblyRefusal why)
+      Right joined -> Right joined
   buildCollectionEnvelope doc req casm
   where
-    attemptOne placed (ident, label, want, method) =
+    attemptOne selections placements (ident, label, want, method) =
       case classifySelectionVerdict doc raw docHash srcHash want method of
-        Right plan -> Right (ident, label, plan)
-        Left OutsideNativeIR -> attemptFrame placed (ident, label, want, method)
+        Right plan -> Right (ident, label, plan, Nothing)
+        Left OutsideNativeIR -> attemptPair selections placements (ident, label, want, method)
         Left AmbiguousLanes ->
           Left (InvalidDocument ("envelope selection is ambiguous across lanes: " ++ LM.prettyIdentity ident))
         Left LaneLowerRefused ->
           Left (InvalidDocument ("envelope selection lowering refused: " ++ LM.prettyIdentity ident))
-    -- Frame fallback for a genuine scope decline only: the real v1.11
+        Left (UniqueAdmitted _) ->
+          Left (InvalidDocument ("envelope selection admits against its own verdict: " ++ LM.prettyIdentity ident))
+    -- Pair bridge for a genuine scope decline only: the real v1.11
     -- path runs with the selection-derived resolver, so an admitted
     -- projection is proved against the bound document, never guessed.
-    -- A successful projection still declines, by name: the request
-    -- backend keys emitter plans per (binding, local block label)
-    -- and 'lookupPlan' demands each plan name its DISTINCT
-    -- module-global label, while the frozen v1.11 pair shares ONE
-    -- method ref across its entry and resume halves
-    -- ('validateNonTailCallPlan' pins both to the same bound ref) --
-    -- and the admitted frame body is a top-level case, so its skeleton
-    -- carries a resume block the single entry plan cannot cover. No
-    -- truthful distinctly-named resume block plan exists, and the
-    -- envelope invents none. The lowering seam itself already carries
-    -- pairs ('continueOrRefuse'/'matchContinuation'/'lowerContinue'
-    -- split the combined entry plan and emit entry plus resume methods
-    -- with the frozen RETURN_POINT shape); only the request-backend
-    -- keying blocks the pair. Minimal contract delta (Root decision):
-    -- admit a first-class pair in the backend block plans for v1.11
-    -- continuation bindings -- the combined entry-plus-resume plan
-    -- under the entry block plus the proven 'NonTailCallPlan' for
-    -- linkage -- and exempt that binding's resume skeleton blocks
-    -- from the per-block distinct-label lookup (their contract reuses
-    -- the combined entry plan). Until that lands, the boundary
-    -- declines loudly instead of silently completing.
-    attemptFrame placed (ident, label, want, method) =
-      case classifyFrameWorker want method docHash srcHash (resolveFrameCallee doc placed) doc of
-        Right _ -> Left (UnsupportedShape ("envelope v1.11 frame continuation needs a request pair contract the backend does not carry: "
-          ++ LM.prettyIdentity ident
-          ++ " (one plan per block with distinct module-global labels, but the frozen pair shares one method ref)"))
-        Left why -> Left (UnsupportedShape ("envelope v1.11 frame continuation is outside the producer scope: "
+    -- The frozen projector returns its ORIGINAL symbolic pair (entry
+    -- plus resume bodies sharing worker, method, hashes and admission)
+    -- with both frozen descriptors; the bridge validates and retains
+    -- that pair, then derives physical entry-plus-resume plans through
+    -- an explicit checked relocation onto the ONE authoritative block
+    -- placement ('bindingPlacement' from the request backend: the
+    -- entry global plus its resume global): owner, hashes, worker,
+    -- slots, code, admission, callee and descriptors are preserved
+    -- exactly, and only the method refs name the allocated physical
+    -- labels. The relocated halves ride the request as the entry block
+    -- plan plus the resume block plan — each naming its distinct
+    -- module-global label, so the existing lookup gate stays exact
+    -- with no exemption and no weakened shape — while the transient
+    -- combined plan (entry code plus resume code) proves the pair
+    -- guard and emission at the pair assembly beside the unchanged
+    -- generic0 path. The frozen resume descriptor stays RETURN_POINT
+    -- arity1/incoming1W0R/saved1W0R excluding the return Info, and its
+    -- factory operands carry 1 explicitly. One allocator owns the
+    -- entry/resume labels and Info slots: no extra resume index is
+    -- derived anywhere on this path, the frozen pair is never
+    -- mutated, and generic arity0 controls stay separate.
+    attemptPair selections placements (ident, label, want, method) = do
+      (_, entryGlobal, blockGlobals, roles) <- case [p | p@(i, _, _, _) <- placements, i == ident] of
+        [found] -> Right found
+        _ -> Left (InvalidDocument ("envelope pair placement without exactly one authoritative placement: " ++ LM.prettyIdentity ident))
+      unless (entryGlobal == label)
+        (Left (InvalidDocument ("envelope pair selection disagrees with the authoritative placement: " ++ LM.prettyIdentity ident)))
+      (bridgeEntry, bridgeResume) <- case (blockGlobals, roles) of
+        ([e, r], [EntryBlock, ResumeBlock]) -> Right (e, r)
+        _ -> Left (UnsupportedShape ("envelope pair bridge needs exactly one entry plus one resume block: " ++ LM.prettyIdentity ident))
+      pair <- case classifyFrameWorker want method docHash srcHash (resolveFrameCallee doc selections) doc of
+        Right admitted -> Right admitted
+        Left why -> Left (UnsupportedShape ("envelope pair bridge is outside the producer scope: "
           ++ LM.prettyIdentity ident ++ ": " ++ why))
+      (entryHalf, resumeHalf) <- case relocatePairPlans pair [(i, l) | (i, l, _, _) <- selections] (binaryOwner (astUnit doc) (astModule doc)) docHash srcHash bridgeEntry bridgeResume of
+        Right halves -> Right halves
+        Left why -> Left (InvalidDocument ("envelope pair bridge contradicts its admitted pair: " ++ why))
+      Right (ident, bridgeEntry, entryHalf, Just (bridgeResume, resumeHalf))
+    placementFor binding = do
+      let ident = docIdent binding
+      (entryGlobal, blockGlobals, roles) <- bindingPlacement doc ident
+      Right (ident, entryGlobal, blockGlobals, roles)
+    lowerOne geo placed pairs entry@(ident, _, _, _) = case [b | b@(i, _, _, _, _) <- pairs, i == ident] of
+      [(_, _, r, entryHalf, resumeHalf)] -> pairLower doc geo placed r entryHalf resumeHalf entry
+      _ -> unsupported (lowerPlaced doc geo placed entry)
 
--- | Derive one canonical selection from a code binding in document
--- order: the worker replays the recorded identity; the label is the
--- code document-order index (the convention the request backend
--- counts module-global labels over); the owner is the OWNING
+-- | Derive one canonical selection from a code binding: the worker
+-- replays the recorded identity; the label is the authoritative
+-- module-global entry label from the request backend placement
+-- ('bindingPlacement'), shared with relocation and the request so
+-- the one allocator owns every label it uses; the owner is the OWNING
 -- document's global owner -- the exact owner the request backend's
 -- lookup gate requires ('binaryOwner' over the document's unit and
 -- module, never over the binder's module, so a root recorded under
@@ -440,18 +490,43 @@ nativeSelection doc label binding = case binding of
 
 -- | Build the validated module request by reusing the existing
 -- 'ModuleProduce' construction (no second pipeline): the classified
--- per-binding plans ride as the backend block plans under their
--- local entry labels, so every request value is produced, never
--- invented. A backend scope gap (per-block plans the lane has no
--- truthful source for, shapes outside the v2 model) declines with
--- its kind named; anything else contradicts the bound document
--- itself.
-requestFromProduce :: String -> String -> AstDoc -> [(LM.Identity, Integer, Plan)] -> Either EnvelopeRefusal ModuleRequest
-requestFromProduce docHash srcHash doc planned = do
-  let blockPlans = [((ident, "b0"), plan) | (ident, _, plan) <- planned]
+-- per-binding plans ride as the supplied backend block plans — the
+-- entry plan under the entry block for every binding plus, for pair
+-- bindings, the relocated resume half under the resume block — so
+-- every request value is produced, never invented. A backend scope
+-- gap (per-block plans the lane has no truthful source for, shapes
+-- outside the v2 model) declines with its kind named; anything else
+-- contradicts the bound document itself.
+requestFromProduce :: String -> String -> AstDoc -> BlockPlans -> Either EnvelopeRefusal ModuleRequest
+requestFromProduce docHash srcHash doc blockPlans =
   case produceModule doc docHash srcHash blockPlans of
     Left why -> Left (requestRefusal why)
     Right prod -> Right (pmRequest prod)
+
+-- | Backend block plans for one envelope join: the entry plan under
+-- the entry block for every binding, plus the relocated resume half
+-- under the resume block for pair bindings (each half naming its
+-- distinct module-global label, so the lookup gate stays exact with
+-- no exemption). Non-pair bindings are single-block here: a
+-- multi-block pure sibling is well-formed but outside the pair bridge
+-- scope, so it refuses with its placement named instead of failing
+-- the backend lookup downstream.
+pairBlockPlans :: [(LM.Identity, Integer, [Integer], [BodyRole])] -> [(LM.Identity, Integer, Plan, Maybe (Integer, Plan))] -> Either String BlockPlans
+pairBlockPlans placements planned = concat <$> mapM one planned
+  where
+    one (ident, entryGlobal, entryPlan, mPair) = do
+      (_, _, blockGlobals, _) <- case [p | p@(i, _, _, _) <- placements, i == ident] of
+        [found] -> Right found
+        _ -> Left ("envelope block plans without exactly one authoritative placement: " ++ LM.identityKey ident)
+      case mPair of
+        Just (resumeGlobal, resumePlan) -> do
+          unless (blockGlobals == [entryGlobal, resumeGlobal])
+            (Left ("envelope block plans disagree with the authoritative placement: " ++ LM.identityKey ident))
+          Right [((ident, "b0"), entryPlan), ((ident, "b1"), resumePlan)]
+        Nothing -> do
+          unless (blockGlobals == [entryGlobal])
+            (Left ("envelope pair bridge needs single-block siblings: " ++ LM.identityKey ident))
+          Right [((ident, "b0"), entryPlan)]
 
 -- | Refusal taxonomy for the request backend, mirroring the
 -- admission gate: the backend's own scope phrasing declines, every
@@ -497,6 +572,292 @@ lowerPlaced :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [Me
 lowerPlaced doc geo placed entry@(ident, label, plan, infos)
   | any isFrameOp (pCode plan) = continueOrRefuse doc geo placed entry
   | otherwise = (: []) <$> adaptPureBody ident label infos plan
+
+-- | Lower one pair binding through the transient combined plan: the
+-- placed entry half plus the threaded resume half compose (in order)
+-- into the combined body the pair guard proves; entry and resume
+-- lower to distinct dispatchable methods under the authoritative
+-- entry and resume labels through the existing emission. Guard and
+-- emission failures name the v1.11 seam as scope declines, exactly
+-- like the generic lowering. Placed-half forgery is the pair
+-- assembly's contradiction to catch, never lowered here.
+pairLower :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> Integer -> Plan -> Plan -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either EnvelopeRefusal [FinishedMethod]
+pairLower doc geo placed resumeGlobal entryHalf resumeHalf entry@(ident, entryLabel, _, infos) =
+  case matchPairContinuation doc geo placed (ident, entryLabel, resumeGlobal, entryHalf, resumeHalf) infos of
+    Left why -> Left (UnsupportedShape why)
+    Right spec -> case lowerContinue geo entry spec of
+      Left why -> Left (UnsupportedShape why)
+      Right methods -> Right methods
+
+-- | Join one pair module beside the unchanged generic0 path: the same
+-- gates as 'assembleCollection' — geometry, hashes, placed entries,
+-- per-entry plans, method count/names/bindings, owner, duplicates,
+-- tables, entry, CAF join, per-group agreement, finished validation,
+-- byte equality — but the per-pair labels, groups and agreement are
+-- the authoritative ones (entry plus resume global), never an extra
+-- derived index. Shared checks keep their exact messages so the two
+-- joins stay reviewably identical; pair-only checks name the pair
+-- context.
+assemblePairCollection :: AstDoc -> ModuleRequest -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> [FinishedMethod] -> Either String CollectionAssembly
+assemblePairCollection doc req pairs methods = do
+  geo <- collectionGeometry req
+  let docHash = mrDocHash req
+      srcHash = mrSrcHash req
+  unless (all ((== docHash) . fmDocHash) methods)
+    (Left "scaffold method doc_sha256 disagrees with the bound document hash")
+  unless (all ((== srcHash) . fmSrcHash) methods)
+    (Left "scaffold method source_sha256 disagrees with the bound source hash")
+  placed <- collectEntryMethods doc req
+  mapM_ (checkPairPlacedPlan docHash srcHash (binaryOwner (mrUnit req) (mrModule req))) placed
+  adapted <- mapM (adaptPairPlaced doc geo placed pairs) placed
+  let freshMethods = concat adapted
+      expectNames = concatMap (pairExpectedMethods pairs) (cgMethods geo)
+      expectBindings = concatMap (pairExpectedBindings pairs) (cgMethods geo)
+  unless (length methods == length expectNames)
+    (Left "collection expects one entry method per placed binding plus one resume method per pair")
+  unless (map fmName methods == expectNames)
+    (Left "collection methods are not the placed entry labels in module-global order")
+  mapM_ (checkPairMethodOwner (cgOwner geo)) methods
+  unless (map fmBinding methods == expectBindings)
+    (Left "collection bindings disagree with the placed methods")
+  pairCheckDuplicateDecls methods
+  pairCheckCollectionTables geo
+  pairCheckCollectionEntry geo
+  (cafBinding, cafStatics, cafInfo) <- pairJoinCollectionCaf geo methods
+  grouped <- pairGroupMethods pairs (cgMethods geo) methods
+  mapM_ (checkPairPlacedMethod doc geo placed pairs) grouped
+  let provided = map cmBinding (cgMethods geo)
+      labelMap = [(cmBinding cm, l) | cm <- cgMethods geo, l <- pairMethodLabels pairs cm]
+  mapM_ (validateFinishedMethod provided labelMap methods) methods
+  unless (freshMethods == methods)
+    (Left "collection methods are not the adaptation of the bound entry plans")
+  pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods cafBinding cafStatics cafInfo)
+
+-- | Authoritative per-binding method labels: the entry global, plus
+-- the resume global for pair bindings.
+pairMethodLabels :: [(LM.Identity, Integer, Integer, Plan, Plan)] -> CollectionMethod -> [Integer]
+pairMethodLabels pairs cm = cmLabel cm : [r | (i, _, r, _, _) <- pairs, i == cmBinding cm]
+
+-- | Expected method names in module-global order for one placement.
+pairExpectedMethods :: [(LM.Identity, Integer, Integer, Plan, Plan)] -> CollectionMethod -> [String]
+pairExpectedMethods pairs cm = ["b" ++ show l | l <- pairMethodLabels pairs cm]
+
+-- | Expected method bindings for one placement.
+pairExpectedBindings :: [(LM.Identity, Integer, Integer, Plan, Plan)] -> CollectionMethod -> [LM.Identity]
+pairExpectedBindings pairs cm = replicate (length (pairMethodLabels pairs cm)) (cmBinding cm)
+
+-- | Split the joined methods by placement: one entry method per
+-- placed binding plus one resume method per pair.
+pairGroupMethods :: [(LM.Identity, Integer, Integer, Plan, Plan)] -> [CollectionMethod] -> [FinishedMethod] -> Either String [(CollectionMethod, [FinishedMethod])]
+pairGroupMethods _ [] [] = Right []
+pairGroupMethods pairs (cm : cms) ms = do
+  let want = length (pairMethodLabels pairs cm)
+      (mine, rest) = splitAt want ms
+  unless (length mine == want)
+    (Left ("collection methods do not split into one entry method per placed binding plus one resume method per pair: " ++ LM.prettyIdentity (cmBinding cm)))
+  more <- pairGroupMethods pairs cms rest
+  Right ((cm, mine) : more)
+pairGroupMethods _ _ _ =
+  Left "collection methods do not split into one entry method per placed binding plus one resume method per pair"
+
+-- | Every bound entry plan agrees with the request it rides: its own
+-- method ref names the collection owner, and its hashes bind the
+-- bound document.
+checkPairPlacedPlan :: String -> String -> String -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ()
+checkPairPlacedPlan docHash srcHash owner (_, _, plan, _) = do
+  unless (mOwner (pMethod plan) == owner)
+    (Left ("collection entry plan owner disagrees with the module owner: " ++ mOwner (pMethod plan)))
+  unless (pDocHash plan == docHash && pSrcHash plan == srcHash)
+    (Left "collection entry plan hashes differ from the request")
+
+-- | Every joined method lives under the collection owner.
+checkPairMethodOwner :: String -> FinishedMethod -> Either String ()
+checkPairMethodOwner owner m =
+  unless (fmOwner m == owner)
+    (Left ("foreign method owner: " ++ fmOwner m))
+
+-- | Re-adapt every placed entry: pair bindings through the pair
+-- guard and the existing emission, every other entry through the
+-- pure adapter (tail transfers refuse there with their own v1.5 seam
+-- named, exactly like the generic lowering).
+adaptPairPlaced :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
+adaptPairPlaced doc geo placed pairs entry@(ident, label, plan, infos) =
+  case [b | b@(i, _, _, _, _) <- pairs, i == ident] of
+    [(_, _, r, entryHalf, resumeHalf)] -> case matchPairContinuation doc geo placed (ident, label, r, entryHalf, resumeHalf) infos of
+      Left why -> Left why
+      Right spec -> lowerContinue geo entry spec
+    _ | any isFrameOp (pCode plan) -> continueOrRefuse doc geo placed entry
+    _ -> (: []) <$> adaptPureBody ident label infos plan
+
+-- | No two joined methods declare the same (owner, index) info.
+pairCheckDuplicateDecls :: [FinishedMethod] -> Either String ()
+pairCheckDuplicateDecls methods = do
+  let decls = [(fmOwner m, miIndex info) | m <- methods, info <- fmInfos m]
+  unless (nub decls == decls)
+    (Left "scaffold carries a duplicate (owner,index) info declaration")
+
+-- | Table placement for the pair join: every table carries distinct
+-- full identities, and the erased @void#@ value is admitted in
+-- neither the imports nor the statics table.
+pairCheckCollectionTables :: CollectionGeometry -> Either String ()
+pairCheckCollectionTables geo = do
+  mapM_ distinctTable [("imports", cgImports geo), ("statics", cgStatics geo), ("data bindings", cgData geo)]
+  unless (voidIdentity `notElem` cgImports geo)
+    (Left "collection imports table carries the erased void#")
+  unless (voidIdentity `notElem` cgStatics geo)
+    (Left "collection statics table carries the erased void#")
+  where
+    distinctTable (what, ids) =
+      unless (nub ids == ids)
+        (Left ("collection " ++ what ++ " table is not distinct full identities"))
+
+-- | Entry placement: the recorded entry label resolves to exactly one
+-- placed method label.
+pairCheckCollectionEntry :: CollectionGeometry -> Either String ()
+pairCheckCollectionEntry geo =
+  unless (cgEntryLabel geo `elem` map cmLabel (cgMethods geo))
+    (Left "collection entry label is not a placed method label")
+
+-- | The single CAF join: exactly one method binding lives in the
+-- statics table, and it declares a THUNK info. The statics slot is
+-- the identity position and the info slot is the method's recorded
+-- global index.
+pairJoinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String (LM.Identity, Int, Int)
+pairJoinCollectionCaf geo methods = do
+  let owners = [m | m <- methods, fmBinding m `elem` cgStatics geo]
+  case owners of
+    [caf] -> do
+      info <- case fmInfos caf of
+        [single] -> Right single
+        _ -> Left "collection CAF method does not declare exactly one info"
+      unless (miKind info == Thunk)
+        (Left "collection CAF method does not declare a THUNK info (declared-THUNK requirement)")
+      slot <- case [n | (n, ident) <- zip [0 :: Int ..] (cgStatics geo), ident == fmBinding caf] of
+        [found] -> Right found
+        _ -> Left "collection CAF binding is not exactly one statics position"
+      pure (fmBinding caf, slot, miIndex info)
+    _ -> Left "collection CAF join is not exactly one static-bound method"
+
+-- | One placed method agrees with its geometry: single dispatched
+-- entries carry exactly one info with placement geometry, while pair
+-- bindings carry the entry method plus the DISTINCT resume method
+-- under the authoritative resume label.
+checkPairPlacedMethod :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> (CollectionMethod, [FinishedMethod]) -> Either String ()
+checkPairPlacedMethod doc geo placed pairs (cm, ms) = do
+  entry <- case [e | e@(i, _, _, _) <- placed, i == cmBinding cm] of
+    [e] -> Right e
+    _ -> Left ("collection placement without exactly one placed entry: " ++ LM.prettyIdentity (cmBinding cm))
+  case ms of
+    [m] -> checkPairSingleMethod cm (cmBinding cm `elem` cgStatics geo) m
+    [entryM, resumeM] -> checkPairAgreement doc geo placed pairs cm (cmBinding cm `elem` cgStatics geo) entry entryM resumeM
+    _ -> Left ("collection placement without one entry method or one entry/resume pair: " ++ LM.prettyIdentity (cmBinding cm))
+
+-- | Per-method pair agreement for a single dispatched entry method:
+-- exactly one info with placement geometry; a lone resume info
+-- refuses here (it dispatches as its own method, joined through the
+-- pair below).
+checkPairSingleMethod :: CollectionMethod -> Bool -> FinishedMethod -> Either String ()
+checkPairSingleMethod cm isCaf m = do
+  let ctx = "collection." ++ fmName m
+      methodGeo = cmGeometry cm
+  unless (fmDescriptor m == planDescriptor)
+    (Left ("method descriptor disagrees at " ++ ctx))
+  case fmInfos m of
+    [single] -> do
+      when (miKind single == ReturnPoint)
+        (Left ("info kind is a frame resume at " ++ ctx ++ ": resume methods dispatch through their continuation pair"))
+      checkPairSingleInfo cm isCaf methodGeo ctx single
+    _ -> Left ("method does not declare exactly one entry info at " ++ ctx)
+
+-- | One placed entry info agrees with its geometry: the index is the
+-- module-global label, kind, formal arity and incoming counts replay
+-- the placement, and saved counts and capture replay the seam pins.
+-- A THUNK off the static cell, or a non-THUNK on it, refuses at the
+-- cell join.
+checkPairSingleInfo :: CollectionMethod -> Bool -> BankGeometry -> String -> MethodInfo -> Either String ()
+checkPairSingleInfo cm isCaf methodGeo ctx info = do
+  unless (miIndex info == fromInteger (cmLabel cm))
+    (Left ("info index disagrees at " ++ ctx))
+  unless (miKind info == cmKind cm)
+    (Left ("info kind disagrees at " ++ ctx))
+  unless (miFormalArity info == bgFormalArity methodGeo)
+    (Left ("info arity disagrees at " ++ ctx))
+  unless (miIncomingW info == bgIncomingW methodGeo && miIncomingR info == bgIncomingR methodGeo)
+    (Left ("info incoming counts disagree at " ++ ctx))
+  unless (miSavedW info == bgSavedW methodGeo && miSavedR info == bgSavedR methodGeo)
+    (Left ("info saved counts disagree at " ++ ctx ++ ": explicit stacks join on the v1.11 frame seam"))
+  unless (miCaptureFullWidth info == bgCaptureFullWidth methodGeo)
+    (Left ("info capture disagrees at " ++ ctx))
+  unless ((miKind info == Thunk) == isCaf)
+    (Left ("thunk placement disagrees with the static cell join at " ++ ctx))
+
+-- | Pair agreement for one continuation: the entry method declares
+-- the placed FUNCTION info under the authoritative entry label, and
+-- the resume method — a DISTINCT dispatchable method under the
+-- authoritative resume label — declares the RETURN_POINT resume info
+-- whose geometry (one incoming result word, saved counts from the
+-- entry's own pushes, zero arity, the entry's capture width) the
+-- shared guard pins. The re-run guard proves the ACTUAL
+-- native-resolved pair again at the join, and the placed entry plan
+-- must be the admitted half itself, so a forged request cannot
+-- smuggle a different body into the assembly.
+checkPairAgreement :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> CollectionMethod -> Bool -> (LM.Identity, Integer, Plan, [MethodInfo]) -> FinishedMethod -> FinishedMethod -> Either String ()
+checkPairAgreement doc geo placed pairs cm isCaf (ident, _, plan, infos) entryM resumeM = do
+  let ctx = "collection." ++ fmName entryM ++ "+" ++ fmName resumeM
+      methodGeo = cmGeometry cm
+  (entryGlobal, resumeGlobal, entryHalf, resumeHalf) <- case [(e, r, eh, rh) | (i, e, r, eh, rh) <- pairs, i == cmBinding cm] of
+    [(e, r, eh, rh)] -> Right (e, r, eh, rh)
+    _ -> Left ("collection pair placement without exactly one authoritative pair: " ++ LM.prettyIdentity (cmBinding cm))
+  unless (entryGlobal == cmLabel cm)
+    (Left ("pair entry label disagrees with the authoritative placement at " ++ ctx))
+  unless (plan == entryHalf)
+    (Left ("placed entry plan differs from the admitted pair half at " ++ ctx))
+  spec <- case matchPairContinuation doc geo placed (ident, entryGlobal, resumeGlobal, entryHalf, resumeHalf) infos of
+    Right s -> Right s
+    Left err -> Left ("collection resume pair without a matched continuation at " ++ ctx ++ ": " ++ err)
+  unless (csResumeIndex spec == resumeGlobal)
+    (Left ("resume index disagrees with the allocated continuation label at " ++ ctx))
+  unless (fmDescriptor entryM == planDescriptor)
+    (Left ("entry method descriptor disagrees at " ++ ctx))
+  unless (fmBinding entryM == cmBinding cm)
+    (Left ("entry method binding disagrees at " ++ ctx))
+  entryInfo <- case fmInfos entryM of
+    [single] -> Right single
+    _ -> Left ("entry method does not declare exactly one info at " ++ ctx)
+  when (miKind entryInfo == ReturnPoint)
+    (Left ("entry info kind is a frame resume at " ++ ctx))
+  checkPairSingleInfo cm isCaf methodGeo ctx entryInfo
+  unless (fmDescriptor resumeM == planDescriptor)
+    (Left ("resume method descriptor disagrees at " ++ ctx))
+  unless (fmBinding resumeM == cmBinding cm)
+    (Left ("resume method binding disagrees at " ++ ctx))
+  unless (fmName resumeM == "b" ++ show resumeGlobal)
+    (Left ("resume method is not the allocated module-global label at " ++ ctx))
+  case fmInfos resumeM of
+    [resumeInfo] -> checkPairResumeInfo spec entryInfo resumeInfo ctx
+    _ -> Left ("resume method does not declare exactly one info at " ++ ctx)
+
+-- | Resume agreement for one continuation pair: the second info is
+-- the authoritative RETURN_POINT resume with the resume geometry
+-- (one incoming result word carrying the factory 1 explicitly, saved
+-- counts from the entry's own pushes, zero arity, the entry's
+-- capture width).
+checkPairResumeInfo :: ContinueSpec -> MethodInfo -> MethodInfo -> String -> Either String ()
+checkPairResumeInfo spec entryInfo info ctx = do
+  unless (miKind info == ReturnPoint)
+    (Left ("resume info kind is not a frame resume at " ++ ctx))
+  unless (miIndex info == fromInteger (csResumeIndex spec))
+    (Left ("resume info index disagrees at " ++ ctx))
+  unless (miName info == csResumeName spec)
+    (Left ("resume info name disagrees at " ++ ctx))
+  unless (miFormalArity info == 0)
+    (Left ("resume info arity disagrees at " ++ ctx))
+  unless (miIncomingW info == 1 && miIncomingR info == 0)
+    (Left ("resume info incoming counts disagree at " ++ ctx))
+  unless (miSavedW info == csSavedW spec && miSavedR info == 0)
+    (Left ("resume info saved counts disagree at " ++ ctx))
+  unless (miCaptureFullWidth info == miCaptureFullWidth entryInfo)
+    (Left ("resume info capture disagrees at " ++ ctx))
 
 -- | Join through the existing 'assembleCollection': the bound
 -- document, the validated request it was derived from, and the
