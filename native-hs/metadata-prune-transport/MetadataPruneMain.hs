@@ -20,6 +20,13 @@ import MetadataPruneMemDiag
   , docTransientBytes, memDiagEnvVar
   , parseMemDiagFlag, renderBoundaryLine, renderCumulativeGcLine, renderMemDiagLine
   , sampleCumulative, sumDocAccounts, writeMemDiagLine )
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import MetadataPruneMemDiagPhaseAlloc
+  ( PhaseAllocTracker
+  , newPhaseAllocTracker
+  , seedPhaseAllocTracker
+  , stepPhaseAlloc
+  )
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import MetadataPruneTransport
@@ -92,16 +99,27 @@ execute timing exportPath outputPath = do
 runTimedPlan :: TimingLog -> BS.ByteString -> IO (Either String BS.ByteString)
 runTimedPlan timing bytes = do
   let inputSize = toInteger (BS.length bytes)
+  -- Default-off memory diagnostics: same primitives, extra stderr lines
+  -- only. The gate, the allocation-delta tracker and its single baseline
+  -- RTS sample are all captured BEFORE the forced outer_parse, so the
+  -- first stepped boundary reports the interval spanning that parse.
+  -- Disabled runs stay silent and never sample the RTS. The timed path
+  -- characterizes the shared pipeline for both CLI modes; the pure
+  -- normal route stays line-silent.
+  memdiagOn <- parseMemDiagFlag <$> lookupEnv memDiagEnvVar
+  let phaseAllocBaseline = newPhaseAllocTracker memdiagOn
+  phaseAllocRef <- newIORef phaseAllocBaseline
+  if memdiagOn
+    then do
+      baseline <- sampleCumulative
+      writeIORef phaseAllocRef (seedPhaseAllocTracker phaseAllocBaseline baseline)
+    else pure ()
   outer <- timedPhase (Just timing) "outer_parse" inputSize classifyOuter
     (forceStage forceTransportOuter (pure (decodeTransportOuter bytes)))
   case outer of
     Left why -> pure (Left why)
     Right outerValue -> do
-      -- Default-off memory diagnostics: same primitives, extra stderr
-      -- lines only. The timed path characterizes the shared pipeline for
-      -- both CLI modes; the pure normal route stays line-silent.
-      memdiagOn <- parseMemDiagFlag <$> lookupEnv memDiagEnvVar
-      indexed <- runTimedInner timing inputSize outerValue memdiagOn
+      indexed <- runTimedInner timing inputSize outerValue memdiagOn phaseAllocRef
       case indexed of
         Left why -> pure (Left why)
         Right (entry, paths, skeletons, copies, sizes, entrySize) -> do
@@ -141,9 +159,14 @@ runTimedPlan timing bytes = do
 -- the render pass re-parses the owned copies, exactly as in the normal
 -- route.
 runTimedInner
-  :: TimingLog -> Integer -> TransportOuter -> Bool
+  :: TimingLog -> Integer -> TransportOuter -> Bool -> IORef PhaseAllocTracker
   -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
-runTimedInner timing archiveBytes outer memdiagOn = do
+runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
+  -- First stepped boundary: outer_parse completed in the caller, so this
+  -- one sample closes the interval spanning that parse against the
+  -- pre-parse baseline. The reported gap is the interval between the two
+  -- samples, never an attribution of that allocation to outer_parse alone.
+  emitCumulativeAlloc "outer_parse" "outer_parse" (-1)
   entrySized <- timedDocumentStage timing archiveBytes "entry" "decode_size"
     0 0 snd (pure (transportEntrySized outer))
   case entrySized of
@@ -189,7 +212,10 @@ runTimedInner timing archiveBytes outer memdiagOn = do
             writeMemDiagLine
               (renderBoundaryLine
                 (BoundaryObservation "index_retained" archiveBytes copiesBytes copiesBytes skelBytes))
-            emitCumulative "index_retained"
+            -- Final indexing boundary: the existing boundary token labels
+            -- the interval endpoint (no timed phase of that name exists);
+            -- the gap spans the interval since the previous sample.
+            emitCumulativeAlloc "index_retained" "index_retained" (-1)
           else pure ()
         pure (Right (entry, reverse paths, reverse skeletons, reverse copies, reverse sizes, entrySize))
       rawLink : rest -> do
@@ -199,9 +225,13 @@ runTimedInner timing archiveBytes outer memdiagOn = do
           then do
             writeMemDiagLine
               (renderBoundaryLine (BoundaryObservation ("pre_decode:" ++ label) archiveBytes 0 0 0))
-            -- Cumulative sample BEFORE the failing decode: if decode_size
-            -- dies here, this is the last RTS observation on stderr.
-            emitCumulative ("pre_decode:" ++ label)
+            -- Single RTS sample BEFORE the failing decode: if decode_size
+            -- dies here, this is the last RTS observation on stderr. The
+            -- same sample steps the allocation-delta tracker against the
+            -- upcoming decode_size boundary; the reported gap is the
+            -- interval since the previous sample, never attribution to
+            -- the named phase.
+            emitCumulativeAlloc ("pre_decode:" ++ label) ("inner_doc_" ++ label ++ "_decode_size") ordinal
           else pure ()
         sized <- timedDocumentStage timing archiveBytes label "decode_size"
           linkCompleted linkCompleted (\(_, _, size) -> size)
@@ -226,7 +256,7 @@ runTimedInner timing archiveBytes outer memdiagOn = do
                   Right link -> do
                     let skeleton = slimCompactForIndex link
                     _ <- evaluate (forceCompactDeep skeleton `seq` forceStringDeep path)
-                    accounts' <- accountDiag label path linkSize skeleton accounts
+                    accounts' <- accountDiag label ordinal linkSize skeleton accounts
                     processLinks entrySize entry rest (ordinal + 1)
                       (linkCompleted + 1) (path : paths) (skeleton : skeletons)
                       ((path, owned) : copies) (linkSize : sizes) accounts'
@@ -234,25 +264,43 @@ runTimedInner timing archiveBytes outer memdiagOn = do
     -- from the retained skeleton, so the rollup needs no estimates.
     accountDiag _ _ _ _ prior
       | not memdiagOn = pure prior
-    accountDiag label _ linkSize skeleton prior = do
+    accountDiag label linkIndex linkSize skeleton prior = do
       let skelSize = either (const 0) id (compactCanonicalSize skeleton)
           account = accountLinkDoc linkSize linkSize skelSize linkSize
       writeMemDiagLine (renderMemDiagLine ("link:" ++ label) linkSize (docTransientBytes account))
       writeMemDiagLine
         (renderBoundaryLine
           (BoundaryObservation ("link:" ++ label) linkSize linkSize linkSize skelSize))
-      emitCumulative ("link:" ++ label)
+      -- The roundtrip timed phase for this link just completed; this one
+      -- sample feeds both lines. The gap is the interval since the
+      -- previous sample, never attribution to the named phase.
+      emitCumulativeAlloc ("link:" ++ label) ("inner_doc_" ++ label ++ "_roundtrip") linkIndex
       pure (account : prior)
     -- One opt-in RTS sample next to the boundary lines: cumulative
     -- allocation and GC counts plus the most-recent-GC snapshot, or an
     -- explicit unavailable marker when RTS stats are disabled (no
-    -- @+RTS -T@). Never zero-filled, never a residency claim.
-    emitCumulative phase = do
-      sample <- sampleCumulative
-      case sample of
-        Just counters -> writeMemDiagLine (renderCumulativeGcLine counters)
-        Nothing -> writeMemDiagLine
-          ("metadata-prune-memdiag: cumulative unavailable phase=" ++ phase)
+    -- @+RTS -T@). Never zero-filled, never a residency claim. The same
+    -- sample steps the allocation-delta tracker, so each boundary costs
+    -- exactly one RTS sample and adds no extra RTS calls. Every
+    -- diagnostic write stays 'IOException'-isolated through
+    -- 'writeMemDiagLine', so a closed diagnostic stream can never fail
+    -- planning or change the exit status.
+    emitCumulativeAlloc :: String -> String -> Integer -> IO ()
+    emitCumulativeAlloc cumulativePhase allocPhase linkIndex =
+      if memdiagOn
+        then do
+          tracker <- readIORef phaseAllocRef
+          sample <- sampleCumulative
+          case sample of
+            Just counters -> writeMemDiagLine (renderCumulativeGcLine counters)
+            Nothing -> writeMemDiagLine
+              ("metadata-prune-memdiag: cumulative unavailable phase=" ++ cumulativePhase)
+          let (tracker', mLine) = stepPhaseAlloc tracker allocPhase linkIndex sample
+          writeIORef phaseAllocRef tracker'
+          case mLine of
+            Just line -> writeMemDiagLine line
+            Nothing -> pure ()
+        else pure ()
 
 timedDocumentStage
   :: TimingLog -> Integer -> String -> String -> Integer -> Integer -> (a -> Integer)

@@ -10,6 +10,36 @@ import Control.Exception (catch)
 import Control.Monad (unless)
 import Data.List (isInfixOf, isPrefixOf)
 import MetadataPruneMemDiag
+  ( BoundaryObservation (BoundaryObservation)
+  , CumulativeGcCounters (CumulativeGcCounters)
+  , accountLinkDoc
+  , decodedTotalCap
+  , docDecodedBytes
+  , docFullBytes
+  , docOwnedBytes
+  , docSkeletonBytes
+  , docTransientBytes
+  , ignoreMemDiagFailure
+  , memDiagEnvVar
+  , parseMemDiagFlag
+  , renderBoundaryLine
+  , renderCumulativeGcLine
+  , renderMemDiagLine
+  , sumDocAccounts
+  , writeMemDiagLine
+  )
+import MetadataPruneMemDiagPhaseAlloc
+  ( PhaseAllocRow (parCumulativeAllocatedBytes, parDeltaAllocatedBytes, parLastGcGen, parLastGcLiveBytes, parLinkIndex, parPhase)
+  , PhaseAllocTracker (PhaseAllocOff)
+  , firstPhaseAllocRow
+  , newPhaseAllocTracker
+  , phaseAllocDelta
+  , phaseAllocRow
+  , renderPhaseAllocRow
+  , renderPhaseAllocUnavailable
+  , seedPhaseAllocTracker
+  , stepPhaseAlloc
+  )
 import System.IO (IOMode (WriteMode), hClose, hFlush, hPutStrLn, openFile)
 
 main :: IO ()
@@ -23,6 +53,12 @@ main = do
   lineFormat
   boundaryFormat
   cumulativeFormat
+  phaseAllocDeltaArithmetic
+  phaseAllocRowLabels
+  phaseAllocUnavailableExplicit
+  phaseAllocTrackerDiscipline
+  phaseAllocSeedDiscipline
+  phaseAllocPhaseIdentityDiscriminates
   healthyStderrWriteSurvives
   closedHandleWriteCannotThrow
   putStrLn "MetadataPruneMemDiagCheck: focused checks passed"
@@ -106,6 +142,142 @@ cumulativeFormat = do
   assert "cumulative line is exact"
     (line == "metadata-prune-memdiag: cumulative allocated_bytes=123 gc_count=4 last_gc_live_bytes=56 last_gc_gen=1")
   assert "cumulative line is labeled cumulative" ("cumulative" `isInfixOf` line)
+
+-- | Pure delta arithmetic over constructed samples only: no RTS sampling is
+-- invoked here. Deltas are differences of cumulative allocated bytes,
+-- saturated at zero; cumulative and last-GC fields always come from the
+-- current sample.
+phaseAllocDeltaArithmetic :: IO ()
+phaseAllocDeltaArithmetic = do
+  let prior = CumulativeGcCounters 1000 2 50 0
+      current = CumulativeGcCounters 3500 3 60 0
+  assert "delta is current minus prior" (phaseAllocDelta prior current == 2500)
+  assert "equal samples give zero delta" (phaseAllocDelta prior prior == 0)
+  assert "reordered samples saturate at zero, never negative"
+    (phaseAllocDelta current prior == 0)
+  let row = phaseAllocRow "inner_doc_link0_decode_size" 0 prior current
+  assert "row delta matches pure delta"
+    (parDeltaAllocatedBytes row == 2500)
+  assert "row cumulative comes from the current sample"
+    (parCumulativeAllocatedBytes row == 3500)
+  assert "row last-GC snapshot comes from the current sample"
+    (parLastGcLiveBytes row == 60 && parLastGcGen row == 0)
+  let first = firstPhaseAllocRow "outer_parse" (-1) current
+  assert "first boundary delta is honestly zero"
+    (parDeltaAllocatedBytes first == 0)
+  assert "first boundary keeps the sampled cumulative"
+    (parCumulativeAllocatedBytes first == 3500)
+
+-- | Per-boundary row shape and label discipline: the exact existing timer
+-- name passes through verbatim, delta versus cumulative counters stay
+-- prefixed apart, and the line never claims residency, ownership, peaks,
+-- or causes.
+phaseAllocRowLabels :: IO ()
+phaseAllocRowLabels = do
+  let row = phaseAllocRow "inner_doc_link3_decode_size" 3
+        (CumulativeGcCounters 1000 2 50 0) (CumulativeGcCounters 3500 3 60 1)
+      line = renderPhaseAllocRow row
+  assert "phasealloc row is exact"
+    (line == "metadata-prune-memdiag: phasealloc phase=inner_doc_link3_decode_size link_index=3 delta_allocated_bytes=2500 cumulative_allocated_bytes=3500 last_gc_live_bytes=60 last_gc_gen=1")
+  assert "timer name passes through verbatim"
+    ("phase=inner_doc_link3_decode_size" `isInfixOf` line)
+  assert "delta counter is labeled delta"
+    ("delta_allocated_bytes=2500" `isInfixOf` line)
+  assert "cumulative counter is labeled cumulative"
+    ("cumulative_allocated_bytes=3500" `isInfixOf` line)
+  assert "last-GC counter is labeled last-GC, never residency"
+    ("last_gc_live_bytes=60" `isInfixOf` line)
+  assert "phasealloc row claims no residency" (not ("residen" `isInfixOf` line))
+  assert "phasealloc row claims no ownership" (not ("owned" `isInfixOf` line))
+  assert "phasealloc row claims no peak" (not ("peak" `isInfixOf` line))
+  assert "phasealloc row draws no causal verdict"
+    (not ("cause" `isInfixOf` line) && not ("verdict" `isInfixOf` line))
+  let nonLink = renderPhaseAllocRow (firstPhaseAllocRow "outer_parse" (-1)
+        (CumulativeGcCounters 700 1 40 0))
+  assert "non-link boundary keeps the -1 sentinel verbatim"
+    ("phase=outer_parse link_index=-1" `isInfixOf` nonLink)
+
+-- | Unavailable-explicit discipline: without RTS stats the row carries
+-- phase and link index only, never zero-filled counters.
+phaseAllocUnavailableExplicit :: IO ()
+phaseAllocUnavailableExplicit = do
+  let line = renderPhaseAllocUnavailable "inner_doc_link3_decode_size" 3
+  assert "unavailable row is exact"
+    (line == "metadata-prune-memdiag: phasealloc unavailable phase=inner_doc_link3_decode_size link_index=3")
+  assert "unavailable row says unavailable" ("unavailable" `isInfixOf` line)
+  assert "unavailable row never zero-fills counters"
+    (not ("allocated_bytes=0" `isInfixOf` line))
+
+-- | Guard-once tracker discipline, stepped with pure constructed samples:
+-- a disabled tracker stays silent however sampled, the first enabled step
+-- reports a zero delta, later steps report inter-boundary deltas, and a
+-- gap sample leaves the previous counters intact so the next delta spans it.
+phaseAllocTrackerDiscipline :: IO ()
+phaseAllocTrackerDiscipline = do
+  let sample0 = CumulativeGcCounters 1000 2 50 0
+      sample1 = CumulativeGcCounters 3500 3 60 1
+  let (offKept, offLine) =
+        stepPhaseAlloc (newPhaseAllocTracker False) "outer_parse" (-1) (Just sample1)
+  assert "disabled tracker stays silent on a sample"
+    (offKept == PhaseAllocOff && offLine == Nothing)
+  let (offKept2, offGap) =
+        stepPhaseAlloc (newPhaseAllocTracker False) "outer_parse" (-1) Nothing
+  assert "disabled tracker stays silent without a sample"
+    (offKept2 == PhaseAllocOff && offGap == Nothing)
+  let (active1, firstLine) =
+        stepPhaseAlloc (newPhaseAllocTracker True) "outer_parse" (-1) (Just sample0)
+  assert "first enabled step reports a zero delta"
+    (firstLine == Just "metadata-prune-memdiag: phasealloc phase=outer_parse link_index=-1 delta_allocated_bytes=0 cumulative_allocated_bytes=1000 last_gc_live_bytes=50 last_gc_gen=0")
+  let (active2, gapLine) =
+        stepPhaseAlloc active1 "inner_doc_link0_decode_size" 0 Nothing
+  assert "gap sample renders unavailable-explicit"
+    (gapLine == Just "metadata-prune-memdiag: phasealloc unavailable phase=inner_doc_link0_decode_size link_index=0")
+  let (_, deltaLine) =
+        stepPhaseAlloc active2 "inner_doc_link0_unpack_parse" 0 (Just sample1)
+  assert "delta after a gap still spans from the previous sample"
+    (deltaLine == Just "metadata-prune-memdiag: phasealloc phase=inner_doc_link0_unpack_parse link_index=0 delta_allocated_bytes=2500 cumulative_allocated_bytes=3500 last_gc_live_bytes=60 last_gc_gen=1")
+
+-- | Baseline-seed discipline, stepped with pure constructed samples: a
+-- disabled tracker stays silent however seeded, seeding an enabled
+-- tracker with the pre-parse sample makes the first stepped boundary
+-- report the interval since that baseline, and a missing baseline keeps
+-- the tracker unseeded so the first step still reports an honest zero
+-- delta. No RTS sampling is invoked here.
+phaseAllocSeedDiscipline :: IO ()
+phaseAllocSeedDiscipline = do
+  let baseline = CumulativeGcCounters 1000 2 50 0
+      current = CumulativeGcCounters 3500 3 60 1
+  assert "seeding a disabled tracker stays silent"
+    (seedPhaseAllocTracker (newPhaseAllocTracker False) (Just baseline) == PhaseAllocOff)
+  let seeded = seedPhaseAllocTracker (newPhaseAllocTracker True) (Just baseline)
+      (_, seededLine) =
+        stepPhaseAlloc seeded "outer_parse" (-1) (Just current)
+  assert "seeded first step reports the interval since the baseline"
+    (seededLine == Just "metadata-prune-memdiag: phasealloc phase=outer_parse link_index=-1 delta_allocated_bytes=2500 cumulative_allocated_bytes=3500 last_gc_live_bytes=60 last_gc_gen=1")
+  let unseeded = seedPhaseAllocTracker (newPhaseAllocTracker True) Nothing
+      (_, unseededLine) =
+        stepPhaseAlloc unseeded "outer_parse" (-1) (Just current)
+  assert "missing baseline keeps the honest zero first delta"
+    (unseededLine == Just "metadata-prune-memdiag: phasealloc phase=outer_parse link_index=-1 delta_allocated_bytes=0 cumulative_allocated_bytes=3500 last_gc_live_bytes=60 last_gc_gen=1")
+
+-- | Phase/link identity discrimination at identical allocation: two
+-- boundaries observing the same cumulative sample (honest zero deltas) at
+-- different timer names and link indices still render distinct rows and
+-- lines. This exercises phase identity only: it measures no allocation
+-- difference and identifies no failure cause.
+phaseAllocPhaseIdentityDiscriminates :: IO ()
+phaseAllocPhaseIdentityDiscriminates = do
+  let sample = CumulativeGcCounters 3500 3 60 1
+      rowA = phaseAllocRow "inner_doc_link0_decode_size" 0 sample sample
+      rowB = phaseAllocRow "inner_doc_link1_decode_size" 1 sample sample
+  assert "identical samples give honest zero deltas"
+    (parDeltaAllocatedBytes rowA == 0 && parDeltaAllocatedBytes rowB == 0)
+  assert "equal-allocation rows still separate by phase"
+    (parPhase rowA /= parPhase rowB)
+  assert "equal-allocation rows still separate by link index"
+    (parLinkIndex rowA /= parLinkIndex rowB)
+  assert "equal-allocation lines render distinctly"
+    (renderPhaseAllocRow rowA /= renderPhaseAllocRow rowB)
 
 -- | Healthy-stderr path: the writer emits and returns on a live stream.
 healthyStderrWriteSurvives :: IO ()
