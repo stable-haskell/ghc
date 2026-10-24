@@ -306,7 +306,7 @@ class NativeNoPythonPipeline(unittest.TestCase):
         # and procgroup supervision via demo.run_child. No new sandbox.
         compile_result = demo.run_child(
             self, pro.logdir, "compile-no-python",
-            basics._limited(commands["required_compile_launcher"]),
+            commands["required_compile_launcher"],
             work, common.COMPILE_TIMEOUT, pro.env, tee_output=True)
         demo.retain_build(pro.logdir, "compile-no-python", source, work / "Main.jar")
         _assert_compiler_profile_applied(self, compile_result, restricted, commands["compile"])
