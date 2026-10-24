@@ -15,14 +15,21 @@
 -- * R2 (owned Pap operand): as R1, plus every value-position argument
 --   that names an owned positive-arity @FUNCTION@ is banked through the
 --   existing validated @Pap.ofFunction@ window into the next free @r@
---   slot. A @Pap@ operand additionally needs a @FUNCTION@ caller: a
---   @THUNK@ caller method carries no same-method @FUNCTION@ info, so the
---   existing @Pap@ validator could never admit it.
--- * R3 (proven static operand): as R1\/R2, plus every value-position
---   argument that resolves to a statics-table slot whose authoritative
---   static kind is an admitted evaluated value (@RefAddressBytes@,
---   @RefCafCell@, @RefEvaluatedClosure@, @RefConValue@) is banked as a
---   plain reference from that slot.
+--   slot. The banked function value is source-proven lifted (an owned
+--   @FUNCTION@ closure), so it satisfies the lifted formal; a @Pap@
+--   operand additionally needs a @FUNCTION@ caller: a @THUNK@ caller
+--   method carries no same-method @FUNCTION@ info, so the existing
+--   @Pap@ validator could never admit it.
+-- * R3 (proven lifted static operand): as R1\/R2, plus every
+--   value-position argument that resolves to a statics-table slot whose
+--   authoritative static kind is a lifted-compatible evaluated value
+--   (@RefCafCell@, @RefEvaluatedClosure@, @RefConValue@: CAF-cell and
+--   evaluated-closure\/constructor values the carrier already fixes as
+--   lifted references) is banked as a plain reference from that slot.
+--   Raw address bytes (@RefAddressBytes@) are NEVER banked at a lifted
+--   position: an @Addr#@ carrier is unlifted and must not masquerade as
+--   a lifted reference, so the old @blobTop@-at-@combineTop@ shape stays
+--   refused (negative regression, never a positive).
 --
 -- Everything else refuses loudly with 'Left' (the coordinator maps
 -- scope declines to @UnsupportedShape@ and join contradictions to
@@ -32,9 +39,22 @@
 -- @takeR@, heap and case lowering and new CAF semantics are EXCLUDED),
 -- recursive or multi-binding groups, string and constructor items,
 -- partial or oversaturated applications, non-owned or unproven callees,
--- imported function callees\/operands, unproven CAF\/address operands,
--- static slots without an admitted kind, and any placement disagreement
--- (missing\/duplicate declarations, kind\/arity\/label mismatches).
+-- imported function callees\/operands, unproven operands,
+-- address-bytes or otherwise non-lifted static kinds at lifted value
+-- positions, static slots without a proven kind, and any placement
+-- disagreement (missing\/duplicate declarations, kind\/arity\/label
+-- mismatches).
+--
+-- OWED, explicitly not claimed (GOAL29-D follow-up, Root\/shared lane):
+-- direct-import arity\/reps metadata and import-bank windows live in the
+-- shared Scaffold\/Produce tables (Muse owns those joins), so imported
+-- callees and imported operands stay refused here and 'rcImports' stays
+-- identity-only. Generic closed root\/runMainIO\/IO tails (string-CAF,
+-- address-unpack, constructor-static dependencies) need
+-- coordinator-supplied authoritative import tables plus validated
+-- CAF\/address\/constructor static kinds; this helper claims neither
+-- complete generic REF\/VOID nor actual Hello beyond the recorded
+-- wrappers it re-derives.
 --
 -- Nothing is read from scalar @PlanModel@ plans: physical arity and
 -- representations come from the validated AST (caller formals, callee
@@ -104,7 +124,10 @@ voidStaticIdentity =
   LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" Nothing Nothing
 
 -- | The exact binder shape of one erased @VOID@ formal: a local
--- @void@ binding of ordinal 0 carrying no representations.
+-- @void@ binding of ordinal 0 carrying no representations. The fixed
+-- name and ordinal are representation-only: any deviation refuses at
+-- 'checkVoidFormal'; no canonical-producer behavior beyond the
+-- validated AST shape is asserted here.
 voidFormalIdent :: AstIdent
 voidFormalIdent =
   AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)
@@ -138,9 +161,12 @@ papDescriptor :: String
 papDescriptor = "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
 
 -- | Authoritative static-value kinds from the static-kind context. Only
--- the four established evaluated-value kinds admit a plain reference
--- bank; 'RefOtherStatic' names any other reported kind so the refusal
--- can quote it. An absent entry means the slot has no proven kind.
+-- the three lifted-compatible established values admit a plain
+-- reference bank at a lifted formal ('RefCafCell', 'RefEvaluatedClosure',
+-- 'RefConValue'); 'RefAddressBytes' names raw @Addr#@ bytes, which are
+-- unlifted and never masquerade as lifted; 'RefOtherStatic' names any
+-- other reported kind so the refusal can quote it. An absent entry
+-- means the slot has no proven kind.
 data RefStaticKind
   = RefAddressBytes
   | RefCafCell
@@ -148,6 +174,15 @@ data RefStaticKind
   | RefConValue
   | RefOtherStatic String
   deriving (Eq, Show)
+
+-- | Canonical spelling of one authoritative static kind, for
+-- diagnostics only.
+refStaticKindSpelling :: RefStaticKind -> String
+refStaticKindSpelling RefAddressBytes = "address-bytes"
+refStaticKindSpelling RefCafCell = "caf-cell"
+refStaticKindSpelling RefEvaluatedClosure = "evaluated-closure"
+refStaticKindSpelling RefConValue = "con-value"
+refStaticKindSpelling (RefOtherStatic kind) = kind
 
 -- | One authoritative placement\/Info declaration, request-derived: the
 -- full seven-field binding identity, the declared info kind, the formal
@@ -358,10 +393,13 @@ classifyCalleeFormal (AstBinder ident reps _) = case map repSpelling reps of
   spellings -> Left ("ref tail callee formal rep is unknown: " ++ show spellings)
 
 -- | Gate one argument against its callee formal position: erased
--- positions take exactly @void#@, value positions take a proven value
--- (a @Pap@ of an owned positive-arity @FUNCTION@, or a statics slot
--- with an admitted kind). Literals, the erased @void#@ at a value
--- position, imported function values and unproven slots all refuse.
+-- positions take exactly @void#@, value positions take a proven lifted
+-- value (a @Pap@ of an owned positive-arity @FUNCTION@, or a statics
+-- slot with a lifted-compatible kind). The formal's expected rep
+-- travels with the operand into 'valueOperand'\/'staticOperand', which
+-- resolve the operand's real source kind before banking. Literals, the
+-- erased @void#@ at a value position, imported function values,
+-- unproven slots and non-lifted static kinds all refuse.
 checkOperand :: RefContext -> AstDoc -> InfoKind -> FormalClass -> AstArg -> Either String (Maybe OperandBank)
 checkOperand ctx doc callerKind cls arg = case (cls, arg) of
   (Erased, AstVar ident)
@@ -372,42 +410,51 @@ checkOperand ctx doc callerKind cls arg = case (cls, arg) of
     | ident == voidPrimIdentity -> Left "ref tail value position carries the erased void#"
     | otherwise -> case ident of
         AstIdent _ Nothing _ _ _ _ _ -> Left "ref tail operand is a local value"
-        _ -> Just <$> valueOperand ctx doc callerKind ident
+        _ -> Just <$> valueOperand ctx doc callerKind cls ident
 
--- | Resolve one value-position variable: an owned positive-arity
--- @FUNCTION@ banks a fresh @Pap@ (which needs a @FUNCTION@ caller so
--- the existing @Pap@ validator can admit it); anything else must
--- materialize through a proven statics slot.
-valueOperand :: RefContext -> AstDoc -> InfoKind -> AstIdent -> Either String OperandBank
-valueOperand ctx doc callerKind ident
+-- | Resolve one value-position variable against its formal: an owned
+-- positive-arity @FUNCTION@ is a source-proven lifted function value
+-- and banks a fresh @Pap@ (which additionally needs a @FUNCTION@
+-- caller so the existing @Pap@ validator can admit it); anything else
+-- must materialize through a proven statics slot whose authoritative
+-- kind is compared against the lifted formal in 'staticOperand'.
+valueOperand :: RefContext -> AstDoc -> InfoKind -> FormalClass -> AstIdent -> Either String OperandBank
+valueOperand ctx doc callerKind formal ident
   | isOwnGlobal doc ident = case lookupDecl ctx =<< toStaticEither ident of
       Just decl | ridKind decl == Function && ridArity decl >= 1 -> do
+        unless (formal == ValueRef)
+          (Left "ref tail function operand is not at a lifted position")
         unless (callerKind == Function)
           (Left "ref tail Pap operand needs a FUNCTION caller")
         Right (PapBank (ridInfoIndex decl))
       Just decl | ridKind decl == Function ->
         Left "ref tail operand FUNCTION arity is not positive"
-      _ -> staticOperand ctx doc ident
+      _ -> staticOperand ctx doc formal ident
   | ident `elem` importedFunctions doc =
       Left "ref tail operand is an imported function value"
-  | otherwise = staticOperand ctx doc ident
+  | otherwise = staticOperand ctx doc formal ident
   where
     toStaticEither ident_ = case toStatic ident_ of
       Right key -> Just key
       Left _ -> Nothing
 
--- | Resolve one operand through the statics table: the slot must exist
--- exactly once and carry an admitted evaluated-value kind. Imports
--- members without such a slot, and every other unknown identity,
--- refuse as unproven.
-staticOperand :: RefContext -> AstDoc -> AstIdent -> Either String OperandBank
-staticOperand ctx _ ident = case
+-- | Resolve one operand through the statics table against its formal:
+-- the slot must exist exactly once and, at a lifted formal, carry a
+-- lifted-compatible evaluated-value kind. Raw address bytes never bank
+-- at a lifted position (the @Addr#@ carrier is unlifted and must not
+-- masquerade as lifted); imports members without such a slot, and
+-- every other unknown identity, refuse as unproven.
+staticOperand :: RefContext -> AstDoc -> FormalClass -> AstIdent -> Either String OperandBank
+staticOperand ctx _ formal ident = case
   [n | (n, slot) <- zip [0 :: Int ..] (rcStatics ctx), slot == staticKey] of
   [n] -> case lookup staticKey (rcStaticKinds ctx) of
     Just kind
-      | kind == RefAddressBytes || kind == RefCafCell
-        || kind == RefEvaluatedClosure || kind == RefConValue ->
+      | formal == ValueRef
+      , kind == RefCafCell || kind == RefEvaluatedClosure || kind == RefConValue ->
           Right (StaticBank n)
+    Just RefAddressBytes ->
+      Left ("ref tail static kind is not a lifted value kind: "
+        ++ refStaticKindSpelling RefAddressBytes)
     Just (RefOtherStatic kind) ->
       Left ("ref tail static kind is not an admitted value kind: " ++ kind)
     _ -> Left ("ref tail operand has no proven static kind: " ++ LM.prettyIdentity staticKey)
@@ -493,10 +540,12 @@ lowerCode owner calleeIndex banks =
 
 -- | Assembly re-derivation preview: re-lower the bound item from the
 -- same validated source and context and demand exact method equality.
--- A caller-supplied method that disagrees in any byte refuses here, so
--- the coordinator join can tell a scope decline (the lowering
--- refusals) from a self-contradictory supply (this mismatch,
--- @InvalidDocument@-class).
+-- This is self-consistency only, never authoritative validation: the
+-- authoritative validation-from-request happens at the coordinator's
+-- shared join (not here). A caller-supplied method that disagrees in
+-- any byte refuses here, so the coordinator join can tell a scope
+-- decline (the lowering refusals) from a self-contradictory supply
+-- (this mismatch, @InvalidDocument@-class).
 checkRefTailJoin :: RefContext -> String -> String -> AstDoc -> AstItem -> FinishedMethod -> Either String ()
 checkRefTailJoin ctx docHash srcHash doc item supplied = do
   fresh <- lowerRefTailMethod ctx docHash srcHash doc item

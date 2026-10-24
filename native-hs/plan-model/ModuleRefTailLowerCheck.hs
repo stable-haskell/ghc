@@ -11,8 +11,12 @@
 -- Scope labels (honest): @ref-tail-synth.jstg.json@ is a hand-authored
 -- synthetic document (unit @refsynth@, module @ReSynth@) proving the
 -- lane is independent of Hello names and table positions: owned jumps
--- (R1), an owned @Pap@ operand (R2), a proven static operand (R3) and a
--- @THUNK@ caller. @ref-tail-refused.jstg.json@ is a hand-authored
+-- (R1), an owned @Pap@ operand (R2), a proven lifted-kind static
+-- operand (R3: the @lazyTop@ CAF cell, banked from its statics slot)
+-- and a @THUNK@ caller. The old address-bytes-at-@combineTop@ shape
+-- (@mixTop@) stays in the fixture as a negative addr->lifted refusal
+-- regression: an @Addr#@ carrier never masquerades as lifted.
+-- @ref-tail-refused.jstg.json@ is a hand-authored
 -- synthetic document (unit @refsynth@, module @ReBad@) whose selected
 -- items each refuse for exactly one named reason. The Hello document
 -- contributes the real compiler-recorded root wrappers (@Main.main@
@@ -20,7 +24,8 @@
 -- contributes a real unknown-representation formal. Contexts below play
 -- the coordinator role: they are built from the same fixture source as
 -- the documents, standing in for the validated request placements,
--- Infos, imports and static kinds the integration will derive.
+-- Infos, imports and static kinds the integration will derive. The
+-- authoritative derivation happens at the shared join, not here.
 --
 -- Taxonomy note: every lowering refusal here is scope-decline class
 -- (@UnsupportedShape@ at the coordinator); only a supplied method that
@@ -30,6 +35,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import Data.List (nub)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod
@@ -144,17 +150,23 @@ synthDecls =
   , RefInfoDecl (synthIdent "useTop") Function 1 5 "b5"
   , RefInfoDecl (synthIdent "mixTop") Function 1 6 "b6"
   , RefInfoDecl (synthIdent "lazyTop") Thunk 0 7 "b7"
+  , RefInfoDecl (synthIdent "cafUseTop") Function 1 8 "b8"
   ]
 
 -- | The synthetic statics table: the two string-address cells in
--- first-use order.
+-- first-use order, then the @lazyTop@ CAF cell. The address cells keep
+-- their true 'RefAddressBytes' kind so @mixTop@ proves the addr->lifted
+-- refusal; the CAF cell carries 'RefCafCell', the lifted-compatible
+-- kind the carrier fixes for evaluated CAF cells, so @cafUseTop@
+-- proves the valid R3 positive.
 synthStatics :: [LM.Identity]
-synthStatics = [synthIdent "blobTop", synthIdent "blob2Top"]
+synthStatics = [synthIdent "blobTop", synthIdent "blob2Top", synthIdent "lazyTop"]
 
 synthKinds :: [(LM.Identity, RefStaticKind)]
 synthKinds =
   [ (synthIdent "blobTop", RefAddressBytes)
   , (synthIdent "blob2Top", RefAddressBytes)
+  , (synthIdent "lazyTop", RefCafCell)
   ]
 
 synthCtx :: RefContext
@@ -260,8 +272,19 @@ wordBankCode =
   , FArrayStoreLong
   ]
 
+-- | Assembly completeness: method labels and info indices are unique
+-- across one lowering set, so no two methods share a name or an info.
+assertUniqueAssembly :: String -> [FinishedMethod] -> IO ()
+assertUniqueAssembly tag methods = do
+  assert (tag ++ " method labels are unique")
+    (nub (map fmName methods) == map fmName methods)
+  assert (tag ++ " info indices are unique")
+    (let indices = concatMap (map miIndex . fmInfos) methods in nub indices == indices)
+
 -- | The seven carried synthetic closures lower to validating methods
--- with exact identities, code shapes and round-trips.
+-- with exact identities, code shapes and round-trips, while the old
+-- address-bytes operand stays refused (addr->lifted negative
+-- regression, never a positive).
 positiveSynth :: AstDoc -> IO ()
 positiveSynth doc = do
   leaf <- lowerNamed synthCtx doc "ReSynth" "leafTop"
@@ -269,12 +292,12 @@ positiveSynth doc = do
   fin <- lowerNamed synthCtx doc "ReSynth" "finTop"
   helper <- lowerNamed synthCtx doc "ReSynth" "helperTop"
   use <- lowerNamed synthCtx doc "ReSynth" "useTop"
-  mix <- lowerNamed synthCtx doc "ReSynth" "mixTop"
+  cafUse <- lowerNamed synthCtx doc "ReSynth" "cafUseTop"
   lazy <- lowerNamed synthCtx doc "ReSynth" "lazyTop"
-  let methods = [leaf, step, fin, helper, use, mix, lazy]
+  let methods = [leaf, step, fin, helper, use, cafUse, lazy]
   assert "seven synthetic methods" (length methods == 7)
-  assert "synthetic names are b0,b1,b2,b3,b5,b6,b7"
-    (map fmName methods == ["b0", "b1", "b2", "b3", "b5", "b6", "b7"])
+  assert "synthetic names are b0,b1,b2,b3,b5,b8,b7"
+    (map fmName methods == ["b0", "b1", "b2", "b3", "b5", "b8", "b7"])
   assert "synthetic owner derives from the document"
     (all (== "hs/refsynth/ReSynth") (map fmOwner methods))
   assert "synthetic descriptor is (Fiber)I"
@@ -283,19 +306,23 @@ positiveSynth doc = do
     (tableLoads "infos" leaf == [1] && bankStores leaf == [])
   assert "useTop banks the helper Pap at r0 then dispatches combineTop"
     (bankStores use == [(0, "r")] && tableLoads "infos" use == [3, 4])
-  assert "mixTop banks the proven address bytes at r0 then dispatches"
-    (bankStores mix == [(0, "r")]
-      && tableLoads "statics" mix == [0]
-      && tableLoads "infos" mix == [4])
+  assert "cafUseTop banks the proven CAF cell at r0 then dispatches"
+    (bankStores cafUse == [(0, "r")]
+      && tableLoads "statics" cafUse == [2]
+      && tableLoads "infos" cafUse == [4])
+  mix <- lowerEither synthCtx doc "ReSynth" "mixTop"
+  assertRefuses "address-bytes static at a lifted position refuses" mix
+    "ref tail static kind is not a lifted value kind: address-bytes"
   assert "lazyTop owns a THUNK info of formal arity 0"
     (case fmInfos lazy of
       [info] -> miKind info == Thunk && miFormalArity info == 0 && miIndex info == 7
       _ -> False)
   assert "word bank store discriminated"
     (bankStores leaf { fmCode = wordBankCode } == [(0, "w")])
+  assertUniqueAssembly "synthetic" methods
   permutedStatics doc
   let provided = map fmBinding methods
-      labelMap = zip provided ([0, 1, 2, 3, 5, 6, 7] :: [Integer])
+      labelMap = zip provided ([0, 1, 2, 3, 5, 8, 7] :: [Integer])
   mapM_ (checkMethod provided labelMap methods) methods
 
 -- | A permuted statics table resolves by identity, not position: the
@@ -304,10 +331,10 @@ positiveSynth doc = do
 permutedStatics :: AstDoc -> IO ()
 permutedStatics doc = do
   let permuted = RefContext [] (reverse synthStatics) synthKinds synthDecls
-  mix <- lowerNamed permuted doc "ReSynth" "mixTop"
-  assert "permuted statics resolve blobTop at 1" (tableLoads "statics" mix == [1])
-  assert "permuted statics keep bank slot" (bankStores mix == [(0, "r")])
-  assert "permuted statics keep dispatch" (tableLoads "infos" mix == [4])
+  cafUse <- lowerNamed permuted doc "ReSynth" "cafUseTop"
+  assert "permuted statics resolve lazyTop at 0" (tableLoads "statics" cafUse == [0])
+  assert "permuted statics keep bank slot" (bankStores cafUse == [(0, "r")])
+  assert "permuted statics keep dispatch" (tableLoads "infos" cafUse == [4])
 
 checkMethod :: [LM.Identity] -> [(LM.Identity, Integer)] -> [FinishedMethod] -> FinishedMethod -> IO ()
 checkMethod provided labelMap methods method = do
@@ -443,6 +470,7 @@ positiveReal doc = do
   assert "real wrappers read no tables but infos"
     (tableLoads "statics" main == [] && tableLoads "imports" main == []
       && tableLoads "statics" root == [] && tableLoads "imports" root == [])
+  assertUniqueAssembly "real" [main, root]
   let checkOne method label = do
         let provided = [fmBinding method]
             labelMap = [(fmBinding method, label)]
@@ -560,8 +588,22 @@ boundaryCode synth refused hello = do
   assertRefuses "void# callee refuses"
     (lowerRefTailMethod badCtx docHash srcHash refused voidCalleeItem)
     "ref tail callee is the erased void#"
-  -- Assembly join: the re-derivation accepts the produced method and
-  -- rejects every supplied-method mismatch class.
+  assertRefuses "non-lifted other static kind refuses"
+    (lowerRefTailMethod otherKindCtx docHash srcHash synth synthCafUse)
+    "ref tail static kind is not an admitted value kind: word"
+  -- Every lifted-compatible kind banks the same CAF-cell slot: the
+  -- helper gate admits the kind family, not one spelling. The contexts
+  -- below stand in for the authoritative kinds the shared join derives;
+  -- no producer claim beyond the helper gate is made here.
+  mapM_ (\kind -> do
+    cell <- lowerNamed (liftedKindCtx kind) synth "ReSynth" "cafUseTop"
+    assert ("cafUseTop banks under " ++ show kind)
+      (bankStores cell == [(0, "r")] && tableLoads "statics" cell == [2]))
+    [RefEvaluatedClosure, RefConValue]
+  -- Assembly join (self-consistency only; the authoritative
+  -- validation-from-request happens at the coordinator's shared join):
+  -- the re-derivation accepts the produced method and rejects every
+  -- supplied-method mismatch class.
   main <- lowerNamed helloCtx hello "Main" "main"
   case checkRefTailJoin helloCtx docHash srcHash hello helloMain main of
     Left why -> ioError (userError ("join refused the re-derived method: " ++ why))
@@ -613,6 +655,18 @@ boundaryCode synth refused hello = do
       (LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" Nothing Nothing
         : helloStatics) [] helloDecls
     outsideCtx = RefContext [extFunIdent, extValIdent] helloStatics [] helloDecls
+    otherKindCtx = RefContext [] synthStatics otherKinds synthDecls
+    otherKinds =
+      [ (synthIdent "blobTop", RefAddressBytes)
+      , (synthIdent "blob2Top", RefAddressBytes)
+      , (synthIdent "lazyTop", RefOtherStatic "word")
+      ]
+    liftedKindCtx kind = RefContext [] synthStatics
+      [ (synthIdent "blobTop", RefAddressBytes)
+      , (synthIdent "blob2Top", RefAddressBytes)
+      , (synthIdent "lazyTop", kind)
+      ] synthDecls
+    synthCafUse = mustFindIn "ReSynth" "cafUseTop" synth
     helloIntRep = mapRhs setIntRep "Main" "main" hello
     helloIntRepMain = mustFindIn "Main" "main" helloIntRep
     helloDeadEnd = mapRhs setDeadEnd "Main" "main" hello
