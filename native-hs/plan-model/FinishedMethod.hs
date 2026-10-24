@@ -1,0 +1,543 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Additive finished-method carrier: the executable physical JVM
+-- method contract, separate from the scalar @Plan@ gates.
+--
+-- A 'FinishedMethod' is a COMPLETE ORDERED physical JVM operation
+-- stream for exactly one emitted method. Haskell chooses every
+-- operand, local, label, owner, name, descriptor and transfer; the
+-- mechanical Java writer replays each op into exactly one
+-- 'CodeBuilder' call and owns only fixed CodeABI constructor/run/info
+-- scaffolding. Java never infers STG semantics, calls the
+-- reader/admission/codegen, or fills gaps: an unknown table entry or
+-- an unlisted runtime reference refuses here first.
+--
+-- Scope is the first executable slice (accepted Goal29 decision
+-- @86955769@, criteria unchanged): straight-line code plus labels,
+-- unconditional branches and returns, loads/stores, int/long
+-- constants, the frozen Fiber field triple, the generated @infos@
+-- array, object creation with explicit @\<init\>@, and the single
+-- admitted allocation-charge call. Conditional branches, switches,
+-- virtual calls beyond @Fiber.pushInfo@, and external call lowering
+-- refuse in this slice and join only with their own grounding.
+--
+-- Method identity reuses the existing gate conventions
+-- (@PlanModel.checkTop@): owner @hs/\<unit\>/\<module slash\>@, name
+-- @b\<label\>@, descriptor @(Lghcjvm/rts/Fiber;)I@. Info records carry
+-- the RTS fields (@PlanFrame111@ pattern): index, kind, name, formal
+-- arity, incoming words/refs, saved words/refs, and the full-width
+-- capture flag.
+module FinishedMethod
+  ( methodSchema
+  , methodProfile
+  , InfoKind (..)
+  , MethodInfo (..)
+  , FinishedOp (..)
+  , FinishedMethod (..)
+  , encodeFinishedMethod
+  , encodeFinishedMethodValue
+  , parseFinishedMethod
+  , decodeFinishedMethod
+  , validateFinishedMethod
+  ) where
+
+import Control.Monad (unless)
+import Data.Char (isAlphaNum)
+import Data.List (isPrefixOf, nub)
+import qualified LinkMetadata as LM
+import Jstg.Json (JVal (..), parseJson)
+import PlanModel
+  ( PJson (..)
+  , asArr
+  , asInt
+  , asObj
+  , asStr
+  , field
+  , renderJson
+  )
+
+-- | Required @method_schema@ value. Version 1 is the first executable
+-- slice; it moves only with consequential review.
+methodSchema :: Integer
+methodSchema = 1
+
+-- | Required wire profile tag, distinct from the module envelope and
+-- the scalar plan profiles.
+methodProfile :: String
+methodProfile = "mplan-method-v1"
+
+-- | Explicit info-table entry kinds for slice 1. A THUNK entry starts
+-- a suspended closure body; a RETURN_POINT entry owns one suspended
+-- continuation. Constructor, function and CAF info shapes arrive with
+-- their own lowering slices.
+data InfoKind = Thunk | ReturnPoint
+  deriving (Eq, Show)
+
+-- | One explicit RTS info record: index into the generated @infos@
+-- array, kind, entry name, formal arity, incoming word/ref counts,
+-- saved word/ref counts, and the full-width capture flag. The field
+-- meanings mirror @ghcjvm.rts.Info@ (@wordArgs@/@refArgs@ incoming,
+-- @wordSlots@/@refSlots@ saved).
+data MethodInfo = MethodInfo
+  { miIndex :: Int
+  , miKind :: InfoKind
+  , miName :: String
+  , miFormalArity :: Int
+  , miIncomingW :: Int
+  , miIncomingR :: Int
+  , miSavedW :: Int
+  , miSavedR :: Int
+  , miCaptureFullWidth :: Bool
+  } deriving (Eq, Show)
+
+-- | One physical JVM operation with every operand explicit. Labels
+-- and branch targets are method-local names; slots are physical
+-- locals; owners/names/descriptors are exact runtime references.
+-- Anything outside this whitelist refuses at decode: the writer
+-- replays only listed ops.
+data FinishedOp
+  = FLabel String
+  | FGoto String
+  | FLoadWord Int
+  | FLoadRef Int
+  | FLoadInt Int
+  | FStoreWord Int
+  | FStoreRef Int
+  | FStoreInt Int
+  | FLdcInt Int
+  | FLdcLong Integer
+  | FGetField String String String
+  | FPutField String String String
+  | FArrayLoad
+  | FArrayLoadLong
+  | FArrayStoreLong
+  | FNew String
+  | FDup
+  | FInvokeSpecial String String String
+  | FInvokeStatic String String String
+  | FInvokeVirtual String String String
+  | FIAdd
+  | FIReturn
+  | FAReturn
+  | FReturn
+  deriving (Eq, Show)
+
+-- | One finished method: the owning binding, the generated method
+-- identity, the physical local count, the explicit info records, and
+-- the complete ordered op stream.
+data FinishedMethod = FinishedMethod
+  { fmBinding :: LM.Identity
+  , fmOwner :: String
+  , fmName :: String
+  , fmDescriptor :: String
+  , fmMaxLocals :: Int
+  , fmInfos :: [MethodInfo]
+  , fmCode :: [FinishedOp]
+  } deriving (Eq, Show)
+
+-- | Canonical wire bytes for one finished method.
+encodeFinishedMethod :: FinishedMethod -> String
+encodeFinishedMethod = renderJson . encodeFinishedMethodValue
+
+-- | Profile tag plus schema, binding, identity, locals, infos, code.
+encodeFinishedMethodValue :: FinishedMethod -> PJson
+encodeFinishedMethodValue m = PObj
+  [ ("binding", encodeIdent (fmBinding m))
+  , ("code", PArr (map encodeOp (fmCode m)))
+  , ("descriptor", PStr (fmDescriptor m))
+  , ("infos", PArr (map encodeInfo (fmInfos m)))
+  , ("max_locals", PInt (toInteger (fmMaxLocals m)))
+  , ("method_schema", PInt methodSchema)
+  , ("name", PStr (fmName m))
+  , ("owner", PStr (fmOwner m))
+  , ("profile", PStr methodProfile)
+  ]
+
+encodeInfo :: MethodInfo -> PJson
+encodeInfo info = PObj
+  [ ("capture_words_full_width", PBool (miCaptureFullWidth info))
+  , ("formal_arity", PInt (toInteger (miFormalArity info)))
+  , ("incoming_r", PInt (toInteger (miIncomingR info)))
+  , ("incoming_w", PInt (toInteger (miIncomingW info)))
+  , ("index", PInt (toInteger (miIndex info)))
+  , ("kind", PStr (renderKind (miKind info)))
+  , ("name", PStr (miName info))
+  , ("saved_r", PInt (toInteger (miSavedR info)))
+  , ("saved_w", PInt (toInteger (miSavedW info)))
+  ]
+
+renderKind :: InfoKind -> String
+renderKind Thunk = "thunk"
+renderKind ReturnPoint = "return-point"
+
+encodeOp :: FinishedOp -> PJson
+encodeOp op = case op of
+  FLabel name -> PObj [("name", PStr name), ("op", PStr "label")]
+  FGoto target -> PObj [("op", PStr "goto"), ("target", PStr target)]
+  FLoadWord slot -> PObj [("op", PStr "lload"), ("slot", PInt (toInteger slot))]
+  FLoadRef slot -> PObj [("op", PStr "aload"), ("slot", PInt (toInteger slot))]
+  FLoadInt slot -> PObj [("op", PStr "iload"), ("slot", PInt (toInteger slot))]
+  FStoreWord slot -> PObj [("op", PStr "lstore"), ("slot", PInt (toInteger slot))]
+  FStoreRef slot -> PObj [("op", PStr "astore"), ("slot", PInt (toInteger slot))]
+  FStoreInt slot -> PObj [("op", PStr "istore"), ("slot", PInt (toInteger slot))]
+  FLdcInt value -> PObj [("op", PStr "ldc_int"), ("value", PInt (toInteger value))]
+  FLdcLong value -> PObj [("op", PStr "ldc_long"), ("value", PInt value)]
+  FGetField owner name descriptor -> PObj
+    [("descriptor", PStr descriptor), ("name", PStr name)
+    , ("op", PStr "getfield"), ("owner", PStr owner)]
+  FPutField owner name descriptor -> PObj
+    [("descriptor", PStr descriptor), ("name", PStr name)
+    , ("op", PStr "putfield"), ("owner", PStr owner)]
+  FArrayLoad -> PObj [("op", PStr "aaload")]
+  FArrayLoadLong -> PObj [("op", PStr "laload")]
+  FArrayStoreLong -> PObj [("op", PStr "lastore")]
+  FNew cls -> PObj [("class", PStr cls), ("op", PStr "new")]
+  FDup -> PObj [("op", PStr "dup")]
+  FInvokeSpecial owner name descriptor -> PObj
+    [("descriptor", PStr descriptor), ("name", PStr name)
+    , ("op", PStr "invokespecial"), ("owner", PStr owner)]
+  FInvokeStatic owner name descriptor -> PObj
+    [("descriptor", PStr descriptor), ("name", PStr name)
+    , ("op", PStr "invokestatic"), ("owner", PStr owner)]
+  FInvokeVirtual owner name descriptor -> PObj
+    [("descriptor", PStr descriptor), ("name", PStr name)
+    , ("op", PStr "invokevirtual"), ("owner", PStr owner)]
+  FIAdd -> PObj [("op", PStr "iadd")]
+  FIReturn -> PObj [("op", PStr "ireturn")]
+  FAReturn -> PObj [("op", PStr "areturn")]
+  FReturn -> PObj [("op", PStr "return")]
+
+-- | Full seven-field identity, mirroring the manifest codec key order
+-- and meanings used by the v2 envelope.
+encodeIdent :: LM.Identity -> PJson
+encodeIdent ident = PObj
+  ( [ ("entity", PStr (LM.identEntity ident))
+    , ("module", PStr (LM.identModule ident))
+    , ("name", PStr (LM.identName ident))
+    , ("ns", PStr (LM.identNs ident))
+    ]
+      ++ maybeField "ord" (fmap (PInt . toInteger) (LM.identOrd ident))
+      ++ maybeField "parent" (fmap PStr (LM.identParent ident))
+      ++ [("unit", PStr (LM.identUnit ident))]
+  )
+
+maybeField :: String -> Maybe PJson -> [(String, PJson)]
+maybeField _ Nothing = []
+maybeField key (Just value) = [(key, value)]
+
+-- | Parse canonical wire bytes, then decode and validate.
+parseFinishedMethod :: String -> Either String FinishedMethod
+parseFinishedMethod text = case parseJson text of
+  Left why -> Left ("method is not canonical JSON: " ++ why)
+  Right val -> decodeFinishedMethod "method" val
+
+-- | Strict decode: no duplicate or unknown keys, required shapes only.
+decodeFinishedMethod :: String -> JVal -> Either String FinishedMethod
+decodeFinishedMethod ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx
+    ["binding", "code", "descriptor", "infos", "max_locals"
+    , "method_schema", "name", "owner", "profile"] [] kvs
+  schema <- field "method_schema" kvs >>= asInt (ctx ++ ".method_schema")
+  unless (schema == methodSchema)
+    (Left ("unexpected method.method_schema: " ++ show schema))
+  profile <- field "profile" kvs >>= asStr (ctx ++ ".profile")
+  unless (profile == methodProfile)
+    (Left ("unexpected method.profile: " ++ profile))
+  binding <- field "binding" kvs >>= decodeIdent (ctx ++ ".binding")
+  code <- field "code" kvs >>= asArr (ctx ++ ".code")
+    >>= mapM (decodeOp (ctx ++ ".code[]"))
+  descriptor <- field "descriptor" kvs >>= asStr (ctx ++ ".descriptor")
+  infos <- field "infos" kvs >>= asArr (ctx ++ ".infos")
+    >>= mapM (decodeInfo (ctx ++ ".infos[]"))
+  maxLocals <- field "max_locals" kvs >>= asInt (ctx ++ ".max_locals")
+    >>= checkWord (ctx ++ ".max_locals")
+  owner <- field "owner" kvs >>= asStr (ctx ++ ".owner")
+  name <- field "name" kvs >>= asStr (ctx ++ ".name")
+  pure (FinishedMethod binding owner name descriptor maxLocals infos code)
+
+decodeInfo :: String -> JVal -> Either String MethodInfo
+decodeInfo ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx
+    ["capture_words_full_width", "formal_arity", "incoming_r"
+    , "incoming_w", "index", "kind", "name", "saved_r", "saved_w"] [] kvs
+  index <- field "index" kvs >>= asInt (ctx ++ ".index") >>= checkWord (ctx ++ ".index")
+  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind") >>= parseKind (ctx ++ ".kind")
+  name <- field "name" kvs >>= reqNonempty (ctx ++ ".name")
+  formalArity <- field "formal_arity" kvs >>= asInt (ctx ++ ".formal_arity")
+    >>= checkWord (ctx ++ ".formal_arity")
+  incomingW <- field "incoming_w" kvs >>= asInt (ctx ++ ".incoming_w")
+    >>= checkWord (ctx ++ ".incoming_w")
+  incomingR <- field "incoming_r" kvs >>= asInt (ctx ++ ".incoming_r")
+    >>= checkWord (ctx ++ ".incoming_r")
+  savedW <- field "saved_w" kvs >>= asInt (ctx ++ ".saved_w")
+    >>= checkWord (ctx ++ ".saved_w")
+  savedR <- field "saved_r" kvs >>= asInt (ctx ++ ".saved_r")
+    >>= checkWord (ctx ++ ".saved_r")
+  fullWidth <- field "capture_words_full_width" kvs >>= asBool (ctx ++ ".capture_words_full_width")
+  pure (MethodInfo index kind name formalArity incomingW incomingR savedW savedR fullWidth)
+
+parseKind :: String -> String -> Either String InfoKind
+parseKind ctx text = case text of
+  "thunk" -> Right Thunk
+  "return-point" -> Right ReturnPoint
+  _ -> Left ("unknown info kind at " ++ ctx ++ ": " ++ text)
+
+decodeOp :: String -> JVal -> Either String FinishedOp
+decodeOp ctx val = do
+  kvs <- asObj ctx val
+  tag <- field "op" kvs >>= asStr (ctx ++ ".op")
+  case tag of
+    "label" -> do
+      checkKeys ctx ["name", "op"] [] kvs
+      FLabel <$> (field "name" kvs >>= reqNonempty (ctx ++ ".name"))
+    "goto" -> do
+      checkKeys ctx ["op", "target"] [] kvs
+      FGoto <$> (field "target" kvs >>= reqNonempty (ctx ++ ".target"))
+    "lload" -> FLoadWord <$> slotField ctx kvs
+    "aload" -> FLoadRef <$> slotField ctx kvs
+    "iload" -> FLoadInt <$> slotField ctx kvs
+    "lstore" -> FStoreWord <$> slotField ctx kvs
+    "astore" -> FStoreRef <$> slotField ctx kvs
+    "istore" -> FStoreInt <$> slotField ctx kvs
+    "ldc_int" -> do
+      checkKeys ctx ["op", "value"] [] kvs
+      value <- field "value" kvs >>= asInt (ctx ++ ".value")
+      unless (-2147483648 <= value && value <= 2147483647)
+        (Left ("ldc_int out of int32 range at " ++ ctx))
+      pure (FLdcInt (fromInteger value))
+    "ldc_long" -> do
+      checkKeys ctx ["op", "value"] [] kvs
+      value <- field "value" kvs >>= asInt (ctx ++ ".value")
+      unless (-9223372036854775808 <= value && value <= 9223372036854775807)
+        (Left ("ldc_long out of int64 range at " ++ ctx))
+      pure (FLdcLong value)
+    "getfield" -> uncurry3 FGetField <$> refFields ctx kvs
+    "putfield" -> uncurry3 FPutField <$> refFields ctx kvs
+    "aaload" -> bare ctx kvs FArrayLoad
+    "laload" -> bare ctx kvs FArrayLoadLong
+    "lastore" -> bare ctx kvs FArrayStoreLong
+    "new" -> do
+      checkKeys ctx ["class", "op"] [] kvs
+      FNew <$> (field "class" kvs >>= reqNonempty (ctx ++ ".class"))
+    "dup" -> bare ctx kvs FDup
+    "invokespecial" -> uncurry3 FInvokeSpecial <$> refFields ctx kvs
+    "invokestatic" -> uncurry3 FInvokeStatic <$> refFields ctx kvs
+    "invokevirtual" -> uncurry3 FInvokeVirtual <$> refFields ctx kvs
+    "iadd" -> bare ctx kvs FIAdd
+    "ireturn" -> bare ctx kvs FIReturn
+    "areturn" -> bare ctx kvs FAReturn
+    "return" -> bare ctx kvs FReturn
+    _ -> Left ("unknown method op at " ++ ctx ++ ": " ++ tag)
+  where
+    bare c kvs op = checkKeys c ["op"] [] kvs >> pure op
+    uncurry3 f (a, b, c) = f a b c
+
+slotField :: String -> [(String, JVal)] -> Either String Int
+slotField ctx kvs = do
+  checkKeys ctx ["op", "slot"] [] kvs
+  slot <- field "slot" kvs >>= asInt (ctx ++ ".slot")
+  unless (0 <= slot && slot <= 65535)
+    (Left ("slot out of local range at " ++ ctx))
+  pure (fromInteger slot)
+
+refFields :: String -> [(String, JVal)] -> Either String (String, String, String)
+refFields ctx kvs = do
+  checkKeys ctx ["descriptor", "name", "op", "owner"] [] kvs
+  owner <- field "owner" kvs >>= reqNonempty (ctx ++ ".owner")
+  name <- field "name" kvs >>= reqNonempty (ctx ++ ".name")
+  descriptor <- field "descriptor" kvs >>= reqNonempty (ctx ++ ".descriptor")
+  pure (owner, name, descriptor)
+
+decodeIdent :: String -> JVal -> Either String LM.Identity
+decodeIdent ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx ["entity", "module", "name", "ns", "unit"] ["ord", "parent"] kvs
+  entity <- field "entity" kvs >>= reqNonempty (ctx ++ ".entity")
+  modul <- field "module" kvs >>= reqNonempty (ctx ++ ".module")
+  name <- field "name" kvs >>= reqNonempty (ctx ++ ".name")
+  ns <- field "ns" kvs >>= reqNonempty (ctx ++ ".ns")
+  unit <- field "unit" kvs >>= reqNonempty (ctx ++ ".unit")
+  ordVal <- case lookup "ord" kvs of
+    Nothing -> pure Nothing
+    Just _ -> Just <$> (field "ord" kvs >>= asInt (ctx ++ ".ord")
+      >>= checkWord32 (ctx ++ ".ord"))
+  parentVal <- case lookup "parent" kvs of
+    Nothing -> pure Nothing
+    Just _ -> Just <$> (field "parent" kvs >>= asStr (ctx ++ ".parent"))
+  pure (LM.Identity entity unit modul name ns (fmap fromInteger ordVal) parentVal)
+
+-- | Key-shape check: no duplicates, no unknowns, all required present.
+checkKeys :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
+checkKeys ctx required optional kvs = do
+  let keys = map fst kvs
+  unless (length (nub keys) == length keys) (Left (ctx ++ ": duplicated key"))
+  case filter (`notElem` allowed) keys of
+    (bad : _) -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
+    [] -> Right ()
+  case filter (`notElem` keys) required of
+    (missing : _) -> Left (ctx ++ ": missing key \"" ++ missing ++ "\"")
+    [] -> Right ()
+  where
+    allowed = required ++ optional
+
+reqNonempty :: String -> String -> Either String String
+reqNonempty ctx text = do
+  unless (not (null text)) (Left ("empty string at " ++ ctx))
+  pure text
+
+asBool :: String -> JVal -> Either String Bool
+asBool _ (JBool flag) = Right flag
+asBool ctx _ = Left (ctx ++ ": expected a boolean")
+
+checkWord :: String -> Integer -> Either String Int
+checkWord ctx n
+  | 0 <= n && n <= 65535 = Right (fromInteger n)
+  | otherwise = Left ("out-of-range word at " ++ ctx ++ ": " ++ show n)
+
+checkWord32 :: String -> Integer -> Either String Integer
+checkWord32 ctx n
+  | 0 <= n && n <= 2147483647 = Right n
+  | otherwise = Left ("out-of-range manifest number at " ++ ctx ++ ": " ++ show n)
+
+-- ------------------------------------------------------------ validation
+
+-- | The frozen Fiber field triple the writer may touch, with exact
+-- descriptors verified against @ghcjvm.rts.Fiber@: the word bank, the
+-- reference bank, and the dispatch target.
+fiberFields :: [(String, String, String)]
+fiberFields =
+  [ ("ghcjvm.rts.Fiber", "w", "[J")
+  , ("ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+  , ("ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;")
+  ]
+
+-- | The single admitted static call for slice 1: the constructor
+-- allocation charge, verified against
+-- @ghcjvm.rts.AllocationCharge.chargeAfterSuccess(Fiber,long)@.
+admittedStatics :: [(String, String, String)]
+admittedStatics =
+  [ ("ghcjvm.rts.AllocationCharge", "chargeAfterSuccess", "(Lghcjvm/rts/Fiber;J)V")
+  ]
+
+-- | The single admitted virtual call for slice 1: pushing the resume
+-- info, verified against @ghcjvm.rts.Fiber.pushInfo(Info)@.
+admittedVirtuals :: [(String, String, String)]
+admittedVirtuals =
+  [ ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
+  ]
+
+-- | Structural validation of one finished method: gate shapes, label
+-- discipline, slot bounds, info agreement, the runtime-reference
+-- whitelist, and the join to the module's validated tables. The
+-- binding must be a provided planned binding whose recorded label
+-- owns the method name; unknown Java references refuse.
+validateFinishedMethod :: [LM.Identity] -> [(LM.Identity, Integer)] -> FinishedMethod -> Either String ()
+validateFinishedMethod provided labelMap m = do
+  let ctx = "method(" ++ fmOwner m ++ "." ++ fmName m ++ ")"
+  unless (fmBinding m `elem` provided)
+    (Left ("unresolved method binding at " ++ ctx))
+  case lookup (fmBinding m) labelMap of
+    Nothing -> Left ("method binding without a recorded label at " ++ ctx)
+    Just label -> unless (fmName m == "b" ++ show label)
+      (Left ("method name disagrees with the recorded label at " ++ ctx))
+  unless (isMethodOwner (fmOwner m))
+    (Left ("method.owner is not hs/<unit>/<module slash> at " ++ ctx))
+  unless (isMethodName (fmName m))
+    (Left ("method.name is not b<label> at " ++ ctx))
+  unless (fmDescriptor m == "(Lghcjvm/rts/Fiber;)I")
+    (Left ("method.descriptor is not (Lghcjvm/rts/Fiber;)I at " ++ ctx))
+  unless (2 <= fmMaxLocals m)
+    (Left ("method.max_locals below receiver+fiber at " ++ ctx))
+  let labels = [name | FLabel name <- fmCode m]
+  unless (length (nub labels) == length labels)
+    (Left ("duplicate label at " ++ ctx))
+  mapM_ (checkTarget labels ctx) [target | FGoto target <- fmCode m]
+  unless (not (null (fmCode m)))
+    (Left ("method without code at " ++ ctx))
+  let indices = map miIndex (fmInfos m)
+  unless (length (nub indices) == length indices)
+    (Left ("duplicate info index at " ++ ctx))
+  mapM_ (checkInfo ctx) (fmInfos m)
+  mapM_ (checkOp ctx (fmOwner m) (fmMaxLocals m)) (fmCode m)
+  where
+    checkTarget labels c target =
+      unless (target `elem` labels)
+        (Left ("branch to undefined label at " ++ c ++ ": " ++ target))
+
+-- | Owner shape mirroring the scalar plan gate: @hs/@ prefix, no
+-- dots, longer than the prefix.
+isMethodOwner :: String -> Bool
+isMethodOwner owner =
+  take 3 owner == "hs/" && '.' `notElem` owner && length owner > 3
+
+-- | Method names are @b@ plus a canonical block label.
+isMethodName :: String -> Bool
+isMethodName ('b' : digits) = not (null digits) && all isLabelChar digits
+isMethodName _ = False
+
+isLabelChar :: Char -> Bool
+isLabelChar c = isAlphaNum c || c == '_' || c == '$'
+
+checkInfo :: String -> MethodInfo -> Either String ()
+checkInfo ctx info = do
+  let ictx = ctx ++ ".info(" ++ show (miIndex info) ++ ")"
+  unless (miIndex info >= 0) (Left ("negative info index at " ++ ictx))
+  unless (not (null (miName info))) (Left ("empty info name at " ++ ictx))
+  mapM_ (nonNegative ictx)
+    [ ("formal_arity", miFormalArity info)
+    , ("incoming_w", miIncomingW info)
+    , ("incoming_r", miIncomingR info)
+    , ("saved_w", miSavedW info)
+    , ("saved_r", miSavedR info)
+    ]
+  where
+    nonNegative c (key, n) =
+      unless (n >= 0) (Left ("negative " ++ key ++ " at " ++ c))
+
+checkOp :: String -> String -> Int -> FinishedOp -> Either String ()
+checkOp ctx owner maxLocals op = case op of
+  FLabel name -> unless (validLabel name) (Left ("bad label at " ++ ctx))
+  FGoto _ -> Right ()
+  FLoadWord slot -> slotOk slot
+  FLoadRef slot -> slotOk slot
+  FLoadInt slot -> slotOk slot
+  FStoreWord slot -> slotOk slot
+  FStoreRef slot -> slotOk slot
+  FStoreInt slot -> slotOk slot
+  FLdcInt _ -> Right ()
+  FLdcLong _ -> Right ()
+  FGetField o n d -> checkField o n d
+  FPutField o n d -> checkField o n d
+  FArrayLoad -> Right ()
+  FArrayLoadLong -> Right ()
+  FArrayStoreLong -> Right ()
+  FNew cls -> checkRtsClass cls
+  FDup -> Right ()
+  FInvokeSpecial o n d -> do
+    unless (n == "<init>") (Left ("invokespecial target is not <init> at " ++ ctx))
+    unless (not (null d) && last d == 'V')
+      (Left ("invokespecial descriptor is not a void method at " ++ ctx))
+    checkRtsClass o
+  FInvokeStatic o n d ->
+    unless ((o, n, d) `elem` admittedStatics)
+      (Left ("unlisted static call at " ++ ctx ++ ": " ++ o ++ "." ++ n))
+  FInvokeVirtual o n d ->
+    unless ((o, n, d) `elem` admittedVirtuals)
+      (Left ("unlisted virtual call at " ++ ctx ++ ": " ++ o ++ "." ++ n))
+  FIAdd -> Right ()
+  FIReturn -> Right ()
+  FAReturn -> Right ()
+  FReturn -> Right ()
+  where
+    slotOk slot =
+      unless (0 <= slot && slot < maxLocals)
+        (Left ("slot outside max_locals at " ++ ctx ++ ": " ++ show slot))
+    validLabel name = not (null name) && all isLabelChar name
+    checkField o n d
+      | (o, n, d) `elem` fiberFields = Right ()
+      | o == owner && n == "infos" && d == "[Lghcjvm/rts/Info;" = Right ()
+      | otherwise = Left ("unlisted field at " ++ ctx ++ ": " ++ o ++ "." ++ n)
+    checkRtsClass cls =
+      unless (cls == owner || "ghcjvm.rts." `isPrefixOf` cls)
+        (Left ("class outside ghcjvm.rts at " ++ ctx ++ ": " ++ cls))

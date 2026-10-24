@@ -1,0 +1,146 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Focused checks for the additive finished-method carrier: canonical
+-- round-trips with byte identity, strict decode refusals, and
+-- validation agreement for the slice-1 vocabulary. The positive case
+-- is an illustrative entry/resume pair exercising labels, the Fiber
+-- field triple, the generated infos array, object creation, the
+-- admitted allocation charge and typed returns; exact RTS call
+-- sequences for real closures are owned by the lowering lane once its
+-- Codegen grounding lands, not by this vocabulary probe. No fixture
+-- or JVM execution.
+module Main (main) where
+
+import Control.Monad (unless)
+import Data.List (isPrefixOf)
+import qualified LinkMetadata as LM
+import FinishedMethod
+
+main :: IO ()
+main = do
+  positiveRoundTrip
+  refusalRows
+  validationRows
+  putStrLn "FinishedMethodCheck: focused checks passed"
+
+assert :: String -> Bool -> IO ()
+assert label condition = unless condition (ioError (userError label))
+
+isLeft :: Either a b -> Bool
+isLeft (Left _) = True
+isLeft _ = False
+
+unit :: String
+unit = "u"
+
+modul :: String
+modul = "M"
+
+owner :: String
+owner = "hs/u/M"
+
+vIdent :: LM.Identity
+vIdent = LM.Identity "binding" unit modul "v" "v" Nothing Nothing
+
+thunkInfo :: MethodInfo
+thunkInfo = MethodInfo 0 Thunk "e" 1 0 0 0 0 False
+
+resumeInfo :: MethodInfo
+resumeInfo = MethodInfo 1 ReturnPoint "s" 0 1 0 0 0 False
+
+-- | Illustrative entry/resume pair: the entry pushes the resume info
+-- and banks a word, the resume allocates a constructor payload,
+-- charges it, and returns the reference.
+sampleMethod :: FinishedMethod
+sampleMethod = FinishedMethod
+  vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" 2
+  [thunkInfo, resumeInfo]
+  [ FLabel "e"
+  , FLoadRef 1
+  , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt 1
+  , FArrayLoad
+  , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "w" "[J"
+  , FLdcInt 20
+  , FLdcLong 7
+  , FArrayStoreLong
+  , FGoto "s"
+  , FLabel "s"
+  , FNew "ghcjvm.rts.Con$W1"
+  , FDup
+  , FLdcInt 3
+  , FInvokeSpecial "ghcjvm.rts.Con$W1" "<init>" "(I)V"
+  , FLoadRef 1
+  , FLdcLong 16
+  , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"
+  , FAReturn
+  ]
+
+pools :: ([LM.Identity], [(LM.Identity, Integer)])
+pools = ([vIdent], [(vIdent, 0)])
+
+positiveRoundTrip :: IO ()
+positiveRoundTrip = do
+  let text = encodeFinishedMethod sampleMethod
+  case parseFinishedMethod text of
+    Left why -> ioError (userError ("sample method refused: " ++ why))
+    Right back -> do
+      assert "sample method round-trips" (back == sampleMethod)
+      assert "sample method re-encodes byte-identically"
+        (encodeFinishedMethod back == text)
+      let (provided, labelMap) = pools
+      assert "sample method validates"
+        (validateFinishedMethod provided labelMap back == Right ())
+
+refusalRows :: IO ()
+refusalRows = do
+  let text = encodeFinishedMethod sampleMethod
+  assert "bad schema refuses" (isLeft (parseFinishedMethod (swap "\"method_schema\":1" "\"method_schema\":2" text)))
+  assert "bad profile refuses"
+    (isLeft (parseFinishedMethod (swap "mplan-method-v1" "mplan-method-v2" text)))
+  assert "unknown op refuses"
+    (isLeft (parseFinishedMethod (swap "\"op\":\"dup\"" "\"op\":\"monitorenter\"" text)))
+  assert "extra key refuses"
+    (isLeft (parseFinishedMethod (swap "\"profile\":" "\"zzz\":1,\"profile\":" text)))
+  assert "unknown info kind refuses"
+    (isLeft (parseFinishedMethod (swap "\"kind\":\"thunk\"" "\"kind\":\"caf\"" text)))
+  assert "negative slot refuses"
+    (isLeft (parseFinishedMethod (swap "\"slot\":1" "\"slot\":-1" text)))
+
+validationRows :: IO ()
+validationRows = do
+  let (provided, labelMap) = pools
+      bad label f = assert label (isLeft (validateFinishedMethod provided labelMap (f sampleMethod)))
+      code ops m = m { fmCode = ops }
+  bad "unresolved binding refuses"
+    (\m -> m { fmBinding = LM.Identity "binding" unit modul "missing" "v" Nothing Nothing })
+  bad "bad owner refuses" (\m -> m { fmOwner = "Main" })
+  bad "bad name refuses" (\m -> m { fmName = "entry" })
+  bad "bad descriptor refuses" (\m -> m { fmDescriptor = "(I)I" })
+  bad "small max_locals refuses" (\m -> m { fmMaxLocals = 1 })
+  bad "empty code refuses" (\m -> m { fmCode = [] })
+  bad "undefined goto refuses" (code [FLabel "e", FGoto "nowhere"])
+  bad "duplicate label refuses" (code [FLabel "e", FLabel "e", FReturn])
+  bad "slot outside max_locals refuses" (code [FLoadRef 2, FReturn])
+  bad "unlisted field refuses"
+    (code [FGetField "java.lang.System" "out" "Ljava/io/PrintStream;", FReturn])
+  bad "unlisted class refuses" (code [FNew "java.lang.Object", FReturn])
+  bad "non-init invokespecial refuses"
+    (code [FInvokeSpecial "ghcjvm.rts.Con$W1" "run" "(I)V", FReturn])
+  bad "unlisted static refuses"
+    (code [FInvokeStatic "ghcjvm.rts.Alloc" "otherCall" "(Lghcjvm/rts/Fiber;J)V", FReturn])
+  bad "unlisted virtual refuses"
+    (code [FInvokeVirtual "ghcjvm.rts.Fiber" "other" "(Lghcjvm/rts/Info;)V", FReturn])
+  bad "duplicate info index refuses" (\m -> m { fmInfos = [thunkInfo, thunkInfo] })
+  assert "label disagreement refuses"
+    (isLeft (validateFinishedMethod provided [(vIdent, 1)] sampleMethod))
+
+-- | Single textual substitution; the test inputs are fixed strings,
+-- so a missing needle is a test bug, not a refusal case.
+swap :: String -> String -> String -> String
+swap _ _ [] = []
+swap needle replacement hay@(c : cs)
+  | needle `isPrefixOf` hay = replacement ++ drop (length needle) hay
+  | otherwise = c : swap needle replacement hay
