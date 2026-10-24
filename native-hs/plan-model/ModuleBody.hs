@@ -55,7 +55,7 @@ import PlanModel
   , asStr
   , decodePlan
   , encodePlanValue
-  , field
+  , planField
   , pDocHash
   , pSrcHash
   , pWorker
@@ -197,20 +197,20 @@ decodeBodyContract :: JVal -> Either String BodyContract
 decodeBodyContract val = do
   kvs <- asObj "body" val
   checkKeys "body" required [] kvs
-  schema <- field "body_schema" kvs >>= asInt "body.body_schema"
+  schema <- planField "body_schema" kvs >>= asInt "body.body_schema"
   unless (schema == bodySchema) (Left ("unexpected body.body_schema: " ++ show schema))
-  profile <- field "profile" kvs >>= asStr "body.profile"
+  profile <- planField "profile" kvs >>= asStr "body.profile"
   unless (profile == bodyProfile) (Left ("unexpected body.profile: " ++ show profile))
-  binding <- field "binding" kvs >>= decodeIdentity "body.binding"
-  update <- field "update" kvs >>= asStr "body.update" >>= parseUpdateKind "body.update"
-  ccs <- field "ccs" kvs >>= reqNonempty "body.ccs"
-  captures <- field "captures" kvs >>= asArr "body.captures"
+  binding <- planField "binding" kvs >>= decodeIdentity "body.binding"
+  update <- planField "update" kvs >>= asStr "body.update" >>= parseUpdateKind "body.update"
+  ccs <- planField "ccs" kvs >>= reqNonempty "body.ccs"
+  captures <- planField "captures" kvs >>= asArr "body.captures"
     >>= mapM (decodeIdentity "body.captures[]")
-  entry <- field "entry" kvs >>= reqNonempty "body.entry"
-  blocks <- field "blocks" kvs >>= asArr "body.blocks"
+  entry <- planField "entry" kvs >>= reqNonempty "body.entry"
+  blocks <- planField "blocks" kvs >>= asArr "body.blocks"
     >>= mapM (decodeBlock "body.blocks[]")
-  docHash <- field "doc_sha256" kvs >>= reqNonempty "body.doc_sha256"
-  srcHash <- field "source_sha256" kvs >>= reqNonempty "body.source_sha256"
+  docHash <- planField "doc_sha256" kvs >>= reqNonempty "body.doc_sha256"
+  srcHash <- planField "source_sha256" kvs >>= reqNonempty "body.source_sha256"
   pure (BodyContract binding update ccs captures entry blocks docHash srcHash)
   where
     required =
@@ -255,17 +255,17 @@ decodeIdentity :: String -> JVal -> Either String LM.Identity
 decodeIdentity ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["entity", "module", "name", "ns", "unit"] ["ord", "parent"] kvs
-  entity <- field "entity" kvs >>= reqNonempty (ctx ++ ".entity")
-  modul <- field "module" kvs >>= reqNonempty (ctx ++ ".module")
-  name <- field "name" kvs >>= reqNonempty (ctx ++ ".name")
-  ns <- field "ns" kvs >>= reqNonempty (ctx ++ ".ns")
-  unit <- field "unit" kvs >>= reqNonempty (ctx ++ ".unit")
+  entity <- planField "entity" kvs >>= reqNonempty (ctx ++ ".entity")
+  modul <- planField "module" kvs >>= reqNonempty (ctx ++ ".module")
+  name <- planField "name" kvs >>= reqNonempty (ctx ++ ".name")
+  ns <- planField "ns" kvs >>= reqNonempty (ctx ++ ".ns")
+  unit <- planField "unit" kvs >>= reqNonempty (ctx ++ ".unit")
   ordVal <- case lookup "ord" kvs of
     Nothing -> pure Nothing
-    Just _ -> Just <$> (field "ord" kvs >>= asInt (ctx ++ ".ord") >>= checkWord32 (ctx ++ ".ord"))
+    Just _ -> Just <$> (planField "ord" kvs >>= asInt (ctx ++ ".ord") >>= checkWord32 (ctx ++ ".ord"))
   parentVal <- case lookup "parent" kvs of
     Nothing -> pure Nothing
-    Just _ -> Just <$> (field "parent" kvs >>= asStr (ctx ++ ".parent"))
+    Just _ -> Just <$> (planField "parent" kvs >>= asStr (ctx ++ ".parent"))
   pure (LM.Identity entity unit modul name ns (fmap fromInteger ordVal) parentVal)
 
 -- | Manifest word-32 number domain for @ord@, @tag@ and @arity@.
@@ -292,13 +292,13 @@ decodeBlock :: String -> JVal -> Either String BodyBlock
 decodeBlock ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["calls", "con_uses", "label", "plan", "role"] [] kvs
-  calls <- field "calls" kvs >>= asArr (ctx ++ ".calls")
+  calls <- planField "calls" kvs >>= asArr (ctx ++ ".calls")
     >>= mapM (decodeCall (ctx ++ ".calls[]"))
-  conUses <- field "con_uses" kvs >>= asArr (ctx ++ ".con_uses")
+  conUses <- planField "con_uses" kvs >>= asArr (ctx ++ ".con_uses")
     >>= mapM (decodeConUse (ctx ++ ".con_uses[]"))
-  label <- field "label" kvs >>= reqNonempty (ctx ++ ".label")
-  plan <- field "plan" kvs >>= decodePlan
-  role <- field "role" kvs >>= asStr (ctx ++ ".role") >>= parseBodyRole (ctx ++ ".role")
+  label <- planField "label" kvs >>= reqNonempty (ctx ++ ".label")
+  plan <- planField "plan" kvs >>= decodePlan
+  role <- planField "role" kvs >>= asStr (ctx ++ ".role") >>= parseBodyRole (ctx ++ ".role")
   pure (BodyBlock label role plan calls conUses)
 
 -- Key order is code-point sorted at every level, as the canonical
@@ -323,19 +323,19 @@ encodeCall call = PObj $ case csFun call of
 decodeCall :: String -> JVal -> Either String CallSite
 decodeCall ctx val = do
   kvs <- asObj ctx val
-  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind")
+  kind <- planField "kind" kvs >>= asStr (ctx ++ ".kind")
   fun <- case kind of
     "binding" -> do
       checkKeys ctx ["arity", "arg_reps", "callee", "kind", "result_reps"] [] kvs
-      CallBinding <$> (field "callee" kvs >>= decodeIdentity (ctx ++ ".callee"))
+      CallBinding <$> (planField "callee" kvs >>= decodeIdentity (ctx ++ ".callee"))
     "primop" -> do
       checkKeys ctx ["arity", "arg_reps", "kind", "primop", "result_reps"] [] kvs
-      CallPrimop <$> (field "primop" kvs >>= reqNonempty (ctx ++ ".primop"))
+      CallPrimop <$> (planField "primop" kvs >>= reqNonempty (ctx ++ ".primop"))
     _ -> Left (ctx ++ ": unknown call kind \"" ++ kind ++ "\"")
-  arity <- field "arity" kvs >>= asInt (ctx ++ ".arity") >>= checkWord32 (ctx ++ ".arity")
-  argReps <- field "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
+  arity <- planField "arity" kvs >>= asInt (ctx ++ ".arity") >>= checkWord32 (ctx ++ ".arity")
+  argReps <- planField "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
     >>= mapM (reqNonempty (ctx ++ ".arg_reps[]"))
-  resultReps <- field "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
+  resultReps <- planField "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
     >>= mapM (reqNonempty (ctx ++ ".result_reps[]"))
   pure (CallSite fun (fromInteger arity) argReps resultReps)
 
@@ -351,10 +351,10 @@ decodeConUse :: String -> JVal -> Either String ConUse
 decodeConUse ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["con", "field_reps", "tag"] [] kvs
-  con <- field "con" kvs >>= decodeIdentity (ctx ++ ".con")
-  fieldReps <- field "field_reps" kvs >>= asArr (ctx ++ ".field_reps")
+  con <- planField "con" kvs >>= decodeIdentity (ctx ++ ".con")
+  fieldReps <- planField "field_reps" kvs >>= asArr (ctx ++ ".field_reps")
     >>= mapM (reqNonempty (ctx ++ ".field_reps[]"))
-  tag <- field "tag" kvs >>= asInt (ctx ++ ".tag") >>= checkWord32 (ctx ++ ".tag")
+  tag <- planField "tag" kvs >>= asInt (ctx ++ ".tag") >>= checkWord32 (ctx ++ ".tag")
   pure (ConUse con (fromInteger tag) fieldReps)
 
 -- | Structural validation against the accompanying v2 request tables:

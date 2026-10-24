@@ -59,7 +59,7 @@ module PlanModel
   , asStr
   , asInt
   , exactKeys
-  , field
+  , planField
   ) where
 
 import Data.Char (isDigit, ord)
@@ -669,8 +669,8 @@ exactKeys ctx want kvs = do
     then Left ("key mismatch at " ++ ctx)
     else Right kvs
 
-field :: String -> [(String, JVal)] -> Either String JVal
-field name kvs =
+planField :: String -> [(String, JVal)] -> Either String JVal
+planField name kvs =
   case lookup name kvs of
     Just v -> Right v
     Nothing -> Left ("missing field: " ++ name)
@@ -679,18 +679,18 @@ decodeWorker :: String -> JVal -> Either String WorkerIdent
 decodeWorker ctx val = do
   kvs <- asObj ctx val
   exact <- exactKeys ctx ["module", "name", "ns", "unit"] kvs
-  u <- field "unit" exact >>= asStr (ctx ++ ".unit")
-  m <- field "module" exact >>= asStr (ctx ++ ".module")
-  n <- field "name" exact >>= asStr (ctx ++ ".name")
-  s <- field "ns" exact >>= asStr (ctx ++ ".ns")
+  u <- planField "unit" exact >>= asStr (ctx ++ ".unit")
+  m <- planField "module" exact >>= asStr (ctx ++ ".module")
+  n <- planField "name" exact >>= asStr (ctx ++ ".name")
+  s <- planField "ns" exact >>= asStr (ctx ++ ".ns")
   Right (WorkerIdent u m n s)
 
 decodeMethod :: JVal -> Either String MethodRef
 decodeMethod val = do
   kvs <- asObj "method" val
   exact <- exactKeys "method" ["name", "owner"] kvs
-  n <- field "name" exact >>= asStr "method.name"
-  o <- field "owner" exact >>= asStr "method.owner"
+  n <- planField "name" exact >>= asStr "method.name"
+  o <- planField "owner" exact >>= asStr "method.owner"
   Right (MethodRef o n)
 
 decodeSlotType :: String -> JVal -> Either String SlotType
@@ -706,25 +706,25 @@ decodeSlot :: JVal -> Either String SlotDecl
 decodeSlot val = do
   kvs <- asObj "slots[]" val
   exact <- exactKeys "slots[]" ["cat", "start", "type"] kvs
-  c <- field "cat" exact >>= asInt "slots[].cat"
-  s <- field "start" exact >>= asInt "slots[].start"
-  t <- field "type" exact >>= decodeSlotType "slots[].type"
+  c <- planField "cat" exact >>= asInt "slots[].cat"
+  s <- planField "start" exact >>= asInt "slots[].start"
+  t <- planField "type" exact >>= decodeSlotType "slots[].type"
   Right (SlotDecl (fromInteger s) (fromInteger c) t)
 
 decodeReserved :: JVal -> Either String ReservedSlot
 decodeReserved val = do
   kvs <- asObj "reserved[]" val
   exact <- exactKeys "reserved[]" ["cat", "role", "slot", "type"] kvs
-  c <- field "cat" exact >>= asInt "reserved[].cat"
-  r <- field "role" exact >>= asStr "reserved[].role"
-  s <- field "slot" exact >>= asInt "reserved[].slot"
-  t <- field "type" exact >>= decodeSlotType "reserved[].type"
+  c <- planField "cat" exact >>= asInt "reserved[].cat"
+  r <- planField "role" exact >>= asStr "reserved[].role"
+  s <- planField "slot" exact >>= asInt "reserved[].slot"
+  t <- planField "type" exact >>= decodeSlotType "reserved[].type"
   Right (ReservedSlot (fromInteger s) (fromInteger c) t r)
 
 decodeOp :: JVal -> Either String Op
 decodeOp val = do
   kvs <- asObj "code[]" val
-  opName <- field "op" kvs >>= asStr "code[].op"
+  opName <- planField "op" kvs >>= asStr "code[].op"
   decodeOpBody opName kvs
 
 decodeOpBody :: String -> [(String, JVal)] -> Either String Op
@@ -735,19 +735,19 @@ decodeOpBody "lstore" kvs = OLStore <$> slotField kvs
 decodeOpBody "istore" kvs = OIStore <$> slotField kvs
 decodeOpBody "ldc_long" kvs = do
   exact <- exactKeys "code[]" ["op", "value"] kvs
-  t <- field "value" exact >>= asStr "code[].value"
+  t <- planField "value" exact >>= asStr "code[].value"
   case checkCanonicalInt64 t of
     Left why -> Left ("ldc_long: " ++ why)
     Right n -> Right (OLdcLong n)
 decodeOpBody "ldc_int" kvs = do
   exact <- exactKeys "code[]" ["op", "value"] kvs
-  n <- field "value" exact >>= asInt "code[].value"
+  n <- planField "value" exact >>= asInt "code[].value"
   Right (OLdcInt n)
 decodeOpBody "getfield" kvs = do
   exact <- exactKeys "code[]" ["descriptor", "name", "op", "owner"] kvs
-  o <- field "owner" exact >>= asStr "code[].owner"
-  n <- field "name" exact >>= asStr "code[].name"
-  d <- field "descriptor" exact >>= asStr "code[].descriptor"
+  o <- planField "owner" exact >>= asStr "code[].owner"
+  n <- planField "name" exact >>= asStr "code[].name"
+  d <- planField "descriptor" exact >>= asStr "code[].descriptor"
   if o == "ghcjvm/rts/Fiber" && n == "w" && d == "[J"
     then Right OGetField
     else Left "getfield is not the sole v1 Fiber.w:[J field"
@@ -790,20 +790,20 @@ decodeOpBody "iflt" kvs = OIflt <$> targetField kvs
 decodeOpBody "goto" kvs = OGoto <$> targetField kvs
 decodeOpBody "label" kvs = do
   exact <- exactKeys "code[]" ["initialized", "name", "op"] kvs
-  n <- field "name" exact >>= asStr "code[].name"
-  raw <- field "initialized" exact >>= asArr "code[].initialized"
+  n <- planField "name" exact >>= asStr "code[].name"
+  raw <- planField "initialized" exact >>= asArr "code[].initialized"
   inited <- mapM (asInt "code[].initialized[]") raw
   Right (OLabel n (map fromInteger inited))
 decodeOpBody "ireturn" kvs = noOperands kvs >> Right OIReturn
 decodeOpBody "get_own_info" kvs = do
   exact <- exactKeys "code[]" ["op", "target"] kvs
-  tval <- field "target" exact
+  tval <- planField "target" exact
   OGetOwnInfo <$> decodeTarget tval
 decodeOpBody "put_next" kvs = noOperands kvs >> Right OPutNext
 decodeOpBody "reserve" kvs = do
   exact <- exactKeys "code[]" ["op", "refs", "words"] kvs
-  r <- field "refs" exact >>= asInt "code[].refs"
-  w <- field "words" exact >>= asInt "code[].words"
+  r <- planField "refs" exact >>= asInt "code[].refs"
+  w <- planField "words" exact >>= asInt "code[].words"
   -- The exact frozen (1,1) request, checked on @Integer@ BEFORE
   -- narrowing: negative and oversized counts in either field refuse
   -- here instead of wrapping through 'fromInteger'.
@@ -817,11 +817,11 @@ decodeOpBody "pop_info" kvs = noOperands kvs >> Right OPopInfo
 decodeOpBody "pop_w" kvs = noOperands kvs >> Right OPopW
 decodeOpBody "get_callee_info" kvs = do
   exact <- exactKeys "code[]" ["op", "target"] kvs
-  tval <- field "target" exact
+  tval <- planField "target" exact
   OGetCalleeInfo <$> decodeTarget tval
 decodeOpBody "resume_info" kvs = do
   exact <- exactKeys "code[]" ["label", "op"] kvs
-  name <- field "label" exact >>= asStr "code[].label"
+  name <- planField "label" exact >>= asStr "code[].label"
   if null name
     then Left "resume_info has an empty label"
     else Right (OResumeInfo name)
@@ -832,9 +832,9 @@ decodeTarget val = do
   kvs <- asObj "code[].target" val
   exact <- exactKeys "code[].target" ["class_entry", "identity", "method"] kvs
   (entity, unit, modName, name, ns, mord) <-
-    field "identity" exact >>= decodeTargetIdent
-  meth <- field "method" exact >>= decodeTargetMethod
-  cls <- field "class_entry" exact >>= asStr "code[].target.class_entry"
+    planField "identity" exact >>= decodeTargetIdent
+  meth <- planField "method" exact >>= decodeTargetMethod
+  cls <- planField "class_entry" exact >>= asStr "code[].target.class_entry"
   if null cls
     then Left "empty class_entry at code[].target.class_entry"
     else Right ()
@@ -854,11 +854,11 @@ decodeTargetIdent val = do
     if "ord" `elem` names
       then exactKeys "code[].target.identity" (want ++ ["ord"]) kvs
       else exactKeys "code[].target.identity" want kvs
-  entity <- field "entity" exact >>= asStr "code[].target.identity.entity"
-  unit <- field "unit" exact >>= asStr "code[].target.identity.unit"
-  modName <- field "module" exact >>= asStr "code[].target.identity.module"
-  name <- field "name" exact >>= asStr "code[].target.identity.name"
-  ns <- field "ns" exact >>= asStr "code[].target.identity.ns"
+  entity <- planField "entity" exact >>= asStr "code[].target.identity.entity"
+  unit <- planField "unit" exact >>= asStr "code[].target.identity.unit"
+  modName <- planField "module" exact >>= asStr "code[].target.identity.module"
+  name <- planField "name" exact >>= asStr "code[].target.identity.name"
+  ns <- planField "ns" exact >>= asStr "code[].target.identity.ns"
   mapM_ (nonEmpty "code[].target.identity") [entity, unit, modName, name, ns]
   if entity /= "binding"
     then Left "tail target identity entity is not binding"
@@ -880,8 +880,8 @@ decodeTargetMethod :: JVal -> Either String MethodRef
 decodeTargetMethod val = do
   kvs <- asObj "code[].target.method" val
   exact <- exactKeys "code[].target.method" ["name", "owner"] kvs
-  n <- field "name" exact >>= asStr "code[].target.method.name"
-  o <- field "owner" exact >>= asStr "code[].target.method.owner"
+  n <- planField "name" exact >>= asStr "code[].target.method.name"
+  o <- planField "owner" exact >>= asStr "code[].target.method.owner"
   mapM_ (nonEmpty "code[].target.method") [n, o]
   Right (MethodRef o n)
 
@@ -894,18 +894,18 @@ nonEmpty ctx t =
 slotField :: [(String, JVal)] -> Either String Int
 slotField kvs = do
   exact <- exactKeys "code[]" ["op", "slot"] kvs
-  n <- field "slot" exact >>= asInt "code[].slot"
+  n <- planField "slot" exact >>= asInt "code[].slot"
   Right (fromInteger n)
 
 targetField :: [(String, JVal)] -> Either String String
 targetField kvs = do
   exact <- exactKeys "code[]" ["op", "target"] kvs
-  field "target" exact >>= asStr "code[].target"
+  planField "target" exact >>= asStr "code[].target"
 
 noOperands :: [(String, JVal)] -> Either String ()
 noOperands kvs = do
   exact <- exactKeys "code[]" ["op"] kvs
-  _ <- field "op" exact
+  _ <- planField "op" exact
   Right ()
 
 -- | Per-gate raw opcode vocabulary (accepted ADR26 amendment plus
@@ -1100,19 +1100,19 @@ decodeAdmission :: JVal -> Either String Admission
 decodeAdmission val = do
   kvs <- asObj "admission" val
   exact <- exactKeys "admission" ["doc_sha256", "gate", "source_sha256", "worker"] kvs
-  d <- field "doc_sha256" exact >>= asStr "admission.doc_sha256"
-  g <- field "gate" exact >>= asStr "admission.gate"
-  s <- field "source_sha256" exact >>= asStr "admission.source_sha256"
-  w <- field "worker" exact >>= decodeWorker "admission.worker"
+  d <- planField "doc_sha256" exact >>= asStr "admission.doc_sha256"
+  g <- planField "gate" exact >>= asStr "admission.gate"
+  s <- planField "source_sha256" exact >>= asStr "admission.source_sha256"
+  w <- planField "worker" exact >>= decodeWorker "admission.worker"
   Right (Admission w d s g)
 
 decodeLimits :: JVal -> Either String ()
 decodeLimits val = do
   kvs <- asObj "limits" val
   exact <- exactKeys "limits" ["max_instructions", "max_labels", "max_slots"] kvs
-  i <- field "max_instructions" exact >>= asInt "limits.max_instructions"
-  l <- field "max_labels" exact >>= asInt "limits.max_labels"
-  s <- field "max_slots" exact >>= asInt "limits.max_slots"
+  i <- planField "max_instructions" exact >>= asInt "limits.max_instructions"
+  l <- planField "max_labels" exact >>= asInt "limits.max_labels"
+  s <- planField "max_slots" exact >>= asInt "limits.max_slots"
   if i == toInteger limitMaxInstructions
      && l == toInteger limitMaxLabels
      && s == toInteger limitMaxSlots
@@ -1131,36 +1131,36 @@ decodePlan val = do
         , "slots", "worker"
         ]
   exact <- exactKeys "plan" want kvs
-  schema <- field "plan_schema" exact >>= asInt "plan_schema"
+  schema <- planField "plan_schema" exact >>= asInt "plan_schema"
   if schema /= planSchema
     then Left "plan_schema is not 1"
     else Right ()
-  worker <- field "worker" exact >>= decodeWorker "worker"
-  method <- field "method" exact >>= decodeMethod
-  docH <- field "doc_sha256" exact >>= asStr "doc_sha256"
-  srcH <- field "source_sha256" exact >>= asStr "source_sha256"
-  prof <- field "profile" exact >>= asStr "profile"
+  worker <- planField "worker" exact >>= decodeWorker "worker"
+  method <- planField "method" exact >>= decodeMethod
+  docH <- planField "doc_sha256" exact >>= asStr "doc_sha256"
+  srcH <- planField "source_sha256" exact >>= asStr "source_sha256"
+  prof <- planField "profile" exact >>= asStr "profile"
   if prof /= planProfile
     then Left "profile is not mplan-blockInt-v1"
     else Right ()
-  desc <- field "descriptor" exact >>= asStr "descriptor"
+  desc <- planField "descriptor" exact >>= asStr "descriptor"
   if desc /= planDescriptor
     then Left "descriptor mismatch"
     else Right ()
-  _ <- field "limits" exact >>= decodeLimits
-  reservedRaw <- field "reserved" exact >>= asArr "reserved"
+  _ <- planField "limits" exact >>= decodeLimits
+  reservedRaw <- planField "reserved" exact >>= asArr "reserved"
   reserved <- mapM decodeReserved reservedRaw
-  slotsRaw <- field "slots" exact >>= asArr "slots"
+  slotsRaw <- planField "slots" exact >>= asArr "slots"
   slotDecls <- mapM decodeSlot slotsRaw
-  codeRaw <- field "code" exact >>= asArr "code"
+  codeRaw <- planField "code" exact >>= asArr "code"
   ops <- mapM decodeOp codeRaw
-  admission <- field "admission" exact >>= decodeAdmission
+  admission <- planField "admission" exact >>= decodeAdmission
   mapM_ (checkGateOp (aGate admission)) ops
-  regions <- field "regions" exact >>= asArr "regions"
+  regions <- planField "regions" exact >>= asArr "regions"
   if null regions
     then Right ()
     else Left "regions must be []"
-  meta <- field "source_meta" exact >>= asObj "source_meta"
+  meta <- planField "source_meta" exact >>= asObj "source_meta"
   if null meta
     then Right ()
     else Left "source_meta must be {}"

@@ -56,7 +56,7 @@ import PlanModel
   , asStr
   , decodePlan
   , encodePlanValue
-  , field
+  , planField
   , renderJson
   , validatePlan
   )
@@ -210,38 +210,38 @@ decodeModuleRequest :: JVal -> Either String ModuleRequest
 decodeModuleRequest val = do
   kvs <- asObj "request" val
   checkKeys "request" required optional kvs
-  schema <- field "module_schema" kvs >>= asInt "request.module_schema"
+  schema <- planField "module_schema" kvs >>= asInt "request.module_schema"
   unlessEq "request.module_schema" schema moduleSchema
-  profile <- field "profile" kvs >>= asStr "request.profile"
+  profile <- planField "profile" kvs >>= asStr "request.profile"
   unlessEq "request.profile" profile moduleProfile
-  coverage <- field "coverage" kvs >>= asStr "request.coverage"
+  coverage <- planField "coverage" kvs >>= asStr "request.coverage"
   unlessEq "request.coverage" coverage moduleCoverage
-  unit <- field "unit" kvs >>= reqNonempty "request.unit"
-  modul <- field "module" kvs >>= reqNonempty "request.module"
-  docHash <- field "doc_sha256" kvs >>= reqNonempty "request.doc_sha256"
-  srcHash <- field "source_sha256" kvs >>= reqNonempty "request.source_sha256"
-  blockEntries <- field "block_entries" kvs >>= asArr "request.block_entries"
+  unit <- planField "unit" kvs >>= reqNonempty "request.unit"
+  modul <- planField "module" kvs >>= reqNonempty "request.module"
+  docHash <- planField "doc_sha256" kvs >>= reqNonempty "request.doc_sha256"
+  srcHash <- planField "source_sha256" kvs >>= reqNonempty "request.source_sha256"
+  blockEntries <- planField "block_entries" kvs >>= asArr "request.block_entries"
     >>= mapM (decodeIdentity "request.block_entries[]")
   programEntry <- case lookup "program_entry" kvs of
     Nothing -> pure Nothing
     Just entryVal -> Just <$> decodeProgramEntry "request.program_entry" entryVal
-  imports <- field "imports" kvs >>= asArr "request.imports"
+  imports <- planField "imports" kvs >>= asArr "request.imports"
     >>= mapM (decodeImport "request.imports[]")
-  statics <- field "statics" kvs >>= asArr "request.statics"
+  statics <- planField "statics" kvs >>= asArr "request.statics"
     >>= mapM (decodeStaticRow "request.statics[]")
-  staticDefs <- field "static_defs" kvs >>= asArr "request.static_defs"
+  staticDefs <- planField "static_defs" kvs >>= asArr "request.static_defs"
     >>= mapM (decodeStaticDef "request.static_defs[]")
-  constructors <- field "constructors" kvs >>= asArr "request.constructors"
+  constructors <- planField "constructors" kvs >>= asArr "request.constructors"
     >>= mapM (decodeConstructor "request.constructors[]")
-  literals <- field "literals" kvs >>= asArr "request.literals"
+  literals <- planField "literals" kvs >>= asArr "request.literals"
     >>= mapM (decodeLiteral "request.literals[]")
-  bindings <- field "bindings" kvs >>= asArr "request.bindings"
+  bindings <- planField "bindings" kvs >>= asArr "request.bindings"
     >>= mapM (decodeBinding "request.bindings[]")
-  inventory <- field "inventory" kvs >>= asArr "request.inventory"
+  inventory <- planField "inventory" kvs >>= asArr "request.inventory"
     >>= mapM (decodeIdentity "request.inventory[]")
-  refusedBindings <- field "refused_bindings" kvs >>= asArr "request.refused_bindings"
+  refusedBindings <- planField "refused_bindings" kvs >>= asArr "request.refused_bindings"
     >>= mapM (decodeRefused "request.refused_bindings[]")
-  refusedRefs <- field "refused_refs" kvs >>= asArr "request.refused_refs"
+  refusedRefs <- planField "refused_refs" kvs >>= asArr "request.refused_refs"
     >>= mapM (decodeIdentity "request.refused_refs[]")
   pure (ModuleRequest unit modul docHash srcHash blockEntries programEntry
     imports statics staticDefs constructors literals bindings inventory
@@ -319,17 +319,17 @@ decodeIdentity :: String -> JVal -> Either String LM.Identity
 decodeIdentity ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["entity", "module", "name", "ns", "unit"] ["ord", "parent"] kvs
-  entity <- field "entity" kvs >>= reqNonempty (ctx ++ ".entity")
-  modul <- field "module" kvs >>= reqNonempty (ctx ++ ".module")
-  name <- field "name" kvs >>= reqNonempty (ctx ++ ".name")
-  ns <- field "ns" kvs >>= reqNonempty (ctx ++ ".ns")
-  unit <- field "unit" kvs >>= reqNonempty (ctx ++ ".unit")
+  entity <- planField "entity" kvs >>= reqNonempty (ctx ++ ".entity")
+  modul <- planField "module" kvs >>= reqNonempty (ctx ++ ".module")
+  name <- planField "name" kvs >>= reqNonempty (ctx ++ ".name")
+  ns <- planField "ns" kvs >>= reqNonempty (ctx ++ ".ns")
+  unit <- planField "unit" kvs >>= reqNonempty (ctx ++ ".unit")
   ordVal <- case lookup "ord" kvs of
     Nothing -> pure Nothing
-    Just ordJVal -> Just <$> (field "ord" kvs >>= asInt (ctx ++ ".ord") >>= checkWord32 (ctx ++ ".ord"))
+    Just _ -> Just <$> (planField "ord" kvs >>= asInt (ctx ++ ".ord") >>= checkWord32 (ctx ++ ".ord"))
   parentVal <- case lookup "parent" kvs of
     Nothing -> pure Nothing
-    Just _ -> Just <$> (field "parent" kvs >>= asStr (ctx ++ ".parent"))
+    Just _ -> Just <$> (planField "parent" kvs >>= asStr (ctx ++ ".parent"))
   pure (LM.Identity entity unit modul name ns (fmap fromInteger ordVal) parentVal)
 
 encodeProgramEntry :: ProgramEntry -> PJson
@@ -343,8 +343,8 @@ decodeProgramEntry :: String -> JVal -> Either String ProgramEntry
 decodeProgramEntry ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["declaring_module", "worker"] [] kvs
-  modul <- field "declaring_module" kvs >>= reqNonempty (ctx ++ ".declaring_module")
-  worker <- field "worker" kvs >>= decodeIdentity (ctx ++ ".worker")
+  modul <- planField "declaring_module" kvs >>= reqNonempty (ctx ++ ".declaring_module")
+  worker <- planField "worker" kvs >>= decodeIdentity (ctx ++ ".worker")
   pure (ProgramEntry worker modul)
 
 encodeImport :: LM.Import -> PJson
@@ -361,13 +361,13 @@ decodeImport :: String -> JVal -> Either String LM.Import
 decodeImport ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["arg_reps", "arity", "id"] ["result_reps"] kvs
-  argReps <- field "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
+  argReps <- planField "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
     >>= mapM (reqNonempty (ctx ++ ".arg_reps[]"))
-  arity <- field "arity" kvs >>= asInt (ctx ++ ".arity") >>= checkWord32 (ctx ++ ".arity")
-  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  arity <- planField "arity" kvs >>= asInt (ctx ++ ".arity") >>= checkWord32 (ctx ++ ".arity")
+  ident <- planField "id" kvs >>= decodeIdentity (ctx ++ ".id")
   resultReps <- case lookup "result_reps" kvs of
     Nothing -> pure Nothing
-    Just _ -> Just <$> (field "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
+    Just _ -> Just <$> (planField "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
       >>= mapM (reqNonempty (ctx ++ ".result_reps[]")))
   pure (LM.Import ident (fromInteger arity) argReps resultReps)
 
@@ -382,8 +382,8 @@ decodeStaticRow :: String -> JVal -> Either String LM.StaticEntry
 decodeStaticRow ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["id", "kind"] [] kvs
-  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
-  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind")
+  ident <- planField "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  kind <- planField "kind" kvs >>= asStr (ctx ++ ".kind")
   pure (LM.StaticEntry ident kind)
 
 encodeConstructor :: LM.Constructor -> PJson
@@ -398,10 +398,10 @@ decodeConstructor :: String -> JVal -> Either String LM.Constructor
 decodeConstructor ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["field_reps", "id", "tag"] [] kvs
-  fieldReps <- field "field_reps" kvs >>= asArr (ctx ++ ".field_reps")
+  fieldReps <- planField "field_reps" kvs >>= asArr (ctx ++ ".field_reps")
     >>= mapM (reqNonempty (ctx ++ ".field_reps[]"))
-  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
-  tag <- field "tag" kvs >>= asInt (ctx ++ ".tag") >>= checkWord32 (ctx ++ ".tag")
+  ident <- planField "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  tag <- planField "tag" kvs >>= asInt (ctx ++ ".tag") >>= checkWord32 (ctx ++ ".tag")
   pure (LM.Constructor ident (fromInteger tag) fieldReps)
 
 encodeStaticArg :: LM.StaticArg -> PJson
@@ -445,9 +445,9 @@ decodeStaticDef :: String -> JVal -> Either String LM.StaticDef
 decodeStaticDef ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["args", "con", "id"] [] kvs
-  args <- field "args" kvs >>= asArr (ctx ++ ".args") >>= mapM (decodeStaticArg (ctx ++ ".args[]"))
-  con <- field "con" kvs >>= decodeIdentity (ctx ++ ".con")
-  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  args <- planField "args" kvs >>= asArr (ctx ++ ".args") >>= mapM (decodeStaticArg (ctx ++ ".args[]"))
+  con <- planField "con" kvs >>= decodeIdentity (ctx ++ ".con")
+  ident <- planField "id" kvs >>= decodeIdentity (ctx ++ ".id")
   pure (LM.StaticDef ident con args)
 
 encodeLiteral :: LiteralEntry -> PJson
@@ -457,10 +457,10 @@ decodeLiteral :: String -> JVal -> Either String LiteralEntry
 decodeLiteral ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["kind", "label", "value"] [] kvs
-  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind")
+  kind <- planField "kind" kvs >>= asStr (ctx ++ ".kind")
   unless (kind `elem` literalKinds) (Left (ctx ++ ": unknown literal kind \"" ++ kind ++ "\""))
-  label <- field "label" kvs >>= reqNonempty (ctx ++ ".label")
-  value <- field "value" kvs >>= asStr (ctx ++ ".value")
+  label <- planField "label" kvs >>= reqNonempty (ctx ++ ".label")
+  value <- planField "value" kvs >>= asStr (ctx ++ ".value")
   pure (LiteralEntry label kind value)
 
 -- | Closed literal kinds. Anything else is a producer refusal, never a
@@ -495,14 +495,14 @@ decodeBodyInfo :: String -> JVal -> Either String BodyInfo
 decodeBodyInfo ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["captures", "descriptor", "formals"] ["resume"] kvs
-  captures <- field "captures" kvs >>= asArr (ctx ++ ".captures")
+  captures <- planField "captures" kvs >>= asArr (ctx ++ ".captures")
     >>= mapM (decodeIdentity (ctx ++ ".captures[]"))
-  descriptor <- field "descriptor" kvs >>= reqNonempty (ctx ++ ".descriptor")
-  formals <- field "formals" kvs >>= asArr (ctx ++ ".formals")
+  descriptor <- planField "descriptor" kvs >>= reqNonempty (ctx ++ ".descriptor")
+  formals <- planField "formals" kvs >>= asArr (ctx ++ ".formals")
     >>= mapM (reqNonempty (ctx ++ ".formals[]"))
   resume <- case lookup "resume" kvs of
     Nothing -> pure Nothing
-    Just _ -> Just <$> (field "resume" kvs >>= decodeIdentity (ctx ++ ".resume"))
+    Just _ -> Just <$> (planField "resume" kvs >>= decodeIdentity (ctx ++ ".resume"))
   pure (BodyInfo descriptor formals captures resume)
 
 -- | Per-kind key shapes mirror the manifest's 'bindingKeys': planned
@@ -579,11 +579,11 @@ expectInfo binding = case mbInfo binding of
 decodeBinding :: String -> JVal -> Either String ModuleBinding
 decodeBinding ctx val = do
   kvs <- asObj ctx val
-  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind") >>= parseKind (ctx ++ ".kind")
+  kind <- planField "kind" kvs >>= asStr (ctx ++ ".kind") >>= parseKind (ctx ++ ".kind")
   let (required, optional) = bindingKeys kind
   checkKeys ctx required optional kvs
-  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
-  refs <- field "refs" kvs >>= asArr (ctx ++ ".refs")
+  ident <- planField "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  refs <- planField "refs" kvs >>= asArr (ctx ++ ".refs")
     >>= mapM (decodeIdentity (ctx ++ ".refs[]"))
   label <- optWord ctx kvs "label"
   arity <- optWord ctx kvs "arity"
@@ -591,10 +591,10 @@ decodeBinding ctx val = do
   resultReps <- optReps ctx kvs "result_reps"
   bytes <- case lookup "bytes" kvs of
     Nothing -> pure Nothing
-    Just _ -> Just <$> (field "bytes" kvs >>= asStr (ctx ++ ".bytes"))
+    Just _ -> Just <$> (planField "bytes" kvs >>= asStr (ctx ++ ".bytes"))
   refusal <- case lookup "refusal" kvs of
     Nothing -> pure Nothing
-    Just _ -> Just <$> (field "refusal" kvs >>= asStr (ctx ++ ".refusal"))
+    Just _ -> Just <$> (planField "refusal" kvs >>= asStr (ctx ++ ".refusal"))
   body <- case lookup "body" kvs of
     Nothing -> pure Nothing
     Just bodyVal -> Just <$> decodePlan bodyVal
@@ -616,12 +616,12 @@ bindingKeys kind = case kind of
 optWord :: String -> [(String, JVal)] -> String -> Either String (Maybe Integer)
 optWord ctx kvs key = case lookup key kvs of
   Nothing -> pure Nothing
-  Just _ -> Just <$> (field key kvs >>= asInt (ctx ++ "." ++ key) >>= checkWord32 (ctx ++ "." ++ key))
+  Just _ -> Just <$> (planField key kvs >>= asInt (ctx ++ "." ++ key) >>= checkWord32 (ctx ++ "." ++ key))
 
 optReps :: String -> [(String, JVal)] -> String -> Either String (Maybe [String])
 optReps ctx kvs key = case lookup key kvs of
   Nothing -> pure Nothing
-  Just _ -> Just <$> (field key kvs >>= asArr (ctx ++ "." ++ key)
+  Just _ -> Just <$> (planField key kvs >>= asArr (ctx ++ "." ++ key)
     >>= mapM (reqNonempty (ctx ++ "." ++ key ++ "[]")))
 
 encodeRefused :: RefusedBinding -> PJson
@@ -635,8 +635,8 @@ decodeRefused :: String -> JVal -> Either String RefusedBinding
 decodeRefused ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["id", "reason"] [] kvs
-  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
-  reason <- field "reason" kvs >>= reqNonempty (ctx ++ ".reason")
+  ident <- planField "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  reason <- planField "reason" kvs >>= reqNonempty (ctx ++ ".reason")
   pure (RefusedBinding ident reason)
 
 -- ------------------------------------------------------------ validation

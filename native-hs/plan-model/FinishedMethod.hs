@@ -75,7 +75,7 @@ import PlanModel
   , asInt
   , asObj
   , asStr
-  , field
+  , planField
   , renderJson
   )
 
@@ -329,24 +329,24 @@ decodeFinishedMethod ctx val = do
   checkKeys ctx
     ["binding", "code", "descriptor", "doc_sha256", "infos", "max_locals"
     , "method_schema", "name", "owner", "profile", "source_sha256"] [] kvs
-  schema <- field "method_schema" kvs >>= asInt (ctx ++ ".method_schema")
+  schema <- planField "method_schema" kvs >>= asInt (ctx ++ ".method_schema")
   unless (schema == methodSchema)
     (Left ("unexpected method.method_schema: " ++ show schema))
-  profile <- field "profile" kvs >>= asStr (ctx ++ ".profile")
+  profile <- planField "profile" kvs >>= asStr (ctx ++ ".profile")
   unless (profile == methodProfile)
     (Left ("unexpected method.profile: " ++ profile))
-  binding <- field "binding" kvs >>= decodeIdent (ctx ++ ".binding")
-  code <- field "code" kvs >>= asArr (ctx ++ ".code")
+  binding <- planField "binding" kvs >>= decodeIdent (ctx ++ ".binding")
+  code <- planField "code" kvs >>= asArr (ctx ++ ".code")
     >>= mapM (decodeOp (ctx ++ ".code[]"))
-  descriptor <- field "descriptor" kvs >>= asStr (ctx ++ ".descriptor")
-  docHash <- field "doc_sha256" kvs >>= reqHex64 (ctx ++ ".doc_sha256")
-  infos <- field "infos" kvs >>= asArr (ctx ++ ".infos")
+  descriptor <- planField "descriptor" kvs >>= asStr (ctx ++ ".descriptor")
+  docHash <- planField "doc_sha256" kvs >>= reqHex64 (ctx ++ ".doc_sha256")
+  infos <- planField "infos" kvs >>= asArr (ctx ++ ".infos")
     >>= mapM (decodeInfo (ctx ++ ".infos[]"))
-  maxLocals <- field "max_locals" kvs >>= asInt (ctx ++ ".max_locals")
+  maxLocals <- planField "max_locals" kvs >>= asInt (ctx ++ ".max_locals")
     >>= checkWord (ctx ++ ".max_locals")
-  owner <- field "owner" kvs >>= asStr (ctx ++ ".owner")
-  name <- field "name" kvs >>= asStr (ctx ++ ".name")
-  srcHash <- field "source_sha256" kvs >>= reqHex64 (ctx ++ ".source_sha256")
+  owner <- planField "owner" kvs >>= asStr (ctx ++ ".owner")
+  name <- planField "name" kvs >>= asStr (ctx ++ ".name")
+  srcHash <- planField "source_sha256" kvs >>= reqHex64 (ctx ++ ".source_sha256")
   pure (FinishedMethod binding owner name descriptor docHash srcHash maxLocals infos code)
 
 decodeInfo :: String -> JVal -> Either String MethodInfo
@@ -355,20 +355,20 @@ decodeInfo ctx val = do
   checkKeys ctx
     ["capture_words_full_width", "formal_arity", "incoming_r"
     , "incoming_w", "index", "kind", "name", "saved_r", "saved_w"] [] kvs
-  index <- field "index" kvs >>= asInt (ctx ++ ".index") >>= checkWord (ctx ++ ".index")
-  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind") >>= parseKind (ctx ++ ".kind")
-  name <- field "name" kvs >>= reqNonempty (ctx ++ ".name")
-  formalArity <- field "formal_arity" kvs >>= asInt (ctx ++ ".formal_arity")
+  index <- planField "index" kvs >>= asInt (ctx ++ ".index") >>= checkWord (ctx ++ ".index")
+  kind <- planField "kind" kvs >>= asStr (ctx ++ ".kind") >>= parseKind (ctx ++ ".kind")
+  name <- planField "name" kvs >>= reqNonempty (ctx ++ ".name")
+  formalArity <- planField "formal_arity" kvs >>= asInt (ctx ++ ".formal_arity")
     >>= checkWord (ctx ++ ".formal_arity")
-  incomingW <- field "incoming_w" kvs >>= asInt (ctx ++ ".incoming_w")
+  incomingW <- planField "incoming_w" kvs >>= asInt (ctx ++ ".incoming_w")
     >>= checkWord (ctx ++ ".incoming_w")
-  incomingR <- field "incoming_r" kvs >>= asInt (ctx ++ ".incoming_r")
+  incomingR <- planField "incoming_r" kvs >>= asInt (ctx ++ ".incoming_r")
     >>= checkWord (ctx ++ ".incoming_r")
-  savedW <- field "saved_w" kvs >>= asInt (ctx ++ ".saved_w")
+  savedW <- planField "saved_w" kvs >>= asInt (ctx ++ ".saved_w")
     >>= checkWord (ctx ++ ".saved_w")
-  savedR <- field "saved_r" kvs >>= asInt (ctx ++ ".saved_r")
+  savedR <- planField "saved_r" kvs >>= asInt (ctx ++ ".saved_r")
     >>= checkWord (ctx ++ ".saved_r")
-  fullWidth <- field "capture_words_full_width" kvs >>= asBool (ctx ++ ".capture_words_full_width")
+  fullWidth <- planField "capture_words_full_width" kvs >>= asBool (ctx ++ ".capture_words_full_width")
   pure (MethodInfo index kind name formalArity incomingW incomingR savedW savedR fullWidth)
 
 parseKind :: String -> String -> Either String InfoKind
@@ -381,17 +381,17 @@ parseKind ctx text = case text of
 decodeOp :: String -> JVal -> Either String FinishedOp
 decodeOp ctx val = do
   kvs <- asObj ctx val
-  tag <- field "op" kvs >>= asStr (ctx ++ ".op")
+  tag <- planField "op" kvs >>= asStr (ctx ++ ".op")
   case tag of
     "label" -> do
       checkKeys ctx ["name", "op"] [] kvs
-      FLabel <$> (field "name" kvs >>= reqNonempty (ctx ++ ".name"))
+      FLabel <$> (planField "name" kvs >>= reqNonempty (ctx ++ ".name"))
     "goto" -> do
       checkKeys ctx ["op", "target"] [] kvs
-      FGoto <$> (field "target" kvs >>= reqNonempty (ctx ++ ".target"))
+      FGoto <$> (planField "target" kvs >>= reqNonempty (ctx ++ ".target"))
     "ifne" -> do
       checkKeys ctx ["op", "target"] [] kvs
-      FIfNe <$> (field "target" kvs >>= reqNonempty (ctx ++ ".target"))
+      FIfNe <$> (planField "target" kvs >>= reqNonempty (ctx ++ ".target"))
     "lload" -> FLoadWord <$> slotField ctx kvs
     "aload" -> FLoadRef <$> slotField ctx kvs
     "iload" -> FLoadInt <$> slotField ctx kvs
@@ -400,13 +400,13 @@ decodeOp ctx val = do
     "istore" -> FStoreInt <$> slotField ctx kvs
     "ldc_int" -> do
       checkKeys ctx ["op", "value"] [] kvs
-      value <- field "value" kvs >>= asInt (ctx ++ ".value")
+      value <- planField "value" kvs >>= asInt (ctx ++ ".value")
       unless (-2147483648 <= value && value <= 2147483647)
         (Left ("ldc_int out of int32 range at " ++ ctx))
       pure (FLdcInt (fromInteger value))
     "ldc_long" -> do
       checkKeys ctx ["op", "value"] [] kvs
-      value <- field "value" kvs >>= asInt (ctx ++ ".value")
+      value <- planField "value" kvs >>= asInt (ctx ++ ".value")
       unless (-9223372036854775808 <= value && value <= 9223372036854775807)
         (Left ("ldc_long out of int64 range at " ++ ctx))
       pure (FLdcLong value)
@@ -418,7 +418,7 @@ decodeOp ctx val = do
     "lastore" -> bare ctx kvs FArrayStoreLong
     "new" -> do
       checkKeys ctx ["class", "op"] [] kvs
-      FNew <$> (field "class" kvs >>= reqNonempty (ctx ++ ".class"))
+      FNew <$> (planField "class" kvs >>= reqNonempty (ctx ++ ".class"))
     "dup" -> bare ctx kvs FDup
     "pop" -> bare ctx kvs FPop
     "pop2" -> bare ctx kvs FPop2
@@ -452,10 +452,10 @@ decodeOp ctx val = do
     "dcmpl" -> bare ctx kvs FDCmpL
     "ifeq" -> do
       checkKeys ctx ["op", "target"] [] kvs
-      FIfEq <$> (field "target" kvs >>= reqNonempty (ctx ++ ".target"))
+      FIfEq <$> (planField "target" kvs >>= reqNonempty (ctx ++ ".target"))
     "iflt" -> do
       checkKeys ctx ["op", "target"] [] kvs
-      FIfLt <$> (field "target" kvs >>= reqNonempty (ctx ++ ".target"))
+      FIfLt <$> (planField "target" kvs >>= reqNonempty (ctx ++ ".target"))
     "ireturn" -> bare ctx kvs FIReturn
     "areturn" -> bare ctx kvs FAReturn
     "return" -> bare ctx kvs FReturn
@@ -467,7 +467,7 @@ decodeOp ctx val = do
 slotField :: String -> [(String, JVal)] -> Either String Int
 slotField ctx kvs = do
   checkKeys ctx ["op", "slot"] [] kvs
-  slot <- field "slot" kvs >>= asInt (ctx ++ ".slot")
+  slot <- planField "slot" kvs >>= asInt (ctx ++ ".slot")
   unless (0 <= slot && slot <= 65535)
     (Left ("slot out of local range at " ++ ctx))
   pure (fromInteger slot)
@@ -475,27 +475,27 @@ slotField ctx kvs = do
 refFields :: String -> [(String, JVal)] -> Either String (String, String, String)
 refFields ctx kvs = do
   checkKeys ctx ["descriptor", "name", "op", "owner"] [] kvs
-  owner <- field "owner" kvs >>= reqNonempty (ctx ++ ".owner")
-  name <- field "name" kvs >>= reqNonempty (ctx ++ ".name")
-  descriptor <- field "descriptor" kvs >>= reqNonempty (ctx ++ ".descriptor")
+  owner <- planField "owner" kvs >>= reqNonempty (ctx ++ ".owner")
+  name <- planField "name" kvs >>= reqNonempty (ctx ++ ".name")
+  descriptor <- planField "descriptor" kvs >>= reqNonempty (ctx ++ ".descriptor")
   pure (owner, name, descriptor)
 
 decodeIdent :: String -> JVal -> Either String LM.Identity
 decodeIdent ctx val = do
   kvs <- asObj ctx val
   checkKeys ctx ["entity", "module", "name", "ns", "unit"] ["ord", "parent"] kvs
-  entity <- field "entity" kvs >>= reqNonempty (ctx ++ ".entity")
-  modul <- field "module" kvs >>= reqNonempty (ctx ++ ".module")
-  name <- field "name" kvs >>= reqNonempty (ctx ++ ".name")
-  ns <- field "ns" kvs >>= reqNonempty (ctx ++ ".ns")
-  unit <- field "unit" kvs >>= reqNonempty (ctx ++ ".unit")
+  entity <- planField "entity" kvs >>= reqNonempty (ctx ++ ".entity")
+  modul <- planField "module" kvs >>= reqNonempty (ctx ++ ".module")
+  name <- planField "name" kvs >>= reqNonempty (ctx ++ ".name")
+  ns <- planField "ns" kvs >>= reqNonempty (ctx ++ ".ns")
+  unit <- planField "unit" kvs >>= reqNonempty (ctx ++ ".unit")
   ordVal <- case lookup "ord" kvs of
     Nothing -> pure Nothing
-    Just _ -> Just <$> (field "ord" kvs >>= asInt (ctx ++ ".ord")
+    Just _ -> Just <$> (planField "ord" kvs >>= asInt (ctx ++ ".ord")
       >>= checkWord32 (ctx ++ ".ord"))
   parentVal <- case lookup "parent" kvs of
     Nothing -> pure Nothing
-    Just _ -> Just <$> (field "parent" kvs >>= asStr (ctx ++ ".parent"))
+    Just _ -> Just <$> (planField "parent" kvs >>= asStr (ctx ++ ".parent"))
   pure (LM.Identity entity unit modul name ns (fmap fromInteger ordVal) parentVal)
 
 -- | Key-shape check: no duplicates, no unknowns, all required present.
@@ -805,7 +805,7 @@ checkFrameDiscipline ctx code
     checkEntryRole = do
       unless (length reserveAt == 1)
         (Left ("frame reserve is not exactly one reserve before mutation at " ++ ctx))
-      unless (null pushAt || head reserveAt < minimum pushAt)
+      unless (null pushAt || case reserveAt of [r] -> all (r <) pushAt; _ -> False)
         (Left ("frame reserve does not precede the first push at " ++ ctx))
       unless (not (null failedAt))
         (Left ("frame reserve without a reserve_failed return at " ++ ctx))

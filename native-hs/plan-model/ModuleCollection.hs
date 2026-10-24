@@ -182,7 +182,7 @@ import PlanModel
   , asInt
   , asObj
   , asStr
-  , field
+  , planField
   , limitMaxInstructions
   , limitMaxSlots
   , pAdmission
@@ -577,26 +577,26 @@ decodeCollectionGeometry ctx val = do
   checkExactKeys ctx
     ["collection_schema", "coverage", "data_bindings", "entry_label"
     , "imports", "methods", "owner", "profile", "statics"] kvs
-  schema <- field "collection_schema" kvs >>= asInt (ctx ++ ".collection_schema")
+  schema <- planField "collection_schema" kvs >>= asInt (ctx ++ ".collection_schema")
   unless (schema == collectionSchema)
     (Left ("collection schema disagrees at " ++ ctx ++ ": " ++ show schema))
-  coverage <- field "coverage" kvs >>= asStr (ctx ++ ".coverage")
+  coverage <- planField "coverage" kvs >>= asStr (ctx ++ ".coverage")
   unless (coverage == collectionCoverage)
     (Left ("collection coverage disagrees at " ++ ctx ++ ": " ++ coverage))
-  profile <- field "profile" kvs >>= asStr (ctx ++ ".profile")
+  profile <- planField "profile" kvs >>= asStr (ctx ++ ".profile")
   unless (profile == collectionProfile)
     (Left ("collection profile disagrees at " ++ ctx ++ ": " ++ profile))
-  owner <- field "owner" kvs >>= reqNonempty (ctx ++ ".owner")
-  entryVal <- field "entry_label" kvs >>= asInt (ctx ++ ".entry_label")
+  owner <- planField "owner" kvs >>= reqNonempty (ctx ++ ".owner")
+  entryVal <- planField "entry_label" kvs >>= asInt (ctx ++ ".entry_label")
   unless (0 <= entryVal)
     (Left ("negative entry label at " ++ ctx ++ ".entry_label"))
-  methodVals <- field "methods" kvs >>= asArr (ctx ++ ".methods")
+  methodVals <- planField "methods" kvs >>= asArr (ctx ++ ".methods")
   methods <- mapM (decodeCollectionMethod (ctx ++ ".methods[]")) methodVals
-  importVals <- field "imports" kvs >>= asArr (ctx ++ ".imports")
+  importVals <- planField "imports" kvs >>= asArr (ctx ++ ".imports")
   imports <- mapM (decodeIdentity (ctx ++ ".imports[]")) importVals
-  staticVals <- field "statics" kvs >>= asArr (ctx ++ ".statics")
+  staticVals <- planField "statics" kvs >>= asArr (ctx ++ ".statics")
   statics <- mapM (decodeIdentity (ctx ++ ".statics[]")) staticVals
-  dataVals <- field "data_bindings" kvs >>= asArr (ctx ++ ".data_bindings")
+  dataVals <- planField "data_bindings" kvs >>= asArr (ctx ++ ".data_bindings")
   datas <- mapM (decodeIdentity (ctx ++ ".data_bindings[]")) dataVals
   pure (CollectionGeometry owner entryVal methods imports statics datas)
 
@@ -606,16 +606,16 @@ decodeCollectionMethod ctx val = do
   kvs <- asObj ctx val
   checkExactKeys ctx
     ["binding", "formal_arity", "incoming_r", "incoming_w", "kind", "label"] kvs
-  binding <- field "binding" kvs >>= decodeIdentity (ctx ++ ".binding")
-  formal <- field "formal_arity" kvs >>= asInt (ctx ++ ".formal_arity")
+  binding <- planField "binding" kvs >>= decodeIdentity (ctx ++ ".binding")
+  formal <- planField "formal_arity" kvs >>= asInt (ctx ++ ".formal_arity")
     >>= checkCollectionWord (ctx ++ ".formal_arity")
-  incomingR <- field "incoming_r" kvs >>= asInt (ctx ++ ".incoming_r")
+  incomingR <- planField "incoming_r" kvs >>= asInt (ctx ++ ".incoming_r")
     >>= checkCollectionWord (ctx ++ ".incoming_r")
-  incomingW <- field "incoming_w" kvs >>= asInt (ctx ++ ".incoming_w")
+  incomingW <- planField "incoming_w" kvs >>= asInt (ctx ++ ".incoming_w")
     >>= checkCollectionWord (ctx ++ ".incoming_w")
-  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind")
+  kind <- planField "kind" kvs >>= asStr (ctx ++ ".kind")
     >>= parseCollectionKind (ctx ++ ".kind")
-  labelVal <- field "label" kvs >>= asInt (ctx ++ ".label")
+  labelVal <- planField "label" kvs >>= asInt (ctx ++ ".label")
   unless (0 <= labelVal)
     (Left ("negative label at " ++ ctx ++ ".label"))
   pure (CollectionMethod binding labelVal kind
