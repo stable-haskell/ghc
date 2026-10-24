@@ -2,7 +2,8 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Native finished-module envelope producer: the Haskell-owned
 -- whole-module record the Java side consumes WITHOUT Java STG
--- lowering, for the validated fresh @Main.jstg.json@ Hello shape only.
+-- lowering, for the validated fresh @Main.jstg.json@ Hello shape and
+-- for generic documents the collection seam admits.
 --
 -- Admission reuses the reviewed machinery, never reimplements it:
 -- the caller parses the document to 'AstDoc', and 'produceEnvelope'
@@ -17,16 +18,18 @@
 -- ('lowerHelloTailCalls' plus 'assembleModule', which resolves the
 -- tables internally through 'resolveTailTables' and re-lowers the
 -- bound document at its binding gate) with byte-identical bytes;
--- anything else selects the generic collection route, which is
--- outside the envelope scope here and refuses. The lane-level
--- PlanRoute projectors and the 'ModuleProduce' block-plan backend
--- live outside this build closure, so the envelope invents no block
--- plans and re-lowers nothing in Java: this binding is Haskell-side
--- only, and any collection refusal yields no envelope. Anything
--- else — a wrong inventory, a foreign owner, a table
--- disagreement — refuses with 'Left' and yields no envelope, so no
--- refused row can ever be emitted: any admission refusal aborts the
--- whole envelope.
+-- anything else selects the generic collection route below, which
+-- joins through the real terminal: the 'ModuleProduce' request
+-- construction over per-binding emitter plans classified document-
+-- driven through the collection seam, entry and resume methods
+-- lowered through the existing scaffold paths, and the existing
+-- 'assembleCollection' join, followed by the checked mechanical
+-- envelope consumer. The envelope invents no block plans and
+-- re-lowers nothing in Java: this binding is Haskell-side only, and
+-- any collection refusal yields no envelope. Anything else — a wrong
+-- inventory, a foreign owner, a table disagreement — refuses with
+-- 'Left' and yields no envelope, so no refused row can ever be
+-- emitted: any admission refusal aborts the whole envelope.
 --
 -- Extraction afterwards reads only admitted facts. Methods plus the
 -- imports, statics and data tables come from the assembly; manifest
@@ -49,11 +52,11 @@
 -- @Codegen.staticVal@ kinds (@addr@ for address bytes, @caf@ for the
 -- own THUNK cell, @constructor@ for a constructor-entity value,
 -- @binding@ for every other value), never the lifecycle flag. Those
--- 'ModuleProduce' rules are ported minimally into this file because
--- 'ModuleProduce' exports only 'produceModule', which demands
--- emitter-backend block plans this lane has no truthful source for;
--- nothing is invented, every value is read off the admitted
--- document and assembly.
+-- 'ModuleProduce' rule. The request itself is built by reusing the
+-- existing 'produceModule' construction (no second pipeline): the
+-- envelope classifies one emitter plan per code binding through the
+-- collection seam and supplies those plans as the backend block
+-- plans, so every request value is produced, never invented.
 --
 -- Document and source digests are REAL byte hashes of the input
 -- files. 'hashFileBytes' hashes a path through the external
@@ -92,7 +95,7 @@ import Data.Char (ord)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, nub)
 import qualified LinkMetadata as LM
-import FinishedMethod (FinishedMethod (..), InfoKind (..), MethodInfo, encodeFinishedMethodValue)
+import FinishedMethod (FinishedMethod (..), MethodInfo, encodeFinishedMethodValue)
 import Jstg.Ast
   ( AstArg (..)
   , AstBinder (..)
@@ -111,38 +114,42 @@ import Jstg.Ast
   , Entity (..)
   )
 import Jstg.Json (JVal)
+import FinishedBodyAdapter (adaptPureBody)
 import ModuleCollection
   ( AdmittedBinding
   , BankGeometry (..)
   , CollectionGeometry (..)
-  , CollectionMethod (..)
-  , ContinueSpec
   , abIdentity
   , binaryOwner
-  , cafBankGeometry
-  , classifyAndMatchContinuation
   , classifySelection
-  , collectionInfo
+  , collectEntryMethods
+  , collectionGeometry
   , isFrameOp
   , nativeBankGeometry
   , nativeUniqueAdmitted
-  , verifyEntrySelection
   )
+import ModuleProduce (ProducedModule (..), produceModule)
+import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..))
 import ModuleScaffold
-  ( ModuleAssembly
+  ( CollectionAssembly (..)
+  , ModuleAssembly
   , asmFacts
   , asmImports
+  , asmOwner
   , asmStatics
+  , assembleCollection
   , assembleModule
+  , continueOrRefuse
   , expectedBindings
   , expectedImports
   , expectedStatics
   , sfDataOrder
   , voidIdentity
   )
-import ModuleTailLower (helloCallableIdentities, lowerHelloTailCalls, tailOwner)
+import ModuleTailLower (helloCallableIdentities, lowerHelloTailCalls)
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
-import PlanModel (PJson (..), Plan, pCode, renderJson)
+import PlanModel (MethodRef (..), PJson (..), Plan, TargetBinding (..), pCode, renderJson)
+import PlanRoute (classifyFrameWorker)
 import System.Exit (ExitCode (..))
 import System.IO
   ( IOMode (..)
@@ -199,6 +206,7 @@ maxInputBytes = 1048576
 data Envelope = Envelope
   { envUnit :: String
   , envModule :: String
+  , envOwner :: String
   , envDocHash :: String
   , envSrcHash :: String
   , envMethods :: [FinishedMethod]
@@ -322,76 +330,161 @@ produceEnvelopeNative docHash srcHash raw doc = do
   admitted <- admissionGate doc
   case selectEnvelopeRoute admitted doc of
     HelloRoute -> helloEnvelope docHash srcHash doc
-    CollectionRoute _ -> collectionEnvelope docHash srcHash raw doc admitted
+    CollectionRoute _ -> collectionEnvelope docHash srcHash raw doc
 
 -- | The generic collection join: the admitted bindings select one
 -- canonical per-method query each (worker from the recorded
 -- identity, module-global label in code document order, owner by the
--- binary-owner law, word banks proved from the declared formals);
--- the collection seam classifies every selection ('classifySelection');
--- every placed entry re-pins the document-driven worker, identity
--- and label agreement ('verifyEntrySelection', the gate
--- 'collectEntryMethods' enforces); every frame-continuation entry
--- classifies and matches from the bound document
--- ('classifyAndMatchContinuation', its first real caller); and the
--- existing scaffold assembly joins the terminal ('assembleModule',
--- which covers the Hello geometry only, so every generic document
--- declines there with the scope named). No Java lowering is ever
--- consulted: any disagreement refuses with its kind, so drivers can
--- tell a scope decline from a self-contradictory document.
-collectionEnvelope :: String -> String -> JVal -> AstDoc -> [AdmittedBinding] -> Either EnvelopeRefusal Envelope
-collectionEnvelope docHash srcHash raw doc admitted = do
+-- binary-owner law, word banks proved from the declared formals
+-- below); the collection seam classifies every selection
+-- ('classifySelection'); selections the route lanes refuse are
+-- probed on the real v1.11 frame path ('PlanRoute.classifyFrameWorker'
+-- with the selection-derived resolver) so an admitted frame pair is
+-- refused with its own seam named instead of a generic decline;
+-- the request contract is built by reusing the existing
+-- 'ModuleProduce' construction over the classified per-binding
+-- plans (no second pipeline); every placed entry is document-driven
+-- ('collectEntryMethods' re-pins worker, identity and label
+-- agreement); entry and resume methods lower through the existing
+-- scaffold paths ('continueOrRefuse' for frame continuations, the
+-- pure adapter otherwise); and the existing 'assembleCollection'
+-- joins the terminal, followed by the checked mechanical envelope
+-- consumer. No Java lowering is ever consulted: scope declines name
+-- their kind and integrity failures name their contradiction, so
+-- drivers can tell the two apart.
+collectionEnvelope :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal Envelope
+collectionEnvelope docHash srcHash raw doc = do
   classified <- unsupported (classifyItems doc)
-  (entryId, entryLabel) <- unsupported (nativeEntry doc classified)
   selections <- mapM (unsupported . uncurry nativeSelection) (zip [0 :: Integer ..] [binding | binding@(DocCode _ _ _ _ _) <- classified])
-  placed <- mapM (classifyOne doc raw docHash srcHash) selections
-  mapM_ verifyOne placed
-  geo <- unsupported (nativeGeometry doc classified selections entryLabel)
-  mapM_ (unsupported . matchOne placed geo selections) (continuations placed)
-  asm <- case assembleModule docHash srcHash doc [] [] [] of
-    Right joined -> Right joined
-    Left why -> Left (UnsupportedShape ("envelope collection assembly is outside the producer scope: " ++ why))
-  buildEnvelope doc docHash srcHash asm [] entryId entryLabel
+  planned <- mapM (unsupported . attemptOne selections) selections
+  req <- requestFromProduce docHash srcHash doc planned
+  placed <- invalid (collectEntryMethods doc req)
+  geo <- unsupported (collectionGeometry req)
+  methods <- concat <$> mapM (unsupported . lowerPlaced doc geo placed) placed
+  casm <- assemblyFromJoin doc geo req methods
+  buildCollectionEnvelope doc req casm
   where
-    verifyOne :: (LM.Identity, Integer, Plan, [MethodInfo]) -> Either EnvelopeRefusal ()
-    verifyOne (ident, label, plan, _) = case verifyEntrySelection admitted ident label plan of
-      Right () -> Right ()
-      Left why -> Left (InvalidDocument ("envelope native selection disagrees with itself: " ++ why))
-    matchOne :: [(LM.Identity, Integer, Plan, [MethodInfo])] -> CollectionGeometry -> [(LM.Identity, Integer, WantedWorker, MethodSpec, CollectionMethod)] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
-    matchOne placedEntries geo selections (ident, label, _, infos) = do
-      (want, method) <- case [(w, m) | (i, _, w, m, _) <- selections, i == ident] of
-        [(w, m)] -> Right (w, m)
-        _ -> Left ("envelope native route continuation without exactly one selection: " ++ LM.prettyIdentity ident)
-      classifyAndMatchContinuation doc raw docHash srcHash want method geo placedEntries ident label infos
+    attemptOne all (ident, label, want, method) =
+      case classifySelection doc raw docHash srcHash want method of
+        Right plan -> Right (ident, label, plan)
+        Left why -> attemptFrame all (ident, label, want, method) why
+    attemptFrame all (ident, label, want, method) why =
+      case classifyFrameWorker want method docHash srcHash (resolveFrameCallee doc all) doc of
+        Right _ -> Left ("envelope v1.11 frame continuation is outside the producer scope: "
+          ++ LM.prettyIdentity ident
+          ++ " (the request backend carries one plan per block)")
+        Left _ -> Left (why ++ ": " ++ LM.prettyIdentity ident)
 
 -- | Derive one canonical selection from a code binding in document
 -- order: the worker replays the recorded identity; the label is the
--- code document-order index (the same convention the manifest
--- builder counts); the owner follows the binary-owner law; the
--- method name is the module-global label; the banks are the fixed
--- word pair proved from the declared formals below. Closures outside
--- the function/CAF record (reentrant nullary closures, updatable
--- closures with formals) are well-formed but outside the route
--- scope.
-nativeSelection :: Integer -> DocBinding -> Either String (LM.Identity, Integer, WantedWorker, MethodSpec, CollectionMethod)
+-- code document-order index (the convention the request backend
+-- counts module-global labels over); the owner follows the
+-- binary-owner law; the method name is the module-global label; the
+-- banks are the fixed word pair proved from the declared formals
+-- below. The placement geometry itself stays with the request
+-- backend ('collectionPlacements' derives it from the validated
+-- request); this seam only derives the classification query.
+-- Closures outside the function/CAF record (reentrant nullary
+-- closures, updatable closures with formals) are well-formed but
+-- outside the route scope.
+nativeSelection :: Integer -> DocBinding -> Either String (LM.Identity, Integer, WantedWorker, MethodSpec)
 nativeSelection label binding = case binding of
   DocCode ident update formals _ _ -> do
-    kind <- case (update, formals) of
-      ("updatable", []) -> Right Thunk
-      ("reentrant", _ : _) -> Right Function
+    case (update, formals) of
+      ("updatable", []) -> Right ()
+      ("reentrant", _ : _) -> Right ()
       _ -> Left ("envelope native route closure kind is outside the producer scope: " ++ LM.identityKey ident)
     spells <- mapM (formalSpell ident) formals
     (bankX, bankY) <- nativeBanks ident spells
-    geometry <- case kind of
-      Function -> nativeBankGeometry ident spells
-      Thunk -> Right cafBankGeometry
-      _ -> Left ("envelope native route info kind is outside the producer scope: " ++ LM.identityKey ident)
     let unit = LM.identUnit ident
         modul = LM.identModule ident
         want = WantedWorker unit modul (LM.identName ident) (LM.identNs ident)
         method = MethodSpec (binaryOwner unit modul) ("b" ++ show label) bankX bankY
-    Right (ident, label, want, method, CollectionMethod ident label kind geometry)
+    Right (ident, label, want, method)
   _ -> Left "envelope native route selection expects code bindings only"
+
+-- | Build the validated module request by reusing the existing
+-- 'ModuleProduce' construction (no second pipeline): the classified
+-- per-binding plans ride as the backend block plans under their
+-- local entry labels, so every request value is produced, never
+-- invented. A backend scope gap (per-block plans the lane has no
+-- truthful source for, shapes outside the v2 model) declines with
+-- its kind named; anything else contradicts the bound document
+-- itself.
+requestFromProduce :: String -> String -> AstDoc -> [(LM.Identity, Integer, Plan)] -> Either EnvelopeRefusal ModuleRequest
+requestFromProduce docHash srcHash doc planned = do
+  let blockPlans = [((ident, "b0"), plan) | (ident, _, plan) <- planned]
+  case produceModule doc docHash srcHash blockPlans of
+    Left why -> Left (requestRefusal why)
+    Right prod -> Right (pmRequest prod)
+
+-- | Refusal taxonomy for the request backend, mirroring the
+-- admission gate: the backend's own scope phrasing declines, every
+-- other disagreement is a self-contradiction.
+requestRefusal :: String -> EnvelopeRefusal
+requestRefusal why
+  | "missing block plan from the emitter backend" `isInfixOf` why =
+      UnsupportedShape ("envelope request needs per-block emitter plans: " ++ why)
+  | "block plan name disagrees with module-global placement" `isInfixOf` why =
+      UnsupportedShape ("envelope request needs per-block emitter plans: " ++ why)
+  | "outside the producer scope" `isInfixOf` why =
+      UnsupportedShape ("envelope request is outside the producer scope: " ++ why)
+  | otherwise =
+      InvalidDocument ("envelope request disagrees with itself: " ++ why)
+
+-- | Selection-derived callee resolver for the v1.11 frame path: a
+-- callee naming exactly one placed selection resolves to the pinned
+-- module-global method pair (owner plus @b<label>@) with the
+-- owner-qualified class entry, exactly as the collection join pins
+-- it; anything else refuses, so the projector can never be handed an
+-- invented target.
+resolveFrameCallee :: AstDoc -> [(LM.Identity, Integer, WantedWorker, MethodSpec)] -> AstIdent -> Either String TargetBinding
+resolveFrameCallee doc selections callee = do
+  ident <- case globalRef "envelope frame callee" callee of
+    Left why -> Left why
+    Right found
+      | LM.identEntity found == "binding" -> Right found
+      | otherwise -> Left "envelope frame callee is not a binding"
+  let owner = binaryOwner (astUnit doc) (astModule doc)
+  case [label | (i, label, _, _) <- selections, i == ident] of
+    [label] -> Right (TargetBinding "binding" (LM.identUnit ident) (LM.identModule ident)
+      (LM.identName ident) (LM.identNs ident) (LM.identParent ident) (fmap toInteger (LM.identOrd ident))
+      (MethodRef owner ("b" ++ show label)) (owner ++ ".class"))
+    _ -> Left ("envelope frame callee is not exactly one placed selection: " ++ LM.prettyIdentity ident)
+
+-- | Lower entry and resume methods for one placed entry through the
+-- existing scaffold paths: frame continuations take the bounded
+-- continuation path ('continueOrRefuse', which lowers entry plus
+-- resume through 'lowerContinue'); every other entry adapts through
+-- the pure adapter (tail transfers refuse there with their own v1.5
+-- seam named).
+lowerPlaced :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
+lowerPlaced doc geo placed entry@(ident, label, plan, infos)
+  | any isFrameOp (pCode plan) = continueOrRefuse doc geo placed entry
+  | otherwise = (: []) <$> adaptPureBody ident label infos plan
+
+-- | Join through the existing 'assembleCollection': the bound
+-- document, the validated request it was derived from, and the
+-- methods lowered from its own placed plans. A CAF or entry scope
+-- gap declines with its kind named; anything else (a re-adaptation
+-- mismatch, a table or hash disagreement) contradicts the join
+-- inputs themselves.
+assemblyFromJoin :: AstDoc -> CollectionGeometry -> ModuleRequest -> [FinishedMethod] -> Either EnvelopeRefusal CollectionAssembly
+assemblyFromJoin doc geo req methods = case assembleCollection doc geo req methods of
+  Left why -> Left (assemblyRefusal why)
+  Right casm -> Right casm
+
+-- | Refusal taxonomy for the collection join: the join's own CAF and
+-- entry scope gaps decline, every other disagreement is a
+-- self-contradiction.
+assemblyRefusal :: String -> EnvelopeRefusal
+assemblyRefusal why
+  | "is not exactly one static-bound method" `isInfixOf` why =
+      UnsupportedShape ("envelope collection CAF join is outside the producer scope: " ++ why)
+  | "is not a placed method label" `isInfixOf` why =
+      UnsupportedShape ("envelope collection entry is outside the producer scope: " ++ why)
+  | otherwise =
+      InvalidDocument ("envelope collection assembly disagrees with itself: " ++ why)
 
 -- | Declared spell of one formal: voids erase to the @"void"@
 -- marker the bank mapping counts toward the arity with no physical
@@ -421,63 +514,165 @@ nativeBanks ident spells = do
         | bgFormalArity geo == 1 && bgIncomingW geo == 1 && bgIncomingR geo == 0 -> Right ()
       _ -> Left ("envelope native route formal without a word bank: " ++ spell ++ " (" ++ LM.prettyIdentity ctx ++ ")")
 
--- | Classify one selection through the collection seam, allocating
--- its single info. A refusing verdict is a scope decline with the
--- binding named, never a guessed body.
-classifyOne :: AstDoc -> JVal -> String -> String -> (LM.Identity, Integer, WantedWorker, MethodSpec, CollectionMethod) -> Either EnvelopeRefusal (LM.Identity, Integer, Plan, [MethodInfo])
-classifyOne doc raw docHash srcHash (ident, _, want, method, cm) =
-  case classifySelection doc raw docHash srcHash want method of
-    Right plan -> Right (ident, cmLabel cm, plan, [collectionInfo cm])
-    Left why -> Left (UnsupportedShape (why ++ ": " ++ LM.prettyIdentity ident))
+-- | The checked mechanical envelope consumer for the generic
+-- collection join: the manifest rows are read off the admitted
+-- document and the validated request — code rows take kind, label,
+-- arity and representation lists from the binder and closure
+-- records (CAF rows carry no result reps) with references from the
+-- request's own validated binding rows; string items are address
+-- rows with the validated bytes; constructor right-hand sides are
+-- static rows; imports ride the request's validated import rows;
+-- statics ride the joined statics table with the envelope
+-- statics-plan kinds; constructors and static definitions ride the
+-- validated request tables. The whole-program entry is the
+-- request's recorded ProgramEntry: the exact compiler-recorded
+-- identity plus its declaring module — no binding-name guess, no
+-- cached entry. Every agreement the join already pins is re-pinned
+-- here (hashes, import identities, the entry method and the
+-- static-definition coverage), and any disagreement refuses as a
+-- self-contradiction: the consumer invents nothing and re-lowers
+-- nothing.
+buildCollectionEnvelope :: AstDoc -> ModuleRequest -> CollectionAssembly -> Either EnvelopeRefusal Envelope
+buildCollectionEnvelope doc req casm = do
+  classified <- unsupported (classifyItems doc)
+  exts <- unsupported (extDeclOf doc)
+  ctors <- buildCtors doc
+  entry <- case mrProgramEntry req of
+    Just recorded -> Right recorded
+    Nothing -> Left (InvalidDocument "envelope collection entry is missing from the validated request")
+  unless (not (null (peDeclaringModule entry)))
+    (Left (InvalidDocument "envelope collection entry declaring module is empty"))
+  let geo = cAsmGeometry casm
+      methods = cAsmMethods casm
+      entryId = peWorker entry
+      entryLabel = cgEntryLabel geo
+  unless (cAsmDocHash casm == mrDocHash req && cAsmSrcHash casm == mrSrcHash req)
+    (Left (InvalidDocument "envelope collection assembly hashes disagree with the validated request"))
+  unless (map LM.importId (mrImports req) == cgImports geo)
+    (Left (InvalidDocument "envelope collection imports disagree with the validated request"))
+  case [m | m <- methods, fmName m == "b" ++ show entryLabel, fmBinding m == entryId] of
+    [_] -> Right ()
+    _ -> Left (InvalidDocument "envelope collection entry does not resolve to exactly one method")
+  bindings <- collectionBindings classified req ctors exts
+  defs <- collectionDefs classified req
+  let staticRows =
+        [LM.StaticEntry ident (staticKindOf classified ident) | ident <- cgStatics geo]
+  Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) methods
+    (cgImports geo) (cgStatics geo) (cgData geo)
+    entryId (peDeclaringModule entry) entryLabel bindings (mrImports req) staticRows ctors defs)
 
--- | Frame-continuation entries: placed entries whose classified plan
--- carries frame ops take the continuation path; every other entry
--- joins through its own adapter downstream.
-continuations :: [(LM.Identity, Integer, Plan, [MethodInfo])] -> [(LM.Identity, Integer, Plan, [MethodInfo])]
-continuations placed = [entry | entry@(_, _, plan, _) <- placed, any isFrameOp (pCode plan)]
-
--- | The compiler-recorded entry of the native route: exactly one
--- code binding named @main@ in the document module. Anything else —
--- a missing entry, two mains, an entry outside the module — is
--- well-formed but outside the route scope.
-nativeEntry :: AstDoc -> [DocBinding] -> Either String (LM.Identity, Integer)
-nativeEntry doc classified =
-  case [(label, ident) | (label, ident) <- zip [0 :: Integer ..] codeIdents, isMain ident] of
-    [(label, ident)] -> Right (ident, label)
-    _ -> Left "envelope native route entry is not exactly one main binding of the document module"
+-- | Manifest binding rows for the generic collection join, in
+-- document order. String items are address rows with the validated
+-- bytes; constructor right-hand sides are static rows resolving
+-- through the static definition table; code rows take kind, label,
+-- arity and representation lists from the binder and closure records
+-- with references from the request's own validated binding rows
+-- (the request backend's cross-reference computation, never a second
+-- rule here). The label is the request-recorded module-global
+-- label. A row disagreeing with its request row contradicts the
+-- validated request itself.
+collectionBindings :: [DocBinding] -> ModuleRequest -> [LM.Constructor] -> [(LM.Identity, Integer, [String])] -> Either EnvelopeRefusal [LM.Binding]
+collectionBindings classified req ctors extDecl = mapM row classified
   where
-    codeIdents = [ident | DocCode ident _ _ _ _ <- classified]
-    isMain ident = LM.identUnit ident == astUnit doc
-      && LM.identModule ident == astModule doc
-      && LM.identName ident == "main"
+    addrIds = [ident | DocString ident _ <- classified]
+    ctorIds = map LM.ctorId ctors
+    bindingIds = map docIdent classified
+    importIds = [ident | (ident, _, _) <- extDecl]
+    row binding = case binding of
+      DocString ident bytes -> Right (LM.Binding
+        { LM.bindingId = ident
+        , LM.bindingRefs = []
+        , LM.bindingKind = LM.KindAddr
+        , LM.bindingLabel = Nothing
+        , LM.bindingArity = Nothing
+        , LM.bindingArgReps = Nothing
+        , LM.bindingResultReps = Nothing
+        , LM.bindingBytes = Just bytes
+        , LM.bindingRefusal = Nothing
+        })
+      DocStatic ident con args -> do
+        conIdent <- case ctorRef con of
+          Left why -> Left (InvalidDocument why)
+          Right found -> Right found
+        unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
+          (Left (InvalidDocument ("envelope collection static definition names an undeclared constructor: "
+            ++ LM.identityKey conIdent)))
+        staticArgs <- case mapM (staticArgOf addrIds ctorIds bindingIds importIds) args of
+          Left why -> Left (InvalidDocument why)
+          Right found -> Right found
+        let refs = nub (conIdent : [arg | LM.ArgStatic arg _ <- staticArgs])
+        mapM_ requireTop refs
+        Right (LM.Binding
+          { LM.bindingId = ident
+          , LM.bindingRefs = refs
+          , LM.bindingKind = LM.KindStatic
+          , LM.bindingLabel = Nothing
+          , LM.bindingArity = Nothing
+          , LM.bindingArgReps = Nothing
+          , LM.bindingResultReps = Nothing
+          , LM.bindingBytes = Nothing
+          , LM.bindingRefusal = Nothing
+          })
+      DocCode ident update formals resultReps _ -> do
+        request <- case [b | b <- mrBindings req, mbId b == ident] of
+          [b] -> Right b
+          _ -> Left (InvalidDocument ("envelope collection binding is not exactly one request row: "
+            ++ LM.identityKey ident))
+        label <- case mbLabel request of
+          Just placed -> Right placed
+          Nothing -> Left (InvalidDocument ("envelope collection binding without a module-global label: "
+            ++ LM.identityKey ident))
+        let refs = mbRefs request
+        case (update, formals, mbKind request) of
+          ("updatable", [], LM.KindCaf) -> Right (LM.Binding
+            { LM.bindingId = ident
+            , LM.bindingRefs = refs
+            , LM.bindingKind = LM.KindCaf
+            , LM.bindingLabel = Just (fromInteger label)
+            , LM.bindingArity = Nothing
+            , LM.bindingArgReps = Nothing
+            , LM.bindingResultReps = Nothing
+            , LM.bindingBytes = Nothing
+            , LM.bindingRefusal = Nothing
+            })
+          ("reentrant", _ : _, LM.KindFunction) -> do
+            spells <- case formalReps ident formals of
+              Left why -> Left (UnsupportedShape why)
+              Right found -> Right found
+            Right (LM.Binding
+              { LM.bindingId = ident
+              , LM.bindingRefs = refs
+              , LM.bindingKind = LM.KindFunction
+              , LM.bindingLabel = Just (fromInteger label)
+              , LM.bindingArity = Just (length formals)
+              , LM.bindingArgReps = Just spells
+              , LM.bindingResultReps = Just resultReps
+              , LM.bindingBytes = Nothing
+              , LM.bindingRefusal = Nothing
+              })
+          _ -> Left (InvalidDocument ("envelope collection closure kind disagrees with the validated request: "
+            ++ LM.identityKey ident))
+    requireTop ref =
+      unless (not (null (LM.identUnit ref)) && not (null (LM.identModule ref)))
+        (Left (InvalidDocument ("envelope collection reference without enclosing module: "
+          ++ LM.prettyIdentity ref)))
 
--- | Derive the shared collection geometry from recorded facts: the
--- binary owner, the recorded entry label, one placement per
--- selection, the declared imports, and the data/static identities in
--- document order (strings, constructor values and CAF cells are
--- statics; strings and constructor values are data). An undeclared
--- external refuses with its own reason.
-nativeGeometry :: AstDoc -> [DocBinding] -> [(LM.Identity, Integer, WantedWorker, MethodSpec, CollectionMethod)] -> Integer -> Either String CollectionGeometry
-nativeGeometry doc classified selections entryLabel = do
-  exts <- extDeclOf doc
-  let methods = [cm | (_, _, _, _, cm) <- selections]
-      cafs = [cmBinding cm | cm <- methods, cmKind cm == Thunk]
-      isStatic binding = case binding of
-        DocString _ _ -> True
-        DocStatic _ _ _ -> True
-        DocCode ident _ _ _ _ -> ident `elem` cafs
-      isData binding = case binding of
-        DocString _ _ -> True
-        DocStatic _ _ _ -> True
-        DocCode _ _ _ _ _ -> False
-  Right (CollectionGeometry
-    { cgOwner = binaryOwner (astUnit doc) (astModule doc)
-    , cgEntryLabel = entryLabel
-    , cgMethods = methods
-    , cgImports = [ident | (ident, _, _) <- exts]
-    , cgStatics = [docIdent binding | binding <- classified, isStatic binding]
-    , cgData = [docIdent binding | binding <- classified, isData binding]
-    })
+-- | Static definitions for the generic collection join: the
+-- validated request's own static definitions, checked to cover
+-- exactly the document's constructor right-hand sides.
+collectionDefs :: [DocBinding] -> ModuleRequest -> Either EnvelopeRefusal [LM.StaticDef]
+collectionDefs classified req = do
+  let defs = mrStaticDefs req
+      statics = [ident | DocStatic ident _ _ <- classified]
+  unless (length defs == length statics)
+    (Left (InvalidDocument "envelope collection static definitions disagree with the document"))
+  mapM_ requireDef statics
+  pure defs
+  where
+    requireDef ident = case [d | d <- mrStaticDefs req, LM.staticDefId d == ident] of
+      [_] -> Right ()
+      _ -> Left (InvalidDocument ("envelope collection static definition is not exactly one request row: "
+        ++ LM.identityKey ident))
 
 -- | The exact Hello join, unchanged: the bound lowering plus the
 -- assembly (which resolves the tables internally and re-lowers the
@@ -656,7 +851,7 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
   entryModule <- case dropWhile (== ':') (LM.identModule entryId) of
     [] -> Left (UnsupportedShape "envelope entry declaring module is empty")
     modul -> Right modul
-  Right (Envelope (astUnit doc) (astModule doc) docHash srcHash methods
+  Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash methods
     (asmImports asm) (asmStatics asm) (sfDataOrder facts)
     entryId entryModule entryLabel bindings imports staticRows ctors defs)
 
@@ -1040,7 +1235,7 @@ encodeEnvelope = renderJson . encodeEnvelopeValue
 -- readers: sorted, with absent optionals omitted and no nulls.
 encodeEnvelopeValue :: Envelope -> PJson
 encodeEnvelopeValue env = PObj
-  [ ("class", PStr tailOwner)
+  [ ("class", PStr (envOwner env))
   , ("coverage", PStr envelopeCoverage)
   , ("data_bindings", PArr (map encodeIdentity (envDataBindings env)))
   , ("doc_sha256", PStr (envDocHash env))
@@ -1051,7 +1246,7 @@ encodeEnvelopeValue env = PObj
   , ("manifest", encodeManifest env)
   , ("methods", PArr (map encodeFinishedMethodValue (envMethods env)))
   , ("module", PStr (envModule env))
-  , ("owner", PStr tailOwner)
+  , ("owner", PStr (envOwner env))
   , ("profile", PStr envelopeProfile)
   , ("source_sha256", PStr (envSrcHash env))
   , ("statics", PArr (map encodeIdentity (envStatics env)))

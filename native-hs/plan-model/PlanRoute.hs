@@ -325,7 +325,7 @@
 -- Status: SOURCE ONLY, UNRUN. Strict pinned-GHC-9.14 @-Wall -Werror@
 -- typecheck is owed to a Root strict window; no GHC\/java\/build
 -- launch happened here.
-module PlanRoute (routeWorker, LaneVerdict (..), classifyWorker, classifyWorkerDoc, classifyWorkerDocWithTargets, negateLaneFor) where
+module PlanRoute (routeWorker, LaneVerdict (..), classifyWorker, classifyWorkerDoc, classifyWorkerDocWithTargets, classifyFrameWorker, negateLaneFor) where
 
 import Data.List (intercalate)
 import EqualProject (projectEqualWorker)
@@ -442,6 +442,7 @@ import WordBitCaseTree (projectWordBitCaseTreePlan)
 import Word64BitCaseTree (projectWord64BitCaseTreePlan)
 import SizedWordCaseTree (projectSizedWordCaseTreePlan)
 import SizedWordBitCaseTree (projectSizedWordBitCaseTreePlan)
+import IntNonTailCallFrame (NonTailCallPlan, projectIntNonTailCallFrame)
 import IntTailCall (projectIntTailCallPlan)
 import CharPredicate (projectCharPredicatePlan)
 import CharOrd (projectCharOrdPlan)
@@ -1081,3 +1082,16 @@ classifyWorkerDocWithTargets want method docHash srcHash resolve ast doc =
     (Right plan, OutsideNativeIR) -> UniqueAdmitted plan
     (Right _, _) -> AmbiguousLanes
     (Left _, legacy) -> legacy
+
+-- | Additive v1.11 frame path: run the frozen single-word non-tail
+-- frame projector over the already-decoded 'AstDoc' with the acyclic
+-- 'AstIdent' target callback. Success carries the admitted pair (the
+-- entry plus the symbolic resume body, sharing worker, method,
+-- hashes and the v1.11 admission); any projector refusal propagates
+-- with the v1.11 seam named. This path returns the pair itself, never
+-- a 'LaneVerdict': the legacy and typed verdicts above stay
+-- untouched, so the plan-auto frame decision keeps keying on the
+-- silent lane, and no RTS ABI changes here.
+classifyFrameWorker :: WantedWorker -> MethodSpec -> String -> String -> (AstIdent -> Either String TargetBinding) -> AstDoc -> Either String NonTailCallPlan
+classifyFrameWorker want method docHash srcHash resolve ast =
+  projectIntNonTailCallFrame want method docHash srcHash resolve ast

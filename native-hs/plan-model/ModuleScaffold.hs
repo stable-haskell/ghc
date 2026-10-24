@@ -74,6 +74,8 @@ module ModuleScaffold
   , assembleModule
   , CollectionAssembly (..)
   , assembleCollection
+  , continueOrRefuse
+  , lowerContinue
   ) where
 
 import Control.Monad (unless, when)
