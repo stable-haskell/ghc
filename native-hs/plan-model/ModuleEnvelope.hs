@@ -6,10 +6,24 @@
 --
 -- Admission reuses the reviewed machinery, never reimplements it:
 -- the caller parses the document to 'AstDoc', and 'produceEnvelope'
--- runs 'lowerHelloTailCalls' plus 'assembleModule' (which resolves
--- the tables internally through 'resolveTailTables' and re-lowers
--- the bound document at its binding gate) and requires success.
--- Anything else — a wrong inventory, a foreign owner, a table
+-- first admits the bound document inventory document-driven through
+-- the generic collection seam ('nativeUniqueAdmitted': every
+-- top-level item admitted exactly once over complete full
+-- identities, never from a caller list), then selects the join route
+-- from the document's ACTUAL declared operators (the admitted
+-- callable-import triple plus the five admitted tail targets, in the
+-- PlanRoute discipline of selecting by real document content, never
+-- by flag or fallback). Hello-shaped documents take the exact join
+-- ('lowerHelloTailCalls' plus 'assembleModule', which resolves the
+-- tables internally through 'resolveTailTables' and re-lowers the
+-- bound document at its binding gate) with byte-identical bytes;
+-- anything else selects the generic collection route, which is
+-- outside the envelope scope here and refuses. The lane-level
+-- PlanRoute projectors and the 'ModuleProduce' block-plan backend
+-- live outside this build closure, so the envelope invents no block
+-- plans and re-lowers nothing in Java: this binding is Haskell-side
+-- only, and any collection refusal yields no envelope. Anything
+-- else — a wrong inventory, a foreign owner, a table
 -- disagreement — refuses with 'Left' and yields no envelope, so no
 -- refused row can ever be emitted: any admission refusal aborts the
 -- whole envelope.
@@ -62,6 +76,7 @@ module ModuleEnvelope
   , refusalMessage
   , encodeEnvelope
   , hashFileBytes
+  , hashInputArgs
   , hashInputText
   , readBoundedFile
   ) where
@@ -70,7 +85,7 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, evaluate, mask, onException, try)
 import Control.Monad (unless)
 import Data.Char (ord)
-import Data.List (nub)
+import Data.List (isInfixOf, nub)
 import qualified LinkMetadata as LM
 import FinishedMethod (FinishedMethod (..), encodeFinishedMethodValue)
 import Jstg.Ast
@@ -90,18 +105,20 @@ import Jstg.Ast
   , ConstructorLayout (..)
   , Entity (..)
   )
+import ModuleCollection (AdmittedBinding, abIdentity, nativeUniqueAdmitted)
 import ModuleScaffold
   ( ModuleAssembly
   , asmFacts
   , asmImports
   , asmStatics
   , assembleModule
+  , expectedBindings
   , expectedImports
   , expectedStatics
   , sfDataOrder
   , voidIdentity
   )
-import ModuleTailLower (lowerHelloTailCalls, tailOwner)
+import ModuleTailLower (helloCallableIdentities, lowerHelloTailCalls, tailOwner)
 import PlanModel (PJson (..), renderJson)
 import System.Exit (ExitCode (..))
 import System.IO
@@ -204,14 +221,74 @@ invalid = either (Left . InvalidDocument) Right
 
 -- | Produce the envelope for one validated Hello document. Hashes
 -- are carried, never computed: the CLI hashes the exact input bytes
--- and binds them here. Every extraction below reads the admitted
--- document and assembly; any disagreement refuses the envelope
--- with its kind, so drivers can tell a scope decline from a
--- self-contradictory document.
+-- and binds them here. Admission runs first and document-driven:
+-- 'admissionGate' admits the bound top-level inventory through the
+-- generic collection seam, then 'selectEnvelopeRoute' selects the
+-- join from the document's actual declared operators. Hello-shaped
+-- documents take 'helloEnvelope' (the exact join, byte-identical);
+-- anything else selects the generic collection route, which refuses
+-- here, so any collection refusal yields no envelope. Every
+-- extraction below reads the admitted document and assembly; any
+-- disagreement refuses the envelope with its kind, so drivers can
+-- tell a scope decline from a self-contradictory document.
 produceEnvelope :: String -> String -> AstDoc -> Either EnvelopeRefusal Envelope
 produceEnvelope docHash srcHash doc = do
   invalid (checkLowerHex "doc_sha256" docHash)
   invalid (checkLowerHex "source_sha256" srcHash)
+  admitted <- admissionGate doc
+  case selectEnvelopeRoute admitted doc of
+    HelloRoute -> helloEnvelope docHash srcHash doc
+    CollectionRoute reason -> Left (UnsupportedShape reason)
+
+-- | Document-driven collection admission for one bound document:
+-- every top-level item admitted exactly once over complete full
+-- identities through the generic collection seam
+-- ('nativeUniqueAdmitted'), never from a caller list. A duplicated
+-- full identity contradicts the document itself (an invalid
+-- document); any other inventory gap is well-formed but outside the
+-- envelope scope (an unsupported shape). Both yield no envelope.
+admissionGate :: AstDoc -> Either EnvelopeRefusal [AdmittedBinding]
+admissionGate doc = case nativeUniqueAdmitted doc of
+  Right admitted -> Right admitted
+  Left why
+    | "unique" `isInfixOf` why || "more than once" `isInfixOf` why ->
+        Left (InvalidDocument ("envelope admission refuses the top-level inventory: " ++ why))
+    | otherwise ->
+        Left (UnsupportedShape ("envelope admission is outside the producer scope: " ++ why))
+
+-- | One envelope join route, selected from the admitted document's
+-- actual content, never by flag or fallback.
+data EnvelopeRoute
+  = HelloRoute
+  | CollectionRoute String
+  deriving (Eq, Show)
+
+-- | Select the join from the document's ACTUAL declared operators:
+-- the admitted callable-import triple in document order (the
+-- operators the module really calls) plus all five admitted tail
+-- targets. The probe leans toward the exact path on purpose: any
+-- document the exact join ever admitted carries this triple, so a
+-- probe success can only route Hello-shaped documents at the exact
+-- join (which keeps its own gates and refusals), while a probe
+-- failure names the generic collection route, which is outside the
+-- envelope scope here. The lane-level PlanRoute projectors select
+-- per-worker plans upstream through 'ModuleProduce' block plans;
+-- the envelope invents no plans, so the generic route declines.
+selectEnvelopeRoute :: [AdmittedBinding] -> AstDoc -> EnvelopeRoute
+selectEnvelopeRoute admitted doc =
+  case helloCallableIdentities doc of
+    Left _ -> CollectionRoute "envelope collection route is outside the producer scope: callable imports are not the admitted triple"
+    Right _
+      | all (`elem` map abIdentity admitted) expectedBindings -> HelloRoute
+      | otherwise -> CollectionRoute "envelope collection route is outside the producer scope: the five tail targets are not all admitted document bindings"
+
+-- | The exact Hello join, unchanged: the bound lowering plus the
+-- assembly (which resolves the tables internally and re-lowers the
+-- bound document at its binding gate), the unit/module header, the
+-- whole-program entry and the manifest build. Byte-identical for
+-- every document the exact path ever admitted.
+helloEnvelope :: String -> String -> AstDoc -> Either EnvelopeRefusal Envelope
+helloEnvelope docHash srcHash doc = do
   methods <- unsupported (lowerHelloTailCalls docHash srcHash doc expectedImports expectedStatics)
   asm <- invalid (assembleModule docHash srcHash doc expectedImports expectedStatics methods)
   unless (astUnit doc == "main" && astModule doc == "Main")
@@ -986,18 +1063,23 @@ utf8Width c
 -- bytes and blocks forever against a non-reading child, defeating
 -- every deadline. Instead the child is signalled FIRST, both pipe
 -- ends are then closed each with its own bounded deadline, and the
--- exit is reaped with a TERM-escalating bounded poll. Every
--- blocking step is bounded and interruptible (never
--- uninterruptible), so an outer cancellation is delivered promptly
--- instead of wedged behind a flushing close; async failures
--- re-raise after the emergency cleanup, so a cancelled exchange
--- never reports a digest. The reap is confirmed: a child still
--- unreaped after escalation is reported as an honest unknown,
+-- exit is reaped with a TERM-grace poll plus a forceful committed
+-- blocking reap. Every blocking step is bounded and interruptible
+-- (never uninterruptible), so an outer cancellation is delivered
+-- promptly instead of wedged behind a flushing close; async
+-- failures re-raise after the emergency cleanup, so a cancelled
+-- exchange never reports a digest. The reap is confirmed: a child
+-- still unreaped after escalation is reported as an honest unknown,
 -- never claimed as reaped.
--- | Bounded whole-stage deadline for one piped digest exchange:
+-- | Bounded exchange-phase budget for one piped digest exchange:
 -- 10 seconds wall. The 1MiB snapshot hashes in milliseconds; each
--- phase below carries its own tighter bound, and this backstop
--- refuses instead of hanging the stage.
+-- phase below carries its own tighter bound. This is the exchange
+-- budget only: every failure path reconciles the owned child with
+-- the bounded cleanup below INSIDE the advertised whole-stage bound
+-- ('hashTotalMicros'), and the async emergency cleanup after an
+-- outer timeout or cancellation is likewise bounded by
+-- 'hashCleanupMicros', so the advertised total truthfully accounts
+-- for cleanup after timeout instead of hiding it.
 hashStageMicros :: Int
 hashStageMicros = 10000000
 
@@ -1007,6 +1089,14 @@ hashStageMicros = 10000000
 -- touching the flushed handle.
 hashWriteMicros :: Int
 hashWriteMicros = 2000000
+
+-- | Bounded stdout first-byte deadline: 2 seconds wall. A child
+-- that never outputs (a silent nonconsumer, or a hung tool that
+-- already consumed the input) would otherwise park the lazy output
+-- read until the whole-stage backstop; the bound turns that wedge
+-- into a refusal while the tool is still expected to be instant.
+hashReadMicros :: Int
+hashReadMicros = 2000000
 
 -- | Bounded single-handle close deadline: 2 seconds wall. Closing
 -- the input handle flushes buffered bytes, which blocks exactly
@@ -1023,12 +1113,13 @@ hashCloseMicros = 2000000
 maxDigestOutChars :: Int
 maxDigestOutChars = 4096
 
--- | Bounded escalation poll after TERM: 50 polls of 100ms (5 seconds
--- wall). The child was already signalled before any close; the poll
--- re-signals while the child stays alive (a TERM-resistant child is
--- never assumed dead) and reaps the exit without an unbounded wait.
--- A child still unreaped at the end is an honest unknown, never a
--- claimed reap.
+-- | Bounded TERM-grace poll: 50 polls of 100ms (5 seconds wall)
+-- before the forceful reap below. The child was already signalled
+-- before any close; the poll re-signals while the child stays alive
+-- (a TERM-resistant child is never assumed dead) and reaps the exit
+-- without an unbounded wait. A child still unreaped at the end of
+-- the grace is NOT yet reported: the forceful reap gets the last
+-- word, and only then is the unknown honest.
 hashCleanupPollMicros :: Int
 hashCleanupPollMicros = 100000
 
@@ -1036,15 +1127,56 @@ hashCleanupPollMicros = 100000
 hashCleanupPolls :: Int
 hashCleanupPolls = 50
 
+-- | Bounded forceful-reap window: 3 seconds wall. After the TERM
+-- grace above, the cleanup commits to a blocking reap instead of
+-- polling and abandoning: a child that died on signal (for example
+-- a TERM-immune flooder killed by the closed read end) is reaped
+-- here for certain, and only a child still alive after this window
+-- is reported unknown. The wait stays interruptible under the
+-- surrounding 'mask' (and is time-boxed regardless), so an outer
+-- cancellation still lands.
+hashForceMicros :: Int
+hashForceMicros = 3000000
+
+-- | Worst-case owned-child cleanup after any exit: two bounded
+-- closes plus the TERM grace plus the forceful reap window. Every
+-- failure path and the async emergency path fit inside this, by
+-- construction from the bounds above.
+hashCleanupMicros :: Int
+hashCleanupMicros = 2 * hashCloseMicros + hashCleanupPolls * hashCleanupPollMicros + hashForceMicros
+
+-- | Honestly advertised whole-stage bound for one piped digest
+-- exchange: the exchange-phase budget plus the worst-case cleanup,
+-- so a timeout on any phase still reconciles the owned child
+-- inside this wall total. The 1MiB snapshot normally hashes in
+-- milliseconds; only wedged children approach the bound, and they
+-- refuse instead of hanging the stage.
+hashTotalMicros :: Int
+hashTotalMicros = hashStageMicros + hashCleanupMicros
+
+-- | SHA-256 digest of snapshot bytes already read, piped to the
+-- external @sha256sum@ program with no extra arguments and no
+-- second path open, so the digest binds the exact bytes the caller
+-- parsed. This is the production entry: the tool runs as-is.
 hashInputText :: FilePath -> String -> IO (Either String String)
-hashInputText tool text = do
+hashInputText tool = hashInputArgs tool []
+
+-- | SHA-256 digest of snapshot bytes already read, piped to the
+-- external tool with the caller-supplied argument vector and no
+-- second path open. Production passes no arguments; the test-only
+-- callers pass a @sh -c@ trapping vector to stage genuinely
+-- TERM-resistant owned children. The exchange, bounds, cleanup and
+-- escalation are exactly the production mechanism in both cases:
+-- no separate supervisor, no new signals.
+hashInputArgs :: FilePath -> [String] -> String -> IO (Either String String)
+hashInputArgs tool args text = do
   outcome <- try runBounded
   case outcome of
     Left err -> pure (Left ("sha256sum pipe failed: " ++ show (err :: IOException)))
     Right result -> pure result
   where
     runBounded = do
-      mResult <- timeout hashStageMicros runPipe
+      mResult <- timeout hashTotalMicros runPipe
       case mResult of
         Nothing -> pure (Left "sha256sum pipe timed out")
         Just result -> pure result
@@ -1059,7 +1191,7 @@ hashInputText tool text = do
     -- reporting a digest for a cancelled exchange.
     runPipe = mask $ \restore -> do
       (mIn, mOut, _, procHandle) <-
-        createProcess (proc tool []) { std_in = CreatePipe, std_out = CreatePipe }
+        createProcess (proc tool args) { std_in = CreatePipe, std_out = CreatePipe }
       case (mIn, mOut) of
         (Just hin, Just hout) ->
           restore (exchange hin hout procHandle)
@@ -1079,33 +1211,47 @@ hashInputText tool text = do
           hSetEncoding hout utf8
           hSetNewlineMode hout noNewlineTranslation
           out <- hGetContents hout
-          prefix <- evaluate (take (maxDigestOutChars + 1) out)
-          taken <- evaluate (length prefix)
-          if taken > maxDigestOutChars
-            then do
+          mPrefix <- timeout hashReadMicros (evaluate (take (maxDigestOutChars + 1) out))
+          case mPrefix of
+            Nothing -> do
               reaped <- cleanup (Just hin) (Just hout) worker
-              pure (Left ("sha256sum output exceeds the bound" ++ reapNote reaped))
-            else do
-              hClose hout
-              code <- waitForProcess worker
-              case code of
-                ExitSuccess -> pure (parseDigest "<sha256sum stdin>" prefix)
-                ExitFailure status ->
-                  pure (Left ("sha256sum refused stdin bytes (exit " ++ show status ++ ")"))
+              pure (Left ("sha256sum pipe read timed out" ++ reapNote reaped))
+            Just prefix -> do
+              taken <- evaluate (length prefix)
+              if taken > maxDigestOutChars
+                then do
+                  reaped <- cleanup (Just hin) (Just hout) worker
+                  pure (Left ("sha256sum output exceeds the bound" ++ reapNote reaped))
+                else do
+                  closeBounded hout
+                  mCode <- timeout hashForceMicros (waitForProcess worker)
+                  case mCode of
+                    Nothing -> do
+                      reaped <- cleanup (Just hin) (Just hout) worker
+                      pure (Left ("sha256sum exit wait timed out" ++ reapNote reaped))
+                    Just code -> case code of
+                      ExitSuccess -> pure (parseDigest "<sha256sum stdin>" prefix)
+                      ExitFailure status ->
+                        pure (Left ("sha256sum refused stdin bytes (exit " ++ show status ++ ")"))
     -- Async emergency: reconcile the owned child (signal FIRST,
-    -- bounded closes, bounded reap) then re-raise, so a cancelled
-    -- exchange is never mistaken for a digest.
+    -- bounded closes, grace plus forceful reap) then re-raise, so a
+    -- cancelled exchange is never mistaken for a digest. The reap
+    -- Boolean has no channel on the async path (re-raise takes
+    -- precedence and no digest may be reported), but the cleanup is
+    -- still the full forceful reconcile run synchronously: by the
+    -- time the cancellation is delivered, no pipe is held and the
+    -- child is reaped or honestly unknown, never abandoned blind.
     emergency hin hout worker = do
       _ <- cleanup (Just hin) (Just hout) worker
       pure ()
     -- Owned-child cleanup: SIGTERM FIRST (it never blocks; closing
     -- the input first would flush buffered bytes into a possibly
     -- non-reading child and wedge), then each pipe end closed with
-    -- its own bounded deadline, then the TERM-escalating bounded
-    -- reap. Every step is exception-safe and the whole runs
-    -- interruptible, so an outer cancellation still lands. Returns
-    -- True only on a confirmed reap; False is an honest unknown,
-    -- never a claimed reap.
+    -- its own bounded deadline, then the TERM-grace poll plus the
+    -- forceful committed reap below. Every step is exception-safe
+    -- and the whole runs interruptible, so an outer cancellation
+    -- still lands. Returns True only on a confirmed reap; False is
+    -- an honest unknown, never a claimed reap.
     cleanup mIn mOut worker = do
       _ <- try (terminateProcess worker) :: IO (Either IOException ())
       case mIn of
@@ -1125,19 +1271,33 @@ hashInputText tool text = do
       case outcome of
         Nothing -> pure ()
         Just _ -> pure ()
-    -- Bounded reap with TERM-resistant escalation: while the child
-    -- stays alive the poll re-signals TERM (the first signal may
-    -- have raced the spawn, and a TERM-resistant child is never
-    -- assumed dead) and reaps without an unbounded wait.
+    -- Bounded reap with TERM-grace escalation plus a forceful
+    -- committed reap: while the child stays alive the poll
+    -- re-signals TERM (the first signal may have raced the spawn,
+    -- and a TERM-resistant child is never assumed dead) without an
+    -- unbounded wait; once the grace is spent the cleanup commits
+    -- to a blocking reap inside the force window instead of
+    -- abandoning the child. Only a child still alive after both is
+    -- an honest unknown, never a claimed reap.
     reapBounded worker pollsLeft = do
       mCode <- try (getProcessExitCode worker) :: IO (Either IOException (Maybe ExitCode))
       case mCode of
         Right (Just _) -> pure True
-        _ | pollsLeft <= 0 -> pure False
+        _ | pollsLeft <= 0 -> forceReap worker
           | otherwise -> do
               _ <- try (terminateProcess worker) :: IO (Either IOException ())
               threadDelay hashCleanupPollMicros
               reapBounded worker (pollsLeft - 1)
+    -- Forceful escalation: one committed blocking reap inside the
+    -- force window. 'waitForProcess' definitively reaps the child,
+    -- so success here is a confirmed reap; expiry is the honest
+    -- unknown. Time-boxed and interruptible, reusing the same owned
+    -- process handle and the same note contract as every other path.
+    forceReap worker = do
+      mCode <- timeout hashForceMicros (waitForProcess worker)
+      case mCode of
+        Just _ -> pure True
+        Nothing -> pure False
     reapNote True = " (digest child reaped)"
     reapNote False = " (cleanup unknown: digest child not reaped)"
 

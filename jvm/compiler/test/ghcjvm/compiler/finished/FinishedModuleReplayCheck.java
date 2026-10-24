@@ -2,25 +2,29 @@
 package ghcjvm.compiler.finished;
 
 import java.lang.classfile.ClassFile;
-import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.Instruction;
 import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
+import java.lang.classfile.instruction.BranchInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * Checks for the finished-method carrier (slices 1-3): decode, verify,
  * and replay. Slice 3 adds the pure-body vocabulary (long add/sub,
  * bitwise/shift, {@code ifeq}/{@code iflt}, the FP stack, and the eight
- * fixed JDK calls); every new op is pinned to its exact
- * {@code CodeBuilder} call by a recording stand-in, and near-miss
- * triples refuse.
+ * fixed JDK calls); every new op is pinned to its exact emitted
+ * instruction by rebuilding through the real Class-File API and
+ * asserting the parsed-back instructions, targets, and references,
+ * and near-miss triples refuse.
  *
  * <p>Positive legs decode and verify the illustrative entry/resume
  * pair (the entry pushes the resume info and banks a word, the resume
@@ -206,75 +210,39 @@ public final class FinishedModuleReplayCheck {
     check(name, refused);
   }
 
-  /** One recorded void call: builder method name plus argument values. */
-  private record Call(String name, List<Object> args) {}
-
   /**
-   * A call-recording stand-in for a method body: every void
-   * {@link CodeBuilder} call is logged by name with its argument
-   * values, label creation hands out distinct labels, and anything
-   * else fails loud. This pins each replay arm to its exact builder
-   * call without executing anything; stack discipline stays the
-   * producer's job.
+   * Replays one code fragment through a real {@link ClassFile} method
+   * body and returns the parsed-back code elements. Proxy stand-ins
+   * are impossible here (the pinned JDK declares
+   * {@code CodeBuilder} and {@code Label} sealed, and the fluent
+   * builders return {@code CodeBuilder}, not void), so every leg
+   * below pins the exact emitted instructions, branch targets, and
+   * call references from real bytes instead; decode or verify
+   * failure stays loud. Stack discipline stays the producer's job:
+   * the bytes are built and parsed, never loaded or executed.
    */
-  private static final class Recorder {
-    final List<Call> calls = new ArrayList<>();
-
-    CodeBuilder builder() {
-      return (CodeBuilder) Proxy.newProxyInstance(
-          Recorder.class.getClassLoader(),
-          new Class<?>[] {CodeBuilder.class},
-          (proxy, method, args) -> {
-            if (method.getDeclaringClass() == Object.class) {
-              return switch (method.getName()) {
-                case "toString" -> "calls";
-                case "hashCode" -> System.identityHashCode(proxy);
-                case "equals" -> proxy == args[0];
-                default -> throw new UnsupportedOperationException(
-                    method.getName());
-              };
-            }
-            if (method.getReturnType() == Label.class) {
-              return Proxy.newProxyInstance(
-                  Recorder.class.getClassLoader(),
-                  new Class<?>[] {Label.class},
-                  (lp, lm, la) -> {
-                    if (lm.getDeclaringClass() == Object.class) {
-                      return switch (lm.getName()) {
-                        case "toString" -> "label";
-                        case "hashCode" -> System.identityHashCode(lp);
-                        case "equals" -> lp == la[0];
-                        default -> throw new UnsupportedOperationException(
-                            lm.getName());
-                      };
-                    }
-                    throw new UnsupportedOperationException(lm.getName());
-                  });
-            }
-            if (!method.getReturnType().equals(void.class)) {
-              throw new UnsupportedOperationException(method.getName());
-            }
-            Object[] seen = args == null ? new Object[0] : args.clone();
-            calls.add(new Call(method.getName(), List.of(seen)));
-            return null;
-          });
-    }
-  }
-
-  /** Replays one code fragment through the recorder; decode or verify failure is loud. */
-  private static Recorder replayCode(String code) {
+  private static List<CodeElement> replayElements(String code) {
     FinishedModuleReplay.FinishedMethod method =
         FinishedModuleReplay.decode(doc(code));
-    Recorder seen = new Recorder();
-    FinishedModuleReplay.replay(seen.builder(), method, List.of(method));
-    return seen;
+    ClassDesc owner = ClassDesc.of("finishedcheck.Echo");
+    MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
+        ClassDesc.of("ghcjvm.rts.Fiber"));
+    byte[] bytes = ClassFile.of().build(owner, clb -> clb.withMethodBody("b0",
+        mt, ClassFile.ACC_PRIVATE,
+        cb -> FinishedModuleReplay.replay(cb, method, List.of(method))));
+    MethodModel parsed = ClassFile.of().parse(bytes)
+        .methods().stream().filter(mm -> mm.methodName().stringValue().equals("b0"))
+        .findFirst().orElseThrow();
+    return parsed.code().orElseThrow().elementList();
   }
 
-  /** The recorded builder call names in replay order. */
-  private static List<String> callNames(Recorder seen) {
+  /** The opcode names of the real instructions in a parsed-back body, in order. */
+  private static List<String> instructionNames(List<CodeElement> elements) {
     List<String> names = new ArrayList<>();
-    for (Call call : seen.calls) {
-      names.add(call.name());
+    for (CodeElement e : elements) {
+      if (e instanceof Instruction in) {
+        names.add(in.opcode().name());
+      }
     }
     return names;
   }
@@ -440,19 +408,40 @@ public final class FinishedModuleReplayCheck {
         {"dcmpg", "dcmpg"}, {"dcmpl", "dcmpl"},
     };
     for (String[] leg : bareOps) {
-      Recorder seen = replayCode(
+      List<CodeElement> elements = replayElements(
           "{\"op\":\"" + leg[0] + "\"},{\"op\":\"return\"}");
       check("replay " + leg[0] + " calls " + leg[1],
-          callNames(seen).equals(List.of(leg[1], "return_")));
+          instructionNames(elements).equals(
+              List.of(leg[1].toUpperCase(Locale.ROOT), "RETURN")));
     }
     String[][] branchOps = {{"ifeq", "ifeq"}, {"iflt", "iflt"}};
     for (String[] leg : branchOps) {
-      Recorder seen = replayCode(
+      List<CodeElement> elements = replayElements(
           "{\"op\":\"" + leg[0] + "\",\"target\":\"t\"},"
               + "{\"name\":\"t\",\"op\":\"label\"},{\"op\":\"return\"}");
-      check("replay " + leg[0] + " calls " + leg[1],
-          callNames(seen)
-              .equals(List.of(leg[1], "labelBinding", "return_")));
+      BranchInstruction branch = null;
+      Label bound = null;
+      int branches = 0;
+      int labels = 0;
+      for (CodeElement e : elements) {
+        if (e instanceof BranchInstruction b) {
+          branch = b;
+          branches++;
+        } else if (e instanceof Label l) {
+          bound = l;
+          labels++;
+        }
+      }
+      boolean exact = branches == 1 && labels == 1
+          && branch != null && bound != null
+          && branch.opcode().name().equals(leg[1].toUpperCase(Locale.ROOT))
+          && branch.target() == bound
+          && elements.size() == 3
+          && elements.get(0) == branch
+          && elements.get(1) == bound
+          && instructionNames(elements).equals(
+              List.of(leg[1].toUpperCase(Locale.ROOT), "RETURN"));
+      check("replay " + leg[0] + " calls " + leg[1], exact);
     }
 
     // The eight fixed JDK calls verify and replay through the existing
@@ -468,14 +457,23 @@ public final class FinishedModuleReplayCheck {
         {"java.lang.Math", "sqrt", "(D)D"},
     };
     for (String[] leg : jdkStatics) {
-      Recorder seen = replayCode(
+      List<CodeElement> elements = replayElements(
           staticCall(leg[0], leg[1], leg[2]) + ",{\"op\":\"return\"}");
-      boolean exact = seen.calls.size() == 2
-          && seen.calls.get(0).name().equals("invokestatic")
-          && seen.calls.get(0).args().equals(List.of(
-              ClassDesc.of(leg[0]), leg[1],
-              MethodTypeDesc.ofDescriptor(leg[2])))
-          && seen.calls.get(1).name().equals("return_");
+      InvokeInstruction invoke = null;
+      int invokes = 0;
+      for (CodeElement e : elements) {
+        if (e instanceof InvokeInstruction in) {
+          invoke = in;
+          invokes++;
+        }
+      }
+      boolean exact = invokes == 1 && invoke != null
+          && invoke.opcode().name().equals("INVOKESTATIC")
+          && invoke.method().owner().asInternalName()
+              .equals(leg[0].replace('.', '/'))
+          && invoke.method().name().stringValue().equals(leg[1])
+          && invoke.method().type().stringValue().equals(leg[2])
+          && instructionNames(elements).equals(List.of("INVOKESTATIC", "RETURN"));
       check("replay " + leg[1] + " " + leg[2], exact);
     }
 

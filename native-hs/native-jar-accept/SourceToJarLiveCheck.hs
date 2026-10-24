@@ -17,7 +17,7 @@ import Control.Exception (IOException, catch)
 import Control.Monad (filterM, unless, when)
 import qualified Data.ByteString as BS
 import Data.Char (chr)
-import Data.List (isSuffixOf)
+import Data.List (isInfixOf, isSuffixOf, stripPrefix)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import GHC.Clock (getMonotonicTime)
 import InstalledResources
@@ -95,41 +95,93 @@ check home supervisor sha fixtures owned maybeClasspath = do
   discovered <- discoverInstalledResources (Just home)
   resources <- case discovered of Left why -> ioError (userError (show why)); Right value -> return value
   let layout = discoveredLayout resources
-      -- Independent frozen resource-set pin (never self-derived):
-      -- 207 boot docs + 7 fixed (frontend, schema, compiler/rts/bcprov/
-      -- validator jars, bootlib index) + 3 metadata (jdk, frontend-tools,
-      -- native.json) + 3 tool-runtime (roots, seeds, producer seeds) + 2
-      -- native-producer (envelope binary, digest-tool record) + 1 native
-      -- asset = 223 total digest requests on the frozen install. The old
-      -- pre-tool-runtime total (217) is replaced here, not derived via
-      -- 'length', so a missing/extra request fails loudly.
-      expectedDigests = 223
+      -- Independent frozen resource-set pin (never self-derived via
+      -- 'length' on discovery output): 207 boot docs (prepare-demo-stage
+      -- recipe: base 204 + 3 verified O1 extras) + 7 fixed (frontend,
+      -- schema, compiler/rts/bcprov/validator jars, bootlib index) + 3
+      -- metadata (jdk, frontend-tools, native.json) + 3 tool-runtime
+      -- (roots, seeds, frontend producer seeds) + 1 envelope binary +
+      -- 1 envelope producer seeds snapshot + 1 digest-tool record +
+      -- 1 native asset (the native.json recipe emits exactly one asset
+      -- object) = 224 total digest requests on the frozen install. The
+      -- old pre-envelope-record total (223) counted the envelope binary
+      -- beside the digest-tool record but predates the
+      -- envelope-producer-seeds snapshot request; a missing/extra
+      -- request fails loudly here.
+      expectedDigests = 224
       -- Envelope use-site recheck (pre/post over the two native-producer
       -- snapshots, see 'attemptNativeEnvelope') adds four provider calls
       -- beyond Pipeline admission on every leg that reaches the envelope.
-      -- Success legs therefore pin the live total plus that recheck.
+      -- The recheck hashes the same snapshot paths pre/post, so the
+      -- Just binding below changes WHAT is compared, never the call
+      -- count. Success legs therefore pin the live total plus that
+      -- recheck.
       expectedEnvelopeExtra = 4
       expectedSuccessDigests = expectedDigests + expectedEnvelopeExtra
       boot = [bootPath doc | doc <- bootDocs resources]
-      -- The native tool's execution depends on the envelope binary
-      -- plus the installer-owned record naming its digest helper;
-      -- both ride in digestRequests (snapshots, never authenticated
-      -- here) on envelope-capable installs. The frozen-install pin
-      -- requires their presence: without them no native claim can
-      -- succeed and every build refuses at the envelope attempt.
-      envelopeReq = DigestRequest "native module envelope" (nativeEnvelopePath layout) Nothing
-      shaRecordReq = DigestRequest "digest tool path record snapshot" (installHome layout </> "libexec/ghc-jvm/sha256sum-path.txt") Nothing
+      -- The envelope producer record is installer-emitted provenance
+      -- binding the installed envelope binary (SHA-256) to its finite
+      -- producer roots. The record SHA is read here DIRECTLY from the
+      -- frozen record bytes with a strict first-line grammar of its
+      -- own -- never from discovery output -- and becomes the expected
+      -- digest of the envelope binary request below. Digest
+      -- verification then authenticates the installed binary against
+      -- the record (a stale record refuses with DigestMismatch at
+      -- admission); the record itself stays a snapshot, rechecked at
+      -- use through 'envelopeSnapshotRequests'.
+      envelopeRecordPath = installHome layout </> "libexec/ghc-jvm/envelope-producer-seeds.txt"
   java <- case discoveredJava resources of
     AmbientJava path -> return path
     RecordedJava path -> return path
     SearchPathJava -> ioError (userError "actual install must bind its Java executable")
-  -- Independent frozen pin: the exact resource set (207 boot docs, the
-  -- two native-producer requests, obligations) plus the exact total
-  -- (223). Never self-derived via 'length': a missing/extra request
-  -- fails here, and the per-build gates below pin the live totals
-  -- (admission plus the envelope use-site recheck) independently.
-  assert "frozen 207-doc install with native-producer bindings and explicit production obligations"
-    (length boot == 207 && envelopeReq `elem` digestRequests resources && shaRecordReq `elem` digestRequests resources && not (null (pendingChecks resources)) && length (digestRequests resources) == expectedDigests)
+  -- Independent read of the frozen envelope producer record: strict
+  -- first-line grammar over the raw bytes ('envelope <64 lowercase
+  -- hex>'), parsed here without discovery. A missing or malformed
+  -- record fails here before any digest work, exactly as discovery
+  -- refuses a missing record (requireFile) or a malformed one
+  -- (parseEnvelopeProducerSeeds).
+  envelopeRecordText <- readFile envelopeRecordPath
+  envelopeRecordSha <- case lines envelopeRecordText of
+    (first : _) | Just hex <- stripPrefix "envelope " first
+                , length hex == 64
+                , all (`elem` "0123456789abcdef") hex -> pure hex
+    _ -> ioError (userError "frozen envelope producer record first line must be 'envelope <64 lowercase hex>'")
+  let requests = digestRequests resources
+      countLabel label = length (filter ((== label) . digestLabel) requests)
+      -- The native tool's execution depends on the envelope binary
+      -- (SHA-bound to the frozen record, never snapshotted as
+      -- Nothing) plus the installer-owned records naming the digest
+      -- helper and the envelope producer seeds. The frozen-install
+      -- pin requires their presence with exactly these semantics:
+      -- without them no native claim can succeed and every build
+      -- refuses at the envelope attempt.
+      envelopeReq = DigestRequest "native module envelope" (nativeEnvelopePath layout) (Just envelopeRecordSha)
+      shaRecordReq = DigestRequest "digest tool path record snapshot" (installHome layout </> "libexec/ghc-jvm/sha256sum-path.txt") Nothing
+      envelopeSeedsReq = DigestRequest "envelope producer seeds snapshot" envelopeRecordPath Nothing
+  -- Independent frozen pin: the exact expected set (207 boot docs, the
+  -- SHA-bound envelope request, the producer/seed records, obligations)
+  -- plus the exact total (224). Category counts come from the fixed
+  -- request labels, never from self-derived 'length' aliases: a
+  -- missing/extra request fails here, and the per-build gates below
+  -- pin the live totals (admission plus the envelope use-site recheck)
+  -- independently.
+  assert "frozen 207-doc install with SHA-bound envelope and explicit production obligations"
+    (length boot == 207 && countLabel "bootlib doc" == 207
+    && countLabel "frontend" == 1 && countLabel "validator schema" == 1
+    && countLabel "compiler.jar snapshot" == 1 && countLabel "rts.jar snapshot" == 1
+    && countLabel "bcprov.jar snapshot" == 1 && countLabel "validator.jar snapshot" == 1
+    && countLabel "bootlib index snapshot" == 1
+    && countLabel "metadata snapshot" == 3
+    && countLabel "tool runtime roots snapshot" == 1
+    && countLabel "tool runtime seeds snapshot" == 1
+    && countLabel "frontend producer seeds snapshot" == 1
+    && countLabel "native module envelope" == 1
+    && countLabel "envelope producer seeds snapshot" == 1
+    && countLabel "digest tool path record snapshot" == 1
+    && countLabel "native asset (not loaded)" == 1
+    && envelopeReq `elem` requests && shaRecordReq `elem` requests && envelopeSeedsReq `elem` requests
+    && envelopeSnapshotRequests resources == [envelopeReq, shaRecordReq]
+    && not (null (pendingChecks resources)) && length requests == expectedDigests)
   writeFile (owned </> "initial-discovery-obligations.txt") (show (pendingChecks resources) ++ "\n")
   boundSchema <- digestWith supervisor sha (validatorSchema layout)
   assert "exact installed schema binding" (boundSchema == Right schemaSha256)
@@ -234,6 +286,96 @@ check home supervisor sha fixtures owned maybeClasspath = do
           assert (name ++ ": native boot staged evidence required") (jsBootStageArgv receipt /= Nothing)
           successOn name out (Right receipt)
       success name result = successOn name output result
+      -- Producer-record negative cases (fixtures minted under owned,
+      -- never in the install): the missing/stale/noncovering-record
+      -- refusals plus the emitter-grammar refusal contract. Discovery
+      -- of a missing record cannot be exercised here without mutating
+      -- the frozen install; that path is the shared requireFile
+      -- mechanism (same family as missing-required-file refusals in
+      -- the resource checks), so the harness pins the grammar side
+      -- (empty input refuses) plus record presence on this capable
+      -- install. The stale case hashes the REAL installed binary
+      -- through the established supervisor/sha256sum provider, so a
+      -- well-formed record bound to different bytes refuses with
+      -- DigestMismatch at verification. The emitter contract mirrors
+      -- 'check_record_bytes' in
+      -- scripts/emit_envelope_producer_seeds.py, one refusal per
+      -- malformed shape; the SHA-mismatch emitter refusal (emitted
+      -- --envelope-sha differs from the file bytes) corresponds to
+      -- the stale verification refusal below.
+      negativeProducerCases = do
+        let negDir = owned </> "negative-producer"
+            shaA = replicate 64 'a'
+            root :: Int -> String
+            root i = "/nix/store/" ++ replicate 32 'a' ++ "-negative" ++ show i
+            goodRoot = root 0
+            badSha bound = (if head bound == 'a' then 'b' else 'a') : tail bound
+            expectRefusal label input = case parseEnvelopeProducerSeeds "negative-fixture" input of
+              Left refusal | refusalCode refusal == MalformedResource && refusalExitCode refusal == 2 ->
+                putStrLn ("PASS " ++ label)
+              _ -> ioError (userError ("producer record refusal missing: " ++ label))
+        createDirectory negDir
+        -- Missing: the grammar requires an envelope line plus roots.
+        expectRefusal "missing record refuses" ""
+        expectRefusal "record without roots refuses" ("envelope " ++ shaA ++ "\n")
+        -- Malformed first lines the emitter must refuse to write.
+        expectRefusal "wrong keyword refuses" ("frontend " ++ shaA ++ "\n" ++ goodRoot ++ "\n")
+        expectRefusal "short SHA refuses" ("envelope " ++ take 63 shaA ++ "\n" ++ goodRoot ++ "\n")
+        expectRefusal "uppercase SHA refuses"
+          ("envelope " ++ map (\c -> if c == 'a' then 'A' else c) shaA ++ "\n" ++ goodRoot ++ "\n")
+        -- Malformed roots the emitter must refuse to write.
+        expectRefusal "relative root refuses"
+          ("envelope " ++ shaA ++ "\n" ++ "nix/store/" ++ replicate 32 'a' ++ "-negative\n")
+        expectRefusal "blank line refuses" ("envelope " ++ shaA ++ "\n\n" ++ goodRoot ++ "\n")
+        expectRefusal "CR line refuses" ("envelope " ++ shaA ++ "\r\n" ++ goodRoot ++ "\n")
+        expectRefusal "duplicate roots refuse" ("envelope " ++ shaA ++ "\n" ++ goodRoot ++ "\n" ++ goodRoot ++ "\n")
+        expectRefusal "65 roots refuse" (unlines (("envelope " ++ shaA) : [root i | i <- [1..65]]))
+        -- Positive grammar mirror: 64 roots are the finite bound.
+        case parseEnvelopeProducerSeeds "negative-fixture" (unlines (("envelope " ++ shaA) : [root i | i <- [1..64]])) of
+          Right seeds | envelopeProducerSha256 seeds == shaA && length (envelopeSeedRoots seeds) == 64 ->
+            putStrLn "PASS 64-root record is the finite bound"
+          _ -> ioError (userError "64-root producer record must parse")
+        -- The frozen record itself parses with the independently read SHA.
+        realSeeds <- case parseEnvelopeProducerSeeds envelopeRecordPath envelopeRecordText of
+          Right seeds | envelopeProducerSha256 seeds == envelopeRecordSha
+                      , not (null (envelopeSeedRoots seeds))
+                      , length (envelopeSeedRoots seeds) <= 64 -> do
+            putStrLn "PASS frozen envelope producer record parses with the independently read SHA"
+            pure seeds
+          _ -> ioError (userError "frozen envelope producer record must parse with the independently read SHA")
+        assert "envelope-capable install carries the producer record" =<< doesFileExist envelopeRecordPath
+        -- The frozen seeds are covered by the recorded query closure
+        -- (the exact discovery predicate), and a tampered record with
+        -- one extra well-formed but uncovered root fails it.
+        assert "frozen envelope seeds are covered by the recorded query seeds"
+          (seedRootsCoveredBy (envelopeSeedRoots realSeeds) (toolRuntimeSeeds resources))
+        assert "frozen envelope seeds are covered by the recorded roots"
+          (seedRootsCoveredBy (envelopeSeedRoots realSeeds) (toolRuntimeRoots resources))
+        let extraRoot = "/nix/store/" ++ replicate 32 'c' ++ "-noncovering-fixture"
+            noncoveringText = "envelope " ++ envelopeRecordSha ++ "\n"
+              ++ unlines (envelopeSeedRoots realSeeds ++ [extraRoot])
+        writeFile (negDir </> "noncovering-envelope-producer-seeds.txt") noncoveringText
+        case parseEnvelopeProducerSeeds "negative-fixture" noncoveringText of
+          Right tampered | envelopeSeedRoots tampered == envelopeSeedRoots realSeeds ++ [extraRoot]
+                         , not (seedRootsCoveredBy (envelopeSeedRoots tampered) (toolRuntimeSeeds resources))
+                         , not (seedRootsCoveredBy (envelopeSeedRoots tampered) (toolRuntimeRoots resources)) ->
+            putStrLn "PASS noncovering envelope seeds fail the discovery coverage predicate"
+          _ -> ioError (userError "noncovering envelope seeds must fail the coverage predicate")
+        -- Stale: a well-formed record bound to different bytes refuses
+        -- at verification against the real installed binary.
+        let staleSha = badSha envelopeRecordSha
+            staleText = "envelope " ++ staleSha ++ "\n" ++ unlines (envelopeSeedRoots realSeeds)
+        writeFile (negDir </> "stale-envelope-producer-seeds.txt") staleText
+        case parseEnvelopeProducerSeeds "negative-fixture" staleText of
+          Right stale | envelopeProducerSha256 stale == staleSha -> pure ()
+          _ -> ioError (userError "stale fixture must stay well-formed (grammar passes, bytes differ)")
+        stale <- verifyResourceDigests (Just provider)
+          (resources { digestRequests = [DigestRequest "native module envelope" (nativeEnvelopePath layout) (Just staleSha)] })
+        case stale of
+          Left refusal | refusalCode refusal == DigestMismatch && refusalExitCode refusal == 2 ->
+            putStrLn "PASS stale envelope producer record refuses at verification"
+          _ -> ioError (userError "stale envelope producer record must refuse with DigestMismatch")
+  negativeProducerCases
   createDirectory sourceDir
   createDirectory outputDir
   createDirectory unowned
@@ -243,6 +385,14 @@ check home supervisor sha fixtures owned maybeClasspath = do
   assert "fresh output absent before real source build" . not =<< doesFileExist output
   hello <- run "fresh-hello-spaces-unowned-stage" (req output)
   success "fresh hello" hello
+  -- The SHA-bound envelope pin is live, not merely asserted: admission
+  -- hashed the installed binary through the established provider, and
+  -- the observed digest must equal the independently read record SHA
+  -- (a stale record would already have refused at admission).
+  obsText <- readFile (owned </> "digest-observations.txt")
+  let envLines = filter (isInfixOf (nativeEnvelopePath layout)) (lines obsText)
+  assert "admission hashed the installed envelope binary" (not (null envLines))
+  assert "installed envelope digest equals the frozen producer record SHA" (any (isInfixOf envelopeRecordSha) envLines)
   copyFile output (owned </> "hello.jar")
   helloBytes <- BS.readFile output
   copyFile (fixtures </> "Changed.hs") source

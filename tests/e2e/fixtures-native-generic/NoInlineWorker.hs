@@ -35,8 +35,8 @@
 {-# LANGUAGE MagicHash #-}
 module Main (main) where
 
-import GHC.Exts (Int (I#), isTrue#)
-import GHC.Prim ((<#), ((*#), ((+#), ((-#))
+import GHC.Exts (Int (I#), Int#, isTrue#)
+import GHC.Prim ((<#), (*#), (+#), (-#))
 
 {-# NOINLINE worker #-}
 worker :: Int# -> Int# -> Int#

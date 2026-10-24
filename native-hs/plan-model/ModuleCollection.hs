@@ -391,12 +391,12 @@ collectEntryMethods :: AstDoc -> ModuleRequest -> Either String [(LM.Identity, I
 collectEntryMethods doc req = do
   admitted <- nativeUniqueAdmitted doc
   methods <- collectionPlacements req
-  mapM entryOf methods
+  mapM (entryOf admitted) methods
   where
-    entryOf cm = case [binding | binding <- mrBindings req, mbId binding == cmBinding cm] of
+    entryOf inventory cm = case [binding | binding <- mrBindings req, mbId binding == cmBinding cm] of
       [binding] -> case mbBody binding of
         Just plan -> do
-          verifyEntrySelection admitted (cmBinding cm) (cmLabel cm) plan
+          verifyEntrySelection inventory (cmBinding cm) (cmLabel cm) plan
           Right (cmBinding cm, cmLabel cm, plan, [collectionInfo cm])
         Nothing -> Left ("collection placement without an embedded entry plan: "
           ++ LM.prettyIdentity (cmBinding cm))

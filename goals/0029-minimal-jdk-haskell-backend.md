@@ -6556,3 +6556,21 @@ binding for the collection path is still open. Interfaces:
 `ModuleCollection.collectEntryMethods/verifyEntrySelection`,
 `ModuleScaffold.assembleCollection`. Exact-Hello behavior and all
 acceptance criteria unchanged. No push.
+
+## Entry+continuation seam note (2026-10-24, additive, honesty record)
+
+ENTRY+RETURN_POINT continuation lowering is built up to a precisely
+reported wall, not claimed complete: import wrappers lower through
+new `checkImportWrapper` (mirror of the frozen `validatePlan` top
+checks with strictly resolving `resolveWrapperTargets`; frozen
+`validatePlan`/`checkTargetBindings` untouched, no target rewritten).
+The continuation path (`continueOrRefuse`) replays the pure entry
+prefix then refuses loudly at the first frame op — the five
+frame-stack carriers (`reserve`, `reserve_failed`, `push_w`,
+`pop_info`, `pop_w`) have no `FinishedOp` vocabulary, print-string
+data bindings have no read carrier, and placements can never carry
+RETURN_POINT infos per the model's own fence. No vocabulary was
+extended; pure-adapter and v1.11 refusals are unweakened and
+byte-identical. A called NOINLINE worker with result-to-IO branching
+remains unexecutable until those carriers exist; the fixture
+predictions stay UNVERIFIED. No push.

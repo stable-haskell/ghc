@@ -3624,11 +3624,21 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	rm -f "$$L/tool-runtime-read-roots.txt.raw"; \
 	echo "install-tool-runtime-roots: recorded $$nroots runtime roots from $$nseedroots seed roots"
 
-# ENVELOPE_PRODUCER_ROOT overrides the envelope producer seed root (default:
-# the top-level store root of PINNED_GHC, the actual toolchain that built the
-# envelope binary; explicit accepted root only, never guessed).
+# ENVELOPE_PRODUCER_ROOT names the envelope producer seed root.
+# Provenance rule (supplied vs built): when NATIVE_ENVELOPE_BIN is supplied,
+# this recipe did NOT build the artifact, so defaulting to the current
+# PINNED_GHC would assert an unproved historical relationship. A supplied
+# binary therefore requires an explicit accepted ENVELOPE_PRODUCER_ROOT
+# (fail fast, before any build/install work). The PINNED_GHC top-level
+# store root default applies ONLY when the recipe builds the artifact
+# itself (NATIVE_ENVELOPE_BIN empty), i.e. the actual toolchain that
+# compiled the installed binary. Explicit accepted root only, never
+# guessed, never derived from the binary path or a /tmp query.
 ENVELOPE_PRODUCER_ROOT ?=
-install-native-command: validator-build-fast ## Install native normal + -native commands and prepared resources in a NEW PREFIX, without legacy Python assets; experimental, scoped USAGE evidence only
+.PHONY: install-native-envelope-provenance-gate
+install-native-envelope-provenance-gate: ## Fail fast when a supplied envelope binary lacks explicit accepted roots (no build/install work, no PINNED_GHC default).
+	@if [ -n "$(strip $(NATIVE_ENVELOPE_BIN))" ] && [ -z "$(strip $(ENVELOPE_PRODUCER_ROOT))" ]; then echo "install-native-command: supplied NATIVE_ENVELOPE_BIN requires explicit ENVELOPE_PRODUCER_ROOT=<accepted store root>; refusing to default to PINNED_GHC" >&2; exit 2; fi
+install-native-command: install-native-envelope-provenance-gate validator-build-fast ## Install native normal + -native commands and prepared resources in a NEW PREFIX, without legacy Python assets; experimental, scoped USAGE evidence only
 	@if [ -z "$(PREFIX)" ]; then echo "install-native-command: PREFIX=<new dir> is required" >&2; exit 2; fi
 	@if [ -e "$(PREFIX)" ] || [ -L "$(PREFIX)" ]; then echo "install-native-command: PREFIX must be new: $(PREFIX)" >&2; exit 2; fi
 	@$(MAKE) install-demo-resources PREFIX="$(PREFIX)"
@@ -3651,6 +3661,7 @@ endif
 	if [ ! -f "$$ENVELOPE_BIN" ] || [ ! -x "$$ENVELOPE_BIN" ]; then echo "install-native-command: module envelope is not an executable file: $$ENVELOPE_BIN" >&2; exit 2; fi; \
 	ENV_ROOT="$(ENVELOPE_PRODUCER_ROOT)"; \
 	if [ -z "$$ENV_ROOT" ]; then \
+	  if [ -n "$(strip $(NATIVE_ENVELOPE_BIN))" ]; then echo "install-native-command: supplied NATIVE_ENVELOPE_BIN requires explicit ENVELOPE_PRODUCER_ROOT=<accepted store root>; refusing to default to PINNED_GHC" >&2; exit 2; fi; \
 	  GHC_BIN="$(PINNED_GHC)"; \
 	  case "$$GHC_BIN" in /nix/store/?*) ;; *) echo "install-native-command: PINNED_GHC is not a Nix store path: $$GHC_BIN (pass ENVELOPE_PRODUCER_ROOT=<store root>)" >&2; exit 2;; esac; \
 	  rest="$${GHC_BIN#/nix/store/}"; ENV_ROOT="/nix/store/$${rest%%/*}"; \
@@ -3681,6 +3692,18 @@ endif
 	printf '%s\n' "$$DIGEST" > "$$L/metadata-planner.sha256"; \
 	if [ ! -x "$$L/module-envelope" ]; then echo "install-native-command: module envelope missing after install (envelope installs before install-native-cli)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/envelope-producer-seeds.txt" ]; then echo "install-native-command: envelope-producer-seeds record missing after install" >&2; exit 2; fi
+
+.PHONY: install-native-command-supplied-envelope-provenance-check
+install-native-command-supplied-envelope-provenance-check: ## Negative: a supplied envelope binary without explicit accepted roots refuses at the provenance gate (fail fast; no build/install work, no PINNED_GHC default).
+	@set -eu; \
+	T=$$(mktemp -d); trap 'rm -rf "$$T"' EXIT INT TERM; \
+	printf '#!/bin/sh\nexit 0\n' > "$$T/supplied-envelope"; chmod 755 "$$T/supplied-envelope"; \
+	if $(MAKE) --no-print-directory install-native-envelope-provenance-gate NATIVE_ENVELOPE_BIN="$$T/supplied-envelope" > "$$T/refuse.txt" 2>&1; then \
+	  echo "install-native-command-supplied-envelope-provenance-check: UNEXPECTED PASS for supplied binary without ENVELOPE_PRODUCER_ROOT" >&2; exit 1; \
+	fi; \
+	grep -q "requires explicit ENVELOPE_PRODUCER_ROOT" "$$T/refuse.txt" || { echo "install-native-command-supplied-envelope-provenance-check: refusal message missing" >&2; cat "$$T/refuse.txt" >&2; exit 1; }; \
+	$(MAKE) --no-print-directory install-native-envelope-provenance-gate NATIVE_ENVELOPE_BIN="$$T/supplied-envelope" ENVELOPE_PRODUCER_ROOT=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-accepted > "$$T/gate.txt" 2>&1; \
+	echo "install-native-command-supplied-envelope-provenance-check: PASS (supplied binary without accepted roots refuses; explicit roots pass the gate)"
 
 install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) $(if $(SUPERVISOR_BIN),,supervisor-build) install-native-cli ## Full native setup: install-demo + CLI build + supervisor build + CLI install into PREFIX (working Python command untouched)
 	echo "install-demo-native: installed to $(PREFIX)"

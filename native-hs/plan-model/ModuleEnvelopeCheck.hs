@@ -11,7 +11,12 @@
 -- admission-breaking byte tamper, an admission-preserving byte
 -- tamper that no longer matches the carried digest, a dead-end
 -- closure, a dead-end external, a constructor tag disagreeing with
--- its tycon table, and an oversize input.
+-- its tycon table, and an oversize input. The document-driven
+-- admission route is pinned alongside the Hello path: a duplicated
+-- inventory refuses as an invalid document at the admission gate,
+-- and a document whose declared operators leave the admitted triple
+-- selects the generic collection route and refuses as an
+-- unsupported shape (refusal propagation: no envelope either way).
 -- Reads the fixture document (first @argv@ entry, else the
 -- repo-root-relative default below) and a source file (second
 -- entry; without one a fixed synthetic source is hashed from
@@ -27,7 +32,7 @@ module Main (main) where
 
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless)
-import Data.List (isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod
@@ -65,6 +70,7 @@ import ModuleEnvelope
   , EnvelopeRefusal (..)
   , encodeEnvelope
   , hashFileBytes
+  , hashInputArgs
   , hashInputText
   , maxInputBytes
   , produceEnvelope
@@ -523,6 +529,12 @@ refusalRows doc docText docDigest srcDigest = do
   assert "fixture carries eleven items" (length items == 11)
   assert "non-Hello inventory refuses"
     (isLeft (produceEnvelope docDigest srcDigest (doc { astItems = items ++ items })))
+  assert "duplicated inventory refuses at the admission gate as an invalid document"
+    (isInvalid (produceEnvelope docDigest srcDigest (doc { astItems = items ++ items })))
+  assert "off-triple operators select the collection route, not the Hello path"
+    (isUnsupported (produceEnvelope docDigest srcDigest offTripleDoc))
+  assert "off-triple collection refusal is not an invalid document"
+    (not (isInvalid (produceEnvelope docDigest srcDigest offTripleDoc)))
   assert "fixture carries exactly one :Main.main item"
     (length (filter isEntryItem items) == 1)
   assert "missing :Main.main refuses"
@@ -587,6 +599,11 @@ refusalRows doc docText docDigest srcDigest = do
   where
     main3Bytes = "\"bytes\":\"48656c6c6f204a564d21\""
     main3BytesTampered = "\"bytes\":\"48656c6c6f204a564d22\""
+    -- One fewer declared external than the admitted triple: the
+    -- document's actual operators no longer select the exact join,
+    -- so the envelope must take the generic collection route and
+    -- refuse there (unsupported shape, never an invalid document).
+    offTripleDoc = doc { astExternals = drop 1 (astExternals doc) }
 
 -- | The compiler-recorded whole-program entry item: the singleton
 -- group binding @main@ in the @:Main@ module.
@@ -683,10 +700,20 @@ codecControls tool docText = do
 -- cap instead of filling memory; a never-reading child hits the
 -- bounded-write deadline on a pipe-buffer-busting input (2MB over
 -- any kernel pipe buffer, not a 5-byte probe) instead of hanging;
--- and an outer cancellation interrupts a write-parked exchange
--- promptly with the pipes closed and the child reaped. Every
--- refusal path re-proves a real digest afterwards, so a leaked pipe
--- or an unreaped child fails its row instead of hiding.
+-- a silent child hits the bounded-read deadline instead of parking
+-- on the whole-stage backstop; and an outer cancellation interrupts
+-- a write-parked exchange promptly with the pipes closed and the
+-- child reaped. Liveness is proved with real owned children, not
+-- with subsequent healthy digests (which cannot prove a prior child
+-- is gone) and not with bare @yes@ (which dies on SIGTERM and never
+-- exercises resistance): a TERM-immune trapped-@sh@ flooder must
+-- refuse with a CONFIRMED reap in its note, a TERM-immune trapped
+-- sleeper with no output must refuse as an honest unknown inside
+-- the advertised total, and an outer cancellation of a
+-- TERM-resistant write-parked exchange must land promptly with the
+-- next exchange healthy. Every refusal path re-proves a real digest
+-- afterwards, so a leaked pipe or an unreaped child fails its row
+-- instead of hiding.
 digestFailureControls :: IO ()
 digestFailureControls = do
   shaTool <- resolveTool
@@ -745,6 +772,33 @@ digestFailureControls = do
   end <- getMonotonicTime
   assert "outer cancellation interrupts the parked exchange" (cancelled == Nothing)
   assert "cancellation lands promptly, not after the stage budget" ((end - start) < 5.0)
+  pong shaTool
+  shTool <- findExecutable "sh"
+  shExe <- case shTool of
+    Nothing -> ioError (userError "digest control needs sh on PATH")
+    Just exe -> pure exe
+  resistantFlood <- hashInputArgs shExe ["-c", "trap '' TERM; exec yes"] "probe"
+  case resistantFlood of
+    Left why -> assert "TERM-resistant flooder refuses with a confirmed reap"
+      ("(digest child reaped)" `isInfixOf` why)
+    Right _ -> ioError (userError "TERM-resistant flooder unexpectedly produced a digest")
+  pong shaTool
+  unknownStart <- getMonotonicTime
+  resistantSilent <- hashInputArgs shExe ["-c", "trap '' TERM; sleep 30"] "probe"
+  unknownEnd <- getMonotonicTime
+  case resistantSilent of
+    Left why -> do
+      assert "TERM-resistant nonconsumer refuses as honestly unknown"
+        ("(cleanup unknown: digest child not reaped)" `isInfixOf` why)
+      assert "resistant cleanup lands within the advertised total"
+        ((unknownEnd - unknownStart) < 20.0)
+    Right _ -> ioError (userError "TERM-resistant nonconsumer unexpectedly produced a digest")
+  pong shaTool
+  cancelStart <- getMonotonicTime
+  cancelledResistant <- timeout 1000000 (hashInputArgs shExe ["-c", "trap '' TERM; exec yes"] (replicate 2000000 'x'))
+  cancelEnd <- getMonotonicTime
+  assert "outer cancellation interrupts the resistant parked exchange" (cancelledResistant == Nothing)
+  assert "resistant cancellation lands promptly" ((cancelEnd - cancelStart) < 5.0)
   pong shaTool
   probePath <- writeTempFile "probe.bin" "probe"
   failingFile <- hashFileBytes falseExe probePath
