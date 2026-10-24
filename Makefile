@@ -936,6 +936,31 @@ native-jar-build: ## Strict single-job build of the experimental native source-t
 	  native-hs/native-jar-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(NATIVE_JAR_BIN_DEFAULT)"
 
+.PHONY: native-module-envelope-build
+.NOTPARALLEL: native-module-envelope-build
+native-module-envelope-build: ## Strict single-job build of the native finished-module envelope producer CLI (qualified PINNED_GHC argv incl owned dumps; wall 600s TERM + 60s KILL backstop; outputs under $(BUILD_ROOT)/native-cli)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope \
+	  native-hs/native-jar-cli/EnvelopeMain.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
+
+.PHONY: native-module-envelope-check-build
+.NOTPARALLEL: native-module-envelope-check-build
+native-module-envelope-check-build: ## Strict envelope producer checks (exact -i closure plan-model, link-metadata, jstg-ast, jstg-reader; separate owned obj/dumps; pure legs plus fixture hashing, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process \
+	  -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleEnvelopeCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-envelope-check"
+
 .PHONY: native-cli-verbosity-check-build
 .NOTPARALLEL: native-cli-verbosity-check-build
 native-cli-verbosity-check-build: ## Build the native CLI parser/verbosity callback regression with the existing CLI closure and caps; source checks only, no source-to-JAR acceptance
@@ -3585,6 +3610,9 @@ endif
 ifeq ($(strip $(NATIVE_METADATA_PLANNER_BIN)),)
 	@$(MAKE) native-metadata-prune-transport-cli-build
 endif
+ifeq ($(strip $(NATIVE_ENVELOPE_BIN)),)
+	@$(MAKE) native-module-envelope-build
+endif
 	@$(MAKE) install-native-cli PREFIX="$(PREFIX)" NATIVE_CMD_NAME=jvm-unknown-java25-ghc-native
 	@$(MAKE) install-native-cli PREFIX="$(PREFIX)" NATIVE_CMD_NAME=jvm-unknown-java25-ghc
 	@set -eu; \
@@ -3598,7 +3626,11 @@ endif
 	DIGEST_LINE=$$("$$SHA_BIN" -- "$$L/metadata-planner"); DIGEST=$${DIGEST_LINE%% *}; \
 	case "$$DIGEST" in ''|*[!0-9a-f]*) echo "install-native-command: metadata planner digest is not lowercase hex" >&2; exit 2;; esac; \
 	if [ "$${#DIGEST}" -ne 64 ]; then echo "install-native-command: metadata planner digest must have 64 digits" >&2; exit 2; fi; \
-	printf '%s\n' "$$DIGEST" > "$$L/metadata-planner.sha256"
+	printf '%s\n' "$$DIGEST" > "$$L/metadata-planner.sha256"; \
+	ENVELOPE_BIN="$(or $(NATIVE_ENVELOPE_BIN),$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope)"; \
+	case "$$ENVELOPE_BIN" in /*) ;; *) echo "install-native-command: envelope path must be absolute: $$ENVELOPE_BIN" >&2; exit 2;; esac; \
+	if [ ! -f "$$ENVELOPE_BIN" ] || [ ! -x "$$ENVELOPE_BIN" ]; then echo "install-native-command: module envelope is not an executable file: $$ENVELOPE_BIN" >&2; exit 2; fi; \
+	install -m 555 "$$ENVELOPE_BIN" "$$L/module-envelope"
 
 install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) $(if $(SUPERVISOR_BIN),,supervisor-build) install-native-cli ## Full native setup: install-demo + CLI build + supervisor build + CLI install into PREFIX (working Python command untouched)
 	echo "install-demo-native: installed to $(PREFIX)"

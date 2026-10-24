@@ -1,0 +1,451 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Focused checks for the native finished-module envelope
+-- producer: the real Hello fixture admits to five methods with the
+-- pinned tables, entry record and manifest rows, every method
+-- matches its committed tail vector field-wise (the vectors pin a
+-- synthetic source marker, so the source hash is compared against
+-- the real input file digest instead), the envelope bytes carry
+-- canonical sorted key order, and each refusal axis fails loudly:
+-- a non-Hello inventory, a missing @:Main.main@ entry, an
+-- admission-breaking byte tamper, an admission-preserving byte
+-- tamper that no longer matches the carried digest (which is why
+-- the CLI hashes the real file bytes), and an oversize input.
+-- Reads the fixture document (first @argv@ entry, else the
+-- repo-root-relative default below), a source file (second entry;
+-- without one a fixed synthetic source is materialised through a
+-- temporary file and hashed from disk like any real input), and the
+-- committed tail vectors (third entry, else the default below);
+-- no vectors or oracles are touched and no JVM execution happens.
+module Main (main) where
+
+import Control.Monad (unless)
+import Data.List (isPrefixOf)
+import qualified LinkMetadata as LM
+import FinishedMethod
+  ( FinishedMethod
+  , encodeFinishedMethod
+  , fmBinding
+  , fmCode
+  , fmDescriptor
+  , fmDocHash
+  , fmInfos
+  , fmMaxLocals
+  , fmName
+  , fmOwner
+  , fmSrcHash
+  , parseFinishedMethod
+  )
+import Jstg.Ast
+  ( AstBind (..)
+  , AstBinder (..)
+  , AstDoc (..)
+  , AstIdent (..)
+  , AstItem (..)
+  , astItems
+  , readAstDoc
+  )
+import Jstg.Json (JVal (..), parseJson)
+import ModuleEnvelope
+  ( Envelope (..)
+  , encodeEnvelope
+  , hashFileBytes
+  , maxInputBytes
+  , produceEnvelope
+  , readBoundedFile
+  )
+import ModuleScaffold
+  ( expectedBindings
+  , expectedDataBindings
+  , expectedImports
+  , expectedStatics
+  , moduleIdentity
+  , trNameSIdentity
+  , voidIdentity
+  )
+import ModuleTailLower (tailDescriptor, tailMaxLocals, tailOwner)
+import System.Directory (findExecutable, getTemporaryDirectory, removeFile)
+import System.Environment (getArgs)
+import System.IO (hClose, hPutStr, hSetEncoding, openTempFile, utf8)
+
+main :: IO ()
+main = do
+  argv <- getArgs
+  (docPath, srcPathM, vectorDir) <- case argv of
+    [] -> pure (defaultDoc, Nothing, defaultVectorDir)
+    [doc] -> pure (doc, Nothing, defaultVectorDir)
+    [doc, src] -> pure (doc, Just src, defaultVectorDir)
+    [doc, src, dir] -> pure (doc, Just src, dir)
+    _ -> ioError (userError "usage: module-envelope-check [DOC [SRC [VECTORDIR]]]")
+  docText <- readFile docPath
+  doc <- case parseJson docText >>= readAstDoc of
+    Left why -> ioError (userError ("hello fixture refused: " ++ why))
+    Right parsed -> pure parsed
+  srcPath <- case srcPathM of
+    Just path -> pure path
+    Nothing -> writeScratchSource
+  docDigest <- mustHash docPath
+  srcDigest <- mustHash srcPath
+  env <- case produceEnvelope docDigest srcDigest doc of
+    Left why -> ioError (userError ("envelope refused: " ++ why))
+    Right produced -> pure produced
+  positive env docDigest srcDigest vectorDir
+  refusalRows doc docText docDigest srcDigest
+  putStrLn "ModuleEnvelopeCheck: focused checks passed"
+
+defaultDoc :: FilePath
+defaultDoc = "tests/e2e/fixtures-finished-method/hello-main.jstg.json"
+
+defaultVectorDir :: FilePath
+defaultVectorDir = "tests/e2e/fixtures-finished-method/hello-tail-methods"
+
+assert :: String -> Bool -> IO ()
+assert label condition = unless condition (ioError (userError label))
+
+isLeft :: Either a b -> Bool
+isLeft (Left _) = True
+isLeft _ = False
+
+-- Test-only tool lookup: the CLI under test takes the pinned tool
+-- explicitly, but this pure check has no install record, so it
+-- resolves @sha256sum@ from PATH and fails loudly when absent.
+mustHash :: FilePath -> IO String
+mustHash path = do
+  tool <- findExecutable "sha256sum"
+  case tool of
+    Nothing -> ioError (userError "digest refused: sha256sum is not available on PATH")
+    Just exe -> do
+      outcome <- hashFileBytes exe path
+      case outcome of
+        Left why -> ioError (userError ("digest refused: " ++ why))
+        Right digest -> pure digest
+
+-- | Fixed synthetic source, hashed from disk like any real input.
+-- Documented as synthetic (mirroring the vector source-marker
+-- precedent): the digest binds the actual file bytes, never an
+-- in-memory claim.
+scratchSource :: String
+scratchSource =
+  "module Main where\n\nmain :: IO ()\nmain = putStrLn \"Hello JVD!\"\n"
+
+writeScratchSource :: IO FilePath
+writeScratchSource = writeTempFile "Main.hs" scratchSource
+
+writeTempFile :: String -> String -> IO FilePath
+writeTempFile template content = do
+  tmp <- getTemporaryDirectory
+  (path, handle) <- openTempFile tmp template
+  hSetEncoding handle utf8
+  hPutStr handle content
+  hClose handle
+  pure path
+
+-- | Replace every occurrence of a nonempty needle. Callers pass
+-- literals known to occur; a no-op replacement fails its row
+-- through the accompanying inequality assertion.
+replace :: String -> String -> String -> String
+replace _ _ [] = []
+replace needle replacement text@(first : rest)
+  | needle `isPrefixOf` text = replacement ++ replace needle replacement (drop (length needle) text)
+  | otherwise = first : replace needle replacement rest
+
+positive :: Envelope -> String -> String -> FilePath -> IO ()
+positive env docDigest srcDigest vectorDir = do
+  assert "envelope doc hash equals the doc file digest" (envDocHash env == docDigest)
+  assert "envelope source hash equals the source file digest" (envSrcHash env == srcDigest)
+  assert "envelope admits five methods" (length (envMethods env) == 5)
+  assert "envelope methods are b0..b4 in order"
+    (map fmName (envMethods env) == ["b0", "b1", "b2", "b3", "b4"])
+  assert "envelope bindings follow the five tail targets"
+    (map fmBinding (envMethods env) == expectedBindings)
+  mapM_ checkMethod (envMethods env)
+  assert "envelope carries the callable triple" (envImports env == expectedImports)
+  assert "envelope carries the statics quadruple" (envStatics env == expectedStatics)
+  assert "envelope carries the six data bindings in order"
+    (envDataBindings env == expectedDataBindings)
+  assert "envelope entry is :Main.main" (envEntry env == entryIdent)
+  assert "envelope entry declares Main" (envEntryModule env == "Main")
+  assert "envelope entry label is 4" (envEntryLabel env == 4)
+  assert "envelope manifest carries eleven bindings" (length (envBindings env) == 11)
+  assert "envelope manifest carries three imports" (length (envImportRows env) == 3)
+  assert "envelope manifest carries four statics" (length (envStaticRows env) == 4)
+  assert "envelope manifest carries three constructors" (length (envCtors env) == 3)
+  assert "envelope manifest carries three static defs" (length (envStaticDefs env) == 3)
+  assert "envelope manifest rows match the admitted document" (envBindings env == expectedRows)
+  assert "envelope import rows match the admitted calls" (envImportRows env == expectedImportRows)
+  assert "envelope static rows pin the table" (envStaticRows env == expectedStaticRows)
+  assert "envelope constructors match the declaration" (envCtors env == expectedCtors)
+  assert "envelope static defs match the document cells" (envStaticDefs env == expectedStaticDefs)
+  checkMain3Bytes env
+  mapM_ (checkVector vectorDir srcDigest) (envMethods env)
+  checkEnvelopeOrder (encodeEnvelope env)
+
+checkMethod :: FinishedMethod -> IO ()
+checkMethod method = do
+  assert ("method owner " ++ fmName method) (fmOwner method == tailOwner)
+  assert ("method descriptor " ++ fmName method) (fmDescriptor method == tailDescriptor)
+  assert ("method max_locals " ++ fmName method) (fmMaxLocals method == tailMaxLocals)
+
+entryIdent :: LM.Identity
+entryIdent = LM.Identity "binding" "main" ":Main" "main" "v" Nothing Nothing
+
+valueIdent :: String -> LM.Identity
+valueIdent name = LM.Identity "binding" "main" "Main" name "v" Nothing Nothing
+
+checkMain3Bytes :: Envelope -> IO ()
+checkMain3Bytes env =
+  case [bytes | binding <- envBindings env
+              , LM.identName (LM.bindingId binding) == "main3"
+              , Just bytes <- [LM.bindingBytes binding]] of
+    ["48656c6c6f204a564d21"] -> pure ()
+    _ -> ioError (userError "main3 address bytes are not the captured Hello payload")
+
+-- | The committed vectors pin the real document digest but a
+-- synthetic source marker, so every field except the source hash
+-- must agree exactly, while the produced source hash must equal
+-- the real input file digest the vector deliberately differs from.
+checkVector :: FilePath -> String -> FinishedMethod -> IO ()
+checkVector vectorDir srcDigest method = do
+  let tag = fmName method
+  raw <- readFile (vectorDir ++ "/" ++ tag ++ ".json")
+  expected <- case parseFinishedMethod raw of
+    Left why -> ioError (userError (tag ++ ": vector refused: " ++ why))
+    Right parsed -> pure parsed
+  assert (tag ++ ": binding") (fmBinding method == fmBinding expected)
+  assert (tag ++ ": owner") (fmOwner method == fmOwner expected)
+  assert (tag ++ ": name") (fmName method == fmName expected)
+  assert (tag ++ ": descriptor") (fmDescriptor method == fmDescriptor expected)
+  assert (tag ++ ": max_locals") (fmMaxLocals method == fmMaxLocals expected)
+  assert (tag ++ ": doc_sha256") (fmDocHash method == fmDocHash expected)
+  assert (tag ++ ": infos") (fmInfos method == fmInfos expected)
+  assert (tag ++ ": code") (fmCode method == fmCode expected)
+  assert (tag ++ ": source pins the input file digest") (fmSrcHash method == srcDigest)
+  assert (tag ++ ": vector keeps its synthetic source marker")
+    (fmSrcHash expected /= fmSrcHash method)
+  assert (tag ++ ": vector re-encodes byte-identically") (encodeFinishedMethod expected == raw)
+
+callTriple :: (LM.Identity, LM.Identity, LM.Identity)
+callTriple = case expectedImports of
+  [unpack, hPutStr2, runMainIO] -> (unpack, hPutStr2, runMainIO)
+  _ -> error "ModuleEnvelopeCheck: expectedImports is not the callable triple"
+
+staticQuad :: (LM.Identity, LM.Identity, LM.Identity, LM.Identity)
+staticQuad = case expectedStatics of
+  [main3, stdout, main2, true] -> (main3, stdout, main2, true)
+  _ -> error "ModuleEnvelopeCheck: expectedStatics is not the statics quadruple"
+
+trueCtorIdent :: LM.Identity
+trueCtorIdent =
+  LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "True" "d" Nothing Nothing
+
+addrRow :: LM.Identity -> String -> LM.Binding
+addrRow ident bytes = LM.Binding
+  { LM.bindingId = ident
+  , LM.bindingRefs = []
+  , LM.bindingKind = LM.KindAddr
+  , LM.bindingLabel = Nothing
+  , LM.bindingArity = Nothing
+  , LM.bindingArgReps = Nothing
+  , LM.bindingResultReps = Nothing
+  , LM.bindingBytes = Just bytes
+  , LM.bindingRefusal = Nothing
+  }
+
+cafRow :: LM.Identity -> Int -> [LM.Identity] -> [String] -> LM.Binding
+cafRow ident label refs result = LM.Binding
+  { LM.bindingId = ident
+  , LM.bindingRefs = refs
+  , LM.bindingKind = LM.KindCaf
+  , LM.bindingLabel = Just label
+  , LM.bindingArity = Nothing
+  , LM.bindingArgReps = Nothing
+  , LM.bindingResultReps = Just result
+  , LM.bindingBytes = Nothing
+  , LM.bindingRefusal = Nothing
+  }
+
+funRow :: LM.Identity -> Int -> [LM.Identity] -> [String] -> [String] -> LM.Binding
+funRow ident label refs args result = LM.Binding
+  { LM.bindingId = ident
+  , LM.bindingRefs = refs
+  , LM.bindingKind = LM.KindFunction
+  , LM.bindingLabel = Just label
+  , LM.bindingArity = Just 1
+  , LM.bindingArgReps = Just args
+  , LM.bindingResultReps = Just result
+  , LM.bindingBytes = Nothing
+  , LM.bindingRefusal = Nothing
+  }
+
+staticRow :: LM.Identity -> [LM.Identity] -> LM.Binding
+staticRow ident refs = LM.Binding
+  { LM.bindingId = ident
+  , LM.bindingRefs = refs
+  , LM.bindingKind = LM.KindStatic
+  , LM.bindingLabel = Nothing
+  , LM.bindingArity = Nothing
+  , LM.bindingArgReps = Nothing
+  , LM.bindingResultReps = Nothing
+  , LM.bindingBytes = Nothing
+  , LM.bindingRefusal = Nothing
+  }
+
+-- | All eleven manifest binding rows in document order.
+expectedRows :: [LM.Binding]
+expectedRows =
+  [ addrRow (valueIdent "$trModule2") "4d61696e"
+  , addrRow (valueIdent "$trModule4") "6d61696e"
+  , addrRow (valueIdent "main3") "48656c6c6f204a564d21"
+  , cafRow (valueIdent "main2") 0 [unpack, valueIdent "main3"] ["lifted"]
+  , funRow (valueIdent "main1") 1 [hPutStr2, stdout, valueIdent "main2", trueVal] ["void"] ["lifted"]
+  , funRow (valueIdent "main") 2 [valueIdent "main1", voidIdentity] ["void"] ["lifted"]
+  , funRow (valueIdent "main4") 3 [runMainIO, valueIdent "main1", voidIdentity] ["void"] ["lifted"]
+  , funRow entryIdent 4 [valueIdent "main4", voidIdentity] ["void"] ["lifted"]
+  , staticRow (valueIdent "$trModule3") [trNameSIdentity, valueIdent "$trModule4"]
+  , staticRow (valueIdent "$trModule1") [trNameSIdentity, valueIdent "$trModule2"]
+  , staticRow (valueIdent "$trModule") [moduleIdentity, valueIdent "$trModule3", valueIdent "$trModule1"]
+  ]
+  where
+    (unpack, hPutStr2, runMainIO) = callTriple
+    (_, stdout, _, trueVal) = staticQuad
+
+expectedImportRows :: [LM.Import]
+expectedImportRows =
+  [ LM.Import unpack 1 ["addr"] (Just ["lifted"])
+  , LM.Import hPutStr2 4 ["lifted", "lifted", "lifted", "void"] (Just ["lifted"])
+  , LM.Import runMainIO 2 ["lifted", "void"] (Just ["lifted"])
+  ]
+  where
+    (unpack, hPutStr2, runMainIO) = callTriple
+
+expectedStaticRows :: [LM.StaticEntry]
+expectedStaticRows = [LM.StaticEntry ident "static" | ident <- expectedStatics]
+
+expectedCtors :: [LM.Constructor]
+expectedCtors =
+  [ LM.Constructor moduleIdentity 1 ["lifted", "lifted"]
+  , LM.Constructor trNameSIdentity 1 ["addr"]
+  , LM.Constructor trueCtorIdent 2 []
+  ]
+
+expectedStaticDefs :: [LM.StaticDef]
+expectedStaticDefs =
+  [ LM.StaticDef (valueIdent "$trModule3") trNameSIdentity
+      [LM.ArgStatic (valueIdent "$trModule4") "addr"]
+  , LM.StaticDef (valueIdent "$trModule1") trNameSIdentity
+      [LM.ArgStatic (valueIdent "$trModule2") "addr"]
+  , LM.StaticDef (valueIdent "$trModule") moduleIdentity
+      [ LM.ArgStatic (valueIdent "$trModule3") "binding"
+      , LM.ArgStatic (valueIdent "$trModule1") "binding"
+      ]
+  ]
+
+checkEnvelopeOrder :: String -> IO ()
+checkEnvelopeOrder text = do
+  kvs <- expectObj "envelope" text
+  assert "envelope top-level key order" (map fst kvs == topKeys)
+  manifest <- lookupKey kvs "manifest" >>= expectObjAt "envelope.manifest"
+  assert "envelope manifest key order" (map fst manifest == manifestKeys)
+  bindings <- lookupKey manifest "bindings" >>= expectArrAt "envelope.manifest.bindings"
+  assert "envelope manifest bindings length" (length bindings == 11)
+  checkKeysAt "envelope string row" ["bytes", "id", "kind", "refs"] (bindings !! 0)
+  checkKeysAt "envelope caf row" ["id", "kind", "label", "refs", "result_reps"] (bindings !! 3)
+  checkKeysAt "envelope function row"
+    ["arg_reps", "arity", "id", "kind", "label", "refs", "result_reps"] (bindings !! 4)
+  checkKeysAt "envelope static row" ["id", "kind", "refs"] (bindings !! 8)
+  imports <- lookupKey manifest "imports" >>= expectArrAt "envelope.manifest.imports"
+  assert "envelope manifest imports length" (length imports == 3)
+  checkKeysAt "envelope import row" ["arg_reps", "arity", "id", "result_reps"] (head imports)
+  defs <- lookupKey manifest "static_defs" >>= expectArrAt "envelope.manifest.static_defs"
+  assert "envelope manifest static defs length" (length defs == 3)
+  checkKeysAt "envelope static def" ["args", "con", "id"] (head defs)
+  defArgs <- expectArrAt "envelope.manifest.static_defs[0].args"
+    =<< (lookupKey =<< expectObjAt "envelope.manifest.static_defs[0]" (head defs)) "args"
+  checkKeysAt "envelope static arg" ["kind", "static"] (head defArgs)
+  statics <- lookupKey manifest "statics" >>= expectArrAt "envelope.manifest.statics"
+  assert "envelope manifest statics length" (length statics == 4)
+  checkKeysAt "envelope static entry" ["id", "kind"] (head statics)
+  ctors <- lookupKey manifest "constructors" >>= expectArrAt "envelope.manifest.constructors"
+  assert "envelope manifest constructors length" (length ctors == 3)
+  checkKeysAt "envelope constructor" ["field_reps", "id", "tag"] (head ctors)
+  entry <- lookupKey kvs "entry" >>= expectObjAt "envelope.entry"
+  assert "envelope entry key order" (map fst entry == ["declaring_module", "id"])
+  entryId <- lookupKey entry "id" >>= expectObjAt "envelope.entry.id"
+  assert "envelope entry id key order" (map fst entryId == ["entity", "module", "name", "ns", "unit"])
+  where
+    topKeys =
+      ["class", "coverage", "data_bindings", "doc_sha256", "entry", "entry_label"
+      , "envelope_schema", "imports", "manifest", "methods", "module", "owner"
+      , "profile", "source_sha256", "statics", "unit"]
+    manifestKeys = ["bindings", "constructors", "imports", "static_defs", "statics"]
+
+expectObj :: String -> String -> IO [(String, JVal)]
+expectObj ctx text = case parseJson text of
+  Left why -> ioError (userError (ctx ++ ": envelope output is not JSON: " ++ why))
+  Right (JObj kvs) -> pure kvs
+  Right _ -> ioError (userError (ctx ++ ": envelope output is not an object"))
+
+expectObjAt :: String -> JVal -> IO [(String, JVal)]
+expectObjAt ctx (JObj kvs) = pure kvs
+expectObjAt ctx _ = ioError (userError ("expected object at " ++ ctx))
+
+expectArrAt :: String -> JVal -> IO [JVal]
+expectArrAt ctx (JArr values) = pure values
+expectArrAt ctx _ = ioError (userError ("expected array at " ++ ctx))
+
+lookupKey :: [(String, JVal)] -> String -> IO JVal
+lookupKey kvs key = case lookup key kvs of
+  Just value -> pure value
+  Nothing -> ioError (userError ("missing key \"" ++ key ++ "\""))
+
+checkKeysAt :: String -> [String] -> JVal -> IO ()
+checkKeysAt ctx want item = do
+  kvs <- expectObjAt ctx item
+  assert (ctx ++ " key order") (map fst kvs == want)
+
+refusalRows :: AstDoc -> String -> String -> String -> IO ()
+refusalRows doc docText docDigest srcDigest = do
+  let items = astItems doc
+  assert "fixture carries eleven items" (length items == 11)
+  assert "non-Hello inventory refuses"
+    (isLeft (produceEnvelope docDigest srcDigest (doc { astItems = items ++ items })))
+  assert "fixture carries exactly one :Main.main item"
+    (length (filter isEntryItem items) == 1)
+  assert "missing :Main.main refuses"
+    (isLeft (produceEnvelope docDigest srcDigest (doc { astItems = filter (not . isEntryItem) items })))
+  let broken = replace "\"name\":\"main3\"" "\"name\":\"mainX\"" docText
+  assert "admission-breaking tamper changes the input" (broken /= docText)
+  brokenDoc <- case parseJson broken >>= readAstDoc of
+    Left why -> ioError (userError ("tampered fixture failed to parse: " ++ why))
+    Right parsed -> pure parsed
+  assert "renamed string binding refuses"
+    (isLeft (produceEnvelope docDigest srcDigest brokenDoc))
+  let tampered = replace main3Bytes main3BytesTampered docText
+  assert "admission-preserving tamper changes the input" (tampered /= docText)
+  tamperedDoc <- case parseJson tampered >>= readAstDoc of
+    Left why -> ioError (userError ("byte-tampered fixture failed to parse: " ++ why))
+    Right parsed -> pure parsed
+  tamperedEnv <- case produceEnvelope docDigest srcDigest tamperedDoc of
+    Left why -> ioError (userError ("admission-preserving tamper refused admission: " ++ why))
+    Right produced -> pure produced
+  tamperedPath <- writeTempFile "tampered.jstg.json" tampered
+  tamperedDigest <- mustHash tamperedPath
+  assert "tampered bytes no longer match the carried digest"
+    (tamperedDigest /= envDocHash tamperedEnv)
+  removeFile tamperedPath
+  bigPath <- writeTempFile "oversize.doc" (replicate (fromInteger maxInputBytes + 1) 'x')
+  bigOutcome <- readBoundedFile bigPath
+  assert "oversize input refuses" (isLeft bigOutcome)
+  removeFile bigPath
+  where
+    main3Bytes = "\"bytes\":\"48656c6c6f204a564d21\""
+    main3BytesTampered = "\"bytes\":\"48656c6c6f204a564d22\""
+
+-- | The compiler-recorded whole-program entry item: the singleton
+-- group binding @main@ in the @:Main@ module.
+isEntryItem :: AstItem -> Bool
+isEntryItem item = case item of
+  AstBindGroup False [AstBind binder _] ->
+    identName (binderIdent binder) == "main"
+      && identModule (binderIdent binder) == Just ":Main"
+  _ -> False

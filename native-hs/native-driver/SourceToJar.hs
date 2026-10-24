@@ -25,13 +25,23 @@
 --    relative spelling -- this slice resolves once up front instead).
 --    A staged frontend gets its owned GHC output directory as child
 --    cwd; an unbound legacy launch keeps inherited cwd.
--- 6. compilation reusing the installed Java API writer exactly as the
---    reference does (@java -Xmx1g -XX:ActiveProcessorCount=4 -cp
---    compiler:rts:bcprov ghcjvm.compiler.Main --require-entry --jar
---    OUT DOC...@ over validated boot documents in index order plus
---    fresh documents sorted); the entry is compiler-recorded
---    (@--require-entry@ refuses an entryless program, and the expected
---    module document must be present);
+-- 6. compilation, native-first: the installed Haskell envelope tool
+--    (@ghc-jvm-module-envelope --doc Main.jstg.json --source Main.hs
+--    --out envelope.json@) hashes the real input bytes and either
+--    claims the fresh module or declines it as an unsupported shape.
+--    A claim replaces Java lowering for the fresh module: the
+--    reference Java writer compiles boot documents only (no
+--    @--require-entry@, since the entry lives in the fresh module),
+--    then the mechanical Java envelope consumer
+--    (@ghcjvm.compiler.finished.ModuleEnvelopeMain --jar OUT
+--    --envelope envelope.json@) appends the native class, link
+--    manifest and entry record to the boot-built program JAR. A
+--    decline falls back to the legacy full-program Java compile
+--    (@ghcjvm.compiler.Main --require-entry --jar OUT DOC...@ over
+--    validated boot documents in index order plus fresh documents
+--    sorted); a claimed module that later fails is a hard error, and
+--    semantic Java lowering never runs for it. The entry stays
+--    compiler-recorded in both routes;
 -- 7. assembly reusing @AssembleExecutable@ exactly as the reference
 --    does (plus @--enable-native-access=ALL-UNNAMED@ and the installed
 --    @--rts@\/@--dep@\/@--native@\/@--licenses@ trees);
@@ -181,6 +191,7 @@ import Data.Char (chr, isSpace)
 import Data.Bits ((.&.))
 import Data.List (isPrefixOf, isSuffixOf, nub, sort)
 import Data.Word (Word8)
+import DriverBinding (readToolRecord)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (peekArray)
 import FrontendExecBinding (ChainStep (..), assemblerName, chainStep, maxChainDepth)
@@ -330,6 +341,7 @@ data JarSuccess = JarSuccess
   , jsAssembleArgv :: ![String]
   , jsCompileStageArgv :: !(Maybe [String])
   , jsAssembleStageArgv :: !(Maybe [String])
+  , jsEnvelopeArgv :: !(Maybe [String])
   } deriving (Eq, Show)
 
 -- | One Java stage invocation: the full evidence argv (starting with
@@ -379,6 +391,30 @@ compileCommand :: FilePath -> FilePath -> FilePath -> [FilePath] -> StageCommand
 compileCommand java cp programJar docs =
   stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.Main",
     "--require-entry", "--jar", programJar] ++ docs)
+
+-- | Compilation invocation for the boot-docs-only leg of the native
+-- route: the fresh module bypasses Java lowering, so no entry root
+-- is required among the boot documents.
+compileCommandNoEntry :: FilePath -> FilePath -> FilePath -> [FilePath] -> StageCommand
+compileCommandNoEntry java cp programJar docs =
+  stageCommand java (buildJvmOpts ++ ["-cp", cp, "ghcjvm.compiler.Main",
+    "--jar", programJar] ++ docs)
+
+-- | Envelope application invocation: the mechanical Java consumer
+-- appends the native module's class, link manifest and entry record
+-- to the boot-built program JAR. Never lowers STG.
+envelopeJavaCommand :: FilePath -> FilePath -> FilePath -> FilePath -> StageCommand
+envelopeJavaCommand java cp programJar envelope =
+  stageCommand java (buildJvmOpts ++ ["-cp", cp,
+    "ghcjvm.compiler.finished.ModuleEnvelopeMain",
+    "--jar", programJar, "--envelope", envelope])
+
+-- | Installed native envelope tool: the Haskell producer that hashes
+-- the real input bytes and emits the finished-module envelope the
+-- Java consumer above replays. Mirrors the planner install layout.
+envelopeToolPath :: DiscoveredResources -> FilePath
+envelopeToolPath resources = installHome (discoveredLayout resources)
+  </> "libexec/ghc-jvm/module-envelope"
 
 -- | Assembly invocation, exactly the reference flags and install
 -- trees (native access belongs to assembly only).
@@ -701,20 +737,42 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                               case extra of
                                 Left failure -> return (Left failure)
                                 Right () -> do
-                                  let cc = compileCommand java cp programJar (bootPaths resources ++ files)
-                                  ann ("Linking " ++ takeFileName (jrOutput req))
-                                  compiled <- withPhase timing JvmEmission $
-                                    runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
-                                  case compiled of
-                                    Left why -> return (Left (JarCompile why))
-                                    Right compileWrapped -> do
-                                      let ac = assembleCommand java layout programJar buildingJar
-                                      assembled <- withPhase timing Assembly $
-                                        runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
-                                      case assembled of
-                                        Left why -> return (Left (JarAssemble why))
-                                        Right assembleWrapped ->
-                                          finishAssembly timing resources spec req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped
+                                  -- Native-first: an admitted fresh module
+                                  -- bypasses semantic Java lowering. The
+                                  -- prune consumer keeps the legacy
+                                  -- full-program compile below.
+                                  let assembleWith cc wrapped envEv = do
+                                        let ac = assembleCommand java layout programJar buildingJar
+                                        assembled <- withPhase timing Assembly $
+                                          runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
+                                        case assembled of
+                                          Left why -> return (Left (JarAssemble why))
+                                          Right assembleWrapped ->
+                                            finishAssembly timing resources spec req stage got cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv
+                                  envAttempt <- case spec of
+                                    Just _ -> pure (Right Nothing)
+                                    Nothing -> attemptNativeEnvelope resources req stage jstgFile timeout cpu caps
+                                  case envAttempt of
+                                    Left failure -> return (Left failure)
+                                    Right maybeEnv -> do
+                                      let cc = case maybeEnv of
+                                            Nothing -> compileCommand java cp programJar (bootPaths resources ++ files)
+                                            Just _ -> compileCommandNoEntry java cp programJar (bootPaths resources)
+                                      ann ("Linking " ++ takeFileName (jrOutput req))
+                                      compiled <- withPhase timing JvmEmission $
+                                        runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
+                                      case compiled of
+                                        Left why -> return (Left (JarCompile why))
+                                        Right compileWrapped -> case maybeEnv of
+                                          Nothing -> assembleWith cc compileWrapped Nothing
+                                          Just envPaths -> do
+                                            let ec = envelopeJavaCommand java cp programJar (envJson envPaths)
+                                            enveloped <- withPhase timing JvmEmission $
+                                              runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
+                                            case enveloped of
+                                              Left why -> return (Left (JarCompile why))
+                                              Right envelopeWrapped ->
+                                                assembleWith ec envelopeWrapped (Just (envArgv envPaths))
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then publish
@@ -723,8 +781,8 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
 -- five-stage route first and the STAGED output is what gets sized and
 -- published; without one the assembled JAR publishes directly, so
 -- the legacy path is byte-for-byte the old behavior.
-finishAssembly :: Timing -> DiscoveredResources -> Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-finishAssembly timing _ Nothing req _ got cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped = do
+finishAssembly :: Timing -> DiscoveredResources -> Maybe (PruneTools, Double) -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> Maybe [String] -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+finishAssembly timing _ Nothing req _ got cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped envelopeEvidence = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
@@ -735,8 +793,8 @@ finishAssembly timing _ Nothing req _ got cc ac buildingJar _ _ _ _ _ compileWra
         Right () ->
           return
             (Right
-              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped, Nothing))
-finishAssembly timing resources (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped =
+              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEvidence, Nothing))
+finishAssembly timing resources (Just (tools, adapterSecs)) req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped _ =
   case jrDigestProvider req of
     Nothing -> return (Left (JarUsage "prune needs a digest provider; refusing"))
     Just digest -> do
@@ -774,7 +832,7 @@ finishAssembly timing resources (Just (tools, adapterSecs)) req stage got cc ac 
                 Right () ->
                   return
                     (Right
-                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped, Just ps))
+                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped Nothing, Just ps))
 
 -- ------------------------------------------------------------------
 -- Automatic native single-worker consumer (Goal 0029 direction).
@@ -1224,7 +1282,7 @@ finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound com
                 Right () ->
                   return
                     (Right
-                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped, Nothing))
+                      (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped Nothing, Nothing))
 
 -- | Entry module named in ExpectedBindings: the slice entry contract
 -- shared with 'entryDocFile' (this slice runs @Main.main@), never a
@@ -1424,7 +1482,7 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
                                         Right () ->
                                           return
                                             (Right
-                                              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac) compileWrapped assembleWrapped,
+                                              (JarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac) compileWrapped assembleWrapped Nothing,
                                                 Just applied))
 
 selectedApplied :: Auto.TargetRecord -> SelectedPlans -> Either String [AutoApplied]
@@ -2348,6 +2406,77 @@ makeStageSubdirs stage = do
     Right _ -> do
       ghc <- makeOwnedDir (stage </> "ghc")
       pure (fmap (const ()) ghc)
+
+-- | Native envelope claim paths: the produced envelope file plus the
+-- exact Haskell evidence argv that produced it.
+data EnvelopePaths = EnvelopePaths
+  { envJson :: !FilePath
+  , envArgv :: ![String]
+  } deriving (Eq, Show)
+
+-- | Attempt the native finished-module envelope for the fresh @Main@
+-- document. The installed Haskell producer hashes the real input
+-- bytes and either claims the module (exit 0 plus the envelope
+-- file) or declines it as an unsupported shape (exit 1). A decline
+-- is NOT an error: the caller falls back to the legacy full-program
+-- Java lowering for unclaimed modules. Exit 0 without the envelope
+-- file, any other nonzero exit, timeouts, kills, caps, incomplete
+-- streams, or an unresolvable tool are hard compile errors — a
+-- claimed module must never silently fall back to Java lowering.
+attemptNativeEnvelope :: DiscoveredResources -> JarRequest -> FilePath -> FilePath
+  -> Double -> Double -> CaptureCaps -> IO (Either JarFailure (Maybe EnvelopePaths))
+attemptNativeEnvelope resources req stage jstgFile timeout cpu caps = do
+  toolT <- resolveExecTarget (envelopeToolPath resources)
+  case toolT of
+    Left why -> pure (Left (JarCompile ("native envelope tool unresolvable: " ++ why)))
+    Right texe -> do
+      supT <- resolveExecTarget (jrSupervisor req)
+      case supT of
+        Left why -> pure (Left (JarCompile ("native envelope supervisor unresolvable: " ++ why)))
+        Right sexec -> do
+          shaT <- readToolRecord (installHome (discoveredLayout resources)) "sha256sum-path.txt"
+          case shaT of
+            Left why -> pure (Left (JarCompile ("native envelope digest tool record unreadable: " ++ why)))
+            Right shaRaw -> do
+              shaE <- resolveExecTarget shaRaw
+              case shaE of
+                Left why -> pure (Left (JarCompile ("native envelope digest tool unresolvable: " ++ why)))
+                Right sha -> do
+                  let env = stage </> "envelope.json"
+                      args = ["--doc", jstgFile, "--source", jrSource req, "--out", env, "--sha256sum", sha]
+                  outcome <- runCapturedIn stage
+                    (SupervisedRequest sexec texe args timeout cpu timeout) caps
+                  case outcome of
+                    Left why -> pure (Left (JarCompile ("native envelope stage failed: " ++ why)))
+                    Right captured -> case (coProc captured, coStdout captured, coStderr captured) of
+                      (Right out, Right err)
+                        | doCapped out || doCapped err ->
+                            pure (Left (JarCompile "native envelope output passed the cap; refusing on lost diagnostics"))
+                        | not (doEOF out) || not (doEOF err) ->
+                            pure (Left (JarCompile "native envelope streams incomplete; refusing on lost diagnostics"))
+                        | otherwise -> decide env texe args captured (doKept err)
+                      _ -> pure (Left (JarCompile "native envelope streams undrained; refusing"))
+  where
+    -- The receipt argv is exactly the executed argv by construction:
+    -- the caller passes the envelope path, resolved tool and args
+    -- of the run above.
+    decide envFile toolExec toolArgs captured errKept = case coProc captured of
+      ProcOk -> do
+        present <- doesFileExist envFile `catch` (\(_ :: IOException) -> pure False)
+        case present of
+          True -> pure (Right (Just (EnvelopePaths envFile (toolExec : toolArgs))))
+          False -> pure (Left (JarCompile "native envelope tool exited 0 without writing the envelope file"))
+      ProcExit 1 ->
+        pure (Right Nothing)
+      ProcExit n ->
+        pure (Left (JarCompile ("native envelope tool failed: ExitFailure " ++ show n
+          ++ "\n--- stderr ---\n" ++ tailCap 4096 (decodeDisplay errKept))))
+      ProcTimeout ->
+        pure (Left (JarCompile "native envelope tool timed out"))
+      ProcKilled n ->
+        pure (Left (JarCompile ("native envelope tool killed by signal " ++ show n)))
+      ProcRefused why ->
+        pure (Left (JarCompile ("native envelope tool refused to launch: " ++ why)))
 
 -- | Run one Java stage to a clean exit with complete diagnostics;
 -- timeouts, refusals, capped output, incomplete streams, and nonzero

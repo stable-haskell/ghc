@@ -889,6 +889,414 @@ public final class ModuleCodeWriterCheck {
         () -> ModuleCodeWriter.build(withFormal(spec, 1, 2)));
   }
 
+  /** Collects the ALOAD slot of every ALOAD in order. */
+  private static List<Integer> aloadSlots(List<CodeElement> elements) {
+    List<Integer> slots = new ArrayList<>();
+    for (CodeElement e : elements) {
+      if (e instanceof LoadInstruction load
+          && load.opcode().name().startsWith("ALOAD")) {
+        slots.add(load.slot());
+      }
+    }
+    return slots;
+  }
+
+  /**
+   * Pins the constructor parameter-load order per emitBlockInfo: the
+   * receiver and parameter loads run {@code 0,0,1,0,2,0,3,0}, one
+   * receiver load per info fill, then the statics parameter and the
+   * receiver for the CAF tail. The mutant swaps two differently
+   * slotted loads.
+   */
+  private static void pinCtorParamLoads(List<CodeElement> init) {
+    List<Integer> want =
+        List.of(0, 0, 1, 0, 2, 0, 3, 0, 0, 0, 0, 0, 0, 2, 0);
+    boolean ok = aloadSlots(init).equals(want);
+    check("constructor parameter loads mirror emitBlockInfo order", ok);
+    if (!ok) {
+      return;
+    }
+    List<Integer> at = new ArrayList<>();
+    for (int i = 0; i < init.size() && at.size() < 4; i++) {
+      if (init.get(i) instanceof LoadInstruction) {
+        at.add(i);
+      }
+    }
+    List<CodeElement> mutant = new ArrayList<>(init);
+    CodeElement a = mutant.get(at.get(2));
+    mutant.set(at.get(2), mutant.get(at.get(3)));
+    mutant.set(at.get(3), a);
+    check("constructor load order is sensitive to swaps",
+        !aloadSlots(mutant).equals(want));
+  }
+
+  /** True when the body sizes the infos array with exactly one ldc. */
+  private static boolean anewarraySized(List<CodeElement> elements, int size) {
+    int at = -1;
+    int count = 0;
+    for (int i = 0; i < elements.size(); i++) {
+      if (elements.get(i) instanceof Instruction in
+          && in.opcode() == Opcode.ANEWARRAY) {
+        at = i;
+        count++;
+      }
+    }
+    return count == 1 && at > 0
+        && elements.get(at - 1) instanceof ConstantInstruction ldc
+        && Integer.valueOf(size).equals(ldc.constantValue());
+  }
+
+  /**
+   * Pins the Info array size: exactly one ANEWARRAY whose size operand
+   * is the five-method ldc. The mutant drops the size operand.
+   */
+  private static void pinInfoArraySize(List<CodeElement> init) {
+    boolean ok = anewarraySized(init, 5);
+    check("constructor sizes infos as one array of five", ok);
+    if (!ok) {
+      return;
+    }
+    int at = -1;
+    for (int i = 0; i < init.size(); i++) {
+      if (init.get(i) instanceof Instruction in
+          && in.opcode() == Opcode.ANEWARRAY) {
+        at = i;
+      }
+    }
+    List<CodeElement> mutant = new ArrayList<>(init);
+    mutant.remove(at - 1);
+    check("infos size pin is sensitive to the operand",
+        !anewarraySized(mutant, 5));
+  }
+
+  /**
+   * True when the CAF tail mirrors Codegen lines 788-798 exactly: the
+   * statics parameter with the expected statics slot, the registry,
+   * the expected canonical key, the receiver with the infos field, the
+   * expected info slot, the thunk wrap, the registry put, the store,
+   * and the return with nothing after.
+   */
+  private static boolean cafTailOk(
+      List<CodeElement> init, String internalOwner, String key,
+      int staticsSlot, int infoSlot) {
+    int at = -1;
+    int count = 0;
+    for (int i = 0; i < init.size(); i++) {
+      if (init.get(i) instanceof FieldInstruction field
+          && field.opcode() == Opcode.GETSTATIC
+          && field.field().owner().asInternalName().equals("ghcjvm/rts/CafRegistry")
+          && field.name().stringValue().equals("RUNTIME")) {
+        at = i;
+        count++;
+      }
+    }
+    if (count != 1 || at < 2 || at + 9 >= init.size()) {
+      return false;
+    }
+    if (!isLoadSlot(init.get(at - 2), "ALOAD", 2)) {
+      return false;
+    }
+    if (!(init.get(at - 1) instanceof ConstantInstruction slot)
+        || !Integer.valueOf(staticsSlot).equals(slot.constantValue())) {
+      return false;
+    }
+    if (!(init.get(at + 1) instanceof ConstantInstruction rendered)
+        || !rendered.constantValue().equals(key)) {
+      return false;
+    }
+    if (!isLoadSlot(init.get(at + 2), "ALOAD", 0)) {
+      return false;
+    }
+    if (!(init.get(at + 3) instanceof FieldInstruction get
+        && get.opcode() == Opcode.GETFIELD
+        && get.field().owner().asInternalName().equals(internalOwner)
+        && get.name().stringValue().equals("infos"))) {
+      return false;
+    }
+    if (!(init.get(at + 4) instanceof ConstantInstruction info)
+        || !Integer.valueOf(infoSlot).equals(info.constantValue())) {
+      return false;
+    }
+    if (!(init.get(at + 5) instanceof Instruction aaload
+        && aaload.opcode() == Opcode.AALOAD)) {
+      return false;
+    }
+    if (!(init.get(at + 6) instanceof InvokeInstruction caf
+        && caf.opcode() == Opcode.INVOKESTATIC
+        && caf.method().owner().asInternalName().equals("ghcjvm/rts/Thunk")
+        && caf.method().name().stringValue().equals("cafThunk")
+        && caf.method().type().stringValue().equals(
+            "(Lghcjvm/rts/Info;)Lghcjvm/rts/Thunk;"))) {
+      return false;
+    }
+    if (!(init.get(at + 7) instanceof InvokeInstruction put
+        && put.opcode() == Opcode.INVOKEVIRTUAL
+        && put.method().owner().asInternalName().equals("ghcjvm/rts/CafRegistry")
+        && put.method().name().stringValue().equals("putIfAbsent")
+        && put.method().type().stringValue().equals(
+            "(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;"))) {
+      return false;
+    }
+    if (!(init.get(at + 8) instanceof Instruction aastore
+        && aastore.opcode() == Opcode.AASTORE)) {
+      return false;
+    }
+    if (!(init.get(at + 9) instanceof Instruction ret
+        && ret.opcode() == Opcode.RETURN)) {
+      return false;
+    }
+    for (int i = at + 10; i < init.size(); i++) {
+      if (init.get(i) instanceof Instruction) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Pins the CAF registration slots and tail: the statics slot is the
+   * spec's CAF position (2) and the info slot is b0's recorded index
+   * (0), with the exact putIfAbsent tail after. The mutant drops the
+   * statics-slot operand.
+   */
+  private static void pinCafSlotsAndTail(
+      List<CodeElement> init, ModuleCodeWriter.ModuleSpec spec) {
+    FinishedModuleReplay.Binding caf = spec.methods().get(0).binding();
+    String internalOwner = spec.ownerBinaryName().replace('.', '/');
+    String key = caf.module() + "."
+        + ModuleCodeWriter.canonicalKey(caf);
+    int staticsSlot = spec.statics().indexOf(caf);
+    int infoSlot = spec.methods().get(0).infos().get(0).index();
+    boolean ok = staticsSlot == 2 && infoSlot == 0
+        && cafTailOk(init, internalOwner, key, staticsSlot, infoSlot);
+    check("constructor CAF slots and tail mirror Codegen 788-798", ok);
+    if (!ok) {
+      return;
+    }
+    int at = -1;
+    for (int i = 0; i < init.size(); i++) {
+      if (init.get(i) instanceof FieldInstruction field
+          && field.opcode() == Opcode.GETSTATIC
+          && field.name().stringValue().equals("RUNTIME")) {
+        at = i;
+      }
+    }
+    List<CodeElement> mutant = new ArrayList<>(init);
+    mutant.remove(at - 1);
+    check("CAF tail pin is sensitive to the slots",
+        !cafTailOk(mutant, internalOwner, key, staticsSlot, infoSlot));
+  }
+
+  /** True when the run body opens with the int selector tableswitch. */
+  private static boolean selectorOk(List<CodeElement> run) {
+    return run.size() >= 2 && isLoadSlot(run.get(0), "ILOAD", 1)
+        && run.get(1) instanceof Instruction in
+        && in.opcode() == Opcode.TABLESWITCH;
+  }
+
+  /**
+   * Pins the run-dispatch selector load: the first body element loads
+   * the int operand before the tableswitch. The mutant drops it.
+   */
+  private static void pinRunSelectorLoad(List<CodeElement> run) {
+    boolean ok = selectorOk(run);
+    check("run loads the int selector before the tableswitch", ok);
+    if (!ok) {
+      return;
+    }
+    List<CodeElement> mutant = new ArrayList<>(run);
+    mutant.remove(0);
+    check("run selector pin is sensitive to prefix edits",
+        !selectorOk(mutant));
+  }
+
+  /**
+   * True when every switch arm loads the receiver pair and dispatches:
+   * exactly {@code aload_0}, {@code aload_2}, the virtual call of the
+   * arm's own {@code (Fiber)I} method, and {@code ireturn}.
+   */
+  private static boolean armWindowsOk(List<CodeElement> run, String internalOwner) {
+    TableSwitchInstruction sw = null;
+    for (CodeElement e : run) {
+      if (e instanceof TableSwitchInstruction t) {
+        sw = t;
+      }
+    }
+    if (sw == null || sw.cases().size() != 5) {
+      return false;
+    }
+    for (SwitchCase c : sw.cases()) {
+      int at = -1;
+      for (int i = 0; i < run.size(); i++) {
+        if (run.get(i) == c.target()) {
+          at = i;
+        }
+      }
+      if (at < 0) {
+        return false;
+      }
+      List<Instruction> body = new ArrayList<>();
+      for (int i = at + 1; i < run.size(); i++) {
+        if (run.get(i) instanceof Label) {
+          break;
+        }
+        if (run.get(i) instanceof Instruction in) {
+          body.add(in);
+        }
+      }
+      if (body.size() != 4) {
+        return false;
+      }
+      if (!isLoadSlot(body.get(0), "ALOAD", 0)) {
+        return false;
+      }
+      if (!isLoadSlot(body.get(1), "ALOAD", 2)) {
+        return false;
+      }
+      if (!(body.get(2) instanceof InvokeInstruction invoke)
+          || invoke.opcode() != Opcode.INVOKEVIRTUAL
+          || !invoke.method().owner().asInternalName().equals(internalOwner)
+          || !invoke.method().type().stringValue().equals(
+              "(Lghcjvm/rts/Fiber;)I")) {
+        return false;
+      }
+      if (body.get(3).opcode() != Opcode.IRETURN) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Pins the receiver aloads: every dispatch arm opens with the
+   * receiver and the Fiber before its virtual call. The mutant swaps
+   * the first arm's pair.
+   */
+  private static void pinArmReceivers(List<CodeElement> run, String internalOwner) {
+    boolean ok = armWindowsOk(run, internalOwner);
+    check("run arms load the receivers before dispatch", ok);
+    if (!ok) {
+      return;
+    }
+    List<CodeElement> mutant = new ArrayList<>(run);
+    int first = -1;
+    int second = -1;
+    for (int i = 0; i + 1 < mutant.size(); i++) {
+      if (isLoadSlot(mutant.get(i), "ALOAD", 0)
+          && isLoadSlot(mutant.get(i + 1), "ALOAD", 2)) {
+        first = i;
+        second = i + 1;
+        break;
+      }
+    }
+    CodeElement a = mutant.get(first);
+    mutant.set(first, mutant.get(second));
+    mutant.set(second, a);
+    check("receiver pin is sensitive to the pair order",
+        !armWindowsOk(mutant, internalOwner));
+  }
+
+  /** True when the Fiber fault call carries the wanted descriptor. */
+  private static boolean faultDescriptorOk(List<CodeElement> run, String want) {
+    for (CodeElement e : run) {
+      if (e instanceof InvokeInstruction invoke
+          && invoke.opcode() == Opcode.INVOKEVIRTUAL
+          && invoke.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")
+          && invoke.method().name().stringValue().equals("fault")) {
+        return invoke.method().type().stringValue().equals(want);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Pins the Fiber call descriptor: the fault tail calls {@code
+   * (String)I}. The mutant demands a different descriptor of the
+   * same call, proving the pin reads it.
+   */
+  private static void pinFaultDescriptor(List<CodeElement> run) {
+    boolean ok = faultDescriptorOk(run, "(Ljava/lang/String;)I");
+    check("run fault call carries the (String)I Fiber descriptor", ok);
+    if (!ok) {
+      return;
+    }
+    check("fault descriptor pin reads the call",
+        !faultDescriptorOk(run, "(Ljava/lang/String;)V"));
+  }
+
+  /** True when an ldc of int 0 is immediately followed by ireturn. */
+  private static boolean hasLdcZeroIreturn(List<CodeElement> elements) {
+    for (int i = 0; i + 1 < elements.size(); i++) {
+      if (elements.get(i) instanceof ConstantInstruction ldc
+          && Integer.valueOf(0).equals(ldc.constantValue())
+          && elements.get(i + 1) instanceof Instruction next
+          && next.opcode() == Opcode.IRETURN) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Pins ireturn-immediately-after-ldc-0 in every replayed body: the
+   * terminal constant and return stay adjacent through replay. The
+   * mutant drops the constant from a copy of b2.
+   */
+  private static void pinLdcZeroIreturn(ClassModel model) {
+    boolean ok = true;
+    List<CodeElement> second = null;
+    for (int n = 0; n < 5; n++) {
+      CodeModel code = codeOf(findMethod(model, "b" + n));
+      List<CodeElement> elements =
+          code == null ? List.of() : code.elementList();
+      if (n == 2) {
+        second = new ArrayList<>(elements);
+      }
+      if (!hasLdcZeroIreturn(elements)) {
+        ok = false;
+      }
+    }
+    check("replayed bodies keep ldc-0 immediately before ireturn", ok);
+    if (!ok || second == null) {
+      return;
+    }
+    List<CodeElement> mutant = new ArrayList<>();
+    boolean dropped = false;
+    for (int i = 0; i < second.size(); i++) {
+      if (!dropped && second.get(i) instanceof ConstantInstruction ldc
+          && Integer.valueOf(0).equals(ldc.constantValue())
+          && i + 1 < second.size() && second.get(i + 1) instanceof Instruction next
+          && next.opcode() == Opcode.IRETURN) {
+        dropped = true;
+        continue;
+      }
+      mutant.add(second.get(i));
+    }
+    check("ldc-0/ireturn adjacency pin is sensitive",
+        dropped && !hasLdcZeroIreturn(mutant));
+  }
+
+  /**
+   * Runs the writer-discrimination pins against the parsed module: a
+   * positive pin plus a sensitivity mutant each.
+   */
+  private static void discriminationPins(
+      ClassModel model, ModuleCodeWriter.ModuleSpec spec) {
+    CodeModel init = codeOf(findMethod(model, "<init>"));
+    CodeModel run = codeOf(findMethod(model, "run"));
+    List<CodeElement> initElements =
+        init == null ? List.of() : init.elementList();
+    List<CodeElement> runElements =
+        run == null ? List.of() : run.elementList();
+    pinCtorParamLoads(initElements);
+    pinInfoArraySize(initElements);
+    pinCafSlotsAndTail(initElements, spec);
+    pinRunSelectorLoad(runElements);
+    pinArmReceivers(runElements, model.thisClass().asInternalName());
+    pinFaultDescriptor(runElements);
+    pinLdcZeroIreturn(model);
+  }
+
   /** Asserts the canonical key unit checks: exact and ord/parent order. */
   private static void canonicalKeyChecks(ModuleCodeWriter.ModuleSpec spec) {
     String exactKey =
@@ -957,6 +1365,7 @@ public final class ModuleCodeWriterCheck {
     }
     if (model != null) {
       structureChecks(model, spec);
+      discriminationPins(model, spec);
     }
     canonicalKeyChecks(spec);
     fidelityMutants(spec);

@@ -23,7 +23,7 @@ import SourceToJar (JarFailure (..), JarRequest (..), JarSuccess (..), runSource
 import SupervisedCapture (CaptureCaps (..), CapturedOutcome (..), runCaptured)
 import System.Directory (copyFile, createDirectory, doesDirectoryExist, doesFileExist, getFileSize, listDirectory)
 import System.Environment (getArgs)
-import System.FilePath ((</>), takeDirectory, takeFileName)
+import System.FilePath ((</>), takeDirectory, takeExtension, takeFileName)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 import System.Posix.IO (FdOption (CloseOnExec), queryFdOption)
 import System.Posix.Types (Fd)
@@ -190,9 +190,31 @@ checkReceipt java layout boot output receipt = do
     _ -> ioError (userError "compiler receipt missing --jar output")
   let stage = takeDirectory program
       fresh = stage </> "jstg/Main.jstg.json"
-      expectedCC = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.Main","--require-entry","--jar",program] ++ boot ++ [fresh]
       expectedAC = [java,"--enable-native-access=ALL-UNNAMED","-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.AssembleExecutable","--program",program,"--rts",rtsClasses layout,"--dep",bcprovJar layout,"--native",nativeDir layout,"--licenses",licensesDir layout,"--out",stage </> "out.jar"]
-  assert "exact compiler argv includes bootDocs in index order, no duplicated Java" (cc == expectedCC)
+  case jsEnvelopeArgv receipt of
+    Nothing -> do
+      let expectedCC = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.Main","--require-entry","--jar",program] ++ boot ++ [fresh]
+      assert "exact compiler argv includes bootDocs in index order, no duplicated Java" (cc == expectedCC)
+    Just envArgv -> do
+      -- Native route: the fresh module never reaches Java lowering. The
+      -- compile argv is the mechanical envelope application; the boot
+      -- docs compile separately without --require-entry (that argv is
+      -- deterministic from the install layout and boot index, attested
+      -- here by reconstruction, while the envelope argv below is the
+      -- carried receipt). The fresh source path itself travels in the
+      -- envelope argv; only its position, flag and .hs spelling are
+      -- pinned here, since this check is not given the source path.
+      -- The digest tool travels pinned too: it must equal the installed
+      -- sha256sum record content, never a PATH guess.
+      let env = stage </> "envelope.json"
+          expectedEC = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.finished.ModuleEnvelopeMain","--jar",program,"--envelope",env]
+          tool = installHome layout </> "libexec/ghc-jvm/module-envelope"
+      assert "native envelope-java argv is exact, no Java lowering of fresh module" (cc == expectedEC)
+      shaRecord <- readFile (installHome layout </> "libexec/ghc-jvm/sha256sum-path.txt")
+      case (envArgv, lines shaRecord) of
+        ([t, "--doc", doc, "--source", src, "--out", out, "--sha256sum", sha], [pinned])
+          | t == tool && doc == fresh && out == env && takeExtension src == ".hs" && sha == pinned -> pure ()
+        _ -> ioError (userError "native envelope Haskell argv shape disagrees")
   assert "exact assembler argv, no duplicated Java" (ac == expectedAC)
   assert "owned stage is adjacent to final output" (takeDirectory stage == takeDirectory output && stage /= output ++ ".stage")
   assert "owned exclusive stage removed after success" . not =<< doesDirectoryExist stage

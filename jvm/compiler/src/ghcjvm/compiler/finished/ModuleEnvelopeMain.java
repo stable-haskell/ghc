@@ -1,0 +1,1173 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+package ghcjvm.compiler.finished;
+
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Json;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Native envelope CLI for the finished-module slice: {@code --jar
+ * program.jar --envelope envelope.json}.
+ *
+ * <p>The envelope is Haskell's document/IR agreement rendered as closed
+ * JSON (schema below); Java enforces the closed encoding, collection and
+ * reference ownership, bounds, and the RTS-JVM ABI, then mechanically
+ * replays: every label, index, owner, name, descriptor, and table
+ * position travels from the envelope into {@link ModuleCodeWriter}, the
+ * link manifest mirrors {@code Codegen.manifest} for this slice, and the
+ * entry record mirrors {@code Main.recordEntry}. No Reader, Admission,
+ * Codegen, or PlanBridge call runs here.
+ *
+ * <p>Envelope schema (all keys exact, no extras):
+ *
+ * <pre>
+ * {"envelope_schema":1,"profile":"finished-module-v1","coverage":"full",
+ *  "doc_hash":"&lt;64 lowercase hex&gt;","source_hash":"&lt;64 lowercase hex&gt;",
+ *  "unit":"main","module":"Main","owner":"hs.main.Main","class":"hs/main/Main",
+ *  "entry_label":4,"entry":{"entity":"binding","unit":"main","module":":Main",
+ *  "name":"main","ns":"v"},
+ *  "methods":[{@code five finished-method documents}],
+ *  "binding_rows":[{"id":{...},"refs":[{...}],"kind":"function|caf|addr|static",
+ *  "label":n,"arity":a,"arg_reps":[...],"result_reps":[...],"bytes":"..."}],
+ *  "imports":[{"id":{...},"arity":a,"arg_reps":[...],"result_reps":[...]}],
+ *  "statics":[{"id":{...},"kind":"binding|constructor|caf|addr"}],
+ *  "data_bindings":[{@code six data identities}],
+ *  "constructors":[{"id":{...},"tag":n,"field_reps":[...]}],
+ *  "static_defs":[{"id":{...},"con":{...},"args":[{...}]}]}
+ * </pre>
+ *
+ * <p>Kind fields mirror {@code Codegen.manifest} exactly: a {@code
+ * function} row carries {@code label}, {@code arity}, {@code arg_reps}
+ * and {@code result_reps} only when present; a {@code caf} row carries
+ * {@code label}; an {@code addr} row carries {@code bytes}; a {@code
+ * static} row carries neither. A {@code refused} row refuses the
+ * envelope outright: this lane asserts full coverage, so a refused
+ * binding never reaches the manifest.
+ *
+ * <p>The five {@code methods} decode through {@link
+ * FinishedModuleReplay#decode}, and every method's {@code doc_hash} and
+ * {@code source_hash} must equal the envelope hashes (record-equality
+ * binding). The spec's method bindings come from the methods' own
+ * bindings in order; imports, statics, and data bindings travel from
+ * the envelope tables and are re-pinned by {@link ModuleCodeWriter}.
+ *
+ * <p>Exit status: 0 success; 2 usage; 1 any envelope, build, or JAR
+ * failure (the input JAR is left untouched: entries are staged to a
+ * sibling temp and moved atomically, and an owned-name collision
+ * refuses before the move).
+ */
+public final class ModuleEnvelopeMain {
+  private ModuleEnvelopeMain() {}
+
+  /** Required {@code envelope_schema} value. */
+  static final int ENVELOPE_SCHEMA = 1;
+
+  /** Required wire profile, distinct from the method profile. */
+  static final String PROFILE = "finished-module-v1";
+
+  /** Required coverage tag: this lane only ships whole modules. */
+  static final String COVERAGE = "full";
+
+  /** Program-entry resource, the same entry name {@code Main} records. */
+  static final String ENTRY_RESOURCE = "META-INF/ghcjvm/entry.json";
+
+  /** Fixed JAR entry time for new entries, mirroring {@code Main}. */
+  private static final LocalDateTime ENTRY_TIME = LocalDateTime.of(2000, 1, 1, 0, 0);
+
+  public static void main(String[] argv) {
+    System.exit(run(argv));
+  }
+
+  /** Runs the CLI; separated for testability. */
+  static int run(String[] argv) {
+    Path jar = null;
+    Path envelope = null;
+    for (int i = 0; i < argv.length; i++) {
+      String arg = argv[i];
+      if (arg.equals("--jar") || arg.equals("--envelope")) {
+        if (i + 1 >= argv.length) {
+          return usage(arg + " needs a value");
+        }
+        Path value = Path.of(argv[++i]);
+        if (arg.equals("--jar")) {
+          jar = value;
+        } else {
+          envelope = value;
+        }
+      } else if (arg.startsWith("--")) {
+        return usage("unknown option " + arg);
+      } else {
+        return usage("unexpected argument " + arg);
+      }
+    }
+    if (jar == null || envelope == null) {
+      return usage("--jar and --envelope are required");
+    }
+    byte[] envelopeBytes;
+    try {
+      envelopeBytes = Files.readAllBytes(envelope);
+    } catch (IOException e) {
+      System.err.println("ghcjvm.compiler.finished.ModuleEnvelopeMain: cannot read envelope: " + e.getMessage());
+      return 1;
+    }
+    Map<String, byte[]> entries;
+    try {
+      entries = buildEntries(envelopeBytes);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      System.err.println("ghcjvm.compiler.finished.ModuleEnvelopeMain: " + e.getMessage());
+      return 1;
+    }
+    try {
+      appendOwned(jar, entries);
+    } catch (IOException e) {
+      System.err.println("ghcjvm.compiler.finished.ModuleEnvelopeMain: cannot update jar: " + e.getMessage());
+      return 1;
+    }
+    return 0;
+  }
+
+  /** Prints usage to stderr; exit 2. */
+  private static int usage(String message) {
+    System.err.println("ghcjvm.compiler.finished.ModuleEnvelopeMain: " + message);
+    System.err.println("usage: ghcjvm.compiler.finished.ModuleEnvelopeMain --jar OUT.jar --envelope ENVELOPE.json");
+    return 2;
+  }
+
+  /**
+   * Parses and validates the envelope, builds the module class, and
+   * returns the three owned JAR entries keyed by entry name.
+   *
+   * @param envelopeBytes the exact envelope document bytes
+   * @return the class, link manifest, and entry record bytes by JAR name
+   */
+  static Map<String, byte[]> buildEntries(byte[] envelopeBytes) {
+    if (envelopeBytes == null) {
+      throw new FinishedModuleReplay.FinishedRefused("envelope needs bytes");
+    }
+    try {
+      return buildChecked(envelopeBytes);
+    } catch (FinishedModuleReplay.FinishedRefused r) {
+      throw r;
+    } catch (RuntimeException e) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope internal refusal: " + e);
+    }
+  }
+
+  /** Validates the envelope and assembles the three owned entries. */
+  private static Map<String, byte[]> buildChecked(byte[] envelopeBytes) {
+    String text = decodeUtf8(envelopeBytes, "envelope");
+    Map<String, Object> env = EnvelopeJson.obj(
+        EnvelopeJson.parse(text), "envelope");
+    EnvelopeJson.exactKeys(env,
+        List.of("coverage", "constructors", "data_bindings", "doc_hash",
+            "source_hash", "envelope_schema", "profile", "unit", "module",
+            "owner", "class", "entry_label", "entry", "methods",
+            "binding_rows", "imports", "statics", "static_defs"),
+        "envelope");
+    if (EnvelopeJson.num(env.get("envelope_schema"), "envelope.envelope_schema")
+        != ENVELOPE_SCHEMA) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "unexpected envelope.envelope_schema: " + env.get("envelope_schema"));
+    }
+    if (!PROFILE.equals(EnvelopeJson.str(env.get("profile"), "envelope.profile"))) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "unexpected envelope.profile: " + env.get("profile"));
+    }
+    if (!COVERAGE.equals(EnvelopeJson.str(env.get("coverage"), "envelope.coverage"))) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "unexpected envelope.coverage: " + env.get("coverage"));
+    }
+    String docHash = hexHash(env.get("doc_hash"), "envelope.doc_hash");
+    String srcHash = hexHash(env.get("source_hash"), "envelope.source_hash");
+    String unit = EnvelopeJson.nonEmpty(
+        EnvelopeJson.str(env.get("unit"), "envelope.unit"), "envelope.unit");
+    String module = EnvelopeJson.nonEmpty(
+        EnvelopeJson.str(env.get("module"), "envelope.module"), "envelope.module");
+    String owner = EnvelopeJson.nonEmpty(
+        EnvelopeJson.str(env.get("owner"), "envelope.owner"), "envelope.owner");
+    String className = EnvelopeJson.nonEmpty(
+        EnvelopeJson.str(env.get("class"), "envelope.class"), "envelope.class");
+    // Mechanical owner/class agreement: the internal name is the binary
+    // name with dots slashed, the inverse of Codegen.classNameOf.
+    if (!className.equals(owner.replace('.', '/'))) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope class is not the internal form of owner: " + className);
+    }
+    int entryLabel = EnvelopeJson.num(env.get("entry_label"), "envelope.entry_label");
+    if (entryLabel < 0) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope entry_label out of range: " + entryLabel);
+    }
+    checkRootEntry(EnvelopeJson.obj(env.get("entry"), "envelope.entry"));
+    List<FinishedModuleReplay.FinishedMethod> methods =
+        decodeMethods(env.get("methods"), docHash, srcHash);
+    List<FinishedModuleReplay.Binding> bindings = new ArrayList<>();
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      bindings.add(m.binding());
+    }
+    List<Map<String, Object>> bindingRows =
+        bindingRows(env.get("binding_rows"), methods);
+    List<FinishedModuleReplay.Binding> imports =
+        identities(env.get("imports"), "envelope.imports");
+    List<Map<String, Object>> importRows = importRows(env.get("imports"));
+    List<FinishedModuleReplay.Binding> statics =
+        identities(env.get("statics"), "envelope.statics");
+    List<Map<String, Object>> staticRows = staticRows(env.get("statics"));
+    List<FinishedModuleReplay.Binding> data =
+        identities(env.get("data_bindings"), "envelope.data_bindings");
+    List<Map<String, Object>> constructors = constructorRows(env.get("constructors"));
+    List<Map<String, Object>> staticDefs = staticDefRows(env.get("static_defs"));
+    ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
+        owner, methods, bindings, imports, statics, data, entryLabel);
+    byte[] cls = ModuleCodeWriter.build(spec);
+    String manifest = renderManifest(
+        unit, module, className, bindingRows, importRows, staticRows,
+        constructors, staticDefs);
+    Map<String, Object> entryId =
+        EnvelopeJson.obj(env.get("entry"), "envelope.entry");
+    String entry = renderEntry(module, entryId);
+    Map<String, byte[]> entries = new LinkedHashMap<>();
+    entries.put(className + ".class", cls);
+    entries.put(className + ".link.json",
+        manifest.getBytes(StandardCharsets.UTF_8));
+    entries.put(ENTRY_RESOURCE, entry.getBytes(StandardCharsets.UTF_8));
+    return entries;
+  }
+
+  /** Decodes UTF-8 bytes, refusing malformed input instead of replacing. */
+  private static String decodeUtf8(byte[] bytes, String what) {
+    try {
+      return StandardCharsets.UTF_8.newDecoder()
+          .onMalformedInput(CodingErrorAction.REPORT)
+          .onUnmappableCharacter(CodingErrorAction.REPORT)
+          .decode(ByteBuffer.wrap(bytes)).toString();
+    } catch (CharacterCodingException e) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          what + " is not valid UTF-8");
+    }
+  }
+
+  /** Requires a 64-character lowercase hex hash. */
+  private static String hexHash(Object value, String what) {
+    String text = EnvelopeJson.str(value, what);
+    if (text.length() != 64) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          what + " is not 64 hex characters");
+    }
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      if (!hex) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            what + " is not lowercase hex");
+      }
+    }
+    return text;
+  }
+
+  /**
+   * Pins the entry identity to GHC's exact root shape (the same gate
+   * {@code Main.recordEntry} applies: entity {@code binding}, unit
+   * {@code main}, module {@code :Main}, name {@code main}, ns {@code
+   * v}, with neither {@code ord} nor {@code parent}).
+   */
+  private static void checkRootEntry(Map<String, Object> entry) {
+    EnvelopeJson.exactKeys(entry,
+        List.of("entity", "module", "name", "ns", "unit"), "envelope.entry");
+    if (!"binding".equals(entry.get("entity"))
+        || !"main".equals(entry.get("unit"))
+        || !":Main".equals(entry.get("module"))
+        || !"main".equals(entry.get("name"))
+        || !"v".equals(entry.get("ns"))) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope.entry is not the :Main.main root identity");
+    }
+  }
+
+  /**
+   * Decodes the five finished-method documents and asserts every
+   * method's provenance hashes equal the envelope hashes
+   * (record-equality binding: Haskell owns the hashes, Java owns the
+   * agreement).
+   */
+  private static List<FinishedModuleReplay.FinishedMethod> decodeMethods(
+      Object value, String docHash, String srcHash) {
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.methods");
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      String where = "envelope.methods[" + i + "]";
+      Map<String, Object> doc = EnvelopeJson.obj(raw.get(i), where);
+      String text;
+      try {
+        text = Json.render(doc);
+      } catch (IllegalArgumentException e) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " is not canonical JSON: " + e.getMessage());
+      }
+      FinishedModuleReplay.FinishedMethod method;
+      try {
+        method = FinishedModuleReplay.decode(text);
+      } catch (FinishedModuleReplay.FinishedRefused r) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " refused: " + r.getMessage());
+      }
+      if (!docHash.equals(method.docHash()) || !srcHash.equals(method.srcHash())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " provenance disagrees with the envelope hashes");
+      }
+      methods.add(method);
+    }
+    return methods;
+  }
+
+  /**
+   * Validates the ordered binding rows and renders them in {@code
+   * Codegen.manifest} order. Every method binding must appear exactly
+   * once, with the label and kind agreeing with the decoded record (a
+   * THUNK decodes to kind {@code caf}, anything else the writer admits
+   * to kind {@code function}); anything else in the row travels
+   * verbatim from the envelope. A {@code refused} row refuses the
+   * envelope: this lane ships full coverage only.
+   */
+  private static List<Map<String, Object>> bindingRows(
+      Object value, List<FinishedModuleReplay.FinishedMethod> methods) {
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.binding_rows");
+    List<Map<String, Object>> rows = new ArrayList<>();
+    List<String> methodKeys = new ArrayList<>();
+    for (FinishedModuleReplay.FinishedMethod m : methods) {
+      methodKeys.add(renderBinding(m.binding()));
+    }
+    List<Boolean> seen = new ArrayList<>();
+    for (int n = 0; n < methodKeys.size(); n++) {
+      seen.add(false);
+    }
+    for (int i = 0; i < raw.size(); i++) {
+      String where = "envelope.binding_rows[" + i + "]";
+      Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
+      Map<String, Object> id = EnvelopeJson.obj(
+          EnvelopeJson.req(row, "id", where), where + ".id");
+      String key;
+      try {
+        key = Json.render(id);
+      } catch (IllegalArgumentException e) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + ".id is not canonical JSON");
+      }
+      String kind = EnvelopeJson.str(
+          EnvelopeJson.req(row, "kind", where), where + ".kind");
+      List<Object> refs = EnvelopeJson.arr(
+          EnvelopeJson.req(row, "refs", where), where + ".refs");
+      int method = methodKeys.indexOf(key);
+      if (kind.equals("refused")) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " is a refused binding; the envelope asserts full coverage");
+      }
+      Map<String, Object> out = new LinkedHashMap<>();
+      out.put("id", id);
+      out.put("refs", sortedRefs(refs, where));
+      out.put("kind", kind);
+      if (method >= 0) {
+        if (seen.get(method)) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              where + " repeats a method binding");
+        }
+        seen.set(method, true);
+        FinishedModuleReplay.FinishedMethod m = methods.get(method);
+        if (m.infos().isEmpty()) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              where + " method declares no info");
+        }
+        String wantKind =
+            m.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.THUNK)
+                ? "caf" : "function";
+        if (!kind.equals(wantKind)) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              where + " kind disagrees with the decoded info kind");
+        }
+        int label = rowInt(row, "label", where);
+        if (label != m.infos().get(0).index()) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              where + " label disagrees with the decoded info index");
+        }
+        out.put("label", label);
+        if (kind.equals("function")) {
+          EnvelopeJson.exactKeys(row,
+              List.of("arity", "id", "kind", "label", "refs"),
+              where, List.of("arg_reps", "arity", "id", "kind", "label",
+                  "refs", "result_reps"));
+          out.put("arity", rowInt(row, "arity", where));
+          out.put("arg_reps", repList(row, "arg_reps", where));
+          if (row.containsKey("result_reps")) {
+            out.put("result_reps", repList(row, "result_reps", where));
+          }
+        } else {
+          EnvelopeJson.exactKeys(row,
+              List.of("id", "kind", "label", "refs"), where,
+              List.of("id", "kind", "label", "refs"));
+        }
+      } else if (kind.equals("addr")) {
+        EnvelopeJson.exactKeys(row,
+            List.of("bytes", "id", "kind", "refs"), where,
+            List.of("bytes", "id", "kind", "refs"));
+        out.put("bytes", EnvelopeJson.str(row.get("bytes"), where + ".bytes"));
+      } else if (kind.equals("static")) {
+        EnvelopeJson.exactKeys(row, List.of("id", "kind", "refs"), where,
+            List.of("id", "kind", "refs"));
+      } else if (kind.equals("function") || kind.equals("caf")) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " names a non-method " + kind + " binding");
+      } else {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " has unknown kind: " + kind);
+      }
+      rows.add(out);
+    }
+    for (int n = 0; n < seen.size(); n++) {
+      if (!seen.get(n)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope.binding_rows is missing the method binding b" + n);
+      }
+    }
+    return rows;
+  }
+
+  /** Renders one binding identity canonically for record-equality. */
+  private static String renderBinding(FinishedModuleReplay.Binding binding) {
+    Map<String, Object> id = new LinkedHashMap<>();
+    id.put("entity", binding.entity());
+    id.put("unit", binding.unit());
+    id.put("module", binding.module());
+    id.put("name", binding.name());
+    id.put("ns", binding.ns());
+    if (binding.ord() != null) {
+      id.put("ord", binding.ord());
+    }
+    if (binding.parent() != null) {
+      id.put("parent", binding.parent());
+    }
+    try {
+      return Json.render(id);
+    } catch (IllegalArgumentException e) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "method binding is not canonical JSON");
+    }
+  }
+
+  /** Sorts rendered refs exactly like {@code Codegen.manifest}. */
+  private static List<Object> sortedRefs(List<Object> refs, String where) {
+    TreeSet<String> sorted = new TreeSet<>();
+    for (int i = 0; i < refs.size(); i++) {
+      if (!(refs.get(i) instanceof Map)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + ".refs[" + i + "] is not an object");
+      }
+      try {
+        sorted.add(Json.render(refs.get(i)));
+      } catch (IllegalArgumentException e) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + ".refs[" + i + "] is not canonical JSON");
+      }
+    }
+    List<Object> out = new ArrayList<>();
+    for (String key : sorted) {
+      try {
+        out.add(Json.parse(key.getBytes(StandardCharsets.UTF_8)));
+      } catch (Json.Refused e) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " ref re-parse failed: " + e.getMessage());
+      }
+    }
+    return out;
+  }
+
+  /** Reads a non-negative manifest integer. */
+  private static int rowInt(Map<String, Object> row, String key, String where) {
+    int value = EnvelopeJson.num(
+        EnvelopeJson.req(row, key, where), where + "." + key);
+    if (value < 0) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          where + "." + key + " is negative");
+    }
+    return value;
+  }
+
+  /** Reads a representation list (every element a string). */
+  private static List<Object> repList(
+      Map<String, Object> row, String key, String where) {
+    List<Object> raw = EnvelopeJson.arr(
+        EnvelopeJson.req(row, key, where), where + "." + key);
+    List<Object> out = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      out.add(EnvelopeJson.str(raw.get(i), where + "." + key + "[" + i + "]"));
+    }
+    return out;
+  }
+
+  /** Decodes a binding-identity array for the module spec. */
+  private static List<FinishedModuleReplay.Binding> identities(
+      Object value, String what) {
+    List<Object> raw = EnvelopeJson.arr(value, what);
+    List<FinishedModuleReplay.Binding> out = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      out.add(identity(raw.get(i), what + "[" + i + "]"));
+    }
+    return out;
+  }
+
+  /** Decodes one seven-field binding identity (closed shape). */
+  private static FinishedModuleReplay.Binding identity(Object value, String what) {
+    Map<String, Object> m = EnvelopeJson.obj(value, what);
+    EnvelopeJson.exactKeys(m,
+        List.of("entity", "module", "name", "ns", "unit"),
+        what, List.of("entity", "module", "name", "ns", "ord", "parent",
+            "unit"));
+    Integer ord = null;
+    if (m.containsKey("ord")) {
+      int n = EnvelopeJson.num(m.get("ord"), what + ".ord");
+      if (n < 0) {
+        throw new FinishedModuleReplay.FinishedRefused(what + ".ord is negative");
+      }
+      ord = n;
+    }
+    String parent = null;
+    if (m.containsKey("parent")) {
+      parent = EnvelopeJson.str(m.get("parent"), what + ".parent");
+    }
+    return new FinishedModuleReplay.Binding(
+        EnvelopeJson.nonEmpty(EnvelopeJson.str(m.get("entity"), what + ".entity"),
+            what + ".entity"),
+        EnvelopeJson.nonEmpty(EnvelopeJson.str(m.get("unit"), what + ".unit"),
+            what + ".unit"),
+        EnvelopeJson.nonEmpty(EnvelopeJson.str(m.get("module"), what + ".module"),
+            what + ".module"),
+        EnvelopeJson.nonEmpty(EnvelopeJson.str(m.get("name"), what + ".name"),
+            what + ".name"),
+        EnvelopeJson.nonEmpty(EnvelopeJson.str(m.get("ns"), what + ".ns"),
+            what + ".ns"),
+        ord, parent);
+  }
+
+  /** Validates the import rows; identities feed the spec, rows the manifest. */
+  private static List<Map<String, Object>> importRows(Object value) {
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.imports");
+    List<Map<String, Object>> rows = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      String where = "envelope.imports[" + i + "]";
+      Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
+      EnvelopeJson.exactKeys(row,
+          List.of("arg_reps", "arity", "id"), where,
+          List.of("arg_reps", "arity", "id", "result_reps"));
+      Map<String, Object> out = new LinkedHashMap<>();
+      out.put("id", EnvelopeJson.obj(
+          EnvelopeJson.req(row, "id", where), where + ".id"));
+      out.put("arity", rowInt(row, "arity", where));
+      out.put("arg_reps", repList(row, "arg_reps", where));
+      // Mirrors Codegen.manifest: result_reps only when present.
+      if (row.containsKey("result_reps")) {
+        out.put("result_reps", repList(row, "result_reps", where));
+      }
+      rows.add(out);
+    }
+    return rows;
+  }
+
+  /** Validates the static-slot rows (Codegen static-kind vocabulary). */
+  private static List<Map<String, Object>> staticRows(Object value) {
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.statics");
+    List<Map<String, Object>> rows = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      String where = "envelope.statics[" + i + "]";
+      Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
+      EnvelopeJson.exactKeys(row, List.of("id", "kind"), where,
+          List.of("id", "kind"));
+      String kind = EnvelopeJson.str(row.get("kind"), where + ".kind");
+      if (!kind.equals("binding") && !kind.equals("constructor")
+          && !kind.equals("caf") && !kind.equals("addr")) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " has unknown static kind: " + kind);
+      }
+      Map<String, Object> out = new LinkedHashMap<>();
+      out.put("id", EnvelopeJson.obj(
+          EnvelopeJson.req(row, "id", where), where + ".id"));
+      out.put("kind", kind);
+      rows.add(out);
+    }
+    return rows;
+  }
+
+  /** Validates the constructor-descriptor rows. */
+  private static List<Map<String, Object>> constructorRows(Object value) {
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.constructors");
+    List<Map<String, Object>> rows = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      String where = "envelope.constructors[" + i + "]";
+      Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
+      EnvelopeJson.exactKeys(row, List.of("field_reps", "id", "tag"), where,
+          List.of("field_reps", "id", "tag"));
+      Map<String, Object> out = new LinkedHashMap<>();
+      out.put("id", EnvelopeJson.obj(
+          EnvelopeJson.req(row, "id", where), where + ".id"));
+      out.put("tag", rowInt(row, "tag", where));
+      out.put("field_reps", repList(row, "field_reps", where));
+      rows.add(out);
+    }
+    return rows;
+  }
+
+  /** Validates the static-definition rows (Codegen static-argument shapes). */
+  private static List<Map<String, Object>> staticDefRows(Object value) {
+    List<Object> raw = EnvelopeJson.arr(value, "envelope.static_defs");
+    List<Map<String, Object>> rows = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      String where = "envelope.static_defs[" + i + "]";
+      Map<String, Object> row = EnvelopeJson.obj(raw.get(i), where);
+      EnvelopeJson.exactKeys(row, List.of("args", "con", "id"), where,
+          List.of("args", "con", "id"));
+      Map<String, Object> out = new LinkedHashMap<>();
+      out.put("id", EnvelopeJson.obj(
+          EnvelopeJson.req(row, "id", where), where + ".id"));
+      out.put("con", EnvelopeJson.obj(
+          EnvelopeJson.req(row, "con", where), where + ".con"));
+      out.put("args", staticArgs(EnvelopeJson.arr(
+          EnvelopeJson.req(row, "args", where), where + ".args"), where));
+      rows.add(out);
+    }
+    return rows;
+  }
+
+  /** Validates one static-definition argument row. */
+  private static List<Object> staticArgs(List<Object> raw, String where) {
+    List<Object> out = new ArrayList<>();
+    for (int i = 0; i < raw.size(); i++) {
+      String at = where + ".args[" + i + "]";
+      Map<String, Object> arg = EnvelopeJson.obj(raw.get(i), at);
+      if (arg.containsKey("word")) {
+        EnvelopeJson.exactKeys(arg, List.of("word"), at, List.of("word"));
+        out.add(Map.of("word", staticWord(arg.get("word"), at)));
+      } else if (arg.containsKey("null_addr")) {
+        // Static null address marker: the exact singleton, boolean TRUE
+        // only (the same shape Codegen.manifest carries verbatim).
+        EnvelopeJson.exactKeys(arg, List.of("null_addr"), at,
+            List.of("null_addr"));
+        if (!Boolean.TRUE.equals(arg.get("null_addr"))) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              at + " null_addr is not true");
+        }
+        out.add(Map.of("null_addr", Boolean.TRUE));
+      } else if (arg.containsKey("label")) {
+        EnvelopeJson.exactKeys(arg, List.of("label"), at, List.of("label"));
+        out.add(Map.of("label",
+            EnvelopeJson.str(arg.get("label"), at + ".label")));
+      } else if (arg.containsKey("static")) {
+        EnvelopeJson.exactKeys(arg, List.of("kind", "static"), at,
+            List.of("kind", "static"));
+        Map<String, Object> ref = new LinkedHashMap<>();
+        ref.put("static", EnvelopeJson.obj(arg.get("static"), at + ".static"));
+        ref.put("kind", EnvelopeJson.str(arg.get("kind"), at + ".kind"));
+        out.add(ref);
+      } else {
+        throw new FinishedModuleReplay.FinishedRefused(
+            at + " is not a static-definition argument");
+      }
+    }
+    return out;
+  }
+
+  /** Validates a static word: canonical digits that fit in a long. */
+  private static String staticWord(Object value, String at) {
+    String text = EnvelopeJson.str(value, at + ".word");
+    if (text.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(at + ".word is empty");
+    }
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if (c < '0' || c > '9') {
+        throw new FinishedModuleReplay.FinishedRefused(at + ".word is not digits");
+      }
+    }
+    if (text.length() > 1 && text.charAt(0) == '0') {
+      throw new FinishedModuleReplay.FinishedRefused(
+          at + ".word has a leading zero");
+    }
+    try {
+      Long.parseLong(text);
+    } catch (NumberFormatException e) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          at + ".word is out of range");
+    }
+    return text;
+  }
+
+  /**
+   * Renders the link manifest as an exact mechanical mirror of {@code
+   * Codegen.manifest} for this slice: the LinkedHashMap order is
+   * format, version, rts_abi, unit, module, class, bindings, imports,
+   * statics, constructors, static_defs, and the ABI tag comes from
+   * {@link Abi#RTS_ABI}.
+   */
+  private static String renderManifest(
+      String unit, String module, String className,
+      List<Map<String, Object>> bindings, List<Map<String, Object>> imports,
+      List<Map<String, Object>> statics, List<Map<String, Object>> constructors,
+      List<Map<String, Object>> staticDefs) {
+    Map<String, Object> manifest = new LinkedHashMap<>();
+    manifest.put("format", "ghc-jvm-link");
+    manifest.put("version", 2);
+    manifest.put("rts_abi", Abi.RTS_ABI);
+    manifest.put("unit", unit);
+    manifest.put("module", module);
+    manifest.put("class", className);
+    manifest.put("bindings", new ArrayList<>(bindings));
+    manifest.put("imports", new ArrayList<>(imports));
+    manifest.put("statics", new ArrayList<>(statics));
+    manifest.put("constructors", new ArrayList<>(constructors));
+    manifest.put("static_defs", new ArrayList<>(staticDefs));
+    try {
+      return Json.render(manifest);
+    } catch (IllegalArgumentException e) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "manifest is not canonical JSON: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Renders the entry record exactly as {@code Main.recordEntry}: the
+   * declaring module, the envelope-carried root entry id (already
+   * pinned to the {@code :Main.main} root by {@code checkRootEntry}),
+   * {@code io} true, schema 1. The id travels from the envelope, it
+   * is never re-spelled here.
+   */
+  private static String renderEntry(String module, Map<String, Object> id) {
+    Map<String, Object> record = new TreeMap<>();
+    record.put("declaring_module", module);
+    record.put("entry", id);
+    record.put("io", Boolean.TRUE);
+    record.put("schema", 1);
+    try {
+      return Json.render(record);
+    } catch (IllegalArgumentException e) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "entry record is not canonical JSON: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Appends the owned entries into the program JAR atomically: existing
+   * entries are staged to a sibling temp with their bytes, times, and
+   * methods preserved, then the owned entries follow in sorted order
+   * with the fixed compiler entry time. An owned name already present
+   * in the input refuses before the move; any failure deletes the temp
+   * and leaves the input untouched.
+   */
+  private static void appendOwned(Path jar, Map<String, byte[]> owned)
+      throws IOException {
+    Path tmp = jar.resolveSibling(jar.getFileName().toString() + ".tmp");
+    try {
+      ZipFile in = null;
+      try {
+        if (Files.exists(jar)) {
+          in = new ZipFile(jar.toFile());
+        }
+        try (OutputStream os = Files.newOutputStream(tmp);
+            ZipOutputStream out = new ZipOutputStream(os)) {
+          if (in != null) {
+            Enumeration<? extends ZipEntry> entries = in.entries();
+            while (entries.hasMoreElements()) {
+              ZipEntry src = entries.nextElement();
+              if (owned.containsKey(src.getName())) {
+                throw new IOException(
+                    "jar already owns entry " + src.getName());
+              }
+              ZipEntry dst = new ZipEntry(src.getName());
+              if (src.getTimeLocal() != null) {
+                dst.setTimeLocal(src.getTimeLocal());
+              }
+              dst.setMethod(src.getMethod());
+              if (src.getMethod() == ZipEntry.STORED) {
+                dst.setSize(src.getSize());
+                dst.setCrc(src.getCrc());
+              }
+              dst.setComment(src.getComment());
+              dst.setExtra(src.getExtra());
+              out.putNextEntry(dst);
+              try (java.io.InputStream data = in.getInputStream(src)) {
+                data.transferTo(out);
+              }
+              out.closeEntry();
+            }
+          }
+          for (String name : new TreeMap<>(owned).keySet()) {
+            ZipEntry z = new ZipEntry(name);
+            z.setTimeLocal(ENTRY_TIME);
+            out.putNextEntry(z);
+            out.write(owned.get(name));
+            out.closeEntry();
+          }
+        }
+      } finally {
+        if (in != null) {
+          in.close();
+        }
+      }
+      Files.move(tmp, jar,
+          java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+          java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException | RuntimeException e) {
+      Files.deleteIfExists(tmp);
+      throw e;
+    }
+  }
+
+  /**
+   * Minimal strict JSON reader for the envelope document, mirroring
+   * {@code FinishedModuleReplay}'s private reader behavior (objects,
+   * arrays, strings with the standard escapes, integers, {@code true},
+   * {@code false}, {@code null}; duplicate keys and trailing content
+   * refused; nesting past 64 refused). It lives here rather than
+   * reusing that reader because the reader is private to {@code
+   * FinishedModuleReplay} and this file may not widen another file's
+   * surface. One documented divergence: integral values that fit in
+   * an {@code int} come back as {@link Integer} (larger ones as {@link
+   * Long}, fractional ones as {@link Double}), so the decoded method
+   * documents re-render through canonical {@link Json#render}; every
+   * value the slice carries fits, and anything else fails closed at
+   * render time.
+   */
+  static final class EnvelopeJson {
+    /** Maximum nesting depth, matching the method reader. */
+    private static final int MAX_DEPTH = 64;
+
+    private final String text;
+    private int pos;
+
+    private EnvelopeJson(String text) {
+      this.text = text;
+    }
+
+    /** Parses one complete JSON value; refuses trailing content. */
+    static Object parse(String text) {
+      EnvelopeJson reader = new EnvelopeJson(text);
+      Object value = reader.value(0);
+      reader.ws();
+      if (reader.pos != text.length()) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope JSON has trailing content at offset " + reader.pos);
+      }
+      return value;
+    }
+
+    /** Casts to object or fails with a refusal, never a cast error. */
+    static Map<String, Object> obj(Object value, String what) {
+      if (value instanceof Map<?, ?> map) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> typed = (Map<String, Object>) map;
+        return typed;
+      }
+      throw new FinishedModuleReplay.FinishedRefused(what + " must be a JSON object");
+    }
+
+    /** Casts to array or fails with a refusal, never a cast error. */
+    static List<Object> arr(Object value, String what) {
+      if (value instanceof List<?> list) {
+        @SuppressWarnings("unchecked")
+        List<Object> typed = (List<Object>) list;
+        return typed;
+      }
+      throw new FinishedModuleReplay.FinishedRefused(what + " must be a JSON array");
+    }
+
+    /** Casts to string or fails with a refusal, never a cast error. */
+    static String str(Object value, String what) {
+      if (value instanceof String text) {
+        return text;
+      }
+      throw new FinishedModuleReplay.FinishedRefused(what + " must be a JSON string");
+    }
+
+    /** Casts to int or fails with a refusal, never a cast error. */
+    static int num(Object value, String what) {
+      if (value instanceof Integer n) {
+        return n;
+      }
+      throw new FinishedModuleReplay.FinishedRefused(what + " must be a JSON number");
+    }
+
+    /** Requires a present key. */
+    static Object req(Map<String, Object> map, String key, String what) {
+      if (!map.containsKey(key)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            what + " is missing \"" + key + "\"");
+      }
+      return map.get(key);
+    }
+
+    /** Requires a non-empty string. */
+    static String nonEmpty(String text, String what) {
+      if (text.isEmpty()) {
+        throw new FinishedModuleReplay.FinishedRefused(what + " is empty");
+      }
+      return text;
+    }
+
+    /** Requires exactly the allowed keys with all required keys present. */
+    static void exactKeys(
+        Map<String, Object> map, List<String> required, String what,
+        List<String> allowed) {
+      for (String key : required) {
+        if (!map.containsKey(key)) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              what + " is missing \"" + key + "\"");
+        }
+      }
+      for (String key : map.keySet()) {
+        if (!allowed.contains(key)) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              what + " has unknown key \"" + key + "\"");
+        }
+      }
+    }
+
+    /** Requires exactly the given keys. */
+    static void exactKeys(Map<String, Object> map, List<String> keys, String what) {
+      exactKeys(map, keys, what, keys);
+    }
+
+    private Object value(int depth) {
+      if (depth > MAX_DEPTH) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope JSON nests deeper than " + MAX_DEPTH);
+      }
+      ws();
+      if (pos >= text.length()) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "unexpected end of envelope JSON input");
+      }
+      char c = text.charAt(pos);
+      return switch (c) {
+        case '{' -> object(depth);
+        case '[' -> array(depth);
+        case '"' -> string();
+        case 't' -> literal("true", Boolean.TRUE);
+        case 'f' -> literal("false", Boolean.FALSE);
+        case 'n' -> literal("null", null);
+        default -> number();
+      };
+    }
+
+    private Map<String, Object> object(int depth) {
+      pos++;
+      Map<String, Object> out = new LinkedHashMap<>();
+      ws();
+      if (pos < text.length() && text.charAt(pos) == '}') {
+        pos++;
+        return out;
+      }
+      while (true) {
+        ws();
+        if (pos >= text.length() || text.charAt(pos) != '"') {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "envelope JSON object key must be a string");
+        }
+        String key = string();
+        if (out.containsKey(key)) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "envelope JSON duplicate object key `" + key + "`");
+        }
+        ws();
+        if (pos >= text.length() || text.charAt(pos) != ':') {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "envelope JSON object key `" + key + "` lacks `:`");
+        }
+        pos++;
+        out.put(key, value(depth + 1));
+        ws();
+        if (pos >= text.length()) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "envelope JSON object ends mid-entry");
+        }
+        char c = text.charAt(pos++);
+        if (c == ',') {
+          continue;
+        }
+        if (c == '}') {
+          return out;
+        }
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope JSON object wants `,` or `}`, got `" + c + "`");
+      }
+    }
+
+    private List<Object> array(int depth) {
+      pos++;
+      List<Object> out = new ArrayList<>();
+      ws();
+      if (pos < text.length() && text.charAt(pos) == ']') {
+        pos++;
+        return out;
+      }
+      while (true) {
+        out.add(value(depth + 1));
+        ws();
+        if (pos >= text.length()) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "envelope JSON array ends mid-entry");
+        }
+        char c = text.charAt(pos++);
+        if (c == ',') {
+          continue;
+        }
+        if (c == ']') {
+          return out;
+        }
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope JSON array wants `,` or `]`, got `" + c + "`");
+      }
+    }
+
+    private String string() {
+      StringBuilder sb = new StringBuilder();
+      pos++;
+      while (true) {
+        if (pos >= text.length()) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "envelope JSON string is unterminated");
+        }
+        char c = text.charAt(pos++);
+        if (c == '"') {
+          return sb.toString();
+        }
+        if (c == '\\') {
+          if (pos >= text.length()) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                "envelope JSON string ends mid-escape");
+          }
+          char e = text.charAt(pos++);
+          switch (e) {
+            case '"', '\\', '/' -> sb.append(e);
+            case 'b' -> sb.append('\b');
+            case 'f' -> sb.append('\f');
+            case 'n' -> sb.append('\n');
+            case 'r' -> sb.append('\r');
+            case 't' -> sb.append('\t');
+            case 'u' -> {
+              if (pos + 4 > text.length()) {
+                throw new FinishedModuleReplay.FinishedRefused(
+                    "envelope JSON short \\u escape");
+              }
+              int cp = 0;
+              for (int i = 0; i < 4; i++) {
+                int d = Character.digit(text.charAt(pos++), 16);
+                if (d < 0) {
+                  throw new FinishedModuleReplay.FinishedRefused(
+                      "envelope JSON bad \\u escape");
+                }
+                cp = cp * 16 + d;
+              }
+              sb.append((char) cp);
+            }
+            default -> throw new FinishedModuleReplay.FinishedRefused(
+                "envelope JSON bad escape `\\" + e + "`");
+          }
+          continue;
+        }
+        if (c < 0x20) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "envelope JSON raw control char in string");
+        }
+        sb.append(c);
+      }
+    }
+
+    private Object literal(String word, Object value) {
+      if (text.startsWith(word, pos)) {
+        pos += word.length();
+        return value;
+      }
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope JSON bad literal near offset " + pos);
+    }
+
+    private Object number() {
+      int start = pos;
+      if (pos < text.length() && text.charAt(pos) == '-') {
+        pos++;
+      }
+      while (pos < text.length() && Character.isDigit(text.charAt(pos))) {
+        pos++;
+      }
+      boolean integral = true;
+      if (pos < text.length() && text.charAt(pos) == '.') {
+        integral = false;
+        pos++;
+        while (pos < text.length() && Character.isDigit(text.charAt(pos))) {
+          pos++;
+        }
+      }
+      if (pos < text.length()
+          && (text.charAt(pos) == 'e' || text.charAt(pos) == 'E')) {
+        integral = false;
+        pos++;
+        if (pos < text.length()
+            && (text.charAt(pos) == '-' || text.charAt(pos) == '+')) {
+          pos++;
+        }
+        while (pos < text.length() && Character.isDigit(text.charAt(pos))) {
+          pos++;
+        }
+      }
+      String raw = text.substring(start, pos);
+      if (raw.isEmpty() || raw.equals("-") || raw.equals("+")) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope JSON bad number near offset " + start);
+      }
+      if (integral) {
+        try {
+          long parsed = Long.parseLong(raw);
+          if (parsed >= Integer.MIN_VALUE && parsed <= Integer.MAX_VALUE) {
+            return Integer.valueOf((int) parsed);
+          }
+          return Long.valueOf(parsed);
+        } catch (NumberFormatException e) {
+          return Double.valueOf(raw);
+        }
+      }
+      try {
+        return Double.valueOf(raw);
+      } catch (NumberFormatException e) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope JSON bad number `" + raw + "`");
+      }
+    }
+
+    private void ws() {
+      while (pos < text.length()) {
+        char c = text.charAt(pos);
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+          pos++;
+        } else {
+          return;
+        }
+      }
+    }
+  }
+}

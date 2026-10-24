@@ -1,0 +1,797 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Native finished-module envelope producer: the Haskell-owned
+-- whole-module record the Java side consumes WITHOUT Java STG
+-- lowering, for the validated fresh @Main.jstg.json@ Hello shape only.
+--
+-- Admission reuses the reviewed machinery, never reimplements it:
+-- the caller parses the document to 'AstDoc', and 'produceEnvelope'
+-- runs 'lowerHelloTailCalls' plus 'assembleModule' (which resolves
+-- the tables internally through 'resolveTailTables' and re-lowers
+-- the bound document at its binding gate) and requires success.
+-- Anything else — a wrong inventory, a foreign owner, a table
+-- disagreement — refuses with 'Left' and yields no envelope, so no
+-- refused row can ever be emitted: any admission refusal aborts the
+-- whole envelope.
+--
+-- Extraction afterwards reads only admitted facts. Methods plus the
+-- imports, statics and data tables come from the assembly; manifest
+-- binding rows cover all eleven document bindings (code rows take
+-- kind, label, arity and representation lists from the binder and
+-- closure records; string items are address rows with the 'AstString'
+-- bytes; constructor right-hand sides are static rows); references
+-- follow the document's own reference info under the
+-- 'ModuleProduce' cross-reference rules (global bindings and
+-- constructors resolve through the address, constructor, binding
+-- and import pools with imports refused, exactly as 'staticArgOf'
+-- classifies them; closure references are the callee plus the
+-- variable spine minus the formals, exactly as 'closureCaptures'
+-- collects them); constructor descriptors project 'astConstructors'
+-- (tag plus field representations, unboxed layouts refused); static
+-- definitions carry the constructor-argument shapes 'staticArgOf'
+-- admits. Those 'ModuleProduce' rules are ported minimally into
+-- this file because 'ModuleProduce' exports only 'produceModule',
+-- which demands emitter-backend block plans this lane has no truthful
+-- source for; nothing is invented, every value is read off the
+-- admitted document and assembly.
+--
+-- Document and source digests are REAL byte hashes of the input
+-- files, computed by 'hashFileBytes' through the external
+-- @sha256sum@ program (the same digest program the native lanes
+-- bind through their tool records; this worktree carries no
+-- Haskell digest helper and no new crypto is introduced here).
+-- The pure producer itself only binds carried hashes, exactly like
+-- every other lane; the CLI below hashes the exact bytes it parses,
+-- so a self-reported hash can never substitute for the file bytes.
+module ModuleEnvelope
+  ( envelopeSchema
+  , envelopeProfile
+  , envelopeCoverage
+  , maxInputBytes
+  , Envelope (..)
+  , produceEnvelope
+  , encodeEnvelope
+  , hashFileBytes
+  , readBoundedFile
+  ) where
+
+import Control.Exception (IOException, bracket, try)
+import Control.Monad (unless)
+import Data.List (nub)
+import qualified LinkMetadata as LM
+import FinishedMethod (FinishedMethod (..), encodeFinishedMethodValue)
+import Jstg.Ast
+  ( AstArg (..)
+  , AstBinder (..)
+  , AstBind (..)
+  , AstConstructor (..)
+  , AstDoc (..)
+  , AstExpr (..)
+  , AstExternal (..)
+  , AstIdent (..)
+  , AstItem (..)
+  , AstLiteral (..)
+  , AstRep (..)
+  , AstRhs (..)
+  , ConstructorLayout (..)
+  , Entity (..)
+  )
+import ModuleScaffold
+  ( ModuleAssembly
+  , asmFacts
+  , asmImports
+  , asmStatics
+  , assembleModule
+  , expectedImports
+  , expectedStatics
+  , sfDataOrder
+  )
+import ModuleTailLower (lowerHelloTailCalls, tailOwner)
+import PlanModel (PJson (..), renderJson)
+import System.Directory (getFileSize)
+import System.IO
+  ( IOMode (..)
+  , hClose
+  , hGetContents
+  , hSetEncoding
+  , openFile
+  , utf8
+  )
+import System.Process (readProcess)
+
+-- | Required envelope schema version. Version 1 is the first
+-- finished-module envelope the Java side consumes.
+envelopeSchema :: Integer
+envelopeSchema = 1
+
+-- | Required wire profile tag, distinct from the method profile and
+-- the module request profile.
+envelopeProfile :: String
+envelopeProfile = "finished-module-v1"
+
+-- | Required coverage marker. Only whole-module envelopes exist:
+-- the inventory must agree and no refused row is ever emitted.
+envelopeCoverage :: String
+envelopeCoverage = "full"
+
+-- | Input byte cap per file (1MiB): the AST preflight bound the
+-- document already respects, applied here to both inputs before any
+-- parse or hash work.
+maxInputBytes :: Integer
+maxInputBytes = 1048576
+
+-- | One admitted envelope: the carried byte digests, the five
+-- finished tail methods in @b0@..@b4@ order, the three imports, the
+-- four statics and the six data bindings in table order, the
+-- whole-program entry with its declaring module and method label,
+-- and the manifest tables.
+data Envelope = Envelope
+  { envUnit :: String
+  , envModule :: String
+  , envDocHash :: String
+  , envSrcHash :: String
+  , envMethods :: [FinishedMethod]
+  , envImports :: [LM.Identity]
+  , envStatics :: [LM.Identity]
+  , envDataBindings :: [LM.Identity]
+  , envEntry :: LM.Identity
+  , envEntryModule :: String
+  , envEntryLabel :: Integer
+  , envBindings :: [LM.Binding]
+  , envImportRows :: [LM.Import]
+  , envStaticRows :: [LM.StaticEntry]
+  , envCtors :: [LM.Constructor]
+  , envStaticDefs :: [LM.StaticDef]
+  } deriving (Eq, Show)
+
+-- | Produce the envelope for one validated Hello document. Hashes
+-- are carried, never computed: the CLI hashes the exact input bytes
+-- and binds them here. Every extraction below reads the admitted
+-- document and assembly; any disagreement refuses the envelope.
+produceEnvelope :: String -> String -> AstDoc -> Either String Envelope
+produceEnvelope docHash srcHash doc = do
+  checkLowerHex "doc_sha256" docHash
+  checkLowerHex "source_sha256" srcHash
+  methods <- lowerHelloTailCalls docHash srcHash doc expectedImports expectedStatics
+  asm <- assembleModule docHash srcHash doc expectedImports expectedStatics methods
+  unless (astUnit doc == "main" && astModule doc == "Main")
+    (Left "envelope expects unit main module Main")
+  entryId <- resolveEntry methods
+  entryLabel <- resolveEntryLabel methods entryId
+  buildEnvelope doc docHash srcHash asm methods entryId entryLabel
+
+-- | A 64-character lowercase hex digest assertion.
+checkLowerHex :: String -> String -> Either String ()
+checkLowerHex ctx text =
+  unless (length text == 64 && all isLowerHex text)
+    (Left (ctx ++ " is not 64 lowercase hex"))
+  where
+    isLowerHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | The whole-program entry is the single @:Main.main@ method
+-- binding; libraries (no such binding) and ambiguity refuse.
+resolveEntry :: [FinishedMethod] -> Either String LM.Identity
+resolveEntry methods =
+  case [binding | binding <- map fmBinding methods
+                , LM.identModule binding == ":Main"
+                , LM.identName binding == "main"] of
+    [one] -> Right one
+    _ -> Left "envelope entry is not exactly one :Main.main method binding"
+
+-- | The entry label is the entry's method position in @b0@..@b4@
+-- order, read off the methods, never hardcoded.
+resolveEntryLabel :: [FinishedMethod] -> LM.Identity -> Either String Integer
+resolveEntryLabel methods entryId =
+  case [label | (label, binding) <- zip [0 :: Integer ..] (map fmBinding methods)
+              , binding == entryId] of
+    [label] -> Right label
+    _ -> Left "envelope entry does not resolve to exactly one method label"
+
+-- | One classified top-level item in document order: a string item
+-- with its bytes, a closure with its update flag, formals, declared
+-- result spellings and body, or a constructor right-hand side with
+-- its constructor reference and arguments.
+data DocBinding
+  = DocString LM.Identity String
+  | DocCode LM.Identity String [AstBinder] [String] AstExpr
+  | DocStatic LM.Identity AstIdent [AstArg]
+  deriving (Eq, Show)
+
+-- | Classify every top-level item. Singleton groups only; strings
+-- keep their validated bytes, closures keep their declared result
+-- spellings (a missing or empty declaration refuses: the writer
+-- replays one representation per result).
+classifyItems :: AstDoc -> Either String [DocBinding]
+classifyItems doc = mapM classify (astItems doc)
+  where
+    classify item = case item of
+      AstString binder bytes -> do
+        (ident, _) <- topIdent binder
+        Right (DocString ident bytes)
+      AstBindGroup False [AstBind binder rhs] -> do
+        (ident, _) <- topIdent binder
+        case rhs of
+          AstClosure update _ _ args body typeReps _ -> case typeReps of
+            Just reps | not (null reps) ->
+              Right (DocCode ident update args (map repSpelling reps) body)
+            _ -> Left ("envelope closure without result representations: "
+              ++ LM.identityKey ident)
+          AstConRhs _ con args _ -> Right (DocStatic ident con args)
+      _ -> Left "envelope expects singleton bind groups and string items only"
+
+-- | Full identity plus declared representation spellings for one
+-- top-level binder. Only named global value binders can be named in
+-- any table.
+topIdent :: AstBinder -> Either String (LM.Identity, [String])
+topIdent binder = case binderIdent binder of
+  AstIdent BindingEntity (Just unit) (Just modul) ns name parent ord
+    | not (null unit)
+    , not (null modul)
+    , not (null name)
+    , not (null ns) ->
+        Right ( LM.Identity "binding" unit modul name ns
+                  (fmap fromInteger ord) parent
+              , map repSpelling (binderReps binder)
+              )
+  _ -> Left "envelope top-level binder is not a named global value"
+
+-- | Identity of a reference that must name a table entry: locals
+-- (formals and pattern variables) carry no unit or module and
+-- refuse, since no table can name them. Constructor references keep
+-- the constructor entity; tycon references refuse.
+globalRef :: String -> AstIdent -> Either String LM.Identity
+globalRef ctx ident = case ident of
+  AstIdent BindingEntity (Just unit) (Just modul) ns name parent ord
+    | not (null unit)
+    , not (null modul) ->
+        Right (LM.Identity "binding" unit modul name ns
+          (fmap fromInteger ord) parent)
+  AstIdent ConstructorEntity (Just unit) (Just modul) ns name parent ord
+    | not (null unit)
+    , not (null modul) ->
+        Right (LM.Identity "constructor" unit modul name ns
+          (fmap fromInteger ord) parent)
+  _ -> Left (ctx ++ " is not a named global binding or constructor")
+
+-- | Constructor identity from a constructor-entity reference.
+ctorRef :: AstIdent -> Either String LM.Identity
+ctorRef ident = case ident of
+  AstIdent ConstructorEntity (Just unit) (Just modul) ns name parent ord
+    | not (null unit)
+    , not (null modul) ->
+        Right (LM.Identity "constructor" unit modul name ns
+          (fmap fromInteger ord) parent)
+  _ -> Left "envelope constructor reference is not a named global constructor"
+
+-- | Per-formal representation spellings, one entry per formal so
+-- positions stay aligned with the declared arity. A formal with no
+-- declared representations is VOID (erased before any machine
+-- emission) and contributes the @"void"@ spelling; more than one
+-- representation refuses, since the writer replays one word per
+-- argument.
+formalReps :: LM.Identity -> [AstBinder] -> Either String [String]
+formalReps ident args = mapM one args
+  where
+    one binder = case binderReps binder of
+      [] -> Right "void"
+      [rep] -> Right (repSpelling rep)
+      _ -> Left ("envelope formal without exactly one representation: "
+        ++ LM.identityKey ident)
+
+-- | Scope key of one identifier: local name, namespace and ordinal.
+scopeKey :: AstIdent -> (String, String, Maybe Integer)
+scopeKey ident = (identName ident, identNamespace ident, identOrdinal ident)
+
+-- | Declared value representation spellings per top-level identity
+-- key: a lifted closure is a lifted value even when it returns a
+-- machine word, and an address item is an address value. Result
+-- spellings stay with the sibling call table, which answers call
+-- agreement; values replay binder spells, with empty meaning VOID.
+type RepTable = [(String, [String])]
+
+-- | Assemble the envelope from the admitted document and assembly.
+buildEnvelope
+  :: AstDoc
+  -> String
+  -> String
+  -> ModuleAssembly
+  -> [FinishedMethod]
+  -> LM.Identity
+  -> Integer
+  -> Either String Envelope
+buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
+  classified <- classifyItems doc
+  exts <- extDeclOf doc
+  ctors <- buildCtors doc
+  let tops = [(LM.identityKey ident, reps) | (ident, reps) <- topReps classified]
+      extTable = [(LM.identityKey ident, reps) | (ident, _, reps) <- exts]
+      addrIds = [ident | DocString ident _ <- classified]
+      ctorIds = map LM.ctorId ctors
+      bindingIds = map docIdent classified
+      importIds = [ident | (ident, _, _) <- exts]
+  bindings <- buildBindings addrIds ctorIds bindingIds importIds classified
+  imports <- buildImportRows tops extTable extDecl (asmImports asm) classified
+  defs <- buildStaticDefs classified ctors exts
+  let facts = asmFacts asm
+      staticRows = [LM.StaticEntry ident "static" | ident <- asmStatics asm]
+  entryModule <- case dropWhile (== ':') (LM.identModule entryId) of
+    [] -> Left "envelope entry declaring module is empty"
+    modul -> Right modul
+  Right (Envelope (astUnit doc) (astModule doc) docHash srcHash methods
+    (asmImports asm) (asmStatics asm) (sfDataOrder facts)
+    entryId entryModule entryLabel bindings imports staticRows ctors defs)
+
+-- | Identity of one classified top-level item.
+docIdent :: DocBinding -> LM.Identity
+docIdent binding = case binding of
+  DocString ident _ -> ident
+  DocCode ident _ _ _ _ -> ident
+  DocStatic ident _ _ -> ident
+
+-- | Declared binder spellings per top-level identity key: address
+-- items denote addresses, closures replay their declared result
+-- spellings as values, constructor cells denote lifted references.
+topReps :: [DocBinding] -> [(LM.Identity, [String])]
+topReps classified = concatMap one classified
+  where
+    one binding = case binding of
+      DocString ident _ -> [(ident, ["addr"])]
+      DocCode ident _ _ resultReps _ -> [(ident, resultReps)]
+      DocStatic ident _ _ -> [(ident, ["lifted"])]
+
+-- | Declared externals with their arities and representation
+-- spells. Representation spells are required here because both
+-- calls and value uses replay them; a missing declaration refuses.
+extDeclOf :: AstDoc -> Either String [(LM.Identity, Integer, [String])]
+extDeclOf doc = mapM convert (astExternals doc)
+  where
+    convert (AstExternal ident arity _ _ reps _) = do
+      ext <- globalRef "envelope external" ident
+      case reps of
+        Just fields -> Right (ext, arity, map repSpelling fields)
+        Nothing -> Left ("envelope external without declared representations: "
+          ++ LM.identityKey ext)
+
+-- | Manifest binding rows for all document bindings in document
+-- order. Code rows take kind, label, arity and representation lists
+-- from the binder and closure records; string items are address
+-- rows with the validated bytes; constructor right-hand sides are
+-- static rows resolving through the static definition table.
+buildBindings
+  :: [LM.Identity]
+  -> [LM.Identity]
+  -> [LM.Identity]
+  -> [LM.Identity]
+  -> [DocBinding]
+  -> Either String [LM.Binding]
+buildBindings addrIds ctorIds bindingIds importIds classified = go 0 classified
+  where
+    go _ [] = Right []
+    go label (binding : rest) = case binding of
+      DocString ident bytes ->
+        (addrRow ident bytes :) <$> go label rest
+      DocStatic ident con args -> do
+        row <- staticRow ident con args
+        (row :) <$> go label rest
+      DocCode ident update formals resultReps body -> do
+        refs <- closureRefs formals body
+        row <- codeRow (toInteger label) ident update formals resultReps refs
+        (row :) <$> go (label + 1) rest
+    addrRow ident bytes = LM.Binding
+      { LM.bindingId = ident
+      , LM.bindingRefs = []
+      , LM.bindingKind = LM.KindAddr
+      , LM.bindingLabel = Nothing
+      , LM.bindingArity = Nothing
+      , LM.bindingArgReps = Nothing
+      , LM.bindingResultReps = Nothing
+      , LM.bindingBytes = Just bytes
+      , LM.bindingRefusal = Nothing
+      }
+    staticRow ident con args = do
+      conIdent <- ctorRef con
+      sargs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
+      let refs = nub (conIdent : [arg | LM.ArgStatic arg _ <- sargs])
+      mapM_ requireTop refs
+      Right (LM.Binding
+        { LM.bindingId = ident
+        , LM.bindingRefs = refs
+        , LM.bindingKind = LM.KindStatic
+        , LM.bindingLabel = Nothing
+        , LM.bindingArity = Nothing
+        , LM.bindingArgReps = Nothing
+        , LM.bindingResultReps = Nothing
+        , LM.bindingBytes = Nothing
+        , LM.bindingRefusal = Nothing
+        })
+    codeRow label ident update formals resultReps refs =
+      case (update, formals) of
+        ("updatable", []) -> Right (LM.Binding
+          { LM.bindingId = ident
+          , LM.bindingRefs = refs
+          , LM.bindingKind = LM.KindCaf
+          , LM.bindingLabel = Just (fromInteger label)
+          , LM.bindingArity = Nothing
+          , LM.bindingArgReps = Nothing
+          , LM.bindingResultReps = Just resultReps
+          , LM.bindingBytes = Nothing
+          , LM.bindingRefusal = Nothing
+          })
+        ("reentrant", _ : _) -> do
+          spells <- formalReps ident formals
+          Right (LM.Binding
+            { LM.bindingId = ident
+            , LM.bindingRefs = refs
+            , LM.bindingKind = LM.KindFunction
+            , LM.bindingLabel = Just (fromInteger label)
+            , LM.bindingArity = Just (length formals)
+            , LM.bindingArgReps = Just spells
+            , LM.bindingResultReps = Just resultReps
+            , LM.bindingBytes = Nothing
+            , LM.bindingRefusal = Nothing
+            })
+        _ -> Left ("envelope closure kind is outside the producer scope: "
+          ++ LM.identityKey ident)
+    requireTop ref =
+      unless (not (null (LM.identUnit ref)) && not (null (LM.identModule ref)))
+        (Left ("envelope reference without enclosing module: "
+          ++ LM.prettyIdentity ref))
+
+-- | All variable identities mentioned by value positions in one
+-- admitted tail body: the callee plus the variable spine. Binders
+-- are excluded by the caller: they bind, not reference.
+closureRefs :: [AstBinder] -> AstExpr -> Either String [LM.Identity]
+closureRefs formals body = case body of
+  AstApp fun args -> do
+    let bound = map (scopeKey . binderIdent) formals
+        vars = fun : [var | AstVar var <- args]
+        fresh = [var | var <- vars, scopeKey var `notElem` bound]
+    nub <$> mapM (globalRef "envelope reference") fresh
+  _ -> Left "envelope closure body is not a saturated application"
+
+-- | Value representation of one argument: scoped formals first,
+-- then sibling declared results, then external declared spells.
+-- Exactly one spell is required everywhere: the writer replays one
+-- machine word or reference per argument.
+valueRepOf :: [((String, String, Maybe Integer), [String])] -> RepTable -> RepTable -> AstArg -> Either String String
+valueRepOf scope tops exts arg = case arg of
+  AstLitArg _ -> Left "envelope tail argument is not a variable"
+  AstVar var -> case lookup (scopeKey var) scope of
+    Just [rep] -> Right rep
+    Just [] -> Right "void"
+    Just _ -> Left "envelope scoped binder without exactly one representation"
+    Nothing -> do
+      ident <- globalRef "envelope argument" var
+      let key = LM.identityKey ident
+      case lookup key tops of
+        Just [rep] -> Right rep
+        Just [] -> Right "void"
+        Just _ -> Left ("envelope referenced binding without exactly one value representation: " ++ key)
+        Nothing -> case lookup key exts of
+          Just [rep] -> Right rep
+          Just [] -> Right "void"
+          Just _ -> Left ("envelope referenced external without exactly one representation: " ++ key)
+          Nothing -> Left ("envelope argument names nothing in scope: " ++ key)
+
+-- | Static definition argument from a constructor argument. Only
+-- the shapes the static-argument codec carries are admitted:
+-- top-level references resolve to the address, constructor or
+-- binding pool; @null-addr@ passes through; label literals intern
+-- against the literal table. Number, character, string, float and
+-- double literals have no static-argument shape and refuse, as do
+-- references to imports, which static arguments cannot carry.
+staticArgOf
+  :: [LM.Identity]
+  -> [LM.Identity]
+  -> [LM.Identity]
+  -> [LM.Identity]
+  -> AstArg
+  -> Either String LM.StaticArg
+staticArgOf addrIds ctorIds bindingIds importIds arg = case arg of
+  AstVar var -> do
+    ident <- globalRef "envelope static argument" var
+    let key = LM.identityKey ident
+        member pool = key `elem` map LM.identityKey pool
+    if member addrIds
+      then Right (LM.ArgStatic ident "addr")
+      else if member ctorIds
+        then Right (LM.ArgStatic ident "constructor")
+        else if member bindingIds
+          then Right (LM.ArgStatic ident "binding")
+          else if member importIds
+            then Left ("envelope static argument names an import, which static arguments cannot carry: " ++ key)
+            else Left ("envelope static argument names nothing the envelope provides: " ++ key)
+  AstLitArg lit -> case lit of
+    NullAddrLiteral -> Right LM.ArgNullAddr
+    LabelLiteral name _
+      | not (null name) -> Right (LM.ArgLabel name)
+      | otherwise -> Left "envelope static label argument is empty"
+    _ -> Left "envelope constructor argument literal has no static-argument shape"
+
+-- | Import rows for the assembly imports in table order. Each
+-- callable import contributes the agreed call arity and argument
+-- spellings plus the agreed result spellings: all of its call
+-- sites must agree, and the agreed result must match the
+-- external's declared spells.
+buildImportRows
+  :: RepTable
+  -> RepTable
+  -> [(LM.Identity, Integer, [String])]
+  -> [LM.Identity]
+  -> [DocBinding]
+  -> Either String [LM.Import]
+buildImportRows tops exts extDecl importIds classified = mapM importRow importIds
+  where
+    importRow ident = do
+      let key = LM.identityKey ident
+      (_, declaredReps) <- case lookup key declared of
+        Just found -> Right found
+        Nothing -> Left ("envelope import without a declared external: " ++ key)
+      sites <- fmap concat (mapM (callSites key) classified)
+      case sites of
+        [] -> Left ("envelope callable import without a call site: " ++ key)
+        (first : rest) -> do
+          mapM_ (agree key first) rest
+          let (arity, argReps, expected) = first
+          unless (expected == declaredReps)
+            (Left ("envelope call result disagrees with the external declaration: " ++ key))
+          Right (LM.Import ident (fromInteger arity) argReps (Just expected))
+    declared = [(LM.identityKey ident, (arity, reps)) | (ident, arity, reps) <- extDecl]
+    agree key (arity, argReps, expected) (arity', argReps', expected')
+      | arity == arity' && argReps == argReps' && expected == expected' = Right ()
+      | otherwise = Left ("envelope call sites of one import disagree: " ++ key)
+    callSites key binding = case binding of
+      DocCode _ _ formals resultReps body -> case body of
+        AstApp fun args -> do
+          funIdent <- globalRef "envelope call target" fun
+          if LM.identityKey funIdent == key
+            then do
+              let scope = [(scopeKey (binderIdent formal), map repSpelling (binderReps formal))
+                          | formal <- formals]
+              argReps <- mapM (valueRepOf scope tops exts) args
+              Right [(toInteger (length args), argReps, resultReps)]
+            else Right []
+        _ -> Right []
+      _ -> Right []
+
+-- | Declared constructors with their tags and field
+-- representations. Unboxed layouts are outside the envelope scope
+-- and refuse.
+buildCtors :: AstDoc -> Either String [LM.Constructor]
+buildCtors doc = mapM convert (astConstructors doc)
+  where
+    convert (AstConstructor ident _ tag _ layout) = do
+      con <- ctorRef ident
+      reps <- case layout of
+        FieldReps fields -> Right (map repSpelling fields)
+        UnboxedLayout kind -> Left ("envelope unboxed constructor layout is outside the producer scope: " ++ kind)
+      Right (LM.Constructor con (fromInteger tag) reps)
+
+-- | Static definitions for the constructor right-hand sides
+-- carried by the document. The constructor must be declared; every
+-- argument resolves against the address, constructor, binding or
+-- import pools.
+buildStaticDefs
+  :: [DocBinding]
+  -> [LM.Constructor]
+  -> [(LM.Identity, Integer, [String])]
+  -> Either String [LM.StaticDef]
+buildStaticDefs classified ctors extDecl = mapM staticDef statics
+  where
+    statics = [(ident, con, args) | DocStatic ident con args <- classified]
+    addrIds = [ident | DocString ident _ <- classified]
+    ctorIds = map LM.ctorId ctors
+    bindingIds = map docIdent classified
+    importIds = [ident | (ident, _, _) <- extDecl]
+    staticDef (ident, con, args) = do
+      conIdent <- ctorRef con
+      unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
+        (Left ("envelope static definition names an undeclared constructor: "
+          ++ LM.identityKey conIdent))
+      staticArgs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
+      Right (LM.StaticDef ident conIdent staticArgs)
+
+-- ------------------------------------------------------------ encoding
+
+-- | Canonical JSON text of one envelope. Key order is sorted at
+-- every level by construction.
+encodeEnvelope :: Envelope -> String
+encodeEnvelope = renderJson . encodeEnvelopeValue
+
+-- | The envelope as a JSON value, for embedding and testing. Key
+-- order at every level matches the Java side's manifest field
+-- readers: sorted, with absent optionals omitted and no nulls.
+encodeEnvelopeValue :: Envelope -> PJson
+encodeEnvelopeValue env = PObj
+  [ ("class", PStr tailOwner)
+  , ("coverage", PStr envelopeCoverage)
+  , ("data_bindings", PArr (map encodeIdentity (envDataBindings env)))
+  , ("doc_sha256", PStr (envDocHash env))
+  , ("entry", encodeEntry (envEntry env) (envEntryModule env))
+  , ("entry_label", PInt (envEntryLabel env))
+  , ("envelope_schema", PInt envelopeSchema)
+  , ("imports", PArr (map encodeIdentity (envImports env)))
+  , ("manifest", encodeManifest env)
+  , ("methods", PArr (map encodeFinishedMethodValue (envMethods env)))
+  , ("module", PStr (envModule env))
+  , ("owner", PStr tailOwner)
+  , ("profile", PStr envelopeProfile)
+  , ("source_sha256", PStr (envSrcHash env))
+  , ("statics", PArr (map encodeIdentity (envStatics env)))
+  , ("unit", PStr (envUnit env))
+  ]
+
+encodeEntry :: LM.Identity -> String -> PJson
+encodeEntry ident modul = PObj
+  [ ("declaring_module", PStr modul)
+  , ("id", encodeIdentity ident)
+  ]
+
+encodeManifest :: Envelope -> PJson
+encodeManifest env = PObj
+  [ ("bindings", PArr (map encodeBinding (envBindings env)))
+  , ("constructors", PArr (map encodeConstructor (envCtors env)))
+  , ("imports", PArr (map encodeImport (envImportRows env)))
+  , ("static_defs", PArr (map encodeStaticDef (envStaticDefs env)))
+  , ("statics", PArr (map encodeStatic (envStaticRows env)))
+  ]
+
+-- | Full identity: the five required string fields with @ord@ and
+-- @parent@ omitted when absent, mirroring the manifest codec key
+-- order and meanings.
+encodeIdentity :: LM.Identity -> PJson
+encodeIdentity ident = PObj
+  ( [ ("entity", PStr (LM.identEntity ident))
+    , ("module", PStr (LM.identModule ident))
+    , ("name", PStr (LM.identName ident))
+    , ("ns", PStr (LM.identNs ident))
+    ]
+    ++ maybeField "ord" (fmap (PInt . toInteger) (LM.identOrd ident))
+    ++ maybeField "parent" (fmap PStr (LM.identParent ident))
+    ++ [("unit", PStr (LM.identUnit ident))]
+  )
+
+maybeField :: String -> Maybe PJson -> [(String, PJson)]
+maybeField _ Nothing = []
+maybeField key (Just value) = [(key, value)]
+
+-- | Manifest binding rows: planned code rows carry label plus
+-- arity and representation lists exactly for functions;
+-- result representations ride along whenever the closure declares
+-- them; address rows carry the validated bytes; static rows carry
+-- no executable body. Key order is sorted within each kind.
+encodeBinding :: LM.Binding -> PJson
+encodeBinding binding = PObj $ case LM.bindingKind binding of
+  LM.KindFunction ->
+    [ ("arg_reps", PArr (map PStr (expectList "arg_reps" (LM.bindingArgReps binding))))
+    , ("arity", PInt (expectNum "arity" (LM.bindingArity binding)))
+    , ("id", encodeIdentity (LM.bindingId binding))
+    , ("kind", PStr "function")
+    , ("label", PInt (expectNum "label" (LM.bindingLabel binding)))
+    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
+    ]
+    ++ maybeField "result_reps" (fmap (PArr . map PStr) (LM.bindingResultReps binding))
+  LM.KindCaf ->
+    [ ("id", encodeIdentity (LM.bindingId binding))
+    , ("kind", PStr "caf")
+    , ("label", PInt (expectNum "label" (LM.bindingLabel binding)))
+    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
+    ]
+    ++ maybeField "result_reps" (fmap (PArr . map PStr) (LM.bindingResultReps binding))
+  LM.KindStatic ->
+    [ ("id", encodeIdentity (LM.bindingId binding))
+    , ("kind", PStr "static")
+    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
+    ]
+  LM.KindAddr ->
+    [ ("bytes", PStr (expectStr "bytes" (LM.bindingBytes binding)))
+    , ("id", encodeIdentity (LM.bindingId binding))
+    , ("kind", PStr "addr")
+    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
+    ]
+  LM.KindRefused ->
+    [ ("id", encodeIdentity (LM.bindingId binding))
+    , ("kind", PStr "refused")
+    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
+    ]
+
+-- | Partial field accessors below are total on produced
+-- envelopes: the producer builds exactly the matching shape per
+-- kind, so a missing field is a programmer error, never a refusal.
+expectList :: String -> Maybe [String] -> [String]
+expectList _ (Just items) = items
+expectList ctx Nothing = error ("ModuleEnvelope." ++ ctx ++ ": missing field on produced binding")
+
+expectNum :: String -> Maybe Int -> Integer
+expectNum _ (Just n) = toInteger n
+expectNum ctx Nothing = error ("ModuleEnvelope." ++ ctx ++ ": missing field on produced binding")
+
+expectStr :: String -> Maybe String -> String
+expectStr _ (Just text) = text
+expectStr ctx Nothing = error ("ModuleEnvelope." ++ ctx ++ ": missing field on produced binding")
+
+encodeImport :: LM.Import -> PJson
+encodeImport imp = PObj
+  ( [ ("arg_reps", PArr (map PStr (LM.importArgReps imp)))
+    , ("arity", PInt (toInteger (LM.importArity imp)))
+    , ("id", encodeIdentity (LM.importId imp))
+    ]
+    ++ maybeField "result_reps" (fmap (PArr . map PStr) (LM.importResultReps imp))
+  )
+
+encodeStatic :: LM.StaticEntry -> PJson
+encodeStatic entry = PObj
+  [ ("id", encodeIdentity (LM.staticEntryId entry))
+  , ("kind", PStr (LM.staticEntryKind entry))
+  ]
+
+encodeConstructor :: LM.Constructor -> PJson
+encodeConstructor ctor = PObj
+  [ ("field_reps", PArr (map PStr (LM.ctorFieldReps ctor)))
+  , ("id", encodeIdentity (LM.ctorId ctor))
+  , ("tag", PInt (toInteger (LM.ctorTag ctor)))
+  ]
+
+encodeStaticArg :: LM.StaticArg -> PJson
+encodeStaticArg arg = case arg of
+  LM.ArgWord word -> PObj [("word", PStr word)]
+  LM.ArgNullAddr -> PObj [("null_addr", PBool True)]
+  LM.ArgLabel name -> PObj [("label", PStr name)]
+  LM.ArgStatic ident kind -> PObj [("kind", PStr kind), ("static", encodeIdentity ident)]
+
+encodeStaticDef :: LM.StaticDef -> PJson
+encodeStaticDef def = PObj
+  [ ("args", PArr (map encodeStaticArg (LM.staticDefArgs def)))
+  , ("con", encodeIdentity (LM.staticDefCon def))
+  , ("id", encodeIdentity (LM.staticDefId def))
+  ]
+
+-- ------------------------------------------------------------ file bytes
+
+-- | SHA-256 digest of the exact file bytes through the external
+-- @sha256sum@ program (the digest program the native lanes bind;
+-- no Haskell crypto is introduced here). The program must resolve
+-- on @PATH@; a missing tool, an unreadable file, a failing run or
+-- unparseable output refuses with 'Left'. The digest is lowercase
+-- hex, exactly as the program prints it.
+hashFileBytes :: FilePath -> FilePath -> IO (Either String String)
+hashFileBytes tool path = do
+  outcome <- try (readProcess tool ["--", path] "")
+  case outcome of
+    Left err -> pure (Left ("sha256sum failed on " ++ path ++ ": " ++ show (err :: IOException)))
+    Right text -> pure (parseDigest path text)
+
+-- | Parse @sha256sum@ output: the leading 64 lowercase hex chars.
+parseDigest :: FilePath -> String -> Either String String
+parseDigest path text = case words text of
+  (token : _) | length token == 64 && all isLowerHex token -> Right token
+  _ -> Left ("sha256sum output is not a 64-hex digest for " ++ path)
+  where
+    isLowerHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | Read a file as strict UTF-8 text with an input byte cap:
+-- explicit 'utf8' decoding (never locale-dependent), fully forced
+-- before close. Undecodable bytes and oversize inputs refuse with
+-- 'Left' instead of parsing as mojito or hashing a truncation.
+readBoundedFile :: FilePath -> IO (Either String String)
+readBoundedFile path = do
+  sizeOutcome <- try (getFileSize path)
+  case sizeOutcome of
+    Left err -> pure (Left ("cannot read file " ++ path ++ ": " ++ show (err :: IOException)))
+    Right size
+      | size > maxInputBytes ->
+          pure (Left ("input exceeds the byte cap: " ++ path))
+      | otherwise -> do
+          contentOutcome <- try (bracketRead path)
+          case contentOutcome of
+            Left err -> pure (Left ("cannot read file (or not valid UTF-8): "
+              ++ path ++ ": " ++ show (err :: IOException)))
+            Right content -> pure (Right content)
+  where
+    bracketRead file = bracket (openFile file ReadMode) hClose $ \handle -> do
+      hSetEncoding handle utf8
+      body <- hGetContents handle
+      let count = length body
+      count `seq` pure body
+
+
