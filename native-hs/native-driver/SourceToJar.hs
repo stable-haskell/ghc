@@ -929,8 +929,11 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                     assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence cc)) compileWrapped
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
--- failure refuses with the previous output untouched), then publish
--- atomically as the final failable product step. With a prune spec,
+-- failure refuses with the previous output untouched), then construct
+-- and validate the full receipt BEFORE the atomic publish, which is
+-- the final product step. A receipt refusal returns failure with the
+-- previous output untouched; only an already-validated receipt
+-- commits. With a prune spec,
 -- the assembled JAR -- native-produced on a native claim, legacy
 -- full-program otherwise -- passes through the installed native
 -- planner's five-stage route first and the STAGED output is what gets
@@ -947,14 +950,20 @@ finishAssembly timing _ Nothing _ req _ got cc ac buildingJar _ _ _ _ _ compileW
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
-    Right n -> do
-      published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
-      case published of
-        Left why -> return (Left (JarPublish why))
-        Right () ->
-          case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv of
-            Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
-            Right success -> return (Right (success, Nothing))
+    Right n ->
+      -- Receipt-before-publication: construct and validate the full
+      -- receipt BEFORE the final publish. A receipt refusal returns
+      -- failure with the previous output untouched (failed fresh
+      -- builds create nothing; failed rebuilds keep the old artifact
+      -- byte-for-byte); only an already-validated receipt is
+      -- published, and the committed result is returned as-is.
+      case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv of
+        Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
+        Right success -> do
+          published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
+          case published of
+            Left why -> return (Left (JarPublish why))
+            Right () -> return (Right (success, Nothing))
 finishAssembly timing resources (Just (tools, adapterSecs)) maybePre req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv =
   case jrDigestProvider req of
     Nothing -> return (Left (JarUsage "prune needs a digest provider; refusing"))
@@ -997,14 +1006,18 @@ finishAssembly timing resources (Just (tools, adapterSecs)) maybePre req stage g
                 stable <- withPhase timing SourceDigest (checkSourceStable req srcPre)
                 case stable of
                   Left failure -> return (Left failure)
-                  Right () -> do
-                    published <- withPhase timing Publication (tryPublish (jrOutput req) (psStagedJar ps))
-                    case published of
-                      Left why -> return (Left (JarPublish why))
-                      Right () ->
-                        case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv of
-                          Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
-                          Right success -> return (Right (success, Just ps))
+                  -- Receipt-before-publication: the stability gate stays
+                  -- first, then the receipt validates before the final
+                  -- publish, so a receipt refusal preserves the previous
+                  -- output and only an already-validated receipt commits.
+                  Right () ->
+                    case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv of
+                      Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
+                      Right success -> do
+                        published <- withPhase timing Publication (tryPublish (jrOutput req) (psStagedJar ps))
+                        case published of
+                          Left why -> return (Left (JarPublish why))
+                          Right () -> return (Right (success, Just ps))
 
 -- ------------------------------------------------------------------
 -- Automatic native single-worker consumer (Goal 0029 direction).
@@ -1505,14 +1518,18 @@ finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound com
           exported <- exportMainJstg req jstgFile docBound buildingJar srcPre
           case exported of
             Left failure -> return (Left failure)
-            Right () -> do
-              published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
-              case published of
-                Left why -> return (Left (JarPublish why))
-                Right () ->
-                  case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv of
-                    Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
-                    Right success -> return (Right (success, Nothing))
+            -- Receipt-before-publication: stability and export stay
+            -- first, then the receipt validates before the final
+            -- publish, so a receipt refusal preserves the previous
+            -- output and only an already-validated receipt commits.
+            Right () ->
+              case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence cc) (scEvidence ac) compileWrapped assembleWrapped envelopeEv bootEv envelopeStageEv bootStageEv of
+                Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
+                Right success -> do
+                  published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
+                  case published of
+                    Left why -> return (Left (JarPublish why))
+                    Right () -> return (Right (success, Nothing))
 
 -- | Entry module named in ExpectedBindings: the slice entry contract
 -- shared with 'entryDocFile' (this slice runs @Main.main@), never a
@@ -1705,14 +1722,21 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
                                   exported <- exportMainJstg req entryDoc docBound buildingJar srcPre
                                   case exported of
                                     Left failure -> return (Left failure)
-                                    Right () -> do
-                                      published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
-                                      case published of
-                                        Left why -> return (Left (JarPublish why))
-                                        Right () ->
-                                          case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac) compileWrapped assembleWrapped Nothing Nothing Nothing Nothing of
-                                            Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
-                                            Right success -> return (Right (success, Just applied))
+                                    -- Receipt-before-publication: stability
+                                    -- and export stay first, then the
+                                    -- receipt validates before the final
+                                    -- publish, so a receipt refusal
+                                    -- preserves the previous output and
+                                    -- only an already-validated receipt
+                                    -- commits.
+                                    Right () ->
+                                      case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac) compileWrapped assembleWrapped Nothing Nothing Nothing Nothing of
+                                        Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
+                                        Right success -> do
+                                          published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
+                                          case published of
+                                            Left why -> return (Left (JarPublish why))
+                                            Right () -> return (Right (success, Just applied))
 
 selectedApplied :: Auto.TargetRecord -> SelectedPlans -> Either String [AutoApplied]
 selectedApplied decoded (SelectedOne worker _) = do
@@ -2691,52 +2715,67 @@ data EnvelopePaths = EnvelopePaths
 attemptNativeEnvelope :: DiscoveredResources -> JarRequest -> FilePath -> FilePath
   -> Double -> Double -> CaptureCaps -> PolicyBind -> IO (Either JarFailure (Maybe EnvelopePaths))
 attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv = do
-  toolT <- resolveExecTarget (envelopeToolPath resources)
-  case toolT of
-    Left why -> pure (Left (JarCompile ("native envelope tool unresolvable: " ++ why)))
-    Right texe -> do
-      supT <- resolveExecTarget (jrSupervisor req)
-      case supT of
-        Left why -> pure (Left (JarCompile ("native envelope supervisor unresolvable: " ++ why)))
-        Right sexec -> do
-          shaT <- readToolRecord (installHome (discoveredLayout resources)) "sha256sum-path.txt"
-          case shaT of
-            Left why -> pure (Left (JarCompile ("native envelope digest tool record unreadable: " ++ why)))
-            Right shaRaw -> do
-              shaE <- resolveExecTarget shaRaw
-              case shaE of
-                Left why -> pure (Left (JarCompile ("native envelope digest tool unresolvable: " ++ why)))
-                Right sha -> do
-                  let env = stage </> "envelope.json"
-                      -- The actual logical invocation handed to the
-                      -- stager: the install alias spelling, never the
-                      -- resolved target. The resolved target still binds
-                      -- the staged exec grant below, but the receipt
-                      -- carries the alias form the invocation actually
-                      -- used (aliases can select multicall behavior, so
-                      -- the receipt must not substitute the target).
-                      -- Built once here so evidence and execution cannot
-                      -- drift; the wrapped argv below is observed, never
-                      -- reconstructed.
-                      logical = envelopeToolPath resources : args
-                      args = ["--doc", jstgFile, "--source", jrSource req, "--out", env, "--sha256sum", sha]
-                  -- A native claim is snapshot-bound: without a caller
-                  -- digest provider the required snapshots cannot be
-                  -- retained/rechecked, so no claim is available and the
-                  -- caller falls back to the legacy Java lowering
-                  -- byte-for-byte. This preserves legacy installs that
-                  -- predate the snapshot bindings.
-                  case jrDigestProvider req of
-                    Nothing -> pure (Right Nothing)
-                    Just provider -> do
-                      let snapReqs = envelopeSnapshotRequests resources
-                      if length snapReqs /= 2
-                        then pure (Left (JarCompile "native envelope snapshots absent; refusing claim over unbound inputs"))
-                        else do
-                          pre <- verifyResourceDigests (Just provider) (resources { digestRequests = snapReqs })
-                          case pre of
-                            Left refusal -> pure (Left (JarCompile ("native envelope pre-run snapshot refused: " ++ show refusal)))
-                            Right preSnaps -> do
+  -- Snapshot-before-resolve: a native claim is snapshot-bound, so
+  -- without a caller digest provider no claim is available and the
+  -- caller falls back to the legacy Java lowering byte-for-byte
+  -- (this preserves legacy installs that predate the snapshot
+  -- bindings, with no filesystem touched on that path). With a
+  -- provider the initial snapshot is taken BEFORE any record
+  -- consumption or executable resolution below, so the selected
+  -- digest helper and the resolved executables always derive from
+  -- snapshot-covered bytes: a record change between selection and
+  -- use cannot let stale bytes run while fresh bytes pass the
+  -- pre/post equality. Single-controller honesty is unchanged (an
+  -- observed snapshot comparison, never an atomic-FS or
+  -- atomic-exec claim).
+  case jrDigestProvider req of
+    Nothing -> pure (Right Nothing)
+    Just provider -> do
+      let snapReqs = envelopeSnapshotRequests resources
+      if length snapReqs /= 2
+        then pure (Left (JarCompile "native envelope snapshots absent; refusing claim over unbound inputs"))
+        else do
+          pre <- verifyResourceDigests (Just provider) (resources { digestRequests = snapReqs })
+          case pre of
+            Left refusal -> pure (Left (JarCompile ("native envelope pre-run snapshot refused: " ++ show refusal)))
+            Right preSnaps -> do
+              toolT <- resolveExecTarget (envelopeToolPath resources)
+              case toolT of
+                Left why -> pure (Left (JarCompile ("native envelope tool unresolvable: " ++ why)))
+                Right texe -> do
+                  supT <- resolveExecTarget (jrSupervisor req)
+                  case supT of
+                    Left why -> pure (Left (JarCompile ("native envelope supervisor unresolvable: " ++ why)))
+                    Right sexec -> do
+                      shaT <- readToolRecord (installHome (discoveredLayout resources)) "sha256sum-path.txt"
+                      case shaT of
+                        Left why -> pure (Left (JarCompile ("native envelope digest tool record unreadable: " ++ why)))
+                        Right shaRaw -> do
+                          shaE <- resolveExecTarget shaRaw
+                          case shaE of
+                            Left why -> pure (Left (JarCompile ("native envelope digest tool unresolvable: " ++ why)))
+                            Right sha -> do
+                              let env = stage </> "envelope.json"
+                                  -- The actual logical invocation handed to the
+                                  -- stager: the install alias spelling, never the
+                                  -- resolved target. The resolved target still binds
+                                  -- the staged exec grant below, but the receipt
+                                  -- carries the alias form the invocation actually
+                                  -- used (aliases can select multicall behavior, so
+                                  -- the receipt must not substitute the target).
+                                  -- Built once here so evidence and execution cannot
+                                  -- drift; the wrapped argv below is observed, never
+                                  -- reconstructed.
+                                  logical = envelopeToolPath resources : args
+                                  args = ["--doc", jstgFile, "--source", jrSource req, "--out", env, "--sha256sum", sha]
+                              -- The executables resolved after the snapshot
+                              -- above (tool, supervisor and digest helper
+                              -- targets, plus both invocation spellings)
+                              -- bind the staged inputs and the observed
+                              -- argv below, so evidence and execution
+                              -- cover the actual binaries selected from
+                              -- snapshot-covered bytes, never a
+                              -- pre-snapshot guess.
                               -- The producer runs through the staged native-tool
                               -- policy (owned input/output/tool/hash/runtime
                               -- bindings): the raw supervised launch bypasses

@@ -67,7 +67,7 @@ module ModuleEnvelope
   ) where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (IOException, bracket, mask, onException, try, uninterruptibleMask_)
+import Control.Exception (IOException, bracket, evaluate, mask, onException, try)
 import Control.Monad (unless)
 import Data.Char (ord)
 import Data.List (nub)
@@ -977,25 +977,62 @@ utf8Width c
 -- The caller owns the snapshot: read it with 'readBoundedFile'
 -- (explicit UTF-8, no newline translation) and hash the same
 -- 'String' here with the same codec, and the piped bytes equal
--- the file bytes. A missing tool, a failed spawn, a nonzero exit
--- or unparseable output refuses with 'Left'. The digest is
--- lowercase hex, exactly as the program prints it. Both pipe ends
--- are closed and the child is reaped on every path, including
--- write, encoding, read and cancellation failures.
+-- the file bytes. A missing tool, a failed spawn, a nonzero exit,
+-- an over-long output or unparseable output refuses with 'Left'.
+-- The digest is lowercase hex, exactly as the program prints it.
+--
+-- Cleanup order is load-bearing: the input handle is never closed
+-- before the child is signalled, because closing flushes buffered
+-- bytes and blocks forever against a non-reading child, defeating
+-- every deadline. Instead the child is signalled FIRST, both pipe
+-- ends are then closed each with its own bounded deadline, and the
+-- exit is reaped with a TERM-escalating bounded poll. Every
+-- blocking step is bounded and interruptible (never
+-- uninterruptible), so an outer cancellation is delivered promptly
+-- instead of wedged behind a flushing close; async failures
+-- re-raise after the emergency cleanup, so a cancelled exchange
+-- never reports a digest. The reap is confirmed: a child still
+-- unreaped after escalation is reported as an honest unknown,
+-- never claimed as reaped.
 -- | Bounded whole-stage deadline for one piped digest exchange:
--- 10 seconds wall. The 1MiB snapshot hashes in milliseconds; a
--- non-reading child (blocked pipe) or a hung tool hits this bound
--- and refuses instead of hanging the stage.
+-- 10 seconds wall. The 1MiB snapshot hashes in milliseconds; each
+-- phase below carries its own tighter bound, and this backstop
+-- refuses instead of hanging the stage.
 hashStageMicros :: Int
 hashStageMicros = 10000000
 
+-- | Bounded stdin write deadline: 2 seconds wall. A non-reading
+-- child fills the pipe buffer and parks the writer; the bound turns
+-- that wedge into a refusal, and the cleanup signals FIRST before
+-- touching the flushed handle.
+hashWriteMicros :: Int
+hashWriteMicros = 2000000
+
+-- | Bounded single-handle close deadline: 2 seconds wall. Closing
+-- the input handle flushes buffered bytes, which blocks exactly
+-- when the child stopped reading; the bound turns that wedge into
+-- an abandoned close (the child was already signalled) instead of
+-- defeating the stage deadline.
+hashCloseMicros :: Int
+hashCloseMicros = 2000000
+
+-- | Bounded stdout cap: 4096 characters. A real digest line is about
+-- seventy characters; a flooding child hits the cap instead of
+-- filling memory, and anything beyond it refuses as unbounded
+-- output, never buffered.
+maxDigestOutChars :: Int
+maxDigestOutChars = 4096
+
 -- | Bounded escalation poll after TERM: 50 polls of 100ms (5 seconds
--- wall). The child is already closed and signalled; the poll reaps
--- the exit without an unbounded wait.
+-- wall). The child was already signalled before any close; the poll
+-- re-signals while the child stays alive (a TERM-resistant child is
+-- never assumed dead) and reaps the exit without an unbounded wait.
+-- A child still unreaped at the end is an honest unknown, never a
+-- claimed reap.
 hashCleanupPollMicros :: Int
 hashCleanupPollMicros = 100000
 
--- | Number of escalation polls before giving up the reap.
+-- | Number of escalation polls before reporting the reap unknown.
 hashCleanupPolls :: Int
 hashCleanupPolls = 50
 
@@ -1011,62 +1048,97 @@ hashInputText tool text = do
       case mResult of
         Nothing -> pure (Left "sha256sum pipe timed out")
         Just result -> pure result
-    -- The exchange runs unmasked but every exit closes both pipe
-    -- ends AND reaps the child: a write, encoding, read or
-    -- cancellation failure still terminates and bounded-waits for
-    -- the digest child instead of leaking a zombie or a held pipe.
-    -- A blocked close (flushing to a non-reader) is interrupted by
-    -- the stage deadline above; the cleanup below cannot itself be
-    -- interrupted into a leak.
+    -- The exchange runs masked but every exit signals the child
+    -- FIRST, bounded-closes both pipe ends AND confirms the reap: a
+    -- write, encoding, read or cancellation failure still reconciles
+    -- the owned digest child instead of leaking a zombie or a held
+    -- pipe. Cleanup stays interruptible (plain 'mask', never
+    -- uninterruptible), so an outer cancellation is delivered at the
+    -- next bounded step instead of wedged behind a flushing close;
+    -- the emergency path re-raises after reconciling, never
+    -- reporting a digest for a cancelled exchange.
     runPipe = mask $ \restore -> do
       (mIn, mOut, _, procHandle) <-
         createProcess (proc tool []) { std_in = CreatePipe, std_out = CreatePipe }
       case (mIn, mOut) of
         (Just hin, Just hout) ->
           restore (exchange hin hout procHandle)
-            `onException` cleanup hin hout procHandle
+            `onException` emergency hin hout procHandle
         _ -> do
-          cleanupHandles Nothing Nothing procHandle
+          _ <- cleanup Nothing Nothing procHandle
           pure (Left "sha256sum pipe handles are unavailable")
     exchange hin hout worker = do
       hSetEncoding hin utf8
       hSetNewlineMode hin noNewlineTranslation
-      hPutStr hin text
-      hClose hin
-      hSetEncoding hout utf8
-      hSetNewlineMode hout noNewlineTranslation
-      out <- hGetContents hout
-      let total = length out
-      total `seq` hClose hout
-      code <- waitForProcess worker
-      case code of
-        ExitSuccess -> pure (parseDigest "<sha256sum stdin>" out)
-        ExitFailure status ->
-          pure (Left ("sha256sum refused stdin bytes (exit " ++ show status ++ ")"))
-    cleanup hin hout worker =
-      uninterruptibleMask_ (cleanupHandles (Just hin) (Just hout) worker)
-    cleanupHandles mIn mOut worker = do
+      written <- timeout hashWriteMicros (hPutStr hin text >> hClose hin)
+      case written of
+        Nothing -> do
+          reaped <- cleanup (Just hin) (Just hout) worker
+          pure (Left ("sha256sum pipe write timed out" ++ reapNote reaped))
+        Just () -> do
+          hSetEncoding hout utf8
+          hSetNewlineMode hout noNewlineTranslation
+          out <- hGetContents hout
+          prefix <- evaluate (take (maxDigestOutChars + 1) out)
+          taken <- evaluate (length prefix)
+          if taken > maxDigestOutChars
+            then do
+              reaped <- cleanup (Just hin) (Just hout) worker
+              pure (Left ("sha256sum output exceeds the bound" ++ reapNote reaped))
+            else do
+              hClose hout
+              code <- waitForProcess worker
+              case code of
+                ExitSuccess -> pure (parseDigest "<sha256sum stdin>" prefix)
+                ExitFailure status ->
+                  pure (Left ("sha256sum refused stdin bytes (exit " ++ show status ++ ")"))
+    -- Async emergency: reconcile the owned child (signal FIRST,
+    -- bounded closes, bounded reap) then re-raise, so a cancelled
+    -- exchange is never mistaken for a digest.
+    emergency hin hout worker = do
+      _ <- cleanup (Just hin) (Just hout) worker
+      pure ()
+    -- Owned-child cleanup: SIGTERM FIRST (it never blocks; closing
+    -- the input first would flush buffered bytes into a possibly
+    -- non-reading child and wedge), then each pipe end closed with
+    -- its own bounded deadline, then the TERM-escalating bounded
+    -- reap. Every step is exception-safe and the whole runs
+    -- interruptible, so an outer cancellation still lands. Returns
+    -- True only on a confirmed reap; False is an honest unknown,
+    -- never a claimed reap.
+    cleanup mIn mOut worker = do
+      _ <- try (terminateProcess worker) :: IO (Either IOException ())
       case mIn of
-        Just handle -> do
-          _ <- try (hClose handle) :: IO (Either IOException ())
-          pure ()
+        Just handle -> closeBounded handle
         Nothing -> pure ()
       case mOut of
-        Just handle -> do
-          _ <- try (hClose handle) :: IO (Either IOException ())
-          pure ()
+        Just handle -> closeBounded handle
         Nothing -> pure ()
-      _ <- try (terminateProcess worker) :: IO (Either IOException ())
-      _ <- pollReap worker hashCleanupPolls
-      pure ()
-    pollReap worker pollsLeft
-      | pollsLeft <= 0 = pure ()
-      | otherwise = do
-          mCode <- try (getProcessExitCode worker) :: IO (Either IOException (Maybe ExitCode))
-          case mCode of
-            Right (Just _) -> pure ()
-            _ -> do
+      reapBounded worker hashCleanupPolls
+    -- One pipe end with a bounded deadline: the input flush blocks
+    -- against a non-reading child, so a wedged close is abandoned
+    -- (the child was already signalled) instead of defeating the
+    -- stage deadline. Closed-or-already-closed both pass: either way
+    -- no wedge survives.
+    closeBounded handle = do
+      outcome <- timeout hashCloseMicros (try (hClose handle) :: IO (Either IOException ()))
+      case outcome of
+        Nothing -> pure ()
+        Just _ -> pure ()
+    -- Bounded reap with TERM-resistant escalation: while the child
+    -- stays alive the poll re-signals TERM (the first signal may
+    -- have raced the spawn, and a TERM-resistant child is never
+    -- assumed dead) and reaps without an unbounded wait.
+    reapBounded worker pollsLeft = do
+      mCode <- try (getProcessExitCode worker) :: IO (Either IOException (Maybe ExitCode))
+      case mCode of
+        Right (Just _) -> pure True
+        _ | pollsLeft <= 0 -> pure False
+          | otherwise -> do
+              _ <- try (terminateProcess worker) :: IO (Either IOException ())
               threadDelay hashCleanupPollMicros
-              pollReap worker (pollsLeft - 1)
+              reapBounded worker (pollsLeft - 1)
+    reapNote True = " (digest child reaped)"
+    reapNote False = " (cleanup unknown: digest child not reaped)"
 
 

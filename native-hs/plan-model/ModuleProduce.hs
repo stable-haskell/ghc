@@ -29,6 +29,14 @@
 -- calls in argument position, constructor arguments naming imports,
 -- or a missing exported flag — refuses explicitly. The plan bodies
 -- themselves stay the emitter lane's work behind 'BlockPlans'.
+--
+-- Updatable nullary CAFs additionally register one Loader cell row
+-- each in the statics table (kind @caf@, no constructor definition:
+-- cells carry no payload, mirroring the envelope's static kind for
+-- the own THUNK cell); the collection CAF join resolves exactly one
+-- such method identity through that table, and any other CAF
+-- population refuses there. Generated owners map dotted declaring
+-- modules to slash binary form, never raw @A.B@.
 module ModuleProduce
   ( BlockPlans
   , ProducedModule (..)
@@ -87,6 +95,7 @@ import ModuleBody
 import ModuleCollection
   ( abIdentity
   , admitTopIdentity
+  , binaryOwner
   , entitySpelling
   , nativeUniqueAdmitted
   )
@@ -116,7 +125,7 @@ produceModule doc docHash srcHash plans = do
   unless (map abIdentity admitted == [ident | (ident, _, _) <- tops])
     (Left "admission inventory disagrees with the top-level inventory")
   let inventory = [ident | (ident, _, _) <- tops]
-      globalOwner = "hs/" ++ astUnit doc ++ "/" ++ astModule doc
+      globalOwner = binaryOwner (astUnit doc) (astModule doc)
       plannedPairs = [(ident, item) | (ident, _, (item, _)) <- tops, isPlannedItem item]
   ctors <- assembleConstructors doc
   entry <- programEntry tops
@@ -128,7 +137,7 @@ produceModule doc docHash srcHash plans = do
   (statics, staticDefs) <- assembleStatics tops imports ctors
   lits <- assembleLiterals tops
   let globals = assignGlobalLabels skels
-  assembled <- mapM (assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner) tops
+  assembled <- mapM (assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner (stringIdsOf tops)) tops
   let request = ModuleRequest
         { mrUnit = astUnit doc
         , mrModule = astModule doc
@@ -668,9 +677,18 @@ assembleImports extDecl skels = mapM importRow extDecl
       Right ident -> LM.identityKey ident
       Left _ -> ""
 
--- | Static rows and definitions from constructor right-hand sides.
--- The constructor must be declared; every argument resolves against
--- the address, constructor, binding or import pools.
+-- | String-item identities from the classified inventory: the address
+-- pool both static-row builders resolve static arguments against. The
+-- document triples are the single source of truth; the sibling call
+-- table is never consulted for pool membership.
+stringIdsOf :: [(LM.Identity, [String], (TopItem, Bool))] -> [LM.Identity]
+stringIdsOf tops = [ident | (ident, _, (TopString _, _)) <- tops]
+
+-- | Static rows and definitions from constructor right-hand sides,
+-- plus one Loader cell row per CAF binding in document order (kind
+-- @caf@, no definition: cells carry no constructor payload). The
+-- constructor must be declared; every argument resolves against the
+-- address, constructor, binding or import pools.
 assembleStatics
   :: [(LM.Identity, [String], (TopItem, Bool))]
   -> [LM.Import]
@@ -678,13 +696,22 @@ assembleStatics
   -> Either String ([LM.StaticEntry], [LM.StaticDef])
 assembleStatics tops imports ctors = do
   rows <- mapM staticRow statics
-  pure (map fst rows, map snd rows)
+  pure (map fst rows ++ cafCells, map snd rows)
   where
     statics =
       [ (ident, con, args)
       | (ident, _, (TopStatic con args, _)) <- tops
       ]
-    addrIds = [ident | (ident, (TopString _, _)) <- tops]
+    addrIds = stringIdsOf tops
+    -- CAF cell registrations in document order: every updatable
+    -- nullary closure is a Loader-registered static cell, resolved by
+    -- the collection CAF join as a method identity through this
+    -- table. Cells carry no constructor payload, so they contribute
+    -- no static definition.
+    cafCells =
+      [ LM.StaticEntry ident "caf"
+      | (ident, _, (TopClosure (CafClass _ _) _, _)) <- tops
+      ]
     ctorIds = map LM.ctorId ctors
     bindingIds = [ident | (ident, _, _) <- tops]
     importIds = map LM.importId imports
@@ -827,9 +854,10 @@ assemblePlanned
   -> [(LM.Identity, [SkBlock])]
   -> [(String, (Integer, [Integer]))]
   -> String
+  -> [LM.Identity]
   -> (LM.Identity, [String], (TopItem, Bool))
   -> Either String (LM.Identity, ModuleBinding, Maybe BodyContract)
-assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner (ident, _, (item, _)) = case item of
+assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner stringIds (ident, _, (item, _)) = case item of
   TopString bytes -> do
     -- Empty is even-length and valid: the empty string is a real item.
     unless (even (length bytes))
@@ -850,10 +878,7 @@ assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels 
     Nothing -> Left ("internal: planned binding without a module-global placement: " ++ LM.identityKey ident)
     Just (entryGlobal, blockGlobals) -> assembleClosure entryGlobal blockGlobals cls rhs
   where
-    addrIds = [i | i <- inventory, isStringBinding i]
-    isStringBinding i = case lookup (LM.identityKey i) sib of
-      Just (["addr"], False) -> True
-      _ -> False
+    addrIds = stringIds
     staticRow con args = do
       conIdent <- conIdentOf con
       unless (LM.identityKey conIdent `elem` map (LM.identityKey . LM.ctorId) ctors)

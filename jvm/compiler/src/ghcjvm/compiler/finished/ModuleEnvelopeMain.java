@@ -31,9 +31,11 @@ import java.util.zip.ZipOutputStream;
  * <p>The envelope is Haskell's document/IR agreement rendered as closed
  * JSON (schema below); Java enforces the closed encoding, collection and
  * reference ownership, bounds, and the RTS-JVM ABI, then mechanically
- * replays: every label, index, owner, name, descriptor, and table
- * position travels from the envelope into {@link ModuleCodeWriter}, the
- * link manifest mirrors {@code Codegen.manifest} for this slice, and the
+ * replays through the collection path ({@code
+ * ModuleCodeWriter.buildCollection}, byte-identical where the envelope
+ * is Hello-shaped): every label, index, owner, name, descriptor, and
+ * table position travels from the envelope into the writer, the link
+ * manifest mirrors {@code Codegen.manifest} for this slice, and the
  * entry record mirrors {@code Main.recordEntry}. No Reader, Admission,
  * Codegen, or PlanBridge call runs here.
  *
@@ -74,9 +76,10 @@ import java.util.zip.ZipOutputStream;
  * outright: this lane asserts full coverage, so a refused binding
  * never reaches the manifest.
  *
- * <p>The five {@code methods} decode through {@link
- * FinishedModuleReplay#decode}, and every method's {@code doc_sha256}
- * and {@code source_sha256} must equal the envelope hashes
+ * <p>The envelope's {@code methods} decode through {@link
+ * FinishedModuleReplay#decode} (any placed count; Hello-shaped
+ * envelopes carry five), and every method's {@code doc_sha256} and
+ * {@code source_sha256} must equal the envelope hashes
  * (record-equality binding). The spec's method bindings come from the
  * methods' own bindings in order; imports, statics, and data bindings
  * travel from the envelope's raw top-level tables (checked
@@ -285,7 +288,7 @@ public final class ModuleEnvelopeMain {
     agreeTableIds(statics, staticRows, "envelope.statics");
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
         ownerBinary, methods, bindings, imports, statics, data, entryLabel);
-    byte[] cls = ModuleCodeWriter.build(spec);
+    byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
         constructors, staticDefs);
@@ -379,10 +382,10 @@ public final class ModuleEnvelopeMain {
   }
 
   /**
-   * Decodes the five finished-method documents and asserts every
-   * method's provenance hashes equal the envelope hashes
-   * (record-equality binding: Haskell owns the hashes, Java owns the
-   * agreement).
+   * Decodes the finished-method documents (any placed count;
+   * Hello-shaped envelopes carry five) and asserts every method's
+   * provenance hashes equal the envelope hashes (record-equality
+   * binding: Haskell owns the hashes, Java owns the agreement).
    */
   private static List<FinishedModuleReplay.FinishedMethod> decodeMethods(
       Object value, String docHash, String srcHash) {
@@ -519,7 +522,8 @@ public final class ModuleEnvelopeMain {
     for (int n = 0; n < seen.size(); n++) {
       if (!seen.get(n)) {
         throw new FinishedModuleReplay.FinishedRefused(
-            "envelope.manifest.bindings is missing the method binding b" + n);
+            "envelope.manifest.bindings is missing the method binding "
+                + methods.get(n).name());
       }
     }
     return rows;

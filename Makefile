@@ -3585,6 +3585,21 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	SEED_ROOTS=$$(printf '%s\n' $$SEED_ROOTS | LC_ALL=C sort -u | tr '\n' ' '); \
 	set -- $$SEED_ROOTS; nseedroots=$$#; \
 	if [ "$$nseedroots" -eq 0 ] || [ "$$nseedroots" -gt 1024 ]; then echo "install-tool-runtime-roots: seed root count out of bounds after producer seeds: $$nseedroots" >&2; exit 2; fi; \
+	ENV_BIN="$$L/module-envelope"; ENV_REC="$$L/envelope-producer-seeds.txt"; \
+	if [ -e "$$ENV_BIN" ] || [ -L "$$ENV_BIN" ] || [ -e "$$ENV_REC" ] || [ -L "$$ENV_REC" ]; then \
+	  if [ ! -x "$$ENV_BIN" ]; then echo "install-tool-runtime-roots: installed envelope is not executable: $$ENV_BIN" >&2; exit 2; fi; \
+	  if [ ! -f "$$ENV_REC" ]; then echo "install-tool-runtime-roots: no envelope-producer-seeds record for the installed envelope; query not run, old records preserved" >&2; exit 2; fi; \
+	  if ! "$(PYTHON)" scripts/emit_envelope_producer_seeds.py --validate "$$ENV_REC"; then echo "install-tool-runtime-roots: envelope producer record fails strict v1 validation; query not run, old records preserved" >&2; exit 2; fi; \
+	  IFS= read -r ENV_LINE < "$$ENV_REC"; \
+	  ENV_SHA=$${ENV_LINE#envelope }; \
+	  GOT_SHA=$$("$$SHA_BIN" "$$ENV_BIN" | cut -d' ' -f1); \
+	  if [ "$$GOT_SHA" != "$$ENV_SHA" ]; then echo "install-tool-runtime-roots: envelope producer record is stale (installed envelope mismatch); query not run, old records preserved" >&2; exit 2; fi; \
+	  ENV_SEEDS=""; ENV_SKIP=1; while IFS= read -r envline || [ -n "$$envline" ]; do if [ "$$ENV_SKIP" -eq 1 ]; then ENV_SKIP=0; continue; fi; ENV_SEEDS="$$ENV_SEEDS $$envline"; done < "$$ENV_REC"; \
+	  SEED_ROOTS="$$SEED_ROOTS $$ENV_SEEDS"; \
+	  SEED_ROOTS=$$(printf '%s\n' $$SEED_ROOTS | LC_ALL=C sort -u | tr '\n' ' '); \
+	  set -- $$SEED_ROOTS; nseedroots=$$#; \
+	  if [ "$$nseedroots" -eq 0 ] || [ "$$nseedroots" -gt 1024 ]; then echo "install-tool-runtime-roots: seed root count out of bounds after envelope seeds: $$nseedroots" >&2; exit 2; fi; \
+	fi; \
 	if "$$NIX_BIN" --store 'local?read-only=true' --extra-experimental-features 'nix-command read-only-local-store' path-info --recursive --offline $$SEED_ROOTS > "$$L/tool-runtime-read-roots.txt.raw"; then \
 	  :; \
 	else \
@@ -3609,6 +3624,10 @@ install-tool-runtime-roots: ## Record transitive Nix runtime closures of declare
 	rm -f "$$L/tool-runtime-read-roots.txt.raw"; \
 	echo "install-tool-runtime-roots: recorded $$nroots runtime roots from $$nseedroots seed roots"
 
+# ENVELOPE_PRODUCER_ROOT overrides the envelope producer seed root (default:
+# the top-level store root of PINNED_GHC, the actual toolchain that built the
+# envelope binary; explicit accepted root only, never guessed).
+ENVELOPE_PRODUCER_ROOT ?=
 install-native-command: validator-build-fast ## Install native normal + -native commands and prepared resources in a NEW PREFIX, without legacy Python assets; experimental, scoped USAGE evidence only
 	@if [ -z "$(PREFIX)" ]; then echo "install-native-command: PREFIX=<new dir> is required" >&2; exit 2; fi
 	@if [ -e "$(PREFIX)" ] || [ -L "$(PREFIX)" ]; then echo "install-native-command: PREFIX must be new: $(PREFIX)" >&2; exit 2; fi
@@ -3625,6 +3644,27 @@ endif
 ifeq ($(strip $(NATIVE_ENVELOPE_BIN)),)
 	@$(MAKE) native-module-envelope-build
 endif
+	@set -eu; \
+	L="$(PREFIX)/libexec/ghc-jvm"; \
+	ENVELOPE_BIN="$(or $(NATIVE_ENVELOPE_BIN),$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope)"; \
+	case "$$ENVELOPE_BIN" in /*) ;; *) echo "install-native-command: envelope path must be absolute: $$ENVELOPE_BIN" >&2; exit 2;; esac; \
+	if [ ! -f "$$ENVELOPE_BIN" ] || [ ! -x "$$ENVELOPE_BIN" ]; then echo "install-native-command: module envelope is not an executable file: $$ENVELOPE_BIN" >&2; exit 2; fi; \
+	ENV_ROOT="$(ENVELOPE_PRODUCER_ROOT)"; \
+	if [ -z "$$ENV_ROOT" ]; then \
+	  GHC_BIN="$(PINNED_GHC)"; \
+	  case "$$GHC_BIN" in /nix/store/?*) ;; *) echo "install-native-command: PINNED_GHC is not a Nix store path: $$GHC_BIN (pass ENVELOPE_PRODUCER_ROOT=<store root>)" >&2; exit 2;; esac; \
+	  rest="$${GHC_BIN#/nix/store/}"; ENV_ROOT="/nix/store/$${rest%%/*}"; \
+	fi; \
+	case "$$ENV_ROOT" in /nix/store/?*) ;; *) echo "install-native-command: envelope producer root is not a store path: $$ENV_ROOT" >&2; exit 2;; esac; \
+	case "$$ENV_ROOT" in /nix/store/*/*) echo "install-native-command: envelope producer root is not a top-level root: $$ENV_ROOT" >&2; exit 2;; esac; \
+	if [ ! -d "$$ENV_ROOT" ]; then echo "install-native-command: envelope producer root is missing: $$ENV_ROOT" >&2; exit 2; fi; \
+	ENV_SHA=$$("$(PYTHON)" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$$ENVELOPE_BIN"); \
+	"$(PYTHON)" scripts/emit_envelope_producer_seeds.py \
+	  --envelope "$$ENVELOPE_BIN" --envelope-sha "$$ENV_SHA" --roots "$$ENV_ROOT" \
+	  --out "$$L/envelope-producer-seeds.txt"; \
+	"$(PYTHON)" scripts/emit_envelope_producer_seeds.py --validate "$$L/envelope-producer-seeds.txt"; \
+	install -m 555 "$$ENVELOPE_BIN" "$$L/module-envelope"; \
+	echo "install-native-command: installed module-envelope plus envelope-producer-seeds.txt ($$ENV_ROOT)"
 	@$(MAKE) install-native-cli PREFIX="$(PREFIX)" NATIVE_CMD_NAME=jvm-unknown-java25-ghc-native
 	@$(MAKE) install-native-cli PREFIX="$(PREFIX)" NATIVE_CMD_NAME=jvm-unknown-java25-ghc
 	@set -eu; \
@@ -3639,10 +3679,8 @@ endif
 	case "$$DIGEST" in ''|*[!0-9a-f]*) echo "install-native-command: metadata planner digest is not lowercase hex" >&2; exit 2;; esac; \
 	if [ "$${#DIGEST}" -ne 64 ]; then echo "install-native-command: metadata planner digest must have 64 digits" >&2; exit 2; fi; \
 	printf '%s\n' "$$DIGEST" > "$$L/metadata-planner.sha256"; \
-	ENVELOPE_BIN="$(or $(NATIVE_ENVELOPE_BIN),$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope)"; \
-	case "$$ENVELOPE_BIN" in /*) ;; *) echo "install-native-command: envelope path must be absolute: $$ENVELOPE_BIN" >&2; exit 2;; esac; \
-	if [ ! -f "$$ENVELOPE_BIN" ] || [ ! -x "$$ENVELOPE_BIN" ]; then echo "install-native-command: module envelope is not an executable file: $$ENVELOPE_BIN" >&2; exit 2; fi; \
-	install -m 555 "$$ENVELOPE_BIN" "$$L/module-envelope"
+	if [ ! -x "$$L/module-envelope" ]; then echo "install-native-command: module envelope missing after install (envelope installs before install-native-cli)" >&2; exit 2; fi; \
+	if [ ! -f "$$L/envelope-producer-seeds.txt" ]; then echo "install-native-command: envelope-producer-seeds record missing after install" >&2; exit 2; fi
 
 install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) $(if $(SUPERVISOR_BIN),,supervisor-build) install-native-cli ## Full native setup: install-demo + CLI build + supervisor build + CLI install into PREFIX (working Python command untouched)
 	echo "install-demo-native: installed to $(PREFIX)"

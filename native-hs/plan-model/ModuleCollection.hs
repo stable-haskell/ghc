@@ -15,10 +15,19 @@
 --   complete full identities from the REAL resolved source document
 --   (the bound validated JSTG inventory at admission, never another
 --   producer list);
+-- * 'binaryOwner' builds the generated-class owner in slash binary
+--   form, never raw @A.B@ (the finished-method validator refuses
+--   dotted owners);
 -- * 'nativeBankGeometry' maps declared formal spells to the native
 --   physical/formal bank geometry with VOID erasure (an erased formal
 --   counts toward the formal arity but rides no physical word or
---   reference; the fixed @w0,w1->w0@ banks stay with the plan lanes);
+--   reference; the fixed @w0,w1->w0@ banks stay with the plan lanes):
+--   lifted, unlifted, boxed, address and vector spells ride the
+--   reference bank under the established @Jstg.Rep@ bank semantics,
+--   unboxed machine words ride the word bank, and unknown spells
+--   refuse instead of defaulting to a bank. CAFs never pass the
+--   nonempty spell gate: they take 'cafBankGeometry' (formal 0, no
+--   physical traffic) directly;
 -- * 'CollectionMethod'/'collectionInfo' allocate the module-global
 --   labels and Info records (one info per entry method, index IS the
 --   global label);
@@ -40,7 +49,12 @@
 -- graph among them, nonzero word geometry, general tables, one entry.
 -- Handbuilt plans and source-only tests are not proof, but the seam
 -- must be able to carry it, which is what the placement and geometry
--- gates below pin.
+-- gates below pin. Selection into the collection is document-driven:
+-- 'collectEntryMethods' admits the bound document inventory and
+-- demands every placed entry resolve to exactly one admitted full
+-- identity whose embedded plan worker and module-global label agree,
+-- so bodies join against their real document, identity and context
+-- instead of a caller list.
 module ModuleCollection
   ( collectionSchema
   , collectionProfile
@@ -51,8 +65,10 @@ module ModuleCollection
   , nativeUniqueAdmitted
   , admitTopIdentity
   , entitySpelling
+  , binaryOwner
   , BankGeometry (..)
   , nativeBankGeometry
+  , cafBankGeometry
   , CollectionMethod (..)
   , collectionInfo
   , CollectionGeometry (..)
@@ -104,13 +120,17 @@ import ModuleRequest
   , peWorker
   )
 import PlanModel
-  ( PJson (..)
+  ( MethodRef (mName)
+  , PJson (..)
   , Plan
+  , WorkerIdent (..)
   , asArr
   , asInt
   , asObj
   , asStr
   , field
+  , pMethod
+  , pWorker
   , renderJson
   )
 
@@ -215,14 +235,30 @@ data BankGeometry = BankGeometry
   , bgCaptureFullWidth :: Bool
   } deriving (Eq, Show)
 
+-- | Generated-class owner for one module: @hs/<unit>/<module>@ with
+-- dotted module segments in binary slash form, never raw @A.B@. The
+-- finished-method validator ('isMethodOwner') refuses dotted owners,
+-- so a dotted declaring module (for example @GHC.Internal.CString@)
+-- maps to @GHC/Internal/CString@ here and everywhere an owner is
+-- built or compared.
+binaryOwner :: String -> String -> String
+binaryOwner unit modul = "hs/" ++ unit ++ "/" ++ map slash modul
+  where
+    slash '.' = '/'
+    slash c = c
+
 -- | Map declared formal representation spells to bank geometry. Each
 -- spell is one formal position so positions stay aligned with the
 -- declared arity: @"void"@ is erased before any machine emission and
--- rides neither bank; lifted values and addresses ride the reference
--- bank (they are heap objects, and the statics table carries them as
--- @Object@); every other live spelling rides the word bank (unboxed
--- machine words stay on the plan lanes' fixed banks). Saved counts and
--- full-width capture pin to zero and 'False'.
+-- rides neither bank; lifted, unlifted and boxed values, addresses
+-- and @vec:N:E@ vectors ride the reference bank (they are heap
+-- references under the established @Jstg.Rep@ bank semantics, and the
+-- statics table carries them as @Object@); the unboxed machine-word
+-- spellings ride the word bank (unboxed machine words stay on the
+-- plan lanes' fixed banks). Anything else refuses instead of
+-- defaulting to a bank. Saved counts and full-width capture pin to
+-- zero and 'False' because explicit stacks and frame captures join
+-- with the v1.11 reserve/resume frame seam, never here.
 nativeBankGeometry :: LM.Identity -> [String] -> Either String BankGeometry
 nativeBankGeometry ident spells = do
   unless (not (null spells))
@@ -232,8 +268,23 @@ nativeBankGeometry ident spells = do
   where
     count (w, r) "void" = Right (w, r)
     count (w, r) rep
-      | rep == "lifted" || rep == "addr" = Right (w, r + 1)
-      | otherwise = Right (w + 1, r)
+      | rep `elem` ["lifted", "unlifted", "boxed", "addr"] || isVecRep rep =
+          Right (w, r + 1)
+      | rep `elem` ["int", "int8", "int16", "int32", "int64"
+                   , "word", "word8", "word16", "word32", "word64"
+                   , "float", "double"] = Right (w + 1, r)
+      | otherwise =
+          Left ("formal spelling without a bank mapping: " ++ rep
+            ++ " (" ++ LM.prettyIdentity ident ++ ")")
+    isVecRep ('v' : 'e' : 'c' : ':' : _) = True
+    isVecRep _ = False
+
+-- | Bank geometry of one CAF cell: formal 0 with no physical traffic
+-- and no capture. CAFs take no formals, so they never pass the
+-- nonempty spell gate above; the placement below assigns this
+-- geometry directly.
+cafBankGeometry :: BankGeometry
+cafBankGeometry = BankGeometry 0 0 0 0 0 False
 
 -- | One placed entry method: its full binding identity, its
 -- module-global label (the method name is @"b"@ plus this label), its
@@ -284,12 +335,14 @@ data CollectionGeometry = CollectionGeometry
   } deriving (Eq, Show)
 
 -- | Place every planned binding of a validated request: functions take
--- their declared formal spells through 'nativeBankGeometry', CAFs take
--- the empty formal list (formal 0, no physical traffic), and anything
--- without an embedded entry plan or module-global label, or of a
--- non-planned kind, refuses. Bindings and labels must each be distinct
--- full identities and module-global labels; the request validator
--- already pins both, and this re-pins them at the seam boundary.
+-- their declared formal spells through 'nativeBankGeometry', CAFs
+-- take 'cafBankGeometry' directly (formal 0, no physical traffic: the
+-- nonempty spell gate stays a function-only gate, so CAF placement
+-- can never fail it), and anything without an embedded entry plan or
+-- module-global label, or of a non-planned kind, refuses. Bindings
+-- and labels must each be distinct full identities and module-global
+-- labels; the request validator already pins both, and this re-pins
+-- them at the seam boundary.
 collectionPlacements :: ModuleRequest -> Either String [CollectionMethod]
 collectionPlacements req = do
   methods <- mapM placement [binding | binding <- mrBindings req, hasEntryPlan binding]
@@ -314,32 +367,64 @@ collectionPlacements req = do
         LM.KindFunction -> Right Function
         LM.KindCaf -> Right Thunk
         _ -> Left (ctx ++ ": placement needs a planned function or CAF kind")
-      reps <- case mbKind binding of
+      geo <- case mbKind binding of
         LM.KindFunction -> case mbArgReps binding of
-          Just spells -> Right spells
+          Just spells -> nativeBankGeometry ident spells
           Nothing -> Left (ctx ++ ": function placement needs formal spellings")
-        _ -> Right []
-      geo <- nativeBankGeometry ident reps
+        LM.KindCaf -> Right cafBankGeometry
+        _ -> Left (ctx ++ ": placement needs a planned function or CAF kind")
       pure (CollectionMethod ident label kind geo)
 
 -- | Collect the bound backend entry plans with their allocated infos:
 -- one (binding, module-global label, entry plan, single info) per
--- placement, each plan exactly the request's embedded entry plan. The
--- join adapts these through the pure body adapter and demands byte
--- equality with the supplied methods, so a method adapted under one
--- layout can never join an assembly bound to another.
-collectEntryMethods :: ModuleRequest -> Either String [(LM.Identity, Integer, Plan, [MethodInfo])]
-collectEntryMethods req = do
+-- placement, each plan exactly the request's embedded entry plan.
+-- Selection is document-driven: the bound document inventory admits
+-- every placed entry by full identity, and each plan's worker and
+-- module-global label must agree, so bodies join against their real
+-- document, identity and context instead of a caller list. The join
+-- adapts these per content (pure bodies through the pure adapter,
+-- tail wrappers through the resolved-target template, frames refused
+-- on their seam) and demands byte equality with the supplied
+-- methods, so a method adapted under one layout can never join an
+-- assembly bound to another.
+collectEntryMethods :: AstDoc -> ModuleRequest -> Either String [(LM.Identity, Integer, Plan, [MethodInfo])]
+collectEntryMethods doc req = do
+  admitted <- nativeUniqueAdmitted doc
   methods <- collectionPlacements req
   mapM entryOf methods
   where
     entryOf cm = case [binding | binding <- mrBindings req, mbId binding == cmBinding cm] of
       [binding] -> case mbBody binding of
-        Just plan -> Right (cmBinding cm, cmLabel cm, plan, [collectionInfo cm])
+        Just plan -> do
+          verifyEntrySelection admitted (cmBinding cm) (cmLabel cm) plan
+          Right (cmBinding cm, cmLabel cm, plan, [collectionInfo cm])
         Nothing -> Left ("collection placement without an embedded entry plan: "
           ++ LM.prettyIdentity (cmBinding cm))
       _ -> Left ("collection placement without exactly one binding row: "
         ++ LM.prettyIdentity (cmBinding cm))
+
+-- | Document-driven selection for one placement: the placed identity
+-- must be exactly one admitted document binding (full seven-field
+-- identity, never a bare name), the embedded plan's worker must agree
+-- with that identity on unit, module, name and namespace, and the
+-- plan's method name must be the module-global @"b"@-label. A plan
+-- recorded under a foreign layout, or a placement naming no document
+-- binding, refuses here.
+verifyEntrySelection :: [AdmittedBinding] -> LM.Identity -> Integer -> Plan -> Either String ()
+verifyEntrySelection admitted ident label plan = do
+  unless (ident `elem` map abIdentity admitted)
+    (Left ("collection entry is not an admitted document binding: "
+      ++ LM.prettyIdentity ident))
+  let worker = pWorker plan
+  unless (LM.identUnit ident == wUnit worker
+      && LM.identModule ident == wModule worker
+      && LM.identName ident == wName worker
+      && LM.identNs ident == wNs worker)
+    (Left ("collection entry plan worker disagrees with the placed identity: "
+      ++ LM.prettyIdentity ident))
+  unless (mName (pMethod plan) == "b" ++ show label)
+    (Left ("collection entry plan method is not the module-global label: "
+      ++ LM.prettyIdentity ident))
 
 -- | Derive the whole shared geometry from a validated request: the
 -- generated-class owner, the program entry's placed label, one
@@ -357,7 +442,7 @@ collectionGeometry req = do
       [label] -> Right label
       _ -> Left "collection entry worker is not exactly one placed method"
   pure (CollectionGeometry
-    { cgOwner = "hs/" ++ mrUnit req ++ "/" ++ mrModule req
+    { cgOwner = binaryOwner (mrUnit req) (mrModule req)
     , cgEntryLabel = entry
     , cgMethods = methods
     , cgImports = map LM.importId (mrImports req)

@@ -6540,3 +6540,19 @@ noncommutative; duplicates/reversals preserved, never guessed),
 full identity/banks-X0Y1/raw-hash prereqs, all strict validation
 retained. `quotRemWord#` (multi-result) is OUT of this slice. No
 approval packet; authors depend on this text. No push.
+
+## Adopted generic collection profile (additive, 2026-10-24)
+
+Adopted: additive generic module profile `finished-collection-v1`
+geometry plus placed `FUNCTION`/`THUNK` infos with VOID-erased banks
+over the unchanged `mplan-module-v2`/finished-method wires. Admits
+pure bodies and first-order sibling/import tail transfers with
+placement-resolved targets (`nativeUniqueAdmitted` full identities,
+module-global labels, declared Info); v1.11 frames, multi/zero-CAF
+populations, and entry-less libraries refuse loudly on their owning
+seams. Single-CAF modules with a recorded `:Main.main` entry join
+today. Haskell owns joining (no re-lowering in Java); the envelope
+binding for the collection path is still open. Interfaces:
+`ModuleCollection.collectEntryMethods/verifyEntrySelection`,
+`ModuleScaffold.assembleCollection`. Exact-Hello behavior and all
+acceptance criteria unchanged. No push.

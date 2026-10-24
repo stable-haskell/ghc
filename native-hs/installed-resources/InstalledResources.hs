@@ -23,6 +23,7 @@ module InstalledResources
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
   , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
   , FrontendProducerSeeds (..), parseFrontendProducerSeeds
+  , EnvelopeProducerSeeds (..), parseEnvelopeProducerSeeds
   , discoverInstalledResources
   , discoverInstalledResourcesAt, verifyResourceDigests, refusalExitCode
   ) where
@@ -409,6 +410,53 @@ parseFrontendProducerSeeds record raw = do
       unlessE (not (null roots) && length roots <= 64) MalformedResource record "frontend producer record lists an out-of-bounds seed root count (want 1..64)"
       pure (FrontendProducerSeeds shaHex roots)
 
+-- | CONTRACT (v1): envelope SHA-bound finite producer runtime seed record.
+--
+-- The installed envelope tool is built outside the Nix frontend
+-- closure (the pinned build-GHC invocation in the installer), so its
+-- runtime closure is not covered by the frontend producer seeds.
+-- The install step therefore emits @envelope-producer-seeds.txt@
+-- binding the installed envelope binary (SHA-256) to its actual
+-- build provenance: the top-level store root of the pinned build
+-- GHC that compiled the installed binary (overridable only by an
+-- explicit accepted root, never guessed); the install query includes
+-- its seeds exactly like the frontend producer seeds. The frontend
+-- record stays frontend-only: envelope roots are never appended to
+-- it. Grammar (strict, mirrors the v1 frontend record and the v2
+-- root entry grammar; nothing is stripped): line 1 is exactly
+-- @envelope \<64 lowercase hex\>@ naming the installed envelope
+-- binary this record was emitted for; lines 2..n are top-level
+-- @\/nix\/store\/@ roots in the exact 'parseToolRuntimeRoots' entry
+-- format. Bounds (reader-enforced): file <= 64 KiB, exactly one
+-- @envelope@ line plus 1..64 root lines, each line <= 512 bytes, no
+-- blanks, ASCII-only, canonical store names, duplicates rejected
+-- (inherited). The roots are query seeds only; PATH, allowed
+-- executables, writable roots, and network stay unchanged, and no
+-- ambient GHC, store blanket grant, binary string scan, or hardcoded
+-- product path is ever consulted. On envelope-capable installs
+-- (envelope binary present) a missing, invalid, or
+-- non-covering record refuses fail-closed here; the record SHA
+-- becomes the expected digest of the installed envelope binary
+-- (enforced through the existing digest verification, never here),
+-- while the binary itself was already digest-bound as a snapshot.
+data EnvelopeProducerSeeds = EnvelopeProducerSeeds
+  { envelopeProducerSha256 :: String, envelopeSeedRoots :: [FilePath] }
+  deriving (Eq, Show)
+
+parseEnvelopeProducerSeeds :: FilePath -> String -> Either ResourceRefusal EnvelopeProducerSeeds
+parseEnvelopeProducerSeeds record raw = do
+  unlessE (length raw <= 65536) MalformedResource record "envelope producer record exceeds 64 KiB"
+  unlessE (not (null raw)) MalformedResource record "envelope producer record is empty"
+  case lines raw of
+    [] -> Left (ResourceRefusal MalformedResource record "envelope producer record is empty")
+    (first : rest) -> do
+      shaHex <- case stripPrefix "envelope " first of
+        Just hex | isSha hex -> pure hex
+        _ -> Left (ResourceRefusal MalformedResource record "envelope producer record first line must be 'envelope <64 lowercase hex>'")
+      roots <- parseToolRuntimeRoots record (unlines rest)
+      unlessE (not (null roots) && length roots <= 64) MalformedResource record "envelope producer record lists an out-of-bounds seed root count (want 1..64)"
+      pure (EnvelopeProducerSeeds shaHex roots)
+
 -- | Environment lookup and executable discovery; no PATH tool lookup or
 -- execution. An explicit/home override never falls back to a different tree.
 discoverInstalledResources :: Maybe FilePath -> IO (Either ResourceRefusal DiscoveredResources)
@@ -499,16 +547,44 @@ discover input = do
   -- keep their discovery contract (cf. the planner precedent:
   -- 'discoverPlannerResource' stays opt-in); absence is a pending
   -- obligation, and any build fails closed at the envelope attempt.
-  -- The binary carries no expected record (the installer emits none,
-  -- unlike the planner pair), so it is snapshotted, never
-  -- authenticated here -- the caller rechecks the snapshot at use.
+  -- On envelope-capable installs the installer-owned SHA-bound
+  -- envelope producer record (see the v1 CONTRACT) attests the
+  -- binary: the record SHA becomes the expected digest of the
+  -- envelope binary request below, so digest verification
+  -- authenticates the binary instead of merely snapshotting it. The
+  -- record itself is snapshotted, never independently authenticated
+  -- here -- the caller rechecks the snapshots at use.
   let envelopeBin = nativeEnvelopePath layout
       shaRecord = installHome absolute </> "libexec/ghc-jvm/sha256sum-path.txt"
+      envelopeSeedsRecord =
+        installHome absolute </> "libexec/ghc-jvm/envelope-producer-seeds.txt"
   envelopePresent <- doesFileExist envelopeBin
   shaPresent <- doesFileExist shaRecord
   when envelopePresent (requireFile envelopeBin)
   when shaPresent (requireFile shaRecord)
-  let requests =
+  -- Envelope-capable installs carry the SHA-bound producer record
+  -- for the envelope binary: it is required, strictly validated,
+  -- and its seeds must have been part of the recorded install query
+  -- AND its published closure -- the same seed/query/closure
+  -- membership the frontend producer record carries. Older installs
+  -- without the envelope binary keep their discovery contract
+  -- untouched (no record required, no request added).
+  envelopeSeeds <- if not envelopePresent
+    then pure Nothing
+    else do
+      requireFile envelopeSeedsRecord
+      envelopeRaw <- readRecord envelopeSeedsRecord
+      parsed <- either throwIO pure
+        (parseEnvelopeProducerSeeds envelopeSeedsRecord envelopeRaw)
+      unless (seedRootsCoveredBy (envelopeSeedRoots parsed) seeds)
+        (refuse MalformedResource envelopeSeedsRecord
+          "envelope producer seeds are missing from the recorded query seeds")
+      unless (seedRootsCoveredBy (envelopeSeedRoots parsed) roots)
+        (refuse MalformedResource envelopeSeedsRecord
+          "envelope producer seeds are not covered by the recorded roots")
+      pure (Just parsed)
+  let envelopeExpected = fmap envelopeProducerSha256 envelopeSeeds
+      requests =
         [ DigestRequest "frontend" (frontendExe layout) (Just frontHash)
         , DigestRequest "validator schema" (validatorSchema layout) (Just schemaSha256)
         , DigestRequest "compiler.jar snapshot" (compilerJar layout) Nothing
@@ -521,7 +597,8 @@ discover input = do
         ++ [DigestRequest "tool runtime roots snapshot" (toolRuntimeRootsRecord layout) Nothing
            ,DigestRequest "tool runtime seeds snapshot" (toolRuntimeSeedsRecord layout) Nothing
            ,DigestRequest "frontend producer seeds snapshot" (frontendProducerSeedsRecord layout) Nothing ]
-        ++ [DigestRequest "native module envelope" envelopeBin Nothing | envelopePresent]
+        ++ [DigestRequest "native module envelope" envelopeBin envelopeExpected | envelopePresent]
+        ++ [DigestRequest "envelope producer seeds snapshot" envelopeSeedsRecord Nothing | envelopePresent]
         ++ [DigestRequest "digest tool path record snapshot" shaRecord Nothing | shaPresent]
         ++ [DigestRequest "bootlib doc" (bootPath d) (Just (bootSha256 d)) | d <- docs]
         ++ assets

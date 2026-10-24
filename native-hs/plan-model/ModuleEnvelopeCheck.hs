@@ -43,16 +43,18 @@ import FinishedMethod
   , fmSrcHash
   , parseFinishedMethod
   )
+import GHC.Clock (getMonotonicTime)
 import Jstg.Ast
   ( AstBind (..)
   , AstConstructor (..)
   , AstDoc (..)
+  , AstExternal (..)
   , AstIdent (..)
   , AstItem (..)
   , AstRep (..)
-  , AstRhs (..)
   , ConstructorLayout (..)
   , astConstructors
+  , astExternals
   , astItems
   , binderIdent
   , readAstDoc
@@ -604,17 +606,23 @@ unboxedDoc doc = case astConstructors doc of
   (AstConstructor cid tycon tag repArity _ : rest) ->
     doc { astConstructors = AstConstructor cid tycon tag repArity (UnboxedLayout "tuple") : rest }
 
--- | First closure with a disagreeing result spelling: the call result
--- no longer matches the external declaration (the unpackCString#
--- shape), so the document contradicts itself and must refuse as
--- @InvalidDocument@ (exit 3), never as a scope decline.
+-- | The @unpackCString#@ external declaration with a disagreeing
+-- result spelling: the admitted @main2@ closure still replays
+-- @[lifted]@ at its call site, so the call result no longer matches
+-- the external declaration (the unpackCString# shape) and the
+-- document contradicts itself, refusing as @InvalidDocument@
+-- (exit 3), never as a scope decline. The closures are preserved
+-- exactly, so the Hello admission gate still admits and the import
+-- gate is the one that refuses: mutating a closure instead would
+-- trip the closure-shape gate first as @UnsupportedShape@ and never
+-- reach the intended production gate.
 contradictResultDoc :: AstDoc -> AstDoc
-contradictResultDoc doc = doc { astItems = go (astItems doc) }
+contradictResultDoc doc = doc { astExternals = map contradict (astExternals doc) }
   where
-    go [] = []
-    go (AstBindGroup rec [AstBind binder (AstClosure update ccs free args body _ deadEnd)] : rest) =
-      AstBindGroup rec [AstBind binder (AstClosure update ccs free args body (Just [AstRep "addr", AstRep "lifted"]) deadEnd)] : rest
-    go (item : rest) = item : go rest
+    contradict ext@(AstExternal ident arity lf details _ deadEnd)
+      | identName ident == "unpackCString#" =
+          AstExternal ident arity lf details (Just [AstRep "addr", AstRep "lifted"]) deadEnd
+      | otherwise = ext
 
 -- | Byte-exactness of the bounded reader plus digest agreement on
 -- inputs the admission path never exercises: CRLF framing survives
@@ -663,49 +671,93 @@ codecControls tool docText = do
         Left why -> ioError (userError ("codec control refused to read " ++ path ++ ": " ++ why))
         Right body -> pure body
 
--- | A missing or failing digest child refuses loudly: the exchange
--- binds no digest on a bad tool, and the file hasher reports the
--- tool instead of hashing without it. Beyond the missing/false
--- cases: a succeeding nonconsumer with no output is malformed, a
--- consumer echoing non-hex is malformed, a never-reading hung child
--- hits the bounded stage deadline instead of hanging, and an outer
--- cancellation still leaves the pipes closed and the child reaped.
+-- | Digest-transport controls over the pinned tool and owned
+-- children. Positive: the stdin-pipe digest agrees with the file
+-- digest on the same bytes (independent transports, same tool,
+-- same bytes), and empty stdin hashes. Negative: a missing or
+-- failing tool refuses. Boundary: empty stdin digests, and exactly
+-- 64 non-hex characters refuse as malformed (length alone never
+-- admits). A succeeding nonconsumer with no output refuses as
+-- malformed under the output cap; a consumer echoing non-hex
+-- refuses as malformed; a flooding child hits the bounded-output
+-- cap instead of filling memory; a never-reading child hits the
+-- bounded-write deadline on a pipe-buffer-busting input (2MB over
+-- any kernel pipe buffer, not a 5-byte probe) instead of hanging;
+-- and an outer cancellation interrupts a write-parked exchange
+-- promptly with the pipes closed and the child reaped. Every
+-- refusal path re-proves a real digest afterwards, so a leaked pipe
+-- or an unreaped child fails its row instead of hiding.
 digestFailureControls :: IO ()
 digestFailureControls = do
+  shaTool <- resolveTool
+  agreePath <- writeTempFile "agree.bin" "probe"
+  agreeFileDigest <- mustHash agreePath
+  agreePipe <- hashInputText shaTool "probe"
+  case agreePipe of
+    Left why -> ioError (userError ("piped digest refused: " ++ why))
+    Right pipeDigest ->
+      assert "piped digest agrees with the file digest" (pipeDigest == agreeFileDigest)
+  removeFile agreePath
+  emptyOutcome <- hashInputText shaTool ""
+  case emptyOutcome of
+    Left why -> ioError (userError ("empty stdin digest refused: " ++ why))
+    Right emptyDigest ->
+      assert "empty stdin digest is 64 lowercase hex" (isLowerHex64 emptyDigest)
   missing <- hashInputText "/nonexistent/sha256sum-missing" "probe"
   assert "missing digest tool refuses" (isLeft missing)
+  pong shaTool
   falseTool <- findExecutable "false"
   falseExe <- case falseTool of
     Nothing -> ioError (userError "digest control needs false on PATH")
     Just exe -> pure exe
   failing <- hashInputText falseExe "probe"
   assert "failing digest child refuses" (isLeft failing)
+  pong shaTool
   trueTool <- findExecutable "true"
   trueExe <- case trueTool of
     Nothing -> ioError (userError "digest control needs true on PATH")
     Just exe -> pure exe
   nonconsumer <- hashInputText trueExe "probe"
   assert "succeeding nonconsumer with no output refuses as malformed" (isLeft nonconsumer)
+  pong shaTool
   catTool <- findExecutable "cat"
   catExe <- case catTool of
     Nothing -> ioError (userError "digest control needs cat on PATH")
     Just exe -> pure exe
   echoed <- hashInputText catExe "probe"
   assert "consumer echoing non-hex refuses as malformed" (isLeft echoed)
+  pong shaTool
+  hexLike <- hashInputText catExe (replicate 64 'g')
+  assert "64 non-hex characters refuse as malformed, not unbounded" (isLeft hexLike)
+  pong shaTool
   yesTool <- findExecutable "yes"
   yesExe <- case yesTool of
     Nothing -> ioError (userError "digest control needs yes on PATH")
     Just exe -> pure exe
-  hung <- hashInputText yesExe "probe"
-  assert "never-reading hung child refuses bounded instead of hanging" (isLeft hung)
-  cancelled <- timeout 1000000 (hashInputText yesExe "probe")
-  assert "outer cancellation interrupts the hung exchange" (cancelled == Nothing)
-  shaTool <- resolveTool
-  afterCancel <- hashInputText shaTool "probe"
-  assert "exchange still works after cancellation" (not (isLeft afterCancel))
+  flooded <- hashInputText yesExe "probe"
+  assert "flooding child refuses bounded instead of filling memory" (isLeft flooded)
+  pong shaTool
+  blocked <- hashInputText yesExe (replicate 2000000 'x')
+  assert "never-reading child refuses the bounded write instead of hanging" (isLeft blocked)
+  pong shaTool
+  start <- getMonotonicTime
+  cancelled <- timeout 1000000 (hashInputText yesExe (replicate 2000000 'x'))
+  end <- getMonotonicTime
+  assert "outer cancellation interrupts the parked exchange" (cancelled == Nothing)
+  assert "cancellation lands promptly, not after the stage budget" ((end - start) < 5.0)
+  pong shaTool
   probePath <- writeTempFile "probe.bin" "probe"
   failingFile <- hashFileBytes falseExe probePath
   assert "file digest with a failing tool refuses" (isLeft failingFile)
   missingFile <- hashFileBytes "/nonexistent/sha256sum-missing" probePath
   assert "file digest with a missing tool refuses" (isLeft missingFile)
   removeFile probePath
+  where
+    -- Owned-child cleanup evidence for one refusal path: a real
+    -- digest must still succeed, so held pipes or wedged children
+    -- fail loudly instead of leaking into later rows.
+    pong healthyTool = do
+      probe <- hashInputText healthyTool "probe"
+      assert "digest exchange stays healthy after a refused child" (not (isLeft probe))
+    isLowerHex64 text = length text == 64 && all isLowerHex text
+    isLowerHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')

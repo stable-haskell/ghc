@@ -665,26 +665,37 @@ public final class ModuleCodeWriter {
   }
 
   /**
-   * Operand-bounds gate, running in {@code build} before any replay
-   * emission: every module-table read window ({@code getfield} on the
-   * owned {@code infos}/{@code imports}/{@code statics} array followed by
-   * {@code ldc} and {@code aaload}, exactly the shape {@code
-   * FinishedModuleReplay.checkTableWindows} admits) must address a
+   * Operand-bounds gate, running in {@code build}/{@code buildCollection}
+   * before any replay emission: every module-table read window ({@code
+   * getfield} on the owned {@code infos}/{@code imports}/{@code statics}
+   * array followed by {@code ldc} and {@code aaload}, exactly the shape
+   * {@code FinishedModuleReplay.checkTableWindows} admits) must address a
    * declared slot. The {@code infos} array is module-wide at runtime (one
-   * entry per method; Pap operands load other methods' infos, resolved by
-   * {@code checkPapOperand} against the module context), so its bound is
-   * the total declared info count, not the single-method count (b2 reads
-   * {@code infos[1]} while declaring one info); {@code imports} and
-   * {@code statics} are bounded by their spec tables. Negative indices
-   * are barred by the carrier decoder, and the explicit lower-bound check
-   * below restates that bar so the gate reads self-contained. Oversize
-   * refuses with {@code FinishedRefused}.
+   * entry per placed method label; Pap operands load other methods'
+   * infos, resolved by {@code checkPapOperand} against the module
+   * context), so its allocated index space is the highest placed info
+   * index plus one — the exact size the constructor emits — and the read
+   * must name a placed label within it (a gapped placement such as
+   * labels {0,2,5} allocates six slots: a read of {@code infos[5]} is
+   * in-bounds, while the unplaced holes and any index past the allocation
+   * refuse); {@code imports} and {@code statics} are bounded by their
+   * spec tables. Negative indices are barred by the carrier decoder, and
+   * the explicit lower-bound check below restates that bar so the gate
+   * reads self-contained. Oversize or unplaced indices refuse with {@code
+   * FinishedRefused}.
    */
   private static void checkOperandBounds(
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
+    Set<Integer> placed = new LinkedHashSet<>();
     int infoSlots = 0;
     for (FinishedModuleReplay.FinishedMethod m : methods) {
-      infoSlots += m.infos().size();
+      for (FinishedModuleReplay.MethodInfo info : m.infos()) {
+        placed.add(info.index());
+        int want = info.index() + 1;
+        if (want > infoSlots) {
+          infoSlots = want;
+        }
+      }
     }
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       List<FinishedModuleReplay.Op> code = m.code();
@@ -694,9 +705,10 @@ public final class ModuleCodeWriter {
             || !field.owner().equals(m.owner())) {
           continue;
         }
+        boolean infosTable = field.name().equals("infos")
+            && field.descriptor().equals("[Lghcjvm/rts/Info;");
         int bound;
-        if (field.name().equals("infos")
-            && field.descriptor().equals("[Lghcjvm/rts/Info;")) {
+        if (infosTable) {
           bound = infoSlots;
         } else if (field.name().equals("imports")
             && field.descriptor().equals("[Lghcjvm/rts/Info;")) {
@@ -716,6 +728,12 @@ public final class ModuleCodeWriter {
           throw new FinishedModuleReplay.FinishedRefused(
               "table index out of bounds at method(" + m.owner() + "." + m.name() + "): "
                   + field.name() + "[" + ldc.value() + "] with " + bound + " slots");
+        }
+        if (infosTable && !placed.contains(ldc.value())) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "table index is not a placed info index at method("
+                  + m.owner() + "." + m.name() + "): infos[" + ldc.value()
+                  + "] with placed indices " + placed);
         }
       }
     }

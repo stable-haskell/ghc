@@ -54,7 +54,10 @@ import java.util.Set;
  * empty collection, an unplaced entry, a name outside its info index,
  * a duplicate binding, duplicate indices, a THUNK off the static cell,
  * a frame resume, void imports, duplicate statics, and negative lane
- * counts.
+ * counts, plus operand-bounds rows proving a placed high read
+ * (infos[5]) builds while a hole read (infos[2]) and an out-of-range
+ * read (infos[6]) refuse, and a Hello byte-identity pin proving the
+ * collection path replays Hello-shaped specs byte-identically.
  *
  * <p>The pinned identities are written independently from
  * {@code native-hs/plan-model/ModuleScaffold.hs} (the same independence
@@ -1213,8 +1216,63 @@ public final class ModuleCodeWriterCheck {
         () -> ModuleCodeWriter.buildCollection(withCounts(spec, 1, -1, 0, 0)));
   }
 
+  /**
+   * Envelope-switch compatibility: a Hello-shaped spec replays
+   * byte-identically through the mechanical collection path, so moving
+   * the envelope consumer off {@code build} changes no Hello-shaped
+   * byte. Both joins admit the dense Hello placement and both share the
+   * emission helpers, so the two builds must agree byte for byte.
+   */
+  private static void collectionHelloIdentity(ModuleCodeWriter.ModuleSpec hello) {
+    try {
+      byte[] exact = ModuleCodeWriter.build(hello);
+      byte[] generic = ModuleCodeWriter.buildCollection(hello);
+      check("hello via the collection path is byte-identical",
+          java.util.Arrays.equals(exact, generic));
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("hello via the collection path is byte-identical", false);
+      System.out.println("  refused: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Operand-bounds rows for the allocated index space on the gapped
+   * spec (placed {0,1,5}, allocated six slots): a method reading the
+   * placed high index 5 builds, while a hole read (2) and an
+   * out-of-range read (6) each refuse. The valid row also proves the
+   * rewrite landed (mutated bytes differ from the base build), so the
+   * pass is not a vacuous no-window success; the refusal rows fail
+   * loudly if the window search ever goes vacuous.
+   */
+  private static void collectionBoundsChecks(ModuleCodeWriter.ModuleSpec spec) {
+    ModuleCodeWriter.ModuleSpec placedHigh = withTableIndex(spec, 2, "infos", 0, 5);
+    try {
+      byte[] gapBytes = ModuleCodeWriter.buildCollection(placedHigh);
+      byte[] gapBase = ModuleCodeWriter.buildCollection(spec);
+      check("gapped placed high read builds", true);
+      check("gapped placed high read lands in the emission",
+          !java.util.Arrays.equals(gapBase, gapBytes));
+      try {
+        ClassFile.of().parse(gapBytes);
+        check("gapped placed high read parses", true);
+      } catch (RuntimeException e) {
+        check("gapped placed high read parses", false);
+        System.out.println("  parse failed: " + e.getMessage());
+      }
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("gapped placed high read builds", false);
+      System.out.println("  refused: " + e.getMessage());
+    }
+    expectRefusedContaining("gapped hole read refused",
+        () -> ModuleCodeWriter.buildCollection(withTableIndex(spec, 2, "infos", 0, 2)),
+        "placed");
+    expectRefused("gapped out-of-range read refused",
+        () -> ModuleCodeWriter.buildCollection(withTableIndex(spec, 2, "infos", 0, 6)));
+  }
+
   /** Runs the generic collection profile: build, structure, fidelity, refusals. */
   private static void collectionChecks(ModuleCodeWriter.ModuleSpec hello) {
+    collectionHelloIdentity(hello);
     ModuleCodeWriter.ModuleSpec spec = collectionSpec(hello);
     byte[] bytes = null;
     try {
@@ -1239,6 +1297,7 @@ public final class ModuleCodeWriterCheck {
     }
     collectionFidelity(spec);
     collectionRefusals(spec);
+    collectionBoundsChecks(spec);
   }
 
   /** Runs the refusal rows: gates, bindings, CAF kind, and table bounds. */

@@ -41,9 +41,15 @@
 -- 'assembleCollection' joins the same carriers beyond the Hello
 -- shape: any entry-method count, any bank geometry the collection
 -- profiles admit, general imports/statics/data tables, and any placed
--- entry label. The geometry travels from the validated request through
--- the shared 'CollectionGeometry' interface and must equal the
--- request's own derivation; the exact-Hello path above is untouched.
+-- entry label. Selection is document-driven (every placed entry
+-- resolves against the admitted document inventory with full
+-- identities, module-global labels and declared Info); pure bodies
+-- adapt through the pure adapter, tail-transfer wrappers lower
+-- through the generic tail template with actual resolved
+-- sibling/import targets, and frame bodies refuse loudly on the v1.11
+-- seam. The geometry travels from the validated request through the
+-- shared 'CollectionGeometry' interface and must equal the request's
+-- own derivation; the exact-Hello path above is untouched.
 module ModuleScaffold
   ( ModuleAssembly (..)
   , StaticFacts (..)
@@ -73,10 +79,10 @@ module ModuleScaffold
 import Control.Monad (unless, when)
 import Data.List (nub)
 import qualified LinkMetadata as LM
-import FinishedBodyAdapter (adaptPureBody)
+import FinishedBodyAdapter (adaptPureBody, adaptPureOp)
 import FinishedMethod
   ( FinishedMethod
-  , FinishedOp (FLabel)
+  , FinishedOp (FArrayLoad, FGetField, FLabel, FLdcInt, FLoadRef, FPutField)
   , InfoKind (..)
   , MethodInfo
   , fmBinding
@@ -122,7 +128,21 @@ import ModuleCollection
   , collectionGeometry
   )
 import ModuleRequest (ModuleRequest, mrDocHash, mrSrcHash)
-import PlanModel (Plan, mOwner, pDocHash, pMethod, pSrcHash, planDescriptor)
+import PlanModel
+  ( MethodRef (mName)
+  , Op (..)
+  , Plan
+  , TargetBinding (..)
+  , WorkerIdent (..)
+  , mOwner
+  , pCode
+  , pDocHash
+  , pMethod
+  , pSrcHash
+  , pWorker
+  , planDescriptor
+  , validatePlan
+  )
 import ModuleTailLower
   ( TailTables (..)
   , lowerHelloTailCalls
@@ -405,28 +425,34 @@ data CollectionAssembly = CollectionAssembly
   , cAsmCafInfo :: Int
   } deriving (Eq, Show)
 
--- | Join one generic collection beyond the Hello shape: the shared
--- geometry, the validated request it was derived from, and one
--- supplied entry method per placement in module-global order. The
--- geometry must equal the request's own derivation, so a caller
--- geometry can never smuggle a foreign layout in; the bound backend
--- entry plans re-adapt through the pure body adapter (tail-transfer
--- and frame bodies refuse there with their owning seam named) and the
--- supplied methods must equal that re-adaptation, so a method adapted
--- under one layout can never join an assembly bound to another. Then
--- every structural gate reuses 'validateFinishedMethod' with the
+-- | Join one generic collection beyond the Hello shape: the bound
+-- document, the shared geometry, the validated request it was derived
+-- from, and one supplied entry method per placement in module-global
+-- order. The geometry must equal the request's own derivation, so a
+-- caller geometry can never smuggle a foreign layout in; placed
+-- entries resolve against the admitted document inventory with full
+-- identities, module-global labels and declared Info, so a body
+-- recorded under a foreign layout can never join an assembly bound
+-- to another. The bound backend entry plans re-adapt per content:
+-- pure bodies through the pure body adapter (tail-transfer and frame
+-- bodies refuse there with their owning seam named), tail-transfer
+-- wrappers through the generic tail template with actual resolved
+-- sibling/import targets, and frame bodies refused loudly on the
+-- v1.11 seam; the supplied methods must equal that re-adaptation.
+-- Then every structural gate reuses 'validateFinishedMethod' with the
 -- methods as their own module context. Anything else -- a count, name,
--- owner, binding, table, entry or CAF disagreement, a per-method
+-- owner, binding, table, entry, target or CAF disagreement, a per-method
 -- geometry disagreement, or a re-adaptation mismatch -- refuses with
 -- 'Left' and yields no assembly. The exact-Hello path above is
 -- untouched; this profile only opens the method count, the info
 -- geometry and the table layout.
 assembleCollection
-  :: CollectionGeometry
+  :: AstDoc
+  -> CollectionGeometry
   -> ModuleRequest
   -> [FinishedMethod]
   -> Either String CollectionAssembly
-assembleCollection geo req methods = do
+assembleCollection doc geo req methods = do
   derived <- collectionGeometry req
   unless (derived == geo)
     (Left "collection geometry disagrees with the validated request")
@@ -435,9 +461,9 @@ assembleCollection geo req methods = do
   checkHex "doc_sha256" docHash
   checkHex "source_sha256" srcHash
   checkHashAgreement docHash srcHash methods
-  placed <- collectEntryMethods req
+  placed <- collectEntryMethods doc req
   mapM_ (checkPlacedPlan docHash srcHash (cgOwner geo)) placed
-  fresh <- mapM adaptPlaced placed
+  fresh <- mapM (adaptPlaced geo) placed
   let placements = cgMethods geo
   unless (length methods == length placements)
     (Left "collection expects one entry method per placed binding")
@@ -475,12 +501,193 @@ checkPlacedPlan docHash srcHash owner (_, _, plan, _) = do
   unless (pDocHash plan == docHash && pSrcHash plan == srcHash)
     (Left "collection entry plan hashes differ from the request")
 
--- | Re-adapt one bound entry plan through the pure body adapter. A
--- plan carrying resolved tail transfers or reserve/resume frames
--- refuses here with its owning seam named; no allocation or frame
--- protocol is introduced.
-adaptPlaced :: (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String FinishedMethod
-adaptPlaced (ident, label, plan, infos) = adaptPureBody ident label infos plan
+-- | One resolved wrapper-transfer target: a placed sibling method by
+-- its module-global label, or a declared request import by its table
+-- position. Both resolve against the actual collection tables, never
+-- against numbers the plan records.
+data WrapperTarget
+  = SiblingTarget Integer
+  | ImportTarget Int
+  deriving (Eq, Show)
+
+-- | Content classes of one entry plan. Pure bodies adapt through the
+-- pure body adapter; tail-transfer bodies lower through the generic
+-- tail template below; frame bodies refuse on the v1.11 seam.
+isTailOp :: Op -> Bool
+isTailOp (OGetOwnInfo _) = True
+isTailOp OPutNext = True
+isTailOp _ = False
+
+isFrameOp :: Op -> Bool
+isFrameOp (OReserve _ _) = True
+isFrameOp OReserveFailed = True
+isFrameOp OPushW = True
+isFrameOp OPushInfo = True
+isFrameOp OPopInfo = True
+isFrameOp OPopW = True
+isFrameOp (OGetCalleeInfo _) = True
+isFrameOp (OResumeInfo _) = True
+isFrameOp _ = False
+
+-- | Adapt one bound entry plan with its actual resolved context. Pure
+-- bodies re-adapt through the pure body adapter (tail-transfer and
+-- frame bodies refuse there with their owning seam named, exactly as
+-- before); tail-transfer wrappers lower through the generic tail
+-- template with the actual resolved targets; frame bodies refuse
+-- loudly on the v1.11 reserve/resume seam. No allocation or frame
+-- protocol is introduced, and no JVM escape is invented: the template
+-- reuses only the admitted table-window, bank-store and dispatch
+-- shapes the validators already accept.
+adaptPlaced :: CollectionGeometry -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String FinishedMethod
+adaptPlaced geo (ident, label, plan, infos) =
+  case (any isTailOp (pCode plan), any isFrameOp (pCode plan)) of
+    (_, True) -> Left (frameRefusal ident plan)
+    (True, False) -> do
+      targets <- resolveWrapperTargets geo (cgMethods geo) ident plan
+      adaptTailWrapper geo targets ident label infos plan
+    (False, False) -> adaptPureBody ident label infos plan
+
+-- | Resolve every tail-transfer target of one wrapper plan against
+-- the actual collection. Sibling targets resolve by full identity
+-- with the recorded method ref pinned to the placed @(owner,
+-- b<label>)@; external targets resolve by full identity to their
+-- imports-table position. A target naming nothing the module
+-- provides, or a recorded method ref disagreeing with the placed
+-- method, refuses: the join never invents a target.
+resolveWrapperTargets
+  :: CollectionGeometry
+  -> [CollectionMethod]
+  -> LM.Identity
+  -> Plan
+  -> Either String [(TargetBinding, WrapperTarget)]
+resolveWrapperTargets geo placements ident plan =
+  mapM resolveOne [tb | OGetOwnInfo tb <- pCode plan]
+  where
+    ctx = "collection wrapper target (" ++ LM.prettyIdentity ident ++ ")"
+    resolveOne tb = do
+      let target = LM.Identity (tbEntity tb) (tbUnit tb) (tbModule tb)
+            (tbName tb) (tbNs tb) (fmap fromInteger (tbOrd tb)) (tbParent tb)
+      case [cm | cm <- placements, cmBinding cm == target] of
+        [cm] -> do
+          unless (mOwner (tbMethod tb) == cgOwner geo
+              && mName (tbMethod tb) == "b" ++ show (cmLabel cm))
+            (Left (ctx ++ ": recorded target disagrees with the placed method: "
+              ++ LM.prettyIdentity target))
+          Right (tb, SiblingTarget (cmLabel cm))
+        [] -> case [n | (n, imp) <- zip [0 :: Int ..] (cgImports geo), imp == target] of
+          [found] -> Right (tb, ImportTarget found)
+          _ -> Left (ctx ++ ": target resolves to nothing the module provides: "
+            ++ LM.prettyIdentity target)
+        _ -> Left (ctx ++ ": target matches more than one placed method: "
+          ++ LM.prettyIdentity target)
+
+-- | Lower one tail-transfer wrapper plan through the generic tail
+-- template with its actual resolved targets. Every other op maps
+-- through the pure adapter one by one (transfer-operand loads replay
+-- as dead loads: they are plan-level stack discipline for the
+-- transfer, and the transfer itself is the @setNext@ window below);
+-- @OGetOwnInfo@ becomes the owned table-window load plus the fiber
+-- @next@ write against the resolved sibling label or import
+-- position; @OPutNext@ is the consumed transfer marker. The method
+-- carries its declared info, the plan descriptor and the bound
+-- hashes; the local count covers every slot the emitted code
+-- touches. Anything the template cannot carry refuses here.
+adaptTailWrapper :: CollectionGeometry -> [(TargetBinding, WrapperTarget)] -> LM.Identity -> Integer -> [MethodInfo] -> Plan -> Either String FinishedMethod
+adaptTailWrapper geo targets ident label infos plan = do
+  checkTailIdentity ident label plan
+  validatePlan plan
+  code <- concat <$> mapM (adaptTailOp geo targets ident) (pCode plan)
+  unless (not (null code))
+    (Left ("collection wrapper method without code: " ++ LM.prettyIdentity ident))
+  Right (FinishedMethod ident (cgOwner geo) (mName (pMethod plan)) planDescriptor
+    (pDocHash plan) (pSrcHash plan) (emittedMaxLocals code) infos code)
+
+-- | Boundary agreement for one tail-wrapper plan, mirroring the pure
+-- adapter's boundary (which stays untouched): the full placed
+-- identity resolves to the plan worker, and the plan method names
+-- the module-global label.
+checkTailIdentity :: LM.Identity -> Integer -> Plan -> Either String ()
+checkTailIdentity ident label plan = do
+  let ctx = "collection wrapper (" ++ LM.prettyIdentity ident ++ ")"
+  unless (LM.identEntity ident == "binding")
+    (Left (ctx ++ ": identity entity is not binding"))
+  let worker = pWorker plan
+  unless (LM.identUnit ident == wUnit worker
+      && LM.identModule ident == wModule worker
+      && LM.identName ident == wName worker
+      && LM.identNs ident == wNs worker)
+    (Left (ctx ++ ": plan worker disagrees with the placed identity"))
+  unless (mName (pMethod plan) == "b" ++ show label)
+    (Left (ctx ++ ": plan method is not the module-global label"))
+
+-- | Map one wrapper-plan op to its finished carrier ops: transfer ops
+-- through the resolved-target template, the consumed @OPutNext@
+-- marker to nothing, and every pure physical op through the existing
+-- pure mapping.
+adaptTailOp :: CollectionGeometry -> [(TargetBinding, WrapperTarget)] -> LM.Identity -> Op -> Either String [FinishedOp]
+adaptTailOp geo targets ident op = case op of
+  OGetOwnInfo tb -> case lookup tb targets of
+    Just target -> Right (tailTransferOps (cgOwner geo) target)
+    Nothing -> Left ("collection wrapper target without a resolution: "
+      ++ LM.prettyIdentity ident)
+  OPutNext -> Right []
+  _ -> (: []) <$> adaptPureOp op
+
+-- | The generic tail-transfer window against the actual owner: load
+-- the resolved sibling info (or declared import) through the owned
+-- table-read window and point the fiber at it. The shapes replay the
+-- established tail lowering (info/import load plus @setNext@) with
+-- actual positions, so the table-window and field validators see
+-- exactly the Codegen shapes they admit.
+tailTransferOps :: String -> WrapperTarget -> [FinishedOp]
+tailTransferOps owner target =
+  [FLoadRef 1] ++ window ++ [FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"]
+  where
+    window = case target of
+      SiblingTarget targetLabel ->
+        [ FLoadRef 0
+        , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+        , FLdcInt (fromInteger targetLabel)
+        , FArrayLoad
+        ]
+      ImportTarget importIndex ->
+        [ FLoadRef 0
+        , FGetField owner "imports" "[Lghcjvm/rts/Info;"
+        , FLdcInt importIndex
+        , FArrayLoad
+        ]
+
+-- | Physical local count for one lowered wrapper method: the receiver
+-- plus the fiber, plus every slot the emitted code touches. The count
+-- derives from the emitted code itself, never from a second table, so
+-- the slot bound always agrees with what the method reads and writes.
+emittedMaxLocals :: [FinishedOp] -> Int
+emittedMaxLocals code = max 2 (1 + maximum (0 : concatMap opSlots code))
+  where
+    opSlots (FLoadWord slot) = [slot]
+    opSlots (FLoadRef slot) = [slot]
+    opSlots (FLoadInt slot) = [slot]
+    opSlots (FStoreWord slot) = [slot]
+    opSlots (FStoreRef slot) = [slot]
+    opSlots (FStoreInt slot) = [slot]
+    opSlots _ = []
+
+-- | Refuse one frame-carrying wrapper body loudly on its owning seam.
+-- Resume labels name resume blocks whose module-global labels are not
+-- on the request wire (per-block globals stay producer-internal), so
+-- there is no actual resume context to resolve on this seam: the v1.11
+-- reserve/resume frame seam owns these bodies, never this join.
+frameRefusal :: LM.Identity -> Plan -> String
+frameRefusal ident plan =
+  "collection frame body joins on the v1.11 reserve/resume seam: "
+    ++ LM.prettyIdentity ident
+    ++ " resumes " ++ show resumes
+    ++ " callees " ++ show callees
+  where
+    resumes = [name | OResumeInfo name <- pCode plan]
+    callees = [LM.prettyIdentity (calleeIdent tb) | OGetCalleeInfo tb <- pCode plan]
+    calleeIdent tb = LM.Identity (tbEntity tb) (tbUnit tb) (tbModule tb)
+      (tbName tb) (tbNs tb) (fmap fromInteger (tbOrd tb)) (tbParent tb)
 
 -- | Table placement for the generic join: every table carries distinct
 -- full identities, and the erased @void#@ value is admitted in neither
