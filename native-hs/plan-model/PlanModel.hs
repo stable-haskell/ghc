@@ -395,12 +395,15 @@ checkCanonicalInt64 text =
 data PJson
   = PStr String
   | PInt Integer
+  | PBool Bool
   | PArr [PJson]
   | PObj [(String, PJson)]
 
 renderJson :: PJson -> String
 renderJson (PStr t) = '"' : escapeJson t ++ "\""
 renderJson (PInt n) = show n
+renderJson (PBool True) = "true"
+renderJson (PBool False) = "false"
 renderJson (PArr vs) = "[" ++ joinWith "," (map renderJson vs) ++ "]"
 renderJson (PObj kvs) = "{" ++ joinWith "," (map renderKV kvs) ++ "}"
   where

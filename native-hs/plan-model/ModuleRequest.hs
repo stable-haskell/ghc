@@ -1,30 +1,36 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Finished-module emission request v1: the Haskell-owned whole-module
+-- | Finished-module emission request v2: the Haskell-owned whole-module
 -- contract consumed by the mechanical Java ClassFile API writer.
 --
--- A request covers ONE module completely (@coverage@ is always @"full"@;
--- anything else refuses). Every supported binding of the module ships as
--- a complete 'Plan' in the exact 'PlanModel' wire shape, so the Java
--- side replays each binding with the existing single-plan consumer and
--- emits only fixed CodeABI constructor/run/info boilerplate plus the
+-- A request covers exactly ONE module completely (@coverage@ is always
+-- @"full"@; anything else refuses at decode). Every supported binding
+-- ships as a complete 'Plan' in the exact 'PlanModel' wire shape, so the
+-- Java side replays each binding with the existing single-plan consumer
+-- and emits only fixed CodeABI constructor/run/info boilerplate plus the
 -- explicit tables below. Java must never infer STG semantics, call the
 -- reader/admission/codegen, or use opaque callbacks to fill gaps: a
 -- missing table entry or an uncovered worker refuses here first.
 --
+-- Identity, import, static, constructor and literal table meanings are
+-- exactly 'LinkMetadata''s (seven-field identities with @ord@/@parent@,
+-- per-kind binding keys, import arity plus representation lists,
+-- constructor tags plus field representations, static definitions with
+-- constructor payload arguments). The wire below mirrors the manifest
+-- key shapes so the Java side reuses its manifest field readers; the
+-- request envelope, per-binding bodies, inventory agreement and
+-- refusal accounting are new.
+--
 -- The normatives are docs/adr/0030-module-request-v1.md (this envelope)
 -- and docs/adr/0026-whole-method-plan-v1.md (each binding body).
--- Canonical JSON has sorted keys at every level by construction; the
--- decoder refuses any extra, missing, or duplicated key.
 module ModuleRequest
   ( moduleSchema
   , moduleProfile
   , moduleCoverage
-  , BindingKind (..)
+  , word32Max
+  , BodyInfo (..)
   , ModuleBinding (..)
-  , StaticEntry (..)
-  , CafEntry (..)
-  , ConstructorLayout (..)
-  , ConstructorEntry (..)
+  , ProgramEntry (..)
+  , RefusedBinding (..)
   , LiteralEntry (..)
   , ModuleRequest (..)
   , encodeModuleRequest
@@ -35,10 +41,13 @@ module ModuleRequest
   ) where
 
 import Control.Monad (unless)
+import Data.Char (isHexDigit)
 import Data.List (nub)
 import Jstg.Json (JVal (..), parseJson)
+import qualified LinkMetadata as LM
 import PlanModel
-  ( PJson (..)
+  ( MethodRef (..)
+  , PJson (..)
   , Plan (..)
   , WorkerIdent (..)
   , asArr
@@ -46,103 +55,118 @@ import PlanModel
   , asObj
   , asStr
   , decodePlan
-  , decodeWorker
   , encodePlanValue
-  , encodeWorker
-  , exactKeys
   , field
   , renderJson
   , validatePlan
   )
 
--- | Required @module_schema@ value.
+-- | Required @module_schema@ value. Version 1 lacked full identities,
+-- inventory agreement, refusal accounting and typed tables; version 2
+-- is the corrected contract.
 moduleSchema :: Integer
-moduleSchema = 1
+moduleSchema = 2
 
 -- | Required wire profile tag.
 moduleProfile :: String
-moduleProfile = "mplan-module-v1"
+moduleProfile = "mplan-module-v2"
 
--- | Required coverage marker. Only whole-module requests exist in v1.
+-- | Required coverage marker. Only whole-module requests exist in v2:
+-- the inventory must agree and both refusal lists must be empty.
 moduleCoverage :: String
 moduleCoverage = "full"
 
--- | Closed binding body classes. Anything outside these refuses at the
--- producer: foreign imports, dynamic calls and unlowered primops never
--- reach the wire.
-data BindingKind
-  = BFunction
-  | BThunk
-  | BConstructor
-  | BCaf
-  | BStatic
-  deriving (Eq, Show)
+-- | Largest manifest-domain number: @ord@, @tag@, @arity@ and @label@
+-- mirror the manifest @JNum@ domain.
+word32Max :: Integer
+word32Max = 2147483647
 
--- | One supported module binding with its owned lowered body.
+-- | Lowered body metadata carried alongside a planned binding. The
+-- descriptor names the info-table entry, formals are the formal
+-- parameter representation spellings, captures are the saved
+-- free-variable identities, and the resume owner is present exactly
+-- for suspending bodies.
+data BodyInfo = BodyInfo
+  { biDescriptor :: String
+  , biFormals :: [String]
+  , biCaptures :: [LM.Identity]
+  , biResume :: Maybe LM.Identity
+  } deriving (Eq, Show)
+
+-- | One module binding. The identity is full (including @ord@/@parent@)
+-- and must agree with the embedded plan's worker on unit, module, name
+-- and namespace; the plan's document and source hashes must equal the
+-- request's. @mbBody@/'mbInfo' are present exactly for planned kinds
+-- (function, caf, static); @mbBytes@ exactly for addresses;
+-- @mbRefusal@ exactly for refused bindings.
 data ModuleBinding = ModuleBinding
-  { mbWorker :: WorkerIdent
-  , mbKind :: BindingKind
-  , mbPlan :: Plan
+  { mbId :: LM.Identity
+  , mbKind :: LM.BindingKind
+  , mbLabel :: Maybe Integer
+  , mbArity :: Maybe Integer
+  , mbArgReps :: Maybe [String]
+  , mbResultReps :: Maybe [String]
+  , mbBytes :: Maybe String
+  , mbRefusal :: Maybe String
+  , mbRefs :: [LM.Identity]
+  , mbBody :: Maybe Plan
+  , mbInfo :: Maybe BodyInfo
   } deriving (Eq, Show)
 
--- | One static (top-level unlifted or pinned) definition with its body.
-data StaticEntry = StaticEntry
-  { seWorker :: WorkerIdent
-  , sePlan :: Plan
+-- | Compiler-recorded whole-program entry, separate from per-module
+-- block entries. Libraries omit it. When present it is the exact
+-- recorded identity (ordinarily @:Main.main@) plus its declaring
+-- module; the worker must resolve to an emitted binding.
+data ProgramEntry = ProgramEntry
+  { peWorker :: LM.Identity
+  , peDeclaringModule :: String
   } deriving (Eq, Show)
 
--- | One constant applicative form with its evaluated body.
-data CafEntry = CafEntry
-  { ceWorker :: WorkerIdent
-  , cePlan :: Plan
+-- | An explicitly refused binding with its reason. Version 2 requires
+-- both refusal lists to be empty under @"full"@ coverage: the fields
+-- exist so a producer can account for gaps on the wire instead of
+-- silently omitting them, but a full request carries none.
+data RefusedBinding = RefusedBinding
+  { rbId :: LM.Identity
+  , rbReason :: String
   } deriving (Eq, Show)
 
--- | Closed constructor layout: field representation spellings, or an
--- unboxed layout spelling. Both spellings come from the pinned JSTG
--- vocabulary; anything else refuses at decode.
-data ConstructorLayout
-  = FieldReps [String]
-  | UnboxedRep String
-  deriving (Eq, Show)
-
--- | One data constructor of the module.
-data ConstructorEntry = ConstructorEntry
-  { coUnit :: String
-  , coModule :: String
-  , coName :: String
-  , coTag :: Integer
-  , coArity :: Integer
-  , coLayout :: ConstructorLayout
-  } deriving (Eq, Show)
-
--- | One literal referenced by binding bodies. @litKind@ is one of
--- @string@, @number@, @char@, @addr@, @float-bits@, @double-bits@ or
--- @label@; the value is the canonical spelling (empty refuses).
+-- | One interned literal. @litLabel@ is the literal's identity ref,
+-- resolved by static-argument labels; @litKind@ is one of @string@,
+-- @number@, @char@, @addr@, @float-bits@, @double-bits@ or @label@.
+-- The value may be empty: an empty string literal is valid.
 data LiteralEntry = LiteralEntry
-  { litKind :: String
+  { litLabel :: String
+  , litKind :: String
   , litValue :: String
   } deriving (Eq, Show)
 
--- | Finished whole-module request. @mrEntry@ must resolve to one of the
--- binding or CAF workers; worker identities are unique across bindings,
--- statics and CAFs.
+-- | Finished whole-module request. @mrBlockEntries@ are the module's
+-- exported roots and must resolve to bindings; @mrInventory@ is the
+-- validated JSTG binding inventory and must be covered by bindings,
+-- statics, constructors (imports are external and never inventoried).
 data ModuleRequest = ModuleRequest
   { mrUnit :: String
   , mrModule :: String
-  , mrEntry :: WorkerIdent
   , mrDocHash :: String
   , mrSrcHash :: String
-  , mrImports :: [String]
-  , mrStatics :: [StaticEntry]
-  , mrCafs :: [CafEntry]
-  , mrConstructors :: [ConstructorEntry]
+  , mrBlockEntries :: [LM.Identity]
+  , mrProgramEntry :: Maybe ProgramEntry
+  , mrImports :: [LM.Import]
+  , mrStatics :: [LM.StaticEntry]
+  , mrStaticDefs :: [LM.StaticDef]
+  , mrConstructors :: [LM.Constructor]
   , mrLiterals :: [LiteralEntry]
   , mrBindings :: [ModuleBinding]
-  , mrLinkRefs :: [String]
+  , mrInventory :: [LM.Identity]
+  , mrRefusedBindings :: [RefusedBinding]
+  , mrRefusedRefs :: [LM.Identity]
   } deriving (Eq, Show)
 
 -- | Canonical JSON text of the whole request. Key order is sorted at
--- every level by construction.
+-- every level by construction. The request must validate first:
+-- missing fields for the binding kind are programmer errors, not
+-- refusals, at this boundary.
 encodeModuleRequest :: ModuleRequest -> String
 encodeModuleRequest = renderJson . encodeModuleRequestValue
 
@@ -152,18 +176,24 @@ encodeModuleRequestValue :: ModuleRequest -> PJson
 encodeModuleRequestValue r =
   PObj
     [ ("bindings", PArr (map encodeBinding (mrBindings r)))
-    , ("cafs", PArr (map encodeCaf (mrCafs r)))
+    , ("block_entries", PArr (map encodeIdentity (mrBlockEntries r)))
     , ("constructors", PArr (map encodeConstructor (mrConstructors r)))
     , ("coverage", PStr moduleCoverage)
     , ("doc_sha256", PStr (mrDocHash r))
-    , ("entry", encodeWorker (mrEntry r))
-    , ("imports", PArr (map PStr (mrImports r)))
-    , ("link_refs", PArr (map PStr (mrLinkRefs r)))
+    , ("imports", PArr (map encodeImport (mrImports r)))
+    , ("inventory", PArr (map encodeIdentity (mrInventory r)))
     , ("literals", PArr (map encodeLiteral (mrLiterals r)))
     , ("module", PStr (mrModule r))
     , ("module_schema", PInt moduleSchema)
     , ("profile", PStr moduleProfile)
+    ]
+    -- Optional entries are omitted when absent, mirroring the manifest
+    -- codec: no nulls on the wire. Key order stays sorted.
+    ++ maybeField "program_entry" (fmap encodeProgramEntry (mrProgramEntry r))
+    ++ [ ("refused_bindings", PArr (map encodeRefused (mrRefusedBindings r)))
+    , ("refused_refs", PArr (map encodeIdentity (mrRefusedRefs r)))
     , ("source_sha256", PStr (mrSrcHash r))
+    , ("static_defs", PArr (map encodeStaticDef (mrStaticDefs r)))
     , ("statics", PArr (map encodeStatic (mrStatics r)))
     , ("unit", PStr (mrUnit r))
     ]
@@ -177,226 +207,620 @@ parseModuleRequest text = parseJson text >>= decodeModuleRequest
 decodeModuleRequest :: JVal -> Either String ModuleRequest
 decodeModuleRequest val = do
   kvs <- asObj "request" val
-  exact <-
-    exactKeys
-      "request"
-      [ "bindings", "cafs", "constructors", "coverage", "doc_sha256"
-      , "entry", "imports", "link_refs", "literals", "module"
-      , "module_schema", "profile", "source_sha256", "statics", "unit"
-      ]
-      kvs
-  schema <- field "module_schema" exact >>= asInt "request.module_schema"
+  checkKeys "request" required optional kvs
+  schema <- field "module_schema" kvs >>= asInt "request.module_schema"
   unlessEq "request.module_schema" schema moduleSchema
-  profile <- field "profile" exact >>= asStr "request.profile"
+  profile <- field "profile" kvs >>= asStr "request.profile"
   unlessEq "request.profile" profile moduleProfile
-  coverage <- field "coverage" exact >>= asStr "request.coverage"
+  coverage <- field "coverage" kvs >>= asStr "request.coverage"
   unlessEq "request.coverage" coverage moduleCoverage
-  unit <- field "unit" exact >>= asStr "request.unit"
-  modul <- field "module" exact >>= asStr "request.module"
-  entry <- field "entry" exact >>= decodeWorker "request.entry"
-  docHash <- field "doc_sha256" exact >>= asStr "request.doc_sha256"
-  srcHash <- field "source_sha256" exact >>= asStr "request.source_sha256"
-  imports <- field "imports" exact >>= asArr "request.imports" >>= mapM (asStr "request.imports[]")
-  statics <- field "statics" exact >>= asArr "request.statics" >>= mapM (decodeStatic "request.statics[]")
-  cafs <- field "cafs" exact >>= asArr "request.cafs" >>= mapM (decodeCaf "request.cafs[]")
-  constructors <-
-    field "constructors" exact >>= asArr "request.constructors"
-      >>= mapM (decodeConstructor "request.constructors[]")
-  literals <-
-    field "literals" exact >>= asArr "request.literals"
-      >>= mapM (decodeLiteral "request.literals[]")
-  bindings <-
-    field "bindings" exact >>= asArr "request.bindings"
-      >>= mapM (decodeBinding "request.bindings[]")
-  linkRefs <- field "link_refs" exact >>= asArr "request.link_refs" >>= mapM (asStr "request.link_refs[]")
-  pure
-    (ModuleRequest unit modul entry docHash srcHash imports statics cafs
-      constructors literals bindings linkRefs)
+  unit <- field "unit" kvs >>= reqNonempty "request.unit"
+  modul <- field "module" kvs >>= reqNonempty "request.module"
+  docHash <- field "doc_sha256" kvs >>= reqNonempty "request.doc_sha256"
+  srcHash <- field "source_sha256" kvs >>= reqNonempty "request.source_sha256"
+  blockEntries <- field "block_entries" kvs >>= asArr "request.block_entries"
+    >>= mapM (decodeIdentity "request.block_entries[]")
+  programEntry <- case lookup "program_entry" kvs of
+    Nothing -> pure Nothing
+    Just entryVal -> Just <$> decodeProgramEntry "request.program_entry" entryVal
+  imports <- field "imports" kvs >>= asArr "request.imports"
+    >>= mapM (decodeImport "request.imports[]")
+  statics <- field "statics" kvs >>= asArr "request.statics"
+    >>= mapM (decodeStaticRow "request.statics[]")
+  staticDefs <- field "static_defs" kvs >>= asArr "request.static_defs"
+    >>= mapM (decodeStaticDef "request.static_defs[]")
+  constructors <- field "constructors" kvs >>= asArr "request.constructors"
+    >>= mapM (decodeConstructor "request.constructors[]")
+  literals <- field "literals" kvs >>= asArr "request.literals"
+    >>= mapM (decodeLiteral "request.literals[]")
+  bindings <- field "bindings" kvs >>= asArr "request.bindings"
+    >>= mapM (decodeBinding "request.bindings[]")
+  inventory <- field "inventory" kvs >>= asArr "request.inventory"
+    >>= mapM (decodeIdentity "request.inventory[]")
+  refusedBindings <- field "refused_bindings" kvs >>= asArr "request.refused_bindings"
+    >>= mapM (decodeRefused "request.refused_bindings[]")
+  refusedRefs <- field "refused_refs" kvs >>= asArr "request.refused_refs"
+    >>= mapM (decodeIdentity "request.refused_refs[]")
+  pure (ModuleRequest unit modul docHash srcHash blockEntries programEntry
+    imports statics staticDefs constructors literals bindings inventory
+    refusedBindings refusedRefs)
+  where
+    required =
+      [ "bindings", "block_entries", "constructors", "coverage"
+      , "doc_sha256", "imports", "inventory", "literals", "module"
+      , "module_schema", "profile", "refused_bindings", "refused_refs"
+      , "source_sha256", "static_defs", "statics", "unit"
+      ]
+    optional = ["program_entry"]
 
--- | Structural validation after decoding: hashes, names, entry
--- resolution, uniqueness, table shapes, and every embedded plan.
-validateModuleRequest :: ModuleRequest -> Either String ()
-validateModuleRequest r = do
-  nonempty "request.unit" (mrUnit r)
-  nonempty "request.module" (mrModule r)
-  nonempty "request.doc_sha256" (mrDocHash r)
-  nonempty "request.source_sha256" (mrSrcHash r)
-  mapM_ (nonempty "request.imports[]") (mrImports r)
-  mapM_ (nonempty "request.link_refs[]") (mrLinkRefs r)
-  let workers =
-        map mbWorker (mrBindings r)
-          ++ map seWorker (mrStatics r)
-          ++ map ceWorker (mrCafs r)
-  unique "request worker identities" (map workerKey workers)
-  unless (mrEntry r `elem` (map mbWorker (mrBindings r) ++ map ceWorker (mrCafs r)))
-    (Left "request.entry does not resolve to a binding or CAF worker")
-  mapM_ validateStatic (mrStatics r)
-  mapM_ validateCaf (mrCafs r)
-  mapM_ validateConstructor (mrConstructors r)
-  mapM_ validateLiteral (mrLiterals r)
-  mapM_ (validatePlan . mbPlan) (mrBindings r)
+-- | Key-shape check with required and optional keys: no duplicates, no
+-- unknowns, all required present.
+checkKeys :: String -> [String] -> [String] -> [(String, JVal)] -> Either String ()
+checkKeys ctx required optional kvs = do
+  let keys = map fst kvs
+  unless (length (nub keys) == length keys) (Left (ctx ++ ": duplicated key"))
+  let allowed = required ++ optional
+  case filter (`notElem` allowed) keys of
+    (bad : _) -> Left (ctx ++ ": unknown key \"" ++ bad ++ "\"")
+    [] -> Right ()
+  case filter (`notElem` keys) required of
+    (missing : _) -> Left (ctx ++ ": missing key \"" ++ missing ++ "\"")
+    [] -> Right ()
 
-workerKey :: WorkerIdent -> (String, String, String, String)
-workerKey w = (wUnit w, wModule w, wName w, wNs w)
-
-nonempty :: String -> String -> Either String ()
-nonempty ctx text
-  | null text = Left ("empty string at " ++ ctx)
-  | otherwise = Right ()
-
-unique :: Eq a => String -> [a] -> Either String ()
-unique ctx values
-  | length (nub values) == length values = Right ()
-  | otherwise = Left ("duplicated entry at " ++ ctx)
+reqNonempty :: String -> JVal -> Either String String
+reqNonempty ctx val = do
+  text <- asStr ctx val
+  unless (not (null text)) (Left ("empty string at " ++ ctx))
+  pure text
 
 unlessEq :: (Eq a, Show a) => String -> a -> a -> Either String ()
 unlessEq ctx got want
   | got == want = Right ()
   | otherwise = Left ("unexpected " ++ ctx ++ ": " ++ show got)
 
-encodeBinding :: ModuleBinding -> PJson
-encodeBinding b =
-  PObj
-    [ ("kind", PStr (renderKind (mbKind b)))
-    , ("plan", encodePlanValue (mbPlan b))
-    ]
+-- | Manifest word-32 number domain for @ord@, @tag@, @arity@, @label@.
+checkWord32 :: String -> Integer -> Either String Integer
+checkWord32 ctx n
+  | 0 <= n && n <= word32Max = Right n
+  | otherwise = Left ("out-of-range manifest number at " ++ ctx ++ ": " ++ show n)
 
-decodeBinding :: String -> JVal -> Either String ModuleBinding
-decodeBinding ctx val = do
+maybeField :: String -> Maybe PJson -> [(String, PJson)]
+maybeField _ Nothing = []
+maybeField key (Just value) = [(key, value)]
+
+-- | Optional boolean for the @null_addr@ static argument shape.
+asBool :: String -> JVal -> Either String Bool
+asBool _ (JBool flag) = Right flag
+asBool ctx _ = Left (ctx ++ ": expected a boolean")
+
+-- --------------------------------------------------------------- tables
+
+-- | Full identity: the seven manifest fields with @ord@/@parent@
+-- optional, mirroring the manifest codec key order and meanings. The
+-- @entity@ vocabulary is the producer's (binding, constructor, static,
+-- and so on); emptiness refuses, but the set is not closed here the
+-- way the link manifest closes it for the linker.
+encodeIdentity :: LM.Identity -> PJson
+encodeIdentity ident =
+  PObj
+    ( [ ("entity", PStr (LM.identEntity ident))
+      , ("module", PStr (LM.identModule ident))
+      , ("name", PStr (LM.identName ident))
+      , ("ns", PStr (LM.identNs ident))
+      ]
+        ++ maybeField "ord" (fmap (PInt . toInteger) (LM.identOrd ident))
+        ++ maybeField "parent" (fmap PStr (LM.identParent ident))
+        ++ [("unit", PStr (LM.identUnit ident))]
+    )
+
+decodeIdentity :: String -> JVal -> Either String LM.Identity
+decodeIdentity ctx val = do
   kvs <- asObj ctx val
-  exact <- exactKeys ctx ["kind", "plan"] kvs
-  kind <- field "kind" exact >>= parseKind (ctx ++ ".kind")
-  plan <- field "plan" exact >>= decodePlan
-  pure (ModuleBinding (pWorker plan) kind plan)
+  checkKeys ctx ["entity", "module", "name", "ns", "unit"] ["ord", "parent"] kvs
+  entity <- field "entity" kvs >>= reqNonempty (ctx ++ ".entity")
+  modul <- field "module" kvs >>= reqNonempty (ctx ++ ".module")
+  name <- field "name" kvs >>= reqNonempty (ctx ++ ".name")
+  ns <- field "ns" kvs >>= reqNonempty (ctx ++ ".ns")
+  unit <- field "unit" kvs >>= reqNonempty (ctx ++ ".unit")
+  ordVal <- case lookup "ord" kvs of
+    Nothing -> pure Nothing
+    Just ordJVal -> Just <$> (field "ord" kvs >>= asInt (ctx ++ ".ord") >>= checkWord32 (ctx ++ ".ord"))
+  parentVal <- case lookup "parent" kvs of
+    Nothing -> pure Nothing
+    Just _ -> Just <$> (field "parent" kvs >>= asStr (ctx ++ ".parent"))
+  pure (LM.Identity entity unit modul name ns (fmap fromInteger ordVal) parentVal)
 
-renderKind :: BindingKind -> String
-renderKind BFunction = "function"
-renderKind BThunk = "thunk"
-renderKind BConstructor = "constructor"
-renderKind BCaf = "caf"
-renderKind BStatic = "static"
-
-parseKind :: String -> JVal -> Either String BindingKind
-parseKind ctx val = do
-  raw <- asStr ctx val
-  case raw of
-    "function" -> Right BFunction
-    "thunk" -> Right BThunk
-    "constructor" -> Right BConstructor
-    "caf" -> Right BCaf
-    "static" -> Right BStatic
-    _ -> Left ("unknown binding kind at " ++ ctx ++ ": " ++ raw)
-
-encodeStatic :: StaticEntry -> PJson
-encodeStatic s =
+encodeProgramEntry :: ProgramEntry -> PJson
+encodeProgramEntry entry =
   PObj
-    [ ("plan", encodePlanValue (sePlan s))
-    , ("worker", encodeWorker (seWorker s))
+    [ ("declaring_module", PStr (peDeclaringModule entry))
+    , ("worker", encodeIdentity (peWorker entry))
     ]
 
-decodeStatic :: String -> JVal -> Either String StaticEntry
-decodeStatic ctx val = do
+decodeProgramEntry :: String -> JVal -> Either String ProgramEntry
+decodeProgramEntry ctx val = do
   kvs <- asObj ctx val
-  exact <- exactKeys ctx ["plan", "worker"] kvs
-  plan <- field "plan" exact >>= decodePlan
-  worker <- field "worker" exact >>= decodeWorker (ctx ++ ".worker")
-  unlessEq (ctx ++ ".worker") worker (pWorker plan)
-  pure (StaticEntry worker plan)
+  checkKeys ctx ["declaring_module", "worker"] [] kvs
+  modul <- field "declaring_module" kvs >>= reqNonempty (ctx ++ ".declaring_module")
+  worker <- field "worker" kvs >>= decodeIdentity (ctx ++ ".worker")
+  pure (ProgramEntry worker modul)
 
-validateStatic :: StaticEntry -> Either String ()
-validateStatic s = validatePlan (sePlan s)
-
-encodeCaf :: CafEntry -> PJson
-encodeCaf c =
+encodeImport :: LM.Import -> PJson
+encodeImport imp =
   PObj
-    [ ("plan", encodePlanValue (cePlan c))
-    , ("worker", encodeWorker (ceWorker c))
-    ]
+    ( [ ("arg_reps", PArr (map PStr (LM.importArgReps imp)))
+      , ("arity", PInt (toInteger (LM.importArity imp)))
+      , ("id", encodeIdentity (LM.importId imp))
+      ]
+        ++ maybeField "result_reps" (fmap (PArr . map PStr) (LM.importResultReps imp))
+    )
 
-decodeCaf :: String -> JVal -> Either String CafEntry
-decodeCaf ctx val = do
+decodeImport :: String -> JVal -> Either String LM.Import
+decodeImport ctx val = do
   kvs <- asObj ctx val
-  exact <- exactKeys ctx ["plan", "worker"] kvs
-  plan <- field "plan" exact >>= decodePlan
-  worker <- field "worker" exact >>= decodeWorker (ctx ++ ".worker")
-  unlessEq (ctx ++ ".worker") worker (pWorker plan)
-  pure (CafEntry worker plan)
+  checkKeys ctx ["arg_reps", "arity", "id"] ["result_reps"] kvs
+  argReps <- field "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
+    >>= mapM (reqNonempty (ctx ++ ".arg_reps[]"))
+  arity <- field "arity" kvs >>= asInt (ctx ++ ".arity") >>= checkWord32 (ctx ++ ".arity")
+  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  resultReps <- case lookup "result_reps" kvs of
+    Nothing -> pure Nothing
+    Just _ -> Just <$> (field "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
+      >>= mapM (reqNonempty (ctx ++ ".result_reps[]")))
+  pure (LM.Import ident (fromInteger arity) argReps resultReps)
 
-validateCaf :: CafEntry -> Either String ()
-validateCaf c = validatePlan (cePlan c)
-
-encodeConstructor :: ConstructorEntry -> PJson
-encodeConstructor c =
+encodeStatic :: LM.StaticEntry -> PJson
+encodeStatic entry =
   PObj
-    [ ("arity", PInt (coArity c))
-    , ("layout", encodeLayout (coLayout c))
-    , ("module", PStr (coModule c))
-    , ("name", PStr (coName c))
-    , ("tag", PInt (coTag c))
-    , ("unit", PStr (coUnit c))
+    [ ("id", encodeIdentity (LM.staticEntryId entry))
+    , ("kind", PStr (LM.staticEntryKind entry))
     ]
 
-decodeConstructor :: String -> JVal -> Either String ConstructorEntry
+decodeStaticRow :: String -> JVal -> Either String LM.StaticEntry
+decodeStaticRow ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx ["id", "kind"] [] kvs
+  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind")
+  pure (LM.StaticEntry ident kind)
+
+encodeConstructor :: LM.Constructor -> PJson
+encodeConstructor ctor =
+  PObj
+    [ ("field_reps", PArr (map PStr (LM.ctorFieldReps ctor)))
+    , ("id", encodeIdentity (LM.ctorId ctor))
+    , ("tag", PInt (toInteger (LM.ctorTag ctor)))
+    ]
+
+decodeConstructor :: String -> JVal -> Either String LM.Constructor
 decodeConstructor ctx val = do
   kvs <- asObj ctx val
-  exact <- exactKeys ctx ["arity", "layout", "module", "name", "tag", "unit"] kvs
-  arity <- field "arity" exact >>= asInt (ctx ++ ".arity")
-  layout <- field "layout" exact >>= decodeLayout (ctx ++ ".layout")
-  modul <- field "module" exact >>= asStr (ctx ++ ".module")
-  name <- field "name" exact >>= asStr (ctx ++ ".name")
-  tag <- field "tag" exact >>= asInt (ctx ++ ".tag")
-  unit <- field "unit" exact >>= asStr (ctx ++ ".unit")
-  pure (ConstructorEntry unit modul name tag arity layout)
+  checkKeys ctx ["field_reps", "id", "tag"] [] kvs
+  fieldReps <- field "field_reps" kvs >>= asArr (ctx ++ ".field_reps")
+    >>= mapM (reqNonempty (ctx ++ ".field_reps[]"))
+  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  tag <- field "tag" kvs >>= asInt (ctx ++ ".tag") >>= checkWord32 (ctx ++ ".tag")
+  pure (LM.Constructor ident (fromInteger tag) fieldReps)
 
-validateConstructor :: ConstructorEntry -> Either String ()
-validateConstructor c = do
-  nonempty "request.constructors[].unit" (coUnit c)
-  nonempty "request.constructors[].module" (coModule c)
-  nonempty "request.constructors[].name" (coName c)
-  unless (coTag c >= 0) (Left "negative constructor tag")
-  unless (coArity c >= 0) (Left "negative constructor arity")
-  case coLayout c of
-    FieldReps reps -> mapM_ (nonempty "request.constructors[].layout.reps[]") reps
-    UnboxedRep spelling -> nonempty "request.constructors[].layout.spelling" spelling
+encodeStaticArg :: LM.StaticArg -> PJson
+encodeStaticArg arg = case arg of
+  LM.ArgWord word -> PObj [("word", PStr word)]
+  LM.ArgNullAddr -> PObj [("null_addr", PBool True)]
+  LM.ArgLabel name -> PObj [("label", PStr name)]
+  LM.ArgStatic ident kind -> PObj [("kind", PStr kind), ("static", encodeIdentity ident)]
 
-encodeLayout :: ConstructorLayout -> PJson
-encodeLayout (FieldReps reps) = PObj [("form", PStr "fields"), ("reps", PArr (map PStr reps))]
-encodeLayout (UnboxedRep spelling) = PObj [("form", PStr "unboxed"), ("spelling", PStr spelling)]
-
-decodeLayout :: String -> JVal -> Either String ConstructorLayout
-decodeLayout ctx val = do
+decodeStaticArg :: String -> JVal -> Either String LM.StaticArg
+decodeStaticArg ctx val = do
   kvs <- asObj ctx val
-  form <- field "form" kvs >>= asStr (ctx ++ ".form")
-  case form of
-    "fields" -> do
-      exact <- exactKeys ctx ["form", "reps"] kvs
-      reps <- field "reps" exact >>= asArr (ctx ++ ".reps") >>= mapM (asStr (ctx ++ ".reps[]"))
-      pure (FieldReps reps)
-    "unboxed" -> do
-      exact <- exactKeys ctx ["form", "spelling"] kvs
-      spelling <- field "spelling" exact >>= asStr (ctx ++ ".spelling")
-      pure (UnboxedRep spelling)
-    _ -> Left ("unknown constructor layout form at " ++ ctx ++ ": " ++ form)
+  checkKeys ctx [] ["word", "null_addr", "label", "static", "kind"] kvs
+  case (lookup "word" kvs, lookup "null_addr" kvs, lookup "label" kvs, lookup "static" kvs, lookup "kind" kvs) of
+    (Just wordVal, Nothing, Nothing, Nothing, Nothing) ->
+      LM.ArgWord <$> asStr (ctx ++ ".word") wordVal
+    (Nothing, Just nullVal, Nothing, Nothing, Nothing) -> do
+      flag <- asBool (ctx ++ ".null_addr") nullVal
+      unless flag (Left (ctx ++ ": \"null_addr\" must be true"))
+      pure LM.ArgNullAddr
+    (Nothing, Nothing, Just labelVal, Nothing, Nothing) -> do
+      name <- reqNonempty (ctx ++ ".label") labelVal
+      pure (LM.ArgLabel name)
+    (Nothing, Nothing, Nothing, Just staticVal, Just kindVal) -> do
+      ident <- decodeIdentity (ctx ++ ".static") staticVal
+      kind <- asStr (ctx ++ ".kind") kindVal
+      unless (kind == "binding" || kind == "constructor" || kind == "addr")
+        (Left (ctx ++ ": unknown static kind \"" ++ kind ++ "\""))
+      pure (LM.ArgStatic ident kind)
+    _ -> Left (ctx ++ ": expected exactly one of \"word\", \"null_addr\", \"label\", or \"static\"+\"kind\"")
+
+encodeStaticDef :: LM.StaticDef -> PJson
+encodeStaticDef def =
+  PObj
+    [ ("args", PArr (map encodeStaticArg (LM.staticDefArgs def)))
+    , ("con", encodeIdentity (LM.staticDefCon def))
+    , ("id", encodeIdentity (LM.staticDefId def))
+    ]
+
+decodeStaticDef :: String -> JVal -> Either String LM.StaticDef
+decodeStaticDef ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx ["args", "con", "id"] [] kvs
+  args <- field "args" kvs >>= asArr (ctx ++ ".args") >>= mapM (decodeStaticArg (ctx ++ ".args[]"))
+  con <- field "con" kvs >>= decodeIdentity (ctx ++ ".con")
+  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  pure (LM.StaticDef ident con args)
 
 encodeLiteral :: LiteralEntry -> PJson
-encodeLiteral l = PObj [("kind", PStr (litKind l)), ("value", PStr (litValue l))]
+encodeLiteral lit = PObj [("kind", PStr (litKind lit)), ("label", PStr (litLabel lit)), ("value", PStr (litValue lit))]
 
 decodeLiteral :: String -> JVal -> Either String LiteralEntry
 decodeLiteral ctx val = do
   kvs <- asObj ctx val
-  exact <- exactKeys ctx ["kind", "value"] kvs
-  kind <- field "kind" exact >>= asStr (ctx ++ ".kind")
-  value <- field "value" exact >>= asStr (ctx ++ ".value")
-  unless (kind `elem` literalKinds) (Left ("unknown literal kind at " ++ ctx ++ ": " ++ kind))
-  nonempty (ctx ++ ".value") value
-  pure (LiteralEntry kind value)
-
-validateLiteral :: LiteralEntry -> Either String ()
-validateLiteral l = do
-  unless (litKind l `elem` literalKinds) (Left ("unknown literal kind: " ++ litKind l))
-  nonempty "request.literals[].value" (litValue l)
+  checkKeys ctx ["kind", "label", "value"] [] kvs
+  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind")
+  unless (kind `elem` literalKinds) (Left (ctx ++ ": unknown literal kind \"" ++ kind ++ "\""))
+  label <- field "label" kvs >>= reqNonempty (ctx ++ ".label")
+  value <- field "value" kvs >>= asStr (ctx ++ ".value")
+  pure (LiteralEntry label kind value)
 
 -- | Closed literal kinds. Anything else is a producer refusal, never a
--- silent generic literal.
+-- silent generic literal. The value may be empty: an empty string
+-- literal is valid.
 literalKinds :: [String]
 literalKinds = ["string", "number", "char", "addr", "float-bits", "double-bits", "label"]
+
+-- ------------------------------------------------------------ bindings
+
+-- | Binding kind parse, mirroring the manifest codec exactly.
+parseKind :: String -> Either String LM.BindingKind
+parseKind ctx raw = case raw of
+  "refused" -> Right LM.KindRefused
+  "function" -> Right LM.KindFunction
+  "caf" -> Right LM.KindCaf
+  "addr" -> Right LM.KindAddr
+  "static" -> Right LM.KindStatic
+  _ -> Left (ctx ++ ": unknown binding kind \"" ++ raw ++ "\"")
+
+encodeBodyInfo :: BodyInfo -> PJson
+encodeBodyInfo info =
+  PObj
+    ( [ ("captures", PArr (map encodeIdentity (biCaptures info)))
+      , ("descriptor", PStr (biDescriptor info))
+      , ("formals", PArr (map PStr (biFormals info)))
+      ]
+        ++ maybeField "resume" (fmap encodeIdentity (biResume info))
+    )
+
+decodeBodyInfo :: String -> JVal -> Either String BodyInfo
+decodeBodyInfo ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx ["captures", "descriptor", "formals"] ["resume"] kvs
+  captures <- field "captures" kvs >>= asArr (ctx ++ ".captures")
+    >>= mapM (decodeIdentity (ctx ++ ".captures[]"))
+  descriptor <- field "descriptor" kvs >>= reqNonempty (ctx ++ ".descriptor")
+  formals <- field "formals" kvs >>= asArr (ctx ++ ".formals")
+    >>= mapM (reqNonempty (ctx ++ ".formals[]"))
+  resume <- case lookup "resume" kvs of
+    Nothing -> pure Nothing
+    Just _ -> Just <$> (field "resume" kvs >>= decodeIdentity (ctx ++ ".resume"))
+  pure (BodyInfo descriptor formals captures resume)
+
+-- | Per-kind key shapes mirror the manifest's 'bindingKeys': planned
+-- kinds carry the body plan plus body metadata, addresses carry raw
+-- bytes, refused bindings carry the reason and nothing else.
+-- | Per-kind objects list every key in sorted order by construction,
+-- mirroring the manifest key order for the shared shapes.
+encodeBinding :: ModuleBinding -> PJson
+encodeBinding binding = PObj $ case mbKind binding of
+  LM.KindFunction ->
+    [ ("arg_reps", PArr (map PStr (expectList "arg_reps" (mbArgReps binding))))
+    , ("arity", PInt (expectNum "arity" (mbArity binding)))
+    , ("body", encodePlanValue (expectPlan binding))
+    , ("id", encodeIdentity (mbId binding))
+    , ("info", encodeBodyInfo (expectInfo binding))
+    , ("kind", PStr "function")
+    , ("label", PInt (expectNum "label" (mbLabel binding)))
+    , ("refs", PArr (map encodeIdentity (mbRefs binding)))
+    ]
+    ++ maybeField "result_reps" (fmap (PArr . map PStr) (mbResultReps binding))
+  LM.KindCaf ->
+    [ ("body", encodePlanValue (expectPlan binding))
+    , ("id", encodeIdentity (mbId binding))
+    , ("info", encodeBodyInfo (expectInfo binding))
+    , ("kind", PStr "caf")
+    , ("label", PInt (expectNum "label" (mbLabel binding)))
+    , ("refs", PArr (map encodeIdentity (mbRefs binding)))
+    ]
+  LM.KindStatic ->
+    [ ("body", encodePlanValue (expectPlan binding))
+    , ("id", encodeIdentity (mbId binding))
+    , ("info", encodeBodyInfo (expectInfo binding))
+    , ("kind", PStr "static")
+    , ("refs", PArr (map encodeIdentity (mbRefs binding)))
+    ]
+  LM.KindAddr ->
+    [ ("bytes", PStr (expectStr "bytes" (mbBytes binding)))
+    , ("id", encodeIdentity (mbId binding))
+    , ("kind", PStr "addr")
+    , ("refs", PArr (map encodeIdentity (mbRefs binding)))
+    ]
+  LM.KindRefused ->
+    [ ("id", encodeIdentity (mbId binding))
+    , ("kind", PStr "refused")
+    , ("refs", PArr (map encodeIdentity (mbRefs binding)))
+    , ("refusal", PStr (expectStr "refusal" (mbRefusal binding)))
+    ]
+
+-- | Partial field accessors below are total on validated requests:
+-- the decoder only builds the matching shape per kind, and
+-- 'validateModuleRequest' re-checks the agreement.
+expectList :: String -> Maybe [String] -> [String]
+expectList _ (Just items) = items
+expectList ctx Nothing = error ("ModuleRequest." ++ ctx ++ ": missing field on validated binding")
+
+expectNum :: String -> Maybe Integer -> Integer
+expectNum _ (Just n) = n
+expectNum ctx Nothing = error ("ModuleRequest." ++ ctx ++ ": missing field on validated binding")
+
+expectStr :: String -> Maybe String -> String
+expectStr _ (Just text) = text
+expectStr ctx Nothing = error ("ModuleRequest." ++ ctx ++ ": missing field on validated binding")
+
+expectPlan :: ModuleBinding -> Plan
+expectPlan binding = case mbBody binding of
+  Just plan -> plan
+  Nothing -> error "ModuleRequest.body: missing plan on validated binding"
+
+expectInfo :: ModuleBinding -> BodyInfo
+expectInfo binding = case mbInfo binding of
+  Just info -> info
+  Nothing -> error "ModuleRequest.info: missing info on validated binding"
+
+decodeBinding :: String -> JVal -> Either String ModuleBinding
+decodeBinding ctx val = do
+  kvs <- asObj ctx val
+  kind <- field "kind" kvs >>= asStr (ctx ++ ".kind") >>= parseKind (ctx ++ ".kind")
+  let (required, optional) = bindingKeys kind
+  checkKeys ctx required optional kvs
+  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  refs <- field "refs" kvs >>= asArr (ctx ++ ".refs")
+    >>= mapM (decodeIdentity (ctx ++ ".refs[]"))
+  label <- optWord ctx kvs "label"
+  arity <- optWord ctx kvs "arity"
+  argReps <- optReps ctx kvs "arg_reps"
+  resultReps <- optReps ctx kvs "result_reps"
+  bytes <- case lookup "bytes" kvs of
+    Nothing -> pure Nothing
+    Just _ -> Just <$> (field "bytes" kvs >>= asStr (ctx ++ ".bytes"))
+  refusal <- case lookup "refusal" kvs of
+    Nothing -> pure Nothing
+    Just _ -> Just <$> (field "refusal" kvs >>= asStr (ctx ++ ".refusal"))
+  body <- case lookup "body" kvs of
+    Nothing -> pure Nothing
+    Just bodyVal -> Just <$> decodePlan bodyVal
+  info <- case lookup "info" kvs of
+    Nothing -> pure Nothing
+    Just infoVal -> Just <$> decodeBodyInfo (ctx ++ ".info") infoVal
+  pure (ModuleBinding ident kind label arity argReps resultReps bytes refusal refs body info)
+
+-- | Required and optional keys per kind, mirroring the manifest codec
+-- plus the body/info envelope for planned kinds.
+bindingKeys :: LM.BindingKind -> ([String], [String])
+bindingKeys kind = case kind of
+  LM.KindFunction -> (["id", "kind", "refs", "label", "arity", "arg_reps", "body", "info"], ["result_reps"])
+  LM.KindCaf -> (["id", "kind", "refs", "label", "body", "info"], [])
+  LM.KindStatic -> (["id", "kind", "refs", "body", "info"], [])
+  LM.KindAddr -> (["id", "kind", "refs", "bytes"], [])
+  LM.KindRefused -> (["id", "kind", "refs", "refusal"], [])
+
+optWord :: String -> [(String, JVal)] -> String -> Either String (Maybe Integer)
+optWord ctx kvs key = case lookup key kvs of
+  Nothing -> pure Nothing
+  Just _ -> Just <$> (field key kvs >>= asInt (ctx ++ "." ++ key) >>= checkWord32 (ctx ++ "." ++ key))
+
+optReps :: String -> [(String, JVal)] -> String -> Either String (Maybe [String])
+optReps ctx kvs key = case lookup key kvs of
+  Nothing -> pure Nothing
+  Just _ -> Just <$> (field key kvs >>= asArr (ctx ++ "." ++ key)
+    >>= mapM (reqNonempty (ctx ++ "." ++ key ++ "[]")))
+
+encodeRefused :: RefusedBinding -> PJson
+encodeRefused refused =
+  PObj
+    [ ("id", encodeIdentity (rbId refused))
+    , ("reason", PStr (rbReason refused))
+    ]
+
+decodeRefused :: String -> JVal -> Either String RefusedBinding
+decodeRefused ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx ["id", "reason"] [] kvs
+  ident <- field "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  reason <- field "reason" kvs >>= reqNonempty (ctx ++ ".reason")
+  pure (RefusedBinding ident reason)
+
+-- ------------------------------------------------------------ validation
+
+-- | Structural validation after decoding: hashes, entry resolution,
+-- inventory coverage with empty refusals under @"full"@ coverage,
+-- identity uniqueness, kind/body agreement, hash binding of embedded
+-- plans, and every cross-table reference.
+validateModuleRequest :: ModuleRequest -> Either String ()
+validateModuleRequest r = do
+  unless (not (null (mrUnit r))) (Left "request.unit is empty")
+  unless (not (null (mrModule r))) (Left "request.module is empty")
+  unless (not (null (mrDocHash r))) (Left "request.doc_sha256 is empty")
+  unless (not (null (mrSrcHash r))) (Left "request.source_sha256 is empty")
+  unless (not (null (mrBlockEntries r))) (Left "request.block_entries is empty")
+  unless (null (mrRefusedBindings r) && null (mrRefusedRefs r))
+    (Left "request coverage \"full\" requires empty refused bindings and references")
+  let bindingIds = map mbId (mrBindings r)
+      staticIds = map LM.staticEntryId (mrStatics r)
+      ctorIds = map LM.ctorId (mrConstructors r)
+      importIds = map LM.importId (mrImports r)
+      providedIds = bindingIds ++ staticIds ++ ctorIds
+      literalLabels = map litLabel (mrLiterals r)
+  uniqueKeys "request bindings/statics/constructors"
+    (map LM.identityKey providedIds)
+  uniqueKeys "request imports" (map LM.identityKey importIds)
+  uniqueKeys "request literals" literalLabels
+  uniqueKeys "request static definitions" (map (LM.identityKey . LM.staticDefId) (mrStaticDefs r))
+  mapM_ (validateImport r) (mrImports r)
+  mapM_ (validateStaticDef (mrBindings r) staticIds ctorIds literalLabels) (mrStaticDefs r)
+  mapM_ (validateBinding r providedIds importIds) (mrBindings r)
+  uniqueKeys "request methods" (map (mName . pMethod . expectPlan) (mrBindings r))
+  uniqueKeys "request labels"
+    [show label | binding <- mrBindings r, Just label <- [mbLabel binding]]
+  mapM_ (requireMember "request.block_entries" bindingIds) (mrBlockEntries r)
+  case mrProgramEntry r of
+    Nothing -> pure ()
+    Just entry -> do
+      unless (not (null (peDeclaringModule entry)))
+        (Left "request.program_entry.declaring_module is empty")
+      requireMember "request.program_entry.worker" bindingIds (peWorker entry)
+  mapM_ (requireMember "request.inventory" providedIds) (mrInventory r)
+
+uniqueKeys :: String -> [String] -> Either String ()
+uniqueKeys ctx keys =
+  unless (length (nub keys) == length keys) (Left ("duplicated entry at " ++ ctx))
+
+requireMember :: String -> [LM.Identity] -> LM.Identity -> Either String ()
+requireMember ctx pool ident =
+  unless (ident `elem` pool)
+    (Left ("unresolved reference at " ++ ctx ++ ": " ++ LM.prettyIdentity ident))
+
+-- | Imports are external: an import must not reference the request
+-- module itself. Representation lists are already pinned non-empty
+-- at decode.
+validateImport :: ModuleRequest -> LM.Import -> Either String ()
+validateImport r imp =
+  unless (LM.identUnit (LM.importId imp) /= mrUnit r
+    || LM.identModule (LM.importId imp) /= mrModule r)
+    (Left "request.imports[] references the request module itself")
+
+-- | Static definitions resolve: the constructor must be declared, the
+-- defined identity must be a declared static row, labels must resolve
+-- to interned literals, and static references must resolve to a pool
+-- matching their kind (bindings, constructors, or address bindings).
+validateStaticDef :: [ModuleBinding] -> [LM.Identity] -> [LM.Identity] -> [String] -> LM.StaticDef -> Either String ()
+validateStaticDef bindings staticIds ctorIds literalLabels def = do
+  requireMember "request.static_defs[].con" ctorIds (LM.staticDefCon def)
+  requireMember "request.static_defs[].id" staticIds (LM.staticDefId def)
+  mapM_ (validateStaticArg bindings ctorIds literalLabels) (LM.staticDefArgs def)
+
+validateStaticArg :: [ModuleBinding] -> [LM.Identity] -> [String] -> LM.StaticArg -> Either String ()
+validateStaticArg bindings ctorIds literalLabels arg = case arg of
+  LM.ArgWord _ -> pure ()
+  LM.ArgNullAddr -> pure ()
+  LM.ArgLabel name ->
+    unless (name `elem` literalLabels)
+      (Left ("unresolved literal label: " ++ name))
+  LM.ArgStatic ident kind -> case kind of
+    "binding" -> requireMember "request.static_defs[].args[].static" bindingIds ident
+    "constructor" -> requireMember "request.static_defs[].args[].static" ctorIds ident
+    "addr" -> requireMember "request.static_defs[].args[].static" addrIds ident
+    _ -> Left ("unknown static kind: " ++ kind)
+  where
+    bindingIds = map mbId bindings
+    addrIds = [mbId binding | binding <- bindings, mbKind binding == LM.KindAddr]
+
+-- | Binding agreement: kind and field presence match, the full identity
+-- agrees with the embedded plan worker, the plan hashes bind to the
+-- request, per-binding references resolve to provided bindings,
+-- statics, constructors or imports, and body metadata is present
+-- exactly for planned kinds.
+validateBinding :: ModuleRequest -> [LM.Identity] -> [LM.Identity] -> ModuleBinding -> Either String ()
+validateBinding r providedIds importIds binding = do
+  let ident = mbId binding
+      ctx = "request.bindings[] (" ++ LM.prettyIdentity ident ++ ")"
+  case mbKind binding of
+    LM.KindFunction -> do
+      requirePresent ctx "label" (mbLabel binding)
+      requirePresent ctx "arity" (mbArity binding)
+      requirePresent ctx "arg_reps" (mbArgReps binding)
+      forbidPresent ctx "bytes" (mbBytes binding)
+      forbidPresent ctx "refusal" (mbRefusal binding)
+      requirePlanned ctx binding
+    LM.KindCaf -> do
+      requirePresent ctx "label" (mbLabel binding)
+      forbidPresent ctx "arity" (mbArity binding)
+      forbidPresent ctx "arg_reps" (mbArgReps binding)
+      forbidPresent ctx "result_reps" (mbResultReps binding)
+      forbidPresent ctx "bytes" (mbBytes binding)
+      forbidPresent ctx "refusal" (mbRefusal binding)
+      requirePlanned ctx binding
+    LM.KindStatic -> do
+      forbidPresent ctx "label" (mbLabel binding)
+      forbidPresent ctx "arity" (mbArity binding)
+      forbidPresent ctx "arg_reps" (mbArgReps binding)
+      forbidPresent ctx "result_reps" (mbResultReps binding)
+      forbidPresent ctx "bytes" (mbBytes binding)
+      forbidPresent ctx "refusal" (mbRefusal binding)
+      requirePlanned ctx binding
+    LM.KindAddr -> do
+      forbidPresent ctx "label" (mbLabel binding)
+      forbidPresent ctx "arity" (mbArity binding)
+      forbidPresent ctx "arg_reps" (mbArgReps binding)
+      forbidPresent ctx "result_reps" (mbResultReps binding)
+      forbidPresent ctx "body" (mbBody binding)
+      forbidPresent ctx "info" (mbInfo binding)
+      forbidPresent ctx "refusal" (mbRefusal binding)
+      case mbBytes binding of
+        Nothing -> Left (ctx ++ ": address binding needs \"bytes\"")
+        Just bytes -> unless (all isHexDigit bytes && even (length bytes))
+          (Left (ctx ++ ": \"bytes\" must be even-length hexadecimal"))
+    LM.KindRefused -> do
+      forbidPresent ctx "label" (mbLabel binding)
+      forbidPresent ctx "arity" (mbArity binding)
+      forbidPresent ctx "arg_reps" (mbArgReps binding)
+      forbidPresent ctx "result_reps" (mbResultReps binding)
+      forbidPresent ctx "bytes" (mbBytes binding)
+      forbidPresent ctx "body" (mbBody binding)
+      forbidPresent ctx "info" (mbInfo binding)
+      case mbRefusal binding of
+        Nothing -> Left (ctx ++ ": refused binding needs a reason")
+        Just reason -> unless (not (null reason)) (Left (ctx ++ ": empty refusal reason"))
+  -- The full identity binds to the embedded plan: unit, module, name
+  -- and namespace must agree, and the plan hashes to the request.
+  case mbBody binding of
+    Nothing -> pure ()
+    Just plan -> do
+      let worker = pWorker plan
+      unless (wUnit worker == LM.identUnit ident
+        && wModule worker == LM.identModule ident
+        && wName worker == LM.identName ident
+        && wNs worker == LM.identNs ident)
+        (Left (ctx ++ ": identity disagrees with the embedded plan worker"))
+      unless (pDocHash plan == mrDocHash r && pSrcHash plan == mrSrcHash r)
+        (Left (ctx ++ ": embedded plan hashes differ from the request"))
+      validatePlan plan
+  -- Body metadata agreement for planned kinds.
+  case mbInfo binding of
+    Nothing -> pure ()
+    Just info -> do
+      unless (not (null (biDescriptor info))) (Left (ctx ++ ": empty info descriptor"))
+      mapM_ (requireMember (ctx ++ ".captures") (providedIds ++ importIds)) (biCaptures info)
+      case biResume info of
+        Nothing -> pure ()
+        Just resume -> requireMember (ctx ++ ".resume")
+          ([mbId planned | planned <- mrBindings r] ++ importIds) resume
+  mapM_ (requireMember (ctx ++ ".refs") (providedIds ++ importIds)) (mbRefs binding)
+
+requirePresent :: String -> String -> Maybe a -> Either String ()
+requirePresent ctx key value = case value of
+  Just _ -> Right ()
+  Nothing -> Left (ctx ++ ": planned binding needs \"" ++ key ++ "\"")
+
+forbidPresent :: String -> String -> Maybe a -> Either String ()
+forbidPresent ctx key value = case value of
+  Nothing -> Right ()
+  Just _ -> Left (ctx ++ ": binding must not carry \"" ++ key ++ "\"")
+
+requirePlanned :: String -> ModuleBinding -> Either String ()
+requirePlanned ctx binding = do
+  forbidPresent ctx "bytes" (mbBytes binding)
+  forbidPresent ctx "refusal" (mbRefusal binding)
+  case mbBody binding of
+    Nothing -> Left (ctx ++ ": planned binding needs a body plan")
+    Just _ -> Right ()
+  case mbInfo binding of
+    Nothing -> Left (ctx ++ ": planned binding needs body metadata")
+    Just _ -> Right ()

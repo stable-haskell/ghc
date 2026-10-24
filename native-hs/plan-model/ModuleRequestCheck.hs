@@ -6,6 +6,7 @@ module Main (main) where
 
 import Control.Monad (unless)
 import Data.List (isPrefixOf)
+import qualified LinkMetadata as LM
 import ModuleRequest
 import PlanModel
   ( Admission (..)
@@ -19,9 +20,10 @@ import PlanModel
 
 main :: IO ()
 main = do
-  goldenEmptyBytes
+  goldenAddrBytes
   envelopeRoundTrip
   positiveValidation
+  emptyLiteralValid
   refusalRows
   putStrLn "ModuleRequestCheck: focused checks passed"
 
@@ -32,8 +34,8 @@ isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
 
-testWorker :: WorkerIdent
-testWorker = WorkerIdent "test-unit" "hs/mymod/Main" "main" "v"
+testIdent :: LM.Identity
+testIdent = LM.Identity "binding" "test-unit" "hs/mymod/Main" "main" "v" (Just 0) Nothing
 
 testHashes :: (String, String)
 testHashes = (replicate 64 'a', replicate 64 'b')
@@ -46,41 +48,88 @@ miniPlan =
     exactReserved [] [OLabel "b0" [0, 1], OLdcInt 0, OIReturn]
     (Admission testWorker docHash srcHash planGate)
   where
+    testWorker = WorkerIdent "test-unit" "hs/mymod/Main" "main" "v"
     (docHash, srcHash) = testHashes
 
-miniBinding :: ModuleBinding
-miniBinding = ModuleBinding testWorker BFunction miniPlan
+miniInfo :: BodyInfo
+miniInfo = BodyInfo "b0.info" [] [] Nothing
+
+miniFuncBinding :: ModuleBinding
+miniFuncBinding =
+  ModuleBinding testIdent LM.KindFunction (Just 1) (Just 0) (Just [])
+    (Just ["I"]) Nothing Nothing [] (Just miniPlan) (Just miniInfo)
+
+otherWorker :: WorkerIdent
+otherWorker = WorkerIdent "test-unit" "hs/mymod/Main" "other" "v"
+
+otherIdent :: LM.Identity
+otherIdent = LM.Identity "binding" "test-unit" "hs/mymod/Main" "other" "v" (Just 1) Nothing
+
+-- | Same method name, different worker: isolates the method
+-- uniqueness rule from the identity agreement rule.
+otherBinding :: ModuleBinding
+otherBinding =
+  ModuleBinding otherIdent LM.KindFunction (Just 2) (Just 0) (Just [])
+    (Just ["I"]) Nothing Nothing [] (Just otherPlan) (Just miniInfo)
+  where
+    otherPlan = miniPlan
+      { pWorker = otherWorker
+      , pAdmission = (pAdmission miniPlan) {aWorker = otherWorker}
+      }
 
 miniRequest :: ModuleRequest
-miniRequest =
-  ModuleRequest "test-unit" "hs/mymod/Main" testWorker docHash srcHash
-    ["hs/base/Prelude"] [] [] [] [] [miniBinding] []
+miniRequest = ModuleRequest
+  { mrUnit = "test-unit"
+  , mrModule = "hs/mymod/Main"
+  , mrDocHash = docHash
+  , mrSrcHash = srcHash
+  , mrBlockEntries = [testIdent]
+  , mrProgramEntry = Just (ProgramEntry testIdent "hs/mymod/Main")
+  , mrImports = []
+  , mrStatics = []
+  , mrStaticDefs = []
+  , mrConstructors = []
+  , mrLiterals = []
+  , mrBindings = [miniFuncBinding]
+  , mrInventory = [testIdent]
+  , mrRefusedBindings = []
+  , mrRefusedRefs = []
+  }
   where
     (docHash, srcHash) = testHashes
 
--- | The empty request has exactly these canonical bytes: every key in
--- sorted order, no whitespace. Entry resolution is a validation
--- refusal, not a decode failure.
-goldenEmptyBytes :: IO ()
-goldenEmptyBytes = do
+-- | The address-only request has exactly these canonical bytes: every
+-- key sorted, no whitespace, optional program entry omitted. Entry
+-- resolution holds, so validation passes with no plans at all.
+goldenAddrBytes :: IO ()
+goldenAddrBytes = do
   let (docHash, srcHash) = testHashes
-      req = ModuleRequest "test-unit" "hs/mymod/Main" testWorker docHash srcHash
-        [] [] [] [] [] [] []
+      identJson = "{\"entity\":\"binding\",\"module\":\"hs/mymod/Main\",\"name\":\"main\",\"ns\":\"v\",\"ord\":0,\"unit\":\"test-unit\"}"
+      addrBinding =
+        "{\"bytes\":\"00\",\"id\":" ++ identJson ++ ",\"kind\":\"addr\",\"refs\":[]}"
+      req = ModuleRequest "test-unit" "hs/mymod/Main" docHash srcHash
+        [testIdent] Nothing [] [] [] [] []
+        [ ModuleBinding testIdent LM.KindAddr Nothing Nothing Nothing
+            Nothing (Just "00") Nothing [] Nothing Nothing
+        ]
+        [testIdent] [] []
       want =
-        "{\"bindings\":[],\"cafs\":[],\"constructors\":[],\"coverage\":\"full\""
+        "{\"bindings\":[" ++ addrBinding ++ "]"
+          ++ ",\"block_entries\":[" ++ identJson ++ "]"
+          ++ ",\"constructors\":[],\"coverage\":\"full\""
           ++ ",\"doc_sha256\":\"" ++ docHash ++ "\""
-          ++ ",\"entry\":{\"module\":\"hs/mymod/Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"test-unit\"}"
-          ++ ",\"imports\":[],\"link_refs\":[],\"literals\":[],\"module\":\"hs/mymod/Main\""
-          ++ ",\"module_schema\":1,\"profile\":\"mplan-module-v1\""
+          ++ ",\"imports\":[],\"inventory\":[" ++ identJson ++ "]"
+          ++ ",\"literals\":[],\"module\":\"hs/mymod/Main\""
+          ++ ",\"module_schema\":2,\"profile\":\"mplan-module-v2\""
+          ++ ",\"refused_bindings\":[],\"refused_refs\":[]"
           ++ ",\"source_sha256\":\"" ++ srcHash ++ "\""
-          ++ ",\"statics\":[],\"unit\":\"test-unit\"}"
-  assert "empty request golden bytes" (encodeModuleRequest req == want)
+          ++ ",\"static_defs\":[],\"statics\":[],\"unit\":\"test-unit\"}"
+  assert "addr request golden bytes" (encodeModuleRequest req == want)
   case parseModuleRequest want of
     Left why -> ioError (userError ("golden request refused: " ++ why))
     Right back -> do
       assert "golden request round-trips" (back == req)
-      assert "golden request fails entry validation"
-        (validateModuleRequest back == Left "request.entry does not resolve to a binding or CAF worker")
+      assert "golden addr request validates" (validateModuleRequest back == Right ())
 
 envelopeRoundTrip :: IO ()
 envelopeRoundTrip = do
@@ -92,44 +141,78 @@ envelopeRoundTrip = do
       assert "mini request re-encodes byte-identically" (encodeModuleRequest back == text)
 
 positiveValidation :: IO ()
-positiveValidation = do
-  assert "mini request validates"
-    (validateModuleRequest miniRequest == Right ())
+positiveValidation =
+  assert "mini request validates" (validateModuleRequest miniRequest == Right ())
+
+-- | An empty string literal is valid and validates.
+emptyLiteralValid :: IO ()
+emptyLiteralValid =
+  assert "empty string literal validates"
+    (validateModuleRequest (miniRequest {mrLiterals = [LiteralEntry "l0" "string" ""]})
+      == Right ())
 
 refusalRows :: IO ()
 refusalRows = do
   let text = encodeModuleRequest miniRequest
-  assert "bad schema refuses" (isLeft (parseModuleRequest (swap "\"module_schema\":1" "\"module_schema\":2" text)))
-  assert "bad profile refuses" (isLeft (parseModuleRequest (swap "mplan-module-v1" "mplan-module-v2" text)))
+  assert "bad schema refuses" (isLeft (parseModuleRequest (swap "\"module_schema\":2" "\"module_schema\":3" text)))
+  assert "bad profile refuses" (isLeft (parseModuleRequest (swap "mplan-module-v2" "mplan-module-v3" text)))
   assert "bad coverage refuses" (isLeft (parseModuleRequest (swap "\"coverage\":\"full\"" "\"coverage\":\"partial\"" text)))
   assert "extra key refuses" (isLeft (parseModuleRequest (swap "\"profile\":" "\"zzz\":1,\"profile\":" text)))
   assert "missing key refuses" (isLeft (parseModuleRequest (swap ",\"coverage\":\"full\"" "" text)))
   assert "duplicated key refuses"
-    (isLeft (parseModuleRequest ("{\"coverage\":\"full\",\"coverage\":\"full\",\"bindings\":[],\"cafs\":[],\"constructors\":[],\"doc_sha256\":\"" ++ replicate 64 'a' ++ "\",\"entry\":{\"module\":\"m\",\"name\":\"n\",\"ns\":\"v\",\"unit\":\"u\"},\"imports\":[],\"link_refs\":[],\"literals\":[],\"module\":\"m\",\"module_schema\":1,\"profile\":\"mplan-module-v1\",\"source_sha256\":\"" ++ replicate 64 'b' ++ "\",\"statics\":[],\"unit\":\"u\"}")))
-  assert "unknown kind refuses" (isLeft (parseModuleRequest (swap "\"function\"" "\"worker\"" text)))
+    (isLeft (parseModuleRequest ("{\"coverage\":\"full\",\"coverage\":\"full\",\"bindings\":[],\"block_entries\":[],\"constructors\":[],\"doc_sha256\":\"" ++ replicate 64 'a' ++ "\",\"imports\":[],\"inventory\":[],\"literals\":[],\"module\":\"m\",\"module_schema\":2,\"profile\":\"mplan-module-v2\",\"refused_bindings\":[],\"refused_refs\":[],\"source_sha256\":\"" ++ replicate 64 'b' ++ "\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\"}")))
+  assert "unknown kind refuses" (isLeft (parseModuleRequest (swap "\"kind\":\"function\"" "\"kind\":\"worker\"" text)))
   assert "unknown literal kind refuses"
-    (isLeft (parseModuleRequest (swap "\"literals\":[]" "\"literals\":[{\"kind\":\"nope\",\"value\":\"x\"}]" text)))
-  assert "empty literal value refuses"
-    (isLeft (parseModuleRequest (swap "\"literals\":[]" "\"literals\":[{\"kind\":\"string\",\"value\":\"\"}]" text)))
+    (isLeft (parseModuleRequest (swap "\"literals\":[]" "\"literals\":[{\"kind\":\"nope\",\"label\":\"l\",\"value\":\"x\"}]" text)))
+  assert "empty literal label refuses"
+    (isLeft (parseModuleRequest (swap "\"literals\":[]" "\"literals\":[{\"kind\":\"string\",\"label\":\"\",\"value\":\"\"}]" text)))
   assert "negative tag refuses"
-    (isLeft
-      (parseModuleRequest
-        (swap "\"constructors\":[]" "\"constructors\":[{\"arity\":0,\"layout\":{\"form\":\"fields\",\"reps\":[]},\"module\":\"m\",\"name\":\"C\",\"tag\":-1,\"unit\":\"u\"}]" text)
-        >>= \req -> validateModuleRequest req >> pure req))
-  assert "unknown layout form refuses"
-    (isLeft (parseModuleRequest (swap "\"constructors\":[]" "\"constructors\":[{\"arity\":0,\"layout\":{\"form\":\"weird\"},\"module\":\"m\",\"name\":\"C\",\"tag\":0,\"unit\":\"u\"}]" text)))
+    (isLeft (parseModuleRequest (swap "\"constructors\":[]" "\"constructors\":[{\"field_reps\":[],\"id\":{\"entity\":\"constructor\",\"module\":\"m\",\"name\":\"C\",\"ns\":\"v\",\"unit\":\"u\"},\"tag\":-1}]" text)))
+  assert "unknown binding key refuses"
+    (isLeft (parseModuleRequest (swap "\"info\":" "\"infoX\":" text)))
   assert "duplicate workers refuse"
-    (isLeft (validateModuleRequest (miniRequest {mrBindings = [miniBinding, miniBinding]})))
+    (isLeft (validateModuleRequest (miniRequest {mrBindings = [miniFuncBinding, miniFuncBinding]})))
+  assert "duplicate methods refuse"
+    (isLeft (validateModuleRequest (miniRequest
+      {mrBindings = [miniFuncBinding, otherBinding]}))))
+  assert "identity disagreement refuses"
+    (isLeft (validateModuleRequest (miniRequest
+      {mrBindings = [miniFuncBinding {mbId = otherIdent}]}))))
+  assert "hash mismatch refuses"
+    (isLeft (validateModuleRequest (miniRequest {mrDocHash = replicate 64 'c'}))))
+  assert "unresolved ref refuses"
+    (isLeft (validateModuleRequest (miniRequest
+      {mrBindings = [miniFuncBinding {mbRefs = [otherIdent]}]}))))
+  assert "unresolved inventory refuses"
+    (isLeft (validateModuleRequest (miniRequest {mrInventory = [otherIdent]}))))
   assert "entry outside bindings refuses"
-    (validateModuleRequest (miniRequest {mrEntry = WorkerIdent "test-unit" "hs/mymod/Main" "other" "v"})
-      == Left "request.entry does not resolve to a binding or CAF worker")
-  assert "bad embedded gate propagates"
-    (validateModuleRequest (miniRequest {mrBindings = [miniBinding {mbPlan = miniPlan {pAdmission = (pAdmission miniPlan) {aGate = "nope"}}}]})
-      == Left "admission.gate is not native-plan-v1, native-plan-v1.1, native-plan-v1.2, native-plan-v1.3, native-plan-v1.4, native-plan-v1.5, or native-plan-v1.6")
+    (isLeft (validateModuleRequest (miniRequest
+      {mrBlockEntries = [otherIdent]}))))
+  assert "program entry outside bindings refuses"
+    (isLeft (validateModuleRequest (miniRequest
+      {mrProgramEntry = Just (ProgramEntry otherIdent "hs/mymod/Main")})))))
+  assert "refused list under full coverage refuses"
+    (isLeft (validateModuleRequest (miniRequest
+      {mrRefusedBindings = [RefusedBinding otherIdent "lowering gap"]})))))
+  assert "unplanned function body refuses"
+    (isLeft (validateModuleRequest (miniRequest
+      {mrBindings = [miniFuncBinding {mbBody = Nothing}]}))))
+  assert "addr with body refuses"
+    (isLeft (validateModuleRequest addrRequest)))
+  where
+    addrRequest = miniRequest
+      { mrBindings =
+          [ ModuleBinding testIdent LM.KindAddr Nothing Nothing Nothing
+              Nothing (Just "00") Nothing [] (Just miniPlan) Nothing
+          ]
+      , mrBlockEntries = [testIdent]
+      , mrInventory = [testIdent]
+      }
+
 -- | Single textual substitution; the test inputs are fixed strings, so
 -- a missing needle is a test bug, not a refusal case.
 swap :: String -> String -> String -> String
 swap _ _ [] = []
 swap needle replacement hay@(c : cs)
   | needle `isPrefixOf` hay = replacement ++ drop (length needle) hay
-  | otherwise = c : swap needle replacement cs
+  | otherwise = c : swap needle replacement hay
