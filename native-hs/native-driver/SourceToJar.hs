@@ -2420,9 +2420,10 @@ data EnvelopePaths = EnvelopePaths
 -- file) or declines it as an unsupported shape (exit 1). A decline
 -- is NOT an error: the caller falls back to the legacy full-program
 -- Java lowering for unclaimed modules. Exit 0 without the envelope
--- file, any other nonzero exit, timeouts, kills, caps, incomplete
--- streams, or an unresolvable tool are hard compile errors — a
--- claimed module must never silently fall back to Java lowering.
+-- file, exit 2 (usage), exit 3 and above (read/hash/parse/write
+-- failures), timeouts, kills, caps, incomplete streams, or an
+-- unresolvable tool are hard compile errors — a claimed module must
+-- never silently fall back to Java lowering.
 attemptNativeEnvelope :: DiscoveredResources -> JarRequest -> FilePath -> FilePath
   -> Double -> Double -> CaptureCaps -> IO (Either JarFailure (Maybe EnvelopePaths))
 attemptNativeEnvelope resources req stage jstgFile timeout cpu caps = do
@@ -2444,18 +2445,16 @@ attemptNativeEnvelope resources req stage jstgFile timeout cpu caps = do
                 Right sha -> do
                   let env = stage </> "envelope.json"
                       args = ["--doc", jstgFile, "--source", jrSource req, "--out", env, "--sha256sum", sha]
-                  outcome <- runCapturedIn stage
+                  captured <- runCapturedIn stage
                     (SupervisedRequest sexec texe args timeout cpu timeout) caps
-                  case outcome of
-                    Left why -> pure (Left (JarCompile ("native envelope stage failed: " ++ why)))
-                    Right captured -> case (coProc captured, coStdout captured, coStderr captured) of
-                      (Right out, Right err)
-                        | doCapped out || doCapped err ->
-                            pure (Left (JarCompile "native envelope output passed the cap; refusing on lost diagnostics"))
-                        | not (doEOF out) || not (doEOF err) ->
-                            pure (Left (JarCompile "native envelope streams incomplete; refusing on lost diagnostics"))
-                        | otherwise -> decide env texe args captured (doKept err)
-                      _ -> pure (Left (JarCompile "native envelope streams undrained; refusing"))
+                  case (coStdout captured, coStderr captured) of
+                    (Right out, Right err)
+                      | doCapped out || doCapped err ->
+                          pure (Left (JarCompile "native envelope output passed the cap; refusing on lost diagnostics"))
+                      | not (doEOF out) || not (doEOF err) ->
+                          pure (Left (JarCompile "native envelope streams incomplete; refusing on lost diagnostics"))
+                      | otherwise -> decide env texe args captured (doKept err)
+                    _ -> pure (Left (JarCompile "native envelope streams undrained; refusing"))
   where
     -- The receipt argv is exactly the executed argv by construction:
     -- the caller passes the envelope path, resolved tool and args
