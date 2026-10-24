@@ -26,6 +26,7 @@ module InstalledResources
   , EnvelopeProducerSeeds (..), parseEnvelopeProducerSeeds
   , discoverInstalledResources
   , discoverInstalledResourcesAt, verifyResourceDigests, refusalExitCode
+  , bootValidationObligation, noteBootValidation
   ) where
 
 import Control.Exception (Exception, IOException, evaluate, throwIO, try)
@@ -457,6 +458,21 @@ parseEnvelopeProducerSeeds record raw = do
       unlessE (not (null roots) && length roots <= 64) MalformedResource record "envelope producer record lists an out-of-bounds seed root count (want 1..64)"
       pure (EnvelopeProducerSeeds shaHex roots)
 
+-- | Boot receipt obligation text: discovery emits it (no receipt exists at
+-- discovery time); the automatic native gate path discharges it after a
+-- fresh validated pass via 'noteBootValidation'. Single source so the
+-- emitted and discharged obligations cannot drift.
+bootValidationObligation :: String
+bootValidationObligation = "Boot-library JSTG semantic validation/reuse receipt is not established"
+
+-- | Discharge the boot receipt obligation after the automatic native gate
+-- establishes its fresh validated receipt. Exact-text removal only: any
+-- other obligation is untouched, and an already-discharged value returns
+-- unchanged (never an error, never a duplicate).
+noteBootValidation :: DiscoveredResources -> DiscoveredResources
+noteBootValidation resources =
+  resources { pendingChecks = filter (/= bootValidationObligation) (pendingChecks resources) }
+
 -- | Environment lookup and executable discovery; no PATH tool lookup or
 -- execution. An explicit/home override never falls back to a different tree.
 discoverInstalledResources :: Maybe FilePath -> IO (Either ResourceRefusal DiscoveredResources)
@@ -606,7 +622,7 @@ discover input = do
         [ "All digestRequests require a caller-supplied raw-byte SHA-256 provider"
         , "Selected Java requires a successful exact-major-25 executable probe"
         , "Compiler/RTS jar ABI, native assets and license contents require production validation"
-        , "Boot-library JSTG semantic validation/reuse receipt is not established" ]
+        , bootValidationObligation ]
         ++ ["native module envelope absent; native finished-module claim unavailable" | not envelopePresent]
         ++ ["digest tool path record absent; native envelope digest child unbound" | not shaPresent]
   pure (DiscoveredResources layout java dirs docs requests obligations

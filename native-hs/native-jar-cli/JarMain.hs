@@ -29,9 +29,13 @@
 --   flags override), source spelling resolved against the working
 --   directory, output default (@takeBaseName SRC.jar@). Boot-Java
 --   validation is default-off and all-or-nothing (explicit triple
---   only; absent flags skip validation, legacy unwired). The
---   candidate automatic profile lives UNWIRED in 'SourceToJar' until
---   a genuinely qualified installed profile is bound. Tool bindings
+--   only; the supervised-Java opt-in is unchanged). On the automatic
+--   entries, absent flags no longer skip: the installed boot index
+--   carries boot config through the native gate in 'SourceToJar'
+--   (validated or refused, never silent, never Java-substituted).
+--   The candidate automatic Java profile lives UNWIRED in
+--   'SourceToJar' until a genuinely qualified installed profile is
+--   bound. Tool bindings
 --   stay explicit: a missing\/unreadable\/relative record refuses
 --   loudly (no PATH search, no guessing).
 --
@@ -287,10 +291,12 @@ resolvePaths opts = do
 
 -- | Explicit all-or-nothing boot Java validation from CLI flags:
 -- all three flags bind together (parser-gated) into a validated
--- config; absent flags parse to 'Nothing' and validation stays
--- skipped (legacy-off, byte for byte -- never silently bypassed,
--- since validation here is opt-in, not mandatory). The candidate
--- automatic profile in 'SourceToJar' is NOT resolved on this path
+-- config; absent flags parse to 'Nothing'. The explicit triple keeps
+-- the supervised-Java opt-in byte for byte -- never silently bypassed,
+-- since validation here is opt-in, not mandatory. On the automatic
+-- entries, 'Nothing' no longer skips: 'SourceToJar' establishes the
+-- native gate receipt instead (validated or refused). The candidate
+-- automatic Java profile in 'SourceToJar' is NOT resolved on this path
 -- until a genuinely qualified installed profile is bound.
 bootJavaOf :: JarCliOpts -> Either String (Maybe BootJavaValidation)
 bootJavaOf opts = case (coBootJavaDeadlineMs opts, coBootJavaHeap opts, coBootJavaPath opts) of
@@ -424,6 +430,10 @@ runJar opts = do
           -- library for API callers. The separate --native-plan-pair
           -- opt-in permits the frozen exact-two profile; the default
           -- remains single-worker auto, with no worker-name selector.
+          -- On both auto entries an absent boot config now establishes
+          -- the native boot receipt (validated-or-refused, never
+          -- silent, never Java-substituted); an explicit triple keeps
+          -- the supervised Java opt-in.
           case bootJavaOf opts of
             Left why -> do
               hPutStrLn stderr ("source-to-jar refused: " ++ why)

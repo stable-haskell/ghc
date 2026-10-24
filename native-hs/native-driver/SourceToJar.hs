@@ -90,7 +90,9 @@
 --   the legacy entries perform no boot-index revalidation beyond
 --   'Pipeline' admission, while the additive 'runSourceToJarBootJava'
 --   entry validates installed boot documents through supervised Java
---   (CURRENT INTERMEDIATE, UNRUN). Discovery
+--   (CURRENT INTERMEDIATE, UNRUN) and the automatic entries carry the
+--   boot config through the native gate ('gateBootJavaAuto'):
+--   validated-or-refused, never silent, never Java-substituted. Discovery
 --   runs once here for install paths plus once inside 'Pipeline' for
 --   its stage (read-only both; the pipeline's own admission stays
 --   authoritative for its stage).
@@ -177,6 +179,12 @@ import qualified NativePlanAuto as Auto
 import qualified PlanRoute
 import Capture (CaptureFailure (..), DrainOutcome (..))
 import BoundedInput (BoundedInput (..), readBoundedInput)
+import BootNativeGate
+  ( BootNativeContext (..)
+  , bootNativeValidatorId
+  , gateAutomaticBootFiles
+  , renderBootNativeReceipt
+  )
 import BootValidatorCli (pinnedContract)
 import BootValidatorLaunch (LaunchSpec (..))
 import BootValidatorRun (RunInput (..), runBootValidationTimed, supervisorAdapterSecs)
@@ -221,7 +229,9 @@ import InstalledResources
   , discoverInstalledResources
   , discoverPlannerResource
   , envelopeSnapshotRequests
+  , expectedProfile
   , nativeEnvelopePath
+  , noteBootValidation
   , verifyResourceDigests
   )
 import qualified Jstg.Ast as Ast
@@ -616,8 +626,10 @@ runSourceToJarAnnouncedTimed timing ann req = do
 -- Java validator before compilation (CURRENT INTERMEDIATE, Java only;
 -- native final direction unchanged, Goal29 native-equivalence and Goal30
 -- stay UNSATISFIED). Fresh documents keep native FullValidation and a
--- native failure never falls back to Java. Automatic entries do not
--- carry the boot config yet (outstanding, named below). SOURCE ONLY,
+-- native failure never falls back to Java. Automatic entries carry the
+-- boot config through the native gate ('gateBootJavaAuto' below):
+-- absent flags establish the native receipt (validated-or-refused),
+-- explicit flags keep the supervised Java opt-in. SOURCE ONLY,
 -- UNRUN: strict GHC typecheck, focused legs and execution are owed to
 -- a Root strict window.
 runSourceToJarBootJava :: BootJavaValidation -> Timing -> Announcer -> JarRequest -> IO (Either JarFailure JarSuccess)
@@ -1200,11 +1212,15 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
         Right java -> do
           penv <- Just <$> stagePolicyEnv resources
           probe <- withPhase timing JdkProbe (checkJava25 req java penv)
-            >>= gateBootJava verifier bootJava timing req resources java stage
+            >>= gateBootJavaAuto verifier bootJava timing req resources java stage
           case probe of
             Left failure -> return (Left failure)
             Right () -> do
-              let jstgDir = stage </> "jstg"
+              -- The native gate established its fresh receipt above: carry
+              -- the discharged install view downstream (same layout, tools
+              -- and boot index; only the boot receipt obligation is gone).
+              let resourcesBoot = noteBootValidation resources
+                  jstgDir = stage </> "jstg"
                   ghcDir = stage </> "ghc"
                   jstgFile = entryDocFile jstgDir
                   programJar = stage </> "program.jar"
@@ -1219,7 +1235,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                 Left failure -> return (Left failure)
                 Right srcPre -> do
                   ann ("Compiling " ++ takeFileName (jrSource req))
-                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
+                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resourcesBoot) penv
                   case jstg of
                     Left failure -> return (Left (JarJSTG failure))
                     Right got -> do
@@ -1241,7 +1257,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                   -- Absent option: no document read, bind
                                   -- or retention here; the old IO/error/
                                   -- memory path below is unchanged.
-                                  Nothing -> autoAfterDocs mode pack timing ann req resources java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre
+                                  Nothing -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre
                                   Just _ -> do
                                     -- Bind the exact validated Main
                                     -- document before emission; finish
@@ -1250,7 +1266,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                     boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
                                     case boundDoc of
                                       Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
-                                      Right gotDoc -> autoAfterDocs mode pack timing ann req resources java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre
+                                      Right gotDoc -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre
 
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
@@ -2545,17 +2561,59 @@ resolveCliBootJava _ (Just explicit) = case validateBootJava explicit of
   Right () -> Right explicit
 resolveCliBootJava _ Nothing = Right autoBootJavaValidation
 
--- | JDK-probe gate with opt-in boot Java validation: a probe failure
--- refuses unchanged; otherwise the bound boot config validates before
--- the caller proceeds. The legacy worker inlines the same shape; the
--- auto worker shares this helper so its long stage tail stays flat.
-gateBootJava :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> Either String () -> IO (Either JarFailure ())
-gateBootJava verifier bootJava timing req resources java stage probe = case probe of
+-- | Automatic-path native boot gate (Goal29 lane C): the installed boot
+-- index carries boot config with validated-or-refused semantics through
+-- the native gate, never through Java semantics. Digest-verify the
+-- installed snapshot (index SHA pins over current bytes), bind the exact
+-- reuse context (bound schema, caller cap, native validator identity,
+-- install-bound tool, source profile, verified dependency snapshots in
+-- bound order), read one bounded snapshot per boot document in index
+-- order, and validate through 'gateAutomaticBootFiles'. Any refusal --
+-- missing, oversize, non-UTF8, malformed, noncanonical, semantically
+-- invalid, or context drift -- fails the run as 'JarBootJava': refusal,
+-- never silent fallback, never Java-semantic substitution. The receipt
+-- stays in memory for this run only: it is never written, never read
+-- back, and every run establishes a fresh pass. Timing phases stay with
+-- the Java path; no new 'Phase' constructor is claimed here.
+validateBootDocsNative :: Maybe ResourceVerifier -> JarRequest -> DiscoveredResources -> FilePath -> IO (Either JarFailure ())
+validateBootDocsNative verifier req resources java = do
+  snapshots <- case jrDigestProvider req of
+    Nothing ->
+      return (Left (JarBootJava "boot native gate needs a digest provider; refusing"))
+    Just digest -> do
+      verified <- verifyBootResourceDigests verifier digest resources
+      case verified of
+        Left refusal ->
+          return (Left (JarBootJava ("boot native dependency snapshot refused: " ++ show refusal)))
+        Right snaps -> return (Right snaps)
+  case snapshots of
+    Left failure -> return (Left failure)
+    Right snaps -> do
+      let context = BootNativeContext
+            { nativeContextSchema = jrSchema req
+            , nativeContextCap = jrMaxJstgBytes req
+            , nativeContextValidator = bootNativeValidatorId
+            , nativeContextTool = java
+            , nativeContextProfile = show expectedProfile
+            , nativeContextDependencies = [snapshotSha256 snap | snap <- snaps]
+            }
+      receipt <- gateAutomaticBootFiles context [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources]
+      case renderBootNativeReceipt receipt of
+        Left why -> return (Left (JarBootJava why))
+        Right _ -> return (Right ())
+
+-- | JDK-probe gate with automatic boot validation: a probe failure
+-- refuses unchanged. An explicit boot config keeps the supervised Java
+-- opt-in byte-for-byte; absent flags establish the native gate receipt
+-- through 'validateBootDocsNative' instead of skipping (validated or
+-- refused, never silent, never Java-substituted).
+gateBootJavaAuto :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> Either String () -> IO (Either JarFailure ())
+gateBootJavaAuto verifier bootJava timing req resources java stage probe = case probe of
   Left why -> return (Left (JarJdk why))
   Right () -> case bootJava of
-    Nothing -> return (Right ())
     Just bj -> withPhase timing BootJava
       (validateBootDocsJavaWithVerifier verifier bj timing req resources java stage)
+    Nothing -> validateBootDocsNative verifier req resources java
 
 -- | Validate every installed boot document through the supervised Java
 -- validator: exact bound java and compiler:rts:bcprov:validator
