@@ -87,15 +87,24 @@
 --   selection never falls back to ordinary output.
 -- * This module is a prototype slice, not the installed compiler: no
 --   version binding beyond the Java probe, no durable timings record;
---   the legacy entries perform no boot-index revalidation beyond
---   'Pipeline' admission, while the additive 'runSourceToJarBootJava'
---   entry validates installed boot documents through supervised Java
---   (CURRENT INTERMEDIATE, UNRUN) and the automatic entries carry the
---   boot config through the native gate ('gateBootJavaAuto'):
---   validated-or-refused, never silent, never Java-substituted. Discovery
---   runs once here for install paths plus once inside 'Pipeline' for
---   its stage (read-only both; the pipeline's own admission stays
---   authoritative for its stage).
+--   the legacy direct-API entries keep their frozen skip (no boot-gate
+--   provider calls: the live outcome acceptance pins their exact
+--   provider-call totals), while every CLI production route -- pruned,
+--   automatic single\/pair, and the additive 'runSourceToJarBootJava'
+--   entry -- carries the boot config through the bound gate
+--   ('gateBootJavaAuto'): the explicit triple keeps supervised Java
+--   validation (CURRENT INTERMEDIATE, UNRUN), absent flags establish
+--   the fresh native receipt ('validateBootDocsNative' with same-bytes
+--   schema\/index\/document binding, validated-or-refused, never silent,
+--   never Java-substituted), and every boot-document use rechecks the
+--   receipt against freshly re-hashed bytes ('recheckBootReceipt',
+--   drift refuses with no fallback). Discovery runs once here for
+--   install paths plus once inside 'Pipeline' for its stage
+--   (read-only both; the pipeline's own admission stays authoritative
+--   for its stage). Receipts are in-memory only and are never persisted:
+--   every run establishes a fresh pass, and 'checkBootReuse' is
+--   consulted only at use sites against fresh hashes (proceed-or-refuse),
+--   never to skip validation.
 -- * Existing entries are timing-free. The additive @...AnnouncedTimed@
 --   entries accept an explicit observation sink; events never attest a
 --   phase's semantic success or replace its typed receipt. Sibling-validation
@@ -181,7 +190,9 @@ import Capture (CaptureFailure (..), DrainOutcome (..))
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import BootNativeGate
   ( BootNativeContext (..)
+  , BootNativeReceipt (..)
   , bootNativeValidatorId
+  , checkBootReuse
   , gateAutomaticBootFiles
   , renderBootNativeReceipt
   )
@@ -207,7 +218,8 @@ import Control.Exception
   )
 import Data.Char (chr, isSpace)
 import Data.Bits ((.&.))
-import Data.List (isPrefixOf, isSuffixOf, nub, sort)
+import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort)
 import Data.Word (Word8)
 import DriverBinding (readToolRecord)
 import Foreign.Marshal.Alloc (allocaBytes)
@@ -226,12 +238,15 @@ import InstalledResources
   , JavaBinding (..)
   , PlannerResource (..)
   , ResourceRefusal
+  , digestPath
   , discoverInstalledResources
   , discoverPlannerResource
   , envelopeSnapshotRequests
   , expectedProfile
   , nativeEnvelopePath
   , noteBootValidation
+  , parseBootIndex
+  , schemaSha256
   , verifyResourceDigests
   )
 import qualified Jstg.Ast as Ast
@@ -835,10 +850,24 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
           case probe of
             Left why -> return (Left (JarJdk why))
             Right () -> do
+              -- Boot gate coverage: the explicit Java opt-in keeps its
+              -- supervised validation byte-for-byte; a prune spec
+              -- establishes the bound native receipt (validated or
+              -- refused, never silent, never Java-substituted). The
+              -- legacy direct-API entry (no prune spec, no boot config)
+              -- keeps its frozen skip: its provider-call totals are
+              -- pinned exact by the live outcome acceptance, so any
+              -- hashing there would break that contract.
               bootOk <- case bootJava of
-                Nothing -> return (Right ())
-                Just bj -> withPhase timing BootJava
-                  (validateBootDocsJavaWithVerifier verifier bj timing req resources java stage)
+                Just bj -> do
+                  javaOk <- withPhase timing BootJava
+                    (validateBootDocsJavaWithVerifier verifier bj timing req resources java stage)
+                  case javaOk of
+                    Left failure -> return (Left failure)
+                    Right () -> return (Right Nothing)
+                Nothing -> case spec of
+                  Nothing -> return (Right Nothing)
+                  Just _ -> gateBootJavaAuto verifier Nothing timing req resources java stage probe
               -- Pruned source-stability: reuse the true auto-path guard.
               -- Digest the source BEFORE the frontend when a prune spec is
               -- present, so the later envelope (which hashes the source
@@ -852,7 +881,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
               case (prunePre, bootOk) of
                 (Left failure, _) -> return (Left failure)
                 (_, Left failure) -> return (Left failure)
-                (Right maybePre, Right ()) -> do
+                (Right maybePre, Right bootReceipt) -> do
                   let jstgDir = stage </> "jstg"
                       ghcDir = stage </> "ghc"
                       jstgFile = entryDocFile jstgDir
@@ -925,20 +954,33 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                 Nothing -> compileCommand java cp programJar (bootPaths resources ++ files)
                                                 Just _ -> compileCommandNoEntry java cp programJar (bootPaths resources)
                                           ann ("Linking " ++ takeFileName (jrOutput req))
-                                          compiled <- withPhase timing JvmEmission $
-                                            runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
-                                          case compiled of
-                                            Left why -> return (Left (JarCompile why))
-                                            Right compileWrapped -> case maybeEnv of
-                                              Nothing -> assembleWith cc compileWrapped Nothing Nothing Nothing Nothing
-                                              Just envPaths -> do
-                                                let ec = envelopeJavaCommand java cp programJar (envJson envPaths)
-                                                enveloped <- withPhase timing JvmEmission $
-                                                  runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
-                                                case enveloped of
-                                                  Left why -> return (Left (JarCompile why))
-                                                  Right envelopeWrapped ->
-                                                    assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence cc)) compileWrapped
+                                          -- At-use receipt check: the fresh
+                                          -- native receipt (when one was
+                                          -- established) still covers the
+                                          -- boot documents the compiler is
+                                          -- about to read; drift refuses
+                                          -- with no fallback. Legacy and
+                                          -- Java-opt-in runs carry no
+                                          -- receipt and pass through
+                                          -- unchanged.
+                                          bootSame <- recheckBootReceipt (jrDigestProvider req) bootReceipt
+                                          case bootSame of
+                                            Left failure -> return (Left failure)
+                                            Right () -> do
+                                              compiled <- withPhase timing JvmEmission $
+                                                runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
+                                              case compiled of
+                                                Left why -> return (Left (JarCompile why))
+                                                Right compileWrapped -> case maybeEnv of
+                                                  Nothing -> assembleWith cc compileWrapped Nothing Nothing Nothing Nothing
+                                                  Just envPaths -> do
+                                                    let ec = envelopeJavaCommand java cp programJar (envJson envPaths)
+                                                    enveloped <- withPhase timing JvmEmission $
+                                                      runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
+                                                    case enveloped of
+                                                      Left why -> return (Left (JarCompile why))
+                                                      Right envelopeWrapped ->
+                                                        assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence cc)) compileWrapped
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then construct
@@ -1215,10 +1257,12 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
             >>= gateBootJavaAuto verifier bootJava timing req resources java stage
           case probe of
             Left failure -> return (Left failure)
-            Right () -> do
+            Right bootReceipt -> do
               -- The native gate established its fresh receipt above: carry
               -- the discharged install view downstream (same layout, tools
               -- and boot index; only the boot receipt obligation is gone).
+              -- The receipt itself threads to every boot-document use
+              -- for the at-use recheck (drift refuses, never falls back).
               let resourcesBoot = noteBootValidation resources
                   jstgDir = stage </> "jstg"
                   ghcDir = stage </> "ghc"
@@ -1257,7 +1301,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                   -- Absent option: no document read, bind
                                   -- or retention here; the old IO/error/
                                   -- memory path below is unchanged.
-                                  Nothing -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre
+                                  Nothing -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre bootReceipt
                                   Just _ -> do
                                     -- Bind the exact validated Main
                                     -- document before emission; finish
@@ -1266,7 +1310,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                     boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
                                     case boundDoc of
                                       Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
-                                      Right gotDoc -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre
+                                      Right gotDoc -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt
 
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
@@ -1294,8 +1338,8 @@ runBoundPipelineIn cwd (Just verifier) timing req =
 -- run for it (worker shapes decline back to the legacy decision). A
 -- decline falls back to the legacy record flow byte-for-byte
 -- unchanged; a claimed module that later fails is a hard error.
-autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PolicyBind -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
-autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBound got files programJar buildingJar recordFile srcPre = do
+autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PolicyBind -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> Maybe BootNativeReceipt -> IO (Either JarFailure (JarSuccess, Maybe applied))
+autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBound got files programJar buildingJar recordFile srcPre bootReceipt = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -1327,71 +1371,79 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
               -- hard error, never a fallback.
               let bootCc = compileCommandNoEntry java cp programJar (bootPaths resources)
               ann ("Linking " ++ takeFileName (jrOutput req))
-              bootCompiled <- withPhase timing JvmEmission $
-                runStage layout (takeDirectory jstgFile) sup (scTool bootCc) (scArgs bootCc) timeout cpu caps "compiler" stage penv
-              case bootCompiled of
-                Left why -> return (Left (JarCompile why))
-                -- The boot compile's wrapped argv rides beside its
-                -- logical argv in the finish below, like the producer
-                -- pair: both observed, never reconstructed.
-                Right bootWrapped -> do
-                  let ec = envelopeJavaCommand java cp programJar (envJson envPaths)
-                  enveloped <- withPhase timing JvmEmission $
-                    runStage layout (takeDirectory jstgFile) sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
-                  case enveloped of
+              bootSame <- recheckBootReceipt (jrDigestProvider req) bootReceipt
+              case bootSame of
+                Left failure -> return (Left failure)
+                Right () -> do
+                  bootCompiled <- withPhase timing JvmEmission $
+                    runStage layout (takeDirectory jstgFile) sup (scTool bootCc) (scArgs bootCc) timeout cpu caps "compiler" stage penv
+                  case bootCompiled of
                     Left why -> return (Left (JarCompile why))
-                    Right envelopeWrapped -> do
-                      let ac = assembleCommand java layout programJar buildingJar
-                      assembled <- withPhase timing Assembly $
-                        runStage layout (takeDirectory jstgFile) sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
-                      case assembled of
-                        Left why -> return (Left (JarAssemble why))
-                        Right assembleWrapped -> finishOrdinaryAuto timing req got ec ac buildingJar srcPre jstgFile docBound envelopeWrapped assembleWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence bootCc)) bootWrapped
+                    -- The boot compile's wrapped argv rides beside its
+                    -- logical argv in the finish below, like the producer
+                    -- pair: both observed, never reconstructed.
+                    Right bootWrapped -> do
+                      let ec = envelopeJavaCommand java cp programJar (envJson envPaths)
+                      enveloped <- withPhase timing JvmEmission $
+                        runStage layout (takeDirectory jstgFile) sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
+                      case enveloped of
+                        Left why -> return (Left (JarCompile why))
+                        Right envelopeWrapped -> do
+                          let ac = assembleCommand java layout programJar buildingJar
+                          assembled <- withPhase timing Assembly $
+                            runStage layout (takeDirectory jstgFile) sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
+                          case assembled of
+                            Left why -> return (Left (JarAssemble why))
+                            Right assembleWrapped -> finishOrdinaryAuto timing req got ec ac buildingJar srcPre jstgFile docBound envelopeWrapped assembleWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence bootCc)) bootWrapped
             Right Nothing -> do
               let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
               ann ("Linking " ++ takeFileName (jrOutput req))
-              compiled <- withPhase timing JvmEmission $
-                runStage layout (takeDirectory jstgFile) sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
-              case compiled of
-                Left why -> return (Left (JarCompile why))
-                Right compileWrapped -> do
-                  decision <- case mode of
-                    SingleAuto -> fmap (fmap (\(verdict, record, frame) -> (Auto.ExistingAuto verdict, record, frame)))
-                      (decideAutoFor req expected recordFile jstgFile)
-                    PairAuto -> decideAutoForWith Auto.decideAutoPairDoc req expected recordFile jstgFile
-                  case (mode, decision) of
-                    (_, Left failure) -> return (Left failure)
-                    (_, Right (Auto.ExistingAuto (Auto.RefuseAuto reason), _, _)) ->
-                      return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
-                    (_, Right (_, _, Auto.FrameRefused reason)) ->
-                      return (Left (JarAuto ("automatic frame selection refused: " ++ show reason)))
-                    (SingleAuto, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), decoded, Auto.FrameSelected worker sidecar)) ->
-                      recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame worker sidecar) srcPre
-                    -- One frame caller beside one legacy plan callee: the
-                    -- retained input-matrix shape (rawCallee y=y+#1 admits as
-                    -- IntArithmeticLiteral/RecompileOne while rawCaller selects
-                    -- the frame). The frame recompile covers both bodies, so
-                    -- the distinct-worker pair takes the frame route. A shared
-                    -- worker falls through to the loud frame-lane refusal
-                    -- below (genuine ambiguity); budget/foreign-lane refusals
-                    -- are unchanged (an outside-budget record carries no rows,
-                    -- hence NoFrame).
-                    (SingleAuto, Right (Auto.ExistingAuto (Auto.RecompileOne legacyWorker _), decoded, Auto.FrameSelected frameWorker sidecar))
-                      | legacyWorker /= frameWorker ->
-                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame frameWorker sidecar) srcPre
-                    (_, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), _, Auto.NoFrame)) -> do
-                      let ac = assembleCommand java layout programJar buildingJar
-                      assembled <- withPhase timing Assembly $
-                        runStage layout (takeDirectory jstgFile) sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
-                      case assembled of
-                        Left why -> return (Left (JarAssemble why))
-                        Right assembleWrapped -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound compileWrapped assembleWrapped Nothing Nothing Nothing Nothing
-                    (_, Right (Auto.ExistingAuto (Auto.RecompileOne worker plan), decoded, Auto.NoFrame)) ->
-                      recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre
-                    (_, Right (Auto.RecompilePair pair, decoded, Auto.NoFrame)) ->
-                      recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre
-                    (_, Right _) ->
-                      return (Left (JarAuto "automatic worker selection refused: frame lane conflicts with the selected lane"))
+              bootSame <- recheckBootReceipt (jrDigestProvider req) bootReceipt
+              case bootSame of
+                Left failure -> return (Left failure)
+                Right () -> do
+                  compiled <- withPhase timing JvmEmission $
+                    runStage layout (takeDirectory jstgFile) sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
+                  case compiled of
+                    Left why -> return (Left (JarCompile why))
+                    Right compileWrapped -> do
+                      decision <- case mode of
+                        SingleAuto -> fmap (fmap (\(verdict, record, frame) -> (Auto.ExistingAuto verdict, record, frame)))
+                          (decideAutoFor req expected recordFile jstgFile)
+                        PairAuto -> decideAutoForWith Auto.decideAutoPairDoc req expected recordFile jstgFile
+                      case (mode, decision) of
+                        (_, Left failure) -> return (Left failure)
+                        (_, Right (Auto.ExistingAuto (Auto.RefuseAuto reason), _, _)) ->
+                          return (Left (JarAuto ("automatic worker selection refused: " ++ show reason)))
+                        (_, Right (_, _, Auto.FrameRefused reason)) ->
+                          return (Left (JarAuto ("automatic frame selection refused: " ++ show reason)))
+                        (SingleAuto, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), decoded, Auto.FrameSelected worker sidecar)) ->
+                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame worker sidecar) srcPre bootReceipt
+                        -- One frame caller beside one legacy plan callee: the
+                        -- retained input-matrix shape (rawCallee y=y+#1 admits as
+                        -- IntArithmeticLiteral/RecompileOne while rawCaller selects
+                        -- the frame). The frame recompile covers both bodies, so
+                        -- the distinct-worker pair takes the frame route. A shared
+                        -- worker falls through to the loud frame-lane refusal
+                        -- below (genuine ambiguity); budget/foreign-lane refusals
+                        -- are unchanged (an outside-budget record carries no rows,
+                        -- hence NoFrame).
+                        (SingleAuto, Right (Auto.ExistingAuto (Auto.RecompileOne legacyWorker _), decoded, Auto.FrameSelected frameWorker sidecar))
+                          | legacyWorker /= frameWorker ->
+                              recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame frameWorker sidecar) srcPre bootReceipt
+                        (_, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), _, Auto.NoFrame)) -> do
+                          let ac = assembleCommand java layout programJar buildingJar
+                          assembled <- withPhase timing Assembly $
+                            runStage layout (takeDirectory jstgFile) sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
+                          case assembled of
+                            Left why -> return (Left (JarAssemble why))
+                            Right assembleWrapped -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound compileWrapped assembleWrapped Nothing Nothing Nothing Nothing
+                        (_, Right (Auto.ExistingAuto (Auto.RecompileOne worker plan), decoded, Auto.NoFrame)) ->
+                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre bootReceipt
+                        (_, Right (Auto.RecompilePair pair, decoded, Auto.NoFrame)) ->
+                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre bootReceipt
+                        (_, Right _) ->
+                          return (Left (JarAuto "automatic worker selection refused: frame lane conflicts with the selected lane"))
 
 -- | Caller-contract check for the export parent: it must already be a
 -- real caller-owned canonical directory. A symlink parent, a foreign
@@ -1688,8 +1740,8 @@ wantedOf ident =
 -- to ordinary output: a missing\/failing helper, a sidecar write
 -- failure, a recompile failure, a revalidation failure, an assembly
 -- failure, or a publish failure all end here.
-recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> IO (Either JarFailure (JarSuccess, Maybe applied))
-recompileAuto pack timing req resources java entryDoc docBound got files programJar buildingJar recordFile decoded selected srcPre = do
+recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> Maybe BootNativeReceipt -> IO (Either JarFailure (JarSuccess, Maybe applied))
+recompileAuto pack timing req resources java entryDoc docBound got files programJar buildingJar recordFile decoded selected srcPre bootReceipt = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -1711,48 +1763,52 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
             Left why -> return (Left (JarAuto why))
             Right () -> do
               let rc = compileCommand java cp programAuto (bootPaths resources ++ files)
-              recompiled <- withPhase timing JvmReEmission $
-                runStage layout (takeDirectory entryDoc) sup (scTool rc) (scArgs rc) timeout cpu caps "compiler" stageDir penv
-              case recompiled of
-                Left why ->
-                  return (Left (JarAuto ("automatic recompile refused with no fallback: " ++ why)))
-                Right compileWrapped -> do
-                  recheck <- bindArchive timing layout sup java cp timeout cpu caps recordFile programAuto stageDir penv
-                  case recheck of
-                    Left failure -> return (Left failure)
-                    Right () -> do
-                      let ac = assembleCommand java layout programAuto buildingJar
-                      assembled <- withPhase timing Assembly $
-                        runStage layout (takeDirectory entryDoc) sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stageDir penv
-                      case assembled of
-                        Left why -> return (Left (JarAssemble why))
-                        Right assembleWrapped -> do
-                          staged <- tryFileSize buildingJar
-                          case staged of
-                            Left why -> return (Left (JarPublish why))
-                            Right n -> do
-                              stable <- withPhase timing SourceDigest (checkSourceStable req srcPre)
-                              case stable of
-                                Left failure -> return (Left failure)
-                                Right () -> do
-                                  exported <- exportMainJstg req entryDoc docBound buildingJar srcPre
-                                  case exported of
+              bootSame <- recheckBootReceipt (jrDigestProvider req) bootReceipt
+              case bootSame of
+                Left failure -> return (Left failure)
+                Right () -> do
+                  recompiled <- withPhase timing JvmReEmission $
+                    runStage layout (takeDirectory entryDoc) sup (scTool rc) (scArgs rc) timeout cpu caps "compiler" stageDir penv
+                  case recompiled of
+                    Left why ->
+                      return (Left (JarAuto ("automatic recompile refused with no fallback: " ++ why)))
+                    Right compileWrapped -> do
+                      recheck <- bindArchive timing layout sup java cp timeout cpu caps recordFile programAuto stageDir penv
+                      case recheck of
+                        Left failure -> return (Left failure)
+                        Right () -> do
+                          let ac = assembleCommand java layout programAuto buildingJar
+                          assembled <- withPhase timing Assembly $
+                            runStage layout (takeDirectory entryDoc) sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stageDir penv
+                          case assembled of
+                            Left why -> return (Left (JarAssemble why))
+                            Right assembleWrapped -> do
+                              staged <- tryFileSize buildingJar
+                              case staged of
+                                Left why -> return (Left (JarPublish why))
+                                Right n -> do
+                                  stable <- withPhase timing SourceDigest (checkSourceStable req srcPre)
+                                  case stable of
                                     Left failure -> return (Left failure)
-                                    -- Receipt-before-publication: stability
-                                    -- and export stay first, then the
-                                    -- receipt validates before the final
-                                    -- publish, so a receipt refusal
-                                    -- preserves the previous output and
-                                    -- only an already-validated receipt
-                                    -- commits.
-                                    Right () ->
-                                      case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac) compileWrapped assembleWrapped Nothing Nothing Nothing Nothing of
-                                        Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
-                                        Right success -> do
-                                          published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
-                                          case published of
-                                            Left why -> return (Left (JarPublish why))
-                                            Right () -> return (Right (success, Just applied))
+                                    Right () -> do
+                                      exported <- exportMainJstg req entryDoc docBound buildingJar srcPre
+                                      case exported of
+                                        Left failure -> return (Left failure)
+                                        -- Receipt-before-publication: stability
+                                        -- and export stay first, then the
+                                        -- receipt validates before the final
+                                        -- publish, so a receipt refusal
+                                        -- preserves the previous output and
+                                        -- only an already-validated receipt
+                                        -- commits.
+                                        Right () ->
+                                          case mkJarSuccess (jrOutput req) n (psJstgBytes got) (scEvidence rc) (scEvidence ac) compileWrapped assembleWrapped Nothing Nothing Nothing Nothing of
+                                            Left why -> return (Left (JarStage ("receipt refusal: " ++ why)))
+                                            Right success -> do
+                                              published <- withPhase timing Publication (tryPublish (jrOutput req) buildingJar)
+                                              case published of
+                                                Left why -> return (Left (JarPublish why))
+                                                Right () -> return (Right (success, Just applied))
 
 selectedApplied :: Auto.TargetRecord -> SelectedPlans -> Either String [AutoApplied]
 selectedApplied decoded (SelectedOne worker _) = do
@@ -2561,59 +2617,193 @@ resolveCliBootJava _ (Just explicit) = case validateBootJava explicit of
   Right () -> Right explicit
 resolveCliBootJava _ Nothing = Right autoBootJavaValidation
 
+-- | Hash exactly the captured snapshot bytes through the established
+-- caller provider: the bytes are staged under the owned bound directory
+-- and the provider hashes the staged copy, so the digest binds the
+-- validated bytes, never a re-read install path. No hash is computed in
+-- Haskell. A write or digest refusal fails the run loudly.
+hashSnapshotBytes :: DigestProvider -> FilePath -> FilePath -> BS.ByteString -> IO (Either JarFailure String)
+hashSnapshotBytes provider boundDir name bytes = do
+  written <- writeBytesExclusive (boundDir </> name) bytes
+  case written of
+    Left why -> return (Left (JarBootJava ("boot bound snapshot write refused: " ++ why)))
+    Right () -> do
+      digest <- provider (boundDir </> name)
+      case digest of
+        Left why -> return (Left (JarBootJava ("boot bound snapshot digest refused: " ++ why)))
+        Right sha -> return (Right sha)
+
+-- | Same-bytes schema binding for the gate context: capture the installed
+-- schema file through the bounded strict-UTF8 read, hash those exact
+-- bytes, require the pinned schema hash, then parse those same bytes and
+-- require the bound request schema. The parsed schema the gate validates
+-- against is therefore the pinned-hash bytes, never a re-read.
+bindGateSchema :: DigestProvider -> FilePath -> JarRequest -> DiscoveredResources -> IO (Either JarFailure ())
+bindGateSchema provider boundDir req resources = do
+  input <- readBoundedInput (jrMaxJstgBytes req) (validatorSchema (layoutOf resources))
+  case input of
+    Left failure -> return (Left (JarBootJava ("boot schema snapshot refused: " ++ show failure)))
+    Right snapshot -> do
+      sha <- hashSnapshotBytes provider boundDir "schema.json" (rawBytes snapshot)
+      case sha of
+        Left failure -> return (Left failure)
+        Right actual
+          | actual /= schemaSha256 ->
+              return (Left (JarBootJava "installed schema digest does not match the pinned schema hash; refusing"))
+          | otherwise -> case parseJson (decodedText snapshot) of
+              Left why -> return (Left (JarBootJava ("installed schema unparsable: " ++ why)))
+              Right val
+                | val /= jrSchema req ->
+                    return (Left (JarBootJava "bound schema does not match the installed schema bytes; refusing"))
+                | otherwise -> return (Right ())
+
+-- | Same-bytes index binding for the gate pairs: capture the installed
+-- boot index through the bounded strict-UTF8 read, hash those exact
+-- bytes, require the recorded index snapshot hash, then parse those same
+-- bytes and require the discovered document pairs. The returned pairs are
+-- therefore the snapshotted index bytes, and any index change since
+-- discovery or since the dependency snapshot refuses here, before any
+-- document is consulted.
+bindGateIndex :: DigestProvider -> FilePath -> [DigestSnapshot] -> DiscoveredResources -> IO (Either JarFailure [(FilePath, String)])
+bindGateIndex provider boundDir depSnaps resources = do
+  let indexPath = bootlibIndex (layoutOf resources)
+  input <- readBoundedInput 1048576 indexPath
+  case input of
+    Left failure -> return (Left (JarBootJava ("boot index snapshot refused: " ++ show failure)))
+    Right snapshot -> do
+      sha <- hashSnapshotBytes provider boundDir "index.json" (rawBytes snapshot)
+      case sha of
+        Left failure -> return (Left failure)
+        Right actual ->
+          case [snapshotSha256 snap | snap <- depSnaps, digestPath (snapshotRequest snap) == indexPath] of
+            [want]
+              | actual /= want ->
+                  return (Left (JarBootJava "boot index changed since dependency snapshot; refusing"))
+              | otherwise -> case parseBootIndex indexPath (decodedText snapshot) of
+                  Left refusal -> return (Left (JarBootJava ("boot index parse refused: " ++ show refusal)))
+                  Right (_, docs)
+                    | docs /= bootDocs resources ->
+                        return (Left (JarBootJava "boot index changed since discovery; refusing"))
+                    | otherwise -> return (Right [(bootPath doc, bootSha256 doc) | doc <- docs])
+            _ -> return (Left (JarBootJava "boot index snapshot missing from dependency verification; refusing"))
+
 -- | Automatic-path native boot gate (Goal29 lane C): the installed boot
 -- index carries boot config with validated-or-refused semantics through
--- the native gate, never through Java semantics. Digest-verify the
--- installed snapshot (index SHA pins over current bytes), bind the exact
--- reuse context (bound schema, caller cap, native validator identity,
--- install-bound tool, source profile, verified dependency snapshots in
--- bound order), read one bounded snapshot per boot document in index
--- order, and validate through 'gateAutomaticBootFiles'. Any refusal --
--- missing, oversize, non-UTF8, malformed, noncanonical, semantically
--- invalid, or context drift -- fails the run as 'JarBootJava': refusal,
--- never silent fallback, never Java-semantic substitution. The receipt
--- stays in memory for this run only: it is never written, never read
--- back, and every run establishes a fresh pass. Timing phases stay with
--- the Java path; no new 'Phase' constructor is claimed here.
-validateBootDocsNative :: Maybe ResourceVerifier -> JarRequest -> DiscoveredResources -> FilePath -> IO (Either JarFailure ())
-validateBootDocsNative verifier req resources java = do
-  snapshots <- case jrDigestProvider req of
+-- the native gate, never through Java semantics. Non-document dependency
+-- snapshots verify first (tools, records, schema and index observations;
+-- boot documents are excluded here because each document hashes exactly
+-- once, in index order, inside the gate loop below). The schema and the
+-- index are then bound to the SAME captured bytes that are hashed and
+-- parsed ('bindGateSchema', 'bindGateIndex'), and the document loop
+-- ('gateAutomaticBootFiles') captures one bounded snapshot per boot
+-- document in index order, hashes those exact bytes through a staged
+-- copy, compares against the bound index digest, and validates the same
+-- snapshot text -- per-document refusal semantics exactly as in
+-- 'BootValidation'. Any refusal -- missing, oversize, non-UTF8, digest
+-- mismatch, malformed, noncanonical, semantically invalid, or context
+-- drift -- fails the run as 'JarBootJava': refusal, never silent
+-- fallback, never Java-semantic substitution. The validated receipt
+-- carries the exact context and bindings: the entry digest of each
+-- document provably equals the digest of its validated bytes, and the
+-- dependency fingerprints cover the verified non-document snapshots plus
+-- those bound entry digests in request order. The receipt stays in memory
+-- for this run only: it is never written, never read back, and every run
+-- establishes a fresh pass. Timing phases stay with the Java path; no
+-- new 'Phase' constructor is claimed here.
+validateBootDocsNative :: Maybe ResourceVerifier -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure BootNativeReceipt)
+validateBootDocsNative verifier req resources java stage =
+  case jrDigestProvider req of
     Nothing ->
       return (Left (JarBootJava "boot native gate needs a digest provider; refusing"))
-    Just digest -> do
-      verified <- verifyBootResourceDigests verifier digest resources
-      case verified of
-        Left refusal ->
-          return (Left (JarBootJava ("boot native dependency snapshot refused: " ++ show refusal)))
-        Right snaps -> return (Right snaps)
-  case snapshots of
-    Left failure -> return (Left failure)
-    Right snaps -> do
-      let context = BootNativeContext
-            { nativeContextSchema = jrSchema req
-            , nativeContextCap = jrMaxJstgBytes req
-            , nativeContextValidator = bootNativeValidatorId
-            , nativeContextTool = java
-            , nativeContextProfile = show expectedProfile
-            , nativeContextDependencies = [snapshotSha256 snap | snap <- snaps]
-            }
-      receipt <- gateAutomaticBootFiles context [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources]
-      case renderBootNativeReceipt receipt of
+    Just provider -> do
+      bound <- makeOwnedDir (stage </> "boot-bound")
+      case bound of
         Left why -> return (Left (JarBootJava why))
-        Right _ -> return (Right ())
+        Right boundDir -> do
+          let docPaths = [bootPath doc | doc <- bootDocs resources]
+              nonDocRequests = filter (\request -> digestPath request `notElem` docPaths) (digestRequests resources)
+          verified <- verifyBootResourceDigests verifier provider (resources { digestRequests = nonDocRequests })
+          case verified of
+            Left refusal ->
+              return (Left (JarBootJava ("boot native dependency snapshot refused: " ++ show refusal)))
+            Right depSnaps -> do
+              schemaBound <- bindGateSchema provider boundDir req resources
+              case schemaBound of
+                Left failure -> return (Left failure)
+                Right () -> do
+                  pairs <- bindGateIndex provider boundDir depSnaps resources
+                  case pairs of
+                    Left failure -> return (Left failure)
+                    Right entries -> do
+                      counter <- newIORef (0 :: Int)
+                      let hashNext bytes = do
+                            n <- readIORef counter
+                            writeIORef counter (n + 1)
+                            hashSnapshotBytes provider boundDir ("doc-" ++ show n ++ ".json") bytes
+                          context = BootNativeContext
+                            { nativeContextSchema = jrSchema req
+                            , nativeContextCap = jrMaxJstgBytes req
+                            , nativeContextValidator = bootNativeValidatorId
+                            , nativeContextTool = java
+                            , nativeContextProfile = show expectedProfile
+                            , nativeContextDependencies =
+                                [snapshotSha256 snap | snap <- depSnaps] ++ [digest | (_, digest) <- entries]
+                            }
+                      receipt <- gateAutomaticBootFiles hashNext context entries
+                      case renderBootNativeReceipt receipt of
+                        Left why -> return (Left (JarBootJava why))
+                        Right _ -> return (Right receipt)
 
 -- | JDK-probe gate with automatic boot validation: a probe failure
 -- refuses unchanged. An explicit boot config keeps the supervised Java
--- opt-in byte-for-byte; absent flags establish the native gate receipt
--- through 'validateBootDocsNative' instead of skipping (validated or
--- refused, never silent, never Java-substituted).
-gateBootJavaAuto :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> Either String () -> IO (Either JarFailure ())
+-- opt-in byte-for-byte and carries no native receipt; absent flags
+-- establish the fresh native gate receipt through
+-- 'validateBootDocsNative' instead of skipping (validated or refused,
+-- never silent, never Java-substituted). The receipt is 'Just' on the
+-- native pass and 'Nothing' on the Java opt-in pass.
+gateBootJavaAuto :: Maybe ResourceVerifier -> Maybe BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> Either String () -> IO (Either JarFailure (Maybe BootNativeReceipt))
 gateBootJavaAuto verifier bootJava timing req resources java stage probe = case probe of
   Left why -> return (Left (JarJdk why))
   Right () -> case bootJava of
-    Just bj -> withPhase timing BootJava
-      (validateBootDocsJavaWithVerifier verifier bj timing req resources java stage)
-    Nothing -> validateBootDocsNative verifier req resources java
+    Just bj -> do
+      javaOk <- withPhase timing BootJava
+        (validateBootDocsJavaWithVerifier verifier bj timing req resources java stage)
+      case javaOk of
+        Left failure -> return (Left failure)
+        Right () -> return (Right Nothing)
+    Nothing -> do
+      nativeOk <- validateBootDocsNative verifier req resources java stage
+      case nativeOk of
+        Left failure -> return (Left failure)
+        Right receipt -> return (Right (Just receipt))
+
+-- | At-use receipt check: the fresh native receipt still covers the boot
+-- documents a compiler invocation is about to read. Each bound path is
+-- re-hashed in index order through the caller provider and
+-- 'checkBootReuse' must still accept the receipt over its recorded
+-- context and the freshly observed bindings; any drift refuses as
+-- 'JarBootJava' with no fallback to Java or Python validation. A missing
+-- receipt (legacy direct-API entry or explicit Java opt-in) passes
+-- through unchanged: those routes carry no native receipt by contract.
+-- This never skips validation on a carried receipt -- it only proceeds
+-- when the current bytes still match, otherwise it refuses.
+recheckBootReceipt :: Maybe DigestProvider -> Maybe BootNativeReceipt -> IO (Either JarFailure ())
+recheckBootReceipt _ Nothing = return (Right ())
+recheckBootReceipt Nothing (Just _) =
+  return (Left (JarBootJava "boot native receipt recheck needs a digest provider; refusing"))
+recheckBootReceipt (Just provider) (Just receipt@(BootNativeValidated ctx bindings)) = go bindings []
+  where
+    go [] acc
+      | checkBootReuse receipt ctx (reverse acc) = return (Right ())
+      | otherwise =
+          return (Left (JarBootJava "boot documents changed since validation; refusing reuse"))
+    go ((path, _) : rest) acc = do
+      got <- provider path
+      case got of
+        Left why -> return (Left (JarBootJava ("boot receipt recheck refused for " ++ path ++ ": " ++ why)))
+        Right sha -> go rest ((path, sha) : acc)
+recheckBootReceipt _ (Just (BootNativeRefused reasons)) =
+  return (Left (JarBootJava ("boot native receipt refused; refusing reuse: " ++ intercalate "; " reasons)))
 
 -- | Validate every installed boot document through the supervised Java
 -- validator: exact bound java and compiler:rts:bcprov:validator

@@ -29,10 +29,13 @@
 --   flags override), source spelling resolved against the working
 --   directory, output default (@takeBaseName SRC.jar@). Boot-Java
 --   validation is default-off and all-or-nothing (explicit triple
---   only; the supervised-Java opt-in is unchanged). On the automatic
---   entries, absent flags no longer skip: the installed boot index
---   carries boot config through the native gate in 'SourceToJar'
---   (validated or refused, never silent, never Java-substituted).
+--   only; the supervised-Java opt-in is unchanged). On every CLI
+--   production route (pruned, automatic single and pair), absent
+--   flags no longer skip: the installed boot index carries boot
+--   config through the bound native gate in 'SourceToJar'
+--   (same-bytes schema\/index\/document binding, validated or
+--   refused, never silent, never Java-substituted; each
+--   boot-document use rechecks the fresh receipt).
 --   The candidate automatic Java profile lives UNWIRED in
 --   'SourceToJar' until a genuinely qualified installed profile is
 --   bound. Tool bindings
@@ -180,7 +183,8 @@ usage prog =
     ++ "  attests assembly only. Absent, behavior and streams are unchanged.\n"
     ++ "  --boot-java-* is default-off and all-or-nothing: with all three flags,\n"
     ++ "  installed boot documents validate through supervised Java before\n"
-    ++ "  compilation (CURRENT INTERMEDIATE, UNRUN); absent, behavior is unchanged.\n"
+    ++ "  compilation (CURRENT INTERMEDIATE, UNRUN); absent, the bound native\n"
+    ++ "  gate validates them instead (validated or refused, never silent).\n"
     ++ "  (A candidate automatic profile exists UNWIRED in the library and is\n"
     ++ "  NOT active: no constants are claimed as installed-profile facts.)"
 
@@ -430,10 +434,11 @@ runJar opts = do
           -- library for API callers. The separate --native-plan-pair
           -- opt-in permits the frozen exact-two profile; the default
           -- remains single-worker auto, with no worker-name selector.
-          -- On both auto entries an absent boot config now establishes
-          -- the native boot receipt (validated-or-refused, never
-          -- silent, never Java-substituted); an explicit triple keeps
-          -- the supervised Java opt-in.
+          -- On every CLI route (pruned, automatic single and pair)
+          -- an absent boot config now establishes the bound native
+          -- boot receipt (validated-or-refused, never silent, never
+          -- Java-substituted); an explicit triple keeps the
+          -- supervised Java opt-in.
           case bootJavaOf opts of
             Left why -> do
               hPutStrLn stderr ("source-to-jar refused: " ++ why)
