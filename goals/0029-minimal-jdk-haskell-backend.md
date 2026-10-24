@@ -175,6 +175,36 @@ by this goal record. Exact commands, bound artifacts and remaining
 unsupported cases belong in the existing project completion/status
 record when executed. Goal 0030 stays blocked.
 
+## Current ordinary-backend coverage (source checked 2026-10-24)
+
+At integrated source `683df5010a3101a0becf7f70794ef5e05e975749`, native
+entry/orchestration and Python independence must not be counted as a whole
+Haskell backend. `SourceToJar.autoAfterDocs` first invokes Java
+`ghcjvm.compiler.Main --require-entry --record-targets=... --jar ...` on
+all bound boot and fresh JSTG documents (`SourceToJar.hs:1039`). Java reads
+and admits JSTG, then constructs `Codegen` and lowers closure bodies through
+`expr` (`Main.java:186-234,628-635`; `Codegen.java:669-670,1231-1232`).
+`KeepOrdinary` publishes that Java-lowered result. Selected native worker,
+pair and frame sidecars replace only their selected bindings; other bindings
+still use Java lowering. These inspected files were unchanged during the
+concurrent pruning/boot integration. Source blobs: SourceToJar `224c31d`,
+Java Main `b046b229`, Codegen `0dc5fa5`, NativePlanAuto `897d0ea`.
+
+This is an explicit remaining implementation-sequence step 5 dependency,
+not a change to criteria 1-8. Java STG lowering is not the permitted
+writer-only adapter. A functional JAR alone cannot close this gap: evidence
+must bind Haskell-produced lowering for every supported binding in the
+selected corpus, with Java consuming emission requests instead of applying
+its STG `expr` path. Keep the selected worker/frame evidence scoped.
+
+Prepare the next substantial Muse backend block by reconciling delivered
+families/authors and the existing typed-emission bridge. Identify genuine
+whole-program representation, closure/frame and metadata seams before
+dependent parallel writers; use ready disjoint families and compiled
+Haskell examples where those seams already permit them. Preserve the
+current pruning/boot outcome and runnable installed-command qualification.
+No new pipeline, goal, approval packet or completion claim is introduced.
+
 ## Functional milestone 2026-10-17: one native Haskell-lowered raw worker
 
 ONE native Haskell-lowered raw worker through the actual compiled
