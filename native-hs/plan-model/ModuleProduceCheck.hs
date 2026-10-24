@@ -1,0 +1,285 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Focused checks for the structural producer: a hand-built module
+-- mirroring the observed capture shapes (string item, con static,
+-- reentrant primop worker, reentrant case worker allocating @I#@,
+-- external call) assembles into a validating request plus contracts
+-- with exact round-trips; refusal rows pin every explicit producer
+-- refusal. No fixture or JVM execution.
+module Main (main) where
+
+import Control.Monad (unless)
+import qualified LinkMetadata as LM
+import Jstg.Ast (..)
+import ModuleBody (..)
+import ModuleProduce (..)
+import ModuleRequest (..)
+import PlanModel
+  ( Admission (..)
+  , MethodRef (..)
+  , Op (..)
+  , Plan (..)
+  , WorkerIdent (..)
+  , exactReserved
+  , planGate
+  )
+
+main :: IO ()
+main = do
+  positiveAssembly
+  voidFormalAssembly
+  refusalRows
+  putStrLn "ModuleProduceCheck: focused checks passed"
+
+assert :: String -> Bool -> IO ()
+assert label condition = unless condition (ioError (userError label))
+
+isLeft :: Either a b -> Bool
+isLeft (Left _) = True
+isLeft _ = False
+
+unit :: String
+unit = "u"
+
+modul :: String
+modul = "M"
+
+docHash :: String
+docHash = replicate 64 'a'
+
+srcHash :: String
+srcHash = replicate 64 'b'
+
+rep :: String -> AstRep
+rep = AstRep
+
+bIdent :: String -> AstIdent
+bIdent name = AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing Nothing
+
+cIdent :: String -> AstIdent
+cIdent name = AstIdent ConstructorEntity (Just unit) (Just modul) "d" name Nothing Nothing
+
+tIdent :: String -> AstIdent
+tIdent name = AstIdent TyconEntity (Just unit) (Just modul) "d" name Nothing Nothing
+
+-- | Externals live outside the request module: the v2 envelope
+-- refuses an import that names the requesting module itself.
+eIdent :: String -> AstIdent
+eIdent name = AstIdent BindingEntity (Just "b") (Just "Ext") "v" name Nothing Nothing
+
+sBinder :: String -> String -> AstBinder
+sBinder name _bytes = AstBinder (bIdent name) [rep "addr"] (Just True)
+
+fBinder :: AstBinder
+fBinder = AstBinder (bIdent "f") [rep "int"] (Just True)
+
+xBinder :: AstBinder
+xBinder = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0)) [rep "int"] Nothing
+
+yBinder :: AstBinder
+yBinder = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "y" Nothing (Just 0)) [rep "int"] Nothing
+
+rBinder :: AstBinder
+rBinder = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "r" Nothing (Just 0)) [rep "int"] Nothing
+
+zBinder :: AstBinder
+zBinder = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "z" Nothing (Just 0)) [rep "lifted"] Nothing
+
+fBody :: AstExpr
+fBody = AstOp (PrimOp "+#") [AstVar (binderIdent xBinder), AstLitArg (NumberLiteral "int" "1")] [rep "int"] Nothing
+
+fRhs :: AstRhs
+fRhs = AstClosure "reentrant" "dont-care" [] [xBinder] fBody (Just [rep "int"]) Nothing
+
+gBody :: AstExpr
+gBody = AstCase
+  (AstApp (bIdent "f") [AstVar (binderIdent yBinder)])
+  rBinder
+  (PrimAlt (rep "int"))
+  [AstAlt DefaultAlt [] (AstCon (cIdent "I#") [AstVar (binderIdent rBinder)] [])]
+
+gRhs :: AstRhs
+gRhs = AstClosure "reentrant" "dont-care" [] [yBinder] gBody (Just [rep "int"]) Nothing
+
+hBody :: AstExpr
+hBody = AstApp (eIdent "print") [AstVar (binderIdent zBinder)]
+
+hRhs :: AstRhs
+hRhs = AstClosure "reentrant" "dont-care" [] [zBinder] hBody (Just [rep "lifted"]) Nothing
+
+kBody :: AstExpr
+kBody = AstApp (eIdent "trace") [AstVar (eIdent "val"), AstVar (binderIdent zBinder)]
+
+kRhs :: AstRhs
+kRhs = AstClosure "reentrant" "dont-care" [] [zBinder] kBody (Just [rep "lifted"]) Nothing
+
+kBinder :: AstBinder
+kBinder = AstBinder (bIdent "k") [rep "lifted"] (Just False)
+
+mkCon :: AstIdent
+mkCon = cIdent "Mk"
+
+iCon :: AstIdent
+iCon = cIdent "I#"
+
+tCon :: AstIdent
+tCon = tIdent "T"
+
+cellRhs :: AstRhs
+cellRhs = AstConRhs "dont-care" mkCon [AstVar (bIdent "$s")] Nothing
+
+miniDoc :: AstDoc
+miniDoc = AstDoc "2.2" unit modul []
+  [ AstString (sBinder "$s" "48656c6c6f") "48656c6c6f"
+  , AstBindGroup False [AstBind fBinder fRhs]
+  , AstBindGroup False [AstBind (AstBinder (bIdent "g") [rep "int"] (Just True)) gRhs]
+  , AstBindGroup False [AstBind (AstBinder (bIdent "h") [rep "lifted"] (Just True)) hRhs]
+  , AstBindGroup False [AstBind kBinder kRhs]
+  , AstBindGroup False [AstBind (AstBinder (bIdent "cell") [rep "lifted"] (Just True)) cellRhs]
+  ]
+  [ AstConstructor mkCon tCon 0 1 (FieldReps [rep "addr"])
+  , AstConstructor iCon tCon 1 1 (FieldReps [rep "int"])
+  ]
+  [ AstTycon tCon [(mkCon, 0), (iCon, 1)] ]
+  [ AstExternal (eIdent "print") 0 "absent" "other" (Just [rep "lifted"]) Nothing
+  , AstExternal (eIdent "trace") 0 "absent" "other" (Just [rep "lifted"]) Nothing
+  , AstExternal (eIdent "val") 0 "absent" "other" (Just [rep "lifted"]) Nothing
+  ]
+
+-- | Method owner in the existing @hs/<unit>/<module>@ shape the plan
+-- gate requires; the worker identity keeps real module spellings.
+miniPlan :: WorkerIdent -> String -> Plan
+miniPlan worker method =
+  Plan worker (MethodRef ("hs/" ++ unit ++ "/" ++ modul) method) docHash srcHash
+    exactReserved [] [OLabel "b0" [0, 1], OLdcInt 2, OIReturn]
+    (Admission worker docHash srcHash planGate)
+
+workerFor :: String -> WorkerIdent
+workerFor name = WorkerIdent unit modul name "v"
+
+miniPlans :: BlockPlans
+miniPlans =
+  [ ((lmIdent "f", "b0"), miniPlan (workerFor "f") "b0")
+  , ((lmIdent "g", "b0"), miniPlan (workerFor "g") "b0")
+  , ((lmIdent "g", "b1"), miniPlan (workerFor "g") "b1")
+  , ((lmIdent "h", "b0"), miniPlan (workerFor "h") "b0")
+  , ((lmIdent "k", "b0"), miniPlan (workerFor "k") "b0")
+  ]
+  where
+    lmIdent name = LM.Identity "binding" unit modul name "v" Nothing Nothing
+
+positiveAssembly :: IO ()
+positiveAssembly = case produceModule miniDoc docHash srcHash miniPlans of
+  Left why -> ioError (userError ("mini module refused: " ++ why))
+  Right pm -> do
+    let request = pmRequest pm
+    assert "six bindings assembled" (length (mrBindings request) == 6)
+    assert "three imports assembled" (length (mrImports request) == 3)
+    assert "four contracts assembled" (length (pmContracts pm) == 4)
+    assert "no program entry for the library module" (mrProgramEntry request == Nothing)
+    assert "five block entries" (length (mrBlockEntries request) == 5)
+    assert "trace import agrees on two args"
+      (any (\imp -> LM.importArity imp == 2) (mrImports request))
+    case parseModuleRequest (encodeModuleRequest request) of
+      Left why -> ioError (userError ("request re-parse refused: " ++ why))
+      Right back -> assert "request round-trips" (back == request)
+    mapM_ roundTripContract (pmContracts pm)
+    case [c | c <- pmContracts pm, contractName c == "g"] of
+      [gContract] -> do
+        assert "g contract suspends" (length (bcBlocks gContract) == 2)
+        assert "g resume owns the I# use" (contractConUses gContract == 1)
+      _ -> ioError (userError "g contract missing")
+    where
+      contractName = LM.identName . bcBinding
+      contractConUses c = sum (map (length . bbConUses) (bcBlocks c))
+
+roundTripContract :: BodyContract -> IO ()
+roundTripContract contract = case parseBodyContract (encodeBodyContract contract) of
+  Left why -> ioError (userError ("contract re-parse refused: " ++ why))
+  Right back -> assert "contract round-trips" (back == contract)
+
+-- | A single-VOID-formal function (the observed Hello @main1@ shape)
+-- assembles: arity counts the declared formal, the erased formal
+-- contributes the @"void"@ spelling, and the VOID external imports
+-- as a value with no runtime word.
+voidFormalAssembly :: IO ()
+voidFormalAssembly = case produceModule voidDoc docHash srcHash voidPlans of
+  Left why -> ioError (userError ("void module refused: " ++ why))
+  Right pm -> do
+    let request = pmRequest pm
+    assert "one void binding assembled" (length (mrBindings request) == 1)
+    case mrBindings request of
+      [binding] -> do
+        assert "void formal keeps arity one" (mbArity binding == Just 1)
+        assert "void formal erases to void" (mbArgReps binding == Just ["void"])
+      _ -> ioError (userError "void binding missing")
+    assert "void externals import" (length (mrImports request) == 2)
+    assert "void call arg stays void"
+      (any (\imp -> LM.importArity imp == 1 && LM.importArgReps imp == ["void"])
+        (mrImports request))
+    assert "void request validates" (validateModuleRequest request == Right ())
+    case parseModuleRequest (encodeModuleRequest request) of
+      Left why -> ioError (userError ("void request re-parse refused: " ++ why))
+      Right back -> assert "void request round-trips" (back == request)
+  where
+    voidDoc = AstDoc "2.2" unit modul []
+      [ AstBindGroup False [AstBind vTopBinder vRhs] ]
+      [] []
+      [ AstExternal (eIdent "sink") 1 "function" "other" (Just [rep "lifted"]) Nothing
+      , AstExternal (eIdent "void#") 0 "absent" "other" (Just []) Nothing
+      ]
+    vTopBinder = AstBinder (bIdent "v") [] (Just True)
+    vLocalVoid = AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)
+    vBody = AstApp (eIdent "sink") [AstVar (eIdent "void#")]
+    vRhs = AstClosure "reentrant" "dont-care" [] [AstBinder vLocalVoid [] Nothing] vBody (Just [rep "lifted"]) Nothing
+    voidPlans =
+      [ ((LM.Identity "binding" unit modul "v" "v" Nothing Nothing, "b0")
+        , miniPlan (workerFor "v") "b0")
+      ]
+
+refusalRows :: IO ()
+refusalRows = do
+  assert "missing block plan refuses"
+    (isLeft (produceModule miniDoc docHash srcHash (tail miniPlans)))
+  assert "bad document hash refuses"
+    (isLeft (produceModule miniDoc (replicate 63 'a') srcHash miniPlans))
+  assert "single-entry update refuses" (isLeft (produceModule singleEntryDoc docHash srcHash miniPlans))
+  assert "undeclared constructor refuses" (isLeft (produceModule badConDoc docHash srcHash miniPlans))
+  assert "static argument naming an import refuses" (isLeft (produceModule importArgDoc docHash srcHash miniPlans))
+  assert "missing exported flag refuses" (isLeft (produceModule noExportDoc docHash srcHash miniPlans))
+  assert "nested case refuses" (isLeft (produceModule nestedCaseDoc docHash srcHash miniPlans))
+  assert "foreign operation refuses" (isLeft (produceModule foreignOpDoc docHash srcHash miniPlans))
+  assert "ambiguous program entry refuses" (isLeft (produceModule twoMainsDoc docHash srcHash twoMainsPlans))
+  where
+    singleEntryDoc = miniDoc
+      { astItems = AstString (sBinder "$s" "48656c6c6f") "48656c6c6f" : AstBindGroup False [AstBind fBinder fRhsSingle] : drop 2 (astItems miniDoc) }
+    fRhsSingle = AstClosure "single-entry" "dont-care" [] [xBinder] fBody (Just [rep "int"]) Nothing
+    badConDoc = miniDoc
+      { astItems = AstString (sBinder "$s" "48656c6c6f") "48656c6c6f" : AstBindGroup False [AstBind fBinder fRhs] : AstBindGroup False [AstBind (AstBinder (bIdent "g") [rep "int"] (Just True)) gRhs] : AstBindGroup False [AstBind (AstBinder (bIdent "h") [rep "lifted"] (Just True)) hRhs] : AstBindGroup False [AstBind kBinder kRhs] : [AstBindGroup False [AstBind (AstBinder (bIdent "cell") [rep "lifted"] (Just True)) badCellRhs]] }
+    badCellRhs = AstConRhs "dont-care" (cIdent "Nope") [AstVar (bIdent "$s")] Nothing
+    importArgDoc = miniDoc
+      { astItems = AstString (sBinder "$s" "48656c6c6f") "48656c6c6f" : AstBindGroup False [AstBind fBinder fRhs] : AstBindGroup False [AstBind (AstBinder (bIdent "g") [rep "int"] (Just True)) gRhs] : AstBindGroup False [AstBind (AstBinder (bIdent "h") [rep "lifted"] (Just True)) hRhs] : AstBindGroup False [AstBind kBinder kRhs] : [AstBindGroup False [AstBind (AstBinder (bIdent "cell") [rep "lifted"] (Just True)) importCellRhs]] }
+    importCellRhs = AstConRhs "dont-care" mkCon [AstVar (eIdent "print")] Nothing
+    noExportDoc = miniDoc
+      { astItems = AstString (sBinder "$s" "48656c6c6f") "48656c6c6f" : AstBindGroup False [AstBind noExportBinder fRhs] : drop 2 (astItems miniDoc) }
+    noExportBinder = AstBinder (bIdent "f") [rep "int"] Nothing
+    nestedCaseDoc = miniDoc
+      { astItems = AstString (sBinder "$s" "48656c6c6f") "48656c6c6f" : AstBindGroup False [AstBind fBinder fRhsNested] : drop 2 (astItems miniDoc) }
+    fRhsNested = AstClosure "reentrant" "dont-care" [] [xBinder] nestedBody (Just [rep "int"]) Nothing
+    nestedBody = AstCase inner rBinder (PrimAlt (rep "int")) [AstAlt DefaultAlt [] (AstLit (NumberLiteral "int" "0"))]
+    inner = AstCase (AstLit (NumberLiteral "int" "1")) rBinder (PrimAlt (rep "int")) [AstAlt DefaultAlt [] (AstLit (NumberLiteral "int" "2"))]
+    foreignOpDoc = miniDoc
+      { astItems = AstString (sBinder "$s" "48656c6c6f") "48656c6c6f" : AstBindGroup False [AstBind fBinder fRhsForeign] : drop 2 (astItems miniDoc) }
+    fRhsForeign = AstClosure "reentrant" "dont-care" [] [xBinder] foreignBody (Just [rep "int"]) Nothing
+    foreignBody = AstOp (ForeignStatic "lib" "sym" "t" True) [AstVar (binderIdent xBinder)] [rep "int"] Nothing
+    twoMainsDoc = AstDoc "2.2" unit modul []
+      [ AstBindGroup False [AstBind mainBinder mainRhs]
+      , AstBindGroup False [AstBind mainBinder mainRhs]
+      ]
+      [] [] []
+    mainBinder = AstBinder (AstIdent BindingEntity (Just unit) (Just ":Main") "v" "main" Nothing Nothing) [rep "lifted"] (Just True)
+    mainRhs = AstClosure "updatable" "caf" [] hBody (Just [rep "lifted"]) Nothing
+    twoMainsPlans =
+      [ ((LM.Identity "binding" unit ":Main" "main" "v" Nothing Nothing, "b0"), miniPlan (WorkerIdent unit ":Main" "main" "v") "b0")
+      , ((LM.Identity "binding" unit ":Main" "main" "v" Nothing Nothing, "b1"), miniPlan (WorkerIdent unit ":Main" "main" "v") "b1")
+      ]

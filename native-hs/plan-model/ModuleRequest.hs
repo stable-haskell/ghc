@@ -143,8 +143,9 @@ data LiteralEntry = LiteralEntry
 
 -- | Finished whole-module request. @mrBlockEntries@ are the module's
 -- exported roots and must resolve to bindings; @mrInventory@ is the
--- validated JSTG binding inventory and must be covered by bindings,
--- statics, constructors (imports are external and never inventoried).
+-- validated JSTG top-level binding inventory and must be covered by
+-- bindings and statics (imports are external and never inventoried,
+-- and constructors are covered at their use sites instead).
 data ModuleRequest = ModuleRequest
   { mrUnit :: String
   , mrModule :: String

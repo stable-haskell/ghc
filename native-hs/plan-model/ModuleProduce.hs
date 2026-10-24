@@ -1,0 +1,836 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Structural whole-module producer: validated JSTG 'AstDoc' plus
+-- caller-supplied per-block 'Plan's assemble into the frozen v2
+-- finished-module request and its additive body contracts.
+--
+-- The producer owns every table meaning and cross-check; it never
+-- trusts a caller-supplied list where the document settles the fact:
+--
+-- * the binding inventory is recomputed from the document's own
+--   top-level binders, so a co-omitted entry cannot pass;
+-- * every call target, constructor use, static argument and entry
+--   resolves against the document's bindings, declared constructors,
+--   declared externals or the accompanying import rows;
+-- * block plans arrive from the code-emitter backend keyed by
+--   (binding, block label); a missing block plan refuses loudly
+--   instead of falling back to Java STG lowering.
+--
+-- Scope is exactly the observed capture shapes (@Main.jstg.json@,
+-- pinned GHC 9.14 -O0 -no-link, JSTG 2.2-draft): string items,
+-- constructor right-hand sides, reentrant closures with formals,
+-- updatable nullary CAFs, external references, and case-split bodies
+-- with default/data/literal alternatives. Anything else — ticks,
+-- lets, foreign or primcall operations, single-entry or jumped-to
+-- updates, unboxed constructor layouts, rubbish literals, nested
+-- calls in argument position, constructor arguments naming imports,
+-- or a missing exported flag — refuses explicitly. The plan bodies
+-- themselves stay the emitter lane's work behind 'BlockPlans'.
+module ModuleProduce
+  ( BlockPlans
+  , ProducedModule (..)
+  , produceModule
+  ) where
+
+import Control.Monad (unless)
+import Data.List (nub)
+import qualified LinkMetadata as LM
+import Jstg.Ast (..)
+import ModuleBody (..)
+import ModuleRequest (..)
+import PlanModel (Plan)
+
+-- | Per-block method plans supplied by the code-emitter backend,
+-- keyed by (binding identity, producer-assigned block label).
+type BlockPlans = [((LM.Identity, String), Plan)]
+
+-- | The assembled outcome: the frozen v2 request plus one body
+-- contract per planned (function/caf) binding.
+data ProducedModule = ProducedModule
+  { pmRequest :: ModuleRequest
+  , pmContracts :: [BodyContract]
+  } deriving (Eq, Show)
+
+-- | Assemble a whole module from its validated document. Document and
+-- source hashes bind every embedded plan; block plans come from the
+-- emitter backend and are looked up, never invented.
+produceModule :: AstDoc -> String -> String -> BlockPlans -> Either String ProducedModule
+produceModule doc docHash srcHash plans = do
+  checkHex64 "doc_sha256" docHash
+  checkHex64 "source_sha256" srcHash
+  tops <- topBindings doc
+  let inventory = map fst tops
+      classified = labelPlanned tops
+      plannedPairs = [(ident, item) | (ident, item, _, Just _) <- classified]
+  ctors <- assembleConstructors doc
+  entry <- programEntry tops
+  sib <- sibTable classified
+  extDecl <- extTable doc
+  skels <- mapM (skeletonOf sib (extReps extDecl)) plannedPairs
+  imports <- assembleImports extDecl skels
+  (statics, staticDefs) <- assembleStatics classified imports ctors
+  lits <- assembleLiterals classified
+  assembled <- mapM (assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels) classified
+  let request = ModuleRequest
+        { mrUnit = astUnit doc
+        , mrModule = astModule doc
+        , mrDocHash = docHash
+        , mrSrcHash = srcHash
+        , mrBlockEntries = [ident | (ident, (_, True)) <- tops]
+        , mrProgramEntry = entry
+        , mrImports = imports
+        , mrStatics = statics
+        , mrStaticDefs = staticDefs
+        , mrConstructors = ctors
+        , mrLiterals = lits
+        , mrBindings = [binding | (_, binding, _) <- assembled]
+        , mrInventory = inventory
+        , mrRefusedBindings = []
+        , mrRefusedRefs = []
+        }
+  validateModuleRequest request
+  let provided = inventory
+      importIds = map LM.importId imports
+  mapM_ (validateBodyContract provided importIds ctors) [contract | (_, _, contract) <- assembled]
+  pure (ProducedModule request [contract | (_, _, contract) <- assembled])
+
+-- | External declared representation spells keyed by identity.
+extReps :: [(LM.Identity, Integer, [String])] -> [(String, [String])]
+extReps exts = [(LM.identityKey ident, reps) | (ident, _, reps) <- exts]
+
+-- | Pair each planned top-level item with its method label,
+-- assigned sequentially in document order starting at zero.
+labelPlanned :: [(LM.Identity, (TopItem, Bool))] -> [(LM.Identity, TopItem, Bool, Maybe Integer)]
+labelPlanned tops = go 0 tops
+  where
+    go _ [] = []
+    go next ((ident, (item, exported)) : rest) = case item of
+      TopClosure (FunClass _ _ _ _) _ -> (ident, item, exported, Just next) : go (next + 1) rest
+      TopClosure (CafClass _ _) _ -> (ident, item, exported, Just next) : go (next + 1) rest
+      _ -> (ident, item, exported, Nothing) : go next rest
+
+-- | Constructor identity from a constructor-entity identifier.
+conIdentOf :: AstIdent -> Either String LM.Identity
+conIdentOf ident = do
+  unless (identEntity ident == ConstructorEntity)
+    (Left "constructor reference names a non-constructor entity")
+  unit <- requireField "constructor.unit" (identUnit ident)
+  modul <- requireField "constructor.module" (identModule ident)
+  pure (LM.Identity "constructor" unit modul
+    (identName ident) (identNamespace ident)
+    (fmap fromInteger (identOrdinal ident)) (identParent ident))
+
+-- | Static definition argument from a constructor argument. Only
+-- shapes the v2 static-argument codec can carry are admitted:
+-- top-level references resolve to the address, constructor or
+-- binding pool; @null-addr@ passes through; label literals intern
+-- against the literal table. Number, character, string, float and
+-- double literals have no static-argument shape and refuse, as do
+-- references to imports: v2 static arguments cannot name imports.
+staticArgOf :: [LM.Identity] -> [LM.Identity] -> [LM.Identity] -> [LM.Identity] -> AstArg -> Either String LM.StaticArg
+staticArgOf addrIds ctorIds bindingIds importIds (AstVar v) = do
+  ident <- refIdent "static argument" v
+  let key = LM.identityKey ident
+      member pool = key `elem` map LM.identityKey pool
+  if member addrIds
+    then Right (LM.ArgStatic ident "addr")
+    else if member ctorIds
+      then Right (LM.ArgStatic ident "constructor")
+      else if member bindingIds
+        then Right (LM.ArgStatic ident "binding")
+        else if member importIds
+          then Left ("static argument names an import, which v2 static arguments cannot carry: " ++ key)
+          else Left ("static argument names nothing the request provides: " ++ key)
+staticArgOf _ _ _ _ (AstLitArg NullAddrLiteral) = Right LM.ArgNullAddr
+staticArgOf _ _ _ _ (AstLitArg (LabelLiteral name _)) = Right (LM.ArgLabel name)
+staticArgOf _ _ _ _ (AstLitArg lit) =
+  Left ("constructor argument literal has no static-argument shape (" ++ litKindOf lit ++ ")")
+
+-- | Identity of a reference that must name a table entry: locals
+-- (formals, scrutinee and pattern variables) carry no unit or module
+-- and refuse, since no table can name them.
+refIdent :: String -> AstIdent -> Either String LM.Identity
+refIdent ctx ident = do
+  unit <- requireField (ctx ++ ".unit") (identUnit ident)
+  modul <- requireField (ctx ++ ".module") (identModule ident)
+  pure (LM.Identity (entitySpelling (identEntity ident)) unit modul
+    (identName ident) (identNamespace ident)
+    (fmap fromInteger (identOrdinal ident)) (identParent ident))
+
+requireField :: String -> Maybe String -> Either String String
+requireField _ (Just text)
+  | not (null text) = Right text
+requireField field _ = Left ("reference lacks " ++ field)
+
+-- | Per-formal runtime representation spellings, one entry per
+-- formal so positions stay aligned with the declared arity. A formal
+-- with no declared representations is VOID (erased before any machine
+-- emission) and contributes the @"void"@ spelling; more than one
+-- representation refuses, since the writer replays one word per
+-- argument. The observed Hello @main1@ carries exactly this shape: a
+-- single VOID formal.
+formalArgReps :: LM.Identity -> [AstBinder] -> Either String [String]
+formalArgReps ident binders = concat <$> mapM one binders
+  where
+    one binder = case binderReps binder of
+      [] -> Right ["void"]
+      [rep] -> Right [repSpelling rep]
+      _ -> Left ("formal without exactly one representation: " ++ LM.identityKey ident)
+
+litKindOf :: AstLiteral -> String
+litKindOf (NumberLiteral _ _) = "number"
+litKindOf (CharLiteral _) = "char"
+litKindOf (StringLiteral _) = "string"
+litKindOf NullAddrLiteral = "null-addr"
+litKindOf (FloatBits _) = "float-bits"
+litKindOf (DoubleBits _) = "double-bits"
+litKindOf (RubbishLiteral _) = "rubbish"
+litKindOf (LabelLiteral _ _) = "label"
+
+-- | 64-character hexadecimal document and source hashes, mirroring
+-- the admission emitter's gate.
+checkHex64 :: String -> String -> Either String ()
+checkHex64 ctx text =
+  unless (length text == 64 && all isHexChar text)
+    (Left (ctx ++ " is not 64-hex"))
+  where
+    isHexChar c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+-- | Declared constructors with their tags and field representations.
+-- Unboxed layouts are outside the v2 constructor table and refuse.
+-- Every constructor's tycon must be declared with a matching tag.
+assembleConstructors :: AstDoc -> Either String [LM.Constructor]
+assembleConstructors doc = do
+  tyconTable <- mapM convertTycon (astTycons doc)
+  ctors <- mapM convert (astConstructors doc)
+  mapM_ (checkTycon tyconTable) ctors
+  pure ctors
+  where
+    convert (AstConstructor ident _ tag _ layout) = do
+      con <- conIdentOf ident
+      reps <- case layout of
+        FieldReps fields -> pure (map repSpelling fields)
+        UnboxedLayout kind -> Left ("unboxed constructor layout is outside the producer scope: " ++ kind)
+      pure (LM.Constructor con (fromInteger tag) reps)
+    convertTycon (AstTycon ident entries) = do
+      con <- conIdentOf ident
+      tags <- mapM convertEntry entries
+      pure (LM.identityKey con, tags)
+    convertEntry (ident, tag) = do
+      con <- conIdentOf ident
+      pure (LM.identityKey con, tag)
+    checkTycon table ctor = do
+      tycon <- tyconOf (LM.ctorId ctor)
+      case lookup tycon table of
+        Nothing -> Left "constructor tycon is not declared"
+        Just tags -> case lookup (LM.identityKey (LM.ctorId ctor)) tags of
+          Just tag | tag == toInteger (LM.ctorTag ctor) -> Right ()
+          Just _ -> Left "constructor tag disagrees with its tycon table entry"
+          Nothing -> Left "constructor is missing from its tycon table entry"
+    tyconOf con = do
+      let matches =
+            [ LM.identityKey ident
+            | AstConstructor cid tycon _ _ _ <- astConstructors doc
+            , sameCon cid con
+            , Right ident <- [conIdentOf tycon]
+            ]
+      case matches of
+        (key : _) -> Right key
+        [] -> Left "constructor lacks a declaration"
+    sameCon cid con = case conIdentOf cid of
+      Right ident -> LM.identityKey ident == LM.identityKey con
+      Left _ -> False
+
+-- | Declared result representations per top-level identity key,
+-- plus whether the binding is callable: functions and CAFs declare
+-- their type reps; address bindings denote addresses; static
+-- constructor cells denote lifted references.
+sibTable :: [(LM.Identity, TopItem, Bool, Maybe Integer)] -> Either String [(String, ([String], Bool))]
+sibTable classified = mapM repOf classified
+  where
+    repOf (ident, item, _, _) = case item of
+      TopString _ -> Right (LM.identityKey ident, (["addr"], False))
+      TopStatic _ _ -> Right (LM.identityKey ident, (["lifted"], False))
+      TopClosure (FunClass _ _ _ resultReps) _ -> Right (LM.identityKey ident, (resultReps, True))
+      TopClosure (CafClass _ resultReps) _ -> Right (LM.identityKey ident, (resultReps, True))
+
+-- | Declared externals with their arities and representation spells.
+-- Externals are global by the reader's gate; representation spells
+-- are required here because both calls and value uses replay them.
+extTable :: AstDoc -> Either String [(LM.Identity, Integer, [String])]
+extTable doc = mapM convert (astExternals doc)
+  where
+    convert (AstExternal ident arity _ _ reps deadEnd) = do
+      ext <- refIdent "external" ident
+      unless (deadEnd /= Just True)
+        (Left ("dead-end external is outside the producer scope: " ++ LM.identityKey ext))
+      -- A missing representation list refuses: the declaration is
+      -- absent. An empty list is the valid VOID shape (observed
+      -- @void#@): it contributes the @"void"@ spelling, never a word.
+      case reps of
+        Just fields -> pure (ext, arity, map repSpelling fields)
+        Nothing -> Left ("external without declared representations: " ++ LM.identityKey ext)
+
+-- | Skeleton call before table resolution: the callee identity as
+-- written, the call arity, the actual argument representation spells
+-- and the use-site expected result spells.
+data SkCall
+  = SkFun AstIdent Int [String] [String]
+  | SkPrim String Int [String] [String]
+  deriving (Eq, Show)
+
+-- | One structural block: its role, its call sites, the constructors
+-- it allocates and the data alternatives it matches.
+data SkBlock = SkBlock
+  { skRole :: BodyRole
+  , skCalls :: [SkCall]
+  , skCons :: [AstIdent]
+  , skAlts :: [AstIdent]
+  } deriving (Eq, Show)
+
+-- | Scope of representation spells for value resolution, keyed by
+-- local name, namespace and ordinal.
+type Scope = [((String, String, Maybe Integer), [String])]
+
+-- | Representation environment for extraction: the local scope plus
+-- the sibling and external declared spells.
+data RepEnv = RepEnv
+  { reScope :: Scope
+  , reSib :: [(String, ([String], Bool))]
+  , reExt :: [(String, [String])]
+  }
+
+-- | Structural block segmentation of one planned binding body. Only
+-- the observed shapes segment: a top-level case splits into an entry
+-- block for the scrutinee plus one resume block per alternative;
+-- anything else is a single entry block. Nested cases, lets and
+-- ticks refuse.
+extractSkeleton :: RepEnv -> [String] -> AstExpr -> Either String [SkBlock]
+extractSkeleton env tailReps body = case body of
+  AstCase scrut binder _ alts -> do
+    bReps <- reqBinderReps "case binder" binder
+    (calls, cons, _) <- headParts env bReps scrut
+    altBlocks <- mapM (altBlock env tailReps bReps) alts
+    pure (SkBlock EntryBlock calls cons [] : altBlocks)
+  _ -> do
+    (calls, cons, _) <- headParts env tailReps body
+    pure [SkBlock EntryBlock calls cons []]
+
+-- | One alternative becomes one resume block. Data alternatives must
+-- name declared constructors; literal alternatives must agree with
+-- the case binder spells.
+altBlock :: RepEnv -> [String] -> [String] -> AstAlt -> Either String SkBlock
+altBlock env tailReps bReps (AstAlt con binders rhs) = do
+  dataCons <- case con of
+    DefaultAlt -> pure []
+    DataAlt c -> pure [c]
+    LitAlt lit -> do
+      r <- litRep lit
+      unless (r `elem` bReps) (Left "literal alternative disagrees with the case binder")
+      pure []
+  bScope <- mapM altBinder binders
+  (calls, cons, _) <- headParts (env { reScope = bScope ++ reScope env }) tailReps rhs
+  pure (SkBlock ResumeBlock calls cons dataCons)
+  where
+    altBinder b = do
+      reps <- reqBinderReps "pattern binder" b
+      pure (scopeKey (binderIdent b), reps)
+
+-- | Calls and constructor uses of one straight-line head: an
+-- application, a primop, a constructor allocation, or a bare formal
+-- scrutinee. Anything else refuses.
+headParts :: RepEnv -> [String] -> AstExpr -> Either String ([SkCall], [AstIdent], [AstIdent])
+headParts env expected expr = case expr of
+  AstApp fun args -> do
+    argReps <- mapM (valueRep env) args
+    pure ([SkFun fun (length args) argReps expected], [], [])
+  AstOp (PrimOp name) args reps _ -> do
+    unless (not (null name)) (Left "primop without a name")
+    argReps <- mapM (valueRep env) args
+    let rreps = map repSpelling reps
+    unless (not (null rreps)) (Left "primop without result representations")
+    unless (rreps == expected) (Left "primop result disagrees with its use site")
+    pure ([SkPrim name (length args) argReps rreps], [], [])
+  AstOp _ _ _ _ -> Left "primcall and foreign operations are outside the producer scope"
+  AstCon con args _ -> do
+    mapM_ (valueRep env) args
+    pure ([], [con], [])
+  -- A bare variable body has no 'AstExpr' shape: the reader admits no
+  -- variable expression tag, so this case is unreachable by construction.
+  AstLit _ -> Left "literal body is outside the producer scope"
+  AstCase _ _ _ _ -> Left "nested case is outside the producer scope"
+  AstLet _ _ _ -> Left "let is outside the producer scope"
+  AstLetNoEscape _ _ _ -> Left "let-no-escape is outside the producer scope"
+  AstTick _ _ -> Left "tick is outside the producer scope"
+
+scopeKey :: AstIdent -> (String, String, Maybe Integer)
+scopeKey ident = (identName ident, identNamespace ident, identOrdinal ident)
+
+-- | Binder representation spellings for one scope entry. Empty is
+-- the valid VOID shape (erased before any machine emission); the
+-- single live spelling replays one machine word.
+reqBinderReps :: String -> AstBinder -> Either String [String]
+reqBinderReps _ binder = Right (map repSpelling (binderReps binder))
+
+-- | Resolve one skeleton call to a contract call site. Sibling
+-- callees must be callable bindings whose declared result agrees
+-- with the use site; external callees resolve against the import
+-- rows. Anything else refuses: the writer never invents a target.
+resolveCall
+  :: [(String, ([String], Bool))]
+  -> [(LM.Identity, Integer, [String])]
+  -> [LM.Import]
+  -> SkCall
+  -> Either String CallSite
+resolveCall sib extDecl imports call = case call of
+  SkPrim name arity argReps resultReps ->
+    Right (CallSite (CallPrimop name) arity argReps resultReps)
+  SkFun fun arity argReps expected -> do
+    ident <- refIdent "call target" fun
+    let key = LM.identityKey ident
+    case lookup key sib of
+      Just (reps, True) -> do
+        unless (reps == expected)
+          (Left ("call result disagrees with the callee declaration: " ++ key))
+        Right (CallSite (CallBinding ident) arity argReps reps)
+      Just (_, False) ->
+        Left ("call target is not a callable binding: " ++ key)
+      Nothing -> case lookup key extKeys of
+        Just _ -> do
+          let declared = importReps key
+          unless (declared == expected)
+            (Left ("call result disagrees with the external declaration: " ++ key))
+          Right (CallSite (CallBinding ident) arity argReps declared)
+        Nothing -> Left ("call target names nothing the module provides: " ++ key)
+  where
+    extKeys = [(LM.identityKey ident, reps) | (ident, _, reps) <- extDecl]
+    importReps key = case [reps | imp <- imports, LM.identityKey (LM.importId imp) == key, Just reps <- [LM.importResultReps imp]] of
+      (reps : _) -> reps
+      [] -> []
+
+-- | All variable identities mentioned by value positions in one
+-- expression: call targets and arguments, constructor arguments,
+-- scrutinees. Binders are excluded: they bind, not reference.
+collectVars :: AstExpr -> [AstIdent]
+collectVars expr = case expr of
+  AstApp fun args -> fun : concatMap argVars args
+  AstLit _ -> []
+  AstCon con args _ -> con : concatMap argVars args
+  AstOp _ args _ _ -> concatMap argVars args
+  AstCase scrut _ _ alts -> collectVars scrut ++ concatMap altVars alts
+  AstLet _ binds body -> concatMap bindVars binds ++ collectVars body
+  AstLetNoEscape _ binds body -> concatMap bindVars binds ++ collectVars body
+  AstTick _ body -> collectVars body
+  where
+    argVars (AstVar v) = [v]
+    argVars (AstLitArg _) = []
+    altVars (AstAlt con _ rhs) = altCon con ++ collectVars rhs
+    altCon (DataAlt c) = [c]
+    altCon _ = []
+    bindVars (AstBind _ rhs) = collectFromRhs rhs
+    collectFromRhs (AstClosure _ _ _ _ body _ _) = collectVars body
+    collectFromRhs (AstConRhs _ con args _) = con : concatMap argVars args
+
+-- | Binders bound inside one body: the case binder and scrutinee
+-- binders, pattern binders and let-bound binders, recursively.
+-- Anything referenced but bound by neither the formals nor this set
+-- is a capture the writer must save.
+collectBinders :: AstExpr -> [AstIdent]
+collectBinders expr = case expr of
+  AstApp _ _ -> []
+  AstLit _ -> []
+  AstCon _ _ _ -> []
+  AstOp _ _ _ _ -> []
+  AstCase scrut binder _ alts ->
+    collectBinders scrut ++ binderIdent binder : concatMap altBinders alts
+  AstLet _ binds rest -> concatMap bindBinders binds ++ collectBinders rest
+  AstLetNoEscape _ binds rest -> concatMap bindBinders binds ++ collectBinders rest
+  AstTick _ rest -> collectBinders rest
+  where
+    altBinders (AstAlt _ binders rhs) =
+      map binderIdent binders ++ collectBinders rhs
+    bindBinders (AstBind binder rhs) =
+      binderIdent binder : collectFromRhs rhs
+    collectFromRhs (AstClosure _ _ _ _ body _ _) = collectBinders body
+    collectFromRhs (AstConRhs _ _ _ _) = []
+
+-- | Skeleton segmentation for one planned binding: formal scope from
+-- its argument binders, expected tail spells from its declared
+-- result.
+skeletonOf
+  :: [(String, ([String], Bool))]
+  -> [(String, [String])]
+  -> (LM.Identity, TopItem)
+  -> Either String (LM.Identity, [SkBlock])
+skeletonOf sib ext (ident, item) = case item of
+  TopClosure (FunClass _ args _ resultReps) rhs -> do
+    scope <- formalScope args
+    body <- closureBody ident rhs
+    blocks <- extractSkeleton (RepEnv scope sib ext) resultReps body
+    pure (ident, blocks)
+  TopClosure (CafClass _ resultReps) rhs -> do
+    body <- closureBody ident rhs
+    blocks <- extractSkeleton (RepEnv [] sib ext) resultReps body
+    pure (ident, blocks)
+  _ -> Left ("internal: skeleton of an unplanned binding: " ++ LM.identityKey ident)
+
+formalScope :: [AstBinder] -> Either String Scope
+formalScope args = mapM entry args
+  where
+    entry binder = do
+      reps <- reqBinderReps "formal" binder
+      pure (scopeKey (binderIdent binder), reps)
+
+closureBody :: LM.Identity -> AstRhs -> Either String AstExpr
+closureBody _ (AstClosure _ _ _ _ body _ _) = Right body
+closureBody ident _ = Left ("internal: planned binding without a closure body: " ++ LM.identityKey ident)
+
+-- | Value representation of one argument: scoped formals and pattern
+-- variables first, then sibling declared results, then external
+-- declared spells. Exactly one spell is required everywhere: the
+-- writer replays one machine word or reference per argument.
+valueRep :: RepEnv -> AstArg -> Either String String
+valueRep env arg = case arg of
+  AstLitArg lit -> litRep lit
+  AstVar v -> case lookup (scopeKey v) (reScope env) of
+    Just [rep] -> Right rep
+    Just [] -> Right "void"
+    Just _ -> Left "scoped binder without exactly one representation"
+    Nothing -> do
+      ident <- refIdent "argument" v
+      let key = LM.identityKey ident
+      case lookup key (reSib env) of
+        Just ([rep], _) -> Right rep
+        Just ([], _) -> Right "void"
+        Just _ -> Left ("referenced binding without exactly one result representation: " ++ key)
+        Nothing -> case lookup key (reExt env) of
+          Just [rep] -> Right rep
+          Just [] -> Right "void"
+          Just _ -> Left ("referenced external without exactly one representation: " ++ key)
+          Nothing -> Left ("argument names nothing in scope: " ++ key)
+
+-- | Machine representation of one literal value.
+litRep :: AstLiteral -> Either String String
+litRep (NumberLiteral typ _)
+  | typ `elem` ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64", "float", "double"] = Right typ
+  | otherwise = Left ("number literal without a representation spelling: " ++ typ)
+litRep (CharLiteral _) = Right "word"
+litRep (StringLiteral _) = Right "addr"
+litRep NullAddrLiteral = Right "addr"
+litRep (FloatBits _) = Right "float"
+litRep (DoubleBits _) = Right "double"
+litRep (LabelLiteral _ _) = Right "addr"
+litRep (RubbishLiteral _) = Left "rubbish literal has no representation"
+
+-- | Import rows from the declared externals plus every call site.
+-- Each external called at least once contributes the agreed call
+-- arity and representations: all of its call sites must agree, and
+-- the agreed result must match the external's declared spells. An
+-- external only referenced as a value (never called) contributes a
+-- value-use row with its declared arity and empty argument spells.
+-- An external never referenced at all is omitted.
+assembleImports
+  :: [(LM.Identity, Integer, [String])]
+  -> [(LM.Identity, [SkBlock])]
+  -> Either String [LM.Import]
+assembleImports extDecl skels = mapM importRow extDecl
+  where
+    calls =
+      [ (fun, arity, argReps, expected)
+      | (_, blocks) <- skels
+      , SkBlock _ skcalls _ _ <- blocks
+      , SkFun fun arity argReps expected <- skcalls
+      ]
+    importRow (ext, declaredArity, declaredReps) = do
+      extKey <- Right (LM.identityKey ext)
+      let sites = [(arity, argReps, expected) | (fun, arity, argReps, expected) <- calls, funKey fun == extKey]
+      case sites of
+        [] -> pure (LM.Import ext (fromInteger declaredArity) [] (Just declaredReps))
+        (first : rest) -> do
+          mapM_ (agree first) rest
+          let (arity, argReps, expected) = first
+          unless (expected == declaredReps)
+            (Left ("call result disagrees with the external declaration: " ++ extKey))
+          pure (LM.Import ext (fromInteger (toInteger arity)) argReps (Just expected))
+      where
+        agree (arity, argReps, expected) (arity', argReps', expected')
+          | arity == arity' && argReps == argReps' && expected == expected' = Right ()
+          | otherwise = Left "call sites of one external disagree"
+    funKey fun = case refIdent "call target" fun of
+      Right ident -> LM.identityKey ident
+      Left _ -> ""
+
+-- | Static rows and definitions from constructor right-hand sides.
+-- The constructor must be declared; every argument resolves against
+-- the address, constructor, binding or import pools.
+assembleStatics
+  :: [(LM.Identity, TopItem, Bool, Maybe Integer)]
+  -> [LM.Import]
+  -> [LM.Constructor]
+  -> Either String ([LM.StaticEntry], [LM.StaticDef])
+assembleStatics classified imports ctors = do
+  rows <- mapM staticRow statics
+  pure (map fst rows, map snd rows)
+  where
+    statics =
+      [ (ident, con, args)
+      | (ident, TopStatic con args, _, _) <- classified
+      ]
+    addrIds = [ident | (ident, (TopString _, _)) <- topsOf classified]
+    ctorIds = map LM.ctorId ctors
+    bindingIds = [ident | (ident, _, _, _) <- classified]
+    importIds = map LM.importId imports
+    topsOf cs = [(ident, (item, exported)) | (ident, item, exported, _) <- cs]
+    staticRow (ident, con, args) = do
+      conIdent <- conIdentOf con
+      unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
+        (Left ("static definition names an undeclared constructor: " ++ LM.identityKey conIdent))
+      staticArgs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
+      pure (LM.StaticEntry ident "static", LM.StaticDef ident conIdent staticArgs)
+
+-- | Interned label literals from static constructor arguments. Only
+-- label literals intern: every other literal kind in a static
+-- payload already refused in 'staticArgOf'.
+assembleLiterals
+  :: [(LM.Identity, TopItem, Bool, Maybe Integer)]
+  -> Either String [LiteralEntry]
+assembleLiterals classified =
+  pure (nub [LiteralEntry name "label" name | (_, TopStatic _ args, _, _) <- classified, AstLitArg (LabelLiteral name _) <- args])
+
+-- | The compiler-recorded whole-program entry: the single binding in
+-- the @:Main@ module named @main@. Libraries omit it; ambiguity
+-- refuses in 'Either', never by crashing.
+programEntry :: [(LM.Identity, (TopItem, Bool))] -> Either String (Maybe ProgramEntry)
+programEntry tops = case entries of
+  [] -> Right Nothing
+  -- The recorded entry wrapper lives in the @:Main@ module; its
+  -- declaring module is @Main@. No caller hardcodes which binding the
+  -- wrapper applies: entry discovery names the wrapper only.
+  [ident] -> Right (Just (ProgramEntry ident (dropWhile (== ':') (LM.identModule ident))))
+  _ -> Left "ambiguous program entry: more than one :Main.main binding"
+  where
+    entries =
+      [ ident
+      | (ident, _) <- tops
+      , LM.identModule ident == ":Main"
+      , LM.identName ident == "main"
+      ]
+
+-- | One classified top-level item: a string item with its hex bytes,
+-- a static constructor right-hand side with its raw constructor
+-- reference and arguments (the static definition is built once the
+-- binding pools exist), or a closure with its kind data.
+data TopItem
+  = TopString String
+  | TopStatic AstIdent [AstArg]
+  | TopClosure ClosureClass AstRhs
+  deriving (Eq, Show)
+
+-- | Closure classification that the v2 binding kinds can carry:
+-- cost-centre tag, argument binders, argument and result
+-- representation spells.
+data ClosureClass
+  = FunClass String [AstBinder] [String] [String]
+  | CafClass String [String]
+  deriving (Eq, Show)
+
+-- | Top-level items in document order with their full identities and
+-- export flags. A binder without unit or module cannot be named in
+-- any table and refuses: only genuine top-level bindings are
+-- admissible here.
+topBindings :: AstDoc -> Either String [(LM.Identity, (TopItem, Bool))]
+topBindings doc = mapM item (astItems doc)
+  where
+    item (AstString binder bytes) = do
+      ident <- topIdent "string item" binder
+      exported <- requireExported ident binder
+      pure (ident, (TopString bytes, exported))
+    item (AstBindGroup _ binds) = do
+      unless (length binds == 1) (Left "producer supports only singleton bind groups")
+      let (AstBind binder rhs) = head binds
+      ident <- topIdent "binding" binder
+      exported <- requireExported ident binder
+      classified <- classifyRhs ident rhs
+      pure (ident, (classified, exported))
+
+-- | Full identity for a top-level binder. Local binders (formals,
+-- scrutinee and pattern variables) carry no unit or module and can
+-- never appear here.
+topIdent :: String -> AstBinder -> Either String LM.Identity
+topIdent ctx binder = do
+  let ident = binderIdent binder
+  unit <- requireTop (ctx ++ ".unit") (identUnit ident)
+  modul <- requireTop (ctx ++ ".module") (identModule ident)
+  unless (not (null (identName ident))) (Left (ctx ++ ": empty name"))
+  unless (not (null (identNamespace ident))) (Left (ctx ++ ": empty namespace"))
+  pure (LM.Identity (entitySpelling (identEntity ident)) unit modul
+    (identName ident) (identNamespace ident)
+    (fmap fromInteger (identOrdinal ident)) (identParent ident))
+  where
+    requireTop _ (Just text)
+      | not (null text) = Right text
+    requireTop field _ = Left ("top-level binder lacks " ++ field)
+
+entitySpelling :: Entity -> String
+entitySpelling BindingEntity = "binding"
+entitySpelling ConstructorEntity = "constructor"
+entitySpelling TyconEntity = "tycon"
+
+-- | Exportedness is compiler-recorded: an absent flag refuses rather
+-- than guessing root membership.
+requireExported :: LM.Identity -> AstBinder -> Either String Bool
+requireExported ident binder = case binderExported binder of
+  Just flag -> Right flag
+  Nothing -> Left ("binding lacks the compiler-recorded exported flag: " ++ LM.identityKey ident)
+
+-- | Right-hand side classification to the shapes the v2 envelope can
+-- carry. Constructor bodies become static rows; reentrant closures
+-- with formals become functions; updatable nullary CAFs become CAFs.
+classifyRhs :: LM.Identity -> AstRhs -> Either String TopItem
+classifyRhs ident rhs = case rhs of
+  AstConRhs _ con args ticks -> do
+    _ <- conIdentOf con
+    unless (ticks == Nothing || ticks == Just [])
+      (Left ("ticked constructor body is outside the producer scope: " ++ LM.identityKey ident))
+    pure (TopStatic con args)
+  AstClosure update ccs _ args _ reps deadEnd -> do
+    unless (deadEnd /= Just True) (Left ("dead-end body is outside the producer scope: " ++ LM.identityKey ident))
+    argSpells <- formalArgReps ident args
+    case (update, ccs, args) of
+      ("reentrant", _, _ : _) -> do
+        resultReps <- requireReps ident reps
+        pure (TopClosure (FunClass ccs args argSpells (map repSpelling resultReps)) rhs)
+      ("updatable", "caf", []) -> do
+        resultReps <- requireReps ident reps
+        pure (TopClosure (CafClass ccs (map repSpelling resultReps)) rhs)
+      ("reentrant", _, []) -> Left ("reentrant body without formals is outside the producer scope: " ++ LM.identityKey ident)
+      ("updatable", _, _ : _) -> Left ("non-CAF updatable body is outside the producer scope: " ++ LM.identityKey ident)
+      _ -> Left ("closure kind is outside the producer scope: " ++ LM.identityKey ident
+        ++ " (" ++ update ++ "/" ++ ccs ++ ")")
+  where
+    requireReps _ (Just reps)
+      | not (null reps) = Right reps
+    requireReps ident_ _ = Left ("binding lacks compiler-recorded result representations: " ++ LM.identityKey ident_)
+
+-- | Assemble one classified top-level item into its request binding
+-- plus, for planned closures, its body contract. Block plans come
+-- from the emitter backend keyed by (binding, block label); a
+-- missing block plan refuses and names the gap instead of falling
+-- back to Java STG lowering.
+assemblePlanned
+  :: String
+  -> String
+  -> BlockPlans
+  -> [LM.Identity]
+  -> [LM.Import]
+  -> [LM.Constructor]
+  -> [(String, ([String], Bool))]
+  -> [(LM.Identity, Integer, [String])]
+  -> [(LM.Identity, [SkBlock])]
+  -> (LM.Identity, TopItem, Bool, Maybe Integer)
+  -> Either String (LM.Identity, ModuleBinding, Maybe BodyContract)
+assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels (ident, item, _, mlabel) = case item of
+  TopString bytes -> do
+    unless (not (null bytes) && even (length bytes))
+      (Left ("string item without even-length bytes: " ++ LM.identityKey ident))
+    let binding = ModuleBinding ident LM.KindAddr Nothing Nothing Nothing
+          Nothing (Just bytes) Nothing [] Nothing Nothing
+    pure (ident, binding, Nothing)
+  TopStatic con args -> do
+    (_, def) <- staticRow con args
+    let refs = nub (LM.ctorId (LM.staticDefCon def) : staticArgIdents def)
+    mapM_ requireTop refs
+    -- Static rows resolve through the static definition table plus
+    -- refs; they carry no executable body and never a dummy plan.
+    let binding = ModuleBinding ident LM.KindStatic Nothing Nothing Nothing
+          Nothing Nothing Nothing refs Nothing Nothing
+    pure (ident, binding, Nothing)
+  TopClosure cls rhs -> case mlabel of
+    Nothing -> Left ("internal: planned binding without a label: " ++ LM.identityKey ident)
+    Just label -> assembleClosure label cls rhs
+  where
+    addrIds = [i | i <- inventory, isStringBinding i]
+    isStringBinding i = case lookup (LM.identityKey i) sib of
+      Just (["addr"], False) -> True
+      _ -> False
+    staticRow con args = do
+      conIdent <- conIdentOf con
+      unless (LM.identityKey conIdent `elem` map (LM.identityKey . LM.ctorId) ctors)
+        (Left ("static definition names an undeclared constructor: " ++ LM.identityKey conIdent))
+      let ctorIds = map LM.ctorId ctors
+          bindingIds = inventory
+          importIds = map LM.importId imports
+      staticArgs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
+      pure (LM.StaticEntry ident "static", LM.StaticDef ident conIdent staticArgs)
+    staticArgIdents def = [i | LM.ArgStatic i _ <- LM.staticDefArgs def]
+    requireTop ref =
+      unless (not (null (LM.identUnit ref)) && not (null (LM.identModule ref)))
+        (Left ("reference without enclosing module: " ++ LM.prettyIdentity ref))
+    assembleClosure label cls rhs = do
+      (update, ccs, formals, argSpells, resultReps) <- closureShape cls
+      blocks <- lookupSkeleton ident skels
+      resolved <- mapM resolveBlock (zip ["b" ++ show n | n <- [0 :: Int ..]] blocks)
+      entryPlan <- lookupPlan ident "b0"
+      captures <- closureCaptures formals rhs
+      refs <- bindingRefs captures resolved
+      let binding = ModuleBinding ident (if isFun cls then LM.KindFunction else LM.KindCaf)
+            (Just label)
+            (if isFun cls then Just (toInteger (length formals)) else Nothing)
+            (if isFun cls then Just argSpells else Nothing)
+            (if isFun cls then Just resultReps else Nothing)
+            Nothing Nothing refs entryPlan
+            (Just (BodyInfo ("b" ++ show label ++ ".info")
+              (if isFun cls then argSpells else [])
+              captures
+              (if length resolved > 1 then Just ident else Nothing)))
+      contract <- assembleContract ident update ccs captures resolved
+      pure (ident, binding, Just contract)
+    closureShape (FunClass c args spells resultReps) = Right (Reentrant, c, args, spells, resultReps)
+    closureShape (CafClass c resultReps) = Right (Updatable, c, [], [], resultReps)
+    isFun (FunClass _ _ _ _) = True
+    isFun _ = False
+    lookupSkeleton i table = case lookup i table of
+      Just found -> Right found
+      Nothing -> Left ("internal: skeleton missing for planned binding: " ++ LM.identityKey i)
+    resolveBlock (blockLabel, SkBlock role calls cons alts) = do
+      callSites <- mapM (resolveCall sib extDecl imports) calls
+      conUses <- mapM conUseOf cons
+      mapM_ altConOf alts
+      plan <- lookupPlan ident blockLabel
+      pure (blockLabel, role, callSites, conUses, alts, plan)
+    conUseOf con = do
+      conIdent <- conIdentOf con
+      case [ctor | ctor <- ctors, LM.identityKey (LM.ctorId ctor) == LM.identityKey conIdent] of
+        (ctor : _) -> Right (ConUse conIdent (fromInteger (toInteger (LM.ctorTag ctor))) (LM.ctorFieldReps ctor))
+        [] -> Left ("block uses an undeclared constructor: " ++ LM.identityKey conIdent)
+    altConOf con = do
+      conIdent <- conIdentOf con
+      unless (LM.identityKey conIdent `elem` map (LM.identityKey . LM.ctorId) ctors)
+        (Left ("alternative matches an undeclared constructor: " ++ LM.identityKey conIdent))
+    lookupPlan i blockLabel = case lookup (i, blockLabel) plans of
+      Just plan -> Right (Just plan)
+      Nothing -> Left ("missing block plan from the emitter backend: " ++ LM.identityKey i ++ " " ++ blockLabel)
+    bindingRefs captures resolved = do
+      let mentioned = captures ++ concatMap refIdents resolved
+      mapM_ requireTop mentioned
+      pure (nub mentioned)
+      where
+        refIdents (_, _, callSites, conUses, altCons, _) =
+          [ident | CallSite (CallBinding ident) _ _ _ <- callSites]
+            ++ [cuCon use | use <- conUses]
+            ++ altCons
+    closureCaptures formals rhs = do
+      body <- closureBody ident rhs
+      let bound = map scopeKey (map binderIdent formals ++ collectBinders body)
+          candidates = collectVars body
+      pure (nub [ident | v <- candidates, Right ident <- [refIdent "capture" v]
+        , scopeKey v `notElem` bound])
+    assembleContract binding update ccs captures resolved = case resolved of
+      [] -> Left ("internal: contract without blocks: " ++ LM.identityKey binding)
+      ((firstLabel, _, _, _, _, _) : _) -> do
+        blocks <- mapM contractBlock resolved
+        pure (BodyContract binding update ccs captures firstLabel blocks docHash srcHash)
+      where
+        contractBlock (blockLabel, role, callSites, conUses, _, Just plan) =
+          Right (BodyBlock blockLabel role plan callSites conUses)
+        contractBlock (blockLabel, _, _, _, _, Nothing) =
+          Left ("internal: block without a plan: " ++ LM.identityKey binding ++ " " ++ blockLabel)
