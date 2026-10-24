@@ -1993,6 +1993,19 @@ native-boot-validation-check-build: ## Strict single-job build of the boot-valid
 	  native-hs/boot-validation/BootValidationCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validation-check"
 
+.PHONY: native-boot-native-gate-check-build
+.NOTPARALLEL: native-boot-native-gate-check-build
+native-boot-native-gate-check-build: ## Strict single-job build of the automatic native boot gate check (same qualified argv/packages/closure as native-boot-validation-check-build; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativegatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnativegate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package directory -package filepath \
+	  -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-gate-check \
+	  -main-is Main \
+	  native-hs/boot-validation/BootNativeGateCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-native-gate-check"
+
 native-boot-validator-cli-check-build: ## Strict single-job build of the validator-CLI contract check (same qualified argv/packages as native-jar-check-build; exact -i closure boot-validator-cli; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorclicheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidatorcli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
