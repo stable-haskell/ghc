@@ -304,17 +304,16 @@ bootPipelineChecks =
     -- and document barriers instead of the width barrier.
     bootGroupedDoc :: [Int] -> JVal
     bootGroupedDoc inners =
-      JObj [("a", JArr (map (\leaves -> JArr (replicate leaves (JNum 0))) inners)))]
-    -- 1 root + 1 outer + 200 inners + 200000 leaves = 200202 nodes;
-    -- maximum width 1000, depth 3, about 400KB of canonical text.
-    bootGroupedMidDoc = bootGroupedDoc (replicate 200 1000)
+      JObj [("a", JArr (map (\leaves -> JArr (replicate leaves (JNum "0"))) inners))]
     -- 2 + 2095 + (2094*1000 + 1055) = 2097152 nodes exactly.
     bootLimitDoc = bootGroupedDoc (replicate 2094 1000 ++ [1055])
     -- One leaf more than the boot document domain bound.
     bootLimitPlusOneDoc = bootGroupedDoc (replicate 2094 1000 ++ [1056])
     bootGroupedRaw :: [Int] -> String
     bootGroupedRaw inners =
-      "{\"a\":[" ++ intercalate "," (map arrayOf inners) ++ "]}"
+      "{\"a\":[" ++ intercalate "," (map bootArray inners) ++ "]}"
+    -- 1 root + 1 outer + 200 inners + 200000 leaves = 200202 nodes;
+    -- maximum width 1000, depth 3, about 400KB of canonical text.
     bootGroupedMidRaw = bootGroupedRaw (replicate 200 1000)
     bootLimitRaw = bootGroupedRaw (replicate 2094 1000 ++ [1055])
     bootLimitPlusOneRaw = bootGroupedRaw (replicate 2094 1000 ++ [1056])

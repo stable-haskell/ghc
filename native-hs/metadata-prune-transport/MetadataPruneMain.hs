@@ -214,12 +214,12 @@ timedDocumentStage timing inputBytes document stage completedBefore completedAft
       Left why -> toInteger (length why)
       Right value -> outputSize value
 
--- | Measure a compact parse for a timed stage: refusals report their
--- diagnostic length, validated values are deeply forced (so the stage owns
--- its work and releases its input text) and report no extra bytes here.
-forceCompactParsed :: Either String CompactValue -> Integer
-forceCompactParsed (Left why) = toInteger (length why)
-forceCompactParsed (Right value) = forceCompactDeep value `seq` 0
+-- | Measure a compact parse for a timed stage: the validated value is
+-- deeply forced (so the stage owns its work and releases its input
+-- text) and reports no extra bytes here. Refusals never reach this
+-- measure: 'timedDocumentStage' reports their diagnostic length.
+forceCompactParsed :: CompactValue -> Integer
+forceCompactParsed value = forceCompactDeep value `seq` 0
 
 -- | Demand a resolved reachable-key set in the timed reachability stage so
 -- the index maps are released before the render pass allocates its output.

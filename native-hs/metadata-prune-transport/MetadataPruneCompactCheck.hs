@@ -69,7 +69,7 @@ parseRenderParity :: IO ()
 parseRenderParity = do
   mapM_ (uncurry checkAccept) acceptCorpus
   assert "object renders keys sorted"
-    (renderCompactCanonical (CObj [(Text.pack "b", CNum "0"), (Text.pack "a", CNum "1")])
+    (renderCompactCanonical (CObj [(Text.pack "b", CNum (Text.pack "0")), (Text.pack "a", CNum (Text.pack "1"))])
       == encode (JObj [("b", JNum 0), ("a", JNum 1)]))
   assert "control escapes render lowercase"
     (renderCompactCanonical (CStr (Text.pack "\x00\x1f\"\\")) == encode (JStr "\x00\x1f\"\\"))
@@ -450,10 +450,10 @@ sizeCapParity = do
   cUni <- mustCompact "unicode" uni
   assert "unicode link render agrees"
     (renderLinkBytes "u.link.json" uni == renderCompactLink "u.link.json" cUni)
-  let big = Text.replicate (32 * 1024 * 1024 + 1 :: Int) "a"
+  let big = Text.replicate (32 * 1024 * 1024 + 1 :: Int) (Text.pack "a")
   assert "oversized link refused"
     (renderCompactLink "big.link.json" (CStr big) == Left "filtered canonical link exceeds 32 MiB")
-  let edge = Text.replicate (32 * 1024 * 1024 - 2 :: Int) "a"
+  let edge = Text.replicate (32 * 1024 * 1024 - 2 :: Int) (Text.pack "a")
   case renderCompactLink "edge.link.json" (CStr edge) of
     Left err -> ioError (userError ("cap-edge value refused: " ++ err))
     Right (_, size) -> assert "cap-edge size" (size == 32 * 1024 * 1024)

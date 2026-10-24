@@ -196,9 +196,12 @@ forceCompactText = Text.foldl' (\() _ -> ()) ()
 -- render it, dropping it before the next link is processed.
 renderCompactPhase :: String -> Set.Set String -> [(String, Text.Text)] -> Either String BS.ByteString
 renderCompactPhase programSha keys copies = do
+  -- Demand the expected coverage before the fold: the input spine is then
+  -- unreferenced afterwards, so processed prefixes stay collectable while
+  -- the fold runs instead of being pinned by a post-fold traversal.
+  let !expected = length copies
   (payloads, outputSizes, counts) <- foldM add ([], [], PruneCounts 0 0 0 0 0) copies
-  let paths = [path | (path, _) <- copies]
-  unless (length paths == length payloads)
+  unless (length payloads == expected)
     (Left "metadata planner changed link coverage")
   -- The fold prepends, so restore archive order (as parseLinks, indexPass
   -- and the legacy renderPass do) before assembling the plan document.
