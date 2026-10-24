@@ -1479,6 +1479,19 @@ native-finished-body-adapter-check-build: ## Strict single-job build of the pure
 	  native-hs/plan-model/FinishedBodyAdapterCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/finished-body-adapter-check"
 
+.PHONY: native-ref-tail-lower-check-build
+.NOTPARALLEL: native-ref-tail-lower-check-build
+native-ref-tail-lower-check-build: ## Strict single-job build of the closed REF/VOID tail producer check (same qualified argv/packages as native-finished-method-check-build; exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/reftaillowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/reftaillower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-tail-lower-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleRefTailLowerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ref-tail-lower-check"
+
 native-int-arithmetic-check-build: ## Strict single-job build of the Int# arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intarithmetic-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intarithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
