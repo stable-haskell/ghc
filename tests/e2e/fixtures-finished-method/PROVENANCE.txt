@@ -1,0 +1,9 @@
+hello-main.jstg.json
+  source path: /private/tmp/jvm-ghc-native-prune-memory-and-hello-capture-fix-20261024/retained-scratch/tmp/hello-input/Main.jar.stage/jstg/Main.jstg.json
+  sha256: 59f0943124b6b91b889c9f42f55036503ce8ff2c9175e27658183824c7f504c5
+  source sha256: f905c14105addab731f0c205bf8fbec77fe805a8609c9e2c76fbeac96b0c93
+  status: capture-only (no backend/runtime qualification)
+int-main.jstg.json
+  source path: /private/tmp/jvm-ghc-int-nontail-capture-20261020-igbqpkga/build/jstg/Main.jstg.json
+  sha256: 05eb6b0697c3cc84f15cf08bf7e6919d10d9506f25e159a9d170fc30e53b87ea
+  status: capture-only (no backend/runtime qualification)
