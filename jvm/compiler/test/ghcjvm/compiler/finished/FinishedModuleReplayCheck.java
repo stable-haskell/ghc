@@ -7,6 +7,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -173,7 +174,7 @@ public final class FinishedModuleReplayCheck {
     try {
       FinishedModuleReplay.FinishedMethod method =
           FinishedModuleReplay.decode(json);
-      FinishedModuleReplay.verify(method);
+      FinishedModuleReplay.verify(method, List.of(method));
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       refused = true;
     }
@@ -189,7 +190,8 @@ public final class FinishedModuleReplayCheck {
       MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
           ClassDesc.of("ghcjvm.rts.Fiber"));
       ClassFile.of().build(owner, clb -> clb.withMethodBody("b0", mt,
-          ClassFile.ACC_PRIVATE, cb -> FinishedModuleReplay.replay(cb, method)));
+          ClassFile.ACC_PRIVATE,
+          cb -> FinishedModuleReplay.replay(cb, method, List.of(method))));
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       refused = true;
     }
@@ -203,7 +205,7 @@ public final class FinishedModuleReplayCheck {
     // Positive legs: the entry/resume pair decodes, verifies, and replays.
     FinishedModuleReplay.FinishedMethod sample =
         FinishedModuleReplay.decode(good);
-    FinishedModuleReplay.verify(sample);
+    FinishedModuleReplay.verify(sample, List.of(sample));
     check("entry/resume pair verifies", true);
     check("entry/resume pair has 37 ops", sample.code().size() == 37);
     check("entry/resume pair keeps 3 infos", sample.infos().size() == 3);
@@ -220,7 +222,7 @@ public final class FinishedModuleReplayCheck {
             cb.return_();
           });
       clb.withMethodBody("b0", mt, ClassFile.ACC_PRIVATE,
-          cb -> FinishedModuleReplay.replay(cb, sample));
+          cb -> FinishedModuleReplay.replay(cb, sample, List.of(sample)));
     });
     MethodModel parsed = ClassFile.of().parse(bytes)
         .methods().stream().filter(mm -> mm.methodName().stringValue().equals("b0"))
@@ -330,11 +332,11 @@ public final class FinishedModuleReplayCheck {
     String tableGood = doc(tableCode);
     FinishedModuleReplay.FinishedMethod tables =
         FinishedModuleReplay.decode(tableGood);
-    FinishedModuleReplay.verify(tables);
+    FinishedModuleReplay.verify(tables, List.of(tables));
     check("module tables verify", true);
     ClassFile.of().build(echo, clb -> clb.withMethodBody("b0", mt,
         ClassFile.ACC_PRIVATE,
-        cb -> FinishedModuleReplay.replay(cb, tables)));
+        cb -> FinishedModuleReplay.replay(cb, tables, List.of(tables))));
     check("module tables replay", true);
     expectVerifyRefused("escaped table array refuses",
         tableGood.replace(
@@ -369,7 +371,7 @@ public final class FinishedModuleReplayCheck {
         good.replace("\"target\":\"s\"", "\"target\":\"nowhere\""));
     boolean nullBuilder = false;
     try {
-      FinishedModuleReplay.replay(null, sample);
+      FinishedModuleReplay.replay(null, sample, List.of(sample));
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       nullBuilder = true;
     }
@@ -378,7 +380,7 @@ public final class FinishedModuleReplayCheck {
     try {
       ClassFile.of().build(echo, clb -> clb.withMethodBody("b0", mt,
           ClassFile.ACC_PRIVATE,
-          cb -> FinishedModuleReplay.replay(cb, null)));
+          cb -> FinishedModuleReplay.replay(cb, null, List.of())));
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       nullMethod = true;
     }

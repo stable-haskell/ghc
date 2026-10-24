@@ -133,20 +133,22 @@ tableLoads field method = go (fmCode method)
     go (_ : rest) = go rest
     go [] = []
 
--- | The fiber bank slots a method body stores, in order: each store is
--- the bank header @aload 1, getfield r, ldc slot@ closed by the value
--- sequence's @aastore@. Loads alone never prove a bank write, so the
--- stores discriminate the actual banks.
-bankStores :: FinishedMethod -> [Int]
+-- | The fiber bank stores a method body performs, in order: each store
+-- is the bank header @aload 1, getfield bank, ldc slot@ closed by the
+-- value sequence's @aastore@/@aastore-long@. Loads alone never prove a
+-- bank write, so the stores discriminate the actual banks; the field
+-- discriminates word (@w@) from reference (@r@) banks.
+bankStores :: FinishedMethod -> [(Int, String)]
 bankStores method = go (fmCode method)
   where
     go (FLoadRef 1 : FGetField _ f _ : FLdcInt r : rest)
-      | f == "r" = case closeStore rest of
-          Just after -> r : go after
+      | f == "r" || f == "w" = case closeStore rest of
+          Just after -> (r, f) : go after
           Nothing -> go rest
     go (_ : rest) = go rest
     go [] = []
     closeStore (FArrayStore : after) = Just after
+    closeStore (FArrayStoreLong : after) = Just after
     closeStore (_ : rest) = closeStore rest
     closeStore [] = Nothing
 
@@ -166,21 +168,23 @@ positiveFive doc = do
   let [m2, m1, mm, m4, mc] = methods
   assert "main2 reads its Addr at statics 0" (tableLoads "statics" m2 == [0])
   assert "main2 dispatches unpackCString# at imports 0" (tableLoads "imports" m2 == [0])
-  assert "main2 writes bank slot 0" (bankStores m2 == [0])
+  assert "main2 writes ref bank slot 0" (bankStores m2 == [(0, "r")])
   assert "main1 reads stdout, main2, True at statics 1,2,3"
     (tableLoads "statics" m1 == [1, 2, 3])
   assert "main1 dispatches hPutStr2 at imports 1" (tableLoads "imports" m1 == [1])
-  assert "main1 writes bank slots 0,1,2" (bankStores m1 == [0, 1, 2])
+  assert "main1 writes ref bank slots 0,1,2" (bankStores m1 == [(0, "r"), (1, "r"), (2, "r")])
   assert "Main.main dispatches main1 with no bank writes"
     (tableLoads "statics" mm == [] && tableLoads "imports" mm == [] && bankStores mm == [])
   assert "main4 reads main1 info at infos 1" (tableLoads "infos" m4 == [1])
-  assert "main4 writes bank slot 0" (bankStores m4 == [0])
+  assert "main4 writes ref bank slot 0" (bankStores m4 == [(0, "r")])
   assert "main4 dispatches runMainIO1 at imports 2" (tableLoads "imports" m4 == [2])
   assert ":Main.main dispatches main4 with no bank writes"
     (tableLoads "statics" mc == [] && tableLoads "imports" mc == [] && bankStores mc == [])
+  assert "word bank store discriminated"
+    (bankStores m2 { fmCode = wordBankCode } == [(0, "w")])
   permutedStatics doc
   let labelMap = zip provided ([0, 1, 2, 3, 4] :: [Integer])
-  mapM_ (checkMethod provided labelMap) methods
+  mapM_ (checkMethod provided labelMap methods) methods
 
 -- | A permuted statics table resolves by identity, not position: the
 -- same document lowered against the reversed table loads the reversed
@@ -196,11 +200,23 @@ permutedStatics doc = do
   assert "permuted statics resolve stdout, main2, True at 2,1,0"
     (tableLoads "statics" m1 == [2, 1, 0])
   assert "permuted statics keep imports positions" (tableLoads "imports" m1 == [1])
-  assert "permuted statics keep bank slots" (bankStores m1 == [0, 1, 2])
-  assert "permuted statics keep Pap bank slot" (bankStores m4 == [0])
+  assert "permuted statics keep bank slots" (bankStores m1 == [(0, "r"), (1, "r"), (2, "r")])
+  assert "permuted statics keep Pap bank slot" (bankStores m4 == [(0, "r")])
 
-checkMethod :: [LM.Identity] -> [(LM.Identity, Integer)] -> FinishedMethod -> IO ()
-checkMethod provided labelMap method = do
+-- | A synthetic word-bank write shape: the inspector control for the
+-- word bank, which no Hello tail body exercises. This tests the
+-- inspector, not the producer.
+wordBankCode :: [FinishedOp]
+wordBankCode =
+  [ FLabel "e"
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0
+  , FLdcLong 9
+  , FArrayStoreLong
+  ]
+
+checkMethod :: [LM.Identity] -> [(LM.Identity, Integer)] -> [FinishedMethod] -> FinishedMethod -> IO ()
+checkMethod provided labelMap methods method = do
   let text = encodeFinishedMethod method
   back <- case parseFinishedMethod text of
     Left why -> ioError (userError ("tail method refused: " ++ why))
@@ -208,7 +224,7 @@ checkMethod provided labelMap method = do
   assert ("tail method round-trips: " ++ fmName method) (back == method)
   assert ("tail method re-encodes byte-identically: " ++ fmName method)
     (encodeFinishedMethod back == text)
-  case validateFinishedMethod provided labelMap method of
+  case validateFinishedMethod provided labelMap methods method of
     Left why -> ioError (userError ("tail method invalid: " ++ why))
     Right () -> pure ()
 
@@ -266,11 +282,12 @@ markRecursiveAt i doc =
 appendGroupAt :: Int -> AstDoc -> AstDoc
 appendGroupAt i doc = doc { astItems = astItems doc ++ [astItems doc !! i] }
 
--- | Replace the document item at a position, keeping the count: the
--- inventory name gates must refuse unknown names even at full count.
-replaceItemAt :: Int -> AstItem -> AstDoc -> AstDoc
-replaceItemAt i item doc =
-  doc { astItems = take i (astItems doc) ++ [item] ++ drop (i + 1) (astItems doc) }
+-- | Append one more item to the document: the inventory count gate
+-- refuses anything beyond the eleven admitted items, while all five
+-- required closures stay present so the refusal cannot be blamed on a
+-- missing target.
+appendItem :: AstItem -> AstDoc -> AstDoc
+appendItem item doc = doc { astItems = astItems doc ++ [item] }
 
 -- | Rename the binder of a singleton group, keeping its body, and
 -- optionally mark the group recursive: an otherwise valid closure
@@ -306,11 +323,11 @@ refusalRows doc = do
       (markRecursiveAt 4 doc) testImports testStatics))
   assert "distinct unknown closure refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash
-      (replaceItemAt 4 (renameGroup "Main" "main1X" False (astItems doc !! 4)) doc)
+      (appendItem (renameGroup "Main" "main1X" False (astItems doc !! 4)) doc)
       testImports testStatics))
   assert "hidden recursive group refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash
-      (replaceItemAt 6 (renameGroup "Main" "mainHidden" True (astItems doc !! 6)) doc)
+      (appendItem (renameGroup "Main" "mainHidden" True (astItems doc !! 6)) doc)
       testImports testStatics))
   assert "foreign imports table refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash doc

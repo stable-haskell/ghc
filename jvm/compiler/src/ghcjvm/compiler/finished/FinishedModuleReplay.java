@@ -263,17 +263,21 @@ public final class FinishedModuleReplay {
   }
 
   /**
-   * Verifies {@code method} and replays it into {@code cb} in array order.
+   * Verifies {@code method} against the validated module context and
+   * replays it into {@code cb} in array order.
    *
    * @param cb the method body builder owned by the caller (parent-owned
    *     Code ABI glue selects the method, not this class)
    * @param method the decoded finished method to replay
+   * @param moduleMethods the full supplied native methods whose info
+   *     declarations the Pap operand resolves against
    */
-  public static void replay(CodeBuilder cb, FinishedMethod method) {
-    if (cb == null || method == null) {
-      throw new FinishedRefused("replay needs a builder and a method");
+  public static void replay(
+      CodeBuilder cb, FinishedMethod method, List<FinishedMethod> moduleMethods) {
+    if (cb == null || method == null || moduleMethods == null) {
+      throw new FinishedRefused("replay needs a builder, a method, and module methods");
     }
-    verify(method);
+    verify(method, moduleMethods);
     try {
       replayChecked(cb, method);
     } catch (FinishedRefused r) {
@@ -459,13 +463,17 @@ public final class FinishedModuleReplay {
    * runtime-reference whitelist. The binding-against-tables join
    * (provided binding plus recorded-label agreement) needs the module
    * envelope tables and is enforced by the module assembler, which
-   * owns those tables.
+   * owns those tables. The Pap operand check needs the validated
+   * module context: the full supplied native methods whose info
+   * declarations the call's actual loaded index resolves against.
    *
    * @param method the decoded method to verify
+   * @param moduleMethods the full supplied native methods carrying the
+   *     module info declarations
    */
-  public static void verify(FinishedMethod method) {
-    if (method == null) {
-      throw new FinishedRefused("verify needs a method");
+  public static void verify(FinishedMethod method, List<FinishedMethod> moduleMethods) {
+    if (method == null || moduleMethods == null) {
+      throw new FinishedRefused("verify needs a method and module methods");
     }
     String ctx = "method(" + method.owner() + "." + method.name() + ")";
     if (!isMethodOwner(method.owner())) {
@@ -520,19 +528,39 @@ public final class FinishedModuleReplay {
       checkOp(ctx, method.owner(), method.maxLocals(), op);
     }
     checkTableWindows(ctx, method.owner(), method.code());
-    checkPapOperand(ctx, method.owner(), method.infos(), method.code());
+    checkModuleUnique(ctx, moduleMethods);
+    checkPapOperand(ctx, method.owner(), moduleMethods, method.code());
+  }
+
+  /**
+   * Module info uniqueness: every declared info belongs to exactly one
+   * module-owner-plus-index declaration across the supplied native
+   * methods. Duplicates refuse even when identical.
+   */
+  private static void checkModuleUnique(String ctx, List<FinishedMethod> moduleMethods) {
+    List<String> decls = new ArrayList<>();
+    for (FinishedMethod moduleMethod : moduleMethods) {
+      for (MethodInfo info : moduleMethod.infos()) {
+        decls.add(moduleMethod.owner() + "#" + info.index());
+      }
+    }
+    if (decls.stream().distinct().count() != decls.size()) {
+      throw new FinishedRefused(
+          "duplicate module info declaration at " + ctx);
+    }
   }
 
   /**
    * Pap operand binding: every {@code Pap.ofFunction} call must be
    * immediately preceded by the owned {@code infos} read window whose
    * loaded index is the call's actual argument, and that index must
-   * resolve to a declared positive-arity {@code FUNCTION} info. An
-   * unrelated declared function never admits the call. Mirrors the
-   * carrier-side operand check; no dataflow framework.
+   * resolve to a declared positive-arity {@code FUNCTION} info in the
+   * validated module context collected from the actual supplied native
+   * methods. An unrelated declared function never admits the call.
+   * Mirrors the carrier-side operand check; no dataflow framework.
    */
   private static void checkPapOperand(
-      String ctx, String owner, List<MethodInfo> infos, List<Op> code) {
+      String ctx, String owner, List<FinishedMethod> moduleMethods, List<Op> code) {
     for (int i = 0; i < code.size(); i++) {
       if (!(code.get(i) instanceof InvokeOp call) || !isPapCall(call)) {
         continue;
@@ -551,19 +579,25 @@ public final class FinishedModuleReplay {
             "ofFunction argument is not an owned info at " + ctx);
       }
       int target = ldc.value();
-      boolean declared = false;
+      int matches = 0;
       boolean formalFunction = false;
-      for (MethodInfo info : infos) {
-        if (info.index() == target) {
-          declared = true;
-          if (info.kind() == InfoKind.FUNCTION && info.formalArity() >= 1) {
-            formalFunction = true;
+      for (FinishedMethod moduleMethod : moduleMethods) {
+        for (MethodInfo info : moduleMethod.infos()) {
+          if (moduleMethod.owner().equals(owner) && info.index() == target) {
+            matches++;
+            if (info.kind() == InfoKind.FUNCTION && info.formalArity() >= 1) {
+              formalFunction = true;
+            }
           }
         }
       }
-      if (!declared) {
+      if (matches == 0) {
         throw new FinishedRefused(
             "ofFunction target is not a declared info at " + ctx);
+      }
+      if (matches > 1) {
+        throw new FinishedRefused(
+            "ofFunction target is declared more than once at " + ctx);
       }
       if (!formalFunction) {
         throw new FinishedRefused(

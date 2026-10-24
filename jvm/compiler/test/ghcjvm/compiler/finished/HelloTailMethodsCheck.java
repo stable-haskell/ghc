@@ -117,7 +117,7 @@ public final class HelloTailMethodsCheck {
     try {
       FinishedModuleReplay.FinishedMethod method =
           FinishedModuleReplay.decode(json);
-      FinishedModuleReplay.verify(method);
+      FinishedModuleReplay.verify(method, List.of(method));
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       refused = true;
     }
@@ -130,7 +130,7 @@ public final class HelloTailMethodsCheck {
     try {
       FinishedModuleReplay.FinishedMethod method =
           FinishedModuleReplay.decode(json);
-      FinishedModuleReplay.verify(method);
+      FinishedModuleReplay.verify(method, List.of(method));
       verifyInventorySlot(slot, method);
     } catch (FinishedModuleReplay.FinishedRefused expected) {
       refused = true;
@@ -148,9 +148,16 @@ public final class HelloTailMethodsCheck {
     for (Slot slot : SLOTS) {
       String json = Files.readString(
           dir.resolve(slot.file() + ".json"), StandardCharsets.UTF_8);
-      FinishedModuleReplay.FinishedMethod method =
-          FinishedModuleReplay.decode(json);
-      FinishedModuleReplay.verify(method);
+      methods.add(FinishedModuleReplay.decode(json));
+    }
+
+    // Module-context verification: each method verifies against the
+    // full five-method collection, so the b3 Pap operand resolves to
+    // b1's declared info rather than any unrelated declaration.
+    for (int k = 0; k < SLOTS.size(); k++) {
+      Slot slot = SLOTS.get(k);
+      FinishedModuleReplay.FinishedMethod method = methods.get(k);
+      FinishedModuleReplay.verify(method, methods);
       check(slot.file() + " verifies", true);
       verifyInventorySlot(slot, method);
       check(slot.file() + " joins its inventory slot", true);
@@ -176,7 +183,6 @@ public final class HelloTailMethodsCheck {
       check(slot.file() + " keeps entry name e", info.name().equals("e"));
       check(slot.file() + " keeps " + slot.ops() + " ops",
           method.code().size() == slot.ops());
-      methods.add(method);
     }
 
     // Mechanical replay only: each decoded method replays into its own
@@ -198,7 +204,7 @@ public final class HelloTailMethodsCheck {
           });
       for (FinishedModuleReplay.FinishedMethod method : methods) {
         clb.withMethodBody(method.name(), mt, ClassFile.ACC_PRIVATE,
-            cb -> FinishedModuleReplay.replay(cb, method));
+            cb -> FinishedModuleReplay.replay(cb, method, methods));
       }
     });
     List<MethodModel> parsed = ClassFile.of().parse(bytes).methods();

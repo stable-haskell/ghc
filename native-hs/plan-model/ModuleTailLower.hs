@@ -467,28 +467,6 @@ validateHelloInventory doc = case astItems doc of
     pure (HelloInventory [b2, b1, bm, b4, bc])
   _ -> Left "Hello inventory is not exactly the eleven admitted items in order"
 
--- | The module info map the five tail methods share: @infos[N]@ is
--- owned by method @bN@ with the given kind and formal arity. The @main4@
--- Pap write banks @main1@'s info as a function value, so the operand
--- index must resolve here to a declared positive-arity @FUNCTION@; an
--- unrelated function existing anywhere else never admits it.
-helloModuleInfos :: [(Int, InfoKind, Int)]
-helloModuleInfos =
-  [ (infoMain2, Thunk, 0)
-  , (infoMain1, Function, 1)
-  , (infoMainMain, Function, 1)
-  , (infoMain4, Function, 1)
-  , (infoColonMain, Function, 1)
-  ]
-
--- | Gate one Pap function-value operand: the immediately loaded owned
--- @infos@ index must be a declared positive-arity @FUNCTION@ in the
--- module map above (a @VOID@ formal counts: it still passes one word).
-checkPapTarget :: Int -> Either String ()
-checkPapTarget target = case lookup target helloModuleInfos of
-  Just (Function, arity) | arity >= 1 -> Right ()
-  _ -> Left "Pap target is not a declared positive-arity FUNCTION info"
-
 -- | Lower one selected binder after the top-level gate, dispatching on the
 -- owning module and binder name. Only the five Hello tail closures admit;
 -- every other binding refuses with 'Left' and yields no method. Table
@@ -544,9 +522,9 @@ lowerShapedBind tables docHash srcHash methodName doc binder rhs = do
         , extIdent "ghc-internal" "GHC.Internal.Prim" "void#"
         ]
         body
-      -- The banked operand is main1's own info: bind the emitted index
-      -- to the module map, not to any unrelated declared function.
-      checkPapTarget infoMain1
+      -- The banked operand is main1's info at index 1: the collection
+      -- validator binds this emitted index against the actual
+      -- module-context declarations, never a hardcoded map here.
       mkTailMethod docHash srcHash identity methodName Function 1 infoMain4
         (bankWriteR 0 (infoLoad infoMain1 ++ [FInvokeStatic papClass papMethod papDescriptor])
           ++ setNext (importLoad (ttRunMainIO1 tables))

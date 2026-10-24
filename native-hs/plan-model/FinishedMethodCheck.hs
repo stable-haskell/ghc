@@ -141,6 +141,21 @@ tableMethod = FinishedMethod
   , FIReturn
   ]
 
+-- | A genuine fiber-next write: the stack before @putfield@ is exactly
+-- the @Fiber@ receiver and the loaded @Info@ value, consumed cleanly
+-- before the @CONTINUE@ word returns as an int.
+putMethod :: FinishedMethod
+putMethod = sampleMethod
+  { fmCode =
+    [ FLabel "e"
+    , FLoadRef 1
+    , FLoadRef 0
+    , FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt 0, FArrayLoad
+    , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+    , FLdcInt 0, FIReturn
+    ]
+  }
+
 moduleTablesAdmit :: IO ()
 moduleTablesAdmit = do
   let text = encodeFinishedMethod tableMethod
@@ -151,8 +166,8 @@ moduleTablesAdmit = do
       assert "table method re-encodes byte-identically"
         (encodeFinishedMethod back == text)
       let (provided, labelMap) = pools
-      assert "table method validates"
-        (validateFinishedMethod provided labelMap back == Right ())
+      assert "table method validates against its own declaration"
+        (validateFinishedMethod provided labelMap [back] back == Right ())
 
 pools :: ([LM.Identity], [(LM.Identity, Integer)])
 pools = ([vIdent], [(vIdent, 0)])
@@ -168,7 +183,7 @@ positiveRoundTrip = do
         (encodeFinishedMethod back == text)
       let (provided, labelMap) = pools
       assert "sample method validates"
-        (validateFinishedMethod provided labelMap back == Right ())
+        (validateFinishedMethod provided labelMap [back] back == Right ())
 
 refusalRows :: IO ()
 refusalRows = do
@@ -196,7 +211,8 @@ refusalRows = do
 validationRows :: IO ()
 validationRows = do
   let (provided, labelMap) = pools
-      bad label f = assert label (isLeft (validateFinishedMethod provided labelMap (f sampleMethod)))
+      bad label f = let m = f sampleMethod
+        in assert label (isLeft (validateFinishedMethod provided labelMap [m] m))
       code ops m = m { fmCode = ops }
   bad "unresolved binding refuses"
     (\m -> m { fmBinding = LM.Identity "binding" unit modul "missing" "v" Nothing Nothing })
@@ -212,14 +228,7 @@ validationRows = do
   bad "putfield to imports refuses"
     (code [FLabel "e", FLoadRef 0, FLoadRef 1, FPutField owner "imports" "[Lghcjvm/rts/Info;", FReturn])
   assert "putfield to fiber next admits"
-    (validateFinishedMethod provided labelMap
-      (code [FLabel "e"
-            , FLoadRef 1
-            , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
-            , FLoadRef 0
-            , FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt 0, FArrayLoad
-            , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
-            , FLdcInt 0, FIReturn] sampleMethod)
+    (validateFinishedMethod provided labelMap [putMethod] putMethod
       == Right ())
   bad "escaped table array refuses"
     (code [FLabel "e", FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0, FLoadRef 1, FArrayStore, FReturn])
@@ -240,7 +249,7 @@ validationRows = do
     (code [FInvokeVirtual "ghcjvm.rts.Fiber" "other" "(Lghcjvm/rts/Info;)V", FReturn])
   bad "duplicate info index refuses" (\m -> m { fmInfos = [thunkInfo, thunkInfo] })
   assert "label disagreement refuses"
-    (isLeft (validateFinishedMethod provided [(vIdent, 1)] sampleMethod))
+    (isLeft (validateFinishedMethod provided [(vIdent, 1)] [sampleMethod] sampleMethod))
 
 -- | Single textual substitution; the test inputs are fixed strings,
 -- so a missing needle is a test bug, not a refusal case.

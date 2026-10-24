@@ -508,8 +508,13 @@ admittedVirtuals =
 -- whitelist, and the join to the module's validated tables. The
 -- binding must be a provided planned binding whose recorded label
 -- owns the method name; unknown Java references refuse.
-validateFinishedMethod :: [LM.Identity] -> [(LM.Identity, Integer)] -> FinishedMethod -> Either String ()
-validateFinishedMethod provided labelMap m = do
+--
+-- The Pap operand check needs the validated module context: the full
+-- supplied native methods whose info declarations the call's actual
+-- loaded index resolves against. A method on its own never admits a
+-- Pap call into another method's info; pass the actual collection.
+validateFinishedMethod :: [LM.Identity] -> [(LM.Identity, Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+validateFinishedMethod provided labelMap moduleMethods m = do
   let ctx = "method(" ++ fmOwner m ++ "." ++ fmName m ++ ")"
   unless (fmBinding m `elem` provided)
     (Left ("unresolved method binding at " ++ ctx))
@@ -538,7 +543,8 @@ validateFinishedMethod provided labelMap m = do
   mapM_ (checkInfo ctx) (fmInfos m)
   mapM_ (checkOp ctx (fmOwner m) (fmMaxLocals m)) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
-  checkPapOperand ctx (fmOwner m) (fmInfos m) (fmCode m)
+  checkModuleUnique ctx moduleMethods
+  checkPapOperand ctx (fmOwner m) moduleMethods (fmCode m)
   where
     checkTarget labels c target =
       unless (target `elem` labels)
@@ -569,28 +575,43 @@ checkTableWindows ctx owner = go
               || (n, d) `elem` admittedModuleFields
            )
 
+-- | Module info uniqueness: every declared info belongs to exactly one
+-- @(module owner, index)@ declaration across the supplied native
+-- methods. Duplicates refuse even when identical: the declaration
+-- would be ambiguous.
+checkModuleUnique :: String -> [FinishedMethod] -> Either String ()
+checkModuleUnique ctx methods = do
+  let decls = [(fmOwner mm, miIndex info) | mm <- methods, info <- fmInfos mm]
+  unless (nub decls == decls)
+    (Left ("duplicate module info declaration at " ++ ctx))
+
 -- | Pap operand binding: every @Pap.ofFunction@ call must be
 -- immediately preceded by the owned @infos@ read window whose loaded
 -- index is the call's actual argument, and that index must resolve to
--- a declared positive-arity @FUNCTION@ info. An unrelated declared
--- function never admits the call; a non-adjacent or non-@infos@
--- argument refuses. This is the same bounded-window discipline as
--- 'checkTableWindows': no dataflow framework, just the enforced
--- call shape plus the declaration lookup.
-checkPapOperand :: String -> String -> [MethodInfo] -> [FinishedOp] -> Either String ()
-checkPapOperand ctx owner infos = go
+-- a declared positive-arity @FUNCTION@ info in the validated module
+-- context collected from the actual supplied native methods. An
+-- unrelated declared function never admits the call; a missing index,
+-- a non-@FUNCTION@ or formal-0 target, a duplicate declaration, and a
+-- non-adjacent or non-@infos@ argument all refuse. This is the same
+-- bounded-window discipline as 'checkTableWindows': no dataflow
+-- framework, just the enforced call shape plus the declaration
+-- lookup.
+checkPapOperand :: String -> String -> [FinishedMethod] -> [FinishedOp] -> Either String ()
+checkPapOperand ctx owner moduleMethods = go
   where
+    decls = [(fmOwner mm, miIndex info, miKind info, miFormalArity info)
+            | mm <- moduleMethods, info <- fmInfos mm]
     go [] = Right ()
     go (FGetField o n d : FLdcInt i : FArrayLoad : FInvokeStatic po pn pd : rest)
       | (po, pn, pd) == papTriple = do
           unless (o == owner && n == "infos" && d == "[Lghcjvm/rts/Info;")
             (Left ("ofFunction argument is not an owned info at " ++ ctx))
-          case [info | info <- infos, miIndex info == i] of
-            [info] ->
-              unless (miKind info == Function && miFormalArity info >= 1)
-                (Left ("ofFunction target is not a declared formal function at " ++ ctx))
-            _ -> Left ("ofFunction target is not a declared info at " ++ ctx)
-          go rest
+          case [(k, a) | (o', idx, k, a) <- decls, o' == owner, idx == i] of
+            [(Function, arity)] | arity >= 1 -> go rest
+            [(_, _)] ->
+              Left ("ofFunction target is not a declared formal function at " ++ ctx)
+            [] -> Left ("ofFunction target is not a declared info at " ++ ctx)
+            _ -> Left ("ofFunction target is declared more than once at " ++ ctx)
     go (FInvokeStatic po pn pd : _)
       | (po, pn, pd) == papTriple =
           Left ("ofFunction without a preceding owned info load at " ++ ctx)
