@@ -20,8 +20,10 @@ import java.util.stream.Stream;
 
 /**
  * Driver for {@link ModuleEnvelopeMain} with two modes, both driving
- * the REAL Linker static path ({@code new Linker(files)} plus {@code
- * link}) with the envelope-built class and manifest.
+ * the REAL Linker static path ({@code new Linker(files)}): smoke via
+ * {@code link} on the envelope-built class and manifest alone,
+ * actual-output via {@code linkRoot} on the envelope-built entries
+ * bound together with REAL program-JAR contents.
  *
  * <p>Smoke mode (default): assembles a minimal hello-slice envelope in
  * memory from the five committed {@code b0..b4} vectors plus the
@@ -34,13 +36,18 @@ import java.util.stream.Stream;
  * gates. Everything the slice pins (hashes, identities, labels, the
  * CAF key, the entry root) is asserted, not planted.
  *
- * <p>Actual-output mode ({@code --envelope PATH}): feeds
- * caller-supplied Haskell-produced bytes (from the Haskell
- * {@code --write-envelope} mode) through the FULL
- * decode→build→manifest→entry pipeline on those exact bytes, then the
- * same Linker static path with call parameters read off the envelope
- * itself. No planted arities, reps, or keys: this mode, not the smoke
- * fixture, is the real Linker and root acceptance.
+ * <p>Actual-output mode ({@code --envelope PATH --program-jar
+ * PROGRAM.jar}): feeds caller-supplied Haskell-produced bytes (from
+ * the Haskell {@code --write-envelope} mode) through the FULL
+ * decode→build→manifest→entry pipeline on those exact bytes, binds
+ * the REAL boot/already-built program-JAR contents as the Linker
+ * inputs (envelope-built entries win on name collision), then starts
+ * the module through the exact packaged-{@code Main} startup
+ * convention: {@code linkRoot(recordedRoot, declaringModule, 1, [],
+ * ["lifted"])} with the recorded entry-record root. No planted
+ * arities, reps, keys, boot rows, or placeholder manifests, and no
+ * calling convention inferred from the row under test: this mode,
+ * not the smoke fixture, is the real Linker and root acceptance.
  *
  * <p>Coverage: the envelope pipeline end to end (entries, exact names,
  * manifest gates, entry record), the atomic JAR append (fresh create,
@@ -54,7 +61,10 @@ import java.util.stream.Stream;
  * fiber is ever run); the smoke fixture additionally omits real
  * address/static document rows, constructors, and static defs, and
  * plants reps and static kinds, so only the actual-output run accepts
- * the true Haskell-owned content.
+ * the true Haskell-owned content. The actual-output run's import
+ * closure comes from the caller-supplied program JAR: real
+ * boot/dependency contents must exist at Root qualification and are
+ * never synthesized here.
  *
  * <p>Run from the worktree root (no JVM executes in the authoring
  * sandbox; Root compiles and runs):
@@ -67,8 +77,10 @@ import java.util.stream.Stream;
  * ghcjvm.compiler.finished.ModuleEnvelopeMainCheck
  * tests/e2e/fixtures-finished-method/hello-tail-methods} for smoke, or
  * {@code java -cp $RTS_CLASSES:/tmp/menv-check
- * ghcjvm.compiler.finished.ModuleEnvelopeMainCheck --envelope ENVELOPE.json}
- * for actual-output acceptance.
+ * ghcjvm.compiler.finished.ModuleEnvelopeMainCheck --envelope ENVELOPE.json
+ * --program-jar PROGRAM.jar}
+ * for actual-output acceptance (PROGRAM.jar carries the real
+ * boot/already-built import closure; Root supplies it).
  */
 public final class ModuleEnvelopeMainCheck {
   private ModuleEnvelopeMainCheck() {}
@@ -341,16 +353,21 @@ public final class ModuleEnvelopeMainCheck {
 
   /**
    * Acceptance on ACTUAL Haskell-produced envelope bytes (the Haskell
-   * {@code --write-envelope} mode): runs the FULL
+   * {@code --write-envelope} mode) plus REAL program-JAR contents
+   * (the boot/already-built {@code programJar}): runs the FULL
    * decode→build→manifest→entry pipeline on caller-supplied bytes,
-   * then the REAL Linker static path with the envelope-built class and
-   * manifest. Every call parameter is read off the envelope itself —
-   * the entry's declaring module, name, arity, and reps from its own
-   * manifest row, CAF keys from the manifest caf rows — so no planted
-   * arities, reps, or keys appear: this mode, not the smoke fixture,
-   * is the real Linker and root acceptance.
+   * binds every program-JAR entry as a Linker input (envelope-built
+   * entries win on name collision; no boot row or placeholder
+   * manifest is ever synthesized), then starts the module through
+   * the exact packaged-{@code Main} startup convention ({@code
+   * Main.runPackaged}): {@code linkRoot(recordedRoot,
+   * declaringModule, 1, [], ["lifted"])} with the recorded
+   * entry-record root. The calling convention is pinned by startup,
+   * never inferred from the row under test: a manifest row that
+   * disagrees refuses loudly at link. Only CAF keys still come from
+   * the manifest caf rows, for the resident checks.
    */
-  private static void realInputChecks(byte[] envelopeBytes) throws Exception {
+  private static void realInputChecks(byte[] envelopeBytes, Path programJar) throws Exception {
     Map<String, byte[]> entries;
     try {
       entries = ModuleEnvelopeMain.buildEntries(envelopeBytes);
@@ -403,10 +420,14 @@ public final class ModuleEnvelopeMainCheck {
     Map<String, Object> entryId = Json.obj(envEntry.get("id"), "id");
     Map<String, Object> record = Json.obj(
         Json.parse(entries.get("META-INF/ghcjvm/entry.json")), "entry.json");
+    // The recorded root: the entry record mirrors Main.recordEntry and
+    // is what packaged Main startup links (never the envelope copy).
+    String rootDeclaring =
+        Json.str(record.get("declaring_module"), "declaring_module");
+    Map<String, Object> rootId = Json.obj(record.get("entry"), "entry");
     check("entry record renders the envelope-carried id",
-        declaringModule.equals(
-            Json.str(record.get("declaring_module"), "declaring_module"))
-            && entryId.equals(Json.obj(record.get("entry"), "entry"))
+        declaringModule.equals(rootDeclaring)
+            && entryId.equals(rootId)
             && Boolean.TRUE.equals(record.get("io"))
             && Json.num(record.get("schema"), "schema") == 1);
     List<Object> bindings = Json.arr(manifest.get("bindings"), "bindings");
@@ -443,20 +464,26 @@ public final class ModuleEnvelopeMainCheck {
     if (entryRow == null || !entryIsFunction) {
       return;
     }
-    String entryName = Json.str(entryId.get("name"), "name");
-    int arity = Json.num(entryRow.get("arity"), "arity");
-    List<String> argReps = repStrings(entryRow.get("arg_reps"), "arg_reps");
-    List<String> resultReps = entryRow.containsKey("result_reps")
-        ? repStrings(entryRow.get("result_reps"), "result_reps")
-        : List.of();
-    Map<String, byte[]> files = new LinkedHashMap<>();
+    // The REAL import closure: every boot/already-built program-JAR
+    // entry becomes a Linker input (the Main.readJar shape the Linker
+    // constructor takes), with the envelope-built class, manifest, and
+    // entry record winning on name collision. Missing imports refuse
+    // loudly at link; nothing here invents them.
+    Map<String, byte[]> files = readProgramJar(programJar);
     files.put(classEntry, cls);
     files.put(linkEntry, manifestBytes);
+    files.put("META-INF/ghcjvm/entry.json",
+        entries.get("META-INF/ghcjvm/entry.json"));
     try {
+      // The exact packaged-Main startup convention (Main.runPackaged):
+      // the recorded root identity plus its declaring module, formal
+      // arity 1, no physical args, one lifted result. The convention
+      // is pinned, never inferred from the row under test.
       Linker linker = new Linker(files);
-      Info entry =
-          linker.link(declaringModule, entryName, arity, argReps, resultReps);
-      check("link resolves the envelope entry", entry != null);
+      Info[] roots =
+          linker.linkRoot(rootId, rootDeclaring, 1, List.of(), List.of("lifted"));
+      Info entry = roots[0];
+      check("linkRoot resolves the recorded envelope root", entry != null);
       Map<String, Object> residents = new LinkedHashMap<>();
       boolean registered = true;
       for (Object box : bindings) {
@@ -481,8 +508,9 @@ public final class ModuleEnvelopeMainCheck {
       // the constructor's putIfAbsent and the fillCafs second-cell
       // guard agree on the same cells instead of minting new ones.
       Linker again = new Linker(files);
-      Info second =
-          again.link(declaringModule, entryName, arity, argReps, resultReps);
+      Info[] againRoots =
+          again.linkRoot(rootId, rootDeclaring, 1, List.of(), List.of("lifted"));
+      Info second = againRoots[0];
       boolean stable = second != null;
       for (Map.Entry<String, Object> resident : residents.entrySet()) {
         if (CafRegistry.RUNTIME.get(resident.getKey()) != resident.getValue()) {
@@ -497,14 +525,31 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
-  /** Reads a representation list off parsed JSON (every element a string). */
-  private static List<String> repStrings(Object value, String what) throws Json.Refused {
-    List<Object> raw = Json.arr(value, what);
-    List<String> out = new ArrayList<>();
-    for (Object item : raw) {
-      out.add(Json.str(item, what));
+  /**
+   * Reads REAL program-JAR contents as Linker inputs: every
+   * non-directory entry by name, mirroring {@code Main.readJar}
+   * (which lives in another package). A duplicate entry refuses
+   * loudly; nothing is synthesized.
+   */
+  private static Map<String, byte[]> readProgramJar(Path jar) throws Exception {
+    Map<String, byte[]> files = new LinkedHashMap<>();
+    try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
+      java.util.Enumeration<? extends java.util.zip.ZipEntry> found = zip.entries();
+      while (found.hasMoreElements()) {
+        java.util.zip.ZipEntry e = found.nextElement();
+        if (e.isDirectory()) {
+          continue;
+        }
+        if (files.containsKey(e.getName())) {
+          throw new java.io.IOException(
+              "program jar has duplicate entry " + e.getName());
+        }
+        try (java.io.InputStream data = zip.getInputStream(e)) {
+          files.put(e.getName(), data.readAllBytes());
+        }
+      }
     }
-    return out;
+    return files;
   }
 
   /** A refused binding row refuses the envelope before any manifest. */
@@ -665,19 +710,35 @@ public final class ModuleEnvelopeMainCheck {
    */
   public static void main(String[] args) throws Exception {
     Path envelopePath = null;
+    Path programJarPath = null;
     for (int i = 0; i < args.length; i++) {
       if (args[i].equals("--envelope")) {
         if (i + 1 >= args.length) {
           throw new IllegalArgumentException(
-              "usage: ModuleEnvelopeMainCheck [--envelope ENVELOPE.json | VECTORDIR]");
+              "usage: ModuleEnvelopeMainCheck [--envelope ENVELOPE.json --program-jar PROGRAM.jar | VECTORDIR]");
         }
         envelopePath = Path.of(args[i + 1]);
+      } else if (args[i].equals("--program-jar")) {
+        if (i + 1 >= args.length) {
+          throw new IllegalArgumentException(
+              "usage: ModuleEnvelopeMainCheck [--envelope ENVELOPE.json --program-jar PROGRAM.jar | VECTORDIR]");
+        }
+        programJarPath = Path.of(args[i + 1]);
       }
     }
+    if (programJarPath != null && envelopePath == null) {
+      throw new IllegalArgumentException(
+          "usage: ModuleEnvelopeMainCheck [--envelope ENVELOPE.json --program-jar PROGRAM.jar | VECTORDIR]");
+    }
     if (envelopePath != null) {
+      if (programJarPath == null) {
+        throw new IllegalArgumentException(
+            "--envelope requires --program-jar PROGRAM.jar with the real boot/already-built program contents");
+      }
       // Actual-output acceptance on caller-supplied Haskell-produced
-      // bytes; the smoke fixture never runs in this mode.
-      realInputChecks(Files.readAllBytes(envelopePath));
+      // bytes plus real program-JAR contents; the smoke fixture never
+      // runs in this mode.
+      realInputChecks(Files.readAllBytes(envelopePath), programJarPath);
       if (failures != 0) {
         throw new AssertionError(
             failures + " of " + checks + " envelope checks failed");

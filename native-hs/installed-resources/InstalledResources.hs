@@ -19,6 +19,7 @@ module InstalledResources
   , JavaBinding (..), ResourceRefusal (..), RefusalCode (..)
   , BootDoc (..), DigestRequest (..), DigestSnapshot (..), DigestProvider
   , PlannerResource (..), parsePlannerSha256, discoverPlannerResource
+  , nativeEnvelopePath
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
   , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
   , FrontendProducerSeeds (..), parseFrontendProducerSeeds
@@ -143,6 +144,13 @@ selectInstallHome input = case present (explicitHome input) of
            | otherwise = Right p
 
 installLayout :: FilePath -> InstalledLayout
+-- | Installed native finished-module envelope producer. This is the single
+-- spelling of the tool path: discovery binds it into 'digestRequests'
+-- and callers resolve it through their existing stage policy. Mirrors
+-- the planner install location one level up.
+nativeEnvelopePath :: InstalledLayout -> FilePath
+nativeEnvelopePath layout = installHome layout </> "libexec/ghc-jvm/module-envelope"
+
 installLayout home =
   let lib = home </> "libexec/ghc-jvm"; share = home </> "share/ghc-jvm"
   in InstalledLayout home (lib </> "frontend/bin/ghc-jvm-frontend")
@@ -465,6 +473,25 @@ discover input = do
   schema <- readRecord (validatorSchema layout)
   _ <- either throwIO pure (jsonObject (validatorSchema layout) schema)
   assets <- readNativeAssets (nativeDir layout </> "native.json")
+  -- Native-producer execution bindings: the installed envelope tool
+  -- binary plus the installer-owned record naming its digest helper.
+  -- Tool identity is not just the helper SHA: the envelope run reads
+  -- the tool binary, spawns the declared helper, and needs the
+  -- recorded runtime closure (already snapshot-bound above through
+  -- the tool runtime roots/seeds records, whose seeds include the
+  -- pinned helper). Recorded only when present so older installs
+  -- keep their discovery contract (cf. the planner precedent:
+  -- 'discoverPlannerResource' stays opt-in); absence is a pending
+  -- obligation, and any build fails closed at the envelope attempt.
+  -- The binary carries no expected record (the installer emits none,
+  -- unlike the planner pair), so it is snapshotted, never
+  -- authenticated here -- the caller rechecks the snapshot at use.
+  let envelopeBin = nativeEnvelopePath layout
+      shaRecord = installHome absolute </> "libexec/ghc-jvm/sha256sum-path.txt"
+  envelopePresent <- doesFileExist envelopeBin
+  shaPresent <- doesFileExist shaRecord
+  when envelopePresent (requireFile envelopeBin)
+  when shaPresent (requireFile shaRecord)
   let requests =
         [ DigestRequest "frontend" (frontendExe layout) (Just frontHash)
         , DigestRequest "validator schema" (validatorSchema layout) (Just schemaSha256)
@@ -478,13 +505,18 @@ discover input = do
         ++ [DigestRequest "tool runtime roots snapshot" (toolRuntimeRootsRecord layout) Nothing
            ,DigestRequest "tool runtime seeds snapshot" (toolRuntimeSeedsRecord layout) Nothing
            ,DigestRequest "frontend producer seeds snapshot" (frontendProducerSeedsRecord layout) Nothing ]
+        ++ [DigestRequest "native module envelope" envelopeBin Nothing | envelopePresent]
+        ++ [DigestRequest "digest tool path record snapshot" shaRecord Nothing | shaPresent]
         ++ [DigestRequest "bootlib doc" (bootPath d) (Just (bootSha256 d)) | d <- docs]
         ++ assets
-  pure (DiscoveredResources layout java dirs docs requests
-    [ "All digestRequests require a caller-supplied raw-byte SHA-256 provider"
-    , "Selected Java requires a successful exact-major-25 executable probe"
-    , "Compiler/RTS jar ABI, native assets and license contents require production validation"
-    , "Boot-library JSTG semantic validation/reuse receipt is not established" ]
+      obligations =
+        [ "All digestRequests require a caller-supplied raw-byte SHA-256 provider"
+        , "Selected Java requires a successful exact-major-25 executable probe"
+        , "Compiler/RTS jar ABI, native assets and license contents require production validation"
+        , "Boot-library JSTG semantic validation/reuse receipt is not established" ]
+        ++ ["native module envelope absent; native finished-module claim unavailable" | not envelopePresent]
+        ++ ["digest tool path record absent; native envelope digest child unbound" | not shaPresent]
+  pure (DiscoveredResources layout java dirs docs requests obligations
     roots seeds (producerSeedRoots producer))
   where
     nonempty = maybe False (not . null)

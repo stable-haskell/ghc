@@ -49,6 +49,7 @@ import Jstg.Ast
   , AstIdent (..)
   , AstItem (..)
   , astItems
+  , binderIdent
   , readAstDoc
   )
 import Jstg.Json (JVal (..), parseJson)
@@ -60,6 +61,7 @@ import ModuleEnvelope
   , maxInputBytes
   , produceEnvelope
   , readBoundedFile
+  , refusalMessage
   )
 import ModuleScaffold
   ( expectedBindings
@@ -76,10 +78,12 @@ import System.IO
   ( hClose
   , hPutStr
   , hSetEncoding
+  , hSetNewlineMode
+  , noNewlineTranslation
   , openFile
   , openTempFile
   , utf8
-  , WriteMode (..)
+  , WriteMode
   )
 
 main :: IO ()
@@ -101,10 +105,12 @@ main = do
     Left why -> ioError (userError ("hello fixture refused: " ++ why))
     Right parsed -> pure parsed
   env <- case produceEnvelope docDigest srcDigest doc of
-    Left why -> ioError (userError ("envelope refused: " ++ why))
+    Left refusal -> ioError (userError ("envelope refused: " ++ refusalMessage refusal))
     Right produced -> pure produced
   positive env docDigest srcDigest vectorDir
   refusalRows doc docText docDigest srcDigest
+  codecControls tool docText
+  digestFailureControls
   case mOut of
     Nothing -> pure ()
     Just path -> writeEnvelopeBytes path (encodeEnvelope env)
@@ -209,6 +215,7 @@ writeTempFile template content = do
   tmp <- getTemporaryDirectory
   (path, handle) <- openTempFile tmp template
   hSetEncoding handle utf8
+  hSetNewlineMode handle noNewlineTranslation
   hPutStr handle content
   hClose handle
   pure path
@@ -516,7 +523,7 @@ refusalRows doc docText docDigest srcDigest = do
     Left why -> ioError (userError ("byte-tampered fixture failed to parse: " ++ why))
     Right parsed -> pure parsed
   tamperedEnv <- case produceEnvelope docDigest srcDigest tamperedDoc of
-    Left why -> ioError (userError ("admission-preserving tamper refused admission: " ++ why))
+    Left refusal -> ioError (userError ("admission-preserving tamper refused admission: " ++ refusalMessage refusal))
     Right produced -> pure produced
   tamperedPath <- writeTempFile "tampered.jstg.json" tampered
   tamperedDigest <- mustHash tamperedPath
@@ -560,3 +567,70 @@ isEntryItem item = case item of
     identName (binderIdent binder) == "main"
       && identModule (binderIdent binder) == Just ":Main"
   _ -> False
+
+-- | Byte-exactness of the bounded reader plus digest agreement on
+-- inputs the admission path never exercises: CRLF framing survives
+-- the reader (no newline translation), hashes identically from the
+-- file and from the snapshot, and still admits with the CRLF
+-- snapshot's own digest; a UTF-8 multibyte sample round-trips
+-- byte-exactly with agreeing digests; and a multibyte payload over
+-- the 1MiB byte cap refuses even though its character count fits,
+-- pinning the cap as bytes, not characters.
+codecControls :: FilePath -> String -> IO ()
+codecControls tool docText = do
+  let crlf = "\r\n" ++ docText ++ "\r\n"
+  assert "CRLF framing differs from the fixture bytes" (crlf /= docText)
+  crlfPath <- writeTempFile "crlf.jstg.json" crlf
+  crlfSnapshot <- mustRead crlfPath
+  assert "CRLF bytes survive the bounded reader" (crlfSnapshot == crlf)
+  crlfFileDigest <- mustHash crlfPath
+  crlfSnapDigest <- hashText tool crlfSnapshot "crlf snapshot"
+  assert "CRLF snapshot digest agrees with the file digest"
+    (crlfSnapDigest == crlfFileDigest)
+  crlfDoc <- case parseJson crlfSnapshot >>= readAstDoc of
+    Left why -> ioError (userError ("CRLF fixture refused to parse: " ++ why))
+    Right parsed -> pure parsed
+  crlfEnv <- case produceEnvelope crlfFileDigest crlfFileDigest crlfDoc of
+    Left refusal -> ioError (userError ("CRLF fixture refused admission: " ++ refusalMessage refusal))
+    Right produced -> pure produced
+  assert "CRLF envelope carries the CRLF file digest" (envDocHash crlfEnv == crlfFileDigest)
+  removeFile crlfPath
+  let sample = "caf\xE9 \x263A \x1D11E\n"
+  samplePath <- writeTempFile "utf8.bin" sample
+  sampleSnapshot <- mustRead samplePath
+  assert "multibyte bytes survive the bounded reader" (sampleSnapshot == sample)
+  sampleFileDigest <- mustHash samplePath
+  sampleSnapDigest <- hashText tool sampleSnapshot "multibyte snapshot"
+  assert "multibyte snapshot digest agrees with the file digest"
+    (sampleSnapDigest == sampleFileDigest)
+  removeFile samplePath
+  heavyPath <- writeTempFile "heavy.bin" (replicate 350000 '\x263A')
+  heavyOutcome <- readBoundedFile heavyPath
+  assert "byte cap counts bytes, not characters" (isLeft heavyOutcome)
+  removeFile heavyPath
+  where
+    mustRead path = do
+      outcome <- readBoundedFile path
+      case outcome of
+        Left why -> ioError (userError ("codec control refused to read " ++ path ++ ": " ++ why))
+        Right body -> pure body
+
+-- | A missing or failing digest child refuses loudly: the exchange
+-- binds no digest on a bad tool, and the file hasher reports the
+-- tool instead of hashing without it.
+digestFailureControls :: IO ()
+digestFailureControls = do
+  missing <- hashInputText "/nonexistent/sha256sum-missing" "probe"
+  assert "missing digest tool refuses" (isLeft missing)
+  falseTool <- findExecutable "false"
+  falseExe <- case falseTool of
+    Nothing -> ioError (userError "digest control needs false on PATH")
+    Just exe -> pure exe
+  failing <- hashInputText falseExe "probe"
+  assert "failing digest child refuses" (isLeft failing)
+  probePath <- writeTempFile "probe.bin" "probe"
+  failingFile <- hashFileBytes falseExe probePath
+  assert "file digest with a failing tool refuses" (isLeft failingFile)
+  missingFile <- hashFileBytes "/nonexistent/sha256sum-missing" probePath
+  assert "file digest with a missing tool refuses" (isLeft missingFile)
+  removeFile probePath

@@ -15,7 +15,15 @@
 -- carries straight-line code plus labels, unconditional branches and
 -- returns, loads/stores, int/long constants, the frozen Fiber field
 -- triple, the generated @infos@ array, object creation with explicit
--- @\<init\>@, and the single admitted allocation-charge call. Slice 2
+-- @\<init\>@, and the single admitted allocation-charge call. Slice 3
+-- (pure-body adapter) adds the closed physical vocabulary for the
+-- classified scalar\/case\/local-join\/quotient families: long add\/sub
+-- and @lcmp@, the bitwise and shift ops, @ifeq@\/@iflt@, @l2i@, the full
+-- typed FP stack (@fadd@\/@dadd@\/@fmul@\/@dmul@\/@fdiv@\/@ddiv@\/@f2d@\/
+-- @d2f@ and the four FP comparisons), and the eight fixed JDK calls
+-- (@Long.reverse@, unsigned @divideUnsigned@\/@remainderUnsigned@, the
+-- four FP bitcasts, @Math.sqrt@). Tail-transfer and reserve\/resume
+-- frame ops stay refused here; they join with their own seams. Slice 2
 -- adds the @function@ info kind, the @ifne@ conditional branch for
 -- two-way alternative dispatch, reference array store, @pop@,
 -- int-to-long conversion and long multiplication for the verified
@@ -136,6 +144,30 @@ data FinishedOp
   | FIAdd
   | FI2L
   | FLMul
+  | FLAdd
+  | FLSub
+  | FLCmp
+  | FLAnd
+  | FLOr
+  | FLXor
+  | FLShl
+  | FLShr
+  | FLUShr
+  | FL2I
+  | FFAdd
+  | FDAdd
+  | FFMul
+  | FDMul
+  | FFDiv
+  | FDDiv
+  | FF2D
+  | FD2F
+  | FFCmpG
+  | FFCmpL
+  | FDCmpG
+  | FDCmpL
+  | FIfEq String
+  | FIfLt String
   | FIReturn
   | FAReturn
   | FReturn
@@ -233,6 +265,30 @@ encodeOp op = case op of
   FIAdd -> PObj [("op", PStr "iadd")]
   FI2L -> PObj [("op", PStr "i2l")]
   FLMul -> PObj [("op", PStr "lmul")]
+  FLAdd -> PObj [("op", PStr "ladd")]
+  FLSub -> PObj [("op", PStr "lsub")]
+  FLCmp -> PObj [("op", PStr "lcmp")]
+  FLAnd -> PObj [("op", PStr "land")]
+  FLOr -> PObj [("op", PStr "lor")]
+  FLXor -> PObj [("op", PStr "lxor")]
+  FLShl -> PObj [("op", PStr "lshl")]
+  FLShr -> PObj [("op", PStr "lshr")]
+  FLUShr -> PObj [("op", PStr "lushr")]
+  FL2I -> PObj [("op", PStr "l2i")]
+  FFAdd -> PObj [("op", PStr "fadd")]
+  FDAdd -> PObj [("op", PStr "dadd")]
+  FFMul -> PObj [("op", PStr "fmul")]
+  FDMul -> PObj [("op", PStr "dmul")]
+  FFDiv -> PObj [("op", PStr "fdiv")]
+  FDDiv -> PObj [("op", PStr "ddiv")]
+  FF2D -> PObj [("op", PStr "f2d")]
+  FD2F -> PObj [("op", PStr "d2f")]
+  FFCmpG -> PObj [("op", PStr "fcmpg")]
+  FFCmpL -> PObj [("op", PStr "fcmpl")]
+  FDCmpG -> PObj [("op", PStr "dcmpg")]
+  FDCmpL -> PObj [("op", PStr "dcmpl")]
+  FIfEq target -> PObj [("op", PStr "ifeq"), ("target", PStr target)]
+  FIfLt target -> PObj [("op", PStr "iflt"), ("target", PStr target)]
   FIReturn -> PObj [("op", PStr "ireturn")]
   FAReturn -> PObj [("op", PStr "areturn")]
   FReturn -> PObj [("op", PStr "return")]
@@ -367,6 +423,34 @@ decodeOp ctx val = do
     "iadd" -> bare ctx kvs FIAdd
     "i2l" -> bare ctx kvs FI2L
     "lmul" -> bare ctx kvs FLMul
+    "ladd" -> bare ctx kvs FLAdd
+    "lsub" -> bare ctx kvs FLSub
+    "lcmp" -> bare ctx kvs FLCmp
+    "land" -> bare ctx kvs FLAnd
+    "lor" -> bare ctx kvs FLOr
+    "lxor" -> bare ctx kvs FLXor
+    "lshl" -> bare ctx kvs FLShl
+    "lshr" -> bare ctx kvs FLShr
+    "lushr" -> bare ctx kvs FLUShr
+    "l2i" -> bare ctx kvs FL2I
+    "fadd" -> bare ctx kvs FFAdd
+    "dadd" -> bare ctx kvs FDAdd
+    "fmul" -> bare ctx kvs FFMul
+    "dmul" -> bare ctx kvs FDMul
+    "fdiv" -> bare ctx kvs FFDiv
+    "ddiv" -> bare ctx kvs FDDiv
+    "f2d" -> bare ctx kvs FF2D
+    "d2f" -> bare ctx kvs FD2F
+    "fcmpg" -> bare ctx kvs FFCmpG
+    "fcmpl" -> bare ctx kvs FFCmpL
+    "dcmpg" -> bare ctx kvs FDCmpG
+    "dcmpl" -> bare ctx kvs FDCmpL
+    "ifeq" -> do
+      checkKeys ctx ["op", "target"] [] kvs
+      FIfEq <$> (field "target" kvs >>= reqNonempty (ctx ++ ".target"))
+    "iflt" -> do
+      checkKeys ctx ["op", "target"] [] kvs
+      FIfLt <$> (field "target" kvs >>= reqNonempty (ctx ++ ".target"))
     "ireturn" -> bare ctx kvs FIReturn
     "areturn" -> bare ctx kvs FAReturn
     "return" -> bare ctx kvs FReturn
@@ -483,6 +567,17 @@ admittedStatics :: [(String, String, String)]
 admittedStatics =
   [ ("ghcjvm.rts.AllocationCharge", "chargeAfterSuccess", "(Lghcjvm/rts/Fiber;J)V")
   , ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+  -- Additive pure-body slice: the fixed JDK calls the pure adapter may
+  -- emit, each verified against the JDK signature it names. No other
+  -- static target admits.
+  , ("java.lang.Long", "reverse", "(J)J")
+  , ("java.lang.Long", "divideUnsigned", "(JJ)J")
+  , ("java.lang.Long", "remainderUnsigned", "(JJ)J")
+  , ("java.lang.Float", "intBitsToFloat", "(I)F")
+  , ("java.lang.Float", "floatToRawIntBits", "(F)I")
+  , ("java.lang.Double", "longBitsToDouble", "(J)D")
+  , ("java.lang.Double", "doubleToRawLongBits", "(D)J")
+  , ("java.lang.Math", "sqrt", "(D)D")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
@@ -534,7 +629,8 @@ validateFinishedMethod provided labelMap moduleMethods m = do
   unless (length (nub labels) == length labels)
     (Left ("duplicate label at " ++ ctx))
   mapM_ (checkTarget labels ctx)
-    ([target | FGoto target <- fmCode m] ++ [target | FIfNe target <- fmCode m])
+    ([target | FGoto target <- fmCode m] ++ [target | FIfNe target <- fmCode m]
+      ++ [target | FIfEq target <- fmCode m] ++ [target | FIfLt target <- fmCode m])
   unless (not (null (fmCode m)))
     (Left ("method without code at " ++ ctx))
   let indices = map miIndex (fmInfos m)
@@ -690,6 +786,30 @@ checkOp ctx owner maxLocals op = case op of
   FIAdd -> Right ()
   FI2L -> Right ()
   FLMul -> Right ()
+  FLAdd -> Right ()
+  FLSub -> Right ()
+  FLCmp -> Right ()
+  FLAnd -> Right ()
+  FLOr -> Right ()
+  FLXor -> Right ()
+  FLShl -> Right ()
+  FLShr -> Right ()
+  FLUShr -> Right ()
+  FL2I -> Right ()
+  FFAdd -> Right ()
+  FDAdd -> Right ()
+  FFMul -> Right ()
+  FDMul -> Right ()
+  FFDiv -> Right ()
+  FDDiv -> Right ()
+  FF2D -> Right ()
+  FD2F -> Right ()
+  FFCmpG -> Right ()
+  FFCmpL -> Right ()
+  FDCmpG -> Right ()
+  FDCmpL -> Right ()
+  FIfEq _ -> Right ()
+  FIfLt _ -> Right ()
   FIReturn -> Right ()
   FAReturn -> Right ()
   FReturn -> Right ()

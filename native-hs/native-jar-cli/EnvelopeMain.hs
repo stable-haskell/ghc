@@ -16,18 +16,22 @@
 --
 -- Exit codes: 0 admitted and written; 1 declined: the document
 -- parsed but the producer refused its shape (unsupported shape
--- ONLY — never an IO fault); 2 caller usage errors; 3 any
--- read/hash/parse/write IO failure (unreadable or oversize input,
--- missing digest tool, digest failure, document parse failure,
--- output write failure). @--help@ prints usage on stdout and
--- exits 0.
+-- ONLY — never an invalid document or an IO fault); 2 caller usage
+-- errors; 3 any invalid document (the producer found the parsed
+-- document self-contradictory: bad digest carriers, tycon or
+-- constructor table disagreement, assembly-integrity failure) or
+-- any read/hash/parse/write IO failure (unreadable or oversize
+-- input, missing digest tool, digest failure, document parse
+-- failure, output write failure). @--help@ prints usage on stdout
+-- and exits 0.
 module Main where
 
 import Control.Exception (IOException, try)
 import Jstg.Ast (readAstDoc)
 import Jstg.Json (parseJson)
 import ModuleEnvelope
-  ( encodeEnvelope
+  ( EnvelopeRefusal (..)
+  , encodeEnvelope
   , hashInputText
   , produceEnvelope
   , readBoundedFile
@@ -69,7 +73,7 @@ usage prog =
     ++ "  Diagnostics go to stderr; the output file is written\n"
     ++ "  atomically, never partially.\n"
     ++ "  Exit codes: 0 admitted; 1 declined (unsupported shape only);\n"
-    ++ "  2 usage; 3 read/hash/parse/write failure.\n"
+    ++ "  2 usage; 3 invalid document or read/hash/parse/write failure.\n"
 
 main :: IO ()
 main = do
@@ -86,9 +90,9 @@ main = do
         exitWith (ExitFailure 2)
       Right cfg -> run prog cfg
 
--- | Admit, hash, produce and write. Admission refusal (the
--- producer declines the parsed shape) exits 1 and writes no output
--- file; every IO failure exits 3.
+-- | Admit, hash, produce and write. An unsupported shape exits 1
+-- and writes no output file; an invalid document exits 3, like
+-- every IO failure.
 run :: String -> Config -> IO ()
 run prog cfg = do
   docText <- mustRead "doc" (cfgDoc cfg)
@@ -99,7 +103,8 @@ run prog cfg = do
     Left why -> die 3 (prog ++ ": cannot parse doc input: " ++ why)
     Right parsed -> pure parsed
   env <- case produceEnvelope docHash srcHash doc of
-    Left why -> die 1 (prog ++ ": declined: unsupported shape: " ++ why)
+    Left (UnsupportedShape why) -> die 1 (prog ++ ": declined: unsupported shape: " ++ why)
+    Left (InvalidDocument why) -> die 3 (prog ++ ": declined: invalid document: " ++ why)
     Right admitted -> pure admitted
   mustWrite (cfgOut cfg) (encodeEnvelope env)
   where

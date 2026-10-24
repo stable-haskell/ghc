@@ -57,14 +57,16 @@ module ModuleEnvelope
   , envelopeCoverage
   , maxInputBytes
   , Envelope (..)
+  , EnvelopeRefusal (..)
   , produceEnvelope
+  , refusalMessage
   , encodeEnvelope
   , hashFileBytes
   , hashInputText
   , readBoundedFile
   ) where
 
-import Control.Exception (IOException, bracket, try)
+import Control.Exception (IOException, bracket, mask, onException, try)
 import Control.Monad (unless)
 import Data.Char (ord)
 import Data.List (nub)
@@ -119,6 +121,7 @@ import System.Process
   , readProcess
   , std_in
   , std_out
+  , terminateProcess
   , waitForProcess
   )
 
@@ -167,20 +170,51 @@ data Envelope = Envelope
   , envStaticDefs :: [LM.StaticDef]
   } deriving (Eq, Show)
 
+-- | How the producer refused a document. An unsupported shape is
+-- well-formed but outside the envelope scope (wrong inventory, a
+-- foreign owner or table, a dead-end marker, a missing declaration,
+-- an entry mismatch); drivers report it as a decline. An invalid
+-- document contradicts itself (a malformed digest carrier, a
+-- tycon/constructor table disagreement, an assembly-integrity
+-- failure); drivers report it as an input failure. Both yield no
+-- envelope.
+data EnvelopeRefusal
+  = UnsupportedShape String
+  | InvalidDocument String
+  deriving (Eq, Show)
+
+-- | The refusal diagnostic. The wire carries no refusal: only
+-- diagnostics render this.
+refusalMessage :: EnvelopeRefusal -> String
+refusalMessage (UnsupportedShape why) = why
+refusalMessage (InvalidDocument why) = why
+
+-- | Wrap a scope refusal: the document parses but the envelope
+-- cannot name it.
+unsupported :: Either String a -> Either EnvelopeRefusal a
+unsupported = either (Left . UnsupportedShape) Right
+
+-- | Wrap an integrity contradiction: the document disagrees with
+-- itself or with its carriers.
+invalid :: Either String a -> Either EnvelopeRefusal a
+invalid = either (Left . InvalidDocument) Right
+
 -- | Produce the envelope for one validated Hello document. Hashes
 -- are carried, never computed: the CLI hashes the exact input bytes
 -- and binds them here. Every extraction below reads the admitted
--- document and assembly; any disagreement refuses the envelope.
-produceEnvelope :: String -> String -> AstDoc -> Either String Envelope
+-- document and assembly; any disagreement refuses the envelope
+-- with its kind, so drivers can tell a scope decline from a
+-- self-contradictory document.
+produceEnvelope :: String -> String -> AstDoc -> Either EnvelopeRefusal Envelope
 produceEnvelope docHash srcHash doc = do
-  checkLowerHex "doc_sha256" docHash
-  checkLowerHex "source_sha256" srcHash
-  methods <- lowerHelloTailCalls docHash srcHash doc expectedImports expectedStatics
-  asm <- assembleModule docHash srcHash doc expectedImports expectedStatics methods
+  invalid (checkLowerHex "doc_sha256" docHash)
+  invalid (checkLowerHex "source_sha256" srcHash)
+  methods <- unsupported (lowerHelloTailCalls docHash srcHash doc expectedImports expectedStatics)
+  asm <- invalid (assembleModule docHash srcHash doc expectedImports expectedStatics methods)
   unless (astUnit doc == "main" && astModule doc == "Main")
-    (Left "envelope expects unit main module Main")
-  entryId <- resolveEntry methods
-  entryLabel <- resolveEntryLabel methods entryId
+    (Left (UnsupportedShape "envelope expects unit main module Main"))
+  entryId <- unsupported (resolveEntry methods)
+  entryLabel <- unsupported (resolveEntryLabel methods entryId)
   buildEnvelope doc docHash srcHash asm methods entryId entryLabel
 
 -- | A 64-character lowercase hex digest assertion.
@@ -325,25 +359,25 @@ buildEnvelope
   -> [FinishedMethod]
   -> LM.Identity
   -> Integer
-  -> Either String Envelope
+  -> Either EnvelopeRefusal Envelope
 buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
-  classified <- classifyItems doc
-  exts <- extDeclOf doc
-  ctors <- buildCtors doc
+  classified <- unsupported (classifyItems doc)
+  exts <- unsupported (extDeclOf doc)
+  ctors <- invalid (buildCtors doc)
   let tops = [(LM.identityKey ident, reps) | (ident, reps) <- topReps classified]
       extTable = [(LM.identityKey ident, reps) | (ident, _, reps) <- exts]
       addrIds = [ident | DocString ident _ <- classified]
       ctorIds = map LM.ctorId ctors
       bindingIds = map docIdent classified
       importIds = [ident | (ident, _, _) <- exts]
-  bindings <- buildBindings addrIds ctorIds bindingIds importIds classified
-  imports <- buildImportRows tops extTable exts (asmImports asm) classified
-  defs <- buildStaticDefs classified ctors exts
+  bindings <- unsupported (buildBindings addrIds ctorIds bindingIds importIds classified)
+  imports <- unsupported (buildImportRows tops extTable exts (asmImports asm) classified)
+  defs <- invalid (buildStaticDefs classified ctors exts)
   let facts = asmFacts asm
       staticRows =
         [LM.StaticEntry ident (staticKindOf classified ident) | ident <- asmStatics asm]
   entryModule <- case dropWhile (== ':') (LM.identModule entryId) of
-    [] -> Left "envelope entry declaring module is empty"
+    [] -> Left (UnsupportedShape "envelope entry declaring module is empty")
     modul -> Right modul
   Right (Envelope (astUnit doc) (astModule doc) docHash srcHash methods
     (asmImports asm) (asmStatics asm) (sfDataOrder facts)
@@ -926,7 +960,9 @@ utf8Width c
 -- 'String' here with the same codec, and the piped bytes equal
 -- the file bytes. A missing tool, a failed spawn, a nonzero exit
 -- or unparseable output refuses with 'Left'. The digest is
--- lowercase hex, exactly as the program prints it.
+-- lowercase hex, exactly as the program prints it. Both pipe ends
+-- are closed and the child is reaped on every path, including
+-- write, encoding, read and cancellation failures.
 hashInputText :: FilePath -> String -> IO (Either String String)
 hashInputText tool text = do
   outcome <- try runPipe
@@ -934,25 +970,41 @@ hashInputText tool text = do
     Left err -> pure (Left ("sha256sum pipe failed: " ++ show (err :: IOException)))
     Right result -> pure result
   where
-    runPipe = do
+    -- The exchange runs unmasked but every exit closes both pipe
+    -- ends AND reaps the child: a write, encoding, read or
+    -- cancellation failure still terminates and waits for the
+    -- digest child instead of leaking a zombie or a held pipe.
+    runPipe = mask $ \restore -> do
       (mIn, mOut, _, procHandle) <-
         createProcess (proc tool []) { std_in = CreatePipe, std_out = CreatePipe }
       case (mIn, mOut) of
-        (Just hin, Just hout) -> do
-          hSetEncoding hin utf8
-          hSetNewlineMode hin noNewlineTranslation
-          hPutStr hin text
-          hClose hin
-          hSetEncoding hout utf8
-          hSetNewlineMode hout noNewlineTranslation
-          out <- hGetContents hout
-          let total = length out
-          total `seq` hClose hout
-          code <- waitForProcess procHandle
-          case code of
-            ExitSuccess -> pure (parseDigest "<sha256sum stdin>" out)
-            ExitFailure status ->
-              pure (Left ("sha256sum refused stdin bytes (exit " ++ show status ++ ")"))
-        _ -> pure (Left "sha256sum pipe handles are unavailable")
+        (Just hin, Just hout) ->
+          restore (exchange hin hout procHandle)
+            `onException` (shut hin >> shut hout >> reap procHandle)
+        _ -> do
+          reap procHandle
+          pure (Left "sha256sum pipe handles are unavailable")
+    exchange hin hout worker = do
+      hSetEncoding hin utf8
+      hSetNewlineMode hin noNewlineTranslation
+      hPutStr hin text
+      hClose hin
+      hSetEncoding hout utf8
+      hSetNewlineMode hout noNewlineTranslation
+      out <- hGetContents hout
+      let total = length out
+      total `seq` hClose hout
+      code <- waitForProcess worker
+      case code of
+        ExitSuccess -> pure (parseDigest "<sha256sum stdin>" out)
+        ExitFailure status ->
+          pure (Left ("sha256sum refused stdin bytes (exit " ++ show status ++ ")"))
+    shut handle = do
+      _ <- try (hClose handle) :: IO (Either IOException ())
+      pure ()
+    reap worker = do
+      _ <- try (terminateProcess worker) :: IO (Either IOException ())
+      _ <- waitForProcess worker
+      pure ()
 
 
