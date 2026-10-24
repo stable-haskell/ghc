@@ -33,6 +33,7 @@ import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (..)
   , FinishedOp (..)
+  , InfoKind (Function, ReturnPoint)
   , MethodInfo (..)
   , validateFinishedMethod
   )
@@ -296,23 +297,23 @@ helloRequest = ModuleRequest
 
 pureMethod, entryMethod, resumeMethod, papMethod, popNoPopMethod :: FinishedMethod
 pureMethod = FinishedMethod workerIdent owner "b0" "(Lghcjvm/rts/Fiber;)I"
-  docHash srcHash 2 [MethodInfo 0 Function "b0" 1 0 0 0 False]
+  docHash srcHash 2 [MethodInfo 0 Function "b0" 1 0 0 0 0 False]
   [FLabel "e", FLdcInt 0, FIReturn]
 entryMethod = FinishedMethod mainIdent owner "b1" "(Lghcjvm/rts/Fiber;)I"
-  docHash srcHash 3 [MethodInfo 1 Function "b1" 1 1 0 0 False]
+  docHash srcHash 3 [MethodInfo 1 Function "b1" 1 1 0 0 0 False]
   [ FLabel "e", FLoadRef 1, FLdcInt 0, FLdcInt 1
   , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
   , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
   , FIReturn
   ]
 resumeMethod = FinishedMethod mainIdent owner "b3" "(Lghcjvm/rts/Fiber;)I"
-  docHash srcHash 2 [MethodInfo 3 ReturnPoint "b3" 0 0 0 0 False]
+  docHash srcHash 2 [MethodInfo 3 ReturnPoint "b3" 0 0 0 0 0 False]
   [ FLabel "e", FLoadRef 1
   , FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
   , FPop, FAReturn
   ]
 papMethod = FinishedMethod workerIdent owner "b0" "(Lghcjvm/rts/Fiber;)I"
-  docHash srcHash 2 [MethodInfo 0 Function "b0" 1 0 0 0 False]
+  docHash srcHash 2 [MethodInfo 0 Function "b0" 1 0 0 0 0 False]
   [ FLabel "e"
   , FGetField owner "infos" "[Lghcjvm/rts/Info;"
   , FLdcInt 9
@@ -329,7 +330,7 @@ popNoPopMethod = resumeMethod
   }
 
 returnPointInfo :: MethodInfo
-returnPointInfo = MethodInfo 1 ReturnPoint "b1" 1 1 0 0 False
+returnPointInfo = MethodInfo 1 ReturnPoint "b1" 1 1 0 0 0 False
 
 mainPlacedOf
   :: [(LM.Identity, Integer, Plan, [MethodInfo])]
