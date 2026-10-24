@@ -18,8 +18,8 @@ import MetadataPruneEnvelope (EnvelopeValue)
 import MetadataPruneMemDiag
   ( BoundaryObservation (..), DocAccount, accountLinkDoc
   , docTransientBytes, memDiagEnvVar
-  , parseMemDiagFlag, renderBoundaryLine, renderMemDiagLine
-  , sumDocAccounts, writeMemDiagLine )
+  , parseMemDiagFlag, renderBoundaryLine, renderCumulativeGcLine, renderMemDiagLine
+  , sampleCumulative, sumDocAccounts, writeMemDiagLine )
 import qualified Data.Set as Set
 import qualified Data.Text as Text
 import MetadataPruneTransport
@@ -179,8 +179,9 @@ runTimedInner timing archiveBytes outer memdiagOn = do
       -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
     processLinks entrySize entry rawLinks ordinal completed paths skeletons copies sizes accounts = case rawLinks of
       [] -> do
-        -- Default-off rollup: honest logical size counters only. No
-        -- residency claim; any failure cause remains unproven.
+        -- Default-off rollup: honest logical size counters plus one
+        -- cumulative RTS sample. No residency claim; any failure cause
+        -- remains unproven.
         if memdiagOn
           then do
             let (copiesBytes, skelBytes) = sumDocAccounts accounts
@@ -188,14 +189,19 @@ runTimedInner timing archiveBytes outer memdiagOn = do
             writeMemDiagLine
               (renderBoundaryLine
                 (BoundaryObservation "index_retained" archiveBytes copiesBytes copiesBytes skelBytes))
+            emitCumulative "index_retained"
           else pure ()
         pure (Right (entry, reverse paths, reverse skeletons, reverse copies, reverse sizes, entrySize))
       rawLink : rest -> do
         let label = "link" ++ show ordinal
             linkCompleted = completed
         _ <- if memdiagOn
-          then writeMemDiagLine
-            (renderBoundaryLine (BoundaryObservation ("pre_decode:" ++ label) archiveBytes 0 0 0))
+          then do
+            writeMemDiagLine
+              (renderBoundaryLine (BoundaryObservation ("pre_decode:" ++ label) archiveBytes 0 0 0))
+            -- Cumulative sample BEFORE the failing decode: if decode_size
+            -- dies here, this is the last RTS observation on stderr.
+            emitCumulative ("pre_decode:" ++ label)
           else pure ()
         sized <- timedDocumentStage timing archiveBytes label "decode_size"
           linkCompleted linkCompleted (\(_, _, size) -> size)
@@ -235,7 +241,18 @@ runTimedInner timing archiveBytes outer memdiagOn = do
       writeMemDiagLine
         (renderBoundaryLine
           (BoundaryObservation ("link:" ++ label) linkSize linkSize linkSize skelSize))
+      emitCumulative ("link:" ++ label)
       pure (account : prior)
+    -- One opt-in RTS sample next to the boundary lines: cumulative
+    -- allocation and GC counts plus the most-recent-GC snapshot, or an
+    -- explicit unavailable marker when RTS stats are disabled (no
+    -- @+RTS -T@). Never zero-filled, never a residency claim.
+    emitCumulative phase = do
+      sample <- sampleCumulative
+      case sample of
+        Just counters -> writeMemDiagLine (renderCumulativeGcLine counters)
+        Nothing -> writeMemDiagLine
+          ("metadata-prune-memdiag: cumulative unavailable phase=" ++ phase)
 
 timedDocumentStage
   :: TimingLog -> Integer -> String -> String -> Integer -> Integer -> (a -> Integer)

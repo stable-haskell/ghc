@@ -6,9 +6,11 @@
 -- observed prune failure; those causes remain unproven.
 module Main (main) where
 
+import Control.Exception (catch)
 import Control.Monad (unless)
 import Data.List (isInfixOf, isPrefixOf)
 import MetadataPruneMemDiag
+import System.IO (WriteMode, hClose, hFlush, hPutStrLn, openFile)
 
 main :: IO ()
 main = do
@@ -16,12 +18,13 @@ main = do
   skeletonBound
   transientIdentity
   retainedTotals
-  equalSizeDifferentNodesShowsOverhead
+  equalSizeDifferentSkeletonDiscriminated
   flagParsing
   lineFormat
   boundaryFormat
   cumulativeFormat
-  safeWriterSurvives
+  healthyStderrWriteSurvives
+  closedHandleWriteCannotThrow
   putStrLn "MetadataPruneMemDiagCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -60,21 +63,23 @@ retainedTotals = do
   assert "skeletons sum skeleton lengths" (skeletons == 120 + 300 + 40)
   assert "retained total within decoded cap" (copies + skeletons <= decodedTotalCap)
 
--- | Two links with identical serialized sizes but different node counts
--- retain different skeleton bytes: per-link overhead is observable in the
--- accounts without identifying any failure cause.
-equalSizeDifferentNodesShowsOverhead :: IO ()
-equalSizeDifferentNodesShowsOverhead = do
+-- | Two links with identical serialized and decoded sizes but different
+-- recorded skeleton sizes roll up differently. This exercises
+-- logical-size discrimination in the accounts only: no 'CompactValue'
+-- nodes are constructed or counted here, so it measures no AST or node
+-- overhead and identifies no failure cause.
+equalSizeDifferentSkeletonDiscriminated :: IO ()
+equalSizeDifferentSkeletonDiscriminated = do
   let fewLargeNodes = accountLinkDoc 1000 1000 900 1000
       manySmallNodes = accountLinkDoc 1000 1000 200 1000
   assert "same serialized size" (docFullBytes fewLargeNodes == docFullBytes manySmallNodes)
   assert "same decoded size" (docDecodedBytes fewLargeNodes == docDecodedBytes manySmallNodes)
-  assert "skeleton overhead differs by node count"
+  assert "recorded skeleton sizes differ"
     (docSkeletonBytes fewLargeNodes /= docSkeletonBytes manySmallNodes)
   let (copiesFew, skelFew) = sumDocAccounts [fewLargeNodes, fewLargeNodes]
       (copiesMany, skelMany) = sumDocAccounts [manySmallNodes, manySmallNodes]
   assert "owned copies match at equal serialized size" (copiesFew == copiesMany)
-  assert "retained skeletons differ at equal serialized size" (skelFew /= skelMany)
+  assert "retained recorded skeletons differ at equal serialized size" (skelFew /= skelMany)
 
 flagParsing :: IO ()
 flagParsing = do
@@ -97,14 +102,25 @@ boundaryFormat =
 
 cumulativeFormat :: IO ()
 cumulativeFormat = do
-  let line = renderCumulativeGcLine (CumulativeGcCounters 123 4 56)
+  let line = renderCumulativeGcLine (CumulativeGcCounters 123 4 56 1)
   assert "cumulative line is exact"
-    (line == "metadata-prune-memdiag: cumulative allocated_bytes=123 gc_count=4 last_gc_live_bytes=56")
+    (line == "metadata-prune-memdiag: cumulative allocated_bytes=123 gc_count=4 last_gc_live_bytes=56 last_gc_gen=1")
   assert "cumulative line is labeled cumulative" ("cumulative" `isInfixOf` line)
 
--- | The safe writer swallows 'IOException', so reaching the next line is
--- the check: diagnostic IO never fails the check run.
-safeWriterSurvives :: IO ()
-safeWriterSurvives = do
+-- | Healthy-stderr path: the writer emits and returns on a live stream.
+healthyStderrWriteSurvives :: IO ()
+healthyStderrWriteSurvives = do
   writeMemDiagLine "metadata-prune-memdiag: phase=selftest input_bytes=0 output_bytes=0"
   assert "diagnostic write returns" True
+
+-- | Genuine 'IOException' path: a write to a closed handle throws a real
+-- 'IOException', and the production 'ignoreMemDiagFailure' handler
+-- swallows it, so the exception path is actually covered: a closed
+-- diagnostic stream can never fail the check run.
+closedHandleWriteCannotThrow :: IO ()
+closedHandleWriteCannotThrow = do
+  closed <- openFile "/dev/null" WriteMode
+  hClose closed
+  (hPutStrLn closed "metadata-prune-memdiag: phase=selftest" >> hFlush closed)
+    `catch` ignoreMemDiagFailure
+  assert "closed-handle write is swallowed" True

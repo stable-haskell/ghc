@@ -1310,12 +1310,20 @@ assembly; earlier phase timings measured different work and are not
 directly comparable as phase speedups. Memory diagnostics are a second
 default-off helper diagnostic: with `GHC_JVM_METADATA_PRUNE_MEMDIAG=1`
 the timed CLI additionally emits `metadata-prune-memdiag:` lines to
-stderr, one per link (`link:linkN` with that link's decoded size and
-transient bytes) plus `index_retained` (owned copies plus skeletons),
-`outer_retained` (raw plus decoded outer bytes), and a classifier
-`verdict` splitting outer retention against retained copies, skeletons
-and transient. The pure normal route stays line-silent; the timed path
-characterizes the shared primitives for both modes. The focused build
+stderr. Each link emits a `pre_decode:linkN` boundary line BEFORE its
+decode (so a decode failure still leaves the last RTS observation), then
+on success a `link:linkN` line with that link's decoded size and logical
+transient bytes plus a second boundary line with owned and skeleton byte
+sizes. The rollup emits `index_retained` (owned copies plus skeletons)
+with its boundary line. Beside every boundary line the CLI emits one
+`cumulative` RTS sample line (total allocated bytes and GC count since
+process start, plus the live-bytes and generation snapshot from the most
+recent GC of any generation), or an explicit `cumulative unavailable`
+marker when RTS stats are disabled (no `+RTS -T`). All byte counters are
+logical sizes, never residency; unchanged GC counts do not imply fresh
+residency, and no line states any failure cause. The pure normal route
+stays line-silent; the timed path characterizes the shared primitives
+for both modes. The focused build
 target `native-metadata-prune-memdiag-check-build` compiles the
 `MetadataPruneMemDiagCheck` accounting checks only; run the checker
 binary separately inside the existing admitted one-heavy controller.

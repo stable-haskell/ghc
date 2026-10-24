@@ -5,7 +5,8 @@
 -- transport. Logical size counters plus one best-effort stderr writer.
 -- Counters are observed BEFORE decoding and at per-link boundaries; they
 -- describe byte sizes only, never live residency. The optional
--- 'CumulativeGcCounters' rendering reports cumulative RTS counters only.
+-- 'CumulativeGcCounters' rendering reports cumulative RTS counters plus
+-- the most-recent-GC snapshot only.
 -- The integrator wires these behind
 -- @GHC_JVM_METADATA_PRUNE_MEMDIAG=1@ in the helper CLI; this module never
 -- activates itself. These counters do not explain any observed prune
@@ -23,10 +24,13 @@ module MetadataPruneMemDiag
   , renderBoundaryLine
   , CumulativeGcCounters (..)
   , renderCumulativeGcLine
+  , sampleCumulative
   , writeMemDiagLine
+  , ignoreMemDiagFailure
   ) where
 
 import Control.Exception (IOException, catch)
+import qualified GHC.Stats as GHC
 import System.IO (hFlush, hPutStrLn, stderr)
 
 -- | Opt-in environment variable. Only the exact value @"1" enables the
@@ -41,8 +45,11 @@ parseMemDiagFlag (Just "1") = True
 parseMemDiagFlag _ = False
 
 -- | Mirror of 'decodedDocumentTotalCap': the validated entry-plus-links
--- decoded total never exceeds 64 MiB, so retained owned copies plus
--- skeletons are bounded by this even before slimming.
+-- decoded total never exceeds 64 MiB. This is a validated-envelope size
+-- bound only: it caps the sum of decoded document sizes admitted by
+-- validation. It is never a joint heap bound on retained owned copies
+-- plus skeletons, which may share, slice, or duplicate that data across
+-- the Haskell heap and the RTS.
 decodedTotalCap :: Integer
 decodedTotalCap = 64 * 1024 * 1024
 
@@ -64,9 +71,11 @@ accountLinkDoc :: Integer -> Integer -> Integer -> Integer -> DocAccount
 accountLinkDoc lexemeBytes decodedBytes skeletonBytes fullBytes =
   DocAccount lexemeBytes decodedBytes decodedBytes skeletonBytes fullBytes
 
--- | Per-link transient lower bound for the @decode_size@ stage: the
--- envelope decode materializes one fresh 'Text' and the caller keeps one
--- owned copy, before parsing or rendering allocate.
+-- | Per-link logical byte sum for the @decode_size@ stage: decoded size
+-- plus the owned copy (@owned == decoded@ by 'accountLinkDoc', so this is
+-- always twice the decoded size). This is a logical per-link account,
+-- never a residency or peak measurement: parsing, validation, skeletons,
+-- and rendering allocate beyond it, and only the RTS decides what is live.
 docTransientBytes :: DocAccount -> Integer
 docTransientBytes account = docDecodedBytes account + docOwnedBytes account
 
@@ -102,16 +111,24 @@ renderBoundaryLine observation =
     ++ " owned_bytes=" ++ show (boundaryOwnedBytes observation)
     ++ " skeleton_bytes=" ++ show (boundarySkeletonBytes observation)
 
--- | Cumulative RTS counters for the optional integrator-wired line.
--- Obtain the three values from @GHC.Stats.getRTSStats@ (built with
--- @+RTS -T@): total bytes allocated, GC count, and live bytes at the most
--- recent major GC. Every field is cumulative since process start. An
--- unchanged GC count does NOT imply fresh residency, and the last-GC live
--- figure is the live count at that GC, not current residency.
+-- | Cumulative RTS counters for the optional integrator-wired line, plus
+-- one snapshot. Obtain the values from @GHC.Stats.getRTSStats@ (built with
+-- @+RTS -T@); without @-T@ the 'sampleCumulative' sampler reports
+-- 'Nothing' rather than zero-filled counters.
+-- 'cumulativeAllocatedBytes' is total bytes allocated since process start;
+-- 'cumulativeGcCount' is the total GC count across all generations since
+-- process start. The remaining two fields are a SNAPSHOT from the most
+-- recent GC of ANY generation ('GHC.Stats.gc'): live bytes at that GC
+-- ('gcdetails_live_bytes'; data in uncollected generations counts as live
+-- after a minor GC) and that GC's generation number ('gcdetails_gen').
+-- An unchanged GC count does NOT imply fresh residency, and the snapshot
+-- is the live count at that GC, not current residency. Sampling forces no
+-- GC and supports no causal verdict about any prune outcome.
 data CumulativeGcCounters = CumulativeGcCounters
   { cumulativeAllocatedBytes :: !Integer
   , cumulativeGcCount :: !Integer
   , cumulativeLastGcLiveBytes :: !Integer
+  , cumulativeLastGcGen :: !Integer
   } deriving (Eq, Show)
 
 -- | Cumulative-counter line format. The @cumulative@ marker is part of the
@@ -122,6 +139,37 @@ renderCumulativeGcLine counters =
     ++ " allocated_bytes=" ++ show (cumulativeAllocatedBytes counters)
     ++ " gc_count=" ++ show (cumulativeGcCount counters)
     ++ " last_gc_live_bytes=" ++ show (cumulativeLastGcLiveBytes counters)
+    ++ " last_gc_gen=" ++ show (cumulativeLastGcGen counters)
+
+-- | Opt-in RTS sampler behind the integrator-wired @MEMDIAG=1@ lines.
+-- Maps 'GHC.Stats.allocated_bytes' and 'GHC.Stats.gcs' to the cumulative
+-- fields, and the most recent GC of any generation ('GHC.Stats.gc') to
+-- the snapshot fields. Returns 'Nothing' (unavailable-explicit, never
+-- zero-filled) when RTS stats are disabled (no @+RTS -T@) or when
+-- 'GHC.Stats.getRTSStats' fails with an 'IOException'. Forces no GC and
+-- draws no causal verdict; the integrator wires the rendered line next to
+-- the existing boundary lines.
+sampleCumulative :: IO (Maybe CumulativeGcCounters)
+sampleCumulative = sample `catch` onStatsFailure
+  where
+    sample = do
+      enabled <- GHC.getRTSStatsEnabled
+      if not enabled
+        then pure Nothing
+        else do
+          stats <- GHC.getRTSStats
+          let recent = GHC.gc stats
+          pure
+            ( Just
+                CumulativeGcCounters
+                  { cumulativeAllocatedBytes = toInteger (GHC.allocated_bytes stats)
+                  , cumulativeGcCount = toInteger (GHC.gcs stats)
+                  , cumulativeLastGcLiveBytes = toInteger (GHC.gcdetails_live_bytes recent)
+                  , cumulativeLastGcGen = toInteger (GHC.gcdetails_gen recent)
+                  }
+            )
+    onStatsFailure :: IOException -> IO (Maybe CumulativeGcCounters)
+    onStatsFailure _ = pure Nothing
 
 -- | Best-effort diagnostic writer mirroring 'writeTimingLine': flushes
 -- stderr and swallows 'IOException' so a closed diagnostic stream can
@@ -131,5 +179,8 @@ renderCumulativeGcLine counters =
 writeMemDiagLine :: String -> IO ()
 writeMemDiagLine line = (hPutStrLn stderr line >> hFlush stderr) `catch` ignoreMemDiagFailure
 
+-- | Swallow a diagnostic-stream 'IOException'. Reached in production only
+-- via 'writeMemDiagLine'; exported so the focused check can probe the
+-- exception path directly with a real closed-handle 'IOException'.
 ignoreMemDiagFailure :: IOException -> IO ()
 ignoreMemDiagFailure _ = pure ()
