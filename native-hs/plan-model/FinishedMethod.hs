@@ -52,7 +52,7 @@ module FinishedMethod
   , validateFinishedMethod
   ) where
 
-import Control.Monad (unless, when)
+import Control.Monad (unless)
 import Data.List (isPrefixOf, nub)
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
@@ -538,19 +538,11 @@ validateFinishedMethod provided labelMap m = do
   mapM_ (checkInfo ctx) (fmInfos m)
   mapM_ (checkOp ctx (fmOwner m) (fmMaxLocals m)) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
-  when (usesPapOfFunction (fmCode m))
-    (unless (any isFunctionFormal (fmInfos m))
-      (Left ("ofFunction without a declared formal function info at " ++ ctx)))
+  checkPapOperand ctx (fmOwner m) (fmInfos m) (fmCode m)
   where
     checkTarget labels c target =
       unless (target `elem` labels)
         (Left ("branch to undefined label at " ++ c ++ ": " ++ target))
-    usesPapOfFunction = any isPapCall
-      where
-        isPapCall (FInvokeStatic o n d) =
-          (o, n, d) == ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
-        isPapCall _ = False
-    isFunctionFormal info = miKind info == Function && miFormalArity info >= 1
 
 -- | Table-read windows: a module-table array load (the owned @infos@
 -- array, @imports@ or @statics@) must be immediately consumed by
@@ -576,6 +568,34 @@ checkTableWindows ctx owner = go
         && ( (n, d) == ("infos", "[Lghcjvm/rts/Info;")
               || (n, d) `elem` admittedModuleFields
            )
+
+-- | Pap operand binding: every @Pap.ofFunction@ call must be
+-- immediately preceded by the owned @infos@ read window whose loaded
+-- index is the call's actual argument, and that index must resolve to
+-- a declared positive-arity @FUNCTION@ info. An unrelated declared
+-- function never admits the call; a non-adjacent or non-@infos@
+-- argument refuses. This is the same bounded-window discipline as
+-- 'checkTableWindows': no dataflow framework, just the enforced
+-- call shape plus the declaration lookup.
+checkPapOperand :: String -> String -> [MethodInfo] -> [FinishedOp] -> Either String ()
+checkPapOperand ctx owner infos = go
+  where
+    go [] = Right ()
+    go (FGetField o n d : FLdcInt i : FArrayLoad : FInvokeStatic po pn pd : rest)
+      | (po, pn, pd) == papTriple = do
+          unless (o == owner && n == "infos" && d == "[Lghcjvm/rts/Info;")
+            (Left ("ofFunction argument is not an owned info at " ++ ctx))
+          case [info | info <- infos, miIndex info == i] of
+            [info] ->
+              unless (miKind info == Function && miFormalArity info >= 1)
+                (Left ("ofFunction target is not a declared formal function at " ++ ctx))
+            _ -> Left ("ofFunction target is not a declared info at " ++ ctx)
+          go rest
+    go (FInvokeStatic po pn pd : _)
+      | (po, pn, pd) == papTriple =
+          Left ("ofFunction without a preceding owned info load at " ++ ctx)
+    go (_ : rest) = go rest
+    papTriple = ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
 
 -- | Owner shape mirroring the scalar plan gate: @hs/@ prefix, no
 -- dots, longer than the prefix.

@@ -129,7 +129,7 @@ tableMethod = FinishedMethod
   , FPop
   , FLoadRef 0
   , FGetField owner "infos" "[Lghcjvm/rts/Info;"
-  , FLdcInt 2
+  , FLdcInt 1
   , FArrayLoad
   , FInvokeStatic "ghcjvm.rts.Pap" "ofFunction" "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"
   , FPop
@@ -211,9 +211,15 @@ validationRows = do
     (code [FLabel "e", FLoadRef 0, FGetField owner "cons" "[Lghcjvm/rts/Info;", FReturn])
   bad "putfield to imports refuses"
     (code [FLabel "e", FLoadRef 0, FLoadRef 1, FPutField owner "imports" "[Lghcjvm/rts/Info;", FReturn])
-  assert "putfield to fiber bank admits"
+  assert "putfield to fiber next admits"
     (validateFinishedMethod provided labelMap
-      (code [FLabel "e", FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0, FLdcLong 1, FArrayStoreLong, FReturn] sampleMethod)
+      (code [FLabel "e"
+            , FLoadRef 1
+            , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+            , FLoadRef 0
+            , FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt 0, FArrayLoad
+            , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+            , FLdcInt 0, FIReturn] sampleMethod)
       == Right ())
   bad "escaped table array refuses"
     (code [FLabel "e", FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0, FLoadRef 1, FArrayStore, FReturn])

@@ -34,8 +34,17 @@ import java.util.List;
  * {@code max_locals} 2, entry label {@code e}, methods {@code b0..b4} in
  * document order, THUNK arity 0 for {@code main2} and FUNCTION arity 1
  * for the rest. Table layout: {@code infos = [main2, main1, Main.main,
- * main4, :Main.main]}, {@code imports = [unpackCString#, stdout, hPutStr2, void#, runMainIO1,
- * True] in document order (hPutStr2 is index 2, runMainIO1 index 4)}, {@code statics = [main3 addr, stdout, main2, True]}.
+ * main4, :Main.main]}, the callable-only {@code imports =
+ * [unpackCString#, hPutStr2, runMainIO1]} in document order (value
+ * externals {@code stdout} and {@code True} ride {@code statics};
+ * {@code void#} is erased and appears in neither table), {@code statics
+ * = [main3 addr, stdout, main2, True]}.
+ *
+ * <p>These vectors are seam-conformance data only, not compiled
+ * producer acceptance: no Java here compares fresh Haskell output
+ * against these bytes, and the emitted class below is a replay
+ * scaffold, not the real module scaffold. Real owner/statics/CAF
+ * registration and executable JVM verification remain owed.
  *
  * <p>Run from the repository root:
  * {@code javac --release 25 -Xlint:all -Werror -d <classes>
@@ -91,7 +100,9 @@ public final class HelloTailMethodsCheck {
         || !binding.unit().equals("main")
         || !binding.module().equals(slot.module())
         || !binding.name().equals(slot.binder())
-        || !binding.ns().equals("v")) {
+        || !binding.ns().equals("v")
+        || binding.ord() != null
+        || binding.parent() != null) {
       throw new FinishedModuleReplay.FinishedRefused(
           "method binding disagrees with hello inventory slot " + slot.file());
     }
@@ -170,7 +181,10 @@ public final class HelloTailMethodsCheck {
 
     // Mechanical replay only: each decoded method replays into its own
     // bN method body; the descriptor travels verbatim from the document.
-    ClassDesc owner = ClassDesc.of("hellotail.Echo");
+    // The class carries the real method owner so emitted field references
+    // resolve against the owning class; its field/method scaffold and any
+    // JVM verification against the real Code module remain owed.
+    ClassDesc owner = ClassDesc.of("hs.main.Main");
     MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
         ClassDesc.of("ghcjvm.rts.Fiber"));
     byte[] bytes = ClassFile.of().build(owner, clb -> {
@@ -213,6 +227,18 @@ public final class HelloTailMethodsCheck {
         dir.resolve("b0.json"), StandardCharsets.UTF_8);
     expectSlotRefused("reordered inventory name refuses",
         SLOTS.get(0), b0.replace("\"name\":\"main2\"", "\"name\":\"main1\""));
+
+    // Ord/parent discrimination: the slot join requires both absent,
+    // matching the producer-minted identities. Copies carrying either
+    // refuse at the join; the committed originals are untouched.
+    String b1 = Files.readString(
+        dir.resolve("b1.json"), StandardCharsets.UTF_8);
+    expectSlotRefused("ord present refuses",
+        SLOTS.get(1), b1.replace("\"ns\":\"v\",\"unit\"",
+            "\"ns\":\"v\",\"ord\":1,\"unit\""));
+    expectSlotRefused("parent present refuses",
+        SLOTS.get(1), b1.replace("\"ns\":\"v\",\"unit\"",
+            "\"ns\":\"v\",\"parent\":\"x\",\"unit\""));
 
     System.out.println("checks=" + checks + " failures=" + failures);
     if (failures != 0) {

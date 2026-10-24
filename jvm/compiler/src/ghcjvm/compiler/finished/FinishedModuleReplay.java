@@ -520,27 +520,63 @@ public final class FinishedModuleReplay {
       checkOp(ctx, method.owner(), method.maxLocals(), op);
     }
     checkTableWindows(ctx, method.owner(), method.code());
-    boolean papCall = false;
-    for (Op op : method.code()) {
-      if (op instanceof InvokeOp call
-          && call.owner().equals("ghcjvm.rts.Pap")
-          && call.name().equals("ofFunction")
-          && call.descriptor().equals("(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")) {
-        papCall = true;
+    checkPapOperand(ctx, method.owner(), method.infos(), method.code());
+  }
+
+  /**
+   * Pap operand binding: every {@code Pap.ofFunction} call must be
+   * immediately preceded by the owned {@code infos} read window whose
+   * loaded index is the call's actual argument, and that index must
+   * resolve to a declared positive-arity {@code FUNCTION} info. An
+   * unrelated declared function never admits the call. Mirrors the
+   * carrier-side operand check; no dataflow framework.
+   */
+  private static void checkPapOperand(
+      String ctx, String owner, List<MethodInfo> infos, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof InvokeOp call) || !isPapCall(call)) {
+        continue;
       }
-    }
-    if (papCall) {
+      if (i < 3
+          || !(code.get(i - 3) instanceof FieldOp field)
+          || !(code.get(i - 2) instanceof LdcIntOp ldc)
+          || !(code.get(i - 1) instanceof ArrayOp array)
+          || !array.op().equals("aaload")) {
+        throw new FinishedRefused(
+            "ofFunction without a preceding owned info load at " + ctx);
+      }
+      if (!field.owner().equals(owner) || !field.name().equals("infos")
+          || !field.descriptor().equals("[Lghcjvm/rts/Info;")) {
+        throw new FinishedRefused(
+            "ofFunction argument is not an owned info at " + ctx);
+      }
+      int target = ldc.value();
+      boolean declared = false;
       boolean formalFunction = false;
-      for (MethodInfo info : method.infos()) {
-        if (info.kind() == InfoKind.FUNCTION && info.formalArity() >= 1) {
-          formalFunction = true;
+      for (MethodInfo info : infos) {
+        if (info.index() == target) {
+          declared = true;
+          if (info.kind() == InfoKind.FUNCTION && info.formalArity() >= 1) {
+            formalFunction = true;
+          }
         }
+      }
+      if (!declared) {
+        throw new FinishedRefused(
+            "ofFunction target is not a declared info at " + ctx);
       }
       if (!formalFunction) {
         throw new FinishedRefused(
-            "ofFunction without a declared formal function info at " + ctx);
+            "ofFunction target is not a declared formal function at " + ctx);
       }
     }
+  }
+
+  /** The single admitted Pap construction triple. */
+  private static boolean isPapCall(InvokeOp call) {
+    return call.owner().equals("ghcjvm.rts.Pap")
+        && call.name().equals("ofFunction")
+        && call.descriptor().equals("(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;");
   }
 
   /**

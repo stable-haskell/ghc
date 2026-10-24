@@ -28,7 +28,10 @@
 --   document order of the defining bindings) = [@main3@ address bytes,
 --   @stdout@, @main2@ closure, @True@ constructor],
 --   so @staticMain3Addr = 0@, @staticStdout = 1@, @staticMain2 = 2@ and
---   @staticTrue = 3@.
+--   @staticTrue = 3@;
+-- * the value externals (@stdout@, @True@) ride @statics@, never
+--   @imports@; @void#@ is erased with no physical representation and
+--   appears in neither table.
 --
 -- Document and source hashes arrive as function parameters: the module join
 -- supplies them and this producer never computes hashes.
@@ -43,14 +46,14 @@ module ModuleTailLower
   , infoMain4
   , infoColonMain
   , TailTables (..)
-  , helloImportIdentities
+  , helloCallableIdentities
   , resolveTailTables
   , tailTargets
   , lowerHelloTailCalls
   , lowerTailItem
   ) where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.List (nub)
 import qualified LinkMetadata as LM
 import FinishedMethod
@@ -69,7 +72,7 @@ import Jstg.Ast
   , AstIdent (AstIdent)
   , AstItem (AstBindGroup, AstString)
   , AstRep (AstRep)
-  , AstRhs (AstClosure)
+  , AstRhs (AstClosure, AstConRhs)
   , Entity (BindingEntity, ConstructorEntity)
   , astExternals
   , astItems
@@ -156,13 +159,32 @@ astIdentToIdentity ident = case ident of
     Right (LM.Identity "constructor" unit modul name ns Nothing Nothing)
   _ -> Left "tail identity is not a top-level value or constructor"
 
--- | Project the document-order external identities: the import table
--- source of truth, mirroring the producer's document-order external
--- rule. The caller-supplied imports table must equal this list exactly.
-helloImportIdentities :: AstDoc -> Either String [LM.Identity]
-helloImportIdentities doc = mapM externalIdentity (astExternals doc)
+-- | Project the callable import identities in document order: the
+-- executable import table source of truth. The caller-supplied imports
+-- table must equal this list exactly.
+helloCallableIdentities :: AstDoc -> Either String [LM.Identity]
+helloCallableIdentities doc = do
+  exts <- mapM externalArity (astExternals doc)
+  let callables = [ident | (ident, _) <- exts, ident `elem` callableWants]
+      values = [ident | (ident, _) <- exts, ident `elem` valueWants]
+      erased = [ident | (ident, _) <- exts, ident == wantVoid]
+  unless (length callables + length values + length erased == length exts)
+    (Left "tail externals contain an unclassified identity")
+  unless (callables == callableWants)
+    (Left "tail callable imports are not the admitted triple in document order")
+  unless (values == valueWants)
+    (Left "tail value externals are not stdout and True in document order")
+  unless (erased == [wantVoid])
+    (Left "tail erased external is not exactly void#")
+  unless ([arity | (ident, arity) <- exts, ident `elem` callableWants] == [1, 4, 2])
+    (Left "tail callable imports do not declare arities 1/4/2")
+  pure callables
   where
-    externalIdentity (AstExternal ident _ _ _ _ _) = astIdentToIdentity ident
+    callableWants = [wantUnpack, wantHPutStr2, wantRunMainIO1]
+    valueWants = [wantStdout, wantTrueVal]
+    externalArity (AstExternal ident arity _ _ _ _) = do
+      key <- astIdentToIdentity ident
+      pure (key, arity)
 
 -- | The value identities the five tail bodies reference, hence required
 -- in the statics table: the @main3@ string bytes, the imported @stdout@
@@ -189,6 +211,11 @@ wantHPutStr2 = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.Text
 wantRunMainIO1 :: LM.Identity
 wantRunMainIO1 = LM.Identity "binding" "ghc-internal" "GHC.Internal.TopHandler" "runMainIO1" "v" Nothing Nothing
 
+-- | The erased external: @void#@ has no physical value and appears in
+-- neither the imports nor the statics table.
+wantVoid :: LM.Identity
+wantVoid = LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" Nothing Nothing
+
 -- | Locate one wanted identity in a scaffold table by full equality.
 -- Absence refuses; duplication refuses (the reference would be
 -- ambiguous). Position implies bounds.
@@ -207,15 +234,19 @@ checkTableUnique what table =
     (Left ("tail table duplicates an identity: " ++ what))
 
 -- | Resolve the whole Hello table contract: the imports table must be
--- exactly the document-order external identities (the producer's rule,
--- hence the actual collection ownership), and every needed value must
--- resolve uniquely in the caller-supplied statics table.
+-- exactly the callable externals in document order (the executable
+-- runtime import contract, hence the actual collection ownership),
+-- the erased @void#@ must appear in neither supplied table, and
+-- every needed value must resolve uniquely in the caller-supplied
+-- statics table.
 resolveTailTables :: AstDoc -> [LM.Identity] -> [LM.Identity] -> Either String TailTables
 resolveTailTables doc importsTable staticsTable = do
-  docImports <- helloImportIdentities doc
-  unless (importsTable == docImports)
-    (Left "tail imports table is not the document-order external identities")
+  docCallables <- helloCallableIdentities doc
+  unless (importsTable == docCallables)
+    (Left "tail imports table is not the callable externals in document order")
   checkTableUnique "statics" staticsTable
+  when (wantVoid `elem` staticsTable)
+    (Left "tail statics table carries the erased void#")
   unpack <- resolveTailIndex "import unpackCString#" importsTable wantUnpack
   hPutStr2 <- resolveTailIndex "import hPutStr2" importsTable wantHPutStr2
   runMainIO1 <- resolveTailIndex "import runMainIO1" importsTable wantRunMainIO1
@@ -403,7 +434,7 @@ checkClosureItem doc modul name item = case item of
 -- binding the exact name to the exact constructor application shape
 -- (constructor identity and arity; arguments stay the statics table's
 -- business). Delegated, never lowered.
-checkConItem :: AstDoc -> String -> String -> Int -> AstItem -> Either String ()
+checkConItem :: AstDoc -> String -> String -> String -> Int -> AstItem -> Either String ()
 checkConItem doc name conModul conName conArity item = case item of
   AstBindGroup False [AstBind binder (AstConRhs _ con args _)] ->
     case (binderIdent binder, con) of
@@ -435,6 +466,28 @@ validateHelloInventory doc = case astItems doc of
     checkConItem doc "$trModule" "GHC.Internal.Types" "Module" 2 c0
     pure (HelloInventory [b2, b1, bm, b4, bc])
   _ -> Left "Hello inventory is not exactly the eleven admitted items in order"
+
+-- | The module info map the five tail methods share: @infos[N]@ is
+-- owned by method @bN@ with the given kind and formal arity. The @main4@
+-- Pap write banks @main1@'s info as a function value, so the operand
+-- index must resolve here to a declared positive-arity @FUNCTION@; an
+-- unrelated function existing anywhere else never admits it.
+helloModuleInfos :: [(Int, InfoKind, Int)]
+helloModuleInfos =
+  [ (infoMain2, Thunk, 0)
+  , (infoMain1, Function, 1)
+  , (infoMainMain, Function, 1)
+  , (infoMain4, Function, 1)
+  , (infoColonMain, Function, 1)
+  ]
+
+-- | Gate one Pap function-value operand: the immediately loaded owned
+-- @infos@ index must be a declared positive-arity @FUNCTION@ in the
+-- module map above (a @VOID@ formal counts: it still passes one word).
+checkPapTarget :: Int -> Either String ()
+checkPapTarget target = case lookup target helloModuleInfos of
+  Just (Function, arity) | arity >= 1 -> Right ()
+  _ -> Left "Pap target is not a declared positive-arity FUNCTION info"
 
 -- | Lower one selected binder after the top-level gate, dispatching on the
 -- owning module and binder name. Only the five Hello tail closures admit;
@@ -491,6 +544,9 @@ lowerShapedBind tables docHash srcHash methodName doc binder rhs = do
         , extIdent "ghc-internal" "GHC.Internal.Prim" "void#"
         ]
         body
+      -- The banked operand is main1's own info: bind the emitted index
+      -- to the module map, not to any unrelated declared function.
+      checkPapTarget infoMain1
       mkTailMethod docHash srcHash identity methodName Function 1 infoMain4
         (bankWriteR 0 (infoLoad infoMain1 ++ [FInvokeStatic papClass papMethod papDescriptor])
           ++ setNext (importLoad (ttRunMainIO1 tables))
@@ -518,10 +574,10 @@ lowerHelloTailCalls docHash srcHash doc importsTable staticsTable = do
   checkHelloHeader doc
   inventory <- validateHelloInventory doc
   tables <- resolveTailTables doc importsTable staticsTable
-  zipWithM lowerOne ["b0", "b1", "b2", "b3", "b4"] (invClosures inventory)
+  zipWithM (lowerOne tables) ["b0", "b1", "b2", "b3", "b4"] (invClosures inventory)
   where
-    lowerOne methodName (binder, rhs) =
-      lowerShapedBind tables docHash srcHash methodName doc binder rhs
+    lowerOne tbl methodName (binder, rhs) =
+      lowerShapedBind tbl docHash srcHash methodName doc binder rhs
     zipWithM _ _ [] = Right []
     zipWithM f (m : ms) (x : xs) = do
       y <- f m x

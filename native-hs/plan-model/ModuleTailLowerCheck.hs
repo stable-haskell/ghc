@@ -33,11 +33,13 @@ import Jstg.Ast
   , astItems
   , astUnit
   , binderIdent
+  , identModule
+  , identName
   , readAstDoc
   )
 import Jstg.Json (parseJson)
 import ModuleTailLower
-  ( helloImportIdentities
+  ( helloCallableIdentities
   , lowerHelloTailCalls
   , lowerTailItem
   , tailTargets
@@ -82,17 +84,32 @@ expectedBindings doc =
   | (modul, name, _) <- tailTargets
   ]
 
--- | The document-order external identities: the import table source of
--- truth. Positions resolve unpackCString#->0, hPutStr2->2, runMainIO1->4.
+-- | The admitted callable identities: the three called externals.
+testUnpack :: LM.Identity
+testUnpack = LM.Identity "binding" "ghc-internal" "GHC.Internal.CString" "unpackCString#" "v" Nothing Nothing
+
+testStdout :: LM.Identity
+testStdout = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.FD" "stdout" "v" Nothing Nothing
+
+testHPutStr2 :: LM.Identity
+testHPutStr2 = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.Text" "hPutStr2" "v" Nothing Nothing
+
+testRunMainIO1 :: LM.Identity
+testRunMainIO1 = LM.Identity "binding" "ghc-internal" "GHC.Internal.TopHandler" "runMainIO1" "v" Nothing Nothing
+
+testTrue :: LM.Identity
+testTrue = LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "True" "v" Nothing Nothing
+
+-- | The erased external: @void#@ has no physical representation.
+testVoid :: LM.Identity
+testVoid = LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" Nothing Nothing
+
+-- | The callable import table for this check: exactly the three called
+-- externals in document order. Positions resolve unpackCString#->0,
+-- hPutStr2->1, runMainIO1->2. Value externals ride statics; @void#@
+-- is erased and appears in neither table.
 testImports :: [LM.Identity]
-testImports =
-  [ LM.Identity "binding" "ghc-internal" "GHC.Internal.CString" "unpackCString#" "v" Nothing Nothing
-  , LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.FD" "stdout" "v" Nothing Nothing
-  , LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.Text" "hPutStr2" "v" Nothing Nothing
-  , LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" Nothing Nothing
-  , LM.Identity "binding" "ghc-internal" "GHC.Internal.TopHandler" "runMainIO1" "v" Nothing Nothing
-  , LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "True" "v" Nothing Nothing
-  ]
+testImports = [testUnpack, testHPutStr2, testRunMainIO1]
 
 -- | The scaffold statics table for this check, in first-use order across
 -- @b0@..@b4@: the @main3@ string bytes, @stdout@, the own @main2@ CAF
@@ -101,9 +118,9 @@ testImports =
 testStatics :: [LM.Identity]
 testStatics =
   [ LM.Identity "binding" "main" "Main" "main3" "v" Nothing Nothing
-  , LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.FD" "stdout" "v" Nothing Nothing
+  , testStdout
   , LM.Identity "binding" "main" "Main" "main2" "v" Nothing Nothing
-  , LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "True" "v" Nothing Nothing
+  , testTrue
   ]
 
 -- | Every table load of one module field in a method body, in order:
@@ -116,12 +133,29 @@ tableLoads field method = go (fmCode method)
     go (_ : rest) = go rest
     go [] = []
 
+-- | The fiber bank slots a method body stores, in order: each store is
+-- the bank header @aload 1, getfield r, ldc slot@ closed by the value
+-- sequence's @aastore@. Loads alone never prove a bank write, so the
+-- stores discriminate the actual banks.
+bankStores :: FinishedMethod -> [Int]
+bankStores method = go (fmCode method)
+  where
+    go (FLoadRef 1 : FGetField _ f _ : FLdcInt r : rest)
+      | f == "r" = case closeStore rest of
+          Just after -> r : go after
+          Nothing -> go rest
+    go (_ : rest) = go rest
+    go [] = []
+    closeStore (FArrayStore : after) = Just after
+    closeStore (_ : rest) = closeStore rest
+    closeStore [] = Nothing
+
 positiveFive :: AstDoc -> IO ()
 positiveFive doc = do
-  case helloImportIdentities doc of
-    Left why -> ioError (userError ("import projection refused: " ++ why))
+  case helloCallableIdentities doc of
+    Left why -> ioError (userError ("callable projection refused: " ++ why))
     Right projected ->
-      assert "imports table is the document-order externals" (projected == testImports)
+      assert "imports table is the callable triple" (projected == testImports)
   methods <- case lowerHelloTailCalls docHash srcHash doc testImports testStatics of
     Left why -> ioError (userError ("hello tail lowering refused: " ++ why))
     Right lowered -> pure lowered
@@ -132,16 +166,38 @@ positiveFive doc = do
   let [m2, m1, mm, m4, mc] = methods
   assert "main2 reads its Addr at statics 0" (tableLoads "statics" m2 == [0])
   assert "main2 dispatches unpackCString# at imports 0" (tableLoads "imports" m2 == [0])
+  assert "main2 writes bank slot 0" (bankStores m2 == [0])
   assert "main1 reads stdout, main2, True at statics 1,2,3"
     (tableLoads "statics" m1 == [1, 2, 3])
-  assert "main1 dispatches hPutStr2 at imports 2" (tableLoads "imports" m1 == [2])
+  assert "main1 dispatches hPutStr2 at imports 1" (tableLoads "imports" m1 == [1])
+  assert "main1 writes bank slots 0,1,2" (bankStores m1 == [0, 1, 2])
   assert "Main.main dispatches main1 with no bank writes"
-    (tableLoads "statics" mm == [] && tableLoads "imports" mm == [])
-  assert "main4 dispatches runMainIO1 at imports 4" (tableLoads "imports" m4 == [4])
+    (tableLoads "statics" mm == [] && tableLoads "imports" mm == [] && bankStores mm == [])
+  assert "main4 reads main1 info at infos 1" (tableLoads "infos" m4 == [1])
+  assert "main4 writes bank slot 0" (bankStores m4 == [0])
+  assert "main4 dispatches runMainIO1 at imports 2" (tableLoads "imports" m4 == [2])
   assert ":Main.main dispatches main4 with no bank writes"
-    (tableLoads "statics" mc == [] && tableLoads "imports" mc == [])
+    (tableLoads "statics" mc == [] && tableLoads "imports" mc == [] && bankStores mc == [])
+  permutedStatics doc
   let labelMap = zip provided ([0, 1, 2, 3, 4] :: [Integer])
   mapM_ (checkMethod provided labelMap) methods
+
+-- | A permuted statics table resolves by identity, not position: the
+-- same document lowered against the reversed table loads the reversed
+-- positions while banks and imports stay put.
+permutedStatics :: AstDoc -> IO ()
+permutedStatics doc = do
+  let permuted = reverse testStatics
+  methods <- case lowerHelloTailCalls docHash srcHash doc testImports permuted of
+    Left why -> ioError (userError ("permuted statics refused: " ++ why))
+    Right lowered -> pure lowered
+  let [m2, m1, _, m4, _] = methods
+  assert "permuted statics resolve main3 at 3" (tableLoads "statics" m2 == [3])
+  assert "permuted statics resolve stdout, main2, True at 2,1,0"
+    (tableLoads "statics" m1 == [2, 1, 0])
+  assert "permuted statics keep imports positions" (tableLoads "imports" m1 == [1])
+  assert "permuted statics keep bank slots" (bankStores m1 == [0, 1, 2])
+  assert "permuted statics keep Pap bank slot" (bankStores m4 == [0])
 
 checkMethod :: [LM.Identity] -> [(LM.Identity, Integer)] -> FinishedMethod -> IO ()
 checkMethod provided labelMap method = do
@@ -210,6 +266,21 @@ markRecursiveAt i doc =
 appendGroupAt :: Int -> AstDoc -> AstDoc
 appendGroupAt i doc = doc { astItems = astItems doc ++ [astItems doc !! i] }
 
+-- | Replace the document item at a position, keeping the count: the
+-- inventory name gates must refuse unknown names even at full count.
+replaceItemAt :: Int -> AstItem -> AstDoc -> AstDoc
+replaceItemAt i item doc =
+  doc { astItems = take i (astItems doc) ++ [item] ++ drop (i + 1) (astItems doc) }
+
+-- | Rename the binder of a singleton group, keeping its body, and
+-- optionally mark the group recursive: an otherwise valid closure
+-- under an unknown name, or a hidden recursive group.
+renameGroup :: String -> String -> Bool -> AstItem -> AstItem
+renameGroup modul name rec item = case item of
+  AstBindGroup _ [AstBind binder rhs] ->
+    AstBindGroup rec [AstBind (binder { binderIdent = (binderIdent binder) { identModule = Just modul, identName = name } }) rhs]
+  _ -> item
+
 refusalRows :: AstDoc -> IO ()
 refusalRows doc = do
   assert "non-tail body refuses"
@@ -233,9 +304,26 @@ refusalRows doc = do
   assert "recursive group refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash
       (markRecursiveAt 4 doc) testImports testStatics))
+  assert "distinct unknown closure refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash
+      (replaceItemAt 4 (renameGroup "Main" "main1X" False (astItems doc !! 4)) doc)
+      testImports testStatics))
+  assert "hidden recursive group refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash
+      (replaceItemAt 6 (renameGroup "Main" "mainHidden" True (astItems doc !! 6)) doc)
+      testImports testStatics))
   assert "foreign imports table refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash doc
       (tail testImports) testStatics))
+  assert "value external in imports refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash doc
+      [testUnpack, testStdout, testHPutStr2] testStatics))
+  assert "void# in imports refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash doc
+      (testImports ++ [testVoid]) testStatics))
+  assert "void# in statics refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash doc
+      testImports (testStatics ++ [testVoid])))
   assert "missing static refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash doc
       testImports (tail testStatics)))
