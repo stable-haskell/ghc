@@ -1,0 +1,10 @@
+MetadataPruneCompact fixtures: tiny hand-written canonical documents.
+entry.json is the recorded unnumbered :Main.main IO entry. main.link.json
+carries the reachable static root (with a constructor reference), one dead
+function binding, the constructor table, a unicode opaque note, and kept
+static rows (keyed plus unkeyable). util.link.json is a fully pruned module.
+unicode.json exercises canonical escaping, astral scalars and key order.
+unsorted.json and dupkey.json are refusal cases. The compact focused check
+(MetadataPruneCompactCheck.hs) reads fixture paths passed as arguments and
+requires byte-exact canonical round-trips; embedded unit cases pin the
+legacy diagnostic strings.

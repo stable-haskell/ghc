@@ -9,13 +9,19 @@ import Control.Monad (unless)
 import Data.Char (chr, toUpper)
 import qualified Data.ByteString as BS
 import Data.List (isInfixOf, isPrefixOf)
+import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
+import MetadataPruneCompact
+  ( CompactValue (..), analyzeCompactLinks, compactReachableKeys
+  , filterCompactLinks, parseCompactDocument, renderCompactCanonical
+  , renderCompactLink )
 import MetadataPruneMain (outputAbsent, publishStagedNoReplace)
 import MetadataPruneEnvelope (EnvelopeValue (..), decodeEnvelopeString, parseEnvelopeCanonical)
+import MetadataPrunePlan (filterPrunedLinks)
 import MetadataPruneTransport
-import MetadataReachability (analyzeReachability)
+import MetadataReachability (analyzeReachability, reachableKeys)
 import MetadataPruneTiming (newTimingLog, timedPhaseWith)
 import System.Directory (doesFileExist, getTemporaryDirectory, removeFile)
 import System.Environment (lookupEnv)
@@ -31,6 +37,7 @@ main = do
   malformedRefusals
   missingAndTamperedRefusals
   skeletonReachParity
+  compactParityRows
   stagedValidationOrder
   documentStageParityAndOrdering
   utf8SizeBoundaries
@@ -611,6 +618,151 @@ skeletonReachParity = do
       JObj fields ->
         JObj [(if key == "module" then ("module", JStr "Other") else (key, value)) | (key, value) <- fields]
       other -> other
+
+-- | Compact-vs-legacy parity on the fixture corpus: the compact parser
+-- accepts exactly the legacy language with identical diagnostics and
+-- byte-exact rendering, reachability/filtering agree decision-for-decision
+-- (including counts and refusal strings), per-link renders are
+-- byte-identical, and the compact end-to-end route emits exactly the
+-- legacy staged route's bytes, including refusals.
+compactParityRows :: IO ()
+compactParityRows = do
+  parserByteParity
+  reachFilterParity
+  linkRenderParity
+  stagedPlanParity
+  where
+    parserByteParity = do
+      mapM_ checkSample parserSamples
+      mapM_ checkSample
+        [ renderCanonical defaultEntry
+        , renderCanonical mainLink
+        , renderCanonical unusedLink
+        ]
+    checkSample source = do
+      let text = Text.pack source
+          legacy = case parseCanonical source of
+            Left why -> Left ("test: " ++ why)
+            Right value -> Right value
+          compactParsed = parseCompactDocument "test" text
+          compact = compactParsed >>= compactToJVal
+      assert ("compact parser agrees with legacy on " ++ take 28 source)
+        (compact == legacy)
+      case (legacy, compactParsed) of
+        (Right legacyValue, Right compactValue) ->
+          assert ("compact render is byte-exact on " ++ take 28 source)
+            (renderCompactCanonical compactValue == encode legacyValue)
+        _ -> pure ()
+    parserSamples =
+      [ "null"
+      , "true"
+      , "false"
+      , "0"
+      , "2147483647"
+      , "2147483648"
+      , "01"
+      , "1.0"
+      , "\"plain text\""
+      , "\"quote: \\\" slash: \\\\ nul: \\u0000\""
+      , "{\"a\\u0001\":0,\"a0\":1}"
+      , renderCanonical (JObj [("\xE000", JNum 0), ("\x10000", JNum 1)])
+      , "{\"\x10000\":0,\"\xE000\":1}"
+      , "\"bad \\n escape\""
+      , "\"bad \\u0020 escape\""
+      , "[\"trailing\"]x"
+      , "\"" ++ ['\x1F600'] ++ "\"x"
+      , "\xFEFF{}"
+      , replicate 128 '[' ++ "0" ++ replicate 128 ']'
+      , replicate 129 '[' ++ "0" ++ replicate 129 ']'
+      ]
+
+    reachFilterParity = do
+      entryC <- mustParseCompact "entry" (renderCanonical defaultEntry)
+      mainC <- mustParseCompact "main" (renderCanonical mainLink)
+      unusedC <- mustParseCompact "unused" (renderCanonical unusedLink)
+      legacyReach <- case analyzeReachability defaultEntry [mainLink, unusedLink] of
+        Left why -> ioError (userError ("legacy fixture reachability refused: " ++ why))
+        Right value -> pure value
+      compactReach <- case analyzeCompactLinks entryC [mainC, unusedC] of
+        Left why -> ioError (userError ("compact fixture reachability refused: " ++ why))
+        Right value -> pure value
+      let legacyKeys = Set.fromList (reachableKeys legacyReach)
+          compactKeys = compactReachableKeys compactReach
+      assert "compact reachable set matches legacy" (compactKeys == legacyKeys)
+      let legacyDup =
+            fmap (Set.toAscList . Set.fromList . reachableKeys)
+              (analyzeReachability defaultEntry [mainLink, mainLink])
+          compactDup =
+            fmap (Set.toAscList . compactReachableKeys)
+              (analyzeCompactLinks entryC [mainC, mainC])
+      assert "compact duplicate-module refusal matches legacy"
+        (isLeft compactDup && compactDup == legacyDup)
+
+    linkRenderParity = do
+      entryC <- mustParseCompact "entry" (renderCanonical defaultEntry)
+      mainC <- mustParseCompact "main" (renderCanonical mainLink)
+      unusedC <- mustParseCompact "unused" (renderCanonical unusedLink)
+      compactReach <- case analyzeCompactLinks entryC [mainC, unusedC] of
+        Left why -> ioError (userError ("compact fixture reachability refused: " ++ why))
+        Right value -> pure value
+      legacyReach <- case analyzeReachability defaultEntry [mainLink, unusedLink] of
+        Left why -> ioError (userError ("legacy fixture reachability refused: " ++ why))
+        Right value -> pure value
+      let compactKeys = compactReachableKeys compactReach
+          legacyKeys = Set.fromList (reachableKeys legacyReach)
+      (compactKept, compactCounts) <- case filterCompactLinks compactKeys [mainC, unusedC] of
+        Left why -> ioError (userError ("compact filter refused: " ++ why))
+        Right value -> pure value
+      (legacyKept, legacyCounts) <- case filterPrunedLinks legacyKeys [mainLink, unusedLink] of
+        Left why -> ioError (userError ("legacy filter refused: " ++ why))
+        Right value -> pure value
+      assert "compact filter counts match legacy" (compactCounts == legacyCounts)
+      assert "compact filtered documents match legacy byte-exactly"
+        (map renderCompactCanonical compactKept == map encode legacyKept)
+      let pairs =
+            zip3 ["hs/main/Main.link.json", "hs/unused/Unused.link.json"] legacyKept compactKept
+      mapM_ checkLink pairs
+    checkLink (path, legacyValue, compactValue) =
+      assert ("compact link render matches legacy for " ++ path)
+        (renderCompactLink path compactValue == renderLinkBytes path legacyValue)
+
+    stagedPlanParity = do
+      let single = encode (validExport defaultEntry
+            [("hs/main/Main.link.json", renderCanonical mainLink)])
+          double = encode (validExport defaultEntry
+            [ ("hs/main/Main.link.json", renderCanonical mainLink)
+            , ("hs/unused/Unused.link.json", renderCanonical unusedLink)])
+          boolSchema = encode (validExport (entryValue (JBool True)) [])
+          badInner = encode (validExport defaultEntry
+            [("hs/main/Main.link.json", " " ++ renderCanonical mainLink)])
+      assertStaged "single-module export" single
+      assertStaged "two-module export" double
+      assertStaged "boolean-schema entry refusal" boolSchema
+      assertStaged "non-canonical inner link refusal" badInner
+    assertStaged label bytes = do
+      legacy <- legacyStagedPlanBytes bytes
+      assert ("compact route matches legacy staged route on " ++ label)
+        (planMetadataTransport bytes == legacy)
+
+mustParseCompact :: String -> String -> IO CompactValue
+mustParseCompact label source = case parseCompactDocument label (Text.pack source) of
+  Left why -> ioError (userError (label ++ " fixture refused: " ++ why))
+  Right value -> pure value
+
+-- | Map an accepted compact value back onto the legacy model for
+-- agreement checks. The parser never produces 'CNull', so it has no
+-- legacy image; anything else maps losslessly.
+compactToJVal :: CompactValue -> Either String JVal
+compactToJVal CNull = Left "compact null has no legacy value"
+compactToJVal (CBool flag) = Right (JBool flag)
+compactToJVal (CNum digits) = Right (JNum (read (Text.unpack digits)))
+compactToJVal (CStr text) = Right (JStr (Text.unpack text))
+compactToJVal (CArr values) = JArr <$> mapM compactToJVal values
+compactToJVal (CObj fields) = JObj <$> mapM pair fields
+  where
+    pair (key, value) = do
+      decoded <- compactToJVal value
+      pure (Text.unpack key, decoded)
 
 -- | Atomic publication carries the real planned bytes. The collision section
 -- above uses fixed strings; this row publishes an actual planned export,

@@ -19,18 +19,23 @@ module MetadataPruneTransport
   , transportCheckRoundTrip
   , forceTransportDocument
   , transportValidateEntry
+  , checkCompactRoundTrip
+  , validateCompactEntry
   , transportFinishInner
   , planTransportReachability
   , renderTransportPlan
   , slimLinkForIndex
+  , slimCompactForIndex
   , renderLinkBytes
   , assemblePlan
   , indexPass
   , renderPass
+  , renderCompactPhase
   , programShaOf
   , ensureUniquePaths
   , forceStringDeep
   , forceJValDeep
+  , forceCompactDeep
   , forceTransportOuter
   , forceTransportParsed
   , forceTransportPlanned
@@ -52,10 +57,14 @@ import qualified Data.Set as Set
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import LinkMetadata (JVal (..), parseCanonical, renderCanonical)
+import MetadataPruneCompact
+  ( CompactValue (..), analyzeCompactLinks, compactReachableKeys
+  , filterCompactLinks, parseCompactDocument, renderCompactCanonical
+  , renderCompactLink )
 import MetadataPrunePlan
   ( PruneCounts (..), PrunePlan (..), addCounts, filterPrunedLinks
   , planMetadataPrune )
-import MetadataReachability (Reachability (..), analyzeReachability, forceKeyStrings)
+import MetadataReachability (Reachability (..), forceKeyStrings)
 import MetadataPruneEnvelope
   ( EnvelopeValue (..), decodeEnvelopeString, parseEnvelopeCanonical )
 
@@ -104,25 +113,107 @@ planMetadataTransport raw = do
   -- size/parse/round-trip errors precede the total-size and
   -- duplicate-path checks.
   (entryText, entrySize) <- transportEntrySized outer
-  entryDocument <- transportParseDocument "entry.json" entryText
-  entry <- transportCheckRoundTrip "entry.json" entryDocument
-  transportValidateEntry entry
+  -- Own the small entry text before any link parsing: every later stage
+  -- references only this copy, never the outer buffer.
+  let !entryOwned = Text.copy entryText
+  entryParsed <- parseCompactDocument "entry.json" entryOwned
+  entry <- checkCompactRoundTrip "entry.json" entryOwned entryParsed
+  validateCompactEntry entry
   rawLinks <- transportLinkValues outer
-  -- First pass: retain only the reachability skeleton per link, so each full
-  -- original (source text, decoded text and parsed value) is freed as
-  -- indexing proceeds instead of being co-retained with every later stage.
-  (paths, skeletons, docSizes) <- indexPass rawLinks
+  let programSha = programShaOf outer
+  -- Detach the small digest from the outer envelope now. The thunk above
+  -- retains the whole outer value (and through it the baseline decoded
+  -- text) until forced, which would pin it across both streaming passes.
+  forceStringDeep programSha `seq` pure ()
+  -- Single streaming pass: per-link size/parse/round-trip in archive
+  -- order, retaining only reachability skeletons plus owned per-link
+  -- copies. Neither the outer buffer nor its lexemes are referenced
+  -- below, so the baseline decoded text is freed before reachability
+  -- and rendering allocate.
+  (paths, skeletons, copies, docSizes) <- indexPass rawLinks
   validateDecodedDocumentSizes (entrySize : docSizes)
   ensureUniquePaths paths
   reached <- either (Left . ("metadata plan refused: " ++)) Right
-    (analyzeReachability entry skeletons)
-  let keys = Set.fromList (reachableKeys reached)
-  -- Second pass: re-derive each validated original from its retained outer
-  -- lexeme, filter and render it, then drop it before the next link.
-  (payloads, outputSizes, counts) <- renderPass keys rawLinks
+    (analyzeCompactLinks entry skeletons)
+  let keys = compactReachableKeys reached
+  -- Second pass: re-parse each owned copy, filter and render it, then
+  -- drop it before the next link.
+  renderCompactPhase programSha keys copies
+
+-- | Entry validation on the compact entry value, mirroring
+-- 'validateExecutableEntry' diagnostic-for-diagnostic.
+validateCompactEntry :: CompactValue -> Either String ()
+validateCompactEntry value = do
+  fields <- exactCompactObject "entry.json" value
+    ["declaring_module", "entry", "io", "schema"]
+  unless (lookup "schema" fields == Just (CNum "1"))
+    (Left "entry.json: schema must be numeric 1")
+  unless (lookup "io" fields == Just (CBool True))
+    (Left "entry.json: io must be true")
+
+exactCompactObject :: String -> CompactValue -> [Text.Text] -> Either String [(Text.Text, CompactValue)]
+exactCompactObject what (CObj fields) expected
+  | length fields == length expected && Set.fromList (map fst fields) == Set.fromList expected =
+      Right fields
+  | otherwise = Left (what ++ ": object keys do not match the V1 schema")
+exactCompactObject what _ _ = Left (what ++ ": expected an object")
+
+-- | Round-trip check on a compact parse: the canonical rendering must
+-- reproduce the decoded document byte-exactly. The validated value is
+-- forced so parse thunks never outlive their source text.
+checkCompactRoundTrip :: String -> Text.Text -> CompactValue -> Either String CompactValue
+checkCompactRoundTrip what text value = do
+  unless (renderCompactCanonical value == Encoding.encodeUtf8 text)
+    (Left (what ++ ": canonical round trip changed document"))
+  pure (forceCompactDeep value `seq` value)
+
+-- | Fully evaluate a compact value, including embedded 'Text' leaves,
+-- so stage boundaries never retain parse thunks that close over source
+-- text (and through it the decoded text and outer-transport lexemes).
+forceCompactDeep :: CompactValue -> ()
+forceCompactDeep value = case value of
+  CNull -> ()
+  CBool flag -> flag `seq` ()
+  CNum digits -> forceCompactText digits
+  CStr text -> forceCompactText text
+  CArr values -> forceCompactValues values
+  CObj fields -> forceCompactFields fields
+  where
+    forceCompactFields [] = ()
+    forceCompactFields ((key, field) : rest) =
+      forceCompactText key `seq` forceCompactDeep field `seq` forceCompactFields rest
+    forceCompactValues [] = ()
+    forceCompactValues (headValue : rest) =
+      forceCompactDeep headValue `seq` forceCompactValues rest
+
+-- | Touch every character so a retained leaf never pins a larger
+-- builder or decoded buffer through an unevaluated thunk.
+forceCompactText :: Text.Text -> ()
+forceCompactText = Text.foldl' (\() _ -> ()) ()
+
+-- | Second streaming pass over owned per-link copies: re-parse each
+-- validated copy, filter it against the resolved reachable set, and
+-- render it, dropping it before the next link is processed.
+renderCompactPhase :: String -> Set.Set String -> [(String, Text.Text)] -> Either String BS.ByteString
+renderCompactPhase programSha keys copies = do
+  (payloads, outputSizes, counts) <- foldM add ([], [], PruneCounts 0 0 0 0 0) copies
+  let paths = [path | (path, _) <- copies]
   unless (length paths == length payloads)
     (Left "metadata planner changed link coverage")
-  assemblePlan (programShaOf outer) counts payloads outputSizes
+  -- The fold prepends, so restore archive order (as parseLinks, indexPass
+  -- and the legacy renderPass do) before assembling the plan document.
+  assemblePlan programSha counts (reverse payloads) (reverse outputSizes)
+  where
+    add (!payloads, !sizes, !totals) (path, linkText) = do
+      linkParsed <- parseCompactDocument ("link " ++ path) linkText
+      full <- checkCompactRoundTrip ("link " ++ path) linkText linkParsed
+      (filtered, counts) <- filterCompactLinks keys [full]
+      case filtered of
+        [kept] -> do
+          (payload, outSize) <- renderCompactLink path kept
+          let !totals' = addCounts totals counts
+          pure (payload : payloads, outSize : sizes, totals')
+        _ -> Left "metadata planner changed link coverage"
 
 programShaOf :: TransportOuter -> String
 programShaOf (TransportOuter programSha _ _) = programSha
@@ -344,25 +435,81 @@ renderLinkBytes path metadata = do
   let !payload = Encoding.encodeUtf8 (Text.pack (renderCanonical linkObject))
   pure (payload, size)
 
--- | First streaming pass: validate every link exactly as parseLinks does,
--- but retain only its reachability skeleton. Paths are evaluated eagerly so
--- they never pin the decoded text they were unpacked from.
-indexPass :: [EnvelopeValue] -> Either String ([String], [JVal], [Integer])
+-- | First streaming pass: validate every link exactly as the legacy
+-- decoder does (per-link size, parse and round-trip in archive order),
+-- but retain only its compact reachability skeleton plus an owned copy
+-- of its text. Paths and skeletons are evaluated eagerly so they never
+-- pin the decoded text they were decoded from; the owned copies sever
+-- the outer buffer, which the caller drops before reachability runs.
+indexPass :: [EnvelopeValue] -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
 indexPass values = do
-  (paths, skeletons, sizes) <- foldM add ([], [], []) values
-  pure (reverse paths, reverse skeletons, reverse sizes)
+  (paths, skeletons, copies, sizes) <- foldM add ([], [], [], []) values
+  pure (reverse paths, reverse skeletons, reverse copies, reverse sizes)
   where
-    add (!paths, !documents, !sizes) value = do
+    add (!paths, !skeletons, !copies, !sizes) value = do
       (path, metadataText, size) <- transportLinkSized value
-      metadataDocument <- transportParseDocument ("link " ++ path) metadataText
-      metadata <- transportCheckRoundTrip ("link " ++ path) metadataDocument
-      let skeleton = slimLinkForIndex metadata
-      pure (forceJValDeep skeleton `seq` forceStringDeep path `seq`
-        (path : paths, skeleton : documents, size : sizes))
+      let !owned = Text.copy metadataText
+      metadataParsed <- parseCompactDocument ("link " ++ path) owned
+      metadata <- checkCompactRoundTrip ("link " ++ path) owned metadataParsed
+      let skeleton = slimCompactForIndex metadata
+      pure (forceCompactDeep skeleton `seq` forceStringDeep path `seq`
+        (path : paths, skeleton : skeletons, (path, owned) : copies, size : sizes))
 
--- | Second streaming pass: re-derive each validated original from its
--- retained outer lexeme, filter it against the resolved reachable set, and
--- render it, dropping it before the next link is processed.
+-- | Reachability skeleton of one validated compact link manifest.
+-- Reachability only reads the module/format/version/rts_abi envelope,
+-- binding identity, reference and kind fields, constructor identities,
+-- and static-definition identity/argument references; every other field
+-- is opaque payload that filtering re-reads from the owned copy during
+-- the render pass. Non-object rows, non-array fields and absent keys
+-- are preserved as-is, so every refusal raised while indexing matches
+-- the unslimmed input exactly.
+slimCompactForIndex :: CompactValue -> CompactValue
+slimCompactForIndex (CObj fields) =
+  CObj [(key, slimCompactTopField key value) | (key, value) <- fields, keepCompactTopField key]
+slimCompactForIndex other = other
+
+keepCompactTopField :: Text.Text -> Bool
+keepCompactTopField key =
+  key == "module" || key == "format" || key == "version"
+    || key == "rts_abi" || key == "bindings"
+    || key == "constructors" || key == "static_defs"
+
+slimCompactTopField :: Text.Text -> CompactValue -> CompactValue
+slimCompactTopField "bindings" (CArr rows) = CArr (map slimCompactBindingRow rows)
+slimCompactTopField "constructors" (CArr rows) = CArr (map slimCompactConstructorRow rows)
+slimCompactTopField "static_defs" (CArr rows) = CArr (map slimCompactStaticRow rows)
+slimCompactTopField _ value = value
+
+slimCompactBindingRow :: CompactValue -> CompactValue
+slimCompactBindingRow (CObj fields) =
+  CObj [(key, value) | (key, value) <- fields, key == "id" || key == "refs" || key == "kind"]
+slimCompactBindingRow other = other
+
+slimCompactConstructorRow :: CompactValue -> CompactValue
+slimCompactConstructorRow (CObj fields) =
+  CObj [(key, value) | (key, value) <- fields, key == "id"]
+slimCompactConstructorRow other = other
+
+slimCompactStaticRow :: CompactValue -> CompactValue
+slimCompactStaticRow (CObj fields) =
+  CObj [(key, slimCompactStaticField key value) | (key, value) <- fields, key == "id" || key == "args"]
+slimCompactStaticRow other = other
+
+slimCompactStaticField :: Text.Text -> CompactValue -> CompactValue
+slimCompactStaticField "args" (CArr values) = CArr (map slimCompactStaticArg values)
+slimCompactStaticField _ value = value
+
+slimCompactStaticArg :: CompactValue -> CompactValue
+slimCompactStaticArg (CObj fields) =
+  CObj [(key, value) | (key, value) <- fields, key == "static" || key == "kind"]
+slimCompactStaticArg other = other
+
+-- | Second streaming pass of the legacy staged reference route: re-derive
+-- each validated original from its retained outer lexeme, filter it
+-- against the resolved reachable set, and render it, dropping it before
+-- the next link is processed. Production (normal and timed CLI) uses
+-- 'renderCompactPhase'; this legacy composition stays as the
+-- decision-for-decision reference for the maintained parity checks.
 renderPass :: Set.Set String -> [EnvelopeValue] -> Either String ([BS.ByteString], [Integer], PruneCounts)
 renderPass keys rawLinks = do
   (payloads, sizes, counts) <- foldM add ([], [], PruneCounts 0 0 0 0 0) rawLinks
