@@ -9,6 +9,15 @@ JAR must run twice. Global Python installations remain available; this is NOT
 the stronger test_native_no_python_pipeline exclusion claim. No Goal29 closure.
 The existing native helper supplies all child supervision and JAR sandboxes.
 The caller must budget the declared prefix snapshot as input, not raw output.
+
+Selectors (distinct, exactly one per leased run):
+
+* legacy ``GHC_JVM_PYTHON_ASSETS_FIXTURE``: the recorded original prefix must
+  still carry the legacy Python driver/package/config assets; preparation
+  copies the prefix and removes a nonempty set (provenance mode retained).
+* native-only ``GHC_JVM_NATIVE_ONLY_FIXTURE``: the recorded original prefix
+  must already omit every legacy Python asset (absent mode); preparation
+  copies the prefix and removes nothing.
 """
 from __future__ import annotations
 
@@ -159,6 +168,8 @@ def copy_without_python_assets(source: Path, dest: Path, cli_relative: Path,
     removed = {p: value for p, value in before.items()
                if p.startswith(package) or (Path(p).parent == lib and p.endswith(".py"))
                or p == str(lib / "validator-pythonpath.txt")}
+    if not removed:
+        raise ValueError("legacy mode requires a nonempty Python-asset removal set")
     # Every candidate was a regular file with real owned-copy parents. Never
     # recurse through/delete a symlink or the original installation.
     for relative in removed:
@@ -277,18 +288,203 @@ def verify_fixture(record: Path, cli: Path) -> dict:
     return snapshot
 
 
+NATIVE_ONLY_FIXTURE_ENV = "GHC_JVM_NATIVE_ONLY_FIXTURE"
+LEGACY_FIXTURE_ENV = "GHC_JVM_PYTHON_ASSETS_FIXTURE"
+
+
+def _legacy_python_asset_keys(keys) -> set:
+    """Relative keys that count as legacy Python assets (absent-mode selector)."""
+    lib = Path("libexec/ghc-jvm")
+    package = str(lib / "jstg2") + "/"
+    return {p for p in keys
+            if p.startswith(package) or (Path(p).parent == lib and p.endswith(".py"))
+            or p == str(lib / "validator-pythonpath.txt")}
+
+
+def require_native_only_prefix(before: dict) -> None:
+    """Distinct native-only installation selector: legacy assets must be ABSENT."""
+    present = _legacy_python_asset_keys(before.keys())
+    if present:
+        raise ValueError(f"legacy Python assets present: {sorted(present)}")
+
+
+def copy_native_only(source: Path, dest: Path, cli_relative: Path,
+                     *, max_bytes: int = COPY_MAX_BYTES) -> dict:
+    """Copy a native-only prefix that already omits legacy Python assets.
+
+    Same provenance/copy/config/supervisor guarantees as the legacy
+    copy_without_python_assets mode, except the legacy asset set must be
+    absent up front and nothing is removed (removed == {}).
+    """
+    if type(max_bytes) is not int or max_bytes < 1:
+        raise ValueError("invalid copy bound")
+    source, dest = Path(source), Path(dest)
+    _real(source)
+    _real(dest.parent)
+    parent = dest.parent.stat()
+    if parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode) != 0o700:
+        raise ValueError("destination parent must be owned mode 0700")
+    if dest.exists() or dest.is_symlink() or dest == source or source in dest.parents:
+        raise ValueError("destination must be absent and outside original prefix")
+    if cli_relative.is_absolute() or ".." in cli_relative.parts:
+        raise ValueError("invalid installed command relative path")
+    before = _inventory(source, max_bytes)
+    require_native_only_prefix(before)
+    lib = Path("libexec/ghc-jvm")
+    receipt = Path("share/ghc-jvm/validation-receipt.json")
+    index = Path("share/ghc-jvm/bootlib.index.json")
+    parsed = json.loads((source / receipt).read_text(encoding="utf-8"))
+    if type(parsed.get("schema")) is not int or parsed["schema"] != 1 or parsed.get("index_sha256") != before[str(index)][1]:
+        raise ValueError("validation receipt does not bind the original index")
+    docs = json.loads((source / index).read_text(encoding="utf-8"))["docs"]
+    if not docs:
+        raise ValueError("empty boot document index")
+    for row in docs:
+        path = Path(row["path"])
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("boot index must select copied relative resources")
+        relative = str(index.parent / path)
+        if relative not in before or before[relative][1] != row["sha256"]:
+            raise ValueError("boot document does not match copied-resource binding")
+    cli_key = str(cli_relative)
+    _native(source / cli_relative)
+    original_supervisor = source / lib / "supervisor-path.txt"
+    old_tool = Path(original_supervisor.read_text(encoding="utf-8").strip())
+    if not old_tool.is_relative_to(source) or str(old_tool.relative_to(source)) not in before:
+        raise ValueError("supervisor must name a copied installed native tool")
+    _native(old_tool)
+    shutil.copytree(source, dest, symlinks=True)
+    dest.chmod(0o700)
+    copied = _inventory(dest, max_bytes)
+    if copied != before:
+        raise ValueError("copied installation bytes differ")
+    for relative in before:
+        a, b = (source / relative).stat(), (dest / relative).stat()
+        if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) or b.st_nlink != 1:
+            raise ValueError("copy shares a mutable file inode")
+    supervisor = dest / lib / "supervisor-path.txt"
+    relocations = {}
+    if old_tool.is_relative_to(source):
+        relative = old_tool.relative_to(source)
+        if str(relative) not in before:
+            raise ValueError("supervisor record does not name a copied file")
+        mode = stat.S_IMODE(supervisor.stat().st_mode)
+        supervisor.chmod(mode | 0o200)
+        supervisor.write_text(str(dest / relative) + "\n", encoding="utf-8")
+        supervisor.chmod(mode)
+        relocations[str(lib / "supervisor-path.txt")] = {"from": str(old_tool), "to": str(dest / relative)}
+    after = _inventory(dest, max_bytes)
+    for relative in after:
+        path = dest / relative
+        if path.suffix in (".txt", ".conf", ".json") or path.name == "settings":
+            if _contains(path, str(source).encode()):
+                raise ValueError(f"copied configuration still names original prefix: {relative}")
+    if before != _inventory(source, max_bytes):
+        raise ValueError("original prefix changed")
+    if after[cli_key] != before[cli_key] or after[str(receipt)] != before[str(receipt)] or after[str(index)] != before[str(index)]:
+        raise ValueError("native command, receipt or index changed")
+    return {"original": str(source), "copy": str(dest), "before": before,
+            "after": after, "removed": {}, "relocations": relocations,
+            "copy_bytes": sum(v[0] for v in before.values()), "mode": "native-only"}
+
+
+def prepare_native_only_fixture(source: Path, dest: Path, cli_relative: Path, record: Path) -> None:
+    """Controller preparation for the native-only (assets-absent) selector."""
+    _real(record.parent)
+    if record.exists() or record.is_symlink() or source in record.parents or dest in record.parents:
+        raise ValueError("fixture record must be absent and outside both prefixes")
+    if record.parent.stat().st_uid != os.getuid() or stat.S_IMODE(record.parent.stat().st_mode) != 0o700:
+        raise ValueError("fixture record parent must be owned mode 0700")
+    snapshot = copy_native_only(source, dest, cli_relative)
+    snapshot["cli_relative"] = str(cli_relative)
+    data = (json.dumps(snapshot, sort_keys=True) + "\n").encode("utf-8")
+    if len(data) > 1048576:
+        raise ValueError("fixture record exceeds 1 MiB")
+    fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+
+
+def verify_native_only_fixture(record: Path, cli: Path) -> dict:
+    """Admission check for the native-only selector: assets stay absent."""
+    _real(record)
+    if not record.is_file() or record.stat().st_size > 1048576:
+        raise ValueError("fixture record must be a bounded regular file")
+    snapshot = json.loads(record.read_text(encoding="utf-8"))
+    if set(snapshot) != {"original", "copy", "before", "after", "removed", "relocations", "copy_bytes", "cli_relative", "mode"}:
+        raise ValueError("unexpected fixture record fields")
+    if snapshot["mode"] != "native-only":
+        raise ValueError("fixture record is not a native-only snapshot")
+    if snapshot["removed"]:
+        raise ValueError("native-only snapshot must record an empty removal set")
+    source, dest = Path(snapshot["original"]), Path(snapshot["copy"])
+    _real(source)
+    _real(dest)
+    relative = Path(snapshot["cli_relative"])
+    if relative.is_absolute() or ".." in relative.parts or cli != dest / relative or cli == source / relative:
+        raise ValueError("leased CLI must name this prepared copy")
+    before, after = _inventory(source, COPY_MAX_BYTES), _inventory(dest, COPY_MAX_BYTES)
+    if before != {k: tuple(v) for k, v in snapshot["before"].items()} or after != {k: tuple(v) for k, v in snapshot["after"].items()}:
+        raise ValueError("prepared fixture bytes changed")
+    require_native_only_prefix(before)
+    require_native_only_prefix(after)
+    if set(after) != set(before):
+        raise ValueError("native-only copy must retain every original file")
+    lib = Path("libexec/ghc-jvm")
+    supervisor_key = str(lib / "supervisor-path.txt")
+    old_tool = Path((source / supervisor_key).read_text(encoding="utf-8").strip())
+    if not old_tool.is_relative_to(source) or str(old_tool.relative_to(source)) not in before:
+        raise ValueError("supervisor must name a copied installed native tool")
+    new_tool = dest / old_tool.relative_to(source)
+    expected_relocations = {supervisor_key: {"from": str(old_tool), "to": str(new_tool)}}
+    if snapshot["relocations"] != expected_relocations or (dest / supervisor_key).read_bytes() != (str(new_tool) + "\n").encode():
+        raise ValueError("unexpected supervisor relocation")
+    if any(value != before[p] for p, value in after.items() if p != supervisor_key):
+        raise ValueError("non-supervisor copied bytes changed")
+    if type(snapshot["copy_bytes"]) is not int or snapshot["copy_bytes"] != sum(v[0] for v in before.values()):
+        raise ValueError("incorrect declared copy size")
+    receipt = json.loads((source / "share/ghc-jvm/validation-receipt.json").read_text(encoding="utf-8"))
+    index_key = "share/ghc-jvm/bootlib.index.json"
+    if type(receipt.get("schema")) is not int or receipt["schema"] != 1 or receipt.get("index_sha256") != before[index_key][1]:
+        raise ValueError("original validation receipt/index binding differs")
+    docs = json.loads((source / index_key).read_text(encoding="utf-8"))["docs"]
+    if not docs:
+        raise ValueError("empty boot document index")
+    for row in docs:
+        path = Path(row["path"])
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("boot index must select copied relative resources")
+        key = str(Path(index_key).parent / path)
+        if key not in after or after[key][1] != row["sha256"]:
+            raise ValueError("boot document does not match copied-resource binding")
+    _native(cli)
+    _native(new_tool)
+    for p in after:
+        path = dest / p
+        if (path.suffix in (".txt", ".conf", ".json") or path.name == "settings") and _contains(path, str(source).encode()):
+            raise ValueError("copied configuration names original prefix")
+    if before[str(relative)] != after[str(relative)]:
+        raise ValueError("copied native CLI bytes differ")
+    return snapshot
+
+
 class NativeWithoutPythonAssets(unittest.TestCase):
     def test_fresh_source(self):
         if os.environ.get("GHC_JVM_NATIVE_PLAN_LEASED") != "1":
             self.skipTest("NOT ACCEPTANCE: admitted native controller required")
-        raw_record = os.environ.get("GHC_JVM_PYTHON_ASSETS_FIXTURE", "")
-        self.assertTrue(raw_record and Path(raw_record).is_absolute(), "leased run requires Root-bound GHC_JVM_PYTHON_ASSETS_FIXTURE")
+        raw_legacy = os.environ.get(LEGACY_FIXTURE_ENV, "")
+        raw_native_only = os.environ.get(NATIVE_ONLY_FIXTURE_ENV, "")
+        self.assertTrue(bool(raw_legacy) != bool(raw_native_only),
+                        f"leased run requires exactly one of Root-bound {LEGACY_FIXTURE_ENV} or {NATIVE_ONLY_FIXTURE_ENV}")
+        raw_record = raw_native_only or raw_legacy
+        self.assertTrue(raw_record and Path(raw_record).is_absolute(), "leased run requires Root-bound fixture record")
         configured = os.environ.get("GHC_JVM_DEMO_CMD", "")
         self.assertTrue(configured and Path(configured).is_absolute(), "Root must bind the prepared copied native CLI before admission")
         record, cli = Path(raw_record), Path(configured)
         _real(record)
         _real(cli)
-        snapshot = verify_fixture(record, cli)
+        use_native_only = bool(raw_native_only)
+        snapshot = verify_native_only_fixture(record, cli) if use_native_only else verify_fixture(record, cli)
         basics = _helpers()
         pro = basics._prologue(self, "without-python-assets")
         self.assertEqual(pro.cli, cli)
@@ -323,7 +519,8 @@ class NativeWithoutPythonAssets(unittest.TestCase):
             self.assertEqual(demo.snapshot_tree(pro.home) - home_before, set())
             self.assertEqual(list(elsewhere.iterdir()), [copied])
             self.assertFalse(any(Path(p).name.startswith(demo.NATIVE_DIR_STEM) for p in demo.snapshot_tree(pro.tmp)))
-        self.assertEqual(verify_fixture(record, cli), snapshot)
+        recheck = verify_native_only_fixture(record, cli) if use_native_only else verify_fixture(record, cli)
+        self.assertEqual(recheck, snapshot)
         basics._assert_file_bindings(self, bindings)
 
 

@@ -864,6 +864,16 @@ native-installed-cli-atomicity-check: ## Run the installed-CLI failed-build atom
 	  { echo "native-installed-cli-atomicity-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_basics.py -f -v NativeInstalledCliBasics.test_07_failed_fresh_build_no_partials NativeInstalledCliBasics.test_08_failed_rebuild_preserves_artifact
 
+.PHONY: native-without-python-assets-check
+native-without-python-assets-check: ## Run the native-only/legacy Python-asset installation selector (exactly one of GHC_JVM_NATIVE_ONLY_FIXTURE / GHC_JVM_PYTHON_ASSETS_FIXTURE bound by the controller) inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" || \
+	  { echo "native-without-python-assets-check: requires the installed candidate command and existing admitted one-heavy controller" >&2; exit 2; }; \
+	  { test -n "$${GHC_JVM_NATIVE_ONLY_FIXTURE:-}" || test -n "$${GHC_JVM_PYTHON_ASSETS_FIXTURE:-}"; } || \
+	  { echo "native-without-python-assets-check: requires exactly one controller-bound fixture record" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_without_python_assets.py -v
+
 .PHONY: native-tool-runtime-roots-pipeline-check
 native-tool-runtime-roots-pipeline-check: ## Run the missing-root negative E2E (resource clone minus one declared store root refuses pre-JAR) inside an admitted controller
 	@set -eu; \
@@ -4371,6 +4381,19 @@ native-metadata-prune-compact-check-build: ## Strict metadata-prune compact-core
 	  -main-is Main \
 	  native-hs/metadata-prune-transport/MetadataPruneCompactCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-compact-check"
+
+.PHONY: native-metadata-prune-memdiag-check-build
+.NOTPARALLEL: native-metadata-prune-memdiag-check-build
+native-metadata-prune-memdiag-check-build: ## Strict metadata-prune memory-diagnostic accounting checks (no fixture or JVM execution)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/prunememdiagcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunememdiag-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/metadata-prune-transport \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-memdiag-check \
+	  -main-is Main \
+	  native-hs/metadata-prune-transport/MetadataPruneMemDiagCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-memdiag-check"
 
 .PHONY: native-metadata-prune-timing-check-build
 .NOTPARALLEL: native-metadata-prune-timing-check-build
