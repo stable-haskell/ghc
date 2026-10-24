@@ -1328,6 +1328,19 @@ native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptanc
 	  native-hs/plan-model/ModuleTailVsVectorCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-tail-vs-vector-check"
 
+.PHONY: native-module-collection-mutant-check-build
+.NOTPARALLEL: native-module-collection-mutant-check-build
+native-module-collection-mutant-check-build: ## Strict bound-collection mutant checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutantcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutant-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-collection-mutant-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleCollectionMutantCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-collection-mutant-check"
+
 .PHONY: native-finished-method-check-build
 .NOTPARALLEL: native-finished-method-check-build
 native-finished-method-check-build: ## Strict finished-method carrier checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
