@@ -98,6 +98,7 @@ import ModuleCollection
   , binaryOwner
   , entitySpelling
   , nativeUniqueAdmitted
+  , validateSpecialModule
   )
 import ModuleRequest
 import PlanModel (Plan, mName, mOwner, pDocHash, pMethod, pSrcHash)
@@ -155,7 +156,15 @@ produceModule doc docHash srcHash plans = do
         , mrRefusedBindings = []
         , mrRefusedRefs = []
         }
-  validateModuleRequest request
+  -- Request-lane reconciliation: bindings whose bodies are
+  -- import-wrapper transfers cannot pass the frozen request
+  -- validator (its target gate pins own owner/unit/module, which no
+  -- genuine import target satisfies by construction), so modules
+  -- carrying them validate through the typed request mirror, which
+  -- routes each embedded body by entry kind and is otherwise the
+  -- frozen validator with the same checks and messages. Modules
+  -- without special entries validate exactly as before.
+  validateSpecialModule doc request
   let provided = inventory
       importIds = map LM.importId imports
       contracts = [contract | (_, _, Just contract) <- assembled]
@@ -686,9 +695,15 @@ stringIdsOf tops = [ident | (ident, _, (TopString _, _)) <- tops]
 
 -- | Static rows and definitions from constructor right-hand sides,
 -- plus one Loader cell row per CAF binding in document order (kind
--- @caf@, no definition: cells carry no constructor payload). The
--- constructor must be declared; every argument resolves against the
--- address, constructor, binding or import pools.
+-- @caf@, no definition: cells carry no constructor payload) and one
+-- address row per string item (kind @addr@, no definition: the
+-- payload rides the binding bytes). The constructor must be
+-- declared; every argument resolves against the address,
+-- constructor, binding or import pools. Address rows keep print
+-- strings in the statics table the continuation guard resolves
+-- through: @cgData@ indexes stay metadata identities while the
+-- Linker materializes the @kind=addr@ cells and the existing
+-- statics window reads them. No runtime data ABI is invented.
 assembleStatics
   :: [(LM.Identity, [String], (TopItem, Bool))]
   -> [LM.Import]
@@ -696,13 +711,14 @@ assembleStatics
   -> Either String ([LM.StaticEntry], [LM.StaticDef])
 assembleStatics tops imports ctors = do
   rows <- mapM staticRow statics
-  pure (map fst rows ++ cafCells, map snd rows)
+  pure (map fst rows ++ cafCells ++ addrRows, map snd rows)
   where
     statics =
       [ (ident, con, args)
       | (ident, _, (TopStatic con args, _)) <- tops
       ]
     addrIds = stringIdsOf tops
+    addrRows = [LM.StaticEntry ident "addr" | ident <- addrIds]
     -- CAF cell registrations in document order: every updatable
     -- nullary closure is a Loader-registered static cell, resolved by
     -- the collection CAF join as a method identity through this

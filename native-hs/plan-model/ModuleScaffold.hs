@@ -85,18 +85,20 @@ import FinishedMethod
   , FinishedOp
     ( FArrayLoad
     , FGetField
+    , FInvokeVirtual
     , FLabel
     , FLdcInt
     , FLoadInt
     , FLoadRef
     , FLoadWord
+    , FPop
     , FPutField
     , FStoreInt
     , FStoreRef
     , FStoreWord
     )
   , InfoKind (..)
-  , MethodInfo
+  , MethodInfo (..)
   , fmBinding
   , fmCode
   , fmDescriptor
@@ -117,21 +119,13 @@ import FinishedMethod
   , validateFinishedMethod
   )
 import Jstg.Ast
-  ( AstBind (AstBind)
-  , AstBinder
-  , AstDoc
-  , AstExpr (AstApp, AstCase)
-  , AstIdent (AstIdent)
-  , AstItem (AstBindGroup, AstString)
-  , AstRhs (AstClosure)
-  , Entity (BindingEntity)
-  , astItems
-  , binderIdent
+  ( AstDoc
   )
 import ModuleCollection
-  ( CollectionGeometry
+  ( BankGeometry
+  , CollectionGeometry
   , CollectionMethod
-  , admitTopIdentity
+  , ContinueSpec (..)
   , bgCaptureFullWidth
   , bgFormalArity
   , bgIncomingR
@@ -150,16 +144,21 @@ import ModuleCollection
   , cmLabel
   , collectEntryMethods
   , collectionGeometry
+  , findQuad
+  , matchContinuation
+  , parseDiamond
+  , parseEntryTail
+  , parseResumeBody
+  , splitPushRegion
+  , targetIdent
   )
 import ModuleRequest (ModuleRequest, mrDocHash, mrSrcHash)
 import PlanModel
-  ( Admission (..)
-  , MethodRef (mName)
+  ( MethodRef (mName)
   , Op (..)
-  , Plan (pAdmission, pReserved)
+  , Plan
   , TargetBinding (..)
   , WorkerIdent (..)
-  , exactReserved
   , mOwner
   , pCode
   , pDocHash
@@ -167,7 +166,6 @@ import PlanModel
   , pSrcHash
   , pWorker
   , planDescriptor
-  , planGateV15
   , validatePlan
   )
 import ModuleTailLower
@@ -504,7 +502,7 @@ assembleCollection doc geo req methods = do
   checkCollectionTables geo
   checkCollectionEntry geo
   (cafBinding, cafStatics, cafInfo) <- joinCollectionCaf geo methods
-  mapM_ (checkPlacedMethod (cgStatics geo)) (zip placements methods)
+  mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) (zip placements methods)
   let provided = map cmBinding placements
       labelMap = zip provided (map cmLabel placements)
   mapM_ (validateFinishedMethod provided labelMap methods) methods
@@ -638,65 +636,21 @@ adaptTailWrapper geo targets ident label infos plan = do
   checkTailIdentity ident label plan
   case [tb | (tb, ImportTarget _) <- targets] of
     [] -> validatePlan plan
-    _ : _ -> checkImportWrapper targets ident plan
+    -- Import-targeted wrappers cannot ride the frozen gate (its
+    -- target check pins the owning module, which no genuine import
+    -- satisfies by construction), so they validate through the
+    -- shared wrapper profile with resolved sibling and import
+    -- context: same budgets, slots, stack, definite-init, branches,
+    -- bank templates and terminal ordering, never weaker checks.
+    _ : _ -> checkImportWrapper sibPool importPool (cgOwner geo) ident label plan
+  where
+    sibPool = [cmBinding cm | cm <- cgMethods geo]
+    importPool = cgImports geo
   code <- concat <$> mapM (adaptTailOp geo targets ident) (pCode plan)
   unless (not (null code))
     (Left ("collection wrapper method without code: " ++ LM.prettyIdentity ident))
   Right (FinishedMethod ident (cgOwner geo) (mName (pMethod plan)) planDescriptor
     (pDocHash plan) (pSrcHash plan) (emittedMaxLocals code) infos code)
-
--- | Frozen top-gate mirror for one import-targeted wrapper plan: the
--- worker identity is nonempty, the method names the collection
--- owner under the @"b"@-label law, the reserved slots are exactly
--- receiver plus fiber, the admission agrees with the plan worker and
--- hashes, the gate is exactly @native-plan-v1.5@ (the only gate the
--- frozen vocabulary admits tail ops under), and the plan carries
--- exactly one resolved transfer plus one @put_next@. Each import
--- target then passes the mirrored frozen target discipline
--- (int-range ord, no parent). Per-op mapping stays with the frozen
--- pure adapter; the emitted code stays bound downstream by
--- 'validateFinishedMethod' plus byte-equality against this same
--- template.
-checkImportWrapper :: [(TargetBinding, WrapperTarget)] -> LM.Identity -> Plan -> Either String ()
-checkImportWrapper targets ident plan = do
-  let ctx = "collection wrapper (" ++ LM.prettyIdentity ident ++ ")"
-      worker = pWorker plan
-      method = pMethod plan
-      admission = pAdmission plan
-  unless (all (not . null) [wUnit worker, wModule worker, wName worker, wNs worker])
-    (Left (ctx ++ ": worker has an empty identity string"))
-  unless (take 3 (mOwner method) == "hs/" && '.' `notElem` mOwner method && length (mOwner method) > 3)
-    (Left (ctx ++ ": method owner is not hs/<unit>/<module slash>"))
-  unless (take 1 (mName method) == "b" && length (mName method) > 1)
-    (Left (ctx ++ ": method name is not b<label>"))
-  unless (pReserved plan == exactReserved)
-    (Left (ctx ++ ": reserved is not exactly [receiver 0, fiber 1]"))
-  unless (aWorker admission == worker)
-    (Left (ctx ++ ": admission worker differs from plan worker"))
-  unless (aDocHash admission == pDocHash plan && aSrcHash admission == pSrcHash plan)
-    (Left (ctx ++ ": admission hashes differ from plan hashes"))
-  unless (aGate admission == planGateV15)
-    (Left (ctx ++ ": admission gate is not native-plan-v1.5"))
-  unless (length targets == 1)
-    (Left (ctx ++ ": wrapper has not exactly one resolved transfer target"))
-  unless (length [() | OPutNext <- pCode plan] == 1)
-    (Left (ctx ++ ": wrapper has not exactly one put_next"))
-  mapM_ (checkImportTarget ctx) [tb | (tb, ImportTarget _) <- targets]
-
--- | Mirrored frozen target discipline for one resolved import
--- target: no parent on @ns=v@, ord inside the wire int32 range. Full
--- identity agreement is already enforced by the imports-table
--- resolution that produced the target; these two rules mirror the
--- frozen gate arms that table equality alone cannot see (a wrapped
--- out-of-range ord, a smuggled parent).
-checkImportTarget :: String -> TargetBinding -> Either String ()
-checkImportTarget ctx tb = do
-  unless (tbParent tb == Nothing)
-    (Left (ctx ++ ": parent admitted on ns=v import target"))
-  case tbOrd tb of
-    Just n | n < 0 || n > 2147483647 ->
-      Left (ctx ++ ": import target ord out of int range")
-    _ -> Right ()
 
 -- | Boundary agreement for one tail-wrapper plan, mirroring the pure
 -- adapter's boundary (which stays untouched): the full placed
@@ -772,213 +726,201 @@ emittedMaxLocals code = maximum (2 : concatMap opSlots code)
     opSlots (FStoreInt slot) = [slot + 1]
     opSlots _ = []
 
--- | One bounded continuation call: a result-using caller that tail
--- shapes cannot carry. The callee resolves to exactly one placed
--- sibling method (with its module-global label), and the resume is
--- the entry's own symbolic resume reference. The callee method
--- itself joins the collection normally through the pure adapter;
--- this record only names what the continuation would transfer to
--- and resume from.
-data ContinueCall = ContinueCall
-  { ccCallee :: LM.Identity
-  , ccCalleeLabel :: Integer
-  , ccResume :: String
-  } deriving (Eq, Show)
-
--- | Frame bodies take the bounded continuation path before the
--- owning-seam refusal below: a body matching 'matchContinue' lowers
--- through 'lowerContinue' (which reports the exact missing-carrier
--- gap), while any other frame body refuses loudly on the v1.11
--- reserve/resume seam with its seam named.
+-- | Frame bodies take the bounded continuation path: a body matching
+-- the shared continuation guard ('matchContinuation') lowers through
+-- 'lowerContinue' to actual frame-stack carriers; any other frame
+-- body refuses loudly on the v1.11 reserve/resume seam with its seam
+-- named. The guard carries the same strength as the frozen plan
+-- validator, so the join and the emission cannot admit different
+-- shapes.
 continueOrRefuse :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String FinishedMethod
-continueOrRefuse doc geo placed entry@(ident, _, plan, _) =
-  case matchContinue doc geo placed entry of
-    Just spec -> lowerContinue geo entry spec
-    Nothing -> Left (frameRefusal ident plan)
+continueOrRefuse doc geo placed entry =
+  case matchContinuation doc geo placed entry of
+    Right spec -> lowerContinue geo entry spec
+    Left err -> Left err
 
--- | Bounded continuation admission from actual bound artifacts: the
--- entry plan is frame-shaped with exactly one sibling callee and one
--- resume reference (never a tail transfer), the callee resolves to
--- exactly one placed method whose own bound plan is pure (a
--- classifier-admitted worker body, which joins through the pure
--- adapter on its own placement), and the caller's own document body
--- is a case on that callee with printable string candidates. Purity
--- of the callee reuses the classifier verdict transitively: only a
--- (False, False) bound plan admits. Anything else is not the
--- continuation shape and falls back to the owning-seam refusal.
-matchContinue :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Maybe (ContinueCall, [(String, Int)])
-matchContinue doc geo placed (ident, label, plan, infos) = do
-  call <- matchContinueCall geo placed ident label plan infos
-  strings <- matchMainCase doc geo ident (ccCallee call)
-  Just (call, strings)
+-- | Lower one matched continuation to actual frame-stack carriers.
+-- The pure entry prefix replays through the frozen pure adapter (any
+-- non-pure prefix op refuses there with the v1.11 seam named); the
+-- reserve diamond, saved-word pushes, resume-info push, callee
+-- transfer and resume pops lower to the exact-triple
+-- 'FInvokeVirtual' carriers the finished-method allowlist and the
+-- Java replay both admit. The emitted method carries the pair the
+-- seam demands: the placed FUNCTION info plus the allocated
+-- RETURN_POINT resume info (index 'resumeIndexFor', one incoming
+-- result word, saved counts from the entry's own pushes).
+lowerContinue :: CollectionGeometry -> (LM.Identity, Integer, Plan, [MethodInfo]) -> ContinueSpec -> Either String FinishedMethod
+lowerContinue geo (ident, _label, plan, infos) spec = do
+  entryInfo <- case infos of
+    [info] -> Right info
+    _ -> Left ("collection continuation without exactly one placed info: " ++ LM.prettyIdentity ident)
+  let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
+      resumeIdx = csResumeIndex spec
+  unless (0 <= resumeIdx && resumeIdx <= 2147483647)
+    (Left (ctx ++ ": allocated resume index out of int range"))
+  unless (0 <= csCalleeLabel spec && csCalleeLabel spec <= 2147483647)
+    (Left (ctx ++ ": resolved callee label out of int range"))
+  unless (not (null (csResumeName spec)))
+    (Left (ctx ++ ": allocated resume without a symbolic name"))
+  entryCode <- emitEntryRegion (cgOwner geo) spec (csEntryOps spec)
+  resumeCode <- emitResumeRegion (cgOwner geo) spec (csResumeOps spec)
+  let code = entryCode ++ resumeCode
+  Right (FinishedMethod ident (cgOwner geo) (mName (pMethod plan)) planDescriptor
+    (pDocHash plan) (pSrcHash plan) (emittedMaxLocals code)
+    [entryInfo, resumeMethodInfo entryInfo spec] code)
 
--- | Plan-level half of the continuation match: boundary agreement
--- through the shared tail-identity gate, exactly one FUNCTION info
--- (placements never carry RETURN_POINT infos), no tail ops, at
--- least one pushed info (the resume reference), exactly one sibling
--- callee with recorded-method agreement against its placed label,
--- and a pure bound callee plan. Ord discipline mirrors the frozen
--- target gate (int32 range) because the placed-identity equality
--- below wraps before comparing.
-matchContinueCall :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> LM.Identity -> Integer -> Plan -> [MethodInfo] -> Maybe ContinueCall
-matchContinueCall geo placed ident label plan infos = do
-  case checkTailIdentity ident label plan of
-    Right () -> Just ()
-    Left _ -> Nothing
-  case infos of
-    [info] -> guard (miKind info == Function)
-    _ -> Nothing
-  guard (not (any isTailOp (pCode plan)))
-  guard (not (null [() | OPushInfo <- pCode plan]))
-  (tb, resume) <- case ([tb | OGetCalleeInfo tb <- pCode plan], [name | OResumeInfo name <- pCode plan]) of
-    ([single], [name]) -> Just (single, name)
-    _ -> Nothing
-  guard (case tbOrd tb of Just n -> 0 <= n && n <= 2147483647; Nothing -> True)
-  let target = LM.Identity (tbEntity tb) (tbUnit tb) (tbModule tb)
-        (tbName tb) (tbNs tb) (fmap fromInteger (tbOrd tb)) (tbParent tb)
-  calleeLabel <- case [label' | (ident', label', _, _) <- placed, ident' == target] of
-    [unique] -> Just unique
-    _ -> Nothing
-  guard (mOwner (tbMethod tb) == cgOwner geo && mName (tbMethod tb) == "b" ++ show calleeLabel)
-  boundPlan <- lookup target [(i, p) | (i, _, p, _) <- placed]
-  guard (not (any isTailOp (pCode boundPlan) || any isFrameOp (pCode boundPlan)))
-  Just (ContinueCall target calleeLabel resume)
+-- | Emit the entry region: the entry label, the replayed pure prefix,
+-- the reserve request before any mutation, the failure diamond
+-- returning the failure status untouched, the saved-word pushes plus
+-- the natively resolved resume-info push, the pinned setup, the
+-- callee transfer against the resolved sibling label and the int
+-- status return. Positions replay the validated decomposition, so a
+-- region the guard did not pin cannot emit.
+emitEntryRegion :: String -> ContinueSpec -> [Op] -> Either String [FinishedOp]
+emitEntryRegion owner spec entryOps = do
+  let ctx = "continuation entry"
+  (lead, afterLead) <- case entryOps of
+    (OLabel name _ : rest) -> Right (name, rest)
+    _ -> Left (ctx ++ ": entry region does not start with a label")
+  (prefix, _quad, w, r, afterQuad) <- findQuad ctx afterLead
+  (failName, _failDecl, okName, _okDecl, afterDiamond) <- parseDiamond ctx afterQuad
+  (pushRegion, afterPush) <- splitPushRegion ctx (csResumeName spec) w afterDiamond
+  calleeTb <- case [tb | OGetCalleeInfo tb <- entryOps] of
+    [tb] -> Right tb
+    _ -> Left (ctx ++ ": entry region without exactly one callee")
+  (setup, _transferTb, contStatus) <- parseEntryTail ctx (targetIdent calleeTb) afterPush
+  prefixCode <- concat <$> mapM adaptPureOp prefix
+  setupCode <- concat <$> mapM adaptPureOp setup
+  pushCode <- emitPushes ctx owner (csResumeIndex spec) pushRegion
+  let quadCode =
+        [ FLoadRef 1
+        , FLdcInt w
+        , FLdcInt r
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+        ]
+      diamondCode =
+        [ FIfEq failName
+        , FGoto okName
+        , FLabel failName
+        , FLoadRef 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+        , FIReturn
+        , FLabel okName
+        ]
+      transferCode =
+        [ FLoadRef 1
+        , FLoadRef 0
+        , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+        , FLdcInt (fromInteger (csCalleeLabel spec))
+        , FArrayLoad
+        , FPutField "ghcjvm.rts.Fiber" "next" "Lghcjvm/rts/Info;"
+        ]
+  Right ([FLabel lead] ++ prefixCode ++ quadCode ++ diamondCode
+    ++ pushCode ++ setupCode ++ transferCode
+    ++ [FLdcInt (fromInteger contStatus), FIReturn])
 
--- | Document-level half of the continuation match, derived from the
--- actual bound document (never a caller list): the caller's own
--- top-level body is a case whose scrutinee applies the resolved
--- callee, and the module carries printable string candidates in its
--- data bindings. Arm details stay with the future emission step;
--- this gate only admits the casing shape.
-matchMainCase :: AstDoc -> CollectionGeometry -> LM.Identity -> LM.Identity -> Maybe [(String, Int)]
-matchMainCase doc geo caller callee = do
-  body <- callerBody doc caller
-  case body of
-    AstCase (AstApp fun _) _ _ _ -> do
-      funIdent <- astTopIdent fun
-      guard (funIdent == callee)
-    _ -> Nothing
-  stringTable doc geo
-
--- | The caller's own closure body from the bound document: exactly
--- one top-level item admitted under the caller's full identity.
-callerBody :: AstDoc -> LM.Identity -> Maybe AstExpr
-callerBody doc ident = case filter isCaller (astItems doc) of
-  [AstBindGroup False [AstBind _ rhs]] -> case rhs of
-    AstClosure _ _ _ _ body _ _ -> Just body
-    _ -> Nothing
-  _ -> Nothing
+-- | Emit the saved-word pushes plus the resume-info push. The word
+-- pushes replay the validated LIFO order against their own slots;
+-- the resume-info push is join-resolved to the allocated
+-- RETURN_POINT index through the owned infos window: the plan triple
+-- is shape-only (the plan vocabulary has no table-load op, so the
+-- source local cannot name the info), while the value pushed must be
+-- the natively resolved resume info or the fiber would resume into
+-- the wrong info at runtime.
+emitPushes :: String -> String -> Integer -> [Op] -> Either String [FinishedOp]
+emitPushes ctx owner resumeIdx ops = go ops
   where
-    isCaller item = case itemBinder item of
-      Just binder -> case admitTopIdentity "continuation.caller" binder of
-        Right (full, _) -> full == ident
-        Left _ -> False
-      Nothing -> False
+    go [OALoad 1, OALoad _, OResumeInfo _, OPushInfo] = Right
+      [ FLoadRef 1
+      , FLoadRef 0
+      , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+      , FLdcInt (fromInteger resumeIdx)
+      , FArrayLoad
+      , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+      ]
+    go (OALoad 1 : OLLoad slot : OPushW : rest) =
+      ([FLoadRef 1, FLoadWord slot, FInvokeVirtual "ghcjvm.rts.Fiber" "pushW" "(J)V"] ++) <$> go rest
+    go _ = Left (ctx ++ ": saved words do not push in word order")
 
--- | The bound binder of one top-level item, if it binds exactly one.
-itemBinder :: AstItem -> Maybe AstBinder
-itemBinder item = case item of
-  AstString binder _ -> Just binder
-  AstBindGroup _ [AstBind binder _] -> Just binder
-  _ -> Nothing
+-- | The allocated RETURN_POINT resume info: the fresh module-global
+-- index, the resume role, the symbolic resume name, one incoming
+-- result word, and the saved counts from the entry's own pushes
+-- (the return Info itself is excluded, accounted by the reserve
+-- request). Formal arity is zero: the resume takes no closure
+-- arguments, only the result word. Capture repeats the entry
+-- closure's, so the pair never disagrees on width.
+resumeMethodInfo :: MethodInfo -> ContinueSpec -> MethodInfo
+resumeMethodInfo entryInfo spec = MethodInfo
+  { miIndex = fromInteger (csResumeIndex spec)
+  , miKind = ReturnPoint
+  , miName = csResumeName spec
+  , miFormalArity = 0
+  , miIncomingW = 1
+  , miIncomingR = 0
+  , miSavedW = csSavedW spec
+  , miSavedR = 0
+  , miCaptureFullWidth = miCaptureFullWidth entryInfo
+  }
 
--- | Full identity of a top-level value reference: @binding@ entity,
--- @v@ namespace, no ordinal, no parent. Anything else (locals,
--- constructors, qualified shapes) is not a resolvable callee.
-astTopIdent :: AstIdent -> Maybe LM.Identity
-astTopIdent ident = case ident of
-  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing Nothing ->
-    Just (LM.Identity "binding" unit modul name "v" Nothing Nothing)
-  _ -> Nothing
+-- | Resume agreement for one continuation pair: the second info is
+-- the allocated RETURN_POINT resume with the resume geometry (one
+-- incoming result word, saved counts from the entry's own pushes,
+-- zero arity, the entry's capture width). The shape alone cannot
+-- smuggle a resume: the byte-equality gate below admits only the
+-- pair the matched continuation emits.
+checkResumeInfo :: ContinueSpec -> MethodInfo -> MethodInfo -> String -> Either String ()
+checkResumeInfo spec entryInfo info ctx = do
+  unless (miKind info == ReturnPoint)
+    (Left ("resume info kind is not a frame resume at " ++ ctx))
+  unless (miIndex info == fromInteger (csResumeIndex spec))
+    (Left ("resume info index disagrees at " ++ ctx))
+  unless (miName info == csResumeName spec)
+    (Left ("resume info name disagrees at " ++ ctx))
+  unless (miFormalArity info == 0)
+    (Left ("resume info arity disagrees at " ++ ctx))
+  unless (miIncomingW info == 1 && miIncomingR info == 0)
+    (Left ("resume info incoming counts disagree at " ++ ctx))
+  unless (miSavedW info == csSavedW spec && miSavedR info == 0)
+    (Left ("resume info saved counts disagree at " ++ ctx))
+  unless (miCaptureFullWidth info == miCaptureFullWidth entryInfo)
+    (Left ("resume info capture disagrees at " ++ ctx))
 
--- | Printable string candidates from the actual document: every
--- string item resolved to its data-binding position. Strings ride
--- the data bindings (address cells), never the statics table, so
--- the positions below are data positions. At least one candidate
--- is required: a print continuation with nothing to print is not
--- the admitted shape.
-stringTable :: AstDoc -> CollectionGeometry -> Maybe [(String, Int)]
-stringTable doc geo = do
-  rows <- mapM stringRow [item | item <- astItems doc, isString item]
-  guard (not (null rows))
-  Just rows
+-- | Emit the resume region: the symbolic resume label, the
+-- return-Info pop discarded with @pop@ (the PopInfo shape), the
+-- saved-word pops in order, the replayed straight-line suffix and
+-- the int status return. Locals do not cross methods, so every load
+-- below reads a slot the resume itself restored.
+emitResumeRegion :: String -> ContinueSpec -> [Op] -> Either String [FinishedOp]
+emitResumeRegion owner spec resumeOps = do
+  let ctx = "continuation resume"
+  (_decl, popRegion, suffixOps, resStatus) <-
+    parseResumeBody ctx (csResumeName spec) (csSavedW spec) resumeOps
+  suffixCode <- concat <$> mapM adaptPureOp suffixOps
+  popsCode <- emitPops ctx popRegion
+  Right ([FLabel (csResumeName spec), FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;", FPop]
+    ++ popsCode ++ suffixCode ++ [FLdcInt (fromInteger resStatus), FIReturn])
+
+-- | Emit the saved-word pops in validated order: each pop reads the
+-- fiber, takes one word and banks it to its own restored slot.
+emitPops :: String -> [Op] -> Either String [FinishedOp]
+emitPops ctx ops = go ops
   where
-    isString (AstString _ _) = True
-    isString _ = False
-    stringRow (AstString binder bytes) =
-      case admitTopIdentity "continuation.string" binder of
-        Right (full, _) -> case [n | (n, have) <- zip [0 :: Int ..] (cgData geo), have == full] of
-          [found] -> Just (bytes, found)
-          _ -> Nothing
-        Left _ -> Nothing
-    stringRow _ = Nothing
+    go [] = Right []
+    go (OALoad 1 : OPopW : OLStore slot : rest) =
+      ([FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popW" "()J", FStoreWord slot] ++) <$> go rest
+    go _ = Left (ctx ++ ": resume does not pop the saved words in order")
 
--- | Lower one matched continuation up to the frame-stack wall. The
--- pure entry prefix replays through the frozen pure adapter (any
--- non-pure prefix op refuses there), and the first frame op stops
--- the lowering with the exact gap: the five frame-stack carriers
--- (@reserve@, @reserve_failed@, @push_w@, @pop_info@, @pop_w@) have
--- no 'FinishedOp' vocabulary, and print strings additionally need
--- a data-table read window. The report carries the resolved callee
--- (sibling label plus declared FUNCTION geometry), the derived
--- resume geometry (one incoming result word, saved counts from the
--- entry's own pushes) and the resolved string table, so the
--- coordinated Java replay step has the exact landing spec. The
--- entry owns reserve-before-mutation: the refusal fires at the
--- first frame op, before any push, bank or transfer mutation could
--- emit.
-lowerContinue :: CollectionGeometry -> (LM.Identity, Integer, Plan, [MethodInfo]) -> (ContinueCall, [(String, Int)]) -> Either String FinishedMethod
-lowerContinue geo (ident, label, plan, _) (call, strings) = do
-  mapM_ adaptPureOp (takeWhile (not . isFrameOp) (pCode plan))
-  firstOp <- case dropWhile (not . isFrameOp) (pCode plan) of
-    (op : _) -> Right op
-    [] -> Left ("continuation entry without a frame op: " ++ LM.prettyIdentity ident)
-  let savedW = length [() | OPushW <- pCode plan]
-      savedR = length [() | OPushInfo <- pCode plan] - 1
-  Left ("collection continuation needs frame-stack carriers in "
-    ++ cgOwner geo ++ ": "
-    ++ LM.prettyIdentity ident ++ " b" ++ show label
-    ++ " calls " ++ LM.prettyIdentity (ccCallee call)
-    ++ " b" ++ show (ccCalleeLabel call)
-    ++ " resume " ++ ccResume call
-    ++ " incoming 1W/0R saved " ++ show savedW ++ "W/" ++ show savedR ++ "R"
-    ++ " strings " ++ show strings
-    ++ " stops at " ++ frameOpName firstOp
-    ++ ": missing FinishedOp carriers reserve/reserve_failed/push_w/pop_info/pop_w"
-    ++ " and a data-table read window for print strings;"
-    ++ " the coordinated Java replay step must land first")
-
--- | Diagnostic name of one frame op, mirroring the frozen frame-op
--- vocabulary. Gating uses 'isFrameOp'; this only names the wall
--- the continuation lowering stops at.
-frameOpName :: Op -> String
-frameOpName op = case op of
-  OReserve _ _ -> "reserve"
-  OReserveFailed -> "reserve_failed"
-  OPushW -> "push_w"
-  OPushInfo -> "push_info"
-  OPopInfo -> "pop_info"
-  OPopW -> "pop_w"
-  OGetCalleeInfo _ -> "get_callee_info"
-  OResumeInfo _ -> "resume_info"
-  _ -> "non-frame op"
-
--- | Refuse one frame-carrying wrapper body loudly on its owning seam.
--- Resume labels name resume blocks whose module-global labels are not
--- on the request wire (per-block globals stay producer-internal), so
--- there is no actual resume context to resolve on this seam: the v1.11
--- reserve/resume frame seam owns these bodies, never this join.
-frameRefusal :: LM.Identity -> Plan -> String
-frameRefusal ident plan =
-  "collection frame body joins on the v1.11 reserve/resume seam: "
-    ++ LM.prettyIdentity ident
-    ++ " resumes " ++ show resumes
-    ++ " callees " ++ show callees
-  where
-    resumes = [name | OResumeInfo name <- pCode plan]
-    callees = [LM.prettyIdentity (calleeIdent tb) | OGetCalleeInfo tb <- pCode plan]
-    calleeIdent tb = LM.Identity (tbEntity tb) (tbUnit tb) (tbModule tb)
-      (tbName tb) (tbNs tb) (fmap fromInteger (tbOrd tb)) (tbParent tb)
+-- * Closed frame carriers.
+--
+-- The six exact-triple 'FInvokeVirtual' carriers the emission above
+-- lowers frame ops to (@pushInfo@, @reserve@, @reserveFailed@,
+-- @pushW@, @popR@, @popW@ on @ghcjvm.rts.Fiber@). The literals stay
+-- adjacent to their single use so each triple reads exactly as the
+-- finished-method allowlist and the Java replay admit it; any drift
+-- between the three lanes refuses at validation, never at runtime.
+-- Operands arrive via preceding stack ops (fiber loads, int and word
+-- constants, owned-table windows), mirroring the frozen frame
+-- template: the replay emits only the consuming invoke, verbatim.
 
 -- | Table placement for the generic join: every table carries distinct
 -- full identities, and the erased @void#@ value is admitted in neither
@@ -1030,22 +972,43 @@ joinCollectionCaf geo methods = do
 -- capture replay the seam pins. A frame resume refuses with its
 -- owning seam named; a THUNK off the static cell, or a non-THUNK on
 -- it, refuses at the cell join.
-checkPlacedMethod :: [LM.Identity] -> (CollectionMethod, FinishedMethod) -> Either String ()
-checkPlacedMethod statics (cm, m) =
-  checkCollectionMethod cm (cmBinding cm `elem` statics) m
+checkPlacedMethod :: [LM.Identity] -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (CollectionMethod, FinishedMethod) -> Either String ()
+checkPlacedMethod statics doc geo placed (cm, m) = do
+  entry <- case [e | e@(i, _, _, _) <- placed, i == cmBinding cm] of
+    [e] -> Right e
+    _ -> Left ("collection placement without exactly one placed entry: " ++ LM.prettyIdentity (cmBinding cm))
+  checkCollectionMethod cm (cmBinding cm `elem` statics) doc geo placed entry m
 
--- | Per-method collection agreement against one placement.
-checkCollectionMethod :: CollectionMethod -> Bool -> FinishedMethod -> Either String ()
-checkCollectionMethod cm isCaf m = do
+-- | Per-method collection agreement against one placement. Pure and
+-- tail-transfer methods declare exactly one info with placement
+-- geometry. A continuation entry declares the pair the matched
+-- continuation emits: the placed FUNCTION info plus the allocated
+-- RETURN_POINT resume info, whose geometry the shared guard pins.
+checkCollectionMethod :: CollectionMethod -> Bool -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> FinishedMethod -> Either String ()
+checkCollectionMethod cm isCaf doc geo placed entry m = do
   let ctx = "collection." ++ fmName m
-      geo = cmGeometry cm
+      methodGeo = cmGeometry cm
   unless (fmDescriptor m == planDescriptor)
     (Left ("method descriptor disagrees at " ++ ctx))
-  info <- case fmInfos m of
-    [single] -> Right single
-    _ -> Left ("method does not declare exactly one info at " ++ ctx)
-  when (miKind info == ReturnPoint)
-    (Left ("info kind is a frame resume at " ++ ctx ++ ": v1.11 reserve/resume frames join on a later seam"))
+  case fmInfos m of
+    [single] -> do
+      when (miKind single == ReturnPoint)
+        (Left ("info kind is a frame resume at " ++ ctx ++ ": v1.11 reserve/resume frames join on a later seam"))
+      checkSingleInfo cm isCaf methodGeo ctx single
+    [first, second] -> do
+      spec <- case matchContinuation doc geo placed entry of
+        Right s -> Right s
+        Left err -> Left ("collection resume pair without a matched continuation at " ++ ctx ++ ": " ++ err)
+      checkSingleInfo cm isCaf methodGeo ctx first
+      checkResumeInfo spec first second ctx
+    _ -> Left ("method does not declare one info or one entry/resume pair at " ++ ctx)
+
+-- | Placement agreement for one entry info: the module-global index,
+-- the placement kind, formal arity, incoming and saved counts and
+-- the capture width replay the placement, and THUNK agrees with the
+-- static cell join.
+checkSingleInfo :: CollectionMethod -> Bool -> BankGeometry -> String -> MethodInfo -> Either String ()
+checkSingleInfo cm isCaf geo ctx info = do
   unless (miIndex info == fromInteger (cmLabel cm))
     (Left ("info index disagrees at " ++ ctx))
   unless (miKind info == cmKind cm)

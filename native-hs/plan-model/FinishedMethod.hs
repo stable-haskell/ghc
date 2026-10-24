@@ -22,8 +22,13 @@
 -- typed FP stack (@fadd@\/@dadd@\/@fmul@\/@dmul@\/@fdiv@\/@ddiv@\/@f2d@\/
 -- @d2f@ and the four FP comparisons), and the eight fixed JDK calls
 -- (@Long.reverse@, unsigned @divideUnsigned@\/@remainderUnsigned@, the
--- four FP bitcasts, @Math.sqrt@). Tail-transfer and reserve\/resume
--- frame ops stay refused here; they join with their own seams. Slice 2
+-- four FP bitcasts, @Math.sqrt@). Tail-transfer ops stay refused
+-- here and join with their own seam. Slice 4 adds the closed frame
+-- carriers on the EXISTING @FInvokeVirtual@ vocabulary gated by exact
+-- triples (no new constructors): reserve, reserve_failed, push_w,
+-- pop_r and pop_w against @ghcjvm.rts.Fiber@, with the
+-- reserve-before-mutation, untouched-failure-return, balanced-pop and
+-- PopInfo-shape discipline the validator pins. Slice 2
 -- adds the @function@ info kind, the @ifne@ conditional branch for
 -- two-way alternative dispatch, reference array store, @pop@,
 -- int-to-long conversion and long multiplication for the verified
@@ -591,11 +596,40 @@ admittedModuleFields =
   , ("statics", "[Ljava/lang/Object;")
   ]
 
--- | The single admitted virtual call for slice 1: pushing the resume
--- info, verified against @ghcjvm.rts.Fiber.pushInfo(Info)@.
+-- | The admitted virtual calls: the slice-1 resume-Info push plus the
+-- five closed frame carriers. The frame carriers ride the EXISTING
+-- 'FInvokeVirtual' vocabulary gated by these exact triples -- no new
+-- 'FinishedOp' constructor, closed vocabulary untouched. Verified
+-- against the RTS @Fiber@ methods of the same names:
+-- @pushInfo(Info)@ (pre-existing),
+-- @reserve(int,int)boolean@,
+-- @reserveFailed()int@ (the untouched failure status),
+-- @pushW(long)void@,
+-- @popR()Object@ (the return-Info pop, always discarded with @pop@),
+-- @popW()long@.
 admittedVirtuals :: [(String, String, String)]
 admittedVirtuals =
   [ ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
+  , ("ghcjvm.rts.Fiber", "reserve", "(II)Z")
+  , ("ghcjvm.rts.Fiber", "reserveFailed", "()I")
+  , ("ghcjvm.rts.Fiber", "pushW", "(J)V")
+  , ("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
+  , ("ghcjvm.rts.Fiber", "popW", "()J")
+  ]
+
+-- | The five closed frame carriers beyond the pre-existing @pushInfo@:
+-- the reserve-before-mutation accounting, the untouched failure
+-- return, word pushes, return-Info pops and word pops. Methods that
+-- carry none of these keep validating exactly as before; the
+-- discipline below fires only when a new carrier is present, so the
+-- slice-1 @pushInfo@ precedent (push without reserve) stays valid.
+frameVirtuals :: [(String, String, String)]
+frameVirtuals =
+  [ ("ghcjvm.rts.Fiber", "reserve", "(II)Z")
+  , ("ghcjvm.rts.Fiber", "reserveFailed", "()I")
+  , ("ghcjvm.rts.Fiber", "pushW", "(J)V")
+  , ("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
+  , ("ghcjvm.rts.Fiber", "popW", "()J")
   ]
 
 -- | Structural validation of one finished method: gate shapes, label
@@ -613,9 +647,14 @@ validateFinishedMethod provided labelMap moduleMethods m = do
   let ctx = "method(" ++ fmOwner m ++ "." ++ fmName m ++ ")"
   unless (fmBinding m `elem` provided)
     (Left ("unresolved method binding at " ++ ctx))
-  case lookup (fmBinding m) labelMap of
-    Nothing -> Left ("method binding without a recorded label at " ++ ctx)
-    Just label -> unless (fmName m == "b" ++ show label)
+  -- Method identity is the full binding plus the role/global label:
+  -- the label map may carry several entries per binding (the entry
+  -- label today; an allocated resume label joins the same way), and
+  -- the method name must agree with ANY of them. Single-entry
+  -- callers keep the exact previous behaviour, messages included.
+  case [label | (binding, label) <- labelMap, binding == fmBinding m] of
+    [] -> Left ("method binding without a recorded label at " ++ ctx)
+    labels -> unless (any (\label -> fmName m == "b" ++ show label) labels)
       (Left ("method name disagrees with the recorded label at " ++ ctx))
   unless (isMethodOwner (fmOwner m))
     (Left ("method.owner is not hs/<unit>/<module slash> at " ++ ctx))
@@ -641,6 +680,7 @@ validateFinishedMethod provided labelMap moduleMethods m = do
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkModuleUnique ctx moduleMethods
   checkPapOperand ctx (fmOwner m) moduleMethods (fmCode m)
+  checkFrameDiscipline ctx (fmCode m)
   where
     checkTarget labels c target =
       unless (target `elem` labels)
@@ -713,6 +753,61 @@ checkPapOperand ctx owner moduleMethods = go
           Left ("ofFunction without a preceding owned info load at " ++ ctx)
     go (_ : rest) = go rest
     papTriple = ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+
+-- | Stack-effect discipline for the closed frame carriers. Fires only
+-- when a method carries one of the five new carriers, so pure bodies,
+-- tail wrappers and the slice-1 @pushInfo@ precedent validate exactly
+-- as before. When the carriers are present the method must show the
+-- whole closed shape: exactly one @reserve@ positioned before the
+-- first fiber push (reserve-before-mutation), at least one
+-- @reserveFailed@ each returned untouched (immediately followed by
+-- @ireturn@), balanced word traffic (one @popW@ per @pushW@), every
+-- return-Info pop discarded (@popR@ immediately followed by @pop@,
+-- the PopInfo shape) and balanced Info traffic (one @popR@ per
+-- @pushInfo@, the saved layout excluding the return Info).
+checkFrameDiscipline :: String -> [FinishedOp] -> Either String ()
+checkFrameDiscipline ctx code
+  | not (any isFrameInvoke code) = Right ()
+  | otherwise = do
+      unless (length reserveAt == 1)
+        (Left ("frame reserve is not exactly one reserve before mutation at " ++ ctx))
+      unless (null pushAt || head reserveAt < minimum pushAt)
+        (Left ("frame reserve does not precede the first push at " ++ ctx))
+      unless (not (null failedAt))
+        (Left ("frame reserve without a reserve_failed return at " ++ ctx))
+      mapM_ checkFailed failedAt
+      unless (pushWCount == popWCount)
+        (Left ("frame word pushes and pops are not balanced at " ++ ctx))
+      mapM_ checkPop popRAt
+      unless (pushInfoCount == popRCount)
+        (Left ("frame info pushes and pops are not balanced at " ++ ctx))
+  where
+    indexed = zip ([0 :: Int ..]) code
+    at triple = [i | (i, FInvokeVirtual o n d) <- indexed, (o, n, d) == triple]
+    reserveTriple = ("ghcjvm.rts.Fiber", "reserve", "(II)Z")
+    failedTriple = ("ghcjvm.rts.Fiber", "reserveFailed", "()I")
+    pushWTriple = ("ghcjvm.rts.Fiber", "pushW", "(J)V")
+    pushInfoTriple = ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
+    popRTriple = ("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
+    popWTriple = ("ghcjvm.rts.Fiber", "popW", "()J")
+    reserveAt = at reserveTriple
+    failedAt = at failedTriple
+    pushWTripleAt = at pushWTriple
+    pushInfoAt = at pushInfoTriple
+    pushAt = pushWTripleAt ++ pushInfoAt
+    popRAt = at popRTriple
+    pushWCount = length pushWTripleAt
+    popWCount = length (at popWTriple)
+    pushInfoCount = length pushInfoAt
+    popRCount = length popRAt
+    isFrameInvoke (FInvokeVirtual o n d) = (o, n, d) `elem` frameVirtuals
+    isFrameInvoke _ = False
+    checkFailed i = case drop (i + 1) code of
+      (FIReturn : _) -> Right ()
+      _ -> Left ("frame reserve_failed is not returned untouched at " ++ ctx)
+    checkPop i = case drop (i + 1) code of
+      (FPop : _) -> Right ()
+      _ -> Left ("frame popR is not discarded with pop at " ++ ctx)
 
 -- | Owner shape mirroring the scalar plan gate: @hs/@ prefix, no
 -- dots, longer than the prefix.

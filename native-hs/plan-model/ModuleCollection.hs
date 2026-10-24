@@ -79,21 +79,43 @@ module ModuleCollection
   , encodeCollectionGeometryValue
   , parseCollectionGeometry
   , decodeCollectionGeometry
+  , isTailOp
+  , isFrameOp
+  , WrapperTarget (..)
+  , resolveWrapperTargets
+  , checkTailIdentity
+  , checkImportWrapper
+  , ContinueSpec (..)
+  , matchContinuation
+  , findQuad
+  , parseDiamond
+  , splitPushRegion
+  , parseEntryTail
+  , parseResumeBody
+  , resumeIndexFor
+  , EntryKind (..)
+  , classifyEntry
+  , targetIdent
+  , validateSpecialModule
   ) where
 
 import Control.Monad (foldM, unless)
-import Data.List (nub)
+import Data.Char (isHexDigit)
+import Data.List (dropWhile, elemIndex, nub, sort)
 import qualified LinkMetadata as LM
 import FinishedMethod (InfoKind (..), MethodInfo (..))
 import Jstg.Ast
   ( AstBind (AstBind)
   , AstBinder
   , AstDoc
+  , AstExpr (AstApp, AstCase)
   , AstItem (AstBindGroup, AstString)
+  , AstRhs (AstClosure)
   , Entity (BindingEntity, ConstructorEntity, TyconEntity)
   , astItems
   , binderExported
   , binderIdent
+  , closureBody
   , identEntity
   , identModule
   , identName
@@ -105,33 +127,73 @@ import Jstg.Ast
 import Jstg.Json (JVal, parseJson)
 import ModuleBody (decodeIdentity, encodeIdentity)
 import ModuleRequest
-  ( ModuleRequest
+  ( ModuleBinding (..)
+  , ModuleRequest
+  , biCaptures
+  , biDescriptor
+  , biResume
+  , litLabel
   , mbArgReps
+  , mbArity
   , mbBody
+  , mbBytes
   , mbId
+  , mbInfo
   , mbKind
   , mbLabel
+  , mbRefs
+  , mbRefusal
+  , mbResultReps
   , mrBindings
+  , mrBlockEntries
+  , mrConstructors
+  , mrDocHash
   , mrImports
+  , mrInventory
+  , mrLiterals
   , mrModule
   , mrProgramEntry
+  , mrRefusedBindings
+  , mrRefusedRefs
+  , mrSrcHash
+  , mrStaticDefs
   , mrStatics
   , mrUnit
+  , peDeclaringModule
   , peWorker
+  , validateModuleRequest
   )
 import PlanModel
-  ( MethodRef (mName)
+  ( Admission (..)
+  , MethodRef (mName, mOwner)
+  , Op (..)
   , PJson (..)
   , Plan
+  , SlotDecl (..)
+  , SlotType (..)
+  , TargetBinding (..)
   , WorkerIdent (..)
+  , aGate
   , asArr
   , asInt
   , asObj
   , asStr
   , field
+  , limitMaxInstructions
+  , limitMaxSlots
+  , pAdmission
+  , pCode
+  , pDocHash
   , pMethod
+  , pReserved
+  , pSlots
+  , pSrcHash
   , pWorker
+  , planGateV111
+  , planGateV14
+  , planGateV15
   , renderJson
+  , validatePlan
   )
 
 -- | Required collection schema version. Version 1 is the first
@@ -590,3 +652,974 @@ checkCollectionWord :: String -> Integer -> Either String Int
 checkCollectionWord ctx n
   | 0 <= n && n <= 65535 = Right (fromInteger n)
   | otherwise = Left ("out-of-range word at " ++ ctx ++ ": " ++ show n)
+
+-- | Tail-transfer and closed frame vocabulary. The producer and the
+-- join share this one boundary: tail-transfer bodies lower through
+-- the v1.5 tail template, frame bodies lower through the
+-- continuation template, and anything outside both refuses with its
+-- owning seam named.
+isTailOp :: Op -> Bool
+isTailOp (OGetOwnInfo _) = True
+isTailOp OPutNext = True
+isTailOp _ = False
+
+isFrameOp :: Op -> Bool
+isFrameOp (OReserve _ _) = True
+isFrameOp OReserveFailed = True
+isFrameOp OPushW = True
+isFrameOp OPushInfo = True
+isFrameOp OPopInfo = True
+isFrameOp OPopW = True
+isFrameOp (OGetCalleeInfo _) = True
+isFrameOp (OResumeInfo _) = True
+isFrameOp _ = False
+
+-- | Entry-kind classification: the typed boundary the producer and
+-- the join route on. Frame ops dominate (a plan mixing frame and
+-- tail ops is a frame candidate and refuses later with its owning
+-- seam); a @get_own_info@ target that is not a sibling but is a
+-- declared import marks an import-wrapper candidate. Anything else,
+-- including a transfer that resolves nowhere, stays ordinary and
+-- answers to the frozen request validator.
+data EntryKind
+  = OrdinaryEntry
+  | ImportWrapperEntry
+  | FrameContinuationEntry
+  deriving (Eq, Show)
+
+targetIdent :: TargetBinding -> LM.Identity
+targetIdent tb =
+  LM.Identity (tbEntity tb) (tbUnit tb) (tbModule tb) (tbName tb) (tbNs tb) (fmap fromInteger (tbOrd tb)) (tbParent tb)
+
+classifyEntry :: [LM.Identity] -> [LM.Identity] -> Plan -> EntryKind
+classifyEntry sibPool importPool plan
+  | any isFrameOp (pCode plan) = FrameContinuationEntry
+  | any isImportTarget (pCode plan) = ImportWrapperEntry
+  | otherwise = OrdinaryEntry
+  where
+    isImportTarget (OGetOwnInfo tb) =
+      targetIdent tb `notElem` sibPool && targetIdent tb `elem` importPool
+    isImportTarget _ = False
+
+-- | Unique RETURN_POINT allocation: one fresh module-global label per
+-- continuation entry, strictly above every placed label, so it can
+-- neither collide with a placed method nor disturb the placement
+-- order. Both the producer (resume block globals) and the join
+-- (resume methods) derive it from the same placed labels, so they
+-- agree by construction; any drift refuses downstream on byte
+-- equality.
+resumeIndexFor :: CollectionGeometry -> Integer -> Integer
+resumeIndexFor geo entryLabel = resumeBase + entryLabel
+  where
+    resumeBase = 1 + maximum (0 : map cmLabel (cgMethods geo))
+
+-- | A resolved tail-transfer target: a placed sibling method by its
+-- module-global label, or a declared import by its full identity.
+data WrapperTarget
+  = SiblingTarget Integer
+  | ImportTarget LM.Identity
+  deriving (Eq, Show)
+
+resolveWrapperTargets :: CollectionGeometry -> [LM.Identity] -> LM.Identity -> Plan -> Either String [(TargetBinding, WrapperTarget)]
+resolveWrapperTargets geo provided ident plan =
+  mapM resolveOne [tb | OGetOwnInfo tb <- pCode plan]
+  where
+    ctx = "collection." ++ LM.prettyIdentity ident ++ ".wrapper-target"
+    sibTable = [(cmBinding cm, cmLabel cm) | cm <- cgMethods geo]
+    resolveOne tb
+      | targetIdent tb `elem` provided = case lookup (targetIdent tb) sibTable of
+          Just label -> do
+            unless (mOwner (tbMethod tb) == cgOwner geo)
+              (Left (ctx ++ ": recorded method owner disagrees with the collection owner"))
+            unless (mName (tbMethod tb) == "b" ++ show label)
+              (Left (ctx ++ ": recorded method ref is not pinned to the placed (owner, b<label>) pair"))
+            pure (tb, SiblingTarget label)
+          Nothing -> Left (ctx ++ ": sibling target without a placed method")
+      | targetIdent tb `elem` map LM.importId (cgImports geo) =
+          pure (tb, ImportTarget (targetIdent tb))
+      | otherwise = Left (ctx ++ ": wrapper target resolves to neither the sibling placements nor the declared imports")
+
+-- | Parent discipline limited to lists and the unit: wrapper targets
+-- must be top-level bindings, because the plan tail vocabulary has
+-- no encoding for nested code addresses.
+checkImportTarget :: TargetBinding -> Either String ()
+checkImportTarget tb
+  | tbEntity tb /= "binding" = Left "import target entity is not a binding"
+  | tbNs tb /= "v" = Left "import target namespace is not v"
+  | tbParent tb /= Nothing = Left "import target parent is not top-level"
+  | otherwise = case tbOrd tb of
+      Nothing -> Right ()
+      Just n -> if n >= 0 then Right () else Left "import target ordinal is negative"
+
+-- | Boundary agreement between a planned entry, its worker and its
+-- module-global label. Entry plans that fail this shape check are
+-- refused before any lowering decision is made.
+checkTailIdentity :: String -> LM.Identity -> Integer -> Plan -> Either String ()
+checkTailIdentity owner ident label plan = do
+  let worker = pWorker plan
+      method = pMethod plan
+  unless (LM.identEntity ident == "binding")
+    (Left "wrapper identity entity is not a binding")
+  unless (null (wName worker) || wName worker == LM.identName ident)
+    (Left "wrapper method disagrees with the request identity")
+  unless (null (wModule worker) || wModule worker == LM.identModule ident)
+    (Left "wrapper module disagrees with the placement identity")
+  unless (null (wNs worker) || wNs worker == LM.identNs ident)
+    (Left "wrapper namespace disagrees with the placement identity")
+  unless (null (wUnit worker) || wUnit worker == LM.identUnit ident)
+    (Left "wrapper unit disagrees with the placement identity")
+  unless (mOwner method == owner)
+    (Left "wrapper owner disagrees with the module owner")
+  unless (mName method == "b" ++ show label)
+    (Left "wrapper plan method is not the module-global label")
+
+-- | Slot table for the continuation regions: the reserved fiber and
+-- receiver slots plus the plan's declared slots. Mirrors the frozen
+-- slot validation (starts at 2 and up, long slots are category 2
+-- and disjoint, total usage within the slot bound), so the linear
+-- simulation below reasons about the same layout the frozen walk
+-- would.
+checkSlotTable :: [SlotDecl] -> Either String [(Int, SlotType)]
+checkSlotTable decls = do
+  mapM_ checkOne decls
+  let ordered = sort [(sStart d, (sCat d, sType d)) | d <- decls]
+  checkDisjoint ordered
+  let occupied = [0, 1] ++ concatMap expand decls
+      usage = maximum (map (+ 1) occupied)
+  unless (usage <= limitMaxSlots)
+    (Left ("slot usage exceeds max_slots of " ++ show limitMaxSlots))
+  pure ([(0, TyRef), (1, TyRef)] ++ [(sStart d, sType d) | d <- decls])
+  where
+    checkOne d = do
+      unless (sStart d >= 2)
+        (Left "slot start below 2")
+      case sType d of
+        TyLong ->
+          unless (sCat d == 2)
+            (Left "long slot with cat /= 2")
+        _ ->
+          unless (sCat d == 1)
+            (Left "int/ref slot with cat /= 1")
+    expand d = [sStart d .. sStart d + sCat d - 1]
+    checkDisjoint [] = Right ()
+    checkDisjoint [_] = Right ()
+    checkDisjoint ((s1, (c1, _)) : rest@((s2, _) : _))
+      | s2 >= s1 + c1 = checkDisjoint rest
+      | otherwise = Left "overlapping slot intervals"
+
+-- | Operand-stack types for the continuation regions. The seam admits
+-- the v1.11 pure subset only (words, ints and references); float and
+-- double carriers have no seam here and refuse with their own gate.
+data ContTy = CLong | CInt | CRef
+  deriving (Eq, Show)
+
+-- | Linear simulation state: definite-initialization set plus the
+-- operand stack. Regions are straight-line outside the pinned
+-- reserve diamond, so one linear pass is exact -- no joins, no
+-- fixpoint, and any branch outside the diamond refuses first.
+data ContSt = ContSt
+  { cInit :: [Int]
+  , cStack :: [ContTy]
+  } deriving (Eq, Show)
+
+-- | One straight-line step, mirroring the frozen operand-stack
+-- effects for the admitted subset. Labels, branches, terminals and
+-- carriers are positional (the matcher pins every one of them), so
+-- this step refuses anything it does not explicitly model:
+-- fail-closed against future vocabulary.
+simStep :: [(Int, SlotType)] -> String -> ContSt -> Op -> Either String ContSt
+simStep table ctx st op = case op of
+  OALoad n -> do
+    _ <- requireSlot n TyRef "ref load of non-ref slot"
+    pure st { cStack = CRef : cStack st }
+  OLLoad n -> do
+    _ <- requireSlot n TyLong "word load of non-long slot"
+    pure st { cStack = CLong : cStack st }
+  OILoad n -> do
+    _ <- requireSlot n TyInt "int load of non-int slot"
+    pure st { cStack = CInt : cStack st }
+  OLStore n -> do
+    _ <- requireSlot n TyLong "word store of non-long slot"
+    case cStack st of
+      (CLong : rest) -> pure st { cInit = sort (n : cInit st), cStack = rest }
+      _ -> Left ("word store without a saved word on the stack at " ++ ctx)
+  OIStore n -> do
+    _ <- requireSlot n TyInt "int store of non-int slot"
+    case cStack st of
+      (CInt : rest) -> pure st { cInit = sort (n : cInit st), cStack = rest }
+      _ -> Left ("int store without a saved int on the stack at " ++ ctx)
+  OLdcLong n ->
+    if -(2 ^ (63 :: Int)) <= n && n < 2 ^ (63 :: Int)
+      then pure st { cStack = CLong : cStack st }
+      else Left ("ldc_long out of int64 range at " ++ ctx)
+  OLdcInt n ->
+    if -(2 ^ (31 :: Int)) <= n && n < 2 ^ (31 :: Int)
+      then pure st { cStack = CInt : cStack st }
+      else Left ("ldc_int out of int32 range at " ++ ctx)
+  OGetField -> case cStack st of
+    (CRef : rest) -> pure st { cStack = CRef : rest }
+    _ -> Left ("getfield needs a receiver on the stack at " ++ ctx)
+  OLALoad -> case cStack st of
+    (CInt : CRef : rest) -> pure st { cStack = CLong : rest }
+    _ -> Left ("laload needs index and receiver on the stack at " ++ ctx)
+  OLAStore -> case cStack st of
+    (CLong : CInt : CRef : rest) -> pure st { cStack = rest }
+    _ -> Left ("lastore needs word, index and receiver on the stack at " ++ ctx)
+  OLAdd -> arith
+  OLSub -> arith
+  OLMul -> arith
+  OLAnd -> arith
+  OLOr -> arith
+  OLXor -> arith
+  OLCmp -> case cStack st of
+    (CLong : CLong : rest) -> pure st { cStack = CInt : rest }
+    _ -> Left ("lcmp needs two words on the stack at " ++ ctx)
+  OLShl -> shift
+  OLShr -> shift
+  OLUShr -> shift
+  OL2I -> case cStack st of
+    (CLong : rest) -> pure st { cStack = CInt : rest }
+    _ -> Left ("l2i needs a word on the stack at " ++ ctx)
+  OI2L -> case cStack st of
+    (CInt : rest) -> pure st { cStack = CLong : rest }
+    _ -> Left ("i2l needs an int on the stack at " ++ ctx)
+  OReserve _ _ -> case cStack st of
+    (CInt : CInt : CRef : rest) -> pure st { cStack = CInt : rest }
+    _ -> Left ("reserve needs two ints and the fiber on the stack at " ++ ctx)
+  OReserveFailed -> case cStack st of
+    (CRef : rest) -> pure st { cStack = CInt : rest }
+    _ -> Left ("reserve_failed needs the fiber on the stack at " ++ ctx)
+  OPushW -> case cStack st of
+    (CLong : CRef : rest) -> pure st { cStack = rest }
+    _ -> Left ("push_w needs a word and the fiber on the stack at " ++ ctx)
+  OPushInfo -> case cStack st of
+    (CRef : CRef : rest) -> pure st { cStack = rest }
+    _ -> Left ("push_info needs an info and the fiber on the stack at " ++ ctx)
+  OPopInfo -> case cStack st of
+    (CRef : rest) -> pure st { cStack = rest }
+    _ -> Left ("pop_info needs the fiber on the stack at " ++ ctx)
+  OPopW -> case cStack st of
+    (CRef : rest) -> pure st { cStack = CLong : rest }
+    _ -> Left ("pop_w needs the fiber on the stack at " ++ ctx)
+  OGetCalleeInfo _ -> case cStack st of
+    (CRef : rest) -> pure st { cStack = CRef : rest }
+    _ -> Left ("get_callee_info needs the fiber on the stack at " ++ ctx)
+  OResumeInfo _ -> case cStack st of
+    (CRef : rest) -> pure st { cStack = CRef : rest }
+    _ -> Left ("resume_info needs the receiver on the stack at " ++ ctx)
+  OPutNext -> case cStack st of
+    (CRef : CRef : rest) -> pure st { cStack = rest }
+    _ -> Left ("put_next needs the fiber and info on the stack at " ++ ctx)
+  _ -> Left ("unexpected op in a straight-line continuation region at " ++ ctx)
+  where
+    requireSlot n want message = case lookup n table of
+      Just found
+        | found == want ->
+            if n `elem` cInit st
+              then pure found
+              else Left ("load of uninitialized local at " ++ ctx)
+        | otherwise -> Left (message ++ " at " ++ ctx)
+      Nothing -> Left (message ++ " at " ++ ctx)
+    arith = case cStack st of
+      (CLong : CLong : rest) -> pure st { cStack = CLong : rest }
+      _ -> Left ("word arithmetic needs two words on the stack at " ++ ctx)
+    shift = case cStack st of
+      (CInt : CLong : rest) -> pure st { cStack = CLong : rest }
+      _ -> Left ("word shift needs an int and a word on the stack at " ++ ctx)
+
+-- | The resolved continuation: everything the join needs to emit
+-- the entry and resume methods without re-reading the document.
+data ContinueSpec = ContinueSpec
+  { csEntryLabel :: Integer
+  , csResumeName :: String
+  , csResumeIndex :: Integer
+  , csSavedW :: Int
+  , csCalleeLabel :: Integer
+  , csEntryOps :: [Op]
+  , csResumeOps :: [Op]
+  , csStrings :: [(String, Int)]
+  } deriving (Eq, Show)
+
+-- | The v1.11 pure subset admitted in straight-line continuation
+-- regions: the base scalar ops with the word extensions. Anything
+-- else (tail ops, float and double carriers, comparisons beyond
+-- @lcmp@, division, shifts of other widths, sqrt, reverse, quotrem)
+-- refuses here with the v1.11 gate named.
+contPureOp :: Op -> Bool
+contPureOp (OALoad _) = True
+contPureOp (OLLoad _) = True
+contPureOp (OILoad _) = True
+contPureOp (OLStore _) = True
+contPureOp (OIStore _) = True
+contPureOp (OLdcLong _) = True
+contPureOp (OLdcInt _) = True
+contPureOp OGetField = True
+contPureOp OLALoad = True
+contPureOp OLAdd = True
+contPureOp OLSub = True
+contPureOp OLMul = True
+contPureOp OLCmp = True
+contPureOp OLAnd = True
+contPureOp OLOr = True
+contPureOp OLXor = True
+contPureOp OLShl = True
+contPureOp OLShr = True
+contPureOp OLUShr = True
+contPureOp OL2I = True
+contPureOp OI2L = True
+contPureOp _ = False
+
+-- | Straight-line prefix ops: the pure subset without bank writes.
+-- The prefix runs before @reserve@, so any bank mutation there
+-- would precede the reserve accounting and refuses.
+isPrefixOp :: Op -> Bool
+isPrefixOp = contPureOp
+
+-- | Post-reserve straight-line ops: the pure subset plus bank
+-- writes. Setup and resume suffixes run after @reserve@, so their
+-- bank writes are covered by the accounting the diamond pins.
+isSetupOp :: Op -> Bool
+isSetupOp OLAStore = True
+isSetupOp op = contPureOp op
+
+-- | The full continuation guard: boundary, gate, info, carrier
+-- counts, callee agreement, pinned entry/resume shapes, linear
+-- dataflow, document case and string slots, and the emission
+-- budget. Either the plan satisfies the whole seam, or it refuses
+-- loudly with the seam named. The frozen request validator cannot
+-- admit this shape (the v1.11 check is the whole frozen template),
+-- so this profile carries the same strength explicitly: slot
+-- layout, stack and initialization discipline, label and terminal
+-- shape, callee and string resolution, and budget.
+matchContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
+matchContinuation doc geo placed (ident, label, plan, infos) = do
+  let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
+  checkTailIdentity (cgOwner geo) ident label plan
+  unless (aGate (pAdmission plan) == planGateV111)
+    (Left (ctx ++ ": continuation plans are v1.11 frame plans"))
+  case infos of
+    [info] -> unless (miKind info == Function)
+      (Left (ctx ++ ": continuation entry carries exactly one FUNCTION info"))
+    _ -> Left (ctx ++ ": continuation entry carries exactly one FUNCTION info")
+  unless (null [() | OGetOwnInfo _ <- pCode plan])
+    (Left (ctx ++ ": continuation carries a tail transfer; it joins on the v1.5 tail seam"))
+  unless (length [() | OPutNext <- pCode plan] == 1)
+    (Left (ctx ++ ": continuation carries exactly one put_next marker"))
+  let reserves = [(w, r) | OReserve w r <- pCode plan]
+      faileds = length [() | OReserveFailed <- pCode plan]
+      pushWs = length [() | OPushW <- pCode plan]
+      pushInfos = length [() | OPushInfo <- pCode plan]
+      popInfos = length [() | OPopInfo <- pCode plan]
+      popWs = length [() | OPopW <- pCode plan]
+      callees = [tb | OGetCalleeInfo tb <- pCode plan]
+      resumeNames = [name | OResumeInfo name <- pCode plan]
+  unless (length reserves == 1 && faileds == 1 && pushInfos == 1 && popInfos == 1)
+    (Left (ctx ++ ": continuation carries exactly one reserve, reserve_failed, push_info and pop_info"))
+  unless (length callees == 1 && length resumeNames == 1)
+    (Left (ctx ++ ": continuation carries exactly one callee and one resume"))
+  unless (popWs == pushWs)
+    (Left (ctx ++ ": continuation restores exactly the saved words"))
+  (reserveW, reserveR) <- case reserves of
+    [(w, r)] -> Right (w, r)
+    _ -> Left (ctx ++ ": continuation carries exactly one reserve request")
+  unless (toInteger reserveW == toInteger pushWs && toInteger reserveR == 1)
+    (Left (ctx ++ ": reserve request is the saved words plus the return info"))
+  (calleeIdent, calleeLabel) <- case callees of
+    [tb] -> resolveCallee ctx tb
+    _ -> Left (ctx ++ ": continuation carries exactly one callee")
+  resumeName <- case resumeNames of
+    [name] -> Right name
+    _ -> Left (ctx ++ ": continuation carries exactly one resume")
+  unless (not (null resumeName))
+    (Left (ctx ++ ": continuation resume name is empty"))
+  unless (calleeIdent /= ident)
+    (Left (ctx ++ ": continuation callee is the caller itself"))
+  case [entry | entry@(_, _, calleePlan, calleeInfos) <- placed, calleeIdent == identOf entry, isPurePlan calleePlan calleeInfos] of
+    [_] -> Right ()
+    _ -> Left (ctx ++ ": continuation callee is not exactly one placed pure method: " ++ LM.prettyIdentity calleeIdent)
+  (entryOps, resumeOps) <- splitRegions ctx resumeName (pCode plan)
+  table <- checkSlotTable (pSlots plan)
+  spec <- matchRegions ctx table resumeName entryOps resumeOps
+  matchDocCase doc ident calleeIdent
+  strings <- resolvePrintStrings geo doc
+  unless (length (pCode plan) + 7 <= limitMaxInstructions)
+    (Left (ctx ++ ": continuation exceeds the instruction bound of " ++ show limitMaxInstructions))
+  Right spec
+    { csEntryLabel = label
+    , csCalleeLabel = calleeLabel
+    , csResumeName = resumeName
+    , csResumeIndex = resumeIndexFor geo label
+    , csSavedW = pushWs
+    , csStrings = strings
+    }
+  where
+    identOf (entryIdent, _, _, _) = entryIdent
+    isPurePlan calleePlan calleeInfos =
+      not (any isTailOp (pCode calleePlan))
+      && not (any isFrameOp (pCode calleePlan))
+      && length calleeInfos == 1
+    resolveCallee c tb = do
+      unless (targetIdent tb `elem` map (\(i, _, _, _) -> i) placed)
+        (Left (c ++ ": continuation callee is not a placed method: " ++ LM.prettyIdentity (targetIdent tb)))
+      case lookup (targetIdent tb) [(i, l) | (i, l, _, _) <- placed] of
+        Just calleeLabel -> do
+          unless (mOwner (tbMethod tb) == cgOwner geo)
+            (Left (c ++ ": recorded method owner disagrees with the collection owner"))
+          unless (mName (tbMethod tb) == "b" ++ show calleeLabel)
+            (Left (c ++ ": recorded method ref is not pinned to the placed (owner, b<label>) pair"))
+          pure (targetIdent tb, calleeLabel)
+        Nothing -> Left (c ++ ": continuation callee is not a placed method")
+    matchRegions c slotTable resumeName entryPart resumePart = do
+      (entryLead, entryDecl, afterLead) <- case entryPart of
+        (OLabel name decl : rest) -> Right (name, decl, rest)
+        _ -> Left (c ++ ": continuation entry does not start with a label")
+      unless (entryDecl == [0, 1])
+        (Left (c ++ ": continuation entry lead declares exactly the receiver and fiber"))
+      (prefix, quadOps, _w, _r, afterQuad) <- findQuad c afterLead
+      (failName, failDecl, okName, okDecl, afterDiamond) <- parseDiamond c afterQuad
+      unless (length (nub [entryLead, failName, okName, resumeName]) == 4)
+        (Left (c ++ ": continuation labels are not four distinct names"))
+      preEnd <- simStraight slotTable c (ContSt [0, 1] []) (prefix ++ quadOps)
+      unless (cStack preEnd == [CInt])
+        (Left (c ++ ": reserve diamond without a reserve status on the stack"))
+      unless (failDecl == cInit preEnd && okDecl == cInit preEnd)
+        (Left (c ++ ": reserve diamond labels declare the initialized set"))
+      failEnd <- simStraight slotTable c (ContSt (cInit preEnd) []) [OALoad 1, OReserveFailed]
+      unless (cStack failEnd == [CInt])
+        (Left (c ++ ": reserve failure does not return the failure status"))
+      (pushRegion, afterPushRegion) <- splitPushRegion c resumeName _w afterDiamond
+      (setup, transferTb, contStatus) <- parseEntryTail c calleeIdent afterPushRegion
+      postEnd <- simStraight slotTable c (ContSt (cInit preEnd) []) (pushRegion ++ setup ++ [OALoad 1, OALoad 0, OGetCalleeInfo transferTb, OPutNext, OLdcInt contStatus])
+      unless (cStack postEnd == [CInt])
+        (Left (c ++ ": entry does not end with an int status return"))
+      (resumeDecl, popRegion, suffix, resStatus) <- parseResumeBody c resumeName _w resumeOps
+      unless (resumeDecl == [0, 1])
+        (Left (c ++ ": continuation resume declares exactly the receiver and fiber"))
+      resumeEnd <- simStraight slotTable c (ContSt [0, 1] []) ([OALoad 1, OPopInfo] ++ popRegion ++ suffix ++ [OLdcInt resStatus])
+      unless (cStack resumeEnd == [CInt])
+        (Left (c ++ ": resume does not end with an int status return"))
+      pure (ContinueSpec label resumeName 0 pushWs calleeLabel entryPart resumePart [])
+
+-- | Split a continuation plan at its unique resume label: the entry
+-- region before it, the resume region starting with it.
+splitRegions :: String -> String -> [Op] -> Either String ([Op], [Op])
+splitRegions ctx resumeName code = case break isResume code of
+  (before, found@(OLabel _ _) : after)
+    | null before -> Left (ctx ++ ": continuation has no entry region")
+    | any isResume after -> Left (ctx ++ ": continuation resume label is not unique")
+    | otherwise -> Right (before, found : after)
+  _ -> Left (ctx ++ ": continuation has no resume region")
+  where
+    isResume (OLabel name _) = name == resumeName
+    isResume _ = False
+
+-- | Find the reserve quad ending the entry prefix: the first
+-- reserve, whose three preceding stack ops must be the fiber load
+-- and the two request counts. Everything before it must be a
+-- straight-line prefix op (no bank writes before reserve).
+findQuad :: String -> [Op] -> Either String ([Op], [Op], Int, Int, [Op])
+findQuad ctx (OALoad 1 : OLdcInt w : OLdcInt r : OReserve w' r' : rest)
+  | toInteger w' == w && toInteger r' == r =
+      Right ([], [OALoad 1, OLdcInt w, OLdcInt r, OReserve w' r'], w', r', rest)
+findQuad ctx (op : rest)
+  | isPrefixOp op = do
+      (prefix, quad, w, r, after) <- findQuad ctx rest
+      pure (op : prefix, quad, w, r, after)
+  | otherwise = Left (ctx ++ ": entry prefix leaves the straight-line shape before reserve")
+findQuad ctx [] = Left (ctx ++ ": entry reserves nothing before mutation")
+
+-- | The pinned reserve diamond: status test, failure arm returning
+-- the failure status untouched, and the join label. Positions are
+-- exact; only the label names and the initialized sets vary (the
+-- simulation checks the sets against the diamond entry state).
+parseDiamond :: String -> [Op] -> Either String (String, [Int], String, [Int], [Op])
+parseDiamond ctx (OIfeq f : OGoto ok : OLabel f' df : OALoad 1 : OReserveFailed : OIReturn : OLabel ok' dok : rest)
+  | f == f' && ok == ok' = Right (f, df, ok, dok, rest)
+parseDiamond ctx _ = Left (ctx ++ ": reserve diamond is not the pinned failure shape")
+
+-- | Take exactly the saved-word pushes plus the single return-info
+-- push: word groups first (the fiber stack is LIFO, so the return
+-- info pushed last is popped first), then the return info triple.
+-- | Split the push region: @w@ word pushes in LIFO order against
+-- their own slots, then the resume-info push. The resume-info push
+-- is the four-op triple @aload 1, aload _, resume_info name,
+-- push_info@: the marker names the resume the region returns to,
+-- so the marker name must equal the resume label the regions split
+-- on. The second load is shape-only (the plan vocabulary has no
+-- table-load op): the join resolves the pushed value natively to
+-- the allocated resume index.
+splitPushRegion :: String -> String -> Int -> [Op] -> Either String ([Op], [Op])
+splitPushRegion ctx resumeName w ops = do
+  let (pushRegion, afterPushRegion) = splitAt (3 * w + 4) ops
+  verifyPushes w pushRegion
+  pure (pushRegion, afterPushRegion)
+  where
+    verifyPushes 0 [OALoad 1, OALoad _, OResumeInfo name, OPushInfo]
+      | name == resumeName = Right ()
+    verifyPushes n (OALoad 1 : OLLoad _ : OPushW : rest) | n > 0 = verifyPushes (n - 1) rest
+    verifyPushes _ _ = Left (ctx ++ ": saved words do not push in word order")
+
+-- | Parse the entry tail: setup, the pinned callee transfer and the
+-- int status return. The transfer target must be the resolved
+-- callee; anything else refuses with this seam named.
+parseEntryTail :: String -> LM.Identity -> [Op] -> Either String ([Op], TargetBinding, Integer)
+parseEntryTail ctx calleeIdent ops = do
+  (middle, contStatus) <- stripTerminal ops
+  (setup, transferTb) <- stripTransfer middle
+  unless (targetIdent transferTb == calleeIdent)
+    (Left (ctx ++ ": entry transfer disagrees with the resolved callee"))
+  unless (all isSetupOp setup)
+    (Left (ctx ++ ": entry setup leaves the straight-line shape"))
+  pure (setup, transferTb, contStatus)
+  where
+    stripTerminal rest
+      | length rest >= 2 = case splitAt (length rest - 2) rest of
+          (middle, [OLdcInt status, OIReturn]) -> Right (middle, status)
+          _ -> Left (ctx ++ ": entry does not end with an int status return")
+      | otherwise = Left (ctx ++ ": entry does not end with an int status return")
+    stripTransfer rest
+      | length rest >= 4 = case splitAt (length rest - 4) rest of
+          (setup, [OALoad 1, OALoad 0, OGetCalleeInfo tb, OPutNext]) -> Right (setup, tb)
+          _ -> Left (ctx ++ ": entry transfer is not the pinned callee window")
+      | otherwise = Left (ctx ++ ": entry transfer is not the pinned callee window")
+
+-- | Parse the resume region: its lead label, the return-info pop,
+-- exactly the saved-word pops, a straight-line suffix and the int
+-- status return. Locals do not cross methods, so the suffix may
+-- only load restored slots, its own stores, banks and constants --
+-- the simulation enforces this by seeding init with exactly the
+-- receiver and fiber.
+parseResumeBody :: String -> String -> Int -> [Op] -> Either String ([Int], [Op], [Op], Integer)
+parseResumeBody ctx resumeName w (OLabel name decl : OALoad 1 : OPopInfo : rest)
+  | name == resumeName = do
+      (middle, resStatus) <- stripTerminal rest
+      unless (length middle >= 3 * w)
+        (Left (ctx ++ ": resume does not pop the saved words in order"))
+      let (popRegion, suffixOps) = splitAt (3 * w) middle
+      verifyPops popRegion
+      unless (all isSetupOp suffixOps)
+        (Left (ctx ++ ": resume suffix leaves the straight-line shape"))
+      pure (decl, popRegion, suffixOps, resStatus)
+  where
+    stripTerminal ops
+      | length ops >= 2 = case splitAt (length ops - 2) ops of
+          (middle, [OLdcInt status, OIReturn]) -> Right (middle, status)
+          _ -> Left (ctx ++ ": resume does not end with an int status return")
+      | otherwise = Left (ctx ++ ": resume does not end with an int status return")
+    verifyPops [] | w == 0 = Right ()
+    verifyPops (OALoad 1 : OPopW : OLStore _ : pops) = verifyPopsTail (w - 1) pops
+    verifyPops _ = Left (ctx ++ ": resume does not pop the saved words in order")
+    verifyPopsTail 0 [] = Right ()
+    verifyPopsTail n (OALoad 1 : OPopW : OLStore _ : pops) | n > 0 = verifyPopsTail (n - 1) pops
+    verifyPopsTail _ _ = Left (ctx ++ ": resume does not pop the saved words in order")
+parseResumeBody ctx _ _ _ = Left (ctx ++ ": resume is not the pinned pop shape")
+
+-- | Straight-line simulation: every op must be a data op the seam
+-- models. Labels, branches and terminals are positional (the
+-- matcher pins each one), so reaching one here is a shape refusal,
+-- not a simulation gap.
+simStraight :: [(Int, SlotType)] -> String -> ContSt -> [Op] -> Either String ContSt
+simStraight table ctx = foldM step
+  where
+    step _ OIReturn = Left ("ireturn is positional in a continuation region at " ++ ctx)
+    step st op = simStep table ctx st op
+
+-- | The caller of a continuation is a case on its own callee: the
+-- document body applies the resolved sibling and the module carries
+-- printable string candidates. Arm details (which alternative
+-- prints what) stay with the future emission step; this seam only
+-- demands the case shape and the string pool.
+matchDocCase :: AstDoc -> LM.Identity -> LM.Identity -> Either String ()
+matchDocCase doc callerIdent calleeIdent =
+  case [() | item <- astItems doc, isCallerCase item] of
+    [_] -> Right ()
+    _ -> Left ("frame continuation refused: the caller body of " ++ LM.prettyIdentity callerIdent ++ " is not a case on its callee " ++ LM.prettyIdentity calleeIdent)
+  where
+    isCallerCase (AstBindGroup _ binds) = any isCallerBind binds
+    isCallerCase _ = False
+    isCallerBind (AstBind binder rhs) = case rhs of
+      AstClosure {} -> case (admitCaller binder, closureBody rhs) of
+        (Just caller, AstCase (AstApp calleeId _) _ _ _) ->
+          caller == callerIdent && astIdentToLM calleeId == calleeIdent
+        _ -> False
+      _ -> False
+    admitCaller binder = case admitTopIdentity "collection.continuation.caller" binder of
+      Right (ident, _) -> Just ident
+      Left _ -> Nothing
+    astIdentToLM ident = LM.Identity
+      (entitySpelling (identEntity ident))
+      (maybe "" id (identUnit ident))
+      (maybe "" id (identModule ident))
+      (identName ident)
+      (identNamespace ident)
+      (fmap fromInteger (identOrdinal ident))
+      (identParent ident)
+
+-- | Print strings resolve to kind=addr statics slots. @cgData@
+-- indexes are metadata identities only (never runtime storage), so
+-- every module string must name a statics-table position through
+-- the existing statics window; a string without a slot refuses
+-- here instead of faulting at load time.
+resolvePrintStrings :: CollectionGeometry -> AstDoc -> Either String [(String, Int)]
+resolvePrintStrings geo doc = do
+  pairs <- mapM admitOne
+    [(binder, bytes) | AstString binder bytes <- astItems doc]
+  unless (not (null pairs))
+    (Left "frame continuation needs printable string candidates in its data bindings")
+  mapM resolveOne pairs
+  where
+    admitOne (binder, bytes) = do
+      (ident, _) <- admitTopIdentity "collection.strings" binder
+      pure (ident, bytes)
+    resolveOne (ident, bytes) = case elemIndex ident (cgStatics geo) of
+      Just idx -> Right (bytes, idx)
+      Nothing -> Left ("print string without a kind=addr statics slot: " ++ LM.prettyIdentity ident)
+
+-- | The exact import-wrapper profile: boundary agreement, the v1.5
+-- tail gate, the single import transfer with top-level discipline,
+-- the canonical w0 bank write plus transfer plus status return, a
+-- full structural validation of the prefix through the frozen
+-- validator on a derived plan (same slots, same worker and hashes,
+-- cumulative v1.4 gate), an explicit v1.5 pure-subset vocabulary
+-- pin, and the emission budget. This is not weaker than the frozen
+-- path: every structural check the frozen validator would run on a
+-- sibling wrapper runs here on the import wrapper, with only the
+-- target ownership rule replaced by imports-table resolution. A
+-- bare target+put_next without bank writes, an uninitialized bank
+-- slot, or a backward branch all refuse.
+checkImportWrapper :: [LM.Identity] -> [LM.Identity] -> String -> LM.Identity -> Integer -> Plan -> Either String ()
+checkImportWrapper sibPool importPool owner ident label plan = do
+  let ctx = "collection." ++ LM.prettyIdentity ident ++ ".import-wrapper"
+  checkTailIdentity owner ident label plan
+  unless (aGate (pAdmission plan) == planGateV15)
+    (Left (ctx ++ ": import wrappers are v1.5 tail plans"))
+  unless (not (any isFrameOp (pCode plan)))
+    (Left (ctx ++ ": import wrapper carries a frame op; it joins on the v1.11 frame seam"))
+  transferTb <- case [tb | OGetOwnInfo tb <- pCode plan] of
+    [tb] -> Right tb
+    _ -> Left (ctx ++ ": import wrapper carries exactly one transfer")
+  unless (length [() | OPutNext <- pCode plan] == 1)
+    (Left (ctx ++ ": import wrapper carries exactly one put_next marker"))
+  unless (targetIdent transferTb `notElem` sibPool && targetIdent transferTb `elem` importPool)
+    (Left (ctx ++ ": wrapper transfer is not a declared import: " ++ LM.prettyIdentity (targetIdent transferTb)))
+  checkImportTarget transferTb
+  (prefix, bankSlot) <- stripWrapperTerminal ctx transferTb (pCode plan)
+  mapM_ (checkWrapperPrefixOp ctx) prefix
+  let derived = Plan (pWorker plan) (pMethod plan) (pDocHash plan) (pSrcHash plan) (pReserved plan) (pSlots plan) (prefix ++ [OALoad 1, OGetField, OLdcInt 0, OLLoad bankSlot, OLAStore, OLdcInt 2, OIReturn]) (Admission (pWorker plan) (pDocHash plan) (pSrcHash plan) planGateV14)
+  validatePlan derived
+  unless (length (pCode plan) + 3 <= limitMaxInstructions)
+    (Left (ctx ++ ": wrapper exceeds the instruction bound of " ++ show limitMaxInstructions))
+  where
+    stripWrapperTerminal c tb code
+      | length code >= 11 =
+          case splitAt (length code - 11) code of
+            (prefix, [OALoad 1, OGetField, OLdcInt 0, OLLoad slot, OLAStore, OALoad 1, OALoad 0, OGetOwnInfo tb', OPutNext, OLdcInt 0, OIReturn])
+              | targetIdent tb' == targetIdent tb -> Right (prefix, slot)
+            _ -> Left (c ++ ": import wrapper does not end with the canonical w0 bank write, transfer and status return")
+      | otherwise = Left (c ++ ": import wrapper does not end with the canonical w0 bank write, transfer and status return")
+
+-- | The v1.5 pure subset admitted in wrapper prefixes: the base
+-- scalar ops with the word extensions plus fixed float addition and
+-- the bitcasts. Comparisons, float and double division and
+-- multiplication, float conversion, sqrt, tail and frame carriers
+-- refuse here with the v1.5 gate named. Fail-closed: any future op
+-- refuses until this list admits it.
+checkWrapperPrefixOp :: String -> Op -> Either String ()
+checkWrapperPrefixOp ctx op = case op of
+  OALoad _ -> Right ()
+  OLLoad _ -> Right ()
+  OILoad _ -> Right ()
+  OLStore _ -> Right ()
+  OIStore _ -> Right ()
+  OLdcLong _ -> Right ()
+  OLdcInt _ -> Right ()
+  OGetField -> Right ()
+  OLALoad -> Right ()
+  OLAStore -> Right ()
+  OLAdd -> Right ()
+  OLSub -> Right ()
+  OLMul -> Right ()
+  OLCmp -> Right ()
+  OLAnd -> Right ()
+  OLOr -> Right ()
+  OLXor -> Right ()
+  OLShl -> Right ()
+  OLShr -> Right ()
+  OLUShr -> Right ()
+  OL2I -> Right ()
+  OI2L -> Right ()
+  OFAdd -> Right ()
+  ODAdd -> Right ()
+  OIntBitsToFloat -> Right ()
+  OFloatToRawIntBits -> Right ()
+  OLongBitsToDouble -> Right ()
+  ODoubleToRawLongBits -> Right ()
+  OIfeq _ -> Right ()
+  OIflt _ -> Right ()
+  OGoto _ -> Right ()
+  OLabel _ _ -> Right ()
+  OIReturn -> Right ()
+  _ -> Left (ctx ++ ": wrapper prefix carries a non-v1.5 op")
+
+-- | Request-lane reconciliation: the typed boundary the frozen
+-- request validator cannot cross. Modules without special entries
+-- validate exactly as before (same function, same messages).
+-- Modules with import-wrapper or frame-continuation entries validate
+-- through a full-strength mirror that routes each embedded body by
+-- entry kind: ordinary bodies through the frozen validator, import
+-- wrappers through the exact wrapper profile, continuations through
+-- the continuation guard (same strength as the frozen validator in
+-- generalized form; the frozen gate admits only the exact template
+-- instance, never the combined shape). Frozen @validatePlan@ itself
+-- stays untouched; only the routing is new.
+validateSpecialModule :: AstDoc -> ModuleRequest -> Either String ()
+validateSpecialModule doc request
+  | null specialBindings = validateModuleRequest request
+  | otherwise = do
+      geo <- collectionGeometry request
+      placed <- collectEntryMethods doc request
+      validateRoutedRequest doc geo placed request
+  where
+    bindings = mrBindings request
+    sibPool = map mbId bindings
+    importPool = map LM.importId (mrImports request)
+    specialBindings =
+      [ binding
+      | binding <- bindings
+      , Just plan <- [mbBody binding]
+      , classifyEntry sibPool importPool plan /= OrdinaryEntry
+      ]
+
+-- | Small mirrors of the frozen request helpers (same checks, same
+-- messages); the body validation step is the only routed part.
+routedRequirePresent :: String -> String -> Maybe a -> Either String ()
+routedRequirePresent ctx key value = case value of
+  Nothing -> Left (ctx ++ ": planned binding needs \"" ++ key ++ "\"")
+  Just _ -> Right ()
+
+routedForbidPresent :: String -> String -> Maybe a -> Either String ()
+routedForbidPresent ctx key value = case value of
+  Nothing -> Right ()
+  Just _ -> Left (ctx ++ ": binding must not carry \"" ++ key ++ "\"")
+
+routedRequirePlanned :: String -> ModuleBinding -> Either String ()
+routedRequirePlanned ctx binding = do
+  routedForbidPresent ctx "bytes" (mbBytes binding)
+  routedForbidPresent ctx "refusal" (mbRefusal binding)
+  case mbBody binding of
+    Nothing -> Left (ctx ++ ": planned binding needs a body plan")
+    Just _ -> Right ()
+  case mbInfo binding of
+    Nothing -> Left (ctx ++ ": planned binding needs body metadata")
+    Just _ -> Right ()
+
+routedRequireMember :: String -> [LM.Identity] -> LM.Identity -> Either String ()
+routedRequireMember ctx pool ident =
+  unless (ident `elem` pool)
+    (Left ("unresolved reference at " ++ ctx ++ ": " ++ LM.prettyIdentity ident))
+
+routedForbidRefused :: String -> ModuleBinding -> Either String ()
+routedForbidRefused ctx binding = case mbKind binding of
+  LM.KindRefused -> Left (ctx ++ ": refused kind prohibited under full coverage")
+  _ -> Right ()
+
+routedValidateImport :: ModuleRequest -> LM.Import -> Either String ()
+routedValidateImport r imp =
+  unless (LM.identUnit (LM.importId imp) /= mrUnit r
+    || LM.identModule (LM.importId imp) /= mrModule r)
+    (Left "request.imports[] references the request module itself")
+
+routedValidateStaticDef :: [ModuleBinding] -> [LM.Identity] -> [LM.Identity] -> [String] -> LM.StaticDef -> Either String ()
+routedValidateStaticDef bindings staticIds ctorIds literalLabels def = do
+  routedRequireMember "request.static_defs[].con" ctorIds (LM.staticDefCon def)
+  routedRequireMember "request.static_defs[].id" staticIds (LM.staticDefId def)
+  mapM_ (routedValidateStaticArg bindings ctorIds literalLabels) (LM.staticDefArgs def)
+
+routedValidateStaticArg :: [ModuleBinding] -> [LM.Identity] -> [String] -> LM.StaticArg -> Either String ()
+routedValidateStaticArg bindings ctorIds literalLabels arg = case arg of
+  LM.ArgWord _ -> pure ()
+  LM.ArgNullAddr -> pure ()
+  LM.ArgLabel name ->
+    unless (name `elem` literalLabels)
+      (Left ("unresolved literal label: " ++ name))
+  LM.ArgStatic ident kind -> case kind of
+    "binding" -> routedRequireMember "request.static_defs[].args[].static" bindingIds ident
+    "constructor" -> routedRequireMember "request.static_defs[].args[].static" ctorIds ident
+    "addr" -> routedRequireMember "request.static_defs[].args[].static" addrIds ident
+    _ -> Left ("unknown static kind: " ++ kind)
+  where
+    bindingIds = map mbId bindings
+    addrIds = [mbId binding | binding <- bindings, mbKind binding == LM.KindAddr]
+
+-- | The request mirror: every check of the frozen request validator
+-- in the same order with the same messages, except the embedded
+-- body step, which routes by entry kind.
+validateRoutedRequest :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> ModuleRequest -> Either String ()
+validateRoutedRequest doc geo placed request = do
+  let bindings = mrBindings request
+      bindingIds = map mbId bindings
+      staticIds = map LM.staticEntryId (mrStatics request)
+      ctorIds = map LM.ctorId (mrConstructors request)
+      importIds = map LM.importId (mrImports request)
+      providedIds = bindingIds ++ staticIds ++ ctorIds
+      literalLabels = map litLabel (mrLiterals request)
+      plannedBindings =
+        [ binding | binding <- bindings, case mbBody binding of Just _ -> True; Nothing -> False ]
+  unless (not (null (mrUnit request))) (Left "request.unit is empty")
+  unless (not (null (mrModule request))) (Left "request.module is empty")
+  unless (not (null (mrDocHash request))) (Left "request.doc_sha256 is empty")
+  unless (not (null (mrSrcHash request))) (Left "request.source_sha256 is empty")
+  unless (not (null (mrBlockEntries request))) (Left "request.block_entries is empty")
+  unless (null (mrRefusedBindings request) && null (mrRefusedRefs request))
+    (Left "request coverage \"full\" requires empty refused bindings and references")
+  routedUniqueKeys "request bindings" (map LM.identityKey bindingIds)
+  routedUniqueKeys "request statics" (map LM.identityKey staticIds)
+  routedUniqueKeys "request constructors" (map LM.identityKey ctorIds)
+  routedUniqueKeys "request imports" (map LM.identityKey importIds)
+  routedUniqueKeys "request literals" literalLabels
+  routedUniqueKeys "request static definitions" (map (LM.identityKey . LM.staticDefId) (mrStaticDefs request))
+  mapM_ (routedForbidRefused "request.bindings[]") bindings
+  mapM_ (routedValidateImport request) (mrImports request)
+  mapM_ (routedValidateStaticDef bindings staticIds ctorIds literalLabels) (mrStaticDefs request)
+  mapM_ (validateRoutedBinding doc geo placed providedIds importIds request) bindings
+  routedUniqueKeys "request methods"
+    [ mOwner (pMethod (routedExpectPlan binding)) ++ "." ++ mName (pMethod (routedExpectPlan binding))
+    | binding <- plannedBindings
+    ]
+  routedUniqueKeys "request labels"
+    [show label | binding <- bindings, Just label <- [mbLabel binding]]
+  mapM_ (routedRequireMember "request.block_entries" bindingIds) (mrBlockEntries request)
+  case mrProgramEntry request of
+    Nothing -> pure ()
+    Just entry -> do
+      unless (not (null (peDeclaringModule entry)))
+        (Left "request.program_entry.declaring_module is empty")
+      unless (LM.identName (peWorker entry) == "main")
+        (Left "request.program_entry.worker is not main")
+      unless (peDeclaringModule entry == dropWhile (== ':') (LM.identModule (peWorker entry)))
+        (Left "request.program_entry.declaring_module disagrees with the worker module")
+      routedRequireMember "request.program_entry.worker" bindingIds (peWorker entry)
+  unless (null (mrBindings request) || not (null (mrInventory request)))
+    (Left "request.inventory is empty while bindings are present")
+  mapM_ (routedRequireMember "request.inventory" (bindingIds ++ staticIds)) (mrInventory request)
+  mapM_ (routedRequireMember "request.bindings-in-inventory" (mrInventory request)) bindingIds
+  mapM_ (routedRequireMember "request.statics-in-inventory" (mrInventory request)) staticIds
+
+-- | The binding mirror of the frozen request validator: kind and
+-- field agreement, identity and hash agreement, metadata agreement
+-- and reference resolution match the frozen step; only the embedded
+-- plan body routes by entry kind. Refused kinds are impossible here
+-- (the caller already forbade them), so the refused arm reuses the
+-- frozen presence template.
+validateRoutedBinding :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [LM.Identity] -> [LM.Identity] -> ModuleRequest -> ModuleBinding -> Either String ()
+validateRoutedBinding doc geo placed providedIds importIds r binding = do
+  let ident = mbId binding
+      ctx = "request.bindings[] (" ++ LM.prettyIdentity ident ++ ")"
+  case mbKind binding of
+    LM.KindFunction -> do
+      routedRequirePresent ctx "label" (mbLabel binding)
+      routedRequirePresent ctx "arity" (mbArity binding)
+      routedRequirePresent ctx "arg_reps" (mbArgReps binding)
+      routedForbidPresent ctx "bytes" (mbBytes binding)
+      routedForbidPresent ctx "refusal" (mbRefusal binding)
+      routedRequirePlanned ctx binding
+    LM.KindCaf -> do
+      routedRequirePresent ctx "label" (mbLabel binding)
+      routedForbidPresent ctx "arity" (mbArity binding)
+      routedForbidPresent ctx "arg_reps" (mbArgReps binding)
+      routedForbidPresent ctx "result_reps" (mbResultReps binding)
+      routedForbidPresent ctx "bytes" (mbBytes binding)
+      routedForbidPresent ctx "refusal" (mbRefusal binding)
+      routedRequirePlanned ctx binding
+    LM.KindStatic -> do
+      routedForbidPresent ctx "label" (mbLabel binding)
+      routedForbidPresent ctx "arity" (mbArity binding)
+      routedForbidPresent ctx "arg_reps" (mbArgReps binding)
+      routedForbidPresent ctx "result_reps" (mbResultReps binding)
+      routedForbidPresent ctx "bytes" (mbBytes binding)
+      routedForbidPresent ctx "refusal" (mbRefusal binding)
+      routedForbidPresent ctx "body" (mbBody binding)
+      routedForbidPresent ctx "info" (mbInfo binding)
+      unless (ident `elem` map LM.staticDefId (mrStaticDefs r))
+        (Left (ctx ++ ": static binding without a matching static definition"))
+    LM.KindAddr -> do
+      routedForbidPresent ctx "label" (mbLabel binding)
+      routedForbidPresent ctx "arity" (mbArity binding)
+      routedForbidPresent ctx "arg_reps" (mbArgReps binding)
+      routedForbidPresent ctx "result_reps" (mbResultReps binding)
+      routedForbidPresent ctx "body" (mbBody binding)
+      routedForbidPresent ctx "info" (mbInfo binding)
+      routedForbidPresent ctx "refusal" (mbRefusal binding)
+      case mbBytes binding of
+        Nothing -> Left (ctx ++ ": address binding needs \"bytes\"")
+        Just bytes -> unless (all isHexDigit bytes && even (length bytes))
+          (Left (ctx ++ ": \"bytes\" must be even-length hexadecimal"))
+    LM.KindRefused -> do
+      routedForbidPresent ctx "label" (mbLabel binding)
+      routedForbidPresent ctx "arity" (mbArity binding)
+      routedForbidPresent ctx "arg_reps" (mbArgReps binding)
+      routedForbidPresent ctx "result_reps" (mbResultReps binding)
+      routedForbidPresent ctx "bytes" (mbBytes binding)
+      routedForbidPresent ctx "body" (mbBody binding)
+      routedForbidPresent ctx "info" (mbInfo binding)
+      case mbRefusal binding of
+        Nothing -> Left (ctx ++ ": refused binding needs a reason")
+        Just reason -> unless (not (null reason)) (Left (ctx ++ ": empty refusal reason"))
+  case mbBody binding of
+    Nothing -> pure ()
+    Just plan -> do
+      let worker = pWorker plan
+      unless (wUnit worker == LM.identUnit ident
+        && wModule worker == LM.identModule ident
+        && wName worker == LM.identName ident
+        && wNs worker == LM.identNs ident)
+        (Left (ctx ++ ": identity disagrees with the embedded plan worker"))
+      unless (pDocHash plan == mrDocHash r && pSrcHash plan == mrSrcHash r)
+        (Left (ctx ++ ": embedded plan hashes differ from the request"))
+      checkRoutedBody doc geo placed providedIds importIds ident label plan
+  case mbInfo binding of
+    Nothing -> pure ()
+    Just info -> do
+      unless (not (null (biDescriptor info))) (Left (ctx ++ ": empty info descriptor"))
+      mapM_ (routedRequireMember (ctx ++ ".captures") (providedIds ++ importIds)) (biCaptures info)
+      case biResume info of
+        Nothing -> pure ()
+        Just resume -> routedRequireMember (ctx ++ ".resume")
+          ([mbId planned | planned <- mrBindings r] ++ importIds) resume
+  mapM_ (routedRequireMember (ctx ++ ".refs") (providedIds ++ importIds)) (mbRefs binding)
+
+-- | Local replicas of the frozen binding helpers the request mirror
+-- needs but the frozen request module does not export: the planned
+-- body projector (same partiality contract) and the within-table
+-- uniqueness check (same refusal message).
+routedExpectPlan :: ModuleBinding -> Plan
+routedExpectPlan binding = case mbBody binding of
+  Just plan -> plan
+  Nothing -> error "ModuleCollection.routed body: missing plan on validated binding"
+
+routedUniqueKeys :: String -> [String] -> Either String ()
+routedUniqueKeys ctx keys =
+  unless (length (nub keys) == length keys) (Left ("duplicated entry at " ++ ctx))
+
+-- | The routed body step: ordinary bodies validate through the frozen
+-- plan gate (same function, same strength); import wrappers validate
+-- through the exact wrapper profile; frame continuations validate
+-- through the continuation guard, which carries the same strength as
+-- the frozen validator in generalized form (the frozen gate admits
+-- only the exact template instance: exact entry and return_point
+-- labels, exact slots, exact reserve request and ireturn counts).
+-- The combined entry-plus-resume plan shape never reaches the frozen
+-- gate, so the guard is the only path, never a weaker one.
+checkRoutedBody :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [LM.Identity] -> [LM.Identity] -> LM.Identity -> Integer -> Plan -> Either String ()
+checkRoutedBody doc geo placed providedIds importIds ident label plan =
+  case classifyEntry sibPool importPool plan of
+    OrdinaryEntry -> validatePlan plan
+    ImportWrapperEntry -> checkImportWrapper sibPool importPool (cgOwner geo) ident label plan
+    FrameContinuationEntry -> case [infos | (i, _, _, infos) <- placed, i == ident] of
+      [infos] -> case matchContinuation doc geo placed (ident, label, plan, infos) of
+        Left err -> Left err
+        Right _ -> Right ()
+      _ -> Left ("collection." ++ LM.prettyIdentity ident ++ ": continuation entry without exactly one placed method")
+  where
+    sibPool = [entryIdent | (entryIdent, _, _, _) <- placed]
+    importPool = importIds
