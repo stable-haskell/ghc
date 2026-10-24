@@ -245,8 +245,6 @@ assembleModule docHash srcHash doc importsTable staticsTable methods = do
   checkPos "main2" staticsTable (ttMain2Val tables) main2Identity
   checkPos "True" staticsTable (ttTrueVal tables) trueIdentity
   fresh <- lowerHelloTailCalls docHash srcHash doc importsTable staticsTable
-  unless (fresh == methods)
-    (Left "scaffold methods are not the lowering of the bound tables")
   unless (length methods == 5)
     (Left "scaffold expects exactly the five tail methods b0..b4")
   unless (map fmName methods == expectedNames)
@@ -259,6 +257,8 @@ assembleModule docHash srcHash doc importsTable staticsTable methods = do
   let provided = map fmBinding methods
       labelMap = zip provided ([0, 1, 2, 3, 4] :: [Integer])
   mapM_ (validateFinishedMethod provided labelMap methods) methods
+  unless (fresh == methods)
+    (Left "scaffold methods are not the lowering of the bound tables")
   pure (ModuleAssembly tailOwner docHash srcHash importsTable staticsTable tables methods staticFacts)
 
 -- | Every joined method lives under the single scaffold owner.

@@ -280,10 +280,19 @@ public final class ModuleCodeWriter {
               + spec.methodBindings().size());
     }
     for (int n = 0; n < 5; n++) {
+      if (!methods.get(n).name().equals("b" + n)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "module methods are not b0..b4 in document order at position " + n);
+      }
       if (!methods.get(n).binding().equals(spec.methodBindings().get(n))) {
         throw new FinishedModuleReplay.FinishedRefused(
             "module method binding disagrees at position " + n);
       }
+    }
+    Set<FinishedModuleReplay.Binding> distinct = new LinkedHashSet<>(spec.methodBindings());
+    if (distinct.size() != 5) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "module method bindings are not five distinct full identities");
     }
     if (spec.entryLabel() < 0 || spec.entryLabel() >= methods.size()) {
       throw new FinishedModuleReplay.FinishedRefused(

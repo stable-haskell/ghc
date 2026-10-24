@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 package ghcjvm.compiler.finished;
 
-import java.lang.classfile.AccessFlag;
+import java.lang.reflect.AccessFlag;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
@@ -258,10 +258,16 @@ public final class ModuleCodeWriterCheck {
         && load.slot() == slot;
   }
 
-  /** Renders one body element as a comparable token for fill matching. */
+  /**
+   * Renders one body element as a comparable token for fill matching. The
+   * constant token carries the constant's runtime type: a bare value would
+   * erase an int {@code 1} versus a String {@code "1"} into the same token.
+   */
   private static String token(CodeElement e) {
     if (e instanceof ConstantInstruction c) {
-      return "C:" + c.constantValue();
+      Object value = c.constantValue();
+      String type = value == null ? "null" : value.getClass().getSimpleName();
+      return "C:" + type + ":" + value;
     }
     if (e instanceof InvokeInstruction invoke) {
       return "INVOKE:" + invoke.opcode().name() + ":"
@@ -827,6 +833,12 @@ public final class ModuleCodeWriterCheck {
         () -> ModuleCodeWriter.build(
             withKind(spec, 0, FinishedModuleReplay.InfoKind.FUNCTION)),
         "THUNK");
+    // Each bounds row below proves the writer-side operand-bounds gate: the
+    // old gates cannot fire on it. Method b2 has no Pap call (so the old
+    // Pap-operand gate is vacuous) and every window keeps its read shape
+    // (so the old window-shape gate passes); only the new bounds gate
+    // refuses the oversize index. The same holds for the imports/statics
+    // rows, which no old gate bounds at all.
     expectRefused("oversize infos index refused",
         () -> ModuleCodeWriter.build(withTableIndex(spec, 2, "infos", 0, 5)));
     expectRefused("oversize imports index refused",
@@ -866,8 +878,8 @@ public final class ModuleCodeWriterCheck {
       }
     }
     boolean exact = diffs.size() == 1
-        && baseTokens.get(diffs.get(0)).equals("C:e")
-        && mutTokens.get(diffs.get(0)).equals("C:eMUT");
+        && baseTokens.get(diffs.get(0)).equals("C:String:e")
+        && mutTokens.get(diffs.get(0)).equals("C:String:eMUT");
     if (!exact) {
       System.out.println("  base size " + baseTokens.size()
           + " mut size " + mutTokens.size() + " diffs " + diffs);
