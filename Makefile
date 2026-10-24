@@ -3693,12 +3693,15 @@ endif
 	if [ ! -x "$$L/module-envelope" ]; then echo "install-native-command: module envelope missing after install (envelope installs before install-native-cli)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/envelope-producer-seeds.txt" ]; then echo "install-native-command: envelope-producer-seeds record missing after install" >&2; exit 2; fi
 
+# The negative probe below passes ENVELOPE_PRODUCER_ROOT= explicitly: a
+# parent command line, MAKEFLAGS, or exported environment would otherwise
+# satisfy the gate and let the negative pass vacuously.
 .PHONY: install-native-command-supplied-envelope-provenance-check
 install-native-command-supplied-envelope-provenance-check: ## Negative: a supplied envelope binary without explicit accepted roots refuses at the provenance gate (fail fast; no build/install work, no PINNED_GHC default).
 	@set -eu; \
 	T=$$(mktemp -d); trap 'rm -rf "$$T"' EXIT INT TERM; \
 	printf '#!/bin/sh\nexit 0\n' > "$$T/supplied-envelope"; chmod 755 "$$T/supplied-envelope"; \
-	if $(MAKE) --no-print-directory install-native-envelope-provenance-gate NATIVE_ENVELOPE_BIN="$$T/supplied-envelope" > "$$T/refuse.txt" 2>&1; then \
+	if $(MAKE) --no-print-directory install-native-envelope-provenance-gate NATIVE_ENVELOPE_BIN="$$T/supplied-envelope" ENVELOPE_PRODUCER_ROOT= > "$$T/refuse.txt" 2>&1; then \
 	  echo "install-native-command-supplied-envelope-provenance-check: UNEXPECTED PASS for supplied binary without ENVELOPE_PRODUCER_ROOT" >&2; exit 1; \
 	fi; \
 	grep -q "requires explicit ENVELOPE_PRODUCER_ROOT" "$$T/refuse.txt" || { echo "install-native-command-supplied-envelope-provenance-check: refusal message missing" >&2; cat "$$T/refuse.txt" >&2; exit 1; }; \

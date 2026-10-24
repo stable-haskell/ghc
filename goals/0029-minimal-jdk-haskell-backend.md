@@ -6574,3 +6574,29 @@ extended; pure-adapter and v1.11 refusals are unweakened and
 byte-identical. A called NOINLINE worker with result-to-IO branching
 remains unexecutable until those carriers exist; the fixture
 predictions stay UNVERIFIED. No push.
+
+## Closed frame-carrier seam (2026-10-24, additive, vocabulary frozen)
+
+Private closed frame operations ride the EXISTING `FInvokeVirtual`
+carrier gated by exact-triple allowlists — no new `FinishedOp`
+constructors, closed vocabulary untouched. Haskell
+`admittedVirtuals` and Java `ADMITTED_VIRTUAL` each admit exactly
+these six (owner `ghcjvm.rts.Fiber`):
+`pushInfo (Lghcjvm/rts/Info;)V` (existing),
+`reserve (II)Z`, `reserveFailed ()I`, `pushW (J)V`,
+`popR ()Ljava/lang/Object;`, `popW ()J`.
+Replay is verbatim per the PlanFrame111 precedent (operands arrive
+via preceding stack ops; only the consuming invoke is emitted;
+PopInfo shape is `popR` followed by `pop`). Stack discipline:
+reserve-before-mutation, untouched failure return, saved layout
+excluding the return Info, balanced resume pops, native-resolved
+FUNCTION geometry, unique RETURN_POINT allocation. Method identity
+is full binding plus role/global label: `validateFinishedMethod`
+matches any `(binding, "b"++label)` entry (signature frozen; the
+collection passes multi-entry placement contexts). cgData indexes
+are metadata identities only: strings materialize as kind=`addr`
+statics through the Linker and read through the existing statics
+window — no runtime data ABI is invented. Wrapper/continuation
+profiles stay additive and exact; frozen `validatePlan`,
+pure-adapter, and v1.5/v1.11 gates are untouched. Java never
+re-lowers Haskell. No push.

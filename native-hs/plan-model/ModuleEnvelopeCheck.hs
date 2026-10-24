@@ -72,6 +72,7 @@ import ModuleEnvelope
   , hashFileBytes
   , hashInputArgs
   , hashInputText
+  , hashTotalMicros
   , maxInputBytes
   , produceEnvelope
   , readBoundedFile
@@ -703,16 +704,28 @@ codecControls tool docText = do
 -- a silent child hits the bounded-read deadline instead of parking
 -- on the whole-stage backstop; and an outer cancellation interrupts
 -- a write-parked exchange promptly with the pipes closed and the
--- child reaped. Liveness is proved with real owned children, not
--- with subsequent healthy digests (which cannot prove a prior child
--- is gone) and not with bare @yes@ (which dies on SIGTERM and never
--- exercises resistance): a TERM-immune trapped-@sh@ flooder must
--- refuse with a CONFIRMED reap in its note, a TERM-immune trapped
--- sleeper with no output must refuse as an honest unknown inside
--- the advertised total, and an outer cancellation of a
--- TERM-resistant write-parked exchange must land promptly with the
--- next exchange healthy. Every refusal path re-proves a real digest
--- afterwards, so a leaked pipe or an unreaped child fails its row
+-- child reconciled before delivery. Resistance uses genuinely
+-- TERM-immune single-process children (@trap '' TERM@ plus @exec@:
+-- the owned pid IS the payload, so a confirmed reap is true
+-- liveness with no orphanable grandchild behind it). Bare @yes@
+-- dies on SIGTERM and never exercises resistance, so it probes only
+-- the output cap and the write deadline, never escalation. The
+-- resistant rows: a trapped flooder refuses as unbounded output
+-- with a confirmed reap inside the advertised total; a trapped
+-- silent nonconsumer refuses on the read deadline with a confirmed
+-- reap inside the advertised total (the rewritten liveness
+-- regression: an unknown or leaked cleanup fails its row loudly
+-- instead of passing on a follow-up pong, and the retired non-exec
+-- sleeper, which forks an orphanable grandchild that single-pid
+-- escalation cannot cover, is never asserted as passing); a
+-- one-byte stall refuses on the read deadline promptly (forcing
+-- only the first list constructor parks it on the stage backstop);
+-- a resistant never-reader refuses on the write deadline with a
+-- confirmed reap; and outer cancellations of write-parked and
+-- read-parked resistant exchanges land promptly. Every refusal row
+-- requires the confirmed-reap note; a follow-up healthy digest
+-- after each row is pipe hygiene only, never liveness evidence (it
+-- cannot prove a prior child gone), so a held pipe fails its row
 -- instead of hiding.
 digestFailureControls :: IO ()
 digestFailureControls = do
@@ -777,28 +790,61 @@ digestFailureControls = do
   shExe <- case shTool of
     Nothing -> ioError (userError "digest control needs sh on PATH")
     Just exe -> pure exe
+  floodStart <- getMonotonicTime
   resistantFlood <- hashInputArgs shExe ["-c", "trap '' TERM; exec yes"] "probe"
+  floodEnd <- getMonotonicTime
   case resistantFlood of
-    Left why -> assert "TERM-resistant flooder refuses with a confirmed reap"
-      ("(digest child reaped)" `isInfixOf` why)
+    Left why -> do
+      assert "TERM-resistant flooder refuses as unbounded output"
+        ("sha256sum output exceeds the bound" `isInfixOf` why)
+      refuseUnknown "TERM-resistant flooder" why
+      assert "TERM-resistant flooder reaps inside the advertised total"
+        ((floodEnd - floodStart) < totalSecs)
     Right _ -> ioError (userError "TERM-resistant flooder unexpectedly produced a digest")
   pong shaTool
   unknownStart <- getMonotonicTime
-  resistantSilent <- hashInputArgs shExe ["-c", "trap '' TERM; sleep 30"] "probe"
+  resistantSilent <- hashInputArgs shExe ["-c", "trap '' TERM; exec sleep 30"] "probe"
   unknownEnd <- getMonotonicTime
   case resistantSilent of
     Left why -> do
-      assert "TERM-resistant nonconsumer refuses as honestly unknown"
-        ("(cleanup unknown: digest child not reaped)" `isInfixOf` why)
+      assert "TERM-resistant nonconsumer refuses on the read deadline"
+        ("sha256sum pipe read timed out" `isInfixOf` why)
+      refuseUnknown "TERM-resistant nonconsumer" why
       assert "resistant cleanup lands within the advertised total"
-        ((unknownEnd - unknownStart) < 20.0)
+        ((unknownEnd - unknownStart) < totalSecs)
     Right _ -> ioError (userError "TERM-resistant nonconsumer unexpectedly produced a digest")
+  pong shaTool
+  stallStart <- getMonotonicTime
+  oneByteStall <- hashInputArgs shExe ["-c", "trap '' TERM; printf x; exec sleep 30"] "probe"
+  stallEnd <- getMonotonicTime
+  case oneByteStall of
+    Left why -> do
+      assert "one-byte stall refuses on the read deadline, not the stage backstop"
+        ("sha256sum pipe read timed out" `isInfixOf` why)
+      refuseUnknown "one-byte stall" why
+      assert "one-byte stall refuses promptly, not after the exchange budget"
+        ((stallEnd - stallStart) < 5.0)
+    Right _ -> ioError (userError "one-byte stall unexpectedly produced a digest")
+  pong shaTool
+  resistantBlocked <- hashInputArgs shExe ["-c", "trap '' TERM; exec sleep 30"] (replicate 2000000 'x')
+  case resistantBlocked of
+    Left why -> do
+      assert "TERM-resistant never-reader refuses on the write deadline"
+        ("sha256sum pipe write timed out" `isInfixOf` why)
+      refuseUnknown "TERM-resistant never-reader" why
+    Right _ -> ioError (userError "TERM-resistant never-reader unexpectedly produced a digest")
   pong shaTool
   cancelStart <- getMonotonicTime
   cancelledResistant <- timeout 1000000 (hashInputArgs shExe ["-c", "trap '' TERM; exec yes"] (replicate 2000000 'x'))
   cancelEnd <- getMonotonicTime
   assert "outer cancellation interrupts the resistant parked exchange" (cancelledResistant == Nothing)
   assert "resistant cancellation lands promptly" ((cancelEnd - cancelStart) < 5.0)
+  pong shaTool
+  stallCancelStart <- getMonotonicTime
+  cancelledStall <- timeout 1000000 (hashInputArgs shExe ["-c", "trap '' TERM; printf x; exec sleep 30"] "probe")
+  stallCancelEnd <- getMonotonicTime
+  assert "outer cancellation interrupts the read-parked resistant exchange" (cancelledStall == Nothing)
+  assert "read-parked cancellation lands promptly" ((stallCancelEnd - stallCancelStart) < 5.0)
   pong shaTool
   probePath <- writeTempFile "probe.bin" "probe"
   failingFile <- hashFileBytes falseExe probePath
@@ -808,10 +854,24 @@ digestFailureControls = do
   removeFile probePath
   where
     -- Owned-child cleanup evidence for one refusal path: a real
-    -- digest must still succeed, so held pipes or wedged children
-    -- fail loudly instead of leaking into later rows.
+    -- digest must still succeed, so held pipes fail loudly instead
+    -- of leaking into later rows. This is hygiene only, never
+    -- liveness evidence: a healthy digest cannot prove a prior
+    -- child gone.
     pong healthyTool = do
       probe <- hashInputText healthyTool "probe"
       assert "digest exchange stays healthy after a refused child" (not (isLeft probe))
+    -- A leaked or unknown cleanup is never a passing positive: the
+    -- row fails loudly unless the refusal carries the
+    -- confirmed-reap note. With the @exec@ single-process vectors
+    -- above, that note is true liveness (waitpid consumed exactly
+    -- the owned resistant pid).
+    refuseUnknown ctx why
+      | "(digest child reaped)" `isInfixOf` why = pure ()
+      | otherwise = ioError (userError (ctx ++ " leaked its child: " ++ why))
+    -- The advertised whole-stage bound in seconds, read off the
+    -- production bound itself so the budget control cannot drift
+    -- from what the stage promises.
+    totalSecs = fromIntegral hashTotalMicros / 1000000.0
     isLowerHex64 text = length text == 64 && all isLowerHex text
     isLowerHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')

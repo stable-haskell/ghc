@@ -109,8 +109,9 @@ check home supervisor sha fixtures owned maybeClasspath = do
       -- envelope-producer-seeds snapshot request; a missing/extra
       -- request fails loudly here.
       expectedDigests = 224
-      -- Envelope use-site recheck (pre/post over the two native-producer
-      -- snapshots, see 'attemptNativeEnvelope') adds four provider calls
+      -- Envelope use-site recheck (pre/post over the two envelope
+      -- snapshot requests, the binary plus the digest-tool record
+      -- ONLY, see 'attemptNativeEnvelope') adds four provider calls
       -- beyond Pipeline admission on every leg that reaches the envelope.
       -- The recheck hashes the same snapshot paths pre/post, so the
       -- Just binding below changes WHAT is compared, never the call
@@ -127,8 +128,10 @@ check home supervisor sha fixtures owned maybeClasspath = do
       -- digest of the envelope binary request below. Digest
       -- verification then authenticates the installed binary against
       -- the record (a stale record refuses with DigestMismatch at
-      -- admission); the record itself stays a snapshot, rechecked at
-      -- use through 'envelopeSnapshotRequests'.
+      -- admission); the record itself stays an admission-time
+      -- snapshot only -- 'envelopeSnapshotRequests' covers the
+      -- envelope binary plus the digest-tool path record at use,
+      -- never this seeds record, which is not re-hashed pre/post.
       envelopeRecordPath = installHome layout </> "libexec/ghc-jvm/envelope-producer-seeds.txt"
   java <- case discoveredJava resources of
     AmbientJava path -> return path
@@ -376,6 +379,15 @@ check home supervisor sha fixtures owned maybeClasspath = do
             putStrLn "PASS stale envelope producer record refuses at verification"
           _ -> ioError (userError "stale envelope producer record must refuse with DigestMismatch")
   negativeProducerCases
+  -- Scope the Hello admission observation: the stale-record probe
+  -- above hashed the real envelope through the same provider and
+  -- observation file, so earlier lines must not count as Hello
+  -- admission evidence. The offset below excludes them; the Hello
+  -- assertions then see only hashes the Hello leg itself produced
+  -- (its admission hash plus its pre/post use-site recheck).
+  preHelloObs <- do
+    exists <- doesFileExist (owned </> "digest-observations.txt")
+    if exists then length . lines <$> readFile (owned </> "digest-observations.txt") else pure 0
   createDirectory sourceDir
   createDirectory outputDir
   createDirectory unowned
@@ -385,14 +397,23 @@ check home supervisor sha fixtures owned maybeClasspath = do
   assert "fresh output absent before real source build" . not =<< doesFileExist output
   hello <- run "fresh-hello-spaces-unowned-stage" (req output)
   success "fresh hello" hello
-  -- The SHA-bound envelope pin is live, not merely asserted: admission
-  -- hashed the installed binary through the established provider, and
-  -- the observed digest must equal the independently read record SHA
-  -- (a stale record would already have refused at admission).
+  -- The SHA-bound envelope pin is live, not merely asserted: the
+  -- Hello-scoped observations below exclude the stale-probe line, so
+  -- every envelope line here is Hello's own evidence. Pipeline
+  -- verifies every digest request before the envelope attempt, so
+  -- the first scoped envelope line is the admission hash; later
+  -- scoped envelope lines are the pre/post use-site recheck over
+  -- the same two snapshot requests. All of them must equal the
+  -- independently read record SHA (a stale record would already
+  -- have refused at admission, a mid-run swap at the recheck).
   obsText <- readFile (owned </> "digest-observations.txt")
-  let envLines = filter (isInfixOf (nativeEnvelopePath layout)) (lines obsText)
-  assert "admission hashed the installed envelope binary" (not (null envLines))
-  assert "installed envelope digest equals the frozen producer record SHA" (any (isInfixOf envelopeRecordSha) envLines)
+  let helloLines = drop preHelloObs (lines obsText)
+      envLines = filter (isInfixOf (nativeEnvelopePath layout)) helloLines
+  assert "hello admission hashed the installed envelope binary" (not (null envLines))
+  assert "hello admission envelope digest equals the frozen producer record SHA"
+    (envelopeRecordSha `isInfixOf` head envLines)
+  assert "hello envelope use-site recheck agrees with the frozen producer record SHA"
+    (all (envelopeRecordSha `isInfixOf`) (tail envLines))
   copyFile output (owned </> "hello.jar")
   helloBytes <- BS.readFile output
   copyFile (fixtures </> "Changed.hs") source

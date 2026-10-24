@@ -35,7 +35,8 @@ import java.util.Set;
  * {@code Math.sqrt}), {@code pop}, reference array store, the frozen
  * Fiber field triple, the generated {@code infos} array, object
  * creation with explicit {@code <init>}, and the admitted
- * allocation-charge and {@code Pap.ofFunction} calls. Reads of the
+ * allocation-charge and {@code Pap.ofFunction} calls, plus the six
+ * admitted Fiber frame calls. Reads of the
  * scaffold-owned {@code imports}/{@code statics} module tables join
  * with the exact triple the current Codegen emits. Anything outside
  * the whitelist refuses; later slices join with their own grounding.
@@ -612,9 +613,20 @@ public final class FinishedModuleReplay {
       new String[] {"imports", "[Lghcjvm/rts/Info;"},
       new String[] {"statics", "[Ljava/lang/Object;"});
 
-  /** The single admitted virtual call for slice 1: pushing resume info. */
-  private static final String[] ADMITTED_VIRTUAL = {
-      "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"};
+  /**
+   * The admitted Java frame calls: the six entry/resume operations the
+   * current Codegen emits on {@code ghcjvm.rts.Fiber}, each with the
+   * exact triple. Operands arrive via preceding stack ops; replay emits
+   * only the consuming invoke, verbatim per the PlanFrame111 precedent.
+   * No other virtual target admits.
+   */
+  private static final List<String[]> ADMITTED_VIRTUAL = List.of(
+      new String[] {"ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"},
+      new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
+      new String[] {"ghcjvm.rts.Fiber", "reserveFailed", "()I"},
+      new String[] {"ghcjvm.rts.Fiber", "pushW", "(J)V"},
+      new String[] {"ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;"},
+      new String[] {"ghcjvm.rts.Fiber", "popW", "()J"});
 
   /**
    * Verifies every method-local contract rule: gate shapes, label
@@ -970,8 +982,15 @@ public final class FinishedModuleReplay {
           }
         }
         case "invokevirtual" -> {
-          if (!isTriple(ADMITTED_VIRTUAL, call.owner(), call.name(),
-              call.descriptor())) {
+          boolean admitted = false;
+          for (String[] triple : ADMITTED_VIRTUAL) {
+            if (isTriple(triple, call.owner(), call.name(),
+                call.descriptor())) {
+              admitted = true;
+              break;
+            }
+          }
+          if (!admitted) {
             throw new FinishedRefused("unlisted virtual call at " + ctx + ": "
                 + call.owner() + "." + call.name());
           }

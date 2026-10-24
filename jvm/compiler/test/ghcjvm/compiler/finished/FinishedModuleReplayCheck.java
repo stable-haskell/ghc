@@ -24,7 +24,9 @@ import java.util.Map;
  * fixed JDK calls); every new op is pinned to its exact emitted
  * instruction by rebuilding through the real Class-File API and
  * asserting the parsed-back instructions, targets, and references,
- * and near-miss triples refuse.
+ * and near-miss triples refuse. The Java frame legs pin the six
+ * admitted {@code Fiber} calls to their exact invoke triples the same
+ * way, with near-miss owner/name/descriptor triples refusing.
  *
  * <p>Positive legs decode and verify the illustrative entry/resume
  * pair (the entry pushes the resume info and banks a word, the resume
@@ -253,6 +255,44 @@ public final class FinishedModuleReplayCheck {
         + "\"op\":\"invokestatic\",\"owner\":\"" + owner + "\"}";
   }
 
+  /** One canonical invokevirtual JSON op with sorted keys. */
+  private static String virtualCall(String owner, String name, String descriptor) {
+    return "{\"descriptor\":\"" + descriptor + "\",\"name\":\"" + name + "\","
+        + "\"op\":\"invokevirtual\",\"owner\":\"" + owner + "\"}";
+  }
+
+  /**
+   * Pins one admitted Fiber frame call: rebuilding through the real
+   * Class-File API must emit exactly one {@code INVOKEVIRTUAL} with the
+   * exact triple, and the {@code (Fiber)I} body must end on
+   * {@code IRETURN}. Setup pushes are scaffolding (their emission form
+   * is the API's choice); the invoke triple is the assertion.
+   */
+  private static void expectFrameCall(
+      String field, String fragment, String name, String descriptor) {
+    List<CodeElement> elements = replayElements(fragment);
+    InvokeInstruction match = null;
+    int virtuals = 0;
+    int hits = 0;
+    for (CodeElement e : elements) {
+      if (e instanceof InvokeInstruction in
+          && in.opcode().name().equals("INVOKEVIRTUAL")) {
+        virtuals++;
+        if (in.method().name().stringValue().equals(name)
+            && in.method().type().stringValue().equals(descriptor)) {
+          match = in;
+          hits++;
+        }
+      }
+    }
+    List<String> names = instructionNames(elements);
+    boolean exact = virtuals == 1 && hits == 1 && match != null
+        && match.method().owner().asInternalName().equals("ghcjvm/rts/Fiber")
+        && !names.isEmpty() && names.get(names.size() - 1).equals("IRETURN");
+    check("replay " + field + " calls invokevirtual " + name + " " + descriptor,
+        exact);
+  }
+
   /** Entry point; fails loud with a nonzero exit on any red check. */
   public static void main(String[] args) {
     String good = doc(SAMPLE_CODE);
@@ -394,31 +434,148 @@ public final class FinishedModuleReplayCheck {
         cb -> FinishedModuleReplay.replay(cb, tables, List.of(tables))));
     check("module tables replay", true);
 
+    // Java frame vocabulary: the five new admitted Fiber calls verify
+    // and replay through the existing invokevirtual arm with the exact
+    // triple the Codegen emits (pushInfo already replays in the
+    // entry/resume pair above). Operands arrive via preceding stack
+    // ops; only the consuming invoke is pinned. Every leg keeps default
+    // stackmap generation in-bounds with a balanced, typed stack and
+    // ends on ireturn, never a void return.
+    String int0 =
+        "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+    expectFrameCall("reserve",
+        ALOAD1 + ",{\"op\":\"ldc_int\",\"value\":4},"
+            + "{\"op\":\"ldc_int\",\"value\":8},"
+            + virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)Z") + ","
+            + "{\"op\":\"pop\"}," + int0,
+        "reserve", "(II)Z");
+    expectFrameCall("reserveFailed",
+        ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.Fiber", "reserveFailed", "()I") + ","
+            + "{\"op\":\"ireturn\"}",
+        "reserveFailed", "()I");
+    expectFrameCall("pushW",
+        ALOAD1 + ",{\"op\":\"ldc_long\",\"value\":7},"
+            + virtualCall("ghcjvm.rts.Fiber", "pushW", "(J)V") + "," + int0,
+        "pushW", "(J)V");
+    expectFrameCall("popR",
+        ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.Fiber", "popR",
+                "()Ljava/lang/Object;")
+            + ",{\"op\":\"pop\"}," + int0,
+        "popR", "()Ljava/lang/Object;");
+    expectFrameCall("popW",
+        ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.Fiber", "popW", "()J") + ","
+            + "{\"op\":\"pop2\"}," + int0,
+        "popW", "()J");
+
+    // Stack-plausible scaffolding for the RealClassFile legs below.
+    // Every leg runs with a balanced, typed stack under default
+    // stackmap generation (never disabled): LONG pushes a long, INT
+    // pushes an int via ldc_long+l2i, FLOAT/DOUBLE bitcast via the
+    // admitted JDK calls, and every leg discards its result and returns
+    // an int. Only ldc_long (always LDC2_W) and single-opcode builders
+    // appear in scaffolding, so every expected list below is exact.
+    String long12 = "{\"op\":\"ldc_long\",\"value\":12},";
+    String long10 = "{\"op\":\"ldc_long\",\"value\":10},";
+    String pushInt = "{\"op\":\"ldc_long\",\"value\":0},{\"op\":\"l2i\"},";
+    String pushFloat = "{\"op\":\"ldc_long\",\"value\":1065353216},"
+        + "{\"op\":\"l2i\"},"
+        + staticCall("java.lang.Float", "intBitsToFloat", "(I)F") + ",";
+    String pushDouble = "{\"op\":\"ldc_long\",\"value\":4611686018427387904},"
+        + staticCall("java.lang.Double", "longBitsToDouble", "(J)D") + ",";
+    String retInt = pushInt + "{\"op\":\"ireturn\"}";
+
     // Slice-3 pure-body vocabulary: every new bare op decodes,
     // verifies, and replays to exactly one fixed CodeBuilder call,
-    // mirroring the scalar PlanReplay arms one for one.
-    String[][] bareOps = {
-        {"ladd", "ladd"}, {"lsub", "lsub"}, {"lcmp", "lcmp"},
-        {"land", "land"}, {"lor", "lor"}, {"lxor", "lxor"},
-        {"lshl", "lshl"}, {"lshr", "lshr"}, {"lushr", "lushr"},
-        {"l2i", "l2i"}, {"fadd", "fadd"}, {"dadd", "dadd"},
-        {"fmul", "fmul"}, {"dmul", "dmul"}, {"fdiv", "fdiv"},
-        {"ddiv", "ddiv"}, {"f2d", "f2d"}, {"d2f", "d2f"},
-        {"fcmpg", "fcmpg"}, {"fcmpl", "fcmpl"},
-        {"dcmpg", "dcmpg"}, {"dcmpl", "dcmpl"},
-    };
-    for (String[] leg : bareOps) {
-      List<CodeElement> elements = replayElements(
-          "{\"op\":\"" + leg[0] + "\"},{\"op\":\"return\"}");
-      check("replay " + leg[0] + " calls " + leg[1],
-          instructionNames(elements).equals(
-              List.of(leg[1].toUpperCase(Locale.ROOT), "RETURN")));
+    // mirroring the scalar PlanReplay arms one for one. Each leg runs
+    // operand-carrying (never bare): typed operands in, result
+    // discarded, int out.
+    for (String op : new String[] {"ladd", "lsub", "land", "lor", "lxor"}) {
+      List<CodeElement> elements = replayElements(long12 + long10
+          + "{\"op\":\"" + op + "\"},{\"op\":\"pop2\"}," + retInt);
+      check("replay " + op + " calls " + op,
+          instructionNames(elements).equals(List.of("LDC2_W", "LDC2_W",
+              op.toUpperCase(Locale.ROOT), "POP2", "LDC2_W", "L2I",
+              "IRETURN")));
+    }
+    for (String op : new String[] {"lshl", "lshr", "lushr"}) {
+      List<CodeElement> elements = replayElements(long12 + pushInt
+          + "{\"op\":\"" + op + "\"},{\"op\":\"pop2\"}," + retInt);
+      check("replay " + op + " calls " + op,
+          instructionNames(elements).equals(List.of("LDC2_W", "LDC2_W",
+              "L2I", op.toUpperCase(Locale.ROOT), "POP2", "LDC2_W", "L2I",
+              "IRETURN")));
+    }
+    {
+      List<CodeElement> elements = replayElements(long12 + long10
+          + "{\"op\":\"lcmp\"},{\"op\":\"pop\"}," + retInt);
+      check("replay lcmp calls lcmp", instructionNames(elements).equals(
+          List.of("LDC2_W", "LDC2_W", "LCMP", "POP", "LDC2_W", "L2I",
+              "IRETURN")));
+    }
+    {
+      List<CodeElement> elements = replayElements(long12
+          + "{\"op\":\"l2i\"},{\"op\":\"pop\"}," + retInt);
+      check("replay l2i calls l2i", instructionNames(elements).equals(
+          List.of("LDC2_W", "L2I", "POP", "LDC2_W", "L2I", "IRETURN")));
+    }
+    for (String op : new String[] {"fadd", "fmul", "fdiv"}) {
+      List<CodeElement> elements = replayElements(pushFloat + pushFloat
+          + "{\"op\":\"" + op + "\"},{\"op\":\"pop\"}," + retInt);
+      check("replay " + op + " calls " + op,
+          instructionNames(elements).equals(List.of("LDC2_W", "L2I",
+              "INVOKESTATIC", "LDC2_W", "L2I", "INVOKESTATIC",
+              op.toUpperCase(Locale.ROOT), "POP", "LDC2_W", "L2I",
+              "IRETURN")));
+    }
+    for (String op : new String[] {"dadd", "dmul", "ddiv"}) {
+      List<CodeElement> elements = replayElements(pushDouble + pushDouble
+          + "{\"op\":\"" + op + "\"},{\"op\":\"pop2\"}," + retInt);
+      check("replay " + op + " calls " + op,
+          instructionNames(elements).equals(List.of("LDC2_W",
+              "INVOKESTATIC", "LDC2_W", "INVOKESTATIC",
+              op.toUpperCase(Locale.ROOT), "POP2", "LDC2_W", "L2I",
+              "IRETURN")));
+    }
+    {
+      List<CodeElement> elements = replayElements(pushFloat
+          + "{\"op\":\"f2d\"},{\"op\":\"pop2\"}," + retInt);
+      check("replay f2d calls f2d", instructionNames(elements).equals(
+          List.of("LDC2_W", "L2I", "INVOKESTATIC", "F2D", "POP2",
+              "LDC2_W", "L2I", "IRETURN")));
+    }
+    {
+      List<CodeElement> elements = replayElements(pushDouble
+          + "{\"op\":\"d2f\"},{\"op\":\"pop\"}," + retInt);
+      check("replay d2f calls d2f", instructionNames(elements).equals(
+          List.of("LDC2_W", "INVOKESTATIC", "D2F", "POP", "LDC2_W", "L2I",
+              "IRETURN")));
+    }
+    for (String op : new String[] {"fcmpg", "fcmpl"}) {
+      List<CodeElement> elements = replayElements(pushFloat + pushFloat
+          + "{\"op\":\"" + op + "\"},{\"op\":\"pop\"}," + retInt);
+      check("replay " + op + " calls " + op,
+          instructionNames(elements).equals(List.of("LDC2_W", "L2I",
+              "INVOKESTATIC", "LDC2_W", "L2I", "INVOKESTATIC",
+              op.toUpperCase(Locale.ROOT), "POP", "LDC2_W", "L2I",
+              "IRETURN")));
+    }
+    for (String op : new String[] {"dcmpg", "dcmpl"}) {
+      List<CodeElement> elements = replayElements(pushDouble + pushDouble
+          + "{\"op\":\"" + op + "\"},{\"op\":\"pop2\"}," + retInt);
+      check("replay " + op + " calls " + op,
+          instructionNames(elements).equals(List.of("LDC2_W",
+              "INVOKESTATIC", "LDC2_W", "INVOKESTATIC",
+              op.toUpperCase(Locale.ROOT), "POP2", "LDC2_W", "L2I",
+              "IRETURN")));
     }
     String[][] branchOps = {{"ifeq", "ifeq"}, {"iflt", "iflt"}};
     for (String[] leg : branchOps) {
-      List<CodeElement> elements = replayElements(
-          "{\"op\":\"" + leg[0] + "\",\"target\":\"t\"},"
-              + "{\"name\":\"t\",\"op\":\"label\"},{\"op\":\"return\"}");
+      List<CodeElement> elements = replayElements(pushInt
+          + "{\"op\":\"" + leg[0] + "\",\"target\":\"t\"},"
+          + "{\"name\":\"t\",\"op\":\"label\"}," + retInt);
       BranchInstruction branch = null;
       Label bound = null;
       int branches = 0;
@@ -436,45 +593,73 @@ public final class FinishedModuleReplayCheck {
           && branch != null && bound != null
           && branch.opcode().name().equals(leg[1].toUpperCase(Locale.ROOT))
           && branch.target() == bound
-          && elements.size() == 3
-          && elements.get(0) == branch
-          && elements.get(1) == bound
-          && instructionNames(elements).equals(
-              List.of(leg[1].toUpperCase(Locale.ROOT), "RETURN"));
+          && elements.size() == 7
+          && elements.get(2) == branch
+          && elements.get(3) == bound
+          && instructionNames(elements).equals(List.of("LDC2_W", "L2I",
+              leg[1].toUpperCase(Locale.ROOT), "LDC2_W", "L2I", "IRETURN"));
       check("replay " + leg[0] + " calls " + leg[1], exact);
     }
 
     // The eight fixed JDK calls verify and replay through the existing
-    // invokestatic arm with the exact triple the adapter emits.
-    String[][] jdkStatics = {
-        {"java.lang.Long", "reverse", "(J)J"},
-        {"java.lang.Long", "divideUnsigned", "(JJ)J"},
-        {"java.lang.Long", "remainderUnsigned", "(JJ)J"},
-        {"java.lang.Float", "intBitsToFloat", "(I)F"},
-        {"java.lang.Float", "floatToRawIntBits", "(F)I"},
-        {"java.lang.Double", "longBitsToDouble", "(J)D"},
-        {"java.lang.Double", "doubleToRawLongBits", "(D)J"},
-        {"java.lang.Math", "sqrt", "(D)D"},
-    };
-    for (String[] leg : jdkStatics) {
+    // invokestatic arm with the exact triple the adapter emits. Each leg
+    // carries typed operands, discards the result (or returns the int
+    // directly), and ends on ireturn so the (Fiber)I body stays
+    // balanced under default stackmap generation.
+    record JdkLeg(String owner, String name, String descriptor,
+        String setup, List<String> setupNames,
+        String drain, List<String> drainNames) {}
+    String popDiscard = "{\"op\":\"pop\"},";
+    String pop2Discard = "{\"op\":\"pop2\"},";
+    List<JdkLeg> jdkStatics = List.of(
+        new JdkLeg("java.lang.Long", "reverse", "(J)J",
+            long12, List.of("LDC2_W"),
+            pop2Discard + pushInt, List.of("POP2", "LDC2_W", "L2I")),
+        new JdkLeg("java.lang.Long", "divideUnsigned", "(JJ)J",
+            long12 + long10, List.of("LDC2_W", "LDC2_W"),
+            pop2Discard + pushInt, List.of("POP2", "LDC2_W", "L2I")),
+        new JdkLeg("java.lang.Long", "remainderUnsigned", "(JJ)J",
+            long12 + long10, List.of("LDC2_W", "LDC2_W"),
+            pop2Discard + pushInt, List.of("POP2", "LDC2_W", "L2I")),
+        new JdkLeg("java.lang.Float", "intBitsToFloat", "(I)F",
+            pushInt, List.of("LDC2_W", "L2I"),
+            popDiscard + pushInt, List.of("POP", "LDC2_W", "L2I")),
+        new JdkLeg("java.lang.Float", "floatToRawIntBits", "(F)I",
+            pushFloat, List.of("LDC2_W", "L2I", "INVOKESTATIC"),
+            "", List.of()),
+        new JdkLeg("java.lang.Double", "longBitsToDouble", "(J)D",
+            long12, List.of("LDC2_W"),
+            pop2Discard + pushInt, List.of("POP2", "LDC2_W", "L2I")),
+        new JdkLeg("java.lang.Double", "doubleToRawLongBits", "(D)J",
+            pushDouble, List.of("LDC2_W", "INVOKESTATIC"),
+            pop2Discard + pushInt, List.of("POP2", "LDC2_W", "L2I")),
+        new JdkLeg("java.lang.Math", "sqrt", "(D)D",
+            pushDouble, List.of("LDC2_W", "INVOKESTATIC"),
+            pop2Discard + pushInt, List.of("POP2", "LDC2_W", "L2I")));
+    for (JdkLeg leg : jdkStatics) {
       List<CodeElement> elements = replayElements(
-          staticCall(leg[0], leg[1], leg[2]) + ",{\"op\":\"return\"}");
+          leg.setup + staticCall(leg.owner, leg.name, leg.descriptor) + ","
+              + leg.drain + "{\"op\":\"ireturn\"}");
       InvokeInstruction invoke = null;
       int invokes = 0;
       for (CodeElement e : elements) {
-        if (e instanceof InvokeInstruction in) {
+        if (e instanceof InvokeInstruction in
+            && in.method().name().stringValue().equals(leg.name)
+            && in.method().type().stringValue().equals(leg.descriptor)) {
           invoke = in;
           invokes++;
         }
       }
+      List<String> expected = new ArrayList<>(leg.setupNames);
+      expected.add("INVOKESTATIC");
+      expected.addAll(leg.drainNames);
+      expected.add("IRETURN");
       boolean exact = invokes == 1 && invoke != null
           && invoke.opcode().name().equals("INVOKESTATIC")
           && invoke.method().owner().asInternalName()
-              .equals(leg[0].replace('.', '/'))
-          && invoke.method().name().stringValue().equals(leg[1])
-          && invoke.method().type().stringValue().equals(leg[2])
-          && instructionNames(elements).equals(List.of("INVOKESTATIC", "RETURN"));
-      check("replay " + leg[1] + " " + leg[2], exact);
+              .equals(leg.owner.replace('.', '/'))
+          && instructionNames(elements).equals(expected);
+      check("replay " + leg.name + " " + leg.descriptor, exact);
     }
 
     // The new vocabulary assembles through the real Class-File API
@@ -580,6 +765,21 @@ public final class FinishedModuleReplayCheck {
         good.replace("chargeAfterSuccess", "otherCall"));
     expectVerifyRefused("unlisted virtual refuses",
         good.replace("\"name\":\"pushInfo\"", "\"name\":\"other\""));
+    expectVerifyRefused("slash-owner Fiber triple refuses",
+        doc(virtualCall("ghcjvm/rts/Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
+            + ",{\"op\":\"return\"}"));
+    expectVerifyRefused("cross-wired Fiber name refuses",
+        doc(virtualCall("ghcjvm.rts.Fiber", "pushW", "(Lghcjvm/rts/Info;)V")
+            + ",{\"op\":\"return\"}"));
+    expectVerifyRefused("near-miss reserve descriptor refuses",
+        doc(virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)I")
+            + ",{\"op\":\"return\"}"));
+    expectVerifyRefused("near-miss popW descriptor refuses",
+        doc(virtualCall("ghcjvm.rts.Fiber", "popW", "()I")
+            + ",{\"op\":\"return\"}"));
+    expectVerifyRefused("unlisted Fiber method refuses",
+        doc(virtualCall("ghcjvm.rts.Fiber", "run", "()V")
+            + ",{\"op\":\"return\"}"));
     expectVerifyRefused("duplicate info index refuses",
         good.replace("\"index\":1", "\"index\":0"));
 
