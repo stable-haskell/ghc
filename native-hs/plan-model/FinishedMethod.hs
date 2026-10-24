@@ -23,9 +23,14 @@
 -- provenance. The Hello tail-call vocabulary additionally admits reads
 -- of the scaffold-owned @imports@/@statics@ module tables and
 -- @Pap.ofFunction@ construction, each with the exact triple the
--- current Codegen emits; everything else (switches, virtual calls
--- beyond @Fiber.pushInfo@, general external call lowering) still
--- refuses and joins only with its own grounding.
+-- current Codegen emits. Field writes are opcode-sensitive: only fiber
+-- banks admit @putfield@, and a module-table array load must be
+-- immediately consumed by @ldc@+@aaload@ so no generated-table reference
+-- can reach a store. An @ofFunction@ call additionally requires a
+-- declared @function@ info with formal arity at least one in the same
+-- method. Everything else (switches, virtual calls beyond
+-- @Fiber.pushInfo@, general external call lowering) still refuses and
+-- joins only with its own grounding.
 --
 -- Method identity reuses the existing gate conventions
 -- (@PlanModel.checkTop@): owner @hs/\<unit\>/\<module slash\>@, name
@@ -47,7 +52,7 @@ module FinishedMethod
   , validateFinishedMethod
   ) where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.List (isPrefixOf, nub)
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
@@ -532,10 +537,45 @@ validateFinishedMethod provided labelMap m = do
     (Left ("duplicate info index at " ++ ctx))
   mapM_ (checkInfo ctx) (fmInfos m)
   mapM_ (checkOp ctx (fmOwner m) (fmMaxLocals m)) (fmCode m)
+  checkTableWindows ctx (fmOwner m) (fmCode m)
+  when (usesPapOfFunction (fmCode m))
+    (unless (any isFunctionFormal (fmInfos m))
+      (Left ("ofFunction without a declared formal function info at " ++ ctx)))
   where
     checkTarget labels c target =
       unless (target `elem` labels)
         (Left ("branch to undefined label at " ++ c ++ ": " ++ target))
+    usesPapOfFunction = any isPapCall
+      where
+        isPapCall (FInvokeStatic o n d) =
+          (o, n, d) == ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+        isPapCall _ = False
+    isFunctionFormal info = miKind info == Function && miFormalArity info >= 1
+
+-- | Table-read windows: a module-table array load (the owned @infos@
+-- array, @imports@ or @statics@) must be immediately consumed by
+-- @ldc@+@aaload@, exactly as the current Codegen emits. A generated
+-- table array reference can therefore never survive to a later store:
+-- 'aastore' targets are fiber banks (mutable scratch by design), fresh
+-- objects, or values already consumed through the window — never a live
+-- generated table. This is the bounded nonescape obligation: no dataflow
+-- framework, just the enforced read shape plus the opcode-sensitive
+-- @putfield@ ban above.
+checkTableWindows :: String -> String -> [FinishedOp] -> Either String ()
+checkTableWindows ctx owner = go
+  where
+    go [] = Right ()
+    go (FGetField o n d : FLdcInt _ : FArrayLoad : rest)
+      | isTable o n d = go rest
+    go (FGetField o n d : _)
+      | isTable o n d =
+          Left ("table array escapes its read window at " ++ ctx ++ ": " ++ o ++ "." ++ n)
+    go (_ : rest) = go rest
+    isTable o n d =
+      o == owner
+        && ( (n, d) == ("infos", "[Lghcjvm/rts/Info;")
+              || (n, d) `elem` admittedModuleFields
+           )
 
 -- | Owner shape mirroring the scalar plan gate: @hs/@ prefix, no
 -- dots, longer than the prefix.
@@ -585,8 +625,8 @@ checkOp ctx owner maxLocals op = case op of
   FStoreInt slot -> slotOk slot
   FLdcInt _ -> Right ()
   FLdcLong _ -> Right ()
-  FGetField o n d -> checkField o n d
-  FPutField o n d -> checkField o n d
+  FGetField o n d -> checkField False o n d
+  FPutField o n d -> checkField True o n d
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
   FArrayStore -> Right ()
@@ -617,8 +657,9 @@ checkOp ctx owner maxLocals op = case op of
       unless (0 <= slot && slot < maxLocals)
         (Left ("slot outside max_locals at " ++ ctx ++ ": " ++ show slot))
     validLabel name = not (null name) && all isLabelChar name
-    checkField o n d
+    checkField isPut o n d
       | (o, n, d) `elem` fiberFields = Right ()
+      | isPut = Left ("putfield to a generated table is refused at " ++ ctx ++ ": " ++ o ++ "." ++ n)
       | o == owner && n == "infos" && d == "[Lghcjvm/rts/Info;" = Right ()
       | o == owner && (n, d) `elem` admittedModuleFields = Right ()
       | otherwise = Left ("unlisted field at " ++ ctx ++ ": " ++ o ++ "." ++ n)

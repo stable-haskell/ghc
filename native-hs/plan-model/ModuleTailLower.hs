@@ -42,19 +42,16 @@ module ModuleTailLower
   , infoMainMain
   , infoMain4
   , infoColonMain
-  , staticMain3Addr
-  , staticStdout
-  , staticMain2
-  , staticTrue
-  , importUnpack
-  , importHPutStr2
-  , importRunMainIO1
+  , TailTables (..)
+  , helloImportIdentities
+  , resolveTailTables
   , tailTargets
   , lowerHelloTailCalls
   , lowerTailItem
   ) where
 
 import Control.Monad (unless)
+import Data.List (nub)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (FinishedMethod)
@@ -65,14 +62,16 @@ import FinishedMethod
 import Jstg.Ast
   ( AstArg (AstVar)
   , AstBind (AstBind)
-  , AstBinder
+  , AstBinder (AstBinder)
   , AstDoc
   , AstExpr (AstApp)
+  , AstExternal (AstExternal)
   , AstIdent (AstIdent)
   , AstItem (AstBindGroup, AstString)
   , AstRep (AstRep)
   , AstRhs (AstClosure)
-  , Entity (BindingEntity)
+  , Entity (BindingEntity, ConstructorEntity)
+  , astExternals
   , astItems
   , astModule
   , astUnit
@@ -130,28 +129,101 @@ infoMain4 = 3
 infoColonMain :: Int
 infoColonMain = 4
 
--- | @statics@ positions, documenting the scaffold-owned static table order.
-staticMain3Addr :: Int
-staticMain3Addr = 0
+-- | Resolved scaffold table positions, projected by full identity from
+-- caller-supplied tables. Positions are never assumed: each needed entry
+-- is located by exact 'LM.Identity' equality and absence, duplication or
+-- a foreign table layout refuses. The @infos@ positions above stay fixed
+-- because the lowered collection itself defines that table (method @bN@
+-- owns @infos[N]@); only imports and statics resolve here.
+data TailTables = TailTables
+  { ttUnpack :: Int
+  , ttHPutStr2 :: Int
+  , ttRunMainIO1 :: Int
+  , ttMain3Addr :: Int
+  , ttStdout :: Int
+  , ttMain2Val :: Int
+  , ttTrueVal :: Int
+  } deriving (Eq, Show)
 
-staticStdout :: Int
-staticStdout = 1
+-- | Convert a document identity to its link-metadata key. Only top-level
+-- value and constructor identities convert; anything else refuses so a
+-- mis-keyed table can never silently resolve.
+astIdentToIdentity :: AstIdent -> Either String LM.Identity
+astIdentToIdentity ident = case ident of
+  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing Nothing ->
+    Right (LM.Identity "binding" unit modul name "v" Nothing Nothing)
+  AstIdent ConstructorEntity (Just unit) (Just modul) ns name Nothing Nothing ->
+    Right (LM.Identity "constructor" unit modul name ns Nothing Nothing)
+  _ -> Left "tail identity is not a top-level value or constructor"
 
-staticMain2 :: Int
-staticMain2 = 2
+-- | Project the document-order external identities: the import table
+-- source of truth, mirroring the producer's document-order external
+-- rule. The caller-supplied imports table must equal this list exactly.
+helloImportIdentities :: AstDoc -> Either String [LM.Identity]
+helloImportIdentities doc = mapM externalIdentity (astExternals doc)
+  where
+    externalIdentity (AstExternal ident _ _ _ _ _) = astIdentToIdentity ident
 
-staticTrue :: Int
-staticTrue = 3
+-- | The value identities the five tail bodies reference, hence required
+-- in the statics table: the @main3@ string bytes, the imported @stdout@
+-- and @True@ values, and the own @main2@ CAF cell. These are exactly the
+-- identities the bodies name, so reference and table sides cannot drift.
+wantMain3Addr :: LM.Identity
+wantMain3Addr = LM.Identity "binding" "main" "Main" "main3" "v" Nothing Nothing
 
--- | @imports@ positions, documenting the scaffold-owned import table order.
-importUnpack :: Int
-importUnpack = 0
+wantStdout :: LM.Identity
+wantStdout = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.FD" "stdout" "v" Nothing Nothing
 
-importHPutStr2 :: Int
-importHPutStr2 = 1
+wantMain2Val :: LM.Identity
+wantMain2Val = LM.Identity "binding" "main" "Main" "main2" "v" Nothing Nothing
 
-importRunMainIO1 :: Int
-importRunMainIO1 = 2
+wantTrueVal :: LM.Identity
+wantTrueVal = LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "True" "v" Nothing Nothing
+
+wantUnpack :: LM.Identity
+wantUnpack = LM.Identity "binding" "ghc-internal" "GHC.Internal.CString" "unpackCString#" "v" Nothing Nothing
+
+wantHPutStr2 :: LM.Identity
+wantHPutStr2 = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.Text" "hPutStr2" "v" Nothing Nothing
+
+wantRunMainIO1 :: LM.Identity
+wantRunMainIO1 = LM.Identity "binding" "ghc-internal" "GHC.Internal.TopHandler" "runMainIO1" "v" Nothing Nothing
+
+-- | Locate one wanted identity in a scaffold table by full equality.
+-- Absence refuses; duplication refuses (the reference would be
+-- ambiguous). Position implies bounds.
+resolveTailIndex :: String -> [LM.Identity] -> LM.Identity -> Either String Int
+resolveTailIndex what table want =
+  case [i | (i, got) <- zip [0 :: Int ..] table, got == want] of
+    [i] -> Right i
+    [] -> Left ("tail table is missing " ++ what ++ ": " ++ LM.prettyIdentity want)
+    _ -> Left ("tail table duplicates " ++ what ++ ": " ++ LM.prettyIdentity want)
+
+-- | A scaffold table must not contain the same identity twice: duplicate
+-- rows would make every resolution through it ambiguous.
+checkTableUnique :: String -> [LM.Identity] -> Either String ()
+checkTableUnique what table =
+  unless (nub (map LM.identityKey table) == map LM.identityKey table)
+    (Left ("tail table duplicates an identity: " ++ what))
+
+-- | Resolve the whole Hello table contract: the imports table must be
+-- exactly the document-order external identities (the producer's rule,
+-- hence the actual collection ownership), and every needed value must
+-- resolve uniquely in the caller-supplied statics table.
+resolveTailTables :: AstDoc -> [LM.Identity] -> [LM.Identity] -> Either String TailTables
+resolveTailTables doc importsTable staticsTable = do
+  docImports <- helloImportIdentities doc
+  unless (importsTable == docImports)
+    (Left "tail imports table is not the document-order external identities")
+  checkTableUnique "statics" staticsTable
+  unpack <- resolveTailIndex "import unpackCString#" importsTable wantUnpack
+  hPutStr2 <- resolveTailIndex "import hPutStr2" importsTable wantHPutStr2
+  runMainIO1 <- resolveTailIndex "import runMainIO1" importsTable wantRunMainIO1
+  main3Addr <- resolveTailIndex "static main3" staticsTable wantMain3Addr
+  stdout <- resolveTailIndex "static stdout" staticsTable wantStdout
+  main2Val <- resolveTailIndex "static main2" staticsTable wantMain2Val
+  trueVal <- resolveTailIndex "static True" staticsTable wantTrueVal
+  pure (TailTables unpack hPutStr2 runMainIO1 main3Addr stdout main2Val trueVal)
 
 -- | The five admitted closures in document order: owning module, binder
 -- name and assigned method name.
@@ -292,25 +364,84 @@ mkTailMethod docHash srcHash identity methodName kind arity infoIndex code =
         (FLabel tailEntryLabel : code))
     _ -> Left "cannot mint a tail method for a non-top value"
 
--- | Locate one admitted closure by owning module and binder name. Recursive
--- groups never match: a target found only there, twice, or not at all
--- refuses.
-findBind :: AstDoc -> String -> String -> Either String (AstBinder, AstRhs)
-findBind doc modul name =
-  case [(binder, rhs) | AstBindGroup False [AstBind binder rhs] <- astItems doc, isNamed binder] of
-    [found] -> Right found
-    [] -> Left ("Hello tail binding is absent: " ++ modul ++ "." ++ name)
-    _ -> Left ("Hello tail binding is not unique: " ++ modul ++ "." ++ name)
-  where
-    isNamed binder = case binderIdent binder of
-      AstIdent BindingEntity _ (Just modul_) _ name_ _ _ -> modul_ == modul && name_ == name
-      _ -> False
+-- | The exact whole-document inventory this narrow specialization
+-- lowers, in document order: three named strings, five singleton
+-- non-recursive closures with exact binder names, three named
+-- constructor statics with exact constructor identities. Strings and
+-- constructor statics are validated and delegated (they ride the
+-- 'LinkMetadata' statics table, never executable methods). Anything
+-- else — extras, reorderings, duplicates, recursion, multi-binds —
+-- refuses the whole document, so hidden closures can never hide
+-- behind the five admitted ones.
+data HelloInventory = HelloInventory
+  { invClosures :: [(AstBinder, AstRhs)]
+  }
+
+-- | Gate one string item: exact binder name in this module, no body to
+-- lower (delegated to the statics table).
+checkStringItem :: AstDoc -> String -> AstItem -> Either String ()
+checkStringItem doc name item = case item of
+  AstString binder _ -> case binderIdent binder of
+    AstIdent BindingEntity (Just unit) (Just modul) "v" found _ _
+      | unit == astUnit doc && modul == "Main" && found == name -> Right ()
+    _ -> Left ("Hello string item is not " ++ name)
+  _ -> Left ("Hello inventory expects string " ++ name)
+
+-- | Gate one closure item: a singleton non-recursive group whose binder
+-- carries the exact admitted name in the admitted module. The closure
+-- body shape itself is gated later by 'lowerShapedBind'.
+checkClosureItem :: AstDoc -> String -> String -> AstItem -> Either String (AstBinder, AstRhs)
+checkClosureItem doc modul name item = case item of
+  AstBindGroup False [AstBind binder rhs] -> case binderIdent binder of
+    AstIdent BindingEntity (Just unit) (Just modul_) "v" found _ _
+      | unit == astUnit doc && modul_ == modul && found == name -> Right (binder, rhs)
+    _ -> Left ("Hello closure item is not " ++ modul ++ "." ++ name)
+  AstBindGroup True _ -> Left "Hello inventory holds a recursive group"
+  _ -> Left ("Hello inventory expects singleton closure " ++ modul ++ "." ++ name)
+
+-- | Gate one constructor-static item: a singleton non-recursive group
+-- binding the exact name to the exact constructor application shape
+-- (constructor identity and arity; arguments stay the statics table's
+-- business). Delegated, never lowered.
+checkConItem :: AstDoc -> String -> String -> Int -> AstItem -> Either String ()
+checkConItem doc name conModul conName conArity item = case item of
+  AstBindGroup False [AstBind binder (AstConRhs _ con args _)] ->
+    case (binderIdent binder, con) of
+      (AstIdent BindingEntity (Just unit) (Just "Main") "v" found _ _, AstIdent ConstructorEntity (Just cUnit) (Just cModul) _ cName _ _)
+        | unit == astUnit doc && found == name
+        , cUnit == "ghc-internal" && cModul == conModul && cName == conName
+        , length args == conArity -> Right ()
+      _ -> Left ("Hello constructor static is not " ++ name)
+  AstBindGroup True _ -> Left "Hello inventory holds a recursive group"
+  _ -> Left ("Hello inventory expects constructor static " ++ name)
+
+-- | Validate the exact ordered eleven-item inventory and project the
+-- five closures in document order. Method labels @b0@..@b4@ are these
+-- positions, which is also how the scalar producer assigns labels to
+-- planned bindings in document order — the two agree by construction.
+validateHelloInventory :: AstDoc -> Either String HelloInventory
+validateHelloInventory doc = case astItems doc of
+  [s0, s1, s2, g2, g1, gm, g4, gc, c3, c1, c0] -> do
+    checkStringItem doc "$trModule2" s0
+    checkStringItem doc "$trModule4" s1
+    checkStringItem doc "main3" s2
+    b2 <- checkClosureItem doc "Main" "main2" g2
+    b1 <- checkClosureItem doc "Main" "main1" g1
+    bm <- checkClosureItem doc "Main" "main" gm
+    b4 <- checkClosureItem doc "Main" "main4" g4
+    bc <- checkClosureItem doc ":Main" "main" gc
+    checkConItem doc "$trModule3" "GHC.Internal.Types" "TrNameS" 1 c3
+    checkConItem doc "$trModule1" "GHC.Internal.Types" "TrNameS" 1 c1
+    checkConItem doc "$trModule" "GHC.Internal.Types" "Module" 2 c0
+    pure (HelloInventory [b2, b1, bm, b4, bc])
+  _ -> Left "Hello inventory is not exactly the eleven admitted items in order"
 
 -- | Lower one selected binder after the top-level gate, dispatching on the
 -- owning module and binder name. Only the five Hello tail closures admit;
--- every other binding refuses with 'Left' and yields no method.
-lowerShapedBind :: String -> String -> String -> AstDoc -> AstBinder -> AstRhs -> Either String FinishedMethod
-lowerShapedBind docHash srcHash methodName doc binder rhs = do
+-- every other binding refuses with 'Left' and yields no method. Table
+-- positions come from the resolved scaffold tables, never assumptions.
+lowerShapedBind :: TailTables -> String -> String -> String -> AstDoc -> AstBinder -> AstRhs -> Either String FinishedMethod
+lowerShapedBind tables docHash srcHash methodName doc binder rhs = do
   identity <- checkTopBinder doc binder
   case (identModule identity, identName identity) of
     (Just "Main", "main2") -> do
@@ -321,8 +452,8 @@ lowerShapedBind docHash srcHash methodName doc binder rhs = do
         [ownIdent doc "Main" "main3"]
         body
       mkTailMethod docHash srcHash identity methodName Thunk 0 infoMain2
-        (bankWriteR 0 (loadStatic staticMain3Addr)
-          ++ setNext (importLoad importUnpack)
+        (bankWriteR 0 (loadStatic (ttMain3Addr tables))
+          ++ setNext (importLoad (ttUnpack tables))
           ++ epilogue)
     (Just "Main", "main1") -> do
       (formals, body) <- checkClosure "reentrant" "dont-care" rhs
@@ -336,10 +467,10 @@ lowerShapedBind docHash srcHash methodName doc binder rhs = do
         ]
         body
       mkTailMethod docHash srcHash identity methodName Function 1 infoMain1
-        (bankWriteR 0 (loadStatic staticStdout)
-          ++ bankWriteR 1 (loadStatic staticMain2)
-          ++ bankWriteR 2 (loadStatic staticTrue)
-          ++ setNext (importLoad importHPutStr2)
+        (bankWriteR 0 (loadStatic (ttStdout tables))
+          ++ bankWriteR 1 (loadStatic (ttMain2Val tables))
+          ++ bankWriteR 2 (loadStatic (ttTrueVal tables))
+          ++ setNext (importLoad (ttHPutStr2 tables))
           ++ epilogue)
     (Just "Main", "main") -> do
       (formals, body) <- checkClosure "reentrant" "dont-care" rhs
@@ -362,7 +493,7 @@ lowerShapedBind docHash srcHash methodName doc binder rhs = do
         body
       mkTailMethod docHash srcHash identity methodName Function 1 infoMain4
         (bankWriteR 0 (infoLoad infoMain1 ++ [FInvokeStatic papClass papMethod papDescriptor])
-          ++ setNext (importLoad importRunMainIO1)
+          ++ setNext (importLoad (ttRunMainIO1 tables))
           ++ epilogue)
     (Just ":Main", "main") -> do
       (formals, body) <- checkClosure "reentrant" "dont-care" rhs
@@ -376,28 +507,39 @@ lowerShapedBind docHash srcHash methodName doc binder rhs = do
           ++ epilogue)
     _ -> Left "binding is not one of the five Hello tail-call closures"
 
--- | Lower the whole Hello document: exactly the five tail-call closures to
--- @b0@..@b4@ in document order. Strings and constructor statics are skipped
--- (they ride the 'LinkMetadata' statics table); a missing, duplicated or
--- misshapen target refuses the whole document.
-lowerHelloTailCalls :: String -> String -> AstDoc -> Either String [FinishedMethod]
-lowerHelloTailCalls docHash srcHash doc = do
+-- | Lower the whole Hello document: validate the exact ordered inventory,
+-- resolve the scaffold tables by identity, then lower the five closures
+-- to @b0@..@b4@ in document order. Strings and constructor statics are
+-- validated and delegated (they ride the 'LinkMetadata' statics table);
+-- a missing, duplicated, reordered, recursive or misshapen target
+-- refuses the whole document.
+lowerHelloTailCalls :: String -> String -> AstDoc -> [LM.Identity] -> [LM.Identity] -> Either String [FinishedMethod]
+lowerHelloTailCalls docHash srcHash doc importsTable staticsTable = do
   checkHelloHeader doc
-  mapM lowerTarget tailTargets
+  inventory <- validateHelloInventory doc
+  tables <- resolveTailTables doc importsTable staticsTable
+  zipWithM lowerOne ["b0", "b1", "b2", "b3", "b4"] (invClosures inventory)
   where
-    lowerTarget (modul, name, methodName) = do
-      (binder, rhs) <- findBind doc modul name
-      lowerShapedBind docHash srcHash methodName doc binder rhs
+    lowerOne methodName (binder, rhs) =
+      lowerShapedBind tables docHash srcHash methodName doc binder rhs
+    zipWithM _ _ [] = Right []
+    zipWithM f (m : ms) (x : xs) = do
+      y <- f m x
+      ys <- zipWithM f ms xs
+      pure (y : ys)
+    zipWithM _ _ _ = Left "Hello inventory and method labels disagree"
 
 -- | Lower one document item to its tail-call method under the caller-chosen
--- method name. Strings, multi-binding groups and recursive groups refuse:
--- they have no tail-call method.
-lowerTailItem :: String -> String -> String -> AstDoc -> AstItem -> Either String FinishedMethod
-lowerTailItem docHash srcHash methodName doc item = do
+-- method name and caller-supplied scaffold tables. Strings,
+-- multi-binding groups and recursive groups refuse: they have no
+-- tail-call method.
+lowerTailItem :: String -> String -> String -> AstDoc -> AstItem -> [LM.Identity] -> [LM.Identity] -> Either String FinishedMethod
+lowerTailItem docHash srcHash methodName doc item importsTable staticsTable = do
   checkHelloHeader doc
+  tables <- resolveTailTables doc importsTable staticsTable
   case item of
     AstBindGroup False [AstBind binder rhs] ->
-      lowerShapedBind docHash srcHash methodName doc binder rhs
+      lowerShapedBind tables docHash srcHash methodName doc binder rhs
     AstBindGroup False _ -> Left "Hello tail group is not a single binding"
     AstBindGroup True _ -> Left "Hello tail group is recursive"
     AstString binder _ ->

@@ -49,6 +49,12 @@ thunkInfo = MethodInfo 0 Thunk "e" 1 0 0 0 0 False
 resumeInfo :: MethodInfo
 resumeInfo = MethodInfo 1 ReturnPoint "s" 0 1 0 0 0 False
 
+funInfo :: MethodInfo
+funInfo = MethodInfo 1 Function "f" 1 0 0 0 0 False
+
+zeroFunInfo :: MethodInfo
+zeroFunInfo = MethodInfo 1 Function "f" 0 0 0 0 0 False
+
 -- | Illustrative entry/resume pair: the entry pushes the resume info
 -- and banks a word, the resume allocates a constructor payload,
 -- charges it, and returns the reference. The entry tail also
@@ -109,7 +115,7 @@ srcHash = replicate 64 'b'
 tableMethod :: FinishedMethod
 tableMethod = FinishedMethod
   vIdent owner "b0" "(Lghcjvm/rts/Fiber;)I" docHash srcHash 2
-  [thunkInfo]
+  [thunkInfo, funInfo]
   [ FLabel "e"
   , FLoadRef 0
   , FGetField owner "imports" "[Lghcjvm/rts/Info;"
@@ -203,6 +209,18 @@ validationRows = do
   bad "undefined ifne refuses" (code [FLabel "e", FIfNe "nowhere", FReturn])
   bad "unknown module field refuses"
     (code [FLabel "e", FLoadRef 0, FGetField owner "cons" "[Lghcjvm/rts/Info;", FReturn])
+  bad "putfield to imports refuses"
+    (code [FLabel "e", FLoadRef 0, FLoadRef 1, FPutField owner "imports" "[Lghcjvm/rts/Info;", FReturn])
+  assert "putfield to fiber bank admits"
+    (validateFinishedMethod provided labelMap
+      (code [FLabel "e", FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0, FLdcLong 1, FArrayStoreLong, FReturn] sampleMethod)
+      == Right ())
+  bad "escaped table array refuses"
+    (code [FLabel "e", FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0, FLoadRef 1, FArrayStore, FReturn])
+  bad "ofFunction without function info refuses"
+    (\_ -> tableMethod { fmInfos = [thunkInfo] })
+  bad "ofFunction with formal-0 function refuses"
+    (\_ -> tableMethod { fmInfos = [thunkInfo, zeroFunInfo] })
   bad "duplicate label refuses" (code [FLabel "e", FLabel "e", FReturn])
   bad "slot outside max_locals refuses" (code [FLoadRef 2, FReturn])
   bad "unlisted field refuses"

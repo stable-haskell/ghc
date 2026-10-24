@@ -519,6 +519,72 @@ public final class FinishedModuleReplay {
     for (Op op : method.code()) {
       checkOp(ctx, method.owner(), method.maxLocals(), op);
     }
+    checkTableWindows(ctx, method.owner(), method.code());
+    boolean papCall = false;
+    for (Op op : method.code()) {
+      if (op instanceof InvokeOp call
+          && call.owner().equals("ghcjvm.rts.Pap")
+          && call.name().equals("ofFunction")
+          && call.descriptor().equals("(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")) {
+        papCall = true;
+      }
+    }
+    if (papCall) {
+      boolean formalFunction = false;
+      for (MethodInfo info : method.infos()) {
+        if (info.kind() == InfoKind.FUNCTION && info.formalArity() >= 1) {
+          formalFunction = true;
+        }
+      }
+      if (!formalFunction) {
+        throw new FinishedRefused(
+            "ofFunction without a declared formal function info at " + ctx);
+      }
+    }
+  }
+
+  /**
+   * Table-read windows: a module-table array load (the owned
+   * {@code infos} array, {@code imports} or {@code statics}) must be
+   * immediately consumed by {@code ldc}+{@code aaload}, exactly as the
+   * current Codegen emits. A generated-table array reference can
+   * therefore never survive to a later store.
+   */
+  private static void checkTableWindows(String ctx, String owner, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof FieldOp field)) {
+        continue;
+      }
+      if (!isTableField(owner, field)) {
+        continue;
+      }
+      boolean window = i + 2 < code.size()
+          && code.get(i + 1) instanceof LdcIntOp
+          && code.get(i + 2) instanceof ArrayOp array
+          && array.op().equals("aaload");
+      if (!window) {
+        throw new FinishedRefused(
+            "table array escapes its read window at " + ctx + ": "
+                + field.owner() + "." + field.name());
+      }
+    }
+  }
+
+  /** Module tables readable only through the window above. */
+  private static boolean isTableField(String owner, FieldOp field) {
+    if (!field.owner().equals(owner)) {
+      return false;
+    }
+    if (field.name().equals("infos")
+        && field.descriptor().equals("[Lghcjvm/rts/Info;")) {
+      return true;
+    }
+    for (String[] pair : ADMITTED_MODULE_FIELDS) {
+      if (pair[0].equals(field.name()) && pair[1].equals(field.descriptor())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Owner shape mirroring the scalar plan gate: {@code hs/} prefix, no dots. */
@@ -620,7 +686,9 @@ public final class FinishedModuleReplay {
       }
     } else if (op instanceof FieldOp f) {
       switch (f.op()) {
-        case "getfield", "putfield" -> checkField(ctx, owner, f.owner(), f.name(), f.descriptor());
+        case "getfield", "putfield" -> checkField(
+            ctx, owner, f.op().equals("putfield"),
+            f.owner(), f.name(), f.descriptor());
         default -> throw new FinishedRefused("unknown field at " + ctx + ": " + f.op());
       }
     } else if (op instanceof NewOp n) {
@@ -674,11 +742,15 @@ public final class FinishedModuleReplay {
   }
 
   private static void checkField(
-      String ctx, String owner, String o, String n, String d) {
+      String ctx, String owner, boolean isPut, String o, String n, String d) {
     for (String[] triple : FIBER_FIELDS) {
       if (isTriple(triple, o, n, d)) {
         return;
       }
+    }
+    if (isPut) {
+      throw new FinishedRefused(
+          "putfield to a generated table is refused at " + ctx + ": " + o + "." + n);
     }
     if (o.equals(owner) && n.equals("infos")
         && d.equals("[Lghcjvm/rts/Info;")) {

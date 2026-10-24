@@ -13,8 +13,10 @@ import Control.Monad (unless)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod
+  , FinishedOp (..)
   , encodeFinishedMethod
   , fmBinding
+  , fmCode
   , fmName
   , parseFinishedMethod
   , validateFinishedMethod
@@ -35,7 +37,8 @@ import Jstg.Ast
   )
 import Jstg.Json (parseJson)
 import ModuleTailLower
-  ( lowerHelloTailCalls
+  ( helloImportIdentities
+  , lowerHelloTailCalls
   , lowerTailItem
   , tailTargets
   )
@@ -79,15 +82,64 @@ expectedBindings doc =
   | (modul, name, _) <- tailTargets
   ]
 
+-- | The document-order external identities: the import table source of
+-- truth. Positions resolve unpackCString#->0, hPutStr2->2, runMainIO1->4.
+testImports :: [LM.Identity]
+testImports =
+  [ LM.Identity "binding" "ghc-internal" "GHC.Internal.CString" "unpackCString#" "v" Nothing Nothing
+  , LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.FD" "stdout" "v" Nothing Nothing
+  , LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.Text" "hPutStr2" "v" Nothing Nothing
+  , LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" Nothing Nothing
+  , LM.Identity "binding" "ghc-internal" "GHC.Internal.TopHandler" "runMainIO1" "v" Nothing Nothing
+  , LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "True" "v" Nothing Nothing
+  ]
+
+-- | The scaffold statics table for this check, in first-use order across
+-- @b0@..@b4@: the @main3@ string bytes, @stdout@, the own @main2@ CAF
+-- cell and the @True@ value. Positions resolve main3->0, stdout->1,
+-- main2->2, True->3.
+testStatics :: [LM.Identity]
+testStatics =
+  [ LM.Identity "binding" "main" "Main" "main3" "v" Nothing Nothing
+  , LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.FD" "stdout" "v" Nothing Nothing
+  , LM.Identity "binding" "main" "Main" "main2" "v" Nothing Nothing
+  , LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "True" "v" Nothing Nothing
+  ]
+
+-- | Every table load of one module field in a method body, in order:
+-- only the read window @getfield,ldc,aaload@ admits the array.
+tableLoads :: String -> FinishedMethod -> [Int]
+tableLoads field method = go (fmCode method)
+  where
+    go (FGetField _ f _ : FLdcInt n : FArrayLoad : rest)
+      | f == field = n : go rest
+    go (_ : rest) = go rest
+    go [] = []
+
 positiveFive :: AstDoc -> IO ()
 positiveFive doc = do
-  methods <- case lowerHelloTailCalls docHash srcHash doc of
+  case helloImportIdentities doc of
+    Left why -> ioError (userError ("import projection refused: " ++ why))
+    Right projected ->
+      assert "imports table is the document-order externals" (projected == testImports)
+  methods <- case lowerHelloTailCalls docHash srcHash doc testImports testStatics of
     Left why -> ioError (userError ("hello tail lowering refused: " ++ why))
     Right lowered -> pure lowered
   assert "five tail methods" (length methods == 5)
   assert "methods are b0..b4 in document order" (map fmName methods == expectedNames)
   let provided = expectedBindings doc
   assert "bindings follow the fixture identities" (map fmBinding methods == provided)
+  let [m2, m1, mm, m4, mc] = methods
+  assert "main2 reads its Addr at statics 0" (tableLoads "statics" m2 == [0])
+  assert "main2 dispatches unpackCString# at imports 0" (tableLoads "imports" m2 == [0])
+  assert "main1 reads stdout, main2, True at statics 1,2,3"
+    (tableLoads "statics" m1 == [1, 2, 3])
+  assert "main1 dispatches hPutStr2 at imports 2" (tableLoads "imports" m1 == [2])
+  assert "Main.main dispatches main1 with no bank writes"
+    (tableLoads "statics" mm == [] && tableLoads "imports" mm == [])
+  assert "main4 dispatches runMainIO1 at imports 4" (tableLoads "imports" m4 == [4])
+  assert ":Main.main dispatches main4 with no bank writes"
+    (tableLoads "statics" mc == [] && tableLoads "imports" mc == [])
   let labelMap = zip provided ([0, 1, 2, 3, 4] :: [Integer])
   mapM_ (checkMethod provided labelMap) methods
 
@@ -140,24 +192,63 @@ isConItem :: AstItem -> Bool
 isConItem (AstBindGroup False [AstBind _ (AstConRhs _ _ _ _)]) = True
 isConItem _ = False
 
+-- | Swap the two reordered closure groups (positions 3 and 4).
+swapClosures :: AstDoc -> AstDoc
+swapClosures doc = case astItems doc of
+  (a : b : c : d : e : rest) -> doc { astItems = a : b : c : e : d : rest }
+  _ -> doc
+
+-- | Mark the group at a document position recursive.
+markRecursiveAt :: Int -> AstDoc -> AstDoc
+markRecursiveAt i doc =
+  doc { astItems = [if k == i then rec x else x | (k, x) <- zip [0 :: Int ..] (astItems doc)] }
+  where
+    rec (AstBindGroup _ bs) = AstBindGroup True bs
+    rec x = x
+
+-- | Append a duplicate of one group.
+appendGroupAt :: Int -> AstDoc -> AstDoc
+appendGroupAt i doc = doc { astItems = astItems doc ++ [astItems doc !! i] }
+
 refusalRows :: AstDoc -> IO ()
 refusalRows doc = do
   assert "non-tail body refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash
-      (mapNamedRhs doc "Main" "main1" (const litBody))))
+      (mapNamedRhs doc "Main" "main1" (const litBody)) testImports testStatics))
   assert "unknown callee refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash
-      (mapNamedRhs doc "Main" "main4" swapCallee)))
+      (mapNamedRhs doc "Main" "main4" swapCallee) testImports testStatics))
   assert "arity mismatch refuses"
     (isLeft (lowerHelloTailCalls docHash srcHash
-      (mapNamedRhs doc "Main" "main1" shorten)))
+      (mapNamedRhs doc "Main" "main1" shorten) testImports testStatics))
+  assert "reordered closures refuse"
+    (isLeft (lowerHelloTailCalls docHash srcHash
+      (swapClosures doc) testImports testStatics))
+  assert "duplicated closure refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash
+      (appendGroupAt 4 doc) testImports testStatics))
+  assert "extra trailing closure refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash
+      (appendGroupAt 6 doc) testImports testStatics))
+  assert "recursive group refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash
+      (markRecursiveAt 4 doc) testImports testStatics))
+  assert "foreign imports table refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash doc
+      (tail testImports) testStatics))
+  assert "missing static refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash doc
+      testImports (tail testStatics)))
+  assert "duplicated static refuses"
+    (isLeft (lowerHelloTailCalls docHash srcHash doc
+      testImports (testStatics ++ [head testStatics])))
   case findItem isStringItem doc of
     Just str -> assert "string binding has no method"
-      (isLeft (lowerTailItem docHash srcHash "b0" doc str))
+      (isLeft (lowerTailItem docHash srcHash "b0" doc str testImports testStatics))
     Nothing -> ioError (userError "fixture is missing its string items")
   case findItem isConItem doc of
     Just con -> assert "static binding has no method"
-      (isLeft (lowerTailItem docHash srcHash "b0" doc con))
+      (isLeft (lowerTailItem docHash srcHash "b0" doc con testImports testStatics))
     Nothing -> ioError (userError "fixture is missing its con-static items")
   where
     swapCallee body = case body of

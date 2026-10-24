@@ -47,10 +47,14 @@ public final class FinishedModuleReplayCheck {
       "{\"capture_words_full_width\":false,\"formal_arity\":0,"
           + "\"incoming_r\":0,\"incoming_w\":1,\"index\":1,\"kind\":\"return-point\","
           + "\"name\":\"s\",\"saved_r\":0,\"saved_w\":0}";
+  // A genuine formal-1 FUNCTION record: Pap.ofFunction requires a
+  // declared function info with formal arity at least one.
   private static final String INFO2 =
-      "{\"capture_words_full_width\":false,\"formal_arity\":0,"
+      "{\"capture_words_full_width\":false,\"formal_arity\":1,"
           + "\"incoming_r\":0,\"incoming_w\":1,\"index\":2,\"kind\":\"function\","
           + "\"name\":\"f\",\"saved_r\":0,\"saved_w\":0}";
+  private static final String INFO2_FORMAL0 = INFO2.replace(
+      "\"formal_arity\":1", "\"formal_arity\":0");
 
   private static final String LE = "{\"name\":\"e\",\"op\":\"label\"}";
   private static final String ALOAD1 = "{\"op\":\"aload\",\"slot\":1}";
@@ -289,6 +293,10 @@ public final class FinishedModuleReplayCheck {
         good.replace(IFNE_S, "{\"op\":\"ifne\",\"target\":\"nowhere\"}"));
     expectVerifyRefused("unknown module field refuses",
         good.replace("\"name\":\"infos\"", "\"name\":\"cons\""));
+    expectVerifyRefused("putfield to imports refuses",
+        good.replace(INFOS_GET,
+            "{\"descriptor\":\"[Lghcjvm/rts/Info;\",\"name\":\"infos\","
+                + "\"op\":\"putfield\",\"owner\":\"hs/u/M\"}"));
 
     // Scaffold-table vocabulary: import/static reads and Pap
     // construction verify and replay with the exact Codegen triples.
@@ -319,14 +327,24 @@ public final class FinishedModuleReplayCheck {
         + "{\"name\":\"s\",\"op\":\"label\"},"
         + "{\"op\":\"ldc_int\",\"value\":0},"
         + "{\"op\":\"ireturn\"}";
+    String tableGood = doc(tableCode);
     FinishedModuleReplay.FinishedMethod tables =
-        FinishedModuleReplay.decode(doc(tableCode));
+        FinishedModuleReplay.decode(tableGood);
     FinishedModuleReplay.verify(tables);
     check("module tables verify", true);
     ClassFile.of().build(echo, clb -> clb.withMethodBody("b0", mt,
         ClassFile.ACC_PRIVATE,
         cb -> FinishedModuleReplay.replay(cb, tables)));
     check("module tables replay", true);
+    expectVerifyRefused("escaped table array refuses",
+        tableGood.replace(
+            INFOS_GET + ",{\"op\":\"ldc_int\",\"value\":2},", INFOS_GET + ","));
+    expectVerifyRefused("ofFunction without function info refuses",
+        tableGood.replace(
+            "\"infos\":[" + INFO0 + "," + INFO1 + "," + INFO2 + "]",
+            "\"infos\":[" + INFO0 + "]"));
+    expectVerifyRefused("ofFunction with formal-0 function refuses",
+        tableGood.replace(INFO2, INFO2_FORMAL0));
     expectVerifyRefused("duplicate label refuses",
         good.replace(LE, LS));
     expectVerifyRefused("slot outside max_locals refuses",
