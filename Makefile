@@ -1290,6 +1290,18 @@ native-module-produce-check-build: ## Strict structural producer checks (exact -
 	  native-hs/plan-model/ModuleProduceCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-produce-check"
 
+.PHONY: native-module-tail-lower-check-build
+native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletail-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-lower-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleTailLowerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-tail-lower-check"
+
 .PHONY: native-finished-method-check-build
 .NOTPARALLEL: native-finished-method-check-build
 native-finished-method-check-build: ## Strict finished-method carrier checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
