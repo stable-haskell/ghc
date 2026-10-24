@@ -41,9 +41,11 @@ public final class FinishedModuleReplayCheck {
       "{\"capture_words_full_width\":false,\"formal_arity\":1,"
           + "\"incoming_r\":0,\"incoming_w\":0,\"index\":0,\"kind\":\"thunk\","
           + "\"name\":\"e\",\"saved_r\":0,\"saved_w\":0}";
+  // Cross-language agreement: the Haskell resume info carries
+  // incomingW 1 / incomingR 0, so the check pins the same split.
   private static final String INFO1 =
       "{\"capture_words_full_width\":false,\"formal_arity\":0,"
-          + "\"incoming_r\":1,\"incoming_w\":0,\"index\":1,\"kind\":\"return-point\","
+          + "\"incoming_r\":0,\"incoming_w\":1,\"index\":1,\"kind\":\"return-point\","
           + "\"name\":\"s\",\"saved_r\":0,\"saved_w\":0}";
   private static final String INFO2 =
       "{\"capture_words_full_width\":false,\"formal_arity\":0,"
@@ -91,12 +93,12 @@ public final class FinishedModuleReplayCheck {
       + "{\"op\":\"i2l\"},"
       + "{\"op\":\"ldc_long\",\"value\":7},"
       + "{\"op\":\"lmul\"},"
-      + "{\"op\":\"pop\"},"
+      + "{\"op\":\"pop2\"},"
       + ALOAD1 + "," + R_GET + ","
       + "{\"op\":\"ldc_int\",\"value\":0},"
       + ALOAD1 + ","
       + "{\"op\":\"aastore\"},"
-      + "{\"op\":\"iload\",\"slot\":0},"
+      + "{\"op\":\"ldc_int\",\"value\":0},"
       + IFNE_S + "," + GOTO_S + ","
       + LS + "," + NEW_CON + ","
       + "{\"op\":\"dup\"},"
@@ -222,6 +224,28 @@ public final class FinishedModuleReplayCheck {
     check("replay keeps b0 descriptor",
         parsed.methodTypeSymbol().descriptorString()
             .equals("(Lghcjvm/rts/Fiber;)I"));
+
+    // The seven-field binding identity maps positionally: entity,
+    // unit, module, name, ns, ord, parent. All seven values are
+    // distinct so a transposition fails loudly.
+    FinishedModuleReplay.FinishedMethod seven =
+        FinishedModuleReplay.decode(doc(SAMPLE_CODE,
+            "%%BINDING%%",
+            "{\"entity\":\"binding\",\"module\":\"M\",\"name\":\"v\",\"ns\":\"w\","
+                + "\"ord\":7,\"parent\":\"p\",\"unit\":\"u\"}"));
+    check("seven-field binding maps entity",
+        seven.binding().entity().equals("binding"));
+    check("seven-field binding maps unit",
+        seven.binding().unit().equals("u"));
+    check("seven-field binding maps module",
+        seven.binding().module().equals("M"));
+    check("seven-field binding maps name",
+        seven.binding().name().equals("v"));
+    check("seven-field binding maps ns",
+        seven.binding().ns().equals("w"));
+    check("seven-field binding maps ord", seven.binding().ord() == 7);
+    check("seven-field binding maps parent",
+        seven.binding().parent().equals("p"));
 
     // Wire-shape refusals (decode layer).
     expectDecodeRefused("bad schema refuses",

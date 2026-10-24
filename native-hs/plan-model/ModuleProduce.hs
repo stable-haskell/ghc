@@ -37,11 +37,9 @@ import qualified LinkMetadata as LM
 import Jstg.Ast
   ( AstAlt (AstAlt)
   , AstAltCon (DataAlt, DefaultAlt, LitAlt)
-  , AstAltType (PrimAlt)
   , AstArg (AstLitArg, AstVar)
   , AstBinder (AstBinder)
   , AstBind (AstBind)
-  , AstConRhs (AstConRhs)
   , AstConstructor (AstConstructor)
   , AstDoc (AstDoc)
   , AstExpr (AstApp, AstCase, AstCon, AstLet, AstLetNoEscape, AstLit, AstOp, AstTick)
@@ -82,14 +80,7 @@ import ModuleBody
   , UpdateKind (Reentrant, Updatable)
   , validateBodyContract
   )
-import ModuleRequest
-  ( BodyInfo (BodyInfo)
-  , LiteralEntry (LiteralEntry)
-  , ModuleBinding (ModuleBinding)
-  , ModuleRequest (ModuleRequest)
-  , ProgramEntry (ProgramEntry)
-  , validateModuleRequest
-  )
+import ModuleRequest (..)
 import PlanModel (Plan)
 
 -- | Per-block method plans supplied by the code-emitter backend,

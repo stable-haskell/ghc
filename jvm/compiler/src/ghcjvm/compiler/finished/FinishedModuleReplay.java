@@ -119,8 +119,9 @@ public final class FinishedModuleReplay {
    */
   public sealed interface Op
       permits LabelOp, GotoOp, IfNeOp, LoadOp, StoreOp, LdcIntOp,
-          LdcLongOp, FieldOp, ArrayOp, NewOp, DupOp, PopOp, InvokeOp,
-          IAddOp, I2LOp, LMulOp, IReturnOp, AReturnOp, ReturnOp {}
+          LdcLongOp, FieldOp, ArrayOp, NewOp, DupOp, PopOp, Pop2Op,
+          InvokeOp, IAddOp, I2LOp, LMulOp, IReturnOp, AReturnOp,
+          ReturnOp {}
 
   /** Symbolic method-local label. */
   public record LabelOp(String name) implements Op {
@@ -204,6 +205,9 @@ public final class FinishedModuleReplay {
 
   /** Operand-free {@code pop}. */
   public record PopOp() implements Op {}
+
+  /** Operand-free {@code pop2} for category-2 stack values. */
+  public record Pop2Op() implements Op {}
 
   /** {@code invokespecial}/{@code invokestatic}/{@code invokevirtual}, verbatim. */
   public record InvokeOp(String op, String owner, String name, String descriptor)
@@ -352,6 +356,8 @@ public final class FinishedModuleReplay {
       cb.dup();
     } else if (op instanceof PopOp) {
       cb.pop();
+    } else if (op instanceof Pop2Op) {
+      cb.pop2();
     } else if (op instanceof InvokeOp call) {
       // Owner, name, and descriptor travel verbatim from the op: the
       // whitelist in verify() already admitted the exact triple, so
@@ -568,19 +574,37 @@ public final class FinishedModuleReplay {
     } else if (op instanceof GotoOp || op instanceof IfNeOp) {
       // Targets resolve against the label pre-pass above.
     } else if (op instanceof LoadOp load) {
-      checkSlot(ctx, maxLocals, load.slot());
+      // The record shape alone does not admit the lane: an unknown
+      // load spelling must refuse here, not at replay.
+      switch (load.op()) {
+        case "lload", "aload", "iload" -> checkSlot(ctx, maxLocals, load.slot());
+        default -> throw new FinishedRefused("unknown load at " + ctx + ": " + load.op());
+      }
     } else if (op instanceof StoreOp store) {
-      checkSlot(ctx, maxLocals, store.slot());
+      switch (store.op()) {
+        case "lstore", "astore", "istore" -> checkSlot(ctx, maxLocals, store.slot());
+        default -> throw new FinishedRefused("unknown store at " + ctx + ": " + store.op());
+      }
     } else if (op instanceof LdcIntOp || op instanceof LdcLongOp
-        || op instanceof ArrayOp || op instanceof DupOp
-        || op instanceof PopOp || op instanceof IAddOp
+        || op instanceof DupOp || op instanceof PopOp
+        || op instanceof Pop2Op || op instanceof IAddOp
         || op instanceof I2LOp || op instanceof LMulOp
         || op instanceof IReturnOp || op instanceof AReturnOp
         || op instanceof ReturnOp) {
-      // Constants, array lanes, stack shuffles, and returns carry no
-      // admittable reference.
+      // Constants, stack shuffles, and returns carry no admittable
+      // reference.
+    } else if (op instanceof ArrayOp array) {
+      switch (array.op()) {
+        case "aaload", "laload", "aastore", "lastore" -> {
+          // Array lane admitted by the decode whitelist.
+        }
+        default -> throw new FinishedRefused("unknown array at " + ctx + ": " + array.op());
+      }
     } else if (op instanceof FieldOp f) {
-      checkField(ctx, owner, f.owner(), f.name(), f.descriptor());
+      switch (f.op()) {
+        case "getfield", "putfield" -> checkField(ctx, owner, f.owner(), f.name(), f.descriptor());
+        default -> throw new FinishedRefused("unknown field at " + ctx + ": " + f.op());
+      }
     } else if (op instanceof NewOp n) {
       checkRtsClass(ctx, n.cls(), owner);
     } else if (op instanceof InvokeOp call) {
@@ -675,8 +699,8 @@ public final class FinishedModuleReplay {
       "label", "goto", "ifne", "lload", "aload", "iload", "lstore",
       "astore", "istore", "ldc_int", "ldc_long", "getfield", "putfield",
       "aaload", "laload", "aastore", "lastore", "new", "dup", "pop",
-      "invokespecial", "invokestatic", "invokevirtual", "iadd", "i2l",
-      "lmul", "ireturn", "areturn", "return");
+      "pop2", "invokespecial", "invokestatic", "invokevirtual",
+      "iadd", "i2l", "lmul", "ireturn", "areturn", "return");
 
   /**
    * Decodes one finished-method document; refuses every wire-shape
@@ -761,12 +785,16 @@ public final class FinishedModuleReplay {
     if (m.containsKey("parent")) {
       parent = str(m.get("parent"), what + ".parent");
     }
+    // Field order follows the record exactly: entity, unit, module,
+    // name, ns, ord, parent. A transposed unit/module/name order
+    // silently misattributes every binding, so the check pins all
+    // seven fields with distinct values.
     return new Binding(
         nonEmpty(str(m.get("entity"), what + ".entity"), what + ".entity"),
+        nonEmpty(str(m.get("unit"), what + ".unit"), what + ".unit"),
         nonEmpty(str(m.get("module"), what + ".module"), what + ".module"),
         nonEmpty(str(m.get("name"), what + ".name"), what + ".name"),
         nonEmpty(str(m.get("ns"), what + ".ns"), what + ".ns"),
-        nonEmpty(str(m.get("unit"), what + ".unit"), what + ".unit"),
         ord, parent);
   }
 
@@ -867,6 +895,10 @@ public final class FinishedModuleReplay {
       case "pop" -> {
         exactKeys(m, BARE_KEYS, BARE_KEYS, where);
         yield new PopOp();
+      }
+      case "pop2" -> {
+        exactKeys(m, BARE_KEYS, BARE_KEYS, where);
+        yield new Pop2Op();
       }
       case "invokespecial", "invokestatic", "invokevirtual" -> {
         exactKeys(m, REF_KEYS, REF_KEYS, where);
@@ -1184,8 +1216,9 @@ public final class FinishedModuleReplay {
 
     private Object number() {
       int start = pos;
-      if (pos < text.length()
-          && (text.charAt(pos) == '-' || text.charAt(pos) == '+')) {
+      // Strict JSON numbers: an optional leading minus only. A
+      // leading plus (as in +1) is not valid JSON and refuses.
+      if (pos < text.length() && text.charAt(pos) == '-') {
         pos++;
       }
       while (pos < text.length() && Character.isDigit(text.charAt(pos))) {

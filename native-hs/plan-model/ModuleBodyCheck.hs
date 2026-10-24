@@ -212,4 +212,4 @@ swap :: String -> String -> String -> String
 swap _ _ [] = []
 swap needle replacement hay@(c : cs)
   | needle `isPrefixOf` hay = replacement ++ drop (length needle) hay
-  | otherwise = c : swap needle replacement hay
+  | otherwise = c : swap needle replacement cs

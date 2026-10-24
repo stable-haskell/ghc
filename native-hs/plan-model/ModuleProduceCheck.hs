@@ -23,58 +23,37 @@ import Jstg.Ast
   , AstExternal (AstExternal)
   , AstIdent (AstIdent)
   , AstItem (AstBindGroup, AstString)
-  , AstLiteral (LabelLiteral, NumberLiteral)
+  , AstLiteral (NumberLiteral)
   , AstOperation (ForeignStatic, PrimOp)
   , AstRep (AstRep)
   , AstRhs (AstClosure, AstConRhs)
   , AstTycon (AstTycon)
   , ConstructorLayout (FieldReps)
   , Entity (BindingEntity, ConstructorEntity, TyconEntity)
+  , astItems
   , binderIdent
   )
 import ModuleBody
   ( BodyBlock (BodyBlock)
   , BodyContract (BodyContract)
-  , BodyRole (EntryBlock, ResumeBlock, SharedBlock)
-  , CallFun (CallPrimop)
-  , CallSite (CallSite)
-  , ConUse (ConUse)
-  , UpdateKind (Reentrant, Updatable)
   , bbConUses
   , bcBinding
   , bcBlocks
-  , bcEntry
   , encodeBodyContract
   , parseBodyContract
-  , validateBodyContract
   )
 import ModuleProduce
   ( BlockPlans
-  , ProducedModule (ProducedModule)
-  , pmContracts
-  , pmRequest
+  , ProducedModule (pmContracts, pmRequest)
   , produceModule
   )
 import ModuleRequest
-  ( BodyInfo (BodyInfo)
-  , LiteralEntry (LiteralEntry)
-  , ModuleBinding (ModuleBinding)
-  , ModuleRequest (ModuleRequest)
-  , ProgramEntry (ProgramEntry)
-  , RefusedBinding (RefusedBinding)
-  , mbArgReps
+  ( mbArgReps
   , mbArity
-  , mbBody
-  , mbId
-  , mbRefs
   , mrBindings
   , mrBlockEntries
-  , mrDocHash
   , mrImports
-  , mrInventory
-  , mrLiterals
   , mrProgramEntry
-  , mrRefusedBindings
   , encodeModuleRequest
   , parseModuleRequest
   , validateModuleRequest
@@ -82,7 +61,6 @@ import ModuleRequest
 import PlanModel
   ( Admission (..)
   , MethodRef (..)
-  , Op (..)
   , Plan (..)
   , WorkerIdent (..)
   , exactReserved
@@ -214,13 +192,16 @@ miniDoc = AstDoc "2.2" unit modul []
   , AstExternal (eIdent "val") 0 "absent" "other" (Just [rep "lifted"]) Nothing
   ]
 
--- | Method owner per binding in the existing @hs/<unit>/<module>@
--- gate shape: each binding emits its own generated class, so block
--- labels may repeat across bindings while (owner, name) pairs stay
--- unique. The worker identity keeps real module spellings.
+-- | Method owner is the generated module class in the existing
+-- @hs/<unit>/<module>@ gate shape (Linker admits exactly the module
+-- class or @$@-suffixed classes within it, never a per-binding
+-- @hs/<unit>/<module>/<binding>@ class). Method names are unique per
+-- binding across the module, assigned sequentially in document order;
+-- block labels (the 'BlockPlans' keys) stay per-binding. The worker
+-- identity keeps real module spellings.
 miniPlan :: WorkerIdent -> String -> Plan
 miniPlan worker method =
-  Plan worker (MethodRef ("hs/" ++ wUnit worker ++ "/" ++ wModule worker ++ "/" ++ wName worker) method) docHash srcHash
+  Plan worker (MethodRef ("hs/" ++ wUnit worker ++ "/" ++ wModule worker) method) docHash srcHash
     exactReserved [] [OLabel "b0" [0, 1], OLdcInt 2, OIReturn]
     (Admission worker docHash srcHash planGate)
 
@@ -230,10 +211,10 @@ workerFor name = WorkerIdent unit modul name "v"
 miniPlans :: BlockPlans
 miniPlans =
   [ ((lmIdent "f", "b0"), miniPlan (workerFor "f") "b0")
-  , ((lmIdent "g", "b0"), miniPlan (workerFor "g") "b0")
-  , ((lmIdent "g", "b1"), miniPlan (workerFor "g") "b1")
-  , ((lmIdent "h", "b0"), miniPlan (workerFor "h") "b0")
-  , ((lmIdent "k", "b0"), miniPlan (workerFor "k") "b0")
+  , ((lmIdent "g", "b0"), miniPlan (workerFor "g") "b1")
+  , ((lmIdent "g", "b1"), miniPlan (workerFor "g") "b2")
+  , ((lmIdent "h", "b0"), miniPlan (workerFor "h") "b3")
+  , ((lmIdent "k", "b0"), miniPlan (workerFor "k") "b4")
   ]
   where
     lmIdent name = LM.Identity "binding" unit modul name "v" Nothing Nothing

@@ -206,9 +206,13 @@ refusalRows = do
       , mrBlockEntries = [testIdent]
       , mrInventory = [testIdent]
       })))
+  -- The constructor row is valid and declared: the refusal isolates
+  -- the binding-only inventory rule, not an unresolved identity.
   assert "constructor in inventory refuses"
     (isLeft (validateModuleRequest (miniRequest
-      {mrInventory = [testIdent, conIdent]})))
+      { mrInventory = [testIdent, conIdent]
+      , mrConstructors = [LM.Constructor conIdent 0 []]
+      })))
   where
     addrRequest = miniRequest
       { mrBindings =
@@ -250,4 +254,4 @@ swap :: String -> String -> String -> String
 swap _ _ [] = []
 swap needle replacement hay@(c : cs)
   | needle `isPrefixOf` hay = replacement ++ drop (length needle) hay
-  | otherwise = c : swap needle replacement hay
+  | otherwise = c : swap needle replacement cs

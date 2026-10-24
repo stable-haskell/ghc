@@ -472,7 +472,7 @@ literalKinds = ["string", "number", "char", "addr", "float-bits", "double-bits",
 -- ------------------------------------------------------------ bindings
 
 -- | Binding kind parse, mirroring the manifest codec exactly.
-parseKind :: String -> Either String LM.BindingKind
+parseKind :: String -> String -> Either String LM.BindingKind
 parseKind ctx raw = case raw of
   "refused" -> Right LM.KindRefused
   "function" -> Right LM.KindFunction

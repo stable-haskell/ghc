@@ -45,7 +45,6 @@ module FinishedMethod
   ) where
 
 import Control.Monad (unless)
-import Data.Char (isAlphaNum)
 import Data.List (isPrefixOf, nub)
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
@@ -55,7 +54,6 @@ import PlanModel
   , asInt
   , asObj
   , asStr
-  , checkHex64
   , field
   , renderJson
   )
@@ -123,6 +121,7 @@ data FinishedOp
   | FNew String
   | FDup
   | FPop
+  | FPop2
   | FInvokeSpecial String String String
   | FInvokeStatic String String String
   | FInvokeVirtual String String String
@@ -213,6 +212,7 @@ encodeOp op = case op of
   FNew cls -> PObj [("class", PStr cls), ("op", PStr "new")]
   FDup -> PObj [("op", PStr "dup")]
   FPop -> PObj [("op", PStr "pop")]
+  FPop2 -> PObj [("op", PStr "pop2")]
   FInvokeSpecial owner name descriptor -> PObj
     [("descriptor", PStr descriptor), ("name", PStr name)
     , ("op", PStr "invokespecial"), ("owner", PStr owner)]
@@ -352,6 +352,7 @@ decodeOp ctx val = do
       FNew <$> (field "class" kvs >>= reqNonempty (ctx ++ ".class"))
     "dup" -> bare ctx kvs FDup
     "pop" -> bare ctx kvs FPop
+    "pop2" -> bare ctx kvs FPop2
     "invokespecial" -> uncurry3 FInvokeSpecial <$> refFields ctx kvs
     "invokestatic" -> uncurry3 FInvokeStatic <$> refFields ctx kvs
     "invokevirtual" -> uncurry3 FInvokeVirtual <$> refFields ctx kvs
@@ -423,9 +424,20 @@ reqNonempty ctx val = do
 reqHex64 :: String -> JVal -> Either String String
 reqHex64 ctx val = do
   text <- reqNonempty ctx val
-  case checkHex64 ctx text of
+  case checkLowerHex64 ctx text of
     Left why -> Left why
     Right () -> Right text
+
+-- | Exact carrier hash grammar: 64 lowercase hex characters. The
+-- scalar-plan helper also accepts uppercase, which the mechanical
+-- Java replay refuses; the finished-method carrier pins lowercase on
+-- both sides without changing protected scalar-plan behavior.
+checkLowerHex64 :: String -> String -> Either String ()
+checkLowerHex64 ctx text =
+  unless (length text == 64 && all isLowerHexChar text)
+    (Left (ctx ++ " is not 64 lowercase hex characters"))
+  where
+    isLowerHexChar c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 
 asBool :: String -> JVal -> Either String Bool
 asBool _ (JBool flag) = Right flag
@@ -518,8 +530,13 @@ isMethodName :: String -> Bool
 isMethodName ('b' : digits) = not (null digits) && all isLabelChar digits
 isMethodName _ = False
 
+-- | Labels are ASCII alphanumerics plus @_@ and @$@, matching the
+-- mechanical Java replay: 'Data.Char.isAlphaNum' admits Unicode, which
+-- the writer refuses, so the carrier pins the ASCII subset here.
 isLabelChar :: Char -> Bool
-isLabelChar c = isAlphaNum c || c == '_' || c == '$'
+isLabelChar c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c == '_' || c == '$'
 
 checkInfo :: String -> MethodInfo -> Either String ()
 checkInfo ctx info = do
@@ -559,6 +576,7 @@ checkOp ctx owner maxLocals op = case op of
   FNew cls -> checkRtsClass cls
   FDup -> Right ()
   FPop -> Right ()
+  FPop2 -> Right ()
   FInvokeSpecial o n d -> do
     unless (n == "<init>") (Left ("invokespecial target is not <init> at " ++ ctx))
     unless (not (null d) && last d == 'V')
