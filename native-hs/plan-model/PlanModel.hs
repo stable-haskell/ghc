@@ -46,9 +46,20 @@ module PlanModel
   , exactReserved
   , checkCanonicalInt64
   , expandedEmissions
+  , PJson (..)
+  , renderJson
+  , encodeWorker
+  , decodeWorker
+  , encodePlanValue
   , encodePlan
   , decodePlan
   , validatePlan
+  , asObj
+  , asArr
+  , asStr
+  , asInt
+  , exactKeys
+  , field
   ) where
 
 import Data.Char (isDigit, ord)
@@ -585,24 +596,29 @@ encodeLimits =
 -- | Canonical V1.1 JSON text of the whole plan. Key order is
 -- sorted at every level by construction.
 encodePlan :: Plan -> String
-encodePlan p =
-  renderJson
-    (PObj
-       [ ("admission", encodeAdmission (pAdmission p))
-       , ("code", PArr (map encodeOp (pCode p)))
-       , ("descriptor", PStr planDescriptor)
-       , ("doc_sha256", PStr (pDocHash p))
-       , ("limits", encodeLimits)
-       , ("method", encodeMethod (pMethod p))
-       , ("plan_schema", PInt planSchema)
-       , ("profile", PStr planProfile)
-       , ("regions", PArr [])
-       , ("reserved", PArr (map encodeReserved (pReserved p)))
-       , ("slots", PArr (map encodeSlot (pSlots p)))
-       , ("source_meta", PObj [])
-       , ("source_sha256", PStr (pSrcHash p))
-       , ("worker", encodeWorker (pWorker p))
-       ])
+encodePlan = renderJson . encodePlanValue
+
+-- | The whole plan as a JSON value, for embedding in larger
+-- canonical documents (the finished-module request). Rendering and
+-- key order are exactly 'encodePlan'.
+encodePlanValue :: Plan -> PJson
+encodePlanValue p =
+  PObj
+    [ ("admission", encodeAdmission (pAdmission p))
+    , ("code", PArr (map encodeOp (pCode p)))
+    , ("descriptor", PStr planDescriptor)
+    , ("doc_sha256", PStr (pDocHash p))
+    , ("limits", encodeLimits)
+    , ("method", encodeMethod (pMethod p))
+    , ("plan_schema", PInt planSchema)
+    , ("profile", PStr planProfile)
+    , ("regions", PArr [])
+    , ("reserved", PArr (map encodeReserved (pReserved p)))
+    , ("slots", PArr (map encodeSlot (pSlots p)))
+    , ("source_meta", PObj [])
+    , ("source_sha256", PStr (pSrcHash p))
+    , ("worker", encodeWorker (pWorker p))
+    ]
 
 -- ------------------------------------------------------------------
 -- Strict decoding: exact keys everywhere, no extras

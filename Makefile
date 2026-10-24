@@ -1241,6 +1241,19 @@ native-canonical-validation-check-build: ## Strict two-step build of CanonicalVa
 	  "$$OUTDIR/Main.o" "$$@" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/canonical-validation-check"
 
+.PHONY: native-module-request-check-build
+.NOTPARALLEL: native-module-request-check-build
+native-module-request-check-build: ## Strict finished-module request contract checks (exact -i closure plan-model, jstg-reader; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/modulerequestcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulerequest-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base \
+	  -inative-hs/plan-model -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-request-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleRequestCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-request-check"
+
 native-int-arithmetic-check-build: ## Strict single-job build of the Int# arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intarithmetic-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intarithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
