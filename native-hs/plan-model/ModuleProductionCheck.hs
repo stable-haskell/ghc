@@ -60,6 +60,7 @@ import Jstg.Ast
   , AstRhs (AstClosure)
   , Entity (BindingEntity)
   )
+import ModuleBody (BodyRole (EntryBlock, ResumeBlock))
 import ModuleCollection
   ( CollectionGeometry (..)
   , ContinueSpec (..)
@@ -82,11 +83,13 @@ import ModuleEnvelope
   , pairResumeMethodInfo
   , produceEnvelope
   )
+import ModuleProduce (bindingPlacement)
 import ModuleRequest
   ( ModuleBinding (..)
   , ModuleRequest (..)
   , ProgramEntry (..)
   )
+import ModuleScaffold (lowerContinue)
 import PlanAdmission
   ( MethodSpec (..)
   , WantedWorker (..)
@@ -632,32 +635,59 @@ pairFrameRequest entryHalf = ModuleRequest
 -- emitted resume must carry the frozen literal formal 1 with
 -- incoming 1W/0R and saved 1W/0R end to end, and the agreement must
 -- refuse the formal-0, formal-2 and swapped-entry mutants there too.
+-- Entry and resume labels come from the authoritative
+-- 'bindingPlacement' the production bridge uses (callee 0, caller
+-- entry 1, resume 2), never a hardcoded pair or the legacy
+-- 'resumeIndexFor'; the placed labels must equal that placement.
+-- The section then assembles the finished pair through the existing
+-- emission ('lowerContinue' plus the pair-specific resume info),
+-- validates both methods as their own module context and demands
+-- exact equality with a re-derivation from the same validated halves
+-- (the d911 join rule). The full 'assemblePairCollection' join stays
+-- shared-code owned (see the GOAL29 report for the boundary).
 pairRealPathControls :: IO ()
 pairRealPathControls = do
   admittedPair <- requireRight "pair frame projection"
     (classifyFrameWorker pairFrameWant pairFrameMethod docHash srcHash pairFrameResolve pairFrameDoc)
+  (calleeEntry, calleeBlocks, calleeRoles) <- requireRight "pair authoritative callee placement"
+    (bindingPlacement pairFrameDoc workerIdent)
+  (entryGlobal, blockGlobals, blockRoles) <- requireRight "pair authoritative caller placement"
+    (bindingPlacement pairFrameDoc mainIdent)
+  assert "pair authoritative callee is label 0" (calleeEntry == 0)
+  assert "pair authoritative callee is a single entry block"
+    ((calleeBlocks, calleeRoles) == ([0], [EntryBlock]))
+  assert "pair authoritative caller entry is label 1" (entryGlobal == 1)
+  resumeGlobal <- case (blockGlobals, blockRoles) of
+    ([entryBlock, resumeBlock], [EntryBlock, ResumeBlock])
+      | entryBlock == entryGlobal -> pure resumeBlock
+    _ -> ioError (userError "pair authoritative caller placement is not one entry plus one resume block")
+  assert "pair authoritative resume is label 2" (resumeGlobal == 2)
   (entryHalf, resumeHalf) <- requireRight "pair frame relocation"
-    (relocatePairPlans admittedPair [(workerIdent, 0), (mainIdent, 1)] owner docHash srcHash 1 3)
+    (relocatePairPlans admittedPair [(workerIdent, calleeEntry), (mainIdent, entryGlobal)] owner docHash srcHash entryGlobal resumeGlobal)
   let pairReq = pairFrameRequest entryHalf
   placed <- requireRight "pair request selection" (collectEntryMethods pairFrameDoc pairReq)
   geo <- requireRight "pair request geometry" (collectionGeometry pairReq)
   assert "pair request places callee and caller"
-    ([label | (_, label, _, _) <- placed] == [0, 1])
+    ([label | (_, label, _, _) <- placed] == [calleeEntry, entryGlobal])
   assert "pair request owner is binary slash form" (cgOwner geo == owner)
-  assert "pair request entry is label 1" (cgEntryLabel geo == 1)
-  assert "pair resume label sits above every placed label" (resumeIndexFor geo 1 == 3)
-  (_, _, _, placedInfos) <- mainPlacedOf placed
+  assert "pair request entry is the authoritative entry label" (cgEntryLabel geo == entryGlobal)
+  assert "pair authoritative resume collides with no placed label"
+    (resumeGlobal `notElem` [label | (_, label, _, _) <- placed])
+  (placedIdent, placedLabel, placedPlan, placedInfos) <- mainPlacedOf placed
+  assert "pair request places the caller identity" (placedIdent == mainIdent)
+  assert "pair request places the authoritative entry label" (placedLabel == entryGlobal)
+  assert "pair placed plan is the admitted entry half" (placedPlan == entryHalf)
   entryInfo <- case placedInfos of
     [single] -> pure single
     _ -> ioError (userError "pair request places exactly one entry FUNCTION info")
   assert "pair request derives the frozen entry descriptor" (entryInfo == pairEntryInfo)
   spec <- requireRight "pair continuation match"
-    (matchPairContinuation pairFrameDoc geo placed (mainIdent, 1, 3, entryHalf, resumeHalf) placedInfos)
-  assert "pair match carries the entry label" (csEntryLabel spec == 1)
-  assert "pair match carries the authoritative resume label" (csResumeIndex spec == 3)
+    (matchPairContinuation pairFrameDoc geo placed (mainIdent, entryGlobal, resumeGlobal, entryHalf, resumeHalf) placedInfos)
+  assert "pair match carries the authoritative entry label" (csEntryLabel spec == entryGlobal)
+  assert "pair match carries the authoritative resume label" (csResumeIndex spec == resumeGlobal)
   assert "pair match carries the resume name" (csResumeName spec == "return_point")
   assert "pair match saves one word" (csSavedW spec == 1)
-  assert "pair match resolves the callee label" (csCalleeLabel spec == 0)
+  assert "pair match resolves the callee label" (csCalleeLabel spec == calleeEntry)
   assert "pair match recovers the relocated entry region" (csEntryOps spec == pCode entryHalf)
   assert "pair match recovers the relocated resume region" (csResumeOps spec == pCode resumeHalf)
   assert "pair match resolves the print string" (csStrings spec == [("TX", 0)])
@@ -677,3 +707,33 @@ pairRealPathControls = do
     (isLeft (checkPairResumeInfo spec entryInfo (emitted { miFormalArity = 2 }) "pair"))
   assert "pair resume agreement refuses the swapped entry descriptor"
     (isLeft (checkPairResumeInfo spec entryInfo entryInfo "pair"))
+  lowered <- requireRight "pair finished lowering"
+    (lowerContinue geo (mainIdent, entryGlobal, placedPlan, placedInfos) spec)
+  (entryM, resumeGeneric) <- case lowered of
+    [first, second] -> pure (first, second)
+    _ -> ioError (userError "pair finished lowering is not one entry plus one resume method")
+  assert "pair lowering emits the entry under the authoritative entry label"
+    (fmName entryM == "b" ++ show entryGlobal)
+  assert "pair lowering emits the resume under the authoritative resume label"
+    (fmName resumeGeneric == "b" ++ show resumeGlobal)
+  resumeInfo <- requireRight "pair finished resume info" (pairResumeMethodInfo entryInfo spec)
+  assert "pair finished resume repeats the validated emission" (resumeInfo == emitted)
+  let finishedPair = [entryM, resumeGeneric { fmInfos = [resumeInfo] }]
+  requireRight "pair finished resume agreement"
+    (checkPairResumeInfo spec entryInfo resumeInfo "pair finished")
+  let provided = [workerIdent, mainIdent]
+      labelMap =
+        [(workerIdent, calleeEntry), (mainIdent, entryGlobal), (mainIdent, resumeGlobal)]
+  mapM_ (validateRole provided labelMap finishedPair) finishedPair
+  specAgain <- requireRight "pair continuation re-match"
+    (matchPairContinuation pairFrameDoc geo placed (mainIdent, entryGlobal, resumeGlobal, entryHalf, resumeHalf) placedInfos)
+  assert "pair re-match repeats the validated spec" (specAgain == spec)
+  loweredAgain <- requireRight "pair finished re-lowering"
+    (lowerContinue geo (mainIdent, entryGlobal, placedPlan, placedInfos) specAgain)
+  resumeInfoAgain <- requireRight "pair finished resume re-info"
+    (pairResumeMethodInfo entryInfo specAgain)
+  (entryM2, resumeGeneric2) <- case loweredAgain of
+    [first, second] -> pure (first, second)
+    _ -> ioError (userError "pair finished re-lowering is not one entry plus one resume method")
+  assert "pair finished methods equal the re-derived assembly"
+    (finishedPair == [entryM2, resumeGeneric2 { fmInfos = [resumeInfoAgain] }])
