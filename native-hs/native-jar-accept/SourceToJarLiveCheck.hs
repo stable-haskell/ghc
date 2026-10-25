@@ -11,6 +11,7 @@
 -- actual-install leg) and every other leg still runs.
 module Main (main) where
 
+import BootArchiveReuse (BootArchiveReuse (..))
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Capture (DrainOutcome (..))
 import Control.Exception (IOException, catch, evaluate)
@@ -284,9 +285,15 @@ check home supervisor sha fixtures owned maybeClasspath = do
         Left why -> ioError (userError (name ++ ": " ++ show why))
         Right receipt -> do
           assert (name ++ ": native claim required (no legacy fallback)") (jsEnvelopeArgv receipt /= Nothing)
-          assert (name ++ ": native boot evidence required") (jsBootArgv receipt /= Nothing)
           assert (name ++ ": native envelope staged evidence required") (jsEnvelopeStageArgv receipt /= Nothing)
-          assert (name ++ ": native boot staged evidence required") (jsBootStageArgv receipt /= Nothing)
+          case jsBootReuse receipt of
+            Just (BootCompiled _ _ _) -> do
+              assert (name ++ ": native boot evidence required") (jsBootArgv receipt /= Nothing)
+              assert (name ++ ": native boot staged evidence required") (jsBootStageArgv receipt /= Nothing)
+            Just (ArchiveReused _ _ _ _ _ _) ->
+              assert (name ++ ": reuse leg carries no boot compile argv")
+                (jsBootArgv receipt == Nothing && jsBootStageArgv receipt == Nothing)
+            _ -> ioError (userError (name ++ ": native claim must carry a boot-library receipt"))
           successOn name out (Right receipt)
       success name result = successOn name output result
       -- Producer-record negative cases (fixtures minted under owned,
@@ -568,6 +575,7 @@ checkReceipt java layout boot output receipt = do
       assert "legacy path carries no boot-only compile evidence" (jsBootArgv receipt == Nothing)
       assert "legacy path carries no staged envelope evidence" (jsEnvelopeStageArgv receipt == Nothing)
       assert "legacy path carries no staged boot evidence" (jsBootStageArgv receipt == Nothing)
+      assert "legacy path carries no boot-library receipt" (jsBootReuse receipt == Nothing)
       let expectedCC = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.Main","--require-entry","--jar",program] ++ boot ++ [fresh]
       assert "exact compiler argv includes bootDocs in index order, no duplicated Java" (cc == expectedCC)
     Just envArgv -> do
@@ -588,11 +596,24 @@ checkReceipt java layout boot output receipt = do
           expectedBoot = [java,"-Xmx1g","-XX:ActiveProcessorCount=4","-cp",cp,"ghcjvm.compiler.Main","--jar",program] ++ boot
           tool = nativeEnvelopePath layout
       assert "native envelope-java argv is exact, no Java lowering of fresh module" (cc == expectedEC)
-      assert "boot-only compile evidence pins boot docs without entry gate or fresh module" (jsBootArgv receipt == Just expectedBoot)
       assert "envelope producer staged argv wraps the observed logical producer argv"
         (maybe False (wrappedAs envArgv) (jsEnvelopeStageArgv receipt))
-      assert "boot compile staged argv wraps the observed logical boot argv"
-        (maybe False (wrappedAs expectedBoot) (jsBootStageArgv receipt))
+      case jsBootReuse receipt of
+        Just (BootCompiled _ _ _) -> do
+          assert "boot-only compile evidence pins boot docs without entry gate or fresh module" (jsBootArgv receipt == Just expectedBoot)
+          assert "boot compile staged argv wraps the observed logical boot argv"
+            (maybe False (wrappedAs expectedBoot) (jsBootStageArgv receipt))
+        Just reused@(ArchiveReused _ _ docs _ _ copyBytes) -> do
+          assert "reuse leg carries no boot compile argv" (jsBootArgv receipt == Nothing)
+          assert "reuse leg carries no staged boot argv" (jsBootStageArgv receipt == Nothing)
+          assert "reuse receipt carries bound documents" (not (null docs))
+          assert "reuse receipt carries positive copied bytes" (copyBytes > 0)
+          record <- readFile (bootArchiveShaRecordPath layout)
+          case record of
+            sha | length sha == 65 && last sha == '\n'
+                && all (`elem` "0123456789abcdef") (take 64 sha)
+                && reusedArchiveSha256 reused == take 64 sha -> pure ()
+            _ -> ioError (userError "reuse receipt archive digest disagrees with the installer SHA record")
       shaRecord <- readFile (installHome layout </> "libexec/ghc-jvm/sha256sum-path.txt")
       case (envArgv, lines shaRecord) of
         ([t, "--doc", doc, "--source", src, "--out", out, "--sha256sum", sha], [pinned])

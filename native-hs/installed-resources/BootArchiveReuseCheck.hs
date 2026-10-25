@@ -345,7 +345,9 @@ prepare dir docs licenses classes withManifest = do
     createDirectoryIfMissing True (takeDirectory absolute)
     writeFile absolute content) docs
   writeFile index "index-content"
-  mapM_ (\(name, content, _) -> writeFile (licDir </> name) content) licenses
+  mapM_ (\(name, content, _) -> do
+    createDirectoryIfMissing True (takeDirectory (licDir </> name))
+    writeFile (licDir </> name) content) licenses
   writeFile feature "feature-content"
   writeZip archive ([(name, content) | (name, content) <- classes]
     ++ [(manifestEntryName, "Manifest-Version: 1.0\n") | withManifest])
@@ -557,6 +559,26 @@ pureLegs = do
     "boot archive manifest is malformed: unknown producer kind: java-semantic; refusing reuse"
     (parseBootArchiveManifest pureManifestPath
       (renderFixture baseFm { fmProducer = "java-semantic" }))
+  -- The installed license directory is a tree, so the inventory
+  -- carries '/'-separated relative paths; a bare basename stays a
+  -- valid single-segment entry.
+  check "parse-licenses-nested"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLicenses = [("LICENSE", shaF), ("ghcjvm/LICENSE", shaA)] })
+      == Right baseManifest
+        { manifestLicenses = [("LICENSE", shaF), ("ghcjvm/LICENSE", shaA)] })
+  expectRefusal "parse-licenses-traversal" ArchiveMalformed
+    "boot archive manifest is malformed: license name must be a relative path; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLicenses = [("../evil", shaF)] }))
+  expectRefusal "parse-licenses-absolute" ArchiveMalformed
+    "boot archive manifest is malformed: license name must be a relative path; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLicenses = [("/etc/LICENSE", shaF)] }))
+  expectRefusal "parse-licenses-backslash" ArchiveMalformed
+    "boot archive manifest is malformed: license name must be a relative path; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLicenses = [("a\\b", shaF)] }))
   check "decline-empty" (declineForFresh (map fst baseDocs) [] == Nothing)
   check "decline-fresh-alongside"
     (declineForFresh (map fst baseDocs) ["Main.hs"] == Nothing)
@@ -901,6 +923,51 @@ licenseExtraLeg dir = do
   calls <- readIORef log
   check "license-extra-no-seam" (null calls)
 
+-- | Nested license tree (Source113 integration): the installed
+-- license directory is a tree, so an inventory with '/'-separated
+-- relative paths reuses with the nested bindings in the receipt.
+nestedLicenseLeg :: FilePath -> IO ()
+nestedLicenseLeg dir = do
+  slice <- prepare dir stdDocs
+    [("LICENSE", "license-text", shaF), ("ghcjvm/LICENSE", "nested-text", shaA)]
+    stdClasses True
+  writeSliceManifest slice (sliceManifest slice)
+  log <- newIORef []
+  let expect = (expectFor (sliceArchive slice) (sliceIndex slice))
+        { expectLicenses = [("LICENSE", shaF), ("ghcjvm/LICENSE", shaA)] }
+  outcome <- runStd slice (sliceTable slice) expect
+    (stubSeam log) (sliceStaging slice) []
+  case outcome of
+    Right (ReuseAccepted (ArchiveReused _ _ _ ident copy bytes)) -> do
+      check "nested-licenses-accepted" True
+      check "nested-licenses-identity"
+        (identityLicenses ident == [("LICENSE", shaF), ("ghcjvm/LICENSE", shaA)])
+      check "nested-licenses-bytes" (bytes > 0)
+      calls <- readIORef log
+      check "nested-licenses-seam" (calls == [copy])
+      contents <- listDirectory (sliceStaging slice)
+      check "nested-licenses-cleaned" (null contents)
+    _ -> throwIO (userError "FAIL nested-licenses: expected ReuseAccepted")
+
+-- | An uninventoried nested license entry refuses as stale installer
+-- state, naming the relative path.
+nestedLicenseExtraLeg :: FilePath -> IO ()
+nestedLicenseExtraLeg dir = do
+  slice <- prepareStd dir
+  writeSliceManifest slice (sliceManifest slice)
+  createDirectoryIfMissing True (sliceLicDir slice </> "ghcjvm")
+  writeFile (sliceLicDir slice </> "ghcjvm" </> "EXTRA") "extra-license"
+  log <- newIORef []
+  outcome <- runStd slice (sliceTable slice)
+    (expectFor (sliceArchive slice) (sliceIndex slice))
+    (stubSeam log) (sliceStaging slice) []
+  expectRefusal "nested-license-extra" ArchiveStale
+    ("boot archive manifest is stale: licenses changed since the archive was built (ghcjvm/EXTRA)"
+      ++ "; refusing reuse")
+    outcome
+  calls <- readIORef log
+  check "nested-license-extra-no-seam" (null calls)
+
 -- | A non-absolute staging parent refuses before minting.
 relativeStagingLeg :: FilePath -> IO ()
 relativeStagingLeg dir = do
@@ -1208,6 +1275,8 @@ ioLegs root = do
   cancellationLeg (root </> "cancellation")
   licenseDriftLeg (root </> "license-drift")
   licenseExtraLeg (root </> "license-extra")
+  nestedLicenseLeg (root </> "nested-licenses")
+  nestedLicenseExtraLeg (root </> "nested-license-extra")
   relativeStagingLeg (root </> "relative-staging")
 
 -- | Check runner: pure legs, zip legs, then one fresh slice per

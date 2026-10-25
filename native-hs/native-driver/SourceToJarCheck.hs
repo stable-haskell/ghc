@@ -46,6 +46,12 @@
 -- GHC\/java\/build launch happened here.
 module Main where
 
+import BootArchiveReuse
+  ( BootArchiveReuse (..)
+  , ManifestIdentity (..)
+  , ProducerKind (..)
+  , mkBootCompiled
+  )
 import Capture (DrainOutcome (..))
 import Control.Exception
   ( AsyncException (ThreadKilled)
@@ -59,7 +65,7 @@ import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import Data.Word (Word8)
 import DriverBinding (bindSchemaFile, readToolRecord)
-import InstalledResources (InstalledLayout (..), JavaBinding (..), installLayout, schemaSha256)
+import InstalledResources (InstalledLayout (..), JavaBinding (..), expectedProfile, installLayout, schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
 import Pipeline (PipelineFailure (..))
 import ProcAdapter (ProcOutcome (..))
@@ -83,6 +89,7 @@ import SourceToJar
   , entryDocFile
   , freshStageDir
   , isAsync
+  , mkJarSuccess
   , planSidecarFor
   , renderFailure
   , renderPrune
@@ -653,6 +660,62 @@ announceLegs = do
   second <- check "announcer silent on preflight refusal" (null seen)
   return (first + second)
 
+-- | Typed boot-library receipt matrix for 'mkJarSuccess': legacy
+-- (all boot slots 'Nothing', no receipt), the boot-docs-only compile
+-- leg (all four slots 'Just' with a 'BootCompiled' receipt), and the
+-- archive reuse leg (envelope pair 'Just', boot argv pair 'Nothing',
+-- with an 'ArchiveReused' receipt). A reuse is never evidenced by a
+-- compile argv and a compile leg never carries a reuse receipt.
+receiptLegs :: IO Int
+receiptLegs = do
+  let hex c = replicate 64 c
+      tool = "/home/libexec/ghc-jvm/module-envelope"
+      env = [tool, "--doc", "d", "--source", "s.hs", "--out", "o", "--sha256sum", "h"]
+      envStaged = ["/usr/bin/env", "-i"] ++ env
+      boot = ["/bin/java", "-Xmx1g", "-cp", "cp", "ghcjvm.compiler.Main", "--jar", "p.jar", "b1"]
+      bootStaged = ["/usr/bin/env", "-i"] ++ boot
+      cc = ["/bin/java", "envelope-application"]
+      ccStaged = ["/usr/bin/env", "-i"] ++ cc
+      ac = ["/bin/java", "assembly"]
+      acStaged = ["/usr/bin/env", "-i"] ++ ac
+      testIdentity = ManifestIdentity
+        { identityFrontendSha256 = hex 'd'
+        , identityGhcVersion = "9.14"
+        , identityJdkProfile = "jdk-25"
+        , identityWriterVersion = "boot-archiver-1"
+        , identityProducer = ReferenceJavaBootstrap
+        , identityProfile = expectedProfile
+        , identityFeatureSha256 = hex 'e'
+        , identityLicenses = []
+        , identityProducerReceipt = hex 'f'
+        }
+      testReuse = ArchiveReused (hex 'a') (hex 'b') [("doc", hex 'c')] testIdentity "copy.jar" 7
+      Right testCompiled = mkBootCompiled boot "p.jar" 7
+      good shape receipt = case mkJarSuccess "o.jar" 9 3 cc ac
+        (Just ccStaged) (Just acStaged)
+        (slot1 shape) (slot2 shape) (slot3 shape) (slot4 shape) receipt of
+        Right _ -> True
+        Left _ -> False
+        where
+          slot1 (a, _, _, _) = a
+          slot2 (_, b, _, _) = b
+          slot3 (_, _, c, _) = c
+          slot4 (_, _, _, d) = d
+      legacy = (Nothing, Nothing, Nothing, Nothing)
+      compile = (Just env, Just boot, Just envStaged, Just bootStaged)
+      reuse = (Just env, Nothing, Just envStaged, Nothing)
+  first <- check "legacy receipt carries no boot-library receipt" (good legacy Nothing)
+  second <- check "legacy receipt refuses a boot-compile receipt" (not (good legacy (Just testCompiled)))
+  third <- check "legacy receipt refuses a reuse receipt" (not (good legacy (Just testReuse)))
+  fourth <- check "compile leg carries a boot-compile receipt" (good compile (Just testCompiled))
+  fifth <- check "compile leg refuses a missing receipt" (not (good compile Nothing))
+  sixth <- check "compile leg refuses a reuse receipt" (not (good compile (Just testReuse)))
+  seventh <- check "reuse leg carries an archive-reuse receipt" (good reuse (Just testReuse))
+  eighth <- check "reuse leg refuses a missing receipt" (not (good reuse Nothing))
+  ninth <- check "reuse leg refuses a boot-compile receipt" (not (good reuse (Just testCompiled)))
+  tenth <- check "reuse leg refuses a boot compile argv" (not (good (Just env, Just boot, Just envStaged, Nothing) (Just testReuse)))
+  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth])
+
 main :: IO ()
 main = do
   cwd <- getCurrentDirectory
@@ -662,7 +725,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs])
         return (sum own))
   if fails /= 0
     then do

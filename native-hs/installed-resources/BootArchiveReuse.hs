@@ -95,6 +95,7 @@ module BootArchiveReuse
   , checkManifestBindings
   , declineForFresh
   , readZipEntryNames
+  , walkLicenseTree
   , reuseBootArchive
   ) where
 
@@ -147,7 +148,8 @@ import System.IO
   , withFile
   )
 import System.Posix.Files
-  ( fileMode
+  ( FileStatus
+  , fileMode
   , fileOwner
   , getSymbolicLinkStatus
   , isDirectory
@@ -525,7 +527,11 @@ parseDocRows manifestPath value = do
     then badManifest manifestPath "document list is empty"
     else mapM (parsePathRow manifestPath "docs[]") rows
 
--- | Parse the license inventory: sorted unique names, each row bound.
+-- | Parse the license inventory: sorted unique relative paths, each
+-- row bound. The installed license directory is a tree
+-- (per-installation subdirectories), so names are '/'-separated
+-- paths relative to that directory; a bare basename stays a valid
+-- single-segment path.
 parseLicenseRows :: FilePath -> JVal -> Either BootArchiveRefusal [(String, String)]
 parseLicenseRows manifestPath value = do
   rows <- asArray manifestPath "licenses" value
@@ -541,11 +547,24 @@ parseLicenseRows manifestPath value = do
         (bad : _) -> badManifest manifestPath ("unexpected field in licenses[]: " ++ bad)
         [] -> do
           name <- reqField manifestPath pairs "name" >>= asPathText manifestPath "licenses[].name"
-          if '/' `elem` name
-            then badManifest manifestPath "license name must be a basename"
-            else do
+          if validLicenseName name
+            then do
               sha <- reqField manifestPath pairs "sha256" >>= asSha manifestPath "licenses[].sha256"
               Right (name, sha)
+            else badManifest manifestPath "license name must be a relative path"
+
+-- | License inventory names are '/'-separated paths relative to the
+-- license directory: non-empty, no NUL (enforced by 'asPathText'),
+-- no backslashes, no leading slash, and no empty, dot or dot-dot
+-- segments. Basenames remain valid single-segment paths.
+validLicenseName :: String -> Bool
+validLicenseName name =
+  not (null name)
+  && '\\' `notElem` name
+  && not ("/" `isPrefixOf` name)
+  && all segmentOk (splitOn '/' name)
+  where
+    segmentOk segment = not (null segment) && segment /= "." && segment /= ".."
 
 -- | Parse the class inventory: non-empty, strictly sorted unique,
 -- well-formed boot-library class entries.
@@ -1190,23 +1209,64 @@ requireOwnedInputs [] _ = pure (Right ())
 requireOwnedInputs ((path, _) : rest) what =
   requireOwnedInput path what `andThen` \_ -> requireOwnedInputs rest what
 
--- | License inventory binding: the live directory listing must name
+-- | Recursive regular-file inventory of a license tree: '/'-separated
+-- paths relative to the root, strictly sorted. The installed license
+-- directory is a tree (per-installation subdirectories), so the
+-- inventory descends into directories and never lists them; anything
+-- unreadable refuses as a stage failure. A symbolic link is listed by
+-- name and never traversed (no cycle risk); the later ownership proof
+-- refuses it as a non-regular input.
+walkLicenseTree :: FilePath -> IO (Either BootArchiveRefusal [String])
+walkLicenseTree root = fmap sort <$> go ""
+  where
+    go rel = do
+      let dir = if null rel then root else root </> rel
+      attempt <- try (listDirectory dir)
+      case attempt of
+        Left err -> pure (Left (BootArchiveRefusal ArchiveStageFailure dir
+          ("boot archive licenses inventory unreadable: " ++ dir ++ ": "
+            ++ show (err :: IOException) ++ "; refusing reuse")))
+        Right names -> collect dir rel (sort names)
+    collect _ _ [] = pure (Right [])
+    collect dir rel (name : rest) = do
+      status <- try (getSymbolicLinkStatus (dir </> name))
+        :: IO (Either IOException FileStatus)
+      case status of
+        Left err -> pure (Left (BootArchiveRefusal ArchiveStageFailure (dir </> name)
+          ("boot archive license entry unreadable: " ++ (dir </> name) ++ ": "
+            ++ show err ++ "; refusing reuse")))
+        Right st
+          | isDirectory st -> do
+              sub <- go (joinRel rel name)
+              following <- collect dir rel rest
+              case (sub, following) of
+                (Right found, Right more) -> pure (Right (found ++ more))
+                (Left refusal, _) -> pure (Left refusal)
+                (_, Left refusal) -> pure (Left refusal)
+          | otherwise -> do
+              following <- collect dir rel rest
+              case following of
+                Left refusal -> pure (Left refusal)
+                Right more -> pure (Right (joinRel rel name : more))
+    joinRel "" name = name
+    joinRel rel name = rel ++ "/" ++ name
+
+-- | License inventory binding: the live license TREE must name
 -- exactly the manifest inventory (extras are stale installer state,
--- missing entries refuse as missing). Returns the ordered digest
+-- missing entries refuse as missing). Names are '/'-separated paths
+-- relative to the directory (see 'walkLicenseTree'); a bare basename
+-- stays a valid single-segment entry. Returns the ordered digest
 -- pairs for byte verification.
 requireLicenses
   :: FilePath
   -> [(String, String)]
   -> IO (Either BootArchiveRefusal [(FilePath, String)])
 requireLicenses dir want = do
-  attempt <- try (listDirectory dir)
-  case attempt of
-    Left err -> pure (Left (BootArchiveRefusal ArchiveStageFailure dir
-      ("boot archive licenses inventory unreadable: " ++ dir ++ ": "
-        ++ show (err :: IOException) ++ "; refusing reuse")))
-    Right names ->
-      let live = sort names
-          claimed = map fst want
+  walked <- walkLicenseTree dir
+  case walked of
+    Left refusal -> pure (Left refusal)
+    Right live ->
+      let claimed = map fst want
           extras = [name | name <- live, name `notElem` claimed]
           gone = [name | name <- claimed, name `notElem` live]
       in case extras of
