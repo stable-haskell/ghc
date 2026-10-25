@@ -182,6 +182,22 @@ native-installed-resources-check-build: ## Strict single-job build of the instal
 native-installed-resources-check: native-installed-resources-check-build ## Run the installed-resources parser/layout check (pure legs, owned binary, stdin closed)
 	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/installed-resources-check" </dev/null
 
+.PHONY: native-boot-archive-reuse-check-build
+.NOTPARALLEL: native-boot-archive-reuse-check-build
+native-boot-archive-reuse-check-build: ## Strict single-job build of the boot-archive reuse check (same qualified argv/packages as native-installed-resources-check-build; exact -i closure installed-resources + jstg-reader; module Main in BootArchiveReuseCheck.hs; separate owned obj/dumps/bin; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootarchivereusecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/boot-archive-reuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix \
+	  -inative-hs/installed-resources -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-archive-reuse-check \
+	  native-hs/installed-resources/BootArchiveReuseCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-archive-reuse-check"
+
+.PHONY: native-boot-archive-reuse-check
+native-boot-archive-reuse-check: native-boot-archive-reuse-check-build ## Run the boot-archive reuse check (pure legs, owned binary, stdin closed)
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/boot-archive-reuse-check" </dev/null
+
 .PHONY: native-planner-resource-check-build
 .NOTPARALLEL: native-planner-resource-check-build
 native-planner-resource-check-build: ## Strict single-job build of the installed planner-resource check (same qualified argv/packages as native-installed-resources-check-build; exact -i closure installed-resources + jstg-reader; module Main in PlannerResourceCheck.hs; separate owned obj/dumps/bin; pure legs, no tools needed)
