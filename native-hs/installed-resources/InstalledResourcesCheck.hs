@@ -222,6 +222,47 @@ main = do
       (if "ghc-jvm-frontend" `isSuffixOf` p then hashA
        else if "jstg-v2.schema.json" `isSuffixOf` p then schemaSha256 else hashB)))) resources >>= need "digest plumbing"
     check "explicit test provider plumbing only" (length snapshots == length (digestRequests resources))
+  bracket mint removeDirectoryRecursive $ \bootRoot -> do
+    let bootHome = bootRoot </> "boot-home"
+        bootLayout = installLayout bootHome
+        bootResources = DiscoveredResources bootLayout SearchPathJava [] [] [] [] [] [] []
+        noDigests :: FilePath -> IO (Either String String)
+        noDigests path = throwIO (userError ("boot archive discovery must not consult digests: " ++ path))
+        manifest = bootArchiveManifestPath bootLayout
+        archive = bootArchiveFilePath bootLayout
+        shaRecord = bootArchiveShaRecordPath bootLayout
+        receiptRecord = bootArchiveReceiptRecordPath bootLayout
+        goodRecord = (++ "\n")
+        upperA = map (\c -> if c == 'a' then 'A' else c) hashA
+    check "boot archive writer version" (bootArchiveWriterVersion == "boot-archiver-1")
+    check "boot archive paths sit beside the index" (manifest == takeDirectory (bootlibIndex bootLayout) </> "boot-archive-manifest.json"
+      && archive == takeDirectory (bootlibIndex bootLayout) </> "boot-archive.jar"
+      && shaRecord == takeDirectory (bootlibIndex bootLayout) </> "boot-archive.jar.sha256"
+      && receiptRecord == takeDirectory (bootlibIndex bootLayout) </> "boot-archive-producer-receipt.sha256")
+    check "boot archive SHA record round-trips" (parseBootArchiveShaRecord "boot archive SHA record" shaRecord (goodRecord hashA) == Right hashA)
+    expectCode "boot archive SHA record short refuses" MalformedResource (parseBootArchiveShaRecord "boot archive SHA record" shaRecord (goodRecord (take 63 hashA)))
+    expectCode "boot archive SHA record no-LF refuses" MalformedResource (parseBootArchiveShaRecord "boot archive SHA record" shaRecord (replicate 65 'a'))
+    expectCode "boot archive SHA record uppercase refuses" MalformedResource (parseBootArchiveShaRecord "boot archive SHA record" shaRecord (goodRecord upperA))
+    expectCode "boot archive SHA record empty refuses" MalformedResource (parseBootArchiveShaRecord "boot archive SHA record" shaRecord "")
+    absent <- need "boot archive absent needs nothing" =<< discoverBootArchiveConfig noDigests bootResources
+    check "boot archive absent means ordinary compile" (absent == Nothing)
+    createDirectoryIfMissing True (takeDirectory manifest)
+    writeFile manifest "{}"
+    writeFile archive "fixture bytes only; never executed"
+    writeFile shaRecord (goodRecord hashA)
+    writeFile receiptRecord (goodRecord hashB)
+    bound <- need "boot archive triple binds" =<< discoverBootArchiveConfig noDigests bootResources
+    check "boot archive triple binds shas" (bound == Just (BootArchiveConfig manifest archive hashA hashB))
+    removeFile shaRecord
+    expectCode "boot archive missing sha record refuses" MissingResource =<< discoverBootArchiveConfig noDigests bootResources
+    writeFile shaRecord (goodRecord (take 63 hashA))
+    expectCode "boot archive malformed sha record refuses" MalformedResource =<< discoverBootArchiveConfig noDigests bootResources
+    writeFile shaRecord (goodRecord hashA)
+    removeFile archive
+    expectCode "boot archive missing archive refuses" MissingResource =<< discoverBootArchiveConfig noDigests bootResources
+    writeFile archive "fixture bytes only; never executed"
+    removeFile receiptRecord
+    expectCode "boot archive missing receipt refuses" MissingResource =<< discoverBootArchiveConfig noDigests bootResources
   case args of
     [] -> putStrLn "SKIP actual install (pass its prefix as one argument)"
     [home] -> do
