@@ -1130,7 +1130,7 @@ native-jar-check-build: ## Strict single-job build of the source-to-JAR check bi
 
 .PHONY: native-driver-at-use-check-build
 .NOTPARALLEL: native-driver-at-use-check-build
-native-driver-at-use-check-build: ## Strict single-job build of the driver at-use regression check (same qualified argv/closure as native-jar-check-build plus process for the injected digest helper runner; separate owned obj/dumps; self-contained legs, no tools needed)
+native-driver-at-use-check-build: ## Strict single-job build of the driver at-use regression check (same qualified argv/closure as native-jar-check-build plus process for the injected digest helper runner; separate owned obj/dumps; build needs no tools, execution needs a functional GHC_JVM_HOME install)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/driveratusecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/driveratuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \

@@ -38,7 +38,20 @@
 --   same-docs index naming a foreign frontend, before
 --   'bindGateIndex' captures it. Requires the exact @JarBootJava "boot
 --   index frontend changed since discovery; refusing"@ refusal, no
---   published output, and no @Compiling@\/@Linking@ announcement.
+--   published output, and no @Compiling@\/@Linking@ announcement. The
+--   window is the gate's own order in 'validateBootDocsNative':
+--   dependency snapshot batch (frontend first, index snapshot-only)
+--   -> 'bindGateSchema' -> 'bindGateIndex', which compares the
+--   re-read index against the batch snapshot and the parsed frontend
+--   against the batch frontend snapshot. Swapping on the batch's
+--   first (frontend) observation therefore lands in the batch's own
+--   index snapshot, so the re-read matches and only the frontend
+--   identity check refuses. The sole provider callback between the
+--   batch and the capture ('bindGateSchema' hashing its staged
+--   schema copy) is post-snapshot, so it is not a seam for this
+--   refusal: swapping there would refuse with the snapshot-mismatch
+--   string instead. The order proof below pins the swap strictly
+--   between the batch's frontend and index observations.
 --
 -- Preserved coverage: existing 'SourceToJarCheck' legs (argv/pure),
 -- protected oracle/legacy provider-count assertions, and every
@@ -112,7 +125,8 @@ import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath ((</>), takeFileName)
 import System.IO (hPutStrLn, stderr)
 import System.Posix.Files
-  ( createSymbolicLink
+  ( FileStatus
+  , createSymbolicLink
   , getSymbolicLinkStatus
   , isDirectory
   , isRegularFile
@@ -228,6 +242,11 @@ isDocCopyProvider total event = case event of
   EvProvider path -> takeFileName path == ("doc-" ++ show (total - 1) ++ ".json")
   _ -> False
 
+isVerifierEvent :: ProbeEvent -> Bool
+isVerifierEvent event = case event of
+  EvVerifier _ -> True
+  _ -> False
+
 isSwapEvent, isMutateEvent :: ProbeEvent -> Bool
 isSwapEvent event = case event of
   EvSwap _ -> True
@@ -270,6 +289,10 @@ replaceOnce needle replacement haystack
 -- | Set up one leg: pristine copy of the functional install, bound
 -- inputs, observation refs, and the injected seams. Every anomaly
 -- fails fast with its reason; nothing is defaulted or substituted.
+-- Once the owned root exists, EVERY failure path (Left or sync
+-- exception) first removes the partial tree via 'setupCleaned'; a
+-- failed cleanup is appended to the report, never swallowed. The
+-- success path keeps the root for the runner's loud-failing teardown.
 setupLeg :: String -> TrapArm -> IO (Either String LegSetup)
 setupLeg leg initialTrap = do
   homeEnv <- lookupEnv "GHC_JVM_HOME"
@@ -277,18 +300,49 @@ setupLeg leg initialTrap = do
     Nothing -> pure (Left "GHC_JVM_HOME is unset; it must name the functional install to copy")
     Just "" -> pure (Left "GHC_JVM_HOME is empty; it must name the functional install to copy")
     Just home -> do
-      tmpParent <- getTemporaryDirectory >>= canonicalizePath
-      pid <- getProcessID
-      let root = tmpParent </> ("driver-at-use-" ++ leg ++ "-" ++ show pid)
-          copy = root </> "install"
-      made <- try (createDirectory root) :: IO (Either IOException ())
-      case made of
+      tmpE <- try (getTemporaryDirectory >>= canonicalizePath) :: IO (Either IOException FilePath)
+      case tmpE of
         Left err -> pure (Left ("owned leg root refused: " ++ show err))
-        Right () -> do
-          copied <- tryCopyTree home copy
-          case copied of
-            Left why -> pure (Left ("install copy refused: " ++ why))
-            Right () -> setupBound leg root copy initialTrap
+        Right tmpParent -> do
+          pid <- getProcessID
+          let root = tmpParent </> ("driver-at-use-" ++ leg ++ "-" ++ show pid)
+              copy = root </> "install"
+          made <- try (createDirectory root) :: IO (Either IOException ())
+          case made of
+            Left err -> pure (Left ("owned leg root refused: " ++ show err))
+            Right () -> setupCleaned root $ do
+              copied <- tryCopyTree home copy
+              case copied of
+                Left why -> pure (Left ("install copy refused: " ++ why))
+                Right () -> setupBound leg root copy initialTrap
+
+-- | Owned-root cleanup for every setup failure path: after the root
+-- is created, ANY failure (Left or sync exception) first removes the
+-- partial owned tree, then reports. A cleanup failure is appended to
+-- the report (never swallowed); async cancellations rethrow after
+-- cleanup, like the leg runner. The success path keeps the root for
+-- the runner's loud-failing teardown.
+setupCleaned :: FilePath -> IO (Either String LegSetup) -> IO (Either String LegSetup)
+setupCleaned root action = do
+  outcome <- try action :: IO (Either SomeException (Either String LegSetup))
+  case outcome of
+    Left err
+      | isAsync err -> do
+          _ <- try (removeDirectoryRecursive root) :: IO (Either IOException ())
+          throwIO err
+      | otherwise -> do
+          cleanupE <- try (removeDirectoryRecursive root) :: IO (Either IOException ())
+          case cleanupE of
+            Left cerr ->
+              pure (Left ("setup threw: " ++ show err ++ "; setup cleanup refused (owned scratch leaked): " ++ show cerr))
+            Right () -> pure (Left ("setup threw: " ++ show err))
+    Right (Left why) -> do
+      cleanupE <- try (removeDirectoryRecursive root) :: IO (Either IOException ())
+      case cleanupE of
+        Left cerr ->
+          pure (Left (why ++ "; setup cleanup refused (owned scratch leaked): " ++ show cerr))
+        Right () -> pure (Left why)
+    Right (Right st) -> pure (Right st)
 
 setupBound :: String -> FilePath -> FilePath -> TrapArm -> IO (Either String LegSetup)
 setupBound leg root copy initialTrap = do
@@ -463,6 +517,46 @@ legVerifier st found = do
       Left why -> Left (path, why)
       Right sha -> Right sha
 
+-- | Mutation gate: the index may only be touched when it resolves
+-- to a regular non-symlink file strictly under the owned install
+-- copy. The copied tree preserves symlinks, so the path is
+-- canonicalized first: a copied symlink (or a symlinked ancestor)
+-- escaping to the external install refuses instead of being
+-- followed by the byte write. Unsafe layouts refuse loudly through
+-- the trap error channel; nothing is written.
+requireOwnedIndexFile :: LegSetup -> IO (Either String ())
+requireOwnedIndexFile st = do
+  copyE <- try (canonicalizePath (lsCopy st)) :: IO (Either IOException FilePath)
+  case copyE of
+    Left err -> pure (Left ("refusing index mutation: cannot canonicalize owned copy " ++ lsCopy st ++ ": " ++ show err))
+    Right copyCanon -> do
+      indexE <- try (canonicalizePath (lsIndex st)) :: IO (Either IOException FilePath)
+      case indexE of
+        Left err -> pure (Left ("refusing index mutation: cannot canonicalize index path " ++ lsIndex st ++ ": " ++ show err))
+        Right canon
+          | not (underCopy copyCanon canon) ->
+              pure (Left ("refusing index mutation outside the owned copy: " ++ canon))
+          | otherwise -> do
+              statusE <- try (getSymbolicLinkStatus (lsIndex st)) :: IO (Either IOException FileStatus)
+              case statusE of
+                Left err -> pure (Left ("refusing index mutation: cannot inspect index path " ++ lsIndex st ++ ": " ++ show err))
+                Right status
+                  | isSymbolicLink status ->
+                      pure (Left ("refusing index mutation through a symlink: " ++ lsIndex st))
+                  | not (isRegularFile status) ->
+                      pure (Left ("refusing index mutation of a non-regular index file: " ++ lsIndex st))
+                  | otherwise -> pure (Right ())
+
+-- | Strict containment: the child must name a path below the parent
+-- directory, never the parent itself and never a sibling sharing a
+-- string prefix.
+underCopy :: FilePath -> FilePath -> Bool
+underCopy parent child
+  | parent == "/" = not (null child) && head child == '/'
+  | otherwise =
+      let rest = drop (length parent) child
+      in parent `isPrefixOf` child && not (null rest) && head rest == '/'
+
 -- | Negative-2 trigger: swap the installed index for the
 -- same-docs foreign-frontend index, then keep hashing real bytes.
 -- The current bytes must still equal the discovery-time bytes, and
@@ -471,40 +565,48 @@ legVerifier st found = do
 -- reports the trap failure through the provider result.
 fireFrontendSwap :: LegSetup -> IO (Either String String)
 fireFrontendSwap st = do
-  currentE <- readBoundedInput maxBytes (lsIndex st)
-  case currentE of
-    Left failure -> pure (Left ("swap trap index unreadable: " ++ show failure))
-    Right bounded
-      | decodedText bounded /= lsOrigText st ->
-          pure (Left "swap trap index changed before the trap fired; refusing to swap over unknown bytes")
-      | otherwise -> case replaceOnce (lsF1 st) (lsF2 st) (lsOrigText st) of
-          Nothing -> pure (Left "swap trap frontend hash is not unique in the index; refusing to guess")
-          Just swapped -> case parseBootIndex (lsIndex st) swapped of
-            Left refusal -> pure (Left ("swap trap index re-parse refused: " ++ show refusal))
-            Right (parsedFront, parsedDocs)
-              | parsedFront /= lsF2 st ->
-                  pure (Left "swap trap re-parse frontend mismatch; refusing to write")
-              | [bootPath doc | doc <- parsedDocs] /= [docPath | (docPath, _) <- lsDocs st] ->
-                  pure (Left "swap trap re-parse documents mismatch; refusing to write")
-              | otherwise -> do
-                  BS.writeFile (lsIndex st) (Encoding.encodeUtf8 (Text.pack swapped))
-                  modifyIORef' (lsLog st) (++ [EvSwap (lsIndex st)])
-                  writeIORef (lsTrap st) TrapSpent
-                  pure (Right (lsF2 st))
+  owned <- requireOwnedIndexFile st
+  case owned of
+    Left why -> pure (Left why)
+    Right () -> do
+      currentE <- readBoundedInput maxBytes (lsIndex st)
+      case currentE of
+        Left failure -> pure (Left ("swap trap index unreadable: " ++ show failure))
+        Right bounded
+          | decodedText bounded /= lsOrigText st ->
+              pure (Left "swap trap index changed before the trap fired; refusing to swap over unknown bytes")
+          | otherwise -> case replaceOnce (lsF1 st) (lsF2 st) (lsOrigText st) of
+              Nothing -> pure (Left "swap trap frontend hash is not unique in the index; refusing to guess")
+              Just swapped -> case parseBootIndex (lsIndex st) swapped of
+                Left refusal -> pure (Left ("swap trap index re-parse refused: " ++ show refusal))
+                Right (parsedFront, parsedDocs)
+                  | parsedFront /= lsF2 st ->
+                      pure (Left "swap trap re-parse frontend mismatch; refusing to write")
+                  | [bootPath doc | doc <- parsedDocs] /= [docPath | (docPath, _) <- lsDocs st] ->
+                      pure (Left "swap trap re-parse documents mismatch; refusing to write")
+                  | otherwise -> do
+                      BS.writeFile (lsIndex st) (Encoding.encodeUtf8 (Text.pack swapped))
+                      modifyIORef' (lsLog st) (++ [EvSwap (lsIndex st)])
+                      writeIORef (lsTrap st) TrapSpent
+                      pure (Right (lsF2 st))
 
 -- | Negative-1 trigger: append one byte to the installed index file
 -- (an actual non-document digest dependency inside the recheck set),
 -- after confirming the gate still sees the discovery-time bytes.
 fireReuseMutate :: LegSetup -> IO (Either String ())
 fireReuseMutate st = do
-  current <- BS.readFile (lsIndex st)
-  if current /= lsOrigBytes st
-    then pure (Left "mutate trap index changed before the trap fired; refusing to mutate over unknown bytes")
-    else do
-      BS.appendFile (lsIndex st) driftByte
-      modifyIORef' (lsLog st) (++ [EvMutate (lsIndex st)])
-      writeIORef (lsTrap st) TrapSpent
-      pure (Right ())
+  owned <- requireOwnedIndexFile st
+  case owned of
+    Left why -> pure (Left why)
+    Right () -> do
+      current <- BS.readFile (lsIndex st)
+      if current /= lsOrigBytes st
+        then pure (Left "mutate trap index changed before the trap fired; refusing to mutate over unknown bytes")
+        else do
+          BS.appendFile (lsIndex st) driftByte
+          modifyIORef' (lsLog st) (++ [EvMutate (lsIndex st)])
+          writeIORef (lsTrap st) TrapSpent
+          pure (Right ())
 
 -- | The request one leg runs: immutable in-call inputs only. The
 -- request and the resolved java path are never mutated mid-run;
@@ -674,11 +776,18 @@ judgeFrontend st outcome events anns outExists postBytes =
     swapPoss = eventPositions (== EvSwap (lsIndex st)) events
     frontPoss = eventPositions (isProviderPath (lsFrontend st)) events
     indexPoss = eventPositions (isProviderPath (lsIndex st)) events
+    batchPoss = eventPositions isVerifierEvent events
     orderProblems =
       ["frontend swap never fired" | null swapPoss]
         ++ ["frontend swap fired more than once" | length swapPoss /= 1]
         ++ ["foreign frontend equals the discovery frontend" | lsF2 st == lsF1 st]
+        ++ ["gate dependency snapshot did not run exactly once before the refusal" | length batchPoss /= 1]
+        ++ ["frontend was not observed exactly once before the refusal" | length frontPoss /= 1]
+        ++ ["gate index capture was not observed exactly once" | length indexPoss /= 1]
         ++ ["swap is not ordered after discovery and before gate index capture"
            | not (null swapPoss) && not (null frontPoss) && not (null indexPoss)
                && not (head swapPoss == head frontPoss + 1 && head swapPoss < head indexPoss)]
+        ++ ["swap is not inside the initial dependency snapshot batch"
+           | not (null batchPoss) && not (null swapPoss)
+               && not (head batchPoss < head swapPoss)]
     swapProblems = ["unexpected index mutation in the frontend leg" | any isMutateEvent events]
