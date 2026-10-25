@@ -6600,3 +6600,138 @@ window — no runtime data ABI is invented. Wrapper/continuation
 profiles stay additive and exact; frozen `validatePlan`,
 pure-adapter, and v1.5/v1.11 gates are untouched. Java never
 re-lowers Haskell. No push.
+
+
+Adopted from R commit d91136a76a6570a96a2a105be79acdc7d73edd70 (exact section; criteria/history otherwise unchanged):
+
+### Closed REF/VOID tail-body extension decision (2026-10-25)
+
+Fresh bounded source reviews at b755232a4295f326620791ec51a848f32970dd22
+identify a useful independent lowering lane on existing FinishedMethod
+operations. This does not add a JSTG/RTS ABI or widen generic replay.
+Muse retains the whole native outcome, author corrections and shared joins.
+
+A new disjoint ModuleRefTailLower helper/check may lower capture-free
+top-level closures with VOID-only formals and direct, exactly saturated
+global tail applications. Resolve full binding identities, owning document,
+arity, representations, labels/Infos, imports and static-value kinds from
+the actual validated AST/request and authoritative placement. Refuse unknown
+representations, captures, local targets, nested control flow, partial or
+oversaturated calls, and unproven operands. Owned positive-arity FUNCTION
+values may use the existing validated Pap.ofFunction pattern; imported
+function values remain refused. Existing imported direct calls, r-bank
+writes, Fiber.next and CONTINUE keep explicit Haskell dispatch unchanged.
+
+PlanModel's word-oriented vocabulary cannot represent these operands.
+Do not counterfeit a scalar Plan or accept caller-supplied finished methods.
+The integrator first establishes an explicit AST-derived body alternative
+at the collection join. Assembly re-derives the helper output from the same
+validated source and resolved context and compares exact methods, retaining
+existing FinishedMethod validation. Preserve pure/frame admission and the
+original f914 frame-pair/descriptor decision unchanged. A shared request
+must be the exact validated produced request, or equivalently revalidated;
+an unchecked caller request is insufficient provenance.
+
+Constructor statics, CAF thunk cells and string-address cells differ.
+Never treat an arbitrary statics slot as an evaluated closure. Admit only
+source-proven values with established existing kind/lifetime semantics;
+otherwise refuse explicitly. Arbitrary incoming REF formals/Fiber.takeR,
+heap/case lowering and new CAF/blackhole behavior are outside this slice.
+
+Muse may assign only the new helper/check and owned fixtures to a separate
+writer once this context interface is stable with the current frame owner;
+Muse owns shared Scaffold/Produce/Make integration. Use available capacity
+for this alongside retained boot and acceptance corrections, within six
+total writers and one heavy job. Do not duplicate A's frame implementation.
+
+The first narrow result proves real compiler-recorded root/runMainIO tail
+wrappers by AST identity, independent of Hello names/table positions.
+The functional milestone remains a fresh external changed-greeting program
+with a renamed owned action helper, copied standalone JAR and exact output.
+That milestone also requires actual string/CAF/static/IO dependencies to be
+implemented and qualified; this helper alone does not prove printing,
+I#/boxing, general static payloads or the noinline worker case. Positive
+and refusal checks cover actual AST-to-method production and the assembly
+join, including wrong arity/identity/kind and supplied-method mismatch.
+All execution is currently UNRUN; host/retry/sandbox/oracle safeguards,
+full-export library behavior and acceptance criteria remain unchanged.
+No new goal, approval packet, broader compatibility claim or push.
+
+
+Adopted from R commit c26cc0e8fac0c280fa10a1d99a80850ed8301f22 (exact section; criteria/history otherwise unchanged):
+
+### Frozen-pair formal-arity field clarification (2026-10-25)
+
+The f914 decision's arity1/factory1 is literal: the frozen pair must carry
+MethodInfo.miFormalArity = 1, independently of miIncomingW = 1 and
+miIncomingR = 0. A generic formal0/incoming1 record does not preserve this
+descriptor. IntNonTailCallFrame's idArity and idWords are distinct fields.
+Current frozen Java Codegen carries resumeInfo.arity()1 and its Info.block
+factory yields formal1; Info.blockWithFormal passes an explicit formal0
+unchanged. Calling the latter physical1 does not retain the required field.
+
+This clarifies the existing decision; it does not change acceptance or the
+RTS/wire ABI. Preserve generic0 through its existing closed profile. Complete
+the coordinated pair-specific native record, finished-method admission and
+Java mechanical consumer/factory path as one outcome, with exact positive
+metadata/factory1 and refusal controls plus unchanged generic0 coverage.
+Muse owns the required shared consumer edits; a writer allowlist limited
+to native files is not a reason to substitute0. Keep author corrections
+within the same outcome. Do not broadly admit arbitrary RETURN_POINT arity1.
+
+At immutable0a075792311ee0727c22d6729c3a0442fc4e738d, the native helper and
+consumer still use0; this is a source contract mismatch, not a demonstrated
+runtime failure. The per-half bounds and old combined-plan routing fixes
+are separately source-coherent and need not be undone or re-proved.
+Execution remains UNRUN; no protected oracle, resource cap or goal criterion
+is changed. No approval packet or push.
+
+
+Adopted from R commit 940be6e0843c57ed1d50e96012d8c89232393456 (exact section; criteria/history otherwise unchanged):
+
+### Installed boot-library artifact reuse: bootstrap milestone (2026-10-25)
+
+A scoped fresh read-only assessment of current SourceToJar/InstalledResources,
+Goal29 criteria and accepted ADR0006/0012 identified the remaining ordinary
+boot-only Java semantic compile at compileCommandNoEntry. Native validation
+and Python-free driver code do not remove that lowering dependency.
+
+Adopt an installed, validated library-only archive as an intermediate
+fresh-user compilation milestone. An ordinary invocation may copy/reuse
+those exact bound library classes, then lower every fresh user/local module
+through native Haskell and the existing mechanical API writer/envelope and
+assembler. This is ordinary installed-library reuse, never a cached Hello
+or a substitute user program. Native decline must remain explicit on this
+milestone, not silently invoke Java semantic lowering for fresh source.
+
+The resource interface must bind archive bytes, complete ordered boot index
+and document hashes, source/frontend/compiler/writer identities, source
+profile/JSTG/RTS ABI/JDK/machine/native OS-architecture profile, feature
+manifest and licenses. SHA integrity alone is not semantic provenance.
+Keep native boot semantic validation/reuse and original validation receipts;
+establish the setup producer's actual source-to-class provenance. Refuse
+stale/mismatched/incomplete inputs, executable entry metadata, cached user
+modules or unexpected archive entries. Preserve full-export library data,
+classfile restrictions, Loader/Linker checks and duplicate/collision refusal.
+
+Reuse only an owned verified copy; recheck resource/manifest at use and
+bind the copied bytes. Preserve cleanup and atomic publication. Extend
+typed success evidence with an explicit archive-reuse receipt; never
+fabricate observed compile argv for a stage that did not run. Reuse the
+existing ModuleEnvelopeMain appendOwned and AssembleExecutable path.
+
+A reference-Java-produced library during setup is explicitly a BOOTSTRAP
+artifact. It cannot prove native boot-source compilation, whole207 native
+lowering or Goal29 completion. Criteria1-8 and the whole-supported-binding
+requirement remain unchanged; native family implementation continues.
+Replacing the setup library producer with Haskell remains required for the
+whole-backend claim. Do not relabel a Java semantic producer as mechanical.
+
+Muse owns the small resource/receipt interface, shared integration and
+parallel installer/helper/refusal/consumer work once that interface is
+stable. Retain current authors, source fixes and actual fresh IO lowering.
+This creates no new pipeline, ABI, goal or approval packet, and changes no
+execution/resource/retry authority. All setup/build/run is still subject
+to fresh admission and the single heavy lease. No artifact is qualified
+by this decision, and no performance or compatibility expansion is claimed.
+No push.
