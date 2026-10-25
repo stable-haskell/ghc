@@ -35,6 +35,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import Data.List (isInfixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (..)
@@ -77,6 +78,7 @@ import ModuleCollection
   , parseCollectionGeometry
   , relocatePairPlans
   , resumeIndexFor
+  , validateRoutedRequest
   )
 import ModuleEnvelope
   ( Envelope (..)
@@ -88,9 +90,11 @@ import ModuleEnvelope
   )
 import ModuleProduce (bindingPlacement)
 import ModuleRequest
-  ( ModuleBinding (..)
+  ( BodyInfo (..)
+  , ModuleBinding (..)
   , ModuleRequest (..)
   , ProgramEntry (..)
+  , RefBodyAlt (..)
   )
 import ModuleScaffold (lowerContinue)
 import PlanAdmission
@@ -123,6 +127,7 @@ main = do
   pairRealPathControls
   nativeDocControl
   helloNativeDocControl
+  helloRoutedControls
   putStrLn "ModuleProductionCheck: production-path checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -919,3 +924,97 @@ helloNativeDocControl = do
       where
         match (FLoadRef 0, FGetField _ f _, FLdcInt n, FArrayLoad) = f == field && n == idx
         match _ = False
+
+-- | Routed-mirror mixed fixtures: one closed REF tail binding, one
+-- address binding and one static binding over a document carrying the
+-- REF closure and the address string item. The REF body is a closed
+-- self tail call, so every reference resolves inside the request's
+-- own pools; the address bytes are even-length hexadecimal ("5458",
+-- the ASCII of the TX test string). Constructor identity and
+-- definition back the static row.
+refTailRoutedIdent, hexRoutedIdent, conRoutedIdent, staticRoutedIdent :: LM.Identity
+refTailRoutedIdent = LM.Identity "binding" "u" "Main" "main" "v" Nothing Nothing
+hexRoutedIdent = LM.Identity "binding" "u" "Main" "hexstr" "v" Nothing Nothing
+conRoutedIdent = LM.Identity "constructor" "u" "Main" "MkTest" "v" Nothing Nothing
+staticRoutedIdent = LM.Identity "binding" "u" "Main" "teststatic" "v" Nothing Nothing
+
+refTailRoutedAst, hexRoutedAst, voidRoutedAst :: AstIdent
+refTailRoutedAst = AstIdent BindingEntity (Just "u") (Just "Main") "v" "main" Nothing Nothing
+hexRoutedAst = AstIdent BindingEntity (Just "u") (Just "Main") "v" "hexstr" Nothing Nothing
+voidRoutedAst = AstIdent BindingEntity (Just "u") (Just "Main") "v" "void" Nothing Nothing
+
+hexRoutedItem :: AstItem
+hexRoutedItem = AstString (AstBinder hexRoutedAst [AstRep "addr"] (Just True)) "5458"
+
+refTailRoutedClosure :: AstRhs
+refTailRoutedClosure =
+  AstClosure "reentrant" "dont-care" [] [AstBinder voidRoutedAst [] (Just False)]
+    (AstApp refTailRoutedAst []) (Just [AstRep "lifted"]) Nothing
+
+refTailRoutedGroup :: AstItem
+refTailRoutedGroup =
+  AstBindGroup False [AstBind (AstBinder refTailRoutedAst [AstRep "lifted"] (Just True)) refTailRoutedClosure]
+
+mixedRoutedDoc :: AstDoc
+mixedRoutedDoc =
+  AstDoc "2.2-draft" "u" "Main" [] [refTailRoutedGroup, hexRoutedItem] [] [] []
+
+mixedRoutedReq :: ModuleRequest
+mixedRoutedReq = ModuleRequest
+  { mrUnit = "u"
+  , mrModule = "Main"
+  , mrDocHash = docHash
+  , mrSrcHash = srcHash
+  , mrBlockEntries = [refTailRoutedIdent]
+  , mrProgramEntry = Just (ProgramEntry refTailRoutedIdent "Main")
+  , mrImports = []
+  , mrStatics =
+      [ LM.StaticEntry hexRoutedIdent "addr"
+      , LM.StaticEntry staticRoutedIdent "static"
+      ]
+  , mrStaticDefs = [LM.StaticDef staticRoutedIdent conRoutedIdent []]
+  , mrConstructors = [LM.Constructor conRoutedIdent 0 []]
+  , mrLiterals = []
+  , mrBindings =
+      [ ModuleBinding refTailRoutedIdent LM.KindFunction (Just 5) (Just 1) (Just ["word"])
+          Nothing Nothing Nothing [refTailRoutedIdent] Nothing (Just refTailRoutedInfo)
+      , ModuleBinding hexRoutedIdent LM.KindAddr Nothing Nothing Nothing
+          Nothing (Just "5458") Nothing [] Nothing Nothing
+      , ModuleBinding staticRoutedIdent LM.KindStatic Nothing Nothing Nothing
+          Nothing Nothing Nothing [] Nothing Nothing
+      ]
+  , mrInventory = [refTailRoutedIdent, hexRoutedIdent, staticRoutedIdent]
+  , mrRefusedBindings = []
+  , mrRefusedRefs = []
+  , mrBodyAlts = [refTailRoutedAlt]
+  }
+  where
+    refTailRoutedInfo = BodyInfo "mixed-routed-test" ["word"] [] Nothing
+    refTailRoutedAlt = RefBodyAlt refTailRoutedIdent 5 Function 1 5 [refTailRoutedIdent] [] ["word"] []
+
+-- | Routed-mirror mixed positive: a REF tail binding plus address and
+-- static bindings validate through the routed mirror. Static and
+-- address rows carry no body, label or placement by construction, so
+-- the placed-entry guard must not fire for them; the REF binding pins
+-- its recorded label against the actual placement.
+helloRoutedControls :: IO ()
+helloRoutedControls = do
+  placed <- requireRight "mixed request selection"
+    (collectEntryMethods mixedRoutedDoc mixedRoutedReq)
+  geo <- requireRight "mixed request geometry" (collectionGeometry mixedRoutedReq)
+  requireRight "routed mirror accepts mixed REF+static bindings"
+    (validateRoutedRequest mixedRoutedDoc geo placed mixedRoutedReq)
+  -- A displaced alternative label keeps every other agreement green
+  -- but names no placed method: the mirror must refuse at the placed
+  -- guard with the disagreement named, proving the guard is live for
+  -- executables rather than a vacuous pass. The tampered placement
+  -- stands in for a stale or hand-built layout reaching the join; in
+  -- production the placement always derives from the same request.
+  let displaced =
+        [ if i == refTailRoutedIdent then (i, 7, x, y) else (i, l, x, y)
+        | (i, l, x, y) <- placed
+        ]
+  case validateRoutedRequest mixedRoutedDoc geo displaced mixedRoutedReq of
+    Left msg -> assert "displaced alt label refuses at the placed guard"
+      ("disagrees with the placed method" `isInfixOf` msg)
+    Right _ -> ioError (userError "displaced alt label unexpectedly validated")

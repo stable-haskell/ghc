@@ -1919,13 +1919,16 @@ validateRoutedBinding doc geo placed providedIds importIds r binding = do
       case mbRefusal binding of
         Nothing -> Left (ctx ++ ": refused binding needs a reason")
         Just reason -> unless (not (null reason)) (Left (ctx ++ ": empty refusal reason"))
-  case mbBody binding of
+  case (mbKind binding, mbBody binding) of
     -- A plan-less REF binding still pins its module-global label
     -- against the actual placement: exactly one placed entry, and the
     -- request-recorded label agrees with it. The body itself is agreed
     -- through the validated alternative above, so no plan hashes or
-    -- worker identity apply here.
-    Nothing -> do
+    -- worker identity apply here. Static and address bindings carry
+    -- no body, label or placement by construction, so this guard
+    -- covers genuine executable alternative bindings only.
+    (kind, Nothing)
+      | kind == LM.KindFunction || kind == LM.KindCaf -> do
       placedLabel <- case [l | (i, l, _, _) <- placed, i == ident] of
         [found] -> Right found
         _ -> Left (ctx ++ ": routed binding without exactly one placed method")
@@ -1933,6 +1936,7 @@ validateRoutedBinding doc geo placed providedIds importIds r binding = do
         Just recorded -> unless (recorded == placedLabel)
           (Left (ctx ++ ": routed binding label disagrees with the placed method"))
         Nothing -> Left (ctx ++ ": routed binding without a module-global label")
+    (_, Nothing) -> pure ()
     Just plan -> do
       let worker = pWorker plan
       unless (wUnit worker == LM.identUnit ident
