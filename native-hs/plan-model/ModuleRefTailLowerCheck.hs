@@ -11,9 +11,13 @@
 -- Scope labels (honest): @ref-tail-synth.jstg.json@ is a hand-authored
 -- synthetic document (unit @refsynth@, module @ReSynth@) proving the
 -- lane is independent of Hello names and table positions: owned jumps
--- (R1), an owned @Pap@ operand (R2), a proven lifted-kind static
--- operand (R3: the @lazyTop@ CAF cell, banked from its statics slot)
--- and a @THUNK@ caller. The old address-bytes-at-@combineTop@ shape
+-- (R1), an owned @Pap@ operand (R2), proven lifted-kind static
+-- operands (R3: the @lazyTop@ CAF cell under @RefCafCell@ and the
+-- @conTop@ constructor static under @RefConValue@, each banked from
+-- its statics slot with its source shape matching the context kind)
+-- and a @THUNK@ caller. There is no @RefEvaluatedClosure@ positive:
+-- no validated source shape distinguishes an evaluated closure (see
+-- the boundary OWED note). The old address-bytes-at-@combineTop@ shape
 -- (@mixTop@) stays in the fixture as a negative addr->lifted refusal
 -- regression: an @Addr#@ carrier never masquerades as lifted.
 -- @ref-tail-refused.jstg.json@ is a hand-authored
@@ -151,22 +155,30 @@ synthDecls =
   , RefInfoDecl (synthIdent "mixTop") Function 1 6 "b6"
   , RefInfoDecl (synthIdent "lazyTop") Thunk 0 7 "b7"
   , RefInfoDecl (synthIdent "cafUseTop") Function 1 8 "b8"
+  , RefInfoDecl (synthIdent "conUseTop") Function 1 9 "b9"
   ]
 
 -- | The synthetic statics table: the two string-address cells in
--- first-use order, then the @lazyTop@ CAF cell. The address cells keep
--- their true 'RefAddressBytes' kind so @mixTop@ proves the addr->lifted
--- refusal; the CAF cell carries 'RefCafCell', the lifted-compatible
--- kind the carrier fixes for evaluated CAF cells, so @cafUseTop@
--- proves the valid R3 positive.
+-- first-use order, then the @lazyTop@ CAF cell and the @conTop@
+-- constructor static. The address cells keep their true
+-- 'RefAddressBytes' kind so @mixTop@ proves the addr->lifted refusal;
+-- the CAF cell carries 'RefCafCell', the lifted-compatible kind the
+-- carrier fixes for evaluated CAF cells, so @cafUseTop@ proves the
+-- valid R3 positive; the constructor static carries 'RefConValue',
+-- the lifted-compatible kind the carrier fixes for constructor
+-- values, so @conUseTop@ proves the second R3 positive from a
+-- source-shape-matching item (its right-hand side genuinely is @con@).
+-- Each kind below stands in for the authoritative kind the shared
+-- join derives; the source-shape pairing is documented, not derived.
 synthStatics :: [LM.Identity]
-synthStatics = [synthIdent "blobTop", synthIdent "blob2Top", synthIdent "lazyTop"]
+synthStatics = [synthIdent "blobTop", synthIdent "blob2Top", synthIdent "lazyTop", synthIdent "conTop"]
 
 synthKinds :: [(LM.Identity, RefStaticKind)]
 synthKinds =
   [ (synthIdent "blobTop", RefAddressBytes)
   , (synthIdent "blob2Top", RefAddressBytes)
   , (synthIdent "lazyTop", RefCafCell)
+  , (synthIdent "conTop", RefConValue)
   ]
 
 synthCtx :: RefContext
@@ -281,10 +293,12 @@ assertUniqueAssembly tag methods = do
   assert (tag ++ " info indices are unique")
     (let indices = concatMap (map miIndex . fmInfos) methods in nub indices == indices)
 
--- | The seven carried synthetic closures lower to validating methods
+-- | The eight carried synthetic closures lower to validating methods
 -- with exact identities, code shapes and round-trips, while the old
 -- address-bytes operand stays refused (addr->lifted negative
--- regression, never a positive).
+-- regression, never a positive) and the constructor static stays
+-- refused as a selected item (it has no tail-call method; it only
+-- ever rides a statics slot as an operand).
 positiveSynth :: AstDoc -> IO ()
 positiveSynth doc = do
   leaf <- lowerNamed synthCtx doc "ReSynth" "leafTop"
@@ -294,10 +308,11 @@ positiveSynth doc = do
   use <- lowerNamed synthCtx doc "ReSynth" "useTop"
   cafUse <- lowerNamed synthCtx doc "ReSynth" "cafUseTop"
   lazy <- lowerNamed synthCtx doc "ReSynth" "lazyTop"
-  let methods = [leaf, step, fin, helper, use, cafUse, lazy]
-  assert "seven synthetic methods" (length methods == 7)
-  assert "synthetic names are b0,b1,b2,b3,b5,b8,b7"
-    (map fmName methods == ["b0", "b1", "b2", "b3", "b5", "b8", "b7"])
+  conUse <- lowerNamed synthCtx doc "ReSynth" "conUseTop"
+  let methods = [leaf, step, fin, helper, use, cafUse, lazy, conUse]
+  assert "eight synthetic methods" (length methods == 8)
+  assert "synthetic names are b0,b1,b2,b3,b5,b8,b7,b9"
+    (map fmName methods == ["b0", "b1", "b2", "b3", "b5", "b8", "b7", "b9"])
   assert "synthetic owner derives from the document"
     (all (== "hs/refsynth/ReSynth") (map fmOwner methods))
   assert "synthetic descriptor is (Fiber)I"
@@ -310,6 +325,13 @@ positiveSynth doc = do
     (bankStores cafUse == [(0, "r")]
       && tableLoads "statics" cafUse == [2]
       && tableLoads "infos" cafUse == [4])
+  assert "conUseTop banks the proven constructor static at r0 then dispatches"
+    (bankStores conUse == [(0, "r")]
+      && tableLoads "statics" conUse == [3]
+      && tableLoads "infos" conUse == [4])
+  conTop <- lowerEither synthCtx doc "ReSynth" "conTop"
+  assertRefuses "constructor static selected item refuses" conTop
+    "ref tail constructor static has no tail-call method"
   mix <- lowerEither synthCtx doc "ReSynth" "mixTop"
   assertRefuses "address-bytes static at a lifted position refuses" mix
     "ref tail static kind is not a lifted value kind: address-bytes"
@@ -322,7 +344,7 @@ positiveSynth doc = do
   assertUniqueAssembly "synthetic" methods
   permutedStatics doc
   let provided = map fmBinding methods
-      labelMap = zip provided ([0, 1, 2, 3, 5, 8, 7] :: [Integer])
+      labelMap = zip provided ([0, 1, 2, 3, 5, 8, 7, 9] :: [Integer])
   mapM_ (checkMethod provided labelMap methods) methods
 
 -- | A permuted statics table resolves by identity, not position: the
@@ -332,7 +354,7 @@ permutedStatics :: AstDoc -> IO ()
 permutedStatics doc = do
   let permuted = RefContext [] (reverse synthStatics) synthKinds synthDecls
   cafUse <- lowerNamed permuted doc "ReSynth" "cafUseTop"
-  assert "permuted statics resolve lazyTop at 0" (tableLoads "statics" cafUse == [0])
+  assert "permuted statics resolve lazyTop at 1" (tableLoads "statics" cafUse == [1])
   assert "permuted statics keep bank slot" (bankStores cafUse == [(0, "r")])
   assert "permuted statics keep dispatch" (tableLoads "infos" cafUse == [4])
 
@@ -591,15 +613,29 @@ boundaryCode synth refused hello = do
   assertRefuses "non-lifted other static kind refuses"
     (lowerRefTailMethod otherKindCtx docHash srcHash synth synthCafUse)
     "ref tail static kind is not an admitted value kind: word"
-  -- Every lifted-compatible kind banks the same CAF-cell slot: the
-  -- helper gate admits the kind family, not one spelling. The contexts
-  -- below stand in for the authoritative kinds the shared join derives;
-  -- no producer claim beyond the helper gate is made here.
-  mapM_ (\kind -> do
-    cell <- lowerNamed (liftedKindCtx kind) synth "ReSynth" "cafUseTop"
-    assert ("cafUseTop banks under " ++ show kind)
-      (bankStores cell == [(0, "r")] && tableLoads "statics" cell == [2]))
-    [RefEvaluatedClosure, RefConValue]
+  -- Source-kind-matched R3 positive: @conUseTop@ banks the @conTop@
+  -- slot under @RefConValue@, and @conTop@'s validated right-hand side
+  -- genuinely is a constructor static (selected-item refusal pinned in
+  -- 'positiveSynth' and in the refused document's @conBad@ row). The
+  -- context kind stands in for the authoritative kind the shared join
+  -- derives; the pairing — @con@ source shape with @RefConValue@ — is
+  -- documented, not derived, here, and no producer claim beyond the
+  -- helper gate is made here.
+  conUse <- lowerNamed synthCtx synth "ReSynth" "conUseTop"
+  assert "conUseTop banks the constructor static at r0"
+    (bankStores conUse == [(0, "r")] && tableLoads "statics" conUse == [3])
+  -- OWED honesty gap (audit 2056): no @RefEvaluatedClosure@ positive.
+  -- The earlier revision banked the @lazyTop@ CAF cell relabeled as
+  -- @RefEvaluatedClosure@ (and as @RefConValue@); a relabeled binder
+  -- is not source evidence for those kinds, so both relabelings are
+  -- dropped. No validated source shape distinguishes an evaluated
+  -- closure: the fixture vocabulary marks CAF cells (updatable @caf@
+  -- closures, kept as the R3 positive), functions (reentrant closures,
+  -- banked via @Pap@), and constructor statics (@con@ right-hand
+  -- sides, now the @RefConValue@ positive) — nothing else. The helper
+  -- gate keeps admitting the kind (settled production semantics for
+  -- the coordinator's authoritative kinds); this check claims no
+  -- evidence for it until a source-shape-matching fixture item exists.
   -- Assembly join (self-consistency only; the authoritative
   -- validation-from-request happens at the coordinator's shared join):
   -- the re-derivation accepts the produced method and rejects every
@@ -661,11 +697,6 @@ boundaryCode synth refused hello = do
       , (synthIdent "blob2Top", RefAddressBytes)
       , (synthIdent "lazyTop", RefOtherStatic "word")
       ]
-    liftedKindCtx kind = RefContext [] synthStatics
-      [ (synthIdent "blobTop", RefAddressBytes)
-      , (synthIdent "blob2Top", RefAddressBytes)
-      , (synthIdent "lazyTop", kind)
-      ] synthDecls
     synthCafUse = mustFindIn "ReSynth" "cafUseTop" synth
     helloIntRep = mapRhs setIntRep "Main" "main" hello
     helloIntRepMain = mustFindIn "Main" "main" helloIntRep
