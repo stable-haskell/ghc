@@ -157,6 +157,7 @@ import ModuleRequest
   , mbRefs
   , mbRefusal
   , mbResultReps
+  , mrBodyAlts
   , mrBindings
   , mrBlockEntries
   , mrConstructors
@@ -174,6 +175,8 @@ import ModuleRequest
   , mrUnit
   , peDeclaringModule
   , peWorker
+  , rbaIdent
+  , validateBodyAlt
   , validateModuleRequest
   )
 import PlanAdmission (MethodSpec, WantedWorker)
@@ -1733,13 +1736,26 @@ routedForbidPresent ctx key value = case value of
   Nothing -> Right ()
   Just _ -> Left (ctx ++ ": binding must not carry \"" ++ key ++ "\"")
 
-routedRequirePlanned :: String -> ModuleBinding -> Either String ()
-routedRequirePlanned ctx binding = do
+-- | Planned kinds ship an embedded scalar plan except for closed
+-- REF\/VOID tail bodies, which ride exactly one validated body
+-- alternative (the same rule as the frozen 'requirePlanned', via the
+-- same function, never a rephrased mirror): a plan-less binding must
+-- name its alternative, and the alternative must agree with the
+-- binding row, so neither a silent gap nor a double carrier can pass
+-- the routed mirror.
+routedRequirePlannedOrAlt :: String -> ModuleRequest -> [LM.Identity] -> [LM.Identity] -> ModuleBinding -> Either String ()
+routedRequirePlannedOrAlt ctx r providedIds importIds binding = do
   routedForbidPresent ctx "bytes" (mbBytes binding)
   routedForbidPresent ctx "refusal" (mbRefusal binding)
   case mbBody binding of
-    Nothing -> Left (ctx ++ ": planned binding needs a body plan")
     Just _ -> Right ()
+    -- The routed mirror receives the exact frozen pools (bindings plus
+    -- statics plus constructors, imports separately) from its caller,
+    -- so the same 'validateBodyAlt' function agrees the alternative
+    -- here, never a rephrased pool or a second rule.
+    Nothing -> case [alt | alt <- mrBodyAlts r, rbaIdent alt == mbId binding] of
+      [alt] -> validateBodyAlt r providedIds importIds alt
+      _ -> Left (ctx ++ ": planned binding needs a body plan or exactly one body alternative")
   case mbInfo binding of
     Nothing -> Left (ctx ++ ": planned binding needs body metadata")
     Just _ -> Right ()
@@ -1860,7 +1876,7 @@ validateRoutedBinding doc geo placed providedIds importIds r binding = do
       routedRequirePresent ctx "arg_reps" (mbArgReps binding)
       routedForbidPresent ctx "bytes" (mbBytes binding)
       routedForbidPresent ctx "refusal" (mbRefusal binding)
-      routedRequirePlanned ctx binding
+      routedRequirePlannedOrAlt ctx r providedIds importIds binding
     LM.KindCaf -> do
       routedRequirePresent ctx "label" (mbLabel binding)
       routedForbidPresent ctx "arity" (mbArity binding)
@@ -1868,7 +1884,7 @@ validateRoutedBinding doc geo placed providedIds importIds r binding = do
       routedForbidPresent ctx "result_reps" (mbResultReps binding)
       routedForbidPresent ctx "bytes" (mbBytes binding)
       routedForbidPresent ctx "refusal" (mbRefusal binding)
-      routedRequirePlanned ctx binding
+      routedRequirePlannedOrAlt ctx r providedIds importIds binding
     LM.KindStatic -> do
       routedForbidPresent ctx "label" (mbLabel binding)
       routedForbidPresent ctx "arity" (mbArity binding)
@@ -1904,7 +1920,19 @@ validateRoutedBinding doc geo placed providedIds importIds r binding = do
         Nothing -> Left (ctx ++ ": refused binding needs a reason")
         Just reason -> unless (not (null reason)) (Left (ctx ++ ": empty refusal reason"))
   case mbBody binding of
-    Nothing -> pure ()
+    -- A plan-less REF binding still pins its module-global label
+    -- against the actual placement: exactly one placed entry, and the
+    -- request-recorded label agrees with it. The body itself is agreed
+    -- through the validated alternative above, so no plan hashes or
+    -- worker identity apply here.
+    Nothing -> do
+      placedLabel <- case [l | (i, l, _, _) <- placed, i == ident] of
+        [found] -> Right found
+        _ -> Left (ctx ++ ": routed binding without exactly one placed method")
+      case mbLabel binding of
+        Just recorded -> unless (recorded == placedLabel)
+          (Left (ctx ++ ": routed binding label disagrees with the placed method"))
+        Nothing -> Left (ctx ++ ": routed binding without a module-global label")
     Just plan -> do
       let worker = pWorker plan
       unless (wUnit worker == LM.identUnit ident

@@ -101,7 +101,6 @@ import ModuleCollection
   , nativeUniqueAdmitted
   , validateSpecialModule
   )
-import FinishedMethod (InfoKind (..))
 import ModuleRequest
 import ModuleRefTailJoin (RefBodyShape (..), refBodyShape)
 import ModuleRefTailLower (voidPrimIdentity)
@@ -137,6 +136,9 @@ produceModule doc docHash srcHash plans = do
   refCalls <- refImportSites doc tops extDecl
   imports <- assembleImports extDecl skels refCalls
   (statics, staticDefs) <- assembleStatics tops imports ctors
+  refVals <- refValueStatics doc tops imports
+  let staticsPlus = statics ++ refVals
+      inventoryPlus = inventory ++ map LM.staticEntryId refVals
   lits <- assembleLiterals tops
   assembled <- mapM (assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner (stringIdsOf tops)) tops
   let request = ModuleRequest
@@ -147,12 +149,12 @@ produceModule doc docHash srcHash plans = do
         , mrBlockEntries = [ident | (ident, _, (_, True)) <- tops]
         , mrProgramEntry = entry
         , mrImports = imports
-        , mrStatics = statics
+        , mrStatics = staticsPlus
         , mrStaticDefs = staticDefs
         , mrConstructors = ctors
         , mrLiterals = lits
         , mrBindings = [binding | (_, binding, _, _) <- assembled]
-        , mrInventory = inventory
+        , mrInventory = inventoryPlus
         , mrRefusedBindings = []
         , mrRefusedRefs = []
         -- Body alternatives ride only on plan-less REF bindings; every
@@ -696,7 +698,7 @@ litRep (RubbishLiteral _) = Left "rubbish literal has no representation"
 assembleImports
   :: [(LM.Identity, Integer, [String])]
   -> [(LM.Identity, [SkBlock])]
-  -> [(String, Int, [String], [String])]
+  -> [(AstIdent, Int, [String], [String])]
   -> Either String [LM.Import]
 assembleImports extDecl skels refCalls = mapM importRow extDecl
   where
@@ -739,7 +741,7 @@ refImportSites
   :: AstDoc
   -> [(LM.Identity, [String], (TopItem, Bool))]
   -> [(LM.Identity, Integer, [String])]
-  -> Either String [(String, Int, [String], [String])]
+  -> Either String [(AstIdent, Int, [String], [String])]
 refImportSites doc tops extDecl = concat <$> mapM siteOf refBodies
   where
     refBodies =
@@ -767,7 +769,7 @@ refImportSites doc tops extDecl = concat <$> mapM siteOf refBodies
                 (Left ("REF application is oversaturated: " ++ show spine
                   ++ " argument(s) for arity " ++ show arity))
               argReps <- mapM (refOperandRep tops extDecl) args
-              pure [(LM.identityKey calleeKey, spine, argReps, resultReps)]
+              pure [(fun, spine, argReps, resultReps)]
             _ -> Left ("REF callee has duplicate external declarations: "
               ++ LM.identityKey calleeKey)
         -- Not an application: the probe excluded it, and so does this
@@ -854,6 +856,59 @@ assembleStatics tops imports ctors = do
         (Left ("static definition names an undeclared constructor: " ++ LM.identityKey conIdent))
       staticArgs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
       pure (LM.StaticEntry ident "static", LM.StaticDef ident conIdent staticArgs)
+
+-- | Imported value rows for the closed REF/VOID tail lane: every
+-- external a probe-claimed REF body actually uses as an operand rides
+-- a proven statics slot — 0-arity imported thunks as @caf@ cells
+-- (Loader resident lookup, exactly like owned CAF cells) and imported
+-- constructor values as @static@ rows (constructor nullary values,
+-- exactly like the exact path's @True@ row). Rows follow document
+-- external order, so the producer and the assembly re-derivation read
+-- the same table with no second rule. Callable imports never ride here
+-- (their lifecycle is @function@, or their arity is positive): a
+-- positive-arity imported function used as a value still refuses at
+-- lowering, and the erased @void#@ (@absent@) is admitted in neither
+-- table. Rows carry no static definition — like owned CAF cells they
+-- resolve through the Loader, never through a payload table. An
+-- external without an import row cannot ride: the decl gate stays
+-- load-bearing, so a decl-less value still refuses instead of minting
+-- a row the helper would have to second-guess.
+refValueStatics
+  :: AstDoc
+  -> [(LM.Identity, [String], (TopItem, Bool))]
+  -> [LM.Import]
+  -> Either String [LM.StaticEntry]
+refValueStatics doc tops imports = do
+  exts <- mapM convert (astExternals doc)
+  used <- fmap nub (concat <$> mapM bodyOperands refBodies)
+  pure [ LM.StaticEntry ident kind
+       | (ident, arity, lf) <- exts
+       , ident `elem` used
+       , ident `elem` map LM.importId imports
+       , kind <- case (lf, arity) of
+           ("thunk", 0) -> ["caf"]
+           ("constructor", _) -> ["static"]
+           _ -> []
+       ]
+  where
+    convert (AstExternal extIdent arity lf _ _ deadEnd) = do
+      unless (deadEnd /= Just True)
+        (Left "dead-end external is outside the producer scope")
+      ext <- refIdent "external value" extIdent
+      pure (ext, arity, lf)
+    refBodies =
+      [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops, isRefBody ident]
+    isRefBody ident = case refBodyShape doc ident of
+      Just _ -> True
+      Nothing -> False
+    bodyOperands (ident, rhs) = do
+      body <- closureBody ident rhs
+      case body of
+        AstApp _ args -> pure [key | AstVar v <- args, Just key <- [toKey v]]
+        _ -> pure []
+    toKey v = case refIdent "REF value operand" v of
+      Right key -> Just key
+      Left _ -> Nothing
 
 -- | Interned label literals from static constructor arguments. Only
 -- label literals intern: every other literal kind in a static
@@ -994,7 +1049,8 @@ classifyRhs ident rhs = case rhs of
 -- placement, so a plan carrying a local name refuses here instead of
 -- joining under a colliding method name.
 assemblePlanned
-  :: String
+  :: AstDoc
+  -> String
   -> String
   -> BlockPlans
   -> [LM.Identity]
@@ -1082,6 +1138,12 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
     -- silently dropping an edge.
     assembleRefAlt ident_ label cls_ rhs_ kind_ arity_ = do
       (_, _, formals, argSpells, resultReps) <- closureShape cls_
+      -- The infos index rides the module-global placement label: it
+      -- must fit a native Int, so the conversion is checked, never
+      -- silently truncating.
+      labelInt <- case (label >= 0, label <= toInteger (maxBound :: Int)) of
+        (True, True) -> Right (fromInteger label)
+        _ -> Left ("internal: REF placement label out of Int range: " ++ show label)
       body <- closureBody ident_ rhs_
       (callee, operands) <- case body of
         AstApp fun args_ -> Right (fun, args_)
@@ -1101,7 +1163,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
               (if fun_ then argSpells else [])
               captures
               Nothing))
-          alt = RefBodyAlt ident_ label kind_ arity_ label refs captures
+          alt = RefBodyAlt ident_ label kind_ arity_ labelInt refs captures
             (if fun_ then argSpells else [])
             resultReps
       pure (ident_, binding, Nothing, Just alt)

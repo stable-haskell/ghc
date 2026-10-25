@@ -122,6 +122,7 @@ main = do
   pairResumeFormalControls
   pairRealPathControls
   nativeDocControl
+  helloNativeDocControl
   putStrLn "ModuleProductionCheck: production-path checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -853,3 +854,68 @@ nativeDocControl = do
       where
         isInfosField (FGetField _ field _) = field == "infos"
         isInfosField _ = False
+
+-- | Canonical Hello end-to-end control through the native collection
+-- route: the vendored @hello-main.jstg.json@ document is NOT
+-- Hello-shaped (eleven bindings, not the exact five), so it takes the
+-- generic join. Every code binding is a closed direct tail
+-- application, so each must lower through the REF lane — including
+-- @main1@, whose operands are the imported @stdout@ thunk value, the
+-- owned @main2@ CAF value, the imported @True@ constructor value and
+-- the erased @void#@. The producer must mint the imported-value static
+-- rows (document-external order, after the local statics, the owned
+-- CAF cell and the address rows), @main1@ must dispatch through the
+-- imports window at the @hPutStr2@ position, and the assembly must
+-- re-derive the same methods. Table positions are read off the
+-- envelope and then pinned to their deterministic values, so the
+-- control names the contract instead of hardcoding it blindly.
+helloNativeDocControl :: IO ()
+helloNativeDocControl = do
+  text <- readFile "tests/e2e/fixtures-finished-method/hello-main.jstg.json"
+  raw <- case parseJson text of
+    Left why -> ioError (userError ("hello fixture is not JSON: " ++ why))
+    Right jv -> pure jv
+  doc <- case readAstDoc raw of
+    Left why -> ioError (userError ("hello fixture is not JSTG: " ++ why))
+    Right d -> pure d
+  env <- case produceEnvelopeNative docHash srcHash raw doc of
+    Left refusal -> ioError (userError ("hello native envelope refused: " ++ show refusal))
+    Right e -> pure e
+  let methods = envMethods env
+      byBinderName name = [m | m <- methods, LM.identName (fmBinding m) == name]
+  assert "hello native envelope lowers five tail methods" (length methods == 5)
+  main1 <- case byBinderName "main1" of
+    [m] -> pure m
+    _ -> ioError (userError "hello native envelope has no unique main1 method")
+  hPutStr2Pos <- case [n | (n, i) <- zip [0 :: Int ..] (envImports env), LM.identName i == "hPutStr2"] of
+    [n] -> pure n
+    _ -> ioError (userError "hello native envelope has no unique hPutStr2 import")
+  assert "hPutStr2 rides imports position 2" (hPutStr2Pos == 2)
+  assert "main1 dispatches through the imports window at hPutStr2"
+    (hasTableLoad "imports" hPutStr2Pos (fmCode main1))
+  let slotOf ident = case [n | (n, i) <- zip [0 :: Int ..] (envStatics env), i == ident] of
+        [n] -> Right n
+        _ -> Left ("hello native envelope has no unique static: " ++ LM.prettyIdentity ident)
+      stdoutIdent = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.FD" "stdout" "v" Nothing Nothing
+      trueIdent = LM.Identity "binding" "ghc-internal" "GHC.Internal.Types" "True" "v" Nothing Nothing
+  stdoutSlot <- either (ioError . userError) pure (slotOf stdoutIdent)
+  trueSlot <- either (ioError . userError) pure (slotOf trueIdent)
+  assert "stdout rides statics slot 7" (stdoutSlot == 7)
+  assert "True rides statics slot 8" (trueSlot == 8)
+  assert "main1 banks the stdout slot" (hasTableLoad "statics" stdoutSlot (fmCode main1))
+  assert "main1 banks the True slot" (hasTableLoad "statics" trueSlot (fmCode main1))
+  entry <- case [m | m <- methods, LM.identModule (fmBinding m) == ":Main", LM.identName (fmBinding m) == "main"] of
+    [m] -> pure m
+    _ -> ioError (userError "hello native envelope has no unique :Main.main method")
+  assert "recorded entry resolves to the :Main.main method" (fmBinding entry == envEntry env)
+  assert "envelope entry is the root at its label"
+    (fmName entry == "b" ++ show (envEntryLabel env))
+  where
+    -- One table-window load: @aload_0@, the named module array, the
+    -- exact slot index, @aaload@, consecutively. The quadruple is
+    -- specific enough that stray @ldc@ constants elsewhere in the
+    -- method cannot satisfy it.
+    hasTableLoad field idx code = any match (zip4 code (drop 1 code) (drop 2 code) (drop 3 code))
+      where
+        match (FLoadRef 0, FGetField _ f _, FLdcInt n, FArrayLoad) = f == field && n == idx
+        match _ = False

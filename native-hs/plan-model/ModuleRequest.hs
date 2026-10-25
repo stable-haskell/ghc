@@ -44,6 +44,7 @@ module ModuleRequest
   , parseModuleRequest
   , decodeModuleRequest
   , validateModuleRequest
+  , validateBodyAlt
   ) where
 
 import Control.Monad (unless)
@@ -177,8 +178,11 @@ data RefBodyAlt = RefBodyAlt
 -- | Finished whole-module request. @mrBlockEntries@ are the module's
 -- exported roots and must resolve to bindings; @mrInventory@ is the
 -- validated JSTG top-level binding inventory and must be covered by
--- bindings and statics (imports are external and never inventoried,
--- and constructors are covered at their use sites instead).
+-- bindings and statics (callable imports are external and never
+-- inventoried, and constructors are covered at their use sites
+-- instead). Imported values used as REF operands ride static rows and
+-- join the inventory through those rows: the rows are the coverage,
+-- never the import table.
 -- @mrBodyAlts@ declares the closed REF\/VOID body alternatives: a
 -- planned-kind binding carries either an embedded scalar plan or
 -- exactly one alternative, never neither and never both invented.

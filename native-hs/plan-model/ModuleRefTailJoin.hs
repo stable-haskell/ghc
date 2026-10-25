@@ -92,11 +92,13 @@ import Jstg.Ast
   , AstBind (..)
   , AstDoc (..)
   , AstExpr (..)
+  , AstExternal (AstExternal)
   , AstIdent (..)
   , AstItem (..)
   , AstRep (..)
   , AstRhs (..)
   , Entity (..)
+  , astExternals
   )
 import ModuleRefTailLower
   ( RefContext (..)
@@ -270,6 +272,12 @@ agreeStaticKinds doc imports = mapM_ agree
       ("caf", Just (AstBindGroup _ [AstBind _ rhs])) | isCafClosure rhs -> Right ()
       ("caf", Nothing) | isArityZeroImport (LM.staticEntryId entry) -> Right ()
       ("static", Just (AstBindGroup _ [AstBind _ AstConRhs{}])) -> Right ()
+      -- Imported constructor values (a @con-worker@ external used as a
+      -- value, e.g. @True@) have no document item: the identity rides
+      -- the import row's declaration, and the static row names that
+      -- same identity. Anything else without a source item still
+      -- contradicts, exactly as before.
+      ("static", Nothing) | isConstructorImport (LM.staticEntryId entry) -> Right ()
       (_, Nothing) -> Left (RefJoinContradiction
         ("request static row resolves to no unique bound item: "
           ++ LM.prettyIdentity (LM.staticEntryId entry)))
@@ -284,6 +292,15 @@ agreeStaticKinds doc imports = mapM_ agree
     -- arity-0 import row itself.
     isArityZeroImport ident = case [imp | imp <- imports, LM.importId imp == ident] of
       [imp] -> LM.importArity imp == 0
+      _ -> False
+    -- A constructor-identity external used as a value: exactly one
+    -- @constructor@ external converts to this identity. The import row
+    -- carries the declaration; the document carries no item by
+    -- construction, so this is the only leg that may mint the row.
+    isConstructorImport ident = case
+      [ () | AstExternal ext _ "constructor" _ _ _ <- astExternals doc
+           , toStatic ext == Just ident ] of
+      [_] -> True
       _ -> False
 
 -- | Build the authoritative lowering context from validated request
