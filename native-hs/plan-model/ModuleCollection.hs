@@ -1937,7 +1937,7 @@ validateRoutedBinding doc geo placed providedIds importIds r binding = do
           (Left (ctx ++ ": routed binding label disagrees with the placed method"))
         Nothing -> Left (ctx ++ ": routed binding without a module-global label")
     (_, Nothing) -> pure ()
-    Just plan -> do
+    (_, Just plan) -> do
       let worker = pWorker plan
       unless (wUnit worker == LM.identUnit ident
         && wModule worker == LM.identModule ident
