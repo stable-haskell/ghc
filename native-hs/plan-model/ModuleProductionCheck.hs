@@ -9,7 +9,10 @@
 -- bytes) and the envelope refusal gate ('produceEnvelope'), plus
 -- the frozen-pair resume profile ('pairResumeMethodInfo' carries
 -- the frozen descriptor arity 1 literally; 'checkPairResumeInfo'
--- refuses a mutated formal or a swapped entry descriptor).
+-- refuses a mutated formal or a swapped entry descriptor). A
+-- companion real-pair section admits the smallest genuine frame pair
+-- through the actual projection, relocation and match path end to
+-- end beside the hand-built unit constructor.
 --
 -- Two hand-built modules drive the whole path from the bound document
 -- to the envelope carriers: a Hello-shaped five-method profile (whose
@@ -46,11 +49,13 @@ import Jstg.Ast
   , AstAltType (PrimAlt)
   , AstBind (AstBind)
   , AstBinder (AstBinder)
+  , AstArg (AstLitArg, AstVar)
   , AstDoc (AstDoc)
-  , AstExpr (AstApp, AstCase, AstLit)
+  , AstExpr (AstApp, AstCase, AstLit, AstOp)
   , AstIdent (AstIdent)
   , AstItem (AstBindGroup, AstString)
   , AstLiteral (NumberLiteral)
+  , AstOperation (PrimOp)
   , AstRep (AstRep)
   , AstRhs (AstClosure)
   , Entity (BindingEntity)
@@ -65,8 +70,10 @@ import ModuleCollection
   , collectionGeometry
   , encodeCollectionGeometry
   , matchContinuation
+  , matchPairContinuation
   , nativeUniqueAdmitted
   , parseCollectionGeometry
+  , relocatePairPlans
   , resumeIndexFor
   )
 import ModuleEnvelope
@@ -80,6 +87,10 @@ import ModuleRequest
   , ModuleRequest (..)
   , ProgramEntry (..)
   )
+import PlanAdmission
+  ( MethodSpec (..)
+  , WantedWorker (..)
+  )
 import PlanModel
   ( Admission (..)
   , MethodRef (..)
@@ -92,6 +103,7 @@ import PlanModel
   , planGateV111
   , planGateV15
   )
+import PlanRoute (classifyFrameWorker)
 
 main :: IO ()
 main = do
@@ -100,6 +112,7 @@ main = do
   refusalRows
   roleValidationRows
   pairResumeFormalControls
+  pairRealPathControls
   putStrLn "ModuleProductionCheck: production-path checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -110,7 +123,7 @@ isLeft (Left _) = True
 isLeft _ = False
 
 requireRight :: String -> Either String a -> IO a
-requireRight label (Right value) = pure value
+requireRight _ (Right value) = pure value
 requireRight label (Left why) = ioError (userError (label ++ ": " ++ why))
 
 isUnsupported :: Either EnvelopeRefusal a -> Bool
@@ -510,3 +523,157 @@ pairResumeFormalControls = do
     (isLeft (checkPairResumeInfo pairSpec pairEntryInfo (emitted { miFormalArity = 2 }) "pair"))
   assert "pair resume agreement refuses the swapped entry descriptor"
     (isLeft (checkPairResumeInfo pairSpec pairEntryInfo pairEntryInfo "pair"))
+
+-- | Frame-shaped pair document: the smallest real pair the bridge
+-- admits. The caller is the frozen two-Int#-to-Int# frame shape (a
+-- case on one direct unary call of the callee with a direct Int#
+-- addition continuation) and the callee is the frozen unary Int#
+-- plus-one shape, both with the exact binder and identity discipline
+-- the frozen projector demands (exported lifted top binders, local
+-- int formals with distinct canonical ordinals). The print string
+-- rides along so the matched spec resolves strings exactly like the
+-- generic profile.
+pairFrameFirstIdent, pairFrameCallIdent, pairFrameResultIdent, pairFrameCalleeIdent :: AstIdent
+pairFrameFirstIdent = AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 1)
+pairFrameCallIdent = AstIdent BindingEntity Nothing Nothing "v" "y" Nothing (Just 2)
+pairFrameResultIdent = AstIdent BindingEntity Nothing Nothing "v" "r" Nothing (Just 3)
+pairFrameCalleeIdent = AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 4)
+
+pairFrameFirstArg, pairFrameCallArg, pairFrameResultBinder, pairFrameCalleeArg :: AstBinder
+pairFrameFirstArg = AstBinder pairFrameFirstIdent [AstRep "int"] Nothing
+pairFrameCallArg = AstBinder pairFrameCallIdent [AstRep "int"] Nothing
+pairFrameResultBinder = AstBinder pairFrameResultIdent [AstRep "int"] Nothing
+pairFrameCalleeArg = AstBinder pairFrameCalleeIdent [AstRep "int"] Nothing
+
+pairFrameCalleeClosure :: AstRhs
+pairFrameCalleeClosure =
+  AstClosure "reentrant" "dont-care" [] [pairFrameCalleeArg]
+    (AstOp (PrimOp "+#")
+      [AstVar pairFrameCalleeIdent, AstLitArg (NumberLiteral "int" "1")]
+      [AstRep "int"] Nothing)
+    (Just [AstRep "int"]) Nothing
+
+pairFrameCallerClosure :: AstRhs
+pairFrameCallerClosure =
+  AstClosure "reentrant" "dont-care" [] [pairFrameFirstArg, pairFrameCallArg]
+    (AstCase (AstApp workerAst [AstVar pairFrameCallIdent]) pairFrameResultBinder
+      (PrimAlt (AstRep "int"))
+      [AstAlt DefaultAlt []
+        (AstOp (PrimOp "+#")
+          [AstVar pairFrameFirstIdent, AstVar pairFrameResultIdent]
+          [AstRep "int"] Nothing)])
+    (Just [AstRep "int"]) Nothing
+
+pairFrameDoc :: AstDoc
+pairFrameDoc =
+  AstDoc "2.2-draft" "u" "Main" []
+    [ printItem
+    , AstBindGroup False
+        [AstBind (AstBinder workerAst [AstRep "lifted"] (Just True)) pairFrameCalleeClosure]
+    , AstBindGroup False
+        [AstBind (AstBinder mainAst [AstRep "lifted"] (Just True)) pairFrameCallerClosure]
+    ] [] [] []
+
+-- | Selection-shaped query for the frame projection: the caller
+-- identity plus the method spec the envelope route derives for the
+-- authoritative entry label (owner law, canonical @b1@ name, the
+-- word-bank pair), so the check projects exactly what the bridge
+-- would project for this placement.
+pairFrameWant :: WantedWorker
+pairFrameWant = WantedWorker "u" "Main" "main" "v"
+
+pairFrameMethod :: MethodSpec
+pairFrameMethod = MethodSpec owner "b1" 0 1
+
+-- | Placed-worker resolver for the frame projection: exactly the
+-- placed worker resolves to its pinned (owner, @b0@) target,
+-- mirroring the production selection-derived resolver; the projector
+-- re-verifies every callee field itself.
+pairFrameResolve :: AstIdent -> Either String TargetBinding
+pairFrameResolve ident
+  | ident == workerAst = Right calleeTb
+  | otherwise = Left "pair frame callee is not the placed worker"
+
+-- | Request carrying the relocated entry half: the worker binding is
+-- the shared pure callee, and the caller binding declares the two
+-- word-bank formals the frozen entry shape carries, so placement
+-- derives the frozen FUNCTION arity-2 entry descriptor.
+pairFrameRequest :: Plan -> ModuleRequest
+pairFrameRequest entryHalf = ModuleRequest
+  { mrUnit = "u"
+  , mrModule = "Main"
+  , mrDocHash = docHash
+  , mrSrcHash = srcHash
+  , mrBlockEntries = [mainIdent]
+  , mrProgramEntry = Just (ProgramEntry mainIdent "Main")
+  , mrImports = [printImport]
+  , mrStatics = [LM.StaticEntry printIdent "addr"]
+  , mrStaticDefs = []
+  , mrConstructors = []
+  , mrLiterals = []
+  , mrBindings =
+      [ workerBinding
+      , ModuleBinding mainIdent LM.KindFunction (Just 1) (Just 2)
+          (Just ["word", "word"]) Nothing Nothing Nothing [] (Just entryHalf) Nothing
+      ]
+  , mrInventory = [printIdent, workerIdent, mainIdent]
+  , mrRefusedBindings = []
+  , mrRefusedRefs = []
+  }
+
+-- | Real-pair resume controls: the smallest genuine pair through the
+-- actual projection path. The frozen projector admits the
+-- frame-shaped document ('classifyFrameWorker' with the
+-- selection-shaped query and the placed-worker resolver, exactly as
+-- the pair bridge calls it), checked relocation pins the admitted
+-- halves onto the authoritative entry/resume labels, and the matched
+-- spec comes out of 'matchPairContinuation' over the relocated
+-- halves — never out of the hand-built unit constructor above. The
+-- emitted resume must carry the frozen literal formal 1 with
+-- incoming 1W/0R and saved 1W/0R end to end, and the agreement must
+-- refuse the formal-0, formal-2 and swapped-entry mutants there too.
+pairRealPathControls :: IO ()
+pairRealPathControls = do
+  admittedPair <- requireRight "pair frame projection"
+    (classifyFrameWorker pairFrameWant pairFrameMethod docHash srcHash pairFrameResolve pairFrameDoc)
+  (entryHalf, resumeHalf) <- requireRight "pair frame relocation"
+    (relocatePairPlans admittedPair [(workerIdent, 0), (mainIdent, 1)] owner docHash srcHash 1 3)
+  let pairReq = pairFrameRequest entryHalf
+  placed <- requireRight "pair request selection" (collectEntryMethods pairFrameDoc pairReq)
+  geo <- requireRight "pair request geometry" (collectionGeometry pairReq)
+  assert "pair request places callee and caller"
+    ([label | (_, label, _, _) <- placed] == [0, 1])
+  assert "pair request owner is binary slash form" (cgOwner geo == owner)
+  assert "pair request entry is label 1" (cgEntryLabel geo == 1)
+  assert "pair resume label sits above every placed label" (resumeIndexFor geo 1 == 3)
+  (_, _, _, placedInfos) <- mainPlacedOf placed
+  entryInfo <- case placedInfos of
+    [single] -> pure single
+    _ -> ioError (userError "pair request places exactly one entry FUNCTION info")
+  assert "pair request derives the frozen entry descriptor" (entryInfo == pairEntryInfo)
+  spec <- requireRight "pair continuation match"
+    (matchPairContinuation pairFrameDoc geo placed (mainIdent, 1, 3, entryHalf, resumeHalf) placedInfos)
+  assert "pair match carries the entry label" (csEntryLabel spec == 1)
+  assert "pair match carries the authoritative resume label" (csResumeIndex spec == 3)
+  assert "pair match carries the resume name" (csResumeName spec == "return_point")
+  assert "pair match saves one word" (csSavedW spec == 1)
+  assert "pair match resolves the callee label" (csCalleeLabel spec == 0)
+  assert "pair match recovers the relocated entry region" (csEntryOps spec == pCode entryHalf)
+  assert "pair match recovers the relocated resume region" (csResumeOps spec == pCode resumeHalf)
+  assert "pair match resolves the print string" (csStrings spec == [("TX", 0)])
+  emitted <- requireRight "pair resume emission" (pairResumeMethodInfo entryInfo spec)
+  assert "pair resume carries the frozen formal 1" (miFormalArity emitted == 1)
+  assert "pair resume carries one incoming word, no refs"
+    (miIncomingW emitted == 1 && miIncomingR emitted == 0)
+  assert "pair resume carries one saved word, no refs"
+    (miSavedW emitted == 1 && miSavedR emitted == 0)
+  assert "pair resume repeats the entry capture width"
+    (miCaptureFullWidth emitted == miCaptureFullWidth entryInfo)
+  requireRight "pair resume agreement accepts the frozen shape"
+    (checkPairResumeInfo spec entryInfo emitted "pair")
+  assert "pair resume agreement refuses formal 0"
+    (isLeft (checkPairResumeInfo spec entryInfo (emitted { miFormalArity = 0 }) "pair"))
+  assert "pair resume agreement refuses formal 2"
+    (isLeft (checkPairResumeInfo spec entryInfo (emitted { miFormalArity = 2 }) "pair"))
+  assert "pair resume agreement refuses the swapped entry descriptor"
+    (isLeft (checkPairResumeInfo spec entryInfo entryInfo "pair"))
