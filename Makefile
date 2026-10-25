@@ -691,9 +691,59 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	else \
 	  echo "prepare-demo-stage: no Nix frontend symlink (and no PROD_FRONTEND_ROOT override): snapshot has no producer record; emit explicitly with PROD_* overrides or migrate-830-producer-seeds" >&2; \
 	fi
+
+.PHONY: prepare-boot-archive
+prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-library archive from validated boot docs with the reference Java compiler and emit the installer-owned manifest + SHA records. Ordinary compiles reuse the bound artifact; they never rebuild it. Run after prepare-demo-stage.
+	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "prepare-boot-archive: run make prepare-demo-stage first (missing demo-bootlib/bootlib.index.json)" >&2; exit 2; fi
+	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-boot-archive: missing compiler/rts jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
+	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "prepare-boot-archive: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
+	@if [ -z "$${JAVA_HOME:-}" ] || [ ! -x "$$JAVA_HOME/bin/java" ]; then echo "prepare-boot-archive: JAVA_HOME must name a JDK with bin/java" >&2; exit 2; fi
+	@if [ ! -f "$(BUILD_ROOT)/demo-stage/nativedir/native.json" ]; then echo "prepare-boot-archive: run make prepare-demo-stage first (missing demo-stage native.json)" >&2; exit 2; fi
+	@if [ ! -d "$(BUILD_ROOT)/demo-stage/licenses" ]; then echo "prepare-boot-archive: run make prepare-demo-stage first (missing demo-stage licenses)" >&2; exit 2; fi
+	@set -eu; \
+	SNAP="$(BUILD_ROOT)/demo-bootlib"; OUT="$(BUILD_ROOT)/boot-archive"; rm -rf "$$OUT"; mkdir -p "$$OUT"; \
+	CP="$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar:$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar:$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar"; \
+	DOCS=$$("$(PYTHON)" -c 'import json,os,sys; snap=sys.argv[1]; idx=json.load(open(snap+"/bootlib.index.json")); print(" ".join(p if os.path.isabs(p) else os.path.join(snap, p) for p, s in [(d["path"], d["sha256"]) for d in idx["docs"]]))' "$$SNAP"); \
+	if [ -z "$$DOCS" ]; then echo "prepare-boot-archive: boot index lists no docs" >&2; exit 2; fi; \
+	"$$JAVA_HOME/bin/java" -Xmx1g -cp "$$CP" ghcjvm.compiler.Main --jar "$$OUT/boot-archive.jar" $$DOCS > "$$OUT/setup-build.log" 2>&1; \
+	cp "$$SNAP/bootlib.index.json" "$$OUT/bootlib.index.json"; \
+	ARCH_SHA=$$(shasum -a 256 "$$OUT/boot-archive.jar" | cut -d' ' -f1); \
+	INDEX_SHA=$$(shasum -a 256 "$$OUT/bootlib.index.json" | cut -d' ' -f1); \
+	FRONT_SHA=$$("$(PYTHON)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["profile"]["frontend_sha256"])' "$$OUT/bootlib.index.json"); \
+	FEATURE_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/demo-stage/nativedir/native.json" | cut -d' ' -f1); \
+	GHC_VER=$$("$(PINNED_GHC)" --numeric-version); \
+	{ echo "producer reference-java-bootstrap"; \
+	  echo "argv: $$JAVA_HOME/bin/java -Xmx1g -cp $$CP ghcjvm.compiler.Main --jar $$OUT/boot-archive.jar $$DOCS"; \
+	  echo "archive_sha256: $$ARCH_SHA"; \
+	  echo "output_bytes: $$(wc -c < "$$OUT/boot-archive.jar" | tr -d ' ')"; } > "$$OUT/producer-evidence.txt"; \
+	RECEIPT_SHA=$$(shasum -a 256 "$$OUT/producer-evidence.txt" | cut -d' ' -f1); \
+	LIC_ARGS=""; for f in $$(cd "$(BUILD_ROOT)/demo-stage/licenses" && find . -type f | sort); do \
+	  rel=$${f#./}; sha=$$(shasum -a 256 "$(BUILD_ROOT)/demo-stage/licenses/$$rel" | cut -d' ' -f1); \
+	  LIC_ARGS="$$LIC_ARGS --license $$rel=$$sha"; \
+	done; \
+	if [ -z "$$LIC_ARGS" ]; then echo "prepare-boot-archive: license tree is empty" >&2; exit 2; fi; \
+	cd "$$OUT" && "$(PYTHON)" "$(CURDIR)/scripts/emit_boot_archive_manifest.py" \
+	  --index-index-json bootlib.index.json --archive boot-archive.jar \
+	  --archive-sha256 "$$ARCH_SHA" --index-sha256 "$$INDEX_SHA" --frontend-sha256 "$$FRONT_SHA" \
+	  --ghc-version "$$GHC_VER" --jdk-profile "jdk-25" --writer-version "boot-archiver-1" \
+	  --producer "reference-java-bootstrap" --producer-receipt-sha256 "$$RECEIPT_SHA" \
+	  --feature-sha256 "$$FEATURE_SHA" $$LIC_ARGS \
+	  --profile-key "source_profile=stable-ghc-9.14" --profile-key "ghc_version=9.14" \
+	  --profile-key "base=4.22.0.0" --profile-key "jstg_abi=jstg-2.2-draft" \
+	  --profile-key "rts_abi=ghc-jvm-rts-0.4-draft" --profile-key "jdk_profile=jdk-25" \
+	  --profile-key "machine_model=jvm64" --profile-key "word_bits=64" \
+	  --out boot-archive-manifest.json; \
+	printf '%s\n' "$$ARCH_SHA" > "$$OUT/boot-archive.jar.sha256"; \
+	printf '%s\n' "$$RECEIPT_SHA" > "$$OUT/boot-archive-producer-receipt.sha256"; \
+	echo "prepare-boot-archive: wrote $$OUT (archive + manifest + sha records; producer receipt $$RECEIPT_SHA)"
 .PHONY: native-install-resource-layout-check
 native-install-resource-layout-check: ## Test public installer recipes with tiny version-only fixtures (no compiler/JVM or real runtime-root query)
 	@timeout -k 5 30 "$(PYTHON)" -B tests/test_native_install_resource_layout.py -v
+
+.PHONY: boot-archive-setup-check
+boot-archive-setup-check: ## Pure setup-manifest emitter checks (stdlib Python only; no GHC/JVM/builds)
+	@"$(PYTHON)" -B -m py_compile scripts/emit_boot_archive_manifest.py tests/e2e/test_boot_archive_manifest_emit.py
+	@timeout -k 10 120 "$(PYTHON)" -B tests/e2e/test_boot_archive_manifest_emit.py
 
 install-demo-resources: ## Copy prepared compiler/frontend/boot/native resources to PREFIX without a driver or legacy Python assets (no builds)
 	@if [ -z "$(PREFIX)" ]; then echo "install-demo-resources: PREFIX=<dir> is required" >&2; exit 2; fi
@@ -721,6 +771,15 @@ install-demo-resources: ## Copy prepared compiler/frontend/boot/native resources
 	  cp "$(BUILD_ROOT)/demo-bootlib/validation-receipt.json" "$$P/share/ghc-jvm/validation-receipt.json"; \
 	else \
 	  echo "install-demo-resources: no validation receipt; run a full prepare-demo-stage first (compiles would revalidate everything)" >&2; exit 2; \
+	fi; \
+	if [ -f "$(BUILD_ROOT)/boot-archive/boot-archive.jar" ]; then \
+	  for f in boot-archive.jar boot-archive.jar.sha256 boot-archive-manifest.json boot-archive-producer-receipt.sha256; do \
+	    if [ ! -f "$(BUILD_ROOT)/boot-archive/$$f" ]; then echo "install-demo-resources: incomplete bound boot archive ($$f missing); run make prepare-boot-archive" >&2; exit 2; fi; \
+	    cp "$(BUILD_ROOT)/boot-archive/$$f" "$$P/share/ghc-jvm/"; \
+	  done; \
+	  echo "install-demo-resources: installed bound boot archive (manifest + sha records)"; \
+	else \
+	  echo "install-demo-resources: no bound boot archive (make prepare-boot-archive not run); ordinary compile owns boot docs"; \
 	fi; \
 	TOOLS_DIR=$$(cat "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"); \
 	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "install-demo-resources: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
@@ -1143,6 +1202,25 @@ native-jar-check-build: ## Strict single-job build of the source-to-JAR check bi
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-check \
 	  native-hs/native-driver/SourceToJarCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-check"
+
+.PHONY: native-jar-live-check-build
+.NOTPARALLEL: native-jar-live-check-build
+native-jar-live-check-build: ## Strict single-job build of the native source-to-JAR live acceptance check (same qualified argv/closure as native-jar-check-build plus the accept dir; separate owned obj/dumps; build needs no tools, execution needs a functional GHC_JVM_HOME install plus Java 25)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/livecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/livecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	  -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
+	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-word64-predicate -inative-hs/plan-word64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
+	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/boot-phase-timing \
+	  -inative-hs/boot-validation \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-livecheck \
+	  native-hs/native-jar-accept/SourceToJarLiveCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-livecheck"
 
 .PHONY: native-driver-at-use-check-build
 .NOTPARALLEL: native-driver-at-use-check-build

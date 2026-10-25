@@ -504,6 +504,23 @@ The incremental `install-native-cli` target does not add the metadata planner.
 The native pruning route requires both fixed planner resources and refuses
 `--prune` when they are absent; ordinary compilation does not require them.
 
+Setup may also bind a prebuilt boot library with `prepare-boot-archive`
+(after `prepare-demo-stage`, heavy setup only): it compiles the validated
+boot documents once with the reference Java compiler into
+`boot-archive/boot-archive.jar`, then emits the installer-owned
+`boot-archive-manifest.json` plus the `boot-archive.jar.sha256` and
+`boot-archive-producer-receipt.sha256` records. `install-demo-resources`
+copies all four into `share/ghc-jvm/` when the setup ran, and notes
+their absence otherwise. A native claim then reuses the bound archive
+instead of recompiling boot documents: the driver binds the expectation
+from the installer records plus freshly verified snapshots, verifies
+every stored byte at use, publishes the owned copy into the program JAR,
+and carries the typed archive receipt (no compile argv is fabricated).
+A missing manifest keeps the ordinary boot-docs-only Java compile;
+any selected-but-inconsistent archive refuses with no fallback. Check
+with `make boot-archive-setup-check` (stdlib Python only) and the
+installed-resource, reuse, driver and live checks in a Root window.
+
 Run `nix develop -c make native-install-resource-layout-check` for the bounded
 installer fixture checks. They exercise the public recipes with version-only
 fixtures and a mocked runtime-root recorder; they do not qualify a real compiler
