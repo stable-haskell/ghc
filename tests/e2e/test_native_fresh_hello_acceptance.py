@@ -48,6 +48,7 @@ Hello JVM! newline) is the stated bar and is NOT declared met here.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import shutil
 import sys
@@ -98,9 +99,11 @@ def _stage(test: unittest.TestCase, work: Path,
 
 
 def _fixture_files(pro: object, *names: str) -> dict[str, Path]:
-    """Stable inputs-log files: the shared driver bindings plus the
-    named fixture sources (mutable build outputs stay unbound)."""
+    """Stable inputs-log files: the shared driver bindings plus this
+    acceptance module's own bytes plus the named fixture sources
+    (mutable build outputs stay unbound)."""
     files = basics._stable_files(pro)
+    files["acceptance"] = Path(__file__)
     for name in names:
         files[f"fixture:{name}"] = FIXTURES / name
     return files
@@ -184,10 +187,42 @@ class FreshHelloFixturesStructure(unittest.TestCase):
                       "GHC_JVM_NATIVE_PLAN_LEASED"):
             with self.subTest(token=token):
                 self.assertIn(token, source)
-        for banned in ("subprocess.", "Popen", "os.system", "os.spawn",
-                       "check_output", "check_call"):
-            with self.subTest(banned=banned):
-                self.assertNotIn(banned, source)
+        # Discriminating structural guard: forbid the BEHAVIOR (actual
+        # process-spawn call/import nodes in this file's own AST), not
+        # the token. Substring matching self-matches its own literals;
+        # string constants naming these callees are not nodes and pass.
+        tree = ast.parse(source)
+        direct: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "subprocess" or alias.name.startswith(
+                            "subprocess."):
+                        direct.append(f"import {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                if (node.module or "") == "subprocess" or (
+                        node.module or "").startswith("subprocess."):
+                    direct.append(f"from {node.module} import ...")
+            elif isinstance(node, ast.Call):
+                func = node.func
+                parts: list[str] = []
+                while isinstance(func, ast.Attribute):
+                    parts.append(func.attr)
+                    func = func.value
+                if isinstance(func, ast.Name):
+                    parts.append(func.id)
+                    dotted = ".".join(reversed(parts))
+                    base = dotted.split(".", 1)[0]
+                    if base == "subprocess":
+                        direct.append(dotted)
+                    elif dotted in ("Popen", "check_output", "check_call"):
+                        direct.append(dotted)
+                    elif base == "os" and (
+                            dotted in ("os.system", "os.popen")
+                            or dotted.startswith("os.spawn")):
+                        direct.append(dotted)
+        self.assertEqual(direct, [],
+                         f"direct process-spawn call/import nodes: {direct}")
 
 
 class NativeFreshHelloAcceptance(unittest.TestCase):

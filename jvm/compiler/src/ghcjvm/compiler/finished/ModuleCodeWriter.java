@@ -70,8 +70,9 @@ import java.util.Set;
  *       {@code emitBlockInfo}, lines 862-887, and
  *       {@code emitThunkBlockInfo}, lines 895-907. The resume half
  *       of an admitted entry/resume pair takes {@code blockWithFormal}
- *       with its recorded formal 1, the frozen pair profile for the
- *       single incoming result word.</li>
+ *       with its recorded formal (0 for the legacy generic profile, 1
+ *       for the frozen pair profile) for the single incoming result
+ *       word.</li>
  * </ul>
  *
  * <p>Read-but-unverifiable substitutions, flagged for the later slice that
@@ -547,8 +548,11 @@ public final class ModuleCodeWriter {
    * FUNCTIONs, two resumes, any THUNK involvement) refuses naming the
    * pair term, exactly as the uniqueness gate refused it before. Every
    * duplicated group passes this gate independently. The resume half
-   * carries the frozen pair formal arity 1 (the closed pair factory
-   * operand); any other formal refuses at admission, before geometry.
+   * carries one of the two closed pair formals: the legacy generic
+   * profile formal 0, or the frozen pair formal 1 (the closed pair
+   * factory operand). Any other formal refuses at admission, before
+   * geometry; the record's own formal selects the profile, and each
+   * profile's full geometry runs below.
    */
   private static void checkEntryResumePair(
       FinishedModuleReplay.FinishedMethod first,
@@ -579,9 +583,9 @@ public final class ModuleCodeWriter {
           "entry/resume pair roles are not entry FUNCTION plus resume RETURN_POINT at " + ctx);
     }
     FinishedModuleReplay.MethodInfo resumeHalf = entryResume ? b : a;
-    if (resumeHalf.formalArity() != 1) {
+    if (resumeHalf.formalArity() != 0 && resumeHalf.formalArity() != 1) {
       throw new FinishedModuleReplay.FinishedRefused(
-          "entry/resume pair resume formal arity is not the frozen one at " + ctx);
+          "entry/resume pair resume formal is not a closed profile formal at " + ctx);
     }
   }
 
@@ -661,22 +665,23 @@ public final class ModuleCodeWriter {
    * {@code ModuleScaffold.checkResumeInfo}: the kind is already the
    * RETURN_POINT role, the symbolic resume name is non-empty (pinned
    * for every info by the carrier decoder before this gate runs),
-   * formal arity is the frozen pair one (the closed pair factory
-   * receives formal 1 for the single incoming result word; a lone
-   * RETURN_POINT still refuses at the collection agreement above, so
-   * no generic formal-0 record ever reaches this gate), exactly one
-   * incoming result word rides with no incoming refs, no saved refs
-   * ride, and the capture repeats the entry closure's width. The
-   * saved-word COUNT rides the entry's own pushes on the Haskell side
-   * and does not travel in this record, so only its non-negativity is
-   * pinned (shared tail above); the exact count stays owned by the
-   * Haskell byte-equality backstop.
+   * formal arity is one of the two closed pair formals: the legacy
+   * generic profile formal 0, or the frozen pair formal 1 (the closed
+   * pair factory receives the recorded formal for the single incoming
+   * result word). A lone RETURN_POINT still refuses at the collection
+   * agreement above, so no pair-less record ever reaches this gate;
+   * exactly one incoming result word rides with no incoming refs, no
+   * saved refs ride, and the capture repeats the entry closure's
+   * width. The saved-word COUNT rides the entry's own pushes on the
+   * Haskell side and does not travel in this record, so only its
+   * non-negativity is pinned (shared tail above); the exact count
+   * stays owned by the Haskell byte-equality backstop.
    */
   private static void checkResumeGeometry(
       FinishedModuleReplay.MethodInfo info,
       FinishedModuleReplay.MethodInfo entryInfo,
       String ctx) {
-    if (info.formalArity() != 1) {
+    if (info.formalArity() != 0 && info.formalArity() != 1) {
       throw new FinishedModuleReplay.FinishedRefused(
           "resume info arity disagrees at " + ctx);
     }
@@ -1033,8 +1038,9 @@ public final class ModuleCodeWriter {
    * {@code emitThunkBlockInfo} (lines 895-907); every operand travels
    * from the recorded {@code MethodInfo}. The resume half of an
    * admitted pair takes the explicit-formal factory with its recorded
-   * formal 1, the frozen pair profile for the single incoming result
-   * word, matching the frozen Codegen block shape.
+   * closed-profile formal (0 legacy generic, 1 frozen pair) for the
+   * single incoming result word, matching the frozen Codegen block
+   * shape for the frozen profile.
    */
   private static void emitMethodInfo(
       CodeBuilder cb, ClassDesc thisClass, FinishedModuleReplay.FinishedMethod method) {
@@ -1066,8 +1072,9 @@ public final class ModuleCodeWriter {
     if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
         || info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
       // Explicit formal arity (Codegen lines 874-880 for FUNCTION; the
-      // resume half carries its recorded formal 1 here, the frozen pair
-      // profile for the single incoming result word).
+      // resume half carries its recorded closed-profile formal here
+      // (0 legacy generic, 1 frozen pair) for the single incoming
+      // result word).
       cb.ldc(info.formalArity()); // Line 877.
       cb.ldc(info.savedW()); // Line 878.
       cb.ldc(info.savedR()); // Line 879.

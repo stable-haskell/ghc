@@ -61,12 +61,12 @@ import java.util.Set;
  *
  * <p>The entry/resume pair extension reuses the same decoded vectors:
  * b1 (worker FUNCTION) plus the b5 re-index carrying b1's binding as
- * the RETURN_POINT resume (frozen formal 1, one incoming word, no saved
- * refs, the entry's capture width). It asserts the pair build, both
- * dispatched targets with correct roles (entry arm reaches the
- * FUNCTION method, resume arm reaches the RETURN_POINT method), the
- * resume {@code Info.blockWithFormal} fill with its recorded
- * formal 1, and the swapped method order build; a second profile admits
+ * the RETURN_POINT resume (legacy generic formal 0, one incoming word,
+ * no saved refs, the entry's capture width). It asserts the pair
+ * build, both dispatched targets with correct roles (entry arm reaches
+ * the FUNCTION method, resume arm reaches the RETURN_POINT method),
+ * the resume {@code Info.blockWithFormal} fill with its recorded
+ * formal 0, and the swapped method order build; a second profile admits
  * two genuine pairs at once (each resume checked against its own entry
  * only); and refusal rows for a shared info, a repeated label, two
  * FUNCTIONs or two resumes or any THUNK half for one binding, a tripled
@@ -74,6 +74,15 @@ import java.util.Set;
  * a cross-pair entry reuse, a pair on the static cell, and
  * resume geometry mutants (arity, incoming, saved, capture). A
  * pair-less frame resume still refuses exactly as before.
+ *
+ * <p>The frozen pair profile reuses the same pair specs with the resume
+ * formal 1 (the closed f914 profile for the single incoming result
+ * word): the same builds, fills (with the {@code ldc} formal 1), and
+ * order-independence run, plus refusal rows for formal 2 and for
+ * incoming/saved/capture mutants that keep the valid formal 1. The
+ * legacy generic profile (formal 0) and every refusal above are
+ * unchanged; the former formal-1-refuses row is retired because the
+ * frozen profile now admits it.
  *
  * <p>Scope: these rows are dispatch-shape controls only — they pin
  * which labels dispatch to which roles with which recorded geometry,
@@ -594,7 +603,7 @@ public final class ModuleCodeWriterCheck {
    * mirroring the operand order and count of the writer's
    * {@code emitMethodInfo} (the {@code Codegen.emitBlockInfo} lines
    * 862-907 shape, except the pair resume half takes the explicit-formal
-   * factory with its recorded frozen formal 1): the DUP opening the fill,
+   * factory with its recorded closed-profile formal): the DUP opening the fill,
    * the slot label, the receiver, the info label, the kind or name
    * head, the lane counts, the formal or slots, the factory call, and
    * the aastore close.
@@ -622,9 +631,9 @@ public final class ModuleCodeWriterCheck {
       tokens.add("C:" + info.incomingR());
       if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
           || info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
-        // Explicit formal arity for both dispatch roles: the pair
-        // resume half carries its recorded frozen formal 1 through
-        // blockWithFormal, matching the frozen Codegen block shape.
+        // Explicit formal arity for both dispatch roles: the resume
+        // half carries its recorded closed-profile formal (0 legacy
+        // generic, 1 frozen pair) through blockWithFormal.
         tokens.add("C:" + info.formalArity());
         tokens.add("C:" + info.savedW());
         tokens.add("C:" + info.savedR());
@@ -1393,7 +1402,7 @@ public final class ModuleCodeWriterCheck {
   /**
    * The genuine entry/resume pair spec: b0 (THUNK CAF) plus b1 as the
    * FUNCTION entry and the b5 re-index riding b1's binding as the
-   * RETURN_POINT resume (frozen formal arity 1, one incoming result word, no
+   * RETURN_POINT resume (legacy generic formal arity 0, one incoming result word, no
    * saved refs, the entry's capture width). Entry is b1, proving the
    * entry label resolves to the FUNCTION half. Every vector stays a
    * decoded commit; only the shared binding, the resume kind, and the
@@ -1403,7 +1412,7 @@ public final class ModuleCodeWriterCheck {
     ModuleCodeWriter.ModuleSpec shared = withSharedBinding(base, 2, 1);
     ModuleCodeWriter.ModuleSpec resume =
         withKind(shared, 2, FinishedModuleReplay.InfoKind.RETURN_POINT);
-    return withEntry(withCounts(resume, 2, 1, 1, 0), 1);
+    return withEntry(withCounts(resume, 2, 0, 1, 0), 1);
   }
 
   /**
@@ -1434,8 +1443,8 @@ public final class ModuleCodeWriterCheck {
             && resumeInfo.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT));
     check("pair entry keeps its worker geometry",
         entryInfo.formalArity() == 2 && entryInfo.incomingW() == 2);
-    check("pair resume carries the frozen pair geometry",
-        resumeInfo.formalArity() == 1
+    check("pair resume carries the resume geometry",
+        resumeInfo.formalArity() == 0
             && resumeInfo.incomingW() == 1 && resumeInfo.incomingR() == 0
             && resumeInfo.savedR() == 0
             && resumeInfo.captureWordsFullWidth() == entryInfo.captureWordsFullWidth());
@@ -1524,10 +1533,7 @@ public final class ModuleCodeWriterCheck {
     expectRefusedContaining("pair on the static cell refuses",
         () -> ModuleCodeWriter.buildCollection(withStatics(spec, List.copyOf(cellStatics))),
         "static-bound");
-    expectRefusedContaining("pair resume formal-0 mutant refuses",
-        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 2, 0)),
-        "arity");
-    expectRefusedContaining("pair resume formal-2 mutant refuses",
+    expectRefusedContaining("pair resume arity mutant refuses",
         () -> ModuleCodeWriter.buildCollection(withFormal(spec, 2, 2)),
         "arity");
     expectRefusedContaining("pair resume incoming mutant refuses",
@@ -1559,7 +1565,7 @@ public final class ModuleCodeWriterCheck {
   /**
    * Two-pair spec from the decoded hello vectors: b1 with b2 riding
    * its binding as the RETURN_POINT resume, plus b3 with b4 riding
-   * its binding as a second RETURN_POINT resume (frozen formal 1, one
+   * its binding as a second RETURN_POINT resume (formal 0, one
    * incoming word, no saved refs each). The pairs carry different
    * capture widths — set explicitly on both halves of pair two — so a
    * resume checked against the wrong entry refuses at the geometry
@@ -1571,10 +1577,10 @@ public final class ModuleCodeWriterCheck {
   private static ModuleCodeWriter.ModuleSpec pairTwoSpec(ModuleCodeWriter.ModuleSpec hello) {
     ModuleCodeWriter.ModuleSpec one = withCounts(
         withKind(withSharedBinding(hello, 2, 1), 2, FinishedModuleReplay.InfoKind.RETURN_POINT),
-        2, 1, 1, 0);
+        2, 0, 1, 0);
     ModuleCodeWriter.ModuleSpec two = withCounts(
         withKind(withSharedBinding(one, 4, 3), 4, FinishedModuleReplay.InfoKind.RETURN_POINT),
-        4, 1, 1, 0);
+        4, 0, 1, 0);
     return withEntry(withCapture(withCapture(two, 3, true), 4, true), 3);
   }
 
@@ -1647,12 +1653,130 @@ public final class ModuleCodeWriterCheck {
     expectRefusedContaining("cross-pair binding reuse refuses",
         () -> ModuleCodeWriter.buildCollection(crossed),
         "capture");
-    expectRefusedContaining("second pair resume formal-0 mutant refuses",
-        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 4, 0)),
-        "arity");
-    expectRefusedContaining("second pair resume formal-2 mutant refuses",
+    expectRefusedContaining("second pair resume arity mutant refuses",
         () -> ModuleCodeWriter.buildCollection(withFormal(spec, 4, 2)),
         "arity");
+  }
+
+  /**
+   * Frozen pair spec: the same admitted entry/resume pair as
+   * {@link #pairSpec} with the resume formal 1 (the closed f914 profile
+   * for the single incoming result word). Only the formal travels
+   * differently; the shared binding, roles, labels, incoming, saved,
+   * and capture are the coordinated generic values.
+   */
+  private static ModuleCodeWriter.ModuleSpec frozenPairSpec(ModuleCodeWriter.ModuleSpec base) {
+    return withFormal(pairSpec(base), 2, 1);
+  }
+
+  /**
+   * Runs the frozen pair profile: record pins for the shared binding,
+   * the distinct labels, the entry/resume roles and the frozen resume
+   * geometry (formal 1, one incoming word, no refs); the frozen build
+   * with full structural checks including the factory fills (which pin
+   * the {@code ldc} formal 1 through the record-driven window); the
+   * swapped method order build; then the frozen refusal rows. The
+   * legacy generic profile (formal 0) is asserted untouched by the
+   * {@link #pairChecks} rows above, never here.
+   */
+  private static void frozenPairChecks(
+      ModuleCodeWriter.ModuleSpec hello, ModuleCodeWriter.ModuleSpec base) {
+    ModuleCodeWriter.ModuleSpec spec = frozenPairSpec(base);
+    FinishedModuleReplay.FinishedMethod entry = spec.methods().get(1);
+    FinishedModuleReplay.FinishedMethod resume = spec.methods().get(2);
+    FinishedModuleReplay.MethodInfo entryInfo = entry.infos().get(0);
+    FinishedModuleReplay.MethodInfo resumeInfo = resume.infos().get(0);
+    check("frozen pair shares one binding across entry and resume",
+        spec.methodBindings().get(1).equals(spec.methodBindings().get(2))
+            && !spec.methodBindings().get(0).equals(spec.methodBindings().get(1)));
+    check("frozen pair labels are distinct",
+        entryInfo.index() != resumeInfo.index());
+    check("frozen pair roles are entry FUNCTION plus resume RETURN_POINT",
+        entryInfo.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
+            && resumeInfo.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT));
+    check("frozen pair resume carries formal 1 with one incoming word and no refs",
+        resumeInfo.formalArity() == 1
+            && resumeInfo.incomingW() == 1 && resumeInfo.incomingR() == 0
+            && resumeInfo.savedW() == 0 && resumeInfo.savedR() == 0
+            && resumeInfo.captureWordsFullWidth() == entryInfo.captureWordsFullWidth());
+    byte[] bytes = null;
+    try {
+      bytes = ModuleCodeWriter.buildCollection(spec);
+      check("frozen pair writer builds the entry/resume module", true);
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("frozen pair writer builds the entry/resume module", false);
+      System.out.println("  refused: " + e.getMessage());
+    }
+    ClassModel model = null;
+    if (bytes != null) {
+      try {
+        model = ClassFile.of().parse(bytes);
+        check("frozen pair module class parses", true);
+      } catch (RuntimeException e) {
+        check("frozen pair module class parses", false);
+        System.out.println("  parse failed: " + e.getMessage());
+      }
+    }
+    if (model != null) {
+      collectionStructureChecks(model, spec);
+      checkCollectionFills(codeOf(findMethod(model, "<init>")), spec);
+      check("frozen pair entry label dispatches with the FUNCTION role",
+          entry.name().equals("b" + spec.entryLabel())
+              && entryInfo.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION));
+      check("frozen pair resume label dispatches with the RETURN_POINT role",
+          resume.name().equals("b" + resumeInfo.index())
+              && resumeInfo.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT));
+    }
+    ModuleCodeWriter.ModuleSpec swapped = withMethodOrder(spec, 1, 2);
+    try {
+      ClassModel swappedModel =
+          ClassFile.of().parse(ModuleCodeWriter.buildCollection(swapped));
+      check("frozen pair admission is order-independent", true);
+      collectionStructureChecks(swappedModel, swapped);
+      checkCollectionFills(codeOf(findMethod(swappedModel, "<init>")), swapped);
+    } catch (RuntimeException e) {
+      check("frozen pair admission is order-independent", false);
+      System.out.println("  refused: " + e.getMessage());
+    }
+    frozenPairRefusals(hello, base, spec);
+  }
+
+  /**
+   * Refusal rows for the frozen pair profile: a formal 2 mutant, and
+   * incoming/saved/capture mutants that keep the valid formal 1 so each
+   * dies at its own geometry gate (never at arity). A formal-0 variant
+   * is deliberately absent: it is the legitimate legacy generic
+   * profile, asserted passing by {@link #pairChecks}.
+   */
+  private static void frozenPairRefusals(
+      ModuleCodeWriter.ModuleSpec hello,
+      ModuleCodeWriter.ModuleSpec base, ModuleCodeWriter.ModuleSpec spec) {
+    expectRefusedContaining("frozen pair resume formal-2 mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 2, 2)),
+        "arity");
+    expectRefusedContaining("frozen pair resume incoming mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withCounts(spec, 2, 1, 2, 0)),
+        "incoming");
+    expectRefusedContaining("frozen pair resume saved mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withSaved(spec, 2, 0, 1)),
+        "saved");
+    expectRefusedContaining("frozen pair resume capture mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withCapture(spec, 2, true)),
+        "capture");
+    expectRefusedContaining("frozen pair on the static cell refuses",
+        () -> ModuleCodeWriter.buildCollection(withStatics(spec, List.copyOf(frozenCellStatics(spec)))),
+        "static-bound");
+  }
+
+  /**
+   * The frozen spec's statics with the entry binding planted on a cell,
+   * mirroring the generic static-cell refusal row.
+   */
+  private static List<FinishedModuleReplay.Binding> frozenCellStatics(
+      ModuleCodeWriter.ModuleSpec spec) {
+    List<FinishedModuleReplay.Binding> cellStatics = new ArrayList<>(spec.statics());
+    cellStatics.set(3, spec.methodBindings().get(1));
+    return cellStatics;
   }
 
   /** Runs the generic collection profile: build, structure, fidelity, refusals. */
@@ -1685,6 +1809,7 @@ public final class ModuleCodeWriterCheck {
     collectionBoundsChecks(spec);
     pairChecks(hello, spec);
     pairMultiChecks(hello);
+    frozenPairChecks(hello, spec);
   }
 
   /** Runs the refusal rows: gates, bindings, CAF kind, and table bounds. */
