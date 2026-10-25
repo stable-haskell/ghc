@@ -585,7 +585,7 @@ public final class ModuleCodeWriter {
     FinishedModuleReplay.MethodInfo resumeHalf = entryResume ? b : a;
     if (resumeHalf.formalArity() != 0 && resumeHalf.formalArity() != 1) {
       throw new FinishedModuleReplay.FinishedRefused(
-          "entry/resume pair resume formal is not a closed profile formal at " + ctx);
+          "entry/resume pair resume formal arity is not a closed profile formal at " + ctx);
     }
   }
 
@@ -669,13 +669,15 @@ public final class ModuleCodeWriter {
    * generic profile formal 0, or the frozen pair formal 1 (the closed
    * pair factory receives the recorded formal for the single incoming
    * result word). A lone RETURN_POINT still refuses at the collection
-   * agreement above, so no pair-less record ever reaches this gate;
-   * exactly one incoming result word rides with no incoming refs, no
-   * saved refs ride, and the capture repeats the entry closure's
-   * width. The saved-word COUNT rides the entry's own pushes on the
-   * Haskell side and does not travel in this record, so only its
-   * non-negativity is pinned (shared tail above); the exact count
-   * stays owned by the Haskell byte-equality backstop.
+   * agreement above, so no pair-less record ever reaches this gate.
+   * The formal-1 profile additionally pins the exact frozen
+   * descriptor pair ({@code checkFrozenPairGeometry} below); the
+   * shared tail pins one incoming result word, no incoming refs, no
+   * saved refs, and the matched entry capture for both profiles. The
+   * saved-word COUNT rides the entry's own pushes on the Haskell side
+   * and does not travel in this record, so only its non-negativity is
+   * pinned (shared tail above); the exact count stays owned by the
+   * Haskell byte-equality backstop.
    */
   private static void checkResumeGeometry(
       FinishedModuleReplay.MethodInfo info,
@@ -684,6 +686,9 @@ public final class ModuleCodeWriter {
     if (info.formalArity() != 0 && info.formalArity() != 1) {
       throw new FinishedModuleReplay.FinishedRefused(
           "resume info arity disagrees at " + ctx);
+    }
+    if (info.formalArity() == 1) {
+      checkFrozenPairGeometry(entryInfo, info, ctx);
     }
     if (info.incomingW() != 1 || info.incomingR() != 0) {
       throw new FinishedModuleReplay.FinishedRefused(
@@ -696,6 +701,37 @@ public final class ModuleCodeWriter {
     if (info.captureWordsFullWidth() != entryInfo.captureWordsFullWidth()) {
       throw new FinishedModuleReplay.FinishedRefused(
           "resume info capture disagrees at " + ctx);
+    }
+  }
+
+  /**
+   * Frozen pair geometry, mirroring the exact frozen descriptors in
+   * {@code native-hs/plan-int-nontail-frame/IntNonTailCallFrame.hs}:
+   * entry {@code InfoDescriptor "FUNCTION" 2 2 0 0 0} and resume
+   * {@code InfoDescriptor "RETURN_POINT" 1 1 0 1 0}, field order
+   * kind/formal/incomingW/incomingR/savedW/savedR, with the capture
+   * retaining the matched entry agreement (checked by the shared tail
+   * above). The legacy generic profile (formal 0) keeps its existing
+   * flexibility and never reaches this gate.
+   */
+  private static void checkFrozenPairGeometry(
+      FinishedModuleReplay.MethodInfo entryInfo,
+      FinishedModuleReplay.MethodInfo info,
+      String ctx) {
+    if (!entryInfo.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
+        || entryInfo.formalArity() != 2
+        || entryInfo.incomingW() != 2
+        || entryInfo.incomingR() != 0) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "frozen pair entry incoming geometry disagrees at " + ctx);
+    }
+    if (entryInfo.savedW() != 0 || entryInfo.savedR() != 0) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "frozen pair entry saved geometry disagrees at " + ctx);
+    }
+    if (info.savedW() != 1) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "frozen pair resume saved geometry disagrees at " + ctx);
     }
   }
 

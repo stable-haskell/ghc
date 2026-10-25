@@ -76,13 +76,14 @@ import java.util.Set;
  * pair-less frame resume still refuses exactly as before.
  *
  * <p>The frozen pair profile reuses the same pair specs with the resume
- * formal 1 (the closed f914 profile for the single incoming result
- * word): the same builds, fills (with the {@code ldc} formal 1), and
- * order-independence run, plus refusal rows for formal 2 and for
- * incoming/saved/capture mutants that keep the valid formal 1. The
- * legacy generic profile (formal 0) and every refusal above are
- * unchanged; the former formal-1-refuses row is retired because the
- * frozen profile now admits it.
+ * formal 1 and savedW 1 (the closed f914 profile: one incoming result
+ * word, one saved word): the same builds, fills (with the {@code ldc}
+ * formal 1), and order-independence run, plus refusal rows for
+ * formal 2, a mutated entry formal, and for incoming/saved/capture
+ * mutants that keep the valid frozen geometry. The legacy generic
+ * profile (formal 0) and every refusal above are unchanged; the former
+ * formal-1-refuses row is retired because the frozen profile now
+ * admits it.
  *
  * <p>Scope: these rows are dispatch-shape controls only — they pin
  * which labels dispatch to which roles with which recorded geometry,
@@ -1660,13 +1661,14 @@ public final class ModuleCodeWriterCheck {
 
   /**
    * Frozen pair spec: the same admitted entry/resume pair as
-   * {@link #pairSpec} with the resume formal 1 (the closed f914 profile
-   * for the single incoming result word). Only the formal travels
-   * differently; the shared binding, roles, labels, incoming, saved,
-   * and capture are the coordinated generic values.
+   * {@link #pairSpec} with the resume formal 1 and savedW 1 (the
+   * closed f914 profile: one incoming result word, one saved word).
+   * Only the formal and the saved word travel differently; the shared
+   * binding, roles, labels, incoming, saved refs, and capture are the
+   * coordinated generic values.
    */
   private static ModuleCodeWriter.ModuleSpec frozenPairSpec(ModuleCodeWriter.ModuleSpec base) {
-    return withFormal(pairSpec(base), 2, 1);
+    return withSaved(withFormal(pairSpec(base), 2, 1), 2, 1, 0);
   }
 
   /**
@@ -1694,10 +1696,15 @@ public final class ModuleCodeWriterCheck {
     check("frozen pair roles are entry FUNCTION plus resume RETURN_POINT",
         entryInfo.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
             && resumeInfo.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT));
-    check("frozen pair resume carries formal 1 with one incoming word and no refs",
+    check("frozen pair entry carries the frozen FUNCTION geometry",
+        entryInfo.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
+            && entryInfo.formalArity() == 2
+            && entryInfo.incomingW() == 2 && entryInfo.incomingR() == 0
+            && entryInfo.savedW() == 0 && entryInfo.savedR() == 0);
+    check("frozen pair resume carries formal 1 with one incoming word and one saved word",
         resumeInfo.formalArity() == 1
             && resumeInfo.incomingW() == 1 && resumeInfo.incomingR() == 0
-            && resumeInfo.savedW() == 0 && resumeInfo.savedR() == 0
+            && resumeInfo.savedW() == 1 && resumeInfo.savedR() == 0
             && resumeInfo.captureWordsFullWidth() == entryInfo.captureWordsFullWidth());
     byte[] bytes = null;
     try {
@@ -1754,6 +1761,9 @@ public final class ModuleCodeWriterCheck {
     expectRefusedContaining("frozen pair resume formal-2 mutant refuses",
         () -> ModuleCodeWriter.buildCollection(withFormal(spec, 2, 2)),
         "arity");
+    expectRefusedContaining("frozen pair entry formal mutant refuses",
+        () -> ModuleCodeWriter.buildCollection(withFormal(spec, 1, 1)),
+        "entry");
     expectRefusedContaining("frozen pair resume incoming mutant refuses",
         () -> ModuleCodeWriter.buildCollection(withCounts(spec, 2, 1, 2, 0)),
         "incoming");
