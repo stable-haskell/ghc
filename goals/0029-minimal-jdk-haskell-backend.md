@@ -6735,3 +6735,49 @@ execution/resource/retry authority. All setup/build/run is still subject
 to fresh admission and the single heavy lease. No artifact is qualified
 by this decision, and no performance or compatibility expansion is claimed.
 No push.
+
+
+Adopted from R commit 63437a555d91778bc7a1cbf3c76f6acb0b8ba4f0 (exact section; criteria/history otherwise unchanged):
+
+
+### One source-journal recovery window109 (2026-10-25)
+
+Source108 stopped EXIT1 at07:30:42.082258Z after1905.8267958750948s;
+the owned journal-growth guard raised its64MiB limit. Last emitted growth
+was66985912B; the failing sample's exact highwater was not emitted.
+Cleanup proved reaped/group-gone/anchor-closed. Preserve that failure and
+all partial code. All309722 reserved seconds are CLOSED without credit;
+ordinary107-108 is exhausted and infrastructure4/4 remains SPENT.
+
+Under the standing operator direction to size source-agent allowances for
+sustained work, prospectively authorize exactly ONE manually initiated
+source-only recovery window109,309722->316922. This is the explicit
+source108 journal-cap recovery exception1/1, not an ordinary clean-terminal
+continuation, infrastructure retry reset or automatic retry. No110 follows.
+Muse retains the same large native source-to-JAR outcome, authors and
+shared integration; reconcile incomplete tasks/partials before delegation.
+
+The observed66985912B/1905.8267958750948s scales to about239.3MiB over
+7140s. This is a source-capture sizing forecast, not a performance result.
+Set the prospective per-window owned evidence-growth cap to384MiB, giving
+headroom above that forecast, and the cumulative source-capture ceiling
+to1536MiB. Raw16MiB, record8MiB and query4MiB+128KiB stay unchanged.
+Reserve the full404.125MiB before launch. Fresh accounting charges at least
+the ENTIRE old1024MiB ceiling, or the observed cumulative amount if larger,
+without deletion credit. This charge floor is conservative budgeting, not
+a measurement or proof that the unreported failing sample stayed within
+the old ceiling. Record that uncertainty; do not rewrite historical bytes
+or claim an exact source108 final highwater. New evidence remains bounded.
+
+Keep7140work/58cleanup/2evidence,512modelsteps,CPU1800observer/600Muse-
+descendants,tree4GiB/24process/progress600,owned-path8192 and existing
+source-only sandbox/SDK/numeric controls. Fresh FULL ownership must prove
+no live project Muse/unknown process before launch and bind the failed108
+outcome, diagnosed guard assertion and successful cleanup. The new guard
+must require that explicit failure shape rather than relabel it NORMAL0.
+
+This changes source-work wall/capture authority only. Compiler/test CPU,
+heap, capture, retry/native reservations, disk floor, host recovery,
+single-heavy lease, network/sandbox, independent oracles and no-push rules
+remain unchanged. No compilation is admitted by this decision. Useful
+source corrections and production joins continue while heavy work waits.
