@@ -160,6 +160,7 @@ import ModuleCollection
   , targetIdent
   )
 import ModuleRequest (ModuleRequest, mrDocHash, mrSrcHash)
+import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
 import PlanModel
   ( MethodRef (mName)
   , Op (..)
@@ -496,7 +497,7 @@ assembleCollection doc geo req methods = do
   checkHashAgreement docHash srcHash methods
   placed <- collectEntryMethods doc req
   mapM_ (checkPlacedPlan docHash srcHash (cgOwner geo)) placed
-  adapted <- mapM (adaptPlaced doc geo placed) placed
+  adapted <- mapM (adaptPlaced doc geo req placed) placed
   let placements = cgMethods geo
       freshMethods = concat adapted
       expectNames = concatMap (expectedPlacementMethods geo placed) placements
@@ -526,16 +527,19 @@ assembleCollection doc geo req methods = do
 -- from the native-resolved placement and the actual bound entry
 -- plans, never from adapted output, so the count, name and binding
 -- gates above stay independent of the emission they prove.
-placementLabels :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> CollectionMethod -> [Integer]
+placementLabels :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> [Integer]
 placementLabels geo placed cm =
   cmLabel cm : [resumeIndexFor geo (cmLabel cm) | isContinuationEntry]
   where
     isContinuationEntry = any isFrameEntry [plan | (i, _, plan, _) <- placed, i == cmBinding cm]
-    isFrameEntry plan = any isFrameOp (pCode plan)
+    isFrameEntry (Just plan) = any isFrameOp (pCode plan)
+    -- A plan-less REF entry is a single dispatched tail method, never
+    -- a frame continuation: no resume label is allocated for it.
+    isFrameEntry Nothing = False
 
 -- | Expected dispatchable method names for one placement in emission
 -- order: the entry method plus the resume method for continuations.
-expectedPlacementMethods :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> CollectionMethod -> [String]
+expectedPlacementMethods :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> [String]
 expectedPlacementMethods geo placed cm =
   ["b" ++ show label | label <- placementLabels geo placed cm]
 
@@ -543,7 +547,7 @@ expectedPlacementMethods geo placed cm =
 -- methods share the placed entry binding (the label map carries both
 -- labels for that binding, and each dispatched method still declares
 -- exactly one Info).
-expectedPlacementBindings :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> CollectionMethod -> [LM.Identity]
+expectedPlacementBindings :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> [LM.Identity]
 expectedPlacementBindings geo placed cm =
   [cmBinding cm | _ <- placementLabels geo placed cm]
 
@@ -551,7 +555,7 @@ expectedPlacementBindings geo placed cm =
 -- module-global order: one entry method, plus the resume method where
 -- the placement is a frame continuation. A group of any other shape
 -- refuses here, before any per-method gate runs.
-groupPlacementMethods :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [CollectionMethod] -> [FinishedMethod] -> Either String [(CollectionMethod, [FinishedMethod])]
+groupPlacementMethods :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [CollectionMethod] -> [FinishedMethod] -> Either String [(CollectionMethod, [FinishedMethod])]
 groupPlacementMethods _ _ [] [] = Right []
 groupPlacementMethods geo placed (cm : cms) ms = do
   let want = length (placementLabels geo placed cm)
@@ -573,12 +577,20 @@ checkCollectionOwner owner m =
 -- method ref names the collection owner, and its hashes bind the bound
 -- document. The producer already pins this at admission; the join
 -- re-pins it so a hand-built request cannot smuggle a foreign plan in.
-checkPlacedPlan :: String -> String -> String -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ()
-checkPlacedPlan docHash srcHash owner (_, _, plan, _) = do
-  unless (mOwner (pMethod plan) == owner)
-    (Left ("collection entry plan owner disagrees with the module owner: " ++ mOwner (pMethod plan)))
-  unless (pDocHash plan == docHash && pSrcHash plan == srcHash)
-    (Left "collection entry plan hashes differ from the request")
+checkPlacedPlan :: String -> String -> String -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String ()
+checkPlacedPlan docHash srcHash owner (_, _, mplan, _) = case mplan of
+  Nothing -> pure ()
+  -- A plan-less REF entry carries no plan hashes or owner to check
+  -- here: its alternative-to-placement agreement is pinned at entry
+  -- collection, its alternative-to-row agreement at validation, its
+  -- AST agreement at lowering, and the assembly re-derives and
+  -- exact-compares. Splitting those pins across layers keeps each
+  -- check honest about what it owns.
+  Just plan -> do
+    unless (mOwner (pMethod plan) == owner)
+      (Left ("collection entry plan owner disagrees with the module owner: " ++ mOwner (pMethod plan)))
+    unless (pDocHash plan == docHash && pSrcHash plan == srcHash)
+      (Left "collection entry plan hashes differ from the request")
 
 -- | One resolved wrapper-transfer target: a placed sibling method by
 -- its module-global label, or a declared request import by its table
@@ -618,9 +630,22 @@ isFrameOp _ = False
 -- protocol is introduced, and no JVM escape is invented: the template
 -- reuses only the admitted table-window, bank-store and dispatch
 -- shapes the validators already accept.
-adaptPlaced :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
-adaptPlaced doc geo placed (ident, label, plan, infos) =
-  case (any isTailOp (pCode plan), any isFrameOp (pCode plan)) of
+adaptPlaced :: AstDoc -> CollectionGeometry -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String [FinishedMethod]
+adaptPlaced doc geo req placed (ident, label, mplan, infos) = case mplan of
+  Nothing -> do
+    -- A plan-less entry re-derives through the REF lane against the
+    -- assembly-built tables and placement declarations, then
+    -- exact-compares with the supplied method at the caller's
+    -- equality gate (the same 'freshMethods == methods' demand as
+    -- scalar entries). A re-derivation failure contradicts the
+    -- assembly: a supplied method that cannot be re-derived from the
+    -- same request and placement is unsound, whatever lowering said.
+    method <- case refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) of
+      Left (RefScopeDecline msg) -> Left ("assembly REF re-derivation scope-declines: " ++ msg)
+      Left (RefJoinContradiction msg) -> Left ("assembly REF re-derivation contradicts: " ++ msg)
+      Right m -> Right m
+    pure [method]
+  Just plan -> case (any isTailOp (pCode plan), any isFrameOp (pCode plan)) of
     (_, True) -> continueOrRefuse doc geo placed (ident, label, plan, infos)
     (True, False) -> do
       targets <- resolveWrapperTargets geo (cgMethods geo) ident plan
@@ -786,7 +811,7 @@ emittedMaxLocals code = maximum (2 : concatMap opSlots code)
 -- named. The guard carries the same strength as the frozen plan
 -- validator, so the join and the emission cannot admit different
 -- shapes.
-continueOrRefuse :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
+continueOrRefuse :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
 continueOrRefuse doc geo placed entry =
   case matchContinuation doc geo placed entry of
     Right spec -> lowerContinue geo entry spec
@@ -1035,14 +1060,19 @@ joinCollectionCaf geo methods = do
 -- capture replay the seam pins. A frame resume refuses with its
 -- owning seam named; a THUNK off the static cell, or a non-THUNK on
 -- it, refuses at the cell join.
-checkPlacedMethod :: [LM.Identity] -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (CollectionMethod, [FinishedMethod]) -> Either String ()
+checkPlacedMethod :: [LM.Identity] -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (CollectionMethod, [FinishedMethod]) -> Either String ()
 checkPlacedMethod statics doc geo placed (cm, ms) = do
   entry <- case [e | e@(i, _, _, _) <- placed, i == cmBinding cm] of
     [e] -> Right e
     _ -> Left ("collection placement without exactly one placed entry: " ++ LM.prettyIdentity (cmBinding cm))
   case ms of
     [m] -> checkSinglePlacedMethod cm (cmBinding cm `elem` statics) m
-    [entryM, resumeM] -> checkContinuationPair cm (cmBinding cm `elem` statics) doc geo placed entry entryM resumeM
+    -- A plan-less REF entry is a single dispatched tail method by
+    -- construction; a continuation pair for it contradicts the lane
+    -- and refuses here instead of reaching the frame guard.
+    [entryM, resumeM] -> case entry of
+      (_, _, Nothing, _) -> Left ("collection REF entry carries no continuation pair: " ++ LM.prettyIdentity (cmBinding cm))
+      (ident, label, Just plan, infos) -> checkContinuationPair cm (cmBinding cm `elem` statics) doc geo placed (ident, label, plan, infos) entryM resumeM
     _ -> Left ("collection placement without one entry method or one entry/resume pair: " ++ LM.prettyIdentity (cmBinding cm))
 
 -- | Per-method collection agreement for a single dispatched entry
@@ -1071,7 +1101,7 @@ checkSinglePlacedMethod cm isCaf m = do
 -- role-local method checks plus this pair agreement replace the old
 -- same-method aggregate counts, which no genuine dispatched shape
 -- can satisfy.
-checkContinuationPair :: CollectionMethod -> Bool -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> FinishedMethod -> FinishedMethod -> Either String ()
+checkContinuationPair :: CollectionMethod -> Bool -> AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> FinishedMethod -> FinishedMethod -> Either String ()
 checkContinuationPair cm isCaf doc geo placed entry entryM resumeM = do
   let ctx = "collection." ++ fmName entryM ++ "+" ++ fmName resumeM
       methodGeo = cmGeometry cm

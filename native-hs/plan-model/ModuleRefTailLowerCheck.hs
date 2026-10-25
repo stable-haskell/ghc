@@ -4,8 +4,8 @@
 -- real compiler-recorded wrappers lower to methods that validate
 -- against their placement identities with canonical round-trips and
 -- byte-identity re-encoding, while every out-of-slice shape refuses
--- with its exact diagnostic. Reads the owned synthetic fixtures (first
--- two @argv@ entries, else the repo-root-relative defaults below) plus
+-- with its exact diagnostic. Reads the synthetic fixtures (first three
+-- @argv@ entries, else the repo-root-relative defaults below) plus
 -- the retained Hello and int documents; no JVM execution.
 --
 -- Scope labels (honest): @ref-tail-synth.jstg.json@ is a hand-authored
@@ -22,7 +22,28 @@
 -- regression: an @Addr#@ carrier never masquerades as lifted.
 -- @ref-tail-refused.jstg.json@ is a hand-authored
 -- synthetic document (unit @refsynth@, module @ReBad@) whose selected
--- items each refuse for exactly one named reason. The Hello document
+-- items each refuse for exactly one named reason. The standing-in
+-- refused-document context carries no import decls, so its imported
+-- callee refuses for want of a validated decl, naming the import.
+-- @ref-tail-import.jstg.json@ is a hand-authored synthetic document
+-- (unit @refimport@, module @ReImport@) proving the imported-call slice
+-- independent of real prim names and table positions: an unpack-style
+-- imported jump dispatching its imports-table position with one @addr@
+-- formal banking address bytes (R4 plus the addr-static positive),
+-- a 0-arity imported @THUNK@ riding its
+-- proven CAF slot as a lifted value, and one named negative per
+-- imported refusal (partial\/oversaturated imported spine, import
+-- without decl, import without info index, unknown arg-rep spelling,
+-- imported function as value, lifted value at an addr formal, @void#@
+-- and literal at addr positions, local at an addr position in code),
+-- a @main2@-style updatable-thunk caller jumping the same unpack
+-- import from no formals, and two dense-@VOID@ positives pinning the
+-- R-bank numbering (leading @[void,addr]@ banks at @r0@, middle
+-- @[lifted,void,addr]@ at @r0,@r1@: erased positions consume no
+-- slot).
+-- The decl rows, infos positions and statics kinds below stand in for
+-- the coordinator derivation (an arity-0 import row yields @CafCell@);
+-- result reps travel on the decls but never gate. The Hello document
 -- contributes the real compiler-recorded root wrappers (@Main.main@
 -- and @:Main.main@, proved by AST identity); the int document
 -- contributes a real unknown-representation formal. Contexts below play
@@ -93,11 +114,14 @@ import System.Environment (getArgs)
 main :: IO ()
 main = do
   argv <- getArgs
-  let (synthPath, refusedPath) = case argv of
-        (a : b : _) -> (a, b)
-        (a : _) -> (a, "tests/e2e/fixtures-finished-method/ref-tail-refused.jstg.json")
+  let (synthPath, refusedPath, importPath) = case argv of
+        (a : b : c : _) -> (a, b, c)
+        (a : b : _) -> (a, b, "tests/e2e/fixtures-finished-method/ref-tail-import.jstg.json")
+        (a : _) -> (a, "tests/e2e/fixtures-finished-method/ref-tail-refused.jstg.json"
+                       , "tests/e2e/fixtures-finished-method/ref-tail-import.jstg.json")
         _ -> ( "tests/e2e/fixtures-finished-method/ref-tail-synth.jstg.json"
              , "tests/e2e/fixtures-finished-method/ref-tail-refused.jstg.json"
+             , "tests/e2e/fixtures-finished-method/ref-tail-import.jstg.json"
              )
   synthText <- readFile synthPath
   synth <- case parseJson synthText >>= readAstDoc of
@@ -106,6 +130,10 @@ main = do
   refusedText <- readFile refusedPath
   refused <- case parseJson refusedText >>= readAstDoc of
     Left why -> ioError (userError ("refused fixture refused: " ++ why))
+    Right parsed -> pure parsed
+  importText <- readFile importPath
+  importDoc <- case parseJson importText >>= readAstDoc of
+    Left why -> ioError (userError ("import fixture refused: " ++ why))
     Right parsed -> pure parsed
   helloText <- readFile "tests/e2e/fixtures-finished-method/hello-main.jstg.json"
   hello <- case parseJson helloText >>= readAstDoc of
@@ -117,10 +145,14 @@ main = do
     Right parsed -> pure parsed
   positiveSynth synth
   refusalFile refused
+  positiveImport importDoc
+  refusalImport importDoc
+  positiveThunkJump importDoc
+  positiveDenseVoid importDoc
   positiveReal hello
   refusalReal hello
   boundaryInt intDoc
-  boundaryCode synth refused hello
+  boundaryCode synth refused hello importDoc
   putStrLn "ModuleRefTailLowerCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -182,7 +214,7 @@ synthKinds =
   ]
 
 synthCtx :: RefContext
-synthCtx = RefContext [] synthStatics synthKinds synthDecls
+synthCtx = RefContext [] synthStatics synthKinds synthDecls [] []
 
 -- | The refused-document placed identities.
 badIdent :: String -> LM.Identity
@@ -218,7 +250,226 @@ badDecls =
   ]
 
 badCtx :: RefContext
-badCtx = RefContext [extFunIdent, extValIdent] [] [] badDecls
+badCtx = RefContext [extFunIdent, extValIdent] [] [] badDecls [] []
+
+-- | The import-document placed identities: owned closures under
+-- @ReImport@, imported values under @ExtPrim@.
+impIdent :: String -> LM.Identity
+impIdent name = LM.Identity "binding" "refimport" "ReImport" name "v" Nothing Nothing
+
+extImpIdent :: String -> LM.Identity
+extImpIdent name = LM.Identity "binding" "ghc-internal" "ExtPrim" name "v" Nothing Nothing
+
+-- | Authoritative placement declarations for the import document:
+-- every carried closure, with real infos-table indices and labels.
+importDecls :: [RefInfoDecl]
+importDecls =
+  [ RefInfoDecl (impIdent "leafImp") Function 1 0 "b0"
+  , RefInfoDecl (impIdent "finImp") Function 1 1 "b1"
+  , RefInfoDecl (impIdent "combineImp") Function 2 2 "b2"
+  , RefInfoDecl (impIdent "callImpTop") Function 1 3 "b3"
+  , RefInfoDecl (impIdent "useThunkTop") Function 1 4 "b4"
+  , RefInfoDecl (impIdent "badPartialImp") Function 1 5 "b5"
+  , RefInfoDecl (impIdent "badOverImp") Function 1 6 "b6"
+  , RefInfoDecl (impIdent "badGhostImp") Function 1 7 "b7"
+  , RefInfoDecl (impIdent "badNoIdxImp") Function 1 8 "b8"
+  , RefInfoDecl (impIdent "badWeirdImp") Function 1 9 "b9"
+  , RefInfoDecl (impIdent "badFunValImp") Function 1 10 "b10"
+  , RefInfoDecl (impIdent "badAddrOpImp") Function 1 11 "b11"
+  , RefInfoDecl (impIdent "badVoidAddrImp") Function 1 12 "b12"
+  , RefInfoDecl (impIdent "badLitAddrImp") Function 1 13 "b13"
+  , RefInfoDecl (impIdent "thunkJumpTop") Thunk 0 14 "b14"
+  , RefInfoDecl (impIdent "denseLeadTop") Function 1 15 "b15"
+  , RefInfoDecl (impIdent "denseMidTop") Function 1 16 "b16"
+  ]
+
+-- | The import-document tables: every document external rides the
+-- imports table; the statics table holds the @blobImp@ address bytes
+-- and the 0-arity imported thunk, whose kinds stand in for the
+-- coordinator derivation (string item to @RefAddressBytes@, arity-0
+-- import row to @RefCafCell@).
+importImports :: [LM.Identity]
+importImports = map extImpIdent ["unpackBytes", "extThunkVal", "ghostImp", "noIdxImp", "weirdImp", "densePairImp", "denseTripleImp"]
+
+importStatics :: [LM.Identity]
+importStatics = [impIdent "blobImp", extImpIdent "extThunkVal"]
+
+importKinds :: [(LM.Identity, RefStaticKind)]
+importKinds =
+  [ (impIdent "blobImp", RefAddressBytes)
+  , (extImpIdent "extThunkVal", RefCafCell)
+  ]
+
+-- | The validated import declarations standing in for the coordinator
+-- rows: identity, arity, argument reps and (informational) result reps.
+-- @ghostImp@ deliberately carries no row; @noIdxImp@ carries a row but
+-- no infos index. @densePairImp@ (@void,addr@) and @denseTripleImp@
+-- (@lifted,void,addr@) pin the dense-@VOID@ bank numbering.
+importDeclRows :: [LM.Import]
+importDeclRows =
+  [ LM.Import (extImpIdent "unpackBytes") 1 ["addr"] (Just ["lifted"])
+  , LM.Import (extImpIdent "extThunkVal") 0 [] (Just ["lifted"])
+  , LM.Import (extImpIdent "noIdxImp") 1 ["addr"] (Just ["lifted"])
+  , LM.Import (extImpIdent "weirdImp") 1 ["int"] (Just ["lifted"])
+  , LM.Import (extImpIdent "densePairImp") 2 ["void", "addr"] (Just ["lifted"])
+  , LM.Import (extImpIdent "denseTripleImp") 3 ["lifted", "void", "addr"] (Just ["lifted"])
+  ]
+
+-- | The validated import infos-table positions, exactly the
+-- imports-table order positions above: @noIdxImp@ deliberately
+-- carries none, so its call refuses naming it. The dense pair and
+-- triple ride positions 5 and 6.
+importInfos :: [(LM.Identity, Int)]
+importInfos =
+  [ (extImpIdent "unpackBytes", 0)
+  , (extImpIdent "extThunkVal", 1)
+  , (extImpIdent "weirdImp", 4)
+  , (extImpIdent "densePairImp", 5)
+  , (extImpIdent "denseTripleImp", 6)
+  ]
+
+importCtx :: RefContext
+importCtx = RefContext importImports importStatics importKinds importDecls importDeclRows importInfos
+
+-- | The imported positives: the unpack-style imported jump banks
+-- address bytes from its statics slot and dispatches its
+-- imports-table position through the @imports@ window, while the
+-- 0-arity imported thunk rides its proven CAF slot as a lifted value.
+-- Result reps travel on the decl rows but never gate.
+positiveImport :: AstDoc -> IO ()
+positiveImport doc = do
+  call <- lowerNamed importCtx doc "ReImport" "callImpTop"
+  use <- lowerNamed importCtx doc "ReImport" "useThunkTop"
+  let methods = [call, use]
+  assert "imported methods are b3,b4" (map fmName methods == ["b3", "b4"])
+  assert "imported owner derives from the document"
+    (all (== "hs/refimport/ReImport") (map fmOwner methods))
+  assert "callImpTop banks the address slot at r0 then dispatches the imports position"
+    (bankStores call == [(0, "r")] && tableLoads "statics" call == [0]
+      && tableLoads "imports" call == [0])
+  assert "callImpTop reads no infos table"
+    (tableLoads "infos" call == [])
+  assert "useThunkTop banks the proven thunk slot at r0 then dispatches combineImp"
+    (bankStores use == [(0, "r")] && tableLoads "statics" use == [1]
+      && tableLoads "infos" use == [2])
+  assertUniqueAssembly "import" methods
+  let provided = map fmBinding methods
+      labelMap = zip provided ([3, 4] :: [Integer])
+  mapM_ (checkMethod provided labelMap methods) methods
+  case findItem "ReImport" "callImpTop" doc of
+    Nothing -> ioError (userError "import fixture is missing callImpTop")
+    Just item -> case checkRefTailJoin importCtx docHash srcHash doc item call of
+      Left why -> ioError (userError ("import join refused: " ++ why))
+      Right () -> pure ()
+
+-- | Every import-document selected refusal, each with its exact string.
+refusalImport :: AstDoc -> IO ()
+refusalImport doc = do
+  badPartial <- lowerEither importCtx doc "ReImport" "badPartialImp"
+  assertRefuses "partial imported application refuses" badPartial
+    "ref tail application is partial: 0 argument(s) for arity 1"
+  badOver <- lowerEither importCtx doc "ReImport" "badOverImp"
+  assertRefuses "oversaturated imported application refuses" badOver
+    "ref tail application is oversaturated: 2 argument(s) for arity 1"
+  badGhost <- lowerEither importCtx doc "ReImport" "badGhostImp"
+  assertRefuses "import without a decl refuses" badGhost
+    "ref tail imported callee has no declared import: ExtPrim.ghostImp"
+  badNoIdx <- lowerEither importCtx doc "ReImport" "badNoIdxImp"
+  assertRefuses "import without an info index refuses" badNoIdx
+    "ref tail imported callee has no info index: ExtPrim.noIdxImp"
+  badWeird <- lowerEither importCtx doc "ReImport" "badWeirdImp"
+  assertRefuses "unknown import arg rep refuses" badWeird
+    "ref tail import arg rep is unknown: \"int\""
+  badFunVal <- lowerEither importCtx doc "ReImport" "badFunValImp"
+  assertRefuses "imported function value as operand refuses" badFunVal
+    "ref tail operand is an imported function value"
+  badAddrOp <- lowerEither importCtx doc "ReImport" "badAddrOpImp"
+  assertRefuses "lifted value at an addr formal refuses" badAddrOp
+    "ref tail static kind is not address bytes: caf-cell"
+  badVoidAddr <- lowerEither importCtx doc "ReImport" "badVoidAddrImp"
+  assertRefuses "void# at an addr formal refuses" badVoidAddr
+    "ref tail addr position carries the erased void#"
+  badLitAddr <- lowerEither importCtx doc "ReImport" "badLitAddrImp"
+  assertRefuses "literal at an addr formal refuses" badLitAddr
+    "ref tail addr operand is not a value variable"
+  -- The carried VOID-shaped control closures still lower, proving the
+  -- refusals are per-shape and not per-document. @combineImp@ takes a
+  -- lifted formal, so it only ever rides as a callee: selected as a
+  -- caller it refuses at the VOID-formal gate.
+  leaf <- lowerNamed importCtx doc "ReImport" "leafImp"
+  fin <- lowerNamed importCtx doc "ReImport" "finImp"
+  assert "control closures are b0,b1"
+    (map fmName [leaf, fin] == ["b0", "b1"])
+  combineCaller <- lowerEither importCtx doc "ReImport" "combineImp"
+  assertRefuses "lifted-formal callee is not a VOID caller" combineCaller
+    "ref tail closure formals are not VOID-only"
+
+-- | The @main2@-style positive: an updatable-thunk caller with no
+-- formals jumps the unpack import, banking address bytes from its
+-- statics slot at @r0@ and dispatching imports-table position 0
+-- through the @imports@ window, never @infos@. Mirrors the real
+-- compiler-recorded @Main.main2 -> unpackCString#@ body shape (thunk
+-- caller, single @addr@ actual) under synthetic names.
+positiveThunkJump :: AstDoc -> IO ()
+positiveThunkJump doc = do
+  jump <- lowerNamed importCtx doc "ReImport" "thunkJumpTop"
+  assert "thunkJumpTop is b14" (fmName jump == "b14")
+  assert "thunkJumpTop keeps the document owner"
+    (fmOwner jump == "hs/refimport/ReImport")
+  assert "thunkJumpTop banks the address slot at r0 then dispatches the imports position"
+    (bankStores jump == [(0, "r")] && tableLoads "statics" jump == [0]
+      && tableLoads "imports" jump == [0])
+  assert "thunkJumpTop reads no infos table"
+    (tableLoads "infos" jump == [])
+  assert "thunkJumpTop owns a THUNK info of formal arity 0"
+    (case fmInfos jump of
+      [info] -> miKind info == Thunk && miFormalArity info == 0 && miIndex info == 14
+      _ -> False)
+  assertUniqueAssembly "thunk-jump" [jump]
+  let provided = [fmBinding jump]
+      labelMap = zip provided ([14] :: [Integer])
+  checkMethod provided labelMap [jump] jump
+  case findItem "ReImport" "thunkJumpTop" doc of
+    Nothing -> ioError (userError "import fixture is missing thunkJumpTop")
+    Just item -> case checkRefTailJoin importCtx docHash srcHash doc item jump of
+      Left why -> ioError (userError ("thunk-jump join refused: " ++ why))
+      Right () -> pure ()
+
+-- | Dense-@VOID@ R-bank positives: erased positions pass no word and
+-- consume no @r@ slot. Leading @[void,addr]@ banks its address at
+-- @r0@ (not @r1@); middle @[lifted,void,addr]@ banks the thunk slot
+-- and the address at @r0,@r1@ (not @r0,@r2@). Both dispatch their
+-- imports-table positions (5, 6) through the @imports@ window, never
+-- @infos@. Haskell formal arity and the @VOID@ admission gates are
+-- unchanged: partial\/oversaturated imported spines still refuse
+-- above, and the addr->lifted refusal stands.
+positiveDenseVoid :: AstDoc -> IO ()
+positiveDenseVoid doc = do
+  lead <- lowerNamed importCtx doc "ReImport" "denseLeadTop"
+  mid <- lowerNamed importCtx doc "ReImport" "denseMidTop"
+  let methods = [lead, mid]
+  assert "dense methods are b15,b16" (map fmName methods == ["b15", "b16"])
+  assert "dense methods keep the document owner"
+    (all (== "hs/refimport/ReImport") (map fmOwner methods))
+  assert "denseLeadTop banks the address at r0 past the leading VOID"
+    (bankStores lead == [(0, "r")] && tableLoads "statics" lead == [0]
+      && tableLoads "imports" lead == [5])
+  assert "denseLeadTop reads no infos table"
+    (tableLoads "infos" lead == [])
+  assert "denseMidTop banks the thunk and address at r0,r1 past the middle VOID"
+    (bankStores mid == [(0, "r"), (1, "r")] && tableLoads "statics" mid == [1, 0]
+      && tableLoads "imports" mid == [6])
+  assert "denseMidTop reads no infos table"
+    (tableLoads "infos" mid == [])
+  assertUniqueAssembly "dense-void" methods
+  let provided = map fmBinding methods
+      labelMap = zip provided ([15, 16] :: [Integer])
+  mapM_ (checkMethod provided labelMap methods) methods
+  case findItem "ReImport" "denseLeadTop" doc of
+    Nothing -> ioError (userError "import fixture is missing denseLeadTop")
+    Just item -> case checkRefTailJoin importCtx docHash srcHash doc item lead of
+      Left why -> ioError (userError ("dense-void join refused: " ++ why))
+      Right () -> pure ()
 
 -- | Find one named closure item by owning module and binder name.
 findItem :: String -> String -> AstDoc -> Maybe AstItem
@@ -352,7 +603,7 @@ positiveSynth doc = do
 -- positions while banks and infos stay put.
 permutedStatics :: AstDoc -> IO ()
 permutedStatics doc = do
-  let permuted = RefContext [] (reverse synthStatics) synthKinds synthDecls
+  let permuted = RefContext [] (reverse synthStatics) synthKinds synthDecls [] []
   cafUse <- lowerNamed permuted doc "ReSynth" "cafUseTop"
   assert "permuted statics resolve lazyTop at 1" (tableLoads "statics" cafUse == [1])
   assert "permuted statics keep bank slot" (bankStores cafUse == [(0, "r")])
@@ -375,8 +626,8 @@ checkMethod provided labelMap methods method = do
 refusalFile :: AstDoc -> IO ()
 refusalFile doc = do
   badImport <- lowerEither badCtx doc "ReBad" "badImport"
-  assertRefuses "imported callee refuses" badImport
-    "ref tail callee is an imported function value"
+  assertRefuses "imported callee without a decl refuses" badImport
+    "ref tail imported callee has no declared import: ExtMod.extFun"
   badPartial <- lowerEither badCtx doc "ReBad" "badPartial"
   assertRefuses "partial application refuses" badPartial
     "ref tail application is partial: 0 argument(s) for arity 1"
@@ -472,7 +723,7 @@ helloStatics =
   ]
 
 helloCtx :: RefContext
-helloCtx = RefContext helloImports helloStatics [] helloDecls
+helloCtx = RefContext helloImports helloStatics [] helloDecls [] []
 
 -- | The first narrow result: the real compiler-recorded root wrappers
 -- lower by AST identity, independent of Hello names and of the exact
@@ -504,7 +755,7 @@ positiveReal doc = do
   checkOne root 4
   -- Imports-table order is irrelevant to this lane: the reversed triple
   -- lowers byte-identical methods.
-  let reversed = RefContext (reverse helloImports) helloStatics [] helloDecls
+  let reversed = RefContext (reverse helloImports) helloStatics [] helloDecls [] []
   mainAgain <- lowerNamed reversed doc "Main" "main"
   rootAgain <- lowerNamed reversed doc ":Main" "main"
   assert "imports order does not move the lowering" (mainAgain == main && rootAgain == root)
@@ -519,19 +770,21 @@ positiveReal doc = do
         LM.Identity "binding" u m n ns Nothing Nothing
       _ -> LM.Identity "" "" "" "" "" Nothing Nothing
 
--- | The three imported-callee Hello bodies stay in their existing lane:
--- each refuses here with the imported-function diagnostic.
+-- | The three imported-callee Hello bodies stay refused in this lane:
+-- the standing-in Hello context carries no import decls (the join
+-- derivation is coordinator-owned), so each refuses for want of a
+-- validated decl, naming the import.
 refusalReal :: AstDoc -> IO ()
 refusalReal doc = do
   main2 <- lowerEither helloCtx doc "Main" "main2"
   assertRefuses "main2 imported callee refuses" main2
-    "ref tail callee is an imported function value"
+    "ref tail imported callee has no declared import: GHC.Internal.CString.unpackCString#"
   main1 <- lowerEither helloCtx doc "Main" "main1"
   assertRefuses "main1 imported callee refuses" main1
-    "ref tail callee is an imported function value"
+    "ref tail imported callee has no declared import: GHC.Internal.IO.Handle.Text.hPutStr2"
   main4 <- lowerEither helloCtx doc "Main" "main4"
   assertRefuses "main4 imported callee refuses" main4
-    "ref tail callee is an imported function value"
+    "ref tail imported callee has no declared import: GHC.Internal.TopHandler.runMainIO1"
 
 -- | The int document contributes a real unknown representation: the
 -- @int@ formal is neither erased @VOID@ nor a lifted value position.
@@ -540,7 +793,7 @@ boundaryInt doc = do
   let decls = [RefInfoDecl
         (LM.Identity "binding" "main" "Main" "rawCallee" "v" Nothing Nothing)
         Function 1 0 "b0"]
-      ctx = RefContext [] [] [] decls
+      ctx = RefContext [] [] [] decls [] []
   rawCallee <- lowerEither ctx doc "Main" "rawCallee"
   assertRefuses "int formal refuses" rawCallee
     "ref tail closure formals are not VOID-only"
@@ -548,8 +801,8 @@ boundaryInt doc = do
 -- | In-code boundary rows: declaration and context disagreements, AST
 -- surgery the file fixtures cannot express, and the assembly join with
 -- supplied-method mismatches.
-boundaryCode :: AstDoc -> AstDoc -> AstDoc -> IO ()
-boundaryCode synth refused hello = do
+boundaryCode :: AstDoc -> AstDoc -> AstDoc -> AstDoc -> IO ()
+boundaryCode synth refused hello importDoc = do
   helloMain <- case findItem "Main" "main" hello of
     Just item -> pure item
     Nothing -> ioError (userError "hello fixture is missing Main.main")
@@ -586,6 +839,24 @@ boundaryCode synth refused hello = do
   assertRefuses "imports outside the externals refuse"
     (lowerRefTailMethod outsideCtx docHash srcHash hello helloMain)
     "ref tables name an imports identity outside the document externals: ExtMod.extFun"
+  assertRefuses "import decl outside imports refuses"
+    (lowerRefTailMethod (importCtxWith helloDecls [strayImportDecl] []) docHash srcHash hello helloMain)
+    "ref tables name an import decl outside the imports table: ExtMod.extFun"
+  assertRefuses "import info outside imports refuses"
+    (lowerRefTailMethod (importCtxWith helloDecls [] [(extFunIdent, 0)]) docHash srcHash hello helloMain)
+    "ref tables name an import info outside the imports table: ExtMod.extFun"
+  assertRefuses "import info without a decl refuses"
+    (lowerRefTailMethod (importCtxWith helloDecls [] [(unpackImpIdent, 7)]) docHash srcHash hello helloMain)
+    "ref tables name an import info without a declared import: GHC.Internal.CString.unpackCString#"
+  assertRefuses "duplicate import decl refuses"
+    (lowerRefTailMethod (importCtxWith helloDecls [unpackImpDecl, unpackImpDecl] [(unpackImpIdent, 0)]) docHash srcHash hello helloMain)
+    "ref tail import decl declares an identity more than once"
+  assertRefuses "duplicate import info refuses"
+    (lowerRefTailMethod (importCtxWith helloDecls [unpackImpDecl] [(unpackImpIdent, 0), (unpackImpIdent, 0)]) docHash srcHash hello helloMain)
+    "ref tail import info declares an identity more than once"
+  assertRefuses "import info disagreeing with imports position refuses"
+    (lowerRefTailMethod (importCtxWith helloDecls [unpackImpDecl] [(unpackImpIdent, 1)]) docHash srcHash hello helloMain)
+    "ref tail import info disagrees with imports position: GHC.Internal.CString.unpackCString# supplies 1 but rides position 0"
   assertRefuses "non-lifted result rep refuses"
     (lowerRefTailMethod helloCtx docHash srcHash helloIntRep helloIntRepMain)
     "ref tail closure result rep is not lifted"
@@ -606,6 +877,9 @@ boundaryCode synth refused hello = do
     "ref tail callee is a local value"
   assertRefuses "local operand refuses"
     (lowerRefTailMethod badCtx docHash srcHash refused localOperandItem)
+    "ref tail operand is a local value"
+  assertRefuses "local addr operand refuses"
+    (lowerRefTailMethod importCtx docHash srcHash importDoc localAddrItem)
     "ref tail operand is a local value"
   assertRefuses "void# callee refuses"
     (lowerRefTailMethod badCtx docHash srcHash refused voidCalleeItem)
@@ -652,7 +926,11 @@ boundaryCode synth refused hello = do
   mismatch "re-bound supply refuses"
     main { fmBinding = LM.Identity "binding" "main" "Main" "main4" "v" Nothing Nothing }
   where
-    helloCtxWith decls = RefContext helloImports helloStatics [] decls
+    helloCtxWith decls = RefContext helloImports helloStatics [] decls [] []
+    importCtxWith decls idecls iinfos = RefContext helloImports helloStatics [] decls idecls iinfos
+    unpackImpIdent = LM.Identity "binding" "ghc-internal" "GHC.Internal.CString" "unpackCString#" "v" Nothing Nothing
+    unpackImpDecl = LM.Import unpackImpIdent 1 ["addr"] (Just ["lifted"])
+    strayImportDecl = LM.Import extFunIdent 1 ["addr"] (Just ["lifted"])
     arityDecls =
       [ RefInfoDecl (helloIdent "Main" "main1") Function 1 1 "b1"
       , RefInfoDecl (helloIdent "Main" "main") Function 2 2 "b2"
@@ -686,12 +964,12 @@ boundaryCode synth refused hello = do
       , RefInfoDecl (helloIdent "Main" "main4") Function 1 3 "b3"
       , RefInfoDecl (helloIdent ":Main" "main") Function 1 4 "b4"
       ]
-    dupStaticCtx = RefContext helloImports (helloStatics ++ take 1 helloStatics) [] helloDecls
+    dupStaticCtx = RefContext helloImports (helloStatics ++ take 1 helloStatics) [] helloDecls [] []
     voidStaticCtx = RefContext helloImports
       (LM.Identity "binding" "ghc-internal" "GHC.Internal.Prim" "void#" "v" Nothing Nothing
-        : helloStatics) [] helloDecls
-    outsideCtx = RefContext [extFunIdent, extValIdent] helloStatics [] helloDecls
-    otherKindCtx = RefContext [] synthStatics otherKinds synthDecls
+        : helloStatics) [] helloDecls [] []
+    outsideCtx = RefContext [extFunIdent, extValIdent] helloStatics [] helloDecls [] []
+    otherKindCtx = RefContext [] synthStatics otherKinds synthDecls [] []
     otherKinds =
       [ (synthIdent "blobTop", RefAddressBytes)
       , (synthIdent "blob2Top", RefAddressBytes)
@@ -707,6 +985,7 @@ boundaryCode synth refused hello = do
     synthIntUse = mustFindIn "ReSynth" "useTop" synthIntFormal
     localCalleeItem = mapBodyItem setLocalCallee "ReBad" "stepBad" refused
     localOperandItem = mapBodyItem setLocalOperand "ReBad" "badCafOp" refused
+    localAddrItem = mapBodyItem setLocalAddrOperand "ReImport" "callImpTop" importDoc
     voidCalleeItem = mapBodyItem setVoidCallee "ReBad" "stepBad" refused
     mustFindIn modul name doc = case findItem modul name doc of
       Just item -> item
@@ -766,6 +1045,12 @@ setLocalOperand :: AstDoc -> AstExpr
 setLocalOperand _ = AstApp pairBadFun [AstVar localArg, AstVar voidPrimIdentity]
   where
     pairBadFun = AstIdent BindingEntity (Just "refsynth") (Just "ReBad") "v" "pairBad" Nothing Nothing
+    localArg = AstIdent BindingEntity Nothing Nothing "v" "h" Nothing (Just 2)
+
+setLocalAddrOperand :: AstDoc -> AstExpr
+setLocalAddrOperand _ = AstApp unpackFun [AstVar localArg]
+  where
+    unpackFun = AstIdent BindingEntity (Just "ghc-internal") (Just "ExtPrim") "v" "unpackBytes" Nothing Nothing
     localArg = AstIdent BindingEntity Nothing Nothing "v" "h" Nothing (Just 2)
 
 setVoidCallee :: AstDoc -> AstExpr

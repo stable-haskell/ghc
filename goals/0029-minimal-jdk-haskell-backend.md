@@ -6781,3 +6781,67 @@ heap, capture, retry/native reservations, disk floor, host recovery,
 single-heavy lease, network/sandbox, independent oracles and no-push rules
 remain unchanged. No compilation is admitted by this decision. Useful
 source corrections and production joins continue while heavy work waits.
+
+### Adopted R scope be96f988: windows110-111 + runner3 readiness (2026-10-25)
+
+Exact section from /private/tmp/jvm-ghc-muse-source12-scope-20261022 commit be96f988ceb8f2afce389a50916c1058d78ece43 ("Continue native source outcome and one unlocked-runner inventory"); no older criteria, history or unrelated work touched. Execution UNRUN in source sandbox.
+
+
+### Continuing source outcome windows110-111 (2026-10-25)
+
+Source109 ended NORMAL0 at08:36:49.222700Z after2630.6840755s;
+pid70403 reaped/group-gone/anchorclosed. All316922 reserved seconds are
+CLOSED without credit. Its claim of a source-complete production join is
+not accepted: the upstream scalar selection and generic assembly still
+precede/reject REF lowering; body-alternative records remain unwired.
+Investigate that actual call graph before the next attempt, retain all
+partials/authors, then complete the same LARGE outcome. Qualification is
+not a prerequisite to these source corrections. Do not end with active
+author workflows or label a partial method hook a completed producer.
+
+Prospectively reserve TWO ordinary source-only7200s windows110-111,
+316922->331322 (current110->324122). Any next window needs the preceding
+NORMAL0/reaped/group-gone plus fresh FULL ownership and complete capture
+accounting. No failed retry/reset; infrastructure4/4 and source108's
+manual exception remain SPENT. Muse keeps decomposition, shared
+integration, retained-author fixes and delivery across these calls.
+
+Observed source109 capture charge1148180090B leaves insufficient room
+for two full404.125MiB reservations under1536MiB. Set the prospective
+cumulative source ceiling to2048MiB; two reservations total847511552B
+fit with151792006B remaining. Keep journal384MiB/raw16/record8/query4MiB+
+128KiB per window. No deletion/time credit; source108's unreported final
+sample and conservative old1GiB debit remain explicitly preserved.
+
+Owned session paths rose from7301 to7644 across the last terminal
+observations, approaching8192. Set the prospective source-only path cap
+to12288 for these windows; the progress adapter changes exactly that
+constant. Check8193/12288 acceptance and12289 refusal; carry unchanged
+traversal/owner/no-deletion/record controls. Fresh actual census checks
+the real tree. This is bounded source-capture sizing, not speedup evidence.
+
+Keep7140work58cleanup2evidence/512steps/CPU1800observer600Muse-desc/
+tree4GiB24process/progress600, sixTOTAL/disjoint stable ownership and
+ONEheavy. Compiler/test CPU/heap/capture, native reservations/retries,
+host recovery, disk floor, sandbox/network/oracles remain unchanged.
+No GHC/JVM/make/generated-helper/SSH in Muse's source sandbox. No112,
+approval packet, new orchestration framework or push.
+
+
+### Runner3 readiness after the operator unlock (2026-10-25)
+
+The operator now reports 'Unlocked; request approved'. This is a changed
+external signing state, not evidence authentication or tools passed.
+Reserve exactly ONE fresh runner3 watchdog-bootstrap/readiness attempt,
+6729->6799 (70s fully charged), using the existing hash-bound v3 protocol,
+artifact/plan/tool manifest and carried controls. No reset of old retries.
+Keep local60s work plus bounded cleanup within70s/clientCPU10/64KiB per
+stream128KiB total; remote watchdog24s/CPU5/64KiB capture and the fixed
+35288-byte supervisor upload into an owned700 directory with verified
+hash and existing cleanup/refusal protocol. DEBUG1 is local protocol
+evidence only. Strict host keys/no forwarding/proxy/multiplexing/passwords.
+No project or Nix-store copy, fetch, build, install, qualification or
+automatic reconnect. A successful inventory still needs fresh sustained
+remote admission and a separately bound implementation batch before a
+heavy run. Preserve unknowns and earlier failures. Source work is
+independent; no current build cap or lease changes.

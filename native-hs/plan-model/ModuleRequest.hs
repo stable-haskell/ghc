@@ -7,9 +7,14 @@
 -- ships as a complete 'Plan' in the exact 'PlanModel' wire shape, so the
 -- Java side replays each binding with the existing single-plan consumer
 -- and emits only fixed CodeABI constructor/run/info boilerplate plus the
--- explicit tables below. Java must never infer STG semantics, call the
--- reader/admission/codegen, or use opaque callbacks to fill gaps: a
--- missing table entry or an uncovered worker refuses here first.
+-- explicit tables below — except closed REF\/VOID tail bodies (GOAL29
+-- decision d911), which ride an explicit AST-derived 'RefBodyAlt'
+-- instead of a scalar plan: the alternative carries the validated
+-- placement facts, and lowering plus assembly re-derive the exact
+-- 'FinishedMethod' from the same source and compare. Java must never
+-- infer STG semantics, call the reader/admission/codegen, or use opaque
+-- callbacks to fill gaps: a missing table entry or an uncovered worker
+-- refuses here first.
 --
 -- Identity, import, static, constructor and literal table meanings are
 -- exactly 'LinkMetadata''s (seven-field identities with @ord@/@parent@,
@@ -30,6 +35,7 @@ module ModuleRequest
   , BodyInfo (..)
   , ModuleBinding (..)
   , ProgramEntry (..)
+  , RefBodyAlt (..)
   , RefusedBinding (..)
   , LiteralEntry (..)
   , ModuleRequest (..)
@@ -43,6 +49,7 @@ module ModuleRequest
 import Control.Monad (unless)
 import Data.Char (isHexDigit)
 import Data.List (nub)
+import FinishedMethod (InfoKind (..))
 import Jstg.Json (JVal (..), parseJson)
 import qualified LinkMetadata as LM
 import PlanModel
@@ -63,9 +70,12 @@ import PlanModel
 
 -- | Required @module_schema@ value. Version 1 lacked full identities,
 -- inventory agreement, refusal accounting and typed tables; version 2
--- is the corrected contract.
+-- is the corrected contract; version 3 adds the closed REF\/VOID
+-- body-alternative track (GOAL29 decision d911): requests carrying
+-- body alternatives refuse older readers at the schema gate, and old
+-- wires without the required @body_alts@ key refuse here.
 moduleSchema :: Integer
-moduleSchema = 2
+moduleSchema = 3
 
 -- | Required wire profile tag.
 moduleProfile :: String
@@ -141,11 +151,37 @@ data LiteralEntry = LiteralEntry
   , litValue :: String
   } deriving (Eq, Show)
 
+-- | One AST-derived body alternative for a closed REF\/VOID tail body
+-- (GOAL29 decision d911): the exact validated placement facts the
+-- lowering and assembly re-derive the 'FinishedMethod' against. The
+-- identity, label, kind, arity and infos-table index agree with the
+-- binding row and the one module-global allocator (the infos index is
+-- the label, matching the scalar assembly index rule); refs are every
+-- global the tail spine mentions (direct callee, owned-function
+-- operands and captures) so reachability never loses a live edge;
+-- formal and result spells replay the validated closure. The helper
+-- agrees every fact against the validated AST before minting a
+-- method, so a forged alternative refuses at lowering, never emits.
+data RefBodyAlt = RefBodyAlt
+  { rbaIdent :: LM.Identity
+  , rbaLabel :: Integer
+  , rbaKind :: InfoKind
+  , rbaArity :: Int
+  , rbaInfoIndex :: Int
+  , rbaRefs :: [LM.Identity]
+  , rbaCaptures :: [LM.Identity]
+  , rbaArgSpells :: [String]
+  , rbaResultReps :: [String]
+  } deriving (Eq, Show)
+
 -- | Finished whole-module request. @mrBlockEntries@ are the module's
 -- exported roots and must resolve to bindings; @mrInventory@ is the
 -- validated JSTG top-level binding inventory and must be covered by
 -- bindings and statics (imports are external and never inventoried,
 -- and constructors are covered at their use sites instead).
+-- @mrBodyAlts@ declares the closed REF\/VOID body alternatives: a
+-- planned-kind binding carries either an embedded scalar plan or
+-- exactly one alternative, never neither and never both invented.
 data ModuleRequest = ModuleRequest
   { mrUnit :: String
   , mrModule :: String
@@ -162,6 +198,7 @@ data ModuleRequest = ModuleRequest
   , mrInventory :: [LM.Identity]
   , mrRefusedBindings :: [RefusedBinding]
   , mrRefusedRefs :: [LM.Identity]
+  , mrBodyAlts :: [RefBodyAlt]
   } deriving (Eq, Show)
 
 -- | Canonical JSON text of the whole request. Key order is sorted at
@@ -178,6 +215,7 @@ encodeModuleRequestValue r =
   PObj
     ( [ ("bindings", PArr (map encodeBinding (mrBindings r)))
       , ("block_entries", PArr (map encodeIdentity (mrBlockEntries r)))
+      , ("body_alts", PArr (map encodeRefBodyAlt (mrBodyAlts r)))
       , ("constructors", PArr (map encodeConstructor (mrConstructors r)))
       , ("coverage", PStr moduleCoverage)
       , ("doc_sha256", PStr (mrDocHash r))
@@ -243,12 +281,14 @@ decodeModuleRequest val = do
     >>= mapM (decodeRefused "request.refused_bindings[]")
   refusedRefs <- planField "refused_refs" kvs >>= asArr "request.refused_refs"
     >>= mapM (decodeIdentity "request.refused_refs[]")
+  bodyAlts <- planField "body_alts" kvs >>= asArr "request.body_alts"
+    >>= mapM (decodeRefBodyAlt "request.body_alts[]")
   pure (ModuleRequest unit modul docHash srcHash blockEntries programEntry
     imports statics staticDefs constructors literals bindings inventory
-    refusedBindings refusedRefs)
+    refusedBindings refusedRefs bodyAlts)
   where
     required =
-      [ "bindings", "block_entries", "constructors", "coverage"
+      [ "bindings", "block_entries", "body_alts", "constructors", "coverage"
       , "doc_sha256", "imports", "inventory", "literals", "module"
       , "module_schema", "profile", "refused_bindings", "refused_refs"
       , "source_sha256", "static_defs", "statics", "unit"
@@ -469,6 +509,67 @@ decodeLiteral ctx val = do
 literalKinds :: [String]
 literalKinds = ["string", "number", "char", "addr", "float-bits", "double-bits", "label"]
 
+-- ---------------------------------------------- body alternatives
+
+encodeRefBodyAlt :: RefBodyAlt -> PJson
+encodeRefBodyAlt alt = PObj
+  [ ("arg_reps", PArr (map PStr (rbaArgSpells alt)))
+  , ("arity", PInt (toInteger (rbaArity alt)))
+  , ("captures", PArr (map encodeIdentity (rbaCaptures alt)))
+  , ("id", encodeIdentity (rbaIdent alt))
+  , ("info_index", PInt (toInteger (rbaInfoIndex alt)))
+  , ("kind", PStr (encodeRefKind (rbaKind alt)))
+  , ("label", PInt (rbaLabel alt))
+  , ("refs", PArr (map encodeIdentity (rbaRefs alt)))
+  , ("result_reps", PArr (map PStr (rbaResultReps alt)))
+  ]
+
+decodeRefBodyAlt :: String -> JVal -> Either String RefBodyAlt
+decodeRefBodyAlt ctx val = do
+  kvs <- asObj ctx val
+  checkKeys ctx
+    [ "arg_reps", "arity", "captures", "id", "info_index", "kind"
+    , "label", "refs", "result_reps"
+    ] [] kvs
+  argSpells <- planField "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
+    >>= mapM (reqNonempty (ctx ++ ".arg_reps[]"))
+  arity <- reqWord kvs "arity"
+  captures <- planField "captures" kvs >>= asArr (ctx ++ ".captures")
+    >>= mapM (decodeIdentity (ctx ++ ".captures[]"))
+  ident <- planField "id" kvs >>= decodeIdentity (ctx ++ ".id")
+  infoIndex <- reqWord kvs "info_index"
+  kind <- planField "kind" kvs >>= decodeRefKind (ctx ++ ".kind")
+  label <- reqWord kvs "label"
+  refs <- planField "refs" kvs >>= asArr (ctx ++ ".refs")
+    >>= mapM (decodeIdentity (ctx ++ ".refs[]"))
+  resultReps <- planField "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
+    >>= mapM (reqNonempty (ctx ++ ".result_reps[]"))
+  pure (RefBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps)
+  where
+    -- 'kvs' is do-local, so it cannot be captured from the enclosing
+    -- scope: it travels as an explicit parameter (same defect class as
+    -- the earlier envelope 'req' fix).
+    reqWord kvs_ key = case lookup key kvs_ of
+      Nothing -> Left (ctx ++ ": body alternative needs \"" ++ key ++ "\"")
+      Just _ -> planField key kvs_ >>= asInt (ctx ++ "." ++ key) >>= checkWord32 (ctx ++ "." ++ key)
+
+-- | Closed alternative-kind spellings. A body alternative is a lowered
+-- tail-call shape: only @function@ (reentrant, formal-counting) and
+-- @thunk@ (updatable, nullary) exist; anything else — including
+-- @return-point@ — refuses at decode, never widens at lowering.
+encodeRefKind :: InfoKind -> String
+encodeRefKind Function = "function"
+encodeRefKind Thunk = "thunk"
+encodeRefKind ReturnPoint = "return-point"
+
+decodeRefKind :: String -> JVal -> Either String InfoKind
+decodeRefKind ctx val = do
+  spelling <- asStr ctx val
+  case spelling of
+    "function" -> Right Function
+    "thunk" -> Right Thunk
+    _ -> Left (ctx ++ ": unknown body-alternative kind \"" ++ spelling ++ "\"")
+
 -- ------------------------------------------------------------ bindings
 
 -- | Binding kind parse, mirroring the manifest codec exactly.
@@ -515,22 +616,23 @@ encodeBinding binding = PObj $ case mbKind binding of
   LM.KindFunction ->
     [ ("arg_reps", PArr (map PStr (expectList "arg_reps" (mbArgReps binding))))
     , ("arity", PInt (expectNum "arity" (mbArity binding)))
-    , ("body", encodePlanValue (expectPlan binding))
-    , ("id", encodeIdentity (mbId binding))
-    , ("info", encodeBodyInfo (expectInfo binding))
-    , ("kind", PStr "function")
-    , ("label", PInt (expectNum "label" (mbLabel binding)))
-    , ("refs", PArr (map encodeIdentity (mbRefs binding)))
     ]
+    ++ maybeField "body" (fmap encodePlanValue (mbBody binding))
+    ++ [ ("id", encodeIdentity (mbId binding))
+       , ("info", encodeBodyInfo (expectInfo binding))
+       , ("kind", PStr "function")
+       , ("label", PInt (expectNum "label" (mbLabel binding)))
+       , ("refs", PArr (map encodeIdentity (mbRefs binding)))
+       ]
     ++ maybeField "result_reps" (fmap (PArr . map PStr) (mbResultReps binding))
   LM.KindCaf ->
-    [ ("body", encodePlanValue (expectPlan binding))
-    , ("id", encodeIdentity (mbId binding))
-    , ("info", encodeBodyInfo (expectInfo binding))
-    , ("kind", PStr "caf")
-    , ("label", PInt (expectNum "label" (mbLabel binding)))
-    , ("refs", PArr (map encodeIdentity (mbRefs binding)))
-    ]
+    maybeField "body" (fmap encodePlanValue (mbBody binding))
+    ++ [ ("id", encodeIdentity (mbId binding))
+       , ("info", encodeBodyInfo (expectInfo binding))
+       , ("kind", PStr "caf")
+       , ("label", PInt (expectNum "label" (mbLabel binding)))
+       , ("refs", PArr (map encodeIdentity (mbRefs binding)))
+       ]
   -- Static rows resolve through the static definition table plus
   -- refs; they carry no executable body and never a dummy plan.
   LM.KindStatic ->
@@ -604,11 +706,14 @@ decodeBinding ctx val = do
   pure (ModuleBinding ident kind label arity argReps resultReps bytes refusal refs body info)
 
 -- | Required and optional keys per kind, mirroring the manifest codec
--- plus the body/info envelope for planned kinds.
+-- plus the body/info envelope for planned kinds. @body@ is optional
+-- for planned kinds because a closed REF\/VOID tail body rides a
+-- 'RefBodyAlt' instead of an embedded scalar plan; validation still
+-- demands exactly one of the two, never neither.
 bindingKeys :: LM.BindingKind -> ([String], [String])
 bindingKeys kind = case kind of
-  LM.KindFunction -> (["id", "kind", "refs", "label", "arity", "arg_reps", "body", "info"], ["result_reps"])
-  LM.KindCaf -> (["id", "kind", "refs", "label", "body", "info"], [])
+  LM.KindFunction -> (["id", "kind", "refs", "label", "arity", "arg_reps", "info"], ["result_reps", "body"])
+  LM.KindCaf -> (["id", "kind", "refs", "label", "info"], ["body"])
   LM.KindStatic -> (["id", "kind", "refs"], [])
   LM.KindAddr -> (["id", "kind", "refs", "bytes"], [])
   LM.KindRefused -> (["id", "kind", "refs", "refusal"], [])
@@ -670,12 +775,14 @@ validateModuleRequest r = do
   uniqueKeys "request imports" (map LM.identityKey importIds)
   uniqueKeys "request literals" literalLabels
   uniqueKeys "request static definitions" (map (LM.identityKey . LM.staticDefId) (mrStaticDefs r))
+  uniqueKeys "request body alternatives" (map (LM.identityKey . rbaIdent) (mrBodyAlts r))
   -- Under "full" coverage no binding may carry the refused kind: refusals
   -- live only in the (empty) refusal rows, never as silent bindings.
   mapM_ (forbidRefusedKind "request.bindings[]") (mrBindings r)
   mapM_ (validateImport r) (mrImports r)
   mapM_ (validateStaticDef (mrBindings r) staticIds ctorIds literalLabels) (mrStaticDefs r)
   mapM_ (validateBinding r providedIds importIds) (mrBindings r)
+  mapM_ (validateBodyAlt r providedIds importIds) (mrBodyAlts r)
   -- Methods live in generated classes: uniqueness is the
   -- (owner, name) pair, so per-binding owners may repeat block labels
   -- while same-class collisions still refuse.
@@ -798,7 +905,7 @@ validateBinding r providedIds importIds binding = do
       requirePresent ctx "arg_reps" (mbArgReps binding)
       forbidPresent ctx "bytes" (mbBytes binding)
       forbidPresent ctx "refusal" (mbRefusal binding)
-      requirePlanned ctx binding
+      requirePlanned ctx (mrBodyAlts r) binding
     LM.KindCaf -> do
       requirePresent ctx "label" (mbLabel binding)
       forbidPresent ctx "arity" (mbArity binding)
@@ -806,7 +913,7 @@ validateBinding r providedIds importIds binding = do
       forbidPresent ctx "result_reps" (mbResultReps binding)
       forbidPresent ctx "bytes" (mbBytes binding)
       forbidPresent ctx "refusal" (mbRefusal binding)
-      requirePlanned ctx binding
+      requirePlanned ctx (mrBodyAlts r) binding
     -- Static rows resolve through the static definition table plus
     -- refs; like addresses they carry no executable body, and a dummy
     -- plan is refused rather than silently accepted. A static binding
@@ -882,13 +989,90 @@ forbidPresent ctx key value = case value of
   Nothing -> Right ()
   Just _ -> Left (ctx ++ ": binding must not carry \"" ++ key ++ "\"")
 
-requirePlanned :: String -> ModuleBinding -> Either String ()
-requirePlanned ctx binding = do
+-- | Planned kinds ship an embedded scalar plan except for closed
+-- REF\/VOID tail bodies, which ride exactly one 'RefBodyAlt' (GOAL29
+-- decision d911): a plan-less binding must name its alternative, and
+-- a binding with a plan must not also claim one, so neither a silent
+-- gap nor a double carrier can pass.
+requirePlanned :: String -> [RefBodyAlt] -> ModuleBinding -> Either String ()
+requirePlanned ctx alts binding = do
   forbidPresent ctx "bytes" (mbBytes binding)
   forbidPresent ctx "refusal" (mbRefusal binding)
   case mbBody binding of
-    Nothing -> Left (ctx ++ ": planned binding needs a body plan")
     Just _ -> Right ()
+    Nothing -> unless (mbId binding `elem` map rbaIdent alts)
+      (Left (ctx ++ ": planned binding needs a body plan"))
   case mbInfo binding of
     Nothing -> Left (ctx ++ ": planned binding needs body metadata")
     Just _ -> Right ()
+
+-- | Body-alternative agreement: the alternative names an admitted
+-- binding and inventory entry, carries exactly one binding row whose
+-- label, kind, arity and formal spells it repeats exactly, uses the
+-- label as its infos-table index (the scalar assembly index rule),
+-- and references only provided bindings, statics, constructors or
+-- imports. A forged alternative — wrong label, kind, arity, spells
+-- or index — refuses here; subtler source disagreements refuse at
+-- lowering, where the helper agrees every fact against the validated
+-- AST before minting a method.
+validateBodyAlt :: ModuleRequest -> [LM.Identity] -> [LM.Identity] -> RefBodyAlt -> Either String ()
+validateBodyAlt r providedIds importIds alt = do
+  let ident = rbaIdent alt
+      ctx = "request.body_alts[] (" ++ LM.prettyIdentity ident ++ ")"
+  requireMember (ctx ++ ".id") providedIds ident
+  requireMember (ctx ++ ".id") (mrInventory r) ident
+  binding <- case [candidate | candidate <- mrBindings r, mbId candidate == ident] of
+    [one] -> Right one
+    _ -> Left (ctx ++ ": body alternative without exactly one binding row")
+  case mbLabel binding of
+    Just label -> unless (label == rbaLabel alt)
+      (Left (ctx ++ ": alternative label disagrees with the binding row"))
+    Nothing -> Left (ctx ++ ": alternative binding row needs a label")
+  case mbBody binding of
+    Nothing -> Right ()
+    Just _ -> Left (ctx ++ ": alternative binding must not carry a body plan")
+  -- Local duplicated metadata must agree exactly: the alternative's
+  -- refs replay the binding row, and its captures and formal spells
+  -- replay the body info (REP spellings, not variable names). A
+  -- mutated positive that renames any of these while the row stays
+  -- put is a local contradiction and refuses here; AST re-derivation
+  -- at lowering remains the semantic backstop, never a replacement.
+  unless (rbaRefs alt == mbRefs binding)
+    (Left (ctx ++ ": alternative refs disagree with the binding row"))
+  case mbInfo binding of
+    Nothing -> Left (ctx ++ ": alternative binding row needs body info")
+    Just info -> do
+      unless (rbaCaptures alt == biCaptures info)
+        (Left (ctx ++ ": alternative captures disagree with the body info"))
+      unless (rbaArgSpells alt == biFormals info)
+        (Left (ctx ++ ": alternative formal spells disagree with the body info"))
+  case (mbKind binding, rbaKind alt) of
+    (LM.KindFunction, Function) -> do
+      case mbArity binding of
+        Just arity -> unless (arity == toInteger (rbaArity alt))
+          (Left (ctx ++ ": alternative arity disagrees with the binding row"))
+        Nothing -> Left (ctx ++ ": alternative binding row needs arity")
+      case mbArgReps binding of
+        Just spells -> unless (spells == rbaArgSpells alt)
+          (Left (ctx ++ ": alternative formal spells disagree with the binding row"))
+        Nothing -> Left (ctx ++ ": alternative binding row needs formal spells")
+      case mbResultReps binding of
+        Just reps -> unless (reps == rbaResultReps alt)
+          (Left (ctx ++ ": alternative result reps disagree with the binding row"))
+        Nothing -> pure ()
+      unless (length (rbaArgSpells alt) == rbaArity alt)
+        (Left (ctx ++ ": alternative formal spells disagree with its arity"))
+    (LM.KindCaf, Thunk) -> do
+      unless (rbaArity alt == 0)
+        (Left (ctx ++ ": thunk alternative needs zero arity"))
+      unless (null (rbaArgSpells alt))
+        (Left (ctx ++ ": thunk alternative needs no formal spells"))
+    _ -> Left (ctx ++ ": alternative kind disagrees with the binding row")
+  unless (rbaInfoIndex alt == fromInteger (rbaLabel alt))
+    (Left (ctx ++ ": alternative infos index disagrees with its label"))
+  unless (0 <= rbaLabel alt && rbaLabel alt <= word32Max)
+    (Left (ctx ++ ": alternative label out of range"))
+  unless (0 <= toInteger (rbaArity alt) && toInteger (rbaArity alt) <= word32Max)
+    (Left (ctx ++ ": alternative arity out of range"))
+  mapM_ (requireMember (ctx ++ ".refs") (providedIds ++ importIds)) (rbaRefs alt)
+  mapM_ (requireMember (ctx ++ ".captures") (providedIds ++ importIds)) (rbaCaptures alt)

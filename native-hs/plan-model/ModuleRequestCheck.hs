@@ -6,6 +6,7 @@ module Main (main) where
 
 import Control.Monad (unless)
 import Data.List (isPrefixOf)
+import FinishedMethod (InfoKind (..))
 import qualified LinkMetadata as LM
 import ModuleRequest
 import PlanModel
@@ -26,6 +27,8 @@ main = do
   emptyLiteralValid
   staticPositive
   refusalRows
+  bodyAltPositive
+  bodyAltNegative
   putStrLn "ModuleRequestCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -95,6 +98,7 @@ miniRequest = ModuleRequest
   , mrInventory = [testIdent]
   , mrRefusedBindings = []
   , mrRefusedRefs = []
+  , mrBodyAlts = []
   }
   where
     (docHash, srcHash) = testHashes
@@ -113,15 +117,16 @@ goldenAddrBytes = do
         [ ModuleBinding testIdent LM.KindAddr Nothing Nothing Nothing
             Nothing (Just "00") Nothing [] Nothing Nothing
         ]
-        [testIdent] [] []
+        [testIdent] [] [] []
       want =
         "{\"bindings\":[" ++ addrBinding ++ "]"
           ++ ",\"block_entries\":[" ++ identJson ++ "]"
+          ++ ",\"body_alts\":[]"
           ++ ",\"constructors\":[],\"coverage\":\"full\""
           ++ ",\"doc_sha256\":\"" ++ docHash ++ "\""
           ++ ",\"imports\":[],\"inventory\":[" ++ identJson ++ "]"
           ++ ",\"literals\":[],\"module\":\"hs/mymod/Main\""
-          ++ ",\"module_schema\":2,\"profile\":\"mplan-module-v2\""
+          ++ ",\"module_schema\":3,\"profile\":\"mplan-module-v2\""
           ++ ",\"refused_bindings\":[],\"refused_refs\":[]"
           ++ ",\"source_sha256\":\"" ++ srcHash ++ "\""
           ++ ",\"static_defs\":[],\"statics\":[],\"unit\":\"test-unit\"}"
@@ -152,16 +157,65 @@ emptyLiteralValid =
     (validateModuleRequest (miniRequest {mrLiterals = [LiteralEntry "l0" "string" ""]})
       == Right ())
 
+-- | A plan-less Function binding with a matching body alternative
+-- round-trips and validates: the alternative carries the placement
+-- facts the scalar plan would have embedded, and the request agrees
+-- on both.
+bodyAltPositive :: IO ()
+bodyAltPositive = do
+  let text = encodeModuleRequest altRequest
+  case parseModuleRequest text of
+    Left why -> ioError (userError ("alt request refused: " ++ why))
+    Right back -> do
+      assert "alt request round-trips" (back == altRequest)
+      assert "alt request validates" (validateModuleRequest back == Right ())
+  where
+    altRequest = miniRequest {mrBindings = [altBinding], mrBodyAlts = [altFixture]}
+
+altFixture :: RefBodyAlt
+altFixture = RefBodyAlt testIdent 7 Function 1 7 [] [] ["void"] ["lifted"]
+
+altBinding :: ModuleBinding
+altBinding =
+  ModuleBinding testIdent LM.KindFunction (Just 7) (Just 1) (Just ["void"])
+    (Just ["lifted"]) Nothing Nothing [] Nothing (Just (BodyInfo "b7.info" ["void"] [] Nothing))
+
+-- | A forged alternative and a double carrier both refuse, and the
+-- old plan-less gap still refuses: the alternative track never
+-- weakens the planned-binding gate.
+bodyAltNegative :: IO ()
+bodyAltNegative = do
+  let base = miniRequest {mrBindings = [altBinding]}
+  assert "wrong alt label refuses"
+    (isLeft (validateModuleRequest (base {mrBodyAlts = [altFixture {rbaLabel = 8}]})))
+  assert "wrong alt arity refuses"
+    (isLeft (validateModuleRequest (base {mrBodyAlts = [altFixture {rbaArity = 2}]})))
+  assert "return-point alt kind refuses"
+    (isLeft (validateModuleRequest (base {mrBodyAlts = [altFixture {rbaKind = ReturnPoint}]})))
+  assert "double carrier refuses"
+    (isLeft (validateModuleRequest
+      (base {mrBindings = [altBinding {mbBody = Just miniPlan}], mrBodyAlts = [altFixture]})))
+  assert "plan-less binding without alt refuses"
+    (isLeft (validateModuleRequest base))
+  assert "divergent alt refs refuse"
+    (isLeft (validateModuleRequest (base {mrBodyAlts = [altFixture {rbaRefs = [testIdent]}]})))
+  assert "divergent alt captures refuse"
+    (isLeft (validateModuleRequest (base {mrBodyAlts = [altFixture {rbaCaptures = [testIdent]}]})))
+  assert "divergent alt formal spells refuse"
+    (isLeft (validateModuleRequest
+      (base { mrBindings = [altBinding {mbInfo = Just (BodyInfo "b7.info" ["addr"] [] Nothing)}]
+            , mrBodyAlts = [altFixture]})))
+
 refusalRows :: IO ()
 refusalRows = do
   let text = encodeModuleRequest miniRequest
-  assert "bad schema refuses" (isLeft (parseModuleRequest (swap "\"module_schema\":2" "\"module_schema\":3" text)))
+  assert "bad schema refuses" (isLeft (parseModuleRequest (swap "\"module_schema\":3" "\"module_schema\":9" text)))
   assert "bad profile refuses" (isLeft (parseModuleRequest (swap "mplan-module-v2" "mplan-module-v3" text)))
   assert "bad coverage refuses" (isLeft (parseModuleRequest (swap "\"coverage\":\"full\"" "\"coverage\":\"partial\"" text)))
   assert "extra key refuses" (isLeft (parseModuleRequest (swap "\"profile\":" "\"zzz\":1,\"profile\":" text)))
   assert "missing key refuses" (isLeft (parseModuleRequest (swap ",\"coverage\":\"full\"" "" text)))
   assert "duplicated key refuses"
-    (isLeft (parseModuleRequest ("{\"coverage\":\"full\",\"coverage\":\"full\",\"bindings\":[],\"block_entries\":[],\"constructors\":[],\"doc_sha256\":\"" ++ replicate 64 'a' ++ "\",\"imports\":[],\"inventory\":[],\"literals\":[],\"module\":\"m\",\"module_schema\":2,\"profile\":\"mplan-module-v2\",\"refused_bindings\":[],\"refused_refs\":[],\"source_sha256\":\"" ++ replicate 64 'b' ++ "\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\"}")))
+    (isLeft (parseModuleRequest ("{\"coverage\":\"full\",\"coverage\":\"full\",\"bindings\":[],\"block_entries\":[],\"body_alts\":[],\"constructors\":[],\"doc_sha256\":\"" ++ replicate 64 'a' ++ "\",\"imports\":[],\"inventory\":[],\"literals\":[],\"module\":\"m\",\"module_schema\":3,\"profile\":\"mplan-module-v2\",\"refused_bindings\":[],\"refused_refs\":[],\"source_sha256\":\"" ++ replicate 64 'b' ++ "\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\"}")))
   assert "unknown kind refuses" (isLeft (parseModuleRequest (swap "\"kind\":\"function\"" "\"kind\":\"worker\"" text)))
   assert "unknown literal kind refuses"
     (isLeft (parseModuleRequest (swap "\"literals\":[]" "\"literals\":[{\"kind\":\"nope\",\"label\":\"l\",\"value\":\"x\"}]" text)))

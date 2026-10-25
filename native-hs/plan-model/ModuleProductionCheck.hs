@@ -44,6 +44,7 @@ import FinishedMethod
   , validateFinishedMethod
   )
 import Jstg.Ast
+import Jstg.Json (parseJson)
   ( AstAlt (AstAlt)
   , AstAltCon (DefaultAlt)
   , AstAltType (PrimAlt)
@@ -78,10 +79,12 @@ import ModuleCollection
   , resumeIndexFor
   )
 import ModuleEnvelope
-  ( EnvelopeRefusal (..)
+  ( Envelope (..)
+  , EnvelopeRefusal (..)
   , checkPairResumeInfo
   , pairResumeMethodInfo
   , produceEnvelope
+  , produceEnvelopeNative
   )
 import ModuleProduce (bindingPlacement)
 import ModuleRequest
@@ -99,6 +102,8 @@ import PlanModel
   , MethodRef (..)
   , Op (..)
   , Plan (..)
+  , SlotDecl (..)
+  , SlotType (TyLong)
   , TargetBinding (..)
   , WorkerIdent (..)
   , exactReserved
@@ -116,6 +121,7 @@ main = do
   roleValidationRows
   pairResumeFormalControls
   pairRealPathControls
+  nativeDocControl
   putStrLn "ModuleProductionCheck: production-path checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -258,6 +264,9 @@ prodRequest = ModuleRequest
   , mrInventory = [printIdent, workerIdent, mainIdent]
   , mrRefusedBindings = []
   , mrRefusedRefs = []
+  -- Scalar-only fixture: every binding carries an embedded plan, so
+  -- no body alternative rides along.
+  , mrBodyAlts = []
   }
 
 mysteryReq, disagreeReq, dupLabelReq :: ModuleRequest
@@ -318,6 +327,9 @@ helloRequest = ModuleRequest
   , mrInventory = helloIdents
   , mrRefusedBindings = []
   , mrRefusedRefs = []
+  -- Scalar-only fixture: every binding carries an embedded plan, so
+  -- no body alternative rides along.
+  , mrBodyAlts = []
   }
 
 pureMethod, entryMethod, resumeMethod, papMethod, popNoPopMethod :: FinishedMethod
@@ -358,12 +370,20 @@ returnPointInfo :: MethodInfo
 returnPointInfo = MethodInfo 1 ReturnPoint "b1" 1 1 0 0 0 False
 
 mainPlacedOf
-  :: [(LM.Identity, Integer, Plan, [MethodInfo])]
-  -> IO (LM.Identity, Integer, Plan, [MethodInfo])
+  :: [(LM.Identity, Integer, Maybe Plan, [MethodInfo])]
+  -> IO (LM.Identity, Integer, Maybe Plan, [MethodInfo])
 mainPlacedOf placed =
   case [entry | entry@(ident, _, _, _) <- placed, ident == mainIdent] of
     [found] -> pure found
     _ -> ioError (userError "pair selection places the entry exactly once")
+
+-- | Scalar-only test entries carry embedded plans; unwrap one for the
+-- frame-guard call sites (the guard itself only ever sees scalar
+-- frame candidates).
+requirePlanEntry :: String -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> IO (LM.Identity, Integer, Plan, [MethodInfo])
+requirePlanEntry label entry = case entry of
+  (ident, entryLabel, Just plan, infos) -> pure (ident, entryLabel, plan, infos)
+  _ -> ioError (userError (label ++ ": entry without an embedded plan"))
 
 helloProfileAdmission :: IO ()
 helloProfileAdmission = do
@@ -402,8 +422,9 @@ genericPairAssembly = do
   assert "pair carries the print static" (cgStatics geo == [printIdent])
   assert "resume index sits above every placed label" (resumeIndexFor geo 1 == 3)
   mainPlaced <- mainPlacedOf placed
+  mainEntry <- requirePlanEntry "pair continuation" mainPlaced
   spec <- requireRight "pair continuation"
-    (matchContinuation prodDoc geo placed mainPlaced)
+    (matchContinuation prodDoc geo placed mainEntry)
   assert "continuation entry label" (csEntryLabel spec == 1)
   assert "continuation resume name" (csResumeName spec == "s")
   assert "continuation resume index" (csResumeIndex spec == 3)
@@ -455,8 +476,9 @@ roleValidationRows = do
   placed <- requireRight "role selection" (collectEntryMethods prodDoc prodRequest)
   geo <- requireRight "role geometry" (collectionGeometry prodRequest)
   mainPlaced <- mainPlacedOf placed
+  mainEntry <- requirePlanEntry "role continuation" mainPlaced
   spec <- requireRight "role continuation"
-    (matchContinuation prodDoc geo placed mainPlaced)
+    (matchContinuation prodDoc geo placed mainEntry)
   let provided = [workerIdent, mainIdent]
       labels =
         [(ident, label) | (ident, label, _, _) <- placed]
@@ -597,10 +619,35 @@ pairFrameResolve ident
   | ident == workerAst = Right calleeTb
   | otherwise = Left "pair frame callee is not the placed worker"
 
+-- | Source-derived callee plan for the frame pair: the AST callee is
+-- the unary Int# plus-one shape (one int formal, @x +# 1@), so the
+-- embedded plan reads the word formal from bank 0, adds the literal 1
+-- and writes the result word back, returning the constant status. The
+-- generic constant-status plan ('calleePlan', no formal and no result
+-- write) stays untouched for the generic pair.
+pairFrameCalleePlan :: Plan
+pairFrameCalleePlan =
+  Plan calleeWorker (MethodRef owner "b0") docHash srcHash exactReserved
+    [SlotDecl 2 2 TyLong, SlotDecl 4 2 TyLong]
+    [ OLabel "b0" [0, 1]
+    , OALoad 1, OGetField, OLdcInt 0, OLALoad, OLStore 2
+    , OLLoad 2, OLdcLong 1, OLAdd, OLStore 4
+    , OALoad 1, OGetField, OLdcInt 0, OLLoad 4, OLAStore
+    , OLdcInt 2, OIReturn
+    ]
+    (Admission calleeWorker docHash srcHash planGate)
+
+-- | Pair-frame worker binding: exactly the generic worker binding with
+-- the source-derived callee plan above.
+pairFrameWorkerBinding :: ModuleBinding
+pairFrameWorkerBinding = workerBinding { mbBody = Just pairFrameCalleePlan }
+
 -- | Request carrying the relocated entry half: the worker binding is
--- the shared pure callee, and the caller binding declares the two
--- word-bank formals the frozen entry shape carries, so placement
--- derives the frozen FUNCTION arity-2 entry descriptor.
+-- the pair-frame pure callee (the source-derived formal-plus-one plan
+-- with its result write, not the generic constant-status plan), and
+-- the caller binding declares the two word-bank formals the frozen
+-- entry shape carries, so placement derives the frozen FUNCTION
+-- arity-2 entry descriptor.
 pairFrameRequest :: Plan -> ModuleRequest
 pairFrameRequest entryHalf = ModuleRequest
   { mrUnit = "u"
@@ -615,13 +662,16 @@ pairFrameRequest entryHalf = ModuleRequest
   , mrConstructors = []
   , mrLiterals = []
   , mrBindings =
-      [ workerBinding
+      [ pairFrameWorkerBinding
       , ModuleBinding mainIdent LM.KindFunction (Just 1) (Just 2)
           (Just ["word", "word"]) Nothing Nothing Nothing [] (Just entryHalf) Nothing
       ]
   , mrInventory = [printIdent, workerIdent, mainIdent]
   , mrRefusedBindings = []
   , mrRefusedRefs = []
+  -- Scalar-only fixture: every binding carries an embedded plan, so
+  -- no body alternative rides along.
+  , mrBodyAlts = []
   }
 
 -- | Real-pair resume controls: the smallest genuine pair through the
@@ -673,7 +723,10 @@ pairRealPathControls = do
   assert "pair request entry is the authoritative entry label" (cgEntryLabel geo == entryGlobal)
   assert "pair authoritative resume collides with no placed label"
     (resumeGlobal `notElem` [label | (_, label, _, _) <- placed])
-  (placedIdent, placedLabel, placedPlan, placedInfos) <- mainPlacedOf placed
+  (placedIdent, placedLabel, placedPlanMaybe, placedInfos) <- mainPlacedOf placed
+  placedPlan <- case placedPlanMaybe of
+    Just plan -> pure plan
+    Nothing -> ioError (userError "pair request places the caller plan")
   assert "pair request places the caller identity" (placedIdent == mainIdent)
   assert "pair request places the authoritative entry label" (placedLabel == entryGlobal)
   assert "pair placed plan is the admitted entry half" (placedPlan == entryHalf)
@@ -737,3 +790,66 @@ pairRealPathControls = do
     _ -> ioError (userError "pair finished re-lowering is not one entry plus one resume method")
   assert "pair finished methods equal the re-derived assembly"
     (finishedPair == [entryM2, resumeGeneric2 { fmInfos = [resumeInfoAgain] }])
+
+-- | End-to-end native control on a non-fastpath document: the
+-- @ref-tail-native-doc@ fixture carries a renamed helper and entry in
+-- a different module, so it never takes the Hello fastpath. Driving
+-- 'produceEnvelopeNative' over it must route both tail closures
+-- through the REF lane (partition before scalar selection), produce
+-- both body alternatives, lower them (imported and owned callees),
+-- and re-derive plus exact-compare them at assembly. Helper-only
+-- self-equality cannot catch a global ordering or assembly gap; this
+-- control does.
+nativeDocControl :: IO ()
+nativeDocControl = do
+  text <- readFile "tests/e2e/fixtures-finished-method/ref-tail-native-doc.jstg.json"
+  raw <- case parseJson text of
+    Left why -> ioError (userError ("native doc fixture is not JSON: " ++ why))
+    Right jv -> pure jv
+  doc <- case readAstDoc raw of
+    Left why -> ioError (userError ("native doc fixture is not JSTG: " ++ why))
+    Right d -> pure d
+  env <- case produceEnvelopeNative docHash srcHash raw doc of
+    Left refusal -> ioError (userError ("native doc envelope refused: " ++ show refusal))
+    Right e -> pure e
+  assert "native doc lowers both tail methods in placement order"
+    (map fmName (envMethods env) == ["b0", "b1"])
+  assert "native doc entry is main at label 1" (envEntryLabel env == 1)
+  let byName name = [m | m <- envMethods env, fmName m == name]
+  imported <- case byName "b0" of
+    [m] -> pure m
+    _ -> ioError (userError "native doc has no unique b0 method")
+  assert "native doc imported call dispatches through the imports window"
+    (hasNativeImportsWindow 0 (fmCode imported))
+  owned <- case byName "b1" of
+    [m] -> pure m
+    _ -> ioError (userError "native doc has no unique b1 method")
+  assert "native doc owned call dispatches through the infos window"
+    (hasNativeInfosWindow (fmCode owned))
+  -- The import fixture carries refusal shapes (an undeclared import
+  -- callee and an unknown argument rep): driving the same native
+  -- entry point over it must refuse as an invalid document, proving
+  -- the negative path runs through the same production callgraph.
+  importText <- readFile "tests/e2e/fixtures-finished-method/ref-tail-import.jstg.json"
+  importRaw <- case parseJson importText of
+    Left why -> ioError (userError ("import fixture is not JSON: " ++ why))
+    Right jv -> pure jv
+  importDoc <- case readAstDoc importRaw of
+    Left why -> ioError (userError ("import fixture is not JSTG: " ++ why))
+    Right d -> pure d
+  assert "native entry refuses the import refusal shapes"
+    (case produceEnvelopeNative docHash srcHash importRaw importDoc of
+      Left _ -> True
+      Right _ -> False)
+  where
+    hasNativeImportsWindow idx code =
+      any isImportsField code && any isIdx code
+      where
+        isImportsField (FGetField _ field _) = field == "imports"
+        isImportsField _ = False
+        isIdx (FLdcInt n) = n == idx
+        isIdx _ = False
+    hasNativeInfosWindow code = any isInfosField code
+      where
+        isInfosField (FGetField _ field _) = field == "infos"
+        isInfosField _ = False

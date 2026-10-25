@@ -44,7 +44,7 @@ module ModuleProduce
   , produceModule
   ) where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.List (nub)
 import qualified LinkMetadata as LM
 import Jstg.Ast
@@ -101,7 +101,10 @@ import ModuleCollection
   , nativeUniqueAdmitted
   , validateSpecialModule
   )
+import FinishedMethod (InfoKind (..))
 import ModuleRequest
+import ModuleRefTailJoin (RefBodyShape (..), refBodyShape)
+import ModuleRefTailLower (voidPrimIdentity)
 import PlanModel (Plan, mName, mOwner, pDocHash, pMethod, pSrcHash)
 
 -- | Per-block method plans supplied by the code-emitter backend,
@@ -131,10 +134,11 @@ produceModule doc docHash srcHash plans = do
   ctors <- assembleConstructors doc
   entry <- programEntry doc tops
   (sib, skels, globals, extDecl) <- skeletonPlacement tops doc
-  imports <- assembleImports extDecl skels
+  refCalls <- refImportSites doc tops extDecl
+  imports <- assembleImports extDecl skels refCalls
   (statics, staticDefs) <- assembleStatics tops imports ctors
   lits <- assembleLiterals tops
-  assembled <- mapM (assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner (stringIdsOf tops)) tops
+  assembled <- mapM (assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner (stringIdsOf tops)) tops
   let request = ModuleRequest
         { mrUnit = astUnit doc
         , mrModule = astModule doc
@@ -147,10 +151,14 @@ produceModule doc docHash srcHash plans = do
         , mrStaticDefs = staticDefs
         , mrConstructors = ctors
         , mrLiterals = lits
-        , mrBindings = [binding | (_, binding, _) <- assembled]
+        , mrBindings = [binding | (_, binding, _, _) <- assembled]
         , mrInventory = inventory
         , mrRefusedBindings = []
         , mrRefusedRefs = []
+        -- Body alternatives ride only on plan-less REF bindings; every
+        -- scalar binding carries an embedded plan and no alternative,
+        -- enforced by 'requirePlanned' at validation.
+        , mrBodyAlts = [alt | (_, _, _, Just alt) <- assembled]
         }
   -- Request-lane reconciliation: bindings whose bodies are
   -- import-wrapper transfers cannot pass the frozen request
@@ -163,7 +171,7 @@ produceModule doc docHash srcHash plans = do
   validateSpecialModule doc request
   let provided = inventory
       importIds = map LM.importId imports
-      contracts = [contract | (_, _, Just contract) <- assembled]
+      contracts = [contract | (_, _, Just contract, _) <- assembled]
   mapM_ (validateBodyContract provided importIds ctors) contracts
   pure (ProducedModule request contracts)
 
@@ -688,15 +696,16 @@ litRep (RubbishLiteral _) = Left "rubbish literal has no representation"
 assembleImports
   :: [(LM.Identity, Integer, [String])]
   -> [(LM.Identity, [SkBlock])]
+  -> [(String, Int, [String], [String])]
   -> Either String [LM.Import]
-assembleImports extDecl skels = mapM importRow extDecl
+assembleImports extDecl skels refCalls = mapM importRow extDecl
   where
     calls =
       [ (fun, arity, argReps, expected)
       | (_, blocks) <- skels
       , SkBlock _ skcalls _ _ <- blocks
       , SkFun fun arity argReps expected <- skcalls
-      ]
+      ] ++ refCalls
     importRow (ext, declaredArity, declaredReps) = do
       extKey <- Right (LM.identityKey ext)
       let sites = [(arity, argReps, expected) | (fun, arity, argReps, expected) <- calls, funKey fun == extKey]
@@ -715,6 +724,84 @@ assembleImports extDecl skels = mapM importRow extDecl
     funKey fun = case refIdent "call target" fun of
       Right ident -> LM.identityKey ident
       Left _ -> ""
+
+-- | Call sites for the closed REF/VOID tail lane: scalar skeletons
+-- never see these bodies (no emitter plan exists for them), so
+-- without this pass every import a REF body calls would ride a
+-- value-use row with empty argument reps and the helper would refuse
+-- the call on arity/rep disagreement. Each site records the spine
+-- length, the operand-derived argument reps, and the declared result
+-- reps; the existing agreement ('agree') and declaration checks then
+-- validate REF sites exactly like scalar ones. Owned callees need no
+-- row and emit none; unproven callees emit none here and refuse later
+-- at request validation through the alternative's refs.
+refImportSites
+  :: AstDoc
+  -> [(LM.Identity, [String], (TopItem, Bool))]
+  -> [(LM.Identity, Integer, [String])]
+  -> Either String [(String, Int, [String], [String])]
+refImportSites doc tops extDecl = concat <$> mapM siteOf refBodies
+  where
+    refBodies =
+      [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops, isRefBody ident]
+    isRefBody ident = case refBodyShape doc ident of
+      Just _ -> True
+      Nothing -> False
+    siteOf (ident, rhs) = do
+      body <- closureBody ident rhs
+      case body of
+        AstApp fun args -> case refIdent "REF callee" fun of
+          -- Local callee: the helper names it, and the alternative's
+          -- refs refuse first at validation. No row is derivable.
+          Left _ -> pure []
+          Right calleeKey -> case [(arity, reps) | (e, arity, reps) <- extDecl, e == calleeKey] of
+            -- Owned callee: resolves through declarations, needs no
+            -- import row.
+            [] -> pure []
+            [(arity, resultReps)] -> do
+              let spine = length args
+              when (toInteger spine < arity)
+                (Left ("REF application is partial: " ++ show spine
+                  ++ " argument(s) for arity " ++ show arity))
+              when (toInteger spine > arity)
+                (Left ("REF application is oversaturated: " ++ show spine
+                  ++ " argument(s) for arity " ++ show arity))
+              argReps <- mapM (refOperandRep tops extDecl) args
+              pure [(LM.identityKey calleeKey, spine, argReps, resultReps)]
+            _ -> Left ("REF callee has duplicate external declarations: "
+              ++ LM.identityKey calleeKey)
+        -- Not an application: the probe excluded it, and so does this
+        -- pass. Totality over the filtered bodies.
+        _ -> pure []
+
+-- | Representation spelling of one REF spine operand: the erased
+-- @void#@ is void, literals use the literal table, document strings
+-- are addresses, closures and constructor statics ride lifted, and
+-- 0-arity imports ride the proven lifted slot. Anything else (notably
+-- a callable import) refuses here instead of minting a bogus rep the
+-- helper would have to second-guess.
+refOperandRep
+  :: [(LM.Identity, [String], (TopItem, Bool))]
+  -> [(LM.Identity, Integer, [String])]
+  -> AstArg
+  -> Either String String
+refOperandRep tops extDecl arg = case arg of
+  AstVar v | v == voidPrimIdentity -> Right "void"
+  AstVar v -> case refIdent "REF operand" v of
+    Left _ -> Left "REF call site operand is not a top-level value"
+    Right key -> case itemOf key of
+      Just (TopString _) -> Right "addr"
+      Just (TopClosure _ _) -> Right "lifted"
+      Just (TopStatic _ _) -> Right "lifted"
+      Nothing -> case [arity | (e, arity, _) <- extDecl, e == key] of
+        [0] -> Right "lifted"
+        _ -> Left ("REF call site operand is an imported function value: "
+          ++ LM.identityKey key)
+  AstLitArg lit -> litRep lit
+  where
+    itemOf key = case [item | (ident, _, (item, _)) <- tops, ident == key] of
+      [item] -> Just item
+      _ -> Nothing
 
 -- | String-item identities from the classified inventory: the address
 -- pool both static-row builders resolve static arguments against. The
@@ -920,15 +1007,15 @@ assemblePlanned
   -> String
   -> [LM.Identity]
   -> (LM.Identity, [String], (TopItem, Bool))
-  -> Either String (LM.Identity, ModuleBinding, Maybe BodyContract)
-assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner stringIds (ident, _, (item, _)) = case item of
+  -> Either String (LM.Identity, ModuleBinding, Maybe BodyContract, Maybe RefBodyAlt)
+assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl skels globals globalOwner stringIds (ident, _, (item, _)) = case item of
   TopString bytes -> do
     -- Empty is even-length and valid: the empty string is a real item.
     unless (even (length bytes))
       (Left ("string item without even-length bytes: " ++ LM.identityKey ident))
     let binding = ModuleBinding ident LM.KindAddr Nothing Nothing Nothing
           Nothing (Just bytes) Nothing [] Nothing Nothing
-    pure (ident, binding, Nothing)
+    pure (ident, binding, Nothing, Nothing)
   TopStatic con args -> do
     (_, def) <- staticRow con args
     let refs = nub (LM.staticDefCon def : staticArgIdents def)
@@ -937,10 +1024,17 @@ assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels 
     -- refs; they carry no executable body and never a dummy plan.
     let binding = ModuleBinding ident LM.KindStatic Nothing Nothing Nothing
           Nothing Nothing Nothing refs Nothing Nothing
-    pure (ident, binding, Nothing)
+    pure (ident, binding, Nothing, Nothing)
   TopClosure cls rhs -> case lookup (LM.identityKey ident) globals of
     Nothing -> Left ("internal: planned binding without a module-global placement: " ++ LM.identityKey ident)
-    Just (entryGlobal, blockGlobals) -> assembleClosure entryGlobal blockGlobals cls rhs
+    Just (entryGlobal, blockGlobals) ->
+      -- The closed REF/VOID tail shape rides an explicit AST-derived
+      -- body alternative, never a scalar plan: the probe is the same
+      -- one the envelope classifies with, so producer and envelope
+      -- agree by construction instead of by duplicated shape tests.
+      case refBodyShape doc ident of
+        Just (RefBodyShape _ kind arity) -> assembleRefAlt ident entryGlobal cls rhs kind arity
+        Nothing -> assembleClosure entryGlobal blockGlobals cls rhs
   where
     addrIds = stringIds
     staticRow con args = do
@@ -974,7 +1068,43 @@ assemblePlanned docHash srcHash plans inventory imports ctors sib extDecl skels 
               captures
               (if length resolved > 1 then Just ident else Nothing)))
       contract <- assembleContract ident update ccs captures resolved
-      pure (ident, binding, Just contract)
+      pure (ident, binding, Just contract, Nothing)
+    -- | Assemble a closed REF/VOID tail binding (GOAL29 d911): the
+    -- request binding carries the placement facts the envelope and
+    -- assembly re-derive the method against, and the body alternative
+    -- carries the same facts for the wire. No skeleton, plan or
+    -- contract is consulted: a missing emitter plan never fails a
+    -- lane the scalar pipeline cannot carry. Refs are every global
+    -- the tail spine mentions (direct callee, owned-function
+    -- operands, captures); the erased @void#@ is filtered because it
+    -- is never a reachability edge and is admitted in neither table.
+    -- A non-top-level spine variable refuses loudly instead of
+    -- silently dropping an edge.
+    assembleRefAlt ident_ label cls_ rhs_ kind_ arity_ = do
+      (_, _, formals, argSpells, resultReps) <- closureShape cls_
+      body <- closureBody ident_ rhs_
+      (callee, operands) <- case body of
+        AstApp fun args_ -> Right (fun, args_)
+        _ -> Left ("internal: REF alternative without a direct application: " ++ LM.identityKey ident_)
+      spine <- mapM (refIdent "REF spine")
+        [v | v <- callee : [i | AstVar i <- operands], v /= voidPrimIdentity]
+      captures <- closureCaptures formals rhs_
+      refs <- bindingRefs (spine ++ captures) []
+      let fun_ = case cls_ of FunClass _ _ _ _ -> True; _ -> False
+          binding = ModuleBinding ident_ (if fun_ then LM.KindFunction else LM.KindCaf)
+            (Just label)
+            (if fun_ then Just (toInteger arity_) else Nothing)
+            (if fun_ then Just argSpells else Nothing)
+            (if fun_ then Just resultReps else Nothing)
+            Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b" ++ show label ++ ".info")
+              (if fun_ then argSpells else [])
+              captures
+              Nothing))
+          alt = RefBodyAlt ident_ label kind_ arity_ label refs captures
+            (if fun_ then argSpells else [])
+            resultReps
+      pure (ident_, binding, Nothing, Just alt)
     closureShape (FunClass c args spells resultReps) = Right (Reentrant, c, args, spells, resultReps)
     closureShape (CafClass c resultReps) = Right (Updatable, c, [], [], resultReps)
     isFun (FunClass _ _ _ _) = True

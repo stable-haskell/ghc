@@ -423,7 +423,7 @@ data CollectionGeometry = CollectionGeometry
 -- them at the seam boundary.
 collectionPlacements :: ModuleRequest -> Either String [CollectionMethod]
 collectionPlacements req = do
-  methods <- mapM placement [binding | binding <- mrBindings req, hasEntryPlan binding]
+  methods <- mapM placement [binding | binding <- mrBindings req, hasCarrier binding]
   let keys = map (LM.identityKey . cmBinding) methods
   unless (length (nub keys) == length keys)
     (Left "collection methods are not distinct full identities")
@@ -432,9 +432,15 @@ collectionPlacements req = do
     (Left "collection labels are not distinct module-global labels")
   pure methods
   where
-    hasEntryPlan binding = case mbBody binding of
+    -- A binding carries a collection method when it has an embedded
+    -- entry plan, or when it is a planned kind whose plan rides a
+    -- body alternative (the closed REF lane). Plan-less bindings of
+    -- any other kind stay unplaced; a plan-less planned binding
+    -- without an alternative is refused later at entry collection
+    -- with its identity named.
+    hasCarrier binding = case mbBody binding of
       Just _ -> True
-      Nothing -> False
+      Nothing -> mbKind binding == KindFunction || mbKind binding == KindCaf
     placement binding = do
       let ident = mbId binding
           ctx = "collection placement (" ++ LM.prettyIdentity ident ++ ")"
@@ -465,7 +471,7 @@ collectionPlacements req = do
 -- on their seam) and demands byte equality with the supplied
 -- methods, so a method adapted under one layout can never join an
 -- assembly bound to another.
-collectEntryMethods :: AstDoc -> ModuleRequest -> Either String [(LM.Identity, Integer, Plan, [MethodInfo])]
+collectEntryMethods :: AstDoc -> ModuleRequest -> Either String [(LM.Identity, Integer, Maybe Plan, [MethodInfo])]
 collectEntryMethods doc req = do
   admitted <- nativeUniqueAdmitted doc
   methods <- collectionPlacements req
@@ -475,9 +481,28 @@ collectEntryMethods doc req = do
       [binding] -> case mbBody binding of
         Just plan -> do
           verifyEntrySelection inventory (cmBinding cm) (cmLabel cm) plan
-          Right (cmBinding cm, cmLabel cm, plan, [collectionInfo cm])
-        Nothing -> Left ("collection placement without an embedded entry plan: "
-          ++ LM.prettyIdentity (cmBinding cm))
+          Right (cmBinding cm, cmLabel cm, Just plan, [collectionInfo cm])
+        -- A plan-less placement rides a body alternative: the
+        -- alternative's identity, label, kind and arity must agree
+        -- with the placement, and the placement itself must be an
+        -- admitted document binding. Deeper agreement (alternative
+        -- against binding row at validation, helper against the AST
+        -- at lowering) is pinned at its own layer; assembly
+        -- re-derives the method and exact-compares.
+        Nothing -> case [alt | alt <- mrBodyAlts req, rbaIdent alt == cmBinding cm] of
+          [alt] -> do
+            unless (cmBinding cm `elem` map abIdentity inventory)
+              (Left ("collection entry is not an admitted document binding: "
+                ++ LM.prettyIdentity (cmBinding cm)))
+            unless (rbaLabel alt == cmLabel cm)
+              (Left ("collection body alternative disagrees with the placement label: "
+                ++ LM.prettyIdentity (cmBinding cm)))
+            unless (rbaKind alt == cmKind cm && rbaArity alt == bgFormalArity (cmGeometry cm))
+              (Left ("collection body alternative disagrees with the placed entry: "
+                ++ LM.prettyIdentity (cmBinding cm)))
+            Right (cmBinding cm, cmLabel cm, Nothing, [collectionInfo cm])
+          _ -> Left ("collection placement without an embedded entry plan or body alternative: "
+            ++ LM.prettyIdentity (cmBinding cm))
       _ -> Left ("collection placement without exactly one binding row: "
         ++ LM.prettyIdentity (cmBinding cm))
 
@@ -1027,7 +1052,7 @@ isPurePlacedBody calleePlan calleeInfos =
 -- target names a placed identity, and its recorded method ref is the
 -- placed (owner, @b\<label\>@) pair, so the join never invents a
 -- target.
-resolvePlacedCallee :: CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> String -> TargetBinding -> Either String (LM.Identity, Integer)
+resolvePlacedCallee :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> String -> TargetBinding -> Either String (LM.Identity, Integer)
 resolvePlacedCallee geo placed c tb = do
   unless (targetIdent tb `elem` map (\(i, _, _, _) -> i) placed)
     (Left (c ++ ": continuation callee is not a placed method: " ++ LM.prettyIdentity (targetIdent tb)))
@@ -1045,7 +1070,7 @@ resolvePlacedCallee geo placed c tb = do
 -- exactly as before. Behaviour is unchanged; the pair bridge uses
 -- 'matchPairContinuation' with the authoritative resume label
 -- instead.
-matchContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
+matchContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
 matchContinuation doc geo placed entry@(_, label, _, _) =
   matchCoreContinuation doc geo placed (resumeIndexFor geo label) Nothing entry
 
@@ -1057,7 +1082,7 @@ matchContinuation doc geo placed entry@(_, label, _, _) =
 -- each actually-emitted half-method separately (its own ops plus its
 -- own table-load expansion), never the combined pair shape no single
 -- method carries.
-matchPairContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Integer, Plan, Plan) -> [MethodInfo] -> Either String ContinueSpec
+matchPairContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Integer, Plan, Plan) -> [MethodInfo] -> Either String ContinueSpec
 matchPairContinuation doc geo placed (ident, entryLabel, resumeIdx, entryHalf, resumeHalf) infos = do
   let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
   combined <- combinePairHalves ctx entryHalf resumeHalf entryLabel
@@ -1105,7 +1130,7 @@ combinePairHalves ctx entryHalf resumeHalf entryLabel = do
 -- budget binds the one combined method, exactly as before), or the
 -- admitted halves on the pair path (each half-method is budgeted on
 -- its own ops plus its own table-load expansion).
-matchCoreContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> Integer -> Maybe (Plan, Plan) -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
+matchCoreContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> Integer -> Maybe (Plan, Plan) -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ContinueSpec
 matchCoreContinuation doc geo placed resumeIdx halves (ident, label, plan, infos) = do
   let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
   checkTailIdentity (cgOwner geo) ident label plan
@@ -1163,7 +1188,10 @@ matchCoreContinuation doc geo placed resumeIdx halves (ident, label, plan, infos
   -- from the bound document and runs this guard on the classified
   -- body; the pinned exact-closure builds widen their '-i' closures
   -- to the lane set for that import.
-  calleePlan <- case [candidate | (i, _, candidate, candidateInfos) <- placed, calleeIdent == i, isPurePlacedBody candidate candidateInfos] of
+  -- Only scalar placements resolve as continuation callees: a
+  -- plan-less REF entry is never a placed pure method, so it cannot
+  -- satisfy the callee proof and refuses with the existing message.
+  calleePlan <- case [candidate | (i, _, Just candidate, candidateInfos) <- placed, calleeIdent == i, isPurePlacedBody candidate candidateInfos] of
     [found] -> Right found
     _ -> Left (ctx ++ ": continuation callee is not exactly one placed pure method: " ++ LM.prettyIdentity calleeIdent)
   case validatePlan calleePlan of
@@ -1324,7 +1352,7 @@ relocatePairPlans pair selections owner docHash srcHash entryGlobal resumeGlobal
 -- the caller case on its callee. Full pair linkage — split regions,
 -- dataflow, case, strings — runs once at the pair assembly over the
 -- retained halves, never here and never twice.
-checkRoutedContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> LM.Identity -> Plan -> [MethodInfo] -> Either String ()
+checkRoutedContinuation :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> LM.Identity -> Plan -> [MethodInfo] -> Either String ()
 checkRoutedContinuation doc geo placed ident plan infos = do
   let ctx = "collection." ++ LM.prettyIdentity ident ++ ".continuation"
   case infos of
@@ -1338,7 +1366,9 @@ checkRoutedContinuation doc geo placed ident plan infos = do
     [tb] -> Right tb
     _ -> Left (ctx ++ ": continuation carries exactly one callee")
   (calleeIdent, _) <- resolvePlacedCallee geo placed ctx calleeTb
-  calleeBody <- case [candidate | (i, _, candidate, candidateInfos) <- placed, calleeIdent == i, isPurePlacedBody candidate candidateInfos] of
+  -- As above: only scalar placements resolve as callees here; a
+  -- plan-less REF entry cannot satisfy the pure-method proof.
+  calleeBody <- case [candidate | (i, _, Just candidate, candidateInfos) <- placed, calleeIdent == i, isPurePlacedBody candidate candidateInfos] of
     [found] -> Right found
     _ -> Left (ctx ++ ": continuation callee is not exactly one placed pure method: " ++ LM.prettyIdentity calleeIdent)
   case validatePlan calleeBody of
@@ -1361,7 +1391,7 @@ checkRoutedContinuation doc geo placed ident plan infos = do
 -- the guard, reusing the existing chain with no second pipeline and
 -- no new framework. A non-unique or refusing classification is a
 -- refusal with this seam named, never a guessed body.
-classifyAndMatchContinuation :: AstDoc -> JVal -> String -> String -> WantedWorker -> MethodSpec -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> LM.Identity -> Integer -> [MethodInfo] -> Either String ContinueSpec
+classifyAndMatchContinuation :: AstDoc -> JVal -> String -> String -> WantedWorker -> MethodSpec -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> LM.Identity -> Integer -> [MethodInfo] -> Either String ContinueSpec
 classifyAndMatchContinuation doc raw docHash srcHash want method geo placed ident label infos = do
   plan <- case classifyWorkerDoc want method docHash srcHash doc raw of
     UniqueAdmitted admitted -> Right admitted
@@ -1755,7 +1785,7 @@ routedValidateStaticArg bindings ctorIds literalLabels arg = case arg of
 -- | The request mirror: every check of the frozen request validator
 -- in the same order with the same messages, except the embedded
 -- body step, which routes by entry kind.
-validateRoutedRequest :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> ModuleRequest -> Either String ()
+validateRoutedRequest :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> ModuleRequest -> Either String ()
 validateRoutedRequest doc geo placed request = do
   let bindings = mrBindings request
       bindingIds = map mbId bindings
@@ -1819,7 +1849,7 @@ validateRoutedRequest doc geo placed request = do
 -- plan body routes by entry kind. Refused kinds are impossible here
 -- (the caller already forbade them), so the refused arm reuses the
 -- frozen presence template.
-validateRoutedBinding :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [LM.Identity] -> [LM.Identity] -> ModuleRequest -> ModuleBinding -> Either String ()
+validateRoutedBinding :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [LM.Identity] -> [LM.Identity] -> ModuleRequest -> ModuleBinding -> Either String ()
 validateRoutedBinding doc geo placed providedIds importIds r binding = do
   let ident = mbId binding
       ctx = "request.bindings[] (" ++ LM.prettyIdentity ident ++ ")"
@@ -1950,7 +1980,7 @@ hasResumeRegion plan = case [name | OResumeInfo name <- pCode plan] of
 -- the frozen gate, and the full pair guard runs once at the pair
 -- assembly over the retained halves — never here, never twice, never
 -- a weaker path.
-checkRoutedBody :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [LM.Identity] -> [LM.Identity] -> LM.Identity -> Integer -> Plan -> Either String ()
+checkRoutedBody :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [LM.Identity] -> [LM.Identity] -> LM.Identity -> Integer -> Plan -> Either String ()
 checkRoutedBody doc geo placed _providedIds importIds ident label plan =
   case classifyEntry sibPool importPool plan of
     OrdinaryEntry -> validatePlan plan

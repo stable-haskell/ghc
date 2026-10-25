@@ -31,30 +31,60 @@
 --   a lifted reference, so the old @blobTop@-at-@combineTop@ shape stays
 --   refused (negative regression, never a positive).
 --
+-- Imported direct calls ride a validated import declaration (identity,
+-- arity, argument and result representations) plus an imports-table
+-- position, both coordinator-derived and resolved through
+-- 'rcImportDecls'\/'rcImportInfos':
+--
+-- * R4 (imported jump): the tail callee is an imported @FUNCTION@
+--   with a validated decl whose declared arity equals both the
+--   argument-representation count and the application spine; formals
+--   derive from the declared argument reps ('formalOfRep': @lifted@
+--   is a value, @addr@ a raw address word, @void@ erased). The
+--   dispatch reads the imports-table position through the @imports@
+--   window ('importLoad' plus the @next@ write): @infos@ indices
+--   admit only placed methods, so an import position into @infos@
+--   could never join. Result representations are informational for
+--   admission in this slice: they travel on the decl rows but never
+--   gate lowering.
+-- * Addr operand: an @addr@ formal takes exactly a statics slot whose
+--   authoritative kind is raw address bytes ('RefAddressBytes'), banked
+--   as a plain reference. A lifted-compatible value at an @addr@
+--   formal, or address bytes at a @lifted@ formal, refuse.
+-- * Thunk value: a 0-arity imported @THUNK@ at a @lifted@ formal falls
+--   through to its proven statics slot (the coordinator derives
+--   @CafCell@ for arity-0 import rows); the slot kind gate decides.
+--   Positive-arity imported identities as values still refuse.
+--
 -- Everything else refuses loudly with 'Left' (the coordinator maps
 -- scope declines to @UnsupportedShape@ and join contradictions to
 -- @InvalidDocument@; this helper never confuses the two):
--- unsupported captures, non-@VOID@ formals, unknown representations,
--- non-application bodies (case\/heap\/let\/op\/con\/lit\/tick: incoming
--- @takeR@, heap and case lowering and new CAF semantics are EXCLUDED),
--- recursive or multi-binding groups, string and constructor items,
--- partial or oversaturated applications, non-owned or unproven callees,
--- imported function callees\/operands, unproven operands,
+-- unsupported captures, non-@VOID@ caller formals, unknown
+-- representations, non-application bodies (case\/heap\/let\/op\/con\/lit\/tick:
+-- incoming @takeR@, heap and case lowering and new CAF semantics are
+-- EXCLUDED), recursive or multi-binding groups, string and constructor
+-- items, partial or oversaturated applications (owned or imported, same
+-- messages), non-owned or unproven callees, imports without a validated
+-- decl or imports-table position, unknown import argument reps,
+-- positive-arity imported identities as values, unproven operands,
 -- address-bytes or otherwise non-lifted static kinds at lifted value
--- positions, static slots without a proven kind, and any placement
+-- positions, non-address static kinds at address positions, literals or
+-- the erased @void#@ at address positions, local values at any operand
+-- position, static slots without a proven kind, and any placement
 -- disagreement (missing\/duplicate declarations, kind\/arity\/label
--- mismatches).
+-- mismatches, import decls or infos outside the imports table, infos
+-- rows without a decl, import infos disagreeing with their
+-- imports-table position).
 --
 -- OWED, explicitly not claimed (GOAL29-D follow-up, Root\/shared lane):
--- direct-import arity\/reps metadata and import-bank windows live in the
--- shared Scaffold\/Produce tables (Muse owns those joins), so imported
--- callees and imported operands stay refused here and 'rcImports' stays
--- identity-only. Generic closed root\/runMainIO\/IO tails (string-CAF,
--- address-unpack, constructor-static dependencies) need
--- coordinator-supplied authoritative import tables plus validated
--- CAF\/address\/constructor static kinds; this helper claims neither
--- complete generic REF\/VOID nor actual Hello beyond the recorded
--- wrappers it re-derives.
+-- import-bank windows live in the shared Scaffold\/Produce tables (Muse
+-- owns those joins); this helper only resolves the coordinator-derived
+-- import decl and infos rows through its own context. Generic closed
+-- root\/runMainIO\/IO tails (string-CAF, address-unpack,
+-- constructor-static dependencies) need coordinator-supplied
+-- authoritative import tables plus validated CAF\/address\/constructor
+-- static kinds; this helper claims neither complete generic REF\/VOID
+-- nor actual Hello beyond the recorded wrappers it re-derives.
 --
 -- Nothing is read from scalar @PlanModel@ plans: physical arity and
 -- representations come from the validated AST (caller formals, callee
@@ -197,26 +227,60 @@ data RefInfoDecl = RefInfoDecl
   , ridLabel :: String
   } deriving (Eq, Show)
 
--- | The authoritative lowering context: the imports table (validated,
--- never loaded by this lane), the statics table (positions resolve by
--- full-identity equality), the static-kind map, and the
--- placement\/Info declarations. The coordinator derives all four from
--- the actual validated produced request, source AST and resolved
--- authoritative context; this helper only resolves through them.
+-- | The authoritative lowering context: the imports table (validated;
+-- this lane loads it for imported-callee dispatch), the statics table
+-- (positions resolve by full-identity equality), the static-kind map,
+-- the placement\/Info declarations, the validated import declarations
+-- (full rows: identity, arity, argument and result representations),
+-- and the validated import infos-table positions (import identity to
+-- imports-table position: exactly the order position the coordinator
+-- resolves import targets to, as 'resolveWrapperTargets' proves). The
+-- coordinator derives all six from the actual validated produced
+-- request, source AST and resolved authoritative context; this helper
+-- only resolves through them. 'rcImports' keeps its meaning: every
+-- import-decl and import-info identity is a member, with no
+-- duplicates.
 data RefContext = RefContext
   { rcImports :: [LM.Identity]
   , rcStatics :: [LM.Identity]
   , rcStaticKinds :: [(LM.Identity, RefStaticKind)]
   , rcDecls :: [RefInfoDecl]
+  , rcImportDecls :: [LM.Import]
+  , rcImportInfos :: [(LM.Identity, Int)]
   } deriving (Eq, Show)
 
--- | One callee formal position: erased @VOID@ or a physical value.
-data FormalClass = Erased | ValueRef
+-- | One callee formal position: erased @VOID@, a physical lifted value,
+-- or a raw address word.
+data FormalClass = Erased | ValueRef | AddrRef
   deriving (Eq, Show)
+
+-- | Classify one imported callee formal by its declared argument
+-- representation: @lifted@ is a physical value, @addr@ a raw address
+-- word, @void@ erased. Anything else refuses quoting the spelling.
+-- Owned callees keep the binder-based 'classifyCalleeFormal'; result
+-- representations are informational for admission in this slice and
+-- never reach this gate.
+formalOfRep :: String -> Either String FormalClass
+formalOfRep rep = case rep of
+  "lifted" -> Right ValueRef
+  "addr" -> Right AddrRef
+  "void" -> Right Erased
+  _ -> Left ("ref tail import arg rep is unknown: " ++ show rep)
 
 -- | One value-operand bank: a fresh @Pap@ of an owned info, or a plain
 -- reference loaded from a proven statics slot.
 data OperandBank = PapBank Int | StaticBank Int
+  deriving (Eq, Show)
+
+-- | Where the tail dispatch reads its target: owned callees jump
+-- through the module @infos@ table at their infos-table index, while
+-- imported callees jump through the module @imports@ table at their
+-- imports-table position. The split is the frozen cross-lane
+-- contract: generic import targets resolve to @cgImports@ positions
+-- and the scaffold emits the @imports@ window, while @infos[i]@
+-- reads admit only placed method indices, so an import position can
+-- never join through @infos@.
+data CalleeDispatch = InfosDispatch Int | ImportsDispatch Int
   deriving (Eq, Show)
 
 -- | Method labels are @b@ plus a canonical block label, mirroring the
@@ -245,7 +309,10 @@ refOwner doc =
 -- | Validate the whole context before any lowering: tables carry no
 -- duplicates and never the erased @void#@, every imports entry names a
 -- document external, every declaration carries a well-formed label and
--- non-negative index\/arity, and static kinds name no identity twice.
+-- non-negative index\/arity, static kinds name no identity twice, and
+-- every import decl and import infos row names an imports-table member
+-- (each infos row additionally carrying a decl), with no duplicate
+-- decl or infos identities.
 validateRefContext :: AstDoc -> RefContext -> Either String ()
 validateRefContext doc ctx = do
   checkTableUnique "imports" (rcImports ctx)
@@ -262,6 +329,39 @@ validateRefContext doc ctx = do
   unless (nub (map (LM.identityKey . fst) (rcStaticKinds ctx))
     == map (LM.identityKey . fst) (rcStaticKinds ctx))
     (Left "ref tail static kinds duplicate an identity")
+  mapM_ (checkImportDecl ctx) (rcImportDecls ctx)
+  mapM_ (checkImportInfo ctx) (rcImportInfos ctx)
+  unless (nub (map (LM.identityKey . LM.importId) (rcImportDecls ctx))
+    == map (LM.identityKey . LM.importId) (rcImportDecls ctx))
+    (Left "ref tail import decl declares an identity more than once")
+  unless (nub (map (LM.identityKey . fst) (rcImportInfos ctx))
+    == map (LM.identityKey . fst) (rcImportInfos ctx))
+    (Left "ref tail import info declares an identity more than once")
+
+-- | One import declaration names a validated imports-table member.
+checkImportDecl :: RefContext -> LM.Import -> Either String ()
+checkImportDecl ctx decl =
+  unless (LM.importId decl `elem` rcImports ctx)
+    (Left ("ref tables name an import decl outside the imports table: "
+      ++ LM.prettyIdentity (LM.importId decl)))
+
+-- | One import infos-table position names a validated imports-table
+-- member carrying a declaration, and agrees with that member's
+-- imports-table position: the coordinator resolves import targets to
+-- imports-table positions, so a disagreeing row is a contradiction
+-- (integrity class at the coordinator), never a scope decline.
+checkImportInfo :: RefContext -> (LM.Identity, Int) -> Either String ()
+checkImportInfo ctx (ident, idx) = do
+  unless (ident `elem` rcImports ctx)
+    (Left ("ref tables name an import info outside the imports table: "
+      ++ LM.prettyIdentity ident))
+  unless (any ((== ident) . LM.importId) (rcImportDecls ctx))
+    (Left ("ref tables name an import info without a declared import: "
+      ++ LM.prettyIdentity ident))
+  unless (idx == importsPosition ctx ident)
+    (Left ("ref tail import info disagrees with imports position: "
+      ++ LM.prettyIdentity ident ++ " supplies " ++ show idx
+      ++ " but rides position " ++ show (importsPosition ctx ident)))
 
 -- | A scaffold table must not contain the same identity twice.
 checkTableUnique :: String -> [LM.Identity] -> Either String ()
@@ -338,22 +438,33 @@ checkVoidFormal (AstBinder ident reps exported) =
   unless (ident == voidFormalIdent && reps == [] && exported == Nothing)
     (Left "ref tail closure formals are not VOID-only")
 
--- | Gate the tail callee: never the erased @void#@, never an imported
--- function, always a proven owned global with a single closure in the
--- validated document and a @FUNCTION@ declaration whose arity agrees
--- with both the AST formals and the application spine. Returns the
--- infos-table index and the per-position formal classes.
-checkCallee :: RefContext -> AstDoc -> AstIdent -> Int -> Either String (Int, [FormalClass])
+-- | Gate the tail callee: never the erased @void#@, never a local,
+-- then either a proven owned global (a single closure in the validated
+-- document with a @FUNCTION@ declaration whose arity agrees with both
+-- the AST formals and the application spine) or an imported function
+-- with a validated import declaration and imports-table position.
+-- Returns the dispatch window (owned @infos@ index or imported
+-- @imports@ position) and the per-position formal classes.
+checkCallee :: RefContext -> AstDoc -> AstIdent -> Int -> Either String (CalleeDispatch, [FormalClass])
 checkCallee ctx doc callee nargs = do
   when (callee == voidPrimIdentity)
     (Left "ref tail callee is the erased void#")
   case callee of
     AstIdent _ Nothing _ _ _ _ _ -> Left "ref tail callee is a local value"
     _ -> Right ()
-  unless (isOwnGlobal doc callee)
-    (if callee `elem` importedFunctions doc
-      then Left "ref tail callee is an imported function value"
-      else Left "ref tail callee is not a proven owned global")
+  if isOwnGlobal doc callee
+    then ownedCallee ctx doc callee nargs
+    else if callee `elem` importedFunctions doc
+      then importedCallee ctx callee nargs
+      else Left "ref tail callee is not a proven owned global"
+
+-- | Gate an owned tail callee: a single closure in the validated
+-- document with a @FUNCTION@ declaration whose arity agrees with both
+-- the AST formals and the application spine. The owned path is
+-- byte-identical to the pre-import slice: same checks, same messages,
+-- same banks.
+ownedCallee :: RefContext -> AstDoc -> AstIdent -> Int -> Either String (CalleeDispatch, [FormalClass])
+ownedCallee ctx doc callee nargs = do
   calleeRhs <- case
     [rhs | AstBindGroup False [AstBind binder rhs] <- astItems doc
          , binderIdent binder == callee] of
@@ -381,7 +492,62 @@ checkCallee ctx doc callee nargs = do
   when (nargs > ridArity decl)
     (Left ("ref tail application is oversaturated: " ++ show nargs
       ++ " argument(s) for arity " ++ show (ridArity decl)))
-  Right (ridInfoIndex decl, formalClasses)
+  Right (InfosDispatch (ridInfoIndex decl), formalClasses)
+
+-- | Gate an imported tail callee: the import needs a validated decl row
+-- (naming it on refusal), the application saturates exactly the
+-- declared arity (same partial\/oversaturated messages as the owned
+-- path), and the imports-table position resolves through the
+-- import infos table (naming it on refusal; the agreement with the
+-- imports-table order is enforced at context validation). Formal
+-- classes derive from the declared argument reps, which must count
+-- exactly the declared arity; result reps are informational for
+-- admission in this slice and never gate.
+importedCallee :: RefContext -> AstIdent -> Int -> Either String (CalleeDispatch, [FormalClass])
+importedCallee ctx callee nargs = do
+  calleeKey <- toStatic callee
+  decl <- case lookupImportDecl ctx callee of
+    Just found -> Right found
+    Nothing -> Left ("ref tail imported callee has no declared import: " ++ LM.prettyIdentity calleeKey)
+  when (nargs < LM.importArity decl)
+    (Left ("ref tail application is partial: " ++ show nargs
+      ++ " argument(s) for arity " ++ show (LM.importArity decl)))
+  when (nargs > LM.importArity decl)
+    (Left ("ref tail application is oversaturated: " ++ show nargs
+      ++ " argument(s) for arity " ++ show (LM.importArity decl)))
+  importPos <- case lookupImportInfo ctx calleeKey of
+    Just found -> Right found
+    Nothing -> Left ("ref tail imported callee has no info index: " ++ LM.prettyIdentity calleeKey)
+  unless (LM.importArity decl == length (LM.importArgReps decl))
+    (Left ("ref tail import decl arity disagrees with arg reps: "
+      ++ show (LM.importArity decl) ++ " declared but "
+      ++ show (length (LM.importArgReps decl)) ++ " rep(s)"))
+  formalClasses <- mapM formalOfRep (LM.importArgReps decl)
+  Right (ImportsDispatch importPos, formalClasses)
+
+-- | Look one validated import declaration up by full-identity equality.
+lookupImportDecl :: RefContext -> AstIdent -> Maybe LM.Import
+lookupImportDecl ctx ident = case toStatic ident of
+  Right key -> case [d | d <- rcImportDecls ctx, LM.importId d == key] of
+    [d] -> Just d
+    _ -> Nothing
+  Left _ -> Nothing
+
+-- | Look one import infos-table position up by full-identity equality.
+lookupImportInfo :: RefContext -> LM.Identity -> Maybe Int
+lookupImportInfo ctx key =
+  case [i | (k, i) <- rcImportInfos ctx, k == key] of
+    [i] -> Just i
+    _ -> Nothing
+
+-- | Imports-table position of one member identity. Membership and
+-- uniqueness are validated before any infos row is checked, so a
+-- missing member reports position @-1@ and always disagrees above.
+importsPosition :: RefContext -> LM.Identity -> Int
+importsPosition ctx ident =
+  case [n | (n, member) <- zip [0 :: Int ..] (rcImports ctx), member == ident] of
+    [found] -> found
+    _ -> -1
 
 -- | Classify one callee formal binder: the exact erased @VOID@ shape is
 -- erased, a @lifted@ binder is a physical value position, and anything
@@ -394,12 +560,16 @@ classifyCalleeFormal (AstBinder ident reps _) = case map repSpelling reps of
 
 -- | Gate one argument against its callee formal position: erased
 -- positions take exactly @void#@, value positions take a proven lifted
--- value (a @Pap@ of an owned positive-arity @FUNCTION@, or a statics
--- slot with a lifted-compatible kind). The formal's expected rep
+-- value (a @Pap@ of an owned positive-arity @FUNCTION@, a proven
+-- statics slot with a lifted-compatible kind, or a 0-arity imported
+-- @THUNK@ through its proven slot), and address positions take exactly
+-- a statics slot with the address-bytes kind. The formal's expected rep
 -- travels with the operand into 'valueOperand'\/'staticOperand', which
 -- resolve the operand's real source kind before banking. Literals, the
--- erased @void#@ at a value position, imported function values,
--- unproven slots and non-lifted static kinds all refuse.
+-- erased @void#@ at a value or address position, positive-arity
+-- imported identities as values, unproven slots, non-lifted static
+-- kinds at value positions and non-address static kinds at address
+-- positions all refuse.
 checkOperand :: RefContext -> AstDoc -> InfoKind -> FormalClass -> AstArg -> Either String (Maybe OperandBank)
 checkOperand ctx doc callerKind cls arg = case (cls, arg) of
   (Erased, AstVar ident)
@@ -411,13 +581,23 @@ checkOperand ctx doc callerKind cls arg = case (cls, arg) of
     | otherwise -> case ident of
         AstIdent _ Nothing _ _ _ _ _ -> Left "ref tail operand is a local value"
         _ -> Just <$> valueOperand ctx doc callerKind cls ident
+  (AddrRef, AstLitArg _) -> Left "ref tail addr operand is not a value variable"
+  (AddrRef, AstVar ident)
+    | ident == voidPrimIdentity -> Left "ref tail addr position carries the erased void#"
+    | otherwise -> case ident of
+        AstIdent _ Nothing _ _ _ _ _ -> Left "ref tail operand is a local value"
+        _ -> Just <$> staticOperand ctx doc AddrRef ident
 
 -- | Resolve one value-position variable against its formal: an owned
 -- positive-arity @FUNCTION@ is a source-proven lifted function value
 -- and banks a fresh @Pap@ (which additionally needs a @FUNCTION@
--- caller so the existing @Pap@ validator can admit it); anything else
--- must materialize through a proven statics slot whose authoritative
--- kind is compared against the lifted formal in 'staticOperand'.
+-- caller so the existing @Pap@ validator can admit it); a 0-arity
+-- imported @THUNK@ with a validated decl falls through to its proven
+-- statics slot; anything else must materialize through a proven
+-- statics slot whose authoritative kind is compared against the lifted
+-- formal in 'staticOperand'. Positive-arity imported identities as
+-- values still refuse, as do decl-less imported functions; decl-less
+-- imported thunks keep the legacy slot lookup.
 valueOperand :: RefContext -> AstDoc -> InfoKind -> FormalClass -> AstIdent -> Either String OperandBank
 valueOperand ctx doc callerKind formal ident
   | isOwnGlobal doc ident = case lookupDecl ctx =<< toStaticEither ident of
@@ -430,20 +610,40 @@ valueOperand ctx doc callerKind formal ident
       Just decl | ridKind decl == Function ->
         Left "ref tail operand FUNCTION arity is not positive"
       _ -> staticOperand ctx doc formal ident
-  | ident `elem` importedFunctions doc =
-      Left "ref tail operand is an imported function value"
+  | ident `elem` importedFunctions doc || ident `elem` importedThunks doc =
+      case lookupImportDecl ctx ident of
+        Just decl
+          | LM.importArity decl > 0 ->
+              Left "ref tail operand is an imported function value"
+          | ident `elem` importedThunks doc ->
+              staticOperand ctx doc formal ident
+          | otherwise ->
+              Left "ref tail operand is an imported function value"
+        Nothing
+          | ident `elem` importedFunctions doc ->
+              Left "ref tail operand is an imported function value"
+          | otherwise ->
+              staticOperand ctx doc formal ident
   | otherwise = staticOperand ctx doc formal ident
   where
     toStaticEither ident_ = case toStatic ident_ of
       Right key -> Just key
       Left _ -> Nothing
 
+-- | The document externals declared as thunk values: shared-global
+-- values whose 0-arity import rows may ride a proven statics slot.
+importedThunks :: AstDoc -> [AstIdent]
+importedThunks doc =
+  [ident | AstExternal ident _ lf _ _ _ <- astExternals doc, lf == "thunk"]
+
 -- | Resolve one operand through the statics table against its formal:
 -- the slot must exist exactly once and, at a lifted formal, carry a
--- lifted-compatible evaluated-value kind. Raw address bytes never bank
--- at a lifted position (the @Addr#@ carrier is unlifted and must not
--- masquerade as lifted); imports members without such a slot, and
--- every other unknown identity, refuse as unproven.
+-- lifted-compatible evaluated-value kind, while at an address formal it
+-- must carry raw address bytes. Raw address bytes never bank at a
+-- lifted position (the @Addr#@ carrier is unlifted and must not
+-- masquerade as lifted); dually, no lifted-compatible value banks at
+-- an address position. Imports members without such a slot, and every
+-- other unknown identity, refuse as unproven.
 staticOperand :: RefContext -> AstDoc -> FormalClass -> AstIdent -> Either String OperandBank
 staticOperand ctx _ formal ident = case
   [n | (n, slot) <- zip [0 :: Int ..] (rcStatics ctx), slot == staticKey] of
@@ -452,9 +652,15 @@ staticOperand ctx _ formal ident = case
       | formal == ValueRef
       , kind == RefCafCell || kind == RefEvaluatedClosure || kind == RefConValue ->
           Right (StaticBank n)
-    Just RefAddressBytes ->
-      Left ("ref tail static kind is not a lifted value kind: "
-        ++ refStaticKindSpelling RefAddressBytes)
+    Just RefAddressBytes
+      | formal == AddrRef -> Right (StaticBank n)
+      | otherwise ->
+          Left ("ref tail static kind is not a lifted value kind: "
+            ++ refStaticKindSpelling RefAddressBytes)
+    Just kind
+      | formal == AddrRef ->
+          Left ("ref tail static kind is not address bytes: "
+            ++ refStaticKindSpelling kind)
     Just (RefOtherStatic kind) ->
       Left ("ref tail static kind is not an admitted value kind: " ++ kind)
     _ -> Left ("ref tail operand has no proven static kind: " ++ LM.prettyIdentity staticKey)
@@ -469,12 +675,26 @@ staticOperand ctx _ formal ident = case
       -- report them as unproven rather than crashing the lookup.
       Left _ -> LM.Identity "" "" "" "" "" Nothing Nothing
 
--- | Read one generated info record: @aload 0@, the module @infos@
--- array, the info index and @aaload@.
+-- | Read one generated owned info record: @aload 0@, the module
+-- @infos@ array, the info index and @aaload@.
 infoLoad :: String -> Int -> [FinishedOp]
 infoLoad owner i =
   [ FLoadRef 0
   , FGetField owner "infos" "[Lghcjvm/rts/Info;"
+  , FLdcInt i
+  , FArrayLoad
+  ]
+
+-- | Read one imported info record: @aload 0@, the module @imports@
+-- array, the imports-table position and @aaload@. The window replays
+-- the frozen generic import-transfer shape (the scaffold emits it for
+-- every resolved import target, as the frozen Hello wrappers record:
+-- @b0@ reads @imports[0]@, @b1@ reads @imports[1]@, @b3@ reads
+-- @imports[2]@).
+importLoad :: String -> Int -> [FinishedOp]
+importLoad owner i =
+  [ FLoadRef 0
+  , FGetField owner "imports" "[Lghcjvm/rts/Info;"
   , FLdcInt i
   , FArrayLoad
   ]
@@ -493,6 +713,15 @@ bankWriteR r valseq =
 setNext :: String -> Int -> [FinishedOp]
 setNext owner infoseq =
   [FLoadRef 1] ++ infoLoad owner infoseq ++ [FPutField fiberClass "next" "Lghcjvm/rts/Info;"]
+
+-- | Point the fiber at the next imported entry: @aload 1@, the
+-- imports-window sequence and the fiber @next@ field write. Imported
+-- callees dispatch through the caller-supplied imports array at their
+-- imports-table position, never through @infos@ (whose indices admit
+-- only placed methods).
+setNextImport :: String -> Int -> [FinishedOp]
+setNextImport owner importseq =
+  [FLoadRef 1] ++ importLoad owner importseq ++ [FPutField fiberClass "next" "Lghcjvm/rts/Info;"]
 
 -- | Tail epilogue returning @Abi.CONTINUE@ (0) as an int.
 epilogue :: [FinishedOp]
@@ -529,14 +758,30 @@ mkRefMethod docHash srcHash owner caller ident code =
     (FLabel refEntryLabel : code))
 
 -- | Emit the method code: per-slot operand banks in argument order,
--- then the @setNext@ dispatch and the @CONTINUE@ epilogue. The window
--- shapes stay syntactically identical to the existing validated tail
--- emission; only the owner threads through.
-lowerCode :: String -> Int -> [Maybe OperandBank] -> [FinishedOp]
-lowerCode owner calleeIndex banks =
-  concat (zipWith (emitBank owner) [0 :: Int ..] banks)
-    ++ setNext owner calleeIndex
+-- then the callee dispatch and the @CONTINUE@ epilogue. Owned
+-- callees dispatch through the @infos@ window, imported callees
+-- through the @imports@ window at their imports-table position. The
+-- window shapes stay syntactically identical to the existing
+-- validated tail emission; only the owner threads through. Bank
+-- slots number densely over physical values only: erased @VOID@
+-- positions pass no word, so they consume no @r@ slot (a leading
+-- @[void,addr]@ banks its address at @r0@, a middle
+-- @[lifted,void,addr]@ at @r0,@r1@). Haskell formal arity and the
+-- @VOID@ admission gates are untouched: the dense counter only
+-- renumbers the banked values.
+lowerCode :: String -> CalleeDispatch -> [Maybe OperandBank] -> [FinishedOp]
+lowerCode owner dispatch banks =
+  concat (zipWith (emitBank owner) [0 :: Int ..] justBanks)
+    ++ dispatchNext owner dispatch
     ++ epilogue
+  where
+    justBanks = [slot | slot@(Just _) <- banks]
+
+-- | Point the fiber at the next entry through the callee's own table
+-- window: @infos@ for owned targets, @imports@ for imported ones.
+dispatchNext :: String -> CalleeDispatch -> [FinishedOp]
+dispatchNext owner (InfosDispatch i) = setNext owner i
+dispatchNext owner (ImportsDispatch i) = setNextImport owner i
 
 -- | Assembly re-derivation preview: re-lower the bound item from the
 -- same validated source and context and demand exact method equality.
@@ -603,6 +848,6 @@ lowerBind ctx docHash srcHash doc owner binder rhs = do
   (callee, operands) <- case body of
     AstApp fun operands_ -> Right (fun, operands_)
     _ -> Left "ref tail body is not a direct application"
-  (calleeIndex, formalClasses) <- checkCallee ctx doc callee (length operands)
+  (dispatch, formalClasses) <- checkCallee ctx doc callee (length operands)
   banks <- mapM (uncurry (checkOperand ctx doc callerKind)) (zip formalClasses operands)
-  mkRefMethod docHash srcHash owner caller ident (lowerCode owner calleeIndex banks)
+  mkRefMethod docHash srcHash owner caller ident (lowerCode owner dispatch banks)

@@ -919,10 +919,13 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                   -- On a claim the envelope applies
                                   -- first and the EXISTING pruning
                                   -- stages then run on the
-                                  -- native-produced output; on a
-                                  -- decline the legacy full-program
-                                  -- Java-lower-then-prune flow runs
-                                  -- byte-for-byte unchanged. The
+                                  -- native-produced output; legacy
+                                  -- installs without a digest provider
+                                  -- keep the full-program
+                                  -- Java-lower-then-prune flow
+                                  -- byte-for-byte unchanged, while a
+                                  -- declined fresh module refuses
+                                  -- with no Java fallback. The
                                   -- boot-docs-only compile argv is
                                   -- retained as boot evidence alongside
                                   -- the envelope receipts, each with
@@ -950,10 +953,12 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                       envAttempt <- attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv
                                       case envAttempt of
                                         Left failure -> return (Left failure)
-                                        Right maybeEnv -> do
-                                          let cc = case maybeEnv of
-                                                Nothing -> compileCommand java cp programJar (bootPaths resources ++ files)
-                                                Just _ -> compileCommandNoEntry java cp programJar (bootPaths resources)
+                                        Right (NativeDeclined reason) ->
+                                          return (Left (JarCompile ("native envelope declined fresh module; refusing without Java fallback: " ++ reason)))
+                                        Right attempt -> do
+                                          let cc = case attempt of
+                                                NativeClaimed _ -> compileCommandNoEntry java cp programJar (bootPaths resources)
+                                                _ -> compileCommand java cp programJar (bootPaths resources ++ files)
                                           ann ("Linking " ++ takeFileName (jrOutput req))
                                           -- At-use receipt check: the fresh
                                           -- native receipt (when one was
@@ -972,9 +977,12 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                 runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
                                               case compiled of
                                                 Left why -> return (Left (JarCompile why))
-                                                Right compileWrapped -> case maybeEnv of
-                                                  Nothing -> assembleWith cc compileWrapped Nothing Nothing Nothing Nothing
-                                                  Just envPaths -> do
+                                                Right compileWrapped -> case attempt of
+                                                  NativeLegacy -> assembleWith cc compileWrapped Nothing Nothing Nothing Nothing
+                                                  -- Reached only if the decline arm above is
+                                                  -- removed: declines refuse before any compile.
+                                                  NativeDeclined _ -> return (Left (JarCompile "internal: native decline survived refusal"))
+                                                  NativeClaimed envPaths -> do
                                                     let ec = envelopeJavaCommand java cp programJar (envJson envPaths)
                                                     enveloped <- withPhase timing JvmEmission $
                                                       runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
@@ -1336,9 +1344,11 @@ runBoundPipelineIn cwd (Just verifier) timing req =
 -- lowering AND automatic worker selection. Admission is shape-exact,
 -- so no auto worker can apply: a native claim implies
 -- KeepOrdinary+NoFrame, and the record compile plus decision never
--- run for it (worker shapes decline back to the legacy decision). A
--- decline falls back to the legacy record flow byte-for-byte
--- unchanged; a claimed module that later fails is a hard error.
+-- run for it (worker shapes decline back to the legacy decision).
+-- Legacy installs without a digest provider keep the legacy record
+-- flow byte-for-byte unchanged; a declined fresh module is a hard
+-- error with no Java fallback, as is a claimed module that later
+-- fails.
 autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PolicyBind -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> Maybe BootNativeReceipt -> IO (Either JarFailure (JarSuccess, Maybe applied))
 autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBound got files programJar buildingJar recordFile srcPre bootReceipt = do
   let layout = layoutOf resources
@@ -1357,13 +1367,16 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
         Right expected -> do
           -- Native-first: attempt the envelope on the fresh Main
           -- document before any record compile. A claim bypasses
-          -- semantic Java lowering and worker selection below; a
-          -- decline runs the legacy record flow byte-for-byte
-          -- unchanged.
+          -- semantic Java lowering and worker selection below;
+          -- legacy installs without a digest provider run the
+          -- legacy record flow byte-for-byte unchanged, while a
+          -- declined fresh module refuses with no fallback.
           envAttempt <- attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv
           case envAttempt of
             Left failure -> return (Left failure)
-            Right (Just envPaths) -> do
+            Right (NativeDeclined reason) ->
+              return (Left (JarAuto ("native envelope declined fresh module; refusing with no fallback: " ++ reason)))
+            Right (NativeClaimed envPaths) -> do
               -- A claim implies KeepOrdinary+NoFrame (see above), so
               -- the boot documents compile without the entry gate --
               -- the entry lives in the fresh module -- then the
@@ -1396,7 +1409,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                           case assembled of
                             Left why -> return (Left (JarAssemble why))
                             Right assembleWrapped -> finishOrdinaryAuto timing req got ec ac buildingJar srcPre jstgFile docBound envelopeWrapped assembleWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) (Just (scEvidence bootCc)) bootWrapped
-            Right Nothing -> do
+            Right NativeLegacy -> do
               let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
               ann ("Linking " ++ takeFileName (jrOutput req))
               bootSame <- recheckBootReceipt req resources java bootReceipt
@@ -2999,12 +3012,26 @@ data EnvelopePaths = EnvelopePaths
 -- (pre/post equality under existing ownership assumptions): a change
 -- refuses instead of claiming over swapped bytes. This is an observed
 -- snapshot comparison, not an atomic-FS or atomic-exec claim.
+-- | The native-envelope attempt outcome. Legacy installs without a
+-- digest provider keep the legacy flow byte-for-byte ('NativeLegacy',
+-- never a claim and never a refusal); a declined fresh document
+-- refuses ('NativeDeclined' carries the bounded tool diagnostics),
+-- never silently Java-lowers; a claim proceeds natively. Collapsing
+-- the first two into 'Nothing' silently counted declined fresh
+-- modules as legacy successes; the ordinary native milestone refuses
+-- them instead.
+data NativeAttempt
+  = NativeLegacy
+  | NativeDeclined String
+  | NativeClaimed EnvelopePaths
+  deriving (Eq, Show)
+
 attemptNativeEnvelope :: DiscoveredResources -> JarRequest -> FilePath -> FilePath
-  -> Double -> Double -> CaptureCaps -> PolicyBind -> IO (Either JarFailure (Maybe EnvelopePaths))
+  -> Double -> Double -> CaptureCaps -> PolicyBind -> IO (Either JarFailure NativeAttempt)
 attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv = do
   -- Snapshot-before-resolve: a native claim is snapshot-bound, so
   -- without a caller digest provider no claim is available and the
-  -- caller falls back to the legacy Java lowering byte-for-byte
+  -- caller keeps the legacy Java lowering byte-for-byte
   -- (this preserves legacy installs that predate the snapshot
   -- bindings, with no filesystem touched on that path). With a
   -- provider the initial snapshot is taken BEFORE any record
@@ -3016,7 +3043,7 @@ attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv = do
   -- observed snapshot comparison, never an atomic-FS or
   -- atomic-exec claim).
   case jrDigestProvider req of
-    Nothing -> pure (Right Nothing)
+    Nothing -> pure (Right NativeLegacy)
     Just provider -> do
       let snapReqs = envelopeSnapshotRequests resources
       if length snapReqs /= 2
@@ -3129,10 +3156,10 @@ attemptNativeEnvelope resources req stage jstgFile timeout cpu caps penv = do
       ProcOk -> do
         present <- doesFileExist envFile `catch` (\(_ :: IOException) -> pure False)
         case present of
-          True -> pure (Right (Just (EnvelopePaths envFile logicalArgv wrapped)))
+          True -> pure (Right (NativeClaimed (EnvelopePaths envFile logicalArgv wrapped)))
           False -> pure (Left (JarCompile "native envelope tool exited 0 without writing the envelope file"))
       ProcExit 1 ->
-        pure (Right Nothing)
+        pure (Right (NativeDeclined (tailCap 4096 (decodeDisplay errKept))))
       ProcExit n ->
         pure (Left (JarCompile ("native envelope tool failed: ExitFailure " ++ show n
           ++ "\n--- stderr ---\n" ++ tailCap 4096 (decodeDisplay errKept))))

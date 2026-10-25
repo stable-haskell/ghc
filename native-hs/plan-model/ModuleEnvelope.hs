@@ -95,7 +95,7 @@ import Control.Exception (IOException, bracket, catch, evaluate, mask, onExcepti
 import Control.Monad (unless, when)
 import Data.Char (ord)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, nub)
+import Data.List (isInfixOf, nub, partition)
 import qualified LinkMetadata as LM
 import ModuleBody (BodyRole (..))
 import FinishedMethod
@@ -148,7 +148,8 @@ import ModuleCollection
   , relocatePairPlans
   )
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
-import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..))
+import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
+import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
 import ModuleScaffold
   ( CollectionAssembly (..)
   , ModuleAssembly
@@ -385,14 +386,27 @@ collectionEnvelope docHash srcHash raw doc = do
   classified <- unsupported (classifyItems doc)
   let codeBindings = [binding | binding@(DocCode _ _ _ _ _) <- classified]
   placements <- mapM (unsupported . placementFor) codeBindings
-  selections <- mapM (unsupported . uncurry (nativeSelection doc)) [(entryGlobal, binding) | ((_, entryGlobal, _, _), binding) <- zip placements codeBindings]
+  -- Classify closed REF/VOID tail alternatives BEFORE any scalar
+  -- selection query: 'nativeSelection'/'nativeBanks' rejects VOID/REF
+  -- formals first, so a method-local probe inside 'lowerOne' would be
+  -- too late (selection already failed upstream). REF bindings skip
+  -- selection, planning and block plans entirely; the producer emits
+  -- their body alternative from the same probe, so the two agree by
+  -- construction. Nullary CAFs still need the scalar/frame plan
+  -- first: only probe-claimed bodies take this lane.
+  let isRefBinding (_, binding) = case refBodyShape doc (docIdent binding) of
+        Just _ -> True
+        Nothing -> False
+      (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
+      scalarSelections = [(entryGlobal, binding) | ((_, entryGlobal, _, _), binding) <- scalarPlaced]
+  selections <- mapM (unsupported . uncurry (nativeSelection doc)) scalarSelections
   planned <- mapM (attemptOne selections placements) selections
   blockPlans <- unsupported (pairBlockPlans placements planned)
   req <- requestFromProduce docHash srcHash doc blockPlans
   placed <- invalid (collectEntryMethods doc req)
   geo <- unsupported (collectionGeometry req)
   let pairs = [(ident, e, r, entryHalf, resumeHalf) | (ident, e, entryHalf, Just (r, resumeHalf)) <- planned]
-  methods <- concat <$> mapM (lowerOne geo placed pairs) placed
+  methods <- concat <$> mapM (lowerOne geo placed pairs req) placed
   casm <- if null pairs
     then assemblyFromJoin doc geo req methods
     else case assemblePairCollection doc req pairs methods of
@@ -455,9 +469,38 @@ collectionEnvelope docHash srcHash raw doc = do
       let ident = docIdent binding
       (entryGlobal, blockGlobals, roles) <- bindingPlacement doc ident
       Right (ident, entryGlobal, blockGlobals, roles)
-    lowerOne geo placed pairs entry@(ident, _, _, _) = case [b | b@(i, _, _, _, _) <- pairs, i == ident] of
-      [(_, _, r, entryHalf, resumeHalf)] -> pairLower doc geo placed r entryHalf resumeHalf entry
-      _ -> unsupported (lowerPlaced doc geo placed entry)
+    lowerOne geo placed pairs req entry@(ident, _, _, _) = case [b | b@(i, _, _, _, _) <- pairs, i == ident] of
+      -- Pair bindings always carry their twin plans: selection
+      -- admitted them through the scalar bridge, so a plan-less pair
+      -- entry contradicts the selection and refuses here.
+      [(_, _, r, entryHalf, resumeHalf)] -> case entry of
+        (_, _, Nothing, _) -> Left (InvalidDocument ("collection pair binding without an embedded entry plan: " ++ LM.prettyIdentity ident))
+        (ident_, entryLabel_, Just plan_, infos_) -> pairLower doc geo placed r entryHalf resumeHalf (ident_, entryLabel_, plan_, infos_)
+      -- A plan-less placement rides its body alternative: the probe
+      -- must claim it too, or the producer's alternative and the
+      -- envelope's classification disagree about the shape and the
+      -- join refuses instead of lowering either. An engaged scope
+      -- decline stays a scope decline, while a join contradiction
+      -- (derived context or placement the document contradicts)
+      -- refuses as an invalid document.
+      (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
+        (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
+          Just (Right refMethods) -> Right refMethods
+          Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
+          Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
+          Nothing -> Left (InvalidDocument ("collection REF entry does not engage: " ++ LM.prettyIdentity ident))
+        (Nothing, _) -> Left (InvalidDocument ("collection plan-less entry without a body alternative: " ++ LM.prettyIdentity ident))
+        (Just _, Nothing) -> Left (InvalidDocument ("collection REF alternative disagrees with the AST probe: " ++ LM.prettyIdentity ident))
+      (_, _, Just plan, _) -> case lowerPlaced doc geo placed (ident, entryLabel, plan, entryInfos) of
+        Right scalarMethods -> Right scalarMethods
+        Left genericWhy -> Left (UnsupportedShape genericWhy)
+      where
+        (_, entryLabel, _, entryInfos) = entry
+        entryTriple = (ident, entryLabel, entryInfos)
+        placedTriples = [(i, l, infs) | (i, l, _, infs) <- placed]
+        lookupAlt i = case [a | a <- mrBodyAlts req, rbaIdent a == i] of
+          [a] -> Just a
+          _ -> Nothing
 
 -- | Derive one canonical selection from a code binding: the worker
 -- replays the recorded identity; the label is the authoritative
@@ -571,7 +614,7 @@ resolveFrameCallee doc selections callee = do
 -- resume through 'lowerContinue'); every other entry adapts through
 -- the pure adapter (tail transfers refuse there with their own v1.5
 -- seam named).
-lowerPlaced :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
+lowerPlaced :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
 lowerPlaced doc geo placed entry@(ident, label, plan, infos)
   | any isFrameOp (pCode plan) = continueOrRefuse doc geo placed entry
   | otherwise = (: []) <$> adaptPureBody ident label infos plan
@@ -584,7 +627,7 @@ lowerPlaced doc geo placed entry@(ident, label, plan, infos)
 -- emission failures name the v1.11 seam as scope declines, exactly
 -- like the generic lowering. Placed-half forgery is the pair
 -- assembly's contradiction to catch, never lowered here.
-pairLower :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> Integer -> Plan -> Plan -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either EnvelopeRefusal [FinishedMethod]
+pairLower :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> Integer -> Plan -> Plan -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either EnvelopeRefusal [FinishedMethod]
 pairLower doc geo placed resumeGlobal entryHalf resumeHalf entry@(ident, entryLabel, _, infos) =
   case matchPairContinuation doc geo placed (ident, entryLabel, resumeGlobal, entryHalf, resumeHalf) infos of
     Left why -> Left (UnsupportedShape why)
@@ -665,7 +708,7 @@ assemblePairCollection doc req pairs methods = do
     (Left "scaffold method source_sha256 disagrees with the bound source hash")
   placed <- collectEntryMethods doc req
   mapM_ (checkPairPlacedPlan docHash srcHash (binaryOwner (mrUnit req) (mrModule req))) placed
-  adapted <- mapM (adaptPairPlaced doc geo placed pairs) placed
+  adapted <- mapM (adaptPairPlaced doc geo req placed pairs) placed
   let freshMethods = concat adapted
       expectNames = concatMap (pairExpectedMethods pairs) (cgMethods geo)
       expectBindings = concatMap (pairExpectedBindings pairs) (cgMethods geo)
@@ -719,12 +762,17 @@ pairGroupMethods _ _ _ =
 -- | Every bound entry plan agrees with the request it rides: its own
 -- method ref names the collection owner, and its hashes bind the
 -- bound document.
-checkPairPlacedPlan :: String -> String -> String -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String ()
-checkPairPlacedPlan docHash srcHash owner (_, _, plan, _) = do
-  unless (mOwner (pMethod plan) == owner)
-    (Left ("collection entry plan owner disagrees with the module owner: " ++ mOwner (pMethod plan)))
-  unless (pDocHash plan == docHash && pSrcHash plan == srcHash)
-    (Left "collection entry plan hashes differ from the request")
+checkPairPlacedPlan :: String -> String -> String -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String ()
+checkPairPlacedPlan docHash srcHash owner (_, _, mplan, _) = case mplan of
+  -- As on the generic path: the REF alternative's pins live at entry
+  -- collection, validation, lowering and assembly re-derivation, so
+  -- there is no plan owner or hash to check here.
+  Nothing -> pure ()
+  Just plan -> do
+    unless (mOwner (pMethod plan) == owner)
+      (Left ("collection entry plan owner disagrees with the module owner: " ++ mOwner (pMethod plan)))
+    unless (pDocHash plan == docHash && pSrcHash plan == srcHash)
+      (Left "collection entry plan hashes differ from the request")
 
 -- | Every joined method lives under the collection owner.
 checkPairMethodOwner :: String -> FinishedMethod -> Either String ()
@@ -736,14 +784,27 @@ checkPairMethodOwner owner m =
 -- guard and the existing emission, every other entry through the
 -- pure adapter (tail transfers refuse there with their own v1.5 seam
 -- named, exactly like the generic lowering).
-adaptPairPlaced :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> (LM.Identity, Integer, Plan, [MethodInfo]) -> Either String [FinishedMethod]
-adaptPairPlaced doc geo placed pairs entry@(ident, label, plan, infos) =
+adaptPairPlaced :: AstDoc -> CollectionGeometry -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String [FinishedMethod]
+adaptPairPlaced doc geo req placed pairs entry@(ident, label, mplan, infos) =
   case [b | b@(i, _, _, _, _) <- pairs, i == ident] of
-    [(_, _, r, entryHalf, resumeHalf)] -> case matchPairContinuation doc geo placed (ident, label, r, entryHalf, resumeHalf) infos of
-      Left why -> Left why
-      Right spec -> lowerPairContinue geo entry spec
-    _ | any isFrameOp (pCode plan) -> continueOrRefuse doc geo placed entry
-    _ -> (: []) <$> adaptPureBody ident label infos plan
+    -- Pair bindings always carry their twin plans: selection admitted
+    -- them through the scalar bridge, so a plan-less pair entry
+    -- contradicts the selection and refuses here.
+    [(_, _, r, entryHalf, resumeHalf)] -> case entry of
+      (_, _, Nothing, _) -> Left ("collection pair binding without an embedded entry plan: " ++ LM.prettyIdentity ident)
+      (ident_, label_, Just plan_, infos_) -> case matchPairContinuation doc geo placed (ident_, label_, r, entryHalf, resumeHalf) infos_ of
+        Left why -> Left why
+        Right spec -> lowerPairContinue geo (ident_, label_, plan_, infos_) spec
+    _ -> case mplan of
+      Just plan | any isFrameOp (pCode plan) -> continueOrRefuse doc geo placed (ident, label, plan, infos)
+      Just plan -> (: []) <$> adaptPureBody ident label infos plan
+      -- A plan-less non-pair entry re-derives through the REF lane,
+      -- exactly as on the generic path; the pair assembly's final
+      -- equality compares it against the supplied method.
+      Nothing -> case refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) of
+        Left (RefScopeDecline msg) -> Left ("pair assembly REF re-derivation scope-declines: " ++ msg)
+        Left (RefJoinContradiction msg) -> Left ("pair assembly REF re-derivation contradicts: " ++ msg)
+        Right m -> Right [m]
 
 -- | No two joined methods declare the same (owner, index) info.
 pairCheckDuplicateDecls :: [FinishedMethod] -> Either String ()
@@ -798,14 +859,18 @@ pairJoinCollectionCaf geo methods = do
 -- entries carry exactly one info with placement geometry, while pair
 -- bindings carry the entry method plus the DISTINCT resume method
 -- under the authoritative resume label.
-checkPairPlacedMethod :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> (CollectionMethod, [FinishedMethod]) -> Either String ()
+checkPairPlacedMethod :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> (CollectionMethod, [FinishedMethod]) -> Either String ()
 checkPairPlacedMethod doc geo placed pairs (cm, ms) = do
   entry <- case [e | e@(i, _, _, _) <- placed, i == cmBinding cm] of
     [e] -> Right e
     _ -> Left ("collection placement without exactly one placed entry: " ++ LM.prettyIdentity (cmBinding cm))
   case ms of
     [m] -> checkPairSingleMethod cm (cmBinding cm `elem` cgStatics geo) m
-    [entryM, resumeM] -> checkPairAgreement doc geo placed pairs cm (cmBinding cm `elem` cgStatics geo) entry entryM resumeM
+    -- A plan-less REF entry is single-method by construction; a
+    -- continuation pair for it contradicts the lane.
+    [entryM, resumeM] -> case entry of
+      (_, _, Nothing, _) -> Left ("collection pair binding without an embedded entry plan: " ++ LM.prettyIdentity (cmBinding cm))
+      (ident, label, Just plan, infos) -> checkPairAgreement doc geo placed pairs cm (cmBinding cm `elem` cgStatics geo) (ident, label, plan, infos) entryM resumeM
     _ -> Left ("collection placement without one entry method or one entry/resume pair: " ++ LM.prettyIdentity (cmBinding cm))
 
 -- | Per-method pair agreement for a single dispatched entry method:
@@ -857,7 +922,7 @@ checkPairSingleInfo cm isCaf methodGeo ctx info = do
 -- native-resolved pair again at the join, and the placed entry plan
 -- must be the admitted half itself, so a forged request cannot
 -- smuggle a different body into the assembly.
-checkPairAgreement :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Plan, [MethodInfo])] -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> CollectionMethod -> Bool -> (LM.Identity, Integer, Plan, [MethodInfo]) -> FinishedMethod -> FinishedMethod -> Either String ()
+checkPairAgreement :: AstDoc -> CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [(LM.Identity, Integer, Integer, Plan, Plan)] -> CollectionMethod -> Bool -> (LM.Identity, Integer, Plan, [MethodInfo]) -> FinishedMethod -> FinishedMethod -> Either String ()
 checkPairAgreement doc geo placed pairs cm isCaf (ident, _, plan, infos) entryM resumeM = do
   let ctx = "collection." ++ fmName entryM ++ "+" ++ fmName resumeM
       methodGeo = cmGeometry cm
