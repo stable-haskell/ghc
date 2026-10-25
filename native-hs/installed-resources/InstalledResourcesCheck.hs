@@ -9,18 +9,19 @@
 -- owned and removed with bracket even on check failure. No subprocesses.
 module Main (main) where
 
-import Control.Exception (bracket, throwIO)
+import Control.Exception (bracket, finally, throwIO)
 import Control.Monad (forM_, unless)
-import Data.List (isSuffixOf, nub, sort)
+import Data.List (isInfixOf, isSuffixOf, nub, sort)
 import InstalledResources
 import System.Directory
   ( canonicalizePath, createDirectory, createDirectoryIfMissing, createDirectoryLink, createFileLink
   , findExecutable, getCurrentDirectory, getPermissions, getTemporaryDirectory
-  , executable, removeDirectoryRecursive, removeFile, setPermissions, withCurrentDirectory )
+  , executable, removeDirectory, removeDirectoryRecursive, removeFile, setPermissions, withCurrentDirectory )
 import System.Environment (getArgs)
 import System.FilePath ((</>), isAbsolute, makeRelative, takeDirectory)
 import System.IO (hClose, openTempFile)
 import System.Posix.Files (setFileMode)
+import System.Posix.User (getEffectiveUserID)
 
 check :: String -> Bool -> IO ()
 check label ok = if ok then putStrLn ("PASS " ++ label)
@@ -253,6 +254,30 @@ main = do
     writeFile receiptRecord (goodRecord hashB)
     bound <- need "boot archive triple binds" =<< discoverBootArchiveConfig noDigests bootResources
     check "boot archive triple binds shas" (bound == Just (BootArchiveConfig manifest archive hashA hashB))
+    removeFile manifest
+    createDirectory manifest
+    dirRefusal <- discoverBootArchiveConfig noDigests bootResources
+    check "boot archive manifest directory refuses with exact detail" (dirRefusal == Left
+      (ResourceRefusal MalformedResource manifest "boot archive manifest path is a directory; refusing reuse"))
+    removeDirectory manifest
+    createFileLink (bootRoot </> "no-such-target") manifest
+    dangling <- discoverBootArchiveConfig noDigests bootResources
+    check "boot archive dangling manifest symlink refuses naming it" (case dangling of
+      Left refusal -> refusalCode refusal == UnreadableResource && refusalExitCode refusal == 2
+        && refusalPath refusal == manifest && "dangling symlink" `isInfixOf` refusalDetail refusal
+        && manifest `isInfixOf` refusalDetail refusal
+      Right _ -> False)
+    removeFile manifest
+    writeFile manifest "{}"
+    euid <- getEffectiveUserID
+    if euid == 0
+      then putStrLn "SKIP boot archive EACCES vector (root ignores file modes)"
+      else do
+        setFileMode (takeDirectory manifest) 0o000
+        finally
+          (expectCode "boot archive EACCES manifest probe refuses" UnreadableResource
+            =<< discoverBootArchiveConfig noDigests bootResources)
+          (setFileMode (takeDirectory manifest) 0o755)
     removeFile shaRecord
     expectCode "boot archive missing sha record refuses" MissingResource =<< discoverBootArchiveConfig noDigests bootResources
     writeFile shaRecord (goodRecord (take 63 hashA))

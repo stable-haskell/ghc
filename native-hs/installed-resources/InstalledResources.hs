@@ -47,8 +47,10 @@ import System.FilePath
   ( (</>), isAbsolute, normalise, searchPathSeparator, takeDirectory, takeFileName )
 import System.IO
   ( IOMode (ReadMode), hFileSize, hGetContents, hSetEncoding, utf8, withFile )
+import System.IO.Error (isDoesNotExistError)
 import System.Posix.Files
-  ( fileMode, getFileStatus, groupExecuteMode, isRegularFile
+  ( FileStatus, fileMode, getFileStatus, getSymbolicLinkStatus
+  , groupExecuteMode, isDirectory, isRegularFile
   , otherExecuteMode, ownerExecuteMode )
 
 data RefusalCode = MissingResource | UnreadableResource | MalformedResource
@@ -321,7 +323,7 @@ data BootArchiveConfig = BootArchiveConfig
 discoverBootArchiveConfig :: DigestProvider -> DiscoveredResources
   -> IO (Either ResourceRefusal (Maybe BootArchiveConfig))
 discoverBootArchiveConfig _provider resources = protect manifest $ do
-  present <- doesFileExist manifest
+  present <- probeManifest manifest
   if not present
     then pure Nothing
     else do
@@ -341,6 +343,31 @@ discoverBootArchiveConfig _provider resources = protect manifest $ do
     archive = bootArchiveFilePath layout
     shaRecord = bootArchiveShaRecordPath layout
     receiptRecord = bootArchiveReceiptRecordPath layout
+    -- | Present-but-invalid manifest must refuse: only genuine ENOENT
+    -- is the legacy ordinary-compile leg. A directory, a dangling
+    -- symlink, or any other stat failure refuses fail-closed; the
+    -- later 'requireFile' calls re-prove each binding, so a manifest
+    -- swapped in after this probe still fails closed at reuse.
+    probeManifest :: FilePath -> IO Bool
+    probeManifest path = do
+      lstatted <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
+      case lstatted of
+        Left err
+          | isDoesNotExistError err -> pure False
+          | otherwise -> refuse UnreadableResource path
+              ("boot archive manifest is unreadable: " ++ show err ++ "; refusing reuse")
+        Right lst
+          | isDirectory lst -> refuse MalformedResource path
+              "boot archive manifest path is a directory; refusing reuse"
+          | otherwise -> do
+              stated <- try (getFileStatus path) :: IO (Either IOException FileStatus)
+              case stated of
+                Left err
+                  | isDoesNotExistError err -> refuse UnreadableResource path
+                      ("boot archive manifest is a dangling symlink: " ++ path ++ "; refusing reuse")
+                  | otherwise -> refuse UnreadableResource path
+                      ("boot archive manifest is unreadable: " ++ show err ++ "; refusing reuse")
+                Right _ -> pure True
 
 -- | Pure parser of the existing schema-1 index. Relative docs are relative
 -- to the index directory; absolute docs and symlinks remain accepted, as
