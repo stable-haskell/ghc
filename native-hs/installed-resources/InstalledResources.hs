@@ -19,6 +19,10 @@ module InstalledResources
   , JavaBinding (..), ResourceRefusal (..), RefusalCode (..)
   , BootDoc (..), DigestRequest (..), DigestSnapshot (..), DigestProvider
   , PlannerResource (..), parsePlannerSha256, discoverPlannerResource
+  , BootArchiveConfig (..), discoverBootArchiveConfig
+  , bootArchiveWriterVersion, parseBootArchiveShaRecord
+  , bootArchiveManifestPath, bootArchiveFilePath
+  , bootArchiveShaRecordPath, bootArchiveReceiptRecordPath
   , nativeEnvelopePath, envelopeSnapshotRequests
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
   , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
@@ -250,6 +254,93 @@ readPlannerRecord path = withFile path ReadMode $ \handle -> do
   let bounded = take 66 text
   _ <- evaluate (length bounded)
   pure bounded
+
+-- | Installed boot-library archive writer identity. The installer stamps
+-- this version into @boot-archive-manifest.json@; reuse refuses a
+-- manifest stamped otherwise. Single source so the driver's bound
+-- expectation cannot drift from the retained reuse fixtures.
+bootArchiveWriterVersion :: String
+bootArchiveWriterVersion = "boot-archiver-1"
+
+-- | Fixed boot-archive locations derived from the discovered layout,
+-- beside the bootlib index. The manifest spelling matches
+-- @BootArchiveReuse.manifestPathOf@ exactly (same directory, same
+-- file name); this module keeps the one-way dependency and does not
+-- import that module.
+bootArchiveManifestPath :: InstalledLayout -> FilePath
+bootArchiveManifestPath layout =
+  takeDirectory (bootlibIndex layout) </> "boot-archive-manifest.json"
+
+-- | Stored boot-library archive file named by the installer manifest.
+bootArchiveFilePath :: InstalledLayout -> FilePath
+bootArchiveFilePath layout =
+  takeDirectory (bootlibIndex layout) </> "boot-archive.jar"
+
+-- | Installer-owned record binding the stored archive bytes (SHA-256).
+bootArchiveShaRecordPath :: InstalledLayout -> FilePath
+bootArchiveShaRecordPath layout =
+  takeDirectory (bootlibIndex layout) </> "boot-archive.jar.sha256"
+
+-- | Installer-owned record binding the source-to-class producer
+-- receipt (SHA-256) the manifest carries for the stored archive.
+bootArchiveReceiptRecordPath :: InstalledLayout -> FilePath
+bootArchiveReceiptRecordPath layout =
+  takeDirectory (bootlibIndex layout) </> "boot-archive-producer-receipt.sha256"
+
+-- | Exact installed boot-archive SHA record: 64 lowercase hexadecimal
+-- digits and one LF. Mirrors 'parsePlannerSha256'. The label names
+-- the record under test (archive SHA vs producer receipt), so each
+-- refusal identifies which record malformed.
+parseBootArchiveShaRecord :: String -> FilePath -> String -> Either ResourceRefusal String
+parseBootArchiveShaRecord label record raw = do
+  unlessE (length raw == 65 && last raw == '\n' && isSha (take 64 raw))
+    MalformedResource record (label ++ " must be exactly 64 lowercase hex digits followed by LF")
+  pure (take 64 raw)
+
+-- | Installer-owned boot-library archive binding: the manifest beside
+-- the index, the archive file, and the two bound SHA-256 hex digests
+-- (archive bytes, source-to-class producer receipt). These are
+-- snapshots only: byte verification happens at use inside reuse,
+-- never in this discovery step.
+data BootArchiveConfig = BootArchiveConfig
+  { bootArchiveManifest :: !FilePath
+  , bootArchiveFile :: !FilePath
+  , bootArchiveExpectedSha256 :: !String
+  , bootArchiveReceiptSha256 :: !String }
+  deriving (Eq, Show)
+
+-- | Opt-in discovery of the installer-owned boot-archive binding.
+-- Ordinary discovery deliberately neither reads nor requires any of
+-- these files, so older installs keep their resource contract (cf.
+-- the planner precedent: 'discoverPlannerResource' stays opt-in). A
+-- missing manifest is the legacy ordinary-compile leg: 'Nothing',
+-- with nothing else read and no digests consulted. A present manifest
+-- requires the archive SHA record, the producer receipt record (both
+-- bounded 1 MiB reads parsed exactly) and the archive file itself.
+-- The records are snapshotted, never authenticated here.
+discoverBootArchiveConfig :: DigestProvider -> DiscoveredResources
+  -> IO (Either ResourceRefusal (Maybe BootArchiveConfig))
+discoverBootArchiveConfig _provider resources = protect manifest $ do
+  present <- doesFileExist manifest
+  if not present
+    then pure Nothing
+    else do
+      requireFile shaRecord
+      shaRaw <- readRecord shaRecord
+      shaHex <- either throwIO pure
+        (parseBootArchiveShaRecord "boot archive SHA record" shaRecord shaRaw)
+      requireFile receiptRecord
+      receiptRaw <- readRecord receiptRecord
+      receiptHex <- either throwIO pure
+        (parseBootArchiveShaRecord "boot archive producer receipt record" receiptRecord receiptRaw)
+      requireFile archive
+      pure (Just (BootArchiveConfig manifest archive shaHex receiptHex))
+  where
+    layout = discoveredLayout resources
+    manifest = bootArchiveManifestPath layout
+    archive = bootArchiveFilePath layout
+    shaRecord = bootArchiveShaRecordPath layout
+    receiptRecord = bootArchiveReceiptRecordPath layout
 
 -- | Pure parser of the existing schema-1 index. Relative docs are relative
 -- to the index directory; absolute docs and symlinks remain accepted, as
