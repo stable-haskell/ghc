@@ -836,6 +836,24 @@ checkManifestBindings expect boundIndex boundDocs manifest = do
     then staleManifest path "profile tuple"
     else Right ()
 
+-- | Producer-artifact byte bindings from the CALLER-derived layout and
+-- the expected digests: never manifest-controlled paths. The schema-2
+-- vocabulary is fixed; anything else refuses (the manifest parser
+-- enforces the same vocabulary on its side, and the driver constructs
+-- the expectation with exactly it, so this fires only on direct
+-- misuse). The entry hashes these bytes at establish and re-hashes
+-- them at use; a post-establish mutation refuses before publication.
+producerInputBindings :: FilePath -> InstalledLayout -> [(String, String)]
+  -> Either BootArchiveRefusal [(FilePath, String)]
+producerInputBindings manifestPath layout inputs = mapM bind inputs
+  where
+    bind ("compiler.jar", sha) = Right (compilerJar layout, sha)
+    bind ("rts.jar", sha) = Right (rtsJar layout, sha)
+    bind ("bcprov.jar", sha) = Right (bcprovJar layout, sha)
+    bind (name, _) = Left (BootArchiveRefusal ArchiveMalformed manifestPath
+      ("boot archive producer inputs name an unbound compiler artifact: "
+        ++ name ++ "; refusing reuse"))
+
 -- | Fresh-module collision rule, enforced before any IO: fresh user or
 -- local modules are NORMAL alongside boot reuse (adopted R940) and
 -- never route to semantic Java on this path, so a non-empty
@@ -1421,13 +1439,16 @@ checkInventory archive classes links actual =
 -- must equal the established value, so a swapped manifest refuses
 -- as stale); the live manifest is then re-bound against the current
 -- driver expectation and the current bound documents (index, docs,
--- tools, profile, provenance, feature manifest and licenses: any
--- tool-context drift refuses as stale); the license inventory is
--- re-listed (installer state added or removed since establish
--- refuses); every trusted input is ownership re-proved; and every
+-- tools, profile, provenance, feature manifest, licenses and the
+-- caller-derived producer-artifact paths: any tool-context drift
+-- refuses as stale); the license inventory is re-listed (installer
+-- state added or removed since establish refuses); every trusted
+-- input, including the producer artifacts re-derived from the caller
+-- layout (never manifest paths), is ownership re-proved; and every
 -- establish-time byte binding plus the owned copy is re-hashed
 -- through the caller provider in the same order (the copy digest
--- binds the copied bytes).
+-- binds the copied bytes). A producer artifact mutated after
+-- establish therefore refuses here, before the publication seam.
 recheckAtUse
   :: BootArchiveExpectation
   -> DiscoveredResources
@@ -1453,16 +1474,20 @@ recheckAtUse expect resources manifest provider bindings copy = do
           | otherwise -> case checkManifestBindings expect (bootlibIndex layout) boundDocs fresh of
               Left refusal -> pure (Left refusal)
               Right () ->
-                requireOwnedInput archive "archive file" `andThen` \_ ->
-                requireOwnedInput index "index file" `andThen` \_ ->
-                requireOwnedInputs boundDocs "document" `andThen` \_ ->
-                requireOwnedInput feature "feature manifest" `andThen` \_ ->
-                requireLicenses (licensesDir layout) (manifestLicenses fresh)
-                  `andThen` \licPairs ->
-                requireOwnedInputs licPairs "license entry" `andThen` \_ ->
-                verifyOrderedBytes provider
-                  (bindings ++ [(copy, manifestArchiveSha256 manifest)])
-                `andThen` \_ -> pure (Right ())
+                case producerInputBindings manifestPath layout (manifestProducerInputs fresh) of
+                  Left refusal -> pure (Left refusal)
+                  Right prodPairs ->
+                    requireOwnedInput archive "archive file" `andThen` \_ ->
+                    requireOwnedInput index "index file" `andThen` \_ ->
+                    requireOwnedInputs boundDocs "document" `andThen` \_ ->
+                    requireOwnedInput feature "feature manifest" `andThen` \_ ->
+                    requireLicenses (licensesDir layout) (manifestLicenses fresh)
+                      `andThen` \licPairs ->
+                    requireOwnedInputs licPairs "license entry" `andThen` \_ ->
+                    requireOwnedInputs prodPairs "producer artifact" `andThen` \_ ->
+                    verifyOrderedBytes provider
+                      (bindings ++ [(copy, manifestArchiveSha256 manifest)])
+                    `andThen` \_ -> pure (Right ())
 
 -- | Installed boot-library archive reuse. The decline gate runs
 -- first (pure, before any IO). Every later stage follows the
@@ -1500,27 +1525,32 @@ reuseBootArchive provider expect resources stageParent seam fresh =
           index = manifestIndexPath manifest
           feature = featureManifestPathOf layout
           licPairs = [(licensesDir layout </> name, sha) | (name, sha) <- manifestLicenses manifest]
-          bindings =
-            [(archive, manifestArchiveSha256 manifest), (index, manifestIndexSha256 manifest)]
-              ++ manifestDocs manifest
-              ++ [(feature, manifestFeatureSha256 manifest)]
-              ++ licPairs
-      in requireOwnedInput archive "archive file" `andThen` \_ ->
-         requireOwnedInput index "index file" `andThen` \_ ->
-         requireOwnedInputs (manifestDocs manifest) "document" `andThen` \_ ->
-         requireOwnedInput feature "feature manifest" `andThen` \_ ->
-         requireLicenses (licensesDir layout) (manifestLicenses manifest) `andThen` \_ ->
-         requireOwnedInputs licPairs "license entry" `andThen` \_ ->
-         verifyOrderedBytes provider bindings `andThen` \_ -> do
-           inventory <- readZipEntries archive
-           case inventory of
-             Left why -> pure (Left (BootArchiveRefusal ArchiveMalformed archive why))
-             Right entries ->
-               case checkInventory archive
-                 (manifestClasses manifest) (manifestLinkMetadata manifest) (map fst entries) of
-                 Left refusal -> pure (Left refusal)
-                 Right () -> inspectStoredManifest archive entries `andThen` \_ ->
-                   withOwnedStaging stageParent (publishCopy manifest archive bindings)
+      in case producerInputBindings (manifestPathOf layout) layout (manifestProducerInputs manifest) of
+        Left refusal -> pure (Left refusal)
+        Right prodPairs ->
+          let bindings =
+                [(archive, manifestArchiveSha256 manifest), (index, manifestIndexSha256 manifest)]
+                  ++ manifestDocs manifest
+                  ++ [(feature, manifestFeatureSha256 manifest)]
+                  ++ licPairs
+                  ++ prodPairs
+          in requireOwnedInput archive "archive file" `andThen` \_ ->
+             requireOwnedInput index "index file" `andThen` \_ ->
+             requireOwnedInputs (manifestDocs manifest) "document" `andThen` \_ ->
+             requireOwnedInput feature "feature manifest" `andThen` \_ ->
+             requireLicenses (licensesDir layout) (manifestLicenses manifest) `andThen` \_ ->
+             requireOwnedInputs licPairs "license entry" `andThen` \_ ->
+             requireOwnedInputs prodPairs "producer artifact" `andThen` \_ ->
+             verifyOrderedBytes provider bindings `andThen` \_ -> do
+               inventory <- readZipEntries archive
+               case inventory of
+                 Left why -> pure (Left (BootArchiveRefusal ArchiveMalformed archive why))
+                 Right entries ->
+                   case checkInventory archive
+                     (manifestClasses manifest) (manifestLinkMetadata manifest) (map fst entries) of
+                     Left refusal -> pure (Left refusal)
+                     Right () -> inspectStoredManifest archive entries `andThen` \_ ->
+                       withOwnedStaging stageParent (publishCopy manifest archive bindings)
     publishCopy manifest archive bindings staging = do
       let copy = staging </> "boot-archive.jar"
       copied <- copyBytesExclusive archive copy

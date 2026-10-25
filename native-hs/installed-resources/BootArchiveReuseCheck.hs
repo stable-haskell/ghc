@@ -356,10 +356,18 @@ prepare dir docs licenses classes withManifest = do
   writeZip archive ([(name, content) | (name, content) <- classes]
     ++ [(linkOf name, "link:" ++ name) | (name, _) <- classes]
     ++ [(manifestEntryName, "Manifest-Version: 1.0\n") | withManifest])
+  mapM_ (\(path, content) -> do
+    createDirectoryIfMissing True (takeDirectory path)
+    writeFile path content)
+    [ (compilerJar layout, "compiler-bytes")
+    , (rtsJar layout, "rts-bytes")
+    , (bcprovJar layout, "bcprov-bytes")
+    ]
   let boundDocs = [(manifestDir </> rel, sha) | (rel, _, sha) <- docs]
       table = [(archive, shaD), (index, shaB), (feature, shaE)]
         ++ [(manifestDir </> rel, sha) | (rel, _, sha) <- docs]
         ++ [(licDir </> name, sha) | (name, _, sha) <- licenses]
+        ++ [(compilerJar layout, shaB), (rtsJar layout, shaC), (bcprovJar layout, shaA)]
       fm = FixtureManifest
         { fmSchema = manifestSchemaVersion
         , fmArchivePath = "boot-library.jar"
@@ -1181,13 +1189,13 @@ symlinkLeg dir = do
   check "symlink-doc-no-staging" (null contents)
 
 -- | Caller digest provider that flips the archive digest to a drifted
--- value once the establish-time calls (six ordered bindings plus the
+-- value once the establish-time calls (nine ordered bindings plus the
 -- copy check) are done, so the at-use recheck observes the mutation.
 driftProvider :: [(FilePath, String)] -> FilePath -> IORef Int -> DigestProvider
 driftProvider table archivePath ref path = do
   n <- readIORef ref
   modifyIORef' ref (+ 1)
-  if n >= 7 && path == archivePath
+  if n >= 10 && path == archivePath
     then pure (Right shaC)
     else providerWithCopy table path
 
@@ -1212,6 +1220,53 @@ atUseDriftLeg dir = do
   check "atuse-drift-no-seam" (null calls)
   contents <- listDirectory (sliceStaging slice)
   check "atuse-drift-no-staging" (null contents)
+
+-- | Caller digest provider that models a post-establish mutation of a
+-- producer artifact: once the recheck phase begins (nine ordered
+-- bindings plus the copy check), the RTS file is rewritten on disk
+-- and its digest flips. The ownership re-proof still passes (a
+-- regular owned file), so only the byte re-verification can refuse.
+-- The stub provider is the check's stand-in for bytes (it returns
+-- canned digests regardless of file content), exactly like
+-- 'driftProvider' for the archive; the on-disk rewrite keeps the
+-- modeled window honest if the provider ever becomes content-aware.
+mutateProducerProvider :: Slice -> [(FilePath, String)] -> IORef Int -> DigestProvider
+mutateProducerProvider slice table ref path = do
+  n <- readIORef ref
+  modifyIORef' ref (+ 1)
+  if n >= 10
+    then do
+      writeFile (rtsJar (sliceLayout slice)) "mutated-rts-bytes"
+      if path == rtsJar (sliceLayout slice)
+        then pure (Right shaA)
+        else providerWithCopy table path
+    else providerWithCopy table path
+
+-- | Producer artifact mutated between establish and use refuses at the
+-- at-use byte re-verification: no seam call, and owned staging is
+-- still cleaned up. The existing drift leg flips only the archive
+-- digest; this leg proves the newly bound producer inputs are
+-- re-hashed from the caller-derived layout paths before publication.
+producerMutateLeg :: FilePath -> IO ()
+producerMutateLeg dir = do
+  slice <- prepareStd dir
+  writeSliceManifest slice (sliceManifest slice)
+  log <- newIORef []
+  counter <- newIORef 0
+  let provider = mutateProducerProvider slice (sliceTable slice) counter
+      rts = rtsJar (sliceLayout slice)
+  outcome <- reuseBootArchive provider
+    (expectFor (sliceArchive slice) (sliceIndex slice))
+    (resourcesFor (sliceLayout slice) (sliceDocs slice))
+    (sliceStaging slice) (stubSeam log) []
+  expectRefusal "producer-mutated" ArchiveDigestMismatch
+    ("boot archive byte mismatch for " ++ rts
+      ++ ": expected " ++ shaC ++ ", observed " ++ shaA ++ "; refusing reuse")
+    outcome
+  calls <- readIORef log
+  check "producer-mutated-no-seam" (null calls)
+  contents <- listDirectory (sliceStaging slice)
+  check "producer-mutated-no-staging" (null contents)
 
 -- | Caller digest provider that swaps the manifest file (writer
 -- drift) once the owned copy is hashed: the establish leg passes
@@ -1377,6 +1432,7 @@ ioLegs root = do
   cachedUserLeg (root </> "cached-user")
   symlinkLeg (root </> "symlink")
   atUseDriftLeg (root </> "atuse-drift")
+  producerMutateLeg (root </> "producer-mutated")
   atUseManifestSwapLeg (root </> "atuse-manifest-swap")
   atUseLicenseAddLeg (root </> "atuse-license-add")
   copyDigestMismatchLeg (root </> "copy-digest-mismatch")
