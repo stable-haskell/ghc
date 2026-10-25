@@ -7,13 +7,14 @@ and scripts/demo_bootlib_index.py): it runs at installer setup time to describe
 a prebuilt boot-library archive. It is NEVER used by the production compiler
 path and never reimplements assembly or semantic validation.
 
-The emitted document mirrors the ``boot-archive-manifest/1`` schema parsed by
+The emitted document mirrors the ``boot-archive-manifest/2`` schema parsed by
 ``parseBootArchiveManifest`` in native-hs/installed-resources/BootArchiveReuse.hs:
-exact tag ``boot-archive-manifest/1`` in the ``manifest`` field and exactly the
+exact tag ``boot-archive-manifest/2`` in the ``manifest`` field and exactly the
 ``manifestKeys`` key set (``archive, classes, docs, feature_manifest_sha256,
-frontend_sha256, index, licenses, manifest, producer, producer_receipt_sha256,
-profile, toolchain, writer_version``). The ``executable_entry`` / ``main_class``
-spellings are never emitted (there are no CLI flags for them).
+frontend_sha256, index, licenses, manifest, producer, link_metadata,
+producer_inputs, producer_receipt_sha256, profile, toolchain, writer_version``).
+The ``executable_entry`` / ``main_class`` spellings are never emitted (there
+are no CLI flags for them).
 
 Usage::
 
@@ -23,15 +24,22 @@ Usage::
         --frontend-sha256 64HEX --ghc-version VER --jdk-profile PROF \\
         --writer-version VER --producer reference-java-bootstrap|native \\
         --producer-receipt-sha256 64HEX --feature-sha256 64HEX \\
+        --producer-input name=sha [--producer-input name=sha ...] \\
         [--license name=sha ...] --profile-key key=value [...] --out manifest.json
 
 Behavior: docs rows (``path`` + ``sha256``, index order preserved) are read from
-the bootlib index JSON; archive classes are listed with ``zipfile`` (sorted
-unique); exactly one non-class entry ``META-INF/MANIFEST.MF`` is tolerated;
-licenses are sorted by name with unique names; profile is a string-pair object;
-toolchain is ``{ghc_version, jdk_profile}``. Any malformed input, empty docs, or
-inventory violation refuses loudly (exit 2, stderr) and writes nothing. Output
-is deterministic (fixed key order, LF endings, atomic write).
+the bootlib index JSON; archive classes (``*.class``) and Linker metadata
+names (``*.link.json``, names only like the class inventory: the archive
+digest already binds the stored bytes) are listed with ``zipfile`` (sorted
+unique, exact both-directions stem pairing); exactly one non-class entry
+``META-INF/MANIFEST.MF`` is tolerated and every other non-class/non-link entry
+(including ``META-INF/ghcjvm/`` receipts, duplicates, directory entries)
+refuses; licenses are sorted by name with unique names; producer inputs must be
+exactly ``{compiler.jar, rts.jar, bcprov.jar}`` (sorted by name, unique);
+profile is a string-pair object; toolchain is ``{ghc_version, jdk_profile}``.
+Any malformed input, empty docs, or inventory violation refuses loudly
+(exit 2, stderr) and writes nothing. Output is deterministic (fixed key order,
+LF endings, atomic write).
 """
 
 from __future__ import annotations
@@ -43,10 +51,11 @@ import sys
 import tempfile
 import zipfile
 
-SCHEMA_TAG = "boot-archive-manifest/1"
+SCHEMA_TAG = "boot-archive-manifest/2"
 
-#: Exact key set from BootArchiveReuse.manifestKeys (alphabetical); the emit
-#: order below follows this list so output bytes are deterministic.
+#: Exact key set from BootArchiveReuse.manifestKeys; the emit order below
+#: follows this list so output bytes are deterministic. Schema-2 appends
+#: link_metadata and producer_inputs after producer (not alphabetical).
 MANIFEST_KEYS = [
     "archive",
     "classes",
@@ -57,6 +66,8 @@ MANIFEST_KEYS = [
     "licenses",
     "manifest",
     "producer",
+    "link_metadata",
+    "producer_inputs",
     "producer_receipt_sha256",
     "profile",
     "toolchain",
@@ -64,7 +75,11 @@ MANIFEST_KEYS = [
 ]
 
 MANIFEST_ENTRY = "META-INF/MANIFEST.MF"
+LINK_SUFFIX = ".link.json"
+CLASS_SUFFIX = ".class"
 PRODUCER_KINDS = ("reference-java-bootstrap", "native")
+#: Exact producer-input set: unknown names refuse, missing names refuse.
+REQUIRED_PRODUCER_INPUTS = ("bcprov.jar", "compiler.jar", "rts.jar")
 HEX_CHARS = frozenset("0123456789abcdef")
 
 
@@ -99,7 +114,26 @@ def valid_class_name(name: str) -> bool:
         return False
     if any(ord(c) > 127 for c in name):
         return False
-    if not name.endswith(".class"):
+    if not name.endswith(CLASS_SUFFIX):
+        return False
+    if "\\" in name:
+        return False
+    if name.startswith("/"):
+        return False
+    for segment in name.split("/"):
+        if segment in ("", ".", ".."):
+            return False
+    return True
+
+
+def valid_link_name(name: str) -> bool:
+    """Mirror the Linker metadata entry shape: ASCII, slash-separated, no
+    empty/dot/dotdot segments, no backslashes, and a ``.link.json`` suffix."""
+    if not name:
+        return False
+    if any(ord(c) > 127 for c in name):
+        return False
+    if not name.endswith(LINK_SUFFIX):
         return False
     if "\\" in name:
         return False
@@ -149,33 +183,91 @@ def read_doc_rows(index_json_path: str) -> list[tuple[str, str]]:
     return rows
 
 
-def list_archive_classes(archive_path: str) -> list[str]:
+def list_archive_inventory(archive_path: str) -> tuple[list[str], list[str]]:
+    """Inventory classes plus Linker metadata names with exact stem pairing.
+
+    Returns ``(classes, links)`` where both are sorted name lists. Every
+    ``*.link.json`` stem must have a same-stem ``.class`` entry and vice
+    versa; any other non-class, non-link entry except exactly
+    ``META-INF/MANIFEST.MF`` refuses (receipts are never silently admitted
+    or stripped). Names only: the whole-archive digest already binds the
+    stored entry bytes, exactly like the class inventory.
+    """
     try:
         handle = zipfile.ZipFile(archive_path, "r")
     except (OSError, zipfile.BadZipFile) as exc:
         refuse(f"cannot read archive {archive_path!r}: {exc}")
     with handle:
         names = handle.namelist()
-    if len(set(names)) != len(names):
-        refuse(f"archive {archive_path!r} holds duplicate entry names")
-    classes: list[str] = []
-    seen_manifest = False
-    for name in names:
-        if name.endswith("/"):
-            refuse(f"archive {archive_path!r} holds a directory entry {name!r}")
-        if name == MANIFEST_ENTRY:
-            if seen_manifest:
-                refuse(f"archive {archive_path!r} holds a duplicate {MANIFEST_ENTRY!r}")
-            seen_manifest = True
-            continue
-        if not valid_class_name(name):
+        if len(set(names)) != len(names):
+            refuse(f"archive {archive_path!r} holds duplicate entry names")
+        classes: list[str] = []
+        links: list[str] = []
+        seen_manifest = False
+        for name in names:
+            if name.endswith("/"):
+                refuse(f"archive {archive_path!r} holds a directory entry {name!r}")
+            if name == MANIFEST_ENTRY:
+                if seen_manifest:
+                    refuse(f"archive {archive_path!r} holds a duplicate {MANIFEST_ENTRY!r}")
+                seen_manifest = True
+                continue
+            if valid_class_name(name):
+                classes.append(name)
+                continue
+            if name.endswith(LINK_SUFFIX):
+                if not valid_link_name(name):
+                    refuse(f"archive {archive_path!r} holds a malformed link entry {name!r}")
+                links.append(name)
+                continue
             refuse(f"archive {archive_path!r} holds an unexpected entry {name!r}")
-        classes.append(name)
     if not classes:
         refuse(f"archive {archive_path!r} class inventory is empty")
     if len(set(classes)) != len(classes):
         refuse(f"archive {archive_path!r} holds duplicate class names")
-    return sorted(classes)
+    if len(set(links)) != len(links):
+        refuse(f"archive {archive_path!r} holds duplicate link names")
+    classes_sorted = sorted(classes)
+    links_sorted = sorted(links)
+    class_stems = {name[: -len(CLASS_SUFFIX)] for name in classes_sorted}
+    link_stems = {name[: -len(LINK_SUFFIX)] for name in links_sorted}
+    for name in links_sorted:
+        stem = name[: -len(LINK_SUFFIX)]
+        if stem not in class_stems:
+            refuse(
+                f"archive {archive_path!r} holds an unpaired link entry {name!r} "
+                f"(no same-stem {CLASS_SUFFIX} entry)"
+            )
+    for name in classes_sorted:
+        stem = name[: -len(CLASS_SUFFIX)]
+        if stem not in link_stems:
+            refuse(
+                f"archive {archive_path!r} holds an unpaired class entry {name!r} "
+                f"(no same-stem {LINK_SUFFIX} entry)"
+            )
+    return classes_sorted, links_sorted
+
+
+def parse_producer_inputs(raw_items: list[str]) -> list[tuple[str, str]]:
+    """Parse ``--producer-input name=sha256`` rows: exactly the required set,
+    sorted by name, unique names, unknown or missing names refuse."""
+    rows: list[tuple[str, str]] = []
+    for raw in raw_items:
+        name, sha = parse_name_sha(raw, "--producer-input", "name=sha256")
+        if name not in REQUIRED_PRODUCER_INPUTS:
+            refuse(f"--producer-input holds an unknown name (got {raw!r})")
+        rows.append((name, sha))
+    names = [name for name, _ in rows]
+    if len(set(names)) != len(names):
+        refuse("producer input inventory holds duplicate names")
+    missing = [want for want in REQUIRED_PRODUCER_INPUTS if want not in names]
+    if missing:
+        refuse(f"producer input inventory is missing {missing[0]!r}")
+    extra = [name for name in names if name not in REQUIRED_PRODUCER_INPUTS]
+    if extra:
+        refuse(f"--producer-input holds an unknown name (got {extra[0]!r})")
+    rows.sort(key=lambda row: row[0])
+    return rows
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -192,6 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--producer-receipt-sha256", required=True)
     parser.add_argument("--feature-sha256", required=True)
     parser.add_argument("--license", dest="licenses", action="append", default=[])
+    parser.add_argument("--producer-input", dest="producer_inputs", action="append", default=[])
     parser.add_argument("--profile-key", dest="profile_keys", action="append", default=[])
     parser.add_argument("--out", required=True)
     return parser
@@ -214,7 +307,8 @@ def main(argv: list[str] | None = None) -> int:
         refuse(f"--out must name an output file (got {args.out!r})")
 
     docs = read_doc_rows(index_json)
-    classes = list_archive_classes(archive)
+    classes, links = list_archive_inventory(archive)
+    producer_inputs = parse_producer_inputs(args.producer_inputs)
 
     licenses: list[tuple[str, str]] = []
     for raw in args.licenses:
@@ -250,8 +344,10 @@ def main(argv: list[str] | None = None) -> int:
     profile.sort(key=lambda row: row[0])
 
     # Fixed key order (MANIFEST_KEYS); nested orders mirror renderFixture:
-    # rows as {"path","sha256"} / {"name","sha256"}, producer as
-    # {"kind","bootstrap_only"}, toolchain as {"ghc_version","jdk_profile"}.
+    # docs rows as {"path","sha256"}, licenses and producer_inputs rows as
+    # {"name","sha256"}, classes and link_metadata as plain name strings,
+    # producer as {"kind","bootstrap_only"}, toolchain as
+    # {"ghc_version","jdk_profile"}.
     manifest = {
         "archive": {"path": archive, "sha256": archive_sha},
         "classes": classes,
@@ -262,6 +358,8 @@ def main(argv: list[str] | None = None) -> int:
         "licenses": [{"name": name, "sha256": sha} for name, sha in licenses],
         "manifest": SCHEMA_TAG,
         "producer": {"kind": args.producer, "bootstrap_only": True},
+        "link_metadata": links,
+        "producer_inputs": [{"name": name, "sha256": sha} for name, sha in producer_inputs],
         "producer_receipt_sha256": receipt_sha,
         "profile": {key: value for key, value in profile},
         "toolchain": {"ghc_version": ghc_version, "jdk_profile": jdk_profile},

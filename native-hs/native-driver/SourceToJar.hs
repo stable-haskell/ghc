@@ -606,7 +606,7 @@ envelopeToolPath resources = nativeEnvelopePath (discoveredLayout resources)
 -- boot-archive reuse (with its typed 'ArchiveReused' receipt; no
 -- compile ran, so no compile argv exists for this leg).
 data BootLibraryLeg
-  = BootLibraryCompiled StageCommand String BootArchiveReuse
+  = BootLibraryCompiled StageCommand (Maybe [String]) BootArchiveReuse
   | BootLibraryReused BootArchiveReuse
   deriving (Eq, Show)
 
@@ -626,7 +626,7 @@ data BootLibraryLeg
 -- before this leg and covers the boot documents the compile reads.
 establishBootLibrary :: Timing -> Announcer -> JarRequest -> DiscoveredResources
   -> FilePath -> FilePath -> FilePath -> FilePath -> FilePath
-  -> Double -> Double -> CaptureCaps -> PolicyBind -> [FilePath]
+  -> Double -> Double -> CaptureCaps -> FilePath -> PolicyBind -> [FilePath]
   -> IO (Either JarFailure BootLibraryLeg)
 establishBootLibrary timing ann req resources java cp programJar jstgDir sup
   timeout cpu caps stage penv fresh =
@@ -640,12 +640,12 @@ establishBootLibrary timing ann req resources java cp programJar jstgDir sup
           return (Left (JarDiscovery ("bound boot archive unusable: " ++ show refusal)))
         Right Nothing -> compileLeg
         Right (Just cfg) -> do
-          expected <- buildBootArchiveExpectation provider req resources cfg
+          expected <- buildBootArchiveExpectation provider resources cfg
           case expected of
             Left failure -> return (Left failure)
             Right expect -> do
               outcome <- reuseBootArchive provider expect resources
-                (stage </> "boot-reuse")
+                stage
                 (publishBootCopy provider programJar (bootArchiveExpectedSha256 cfg))
                 fresh
               case outcome of
@@ -688,9 +688,9 @@ establishBootLibrary timing ann req resources java cp programJar jstgDir sup
 -- live license inventory (sorted names hashed through the caller
 -- provider). Any missing binding refuses; nothing is inferred from
 -- the stored archive itself.
-buildBootArchiveExpectation :: DigestProvider -> JarRequest -> DiscoveredResources
+buildBootArchiveExpectation :: DigestProvider -> DiscoveredResources
   -> BootArchiveConfig -> IO (Either JarFailure BootArchiveExpectation)
-buildBootArchiveExpectation provider req resources cfg = do
+buildBootArchiveExpectation provider resources cfg = do
   let layout = layoutOf resources
       docPaths = [bootPath doc | doc <- bootDocs resources]
       nonDocRequests =
@@ -715,10 +715,14 @@ buildBootArchiveExpectation provider req resources cfg = do
           case ( wantPath "bootlib index snapshot" (bootlibIndex layout)
                , wantPath "frontend" (frontendExe layout)
                , wantPath "metadata snapshot" (nativeDir layout </> "native.json")
+               , wantPath "compiler.jar snapshot" (compilerJar layout)
+               , wantPath "rts.jar snapshot" (rtsJar layout)
+               , wantPath "bcprov.jar snapshot" (bcprovJar layout)
                , lookup "ghc_version" expectedProfile
                , lookup "jdk_profile" expectedProfile
                ) of
             (Right indexSha, Right frontSha, Right featureSha,
+             Right compilerSha, Right rtsSha, Right bcprovSha,
              Just ghcVer, Just jdkProf) ->
               return (Right (BootArchiveExpectation
                 { expectArchiveFile = bootArchiveFilePath layout
@@ -734,10 +738,18 @@ buildBootArchiveExpectation provider req resources cfg = do
                 , expectProfile = expectedProfile
                 , expectFeatureSha256 = featureSha
                 , expectLicenses = licPairs
+                , expectProducerInputs =
+                    sort [ ("bcprov.jar", bcprovSha)
+                         , ("compiler.jar", compilerSha)
+                         , ("rts.jar", rtsSha)
+                         ]
                 }))
-            (Left why, _, _, _, _) -> return (Left (JarBootJava why))
-            (_, Left why, _, _, _) -> return (Left (JarBootJava why))
-            (_, _, Left why, _, _) -> return (Left (JarBootJava why))
+            (Left why, _, _, _, _, _, _, _) -> return (Left (JarBootJava why))
+            (_, Left why, _, _, _, _, _, _) -> return (Left (JarBootJava why))
+            (_, _, Left why, _, _, _, _, _) -> return (Left (JarBootJava why))
+            (_, _, _, Left why, _, _, _, _) -> return (Left (JarBootJava why))
+            (_, _, _, _, Left why, _, _, _) -> return (Left (JarBootJava why))
+            (_, _, _, _, _, Left why, _, _) -> return (Left (JarBootJava why))
             _ -> return (Left (JarBootJava
               "pinned profile tuple is missing ghc_version or jdk_profile; refusing"))
   where
@@ -1205,9 +1217,6 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                 Left why -> return (Left (JarCompile why))
                                                 Right compileWrapped ->
                                                   assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing
-                                        -- Reached only if the decline arm above is
-                                        -- removed: declines refuse before any compile.
-                                        Right (NativeDeclined _) -> return (Left (JarCompile "internal: native decline survived refusal"))
                                         Right (NativeClaimed envPaths) -> do
                                           ann ("Linking " ++ takeFileName (jrOutput req))
                                           -- At-use receipt check: the fresh
@@ -1228,7 +1237,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                 Right decided -> do
                                                   let (bootEv, bootStageEv, bootReuse) = case decided of
                                                         BootLibraryCompiled bootCc bootWrapped bootReceipt' ->
-                                                          (Just (scEvidence bootCc), Just bootWrapped, Just bootReceipt')
+                                                          (Just (scEvidence bootCc), bootWrapped, Just bootReceipt')
                                                         BootLibraryReused reuseReceipt ->
                                                           (Nothing, Nothing, Just reuseReceipt)
                                                       ec = envelopeJavaCommand java cp programJar (envJson envPaths)
@@ -1650,7 +1659,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                     Right decided -> do
                       let (bootEv, bootStageEv, bootReuse) = case decided of
                             BootLibraryCompiled bootCc bootWrapped bootReceipt' ->
-                              (Just (scEvidence bootCc), Just bootWrapped, Just bootReceipt')
+                              (Just (scEvidence bootCc), bootWrapped, Just bootReceipt')
                             BootLibraryReused reuseReceipt ->
                               (Nothing, Nothing, Just reuseReceipt)
                           ec = envelopeJavaCommand java cp programJar (envJson envPaths)

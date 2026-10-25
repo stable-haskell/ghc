@@ -511,7 +511,13 @@ boot documents once with the reference Java compiler into
 `boot-archive-manifest.json` plus the `boot-archive.jar.sha256` and
 `boot-archive-producer-receipt.sha256` records. `install-demo-resources`
 copies all four into `share/ghc-jvm/` when the setup ran, and notes
-their absence otherwise. A native claim then reuses the bound archive
+their absence otherwise. The manifest uses schema `boot-archive-manifest/2`:
+besides the class inventory it carries the exact-paired per-class Linker
+metadata (`link_metadata`, one `.link.json` per class, refused when
+unpaired or uninventoried) and the bound compiler-artifact inputs
+(`producer_inputs`: exactly `compiler.jar`, `rts.jar`, `bcprov.jar` with
+digests, cross-checked against the driver's verified snapshots).
+A native claim then reuses the bound archive
 instead of recompiling boot documents: the driver binds the expectation
 from the installer records plus freshly verified snapshots, verifies
 every stored byte at use, publishes the owned copy into the program JAR,

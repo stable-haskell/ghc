@@ -712,10 +712,18 @@ prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-l
 	FRONT_SHA=$$("$(PYTHON)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["profile"]["frontend_sha256"])' "$$OUT/bootlib.index.json"); \
 	FEATURE_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/demo-stage/nativedir/native.json" | cut -d' ' -f1); \
 	GHC_VER=$$("$(PINNED_GHC)" --numeric-version); \
+	COMPILER_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" | cut -d' ' -f1); \
+	RTS_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" | cut -d' ' -f1); \
+	BCPROV_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" | cut -d' ' -f1); \
+	JAVA_VERSION=$$("$$JAVA_HOME/bin/java" -version 2>&1 | head -3 | tr '\n' ';'); \
 	{ echo "producer reference-java-bootstrap"; \
 	  echo "argv: $$JAVA_HOME/bin/java -Xmx1g -cp $$CP ghcjvm.compiler.Main --jar $$OUT/boot-archive.jar $$DOCS"; \
 	  echo "archive_sha256: $$ARCH_SHA"; \
-	  echo "output_bytes: $$(wc -c < "$$OUT/boot-archive.jar" | tr -d ' ')"; } > "$$OUT/producer-evidence.txt"; \
+	  echo "output_bytes: $$(wc -c < "$$OUT/boot-archive.jar" | tr -d ' ')"; \
+	  echo "compiler_jar_sha256: $$COMPILER_SHA"; \
+	  echo "rts_jar_sha256: $$RTS_SHA"; \
+	  echo "bcprov_jar_sha256: $$BCPROV_SHA"; \
+	  echo "java_version: $$JAVA_VERSION"; } > "$$OUT/producer-evidence.txt"; \
 	RECEIPT_SHA=$$(shasum -a 256 "$$OUT/producer-evidence.txt" | cut -d' ' -f1); \
 	LIC_ARGS=""; for f in $$(cd "$(BUILD_ROOT)/demo-stage/licenses" && find . -type f | sort); do \
 	  rel=$${f#./}; sha=$$(shasum -a 256 "$(BUILD_ROOT)/demo-stage/licenses/$$rel" | cut -d' ' -f1); \
@@ -727,6 +735,8 @@ prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-l
 	  --archive-sha256 "$$ARCH_SHA" --index-sha256 "$$INDEX_SHA" --frontend-sha256 "$$FRONT_SHA" \
 	  --ghc-version "$$GHC_VER" --jdk-profile "jdk-25" --writer-version "boot-archiver-1" \
 	  --producer "reference-java-bootstrap" --producer-receipt-sha256 "$$RECEIPT_SHA" \
+	  --producer-input "compiler.jar=$$COMPILER_SHA" --producer-input "rts.jar=$$RTS_SHA" \
+	  --producer-input "bcprov.jar=$$BCPROV_SHA" \
 	  --feature-sha256 "$$FEATURE_SHA" $$LIC_ARGS \
 	  --profile-key "source_profile=stable-ghc-9.14" --profile-key "ghc_version=9.14" \
 	  --profile-key "base=4.22.0.0" --profile-key "jstg_abi=jstg-2.2-draft" \

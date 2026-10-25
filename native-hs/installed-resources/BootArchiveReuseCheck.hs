@@ -137,6 +137,8 @@ data FixtureManifest = FixtureManifest
   , fmFeature :: String
   , fmLicenses :: [(String, String)]
   , fmClasses :: [String]
+  , fmLinks :: [String]
+  , fmProducerInputs :: [(String, String)]
   , fmOmit :: [String]
   , fmExtra :: String
   }
@@ -175,6 +177,8 @@ renderFixture fm =
       , keep "feature_manifest_sha256" (str (fmFeature fm))
       , keep "licenses" ("[" ++ intercalate "," (map lic (fmLicenses fm)) ++ "]")
       , keep "classes" ("[" ++ intercalate "," (map str (fmClasses fm)) ++ "]")
+      , keep "link_metadata" ("[" ++ intercalate "," (map str (fmLinks fm)) ++ "]")
+      , keep "producer_inputs" ("[" ++ intercalate "," (map lic (fmProducerInputs fm)) ++ "]")
       ]
     extras = if null (fmExtra fm) then [] else [fmExtra fm]
 
@@ -296,7 +300,7 @@ resourcesFor layout docs = DiscoveredResources
 expectFor :: FilePath -> FilePath -> BootArchiveExpectation
 expectFor archive index =
   BootArchiveExpectation archive shaD index shaB shaA "9.14" "jdk-25" "boot-archiver-1"
-    ReferenceJavaBootstrap shaR cannedProfile shaE [("LICENSE", shaF)]
+    ReferenceJavaBootstrap shaR cannedProfile shaE [("LICENSE", shaF)] stdInputs
 
 -- | Synthesized install slice: layout paths, bound documents, the
 -- caller provider table, the staging parent and base manifest
@@ -350,6 +354,7 @@ prepare dir docs licenses classes withManifest = do
     writeFile (licDir </> name) content) licenses
   writeFile feature "feature-content"
   writeZip archive ([(name, content) | (name, content) <- classes]
+    ++ [(linkOf name, "link:" ++ name) | (name, _) <- classes]
     ++ [(manifestEntryName, "Manifest-Version: 1.0\n") | withManifest])
   let boundDocs = [(manifestDir </> rel, sha) | (rel, _, sha) <- docs]
       table = [(archive, shaD), (index, shaB), (feature, shaE)]
@@ -373,6 +378,8 @@ prepare dir docs licenses classes withManifest = do
         , fmFeature = shaE
         , fmLicenses = [(name, sha) | (name, _, sha) <- licenses]
         , fmClasses = sort [name | (name, _) <- classes]
+        , fmLinks = sort [linkOf name | (name, _) <- classes]
+        , fmProducerInputs = stdInputs
         , fmOmit = []
         , fmExtra = ""
         }
@@ -386,7 +393,7 @@ pureManifestPath = "/fixture/boot-archive-manifest.json"
 -- | Base fixture manifest parameters shared by the pure legs.
 baseFm :: FixtureManifest
 baseFm = FixtureManifest
-  { fmSchema = "boot-archive-manifest/1"
+  { fmSchema = "boot-archive-manifest/2"
   , fmArchivePath = "boot-library.jar"
   , fmArchiveSha = shaD
   , fmIndexPath = "bootlib.index.json"
@@ -403,6 +410,8 @@ baseFm = FixtureManifest
   , fmFeature = shaE
   , fmLicenses = [("LICENSE", shaF)]
   , fmClasses = ["a/B.class", "a/C.class"]
+  , fmLinks = ["a/B.link.json", "a/C.link.json"]
+  , fmProducerInputs = stdInputs
   , fmOmit = []
   , fmExtra = ""
   }
@@ -415,13 +424,14 @@ baseManifest = BootArchiveManifest
   [("/fixture/doc0.json", shaB), ("/fixture/lib doc1.json", shaC)]
   shaA "9.14" "jdk-25" "boot-archiver-1" ReferenceJavaBootstrap shaR cannedProfile
   shaE [("LICENSE", shaF)] ["a/B.class", "a/C.class"]
+  ["a/B.link.json", "a/C.link.json"] stdInputs
 
 -- | Bound expectation matching the good manifest.
 baseExpect :: BootArchiveExpectation
 baseExpect = BootArchiveExpectation
   "/fixture/boot-library.jar" shaD "/fixture/bootlib.index.json" shaB
   shaA "9.14" "jdk-25" "boot-archiver-1" ReferenceJavaBootstrap shaR cannedProfile
-  shaE [("LICENSE", shaF)]
+  shaE [("LICENSE", shaF)] stdInputs
 
 -- | Bound documents matching the good manifest.
 baseDocs :: [(FilePath, String)]
@@ -434,9 +444,9 @@ pureLegs = do
   check "parse-good"
     (parseBootArchiveManifest pureManifestPath (renderFixture baseFm) == Right baseManifest)
   expectRefusal "parse-schema-drift" ArchiveMalformed
-    "boot archive manifest is malformed: unknown boot archive manifest schema: boot-archive-manifest/2; refusing reuse"
+    "boot archive manifest is malformed: unknown boot archive manifest schema: boot-archive-manifest/1; refusing reuse"
     (parseBootArchiveManifest pureManifestPath
-      (renderFixture baseFm { fmSchema = "boot-archive-manifest/2" }))
+      (renderFixture baseFm { fmSchema = "boot-archive-manifest/1" }))
   expectRefusal "parse-executable-entry" ArchiveExecutableEntry
     "boot archive manifest declares executable-entry metadata (executable_entry); refusing reuse"
     (parseBootArchiveManifest pureManifestPath
@@ -456,7 +466,7 @@ pureLegs = do
   expectRefusal "parse-duplicate-key" ArchiveMalformed
     "boot archive manifest is malformed: duplicate key in manifest; refusing reuse"
     (parseBootArchiveManifest pureManifestPath
-      "{\"manifest\":\"boot-archive-manifest/1\",\"manifest\":\"boot-archive-manifest/1\"}")
+      "{\"manifest\":\"boot-archive-manifest/2\",\"manifest\":\"boot-archive-manifest/2\"}")
   check "bindings-good"
     (checkManifestBindings baseExpect "/fixture/bootlib.index.json" baseDocs baseManifest
       == Right ())
@@ -531,6 +541,11 @@ pureLegs = do
     "boot archive manifest is stale: license inventory changed since the archive was built; refusing reuse"
     (checkManifestBindings baseExpect "/fixture/bootlib.index.json" baseDocs
       baseManifest { manifestLicenses = [("LICENSE", shaA)] })
+  expectRefusal "bindings-producer-inputs" ArchiveStale
+    "boot archive manifest is stale: producer inputs changed since the archive was built; refusing reuse"
+    (checkManifestBindings baseExpect "/fixture/bootlib.index.json" baseDocs
+      baseManifest { manifestProducerInputs = [("bcprov.jar", shaA)
+        , ("compiler.jar", shaB), ("rts.jar", shaB)] })
   expectRefusal "parse-classes-unsorted" ArchiveMalformed
     "boot archive manifest is malformed: class inventory must be strictly sorted unique; refusing reuse"
     (parseBootArchiveManifest pureManifestPath
@@ -551,6 +566,65 @@ pureLegs = do
     "boot archive manifest is malformed: class inventory is empty; refusing reuse"
     (parseBootArchiveManifest pureManifestPath
       (renderFixture baseFm { fmClasses = [] }))
+  expectRefusal "parse-links-unsorted" ArchiveMalformed
+    "boot archive manifest is malformed: link metadata inventory must be strictly sorted unique; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLinks = ["a/C.link.json", "a/B.link.json"] }))
+  expectRefusal "parse-links-duplicate" ArchiveMalformed
+    "boot archive manifest is malformed: link metadata inventory must be strictly sorted unique; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLinks = ["a/B.link.json", "a/B.link.json"] }))
+  expectRefusal "parse-links-shape" ArchiveMalformed
+    "boot archive manifest is malformed: link metadata inventory holds a malformed link entry; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLinks = ["a/B.link.json", "a/B.txt"] }))
+  expectRefusal "parse-links-traversal" ArchiveMalformed
+    "boot archive manifest is malformed: link metadata inventory holds a malformed link entry; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLinks = ["../evil.link.json", "a/B.link.json"] }))
+  expectRefusal "parse-links-empty" ArchiveMalformed
+    "boot archive manifest is malformed: link metadata inventory is empty; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLinks = [] }))
+  expectRefusal "parse-links-missing-key" ArchiveMalformed
+    "boot archive manifest is malformed: missing field: link_metadata; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmOmit = ["link_metadata"] }))
+  expectRefusal "parse-links-unpaired-class" ArchiveMalformed
+    "boot archive manifest is malformed: link metadata does not pair with the class inventory; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmClasses = ["a/B.class", "a/C.class", "zzz/Extra.class"] }))
+  expectRefusal "parse-links-unpaired-link" ArchiveMalformed
+    "boot archive manifest is malformed: link metadata does not pair with the class inventory; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmLinks = ["a/B.link.json"] }))
+  expectRefusal "parse-inputs-unknown" ArchiveMalformed
+    "boot archive manifest is malformed: producer inputs must name exactly the bound compiler artifacts; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm
+        { fmProducerInputs = [("bcprov.jar", shaA), ("compiler.jar", shaB)
+          , ("evil.jar", shaC), ("rts.jar", shaC)] }))
+  expectRefusal "parse-inputs-missing" ArchiveMalformed
+    "boot archive manifest is malformed: producer inputs must name exactly the bound compiler artifacts; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm
+        { fmProducerInputs = [("bcprov.jar", shaA), ("rts.jar", shaC)] }))
+  expectRefusal "parse-inputs-duplicate" ArchiveMalformed
+    "boot archive manifest is malformed: producer inputs must be strictly sorted unique; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm
+        { fmProducerInputs = [("bcprov.jar", shaA), ("bcprov.jar", shaA)
+          , ("compiler.jar", shaB), ("rts.jar", shaC)] }))
+  expectRefusal "parse-inputs-unsorted" ArchiveMalformed
+    "boot archive manifest is malformed: producer inputs must be strictly sorted unique; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm
+        { fmProducerInputs = [("rts.jar", shaC), ("bcprov.jar", shaA)
+          , ("compiler.jar", shaB)] }))
+  expectRefusal "parse-inputs-missing-key" ArchiveMalformed
+    "boot archive manifest is malformed: missing field: producer_inputs; refusing reuse"
+    (parseBootArchiveManifest pureManifestPath
+      (renderFixture baseFm { fmOmit = ["producer_inputs"] }))
   expectRefusal "parse-bootstrap-label" ArchiveMalformed
     "boot archive manifest is malformed: producer must carry the explicit bootstrap-only label; refusing reuse"
     (parseBootArchiveManifest pureManifestPath
@@ -637,6 +711,16 @@ stdLicenses = [("LICENSE", "license-text", shaF)]
 -- | Standard fixture contents shared by the entry legs.
 stdClasses :: [(String, String)]
 stdClasses = [("a/B.class", "class-b"), ("a/C.class", "class-c")]
+
+-- | Link entry paired with a class entry: same stem, @.link.json@
+-- suffix. Fixture classes always end in @.class@.
+linkOf :: String -> String
+linkOf name = take (length name - length ".class") name ++ ".link.json"
+
+-- | Bound compiler-artifact producer inputs shared by every fixture
+-- manifest and expectation: exactly the schema-2 vocabulary, sorted.
+stdInputs :: [(String, String)]
+stdInputs = [("bcprov.jar", shaA), ("compiler.jar", shaB), ("rts.jar", shaC)]
 
 -- | Standard slice: sorted classes plus the manifest entry.
 prepareStd :: FilePath -> IO Slice
@@ -822,13 +906,15 @@ extraClassLeg dir = do
   slice <- prepare dir stdDocs stdLicenses
     (stdClasses ++ [("zzz/Extra.class", "extra")]) True
   writeSliceManifest slice
-    ((sliceManifest slice) { fmClasses = sort [name | (name, _) <- stdClasses] })
+    ((sliceManifest slice)
+      { fmClasses = sort [name | (name, _) <- stdClasses]
+      , fmLinks = sort [linkOf name | (name, _) <- stdClasses] })
   log <- newIORef []
   outcome <- runStd slice (sliceTable slice)
     (expectFor (sliceArchive slice) (sliceIndex slice))
     (stubSeam log) (sliceStaging slice) []
   expectRefusal "unexpected-class" ArchiveUnexpectedClass
-    "boot archive holds entry outside the manifest class inventory: zzz/Extra.class; refusing reuse"
+    "boot archive holds entry outside the manifest class and link inventory: zzz/Extra.class; refusing reuse"
     outcome
   calls <- readIORef log
   check "unexpected-class-no-seam" (null calls)
@@ -839,7 +925,8 @@ missingClassLeg :: FilePath -> IO ()
 missingClassLeg dir = do
   slice <- prepareStd dir
   let fm = (sliceManifest slice)
-        { fmClasses = ["a/B.class", "a/C.class", "gone/Gone.class"] }
+        { fmClasses = ["a/B.class", "a/C.class", "gone/Gone.class"]
+        , fmLinks = ["a/B.link.json", "a/C.link.json", "gone/Gone.link.json"] }
   writeSliceManifest slice fm
   log <- newIORef []
   outcome <- runStd slice (sliceTable slice)
@@ -990,7 +1077,8 @@ executableManifestLeg dir = do
   slice <- prepareStd dir
   writeSliceManifest slice (sliceManifest slice)
   writeZip (sliceArchive slice)
-    (stdClasses ++ [(manifestEntryName, "Manifest-Version: 1.0\nMain-Class: Main\n")])
+    (stdClasses ++ [(linkOf name, "link:" ++ name) | (name, _) <- stdClasses]
+      ++ [(manifestEntryName, "Manifest-Version: 1.0\nMain-Class: Main\n")])
   log <- newIORef []
   outcome <- runStd slice (sliceTable slice)
     (expectFor (sliceArchive slice) (sliceIndex slice))
@@ -1003,31 +1091,50 @@ executableManifestLeg dir = do
   contents <- listDirectory (sliceStaging slice)
   check "executable-manifest-no-staging" (null contents)
 
--- | Installer-required link\/full-export metadata (@*.link.json@) rides
--- alongside the class inventory: it is accepted, published and owned
--- staging is still cleaned up.
-linkMetadataLeg :: FilePath -> IO ()
-linkMetadataLeg dir = do
+-- | The paired per-class Linker documents ride the standard slice
+-- archive (written by 'prepare') and the positive leg above reuses
+-- them. An uninventoried @.link.json@ entry is not an allowed extra:
+-- it refuses as an unexpected entry, naming the document.
+extraLinkLeg :: FilePath -> IO ()
+extraLinkLeg dir = do
   slice <- prepareStd dir
   writeSliceManifest slice (sliceManifest slice)
   writeZip (sliceArchive slice)
     (stdClasses
+      ++ [(linkOf name, "link:" ++ name) | (name, _) <- stdClasses]
       ++ [(manifestEntryName, "Manifest-Version: 1.0\n")
         , ("META-INF/boot.link.json", "{}")])
   log <- newIORef []
   outcome <- runStd slice (sliceTable slice)
     (expectFor (sliceArchive slice) (sliceIndex slice))
     (stubSeam log) (sliceStaging slice) []
-  case outcome of
-    Right (ReuseAccepted (ArchiveReused arch _ _ _ copy _)) -> do
-      check "linkmeta-arch" (arch == shaD)
-      calls <- readIORef log
-      check "linkmeta-seam" (calls == [copy])
-      gone <- doesFileExist copy
-      check "linkmeta-copy-cleaned" (not gone)
-      contents <- listDirectory (sliceStaging slice)
-      check "linkmeta-staging-cleaned" (null contents)
-    _ -> throwIO (userError "FAIL linkmeta: expected ReuseAccepted")
+  expectRefusal "unexpected-link" ArchiveUnexpectedClass
+    "boot archive holds entry outside the manifest class and link inventory: META-INF/boot.link.json; refusing reuse"
+    outcome
+  calls <- readIORef log
+  check "unexpected-link-no-seam" (null calls)
+  contents <- listDirectory (sliceStaging slice)
+  check "unexpected-link-no-staging" (null contents)
+
+-- | An inventoried Linker document absent from the stored bytes
+-- refuses as missing, naming the document.
+missingLinkLeg :: FilePath -> IO ()
+missingLinkLeg dir = do
+  slice <- prepareStd dir
+  writeSliceManifest slice (sliceManifest slice)
+  writeZip (sliceArchive slice)
+    (stdClasses
+      ++ [(linkOf name, "link:" ++ name) | (name, _) <- take 1 stdClasses]
+      ++ [(manifestEntryName, "Manifest-Version: 1.0\n")])
+  log <- newIORef []
+  outcome <- runStd slice (sliceTable slice)
+    (expectFor (sliceArchive slice) (sliceIndex slice))
+    (stubSeam log) (sliceStaging slice) []
+  expectRefusal "missing-link" ArchiveMissing
+    "boot archive entry is missing from the stored bytes: a/C.link.json; refusing reuse"
+    outcome
+  calls <- readIORef log
+  check "missing-link-no-seam" (null calls)
 
 -- | A duplicate stored entry name refuses, naming the entry.
 duplicateLeg :: FilePath -> IO ()
@@ -1036,6 +1143,7 @@ duplicateLeg dir = do
   writeSliceManifest slice (sliceManifest slice)
   writeZip (sliceArchive slice)
     (stdClasses
+      ++ [(linkOf name, "link:" ++ name) | (name, _) <- stdClasses]
       ++ [("a/B.class", "duplicate-bytes")
         , (manifestEntryName, "Manifest-Version: 1.0\n")])
   log <- newIORef []
@@ -1262,7 +1370,8 @@ ioLegs root = do
   missingManifestLeg (root </> "missing-manifest")
   extraClassLeg (root </> "extra-class")
   executableManifestLeg (root </> "executable-manifest")
-  linkMetadataLeg (root </> "link-metadata")
+  extraLinkLeg (root </> "extra-link")
+  missingLinkLeg (root </> "missing-link")
   duplicateLeg (root </> "duplicate")
   missingClassLeg (root </> "missing-class")
   cachedUserLeg (root </> "cached-user")

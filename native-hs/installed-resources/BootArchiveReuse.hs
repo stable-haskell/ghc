@@ -170,8 +170,16 @@ import System.Posix.User (getEffectiveUserID)
 
 -- | Versioned manifest document tag. The tag is compared exactly; any
 -- other schema refuses before any byte is trusted.
+-- | Accepted manifest schema. Schema 2 adds the installer-required
+-- Linker metadata inventory (@link_metadata@, exact-paired with the
+-- class inventory) and the bound compiler-artifact inputs
+-- (@producer_inputs@, cross-checked against the driver's verified
+-- snapshots). Schema 1 manifests no longer parse: the old tag meant
+-- "link metadata merely allowed", which misdescribed the required
+-- Linker contract, so the revision is explicit rather than a silent
+-- same-tag meaning change.
 manifestSchemaVersion :: String
-manifestSchemaVersion = "boot-archive-manifest/1"
+manifestSchemaVersion = "boot-archive-manifest/2"
 
 -- | Manifest file name inside the bootlib index directory.
 manifestFileName :: String
@@ -269,6 +277,7 @@ data BootArchiveExpectation = BootArchiveExpectation
   , expectProfile :: ![(String, String)]
   , expectFeatureSha256 :: !String
   , expectLicenses :: ![(String, String)]
+  , expectProducerInputs :: ![(String, String)]
   } deriving (Eq, Show)
 
 -- | Parsed manifest value. Document paths are resolved against the
@@ -291,6 +300,8 @@ data BootArchiveManifest = BootArchiveManifest
   , manifestFeatureSha256 :: !String
   , manifestLicenses :: ![(String, String)]
   , manifestClasses :: ![String]
+  , manifestLinkMetadata :: ![String]
+  , manifestProducerInputs :: ![(String, String)]
   } deriving (Eq, Show)
 
 -- | Reuse-vs-compile discriminator returned to the driver.
@@ -390,8 +401,9 @@ manifestPathOf layout = takeDirectory (bootlibIndex layout) </> manifestFileName
 manifestKeys :: [String]
 manifestKeys =
   [ "archive", "classes", "docs", "feature_manifest_sha256"
-  , "frontend_sha256", "index", "licenses", "manifest", "producer"
-  , "producer_receipt_sha256", "profile", "toolchain", "writer_version"
+  , "frontend_sha256", "index", "licenses", "link_metadata", "manifest"
+  , "producer", "producer_inputs", "producer_receipt_sha256", "profile"
+  , "toolchain", "writer_version"
   ]
 
 -- | Lowercase SHA-256 hex shape shared with the installed-resource
@@ -580,6 +592,88 @@ parseClassRows manifestPath value = do
         then badManifest manifestPath "class inventory must be strictly sorted unique"
         else Right names
 
+-- | Linker metadata names are '/'-separated paths relative to the
+-- archive root: ASCII, exactly one trailing ".link.json", no
+-- backslashes, no leading slash, and no empty, dot or dot-dot
+-- segments, with a non-empty class stem. Every stored per-class
+-- Linker document is inventoried; anything else is refused at the
+-- inventory gate, never merely allowed.
+validLinkName :: String -> Bool
+validLinkName name =
+  length name > length linkSuffix
+  && all (< '\128') name
+  && linkSuffix `isSuffixOf` name
+  && '\\' `notElem` name
+  && not ("/" `isPrefixOf` name)
+  && all segmentOk (splitOn '/' name)
+  where
+    segmentOk segment = not (null segment) && segment /= "." && segment /= ".."
+
+linkSuffix :: String
+linkSuffix = ".link.json"
+
+classSuffix :: String
+classSuffix = ".class"
+
+-- | Class stem shared by a class entry and its Linker metadata
+-- document: both suffixes are guaranteed present by the validators
+-- above, so stripping is total on validated names.
+linkStem :: String -> String
+linkStem name = take (length name - length linkSuffix) name
+
+classStem :: String -> String
+classStem name = take (length name - length classSuffix) name
+
+-- | Parse the Linker metadata inventory: non-empty, strictly sorted
+-- unique, well-formed per-class link names, exactly paired with the
+-- class inventory (same stems both directions). The reference Java
+-- producer always writes one @.link.json@ per class; a missing or
+-- extra link document is a malformed inventory, never an allowed
+-- extra.
+parseLinkMetadataRows :: FilePath -> [String] -> JVal -> Either BootArchiveRefusal [String]
+parseLinkMetadataRows manifestPath classes value = do
+  rows <- asArray manifestPath "link_metadata" value
+  names <- mapM (asString manifestPath "link_metadata[]") rows
+  if null names
+    then badManifest manifestPath "link metadata inventory is empty"
+    else if any (not . validLinkName) names
+      then badManifest manifestPath "link metadata inventory holds a malformed link entry"
+      else if names /= sort names || length (nub names) /= length names
+        then badManifest manifestPath "link metadata inventory must be strictly sorted unique"
+        else if map linkStem names /= map classStem classes
+          then badManifest manifestPath "link metadata does not pair with the class inventory"
+          else Right names
+
+-- | Bound compiler-artifact input names: the exact producer
+-- dependencies the driver cross-checks against its verified
+-- snapshots. A new input needs a schema revision, not a silent
+-- extension.
+producerInputNames :: [String]
+producerInputNames = ["bcprov.jar", "compiler.jar", "rts.jar"]
+
+-- | Parse the bound producer inputs: exactly the compiler-artifact
+-- vocabulary above, each with a digest, sorted unique. Anything else
+-- is malformed provenance, never a silent default.
+parseProducerInputs :: FilePath -> JVal -> Either BootArchiveRefusal [(String, String)]
+parseProducerInputs manifestPath value = do
+  rows <- asArray manifestPath "producer_inputs" value
+  bound <- mapM row rows
+  let names = map fst bound
+  if names /= sort names || length (nub names) /= length names
+    then badManifest manifestPath "producer inputs must be strictly sorted unique"
+    else if names /= producerInputNames
+      then badManifest manifestPath "producer inputs must name exactly the bound compiler artifacts"
+      else Right bound
+  where
+    row entry = do
+      pairs <- asObject manifestPath "producer_inputs[]" entry
+      case [key | (key, _) <- pairs, key `notElem` ["name", "sha256"]] of
+        (bad : _) -> badManifest manifestPath ("unexpected field in producer_inputs[]: " ++ bad)
+        [] -> do
+          name <- reqField manifestPath pairs "name" >>= asPathText manifestPath "producer_inputs[].name"
+          sha <- reqField manifestPath pairs "sha256" >>= asSha manifestPath "producer_inputs[].sha256"
+          Right (name, sha)
+
 -- | Parse the producer provenance: known kind plus the explicit
 -- bootstrap-only label. Anything else is malformed provenance, never
 -- a silent default.
@@ -662,13 +756,17 @@ parseBootArchiveManifest manifestPath raw = do
               producer <- reqField manifestPath pairs "producer" >>= parseProducer manifestPath
               licenses <- reqField manifestPath pairs "licenses" >>= parseLicenseRows manifestPath
               classes <- reqField manifestPath pairs "classes" >>= parseClassRows manifestPath
+              links <- reqField manifestPath pairs "link_metadata"
+                >>= parseLinkMetadataRows manifestPath classes
+              inputs <- reqField manifestPath pairs "producer_inputs"
+                >>= parseProducerInputs manifestPath
               feature <- reqField manifestPath pairs "feature_manifest_sha256"
                 >>= asSha manifestPath "feature_manifest_sha256"
               receipt <- reqField manifestPath pairs "producer_receipt_sha256"
                 >>= asSha manifestPath "producer_receipt_sha256"
               Right (BootArchiveManifest archivePath archiveSha indexPath indexSha
                 docs frontend ghcVersion jdkProfile writer producer receipt profile
-                feature licenses classes)
+                feature licenses classes links inputs)
 
 -- | Re-derive check: the stored manifest against the bound inputs.
 -- The manifest document list must equal the bound boot documents
@@ -730,6 +828,9 @@ checkManifestBindings expect boundIndex boundDocs manifest = do
     else Right ()
   _ <- if manifestLicenses manifest /= expectLicenses expect
     then staleManifest path "license inventory"
+    else Right ()
+  _ <- if manifestProducerInputs manifest /= expectProducerInputs expect
+    then staleManifest path "producer inputs"
     else Right ()
   if sort (manifestProfile manifest) /= sort (expectProfile expect)
     then staleManifest path "profile tuple"
@@ -1278,23 +1379,25 @@ requireLicenses dir want = do
             ("boot archive license entry is missing: " ++ (dir </> missing) ++ "; refusing reuse")))
           [] -> pure (Right [(dir </> name, sha) | (name, sha) <- want])
 
--- | Permitted non-class entries: the optional manifest entry plus the
--- installer-required link\/full-export metadata (@*.link.json@). The
--- manifest entry's executable attributes are inspected separately
+-- | Permitted non-class entries: exactly the zip tool's own manifest
+-- entry. Its executable attributes are inspected separately
 -- ('inspectStoredManifest'); filename allowance alone never clears
--- executable metadata.
+-- executable metadata. Linker metadata documents ride the inventoried
+-- 'link_metadata' section instead: an uninventoried @.link.json@
+-- refuses as an unexpected entry, never as an allowed extra.
 allowedNonClassEntry :: String -> Bool
-allowedNonClassEntry name =
-  name == manifestEntryName || ".link.json" `isSuffixOf` name
+allowedNonClassEntry name = name == manifestEntryName
 
--- | Stored-entry inventory check against the manifest classes (plus
--- the allowed non-class entries above). Duplicate stored names refuse
--- as unexpected entries; missing inventoried entries refuse as
--- missing; anything else in the stored bytes refuses as an unexpected
--- class. Deterministic: both sides are compared sorted.
-checkInventory :: FilePath -> [String] -> [String] -> Either BootArchiveRefusal ()
-checkInventory archive want actual =
-  let stored = sort actual
+-- | Stored-entry inventory check against the manifest classes and the
+-- paired Linker metadata inventory (plus the allowed manifest entry
+-- above). Duplicate stored names refuse as unexpected entries;
+-- missing inventoried entries refuse as missing; anything else in the
+-- stored bytes refuses as an unexpected class. Deterministic: both
+-- sides are compared sorted.
+checkInventory :: FilePath -> [String] -> [String] -> [String] -> Either BootArchiveRefusal ()
+checkInventory archive classes links actual =
+  let want = classes ++ links
+      stored = sort actual
       dups = nub [first | (first, second) <- zip stored (drop 1 stored), first == second]
       missing = [name | name <- want, name `notElem` stored]
       extras =
@@ -1308,7 +1411,7 @@ checkInventory archive want actual =
         ("boot archive entry is missing from the stored bytes: " ++ gone ++ "; refusing reuse"))
       [] -> case extras of
         (extra : _) -> Left (BootArchiveRefusal ArchiveUnexpectedClass archive
-          ("boot archive holds entry outside the manifest class inventory: "
+          ("boot archive holds entry outside the manifest class and link inventory: "
             ++ extra ++ "; refusing reuse"))
         [] -> Right ()
 
@@ -1413,7 +1516,8 @@ reuseBootArchive provider expect resources stageParent seam fresh =
            case inventory of
              Left why -> pure (Left (BootArchiveRefusal ArchiveMalformed archive why))
              Right entries ->
-               case checkInventory archive (manifestClasses manifest) (map fst entries) of
+               case checkInventory archive
+                 (manifestClasses manifest) (manifestLinkMetadata manifest) (map fst entries) of
                  Left refusal -> pure (Left refusal)
                  Right () -> inspectStoredManifest archive entries `andThen` \_ ->
                    withOwnedStaging stageParent (publishCopy manifest archive bindings)
