@@ -370,12 +370,19 @@ checkTableUnique what table =
     (Left ("ref tables duplicate an identity in " ++ what))
 
 -- | Every imports entry must name an external the validated document
--- actually declares.
+-- actually declares. Externals convert through the same 'toStatic'
+-- key the join lane uses for externals, so the membership test
+-- compares link-metadata identities on both sides; an external that
+-- does not convert (locals, ordinals, non-value namespaces) can never
+-- match a table identity and still refuses fail-closed.
 checkKnownExternal :: AstDoc -> LM.Identity -> Either String ()
 checkKnownExternal doc ident =
-  unless (ident `elem` [e | AstExternal e _ _ _ _ _ <- astExternals doc])
+  unless (ident `elem` knownExternals doc)
     (Left ("ref tables name an imports identity outside the document externals: "
       ++ LM.prettyIdentity ident))
+  where
+    knownExternals d =
+      [key | AstExternal e _ _ _ _ _ <- astExternals d, Right key <- [toStatic e]]
 
 -- | One declaration carries a well-formed label and non-negative
 -- index and arity.
