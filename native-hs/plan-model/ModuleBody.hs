@@ -39,6 +39,8 @@ module ModuleBody
   , parseBodyContract
   , decodeBodyContract
   , validateBodyContract
+  , encodeIdentity
+  , decodeIdentity
   ) where
 
 import Control.Monad (unless)
