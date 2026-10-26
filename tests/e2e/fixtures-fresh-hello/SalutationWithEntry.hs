@@ -1,11 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
--- GOAL29 fresh-source acceptance: multiple-entries helper fixture.
--- A helper module that ALSO defines a program entry (`main`): staged as
--- Salutation.hs alongside MainWithHelper.hs, the helper document carries
--- a second entry, so the multi-envelope seam must refuse loudly
--- (multiple program entries): nonzero exit, no JAR, no staging partials,
--- and no owned-TMPDIR scratch. The refusal is the seam contract (helper
--- WITH an entry refuses as multiple-entry).
+-- GOAL29 fresh-source acceptance: helper-with-ordinary-main fixture.
+-- A helper module that ALSO defines an (unexported) `main`: staged as
+-- Salutation.hs alongside MainWithHelper.hs staged as Main.hs. That
+-- helper `main` is NOT the compiler `:Main.main` root, so the product
+-- ACCEPTS the tree: exact `Hello Helper!` output (14 B), empty stderr,
+-- exit 0. The shadow `main` below is dead code, never the entry.
 module Salutation (greetAction) where
 greeting :: String
 greeting = "Hello Helper!"

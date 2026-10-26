@@ -870,8 +870,12 @@ envelopeLegs sandbox = do
 -- ignored, a helper appearing mid-build refuses, and an unchanged
 -- tree passes. Empty sibling sets and single-unit plans add zero
 -- provider calls, and the pre-publication recheck mirrors the entry
--- guard. Full-flow refusal legs stay owed to a Root strict window
--- with real tools.
+-- guard after filtering anchors to actually-planned helpers: a
+-- changed or deleted unplanned sibling passes, a deleted planned
+-- helper refuses, a single-doc tree with non-empty anchors passes
+-- with zero provider calls, and a missing JSTG dir refuses
+-- fail-closed. Full-flow refusal legs stay owed to a Root strict
+-- window with real tools.
 helperStabilityLegs :: FilePath -> IO Int
 helperStabilityLegs sandbox = do
   let srcs = sandbox </> "helper-srcs"
@@ -881,6 +885,7 @@ helperStabilityLegs sandbox = do
       entryDoc = srcs </> "Main.jstg.json"
       helperDoc = srcs </> "Helper.jstg.json"
       stage = srcs </> "stage"
+      jstgDir = srcs </> "staged-jstg"
       docs = [entryDoc, helperDoc]
   first <-
     check
@@ -902,6 +907,9 @@ helperStabilityLegs sandbox = do
       (lonePre == [] && loneSeen == 0)
   createDirectoryIfMissing True srcs
   writeFile srcMain "module Main where\n"
+  createDirectoryIfMissing True jstgDir
+  writeFile (jstgDir </> "Main.jstg.json") "{}\n"
+  writeFile (jstgDir </> "Helper.jstg.json") "{}\n"
   table <- newIORef [(srcHelper, "helper-sha"), (srcOther, "other-sha")]
   calls <- newIORef (0 :: Int)
   let provider path = do
@@ -920,7 +928,9 @@ helperStabilityLegs sandbox = do
       return []
     Right planned -> return planned
   third <- case units of
-    [] -> return 0
+    [] -> do
+      hPutStrLn stderr "FAIL helper plan unexpectedly empty"
+      return 0
     _ -> do
       added <- checkHelpersStable req (Just addedPre) units entryDoc
       check "helper added mid-build refuses as appeared" (isAppeared added)
@@ -943,10 +953,10 @@ helperStabilityLegs sandbox = do
       "mutated helper refuses with a discriminating changed diagnostic"
       (isChanged moved)
   writeIORef table [(srcHelper, "helper-sha"), (srcOther, "other-sha")]
-  rechecked <- recheckHelpersStable req (Just steadyPre)
+  rechecked <- recheckHelpersStable req (Just steadyPre) entryDoc jstgDir
   eighth <- check "pre-publication recheck passes unchanged helpers" (rechecked == Right ())
   writeIORef table [(srcHelper, "helper-moved"), (srcOther, "other-sha")]
-  redrifted <- recheckHelpersStable req (Just steadyPre)
+  redrifted <- recheckHelpersStable req (Just steadyPre) entryDoc jstgDir
   ninth <- check "pre-publication recheck refuses a moved helper" (isChanged redrifted)
   writeIORef table [(srcHelper, "helper-sha"), (srcOther, "other-moved")]
   other <- checkHelpersStable req (Just steadyPre) units entryDoc
@@ -965,13 +975,54 @@ helperStabilityLegs sandbox = do
       (single == Right () && after == before && not (null singleUnits))
   skipped <- checkHelpersStable req Nothing units entryDoc
   twelfth <- check "missing anchor skips the helper gate" (skipped == Right ())
-  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth])
+  writeIORef table [(srcHelper, "helper-sha"), (srcOther, "other-moved")]
+  siblingMoved <- recheckHelpersStable req (Just steadyPre) entryDoc jstgDir
+  thirteenth <-
+    check
+      "filtered recheck ignores a changed unplanned sibling"
+      (siblingMoved == Right ())
+  writeIORef table [(srcHelper, "helper-sha")]
+  siblingGone <- recheckHelpersStable req (Just steadyPre) entryDoc jstgDir
+  fourteenth <-
+    check
+      "filtered recheck ignores a deleted unplanned sibling"
+      (siblingGone == Right ())
+  writeIORef table [(srcOther, "other-sha")]
+  helperGone <- recheckHelpersStable req (Just steadyPre) entryDoc jstgDir
+  fifteenth <-
+    check
+      "filtered recheck refuses a deleted planned helper"
+      (isGone helperGone)
+  singleCalls <- newIORef (0 :: Int)
+  let singleProvider _ = modifyIORef' singleCalls (+ 1) >> return (Right "sha")
+      singleReq = (baseReq srcMain (sandbox </> "single.jar")) {jrDigestProvider = Just singleProvider}
+      loneJstg = sandbox </> "lone-jstg"
+  createDirectoryIfMissing True loneJstg
+  writeFile (loneJstg </> "Main.jstg.json") "{}\n"
+  singleBefore <- readIORef singleCalls
+  singleRecheck <- recheckHelpersStable singleReq (Just steadyPre) (loneJstg </> "Main.jstg.json") loneJstg
+  singleAfter <- readIORef singleCalls
+  sixteenth <-
+    check
+      "single-doc filtered recheck passes with zero provider calls"
+      (singleRecheck == Right () && singleAfter == singleBefore)
+  vanished <- recheckHelpersStable req (Just steadyPre) entryDoc (srcs </> "no-such-jstg")
+  seventeenth <-
+    check
+      "filtered recheck refuses a missing JSTG dir fail-closed"
+      (isVanished vanished)
+  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth, thirteenth, fourteenth, fifteenth, sixteenth, seventeenth])
   where
     isAppeared (Left (JarAuto message)) = "appeared" `isInfixOf` message
     isAppeared _ = False
     isChanged (Left (JarAuto message)) =
       "helper source changed" `isInfixOf` message && "Helper.hs" `isInfixOf` message
     isChanged _ = False
+    isGone (Left (JarAuto message)) =
+      "re-digest refused" `isInfixOf` message && "Helper.hs" `isInfixOf` message
+    isGone _ = False
+    isVanished (Left (JarAuto message)) = "no-such-jstg" `isInfixOf` message
+    isVanished _ = False
 
 main :: IO ()
 main = do

@@ -339,7 +339,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
+import System.FilePath ((</>), (<.>), isAbsolute, splitDirectories, takeBaseName, takeDirectory, takeFileName)
 import System.IO (IOMode (ReadMode), hClose, hGetBuf, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
@@ -1369,7 +1369,8 @@ finishAssembly timing resources (Just (tools, adapterSecs)) maybePre helperPre r
                   -- publish, so a receipt refusal preserves the previous
                   -- output and only an already-validated receipt commits.
                   Right () -> do
-                    helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre)
+                    let jstgDir = stage </> "jstg"
+                    helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre (entryDocFile jstgDir) jstgDir)
                     case helperStable of
                       Left failure -> return (Left failure)
                       Right () ->
@@ -1910,7 +1911,7 @@ finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound com
       case stable of
         Left failure -> return (Left failure)
         Right () -> do
-          helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre)
+          helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre jstgFile (takeDirectory jstgFile))
           case helperStable of
             Left failure -> return (Left failure)
             Right () -> do
@@ -2071,22 +2072,57 @@ checkHelpersStable req (Just before) units entryDoc =
                             ("helper source changed during the build: "
                               ++ source ++ "; refusing rather than attesting swapped bytes")))
 
+-- | Planned-helper anchor filter over the published JSTG documents:
+-- keep an anchor only when its document (@takeBaseName SRC <.>
+-- "jstg.json") is a listed entry of the JSTG directory and is not the
+-- entry document itself (compared by file name, never full path, so a
+-- relocated stage cannot promote or demote a helper). Listing the
+-- directory fails closed with a 'JarAuto' refusal naming the dir, so
+-- a vanished stage can never silently pass. An unrelated sibling never
+-- owns a published document, so its drift or disappearance stays
+-- ignored even when anchored pre-frontend by construction
+-- ('digestHelperSources' covers every sibling).
+filterPlannedHelpers :: FilePath -> FilePath -> [(FilePath, String)] -> IO (Either JarFailure [(FilePath, String)])
+filterPlannedHelpers entryDoc jstgDir anchors = do
+  listed <- try (listDirectory jstgDir) :: IO (Either IOException [FilePath])
+  case listed of
+    Left _ ->
+      return
+        (Left
+          (JarAuto
+            ("helper stability recheck cannot list JSTG documents in " ++ jstgDir ++ "; refusing")))
+    Right names ->
+      return
+        (Right
+          [ (source, sha)
+          | (source, sha) <- anchors
+          , let doc = takeBaseName (takeFileName source) <.> "jstg.json"
+          , doc `elem` names
+          , doc /= takeFileName entryDoc
+          ])
+
 -- | Pre-publication helper recheck over the pre-frontend anchor map,
--- mirroring the entry source's second 'checkSourceStable': every
--- anchored helper must still digest identically before the receipt
--- commits. 'Nothing' (or an empty map) succeeds with zero provider
--- calls; a provider failure or mismatch for an anchored helper
--- refuses fail-closed. Unplanned siblings are anchored here by
--- construction ('digestHelperSources' covers every sibling), matching
--- the threaded-map contract.
-recheckHelpersStable :: JarRequest -> Maybe HelperDigests -> IO (Either JarFailure ())
-recheckHelpersStable _ Nothing = return (Right ())
-recheckHelpersStable _ (Just []) = return (Right ())
-recheckHelpersStable req (Just before) =
-  case jrDigestProvider req of
-    Nothing ->
-      return (Left (JarUsage "helper stability recheck needs a digest provider; refusing"))
-    Just provider -> go provider before
+-- scoped to actually-planned helpers and mirroring the entry source's
+-- second 'checkSourceStable': the anchors filter through the published
+-- JSTG documents first, so an unrelated sibling drifting or vanishing
+-- after capture can never fail a build whose plan never named it.
+-- 'Nothing' (or an empty map) succeeds with zero provider calls, as
+-- does an empty filtered set (checked before touching the provider);
+-- a provider failure or mismatch for a planned helper refuses
+-- fail-closed. Every refusal is 'JarAuto'.
+recheckHelpersStable :: JarRequest -> Maybe HelperDigests -> FilePath -> FilePath -> IO (Either JarFailure ())
+recheckHelpersStable _ Nothing _ _ = return (Right ())
+recheckHelpersStable _ (Just []) _ _ = return (Right ())
+recheckHelpersStable req (Just before) entryDoc jstgDir = do
+  filtered <- filterPlannedHelpers entryDoc jstgDir before
+  case filtered of
+    Left failure -> return (Left failure)
+    Right [] -> return (Right ())
+    Right planned ->
+      case jrDigestProvider req of
+        Nothing ->
+          return (Left (JarUsage "helper stability recheck needs a digest provider; refusing"))
+        Just provider -> go provider planned
   where
     go _ [] = return (Right ())
     go provider ((source, sha) : rest) = do
@@ -2257,7 +2293,7 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
                                   case stable of
                                     Left failure -> return (Left failure)
                                     Right () -> do
-                                      helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre)
+                                      helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre entryDoc (takeDirectory entryDoc))
                                       case helperStable of
                                         Left failure -> return (Left failure)
                                         Right () -> do

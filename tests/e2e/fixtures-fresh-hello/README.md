@@ -15,6 +15,11 @@ checkout and compiles ONLY the copies via the installed
 | `ExitCode.hs` | `Main.hs` | exit 3, empty stdout, empty stderr |
 | `BadSyntax.hs` | `Main.hs` (failed fresh) | compile fails nonzero; no JAR, no `.building` partial, no `*.staging-*`, no owned-TMPDIR scratch |
 | `BadImport.hs` | `Main.hs` (failed rebuild) | recompile fails nonzero; prior artifact bytes preserved and still run |
+| `MainWithDupHelper.hs` + `Salutation.hs` + `SalutationDup.hs` | `Main.hs` + `Salutation.hs` + `SalutationDup.hs` (leg 08) | frontend file/module mismatch refusal naming `SalutationDup` (never the identity-gate wording); no JAR, no partials, no owned-TMPDIR scratch |
+| `MainWithHelper.hs` + `SalutationWithEntry.hs` | `Main.hs` + `Salutation.hs` (leg 09) | ACCEPTED: helper `main` is not the `:Main.main` root; exact `Hello Helper!\n`, empty stderr, exit 0 |
+| `MainWithoutEntry.hs` | `Main.hs` (leg 10) | missing-entry refusal; no JAR, no partials, no owned-TMPDIR scratch |
+| `MainIncomplete.hs` | `Main.hs` (leg 11) | incomplete-module refusal (entry type without its binding); no JAR, no partials, no owned-TMPDIR scratch |
+| `MainWithHelper.hs` staged alone | `Main.hs` (leg 12, no `Salutation.hs` sibling) | missing-helper-source refusal; no JAR, no partials, no owned-TMPDIR scratch |
 
 Execution boundary: all execution legs are UNRUN in the authoring shell
 and owed to the admitted heavy window owned by Root. The stated

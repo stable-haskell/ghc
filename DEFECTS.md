@@ -662,3 +662,19 @@ is a focused coverage gap, not a reason to duplicate the fixed product work.
 Both are source-superseded dispositions, not fresh regression passes or whole
 goal completion. D-002 child read-retention and D-030 mask/profile decisions
 remain separate. All new compilation/native/JVM execution is UNRUN.
+
+### D-032/D-035 source-premise note (2026-10-26, source only)
+
+Checked against M HEAD `0f5c8e23` (this batch): the current native-driver
+slice — helper source stability across the SourceToJar publication seam
+(`filterPlannedHelpers` + `recheckHelpersStable`), the executable-envelope
+`entry`+`entry_label` contract, and the fresh-source acceptance fixtures —
+changes no primop emitter. D-032 cites `IntFamily`/`WordFamily`/`SizedFamily`
+quot/rem emission plus the `runOne` catch; D-035 cites
+`HsArray`/`ByteArrayOps`/`ArrayFamily` bounds paths plus `emitExactInt` and
+the same catch. None of those files is touched here, and this slice adds
+no new quot/rem or array regression coverage (nor was any owed by it).
+Both items stay `reported` with current-contract and runtime checks pending
+under their owning goals (0024 for D-032; 0011 with 0024 secondary for
+D-035). No premise change, no closure, no new acceptance criterion; all
+execution remains UNRUN.
