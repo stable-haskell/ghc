@@ -35,7 +35,7 @@ import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
 import PlanLower (emitAdmissionV11)
-import PlanModel
+import PlanModel hiding (exactKeys)
 import T1Encoder (selectTopWorker)
 
 type Fields = [(String, JVal)]

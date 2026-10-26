@@ -27,7 +27,7 @@ import Jstg.Json (JVal (..))
 import qualified LowerAddLiteral as Literal (checkLitInt64)
 import PlanAdmission (WantedWorker (..))
 import PlanLower (emitAdmission)
-import PlanModel
+import PlanModel hiding (exactKeys)
 import T1Encoder (selectTopWorker)
 
 type Fields = [(String, JVal)]
