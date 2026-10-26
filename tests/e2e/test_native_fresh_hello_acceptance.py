@@ -30,12 +30,18 @@ is NOT acceptance):
       `*.staging-*` dir, and no owned-TMPDIR scratch.
   07  failed rebuild (missing-import shape) preserves the previous
       successful artifact bytes, and the preserved program still runs.
-  08  duplicate module identities (staged Main importing two file stems
-      both headed `module Salutation`): loud refusal, no JAR, no
+  08  frontend file/module mismatch (staged SalutationDup.hs declaring
+      `module Salutation`, mismatching its filename): loud refusal naming
+      the offending stem with the file/module mismatch diagnostic (the GHC
+      frontend check fails BEFORE any identity gate), no JAR, no
       `.building` partial, no `*.staging-*` dir, no owned-TMPDIR scratch.
-  09  multiple program entries (helper WITH its own entry): loud refusal
-      per the multi-envelope seam contract, no JAR, no partials, no
-      owned-TMPDIR scratch.
+      Driver duplicate-stem refusal is covered at unit level
+      (SourceToJarCheck envelope legs).
+  09  helper WITH an ordinary unexported main (SalutationWithEntry.hs
+      staged as Salutation.hs beside MainWithHelper.hs staged as Main.hs):
+      the product ACCEPTS it (an unexported helper main is NOT the
+      compiler :Main.main root): exact `Hello Helper!` output, empty
+      stderr, rc 0, with bindings.
   10  entry doc without entry (`module Main` with no entry point): loud
       refusal, no JAR, no partials, no owned-TMPDIR scratch.
   11  incomplete module (entry type without its binding): loud refusal,
@@ -278,18 +284,24 @@ class FreshHelloMultiEnvelopeFixturesStructure(unittest.TestCase):
             with self.subTest(fixture=name):
                 text = (FIXTURES / name).read_text(encoding="utf-8")
                 self.assertIn(marker, text, f"fixture {name} lost its marker")
-        # Duplicate-identity premise: two staged file stems headed with
-        # the SAME module identity.
+        # Frontend-mismatch premise: two staged file stems headed with
+        # the SAME module identity, where the second stem mismatches its
+        # filename, so the GHC frontend file/module check fails BEFORE any
+        # identity gate (driver duplicate-stem refusal stays covered at
+        # unit level in SourceToJarCheck).
         self.assertIn("module Salutation",
                       (FIXTURES / "Salutation.hs").read_text(encoding="utf-8"))
         self.assertIn("module Salutation",
                       (FIXTURES / "SalutationDup.hs").read_text(encoding="utf-8"))
         self.assertIn("import qualified Salutation as Hello",
                       (FIXTURES / "MainWithDupHelper.hs").read_text(encoding="utf-8"))
-        # Multiple-entries premise: the helper still carries the
-        # NOINLINE action AND its own entry point.
+        # Valid-helper premise: the helper carries the NOINLINE action
+        # plus an ORDINARY unexported main (its export list names only
+        # greetAction), which is NOT the compiler :Main.main root, so the
+        # product must accept it.
         with_entry = (FIXTURES / "SalutationWithEntry.hs").read_text(encoding="utf-8")
         self.assertIn("{-# NOINLINE greetAction #-}", with_entry)
+        self.assertIn("module Salutation (greetAction)", with_entry)
         self.assertIn("\nmain = ", with_entry)
         # Missing-entry premise: a `module Main` with no entry binding.
         without_entry = (FIXTURES / "MainWithoutEntry.hs").read_text(encoding="utf-8")
@@ -550,9 +562,16 @@ class NativeFreshHelloAcceptance(unittest.TestCase):
                          (0, HELLO_OUT, b""), f"log: {logdir}")
         basics._assert_file_bindings(self, bindings)
 
-    def test_08_duplicate_module_identities_refused(self) -> None:
-        """Duplicate module identities (two staged stems headed
-        `module Salutation`, both imported): loud refusal, no publish."""
+    def test_08_frontend_file_module_mismatch_refused(self) -> None:
+        """Frontend file/module mismatch: staged SalutationDup.hs declares
+        `module Salutation`, mismatching its filename, so the GHC frontend
+        file/module check fails BEFORE any identity gate. The refusal
+        asserts that mismatch diagnostic discriminatingly (generic nonzero
+        is not identity-gate proof): the output names the offending stem
+        with the file/module mismatch wording and never the identity-gate
+        wording. Driver duplicate-stem refusal is covered at unit level
+        (SourceToJarCheck envelope legs: duplicate identities across docs
+        refuse)."""
         pro = basics._prologue(self, "fresh-dupe")
         logdir = pro.logdir
         work = _stage(self, demo.fresh_work(self, "fresh-dupe-"),
@@ -569,31 +588,48 @@ class NativeFreshHelloAcceptance(unittest.TestCase):
         cpl = basics._compile(self, pro, "compile", commands["compile"], work)
         demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
         self.assertNotEqual(cpl.returncode, 0,
-                            "duplicate module identities must fail")
+                            "file/module mismatch must fail")
+        diag = ((cpl.stdout or b"") + (cpl.stderr or b"")).decode(
+            "utf-8", errors="replace")
+        self.assertIn("SalutationDup", diag,
+                      "diagnostic must name the offending stem\n"
+                      f"log: {logdir}")
+        self.assertIn("does not match module name", diag.lower(),
+                      "diagnostic must be the frontend file/module check\n"
+                      f"log: {logdir}")
+        self.assertNotIn("duplicate", diag.lower(),
+                         "mismatch must fail at the frontend check, before "
+                         f"any identity gate\nlog: {logdir}")
         _assert_loud_refusal(self, pro, work, tmp_before)
         basics._assert_file_bindings(self, bindings)
 
-    def test_09_multiple_program_entries_refused(self) -> None:
-        """Multiple program entries (helper WITH its own entry): loud
-        refusal per the multi-envelope seam contract (a helper WITH an
-        entry refuses as multiple-entry), no publish."""
-        pro = basics._prologue(self, "fresh-multi")
+    def test_09_helper_with_ordinary_main_accepted(self) -> None:
+        """Helper WITH an ordinary unexported main (NOT the compiler
+        :Main.main root): the product must ACCEPT it. Mirrors the
+        renamed-helper leg: exact run output, empty stderr, rc 0."""
+        pro = basics._prologue(self, "fresh-entryok")
         logdir = pro.logdir
-        work = _stage(self, demo.fresh_work(self, "fresh-multi-"),
+        work = _stage(self, demo.fresh_work(self, "fresh-entryok-"),
                       {"MainWithHelper.hs": "Main.hs",
                        "SalutationWithEntry.hs": "Salutation.hs"})
-        commands = {"compile": [str(pro.cli), "-o", "OUT.jar", "Main.hs"]}
+        elsewhere = demo.fresh_work(self, "fresh-entryok-run-")
+        copied = elsewhere / "Main.jar"
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run-1": [str(pro.java), "-jar", str(copied)],
+            "run-2": [str(pro.java), "-jar", str(copied)],
+        }
         bindings = basics._record_inputs(
             self, logdir,
             files=_fixture_files(pro, "MainWithHelper.hs",
                                  "SalutationWithEntry.hs"),
             commands=commands)
-        tmp_before = demo.snapshot_tree(pro.tmp)
         cpl = basics._compile(self, pro, "compile", commands["compile"], work)
-        demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
-        self.assertNotEqual(cpl.returncode, 0,
-                            "multiple program entries must fail")
-        _assert_loud_refusal(self, pro, work, tmp_before)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"compile rc={cpl.returncode}\nlog: {logdir}")
+        basics._place_only_jar(self, pro, work / "Main.jar", copied)
+        _assert_exact_runs(self, pro, elsewhere, copied, HELPER_OUT, "run")
         basics._assert_file_bindings(self, bindings)
 
     def test_10_entry_doc_without_entry_refused(self) -> None:
