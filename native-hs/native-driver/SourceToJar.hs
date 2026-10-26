@@ -339,7 +339,7 @@ import System.Directory
   , removeDirectoryRecursive
   , removeFile
   )
-import System.FilePath ((</>), (<.>), isAbsolute, splitDirectories, takeBaseName, takeDirectory, takeFileName)
+import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
 import System.IO (IOMode (ReadMode), hClose, hGetBuf, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
@@ -1218,14 +1218,21 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                   case stableAfter of
                                     Left failure -> return (Left failure)
                                     Right () -> do
-                                      let assembleWith cc wrapped envEv envStageEv bootEv bootStageEv bootReuse = do
+                                      -- 'frozenHelpers' is the frozen planned helper-source set the
+                                      -- pre-publication recheck selects from (never a late
+                                      -- directory listing). The claim branch passes the set
+                                      -- carried in the envelope claim; the legacy branch
+                                      -- passes []: no provider means 'attemptNativeEnvelope'
+                                      -- returned before planning, so no plan was frozen and
+                                      -- the anchor map is likewise empty (a vacuous gate).
+                                      let assembleWith cc wrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers = do
                                             let ac = assembleCommand java layout programJar buildingJar
                                             assembled <- withPhase timing Assembly $
                                               runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
                                             case assembled of
                                               Left why -> return (Left (JarAssemble why))
                                               Right assembleWrapped ->
-                                                finishAssembly timing resources spec maybePre helperPre req stage got cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv envStageEv bootEv bootStageEv bootReuse
+                                                finishAssembly timing resources spec maybePre helperPre req stage got cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers
                                       envAttempt <- attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre
                                       case envAttempt of
                                         Left failure -> return (Left failure)
@@ -1252,7 +1259,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                               case compiled of
                                                 Left why -> return (Left (JarCompile why))
                                                 Right compileWrapped ->
-                                                  assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing
+                                                  assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing []
                                         Right (NativeClaimed envPaths) -> do
                                           ann ("Linking " ++ takeFileName (jrOutput req))
                                           -- At-use receipt check: the fresh
@@ -1282,7 +1289,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                   case enveloped of
                                                     Left why -> return (Left (JarCompile why))
                                                     Right envelopeWrapped ->
-                                                      assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse
+                                                      assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse (envHelperSources envPaths)
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then construct
@@ -1301,8 +1308,8 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
 -- output; only the final atomic publish replaces it, so a failed
 -- fresh build creates nothing and a failed rebuild keeps the old
 -- artifact byte-for-byte.
-finishAssembly :: Timing -> DiscoveredResources -> Maybe (PruneTools, Double) -> Maybe String -> Maybe HelperDigests -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe BootArchiveReuse -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
-finishAssembly timing _ Nothing _ _ req _ got cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse = do
+finishAssembly :: Timing -> DiscoveredResources -> Maybe (PruneTools, Double) -> Maybe String -> Maybe HelperDigests -> JarRequest -> FilePath -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> FilePath -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe BootArchiveReuse -> [FilePath] -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
+finishAssembly timing _ Nothing _ _ req _ got cc ac buildingJar _ _ _ _ _ compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse _ = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
@@ -1320,7 +1327,7 @@ finishAssembly timing _ Nothing _ _ req _ got cc ac buildingJar _ _ _ _ _ compil
           case published of
             Left why -> return (Left (JarPublish why))
             Right () -> return (Right (success, Nothing))
-finishAssembly timing resources (Just (tools, adapterSecs)) maybePre helperPre req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse =
+finishAssembly timing resources (Just (tools, adapterSecs)) maybePre helperPre req stage got cc ac buildingJar sup timeout cpu caps penv compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse frozenHelpers =
   case jrDigestProvider req of
     Nothing -> return (Left (JarUsage "prune needs a digest provider; refusing"))
     Just digest -> case maybePre of
@@ -1362,15 +1369,17 @@ finishAssembly timing resources (Just (tools, adapterSecs)) maybePre helperPre r
                 stable <- withPhase timing SourceDigest (checkSourceStable req srcPre)
                 case stable of
                   Left failure -> return (Left failure)
-                  -- Helper pre-publication recheck over the pre-frontend
-                  -- anchor map, mirroring the entry stability gate above.
+                  -- Helper pre-publication recheck over the frozen
+                  -- planned helper sources, mirroring the entry
+                  -- stability gate above: selection comes from the plan
+                  -- frozen in 'attemptNativeEnvelope', never a late
+                  -- JSTG-directory listing.
                   -- Receipt-before-publication: the stability gates stay
                   -- first, then the receipt validates before the final
                   -- publish, so a receipt refusal preserves the previous
                   -- output and only an already-validated receipt commits.
                   Right () -> do
-                    let jstgDir = stage </> "jstg"
-                    helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre (entryDocFile jstgDir) jstgDir)
+                    helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre frozenHelpers)
                     case helperStable of
                       Left failure -> return (Left failure)
                       Right () ->
@@ -1721,7 +1730,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                             runStage layout (takeDirectory jstgFile) sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
                           case assembled of
                             Left why -> return (Left (JarAssemble why))
-                            Right assembleWrapped -> finishOrdinaryAuto timing req got ec ac buildingJar srcPre jstgFile docBound envelopeWrapped assembleWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse helperPre
+                            Right assembleWrapped -> finishOrdinaryAuto timing req got ec ac buildingJar srcPre jstgFile docBound envelopeWrapped assembleWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse helperPre (envHelperSources envPaths)
             Right NativeLegacy -> do
               let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
               ann ("Linking " ++ takeFileName (jrOutput req))
@@ -1745,7 +1754,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                         (_, Right (_, _, Auto.FrameRefused reason)) ->
                           return (Left (JarAuto ("automatic frame selection refused: " ++ show reason)))
                         (SingleAuto, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), decoded, Auto.FrameSelected worker sidecar)) ->
-                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame worker sidecar) srcPre bootReceipt helperPre
+                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame worker sidecar) srcPre bootReceipt helperPre []
                         -- One frame caller beside one legacy plan callee: the
                         -- retained input-matrix shape (rawCallee y=y+#1 admits as
                         -- IntArithmeticLiteral/RecompileOne while rawCaller selects
@@ -1757,18 +1766,18 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                         -- hence NoFrame).
                         (SingleAuto, Right (Auto.ExistingAuto (Auto.RecompileOne legacyWorker _), decoded, Auto.FrameSelected frameWorker sidecar))
                           | legacyWorker /= frameWorker ->
-                              recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame frameWorker sidecar) srcPre bootReceipt helperPre
+                              recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame frameWorker sidecar) srcPre bootReceipt helperPre []
                         (_, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), _, Auto.NoFrame)) -> do
                           let ac = assembleCommand java layout programJar buildingJar
                           assembled <- withPhase timing Assembly $
                             runStage layout (takeDirectory jstgFile) sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
                           case assembled of
                             Left why -> return (Left (JarAssemble why))
-                            Right assembleWrapped -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound compileWrapped assembleWrapped Nothing Nothing Nothing Nothing Nothing helperPre
+                            Right assembleWrapped -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound compileWrapped assembleWrapped Nothing Nothing Nothing Nothing Nothing helperPre []
                         (_, Right (Auto.ExistingAuto (Auto.RecompileOne worker plan), decoded, Auto.NoFrame)) ->
-                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre bootReceipt helperPre
+                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre bootReceipt helperPre []
                         (_, Right (Auto.RecompilePair pair, decoded, Auto.NoFrame)) ->
-                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre bootReceipt helperPre
+                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre bootReceipt helperPre []
                         (_, Right _) ->
                           return (Left (JarAuto "automatic worker selection refused: frame lane conflicts with the selected lane"))
 
@@ -1894,15 +1903,21 @@ exportMainJstg req jstgFile bound buildingJar srcPre =
                                               Right () -> return (Right ())
 
 -- | Ordinary finish for the auto entry: size, source-stability
--- recheck, helper-anchor recheck, diagnostic export, then atomic
--- publish -- exactly the legacy product shape, with no applied
+-- recheck, frozen-planned-helper recheck, diagnostic export, then
+-- atomic publish -- exactly the legacy product shape, with no applied
 -- worker. The trailing
 -- evidence params carry the native-claim receipts ('Just' on claim
 -- paths, 'Nothing' on legacy paths): the logical and observed
 -- wrapped/staged argv for the envelope producer and the boot
 -- compile alike.
-finishOrdinaryAuto :: Timing -> JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> String -> FilePath -> BS.ByteString -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe BootArchiveReuse -> Maybe HelperDigests -> IO (Either JarFailure (JarSuccess, Maybe applied))
-finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse helperPre = do
+-- The trailing frozen-helper argument is the frozen planned
+-- helper-source set the pre-publication recheck selects from (never a
+-- late directory listing). The native-claim call site passes the set
+-- carried in the envelope claim; the legacy call site passes []: no
+-- provider means 'attemptNativeEnvelope' returned before planning, so
+-- no plan was frozen and the anchor map is likewise empty.
+finishOrdinaryAuto :: Timing -> JarRequest -> PipelineSuccess -> StageCommand -> StageCommand -> FilePath -> String -> FilePath -> BS.ByteString -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe [String] -> Maybe BootArchiveReuse -> Maybe HelperDigests -> [FilePath] -> IO (Either JarFailure (JarSuccess, Maybe applied))
+finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound compileWrapped assembleWrapped envelopeEv envelopeStageEv bootEv bootStageEv bootReuse helperPre frozenHelpers = do
   staged <- tryFileSize buildingJar
   case staged of
     Left why -> return (Left (JarPublish why))
@@ -1911,7 +1926,7 @@ finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound com
       case stable of
         Left failure -> return (Left failure)
         Right () -> do
-          helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre jstgFile (takeDirectory jstgFile))
+          helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre frozenHelpers)
           case helperStable of
             Left failure -> return (Left failure)
             Right () -> do
@@ -2072,75 +2087,56 @@ checkHelpersStable req (Just before) units entryDoc =
                             ("helper source changed during the build: "
                               ++ source ++ "; refusing rather than attesting swapped bytes")))
 
--- | Planned-helper anchor filter over the published JSTG documents:
--- keep an anchor only when its document (@takeBaseName SRC <.>
--- "jstg.json") is a listed entry of the JSTG directory and is not the
--- entry document itself (compared by file name, never full path, so a
--- relocated stage cannot promote or demote a helper). Listing the
--- directory fails closed with a 'JarAuto' refusal naming the dir, so
--- a vanished stage can never silently pass. An unrelated sibling never
--- owns a published document, so its drift or disappearance stays
--- ignored even when anchored pre-frontend by construction
--- ('digestHelperSources' covers every sibling).
-filterPlannedHelpers :: FilePath -> FilePath -> [(FilePath, String)] -> IO (Either JarFailure [(FilePath, String)])
-filterPlannedHelpers entryDoc jstgDir anchors = do
-  listed <- try (listDirectory jstgDir) :: IO (Either IOException [FilePath])
-  case listed of
-    Left _ ->
-      return
-        (Left
-          (JarAuto
-            ("helper stability recheck cannot list JSTG documents in " ++ jstgDir ++ "; refusing")))
-    Right names ->
-      return
-        (Right
-          [ (source, sha)
-          | (source, sha) <- anchors
-          , let doc = takeBaseName (takeFileName source) <.> "jstg.json"
-          , doc `elem` names
-          , doc /= takeFileName entryDoc
-          ])
-
 -- | Pre-publication helper recheck over the pre-frontend anchor map,
--- scoped to actually-planned helpers and mirroring the entry source's
--- second 'checkSourceStable': the anchors filter through the published
--- JSTG documents first, so an unrelated sibling drifting or vanishing
--- after capture can never fail a build whose plan never named it.
--- 'Nothing' (or an empty map) succeeds with zero provider calls, as
--- does an empty filtered set (checked before touching the provider);
--- a provider failure or mismatch for a planned helper refuses
+-- selected from the FROZEN planned helper sources and mirroring the
+-- entry source's second 'checkSourceStable' (and the post-frontend
+-- 'checkHelpersStable' over the same plan): selection reuses
+-- 'helperUnitSources' over the plan bound in 'attemptNativeEnvelope'
+-- and carried through the claim ('envHelperSources'), never a late
+-- re-listing of the JSTG directory -- the stage is caller-writable, so
+-- a late listing could silently drop a consumed helper (a vanished
+-- document unlists its source anchor) or enroll an unrelated sibling
+-- (a new document lists a source the plan never named). A lookup miss
+-- refuses exactly like 'checkHelpersStable' (the helper appeared
+-- mid-build, or it could not be digested pre-frontend); unplanned
+-- siblings stay ignored even when anchored, so an unrelated file never
+-- fails the build. 'Nothing' succeeds with zero provider calls, as
+-- does an empty frozen set (checked before touching the provider); a
+-- provider failure or mismatch for a planned helper refuses
 -- fail-closed. Every refusal is 'JarAuto'.
-recheckHelpersStable :: JarRequest -> Maybe HelperDigests -> FilePath -> FilePath -> IO (Either JarFailure ())
-recheckHelpersStable _ Nothing _ _ = return (Right ())
-recheckHelpersStable _ (Just []) _ _ = return (Right ())
-recheckHelpersStable req (Just before) entryDoc jstgDir = do
-  filtered <- filterPlannedHelpers entryDoc jstgDir before
-  case filtered of
-    Left failure -> return (Left failure)
-    Right [] -> return (Right ())
-    Right planned ->
-      case jrDigestProvider req of
-        Nothing ->
-          return (Left (JarUsage "helper stability recheck needs a digest provider; refusing"))
-        Just provider -> go provider planned
+recheckHelpersStable :: JarRequest -> Maybe HelperDigests -> [FilePath] -> IO (Either JarFailure ())
+recheckHelpersStable _ Nothing _ = return (Right ())
+recheckHelpersStable req (Just before) frozen = go frozen
   where
-    go _ [] = return (Right ())
-    go provider ((source, sha) : rest) = do
-      now <- provider source
-      case now of
-        Left why ->
+    go [] = return (Right ())
+    go (source : rest) =
+      case lookup source before of
+        Nothing ->
           return
             (Left
               (JarAuto
-                ("helper source re-digest refused for " ++ source ++ ": " ++ why ++ "; refusing")))
-        Right nowSha
-          | nowSha == sha -> go provider rest
-          | otherwise ->
-              return
-                (Left
-                  (JarAuto
-                    ("helper source changed during the build: "
-                      ++ source ++ "; refusing rather than attesting swapped bytes")))
+                ("helper source appeared during the build or could not be digested pre-frontend: "
+                  ++ source ++ "; refusing rather than pairing swapped inputs")))
+        Just sha ->
+          case jrDigestProvider req of
+            Nothing ->
+              return (Left (JarUsage "helper stability recheck needs a digest provider; refusing"))
+            Just provider -> do
+              now <- provider source
+              case now of
+                Left why ->
+                  return
+                    (Left
+                      (JarAuto
+                        ("helper source re-digest refused for " ++ source ++ ": " ++ why ++ "; refusing")))
+                Right nowSha
+                  | nowSha == sha -> go rest
+                  | otherwise ->
+                      return
+                        (Left
+                          (JarAuto
+                            ("helper source changed during the build: "
+                              ++ source ++ "; refusing rather than attesting swapped bytes")))
 
 -- | Thread ExpectedBindings through the established caller digest
 -- provider: the pre-frontend source SHA is kept as the expected
@@ -2241,9 +2237,15 @@ wantedOf ident =
 -- atomically. EVERY failure after selection refuses with no fallback
 -- to ordinary output: a missing\/failing helper, a sidecar write
 -- failure, a recompile failure, a revalidation failure, an assembly
--- failure, or a publish failure all end here.
-recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> Maybe BootNativeReceipt -> Maybe HelperDigests -> IO (Either JarFailure (JarSuccess, Maybe applied))
-recompileAuto pack timing req resources java entryDoc docBound got files programJar buildingJar recordFile decoded selected srcPre bootReceipt helperPre = do
+-- failure, or a publish failure all end here. The trailing
+-- frozen-helper argument is the frozen planned helper-source set the
+-- pre-publication recheck selects from (never a late directory
+-- listing). All call sites sit on the 'NativeLegacy' path, where no
+-- provider means 'attemptNativeEnvelope' returned before planning, so
+-- no plan was frozen: they pass [], and the anchor map is likewise
+-- empty there (a vacuous gate, as before).
+recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> Maybe BootNativeReceipt -> Maybe HelperDigests -> [FilePath] -> IO (Either JarFailure (JarSuccess, Maybe applied))
+recompileAuto pack timing req resources java entryDoc docBound got files programJar buildingJar recordFile decoded selected srcPre bootReceipt helperPre frozenHelpers = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -2293,7 +2295,7 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
                                   case stable of
                                     Left failure -> return (Left failure)
                                     Right () -> do
-                                      helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre entryDoc (takeDirectory entryDoc))
+                                      helperStable <- withPhase timing SourceDigest (recheckHelpersStable req helperPre frozenHelpers)
                                       case helperStable of
                                         Left failure -> return (Left failure)
                                         Right () -> do
@@ -3611,11 +3613,15 @@ planEnvelopeIO req stage entryDoc docs helperPre =
 -- Haskell producer run that produced them: 'envArgv' the logical
 -- tool invocation (tool plus args) and 'envStageArgv' the
 -- wrapped/staged argv the supervisor actually executed (sandbox
--- wrapper included). Neither is reconstructed.
+-- wrapper included). Neither is reconstructed. 'envHelperSources'
+-- carries the frozen planned helper sources ('helperUnitSources' over
+-- the bound units) so the pre-publication recheck selects from the
+-- plan, never a late directory listing.
 data EnvelopePaths = EnvelopePaths
   { envEnvelopes :: ![FilePath]
   , envArgv :: ![String]
   , envStageArgv :: ![String]
+  , envHelperSources :: ![FilePath]
   } deriving (Eq, Show)
 
 -- | Attempt the native finished-module envelopes for the fresh
@@ -3789,18 +3795,19 @@ attemptNativeEnvelope resources req stage jstgFile docs timeout cpu caps penv he
                                               Right postSnaps
                                                 | postSnaps /= preSnaps ->
                                                     pure (Left (JarCompile "native envelope inputs changed during execution; refusing"))
-                                                | otherwise -> decide envelopes logical wrapped captured (doKept err)
+                                                | otherwise -> decide (helperUnitSources units jstgFile) envelopes logical wrapped captured (doKept err)
                                       _ -> pure (Left (JarCompile "native envelope streams undrained; refusing"))
   where
     -- Both receipt argv are observed from the run above, never
     -- reconstructed: the actual logical invocation handed to the
     -- stager (alias spelling) and the wrapped/staged argv the
-    -- supervisor executed.
-    decide envFiles logicalArgv wrapped captured errKept = case coProc captured of
+    -- supervisor executed. The frozen helper sources ride alongside so
+    -- the pre-publication recheck selects from the bound plan.
+    decide helperSources envFiles logicalArgv wrapped captured errKept = case coProc captured of
       ProcOk -> do
         seen <- mapM (\path -> doesFileExist path `catch` (\(_ :: IOException) -> pure False)) envFiles
         case [path | (path, False) <- zip envFiles seen] of
-          [] -> pure (Right (NativeClaimed (EnvelopePaths envFiles logicalArgv wrapped)))
+          [] -> pure (Right (NativeClaimed (EnvelopePaths envFiles logicalArgv wrapped helperSources)))
           missing -> pure (Left (JarCompile ("native envelope tool exited 0 without writing the envelope file(s): " ++ intercalate ", " missing)))
       ProcExit 1 ->
         pure (Right (NativeDeclined (tailCap 4096 (decodeDisplay errKept))))
