@@ -1200,14 +1200,21 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
           (Left ("block plan hashes differ from the request: " ++ LM.identityKey binding ++ " " ++ blockLabel))
         pure (Just plan)
     bindingRefs captures resolved = do
-      let mentioned = captures ++ concatMap refIdents resolved
+      -- Case-alternative constructor idents ride the resolved blocks
+      -- as 'AstIdent'; they convert through the same 'conIdentOf' key
+      -- 'altConOf' already validated them against, so both sides of
+      -- the membership test are link-metadata identities and an
+      -- unconvertible alternative refuses loudly instead of dropping
+      -- a reference.
+      altKeys <- mapM conIdentOf
+        [con | (_, _, _, _, altCons, _) <- resolved, con <- altCons]
+      let mentioned = captures ++ concatMap refIdents resolved ++ altKeys
       mapM_ requireTop mentioned
       pure (nub mentioned)
       where
-        refIdents (_, _, callSites, conUses, altCons, _) =
+        refIdents (_, _, callSites, conUses, _, _) =
           [ident | CallSite (CallBinding ident) _ _ _ <- callSites]
             ++ [cuCon use | use <- conUses]
-            ++ altCons
     closureCaptures formals rhs = do
       body <- closureBody ident rhs
       let bound = map scopeKey (map binderIdent formals ++ collectBinders body)
