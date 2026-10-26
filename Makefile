@@ -1318,6 +1318,252 @@ native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the seal
 	  "$$@" \
 	  -o "$(or $(NATIVE_JAR_BIN),$(NATIVE_JAR_BIN_DEFAULT))"
 
+# Reuse-only envelope CLI build. The envelope entry's project closure
+# adds exactly Main (EnvelopeMain.hs) plus 12 library modules
+# (LinkMetadata, FinishedMethod, FinishedBodyAdapter, ModuleBody,
+# ModuleRequest, ModuleCollection, ModuleRefTailLower,
+# ModuleRefTailJoin, ModuleProduce, ModuleTailLower,
+# ModuleScaffold, ModuleEnvelope) over the sealed v24 check
+# objects (statically verified from current module headers; zero
+# .hs drift since the qualified source). Compiles ONLY those 13
+# with ghc -c in dependency order against the caller-bound
+# READONLY reuse .hi (same PINNED_GHC and flags as
+# native-module-envelope-build, plus process for System.Process;
+# -i reset plus reuse and owned dirs; no --make, no rebuild, no
+# timestamp assumption), then explicitly links the 13 new .o with
+# the bound 142 reuse .o below (no glob, no Main anywhere).
+# Owned obj/dumps only; the reuse dir is never written.
+.PHONY: native-envelope-reuse-build
+.NOTPARALLEL: native-envelope-reuse-build
+native-envelope-reuse-build: ## Strict CLI-only envelope build reusing the sealed check objects (ghc -c ONLY the 13 envelope-delta modules in dependency order against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of the 13 new .o + the bound 142 reuse .o; same qualified flags/packages as native-module-envelope-build; caller supplies JAR_REUSE_OBJDIR)
+	@set -eu; \
+	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-reuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-reuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/link-metadata/LinkMetadata.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/LinkMetadata.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/FinishedMethod.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/FinishedMethod.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/FinishedBodyAdapter.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/FinishedBodyAdapter.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/ModuleBody.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleBody.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/ModuleRequest.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleRequest.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/ModuleCollection.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleCollection.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/ModuleRefTailLower.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleRefTailLower.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/ModuleRefTailJoin.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleRefTailJoin.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/ModuleProduce.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleProduce.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/ModuleTailLower.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleTailLower.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/ModuleScaffold.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleScaffold.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/plan-model/ModuleEnvelope.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleEnvelope.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
+	  native-hs/native-jar-cli/EnvelopeMain.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
+	test -r "$$OUTDIR/Main.o"; \
+	test -r "$$OUTDIR/LinkMetadata.o"; \
+	test -r "$$OUTDIR/FinishedMethod.o"; \
+	test -r "$$OUTDIR/FinishedBodyAdapter.o"; \
+	test -r "$$OUTDIR/ModuleBody.o"; \
+	test -r "$$OUTDIR/ModuleRequest.o"; \
+	test -r "$$OUTDIR/ModuleCollection.o"; \
+	test -r "$$OUTDIR/ModuleRefTailLower.o"; \
+	test -r "$$OUTDIR/ModuleRefTailJoin.o"; \
+	test -r "$$OUTDIR/ModuleProduce.o"; \
+	test -r "$$OUTDIR/ModuleTailLower.o"; \
+	test -r "$$OUTDIR/ModuleScaffold.o"; \
+	test -r "$$OUTDIR/ModuleEnvelope.o"; \
+	set -- "$$OUTDIR/Main.o" "$$OUTDIR/LinkMetadata.o" "$$OUTDIR/FinishedMethod.o" "$$OUTDIR/FinishedBodyAdapter.o" "$$OUTDIR/ModuleBody.o" "$$OUTDIR/ModuleRequest.o" "$$OUTDIR/ModuleCollection.o" "$$OUTDIR/ModuleRefTailLower.o" "$$OUTDIR/ModuleRefTailJoin.o" "$$OUTDIR/ModuleProduce.o" "$$OUTDIR/ModuleTailLower.o" "$$OUTDIR/ModuleScaffold.o" "$$OUTDIR/ModuleEnvelope.o"; \
+	for obj in \
+	  CharChr.o CharOrd.o CharPredicate.o CharPredicateLiteral.o DoubleAdd.o DoubleAddLiteral.o \
+	  DoubleDiv.o DoubleDivLiteral.o DoubleMul.o DoubleMulLiteral.o DoubleSubLiteral.o EqualProject.o \
+	  FloatAdd.o FloatAddLiteral.o FloatDiv.o FloatDivLiteral.o FloatMul.o FloatMulLiteral.o \
+	  FloatSubLiteral.o FpAbs.o FpBitcast.o FpCompare.o FpCompareCase.o FpCompareEmit.o \
+	  FpConvert.o FpNegate.o FpSqrt.o FpSubtract.o Int1632Arithmetic.o Int1632Predicate.o \
+	  Int64Arithmetic.o Int64ArithmeticLiteral.o Int64CaseTree.o Int64Chain.o Int64EqualityCase.o Int64Negate.o \
+	  Int64OrderCase.o Int64Predicate.o Int64PredicateLiteral.o Int64QuotRem.o Int64Shift.o Int64ShiftLiteral.o \
+	  Int64ToInt.o Int64Word64Cast.o Int8Arithmetic.o Int8Predicate.o IntArithmetic.o IntArithmeticLiteral.o \
+	  IntBit.o IntBitCaseTree.o IntBitLiteral.o IntCaseTree.o IntChain.o IntChainThree.o \
+	  IntComplement.o IntJoin.o IntNarrow.o IntNegate.o IntNonTailCallFrame.o IntNonTailCallShape.o \
+	  IntOrderCase.o IntPredicate.o IntPredicateLiteral.o IntPrimitiveCase.o IntQuotRem.o IntShift.o \
+	  IntShiftLiteral.o IntTailCall.o IntToInt64.o Jstg/Ast.o Jstg/Gate.o Jstg/Json.o \
+	  LowerAddLiteral.o Lowerer.o PlanAdmission.o PlanLower.o PlanModel.o PlanRoute.o \
+	  SizedIntArithmeticLiteral.o SizedIntCaseTree.o SizedIntCast.o SizedIntNegate.o SizedIntQuotRem.o SizedIntShift.o \
+	  SizedWordArithmeticLiteral.o SizedWordBit.o SizedWordBitCaseTree.o SizedWordCaseTree.o SizedWordCast.o SizedWordComplement.o \
+	  SizedWordQuotRem.o SizedWordShift.o T1Encoder.o Word1632Arithmetic.o Word1632Predicate.o Word64Arithmetic.o \
+	  Word64ArithmeticLiteral.o Word64Bit.o Word64BitCaseTree.o Word64BitLiteral.o Word64CaseTree.o Word64Cast.o \
+	  Word64EqualityCase.o Word64Not.o Word64OrderCase.o Word64Predicate.o Word64PredicateLiteral.o Word64QuotRem.o \
+	  Word64Shift.o Word64ShiftLiteral.o Word8Arithmetic.o Word8Predicate.o WordBit.o WordBitCaseTree.o \
+	  WordBitLiteral.o WordBitReverse.o WordBitReverseNative.o WordBitReverseWide.o WordByteSwap.o WordCaseTree.o \
+	  WordCast.o WordChain.o WordClz.o WordClz16.o WordClz32.o WordClz64.o \
+	  WordClz8.o WordComplement.o WordCtz.o WordEquality.o WordJoin.o WordLiteral.o \
+	  WordNarrow.o WordOrder.o WordOrderCase.o WordPopCount.o WordPredicateLiteral.o WordPrimitiveCase.o \
+	  WordProject.o WordQuotRem.o WordShift.o WordShiftLiteral.o \
+	; do \
+	  test -r "$$JAR_REUSE_OBJDIR/$$obj"; set -- "$$@" "$$JAR_REUSE_OBJDIR/$$obj"; \
+	done; \
+	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  "$$@" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
+
+# Reuse-only prune-transport CLI build. The prune entry's project
+# closure adds exactly MetadataPruneMain plus 9 library modules
+# (LinkMetadata, MetadataReachability, MetadataPrunePlan,
+# MetadataPruneCompact, MetadataPruneEnvelope, MetadataPruneMemDiag,
+# MetadataPruneMemDiagPhaseAlloc, MetadataPruneTransport,
+# MetadataPruneTiming) over the sealed v24 check objects, which
+# already hold BoundedInput (statically verified from current
+# module headers; zero .hs drift since the qualified source).
+# Compiles ONLY those 10 with ghc -c in dependency order against
+# the caller-bound READONLY reuse .hi (same PINNED_GHC and flags
+# as native-metadata-prune-transport-cli-build, plus containers
+# for Data.Map/Set; -i reset plus reuse and owned dirs; no
+# --make, no rebuild, no timestamp assumption), then explicitly
+# links the 10 new .o with the single bound reuse
+# BoundedInput.o (no glob, no Main anywhere; -main-is selects the
+# MetadataPruneMain entry). Owned obj/dumps only; the reuse dir
+# is never written.
+.PHONY: native-prune-transport-reuse-build
+.NOTPARALLEL: native-prune-transport-reuse-build
+native-prune-transport-reuse-build: ## Strict CLI-only prune-transport build reusing the sealed check objects (ghc -c ONLY the 10 prune-delta modules in dependency order against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of the 10 new .o + the bound BoundedInput.o reuse object; same qualified flags/packages as native-metadata-prune-transport-cli-build; caller supplies JAR_REUSE_OBJDIR)
+	@set -eu; \
+	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/prune-reuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prune-reuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/link-metadata/LinkMetadata.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/LinkMetadata.hi"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/metadata-reachability/MetadataReachability.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataReachability.hi"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/metadata-reachability/MetadataPrunePlan.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPrunePlan.hi"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/metadata-prune-transport/MetadataPruneCompact.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneCompact.hi"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/metadata-prune-transport/MetadataPruneEnvelope.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneEnvelope.hi"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/metadata-prune-transport/MetadataPruneMemDiag.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMemDiag.hi"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/metadata-prune-transport/MetadataPruneMemDiagPhaseAlloc.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMemDiagPhaseAlloc.hi"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/metadata-prune-transport/MetadataPruneTransport.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneTransport.hi"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/metadata-prune-transport/MetadataPruneTiming.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneTiming.hi"; \
+	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  native-hs/metadata-prune-transport/MetadataPruneMain.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMain.hi"; \
+	test -r "$$OUTDIR/MetadataPruneMain.o"; \
+	test -r "$$OUTDIR/LinkMetadata.o"; \
+	test -r "$$OUTDIR/MetadataReachability.o"; \
+	test -r "$$OUTDIR/MetadataPrunePlan.o"; \
+	test -r "$$OUTDIR/MetadataPruneCompact.o"; \
+	test -r "$$OUTDIR/MetadataPruneEnvelope.o"; \
+	test -r "$$OUTDIR/MetadataPruneMemDiag.o"; \
+	test -r "$$OUTDIR/MetadataPruneMemDiagPhaseAlloc.o"; \
+	test -r "$$OUTDIR/MetadataPruneTransport.o"; \
+	test -r "$$OUTDIR/MetadataPruneTiming.o"; \
+	test -r "$$JAR_REUSE_OBJDIR/BoundedInput.o"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -main-is MetadataPruneMain \
+	  "$$OUTDIR/MetadataPruneMain.o" "$$OUTDIR/LinkMetadata.o" "$$OUTDIR/MetadataReachability.o" "$$OUTDIR/MetadataPrunePlan.o" "$$OUTDIR/MetadataPruneCompact.o" "$$OUTDIR/MetadataPruneEnvelope.o" "$$OUTDIR/MetadataPruneMemDiag.o" "$$OUTDIR/MetadataPruneMemDiagPhaseAlloc.o" "$$OUTDIR/MetadataPruneTransport.o" "$$OUTDIR/MetadataPruneTiming.o" "$$JAR_REUSE_OBJDIR/BoundedInput.o" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-cli"
+
 .PHONY: native-driver-at-use-check-build
 .NOTPARALLEL: native-driver-at-use-check-build
 native-driver-at-use-check-build: ## Strict single-job build of the driver at-use regression check (same qualified argv/closure as native-jar-check-build plus process for the injected digest helper runner; separate owned obj/dumps; build needs no tools, execution needs a functional GHC_JVM_HOME install)
