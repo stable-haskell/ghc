@@ -26,7 +26,10 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * Native envelope CLI for the finished-module slice: {@code --jar
- * program.jar --envelope envelope.json}.
+ * program.jar --envelope envelope.json [--envelope more.json ...]}.
+ * {@code --envelope} repeats in argv order; at most one envelope may
+ * carry an entry, and duplicate class or link output across envelopes
+ * refuses.
  *
  * <p>The envelope is Haskell's document/IR agreement rendered as closed
  * JSON (schema below); Java enforces the closed encoding, collection and
@@ -62,7 +65,9 @@ import java.util.zip.ZipOutputStream;
  * spec only. The top-level {@code imports}, {@code statics}, and
  * {@code data_bindings} are raw identity lists; the full row shapes
  * live under {@code manifest} only. {@code entry} is the declaring
- * module plus the root id, validated and rendered through.
+ * module plus the root id, validated and rendered through; a library
+ * envelope omits both {@code entry} and {@code entry_label} and writes
+ * no entry record.
  *
  * <p>Kind fields mirror {@code Codegen.manifest} exactly: a {@code
  * function} row carries {@code label}, {@code arity}, {@code arg_reps}
@@ -88,8 +93,8 @@ import java.util.zip.ZipOutputStream;
  *
  * <p>Exit status: 0 success; 2 usage; 1 any envelope, build, or JAR
  * failure (the input JAR is left untouched: entries are staged to a
- * sibling temp and moved atomically, and an owned-name collision
- * refuses before the move).
+ * sibling temp and moved atomically; an owned-name collision, a second
+ * entry, or duplicate output across envelopes refuses before the move).
  */
 public final class ModuleEnvelopeMain {
   private ModuleEnvelopeMain() {}
@@ -109,14 +114,30 @@ public final class ModuleEnvelopeMain {
   /** Fixed JAR entry time for new entries, mirroring {@code Main}. */
   private static final LocalDateTime ENTRY_TIME = LocalDateTime.of(2000, 1, 1, 0, 0);
 
+  /** Exact keys of an entry-carrying (executable) envelope. */
+  private static final List<String> EXECUTABLE_KEYS = List.of("class", "coverage",
+      "data_bindings", "doc_sha256", "entry", "entry_label", "envelope_schema",
+      "imports", "manifest", "methods", "module", "owner", "profile",
+      "source_sha256", "statics", "unit");
+
+  /** Exact keys of an entryless (library) envelope: no entry, no entry_label. */
+  private static final List<String> LIBRARY_KEYS = List.of("class", "coverage",
+      "data_bindings", "doc_sha256", "envelope_schema", "imports", "manifest",
+      "methods", "module", "owner", "profile", "source_sha256", "statics",
+      "unit");
+
   public static void main(String[] argv) {
     System.exit(run(argv));
   }
 
-  /** Runs the CLI; separated for testability. */
+  /**
+   * Runs the CLI; separated for testability. {@code --envelope} is
+   * repeatable: every occurrence appends in argv order, so {@code --jar}
+   * may appear before, between, or after the envelopes.
+   */
   static int run(String[] argv) {
     Path jar = null;
-    Path envelope = null;
+    List<Path> envelopes = new ArrayList<>();
     for (int i = 0; i < argv.length; i++) {
       String arg = argv[i];
       if (arg.equals("--jar") || arg.equals("--envelope")) {
@@ -127,7 +148,7 @@ public final class ModuleEnvelopeMain {
         if (arg.equals("--jar")) {
           jar = value;
         } else {
-          envelope = value;
+          envelopes.add(value);
         }
       } else if (arg.startsWith("--")) {
         return usage("unknown option " + arg);
@@ -135,15 +156,18 @@ public final class ModuleEnvelopeMain {
         return usage("unexpected argument " + arg);
       }
     }
-    if (jar == null || envelope == null) {
-      return usage("--jar and --envelope are required");
+    if (jar == null || envelopes.isEmpty()) {
+      return usage("--jar and at least one --envelope are required");
     }
-    byte[] envelopeBytes;
-    try {
-      envelopeBytes = Files.readAllBytes(envelope);
-    } catch (IOException e) {
-      System.err.println("ghcjvm.compiler.finished.ModuleEnvelopeMain: cannot read envelope: " + e.getMessage());
-      return 1;
+    List<byte[]> envelopeBytes = new ArrayList<>();
+    for (int i = 0; i < envelopes.size(); i++) {
+      try {
+        envelopeBytes.add(Files.readAllBytes(envelopes.get(i)));
+      } catch (IOException e) {
+        System.err.println("ghcjvm.compiler.finished.ModuleEnvelopeMain: cannot read envelope["
+            + i + "]: " + e.getMessage());
+        return 1;
+      }
     }
     Map<String, byte[]> entries;
     try {
@@ -164,16 +188,19 @@ public final class ModuleEnvelopeMain {
   /** Prints usage to stderr; exit 2. */
   private static int usage(String message) {
     System.err.println("ghcjvm.compiler.finished.ModuleEnvelopeMain: " + message);
-    System.err.println("usage: ghcjvm.compiler.finished.ModuleEnvelopeMain --jar OUT.jar --envelope ENVELOPE.json");
+    System.err.println("usage: ghcjvm.compiler.finished.ModuleEnvelopeMain --jar OUT.jar --envelope ENVELOPE.json [--envelope MORE.json ...]");
     return 2;
   }
 
   /**
-   * Parses and validates the envelope, builds the module class, and
-   * returns the three owned JAR entries keyed by entry name.
+   * Parses and validates one envelope, builds the module class, and
+   * returns the owned entries keyed by entry name: the class and link
+   * manifest always, plus the entry record when the envelope carries
+   * an entry.
    *
    * @param envelopeBytes the exact envelope document bytes
-   * @return the class, link manifest, and entry record bytes by JAR name
+   * @return the class, link manifest, and (entry-carrying only) entry
+   *     record bytes by JAR name
    */
   static Map<String, byte[]> buildEntries(byte[] envelopeBytes) {
     if (envelopeBytes == null) {
@@ -189,17 +216,83 @@ public final class ModuleEnvelopeMain {
     }
   }
 
-  /** Validates the envelope and assembles the three owned entries. */
+  /**
+   * Parses and validates every envelope in order and merges the owned
+   * entries: at most one envelope may carry an entry (a second entry
+   * refuses), and duplicate class or link output across envelopes
+   * refuses instead of overwriting. Refusals name the envelope index.
+   *
+   * @param envelopes the exact envelope document bytes in argv order
+   * @return the merged owned entries by JAR name
+   */
+  static Map<String, byte[]> buildEntries(List<byte[]> envelopes) {
+    if (envelopes == null || envelopes.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "need at least one envelope");
+    }
+    List<Map<String, byte[]>> parts = new ArrayList<>();
+    int withEntry = 0;
+    for (int i = 0; i < envelopes.size(); i++) {
+      if (envelopes.get(i) == null) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope[" + i + "] needs bytes");
+      }
+      Map<String, byte[]> one;
+      try {
+        one = buildChecked(envelopes.get(i));
+      } catch (FinishedModuleReplay.FinishedRefused r) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope[" + i + "] refused: " + r.getMessage());
+      } catch (RuntimeException e) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope[" + i + "] internal refusal: " + e);
+      }
+      if (one.containsKey(ENTRY_RESOURCE)) {
+        withEntry++;
+      }
+      parts.add(one);
+    }
+    if (withEntry > 1) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "more than one envelope carries an entry");
+    }
+    Map<String, byte[]> merged = new LinkedHashMap<>();
+    for (Map<String, byte[]> one : parts) {
+      for (Map.Entry<String, byte[]> owned : one.entrySet()) {
+        if (merged.containsKey(owned.getKey())) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "duplicate owned entry " + owned.getKey() + " across envelopes");
+        }
+        merged.put(owned.getKey(), owned.getValue());
+      }
+    }
+    return merged;
+  }
+
+  /**
+   * Validates one envelope and assembles its owned entries: the class
+   * and link manifest always, plus the entry record when the envelope
+   * carries an entry.
+   */
   private static Map<String, byte[]> buildChecked(byte[] envelopeBytes) {
     String text = decodeUtf8(envelopeBytes, "envelope");
     Map<String, Object> env = EnvelopeJson.obj(
         EnvelopeJson.parse(text), "envelope");
-    EnvelopeJson.exactKeys(env,
-        List.of("class", "coverage", "data_bindings", "doc_sha256", "entry",
-            "entry_label", "envelope_schema", "imports", "manifest",
-            "methods", "module", "owner", "profile", "source_sha256",
-            "statics", "unit"),
-        "envelope");
+    // Two closed shapes on one schema: entry-carrying (executable)
+    // envelopes carry entry+entry_label, entryless (library) envelopes
+    // omit both keys entirely (never null).
+    boolean hasEntry = env.containsKey("entry");
+    boolean hasEntryLabel = env.containsKey("entry_label");
+    if (hasEntry != hasEntryLabel) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          hasEntry ? "envelope carries \"entry\" without \"entry_label\""
+              : "envelope carries \"entry_label\" without \"entry\"");
+    }
+    if (hasEntry) {
+      EnvelopeJson.exactKeys(env, EXECUTABLE_KEYS, "envelope");
+    } else {
+      EnvelopeJson.exactKeys(env, LIBRARY_KEYS, "envelope");
+    }
     if (EnvelopeJson.num(env.get("envelope_schema"), "envelope.envelope_schema")
         != ENVELOPE_SCHEMA) {
       throw new FinishedModuleReplay.FinishedRefused(
@@ -237,27 +330,31 @@ public final class ModuleEnvelopeMain {
           "envelope owner is not slash binary form: " + owner);
     }
     String ownerBinary = owner.replace('/', '.');
-    int entryLabel = EnvelopeJson.num(env.get("entry_label"), "envelope.entry_label");
-    if (entryLabel < 0) {
-      throw new FinishedModuleReplay.FinishedRefused(
-          "envelope entry_label out of range: " + entryLabel);
+    String declaringModule = null;
+    Map<String, Object> entryId = null;
+    int entryLabel = -1;
+    if (hasEntry) {
+      entryLabel = EnvelopeJson.num(env.get("entry_label"), "envelope.entry_label");
+      if (entryLabel < 0) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope entry_label out of range: " + entryLabel);
+      }
+      Map<String, Object> entryObj =
+          EnvelopeJson.obj(env.get("entry"), "envelope.entry");
+      EnvelopeJson.exactKeys(entryObj,
+          List.of("declaring_module", "id"), "envelope.entry");
+      declaringModule = EnvelopeJson.nonEmpty(
+          EnvelopeJson.str(entryObj.get("declaring_module"),
+              "envelope.entry.declaring_module"),
+          "envelope.entry.declaring_module");
+      if (!declaringModule.equals(module)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "envelope entry declares " + declaringModule
+                + " but the module is " + module);
+      }
+      entryId = EnvelopeJson.obj(entryObj.get("id"), "envelope.entry.id");
+      checkRootEntry(entryId);
     }
-    Map<String, Object> entryObj =
-        EnvelopeJson.obj(env.get("entry"), "envelope.entry");
-    EnvelopeJson.exactKeys(entryObj,
-        List.of("declaring_module", "id"), "envelope.entry");
-    String declaringModule = EnvelopeJson.nonEmpty(
-        EnvelopeJson.str(entryObj.get("declaring_module"),
-            "envelope.entry.declaring_module"),
-        "envelope.entry.declaring_module");
-    if (!declaringModule.equals(module)) {
-      throw new FinishedModuleReplay.FinishedRefused(
-          "envelope entry declares " + declaringModule
-              + " but the module is " + module);
-    }
-    Map<String, Object> entryId =
-        EnvelopeJson.obj(entryObj.get("id"), "envelope.entry.id");
-    checkRootEntry(entryId);
     List<FinishedModuleReplay.FinishedMethod> methods =
         decodeMethods(env.get("methods"), docHash, srcHash);
     List<FinishedModuleReplay.Binding> bindings = new ArrayList<>();
@@ -286,18 +383,31 @@ public final class ModuleEnvelopeMain {
         staticDefRows(manifestObj.get("static_defs"));
     agreeTableIds(imports, importRows, "envelope.imports");
     agreeTableIds(statics, staticRows, "envelope.statics");
+    // The writer gate needs a placed label even for entryless envelopes;
+    // pin the first method's own info index (never published: no entry
+    // record is rendered, and the label never reaches the class bytes).
+    int specLabel;
+    if (hasEntry) {
+      specLabel = entryLabel;
+    } else if (!methods.isEmpty() && !methods.get(0).infos().isEmpty()) {
+      specLabel = methods.get(0).infos().get(0).index();
+    } else {
+      specLabel = -1;
+    }
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
-        ownerBinary, methods, bindings, imports, statics, data, entryLabel);
+        ownerBinary, methods, bindings, imports, statics, data, specLabel);
     byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
         constructors, staticDefs);
-    String entry = renderEntry(declaringModule, entryId);
     Map<String, byte[]> entries = new LinkedHashMap<>();
     entries.put(className + ".class", cls);
     entries.put(className + ".link.json",
         manifest.getBytes(StandardCharsets.UTF_8));
-    entries.put(ENTRY_RESOURCE, entry.getBytes(StandardCharsets.UTF_8));
+    if (hasEntry) {
+      String entry = renderEntry(declaringModule, entryId);
+      entries.put(ENTRY_RESOURCE, entry.getBytes(StandardCharsets.UTF_8));
+    }
     return entries;
   }
 

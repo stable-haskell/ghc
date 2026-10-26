@@ -53,7 +53,9 @@ import java.util.stream.Stream;
  * manifest gates, entry record), the atomic JAR append (fresh create,
  * owned-name collision / symlinked output / corrupt original each
  * refuse with the input untouched and no temp left behind, usage
- * rows), the Linker constructor gates, class verification and
+ * rows), repeatable envelopes in argv order (entryless library shape,
+ * second-entry and duplicate-class refusals in both orders), the
+ * Linker constructor gates, class verification and
  * instantiation, the own-CAF fill with the second-cell guard, and
  * registry identity stability across links. Honest boundaries:
  * cross-module CAF fills, static-constructor builds, and guest
@@ -572,6 +574,106 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
+  /**
+   * The entryless (library) variant of the smoke envelope: the executable
+   * shape minus {@code entry} and {@code entry_label}.
+   */
+  private static Map<String, Object> libraryEnvelope(
+      List<Map<String, Object>> methods, String docHash, String srcHash) {
+    Map<String, Object> env = envelope(methods, docHash, srcHash);
+    env.remove("entry");
+    env.remove("entry_label");
+    return env;
+  }
+
+  /** Asserts the given envelopes refuse with a message naming the needle. */
+  private static void refuseContaining(
+      List<byte[]> envelopes, String needle, String name) {
+    try {
+      ModuleEnvelopeMain.buildEntries(envelopes);
+      check(name, false);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      boolean named = expected.getMessage() != null
+          && expected.getMessage().contains(needle);
+      if (!named) {
+        System.out.println(
+            "  refusal misses " + needle + ": " + expected.getMessage());
+      }
+      check(name, named);
+    } catch (RuntimeException e) {
+      System.out.println("  unexpected failure: " + e);
+      check(name, false);
+    }
+  }
+
+  /** An entryless envelope builds class and link only, no entry record. */
+  private static void entrylessCheck(String libraryJson) throws Exception {
+    Map<String, byte[]> entries;
+    try {
+      entries = ModuleEnvelopeMain.buildEntries(
+          libraryJson.getBytes(StandardCharsets.UTF_8));
+    } catch (FinishedModuleReplay.FinishedRefused e) {
+      check("entryless envelope builds class and link only", false);
+      System.out.println("  build refused: " + e.getMessage());
+      return;
+    }
+    check("entryless envelope builds class and link only",
+        entries.size() == 2
+            && entries.containsKey("hs/main/Main.class")
+            && entries.containsKey("hs/main/Main.link.json")
+            && !entries.containsKey(ModuleEnvelopeMain.ENTRY_RESOURCE));
+    if (entries.size() != 2) {
+      return;
+    }
+    try {
+      linkerChecks(entries);
+    } catch (Exception e) {
+      check("linker static path completes", false);
+      System.out.println("  link failed: " + e);
+    }
+  }
+
+  /**
+   * Repeatable {@code --envelope} collects in argv order, even with
+   * {@code --jar} interleaved: two copies refuse the duplicate class
+   * and create no jar, while the single-envelope control still appends.
+   */
+  private static void multiEnvelopeJarChecks(String envelopeJson, Path scratch)
+      throws Exception {
+    Path execFile = scratch.resolve("multi-exec.json");
+    Files.write(execFile, envelopeJson.getBytes(StandardCharsets.UTF_8));
+    Path jar = scratch.resolve("multi.jar");
+    try {
+      check("interleaved envelopes refuse the duplicate class",
+          ModuleEnvelopeMain.run(new String[] {
+              "--envelope", execFile.toString(), "--jar", jar.toString(),
+              "--envelope", execFile.toString()}) == 1);
+      check("duplicate refusal creates no jar", !Files.exists(jar));
+      assertNoTemps("multi refusal", scratch);
+      Path single = scratch.resolve("multi-single.jar");
+      try {
+        check("single envelope still appends",
+            ModuleEnvelopeMain.run(new String[] {
+                "--jar", single.toString(),
+                "--envelope", execFile.toString()}) == 0);
+        try (java.util.zip.ZipFile zip =
+            new java.util.zip.ZipFile(single.toFile())) {
+          check("single jar holds the three owned entries",
+              zip.size() == 3
+                  && zip.getEntry("hs/main/Main.class") != null
+                  && zip.getEntry("hs/main/Main.link.json") != null
+                  && zip.getEntry("META-INF/ghcjvm/entry.json") != null);
+        }
+      } finally {
+        Files.deleteIfExists(single);
+      }
+      assertNoTemps("multi append", scratch);
+    } finally {
+      Files.deleteIfExists(execFile);
+      Files.deleteIfExists(jar);
+    }
+  }
+
   /** A method row label that disagrees with the decoded index refuses. */
   private static void labelMutantCheck(String envelopeJson) {
     String tampered = envelopeJson.replaceFirst(
@@ -659,6 +761,14 @@ public final class ModuleEnvelopeMainCheck {
     Files.write(envelopeFile, envelopeJson.getBytes(StandardCharsets.UTF_8));
     check("usage without envelope is exit 2",
         ModuleEnvelopeMain.run(new String[] {"--jar", jar.toString()}) == 2);
+    check("usage without jar is exit 2",
+        ModuleEnvelopeMain.run(new String[] {
+            "--envelope", envelopeFile.toString()}) == 2);
+    check("dangling envelope value is exit 2",
+        ModuleEnvelopeMain.run(new String[] {
+            "--jar", jar.toString(), "--envelope"}) == 2);
+    check("dangling jar value is exit 2",
+        ModuleEnvelopeMain.run(new String[] {"--jar"}) == 2);
     check("unknown option is exit 2",
         ModuleEnvelopeMain.run(new String[] {
             "--jar", jar.toString(), "--envelope", envelopeFile.toString(),
@@ -763,6 +873,13 @@ public final class ModuleEnvelopeMainCheck {
     } catch (IllegalArgumentException e) {
       throw new IllegalStateException("envelope is not canonical JSON: " + e);
     }
+    String libraryJson;
+    try {
+      libraryJson = Json.render(libraryEnvelope(methods, docHash, srcHash));
+    } catch (IllegalArgumentException e) {
+      throw new IllegalStateException(
+          "library envelope is not canonical JSON: " + e);
+    }
     Map<String, byte[]> entries =
         ModuleEnvelopeMain.buildEntries(envelopeJson.getBytes(StandardCharsets.UTF_8));
     check("envelope builds the three owned entries",
@@ -779,9 +896,21 @@ public final class ModuleEnvelopeMainCheck {
     tamperedLinkCheck(entries);
     refusedRowCheck(envelopeJson);
     labelMutantCheck(envelopeJson);
+    entrylessCheck(libraryJson);
+    byte[] execBytes = envelopeJson.getBytes(StandardCharsets.UTF_8);
+    byte[] libBytes = libraryJson.getBytes(StandardCharsets.UTF_8);
+    refuseContaining(
+        List.of(execBytes, execBytes), "entry", "two entries refuse");
+    refuseContaining(List.of(libBytes, libBytes),
+        "duplicate", "duplicate library class refuses");
+    refuseContaining(List.of(libBytes, execBytes),
+        "duplicate", "library then executable refuses");
+    refuseContaining(List.of(execBytes, libBytes),
+        "duplicate", "executable then library refuses");
     Path scratch = Files.createTempDirectory("envelope-main-check");
     try {
       jarChecks(envelopeJson, scratch);
+      multiEnvelopeJarChecks(envelopeJson, scratch);
     } finally {
       Files.deleteIfExists(scratch.resolve("program.jar"));
       Files.deleteIfExists(scratch.resolve("envelope.json"));
