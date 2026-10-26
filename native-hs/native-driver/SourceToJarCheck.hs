@@ -75,21 +75,27 @@ import SourceToJar
   , JarFailure (..)
   , JarRequest (..)
   , StageCommand (..)
+  , EnvelopeUnit (..)
   , autoBootJavaValidation
   , resolveCliBootJava
   , validateBootJava
   , assembleCommand
   , autoArchiveCommand
   , buildClasspath
+  , checkHelperSources
   , checkSourceStable
   , checkUsage
   , compileCommand
   , compileRecordCommand
+  , envelopeJavaCommand
+  , envelopeProducerArgs
   , digestSource
   , entryDocFile
   , freshStageDir
+  , helperSourceFor
   , isAsync
   , mkJarSuccess
+  , planEnvelopeUnits
   , planSidecarFor
   , renderFailure
   , renderPrune
@@ -716,6 +722,138 @@ receiptLegs = do
   tenth <- check "reuse leg refuses a boot compile argv" (not (good (Just env, Just boot, Just envStaged, Nothing) (Just testReuse)))
   return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth])
 
+-- | Multi-document envelope legs (pure planning plus sandbox source
+-- reads, no tools): helpers sort before the entry in one producer
+-- invocation with repeatable triples plus @--entry-doc@, one consumer
+-- with repeated @--envelope@ flags, helper sources beside the entry
+-- source, and loud refusals for duplicate identities, multiple
+-- entries, a missing entry document, an incomplete module name, and
+-- a missing helper source. Single-module plans keep the legacy argv
+-- byte-for-byte.
+envelopeLegs :: FilePath -> IO Int
+envelopeLegs sandbox = do
+  let jstg = sandbox </> "jstg"
+      entry = jstg </> "Main.jstg.json"
+      helper = jstg </> "Helper.jstg.json"
+      srcMain = sandbox </> "Main.hs"
+      srcHelper = sandbox </> "Helper.hs"
+      stage = sandbox </> "stage"
+      entryEnv = stage </> "envelope.json"
+      helperEnv = stage </> "Helper.envelope.json"
+      docs = [entry, helper]
+  first <-
+    check
+      "envelope plan orders helpers sorted then entry last"
+      (case planEnvelopeUnits srcMain stage entry docs of
+        Right units ->
+          map unitDoc units == [helper, entry]
+            && map unitSource units == [srcHelper, srcMain]
+            && map unitEnvelope units == [helperEnv, entryEnv]
+        Left _ -> False)
+  second <-
+    check
+      "single-module plan keeps the entry spelling and legacy envelope name"
+      (case planEnvelopeUnits srcMain stage entry [entry] of
+        Right [unit] ->
+          unitDoc unit == entry
+            && unitSource unit == srcMain
+            && unitEnvelope unit == entryEnv
+        _ -> False)
+  third <-
+    check
+      "single-module producer argv is the legacy single triple"
+      (case planEnvelopeUnits srcMain stage entry [entry] of
+        Right units ->
+          envelopeProducerArgs "sha" entry units
+            == ["--doc", entry, "--source", srcMain, "--out", entryEnv, "--sha256sum", "sha"]
+        Left _ -> False)
+  fourth <-
+    check
+      "multi-doc producer argv repeats triples and names the entry doc"
+      (case planEnvelopeUnits srcMain stage entry docs of
+        Right units ->
+          envelopeProducerArgs "sha" entry units
+            == [ "--doc", helper, "--source", srcHelper, "--out", helperEnv
+               , "--doc", entry, "--source", srcMain, "--out", entryEnv
+               , "--entry-doc", entry, "--sha256sum", "sha"
+               ]
+        Left _ -> False)
+  fifth <-
+    check
+      "helper envelopes apply helpers-first with repeated flags"
+      (let ec = envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" [helperEnv, entryEnv]
+        in scEvidence ec
+            == [ "/bin/java", "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", "/cp"
+               , "ghcjvm.compiler.finished.ModuleEnvelopeMain", "--jar", "/p/program.jar"
+               , "--envelope", helperEnv, "--envelope", entryEnv
+               ]
+            && scTool ec == "/bin/java"
+            && case scArgs ec of
+              (found : _) -> found /= "/bin/java"
+              [] -> False)
+  sixth <-
+    check
+      "single-module consumer argv is the legacy single envelope"
+      (let ec = envelopeJavaCommand "/bin/java" "/cp" "/p/program.jar" [entryEnv]
+        in scEvidence ec
+            == [ "/bin/java", "-Xmx1g", "-XX:ActiveProcessorCount=4", "-cp", "/cp"
+               , "ghcjvm.compiler.finished.ModuleEnvelopeMain", "--jar", "/p/program.jar"
+               , "--envelope", entryEnv
+               ])
+  seventh <-
+    check
+      "duplicate identities across docs refuse"
+      (let other = sandbox </> "other" </> "Helper.jstg.json"
+        in case planEnvelopeUnits srcMain stage entry [entry, helper, other] of
+            Left why -> "duplicate" `isInfixOf` why
+            Right _ -> False)
+  eighth <-
+    check
+      "multiple entry documents refuse"
+      (let other = sandbox </> "other" </> "Main.jstg.json"
+        in case planEnvelopeUnits srcMain stage entry [entry, other] of
+            Left why -> "multiple" `isInfixOf` why
+            Right _ -> False)
+  ninth <-
+    check
+      "no entry document among collected docs refuses"
+      (case planEnvelopeUnits srcMain stage entry [helper] of
+        Left why -> "entry document" `isInfixOf` why
+        Right _ -> False)
+  tenth <-
+    check
+      "incomplete module document name refuses"
+      (let bad = jstg </> "Helper.txt"
+        in case planEnvelopeUnits srcMain stage entry [entry, bad] of
+            Left why -> "incomplete module" `isInfixOf` why
+            Right _ -> False)
+  eleventh <-
+    check
+      "helper source maps beside the entry source"
+      (helperSourceFor srcMain "Helper" == srcHelper)
+  planned <- case planEnvelopeUnits srcMain stage entry docs of
+    Left why -> do
+      hPutStrLn stderr ("FAIL envelope plan unexpectedly refused: " ++ why)
+      return []
+    Right units -> return units
+  twelfth <- case planned of
+    [] -> return 1
+    units -> do
+      missing <- checkHelperSources entry units
+      check
+        "missing helper source refuses without fallback"
+        (case missing of
+          Left why -> "helper source" `isInfixOf` why
+          Right _ -> False)
+  writeFile srcMain "module Main where\n"
+  writeFile srcHelper "module Helper where\n"
+  thirteenth <- case planned of
+    [] -> return 1
+    units -> do
+      present <- checkHelperSources entry units
+      check "readable helper sources accept" (present == Right ())
+  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth, thirteenth])
+
 main :: IO ()
 main = do
   cwd <- getCurrentDirectory
@@ -725,7 +863,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root])
         return (sum own))
   if fails /= 0
     then do
