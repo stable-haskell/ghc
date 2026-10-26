@@ -272,6 +272,7 @@ import InstalledResources
   , ResourceRefusal
   , bootArchiveFilePath
   , bootArchiveWriterVersion
+  , digestLabel
   , digestPath
   , discoverBootArchiveConfig
   , discoverInstalledResources
