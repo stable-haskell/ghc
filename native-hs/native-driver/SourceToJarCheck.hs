@@ -705,7 +705,6 @@ receiptLegs = do
         , identityProducerReceipt = hex 'f'
         }
       testReuse = ArchiveReused (hex 'a') (hex 'b') [("doc", hex 'c')] testIdentity "copy.jar" 7
-      Right testCompiled = mkBootCompiled boot "p.jar" 7
       good shape receipt = case mkJarSuccess "o.jar" 9 3 cc ac
         (Just ccStaged) (Just acStaged)
         (slot1 shape) (slot2 shape) (slot3 shape) (slot4 shape) receipt of
@@ -719,6 +718,9 @@ receiptLegs = do
       legacy = (Nothing, Nothing, Nothing, Nothing)
       compile = (Just env, Just boot, Just envStaged, Just bootStaged)
       reuse = (Just env, Nothing, Just envStaged, Nothing)
+  testCompiled <- case mkBootCompiled boot "p.jar" 7 of
+    Left why -> ioError (userError ("boot-compiled fixture refused: " ++ why))
+    Right compiled -> pure compiled
   first <- check "legacy receipt carries no boot-library receipt" (good legacy Nothing)
   second <- check "legacy receipt refuses a boot-compile receipt" (not (good legacy (Just testCompiled)))
   third <- check "legacy receipt refuses a reuse receipt" (not (good legacy (Just testReuse)))
