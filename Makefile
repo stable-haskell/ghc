@@ -1260,19 +1260,19 @@ native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the seal
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/resource-digest-batch/ResourceDigestBatch.hs \
-	  -odir "$$OUTDIR" -hidir "$$OUTDIR"; \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ResourceDigestBatch.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/native-pipeline/PipelineDigestBatch.hs \
-	  -odir "$$OUTDIR" -hidir "$$OUTDIR"; \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/PipelineDigestBatch.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/native-jar-cli/JarMain.hs \
-	  -odir "$$OUTDIR" -hidir "$$OUTDIR"; \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
 	test -r "$$OUTDIR/Main.o"; \
 	test -r "$$OUTDIR/PipelineDigestBatch.o"; \
 	test -r "$$OUTDIR/ResourceDigestBatch.o"; \
