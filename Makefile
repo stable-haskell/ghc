@@ -1545,6 +1545,7 @@ native-prune-transport-reuse-build: ## Strict CLI-only prune-transport build reu
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
 	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
+	  -main-is MetadataPruneMain \
 	  native-hs/metadata-prune-transport/MetadataPruneMain.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMain.hi"; \
 	test -r "$$OUTDIR/MetadataPruneMain.o"; \

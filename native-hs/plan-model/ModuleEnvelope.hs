@@ -97,7 +97,7 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, catch, evaluate, mask, onException, try)
 import Control.Monad (unless, when)
 import Data.Char (ord)
-import Data.IORef (newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, nub, partition)
 import qualified LinkMetadata as LM
 import ModuleBody (BodyRole (..))
