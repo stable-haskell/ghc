@@ -139,6 +139,7 @@ module SourceToJar
   , JarRequest (..)
   , JarFailure (..)
   , JarSuccess (..)
+  , mkJarSuccess
   , StageCommand (..)
   , buildClasspath
   , validatorClasspath
