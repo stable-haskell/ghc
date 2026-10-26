@@ -175,7 +175,10 @@ import ModuleRequest
   , mrUnit
   , peDeclaringModule
   , peWorker
+  , rbaArity
   , rbaIdent
+  , rbaKind
+  , rbaLabel
   , validateBodyAlt
   , validateModuleRequest
   )
@@ -443,7 +446,7 @@ collectionPlacements req = do
     -- with its identity named.
     hasCarrier binding = case mbBody binding of
       Just _ -> True
-      Nothing -> mbKind binding == KindFunction || mbKind binding == KindCaf
+      Nothing -> mbKind binding == LM.KindFunction || mbKind binding == LM.KindCaf
     placement binding = do
       let ident = mbId binding
           ctx = "collection placement (" ++ LM.prettyIdentity ident ++ ")"
