@@ -291,7 +291,7 @@ admitTopIdentity ctx binder = do
 
 -- | One missing enclosing field on an admitted binder.
 requireField :: String -> Maybe String -> Either String String
-requireField ctx (Just text)
+requireField _ctx (Just text)
   | not (null text) = Right text
 requireField ctx _ = Left ("admitted binder lacks " ++ ctx)
 
