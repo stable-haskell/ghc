@@ -1232,48 +1232,87 @@ native-jar-live-check-build: ## Strict single-job build of the native source-to-
 	  native-hs/native-jar-accept/SourceToJarLiveCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-livecheck"
 
-# Reuse-only production CLI build. The v24-qualified check closure
-# (191 modules incl the SourceToJarCheck Main) already covers every
-# dependency of the production entry: JarMain's project closure adds
-# exactly Main (JarMain.hs), PipelineDigestBatch and
-# ResourceDigestBatch (statically verified from current module
-# headers; zero .hs drift since the qualified source). This target
-# compiles ONLY those three modules with ghc -c against the
-# caller-bound READONLY reuse .hi (same PINNED_GHC, flags and
-# packages as native-jar-check-build; -i reset plus reuse dir; no
-# --make, no rebuild, no timestamp assumption), then explicitly
-# links the three new .o with every reuse .o EXCEPT the checker
-# Main.o. GHC rejects incompatible .hi fingerprints on its own;
-# the recipe additionally asserts exactly one reuse Main.o is
-# excluded and every linked object is readable. Owned obj/dumps
-# only; the reuse dir is never written.
+# Reuse-only production CLI build. The sealed v24 check objects
+# (190 .o + 190 .hi, manifest-bound, Main deliberately excluded)
+# already cover every dependency of the production entry:
+# JarMain's project closure adds exactly Main (JarMain.hs),
+# PipelineDigestBatch and ResourceDigestBatch (statically verified
+# from current module headers; zero .hs drift since the qualified
+# source). This target compiles ONLY those three modules with
+# ghc -c against the caller-bound READONLY reuse .hi (same
+# PINNED_GHC, flags and packages as native-jar-check-build; -i
+# reset plus reuse dir; no --make, no rebuild, no timestamp
+# assumption), in dependency order so each new .hi is visible to
+# the next (ResourceDigestBatch, then PipelineDigestBatch, then
+# JarMain; GHC rejects incompatible .hi fingerprints on its own).
+# It then explicitly links the three new .o with the bound 190
+# reuse .o named below (nested Jstg/ paths included; no glob, no
+# Main anywhere). Owned obj/dumps only; the reuse dir is never
+# written.
 .PHONY: native-jar-cli-reuse-build
 .NOTPARALLEL: native-jar-cli-reuse-build
-native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the sealed check objects (ghc -c ONLY JarMain+PipelineDigestBatch+ResourceDigestBatch against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of the 3 new .o + all reuse .o except the checker Main.o; same qualified flags/packages as native-jar-check-build; caller supplies JAR_REUSE_OBJDIR)
+native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the sealed check objects (ghc -c ONLY ResourceDigestBatch then PipelineDigestBatch then JarMain against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of the 3 new .o + the bound 190 reuse .o; same qualified flags/packages as native-jar-check-build; caller supplies JAR_REUSE_OBJDIR)
 	@set -eu; \
 	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/cli-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/cli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
+	  native-hs/resource-digest-batch/ResourceDigestBatch.hs \
+	  -odir "$$OUTDIR" -hidir "$$OUTDIR"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/native-pipeline/PipelineDigestBatch.hs \
-	  native-hs/resource-digest-batch/ResourceDigestBatch.hs \
+	  -odir "$$OUTDIR" -hidir "$$OUTDIR"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/native-jar-cli/JarMain.hs \
-	  -odir "$$OUTDIR" -ohi "$$OUTDIR"; \
+	  -odir "$$OUTDIR" -hidir "$$OUTDIR"; \
 	test -r "$$OUTDIR/Main.o"; \
 	test -r "$$OUTDIR/PipelineDigestBatch.o"; \
 	test -r "$$OUTDIR/ResourceDigestBatch.o"; \
 	set -- "$$OUTDIR/Main.o" "$$OUTDIR/PipelineDigestBatch.o" "$$OUTDIR/ResourceDigestBatch.o"; \
-	saw_main=0; kept=0; \
-	for obj in "$$JAR_REUSE_OBJDIR"/*.o; do \
-	  case "$$obj" in \
-	    */Main.o) saw_main=$$((saw_main+1)); continue;; \
-	  esac; \
-	  test -r "$$obj"; set -- "$$@" "$$obj"; kept=$$((kept+1)); \
+	for obj in \
+	  AtomicOutput.o BinderValidate.o BootArchiveReuse.o BootCanonicalJson.o BootNativeGate.o BootPhaseTiming.o \
+	  BootValidation.o BootValidatorCli.o BootValidatorLaunch.o BootValidatorPolicyFile.o BootValidatorRun.o BootValidatorSandbox.o \
+	  BootValidatorSnapshot.o BoundedInput.o CanonicalValidate.o Capture.o CaseValidate.o CharChr.o \
+	  CharOrd.o CharPredicate.o CharPredicateLiteral.o CompilerPolicy.o Composer.o DoubleAdd.o \
+	  DoubleAddLiteral.o DoubleDiv.o DoubleDivLiteral.o DoubleMul.o DoubleMulLiteral.o DoubleSubLiteral.o \
+	  DriverBinding.o EqualProject.o ExprValidate.o ExternalValidate.o FeatureValidate.o FloatAdd.o \
+	  FloatAddLiteral.o FloatDiv.o FloatDivLiteral.o FloatMul.o FloatMulLiteral.o FloatSubLiteral.o \
+	  FpAbs.o FpBitcast.o FpCompare.o FpCompareCase.o FpCompareEmit.o FpConvert.o \
+	  FpNegate.o FpSqrt.o FpSubtract.o FreeValidate.o FrontendExecBinding.o FrontendWrapperSupport.o \
+	  FullValidation.o HeaderValidate.o InstalledResources.o Int1632Arithmetic.o Int1632Predicate.o Int64Arithmetic.o \
+	  Int64ArithmeticLiteral.o Int64CaseTree.o Int64Chain.o Int64EqualityCase.o Int64Negate.o Int64OrderCase.o \
+	  Int64Predicate.o Int64PredicateLiteral.o Int64QuotRem.o Int64Shift.o Int64ShiftLiteral.o Int64ToInt.o \
+	  Int64Word64Cast.o Int8Arithmetic.o Int8Predicate.o IntArithmetic.o IntArithmeticLiteral.o IntBit.o \
+	  IntBitCaseTree.o IntBitLiteral.o IntCaseTree.o IntChain.o IntChainThree.o IntComplement.o \
+	  IntJoin.o IntNarrow.o IntNegate.o IntNonTailCallFrame.o IntNonTailCallFrameFamily.o IntNonTailCallShape.o \
+	  IntOrderCase.o IntPredicate.o IntPredicateLiteral.o IntPrimitiveCase.o IntQuotRem.o IntShift.o \
+	  IntShiftLiteral.o IntTailCall.o IntToInt64.o Jstg/Ast.o Jstg/Gate.o Jstg/Json.o \
+	  LetValidate.o LiteralValidate.o LowerAddLiteral.o Lowerer.o MetadataValidate.o NativePlanAuto.o \
+	  Pipeline.o PipelineTiming.o PlanAdmission.o PlanCollection.o PlanLower.o PlanModel.o \
+	  PlanRoute.o ProcAdapter.o PruneStage.o ResourceAdmission.o SchemaValidate.o ScopeValidate.o \
+	  SizedIntArithmeticLiteral.o SizedIntCaseTree.o SizedIntCast.o SizedIntNegate.o SizedIntQuotRem.o SizedIntShift.o \
+	  SizedWordArithmeticLiteral.o SizedWordBit.o SizedWordBitCaseTree.o SizedWordCaseTree.o SizedWordCast.o SizedWordComplement.o \
+	  SizedWordQuotRem.o SizedWordShift.o SourceToJar.o StagePolicyIO.o SupervisedCapture.o T1Encoder.o \
+	  TableValidate.o TickValidate.o Validate.o Word1632Arithmetic.o Word1632Predicate.o Word64Arithmetic.o \
+	  Word64ArithmeticLiteral.o Word64Bit.o Word64BitCaseTree.o Word64BitLiteral.o Word64CaseTree.o Word64Cast.o \
+	  Word64EqualityCase.o Word64Not.o Word64OrderCase.o Word64Predicate.o Word64PredicateLiteral.o Word64QuotRem.o \
+	  Word64Shift.o Word64ShiftLiteral.o Word8Arithmetic.o Word8Predicate.o WordBit.o WordBitCaseTree.o \
+	  WordBitLiteral.o WordBitReverse.o WordBitReverseNative.o WordBitReverseWide.o WordByteSwap.o WordCaseTree.o \
+	  WordCast.o WordChain.o WordClz.o WordClz16.o WordClz32.o WordClz64.o \
+	  WordClz8.o WordComplement.o WordCtz.o WordEquality.o WordJoin.o WordLiteral.o \
+	  WordNarrow.o WordOrder.o WordOrderCase.o WordPopCount.o WordPredicateLiteral.o WordPrimitiveCase.o \
+	  WordProject.o WordQuotRem.o WordShift.o WordShiftLiteral.o \
+	; do \
+	  test -r "$$JAR_REUSE_OBJDIR/$$obj"; set -- "$$@" "$$JAR_REUSE_OBJDIR/$$obj"; \
 	done; \
-	test "$$saw_main" -eq 1; \
-	test "$$kept" -ge 1; \
 	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
 	  "$$@" \
