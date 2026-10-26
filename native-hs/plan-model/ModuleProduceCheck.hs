@@ -34,8 +34,7 @@ import Jstg.Ast
   , binderIdent
   )
 import ModuleBody
-  ( BodyBlock
-  , BodyContract
+  ( BodyContract
   , bbConUses
   , bcBinding
   , bcBlocks
