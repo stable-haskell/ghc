@@ -30,6 +30,18 @@ is NOT acceptance):
       `*.staging-*` dir, and no owned-TMPDIR scratch.
   07  failed rebuild (missing-import shape) preserves the previous
       successful artifact bytes, and the preserved program still runs.
+  08  duplicate module identities (staged Main importing two file stems
+      both headed `module Salutation`): loud refusal, no JAR, no
+      `.building` partial, no `*.staging-*` dir, no owned-TMPDIR scratch.
+  09  multiple program entries (helper WITH its own entry): loud refusal
+      per the multi-envelope seam contract, no JAR, no partials, no
+      owned-TMPDIR scratch.
+  10  entry doc without entry (`module Main` with no entry point): loud
+      refusal, no JAR, no partials, no owned-TMPDIR scratch.
+  11  incomplete module (entry type without its binding): loud refusal,
+      no JAR, no partials, no owned-TMPDIR scratch.
+  12  missing helper source (importing Main staged alone): loud refusal,
+      no JAR, no partials, no owned-TMPDIR scratch.
 
 Admission (mirrors the `native-*-pipeline-check` guard via the shared
 prologue): every execution leg requires `GHC_JVM_NATIVE_PLAN_LEASED=1`
@@ -150,6 +162,31 @@ def _assert_exact_runs(test: unittest.TestCase, pro: object,
                          f"log: {pro.logdir}")
 
 
+def _assert_loud_refusal(test: unittest.TestCase, pro: object,
+                         work: Path, tmp_before: set[str]) -> None:
+    """Loud-refusal oracle for failed fresh builds (the test_06 shape):
+    nonzero is asserted by the caller; here no OUT, no OUT.building, no
+    jar/building/staging/scratch partials in the work dir, and no
+    owned-TMPDIR scratch. Failed builds publish nothing."""
+    logdir = pro.logdir
+    test.assertFalse((work / "OUT.jar").exists(),
+                     f"failed build left OUT\nlog: {logdir}")
+    test.assertFalse((work / "OUT.jar.building").exists(),
+                     f"failed build left OUT.building\nlog: {logdir}")
+    leftovers = sorted(p for p in demo.snapshot_tree(work)
+                       if p.endswith(".jar") or p.endswith(".building")
+                       or ".staging-" in p
+                       or "scratch" in p.lower() or p.startswith("tmp"))
+    (logdir / "work-listing.txt").write_text(
+        "\n".join(sorted(demo.snapshot_tree(work))) + "\n", encoding="utf-8")
+    test.assertEqual(leftovers, [],
+                     f"failed build left partials: {leftovers}\nlog: {logdir}")
+    tmp_new = demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - tmp_before)
+    test.assertEqual(tmp_new, [],
+                     f"failed build left owned-TMPDIR scratch: "
+                     f"{tmp_new}\nlog: {logdir}")
+
+
 class FreshHelloFixturesStructure(unittest.TestCase):
     """Pure fixture reads: no lease, no compiler, no java. Runs anywhere."""
 
@@ -223,6 +260,50 @@ class FreshHelloFixturesStructure(unittest.TestCase):
                         direct.append(dotted)
         self.assertEqual(direct, [],
                          f"direct process-spawn call/import nodes: {direct}")
+
+
+class FreshHelloMultiEnvelopeFixturesStructure(unittest.TestCase):
+    """Pure fixture reads for the multi-envelope seam legs (08-12): no
+    lease, no compiler, no java. Runs anywhere."""
+
+    def test_00b_multi_envelope_fixtures_present_and_exact(self) -> None:
+        expected = {
+            "MainWithDupHelper.hs": "SalutationDup",
+            "SalutationDup.hs": "module Salutation",
+            "SalutationWithEntry.hs": "greetAction",
+            "MainWithoutEntry.hs": "module Main where",
+            "MainIncomplete.hs": "main :: IO ()",
+        }
+        for name, marker in expected.items():
+            with self.subTest(fixture=name):
+                text = (FIXTURES / name).read_text(encoding="utf-8")
+                self.assertIn(marker, text, f"fixture {name} lost its marker")
+        # Duplicate-identity premise: two staged file stems headed with
+        # the SAME module identity.
+        self.assertIn("module Salutation",
+                      (FIXTURES / "Salutation.hs").read_text(encoding="utf-8"))
+        self.assertIn("module Salutation",
+                      (FIXTURES / "SalutationDup.hs").read_text(encoding="utf-8"))
+        self.assertIn("import qualified Salutation as Hello",
+                      (FIXTURES / "MainWithDupHelper.hs").read_text(encoding="utf-8"))
+        # Multiple-entries premise: the helper still carries the
+        # NOINLINE action AND its own entry point.
+        with_entry = (FIXTURES / "SalutationWithEntry.hs").read_text(encoding="utf-8")
+        self.assertIn("{-# NOINLINE greetAction #-}", with_entry)
+        self.assertIn("\nmain = ", with_entry)
+        # Missing-entry premise: a `module Main` with no entry binding.
+        without_entry = (FIXTURES / "MainWithoutEntry.hs").read_text(encoding="utf-8")
+        self.assertIn("module Main where", without_entry)
+        self.assertNotIn("main ::", without_entry)
+        self.assertNotIn("main =", without_entry)
+        # Incomplete-module premise: the entry type without its binding.
+        incomplete = (FIXTURES / "MainIncomplete.hs").read_text(encoding="utf-8")
+        self.assertIn("main :: IO ()", incomplete)
+        self.assertNotIn("putStrLn", incomplete)
+        # Missing-helper premise (existing fixture, read-only): the
+        # importing Main names Salutation, which leg 12 stages without.
+        self.assertIn("import qualified Salutation as Hello",
+                      (FIXTURES / "MainWithHelper.hs").read_text(encoding="utf-8"))
 
 
 class NativeFreshHelloAcceptance(unittest.TestCase):
@@ -467,6 +548,109 @@ class NativeFreshHelloAcceptance(unittest.TestCase):
                               commands["run-preserved"], elsewhere)
         self.assertEqual((run.returncode, run.stdout, run.stderr),
                          (0, HELLO_OUT, b""), f"log: {logdir}")
+        basics._assert_file_bindings(self, bindings)
+
+    def test_08_duplicate_module_identities_refused(self) -> None:
+        """Duplicate module identities (two staged stems headed
+        `module Salutation`, both imported): loud refusal, no publish."""
+        pro = basics._prologue(self, "fresh-dupe")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-dupe-"),
+                      {"MainWithDupHelper.hs": "Main.hs",
+                       "Salutation.hs": "Salutation.hs",
+                       "SalutationDup.hs": "SalutationDup.hs"})
+        commands = {"compile": [str(pro.cli), "-o", "OUT.jar", "Main.hs"]}
+        bindings = basics._record_inputs(
+            self, logdir,
+            files=_fixture_files(pro, "MainWithDupHelper.hs",
+                                 "Salutation.hs", "SalutationDup.hs"),
+            commands=commands)
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
+        self.assertNotEqual(cpl.returncode, 0,
+                            "duplicate module identities must fail")
+        _assert_loud_refusal(self, pro, work, tmp_before)
+        basics._assert_file_bindings(self, bindings)
+
+    def test_09_multiple_program_entries_refused(self) -> None:
+        """Multiple program entries (helper WITH its own entry): loud
+        refusal per the multi-envelope seam contract (a helper WITH an
+        entry refuses as multiple-entry), no publish."""
+        pro = basics._prologue(self, "fresh-multi")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-multi-"),
+                      {"MainWithHelper.hs": "Main.hs",
+                       "SalutationWithEntry.hs": "Salutation.hs"})
+        commands = {"compile": [str(pro.cli), "-o", "OUT.jar", "Main.hs"]}
+        bindings = basics._record_inputs(
+            self, logdir,
+            files=_fixture_files(pro, "MainWithHelper.hs",
+                                 "SalutationWithEntry.hs"),
+            commands=commands)
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
+        self.assertNotEqual(cpl.returncode, 0,
+                            "multiple program entries must fail")
+        _assert_loud_refusal(self, pro, work, tmp_before)
+        basics._assert_file_bindings(self, bindings)
+
+    def test_10_entry_doc_without_entry_refused(self) -> None:
+        """Entry doc without entry (`module Main` with no entry point):
+        loud refusal (missing entry), no publish."""
+        pro = basics._prologue(self, "fresh-noentry")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-noentry-"),
+                      {"MainWithoutEntry.hs": "Main.hs"})
+        commands = {"compile": [str(pro.cli), "-o", "OUT.jar", "Main.hs"]}
+        bindings = basics._record_inputs(
+            self, logdir, files=_fixture_files(pro, "MainWithoutEntry.hs"),
+            commands=commands)
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
+        self.assertNotEqual(cpl.returncode, 0,
+                            "entry doc without entry must fail")
+        _assert_loud_refusal(self, pro, work, tmp_before)
+        basics._assert_file_bindings(self, bindings)
+
+    def test_11_incomplete_module_refused(self) -> None:
+        """Incomplete module (entry type without its binding): loud
+        refusal, no publish."""
+        pro = basics._prologue(self, "fresh-incompl")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-incompl-"),
+                      {"MainIncomplete.hs": "Main.hs"})
+        commands = {"compile": [str(pro.cli), "-o", "OUT.jar", "Main.hs"]}
+        bindings = basics._record_inputs(
+            self, logdir, files=_fixture_files(pro, "MainIncomplete.hs"),
+            commands=commands)
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
+        self.assertNotEqual(cpl.returncode, 0,
+                            "incomplete module must fail")
+        _assert_loud_refusal(self, pro, work, tmp_before)
+        basics._assert_file_bindings(self, bindings)
+
+    def test_12_missing_helper_source_refused(self) -> None:
+        """Missing helper source (importing Main staged alone, no
+        Salutation.hs sibling): loud refusal, no publish."""
+        pro = basics._prologue(self, "fresh-nohelper")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-nohelper-"),
+                      {"MainWithHelper.hs": "Main.hs"})
+        commands = {"compile": [str(pro.cli), "-o", "OUT.jar", "Main.hs"]}
+        bindings = basics._record_inputs(
+            self, logdir, files=_fixture_files(pro, "MainWithHelper.hs"),
+            commands=commands)
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
+        self.assertNotEqual(cpl.returncode, 0,
+                            "missing helper source must fail")
+        _assert_loud_refusal(self, pro, work, tmp_before)
         basics._assert_file_bindings(self, bindings)
 
 

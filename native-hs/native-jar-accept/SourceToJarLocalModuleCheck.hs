@@ -34,6 +34,12 @@
 -- No unowned data is deleted. Genuine async cancellation propagates through
 -- runCaptured; the caller still owns final process/extraction cleanup checks.
 -- This covers one two-module program, not general module/package support.
+-- The multi-envelope seam rules it must preserve (entry doc by filename,
+-- helpers sorted then Main last, helper-source sibling rule, unclaimed
+-- docs fail loudly, failed builds publish nothing) are pinned by
+-- 'multiEnvelopeEntryDoc'/'multiEnvelopeOrder'/'helperSourceFor' and the
+-- 'seamSelfCheck' below; executed multi-shape refusal legs live in
+-- tests/e2e/test_native_fresh_hello_acceptance.py.
 module Main (main) where
 
 import Capture (CaptureFailure (..), DrainOutcome (..))
@@ -50,7 +56,7 @@ import System.Directory
   ( canonicalizePath, copyFile, createDirectory, doesFileExist, getFileSize
   , listDirectory, renameFile, withCurrentDirectory )
 import System.Environment (getArgs)
-import System.FilePath ((</>), isAbsolute, takeFileName)
+import System.FilePath ((</>), (<.>), dropExtension, isAbsolute, takeDirectory, takeFileName)
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 import System.Posix.Files
   ( getSymbolicLinkStatus, isDirectory, isRegularFile, isSymbolicLink
@@ -94,6 +100,8 @@ main = do
 
 check :: Tools -> FilePath -> IO ()
 check tools ownedSpelling = do
+  -- Frozen seam rules first: no children, no tools, no network.
+  seamSelfCheck
   let fixtureDir = repository tools </> "tests/e2e/fixtures/source-to-jar-demo/localimport"
       fixtureMain = fixtureDir </> "Main.hs"
       fixtureHelper = fixtureDir </> "Greeting.hs"
@@ -290,6 +298,45 @@ missingHelper label (status, out, err) = do
   assert (label ++ ": clear diagnostic names the missing helper")
     (C8.pack "Greeting" `BS.isInfixOf` diagnostics
       && C8.pack "source-to-jar refused: frontend failed: ProcExit 1" `BS.isInfixOf` diagnostics)
+
+-- Multi-envelope seam (AGREED 2026-10-26, frozen for lanes): the wire
+-- stays @envelope_schema:1@/@finished-module-v1@/@full@; the executable
+-- (entry-doc) envelope keeps @entry@+@entry_label@ while library
+-- envelopes OMIT both keys. The entry document is @Main.jstg.json@ by
+-- filename; only it may take the Hello route and it must carry the
+-- program entry, while helper documents take the collection route with
+-- no entry (a helper WITH an entry refuses as multiple-entry; an entry
+-- doc WITHOUT one refuses as missing-entry). Helper sources follow the
+-- sibling rule below with no fallback; helpers run sorted with Main
+-- last; any unclaimed document fails the whole program loudly; failed
+-- builds publish nothing.
+multiEnvelopeEntryDoc :: FilePath
+multiEnvelopeEntryDoc = "Main.jstg.json"
+
+-- Helpers sorted, entry last: the single Java application run repeats
+-- @--envelope@ in this order.
+multiEnvelopeOrder :: [FilePath] -> FilePath -> [FilePath]
+multiEnvelopeOrder helpers entry = sort helpers ++ [entry]
+
+-- Helper source sibling rule: @takeDirectory jrSource </> docStem.hs@
+-- where @docStem@ is the document filename minus its @.jstg.json@
+-- suffix, with no fallback; a missing helper source refuses loudly.
+helperSourceFor :: FilePath -> FilePath -> FilePath
+helperSourceFor jrSource docPath =
+  takeDirectory jrSource </> dropExtension (dropExtension (takeFileName docPath)) <.> "hs"
+
+-- Source-only self-check of the frozen seam rules above: no children,
+-- no tools, no network. Runs first inside 'check', before any child.
+seamSelfCheck :: IO ()
+seamSelfCheck = do
+  assert "entry doc is Main.jstg.json by filename"
+    (multiEnvelopeEntryDoc == "Main.jstg.json")
+  assert "helpers sort before entry, entry last"
+    (multiEnvelopeOrder ["B.jstg.json", "A.jstg.json"] "Main.jstg.json"
+      == ["A.jstg.json", "B.jstg.json", "Main.jstg.json"])
+  assert "helper source sibling rule"
+    (helperSourceFor "/work/Main.hs" "/stage/Salutation.jstg.json"
+      == "/work/Salutation.hs")
 
 regularNonempty :: FilePath -> IO ()
 regularNonempty path = do
