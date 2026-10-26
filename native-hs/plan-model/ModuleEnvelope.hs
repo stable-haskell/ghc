@@ -75,12 +75,15 @@ module ModuleEnvelope
   , maxInputBytes
   , Envelope (..)
   , EnvelopeRefusal (..)
+  , LibraryEnvelope (..)
   , produceEnvelope
   , produceEnvelopeNative
+  , produceHelperEnvelope
   , pairResumeMethodInfo
   , checkPairResumeInfo
   , refusalMessage
   , encodeEnvelope
+  , encodeLibraryEnvelope
   , hashFileBytes
   , hashInputArgs
   , hashInputArgsObserved
@@ -141,6 +144,7 @@ import ModuleCollection
   , cmLabel
   , collectEntryMethods
   , collectionGeometry
+  , collectionPlacements
   , isFrameOp
   , matchPairContinuation
   , nativeBankGeometry
@@ -244,6 +248,27 @@ data Envelope = Envelope
   , envStaticDefs :: [LM.StaticDef]
   } deriving (Eq, Show)
 
+-- | One admitted library envelope: the same carriers as 'Envelope'
+-- but with no whole-program entry. The wire omits the @entry@ and
+-- @entry_label@ keys (schema stays @envelope_schema:1@, no nulls), so
+-- a helper can never carry a forged entry.
+data LibraryEnvelope = LibraryEnvelope
+  { libUnit :: String
+  , libModule :: String
+  , libOwner :: String
+  , libDocHash :: String
+  , libSrcHash :: String
+  , libMethods :: [FinishedMethod]
+  , libImports :: [LM.Identity]
+  , libStatics :: [LM.Identity]
+  , libDataBindings :: [LM.Identity]
+  , libBindings :: [LM.Binding]
+  , libImportRows :: [LM.Import]
+  , libStaticRows :: [LM.StaticEntry]
+  , libCtors :: [LM.Constructor]
+  , libStaticDefs :: [LM.StaticDef]
+  } deriving (Eq, Show)
+
 -- | How the producer refused a document. An unsupported shape is
 -- well-formed but outside the envelope scope (wrong inventory, a
 -- foreign owner or table, a dead-end marker, a missing declaration,
@@ -262,6 +287,14 @@ data EnvelopeRefusal
 refusalMessage :: EnvelopeRefusal -> String
 refusalMessage (UnsupportedShape why) = why
 refusalMessage (InvalidDocument why) = why
+
+-- | The multiple-entry diagnostic shared by the helper entry gate and
+-- the entryless consumer backstop: a helper carrying a recorded
+-- program entry is well-formed but outside the helper scope.
+multipleEntryMessage :: LM.Identity -> String
+multipleEntryMessage ident =
+  "envelope helper carries a program entry: multiple-entry helpers are outside the producer scope: "
+    ++ LM.prettyIdentity ident
 
 -- | Wrap a scope refusal: the document parses but the envelope
 -- cannot name it.
@@ -501,6 +534,273 @@ collectionEnvelope docHash srcHash raw doc = do
         lookupAlt i = case [a | a <- mrBodyAlts req, rbaIdent a == i] of
           [a] -> Just a
           _ -> Nothing
+
+-- | Produce the envelope for one helper document of a multi-producer
+-- run: helpers force the collection route with no program entry. A
+-- helper matching the exact join refuses as out-of-scope (the exact
+-- triple is the entry triple, never a forged entry); a helper
+-- carrying a recorded entry refuses as multiple-entry. Anything else
+-- joins through the entryless collection pipeline below, and the
+-- library envelope omits the entry keys. Only the designated entry
+-- triple may take HelloRoute.
+produceHelperEnvelope :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal LibraryEnvelope
+produceHelperEnvelope docHash srcHash raw doc = do
+  invalid (checkLowerHex "doc_sha256" docHash)
+  invalid (checkLowerHex "source_sha256" srcHash)
+  admitted <- admissionGate doc
+  case selectEnvelopeRoute admitted doc of
+    HelloRoute ->
+      Left (UnsupportedShape "envelope helper is outside the producer scope: exact join is the entry triple, never a forged entry")
+    CollectionRoute _ -> do
+      case helperEntryPresent doc of
+        Just ident -> Left (UnsupportedShape (multipleEntryMessage ident))
+        Nothing -> pure ()
+      helperCollectionEnvelope docHash srcHash raw doc
+
+-- | The helper entry gate, mirroring the request backend's entry rule
+-- document-side: the exact compiler-recorded root (entity @binding@,
+-- unit @main@, module @:Main@, name @main@, namespace @v@,
+-- unnumbered; the parent is not gated, exactly as on the backend
+-- side) admitted as a runnable function or CAF. A runnable root in a
+-- helper is a second program entry and refuses as multiple-entry;
+-- anything else rides the entryless pipeline, and the consumer
+-- re-checks the recorded request as a backstop.
+helperEntryPresent :: AstDoc -> Maybe LM.Identity
+helperEntryPresent doc =
+  case [ident | AstBindGroup _ binds <- astItems doc, AstBind binder rhs <- binds, let ident = binderIdent binder, isRootMainBinder ident, isPlannedRhs rhs] of
+    [] -> Nothing
+    (ident : _) -> Just ident
+  where
+    isRootMainBinder (AstIdent BindingEntity (Just "main") (Just ":Main") "v" "main" _ Nothing) = True
+    isRootMainBinder _ = False
+    isPlannedRhs (AstClosure "reentrant" _ _ (_ : _) _ (Just reps) deadEnd) =
+      not (null reps) && deadEnd /= Just True
+    isPlannedRhs (AstClosure "updatable" "caf" _ [] _ (Just reps) deadEnd) =
+      not (null reps) && deadEnd /= Just True
+    isPlannedRhs _ = False
+
+-- | The entryless collection join for one helper document: the same
+-- stages as 'collectionEnvelope' — admission, placements, the REF
+-- partition, scalar selection, per-block plans, the validated request
+-- and placed entries — but helpers never bridge pairs or frames (a
+-- genuine scope decline stays a scope decline), the request carries
+-- no program entry, and the join and consumer are the entryless ones
+-- below. The exact join never runs here: route selection forced this
+-- path.
+helperCollectionEnvelope :: String -> String -> JVal -> AstDoc -> Either EnvelopeRefusal LibraryEnvelope
+helperCollectionEnvelope docHash srcHash raw doc = do
+  classified <- unsupported (classifyItems doc)
+  let codeBindings = [binding | binding@(DocCode _ _ _ _ _) <- classified]
+  placements <- mapM (unsupported . placementFor) codeBindings
+  -- As on the entry path, closed REF/VOID tail alternatives are
+  -- classified before any scalar selection query.
+  let isRefBinding (_, binding) = case refBodyShape doc (docIdent binding) of
+        Just _ -> True
+        Nothing -> False
+      (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
+      scalarSelections = [(entryGlobal, binding) | ((_, entryGlobal, _, _), binding) <- scalarPlaced]
+  selections <- mapM (unsupported . uncurry (nativeSelection doc)) scalarSelections
+  planned <- mapM helperAttempt selections
+  blockPlans <- unsupported (pairBlockPlans placements planned)
+  req <- requestFromProduce docHash srcHash doc blockPlans
+  case mrProgramEntry req of
+    Just entry -> Left (UnsupportedShape (multipleEntryMessage (peWorker entry)))
+    Nothing -> pure ()
+  placed <- invalid (collectEntryMethods doc req)
+  let placedTriples = [(i, l, infs) | (i, l, _, infs) <- placed]
+  methods <- concat <$> mapM (helperLowerOne doc req placedTriples docHash srcHash) placed
+  assemblyFromLibraryJoin doc req placed methods
+  buildLibraryEnvelope doc req methods
+  where
+    placementFor binding = do
+      let ident = docIdent binding
+      (entryGlobal, blockGlobals, roles) <- bindingPlacement doc ident
+      Right (ident, entryGlobal, blockGlobals, roles)
+    helperAttempt (ident, label, want, method) =
+      case classifySelectionVerdict doc raw docHash srcHash want method of
+        Right plan -> Right (ident, label, plan, Nothing)
+        Left OutsideNativeIR ->
+          Left (UnsupportedShape ("envelope helper frame continuation is outside the producer scope: " ++ LM.prettyIdentity ident))
+        Left AmbiguousLanes ->
+          Left (InvalidDocument ("envelope selection is ambiguous across lanes: " ++ LM.prettyIdentity ident))
+        Left LaneLowerRefused ->
+          Left (InvalidDocument ("envelope selection lowering refused: " ++ LM.prettyIdentity ident))
+        Left (UniqueAdmitted _) ->
+          Left (InvalidDocument ("envelope selection admits against its own verdict: " ++ LM.prettyIdentity ident))
+
+-- | Lower one helper entry: plan-less REF bindings re-derive through
+-- the REF lane exactly as on the entry path; scalar entries lower
+-- through the pure adapter (tail transfers refuse there with their
+-- own seam named). Frame continuations have no entryless join and
+-- stay a scope decline. The assembly re-derives through this same
+-- function and exact-compares, so lowering and assembly agree by
+-- construction.
+helperLowerOne
+  :: AstDoc
+  -> ModuleRequest
+  -> [(LM.Identity, Integer, [MethodInfo])]
+  -> String
+  -> String
+  -> (LM.Identity, Integer, Maybe Plan, [MethodInfo])
+  -> Either EnvelopeRefusal [FinishedMethod]
+helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos) = case mplan of
+  Nothing -> case (lookupAlt ident, refBodyShape doc ident) of
+    (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
+      Just (Right refMethods) -> Right refMethods
+      Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
+      Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
+      Nothing -> Left (InvalidDocument ("library REF entry does not engage: " ++ LM.prettyIdentity ident))
+    (Nothing, _) -> Left (InvalidDocument ("library plan-less entry without a body alternative: " ++ LM.prettyIdentity ident))
+    (Just _, Nothing) -> Left (InvalidDocument ("library REF alternative disagrees with the AST probe: " ++ LM.prettyIdentity ident))
+  Just plan
+    | any isFrameOp (pCode plan) ->
+        Left (UnsupportedShape ("library frame continuation is outside the producer scope: " ++ LM.prettyIdentity ident))
+    | otherwise -> case adaptPureBody ident label infos plan of
+        Right scalarMethod -> Right [scalarMethod]
+        Left genericWhy -> Left (UnsupportedShape genericWhy)
+  where
+    entryTriple = (ident, label, infos)
+    lookupAlt i = case [a | a <- mrBodyAlts req, rbaIdent a == i] of
+      [a] -> Just a
+      _ -> Nothing
+
+-- | Join one entryless library collection beside the entry joins: the
+-- same gates as 'assembleCollection' minus the entry — hashes, placed
+-- entries, per-entry plans, method count, names and bindings, owner,
+-- duplicates, tables, the CAF join, per-group agreement, finished
+-- validation and re-derivation equality — but no recorded program
+-- entry, no entry label and no dispatcher. The request carries no
+-- entry (helpers refuse a recorded entry as multiple-entry
+-- upstream), so the join pins the tables and methods only. Shared
+-- checks keep their exact messages so the joins stay reviewably
+-- identical; library-only checks name the library context.
+assemblyFromLibraryJoin
+  :: AstDoc
+  -> ModuleRequest
+  -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])]
+  -> [FinishedMethod]
+  -> Either EnvelopeRefusal ()
+assemblyFromLibraryJoin doc req placed methods =
+  case runLibraryJoin doc req placed methods of
+    Left why -> Left (assemblyRefusal why)
+    Right () -> Right ()
+
+-- | The entryless library join derivation. Every failure is a
+-- derivation string classified once through 'assemblyRefusal', exactly
+-- as on the entry paths: the CAF scope gap declines, every other
+-- disagreement contradicts the join inputs themselves.
+runLibraryJoin :: AstDoc -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> [FinishedMethod] -> Either String ()
+runLibraryJoin doc req placed methods = do
+  let docHash = mrDocHash req
+      srcHash = mrSrcHash req
+      owner = binaryOwner (mrUnit req) (mrModule req)
+      placedTriples = [(i, l, infs) | (i, l, _, infs) <- placed]
+  unless (all ((== docHash) . fmDocHash) methods)
+    (Left "library method doc_sha256 disagrees with the bound document hash")
+  unless (all ((== srcHash) . fmSrcHash) methods)
+    (Left "library method source_sha256 disagrees with the bound source hash")
+  mapM_ (checkPairPlacedPlan docHash srcHash owner) placed
+  rederived <- concat <$> mapM rederive placed
+  unless (rederived == methods)
+    (Left "library methods are not the re-derivation of the bound entry plans")
+  placements <- collectionPlacements req
+  unless (length methods == length placements)
+    (Left "library expects one entry method per placed binding")
+  unless (map fmName methods == ["b" ++ show (cmLabel cm) | cm <- placements])
+    (Left "library methods are not the placed entry labels in module-global order")
+  unless (map fmBinding methods == [cmBinding cm | cm <- placements])
+    (Left "library bindings disagree with the placed methods")
+  mapM_ (checkPairMethodOwner owner) methods
+  pairCheckDuplicateDecls methods
+  libraryCheckTables req
+  libraryJoinCaf (map LM.staticEntryId (mrStatics req)) methods
+  let staticIds = map LM.staticEntryId (mrStatics req)
+  mapM_ (checkOne staticIds) (zip placements methods)
+  let provided = map cmBinding placements
+      labelMap = [(cmBinding cm, cmLabel cm) | cm <- placements]
+  mapM_ (validateFinishedMethod provided labelMap methods) methods
+  where
+    rederive entry = case helperLowerOne doc req placedTriples docHash srcHash entry of
+      Right ms -> Right ms
+      Left refusal -> Left ("library assembly re-derivation disagrees: " ++ refusalMessage refusal)
+    checkOne staticIds (cm, m) = checkPairSingleMethod cm (cmBinding cm `elem` staticIds) m
+
+-- | Table placement for the library join: every table carries distinct
+-- full identities, and the erased @void#@ value is admitted in
+-- neither the imports nor the statics table.
+libraryCheckTables :: ModuleRequest -> Either String ()
+libraryCheckTables req = do
+  mapM_ distinctTable [("imports", importIds), ("statics", staticIds), ("data bindings", dataIds)]
+  unless (voidIdentity `notElem` importIds)
+    (Left "library imports table carries the erased void#")
+  unless (voidIdentity `notElem` staticIds)
+    (Left "library statics table carries the erased void#")
+  where
+    importIds = map LM.importId (mrImports req)
+    staticIds = map LM.staticEntryId (mrStatics req)
+    dataIds = libraryDataBindings req
+    distinctTable (what, ids) =
+      unless (nub ids == ids)
+        (Left ("library " ++ what ++ " table is not distinct full identities"))
+
+-- | The single CAF join for the library join, mirroring the entry
+-- joins: exactly one method binding lives in the statics table, and
+-- it declares a THUNK info. The triple is a validation gate only: the
+-- entryless consumer records no CAF registration beyond the tables.
+libraryJoinCaf :: [LM.Identity] -> [FinishedMethod] -> Either String ()
+libraryJoinCaf statics methods = do
+  let owners = [m | m <- methods, fmBinding m `elem` statics]
+  case owners of
+    [caf] -> do
+      info <- case fmInfos caf of
+        [single] -> Right single
+        _ -> Left "collection CAF method does not declare exactly one info"
+      unless (miKind info == Thunk)
+        (Left "collection CAF method does not declare a THUNK info (declared-THUNK requirement)")
+      case [n | (n, ident) <- zip [0 :: Int ..] statics, ident == fmBinding caf] of
+        [_] -> pure ()
+        _ -> Left "collection CAF binding is not exactly one statics position"
+    _ -> Left "collection CAF join is not exactly one static-bound method"
+
+-- | Data bindings for the entryless consumer, mirroring the shared
+-- geometry derivation: the request's address and static rows in
+-- request order.
+libraryDataBindings :: ModuleRequest -> [LM.Identity]
+libraryDataBindings req = [mbId binding | binding <- mrBindings req, isData binding]
+  where
+    isData binding = case mbKind binding of
+      LM.KindAddr -> True
+      LM.KindStatic -> True
+      _ -> False
+
+-- | The checked mechanical envelope consumer for the entryless
+-- library join: the manifest rows are read off the admitted document
+-- and the validated request exactly as on the entry path — code rows
+-- take kind, label, arity and representation lists from the binder and
+-- closure records, string items are address rows, constructor
+-- right-hand sides are static rows, imports ride the request's
+-- validated import rows, statics ride the request tables with the
+-- envelope statics-plan kinds, constructors and static definitions
+-- ride the validated request tables. There is no whole-program entry:
+-- the request carries none (a recorded entry refuses as
+-- multiple-entry here as a backstop), and the envelope carries no
+-- entry keys. Any disagreement refuses as a self-contradiction.
+buildLibraryEnvelope :: AstDoc -> ModuleRequest -> [FinishedMethod] -> Either EnvelopeRefusal LibraryEnvelope
+buildLibraryEnvelope doc req methods = do
+  case mrProgramEntry req of
+    Just entry -> Left (UnsupportedShape (multipleEntryMessage (peWorker entry)))
+    Nothing -> pure ()
+  classified <- unsupported (classifyItems doc)
+  exts <- unsupported (extDeclOf doc)
+  ctors <- buildCtors doc
+  bindings <- collectionBindings classified req ctors exts
+  defs <- collectionDefs classified req
+  let libraries = map LM.importId (mrImports req)
+      statics = map LM.staticEntryId (mrStatics req)
+      staticRows =
+        [LM.StaticEntry ident (staticKindOf classified ident) | ident <- statics]
+  Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) methods
+    libraries statics (libraryDataBindings req) bindings (mrImports req) staticRows ctors defs)
 
 -- | Derive one canonical selection from a code binding: the worker
 -- replays the recorded identity; the label is the authoritative
@@ -1791,6 +2091,42 @@ encodeManifest env = PObj
   , ("imports", PArr (map encodeImport (envImportRows env)))
   , ("static_defs", PArr (map encodeStaticDef (envStaticDefs env)))
   , ("statics", PArr (map encodeStatic (envStaticRows env)))
+  ]
+
+-- | The library envelope as canonical bytes, for embedding and
+-- testing. Key order matches 'encodeEnvelopeValue' with the entry
+-- keys omitted, absent optionals omitted and no nulls.
+encodeLibraryEnvelope :: LibraryEnvelope -> String
+encodeLibraryEnvelope = renderJson . encodeLibraryEnvelopeValue
+
+-- | The library envelope as a JSON value. The closed key set is the
+-- entry key set minus @entry@ and @entry_label@, in the same sorted
+-- order; the schema, profile and coverage ride unchanged.
+encodeLibraryEnvelopeValue :: LibraryEnvelope -> PJson
+encodeLibraryEnvelopeValue env = PObj
+  [ ("class", PStr (libOwner env))
+  , ("coverage", PStr envelopeCoverage)
+  , ("data_bindings", PArr (map encodeIdentity (libDataBindings env)))
+  , ("doc_sha256", PStr (libDocHash env))
+  , ("envelope_schema", PInt envelopeSchema)
+  , ("imports", PArr (map encodeIdentity (libImports env)))
+  , ("manifest", encodeLibraryManifest env)
+  , ("methods", PArr (map encodeFinishedMethodValue (libMethods env)))
+  , ("module", PStr (libModule env))
+  , ("owner", PStr (libOwner env))
+  , ("profile", PStr envelopeProfile)
+  , ("source_sha256", PStr (libSrcHash env))
+  , ("statics", PArr (map encodeIdentity (libStatics env)))
+  , ("unit", PStr (libUnit env))
+  ]
+
+encodeLibraryManifest :: LibraryEnvelope -> PJson
+encodeLibraryManifest env = PObj
+  [ ("bindings", PArr (map encodeBinding (libBindings env)))
+  , ("constructors", PArr (map encodeConstructor (libCtors env)))
+  , ("imports", PArr (map encodeImport (libImportRows env)))
+  , ("static_defs", PArr (map encodeStaticDef (libStaticDefs env)))
+  , ("statics", PArr (map encodeStatic (libStaticRows env)))
   ]
 
 -- | Full identity: the five required string fields with @ord@ and

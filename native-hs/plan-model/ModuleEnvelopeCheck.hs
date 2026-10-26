@@ -34,7 +34,8 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (unless)
 import Data.IORef (IORef, newIORef, readIORef)
-import Data.List (isInfixOf, isPrefixOf)
+import Data.Char (ord)
+import Data.List (intercalate, isInfixOf, isPrefixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod
@@ -67,10 +68,13 @@ import Jstg.Ast
   , readAstDoc
   )
 import Jstg.Json (JVal (..), parseJson)
+import ModuleCollection (binaryOwner)
 import ModuleEnvelope
   ( Envelope (..)
   , EnvelopeRefusal (..)
+  , LibraryEnvelope (..)
   , encodeEnvelope
+  , encodeLibraryEnvelope
   , hashFileBytes
   , hashInputArgs
   , hashInputArgsObserved
@@ -78,6 +82,8 @@ import ModuleEnvelope
   , hashTotalMicros
   , maxInputBytes
   , produceEnvelope
+  , produceEnvelopeNative
+  , produceHelperEnvelope
   , readBoundedFile
   , refusalMessage
   )
@@ -88,6 +94,7 @@ import ModuleScaffold
   , expectedStatics
   , moduleIdentity
   , trNameSIdentity
+  , voidIdentity
   )
 import ModuleTailLower (tailDescriptor, tailMaxLocals, tailOwner)
 import System.Directory (findExecutable, getTemporaryDirectory, removeFile)
@@ -120,7 +127,10 @@ main = do
   srcDigest <- case srcPathM of
     Just path -> snd <$> readAndHash tool path "source"
     Nothing -> hashText tool scratchSource "synthetic source"
-  doc <- case parseJson docText >>= readAstDoc of
+  raw <- case parseJson docText of
+    Left why -> ioError (userError ("hello fixture refused: " ++ why))
+    Right value -> pure value
+  doc <- case readAstDoc raw of
     Left why -> ioError (userError ("hello fixture refused: " ++ why))
     Right parsed -> pure parsed
   env <- case produceEnvelope docDigest srcDigest doc of
@@ -128,6 +138,7 @@ main = do
     Right produced -> pure produced
   positive env docDigest srcDigest vectorDir
   refusalRows doc docText docDigest srcDigest
+  multiProducerRows tool doc raw docDigest srcDigest
   codecControls tool docText
   digestFailureControls
   case mOut of
@@ -608,6 +619,194 @@ refusalRows doc docText docDigest srcDigest = do
     -- so the envelope must take the generic collection route and
     -- refuse there (unsupported shape, never an invalid document).
     offTripleDoc = doc { astExternals = drop 1 (astExternals doc) }
+
+-- | Multi-producer vectors: the single-doc legacy path stays
+-- identical through both entry points, a missing entry still
+-- refuses, an exact-join helper refuses as out-of-scope (never a
+-- forged entry), an entry-carrying helper refuses as multiple-entry,
+-- and an entryless helper library admits with the entry keys omitted
+-- from the wire.
+multiProducerRows :: FilePath -> AstDoc -> JVal -> String -> String -> IO ()
+multiProducerRows tool doc raw docDigest srcDigest = do
+  nativeEnv <- case produceEnvelopeNative docDigest srcDigest raw doc of
+    Left refusal -> ioError (userError ("legacy native envelope refused: " ++ refusalMessage refusal))
+    Right produced -> pure produced
+  entryEnv <- case produceEnvelope docDigest srcDigest doc of
+    Left refusal -> ioError (userError ("legacy typed envelope refused: " ++ refusalMessage refusal))
+    Right produced -> pure produced
+  assert "single-doc legacy is identical through both entry points" (nativeEnv == entryEnv)
+  assert "single-doc legacy bytes are identical through both entry points"
+    (encodeEnvelope nativeEnv == encodeEnvelope entryEnv)
+  assert "missing entry refuses without an entry triple" (isLeft (produceEnvelope docDigest srcDigest noEntryDoc))
+  assert "missing entry is a scope decline, not a contradiction"
+    (isUnsupported (produceEnvelope docDigest srcDigest noEntryDoc))
+  assert "exact-join helper refuses out-of-scope"
+    (isUnsupported (produceHelperEnvelope docDigest srcDigest raw doc))
+  assert "exact-join helper refusal is not a contradiction"
+    (not (isInvalid (produceHelperEnvelope docDigest srcDigest raw doc)))
+  case produceHelperEnvelope docDigest srcDigest raw doc of
+    Left refusal -> assert "exact-join helper names the exact triple"
+      ("exact" `isInfixOf` refusalMessage refusal)
+    Right _ -> ioError (userError "exact-join helper admitted")
+  assert "entry-carrying helper refuses as multiple-entry"
+    (isUnsupported (produceHelperEnvelope docDigest srcDigest raw offTripleDoc))
+  case produceHelperEnvelope docDigest srcDigest raw offTripleDoc of
+    Left refusal -> assert "multiple-entry refusal names multiple-entry"
+      ("multiple-entry" `isInfixOf` refusalMessage refusal)
+    Right _ -> ioError (userError "entry-carrying helper admitted")
+  libraryPositive tool srcDigest raw
+  where
+    items = astItems doc
+    noEntryDoc = doc { astItems = filter (not . isEntryItem) items }
+    offTripleDoc = doc { astExternals = drop 1 (astExternals doc) }
+
+-- | Entryless library positive: the fixture projected onto its
+-- address-bytes string and its single CAF cell (one import, no
+-- constructors) is a library the helper route admits. The projection
+-- renders back to JSON text and asserts the parse round-trip, so the
+-- carried digest binds the exact bytes that were parsed.
+libraryPositive :: FilePath -> String -> JVal -> IO ()
+libraryPositive tool srcDigest raw = do
+  libRaw <- case withoutEntryItems raw of
+    Nothing -> ioError (userError "library projection kept its helpers")
+    Just filtered -> pure filtered
+  let libText = renderJVal libRaw
+  case parseJson libText of
+    Left why -> ioError (userError ("library text refused: " ++ why))
+    Right back -> assert "library text round-trips" (back == libRaw)
+  libDoc <- case readAstDoc libRaw of
+    Left why -> ioError (userError ("library fixture refused: " ++ why))
+    Right parsed -> pure parsed
+  libDigest <- hashText tool libText "library document"
+  lib <- case produceHelperEnvelope libDigest srcDigest libRaw libDoc of
+    Left refusal -> ioError (userError ("library helper refused: " ++ refusalMessage refusal))
+    Right produced -> pure produced
+  assert "library admits one method" (length (libMethods lib) == 1)
+  assert "library method is b0" (map fmName (libMethods lib) == ["b0"])
+  assert "library method binds the helper cell" (map fmBinding (libMethods lib) == [cellIdent])
+  assert "library method owner is the module owner" (all (== binaryOwner "main" "Main") (map fmOwner (libMethods lib)))
+  assert "library carries the helper digest" (libDocHash lib == libDigest)
+  assert "library carries the source digest" (libSrcHash lib == srcDigest)
+  assert "library imports name the unpack import" (unpackIdent `elem` libImports lib)
+  assert "library statics name the cell and bytes" (cellIdent `elem` libStatics lib && bytesIdent `elem` libStatics lib)
+  assert "library statics carry no void" (voidIdentity `notElem` libStatics lib)
+  assert "library data bindings are the address bytes" (libDataBindings lib == [bytesIdent])
+  assert "library manifest carries two bindings" (length (libBindings lib) == 2)
+  case libBindings lib of
+    [addrRow, cafRow] -> do
+      assert "library address row carries the payload bytes"
+        (LM.bindingBytes addrRow == Just "48656c6c6f204a564d21")
+      assert "library rows kind addr then caf"
+        ([LM.bindingKind addrRow, LM.bindingKind cafRow] == [LM.KindAddr, LM.KindCaf])
+      assert "library cell row labels the cell zero" (LM.bindingLabel cafRow == Just 0)
+      assert "library cell row references the import and bytes"
+        (unpackIdent `elem` LM.bindingRefs cafRow && bytesIdent `elem` LM.bindingRefs cafRow)
+    _ -> ioError (userError "library manifest is not the address plus cell rows")
+  kvs <- expectObj "library envelope" (encodeLibraryEnvelope lib)
+  assert "library top-level key order" (map fst kvs == libTopKeys)
+  assert "library omits the entry keys" (lookup "entry" kvs == Nothing && lookup "entry_label" kvs == Nothing)
+  assert "library wire carries no nulls" (all (not . hasNull . snd) kvs)
+  schema <- lookupKey kvs "envelope_schema"
+  assert "library wire stays schema 1" (schema == JNum "1")
+  manifest <- lookupKey kvs "manifest" >>= expectObjAt "library envelope.manifest"
+  assert "library manifest key order" (map fst manifest == manifestKeys)
+  bindings <- lookupKey manifest "bindings" >>= expectArrAt "library envelope.manifest.bindings"
+  assert "library manifest bindings length" (length bindings == 2)
+  checkKeysAt "library address row" ["bytes", "id", "kind", "refs"] (bindings !! 0)
+  checkKeysAt "library cell row" ["id", "kind", "label", "refs"] (bindings !! 1)
+  methods <- lookupKey kvs "methods" >>= expectArrAt "library envelope.methods"
+  assert "library wire carries one method" (length methods == 1)
+  where
+    cellIdent = LM.Identity "binding" "main" "Main" "main2" "v" Nothing Nothing
+    bytesIdent = LM.Identity "binding" "main" "Main" "main3" "v" Nothing Nothing
+    unpackIdent = LM.Identity "binding" "ghc-internal" "GHC.Internal.CString" "unpackCString#" "v" Nothing Nothing
+    libTopKeys =
+      ["class", "coverage", "data_bindings", "doc_sha256", "envelope_schema"
+      , "imports", "manifest", "methods", "module", "owner", "profile"
+      , "source_sha256", "statics", "unit"]
+    manifestKeys = ["bindings", "constructors", "imports", "static_defs", "statics"]
+
+-- | Project a document value onto its library shape: keep the
+-- address-bytes string and the single CAF cell, keep the single
+-- import they use, and drop constructors. Exactly nine bindings must
+-- go, or the projection fails loudly instead of testing a skewed
+-- document.
+withoutEntryItems :: JVal -> Maybe JVal
+withoutEntryItems (JObj kvs) = case (lookup "bindings" kvs, lookup "externals" kvs) of
+  (Just (JArr bindings), Just (JArr externals)) ->
+    let keptBindings = [binding | binding <- bindings, isKeptBinding binding]
+        keptExternals = [ext | ext <- externals, isUnpackExternal ext]
+        replace ("bindings", _) = ("bindings", JArr keptBindings)
+        replace ("externals", _) = ("externals", JArr keptExternals)
+        replace ("constructors", _) = ("constructors", JArr [])
+        replace ("tycons", _) = ("tycons", JArr [])
+        replace kv = kv
+    in if length keptBindings == 2 && length bindings - length keptBindings == 9 && length keptExternals == 1
+      then Just (JObj (map replace kvs))
+      else Nothing
+  _ -> Nothing
+withoutEntryItems _ = Nothing
+
+-- | The two kept bindings: the @main3@ address string and the
+-- @main2@ CAF cell.
+isKeptBinding :: JVal -> Bool
+isKeptBinding (JObj kvs) = case lookup "binder" kvs of
+  Just (JObj binder) -> case lookup "id" binder of
+    Just (JObj ident) ->
+      lookup "module" ident == Just (JStr "Main")
+        && (lookup "name" ident == Just (JStr "main3") || lookup "name" ident == Just (JStr "main2"))
+    _ -> False
+  Just _ -> False
+  Nothing -> case lookup "binds" kvs of
+    Just (JArr (JObj bind : _)) -> case lookup "binder" bind of
+      Just (JObj binder) -> case lookup "id" binder of
+        Just (JObj ident) ->
+          lookup "module" ident == Just (JStr "Main") && lookup "name" ident == Just (JStr "main2")
+        _ -> False
+      _ -> False
+    _ -> False
+
+-- | The single kept external: the @unpackCString#@ import the kept
+-- cell calls.
+isUnpackExternal :: JVal -> Bool
+isUnpackExternal (JObj kvs) = case lookup "id" kvs of
+  Just (JObj ident) -> lookup "name" ident == Just (JStr "unpackCString#")
+  _ -> False
+isUnpackExternal _ = False
+
+-- | Render a document value back to JSON text. Object key order and
+-- array order are preserved; strings escape quote, backslash and
+-- control characters. The positive asserts the parse round-trip, so
+-- a rendering gap fails loudly instead of testing skewed bytes.
+renderJVal :: JVal -> String
+renderJVal JNull = "null"
+renderJVal (JBool True) = "true"
+renderJVal (JBool False) = "false"
+renderJVal (JNum text) = text
+renderJVal (JStr text) = '"' : concatMap escape text ++ "\""
+  where
+    escape '"' = "\\\""
+    escape '\\' = "\\\\"
+    escape '\n' = "\\n"
+    escape '\r' = "\\r"
+    escape '\t' = "\\t"
+    escape c
+      | c < ' ' = "\\u" ++ hex4 (ord c)
+      | otherwise = [c]
+    hex4 n = [hex (n `div` 4096), hex ((n `div` 256) `mod` 16), hex ((n `div` 16) `mod` 16), hex (n `mod` 16)]
+    hex d
+      | d < 10 = toEnum (fromEnum '0' + d)
+      | otherwise = toEnum (fromEnum 'a' + d - 10)
+renderJVal (JArr values) = "[" ++ intercalate "," (map renderJVal values) ++ "]"
+renderJVal (JObj kvs) = "{" ++ intercalate "," [renderJVal (JStr key) ++ ":" ++ renderJVal value | (key, value) <- kvs] ++ "}"
+
+-- | The wire carries no nulls: library envelopes omit absent
+-- entry keys instead of nulling them.
+hasNull :: JVal -> Bool
+hasNull JNull = True
+hasNull (JArr values) = any hasNull values
+hasNull (JObj kvs) = any (hasNull . snd) kvs
+hasNull _ = False
 
 -- | The compiler-recorded whole-program entry item: the singleton
 -- group binding @main@ in the @:Main@ module.
