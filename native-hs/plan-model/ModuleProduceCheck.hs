@@ -34,8 +34,8 @@ import Jstg.Ast
   , binderIdent
   )
 import ModuleBody
-  ( BodyBlock (BodyBlock)
-  , BodyContract (BodyContract)
+  ( BodyBlock
+  , BodyContract
   , bbConUses
   , bcBinding
   , bcBlocks
@@ -292,7 +292,7 @@ voidFormalAssembly = case produceModule voidDoc docHash srcHash voidPlans of
 refusalRows :: IO ()
 refusalRows = do
   assert "missing block plan refuses"
-    (isLeft (produceModule miniDoc docHash srcHash (tail miniPlans)))
+    (isLeft (produceModule miniDoc docHash srcHash (drop 1 miniPlans)))
   assert "bad document hash refuses"
     (isLeft (produceModule miniDoc (replicate 63 'a') srcHash miniPlans))
   assert "single-entry update refuses" (isLeft (produceModule singleEntryDoc docHash srcHash miniPlans))
