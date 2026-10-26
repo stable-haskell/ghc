@@ -789,12 +789,12 @@ buildBootArchiveExpectation provider resources cfg = do
         Right names -> go dir names []
       where
         go _ [] acc = return (Right (reverse acc))
-        go dir (name : rest) acc = do
-          sha <- provider (dir </> name)
+        go root (name : rest) acc = do
+          sha <- provider (root </> name)
           case sha of
             Left why -> return (Left (JarBootJava
-              ("boot archive license digest refused for " ++ (dir </> name) ++ ": " ++ why)))
-            Right digest -> go dir rest ((name, digest) : acc)
+              ("boot archive license digest refused for " ++ (root </> name) ++ ": " ++ why)))
+            Right digest -> go root rest ((name, digest) : acc)
 
 -- | Publication seam for the reuse callback: the verified owned
 -- copy becomes the stage-owned program JAR. The program JAR lives on
