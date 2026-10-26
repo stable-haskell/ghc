@@ -1060,8 +1060,8 @@ unfoldManifestLines :: String -> [String]
 unfoldManifestLines text = go "" (lines text)
   where
     go acc [] = [acc | not (null acc)]
+    go acc ((' ' : continued) : rest) = go (acc ++ continued) rest
     go acc (line : rest)
-      | not (null line) && head line == ' ' = go (acc ++ tail line) rest
       | null acc = go line rest
       | otherwise = acc : go line rest
 
