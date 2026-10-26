@@ -689,9 +689,9 @@ discover input = do
   -- record itself is snapshotted, never independently authenticated
   -- here -- the caller rechecks the snapshots at use.
   let envelopeBin = nativeEnvelopePath layout
-      shaRecord = installHome absolute </> "libexec/ghc-jvm/sha256sum-path.txt"
+      shaRecord = installHome layout </> "libexec/ghc-jvm/sha256sum-path.txt"
       envelopeSeedsRecord =
-        installHome absolute </> "libexec/ghc-jvm/envelope-producer-seeds.txt"
+        installHome layout </> "libexec/ghc-jvm/envelope-producer-seeds.txt"
   envelopePresent <- doesFileExist envelopeBin
   shaPresent <- doesFileExist shaRecord
   when envelopePresent (requireFile envelopeBin)
