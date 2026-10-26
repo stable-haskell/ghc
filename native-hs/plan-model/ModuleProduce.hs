@@ -51,13 +51,13 @@ import Jstg.Ast
   ( AstAlt (AstAlt)
   , AstAltCon (DataAlt, DefaultAlt, LitAlt)
   , AstArg (AstLitArg, AstVar)
-  , AstBinder (AstBinder)
+  , AstBinder
   , AstBind (AstBind)
   , AstConstructor (AstConstructor)
-  , AstDoc (AstDoc)
+  , AstDoc
   , AstExpr (AstApp, AstCase, AstCon, AstLet, AstLetNoEscape, AstLit, AstOp, AstTick)
   , AstExternal (AstExternal)
-  , AstIdent (AstIdent)
+  , AstIdent
   , AstItem (AstBindGroup, AstString)
   , AstLiteral (CharLiteral, DoubleBits, FloatBits, LabelLiteral, NullAddrLiteral, NumberLiteral, RubbishLiteral, StringLiteral)
   , AstOperation (PrimOp)
@@ -985,13 +985,13 @@ topBindings doc = mapM item (astItems doc)
       ident <- topIdent "string item" binder
       exported <- requireExported ident binder
       pure (ident, map repSpelling (binderReps binder), (TopString bytes, exported))
-    item (AstBindGroup _ binds) = do
-      unless (length binds == 1) (Left "producer supports only singleton bind groups")
-      let (AstBind binder rhs) = head binds
-      ident <- topIdent "binding" binder
-      exported <- requireExported ident binder
-      classified <- classifyRhs ident rhs
-      pure (ident, map repSpelling (binderReps binder), (classified, exported))
+    item (AstBindGroup _ binds) = case binds of
+      [AstBind binder rhs] -> do
+        ident <- topIdent "binding" binder
+        exported <- requireExported ident binder
+        classified <- classifyRhs ident rhs
+        pure (ident, map repSpelling (binderReps binder), (classified, exported))
+      _ -> Left "producer supports only singleton bind groups"
 
 -- | Full identity for a top-level binder. Local binders (formals,
 -- scrutinee and pattern variables) carry no unit or module and can
@@ -1213,7 +1213,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       pure (nub mentioned)
       where
         refIdents (_, _, callSites, conUses, _, _) =
-          [ident | CallSite (CallBinding ident) _ _ _ <- callSites]
+          [callIdent | CallSite (CallBinding callIdent) _ _ _ <- callSites]
             ++ [cuCon use | use <- conUses]
     closureCaptures formals rhs = do
       body <- closureBody ident rhs
@@ -1222,7 +1222,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- Captures are saved closure VALUES, hence bindings: constructor
       -- references are uses, not captures, and resolve through the
       -- provided constructors and con-use refs instead.
-      pure (nub [ident | v <- candidates, Right ident <- [refIdent "capture" v]
+      pure (nub [capIdent | v <- candidates, Right capIdent <- [refIdent "capture" v]
         , scopeKey v `notElem` bound, identEntity v == BindingEntity])
     assembleContract binding update ccs captures resolved = case resolved of
       [] -> Left ("internal: contract without blocks: " ++ LM.identityKey binding)
