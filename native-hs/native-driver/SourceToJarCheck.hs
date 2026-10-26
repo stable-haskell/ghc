@@ -36,6 +36,10 @@
 -- * the source digest binds pre-frontend with unchanged rechecks, and
 --   exclusive writes refuse any preexisting object including dangling
 --   symlinks while preserving their bytes.
+-- * helper sources carry the same pre-frontend digest/stability anchor
+--   as the entry source: a helper mutated or added mid-build refuses
+--   while unrelated siblings stay ignored and empty/single-unit plans
+--   add zero provider calls.
 --
 -- The boot++fresh wiring into 'compileCommand' is pinned by the
 -- ordering legs above; executing the full pipeline is owed to a Root
@@ -61,7 +65,7 @@ import Control.Exception
   , toException
   )
 import qualified Data.ByteString as BS
-import Data.IORef (modifyIORef', newIORef, readIORef)
+import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf)
 import Data.Word (Word8)
 import DriverBinding (bindSchemaFile, readToolRecord)
@@ -83,17 +87,22 @@ import SourceToJar
   , autoArchiveCommand
   , buildClasspath
   , checkHelperSources
+  , checkHelpersStable
   , checkSourceStable
   , checkUsage
   , compileCommand
   , compileRecordCommand
+  , digestHelperSources
   , envelopeJavaCommand
   , envelopeProducerArgs
   , digestSource
   , entryDocFile
   , freshStageDir
+  , helperDigestCandidates
   , helperSourceFor
+  , helperUnitSources
   , isAsync
+  , recheckHelpersStable
   , mkJarSuccess
   , planEnvelopeUnits
   , planSidecarFor
@@ -854,6 +863,116 @@ envelopeLegs sandbox = do
       check "readable helper sources accept" (present == Right ())
   return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth, thirteenth])
 
+-- | Helper-source stability legs (sandbox IO plus stub providers, no
+-- tools): the pre-frontend anchor covers every sibling helper source
+-- but never the entry, a helper mutated between capture and the
+-- post-frontend check refuses, an unrelated sibling mutation is
+-- ignored, a helper appearing mid-build refuses, and an unchanged
+-- tree passes. Empty sibling sets and single-unit plans add zero
+-- provider calls, and the pre-publication recheck mirrors the entry
+-- guard. Full-flow refusal legs stay owed to a Root strict window
+-- with real tools.
+helperStabilityLegs :: FilePath -> IO Int
+helperStabilityLegs sandbox = do
+  let srcs = sandbox </> "helper-srcs"
+      srcMain = srcs </> "Main.hs"
+      srcHelper = srcs </> "Helper.hs"
+      srcOther = srcs </> "Other.hs"
+      entryDoc = srcs </> "Main.jstg.json"
+      helperDoc = srcs </> "Helper.jstg.json"
+      stage = srcs </> "stage"
+      docs = [entryDoc, helperDoc]
+  first <-
+    check
+      "helper candidates cover sorted siblings, never the entry"
+      (helperDigestCandidates srcMain ["Helper.hs", "Main.hs", "notes.txt", "A.hs", "Z.hs"]
+        == [srcs </> "A.hs", srcs </> "Helper.hs", srcs </> "Z.hs"])
+  loneCalls <- newIORef (0 :: Int)
+  let loneDir = sandbox </> "lone-srcs"
+      loneMain = loneDir </> "Main.hs"
+      loneProvider _ = modifyIORef' loneCalls (+ 1) >> return (Right "sha")
+      loneReq = (baseReq loneMain (sandbox </> "lone.jar")) {jrDigestProvider = Just loneProvider}
+  createDirectoryIfMissing True loneDir
+  writeFile loneMain "module Main where\n"
+  lonePre <- digestHelperSources loneReq
+  loneSeen <- readIORef loneCalls
+  second <-
+    check
+      "no siblings anchor nothing with zero provider calls"
+      (lonePre == [] && loneSeen == 0)
+  createDirectoryIfMissing True srcs
+  writeFile srcMain "module Main where\n"
+  table <- newIORef [(srcHelper, "helper-sha"), (srcOther, "other-sha")]
+  calls <- newIORef (0 :: Int)
+  let provider path = do
+        modifyIORef' calls (+ 1)
+        rows <- readIORef table
+        case lookup path rows of
+          Just sha -> return (Right sha)
+          Nothing -> return (Left ("no digest for " ++ path))
+      req = (baseReq srcMain (sandbox </> "o.jar")) {jrDigestProvider = Just provider}
+  addedPre <- digestHelperSources req
+  writeFile srcHelper "module Helper where\n"
+  writeFile srcOther "module Other where\n"
+  units <- case planEnvelopeUnits srcMain stage entryDoc docs of
+    Left why -> do
+      hPutStrLn stderr ("FAIL helper plan unexpectedly refused: " ++ why)
+      return []
+    Right planned -> return planned
+  third <- case units of
+    [] -> return 0
+    _ -> do
+      added <- checkHelpersStable req (Just addedPre) units entryDoc
+      check "helper added mid-build refuses as appeared" (isAppeared added)
+  fourth <-
+    check
+      "planned helper sources skip the entry unit"
+      (helperUnitSources units entryDoc == [srcHelper])
+  writeIORef table [(srcHelper, "helper-sha"), (srcOther, "other-sha")]
+  steadyPre <- digestHelperSources req
+  fifth <-
+    check
+      "pre-frontend anchor covers every helper sibling"
+      (steadyPre == [(srcHelper, "helper-sha"), (srcOther, "other-sha")])
+  kept <- checkHelpersStable req (Just steadyPre) units entryDoc
+  sixth <- check "unchanged helpers pass the post-frontend check" (kept == Right ())
+  writeIORef table [(srcHelper, "helper-moved"), (srcOther, "other-sha")]
+  moved <- checkHelpersStable req (Just steadyPre) units entryDoc
+  seventh <-
+    check
+      "mutated helper refuses with a discriminating changed diagnostic"
+      (isChanged moved)
+  writeIORef table [(srcHelper, "helper-sha"), (srcOther, "other-sha")]
+  rechecked <- recheckHelpersStable req (Just steadyPre)
+  eighth <- check "pre-publication recheck passes unchanged helpers" (rechecked == Right ())
+  writeIORef table [(srcHelper, "helper-moved"), (srcOther, "other-sha")]
+  redrifted <- recheckHelpersStable req (Just steadyPre)
+  ninth <- check "pre-publication recheck refuses a moved helper" (isChanged redrifted)
+  writeIORef table [(srcHelper, "helper-sha"), (srcOther, "other-moved")]
+  other <- checkHelpersStable req (Just steadyPre) units entryDoc
+  tenth <- check "unrelated sibling mutation does not refuse" (other == Right ())
+  singleUnits <- case planEnvelopeUnits srcMain stage entryDoc [entryDoc] of
+    Left why -> do
+      hPutStrLn stderr ("FAIL single-unit plan unexpectedly refused: " ++ why)
+      return []
+    Right planned -> return planned
+  before <- readIORef calls
+  single <- checkHelpersStable req (Just steadyPre) singleUnits entryDoc
+  after <- readIORef calls
+  eleventh <-
+    check
+      "single-unit post-frontend check makes zero provider calls"
+      (single == Right () && after == before && not (null singleUnits))
+  skipped <- checkHelpersStable req Nothing units entryDoc
+  twelfth <- check "missing anchor skips the helper gate" (skipped == Right ())
+  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth])
+  where
+    isAppeared (Left (JarAuto message)) = "appeared" `isInfixOf` message
+    isAppeared _ = False
+    isChanged (Left (JarAuto message)) =
+      "helper source changed" `isInfixOf` message && "Helper.hs" `isInfixOf` message
+    isChanged _ = False
+
 main :: IO ()
 main = do
   cwd <- getCurrentDirectory
@@ -863,7 +982,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root])
         return (sum own))
   if fails /= 0
     then do
