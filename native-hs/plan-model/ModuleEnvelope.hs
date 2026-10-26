@@ -567,12 +567,20 @@ produceHelperEnvelope docHash srcHash raw doc = do
 -- re-checks the recorded request as a backstop.
 helperEntryPresent :: AstDoc -> Maybe LM.Identity
 helperEntryPresent doc =
-  case [ident | AstBindGroup _ binds <- astItems doc, AstBind binder rhs <- binds, let ident = binderIdent binder, isRootMainBinder ident, isPlannedRhs rhs] of
+  case [ident | AstBindGroup _ binds <- astItems doc, AstBind binder rhs <- binds, Just ident <- [toRoot binder], isPlannedRhs rhs] of
     [] -> Nothing
     (ident : _) -> Just ident
   where
-    isRootMainBinder (AstIdent BindingEntity (Just "main") (Just ":Main") "v" "main" _ Nothing) = True
-    isRootMainBinder _ = False
+    toRoot binder = case topIdent binder of
+      Right (ident, _) | isRecordedRoot ident -> Just ident
+      _ -> Nothing
+    isRecordedRoot ident =
+      LM.identEntity ident == "binding"
+        && LM.identUnit ident == "main"
+        && LM.identModule ident == ":Main"
+        && LM.identName ident == "main"
+        && LM.identNs ident == "v"
+        && LM.identOrd ident == Nothing
     isPlannedRhs (AstClosure "reentrant" _ _ (_ : _) _ (Just reps) deadEnd) =
       not (null reps) && deadEnd /= Just True
     isPlannedRhs (AstClosure "updatable" "caf" _ [] _ (Just reps) deadEnd) =
@@ -700,7 +708,7 @@ runLibraryJoin doc req placed methods = do
   unless (all ((== srcHash) . fmSrcHash) methods)
     (Left "library method source_sha256 disagrees with the bound source hash")
   mapM_ (checkPairPlacedPlan docHash srcHash owner) placed
-  rederived <- concat <$> mapM rederive placed
+  rederived <- concat <$> mapM (rederive placedTriples docHash srcHash) placed
   unless (rederived == methods)
     (Left "library methods are not the re-derivation of the bound entry plans")
   placements <- collectionPlacements req
@@ -720,7 +728,7 @@ runLibraryJoin doc req placed methods = do
       labelMap = [(cmBinding cm, cmLabel cm) | cm <- placements]
   mapM_ (validateFinishedMethod provided labelMap methods) methods
   where
-    rederive entry = case helperLowerOne doc req placedTriples docHash srcHash entry of
+    rederive placedTriples docHash srcHash entry = case helperLowerOne doc req placedTriples docHash srcHash entry of
       Right ms -> Right ms
       Left refusal -> Left ("library assembly re-derivation disagrees: " ++ refusalMessage refusal)
     checkOne staticIds (cm, m) = checkPairSingleMethod cm (cmBinding cm `elem` staticIds) m

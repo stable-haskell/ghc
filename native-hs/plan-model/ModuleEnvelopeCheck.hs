@@ -54,6 +54,7 @@ import FinishedMethod
 import GHC.Clock (getMonotonicTime)
 import Jstg.Ast
   ( AstBind (..)
+  , AstBinder (..)
   , AstConstructor (..)
   , AstDoc (..)
   , AstExternal (..)
@@ -61,6 +62,7 @@ import Jstg.Ast
   , AstItem (..)
   , AstRep (..)
   , ConstructorLayout (..)
+  , Entity (..)
   , astConstructors
   , astExternals
   , astItems
@@ -654,11 +656,37 @@ multiProducerRows tool doc raw docDigest srcDigest = do
     Left refusal -> assert "multiple-entry refusal names multiple-entry"
       ("multiple-entry" `isInfixOf` refusalMessage refusal)
     Right _ -> ioError (userError "entry-carrying helper admitted")
+  assert "crafted recorded-root helper refuses as multiple-entry"
+    (isUnsupported (produceHelperEnvelope docDigest srcDigest raw craftedRootDoc))
+  case produceHelperEnvelope docDigest srcDigest raw craftedRootDoc of
+    Left refusal -> assert "crafted recorded-root refusal names multiple-entry"
+      ("multiple-entry" `isInfixOf` refusalMessage refusal)
+    Right _ -> ioError (userError "crafted recorded-root helper admitted")
   libraryPositive tool srcDigest raw
   where
     items = astItems doc
     noEntryDoc = doc { astItems = filter (not . isEntryItem) items }
     offTripleDoc = doc { astExternals = drop 1 (astExternals doc) }
+    -- A helper carrying an explicitly built compiler-recorded root
+    -- (entity @binding@, unit @main@, module @:Main@, name @main@,
+    -- namespace @v@, unnumbered, runnable reentrant closure): the
+    -- helper entry gate must refuse it as multiple-entry, exactly as
+    -- it refuses the fixture's own entry above. The off-triple
+    -- externals force the collection route, and the entry right-hand
+    -- side is the fixture's own runnable root body, so the gate stays
+    -- pinned to the recorded identity shape instead of to whatever
+    -- the fixture happens to carry.
+    craftedRootDoc = doc
+      { astExternals = drop 1 (astExternals doc)
+      , astItems = map graftRoot items
+      }
+    graftRoot item@(AstBindGroup False [AstBind _ rhs])
+      | isEntryItem item = AstBindGroup False [AstBind genuineRootBinder rhs]
+    graftRoot item = item
+    genuineRootBinder = AstBinder
+      (AstIdent BindingEntity (Just "main") (Just ":Main") "v" "main" Nothing Nothing)
+      [AstRep "lifted"]
+      (Just True)
 
 -- | Entryless library positive: the fixture projected onto its
 -- address-bytes string and its single CAF cell (one import, no
@@ -765,6 +793,7 @@ isKeptBinding (JObj kvs) = case lookup "binder" kvs of
         _ -> False
       _ -> False
     _ -> False
+isKeptBinding _ = False
 
 -- | The single kept external: the @unpackCString#@ import the kept
 -- cell calls.
