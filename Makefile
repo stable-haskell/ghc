@@ -1232,6 +1232,53 @@ native-jar-live-check-build: ## Strict single-job build of the native source-to-
 	  native-hs/native-jar-accept/SourceToJarLiveCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-livecheck"
 
+# Reuse-only production CLI build. The v24-qualified check closure
+# (191 modules incl the SourceToJarCheck Main) already covers every
+# dependency of the production entry: JarMain's project closure adds
+# exactly Main (JarMain.hs), PipelineDigestBatch and
+# ResourceDigestBatch (statically verified from current module
+# headers; zero .hs drift since the qualified source). This target
+# compiles ONLY those three modules with ghc -c against the
+# caller-bound READONLY reuse .hi (same PINNED_GHC, flags and
+# packages as native-jar-check-build; -i reset plus reuse dir; no
+# --make, no rebuild, no timestamp assumption), then explicitly
+# links the three new .o with every reuse .o EXCEPT the checker
+# Main.o. GHC rejects incompatible .hi fingerprints on its own;
+# the recipe additionally asserts exactly one reuse Main.o is
+# excluded and every linked object is readable. Owned obj/dumps
+# only; the reuse dir is never written.
+.PHONY: native-jar-cli-reuse-build
+.NOTPARALLEL: native-jar-cli-reuse-build
+native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the sealed check objects (ghc -c ONLY JarMain+PipelineDigestBatch+ResourceDigestBatch against caller-bound READONLY reuse .hi into owned obj/dumps, then explicit link of the 3 new .o + all reuse .o except the checker Main.o; same qualified flags/packages as native-jar-check-build; caller supplies JAR_REUSE_OBJDIR)
+	@set -eu; \
+	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/cli-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/cli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
+	  native-hs/native-pipeline/PipelineDigestBatch.hs \
+	  native-hs/resource-digest-batch/ResourceDigestBatch.hs \
+	  native-hs/native-jar-cli/JarMain.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR"; \
+	test -r "$$OUTDIR/Main.o"; \
+	test -r "$$OUTDIR/PipelineDigestBatch.o"; \
+	test -r "$$OUTDIR/ResourceDigestBatch.o"; \
+	set -- "$$OUTDIR/Main.o" "$$OUTDIR/PipelineDigestBatch.o" "$$OUTDIR/ResourceDigestBatch.o"; \
+	saw_main=0; kept=0; \
+	for obj in "$$JAR_REUSE_OBJDIR"/*.o; do \
+	  case "$$obj" in \
+	    */Main.o) saw_main=$$((saw_main+1)); continue;; \
+	  esac; \
+	  test -r "$$obj"; set -- "$$@" "$$obj"; kept=$$((kept+1)); \
+	done; \
+	test "$$saw_main" -eq 1; \
+	test "$$kept" -ge 1; \
+	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  "$$@" \
+	  -o "$(or $(NATIVE_JAR_BIN),$(NATIVE_JAR_BIN_DEFAULT))"
+
 .PHONY: native-driver-at-use-check-build
 .NOTPARALLEL: native-driver-at-use-check-build
 native-driver-at-use-check-build: ## Strict single-job build of the driver at-use regression check (same qualified argv/closure as native-jar-check-build plus process for the injected digest helper runner; separate owned obj/dumps; build needs no tools, execution needs a functional GHC_JVM_HOME install)
