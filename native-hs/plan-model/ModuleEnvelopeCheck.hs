@@ -504,8 +504,8 @@ checkEnvelopeOrder text = do
   checkKeysAt "envelope static arg" ["kind", "static"] defArgRow
   statics <- lookupKey manifest "statics" >>= expectArrAt "envelope.manifest.statics"
   assert "envelope manifest statics length" (length statics == 4)
-  staticRow <- firstRowAt "envelope.manifest.statics" statics
-  checkKeysAt "envelope static entry" ["id", "kind"] staticRow
+  staticEntryRow <- firstRowAt "envelope.manifest.statics" statics
+  checkKeysAt "envelope static entry" ["id", "kind"] staticEntryRow
   ctors <- lookupKey manifest "constructors" >>= expectArrAt "envelope.manifest.constructors"
   assert "envelope manifest constructors length" (length ctors == 3)
   ctorRow <- firstRowAt "envelope.manifest.constructors" ctors
