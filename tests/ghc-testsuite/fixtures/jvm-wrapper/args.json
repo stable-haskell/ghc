@@ -1,0 +1,17 @@
+{
+  "_note": "Repository witness for WRAPPER_CONTRACT argv pass-through. Passthrough vectors must reach `java -jar TARGET` byte-identical and in order, preceded only by the fixed test JVM caps. Refused vectors must refuse with status 2 and never exec. Markers after '--' are ordinary arguments (pinned rts/RtsFlags.c); an effective +RTS/-RTS/--RTS before any '--' is refused, never silently removed.",
+  "passthrough_vectors": [
+    ["./T6026"],
+    ["./T6026", "plain"],
+    ["./T6026", "", "space value", "'quoted'", "λ", "semi;colon", "-Xmx8g", "-XX:ActiveProcessorCount=32"],
+    ["./T6026", "--", "+RTS", "-N2", "-RTS", "--RTS", "--", "-Xmx8g"],
+    ["./T6026", "white space", "\n", "--", "--"]
+  ],
+  "refused_vectors": [
+    [],
+    ["./T6026", "+RTS"],
+    ["./T6026", "ordinary", "-RTS"],
+    ["./T6026", "--RTS", "--", "literal"],
+    ["./T6026", "bad\ud800char"]
+  ]
+}

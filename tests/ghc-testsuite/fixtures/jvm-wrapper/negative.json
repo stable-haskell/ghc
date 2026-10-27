@@ -1,0 +1,15 @@
+{
+  "_note": "Repository witness for WRAPPER_CONTRACT negative refusal. Every case must yield status 2, one UNSUPPORTED line on stderr, empty stdout, no execve, and no signal changes. A refusal names an unsupported setup; it is never an executed pass or an executed failure.",
+  "expected_status": 2,
+  "expected_stderr_marker": "UNSUPPORTED:",
+  "cases": [
+    {"name": "missing target argument", "argv": []},
+    {"name": "effective +RTS control", "argv": ["./T6026", "+RTS", "-N2", "-RTS"]},
+    {"name": "nonempty GHCRTS", "argv": ["./T6026", "--", "+RTS"], "env": {"GHCRTS": "-N2"}},
+    {"name": "unpaired-surrogate program argument", "argv": ["./T6026", "bad\ud800char"]},
+    {"name": "unproduced target", "argv": ["not-produced"]},
+    {"name": "non-JAR target bytes", "argv": ["./T6026"], "target_bytes": "script"},
+    {"name": "wrong JAR entry point", "argv": ["./T6026"], "target_bytes": "other-entry"},
+    {"name": "missing runtime profile", "argv": ["./T6026"], "drop_env": ["GHC_JVM_TEST_RUNTIME_PROFILE"]}
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "_note": "Repository witness for WRAPPER_CONTRACT exit/status/signal fidelity. execve preserves cwd, PID, process group and the eventual Java exit status/signal. The wrapper performs no wait(), no status decoding, and no exit-code rewriting; refusal and exec-failure paths return status 2 with an UNSUPPORTED marker on stderr.",
+  "preserved": [
+    "exit status 0",
+    "exit status 1",
+    "termination by signal (e.g. SIGSEGV)",
+    "cwd",
+    "process group"
+  ],
+  "wrapper_status_codes": {"refusal": 2, "exec_failure": 2},
+  "wrapper_never": [
+    "Popen",
+    "run",
+    "wait",
+    "waitpid",
+    "communicate",
+    "status normalization",
+    "exit-code rewriting"
+  ]
+}

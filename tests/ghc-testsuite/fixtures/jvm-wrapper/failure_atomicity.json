@@ -1,0 +1,11 @@
+{
+  "_note": "Repository witness for WRAPPER_CONTRACT failure atomicity. Refusal and exec-failure paths are atomic: no partial execution, no partial pass, no filesystem writes, no signal changes. Only a successful execve replaces the process image, and an execve failure is reported, never presented as a target outcome.",
+  "invariants": [
+    "refusal never calls execve",
+    "refusal never changes signal dispositions",
+    "refusal writes only an UNSUPPORTED line to stderr and nothing to stdout",
+    "execve failure returns status 2 and is not a partial pass",
+    "the wrapper performs no filesystem writes"
+  ],
+  "banned_calls": ["Popen", "run", "wait", "waitpid", "communicate", "setrlimit", "fork", "setsid", "chdir", "write_text"]
+}

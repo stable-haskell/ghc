@@ -1,0 +1,15 @@
+{
+  "_note": "Repository witness for WRAPPER_CONTRACT stdio preservation. The wrapper inherits fd 0/1/2 through execve; it never reads stdin and never captures, decodes, joins, or rewrites stdout/stderr. The pinned upstream driver supplies stdin (or EOF) and captures the streams.",
+  "stdin_examples": ["", "hello\n", "line1\nline2\n"],
+  "preserved": [
+    "stdin bytes arrive at the target unchanged",
+    "stdout bytes arrive at the driver unchanged",
+    "stderr bytes arrive at the driver unchanged"
+  ],
+  "wrapper_never": [
+    "read stdin",
+    "capture stdout/stderr",
+    "decode or normalize streams",
+    "dup/dup2/pipe/fork/setsid/chdir"
+  ]
+}

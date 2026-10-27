@@ -1,0 +1,13 @@
+{
+  "_note": "Repository witness for WRAPPER_CONTRACT installed-resource binding. Only the selected installed bin/jvm-unknown-java25-ghc (via its recorded libexec/ghc-jvm/jdk-home.txt, never PATH or JAVA_HOME) selects Java; only the caller-owned absolute runtime.sb profile selects the sandbox; only the exact produced packaged JAR with its recorded JarMain entry launches.",
+  "compiler_env": "GHC_JVM_TEST_COMPILER",
+  "compiler_name": "jvm-unknown-java25-ghc",
+  "compiler_parent": "bin",
+  "jdk_record": "libexec/ghc-jvm/jdk-home.txt",
+  "java_major": 25,
+  "profile_env": "GHC_JVM_TEST_RUNTIME_PROFILE",
+  "sandbox_exec": "/usr/bin/sandbox-exec",
+  "manifest_main_class": "ghcjvm.rts.JarMain",
+  "manifest_native_access": "ALL-UNNAMED",
+  "fixed_jvm_caps": ["-Xmx1g", "-XX:ActiveProcessorCount=4"]
+}
