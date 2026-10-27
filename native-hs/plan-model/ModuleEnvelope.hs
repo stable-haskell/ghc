@@ -1592,13 +1592,13 @@ classifyItems doc = mapM classify (astItems doc)
 -- any table.
 topIdent :: AstBinder -> Either String (LM.Identity, [String])
 topIdent binder = case binderIdent binder of
-  AstIdent BindingEntity (Just unit) (Just modul) ns name parent ord
+  AstIdent BindingEntity (Just unit) (Just modul) ns name parent ordNum
     | not (null unit)
     , not (null modul)
     , not (null name)
     , not (null ns) ->
         Right ( LM.Identity "binding" unit modul name ns
-                  (fmap fromInteger ord) parent
+                  (fmap fromInteger ordNum) parent
               , map repSpelling (binderReps binder)
               )
   _ -> Left "envelope top-level binder is not a named global value"
@@ -1609,26 +1609,26 @@ topIdent binder = case binderIdent binder of
 -- the constructor entity; tycon references refuse.
 globalRef :: String -> AstIdent -> Either String LM.Identity
 globalRef ctx ident = case ident of
-  AstIdent BindingEntity (Just unit) (Just modul) ns name parent ord
+  AstIdent BindingEntity (Just unit) (Just modul) ns name parent ordNum
     | not (null unit)
     , not (null modul) ->
         Right (LM.Identity "binding" unit modul name ns
-          (fmap fromInteger ord) parent)
-  AstIdent ConstructorEntity (Just unit) (Just modul) ns name parent ord
+          (fmap fromInteger ordNum) parent)
+  AstIdent ConstructorEntity (Just unit) (Just modul) ns name parent ordNum
     | not (null unit)
     , not (null modul) ->
         Right (LM.Identity "constructor" unit modul name ns
-          (fmap fromInteger ord) parent)
+          (fmap fromInteger ordNum) parent)
   _ -> Left (ctx ++ " is not a named global binding or constructor")
 
 -- | Constructor identity from a constructor-entity reference.
 ctorRef :: AstIdent -> Either String LM.Identity
 ctorRef ident = case ident of
-  AstIdent ConstructorEntity (Just unit) (Just modul) ns name parent ord
+  AstIdent ConstructorEntity (Just unit) (Just modul) ns name parent ordNum
     | not (null unit)
     , not (null modul) ->
         Right (LM.Identity "constructor" unit modul name ns
-          (fmap fromInteger ord) parent)
+          (fmap fromInteger ordNum) parent)
   _ -> Left "envelope constructor reference is not a named global constructor"
 
 -- | Per-formal physical representation spellings: a formal with
@@ -2031,11 +2031,11 @@ buildCtors doc = do
 -- through their own gate, never as constructors.
 tyconRef :: AstIdent -> Either String LM.Identity
 tyconRef ident = case ident of
-  AstIdent TyconEntity (Just unit) (Just modul) ns name parent ord
+  AstIdent TyconEntity (Just unit) (Just modul) ns name parent ordNum
     | not (null unit)
     , not (null modul) ->
         Right (LM.Identity "tycon" unit modul name ns
-          (fmap fromInteger ord) parent)
+          (fmap fromInteger ordNum) parent)
   _ -> Left "envelope tycon reference is not a named global tycon"
 
 -- | Static definitions for the constructor right-hand sides
