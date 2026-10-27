@@ -45,13 +45,13 @@ import ProcAdapter
 import System.Directory
   ( canonicalizePath, copyFile, createDirectory, createDirectoryIfMissing
   , doesDirectoryExist, doesFileExist, getDirectoryContents, getFileSize
-  , removeDirectoryRecursive, renameDirectory )
+  , removeDirectory, removeDirectoryRecursive, renameDirectory, renameFile )
 import System.FilePath
   ( (</>), isAbsolute, normalise, takeDirectory, takeFileName )
 import System.IO (IOMode (ReadMode), hGetContents, hSetEncoding, utf8, withFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files
-  ( FileStatus, fileAccess, getSymbolicLinkStatus, isSymbolLink, setFileMode )
+  ( FileStatus, fileAccess, getSymbolicLinkStatus, isDirectory, isSymbolicLink, setFileMode )
 import System.Posix.Process (getProcessId)
 
 -- | Production binding inputs: the frozen-protocol supervisor binary,
@@ -311,7 +311,7 @@ ensureWritableDest path = case checkDestShape path of
     case outcome of
       Left _ -> pure (Right ())
       Right status
-        | isSymbolLink status -> pure (Left (ResourceRefusal InvalidResourcePath path
+        | isSymbolicLink status -> pure (Left (ResourceRefusal InvalidResourcePath path
             "projected destination is a symlink (any form, including a broken link); refusing"))
         | otherwise -> pure (Right ())
 
@@ -397,9 +397,20 @@ productionStage work mintedRef counterRef pidTag = go (100 :: Int)
 
 -- | Atomic publish: the source must name a minted staging directory
 -- (anything else refuses, so callers cannot redirect publication at
--- an arbitrary tree), and the destination must be absent (any
--- existing form, symlink or not, refuses, closing the rename
--- overwrite race the executor's pre-check cannot see).
+-- an arbitrary tree). The destination is claimed with atomic
+-- 'createDirectory' (EEXIST refuses in any existing form, file,
+-- directory, or symlink including a broken link), closing the
+-- check-then-rename TOCTOU where POSIX rename would replace a
+-- newly-created empty directory and the racer would lose data despite
+-- the documented no-overwrite guarantee. After the claim the mode is
+-- set to 0700, then each top-level staging entry is moved with rename;
+-- targets cannot pre-exist inside the just-claimed directory under the
+-- single-operator offline model (only this publish owns the freshly
+-- claimed directory). On ANY post-claim failure the claimed
+-- destination is removed entirely (it did not pre-exist, so removal
+-- restores the pre-state) with the original refusal preserved.
+-- A pre-existing destination stays 'InvalidResourcePath' with the
+-- destination preserved.
 productionPublish :: IORef [FilePath] -> FilePath -> FilePath
   -> IO (Either ResourceRefusal ())
 productionPublish mintedRef src dst = do
@@ -414,17 +425,47 @@ productionPublish mintedRef src dst = do
         else case checkDestShape dst of
           Left refusal -> pure (Left refusal)
           Right () -> do
-            statOutcome <- try (getSymbolicLinkStatus dst)
-              :: IO (Either IOException FileStatus)
-            case statOutcome of
-              Right _ -> pure (Left (ResourceRefusal InvalidResourcePath dst
-                "publish destination already exists; refusing overwrite"))
-              Left _ -> do
-                outcome <- try (renameDirectory canonSrc dst)
+            claimOutcome <- try (createDirectory dst)
+              :: IO (Either IOException ())
+            case claimOutcome of
+              Left err
+                | isAlreadyExistsError err -> pure (Left (ResourceRefusal InvalidResourcePath dst
+                    "publish destination already exists; refusing overwrite"))
+                | otherwise -> pure (Left (ioRefusal dst err))
+              Right () -> do
+                modeOutcome <- try (setFileMode dst 0o700)
                   :: IO (Either IOException ())
-                case outcome of
-                  Left err -> pure (Left (ioRefusal dst err))
-                  Right () -> pure (Right ())
+                case modeOutcome of
+                  Left err -> do
+                    _ <- try (removeDirectoryRecursive dst)
+                      :: IO (Either IOException ())
+                    pure (Left (ioRefusal dst err))
+                  Right () -> do
+                    moveOutcome <- try (moveTopLevel canonSrc dst)
+                      :: IO (Either IOException ())
+                    case moveOutcome of
+                      Left err -> do
+                        _ <- try (removeDirectoryRecursive dst)
+                          :: IO (Either IOException ())
+                        pure (Left (ioRefusal dst err))
+                      Right () -> do
+                        _ <- try (removeDirectory canonSrc)
+                          :: IO (Either IOException ())
+                        pure (Right ())
+  where
+    moveTopLevel :: FilePath -> FilePath -> IO ()
+    moveTopLevel from to = do
+      entries <- getDirectoryContents from
+      -- Targets cannot pre-exist inside the just-claimed directory under
+      -- the single-operator offline model: only this publish owns the
+      -- freshly claimed directory, so each rename lands on an absent path.
+      mapM_ moveOne [e | e <- entries, e /= ".", e /= ".."]
+      where
+        moveOne entry = do
+          status <- getSymbolicLinkStatus (from </> entry)
+          if isDirectory status
+            then renameDirectory (from </> entry) (to </> entry)
+            else renameFile (from </> entry) (to </> entry)
 
 -- | Best-effort staging cleanup: every failure is swallowed, so a
 -- cleanup error can never mask the refusal it accompanies.

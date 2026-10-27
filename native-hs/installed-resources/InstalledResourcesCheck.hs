@@ -9,6 +9,7 @@
 -- owned and removed with bracket even on check failure. No subprocesses.
 module Main (main) where
 
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (IOException, bracket, evaluate, finally, throwIO, try)
 import Control.Monad (forM_, unless)
 import Data.Bits ((.&.))
@@ -19,7 +20,7 @@ import ProjectedProductionOps
   ( ProductionProjectedConfig (..), mkProductionProjectedConfig, productionProjectedOps )
 import System.Directory
   ( canonicalizePath, copyFile, createDirectory, createDirectoryIfMissing, createDirectoryLink, createFileLink
-  , doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getFileSize, getPermissions, getTemporaryDirectory
+  , doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getDirectoryContents, getFileSize, getPermissions, getTemporaryDirectory
   , executable, removeDirectory, removeDirectoryRecursive, removeFile, renameDirectory, setPermissions, withCurrentDirectory )
 import System.Environment (getArgs)
 import System.FilePath ((</>), isAbsolute, makeRelative, takeDirectory)
@@ -825,6 +826,44 @@ checkProjectedProductionOps = bracket mint removeDirectoryRecursive $ \root -> d
     Right _ -> False)
   kept <- readFile (destKeep </> "keep.txt")
   check "production publish existing dest is preserved" (kept == "keep")
+  let emptyDest = root </> "pub-empty-race"
+  createDirectory emptyDest
+  stageEmpty <- opsStage ops
+  writeFile (stageEmpty </> "payload.txt") "payload"
+  emptyOutcome <- opsPublish ops stageEmpty emptyDest
+  check "production publish empty-dir dest refuses" (case emptyOutcome of
+    Left refusal -> refusalCode refusal == InvalidResourcePath
+    Right _ -> False)
+  emptySurvives <- doesDirectoryExist emptyDest
+  check "production publish empty-dir dest is preserved" emptySurvives
+  emptyKept <- getDirectoryContents emptyDest
+  check "production publish empty-dir dest stays empty"
+    (sort emptyKept == sort [".", ".."])
+  opsCleanup ops stageEmpty
+  emptyStagingGone <- doesDirectoryExist stageEmpty
+  check "production publish refused staging is cleaned" (not emptyStagingGone)
+  stageA <- opsStage ops
+  stageB <- opsStage ops
+  writeFile (stageA </> "f.txt") "A"
+  writeFile (stageA </> "g.txt") "GA"
+  writeFile (stageB </> "f.txt") "B"
+  writeFile (stageB </> "g.txt") "GB"
+  let raceDest = root </> "pub-race"
+  mvarA <- newEmptyMVar
+  mvarB <- newEmptyMVar
+  _ <- forkIO (opsPublish ops stageA raceDest >>= putMVar mvarA)
+  _ <- forkIO (opsPublish ops stageB raceDest >>= putMVar mvarB)
+  outA <- takeMVar mvarA
+  outB <- takeMVar mvarB
+  let successes = length [() | Right () <- [outA, outB]]
+      refusals = [refusal | Left refusal <- [outA, outB]]
+  check "production concurrent publish yields one success" (successes == 1)
+  check "production concurrent publish yields one no-overwrite refusal"
+    (length refusals == 1 && refusalCode (head refusals) == InvalidResourcePath)
+  raceF <- readFile (raceDest </> "f.txt")
+  raceG <- readFile (raceDest </> "g.txt")
+  check "production concurrent publish winner tree intact"
+    ((raceF == "A" && raceG == "GA") || (raceF == "B" && raceG == "GB"))
   let goneDir = root </> "gone"
   createDirectory goneDir
   opsCleanup ops goneDir
