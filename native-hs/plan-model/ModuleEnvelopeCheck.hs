@@ -72,9 +72,11 @@ import Jstg.Ast
 import Jstg.Json (JVal (..), parseJson)
 import ModuleCollection (binaryOwner)
 import ModuleEnvelope
-  ( Envelope (..)
+  ( CloseEvidence (..)
+  , Envelope (..)
   , EnvelopeRefusal (..)
   , LibraryEnvelope (..)
+  , classifyCloseOutcome
   , encodeEnvelope
   , encodeLibraryEnvelope
   , hashFileBytes
@@ -100,6 +102,7 @@ import ModuleScaffold
   )
 import ModuleTailLower (tailDescriptor, tailMaxLocals, tailOwner)
 import System.Directory (findExecutable, getTemporaryDirectory, removeFile)
+import System.IO.Error (IOErrorType (ResourceVanished), mkIOError)
 import System.Environment (getArgs)
 import System.Timeout (timeout)
 import System.IO
@@ -1190,6 +1193,22 @@ digestFailureControls = do
   assert "unknown gate accepts the unknown note" (not (isLeft unknownAccepts))
   unknownRejects <- try (requireUnknown "meta" "probe (digest child reaped)") :: IO (Either IOException ())
   assert "unknown gate rejects the reaped note" (isLeft unknownRejects)
+  -- Failed releases prove nothing about the device release (pinned
+  -- base: NoBuffering writes synchronously; with an empty buffer an
+  -- 'hClose' exception can be the device-close failure itself, and a
+  -- flush failure can mask the device-close failure), so production
+  -- maps every failed close to unresolved. This pins the exact
+  -- production mapping ('classifyCloseOutcome'), including the
+  -- vanished-reader failure that must never count as proven release.
+  assert "completed release is the only clean close"
+    (classifyCloseOutcome (Just (Right ())) == ClosedClean)
+  let vanished = mkIOError ResourceVanished "hClose" Nothing Nothing :: IOException
+  assert "vanished-reader failure on close is unresolved, never proven release"
+    (classifyCloseOutcome (Just (Left vanished)) == CloseUnresolved)
+  assert "unrelated close failure is unresolved"
+    (classifyCloseOutcome (Just (Left (userError "boom"))) == CloseUnresolved)
+  assert "timed-out close is unresolved"
+    (classifyCloseOutcome Nothing == CloseUnresolved)
   pong shaTool
   unspawnedCell <- newIORef Nothing
   unspawned <- hashInputArgsObserved "/nonexistent/sha256sum-missing" [] "probe" unspawnedCell

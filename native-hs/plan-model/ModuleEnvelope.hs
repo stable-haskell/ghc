@@ -91,6 +91,8 @@ module ModuleEnvelope
   , hashCleanupMicros
   , hashTotalMicros
   , readBoundedFile
+  , CloseEvidence (..)
+  , classifyCloseOutcome
   ) where
 
 import Control.Concurrent (threadDelay)
@@ -191,7 +193,6 @@ import System.IO
   , openFile
   , utf8
   )
-import System.IO.Error (isResourceVanishedError)
 import System.Posix.Signals (Signal, sigKILL, sigTERM, signalProcess)
 import System.Process
   ( ProcessHandle
@@ -2471,20 +2472,30 @@ hashCleanupMicros =
 hashTotalMicros :: Int
 hashTotalMicros = hashStageMicros + hashCleanupMicros
 
--- Observed pipe-close evidence (never inferred): ClosedClean flushed
--- (or had nothing to flush) and the release succeeded; ClosedAbandoned
--- hit a vanished reader on flush (EPIPE, classified by
--- 'isResourceVanishedError', never message text) with a close outcome
--- consistent with a dead reader (success, or the same dead-reader
--- error — never a timeout or an unrelated failure); CloseUnresolved
--- covers the wedged close, any other IO failure, or an inconsistent
--- close outcome. Only ClosedClean and ClosedAbandoned can support a
--- clean input verdict, and ClosedAbandoned additionally needs the
--- observed SIGKILL exit in 'cleanup'. A top-level declaration
+-- Observed pipe-close evidence (never inferred): ClosedClean is a
+-- completed release; CloseUnresolved is every other outcome (a wedged
+-- close, any IO failure including a vanished reader, or an
+-- inconsistent close outcome). Only ClosedClean can support a clean
+-- input verdict. Rationale per the pinned base: with NoBuffering,
+-- writes are synchronous, and an 'hClose' exception proves nothing
+-- about the device release — with an empty buffer the exception can
+-- be the device-close failure itself, and a flush failure can mask
+-- the device-close failure — so a failed release is honestly
+-- unknown, never evidenced abandonment. A top-level declaration
 -- because Haskell does not allow data declarations in a where
--- clause; intentionally unexported (the module export list above
--- does not name it).
-data CloseEvidence = ClosedClean | ClosedAbandoned | CloseUnresolved
+-- clause; exported for the maintained check's discriminating
+-- regression (the production mapping below is the single source).
+data CloseEvidence = ClosedClean | CloseUnresolved deriving (Eq, Show)
+
+-- | Pure production mapping for one release attempt: only a
+-- completed release is clean; every failed or timed-out release is
+-- unresolved — including a vanished-reader failure, which proves
+-- nothing about the device release per the pinned base above.
+-- 'closeReleased' below is the single caller, so the check pins the
+-- exact production rule here instead of duplicating it.
+classifyCloseOutcome :: Maybe (Either IOException ()) -> CloseEvidence
+classifyCloseOutcome (Just (Right ())) = ClosedClean
+classifyCloseOutcome _ = CloseUnresolved
 
 -- | SHA-256 digest of snapshot bytes already read, piped to the
 -- external @sha256sum@ program with no extra arguments and no
@@ -2667,12 +2678,12 @@ hashInputArgsObserved tool args text probeCell = do
     -- Every step is exception-safe and the whole runs
     -- interruptible, so an outer cancellation still lands. Returns
     -- True only on a confirmed reap with every observed step
-    -- clean, except the consistently-evidenced ClosedAbandoned
-    -- input (a release that itself reports a vanished reader, plus
-    -- the observed SIGKILL exit — see 'sigKillExit' below). A
-    -- failed TERM delivery (or pid lookup), a failed grace
-    -- re-signal, any CloseUnresolved close, or any poll/reap
-    -- failure is an honest unknown, never a claimed reap. The KILL
+    -- clean: both pipe ends need completed releases. A failed TERM
+    -- delivery (or pid lookup), a failed grace re-signal, any
+    -- failed close (including a vanished-reader failure, which
+    -- proves nothing about the device release per the pinned base),
+    -- or any poll/reap failure is an honest unknown, never a
+    -- claimed reap. The KILL
     -- escalation is best-effort: its outcome is settled by the
     -- confirmed reap that follows. Every signal here names only the owned still-unreaped
     -- handle's pid: the entry signal runs before any reap on its
@@ -2692,33 +2703,19 @@ hashInputArgsObserved tool args text probeCell = do
       let reaped = case mCode of
             Just _ -> True
             Nothing -> False
-          -- A vanish-on-release close counts as designed
-          -- abandonment only with the observed SIGKILL death
-          -- behind it: the release itself reported a vanished
-          -- reader and the confirmed exit is -9. The same
-          -- evidence after any other death keeps the physical
-          -- outcome. No waiving of wedged, timed-out, or
-          -- inconsistent closes: only ClosedClean and the
-          -- consistently-evidenced ClosedAbandoned support a clean
-          -- input verdict.
+          -- Only completed releases support a clean verdict: any
+          -- failed close (wedged, timed-out, vanished reader, or
+          -- unrelated failure) keeps the honest unknown. A
+          -- vanished-reader failure proves nothing about the device
+          -- release per the pinned base, so it never counts as
+          -- evidenced abandonment, regardless of the exit code.
           inClean = case inEv of
             ClosedClean -> True
-            ClosedAbandoned -> mCode == Just sigKillExit
             CloseUnresolved -> False
           outClean = case outEv of
             ClosedClean -> True
-            _ -> False
+            CloseUnresolved -> False
       pure (termClean && graceClean && inClean && outClean && reaped)
-    -- Exit status observed after our escalation ran, on the pinned
-    -- Unix profiles where signal deaths surface as negative
-    -- statuses. A -9 is consistent with SIGKILL delivery to the
-    -- owned unreaped pid, but the code asserts only the observed
-    -- death mode, never the sender: the abandonment verdict needs
-    -- this mode plus the close evidence, never a causal claim
-    -- about who killed the child. Any other status, or an
-    -- unconfirmed exit, keeps the physical close outcome.
-    sigKillExit :: ExitCode
-    sigKillExit = ExitFailure (-9)
     -- One owned-pid signal attempt, reporting cleanliness: the pid
     -- comes from 'getPid' on the still-unreaped owned handle, so
     -- the kernel cannot have recycled it, and a failed delivery is
@@ -2749,20 +2746,17 @@ hashInputArgsObserved tool args text probeCell = do
     -- inside the single close deadline above, so no bound moves. A
     -- handle-state read after a failed release proves nothing
     -- about the device close, so the verdict never consults one:
-    -- a completed release is clean, a release that itself reports
-    -- a vanished reader is evidenced abandonment, and any timeout
-    -- or unrelated failure stays unresolved. Ownership is threaded
-    -- by the caller (an already-closed handle is passed as
-    -- 'Nothing', never re-closed).
+    -- a completed release is clean and every failed release
+    -- (including a vanished reader, which per the pinned base can
+    -- be the device-close failure itself or mask it) stays
+    -- unresolved. Ownership is threaded by the caller (an
+    -- already-closed handle is passed as 'Nothing', never
+    -- re-closed). The mapping is 'classifyCloseOutcome' above, so
+    -- the check pins the exact production rule.
     closeReleased :: Handle -> IO CloseEvidence
     closeReleased handle = do
       outcome <- timeout hashCloseMicros (try (hClose handle) :: IO (Either IOException ()))
-      case outcome of
-        Just (Right ()) -> pure ClosedClean
-        Just (Left err)
-          | isResourceVanishedError err -> pure ClosedAbandoned
-          | otherwise -> pure CloseUnresolved
-        Nothing -> pure CloseUnresolved
+      pure (classifyCloseOutcome outcome)
     -- Bounded reap with TERM-grace plus a committed forceful reap:
     -- the SIGKILL escalation already ran in 'cleanup', so while the
     -- child stays alive the poll only re-signals TERM (the first
