@@ -182,7 +182,6 @@ import System.IO
   , hClose
   , hFlush
   , hGetContents
-  , hIsOpen
   , hPutStr
   , hSetEncoding
   , hSetNewlineMode
@@ -2470,6 +2469,21 @@ hashCleanupMicros =
 hashTotalMicros :: Int
 hashTotalMicros = hashStageMicros + hashCleanupMicros
 
+-- Observed pipe-close evidence (never inferred): ClosedClean flushed
+-- (or had nothing to flush) and the release succeeded; ClosedAbandoned
+-- hit a vanished reader on flush (EPIPE, classified by
+-- 'isResourceVanishedError', never message text) with a close outcome
+-- consistent with a dead reader (success, or the same dead-reader
+-- error — never a timeout or an unrelated failure); CloseUnresolved
+-- covers the wedged close, any other IO failure, or an inconsistent
+-- close outcome. Only ClosedClean and ClosedAbandoned can support a
+-- clean input verdict, and ClosedAbandoned additionally needs the
+-- observed SIGKILL exit in 'cleanup'. A top-level declaration
+-- because Haskell does not allow data declarations in a where
+-- clause; intentionally unexported (the module export list above
+-- does not name it).
+data CloseEvidence = ClosedClean | ClosedAbandoned | CloseUnresolved
+
 -- | SHA-256 digest of snapshot bytes already read, piped to the
 -- external @sha256sum@ program with no extra arguments and no
 -- second path open, so the digest binds the exact bytes the caller
@@ -2641,14 +2655,14 @@ hashInputArgsObserved tool args text probeCell = do
     -- committed reap below. Every step is exception-safe and the
     -- whole runs interruptible, so an outer cancellation still
     -- lands. Returns True only on a confirmed reap with every
-    -- observed step clean, except the doubly-evidenced
-    -- ClosedAbandoned input (vanish-on-flush plus confirmed-closed
-    -- handle plus confirmed SIGKILL exit — see 'sigKillExit'
-    -- below). A failed TERM delivery (or pid lookup), any
-    -- CloseUnresolved close, or any poll/reap failure is an honest
-    -- unknown, never a claimed reap. The KILL escalation is
-    -- best-effort: its outcome is settled by the confirmed reap
-    -- that follows. Every signal here names only the owned still-unreaped
+    -- observed step clean, except the consistently-evidenced
+    -- ClosedAbandoned input (vanish-on-flush plus a release
+    -- outcome consistent with a dead reader, plus the observed
+    -- SIGKILL exit — see 'sigKillExit' below). A failed TERM
+    -- delivery (or pid lookup), any CloseUnresolved close, or any
+    -- poll/reap failure is an honest unknown, never a claimed
+    -- reap. The KILL escalation is best-effort: its outcome is
+    -- settled by the confirmed reap that follows. Every signal here names only the owned still-unreaped
     -- handle's pid: the entry signal runs before any reap on its
     -- path, the escalation runs before any close on its path, the
     -- grace re-signal runs only while the poll still observes the
@@ -2667,15 +2681,18 @@ hashInputArgsObserved tool args text probeCell = do
             Just _ -> True
             Nothing -> False
           -- A vanish-on-flush close counts as designed abandonment
-          -- only with two independent observed facts behind it: the
-          -- handle is confirmed closed AND the reader died by our
-          -- SIGKILL escalation (exit -9). The same evidence after
-          -- any other death, or with the handle still open, keeps
-          -- the physical outcome — which preserves the honest
+          -- only with the observed SIGKILL death behind it: the
+          -- flush reported a vanished reader, the release attempt
+          -- completed with an outcome consistent with a dead reader
+          -- (success, or the same dead-reader error — never a
+          -- timeout or an unrelated failure), and the confirmed
+          -- exit is -9. The same evidence after any other death
+          -- keeps the physical outcome — which preserves the honest
           -- unknown the never-reading rows pin when TERM alone did
-          -- the killing (-15). No waiving of wedged or failed
-          -- closes: only ClosedClean and the doubly-evidenced
-          -- ClosedAbandoned support a clean input verdict.
+          -- the killing (-15). No waiving of wedged, timed-out, or
+          -- inconsistent closes: only ClosedClean and the
+          -- consistently-evidenced ClosedAbandoned support a clean
+          -- input verdict.
           inClean = case inEv of
             ClosedClean -> True
             ClosedAbandoned -> mCode == Just sigKillExit
@@ -2684,15 +2701,14 @@ hashInputArgsObserved tool args text probeCell = do
             ClosedClean -> True
             _ -> False
       pure (termClean && inClean && outClean && reaped)
-    -- Exit status naming our escalation's confirmed work on the
-    -- pinned Unix profiles (signal deaths surface as negative
-    -- statuses). Only a confirmed -9 together with a vanish-on-flush
-    -- close of a confirmed-closed handle counts as designed
-    -- abandonment; every other status, and every unconfirmed exit,
-    -- keeps the physical evidence. A -9 alone proves nothing about
-    -- the handle, and a reaped child alone proves nothing about
-    -- closure: both facts are required, each observed, neither
-    -- inferred.
+    -- Exit status observed after our escalation ran, on the pinned
+    -- Unix profiles where signal deaths surface as negative
+    -- statuses. A -9 is consistent with SIGKILL delivery to the
+    -- owned unreaped pid, but the code asserts only the observed
+    -- death mode, never the sender: the abandonment verdict needs
+    -- this mode plus the close evidence, never a causal claim
+    -- about who killed the child. Any other status, or an
+    -- unconfirmed exit, keeps the physical close outcome.
     sigKillExit :: ExitCode
     sigKillExit = ExitFailure (-9)
     -- One owned-pid signal attempt, reporting cleanliness: the pid
@@ -2714,19 +2730,17 @@ hashInputArgsObserved tool args text probeCell = do
       where
         refuseSignal :: IOException -> IO Bool
         refuseSignal _ = pure False
-    -- Observed close evidence (never inferred): ClosedClean flushed
-    -- (or had nothing to flush) and closed; ClosedAbandoned hit a
-    -- vanished reader on flush (EPIPE, classified by
-    -- 'isResourceVanishedError', never by message text) but is
-    -- confirmed closed afterwards via 'hIsOpen'; CloseUnresolved
-    -- covers the wedged close (deadline), any other IO failure, or
-    -- a handle still open afterwards. The flush runs explicitly so
-    -- the release never wedges on buffered bytes, and both share
-    -- the single close deadline above, so no bound moves. Ownership
-    -- is threaded by the caller (an already-closed handle is passed
-    -- as 'Nothing', never re-closed), so only the observed outcome
-    -- above is reported — no fate of the bytes is asserted.
-    data CloseEvidence = ClosedClean | ClosedAbandoned | CloseUnresolved
+    -- Bounded close reporting observed evidence (see the top-level
+    -- 'CloseEvidence'): the flush runs explicitly so the release
+    -- never wedges on buffered bytes, and flush plus release share
+    -- the single close deadline above, so no bound moves. A handle
+    -- state read after a failed close proves nothing about the
+    -- device close (the release attempt can mask its own outcome
+    -- behind the flush error), so the verdict never consults one:
+    -- only the completed flush and release outcomes below count,
+    -- and any timeout or inconsistent outcome stays unresolved.
+    -- Ownership is threaded by the caller (an already-closed handle
+    -- is passed as 'Nothing', never re-closed).
     closeBounded :: Handle -> IO CloseEvidence
     closeBounded handle = do
       outcome <- timeout hashCloseMicros (try closeFlushed :: IO (Either IOException CloseEvidence))
@@ -2737,12 +2751,14 @@ hashInputArgsObserved tool args text probeCell = do
         closeFlushed = do
           flushOutcome <- try (hFlush handle) :: IO (Either IOException ())
           closeOutcome <- try (hClose handle) :: IO (Either IOException ())
-          openAfter <- try (hIsOpen handle) :: IO (Either IOException Bool)
-          pure $ case (flushOutcome, closeOutcome, openAfter) of
-            (Right (), Right (), _) -> ClosedClean
-            (Left flushErr, _, Right False)
-              | isResourceVanishedError flushErr -> ClosedAbandoned
+          pure $ case (flushOutcome, closeOutcome) of
+            (Right (), Right ()) -> ClosedClean
+            (Left flushErr, closeEv)
+              | isResourceVanishedError flushErr && closeConsistent closeEv -> ClosedAbandoned
             _ -> CloseUnresolved
+        closeConsistent :: Either IOException () -> Bool
+        closeConsistent (Right ()) = True
+        closeConsistent (Left err) = isResourceVanishedError err
     -- Bounded reap with TERM-grace plus a committed forceful reap:
     -- the SIGKILL escalation already ran in 'cleanup', so while the
     -- child stays alive the poll only re-signals TERM (the first
