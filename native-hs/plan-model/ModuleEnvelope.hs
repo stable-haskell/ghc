@@ -2634,11 +2634,12 @@ hashInputArgsObserved tool args text probeCell = do
     -- committed reap below. Every step is exception-safe and the
     -- whole runs interruptible, so an outer cancellation still
     -- lands. Returns True only on a confirmed reap with every
-    -- checked step clean: a failed TERM delivery (or pid lookup),
-    -- an abandoned close, or any poll/reap failure is an honest
-    -- unknown, never a claimed reap. The KILL escalation is
-    -- best-effort: its outcome is settled by the confirmed reap that
-    -- follows. Every signal here names only the owned still-unreaped
+    -- checked step clean, except bytes abandoned to a reader our
+    -- own SIGKILL escalation killed (see 'sigKillExit' below):
+    -- a failed TERM delivery (or pid lookup), any other abandoned
+    -- close, or any poll/reap failure is an honest unknown, never
+    -- a claimed reap. The KILL escalation is best-effort: its
+    -- outcome is settled by the confirmed reap that follows. Every signal here names only the owned still-unreaped
     -- handle's pid: the entry signal runs before any reap on its
     -- path, the escalation runs before any close on its path, the
     -- grace re-signal runs only while the poll still observes the
@@ -2652,8 +2653,26 @@ hashInputArgsObserved tool args text probeCell = do
       outClean <- case mOut of
         Just handle -> closeBounded handle
         Nothing -> pure True
-      reaped <- reapBounded worker hashCleanupPolls
-      pure (termClean && inClean && outClean && reaped)
+      mCode <- reapBounded worker hashCleanupPolls
+      let reaped = case mCode of
+            Just _ -> True
+            Nothing -> False
+          -- Bytes abandoned to a reader our SIGKILL escalation killed
+          -- are designed abandonment, not I/O trouble: once the
+          -- escalation has done its work no flush can succeed, so a
+          -- failed input close after a confirmed KILL death counts
+          -- clean. Any other death (TERM deaths stay -15) or no
+          -- confirmed death keeps the physical close outcome, which
+          -- preserves the honest unknown the never-reading rows pin.
+          abandoned = mCode == Just sigKillExit
+      pure (termClean && (inClean || abandoned) && outClean && reaped)
+    -- POSIX exit status GHC reports for death by SIGKILL on the
+    -- pinned Unix profiles: signal deaths surface as negative
+    -- statuses, so -9 names exactly our escalation's work. A child
+    -- that died on TERM (-15) or any other status, or no confirmed
+    -- exit at all, never counts as escalation abandonment.
+    sigKillExit :: ExitCode
+    sigKillExit = ExitFailure (-9)
     -- One owned-pid signal attempt, reporting cleanliness: the pid
     -- comes from 'getPid' on the still-unreaped owned handle, so
     -- the kernel cannot have recycled it, and a failed delivery is
@@ -2693,45 +2712,45 @@ hashInputArgsObserved tool args text probeCell = do
     -- is never assumed dead; only the owned still-unreaped handle
     -- is ever signalled) without an unbounded wait; once the grace
     -- is spent the cleanup commits to a blocking reap inside the
-    -- force window instead of abandoning the child. Only a child
-    -- both reaped and cleanly polled counts True: any I/O failure
-    -- while polling still runs the reap to completion below (never
-    -- abandons the child) but reports the honest unknown.
+    -- force window instead of abandoning the child. Reports the
+    -- confirmed exit code: any I/O failure while polling still runs
+    -- the reap to completion below (never abandons the child) but
+    -- reports Nothing, the honest unknown.
     reapBounded worker pollsLeft = do
       poll <- try (getProcessExitCode worker) :: IO (Either IOException (Maybe ExitCode))
       case poll of
-        Right (Just _) -> pure True
+        Right (Just code) -> pure (Just code)
         Right Nothing
           | pollsLeft <= 0 -> forceReap worker
           | otherwise -> do
-              reClean <- trySignal worker sigTERM
+              _ <- trySignal worker sigTERM
               threadDelay hashCleanupPollMicros
-              rest <- reapBounded worker (pollsLeft - 1)
-              pure (reClean && rest)
+              reapBounded worker (pollsLeft - 1)
         Left _
-          | pollsLeft <= 0 -> forceReap worker >> pure False
+          | pollsLeft <= 0 -> forceReap worker
           | otherwise -> do
               _ <- trySignal worker sigTERM
               threadDelay hashCleanupPollMicros
               _ <- reapBounded worker (pollsLeft - 1)
-              pure False
+              pure Nothing
     -- Forceful escalation: re-issue SIGKILL to the owned pid (the
     -- first escalation may have raced the spawn or a denial, and a
     -- TERM-resistant child is never assumed dead), then one
     -- committed blocking reap inside the force window.
     -- 'waitForProcess' definitively reaps the child, so success
-    -- here is a confirmed reap (true liveness: the wait consumed
-    -- exactly the owned handle); expiry (or an I/O failure on the
-    -- wait) is the honest unknown. Time-boxed and interruptible,
-    -- reusing the same owned process handle and the same note
-    -- contract as every other path. No signal is sent after the
-    -- wait: signalling a reaped pid could name a recycled process.
+    -- here is the confirmed exit code (true liveness: the wait
+    -- consumed exactly the owned handle); expiry (or an I/O failure
+    -- on the wait) is the honest unknown. Time-boxed and
+    -- interruptible, reusing the same owned process handle and the
+    -- same note contract as every other path. No signal is sent
+    -- after the wait: signalling a reaped pid could name a recycled
+    -- process.
     forceReap worker = do
       escalateKill worker
       mCode <- timeout hashForceMicros (try (waitForProcess worker) :: IO (Either IOException ExitCode))
       case mCode of
-        Just (Right _) -> pure True
-        _ -> pure False
+        Just (Right code) -> pure (Just code)
+        _ -> pure Nothing
     -- Owned SIGKILL escalation through POSIX: the target is the
     -- 'getPid' pid of the still-unreaped owned handle (see
     -- 'trySignal'), so the helper can only ever name our child —
