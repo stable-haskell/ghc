@@ -28,6 +28,9 @@ module InstalledResources
   , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
   , FrontendProducerSeeds (..), parseFrontendProducerSeeds
   , EnvelopeProducerSeeds (..), parseEnvelopeProducerSeeds
+  , FrontendProjectedSeeds (..), parseFrontendProjectedSeeds
+  , VerifiedFrontendProjectedSeeds (..), verifyFrontendProjectedSeeds
+  , resolveProjectedLibdir
   , discoverInstalledResources
   , discoverInstalledResourcesAt, verifyResourceDigests, refusalExitCode
   , bootValidationObligation, noteBootValidation
@@ -916,3 +919,165 @@ checkString :: FilePath -> [(String, JVal)] -> String -> String -> Either Resour
 checkString p obj key want = do
   got <- field p key obj >>= string p
   unlessE (got == want) IncompatibleResource p (key ++ ": expected " ++ want ++ ", got " ++ got)
+
+-- | CONTRACT (v1, FUTURE ROUTE, NOT WIRED): frontend finite projected
+-- relocation seed record. NO EQUIVALENCE CLAIMED.
+--
+-- The pinned stage2 settings use @$topdir@ plus a relative package DB,
+-- but all 54 pinned @.conf@ files carry absolute @\/nix\/store@ import
+-- dirs into @stage2\/store@ (the relocation blocker). The future route
+-- would copy the closure to a projection root, apply a deterministic
+-- prefix-rewrite, run @ghc-pkg recache@, and pass the projected libdir
+-- explicitly. Equivalence of the projected copy with the oracle store
+-- closure is UNPROVEN; this record only binds the inputs such a future
+-- step would need, and no claim beyond that is made here. The producer
+-- record is never switched by this code: discovery, call sites, the CLI
+-- surface, and the installer keep using 'FrontendProducerSeeds'
+-- untouched.
+--
+-- Grammar (strict, mirrors the v1 producer record; nothing is
+-- stripped): line 1 is exactly @projected 1@; line 2 is
+-- @root \<canonical absolute projection root\>@; line 3 is
+-- @libdir \<canonical absolute libdir\>@; the next 1..1024 lines are
+-- @file \<canonical absolute path\> \<64 lowercase hex\>@ bindings (one
+-- expected SHA-256 per projected file); the next 1..64 lines are
+-- @store \<\/nix\/store\/ root\>@ original store roots in the exact
+-- 'parseToolRuntimeRoots' entry format; the penultimate line is
+-- @rewrite \<rule-id\>@ naming the deterministic rewrite rule; the last
+-- line is @recache \<64 lowercase hex\>@ naming the expected recache
+-- receipt hash. Bounds (reader-enforced): file <= 64 KiB, each line
+-- <= 1024 bytes with each bound path <= 512 bytes, no blank lines,
+-- no CR characters, duplicate file bindings rejected (store duplicates
+-- rejected through the inherited root parser). A missing version line,
+-- a wrong version, a relative path, an oversized file, an empty file,
+-- or any malformed line refuses fail-closed with 'MalformedResource',
+-- exactly like the producer record.
+--
+-- FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED: the producer record
+-- is never switched by this code.
+data FrontendProjectedSeeds = FrontendProjectedSeeds
+  { projectedVersion :: String
+  , projectedRoot :: FilePath
+  , projectedLibdir :: FilePath
+  , projectedFiles :: [(FilePath, String)]
+  , projectedStoreRoots :: [FilePath]
+  , projectedRewriteRule :: String
+  , projectedRecacheSha256 :: String }
+  deriving (Eq, Show)
+
+-- | Strict parser of the v1 projected record. FUTURE ROUTE, NOT WIRED,
+-- NO EQUIVALENCE CLAIMED: the producer record is never switched by
+-- this code. Malformed, oversized, and empty inputs are refused with
+-- 'MalformedResource', exactly like 'parseFrontendProducerSeeds'.
+parseFrontendProjectedSeeds :: FilePath -> String -> Either ResourceRefusal FrontendProjectedSeeds
+parseFrontendProjectedSeeds record raw = do
+  unlessE (length raw <= 65536) MalformedResource record "frontend projected record exceeds 64 KiB"
+  unlessE (not (null raw)) MalformedResource record "frontend projected record is empty"
+  let rows = lines raw
+  unlessE (all (\row -> not (null row) && length row <= 1024) rows)
+    MalformedResource record "frontend projected record has a blank or overlong line"
+  case rows of
+    (first : rest) -> do
+      unlessE (first == "projected 1") MalformedResource record
+        "frontend projected record first line must be exactly 'projected 1'"
+      case rest of
+        (rootRow : libdirRow : body) -> do
+          root <- taggedPath "root " rootRow
+          libdir <- taggedPath "libdir " libdirRow
+          let (fileRows, afterFiles) = spanRow "file " body
+          unlessE (not (null fileRows) && length fileRows <= 1024) MalformedResource record
+            "frontend projected record lists an out-of-bounds file binding count (want 1..1024)"
+          let (storeRows, tailRows) = spanRow "store " afterFiles
+          unlessE (not (null storeRows) && length storeRows <= 64) MalformedResource record
+            "frontend projected record lists an out-of-bounds store root count (want 1..64)"
+          case tailRows of
+            [rewriteRow, recacheRow] -> do
+              rule <- case stripPrefix "rewrite " rewriteRow of
+                Just ident | validRewriteRule ident -> pure ident
+                _ -> Left (ResourceRefusal MalformedResource record
+                  "frontend projected record rewrite line must be 'rewrite <rule-id>'")
+              receipt <- case stripPrefix "recache " recacheRow of
+                Just hex | isSha hex -> pure hex
+                _ -> Left (ResourceRefusal MalformedResource record
+                  "frontend projected record recache line must be 'recache <64 lowercase hex>'")
+              files <- mapM parseBinding fileRows
+              unlessE (length (nub (map fst files)) == length files)
+                MalformedResource record "frontend projected record lists duplicate file bindings"
+              roots <- parseToolRuntimeRoots record
+                (unlines [suffix | Just suffix <- map (stripPrefix "store ") storeRows])
+              pure (FrontendProjectedSeeds "1" root libdir files roots rule receipt)
+            _ -> Left (ResourceRefusal MalformedResource record
+              "frontend projected record must end with exactly one 'rewrite' line and one 'recache' line")
+        _ -> Left (ResourceRefusal MalformedResource record
+          "frontend projected record needs 'root' and 'libdir' lines after the version line")
+    [] -> Left (ResourceRefusal MalformedResource record "frontend projected record is empty")
+  where
+    spanRow tag = span (\row -> case stripPrefix tag row of Just _ -> True; Nothing -> False)
+    taggedPath tag row = case stripPrefix tag row of
+      Just path | not (null path) -> checkProjectedPath path >> pure path
+      _ -> Left (ResourceRefusal MalformedResource record
+        ("frontend projected record line must start with '" ++ tag ++ "'"))
+    checkProjectedPath path = do
+      validPath record path
+      unlessE (isAbsolute path && normalise path == path) MalformedResource record
+        "frontend projected record path must be canonical absolute"
+      unlessE (not (any (`elem` "\r\n") path)) MalformedResource record
+        "frontend projected record path carries a line break"
+      unlessE (length path <= 512) MalformedResource record
+        "frontend projected record path is overlong"
+    parseBinding row = case stripPrefix "file " row of
+      Just rest | length rest > 64 ->
+        let hex = drop (length rest - 64) rest
+            padded = take (length rest - 64) rest
+        in if isSha hex && not (null padded) && last padded == ' '
+           then let path = init padded
+                in checkProjectedPath path >> pure (path, hex)
+           else Left (ResourceRefusal MalformedResource record
+             "frontend projected record file line must be 'file <canonical absolute path> <64 lowercase hex>'")
+      _ -> Left (ResourceRefusal MalformedResource record
+        "frontend projected record file line must be 'file <canonical absolute path> <64 lowercase hex>'")
+    validRewriteRule ident = not (null ident) && length ident <= 128
+      && all (`elem` (['A' .. 'Z'] ++ ['a' .. 'z'] ++ ['0' .. '9'] ++ "-._")) ident
+
+-- | Verified projection handle: proof that every bound file re-hashed
+-- to its recorded digest. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE
+-- CLAIMED: only 'verifyFrontendProjectedSeeds' builds this value, only
+-- 'resolveProjectedLibdir' consumes it, and the producer record is
+-- never switched by this code.
+newtype VerifiedFrontendProjectedSeeds = VerifiedFrontendProjectedSeeds
+  { verifiedProjectedSeeds :: FrontendProjectedSeeds }
+  deriving (Eq, Show)
+
+-- | Pure re-hash verifier of the v1 projected record. FUTURE ROUTE, NOT
+-- WIRED, NO EQUIVALENCE CLAIMED: the producer record is never switched
+-- by this code. The caller supplies the re-hash observation per bound
+-- file; a missing file or an unreadable root is reported by the caller
+-- as a 'Left' refusal and fails closed here, exactly like a digest
+-- mismatch. No filesystem, process, or ambient lookup is consulted.
+verifyFrontendProjectedSeeds :: FrontendProjectedSeeds
+  -> (FilePath -> Either ResourceRefusal String)
+  -> Either ResourceRefusal VerifiedFrontendProjectedSeeds
+verifyFrontendProjectedSeeds seeds rehash = do
+  mapM_ checkFile (projectedFiles seeds)
+  pure (VerifiedFrontendProjectedSeeds seeds)
+  where
+    checkFile (path, want) = do
+      got <- rehash path
+      unlessE (isSha got) MalformedResource path
+        "projected re-hash provider returned malformed SHA-256"
+      unlessE (got == want) DigestMismatch path
+        "projected file changed; refusing substitution"
+
+-- | Pure libdir-resolution policy for the projected route. FUTURE
+-- ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED: the producer record is
+-- never switched by this code. Precedence: the verified projection
+-- libdir wins, and ONLY when a verified record is present; with no
+-- verified record the function reports route-unavailable
+-- ('MissingResource') instead of falling back to any guess -- no flag,
+-- no baked path, and no ambient lookup is ever consulted here.
+resolveProjectedLibdir :: Maybe VerifiedFrontendProjectedSeeds -> Either ResourceRefusal FilePath
+resolveProjectedLibdir (Just (VerifiedFrontendProjectedSeeds seeds)) =
+  Right (projectedLibdir seeds)
+resolveProjectedLibdir Nothing = Left (ResourceRefusal MissingResource
+  "frontend-projected-seeds"
+  "projected route unavailable: no verified projection record; refusing guess")

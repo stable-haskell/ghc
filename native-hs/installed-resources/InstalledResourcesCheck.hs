@@ -303,4 +303,44 @@ main = do
       check "actual install: pending integrity remains explicit" (not (null (pendingChecks result)))
       putStrLn ("ACTUAL structural discovery only: " ++ show (length (digestRequests result)) ++ " digest requests; no code executed")
     _ -> throwIO (userError "usage: check [READ_ONLY_INSTALL_PREFIX]")
+  checkFrontendProjectedSeeds
   putStrLn "PASS installed-resource checks; owned fixtures removed"
+
+-- | Future-route projected-seed vectors (additive; no existing vector
+-- edited). Covers the seven required cases: a valid record round-trips
+-- and verifies; a bad re-hash refuses; a missing file refuses; a wrong
+-- version refuses; a relative path refuses; an oversized record
+-- refuses; and an absent record resolves to route-unavailable (never a
+-- guessed libdir). FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
+checkFrontendProjectedSeeds :: IO ()
+checkFrontendProjectedSeeds = do
+  let root = "/tmp/projected-root"
+      lib = "/tmp/projected-root/lib"
+      bound = "/tmp/projected-root/lib/settings"
+      store = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name"
+      good = unlines
+        [ "projected 1"
+        , "root " ++ root
+        , "libdir " ++ lib
+        , "file " ++ bound ++ " " ++ hashA
+        , "store " ++ store
+        , "rewrite prefix-rewrite-v1"
+        , "recache " ++ hashB
+        ]
+  seeds <- need "projected record round-trips" (parseFrontendProjectedSeeds "projected" good)
+  check "projected record fields bind" (seeds == FrontendProjectedSeeds "1" root lib [(bound, hashA)] [store] "prefix-rewrite-v1" hashB)
+  verified <- need "projected re-hash verifies" (verifyFrontendProjectedSeeds seeds (\_ -> Right hashA))
+  check "verified projection libdir resolves" (resolveProjectedLibdir (Just verified) == Right lib)
+  expectCode "projected bad hash refuses" DigestMismatch
+    (verifyFrontendProjectedSeeds seeds (\_ -> Right hashB))
+  expectCode "projected missing file refuses" MissingResource
+    (verifyFrontendProjectedSeeds seeds (\path -> Left (ResourceRefusal MissingResource path "gone")))
+  expectCode "projected malformed provider digest refuses" MalformedResource
+    (verifyFrontendProjectedSeeds seeds (\_ -> Right "bad"))
+  expectCode "projected wrong version refuses" MalformedResource (parseFrontendProjectedSeeds "projected"
+    (unlines ("projected 2" : tail (lines good))))
+  expectCode "projected relative root refuses" MalformedResource (parseFrontendProjectedSeeds "projected"
+    (unlines ("projected 1" : "root relative/root" : drop 2 (lines good))))
+  expectCode "projected oversized refuses" MalformedResource
+    (parseFrontendProjectedSeeds "projected" (replicate 65537 'a'))
+  expectCode "projected absent record means unavailable" MissingResource (resolveProjectedLibdir Nothing)
