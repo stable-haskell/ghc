@@ -516,17 +516,23 @@ collectionEnvelope docHash srcHash raw doc = do
       -- decline stays a scope decline, while a join contradiction
       -- (derived context or placement the document contradicts)
       -- refuses as an invalid document.
-      (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
-        (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
-          Just (Right refMethods) -> Right refMethods
-          Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
-          Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
-          Nothing -> Left (InvalidDocument ("collection REF entry does not engage: " ++ LM.prettyIdentity ident))
-        (Nothing, _) -> Left (InvalidDocument ("collection plan-less entry without a body alternative: " ++ LM.prettyIdentity ident))
-        (Just _, Nothing) -> Left (InvalidDocument ("collection REF alternative disagrees with the AST probe: " ++ LM.prettyIdentity ident))
-      (_, _, Just plan, _) -> case lowerPlaced doc geo placed (ident, entryLabel, plan, entryInfos) of
-        Right scalarMethods -> Right scalarMethods
-        Left genericWhy -> Left (UnsupportedShape genericWhy)
+      -- No pair twin: the entry rides its body alternative or its
+      -- scalar plan. Multiple pair twins contradict the selection
+      -- and refuse as an invalid document, never a first-match
+      -- scalar fallback.
+      [] -> case entry of
+        (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
+          (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
+            Just (Right refMethods) -> Right refMethods
+            Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
+            Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
+            Nothing -> Left (InvalidDocument ("collection REF entry does not engage: " ++ LM.prettyIdentity ident))
+          (Nothing, _) -> Left (InvalidDocument ("collection plan-less entry without a body alternative: " ++ LM.prettyIdentity ident))
+          (Just _, Nothing) -> Left (InvalidDocument ("collection REF alternative disagrees with the AST probe: " ++ LM.prettyIdentity ident))
+        (_, _, Just plan, _) -> case lowerPlaced doc geo placed (ident, entryLabel, plan, entryInfos) of
+          Right scalarMethods -> Right scalarMethods
+          Left genericWhy -> Left (UnsupportedShape genericWhy)
+      _ -> Left (InvalidDocument ("collection pair binding without exactly one pair entry: " ++ LM.prettyIdentity ident))
       where
         (_, entryLabel, _, entryInfos) = entry
         entryTriple = (ident, entryLabel, entryInfos)
