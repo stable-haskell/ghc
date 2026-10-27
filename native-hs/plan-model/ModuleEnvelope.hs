@@ -151,6 +151,7 @@ import ModuleCollection
   , nativeUniqueAdmitted
   , relocatePairPlans
   )
+import Data.Maybe (isNothing)
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
 import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
@@ -177,12 +178,13 @@ import PlanModel (MethodRef (..), PJson (..), Plan, TargetBinding (..), pCode, p
 import PlanRoute (LaneVerdict (..), classifyFrameWorker)
 import System.Exit (ExitCode (..))
 import System.IO
-  ( Handle
+  ( BufferMode (NoBuffering)
+  , Handle
   , IOMode (..)
   , hClose
-  , hFlush
   , hGetContents
   , hPutStr
+  , hSetBuffering
   , hSetEncoding
   , hSetNewlineMode
   , noNewlineTranslation
@@ -2579,6 +2581,11 @@ hashInputArgsObserved tool args text probeCell = do
     exchange hin hout worker = do
       hSetEncoding hin utf8
       hSetNewlineMode hin noNewlineTranslation
+      -- Unbuffered from the start: every snapshot byte reaches the
+      -- pipe inside the write deadline above, so no user bytes are
+      -- ever pending at a later release. A later close is then a
+      -- pure release with nothing to reflush (see 'closeReleased').
+      hSetBuffering hin NoBuffering
       written <- timeout hashWriteMicros (hPutStr hin text >> hClose hin)
       case written of
         Nothing -> do
@@ -2610,7 +2617,10 @@ hashInputArgsObserved tool args text probeCell = do
                   reaped <- cleanup Nothing (Just hout) worker
                   pure (Left ("sha256sum output exceeds the bound" ++ reapNote reaped))
                 else do
-                  closeEv <- closeBounded hout
+                  -- The read end is never flushed (flushing a
+                  -- read-only handle is an illegal operation):
+                  -- only its completed release counts.
+                  closeEv <- closeReleased hout
                   let closedClean = case closeEv of
                         ClosedClean -> True
                         _ -> False
@@ -2647,49 +2657,47 @@ hashInputArgsObserved tool args text probeCell = do
       reaped <- cleanup (Just hin) (Just hout) worker
       writeIORef reapedVar reaped
     -- Owned-child cleanup: SIGTERM FIRST at the owned POSIX pid (it
-    -- never blocks; closing the input first would flush buffered
-    -- bytes into a possibly non-reading child and wedge), then the
-    -- SIGKILL escalation of the owned pid (a TERM-resistant child is
-    -- never assumed dead), then each pipe end closed with its own
-    -- bounded deadline, then the TERM-grace poll plus the forceful
-    -- committed reap below. Every step is exception-safe and the
-    -- whole runs interruptible, so an outer cancellation still
-    -- lands. Returns True only on a confirmed reap with every
-    -- observed step clean, except the consistently-evidenced
-    -- ClosedAbandoned input (vanish-on-flush plus a release
-    -- outcome consistent with a dead reader, plus the observed
-    -- SIGKILL exit — see 'sigKillExit' below). A failed TERM
-    -- delivery (or pid lookup), any CloseUnresolved close, or any
-    -- poll/reap failure is an honest unknown, never a claimed
-    -- reap. The KILL escalation is best-effort: its outcome is
-    -- settled by the confirmed reap that follows. Every signal here names only the owned still-unreaped
+    -- never blocks; releasing a pipe end first could park behind a
+    -- non-reading child), then the SIGKILL escalation of the owned
+    -- pid (a TERM-resistant child is never assumed dead), then each
+    -- pipe end released with its own bounded deadline (close-only:
+    -- the write end carries no buffered bytes by construction, and
+    -- the read end is never flushed — see 'closeReleased'), then
+    -- the TERM-grace poll plus the forceful committed reap below.
+    -- Every step is exception-safe and the whole runs
+    -- interruptible, so an outer cancellation still lands. Returns
+    -- True only on a confirmed reap with every observed step
+    -- clean, except the consistently-evidenced ClosedAbandoned
+    -- input (a release that itself reports a vanished reader, plus
+    -- the observed SIGKILL exit — see 'sigKillExit' below). A
+    -- failed TERM delivery (or pid lookup), a failed grace
+    -- re-signal, any CloseUnresolved close, or any poll/reap
+    -- failure is an honest unknown, never a claimed reap. The KILL
+    -- escalation is best-effort: its outcome is settled by the
+    -- confirmed reap that follows. Every signal here names only the owned still-unreaped
     -- handle's pid: the entry signal runs before any reap on its
-    -- path, the escalation runs before any close on its path, the
-    -- grace re-signal runs only while the poll still observes the
-    -- child alive, and no path signals after a confirmed reap.
+    -- path, the escalation runs before any release on its path,
+    -- the grace re-signal runs only while the poll still observes
+    -- the child alive, and no path signals after a confirmed reap.
     cleanup mIn mOut worker = do
       termClean <- trySignal worker sigTERM
       escalateKill worker
       inEv <- case mIn of
-        Just handle -> closeBounded handle
+        Just handle -> closeReleased handle
         Nothing -> pure ClosedClean
       outEv <- case mOut of
-        Just handle -> closeBounded handle
+        Just handle -> closeReleased handle
         Nothing -> pure ClosedClean
-      mCode <- reapBounded worker hashCleanupPolls
+      (mCode, graceClean) <- reapBounded worker hashCleanupPolls
       let reaped = case mCode of
             Just _ -> True
             Nothing -> False
-          -- A vanish-on-flush close counts as designed abandonment
-          -- only with the observed SIGKILL death behind it: the
-          -- flush reported a vanished reader, the release attempt
-          -- completed with an outcome consistent with a dead reader
-          -- (success, or the same dead-reader error — never a
-          -- timeout or an unrelated failure), and the confirmed
-          -- exit is -9. The same evidence after any other death
-          -- keeps the physical outcome — which preserves the honest
-          -- unknown the never-reading rows pin when TERM alone did
-          -- the killing (-15). No waiving of wedged, timed-out, or
+          -- A vanish-on-release close counts as designed
+          -- abandonment only with the observed SIGKILL death
+          -- behind it: the release itself reported a vanished
+          -- reader and the confirmed exit is -9. The same
+          -- evidence after any other death keeps the physical
+          -- outcome. No waiving of wedged, timed-out, or
           -- inconsistent closes: only ClosedClean and the
           -- consistently-evidenced ClosedAbandoned support a clean
           -- input verdict.
@@ -2700,7 +2708,7 @@ hashInputArgsObserved tool args text probeCell = do
           outClean = case outEv of
             ClosedClean -> True
             _ -> False
-      pure (termClean && inClean && outClean && reaped)
+      pure (termClean && graceClean && inClean && outClean && reaped)
     -- Exit status observed after our escalation ran, on the pinned
     -- Unix profiles where signal deaths surface as negative
     -- statuses. A -9 is consistent with SIGKILL delivery to the
@@ -2730,35 +2738,31 @@ hashInputArgsObserved tool args text probeCell = do
       where
         refuseSignal :: IOException -> IO Bool
         refuseSignal _ = pure False
-    -- Bounded close reporting observed evidence (see the top-level
-    -- 'CloseEvidence'): the flush runs explicitly so the release
-    -- never wedges on buffered bytes, and flush plus release share
-    -- the single close deadline above, so no bound moves. A handle
-    -- state read after a failed close proves nothing about the
-    -- device close (the release attempt can mask its own outcome
-    -- behind the flush error), so the verdict never consults one:
-    -- only the completed flush and release outcomes below count,
-    -- and any timeout or inconsistent outcome stays unresolved.
-    -- Ownership is threaded by the caller (an already-closed handle
-    -- is passed as 'Nothing', never re-closed).
-    closeBounded :: Handle -> IO CloseEvidence
-    closeBounded handle = do
-      outcome <- timeout hashCloseMicros (try closeFlushed :: IO (Either IOException CloseEvidence))
+    -- Bounded release reporting observed evidence (see the top-level
+    -- 'CloseEvidence'): the release is close-only, never a flush.
+    -- Flushing here would be wrong twice over: the write end
+    -- carries no buffered bytes by construction ('exchange' binds
+    -- it unbuffered before the first byte, so the bounded write
+    -- already delivered everything), and flushing the read end is
+    -- an illegal operation that would fail a healthy release (the
+    -- v38 positive regression). Only the completed release counts,
+    -- inside the single close deadline above, so no bound moves. A
+    -- handle-state read after a failed release proves nothing
+    -- about the device close, so the verdict never consults one:
+    -- a completed release is clean, a release that itself reports
+    -- a vanished reader is evidenced abandonment, and any timeout
+    -- or unrelated failure stays unresolved. Ownership is threaded
+    -- by the caller (an already-closed handle is passed as
+    -- 'Nothing', never re-closed).
+    closeReleased :: Handle -> IO CloseEvidence
+    closeReleased handle = do
+      outcome <- timeout hashCloseMicros (try (hClose handle) :: IO (Either IOException ()))
       case outcome of
-        Just (Right ev) -> pure ev
-        _ -> pure CloseUnresolved
-      where
-        closeFlushed = do
-          flushOutcome <- try (hFlush handle) :: IO (Either IOException ())
-          closeOutcome <- try (hClose handle) :: IO (Either IOException ())
-          pure $ case (flushOutcome, closeOutcome) of
-            (Right (), Right ()) -> ClosedClean
-            (Left flushErr, closeEv)
-              | isResourceVanishedError flushErr && closeConsistent closeEv -> ClosedAbandoned
-            _ -> CloseUnresolved
-        closeConsistent :: Either IOException () -> Bool
-        closeConsistent (Right ()) = True
-        closeConsistent (Left err) = isResourceVanishedError err
+        Just (Right ()) -> pure ClosedClean
+        Just (Left err)
+          | isResourceVanishedError err -> pure ClosedAbandoned
+          | otherwise -> pure CloseUnresolved
+        Nothing -> pure CloseUnresolved
     -- Bounded reap with TERM-grace plus a committed forceful reap:
     -- the SIGKILL escalation already ran in 'cleanup', so while the
     -- child stays alive the poll only re-signals TERM (the first
@@ -2767,21 +2771,28 @@ hashInputArgsObserved tool args text probeCell = do
     -- is ever signalled) without an unbounded wait; once the grace
     -- is spent the cleanup commits to a blocking reap inside the
     -- force window instead of abandoning the child. Reports the
-    -- confirmed exit code, or Nothing: any I/O failure while
-    -- polling still runs the reap to completion below (never
-    -- abandons the child) but poisons the verdict to Nothing — a
-    -- later confirmed exit cannot retroactively clean a failed
-    -- poll, so no unknown ever becomes a pass here.
+    -- confirmed exit code with the grace signals' own cleanliness,
+    -- or Nothing: any I/O failure while polling still runs the
+    -- reap to completion below (never abandons the child) but
+    -- poisons the verdict to Nothing — a later confirmed exit
+    -- cannot retroactively clean a failed poll, so no unknown ever
+    -- becomes a pass here. A grace re-signal that itself fails is
+    -- the same kind of hole: signal cleanliness is preserved
+    -- independently of the exit code, and a failed grace keeps the
+    -- honest unknown even when the reap below confirms an exit.
     reapBounded worker pollsLeft = do
       poll <- try (getProcessExitCode worker) :: IO (Either IOException (Maybe ExitCode))
       case poll of
-        Right (Just code) -> pure (Just code)
+        Right (Just code) -> pure (Just code, True)
         Right Nothing
-          | pollsLeft <= 0 -> forceReap worker
+          | pollsLeft <= 0 -> do
+              mCode <- forceReap worker
+              pure (mCode, True)
           | otherwise -> do
-              _ <- trySignal worker sigTERM
+              clean <- graceSignal worker
               threadDelay hashCleanupPollMicros
-              reapBounded worker (pollsLeft - 1)
+              (mCode, restClean) <- reapBounded worker (pollsLeft - 1)
+              pure (mCode, clean && restClean)
         Left _
           | pollsLeft <= 0 -> do
               -- A failed poll poisons the verdict even when the
@@ -2790,12 +2801,25 @@ hashInputArgsObserved tool args text probeCell = do
               -- but its code is evidence with a hole in it, so the
               -- report stays the honest unknown.
               _ <- forceReap worker
-              pure Nothing
+              pure (Nothing, False)
           | otherwise -> do
-              _ <- trySignal worker sigTERM
+              _ <- graceSignal worker
               threadDelay hashCleanupPollMicros
               _ <- reapBounded worker (pollsLeft - 1)
-              pure Nothing
+              pure (Nothing, False)
+    -- One grace re-signal reporting its own cleanliness: a child
+    -- that already exited needs no signal (a clean skip, never a
+    -- failure — the poll above only just observed it alive), while
+    -- an attempted delivery the platform refuses is a hole the
+    -- cleanup verdict must not waive. The pid type is never named
+    -- (see 'trySignal'): only its absence is observed.
+    graceSignal :: ProcessHandle -> IO Bool
+    graceSignal worker = do
+      gone <- try (fmap isNothing (getPid worker)) :: IO (Either IOException Bool)
+      case gone of
+        Right True -> pure True
+        Right False -> trySignal worker sigTERM
+        Left _ -> pure False
     -- Forceful escalation: re-issue SIGKILL to the owned pid (the
     -- first escalation may have raced the spawn or a denial, and a
     -- TERM-resistant child is never assumed dead), then one

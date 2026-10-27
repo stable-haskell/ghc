@@ -965,10 +965,15 @@ codecControls tool docText = do
 -- with a confirmed reap; and outer cancellations of write-parked
 -- and read-parked resistant exchanges land promptly with the
 -- ORIGINAL child reaped. Every refusal row requires its exact
--- honesty note: reaped rows carry the confirmed-reap note, while
--- the obedient never-reader row carries the unknown note (its
--- wedged pipe close cannot come back clean even though the child
--- itself is reaped, as the independent probe confirms). A follow-up
+-- honesty note: all rows carry the confirmed-reap note, each with
+-- the ORIGINAL child independently awaited through its spawn probe.
+-- (The retired unknown note for the obedient never-reader was an
+-- implementation-derived expectation, not a native-oracle one: the
+-- close-only release genuinely certifies both pipe ends — the
+-- write end carries no buffered bytes by construction and the
+-- read end is never flushed — so the reaped child plus completed
+-- releases is the proven stronger cleanup, asserted with the same
+-- original probe.) A follow-up
 -- healthy digest after each row is pipe hygiene only, never
 -- liveness evidence (it cannot prove a prior child gone).
 -- Cancellation rows go further: they assert the ORIGINAL child gone
@@ -1061,11 +1066,11 @@ digestFailureControls = do
     Left why -> do
       assert "never-reading child refuses the bounded write instead of hanging"
         ("sha256sum pipe write timed out" `isInfixOf` why)
-      -- The child itself was reaped, but the wedged pipe close could
-      -- not come back clean: this row pins the honest unknown (never
-      -- a passing positive), while the probe confirms the ORIGINAL
-      -- child itself is gone.
-      requireUnknown "never-reading child" why
+      -- The TERM-obedient child is reaped AND both pipe ends come
+      -- back from a completed close-only release (never a passing
+      -- positive: the exchange still refuses above), while the
+      -- probe confirms the ORIGINAL child itself is gone.
+      requireReaped "never-reading child" why
       awaitOriginalReaped "never-reading child" blockedCell
     Right _ -> ioError (userError "never-reading child unexpectedly produced a digest")
   pong shaTool
