@@ -342,7 +342,7 @@ import System.Directory
   , removeFile
   )
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
-import System.IO (IOMode (ReadMode), hClose, hGetBuf, withBinaryFile)
+import System.IO (IOMode (ReadMode), hClose, hGetBuf, hPutStrLn, stderr, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files (FileStatus, deviceID, fileID, fileMode, fileOwner, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile, setFileMode)
 import System.Posix.User (getEffectiveUserID)
@@ -653,7 +653,7 @@ establishBootLibrary :: Timing -> Announcer -> JarRequest -> DiscoveredResources
   -> FilePath -> FilePath -> FilePath -> FilePath -> FilePath
   -> Double -> Double -> CaptureCaps -> FilePath -> PolicyBind -> [FilePath]
   -> IO (Either JarFailure BootLibraryLeg)
-establishBootLibrary timing ann req resources java cp programJar jstgDir sup
+establishBootLibrary timing _ann req resources java cp programJar jstgDir sup
   timeout cpu caps stage penv fresh =
   case jrDigestProvider req of
     Nothing ->
@@ -678,7 +678,9 @@ establishBootLibrary timing ann req resources java cp programJar jstgDir sup
                   return (Left (JarBootJava
                     ("boot archive reuse refused: " ++ archiveRefusalDetail refusal)))
                 Right (ReuseDeclined why) -> do
-                  ann ("boot archive reuse declined (" ++ why ++ "); ordinary boot compile owns this leg")
+                  -- Diagnostic, not progress: success stdout stays exactly
+                  -- the two phase lines, so this rides on stderr.
+                  hPutStrLn stderr ("boot archive reuse declined (" ++ why ++ "); ordinary boot compile owns this leg")
                   compileLeg
                 Right (ReuseAccepted receipt) ->
                   return (Right (BootLibraryReused receipt))
@@ -2634,7 +2636,7 @@ javaExeOf resources =
 -- multicall behavior. Anything unresolvable
 -- refuses before any probe or stage runs.
 bindJavaExec :: Announcer -> DiscoveredResources -> IO (Either String FilePath)
-bindJavaExec ann resources =
+bindJavaExec _ann resources =
   case javaExeOf resources of
     Left why -> pure (Left why)
     Right java -> do
@@ -2642,8 +2644,10 @@ bindJavaExec ann resources =
       case target of
         Left why -> pure (Left why)
         Right resolved -> do
+          -- Diagnostic, not progress: success stdout stays exactly the two
+          -- phase lines, so the alias notice rides on stderr.
           if resolved /= java
-            then ann ("Java alias resolves to " ++ resolved)
+            then hPutStrLn stderr ("Java alias resolves to " ++ resolved)
             else pure ()
           pure (Right java)
 
