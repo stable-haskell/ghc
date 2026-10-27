@@ -1124,32 +1124,42 @@ ENVELOPE_REUSE_142_OBJS = CharChr.o CharOrd.o CharPredicate.o CharPredicateLiter
 # envelope-delta modules plus Jstg.Ast/Jstg.Json from the sealed v24
 # check objects (statically verified from the check's import list:
 # LinkMetadata, FinishedMethod, Jstg.Ast, Jstg.Json, ModuleCollection,
-# ModuleEnvelope, ModuleScaffold, ModuleTailLower). Compiles ONLY the
-# check with ghc -c against the caller-bound READONLY reuse .hi plus
-# the caller-bound envelope-delta .hi (same PINNED_GHC flags/packages
-# as native-module-envelope-check-build, with -main-is Main mirroring
-# production; -i reset plus reuse, delta and owned dirs; no --make, no
-# rebuild), then explicitly links the new check .o with the 12 delta
-# library .o and the bound 142 reuse objects above (no glob, no old
-# Main anywhere; the envelope entry Main is excluded because the check
-# itself is the single Main of this link — two entry objects would
-# duplicate the program entry). Owned obj/dumps/binary only; both
+# ModuleEnvelope, ModuleScaffold, ModuleTailLower). The current
+# ModuleEnvelope source is NEWER than the caller-bound delta objects,
+# so it is recompiled here with ghc -c into the owned objdir FIRST
+# (dependency order for .hi visibility), then the check (same
+# PINNED_GHC flags/packages as native-module-envelope-check-build,
+# with -main-is Main mirroring production; -i reset plus reuse,
+# owned, then delta dirs so the new code/interface has priority;
+# no --make, no rebuild of sealed objects), then explicitly links
+# the new check .o with the recompiled ModuleEnvelope.o, the other
+# 11 delta library .o and the bound 142 reuse objects above (no glob,
+# no old Main anywhere, no old/new ModuleEnvelope duplicate; the
+# envelope entry Main is excluded because the check itself is the
+# single Main of this link). Owned obj/dumps/binary only; both
 # caller-bound dirs are never written.
 .PHONY: native-module-envelope-check-reuse-build
 .NOTPARALLEL: native-module-envelope-check-reuse-build
-native-module-envelope-check-reuse-build: ## Strict envelope check build reusing sealed objects (ghc -c ONLY ModuleEnvelopeCheck.hs against caller-bound READONLY reuse .hi + envelope-delta .hi, then explicit link of the new check .o + 12 delta library .o + bound 142 reuse .o; caller supplies JAR_REUSE_OBJDIR and ENVELOPE_REUSE_OBJDIR)
+native-module-envelope-check-reuse-build: ## Strict envelope check build reusing sealed objects (ghc -c the changed ModuleEnvelope plus ModuleEnvelopeCheck.hs against caller-bound READONLY reuse .hi + envelope-delta .hi with owned objdir first, then explicit link of the new check .o + recompiled ModuleEnvelope.o + 11 delta library .o + bound 142 reuse .o; caller supplies JAR_REUSE_OBJDIR and ENVELOPE_REUSE_OBJDIR)
 	@set -eu; \
 	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
 	: "$${ENVELOPE_REUSE_OBJDIR:?caller must supply ENVELOPE_REUSE_OBJDIR}"; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$ENVELOPE_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-check-reuse \
+	  native-hs/plan-model/ModuleEnvelope.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleEnvelope.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-check-reuse \
 	  -main-is Main \
 	  native-hs/plan-model/ModuleEnvelopeCheck.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
 	test -r "$$OUTDIR/Main.o"; \
+	test -r "$$OUTDIR/ModuleEnvelope.o"; \
 	test -r "$$ENVELOPE_REUSE_OBJDIR/LinkMetadata.o"; \
 	test -r "$$ENVELOPE_REUSE_OBJDIR/FinishedMethod.o"; \
 	test -r "$$ENVELOPE_REUSE_OBJDIR/FinishedBodyAdapter.o"; \
@@ -1161,8 +1171,7 @@ native-module-envelope-check-reuse-build: ## Strict envelope check build reusing
 	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleProduce.o"; \
 	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleTailLower.o"; \
 	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleScaffold.o"; \
-	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleEnvelope.o"; \
-	set -- "$$OUTDIR/Main.o" "$$ENVELOPE_REUSE_OBJDIR/LinkMetadata.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedMethod.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedBodyAdapter.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleBody.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRequest.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleCollection.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailJoin.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleProduce.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleScaffold.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleEnvelope.o"; \
+	set -- "$$OUTDIR/Main.o" "$$OUTDIR/ModuleEnvelope.o" "$$ENVELOPE_REUSE_OBJDIR/LinkMetadata.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedMethod.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedBodyAdapter.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleBody.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRequest.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleCollection.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailJoin.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleProduce.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleScaffold.o"; \
 	for obj in $(ENVELOPE_REUSE_142_OBJS); do \
 	  test -r "$$JAR_REUSE_OBJDIR/$$obj"; set -- "$$@" "$$JAR_REUSE_OBJDIR/$$obj"; \
 	done; \
