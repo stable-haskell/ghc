@@ -678,6 +678,20 @@ checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
     Left err -> "size operation failed" `isInfixOf` show err
     Right _ -> False)
   assertCleaned "projected exec thrown staging operation cleans unpublished tree"
+  let existsThrowOps = (realOps goodRehash goodRecache)
+        { opsExists = \_ -> throwIO (userError "existence check failed") }
+  existsThrown <- try (executeProjectedBuild planThrow defaultProjectedStageLimits existsThrowOps)
+    :: IO (Either IOException (Either ResourceRefusal ProjectedBuildReceipt))
+  check "projected exec propagates existence exception" (case existsThrown of
+    Left err -> "existence check failed" `isInfixOf` show err
+    Right _ -> False)
+  assertCleaned "projected exec thrown existence check cleans unpublished tree"
+  let cleanupThrowOps = throwOps { opsCleanup = \_ -> error "cleanup failed" }
+  cleanupThrown <- try (executeProjectedBuild planThrow defaultProjectedStageLimits cleanupThrowOps)
+    :: IO (Either IOException (Either ResourceRefusal ProjectedBuildReceipt))
+  check "projected exec preserves original exception if cleanup throws" (case cleanupThrown of
+    Left err -> "size operation failed" `isInfixOf` show err
+    Right _ -> False)
   -- A publisher that throws after creating the link leaves ownership
   -- ambiguous. Removing its target would corrupt the visible result.
   let destPublishedThrow = root </> "dest-throw-after-publish"

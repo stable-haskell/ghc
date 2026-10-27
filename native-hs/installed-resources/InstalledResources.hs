@@ -44,7 +44,7 @@ module InstalledResources
   , bootValidationObligation, noteBootValidation
   ) where
 
-import Control.Exception (Exception, IOException, evaluate, mask, onException, throwIO, try)
+import Control.Exception (AsyncException, Exception, IOException, SomeException, evaluate, fromException, mask, onException, throwIO, try)
 import Control.Monad (forM, unless, when)
 import Data.Bits ((.&.), (.|.))
 import Data.Char (isSpace, ord)
@@ -1609,7 +1609,14 @@ executeProjectedBuild plan limits ops = do
       runRecache staging `andThen` \receipt ->
       runValidate outputs `andThen` \() ->
       runVerifyHashes outputs `andThen` \() ->
+      checkDestination `andThen` \() ->
       pure (Right (receipt, outputs))
+    checkDestination = do
+      exists <- opsExists ops dest
+      if exists
+        then pure (Left (ResourceRefusal InvalidResourcePath dest
+          "projected publish destination already exists; refusing overwrite"))
+        else pure (Right ())
     andThen action next = do
       outcome <- action
       case outcome of
@@ -1758,22 +1765,21 @@ executeProjectedBuild plan limits ops = do
           ProjectedOutOfScope -> pure (Left (ResourceRefusal IncompatibleResource source
             "projected execution excludes this out-of-scope file class; refusing"))
     runPublish staging receipt outputs = do
-      exists <- opsExists ops dest
-      if exists
-        then pure (Left (ResourceRefusal InvalidResourcePath dest
-          "projected publish destination already exists; refusing overwrite"))
-        else do
-          outcome <- opsPublish ops staging dest
-          case outcome of
-            Left refusal -> pure (Left refusal)
-            Right () -> pure (Right (ProjectedBuildReceipt tool (recacheReceiptHash receipt) dest
-              [(source, dest </> makeRelative staging staged) | (source, staged, _) <- outputs]))
+      outcome <- opsPublish ops staging dest
+      case outcome of
+        Left refusal -> pure (Left refusal)
+        Right () -> pure (Right (ProjectedBuildReceipt tool (recacheReceiptHash receipt) dest
+          [(source, dest </> makeRelative staging staged) | (source, staged, _) <- outputs]))
 
 -- | Best-effort staging cleanup that never masks the refusal it
--- accompanies: a cleanup exception is swallowed and the original
--- refusal is preserved. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE
+-- accompanies: synchronous cleanup exceptions are swallowed, while
+-- asynchronous cancellation is propagated. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE
 -- CLAIMED.
 swallowProjectedCleanup :: ProjectedOps -> FilePath -> IO ()
 swallowProjectedCleanup ops path = do
-  _discarded <- (try (opsCleanup ops path) :: IO (Either IOException ()))
-  pure ()
+  outcome <- try (opsCleanup ops path) :: IO (Either SomeException ())
+  case outcome of
+    Left err -> case fromException err :: Maybe AsyncException of
+      Just cancelled -> throwIO cancelled
+      Nothing -> pure ()
+    Right () -> pure ()
