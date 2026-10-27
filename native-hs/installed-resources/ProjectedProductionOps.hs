@@ -44,14 +44,14 @@ import ProcAdapter
   , runSupervised )
 import System.Directory
   ( canonicalizePath, copyFile, createDirectory, createDirectoryIfMissing
-  , doesDirectoryExist, doesFileExist, getDirectoryContents, getFileSize
-  , removeDirectory, removeDirectoryRecursive, renameDirectory, renameFile )
+  , createDirectoryLink, doesDirectoryExist, doesFileExist
+  , getDirectoryContents, getFileSize, removeDirectoryRecursive )
 import System.FilePath
   ( (</>), isAbsolute, normalise, takeDirectory, takeFileName )
 import System.IO (IOMode (ReadMode), hGetContents, hSetEncoding, utf8, withFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files
-  ( FileStatus, fileAccess, getSymbolicLinkStatus, isDirectory, isSymbolicLink, setFileMode )
+  ( FileStatus, fileAccess, getSymbolicLinkStatus, isSymbolicLink, setFileMode )
 import System.Posix.Process (getProcessId)
 
 -- | Production binding inputs: the frozen-protocol supervisor binary,
@@ -395,21 +395,39 @@ productionStage work mintedRef counterRef pidTag = go (100 :: Int)
               atomicModifyIORef' mintedRef (\ms -> (candidate : ms, ()))
               pure candidate
 
--- | Atomic publish: the source must name a minted staging directory
--- (anything else refuses, so callers cannot redirect publication at
--- an arbitrary tree). The destination is claimed with atomic
--- 'createDirectory' (EEXIST refuses in any existing form, file,
--- directory, or symlink including a broken link), closing the
--- check-then-rename TOCTOU where POSIX rename would replace a
--- newly-created empty directory and the racer would lose data despite
--- the documented no-overwrite guarantee. After the claim the mode is
--- set to 0700, then each top-level staging entry is moved with rename;
--- targets cannot pre-exist inside the just-claimed directory under the
--- single-operator offline model (only this publish owns the freshly
--- claimed directory). On ANY post-claim failure the claimed
--- destination is removed entirely (it did not pre-exist, so removal
--- restores the pre-state) with the original refusal preserved.
--- A pre-existing destination stays 'InvalidResourcePath' with the
+-- | Atomic no-replace publish: the source must name a minted staging
+-- directory (anything else refuses, so callers cannot redirect
+-- publication at an arbitrary tree). Publication is the single
+-- 'createDirectoryLink' syscall pointing the destination at the
+-- staging tree (same directory-package operation the installed-
+-- resources check already uses for its prefix links, so no new
+-- package enters the closure): symlink(2) creation is one atomic
+-- kernel op failing EEXIST on ANY pre-existing destination (file,
+-- directory, or symlink including a broken link), so concurrent
+-- readers observe only absent-or-complete and never an empty or
+-- partial destination. The previous createDirectory-then-move design
+-- closed only the overwrite race, not visibility: readers could
+-- observe the just-claimed empty directory and each partially moved
+-- tree. Consequences:
+-- * The staging tree is RETAINED as the live tree on success (never
+--   cleaned: the executor performs no cleanup on success, and
+--   removing staging would destroy the published destination).
+-- * Receipt @dest/relpath@ entries resolve THROUGH the link to
+--   @staging/relpath@ (the executor pairs each manifest source with
+--   @dest </> makeRelative staging staged@ over the staging tree
+--   that is now the link target).
+-- * The recache already ran pre-publish on staging (the executor
+--   runs RecacheViaPinnedTool before AtomicPublish), so the live
+--   tree carries its package.cache; no mode step is owed (the mint
+--   already set 0700, and chmod would follow the link).
+-- * Whether GHC accepts a symlinked libdir is OWED to the heavy
+--   differential (unverified against a real oracle with real GHC).
+-- There is no post-claim step and hence no post-claim failure: the
+-- single syscall either created the link (success) or it did not
+-- (refusal, with the staging left for the executor's failure-path
+-- cleanup and any competing destination untouched -- no removal ever
+-- runs against a destination this publish did not create). A
+-- pre-existing destination stays 'InvalidResourcePath' with the
 -- destination preserved.
 productionPublish :: IORef [FilePath] -> FilePath -> FilePath
   -> IO (Either ResourceRefusal ())
@@ -425,47 +443,14 @@ productionPublish mintedRef src dst = do
         else case checkDestShape dst of
           Left refusal -> pure (Left refusal)
           Right () -> do
-            claimOutcome <- try (createDirectory dst)
+            linkOutcome <- try (createDirectoryLink canonSrc dst)
               :: IO (Either IOException ())
-            case claimOutcome of
+            case linkOutcome of
               Left err
                 | isAlreadyExistsError err -> pure (Left (ResourceRefusal InvalidResourcePath dst
                     "publish destination already exists; refusing overwrite"))
                 | otherwise -> pure (Left (ioRefusal dst err))
-              Right () -> do
-                modeOutcome <- try (setFileMode dst 0o700)
-                  :: IO (Either IOException ())
-                case modeOutcome of
-                  Left err -> do
-                    _ <- try (removeDirectoryRecursive dst)
-                      :: IO (Either IOException ())
-                    pure (Left (ioRefusal dst err))
-                  Right () -> do
-                    moveOutcome <- try (moveTopLevel canonSrc dst)
-                      :: IO (Either IOException ())
-                    case moveOutcome of
-                      Left err -> do
-                        _ <- try (removeDirectoryRecursive dst)
-                          :: IO (Either IOException ())
-                        pure (Left (ioRefusal dst err))
-                      Right () -> do
-                        _ <- try (removeDirectory canonSrc)
-                          :: IO (Either IOException ())
-                        pure (Right ())
-  where
-    moveTopLevel :: FilePath -> FilePath -> IO ()
-    moveTopLevel from to = do
-      entries <- getDirectoryContents from
-      -- Targets cannot pre-exist inside the just-claimed directory under
-      -- the single-operator offline model: only this publish owns the
-      -- freshly claimed directory, so each rename lands on an absent path.
-      mapM_ moveOne [e | e <- entries, e /= ".", e /= ".."]
-      where
-        moveOne entry = do
-          status <- getSymbolicLinkStatus (from </> entry)
-          if isDirectory status
-            then renameDirectory (from </> entry) (to </> entry)
-            else renameFile (from </> entry) (to </> entry)
+              Right () -> pure (Right ())
 
 -- | Best-effort staging cleanup: every failure is swallowed, so a
 -- cleanup error can never mask the refusal it accompanies.

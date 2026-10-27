@@ -11,7 +11,7 @@ module Main (main) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (IOException, bracket, evaluate, finally, throwIO, try)
-import Control.Monad (forM_, unless)
+import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
 import Data.IORef (modifyIORef, newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, isSuffixOf, nub, sort)
@@ -25,7 +25,7 @@ import System.Directory
 import System.Environment (getArgs)
 import System.FilePath ((</>), isAbsolute, makeRelative, takeDirectory)
 import System.IO (IOMode (ReadMode), hClose, hGetContents, hSetEncoding, openTempFile, utf8, withFile)
-import System.Posix.Files (fileMode, getFileStatus, setFileMode)
+import System.Posix.Files (fileMode, getFileStatus, getSymbolicLinkStatus, isSymbolicLink, setFileMode)
 import System.Posix.User (getEffectiveUserID)
 
 check :: String -> Bool -> IO ()
@@ -700,8 +700,12 @@ checkProjectedTreeRelpath = do
 -- config validation, source containment with symlink-escape refusal,
 -- dest symlink refusal (broken links included), parent creation,
 -- unknown-publish-src refusal, dest-exists preservation,
--- provider-error mapping, 0700 staging mint, best-effort cleanup, and
--- recache pre-spawn refusals. The 'ProcOk' recache path is
+-- single-syscall symlink-atomic publish pins (dest is a link to the
+-- retained staging tree; staged content served through the link; a
+-- concurrent reader observes only absent-or-complete as a
+-- supplementary loop, never the sole proof), provider-error mapping,
+-- 0700 staging mint, best-effort cleanup, and recache pre-spawn
+-- refusals. The 'ProcOk' recache path is
 -- review-covered and flagged for the heavy differential: it needs a
 -- real supervisor and real ghc-pkg, which this hermetic check never
 -- spawns. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
@@ -818,6 +822,45 @@ checkProjectedProductionOps = bracket mint removeDirectoryRecursive $ \root -> d
   let destKeep = root </> "pub-keep"
   published <- opsPublish ops stage destKeep
   check "production publish mints to dest" (published == Right ())
+  -- Deterministic atomic-publish pins (each FAILS on the old
+  -- createDirectory-then-move code, where dest was a real directory
+  -- and staging was emptied and removed): dest is a symlink, the
+  -- link resolves to the minted staging tree, and the staging tree
+  -- is retained as the live tree.
+  destStatus <- getSymbolicLinkStatus destKeep
+  check "production publish dest is a symlink" (isSymbolicLink destStatus)
+  destCanon <- canonicalizePath destKeep
+  check "production publish link targets the staging tree" (destCanon == stage)
+  stagingKept <- doesDirectoryExist stage
+  check "production publish retains staging as the live tree" stagingKept
+  stagePayload <- opsStage ops
+  writeFile (stagePayload </> "payload.txt") "payload"
+  let destPayload = root </> "pub-payload"
+  payloadOutcome <- opsPublish ops stagePayload destPayload
+  check "production publish payload tree publishes" (payloadOutcome == Right ())
+  payloadViaDest <- readFile (destPayload </> "payload.txt")
+  check "production publish serves staged content through the link" (payloadViaDest == "payload")
+  payloadViaStaging <- readFile (stagePayload </> "payload.txt")
+  check "production publish staged tree intact post-publish" (payloadViaStaging == "payload")
+  -- Supplementary loop only (never sole proof): a concurrent reader
+  -- observes only absent-or-complete while a publish lands. The link
+  -- appears atomically over a fully built staging tree, so a present
+  -- destination always serves the complete payload.
+  stageWatch <- opsStage ops
+  writeFile (stageWatch </> "w.txt") "W"
+  let destWatch = root </> "pub-watch"
+  watchBad <- newIORef False
+  watchDone <- newEmptyMVar
+  _ <- forkIO ((forM_ ([1..500] :: [Int]) $ \_ -> do
+    dirExists <- doesDirectoryExist destWatch
+    when dirExists $ do
+      fExists <- doesFileExist (destWatch </> "w.txt")
+      unless fExists (writeIORef watchBad True)) `finally` putMVar watchDone ())
+  watchOutcome <- opsPublish ops stageWatch destWatch
+  check "production watched publish succeeds" (watchOutcome == Right ())
+  takeMVar watchDone
+  watchSawPartial <- readIORef watchBad
+  check "production concurrent reader observes only absent-or-complete" (not watchSawPartial)
   writeFile (destKeep </> "keep.txt") "keep"
   stageClash <- opsStage ops
   clashOutcome <- opsPublish ops stageClash destKeep
