@@ -1640,9 +1640,9 @@ executeProjectedBuild plan limits ops = do
                 Left refusal -> pure (Left refusal)
                 Right entry -> do
                   later <- go rest
-              case later of
-                Left refusal -> pure (Left refusal)
-                Right entries -> pure (Right (entry : entries))
+                  case later of
+                    Left refusal -> pure (Left refusal)
+                    Right entries -> pure (Right (entry : entries))
         stageOne source staged = case lookup source classes of
           Nothing -> pure (Left (ResourceRefusal IncompatibleResource source
             "projected execution has no policy file class for this bound file; refusing out-of-scope input"))
