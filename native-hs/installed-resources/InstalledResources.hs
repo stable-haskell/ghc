@@ -1546,15 +1546,6 @@ data ProjectedBuildReceipt = ProjectedBuildReceipt
 executeProjectedBuild :: ProjectedSeedBuild -> ProjectedStageLimits -> ProjectedOps
   -> IO (Either ResourceRefusal ProjectedBuildReceipt)
 executeProjectedBuild plan limits ops = do
-  let seeds = projectedPlanManifest plan
-      files = projectedFiles seeds
-      rule = projectedPlanRule plan
-      oracle = projectedPlanSourceRoot plan
-      dest = projectedPlanDestRoot plan
-      tool = projectedPlanRecacheTool plan
-      classes = projectedPlanClasses plan
-      wantRecache = projectedRecacheSha256 seeds
-      prefixes = projectedStoreRoots seeds
   if null files
     then pure (Left (ResourceRefusal MalformedResource "projected-execution"
       "no manifest file bindings; refusing vacuous execution"))
@@ -1580,6 +1571,15 @@ executeProjectedBuild plan limits ops = do
               pure (Left refusal)
             Right receipt -> pure (Right receipt)
   where
+    seeds = projectedPlanManifest plan
+    files = projectedFiles seeds
+    rule = projectedPlanRule plan
+    oracle = projectedPlanSourceRoot plan
+    dest = projectedPlanDestRoot plan
+    tool = projectedPlanRecacheTool plan
+    classes = projectedPlanClasses plan
+    wantRecache = projectedRecacheSha256 seeds
+    prefixes = projectedStoreRoots seeds
     verifySources = go files
       where
         go [] = pure (Right ())
