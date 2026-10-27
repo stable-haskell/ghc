@@ -44,7 +44,7 @@ module InstalledResources
   , bootValidationObligation, noteBootValidation
   ) where
 
-import Control.Exception (AsyncException, Exception, IOException, SomeException, evaluate, fromException, mask, onException, throwIO, try)
+import Control.Exception (Exception, IOException, SomeAsyncException, SomeException, evaluate, fromException, mask, onException, throwIO, try)
 import Control.Monad (forM, unless, when)
 import Data.Bits ((.&.), (.|.))
 import Data.Char (isSpace, ord)
@@ -1779,7 +1779,7 @@ swallowProjectedCleanup :: ProjectedOps -> FilePath -> IO ()
 swallowProjectedCleanup ops path = do
   outcome <- try (opsCleanup ops path) :: IO (Either SomeException ())
   case outcome of
-    Left err -> case fromException err :: Maybe AsyncException of
-      Just cancelled -> throwIO cancelled
+    Left err -> case fromException err :: Maybe SomeAsyncException of
+      Just _ -> throwIO err
       Nothing -> pure ()
     Right () -> pure ()

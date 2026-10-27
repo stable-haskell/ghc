@@ -10,7 +10,7 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, bracket, evaluate, finally, throwIO, try)
+import Control.Exception (Exception (..), IOException, SomeAsyncException, asyncExceptionFromException, asyncExceptionToException, bracket, evaluate, finally, throwIO, try)
 import Control.Monad (forM_, unless, when)
 import Data.Bits ((.&.))
 import Data.IORef (modifyIORef, newIORef, readIORef, writeIORef)
@@ -27,6 +27,12 @@ import System.FilePath ((</>), isAbsolute, makeRelative, takeDirectory)
 import System.IO (IOMode (ReadMode), hClose, hGetContents, hSetEncoding, openTempFile, utf8, withFile)
 import System.Posix.Files (fileMode, getFileStatus, getSymbolicLinkStatus, isSymbolicLink, setFileMode)
 import System.Posix.User (getEffectiveUserID)
+
+data ProjectedCancel = ProjectedCancel deriving (Show)
+
+instance Exception ProjectedCancel where
+  toException = asyncExceptionToException
+  fromException = asyncExceptionFromException
 
 check :: String -> Bool -> IO ()
 check label ok = if ok then putStrLn ("PASS " ++ label)
@@ -691,6 +697,12 @@ checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
     :: IO (Either IOException (Either ResourceRefusal ProjectedBuildReceipt))
   check "projected exec preserves original exception if cleanup throws" (case cleanupThrown of
     Left err -> "size operation failed" `isInfixOf` show err
+    Right _ -> False)
+  let cleanupCancelOps = throwOps { opsCleanup = \_ -> throwIO ProjectedCancel }
+  cleanupCancelled <- try (executeProjectedBuild planThrow defaultProjectedStageLimits cleanupCancelOps)
+    :: IO (Either SomeAsyncException (Either ResourceRefusal ProjectedBuildReceipt))
+  check "projected exec propagates custom async cancellation from cleanup" (case cleanupCancelled of
+    Left _ -> True
     Right _ -> False)
   -- A publisher that throws after creating the link leaves ownership
   -- ambiguous. Removing its target would corrupt the visible result.
