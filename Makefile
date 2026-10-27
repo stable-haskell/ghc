@@ -168,12 +168,12 @@ native-tool-runtime-roots-check: native-tool-runtime-roots-check-build ## Run th
 
 .PHONY: native-installed-resources-check-build
 .NOTPARALLEL: native-installed-resources-check-build
-native-installed-resources-check-build: ## Strict single-job build of the installed-resources parser/layout check (same qualified argv/packages as native-tool-runtime-roots-check-build; exact -i closure installed-resources + jstg-reader; separate owned obj/dumps; pure legs, no tools needed)
+native-installed-resources-check-build: ## Strict single-job build of the installed-resources parser/layout check (same qualified argv/packages as native-tool-runtime-roots-check-build; exact -i closure installed-resources + jstg-reader + proc-adapter for the ProjectedProductionOps binding; separate owned obj/dumps; fixture legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/installedresourcescheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/installed-resources-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/installed-resources -inative-hs/jstg-reader \
+	  -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/proc-adapter \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix installed-resources-check \
 	  native-hs/installed-resources/InstalledResourcesCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/installed-resources-check"
