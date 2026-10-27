@@ -304,6 +304,7 @@ main = do
       putStrLn ("ACTUAL structural discovery only: " ++ show (length (digestRequests result)) ++ " digest requests; no code executed")
     _ -> throwIO (userError "usage: check [READ_ONLY_INSTALL_PREFIX]")
   checkFrontendProjectedSeeds
+  checkProjectedSeedBuild
   putStrLn "PASS installed-resource checks; owned fixtures removed"
 
 -- | Future-route projected-seed vectors (additive; no existing vector
@@ -344,3 +345,110 @@ checkFrontendProjectedSeeds = do
   expectCode "projected oversized refuses" MalformedResource
     (parseFrontendProjectedSeeds "projected" (replicate 65537 'a'))
   expectCode "projected absent record means unavailable" MissingResource (resolveProjectedLibdir Nothing)
+
+-- | Future-route projected-seed builder core vectors (additive; no
+-- existing vector edited). Covers: a valid plan derives with the
+-- canonical step order and the derived pinned recache tool; an unknown
+-- rewrite rule refuses; a live-path binary file is excluded; a file
+-- without a policy class refuses; a length-changing binary plan and a
+-- length-changing binary rewrite refuse; text rewrite is byte-exact; an
+-- unresolved absolute (declared or foreign) fails closed listing the
+-- offending staged file; clean staged content validates; malformed
+-- validator inputs refuse; output digest mismatch refuses; oversized,
+-- empty, duplicate, and malformed plan inputs refuse. FUTURE ROUTE, NOT
+-- WIRED, NO EQUIVALENCE CLAIMED.
+checkProjectedSeedBuild :: IO ()
+checkProjectedSeedBuild = do
+  let root = "/tmp/projected-root"
+      lib = "/tmp/projected-root/lib"
+      bound = "/tmp/projected-root/lib/settings"
+      store = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-name"
+      good = FrontendProjectedSeeds "1" root lib [(bound, hashA)] [store] "prefix-rewrite-v1" hashB
+      policy = ProjectedPolicy store ["prefix-rewrite-v1"] [(bound, ProjectedText)]
+  plan <- need "projected build plan derives" (deriveBuildPlan good policy)
+  check "projected plan carries canonical steps" (projectedPlanSteps plan == projectedBuildOrder
+    && projectedBuildOrder == [VerifySourceHashes, StageCopy, ApplyRewrite, RecacheViaPinnedTool
+      , ValidateNoUnresolvedAbsolutes, VerifyOutputHashes, AtomicPublish])
+  check "projected plan binds oracle and derived recache tool" (projectedPlanSourceRoot plan == store
+    && projectedPlanDestRoot plan == root
+    && projectedPlanRecacheTool plan == pinnedGhcPkgOf store
+    && pinnedGhcPkgOf store == store </> "stage2/store/host/aarch64-apple-darwin/bin/ghc-pkg")
+  expectCode "projected unknown rule refuses" IncompatibleResource
+    (deriveBuildPlan (good { projectedRewriteRule = "bogus-rule-9" }) policy)
+  expectCode "projected rule outside policy refuses" IncompatibleResource
+    (deriveBuildPlan good policy { policyAllowedRules = [] })
+  expectCode "projected live-path binary excluded" IncompatibleResource
+    (deriveBuildPlan good policy { policyFileClasses = [(bound, ProjectedBinaryLivePath)] })
+  expectCode "projected out-of-scope class refused" IncompatibleResource
+    (deriveBuildPlan good policy { policyFileClasses = [(bound, ProjectedOutOfScope)] })
+  expectCode "projected class-less file refused" IncompatibleResource
+    (deriveBuildPlan good policy { policyFileClasses = [] })
+  let binaryPolicy = policy { policyFileClasses = [(bound, ProjectedBinaryDiagnostic)] }
+  expectCode "projected length-changing binary plan refuses" IncompatibleResource
+    (deriveBuildPlan good binaryPolicy)
+  let evenDest = "/tmp/" ++ replicate (length store - length "/tmp/") 'p'
+      evenGood = good { projectedRoot = evenDest }
+  evenPlan <- need "projected length-preserving binary plan derives" (deriveBuildPlan evenGood binaryPolicy)
+  check "projected even plan binds dest" (projectedPlanDestRoot evenPlan == evenDest)
+  check "projected text rewrite is byte-exact" (applyRewriteRule "prefix-rewrite-v1"
+    ProjectedText "/a" "/bb" "x /a/y /a." == Right "x /bb/y /bb.")
+  expectCode "projected rewrite unknown rule refuses" IncompatibleResource
+    (applyRewriteRule "bogus-rule-9" ProjectedText "/a" "/bb" "x")
+  expectCode "projected rewrite identity refuses" MalformedResource
+    (applyRewriteRule "prefix-rewrite-v1" ProjectedText "/a" "/a" "x")
+  expectCode "projected rewrite relative prefix refuses" MalformedResource
+    (applyRewriteRule "prefix-rewrite-v1" ProjectedText "a" "/bb" "x")
+  expectCode "projected rewrite excluded class refuses" IncompatibleResource
+    (applyRewriteRule "prefix-rewrite-v1" ProjectedBinaryLivePath "/a" "/bb" "x")
+  expectCode "projected binary length-changing rewrite refuses" IncompatibleResource
+    (applyRewriteRule "prefix-rewrite-v1" ProjectedBinaryDiagnostic store root "x")
+  check "projected binary length-preserving rewrite applies" (applyRewriteRule "prefix-rewrite-v1"
+    ProjectedBinaryDiagnostic store evenDest ("see " ++ store ++ "/lib")
+    == Right ("see " ++ evenDest ++ "/lib"))
+  check "projected clean staged content validates"
+    (validateNoUnresolvedAbsolutes [store] [(bound, "import-dir: " ++ root ++ "/lib")] == Right ())
+  let unresolved = validateNoUnresolvedAbsolutes [store] [(bound, "import-dir: " ++ store ++ "/lib")]
+  check "projected unresolved absolute fails closed listing the staged file" (case unresolved of
+    Left refusal -> refusalCode refusal == InvalidResourcePath && refusalPath refusal == bound
+      && bound `isInfixOf` refusalDetail refusal && store `isInfixOf` refusalDetail refusal
+      && refusalExitCode refusal == 2
+    Right _ -> False)
+  let foreignHit = validateNoUnresolvedAbsolutes [store]
+        [(bound, "src: /nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/x.hs")]
+  check "projected foreign absolute fails closed" (case foreignHit of
+    Left refusal -> refusalCode refusal == InvalidResourcePath
+      && bound `isInfixOf` refusalDetail refusal
+    Right _ -> False)
+  expectCode "projected validator without prefixes refuses" MalformedResource
+    (validateNoUnresolvedAbsolutes [] [(bound, "x")])
+  expectCode "projected validator without staged files refuses" MalformedResource
+    (validateNoUnresolvedAbsolutes [store] [])
+  expectCode "projected validator relative prefix refuses" MalformedResource
+    (validateNoUnresolvedAbsolutes ["relative/root"] [(bound, "x")])
+  check "projected output hashes verify"
+    (verifyProjectedOutputHashes [(bound, hashA)] (\_ -> Right hashA) == Right ())
+  expectCode "projected output digest mismatch refuses" DigestMismatch
+    (verifyProjectedOutputHashes [(bound, hashA)] (\_ -> Right hashB))
+  expectCode "projected output missing file refuses" MissingResource
+    (verifyProjectedOutputHashes [(bound, hashA)]
+      (\path -> Left (ResourceRefusal MissingResource path "gone")))
+  expectCode "projected output malformed digest refuses" MalformedResource
+    (verifyProjectedOutputHashes [(bound, hashA)] (\_ -> Right "bad"))
+  expectCode "projected output empty wants refuse" MalformedResource
+    (verifyProjectedOutputHashes [] (\_ -> Right hashA))
+  expectCode "projected empty plan refuses" MalformedResource
+    (deriveBuildPlan (good { projectedFiles = [] }) policy)
+  let tooMany = [(bound ++ "-" ++ show i, hashA) | i <- ([1..1025] :: [Int])]
+  expectCode "projected oversized plan refuses" MalformedResource
+    (deriveBuildPlan (good { projectedFiles = tooMany })
+      policy { policyFileClasses = [(path, ProjectedText) | (path, _) <- tooMany] })
+  expectCode "projected duplicate plan bindings refuse" MalformedResource
+    (deriveBuildPlan (good { projectedFiles = [(bound, hashA), (bound, hashB)] }) policy)
+  expectCode "projected relative plan path refuses" MalformedResource
+    (deriveBuildPlan (good { projectedFiles = [("relative/x", hashA)] })
+      policy { policyFileClasses = [("relative/x", ProjectedText)] })
+  expectCode "projected out-of-manifest oracle refuses" IncompatibleResource
+    (deriveBuildPlan good
+      policy { policyOracleRoot = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-name" })
+  expectCode "projected coincident roots refuse" MalformedResource
+    (deriveBuildPlan (good { projectedRoot = store }) policy)

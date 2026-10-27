@@ -31,6 +31,10 @@ module InstalledResources
   , FrontendProjectedSeeds (..), parseFrontendProjectedSeeds
   , VerifiedFrontendProjectedSeeds (..), verifyFrontendProjectedSeeds
   , resolveProjectedLibdir
+  , ProjectedFileClass (..), ProjectedBuildStep (..), ProjectedSeedBuild (..)
+  , ProjectedPolicy (..), projectedBuildOrder, pinnedGhcPkgOf
+  , deriveBuildPlan, applyRewriteRule
+  , validateNoUnresolvedAbsolutes, verifyProjectedOutputHashes
   , discoverInstalledResources
   , discoverInstalledResourcesAt, verifyResourceDigests, refusalExitCode
   , bootValidationObligation, noteBootValidation
@@ -40,7 +44,7 @@ import Control.Exception (Exception, IOException, evaluate, throwIO, try)
 import Control.Monad (forM, unless, when)
 import Data.Bits ((.&.), (.|.))
 import Data.Char (isSpace, ord)
-import Data.List (nub, stripPrefix)
+import Data.List (isInfixOf, isPrefixOf, nub, sort, stripPrefix, tails)
 import Jstg.Json (JVal (..), parseJson)
 import System.Directory
   ( canonicalizePath, doesDirectoryExist, doesFileExist, getPermissions
@@ -1081,3 +1085,279 @@ resolveProjectedLibdir (Just (VerifiedFrontendProjectedSeeds seeds)) =
 resolveProjectedLibdir Nothing = Left (ResourceRefusal MissingResource
   "frontend-projected-seeds"
   "projected route unavailable: no verified projection record; refusing guess")
+
+-- | CONTRACT (v1, FUTURE ROUTE, NOT WIRED): deterministic projected-seed
+-- build plan core. NO EQUIVALENCE CLAIMED.
+--
+-- Read-only store survey (no execution, no writes) of the pinned oracle
+-- bound in @artifacts\/native-ghc\/manifest.json@ (@nix_output_path@ =
+-- @\/nix\/store\/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14@;
+-- the @runtime-closure.json@ output @fwm0rr1nq...@ is superseded and
+-- absent on this host):
+--
+-- * @lib\/settings@: 0 @\/nix\/store@ refs; @$topdir@-relative tool
+--   commands plus @Relative Global Package DB = package.conf.d@. TEXT,
+--   relocatable as-is; no rewrite needed.
+-- * @lib\/package.conf.d@: 54 of 54 @.conf@ files carry absolute
+--   self-root refs (@import-dirs@, @library-dirs@, @data-dir@,
+--   @haddock-*@) into
+--   @...\/stage2\/store\/host\/aarch64-apple-darwin\/lib\/...@. TEXT,
+--   line-oriented: a deterministic prefix-rewrite preserves semantics,
+--   and the pinned @ghc-pkg recache@ regenerates @package.cache@.
+-- * @.hi@ (2215 files, 44 with refs): 32 @Cabal-3.17.0.1@ files carry a
+--   FOREIGN @-source@ root (@capwlpxv...-source@, baked diagnostic
+--   source locations) plus one @eeee...@-scrubbed @Paths_Cabal@ entry;
+--   5 @time@ + 6 @haskeline@ files carry SELF-root diagnostic source
+--   paths (@stage2\/src\/...@); @Paths_haddock_api.hi@ carries SELF-root
+--   LIVE baked @bin@\/@lib@ dirs (read as paths at runtime).
+-- * @.a@\/@.o@ (102 files, 10 @.a@ + 8 @.o@ with refs): NUL-padded
+--   fixed-width source-path slots (self @stage2\/src@\/@stage2\/build@,
+--   plus foreign clang-wrapper\/apple-sdk DWARF in the two debug RTS
+--   archives); diagnostic\/debug only, never read as paths.
+-- * @.so@\/@.dylib@: none under the host @lib@; class absent.
+-- * Mach-O load commands could not be inspected (@file@\/@otool@ are
+--   denied by the sandbox); the byte-level validator below covers them
+--   fail-closed over staged bytes.
+-- * Pinned recache tool (exact store derivation, never ambient @PATH@):
+--   @\<oracle\>\/stage2\/store\/host\/aarch64-apple-darwin\/bin\/ghc-pkg@
+--   (see 'pinnedGhcPkgOf').
+--
+-- Per-class builder policy encoded below: TEXT rewrites at any length
+-- with recache; BINARY-DIAGNOSTIC rewrites only when length-preserving
+-- (length-prefixed @.hi@ serialization, fixed NUL-padded object
+-- fields); BINARY-LIVE-PATH (@Paths_*@ baked dirs) and anything else
+-- are EXCLUDED with an explicit refusal. Hashing observations stay
+-- INJECTED as functions, exactly like 'verifyFrontendProjectedSeeds'.
+-- The producer record is never switched by this code: discovery, call
+-- sites, the CLI surface, and the installer keep using
+-- 'FrontendProducerSeeds' untouched.
+--
+-- FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
+data ProjectedFileClass
+  = ProjectedText
+  | ProjectedBinaryDiagnostic
+  | ProjectedBinaryLivePath
+  | ProjectedOutOfScope
+  deriving (Eq, Show)
+
+-- | Ordered build steps. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE
+-- CLAIMED: execution is owed to the Root heavy step; the pure core only
+-- derives, rewrites, and validates.
+data ProjectedBuildStep
+  = VerifySourceHashes
+  | StageCopy
+  | ApplyRewrite
+  | RecacheViaPinnedTool
+  | ValidateNoUnresolvedAbsolutes
+  | VerifyOutputHashes
+  | AtomicPublish
+  deriving (Eq, Show)
+
+-- | Canonical build order. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE
+-- CLAIMED.
+projectedBuildOrder :: [ProjectedBuildStep]
+projectedBuildOrder =
+  [ VerifySourceHashes, StageCopy, ApplyRewrite, RecacheViaPinnedTool
+  , ValidateNoUnresolvedAbsolutes, VerifyOutputHashes, AtomicPublish ]
+
+-- | Planner input: the pinned oracle root plus the explicit per-file
+-- classification (no guessing from extensions). FUTURE ROUTE, NOT
+-- WIRED, NO EQUIVALENCE CLAIMED.
+data ProjectedPolicy = ProjectedPolicy
+  { policyOracleRoot :: FilePath
+  , policyAllowedRules :: [String]
+  , policyFileClasses :: [(FilePath, ProjectedFileClass)] }
+  deriving (Eq, Show)
+
+-- | Derived deterministic build plan. FUTURE ROUTE, NOT WIRED, NO
+-- EQUIVALENCE CLAIMED: only 'deriveBuildPlan' builds this value, and
+-- only the Root heavy step executes it.
+data ProjectedSeedBuild = ProjectedSeedBuild
+  { projectedPlanManifest :: FrontendProjectedSeeds
+  , projectedPlanSteps :: [ProjectedBuildStep]
+  , projectedPlanRule :: String
+  , projectedPlanSourceRoot :: FilePath
+  , projectedPlanDestRoot :: FilePath
+  , projectedPlanRecacheTool :: FilePath
+  , projectedPlanClasses :: [(FilePath, ProjectedFileClass)] }
+  deriving (Eq, Show)
+
+-- | Exact derivation of the pinned recache tool from the pinned oracle
+-- root (survey: @stage2\/store\/host\/aarch64-apple-darwin\/bin\/ghc-pkg@
+-- under the manifest @nix_output_path@). FUTURE ROUTE, NOT WIRED, NO
+-- EQUIVALENCE CLAIMED: never an ambient @PATH@ lookup.
+pinnedGhcPkgOf :: FilePath -> FilePath
+pinnedGhcPkgOf oracle =
+  oracle </> "stage2/store/host/aarch64-apple-darwin/bin/ghc-pkg"
+
+-- | The single bounded rewrite rule id. Only this rule is implemented
+-- by 'applyRewriteRule'; anything else refuses fail-closed.
+knownProjectedRewriteRule :: String
+knownProjectedRewriteRule = "prefix-rewrite-v1"
+
+-- | Pure plan derivation from a verified manifest plus policy.
+-- Fail-closed: an unknown rewrite rule, a policy oracle root outside
+-- the manifest store roots, a missing or excluded file class, or a
+-- length-changing rewrite over binary-diagnostic files refuses with
+-- the existing refusal type. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE
+-- CLAIMED: the producer record is never switched by this code.
+deriveBuildPlan :: FrontendProjectedSeeds -> ProjectedPolicy -> Either ResourceRefusal ProjectedSeedBuild
+deriveBuildPlan seeds policy = do
+  let files = projectedFiles seeds
+      rule = projectedRewriteRule seeds
+      oracle = policyOracleRoot policy
+      dest = projectedRoot seeds
+  unlessE (not (null files) && length files <= 1024) MalformedResource planRecord
+    "projected build plan needs 1..1024 manifest file bindings; refusing empty or oversized plan input"
+  mapM_ checkBinding files
+  unlessE (length (nub (map fst files)) == length files) MalformedResource planRecord
+    "projected build plan lists duplicate file bindings; refusing malformed plan input"
+  unlessE (rule == knownProjectedRewriteRule && rule `elem` policyAllowedRules policy)
+    IncompatibleResource planRecord
+    ("unknown projected rewrite rule '" ++ rule ++ "'; refusing out-of-scope plan")
+  checkRoot oracle
+  unlessE (oracle `elem` projectedStoreRoots seeds) IncompatibleResource planRecord
+    "policy oracle root is not a manifest store root; refusing unbound plan"
+  checkRoot dest
+  unlessE (dest /= oracle) MalformedResource planRecord
+    "projection root coincides with the oracle root; refusing vacuous plan"
+  classes <- mapM (classifyFile (policyFileClasses policy)) files
+  let needsFixedWidth = any ((== ProjectedBinaryDiagnostic) . snd) classes
+  unlessE (not needsFixedWidth || length oracle == length dest)
+    IncompatibleResource planRecord
+    "length-changing prefix rewrite is invalid for the binary-diagnostic class; refusing plan"
+  let tool = pinnedGhcPkgOf oracle
+  unlessE (length tool <= 512) MalformedResource planRecord
+    "derived recache tool path is overlong; refusing plan"
+  pure (ProjectedSeedBuild seeds projectedBuildOrder rule oracle dest tool classes)
+  where
+    planRecord = "projected-build-plan"
+    checkBinding (path, hex) = do
+      validPath planRecord path
+      unlessE (isAbsolute path && normalise path == path) MalformedResource planRecord
+        "projected build plan path must be canonical absolute"
+      unlessE (not (any (`elem` "\r\n") path)) MalformedResource planRecord
+        "projected build plan path carries a line break"
+      unlessE (length path <= 512) MalformedResource planRecord
+        "projected build plan path is overlong"
+      unlessE (isSha hex) MalformedResource planRecord
+        "projected build plan binding must carry 64 lowercase SHA-256 hex digits"
+    checkRoot root = do
+      validPath planRecord root
+      unlessE (isAbsolute root && normalise root == root) MalformedResource planRecord
+        "projected build plan root must be canonical absolute"
+      unlessE (length root <= 512) MalformedResource planRecord
+        "projected build plan root is overlong"
+    classifyFile table (path, _) = case lookup path table of
+      Nothing -> Left (ResourceRefusal IncompatibleResource path
+        "projected build plan has no policy file class for this bound file; refusing out-of-scope input")
+      Just ProjectedBinaryLivePath -> Left (ResourceRefusal IncompatibleResource path
+        "projected build excludes the live-path binary class (Paths-style baked dirs are read as paths at runtime); refusing")
+      Just ProjectedOutOfScope -> Left (ResourceRefusal IncompatibleResource path
+        "projected build excludes this out-of-scope file class; refusing")
+      Just cls -> Right (path, cls)
+
+-- | Bounded deterministic rewrite: the single known rule replaces every
+-- non-overlapping occurrence of the source prefix with the destination
+-- prefix, byte-exact over the observed content. Excluded classes
+-- refuse even when called directly; the binary-diagnostic class
+-- additionally requires a length-preserving prefix pair so fixed-width
+-- fields and length-prefixed serialization stay valid. FUTURE ROUTE,
+-- NOT WIRED, NO EQUIVALENCE CLAIMED.
+applyRewriteRule :: String -> ProjectedFileClass -> FilePath -> FilePath -> String -> Either ResourceRefusal String
+applyRewriteRule rule cls from to content = do
+  unlessE (rule == knownProjectedRewriteRule) IncompatibleResource rewriteRecord
+    ("unknown projected rewrite rule '" ++ rule ++ "'; refusing")
+  case cls of
+    ProjectedBinaryLivePath -> Left (ResourceRefusal IncompatibleResource rewriteRecord
+      "projected rewrite excludes the live-path binary class; refusing")
+    ProjectedOutOfScope -> Left (ResourceRefusal IncompatibleResource rewriteRecord
+      "projected rewrite excludes this out-of-scope file class; refusing")
+    _ -> pure ()
+  unlessE (not (null from) && isAbsolute from && normalise from == from)
+    MalformedResource rewriteRecord
+    "projected rewrite source prefix must be canonical absolute"
+  unlessE (not (null to) && isAbsolute to && normalise to == to)
+    MalformedResource rewriteRecord
+    "projected rewrite destination prefix must be canonical absolute"
+  unlessE (from /= to) MalformedResource rewriteRecord
+    "projected rewrite source and destination coincide; refusing vacuous rewrite"
+  when (cls == ProjectedBinaryDiagnostic && length from /= length to)
+    (Left (ResourceRefusal IncompatibleResource rewriteRecord
+      "length-changing rewrite is invalid for the binary-diagnostic class; refusing"))
+  pure (rewriteBytes from to content)
+  where
+    rewriteRecord = "projected-rewrite"
+    rewriteBytes _ _ [] = []
+    rewriteBytes prefix replacement text@(c : cs)
+      | prefix `isPrefixOf` text =
+          replacement ++ rewriteBytes prefix replacement (drop (length prefix) text)
+      | otherwise = c : rewriteBytes prefix replacement cs
+
+-- | Fail-closed staged-output validator. Reports every staged file that
+-- still carries a declared source prefix, plus every other absolute
+-- @\/nix\/store\/@ reference the rewrite did not cover (foreign
+-- diagnostic roots, debug slots, unexamined Mach-O load commands);
+-- any hit refuses with the offending staged files listed. Malformed
+-- validator inputs (no prefixes, no staged files, non-canonical paths)
+-- refuse without scanning. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE
+-- CLAIMED.
+validateNoUnresolvedAbsolutes :: [FilePath] -> [(FilePath, String)] -> Either ResourceRefusal ()
+validateNoUnresolvedAbsolutes prefixes staged = do
+  unlessE (not (null prefixes)) MalformedResource validateRecord
+    "no declared source prefixes; refusing unscoped validation"
+  unlessE (not (null staged)) MalformedResource validateRecord
+    "no staged files; refusing vacuous validation"
+  mapM_ checkPrefix prefixes
+  mapM_ checkStaged staged
+  case sort (nub (concatMap (offendersIn prefixes) staged)) of
+    [] -> pure ()
+    offenders@((firstFile, _) : _) -> Left (ResourceRefusal InvalidResourcePath firstFile
+      ("unresolved absolute store reference(s) remain in the staged projection: "
+        ++ unwords [file ++ ":" ++ ref | (file, ref) <- offenders]
+        ++ "; refusing projected publication"))
+  where
+    validateRecord = "projected-validate"
+    checkPrefix prefix = do
+      validPath validateRecord prefix
+      unlessE (isAbsolute prefix && normalise prefix == prefix)
+        MalformedResource validateRecord
+        "declared source prefix must be canonical absolute"
+      unlessE (length prefix <= 512) MalformedResource validateRecord
+        "declared source prefix is overlong"
+    checkStaged (file, _) = do
+      validPath validateRecord file
+      unlessE (isAbsolute file && normalise file == file) MalformedResource validateRecord
+        "staged file path must be canonical absolute"
+      unlessE (length file <= 512) MalformedResource validateRecord
+        "staged file path is overlong"
+    offendersIn declared (file, content) =
+      [(file, prefix) | prefix <- nub declared, prefix `isInfixOf` content]
+      ++ [(file, ref)
+         | ref <- nub (uncoveredStoreRefs content)
+         , not (any (`isPrefixOf` ref) declared)]
+    uncoveredStoreRefs content =
+      [ storeMarker ++ take 120 (takeWhile storeChar (drop (length storeMarker) tailText))
+      | tailText <- tails content
+      , storeMarker `isPrefixOf` tailText ]
+    storeMarker = "/nix/store/"
+    storeChar c = ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z')
+      || ('0' <= c && c <= '9') || c `elem` "+-._/="
+
+-- | Pure output-hash verifier for the verify-output-hashes step.
+-- Mirrors 'verifyFrontendProjectedSeeds': the caller injects the
+-- re-hash observation per staged file; a missing file, a malformed
+-- provider digest, or a mismatch fails closed with the existing
+-- refusal type. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
+verifyProjectedOutputHashes :: [(FilePath, String)] -> (FilePath -> Either ResourceRefusal String) -> Either ResourceRefusal ()
+verifyProjectedOutputHashes wants rehash = do
+  unlessE (not (null wants)) MalformedResource "projected-output-hashes"
+    "no expected output digests; refusing vacuous verification"
+  mapM_ check wants
+  where
+    check (path, want) = do
+      got <- rehash path
+      unlessE (isSha got) MalformedResource path
+        "projected output re-hash provider returned malformed SHA-256"
+      unlessE (got == want) DigestMismatch path
+        "projected output file changed; refusing substitution"
