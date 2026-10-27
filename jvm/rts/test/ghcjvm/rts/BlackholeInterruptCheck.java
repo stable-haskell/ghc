@@ -124,6 +124,11 @@ public final class BlackholeInterruptCheck {
     clearRunq(s);
     t.mask = Abi.MASKED_INTERRUPTIBLE;
     MVar m = new MVar(s.trace);
+    // Genuine park setup (RC-2 / INV-STACK-003): every real MVar park entry
+    // requires a ResumePoint in f.next; Fiber.park faults loudly without one.
+    // Same inline setup as MVarCheck's hand-off/taker-fifo takes, the mi-park
+    // body in ThrowToDeliveryCheck, and FdWaitCheck.parkable.
+    t.next = ContinueResume.frame();
     m.take(t);
     check("D-036: MVar wait parks (control setup)",
         t.blockedOn == m, "blockedOn=" + t.blockedOn);
