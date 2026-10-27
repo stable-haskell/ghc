@@ -665,6 +665,35 @@ checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
   expectCode "projected exec oversize total refuses" MalformedResource
     =<< executeProjectedBuild planTotal tinyTotal (realOps goodRehash goodRecache)
   assertCleaned "projected exec oversize total cleans staging"
+  -- A thrown operation after acquisition must not leak an unpublished
+  -- staging tree. Preserve the original exception for the caller.
+  let destThrow = root </> "dest-throw-before-publish"
+  planThrow <- need "projected exec exception plan derives"
+    (deriveBuildPlan (mkSeeds destThrow filesE2E "prefix-rewrite-v1" hashB) policyE2E)
+  let throwOps = (realOps goodRehash goodRecache)
+        { opsFileSize = \_ -> throwIO (userError "size operation failed") }
+  thrown <- try (executeProjectedBuild planThrow defaultProjectedStageLimits throwOps)
+    :: IO (Either IOException (Either ResourceRefusal ProjectedBuildReceipt))
+  check "projected exec propagates staging operation exception" (case thrown of
+    Left err -> "size operation failed" `isInfixOf` show err
+    Right _ -> False)
+  assertCleaned "projected exec thrown staging operation cleans unpublished tree"
+  -- A publisher that throws after creating the link leaves ownership
+  -- ambiguous. Removing its target would corrupt the visible result.
+  let destPublishedThrow = root </> "dest-throw-after-publish"
+  planPublishedThrow <- need "projected exec post-publish exception plan derives"
+    (deriveBuildPlan (mkSeeds destPublishedThrow filesE2E "prefix-rewrite-v1" hashB) policyE2E)
+  let publishedThrowOps = (realOps goodRehash goodRecache)
+        { opsPublish = \src dst -> do
+            createDirectoryLink src dst
+            throwIO (userError "publisher failed after link") }
+  publishedThrown <- try (executeProjectedBuild planPublishedThrow defaultProjectedStageLimits publishedThrowOps)
+    :: IO (Either IOException (Either ResourceRefusal ProjectedBuildReceipt))
+  check "projected exec propagates post-publish exception" (case publishedThrown of
+    Left err -> "publisher failed after link" `isInfixOf` show err
+    Right _ -> False)
+  publishedStillExists <- doesDirectoryExist destPublishedThrow
+  check "projected exec preserves published target after ambiguous exception" publishedStillExists
   check "projected stage limits are justified and ordered"
     (maxProjectedFileBytes == 16777216 && maxProjectedTotalBytes == 1073741824
       && defaultProjectedStageLimits == ProjectedStageLimits maxProjectedFileBytes maxProjectedTotalBytes)
