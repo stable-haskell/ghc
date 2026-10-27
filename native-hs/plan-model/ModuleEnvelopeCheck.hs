@@ -491,20 +491,25 @@ checkEnvelopeOrder text = do
   checkKeysAt "envelope static row" ["id", "kind", "refs"] (bindings !! 8)
   imports <- lookupKey manifest "imports" >>= expectArrAt "envelope.manifest.imports"
   assert "envelope manifest imports length" (length imports == 3)
-  checkKeysAt "envelope import row" ["arg_reps", "arity", "id", "result_reps"] (head imports)
+  importRow <- firstRowAt "envelope.manifest.imports" imports
+  checkKeysAt "envelope import row" ["arg_reps", "arity", "id", "result_reps"] importRow
   defs <- lookupKey manifest "static_defs" >>= expectArrAt "envelope.manifest.static_defs"
   assert "envelope manifest static defs length" (length defs == 3)
-  checkKeysAt "envelope static def" ["args", "con", "id"] (head defs)
-  defObj <- expectObjAt "envelope.manifest.static_defs[0]" (head defs)
+  defRow <- firstRowAt "envelope.manifest.static_defs" defs
+  checkKeysAt "envelope static def" ["args", "con", "id"] defRow
+  defObj <- expectObjAt "envelope.manifest.static_defs[0]" defRow
   defArgsVal <- lookupKey defObj "args"
   defArgs <- expectArrAt "envelope.manifest.static_defs[0].args" defArgsVal
-  checkKeysAt "envelope static arg" ["kind", "static"] (head defArgs)
+  defArgRow <- firstRowAt "envelope.manifest.static_defs[0].args" defArgs
+  checkKeysAt "envelope static arg" ["kind", "static"] defArgRow
   statics <- lookupKey manifest "statics" >>= expectArrAt "envelope.manifest.statics"
   assert "envelope manifest statics length" (length statics == 4)
-  checkKeysAt "envelope static entry" ["id", "kind"] (head statics)
+  staticRow <- firstRowAt "envelope.manifest.statics" statics
+  checkKeysAt "envelope static entry" ["id", "kind"] staticRow
   ctors <- lookupKey manifest "constructors" >>= expectArrAt "envelope.manifest.constructors"
   assert "envelope manifest constructors length" (length ctors == 3)
-  checkKeysAt "envelope constructor" ["field_reps", "id", "tag"] (head ctors)
+  ctorRow <- firstRowAt "envelope.manifest.constructors" ctors
+  checkKeysAt "envelope constructor" ["field_reps", "id", "tag"] ctorRow
   entry <- lookupKey kvs "entry" >>= expectObjAt "envelope.entry"
   assert "envelope entry key order" (map fst entry == ["declaring_module", "id"])
   entryId <- lookupKey entry "id" >>= expectObjAt "envelope.entry.id"
@@ -515,6 +520,10 @@ checkEnvelopeOrder text = do
       , "envelope_schema", "imports", "manifest", "methods", "module", "owner"
       , "profile", "source_sha256", "statics", "unit"]
     manifestKeys = ["bindings", "constructors", "imports", "static_defs", "statics"]
+    firstRowAt :: String -> [JVal] -> IO JVal
+    firstRowAt ctx rows = case rows of
+      row : _ -> pure row
+      [] -> ioError (userError ("envelope manifest unexpectedly empty: " ++ ctx))
 
 expectObj :: String -> String -> IO [(String, JVal)]
 expectObj ctx text = case parseJson text of
@@ -721,14 +730,14 @@ libraryPositive tool srcDigest raw = do
   assert "library data bindings are the address bytes" (libDataBindings lib == [bytesIdent])
   assert "library manifest carries two bindings" (length (libBindings lib) == 2)
   case libBindings lib of
-    [addrRow, cafRow] -> do
+    [libAddrRow, libCafRow] -> do
       assert "library address row carries the payload bytes"
-        (LM.bindingBytes addrRow == Just "48656c6c6f204a564d21")
+        (LM.bindingBytes libAddrRow == Just "48656c6c6f204a564d21")
       assert "library rows kind addr then caf"
-        ([LM.bindingKind addrRow, LM.bindingKind cafRow] == [LM.KindAddr, LM.KindCaf])
-      assert "library cell row labels the cell zero" (LM.bindingLabel cafRow == Just 0)
+        ([LM.bindingKind libAddrRow, LM.bindingKind libCafRow] == [LM.KindAddr, LM.KindCaf])
+      assert "library cell row labels the cell zero" (LM.bindingLabel libCafRow == Just 0)
       assert "library cell row references the import and bytes"
-        (unpackIdent `elem` LM.bindingRefs cafRow && bytesIdent `elem` LM.bindingRefs cafRow)
+        (unpackIdent `elem` LM.bindingRefs libCafRow && bytesIdent `elem` LM.bindingRefs libCafRow)
     _ -> ioError (userError "library manifest is not the address plus cell rows")
   kvs <- expectObj "library envelope" (encodeLibraryEnvelope lib)
   assert "library top-level key order" (map fst kvs == libTopKeys)
@@ -764,13 +773,13 @@ withoutEntryItems (JObj kvs) = case (lookup "bindings" kvs, lookup "externals" k
   (Just (JArr bindings), Just (JArr externals)) ->
     let keptBindings = [binding | binding <- bindings, isKeptBinding binding]
         keptExternals = [ext | ext <- externals, isUnpackExternal ext]
-        replace ("bindings", _) = ("bindings", JArr keptBindings)
-        replace ("externals", _) = ("externals", JArr keptExternals)
-        replace ("constructors", _) = ("constructors", JArr [])
-        replace ("tycons", _) = ("tycons", JArr [])
-        replace kv = kv
+        replaceKept ("bindings", _) = ("bindings", JArr keptBindings)
+        replaceKept ("externals", _) = ("externals", JArr keptExternals)
+        replaceKept ("constructors", _) = ("constructors", JArr [])
+        replaceKept ("tycons", _) = ("tycons", JArr [])
+        replaceKept kv = kv
     in if length keptBindings == 2 && length bindings - length keptBindings == 9 && length keptExternals == 1
-      then Just (JObj (map replace kvs))
+      then Just (JObj (map replaceKept kvs))
       else Nothing
   _ -> Nothing
 withoutEntryItems _ = Nothing
