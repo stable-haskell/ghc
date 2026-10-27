@@ -48,6 +48,11 @@ is NOT acceptance):
       no JAR, no partials, no owned-TMPDIR scratch.
   12  missing helper source (importing Main staged alone): loud refusal,
       no JAR, no partials, no owned-TMPDIR scratch.
+  13  missing-helper diagnostic evidence: the leg-12 staging shape
+      rebuilt with `-o OUT.jar`; the combined compile stdout+stderr
+      must LOUDLY name the missing `Salutation` module
+      (case-insensitive), not merely exit nonzero. No JAR, no
+      partials, no owned-TMPDIR scratch (the test_06 oracle).
 
 Admission (mirrors the `native-*-pipeline-check` guard via the shared
 prologue): every execution leg requires `GHC_JVM_NATIVE_PLAN_LEASED=1`
@@ -686,6 +691,36 @@ class NativeFreshHelloAcceptance(unittest.TestCase):
         demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
         self.assertNotEqual(cpl.returncode, 0,
                             "missing helper source must fail")
+        _assert_loud_refusal(self, pro, work, tmp_before)
+        basics._assert_file_bindings(self, bindings)
+
+    def test_13_missing_helper_diagnostic_names_module(self) -> None:
+        """Missing-helper diagnostic evidence: the leg-12 staging
+        shape (importing Main staged alone) must LOUDLY name the
+        missing `Salutation` module on the combined compile
+        stdout+stderr, not merely exit nonzero. Atomicity reuses
+        the test_06 loud-refusal oracle."""
+        pro = basics._prologue(self, "fresh-nohelper-diag")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-nohelper-diag-"),
+                      {"MainWithHelper.hs": "Main.hs"})
+        commands = {"compile": [str(pro.cli), "-o", "OUT.jar", "Main.hs"]}
+        bindings = basics._record_inputs(
+            self, logdir, files=_fixture_files(pro, "MainWithHelper.hs"),
+            commands=commands)
+        tmp_before = demo.snapshot_tree(pro.tmp)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "OUT.jar")
+        self.assertNotEqual(cpl.returncode, 0,
+                            "missing helper source must fail")
+        diag = ((cpl.stdout or b"") + (cpl.stderr or b"")).decode(
+            "utf-8", errors="replace")
+        self.assertTrue(diag.strip(),
+                        "refusal must be loud: empty compile output\n"
+                        f"log: {logdir}")
+        self.assertIn("salutation", diag.lower(),
+                      "diagnostic must name the missing helper module\n"
+                      f"log: {logdir}")
         _assert_loud_refusal(self, pro, work, tmp_before)
         basics._assert_file_bindings(self, bindings)
 
