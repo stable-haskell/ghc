@@ -102,7 +102,7 @@ import ModuleScaffold
   )
 import ModuleTailLower (tailDescriptor, tailMaxLocals, tailOwner)
 import System.Directory (findExecutable, getTemporaryDirectory, removeFile)
-import System.IO.Error (IOErrorType (ResourceVanished), mkIOError)
+import System.IO.Error (mkIOError, resourceVanishedErrorType)
 import System.Environment (getArgs)
 import System.Timeout (timeout)
 import System.IO
@@ -1202,7 +1202,7 @@ digestFailureControls = do
   -- vanished-reader failure that must never count as proven release.
   assert "completed release is the only clean close"
     (classifyCloseOutcome (Just (Right ())) == ClosedClean)
-  let vanished = mkIOError ResourceVanished "hClose" Nothing Nothing :: IOException
+  let vanished = mkIOError resourceVanishedErrorType "hClose" Nothing Nothing :: IOException
   assert "vanished-reader failure on close is unresolved, never proven release"
     (classifyCloseOutcome (Just (Left vanished)) == CloseUnresolved)
   assert "unrelated close failure is unresolved"
