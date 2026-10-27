@@ -31,7 +31,7 @@ module ProjectedProductionOps
   , productionProjectedOps
   ) where
 
-import Control.Exception (IOException, evaluate, throwIO, try)
+import Control.Exception (IOException, evaluate, onException, throwIO, try)
 import Control.Monad (unless)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isPrefixOf, isSuffixOf)
@@ -383,7 +383,7 @@ productionStage work mintedRef counterRef pidTag = go (100 :: Int)
         Left err
           | isAlreadyExistsError err -> go (n - 1)
           | otherwise -> throwIO (ioRefusal candidate err)
-        Right () -> do
+        Right () -> (do
           modeOutcome <- try (setFileMode candidate 0o700)
             :: IO (Either IOException ())
           case modeOutcome of
@@ -393,7 +393,10 @@ productionStage work mintedRef counterRef pidTag = go (100 :: Int)
               throwIO (ioRefusal candidate err)
             Right () -> do
               atomicModifyIORef' mintedRef (\ms -> (candidate : ms, ()))
-              pure candidate
+              pure candidate) `onException` (do
+                _ <- try (removeDirectoryRecursive candidate)
+                  :: IO (Either IOException ())
+                pure ())
 
 -- | Atomic no-replace publish: the source must name a minted staging
 -- directory (anything else refuses, so callers cannot redirect

@@ -44,7 +44,7 @@ module InstalledResources
   , bootValidationObligation, noteBootValidation
   ) where
 
-import Control.Exception (Exception, IOException, evaluate, throwIO, try)
+import Control.Exception (Exception, IOException, evaluate, mask, onException, throwIO, try)
 import Control.Monad (forM, unless, when)
 import Data.Bits ((.&.), (.|.))
 import Data.Char (isSpace, ord)
@@ -1536,13 +1536,13 @@ data ProjectedBuildReceipt = ProjectedBuildReceipt
 --   to the manifest source digest; TEXT staged bytes must equal the
 --   pure rewrite of the re-read verified source.
 -- * AtomicPublish: the destination must not pre-exist (refusing
---   overwrite); the staging directory is renamed through 'opsPublish'.
+--   overwrite); the production publisher links to the retained staging tree.
 --
 -- Size gates ('ProjectedStageLimits' per-file and total bounds) run
--- after staging is acquired. Best-effort 'opsCleanup' runs on EVERY
--- post-staging failure without masking the original refusal (a cleanup
--- exception is swallowed and the refusal is preserved); success
--- performs no cleanup.
+-- after staging is acquired. Best-effort 'opsCleanup' runs on a
+-- pre-publication refusal or exception. A thrown publication is ambiguous
+-- and retains staging; a publisher returning Left must not have published.
+-- Acquisition must clean up if it throws after creating a staging path.
 executeProjectedBuild :: ProjectedSeedBuild -> ProjectedStageLimits -> ProjectedOps
   -> IO (Either ResourceRefusal ProjectedBuildReceipt)
 executeProjectedBuild plan limits ops = do
@@ -1562,14 +1562,23 @@ executeProjectedBuild plan limits ops = do
       verified <- verifySources
       case verified of
         Left refusal -> pure (Left refusal)
-        Right () -> do
+        Right () -> mask $ \restore -> do
           staging <- opsStage ops
-          outcome <- runStaged staging
-          case outcome of
+          prepared <- restore (runStaged staging)
+            `onException` swallowProjectedCleanup ops staging
+          case prepared of
             Left refusal -> do
               swallowProjectedCleanup ops staging
               pure (Left refusal)
-            Right receipt -> pure (Right receipt)
+            Right (receipt, outputs) -> do
+              -- An exception after publication starts is ambiguous: a link
+              -- may already point to staging, so retain it in that case.
+              outcome <- restore (runPublish staging receipt outputs)
+              case outcome of
+                Left refusal -> do
+                  swallowProjectedCleanup ops staging
+                  pure (Left refusal)
+                Right published -> pure (Right published)
   where
     seeds = projectedPlanManifest plan
     files = projectedFiles seeds
@@ -1600,7 +1609,7 @@ executeProjectedBuild plan limits ops = do
       runRecache staging `andThen` \receipt ->
       runValidate outputs `andThen` \() ->
       runVerifyHashes outputs `andThen` \() ->
-      runPublish staging receipt outputs
+      pure (Right (receipt, outputs))
     andThen action next = do
       outcome <- action
       case outcome of
