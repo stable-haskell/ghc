@@ -1,4 +1,4 @@
-# GOAL29 fresh-source acceptance fixtures (Source106 outcome 4 of 4)
+# GOAL29 fresh-source acceptance fixtures in `fixtures-fresh-hello` (Source106 outcome 4 of 4)
 
 Checked-in external `Main.hs` sources for
 `../test_native_fresh_hello_acceptance.py`.
