@@ -45,7 +45,6 @@ import FinishedMethod
   , validateFinishedMethod
   )
 import Jstg.Ast
-import Jstg.Json (parseJson)
   ( AstAlt (AstAlt)
   , AstAltCon (DefaultAlt)
   , AstAltType (PrimAlt)
@@ -62,6 +61,7 @@ import Jstg.Json (parseJson)
   , AstRhs (AstClosure)
   , Entity (BindingEntity)
   )
+import Jstg.Json (parseJson)
 import ModuleBody (BodyRole (EntryBlock, ResumeBlock))
 import ModuleCollection
   ( CollectionGeometry (..)
