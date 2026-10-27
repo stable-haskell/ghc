@@ -132,7 +132,8 @@ PYTHON_EXE_NAMES = ("python", "python2", "python2.7", "python3",
 class PythonBindings:
     def __init__(self, prefix: Path, receipt: Path, interpreter: Path | None,
                  deny_rules: list[str], files: dict[str, Path], roots: tuple[Path, ...],
-                 helpers: tuple[Path, ...], executables: tuple[Path, ...]):
+                 helpers: tuple[Path, ...], executables: tuple[Path, ...],
+                 non_store: tuple[str, ...] = ()):
         self.prefix = prefix
         self.receipt = receipt
         self.interpreter = interpreter
@@ -141,6 +142,9 @@ class PythonBindings:
         self.roots = roots
         self.helpers = helpers
         self.executables = executables
+        # Recorded interpreters outside /nix/store: exec-denied and
+        # binary-read-denied exactly, with no derivable library root.
+        self.non_store = non_store
 
 
 def _safe_literal(path: Path) -> str:
@@ -238,10 +242,30 @@ def _python_bindings(prefix: Path, clean_path: str) -> PythonBindings:
                 python_bins.add(candidate.resolve(strict=True))
                 python_bins.add(candidate)
 
+    # Every recorded interpreter executable contributes its resolved store
+    # runtime/library root to the file-read denies, so the claimed
+    # library-read exclusion holds for PATH-enumerated interpreters too,
+    # not just the receipt-bound interpreter and recorded import paths.
+    # Exact bound per recorded path; there is no store-wide scan here.
+    # A recorded executable outside /nix/store has no derivable
+    # library root: it stays exec-denied (above) and gains an exact
+    # binary read-deny, with its path recorded below so the policy
+    # scopes the claim instead of failing the whole setup on host
+    # hygiene.
+    non_store: list[Path] = []
+    for executable in sorted(python_bins, key=str):
+        resolved = executable.resolve(strict=True)
+        try:
+            python_roots.add(_store_root(resolved))
+        except AssertionError:
+            non_store.append(resolved)
+
     deny_rules = [f'(deny process-exec (literal "{_safe_literal(path)}"))'
                   for path in sorted(python_bins, key=str)]
     deny_rules += [f'(deny file-read* (subpath "{_safe_literal(path)}"))'
                    for path in sorted(python_roots, key=str)]
+    deny_rules += [f'(deny file-read* (literal "{_safe_literal(path)}"))'
+                   for path in sorted(non_store, key=str)]
 
     helpers: set[Path] = set()
     if lib.is_dir():
@@ -287,7 +311,8 @@ def _python_bindings(prefix: Path, clean_path: str) -> PythonBindings:
             files[f"python_helper_{number}"] = helper
     return PythonBindings(prefix, receipt_path, interpreter, deny_rules, files,
                           tuple(sorted(python_roots, key=str)), tuple(sorted(helpers, key=str)),
-                          tuple(sorted(python_bins, key=str)))
+                          tuple(sorted(python_bins, key=str)),
+                          tuple(str(path) for path in sorted(non_store, key=str)))
 
 
 def _restricted_profile(test: unittest.TestCase, base: Path, output: Path,
@@ -413,19 +438,39 @@ def _admitted_setup(test: unittest.TestCase, tag: str):
     return pro, parent_profile, restricted, python, planner, digest
 
 
-def _record_prune_inputs(test: unittest.TestCase, pro, logdir: Path, planner: Path,
-                         digest: str, python: PythonBindings, parent_profile: Path,
-                         restricted: Path, commands: dict[str, list[str]],
-                         sources: list[Path]) -> dict:
-    files = basics._stable_files(pro)
-    files["no_python_prune_test_module"] = Path(__file__).resolve(strict=True)
+def _prune_evidence_files(stable: dict[str, Path], test_module: Path,
+                          parent_profile: Path, restricted: Path,
+                          planner: Path, sources: list[Path],
+                          python_files: dict[str, Path]) -> dict[str, Path]:
+    """Pure evidence-files-dict construction for `_record_prune_inputs`.
+
+    `frontend_tools_path` is bound ONLY when that file exists, so
+    native-only setup without the legacy tools record still hashes; when
+    it exists the resulting dict is identical to the previous inline
+    construction. Every other binding is unconditional.
+    """
+    files = dict(stable)
+    files["no_python_prune_test_module"] = test_module
     files["parent_compiler_profile"] = parent_profile
     files["no_python_prune_profile"] = restricted
     files["installed_prune_planner"] = planner
     files["installed_prune_planner_sha256"] = planner.parent / PLANNER_SHA_REL.name
     for number, source in enumerate(sources):
         files[f"generated_source_{number}"] = source
-    files.update(python.files)
+    for name, path in python_files.items():
+        if name == "frontend_tools_path" and not path.is_file():
+            continue
+        files[name] = path
+    return files
+
+
+def _record_prune_inputs(test: unittest.TestCase, pro, logdir: Path, planner: Path,
+                         digest: str, python: PythonBindings, parent_profile: Path,
+                         restricted: Path, commands: dict[str, list[str]],
+                         sources: list[Path]) -> dict:
+    files = _prune_evidence_files(
+        basics._stable_files(pro), Path(__file__).resolve(strict=True),
+        parent_profile, restricted, planner, sources, python.files)
     legacy = sorted(str(path.relative_to(python.prefix))
                     for path in (python.prefix / "libexec/ghc-jvm").rglob("*.py")
                     if path.is_file()) if (python.prefix / "libexec/ghc-jvm").is_dir() else []
@@ -435,6 +480,7 @@ def _record_prune_inputs(test: unittest.TestCase, pro, logdir: Path, planner: Pa
         "prune_planner_digest": digest,
         "python_exec_denied": [str(path) for path in python.executables],
         "python_runtime_and_recorded_library_roots_denied": [str(path) for path in python.roots],
+        "non_store_interpreters_exec_and_binary_denied_only": list(python.non_store),
         "installed_and_checkout_python_helpers_denied": [str(path) for path in python.helpers],
         "legacy_python_assets_in_prefix": legacy,
         "legacy_assets_required_for_proof": False,
@@ -456,7 +502,16 @@ def _deny_witness(test: unittest.TestCase, pro, logdir: Path, work: Path,
     the native-only receipt binds none, every PATH-exposed interpreter)
     must run under the caller profile and must NOT run under the derived
     no-Python profile. A PATH-only manipulation would prove nothing and is
-    never claimed here."""
+    never claimed here.
+
+    The library-READ side is pinned by exact per-recorded-path file-read
+    denies (each recorded executable's store root, each recorded helper),
+    checked below. There is no bound file-reader binary among the recorded
+    inputs, so no behavioral read child can isolate read denial from exec
+    denial here; the counterfactual child above witnesses exec denial
+    behaviorally, while the probe below pins the read-rule coverage.
+    Scope is recorded roots/helpers only: no global read exclusion beyond
+    these denies is claimed."""
     test.assertTrue(python.executables,
                     f"no Python executables recorded for denial\nlog: {logdir}")
     interpreter = python.interpreter if python.interpreter is not None else sorted(python.executables)[0]
@@ -477,6 +532,34 @@ def _deny_witness(test: unittest.TestCase, pro, logdir: Path, work: Path,
                         "recorded Python interpreter unexpectedly ran in no-Python profile")
     test.assertNotIn(PROBE_OUT, probe.stdout,
                      "counterfactual Python code executed despite profile denies")
+    # Library-READ coverage probe for the same recorded interpreter: a
+    # store-backed interpreter's resolved store root must be covered by
+    # an exact file-read subpath deny in the derived profile, while an
+    # interpreter outside /nix/store carries an exact binary read-deny
+    # (no derivable library root exists for it). Every recorded helper
+    # must appear in a file-read deny. Static rule coverage, not a
+    # behavioral read child: no bound file-reader binary exists among
+    # the recorded inputs (see docstring), and the scope stays at
+    # recorded roots/helpers only.
+    witness_resolved = interpreter.resolve(strict=True)
+    if str(witness_resolved) in python.non_store:
+        test.assertIn(f'(deny file-read* (literal "{_safe_literal(witness_resolved)}"))',
+                      python.deny_rules,
+                      "non-store interpreter binary lacks a file-read deny\n"
+                      f"log: {logdir}")
+    else:
+        witness_root = _store_root(witness_resolved)
+        test.assertIn(witness_root, python.roots,
+                      f"recorded interpreter library root is not denied: {witness_root}\nlog: {logdir}")
+        test.assertIn(f'(deny file-read* (subpath "{_safe_literal(witness_root)}"))',
+                      python.deny_rules,
+                      "recorded interpreter library root lacks a file-read deny\n"
+                      f"log: {logdir}")
+    read_rules = [rule for rule in python.deny_rules if rule.startswith("(deny file-read*)")]
+    for helper in python.helpers:
+        with test.subTest(helper=str(helper)):
+            test.assertTrue(any(str(helper) in rule for rule in read_rules),
+                            f"recorded Python helper lacks a file-read deny: {helper}\nlog: {logdir}")
 
 
 def _check_clean_launch(test: unittest.TestCase, pro, logdir: Path, label: str,

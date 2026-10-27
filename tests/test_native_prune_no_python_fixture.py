@@ -17,6 +17,7 @@ owned fixtures plus AST/source-text assertions.
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import json
 import os
@@ -27,6 +28,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 PATH = Path(__file__).resolve().parent / "e2e/test_native_prune_no_python_pipeline.py"
 SPEC = importlib.util.spec_from_file_location("prune_no_python_pipeline_under_test", PATH)
@@ -53,6 +55,43 @@ def _require_exec_bits(test: unittest.TestCase) -> None:
             test.skipTest(
                 "NOT ACCEPTANCE: source sandbox cannot represent executable "
                 "bits; planner executable gate runs in the admitted batch")
+
+
+def _owned_prefix(root: Path) -> tuple[Path, Path]:
+    """Owned fake installed prefix with matching receipt/index, plus an empty PATH dir.
+
+    Mirrors the native-only setup: a validation receipt bound to the boot
+    index, no receipt-bound interpreter, no legacy Python assets, no
+    frontend-tools record. Callers add PATH symlinks and the optional
+    tools record as their case requires.
+    """
+    prefix = root / "prefix"
+    lib = prefix / "libexec/ghc-jvm"
+    share = prefix / "share/ghc-jvm"
+    lib.mkdir(parents=True)
+    share.mkdir(parents=True)
+    doc = b'{"complete":"original document"}'
+    index = json.dumps(
+        {"docs": [{"path": "docs/Boot.json",
+                    "sha256": hashlib.sha256(doc).hexdigest()}]}).encode()
+    (share / "docs").mkdir()
+    (share / "docs/Boot.json").write_bytes(doc)
+    (share / "bootlib.index.json").write_bytes(index)
+    (share / "validation-receipt.json").write_text(json.dumps(
+        {"schema": 1,
+         "index_sha256": hashlib.sha256(index).hexdigest()}),
+        encoding="utf-8")
+    path_dir = root / "owned-bin"
+    path_dir.mkdir()
+    return prefix, path_dir
+
+
+def _store_python() -> Path:
+    """Ambient interpreter, strictly resolved; the owned store-backed fixture target."""
+    target = Path(sys.executable).resolve(strict=True)
+    assert target.is_relative_to(Path("/nix/store")), (
+        f"owned store-interpreter fixture needs a /nix/store python: {target}")
+    return target
 
 
 def _heavy_sources() -> dict[str, str]:
@@ -261,6 +300,232 @@ class PruneNoPythonFixtureTests(unittest.TestCase):
                 base.write_text("(version 1)\n", encoding="utf-8")
                 with self.assertRaisesRegex(AssertionError, "deny-default"):
                     prune._restricted_profile(self, base, output, denies)
+
+    def test_path_interpreters_contribute_store_roots(self) -> None:
+        """PATH-enumerated interpreters deny library reads, not just exec.
+
+        Regression control for the denial-builder gap: every recorded
+        interpreter executable contributes its resolved store
+        runtime/library root to `python_roots` (hence an exact file-read
+        subpath deny), with per-recorded-path bounds and no store scan.
+        """
+        target = _store_python()
+        with tempfile.TemporaryDirectory(prefix="prune-no-python-path-roots-") as raw:
+            prefix, path_dir = _owned_prefix(Path(raw))
+            for name in ("python", "python3"):
+                (path_dir / name).symlink_to(target)
+            bindings = prune._python_bindings(prefix, str(path_dir))
+            self.assertIsNone(bindings.interpreter)
+            store_root = prune._store_root(target)
+            self.assertEqual(bindings.roots, (store_root,))
+            self.assertIn(target, bindings.executables)
+            self.assertIn(f'(deny file-read* (subpath "{store_root}"))',
+                          bindings.deny_rules)
+            for executable in bindings.executables:
+                with self.subTest(executable=str(executable)):
+                    self.assertIn(f'(deny process-exec (literal "{executable}"))',
+                                  bindings.deny_rules)
+                    self.assertEqual(prune._store_root(executable.resolve(strict=True)),
+                                     store_root)
+            self.assertNotIn("/nix/store/*", "\n".join(bindings.deny_rules))
+
+    def test_non_store_interpreter_denied_exactly_without_root(self) -> None:
+        """Host-hygiene interpreters scope the claim, never fail the setup.
+
+        A recorded interpreter outside /nix/store keeps its exact
+        process-exec deny, gains an exact binary file-read deny, stays
+        out of `python_roots`, and is listed in `non_store` so the
+        policy scopes the library-read claim instead of pretending
+        global coverage. Skips loudly where the platform cannot
+        represent executable bits (same probe as the planner gates).
+        """
+        with tempfile.TemporaryDirectory(prefix="prune-no-python-non-store-") as raw:
+            root = Path(raw)
+            prefix, path_dir = _owned_prefix(root)
+            fake = path_dir / "python3"
+            fake.write_bytes(b"#!/bin/sh\nexit 0\n")
+            fake.chmod(0o755)
+            if not (fake.is_file() and os.access(fake, os.X_OK)):
+                self.skipTest(
+                    "NOT ACCEPTANCE: source sandbox cannot represent executable "
+                    "bits; non-store interpreter path runs in the admitted batch")
+            bindings = prune._python_bindings(prefix, str(path_dir))
+            resolved = str(fake.resolve(strict=True))
+            self.assertIn(fake, bindings.executables)
+            self.assertNotIn(Path(resolved), bindings.roots)
+            self.assertIn(resolved, bindings.non_store)
+            self.assertIn(f'(deny process-exec (literal "{fake}"))',
+                          bindings.deny_rules)
+            self.assertIn(f'(deny file-read* (literal "{resolved}"))',
+                          bindings.deny_rules)
+            self.assertFalse(
+                [rule for rule in bindings.deny_rules
+                 if rule.startswith("(deny file-read* (subpath") and str(path_dir) in rule],
+                "non-store interpreter must not gain a library-root deny")
+
+    def test_deny_witness_pins_library_read_coverage(self) -> None:
+        """Denial builder and witness cover library reads per recorded path.
+
+        The builder feeds every recorded executable through `_store_root`
+        into the file-read denies (exact bound, no store glob), and the
+        heavy `_deny_witness` pins that read-rule coverage for the witness
+        interpreter plus every recorded helper. Read denial is static rule
+        coverage there, not a behavioral read child: no bound file-reader
+        binary exists among the recorded inputs, and the scope stays at
+        recorded roots/helpers only.
+        """
+        text = PATH.read_text(encoding="utf-8")
+        tree = ast.parse(text)
+        segment = ast.get_source_segment(
+            text, next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                       and node.name == "_python_bindings"))
+        assert segment is not None
+        self.assertIn("python_roots.add(_store_root(", segment)
+        self.assertIn("python_bins", segment)
+        self.assertNotIn("/nix/store/*", segment)
+        witness = ast.get_source_segment(
+            text, next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                       and node.name == "_deny_witness"))
+        assert witness is not None
+        for marker in ("python-denied-control", "python-base-control", "PROBE_OUT",
+                       "file-read", "python.roots"):
+            self.assertIn(marker, witness)
+
+    def test_prune_evidence_files_frontend_tools_conditional(self) -> None:
+        """Evidence dict binds `frontend_tools_path` only when the file exists."""
+        with tempfile.TemporaryDirectory(prefix="prune-evidence-files-") as raw:
+            root = Path(raw)
+            stable = {"caller_profile": root / "parent.sb"}
+            stable["caller_profile"].write_bytes(b"(version 1)\n(deny default)\n")
+            module = root / "test_module.py"
+            module.write_text("# probe\n", encoding="utf-8")
+            restricted = root / "no-python-prune.sb"
+            restricted.write_text("(version 1)\n(deny default)\n", encoding="utf-8")
+            planner = root / "metadata-planner"
+            planner.write_bytes(b"\x7fELF")
+            source = root / "Main.hs"
+            source.write_text("module Main where\n", encoding="utf-8")
+            receipt = root / "receipt.json"
+            receipt.write_text("{}", encoding="utf-8")
+            tools = root / "frontend-tools-path.txt"
+            got_absent = prune._prune_evidence_files(
+                dict(stable), module, stable["caller_profile"], restricted,
+                planner, [source],
+                {"python_validation_receipt": receipt, "frontend_tools_path": tools})
+            self.assertNotIn("frontend_tools_path", got_absent)
+            tools.write_text(str(root) + "\n", encoding="utf-8")
+            got_present = prune._prune_evidence_files(
+                dict(stable), module, stable["caller_profile"], restricted,
+                planner, [source],
+                {"python_validation_receipt": receipt, "frontend_tools_path": tools})
+            self.assertEqual(got_present["frontend_tools_path"], tools)
+            # Present case adds exactly the tools binding, nothing else.
+            self.assertEqual(
+                {name: path for name, path in got_present.items()
+                 if name != "frontend_tools_path"},
+                got_absent)
+            self.assertEqual(list(got_present),
+                             ["caller_profile", "no_python_prune_test_module",
+                              "parent_compiler_profile", "no_python_prune_profile",
+                              "installed_prune_planner", "installed_prune_planner_sha256",
+                              "generated_source_0", "python_validation_receipt",
+                              "frontend_tools_path"])
+            self.assertEqual(got_present["installed_prune_planner_sha256"],
+                             planner.parent / prune.PLANNER_SHA_REL.name)
+            self.assertEqual(stable, {"caller_profile": root / "parent.sb"})
+
+    def test_record_prune_inputs_full_evidence_shape(self) -> None:
+        """COMPLETE setup/evidence path on mock-light owned fixtures.
+
+        Both tools-record cases run `_python_bindings` plus
+        `_record_prune_inputs` end to end: planner binding and digest,
+        deny counts, and the exact policy key set; every binding
+        re-verifies via `basics._assert_file_bindings`. The absent case is
+        the native-only regression: it must hash without the legacy
+        tools record, and differ from the present case by exactly the
+        `frontend_tools_path` binding.
+        """
+        target = _store_python()
+        with tempfile.TemporaryDirectory(prefix="prune-full-evidence-") as raw:
+            root = Path(raw)
+            prefix, path_dir = _owned_prefix(root)
+            for name in ("python", "python3"):
+                (path_dir / name).symlink_to(target)
+            tools = prefix / "libexec/ghc-jvm/frontend-tools-path.txt"
+            logdir = root / "log"
+            logdir.mkdir()
+            parent_profile = root / "parent.sb"
+            parent_profile.write_text("(version 1)\n(deny default)\n", encoding="utf-8")
+            restricted = root / "no-python-prune.sb"
+            restricted.write_text("(version 1)\n(deny default)\n", encoding="utf-8")
+            planner = prefix / "libexec/ghc-jvm/metadata-planner"
+            planner.write_bytes(b"\x7fELFnative-planner-bytes")
+            digest = hashlib.sha256(planner.read_bytes()).hexdigest()
+            (planner.parent / prune.PLANNER_SHA_REL.name).write_text(
+                digest + "\n", encoding="utf-8")
+            source = root / "Main.hs"
+            source.write_text("module Main where\nmain = putStrLn 1\n", encoding="utf-8")
+            pro = SimpleNamespace(
+                profile=parent_profile, cli=root / "cli", java=root / "java",
+                jdk_record=root / "jdk.record", jdk_release=root / "jdk.release")
+            for name in ("cli", "java", "jdk.record", "jdk.release"):
+                (root / name).write_bytes(b"owned-" + name.encode())
+            commands = {"compile": ["cli", "--prune"],
+                        "required_compile_launcher": ["sandbox", "cli", "--prune"]}
+            got: dict[str, dict[str, dict[str, str]]] = {}
+            for case in ("absent", "present"):
+                with self.subTest(case=case):
+                    if case == "present":
+                        tools.write_text(str(path_dir) + "\n", encoding="utf-8")
+                    python = prune._python_bindings(prefix, str(path_dir))
+                    bindings = prune._record_prune_inputs(
+                        self, pro, logdir, planner, digest, python,
+                        parent_profile, restricted, commands, [source])
+                    prune.basics._assert_file_bindings(self, bindings)
+                    self.assertEqual(bindings["installed_prune_planner"]["sha256"], digest)
+                    policy = json.loads(
+                        (logdir / "no-python-prune-policy.json").read_text(encoding="utf-8"))
+                    self.assertEqual(
+                        set(policy),
+                        {"scope", "prune_planner_digest", "python_exec_denied",
+                         "python_runtime_and_recorded_library_roots_denied",
+                         "non_store_interpreters_exec_and_binary_denied_only",
+                         "installed_and_checkout_python_helpers_denied",
+                         "legacy_python_assets_in_prefix", "legacy_assets_required_for_proof",
+                         "recorded_interpreter", "path_clearing", "counterfactual",
+                         "metadata_pruning_transport_S1", "normal_non_prune_path",
+                         "asset_only_selection", "validator_boot_routes"})
+                    # Store-backed owned interpreters: no non-store scope entry.
+                    self.assertEqual(policy["non_store_interpreters_exec_and_binary_denied_only"], [])
+                    self.assertEqual(python.non_store, ())
+                    self.assertEqual(policy["prune_planner_digest"], digest)
+                    self.assertEqual(policy["python_exec_denied"],
+                                     [str(path) for path in python.executables])
+                    self.assertEqual(policy["python_runtime_and_recorded_library_roots_denied"],
+                                     [str(path) for path in python.roots])
+                    self.assertEqual(policy["installed_and_checkout_python_helpers_denied"],
+                                     [str(path) for path in python.helpers])
+                    self.assertIsNone(policy["recorded_interpreter"])
+                    self.assertFalse(policy["legacy_assets_required_for_proof"])
+                    self.assertEqual(policy["legacy_python_assets_in_prefix"], [])
+                    self.assertGreater(len(python.executables), 0)
+                    self.assertGreater(len(python.roots), 0)
+                    self.assertEqual(
+                        len([rule for rule in python.deny_rules
+                             if rule.startswith("(deny process-exec")]),
+                        len(python.executables))
+                    for denied_root in python.roots:
+                        self.assertIn(
+                            f'(deny file-read* (subpath "{denied_root}"))',
+                            python.deny_rules)
+                    self.assertTrue((logdir / "inputs.json").is_file())
+                    got[case] = bindings
+            self.assertEqual(set(got["present"]) - set(got["absent"]),
+                             {"frontend_tools_path"})
+            self.assertEqual(
+                {name: binding for name, binding in got["present"].items()
+                 if name != "frontend_tools_path"},
+                got["absent"])
 
     def test_direct_script_reports_unleased_skip(self) -> None:
         root = Path(tempfile.mkdtemp(prefix="prune-no-python-direct-"))
