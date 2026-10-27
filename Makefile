@@ -1112,6 +1112,107 @@ native-module-envelope-check-build: ## Strict envelope producer checks (exact -i
 	  native-hs/plan-model/ModuleEnvelopeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-envelope-check"
 
+# Bound reuse objects for the envelope project closure: the exact 142
+# sealed v24 check objects reused by native-envelope-reuse-build
+# (verified byte-identical against the sealed manifest; no Main, no
+# glob). Shared by the envelope reuse targets below; the qualified
+# native-envelope-reuse-build keeps its own inline copy untouched.
+ENVELOPE_REUSE_142_OBJS = CharChr.o CharOrd.o CharPredicate.o CharPredicateLiteral.o DoubleAdd.o DoubleAddLiteral.o DoubleDiv.o DoubleDivLiteral.o DoubleMul.o DoubleMulLiteral.o DoubleSubLiteral.o EqualProject.o FloatAdd.o FloatAddLiteral.o FloatDiv.o FloatDivLiteral.o FloatMul.o FloatMulLiteral.o FloatSubLiteral.o FpAbs.o FpBitcast.o FpCompare.o FpCompareCase.o FpCompareEmit.o FpConvert.o FpNegate.o FpSqrt.o FpSubtract.o Int1632Arithmetic.o Int1632Predicate.o Int64Arithmetic.o Int64ArithmeticLiteral.o Int64CaseTree.o Int64Chain.o Int64EqualityCase.o Int64Negate.o Int64OrderCase.o Int64Predicate.o Int64PredicateLiteral.o Int64QuotRem.o Int64Shift.o Int64ShiftLiteral.o Int64ToInt.o Int64Word64Cast.o Int8Arithmetic.o Int8Predicate.o IntArithmetic.o IntArithmeticLiteral.o IntBit.o IntBitCaseTree.o IntBitLiteral.o IntCaseTree.o IntChain.o IntChainThree.o IntComplement.o IntJoin.o IntNarrow.o IntNegate.o IntNonTailCallFrame.o IntNonTailCallShape.o IntOrderCase.o IntPredicate.o IntPredicateLiteral.o IntPrimitiveCase.o IntQuotRem.o IntShift.o IntShiftLiteral.o IntTailCall.o IntToInt64.o Jstg/Ast.o Jstg/Gate.o Jstg/Json.o LowerAddLiteral.o Lowerer.o PlanAdmission.o PlanLower.o PlanModel.o PlanRoute.o SizedIntArithmeticLiteral.o SizedIntCaseTree.o SizedIntCast.o SizedIntNegate.o SizedIntQuotRem.o SizedIntShift.o SizedWordArithmeticLiteral.o SizedWordBit.o SizedWordBitCaseTree.o SizedWordCaseTree.o SizedWordCast.o SizedWordComplement.o SizedWordQuotRem.o SizedWordShift.o T1Encoder.o Word1632Arithmetic.o Word1632Predicate.o Word64Arithmetic.o Word64ArithmeticLiteral.o Word64Bit.o Word64BitCaseTree.o Word64BitLiteral.o Word64CaseTree.o Word64Cast.o Word64EqualityCase.o Word64Not.o Word64OrderCase.o Word64Predicate.o Word64PredicateLiteral.o Word64QuotRem.o Word64Shift.o Word64ShiftLiteral.o Word8Arithmetic.o Word8Predicate.o WordBit.o WordBitCaseTree.o WordBitLiteral.o WordBitReverse.o WordBitReverseNative.o WordBitReverseWide.o WordByteSwap.o WordCaseTree.o WordCast.o WordChain.o WordClz.o WordClz16.o WordClz32.o WordClz64.o WordClz8.o WordComplement.o WordCtz.o WordEquality.o WordJoin.o WordLiteral.o WordNarrow.o WordOrder.o WordOrderCase.o WordPopCount.o WordPredicateLiteral.o WordPrimitiveCase.o WordProject.o WordQuotRem.o WordShift.o WordShiftLiteral.o
+
+# Reuse-only envelope check build. ModuleEnvelopeCheck is module Main;
+# its project closure beyond the check itself is exactly the 13
+# envelope-delta modules plus Jstg.Ast/Jstg.Json from the sealed v24
+# check objects (statically verified from the check's import list:
+# LinkMetadata, FinishedMethod, Jstg.Ast, Jstg.Json, ModuleCollection,
+# ModuleEnvelope, ModuleScaffold, ModuleTailLower). Compiles ONLY the
+# check with ghc -c against the caller-bound READONLY reuse .hi plus
+# the caller-bound envelope-delta .hi (same PINNED_GHC flags/packages
+# as native-module-envelope-check-build, with -main-is Main mirroring
+# production; -i reset plus reuse, delta and owned dirs; no --make, no
+# rebuild), then explicitly links the new check .o with the 12 delta
+# library .o and the bound 142 reuse objects above (no glob, no old
+# Main anywhere; the envelope entry Main is excluded because the check
+# itself is the single Main of this link — two entry objects would
+# duplicate the program entry). Owned obj/dumps/binary only; both
+# caller-bound dirs are never written.
+.PHONY: native-module-envelope-check-reuse-build
+.NOTPARALLEL: native-module-envelope-check-reuse-build
+native-module-envelope-check-reuse-build: ## Strict envelope check build reusing sealed objects (ghc -c ONLY ModuleEnvelopeCheck.hs against caller-bound READONLY reuse .hi + envelope-delta .hi, then explicit link of the new check .o + 12 delta library .o + bound 142 reuse .o; caller supplies JAR_REUSE_OBJDIR and ENVELOPE_REUSE_OBJDIR)
+	@set -eu; \
+	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
+	: "$${ENVELOPE_REUSE_OBJDIR:?caller must supply ENVELOPE_REUSE_OBJDIR}"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$ENVELOPE_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-check-reuse \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleEnvelopeCheck.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
+	test -r "$$OUTDIR/Main.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/LinkMetadata.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/FinishedMethod.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/FinishedBodyAdapter.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleBody.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleRequest.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleCollection.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailLower.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailJoin.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleProduce.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleTailLower.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleScaffold.o"; \
+	test -r "$$ENVELOPE_REUSE_OBJDIR/ModuleEnvelope.o"; \
+	set -- "$$OUTDIR/Main.o" "$$ENVELOPE_REUSE_OBJDIR/LinkMetadata.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedMethod.o" "$$ENVELOPE_REUSE_OBJDIR/FinishedBodyAdapter.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleBody.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRequest.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleCollection.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleRefTailJoin.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleProduce.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleTailLower.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleScaffold.o" "$$ENVELOPE_REUSE_OBJDIR/ModuleEnvelope.o"; \
+	for obj in $(ENVELOPE_REUSE_142_OBJS); do \
+	  test -r "$$JAR_REUSE_OBJDIR/$$obj"; set -- "$$@" "$$JAR_REUSE_OBJDIR/$$obj"; \
+	done; \
+	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  "$$@" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/module-envelope-check"
+
+.PHONY: native-module-envelope-check-reuse-run
+native-module-envelope-check-reuse-run: ## Run the reuse-built envelope checks with maintained fixtures (admitted controller; stdin closed; default doc/vector legs plus a --write-envelope leg to a temp file)
+	@set -eu; \
+	test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || \
+	  { echo "native-module-envelope-check-reuse-run: requires the admitted one-heavy controller (GHC_JVM_NATIVE_PLAN_LEASED=1); the check spawns bounded sha256sum/yes/sh children"; exit 2; }; \
+	BIN="$(BUILD_ROOT)/native-cli/bin/module-envelope-check"; test -x "$$BIN" || \
+	  { echo "native-module-envelope-check-reuse-run: missing $$BIN (build it first via native-module-envelope-check-reuse-build)"; exit 2; }; \
+	timeout -k 10 300 "$$BIN" </dev/null; \
+	T="$$(mktemp -d)"; trap 'rm -rf "$$T"' EXIT INT TERM; \
+	timeout -k 10 300 "$$BIN" --write-envelope "$$T/envelope.json" </dev/null; \
+	test -s "$$T/envelope.json"
+
+.PHONY: native-envelope-cli-reuse-run
+native-envelope-cli-reuse-run: ## Focused envelope CLI regression on the reuse-built binary (admitted controller; stdin closed; help/usage/invalid/missing/refused legs plus valid write and failed-rerun atomic preservation)
+	@set -eu; \
+	test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || \
+	  { echo "native-envelope-cli-reuse-run: requires the admitted one-heavy controller (GHC_JVM_NATIVE_PLAN_LEASED=1)"; exit 2; }; \
+	BIN="$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"; test -x "$$BIN" || \
+	  { echo "native-envelope-cli-reuse-run: missing $$BIN (build it first via native-envelope-reuse-build)"; exit 2; }; \
+	SHA="$$(command -v sha256sum)" || { echo "native-envelope-cli-reuse-run: needs sha256sum on PATH"; exit 2; }; \
+	FIX=tests/e2e/fixtures-finished-method/hello-main.jstg.json; \
+	SRC=tests/e2e/fixtures-fresh-hello/Hello.hs; \
+	REFUSED=tests/e2e/fixtures-finished-method/ref-tail-refused.jstg.json; \
+	T="$$(mktemp -d)"; trap 'rm -rf "$$T"' EXIT INT TERM; \
+	if "$$BIN" --help </dev/null >"$$T/help.out" 2>"$$T/help.err"; then :; else echo "help leg failed"; exit 1; fi; \
+	test -s "$$T/help.out" || { echo "help wrote no stdout"; exit 1; }; \
+	test ! -s "$$T/help.err" || { echo "help wrote stderr"; exit 1; }; \
+	code=0; "$$BIN" </dev/null >/dev/null 2>&1 || code=$$?; test "$$code" -eq 2 || { echo "no-args leg exited $$code, want 2"; exit 1; }; \
+	code=0; "$$BIN" --doc "$$T/missing.json" --source "$$SRC" --out "$$T/o.json" --sha256sum "$$SHA" </dev/null >/dev/null 2>&1 || code=$$?; test "$$code" -eq 3 || { echo "missing-doc leg exited $$code, want 3"; exit 1; }; \
+	test ! -e "$$T/o.json" || { echo "missing-doc leg wrote output"; exit 1; }; \
+	printf '{not json' >"$$T/bad.json"; \
+	code=0; "$$BIN" --doc "$$T/bad.json" --source "$$SRC" --out "$$T/o.json" --sha256sum "$$SHA" </dev/null >/dev/null 2>&1 || code=$$?; test "$$code" -eq 3 || { echo "invalid-doc leg exited $$code, want 3"; exit 1; }; \
+	test ! -e "$$T/o.json" || { echo "invalid-doc leg wrote output"; exit 1; }; \
+	code=0; "$$BIN" --doc "$$REFUSED" --source "$$SRC" --out "$$T/o.json" --sha256sum "$$SHA" </dev/null >/dev/null 2>&1 || code=$$?; test "$$code" -ne 0 || { echo "refused-doc leg unexpectedly admitted"; exit 1; }; \
+	test ! -e "$$T/o.json" || { echo "refused-doc leg wrote output"; exit 1; }; \
+	"$$BIN" --doc "$$FIX" --source "$$SRC" --out "$$T/o.json" --sha256sum "$$SHA" </dev/null >/dev/null 2>&1 || { echo "valid leg failed"; exit 1; }; \
+	test -s "$$T/o.json" || { echo "valid leg wrote empty output"; exit 1; }; \
+	cp "$$T/o.json" "$$T/before.json"; \
+	code=0; "$$BIN" --doc "$$T/bad.json" --source "$$SRC" --out "$$T/o.json" --sha256sum "$$SHA" </dev/null >/dev/null 2>&1 || code=$$?; test "$$code" -ne 0 || { echo "overwrite leg unexpectedly admitted"; exit 1; }; \
+	cmp "$$T/before.json" "$$T/o.json" || { echo "failed rerun clobbered the output"; exit 1; }; \
+	echo "native-envelope-cli-reuse-run: all legs passed"
+
 .PHONY: native-cli-verbosity-check-build
 .NOTPARALLEL: native-cli-verbosity-check-build
 native-cli-verbosity-check-build: ## Build the native CLI parser/verbosity callback regression with the existing CLI closure and caps; source checks only, no source-to-JAR acceptance
@@ -5187,6 +5288,69 @@ native-metadata-prune-transport-check-build: ## Strict metadata-prune-transport 
 	  -main-is Main \
 	  native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-check"
+
+# Reuse-only prune-transport check build. MetadataPruneTransportCheck
+# is module Main; its project closure beyond the check itself is
+# exactly the 10 prune-delta modules plus BoundedInput from the sealed
+# v24 check objects (statically verified from the check's import list:
+# BoundedInput, LinkMetadata and the seven MetadataPrune* modules).
+# Compiles the check plus one ordinary-module recompile of the prune
+# entry with ghc -c against the caller-bound READONLY reuse .hi plus
+# the caller-bound prune-delta .hi (same PINNED_GHC flags/packages as
+# native-metadata-prune-transport-check-build; -i reset plus reuse,
+# delta and owned dirs; no --make, no rebuild of sealed objects). The
+# check imports outputAbsent/publishStagedNoReplace from the entry
+# module, but the v29 entry object was compiled as the program entry
+# (-main-is MetadataPruneMain); linking it beside the check's own Main
+# would duplicate the program entry. So the entry source is compiled
+# once more here as an ordinary module (-main-is Main, which matches
+# only the check) into the owned objdir; the v29 objects and binary
+# are untouched and NOT rebuilt. The link then takes the new check .o
+# with the recompiled ordinary entry .o, the 9 other delta .o and the
+# bound BoundedInput.o (no glob, no old Main anywhere). Owned
+# obj/dumps/binary only; both caller-bound dirs are never written.
+.PHONY: native-prune-transport-check-reuse-build
+.NOTPARALLEL: native-prune-transport-check-reuse-build
+native-prune-transport-check-reuse-build: ## Strict prune-transport check build reusing sealed objects (ghc -c the check plus an ordinary-module recompile of the prune entry against caller-bound READONLY reuse .hi + prune-delta .hi, then explicit link of the new check .o + recompiled entry .o + 9 delta .o + bound BoundedInput.o; caller supplies JAR_REUSE_OBJDIR and PRUNE_REUSE_OBJDIR)
+	@set -eu; \
+	: "$${JAR_REUSE_OBJDIR:?caller must supply JAR_REUSE_OBJDIR}"; \
+	: "$${PRUNE_REUSE_OBJDIR:?caller must supply PRUNE_REUSE_OBJDIR}"; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/prunecheckreuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunecheckreuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$PRUNE_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-check-reuse \
+	  -main-is Main \
+	  native-hs/metadata-prune-transport/MetadataPruneMain.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMain.hi"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$PRUNE_REUSE_OBJDIR" -i"$$OUTDIR" \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-check-reuse \
+	  -main-is Main \
+	  native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs \
+	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
+	test -r "$$OUTDIR/Main.o"; \
+	test -r "$$OUTDIR/MetadataPruneMain.o"; \
+	test -r "$$PRUNE_REUSE_OBJDIR/LinkMetadata.o"; \
+	test -r "$$PRUNE_REUSE_OBJDIR/MetadataReachability.o"; \
+	test -r "$$PRUNE_REUSE_OBJDIR/MetadataPrunePlan.o"; \
+	test -r "$$PRUNE_REUSE_OBJDIR/MetadataPruneCompact.o"; \
+	test -r "$$PRUNE_REUSE_OBJDIR/MetadataPruneEnvelope.o"; \
+	test -r "$$PRUNE_REUSE_OBJDIR/MetadataPruneMemDiag.o"; \
+	test -r "$$PRUNE_REUSE_OBJDIR/MetadataPruneMemDiagPhaseAlloc.o"; \
+	test -r "$$PRUNE_REUSE_OBJDIR/MetadataPruneTransport.o"; \
+	test -r "$$PRUNE_REUSE_OBJDIR/MetadataPruneTiming.o"; \
+	test -r "$$JAR_REUSE_OBJDIR/BoundedInput.o"; \
+	timeout -k 60 600 "$(PINNED_GHC)" -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
+	  -main-is Main \
+	  "$$OUTDIR/Main.o" "$$OUTDIR/MetadataPruneMain.o" "$$PRUNE_REUSE_OBJDIR/LinkMetadata.o" "$$PRUNE_REUSE_OBJDIR/MetadataReachability.o" "$$PRUNE_REUSE_OBJDIR/MetadataPrunePlan.o" "$$PRUNE_REUSE_OBJDIR/MetadataPruneCompact.o" "$$PRUNE_REUSE_OBJDIR/MetadataPruneEnvelope.o" "$$PRUNE_REUSE_OBJDIR/MetadataPruneMemDiag.o" "$$PRUNE_REUSE_OBJDIR/MetadataPruneMemDiagPhaseAlloc.o" "$$PRUNE_REUSE_OBJDIR/MetadataPruneTransport.o" "$$PRUNE_REUSE_OBJDIR/MetadataPruneTiming.o" "$$JAR_REUSE_OBJDIR/BoundedInput.o" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/prune-transport-check"
+
+.PHONY: native-prune-transport-check-reuse-run
+native-prune-transport-check-reuse-run: ## Run the reuse-built prune-transport checks (self-contained; optional full-input mirror stays unset; stdin closed)
+	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/prune-transport-check" </dev/null
 
 .PHONY: native-metadata-prune-compact-check-build
 .NOTPARALLEL: native-metadata-prune-compact-check-build
