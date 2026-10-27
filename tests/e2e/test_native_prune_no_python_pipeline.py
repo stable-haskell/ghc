@@ -555,7 +555,7 @@ def _deny_witness(test: unittest.TestCase, pro, logdir: Path, work: Path,
                       python.deny_rules,
                       "recorded interpreter library root lacks a file-read deny\n"
                       f"log: {logdir}")
-    read_rules = [rule for rule in python.deny_rules if rule.startswith("(deny file-read*)")]
+    read_rules = [rule for rule in python.deny_rules if rule.startswith("(deny file-read*")]
     for helper in python.helpers:
         with test.subTest(helper=str(helper)):
             test.assertTrue(any(str(helper) in rule for rule in read_rules),

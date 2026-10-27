@@ -28,6 +28,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from types import SimpleNamespace
 
 PATH = Path(__file__).resolve().parent / "e2e/test_native_prune_no_python_pipeline.py"
@@ -390,6 +391,94 @@ class PruneNoPythonFixtureTests(unittest.TestCase):
         for marker in ("python-denied-control", "python-base-control", "PROBE_OUT",
                        "file-read", "python.roots"):
             self.assertIn(marker, witness)
+
+    def test_deny_witness_executes_owned_helper_denial(self) -> None:
+        """Execute `_deny_witness` against owned fixtures with a faked child.
+
+        AST text-presence tests missed the `read_rules` prefix bug
+        (`startswith("(deny file-read*)")` never matches the generated
+        `(deny file-read* (subpath ...` / `(deny file-read* (literal ...`
+        rules, so the per-helper loop could never witness anything).
+        This test runs the real witness: an owned prefix plus a
+        symlinked store-backed ambient interpreter (PATH enumeration
+        records it here), bindings from `prune._python_bindings`, and a
+        fake `prune.demo.run_child` that succeeds with PROBE_OUT for the
+        base-control launcher and fails (nonzero, no probe bytes) for
+        the denied-control launcher, distinguished by which profile path
+        appears in the launcher argv. The positive control asserts the
+        witness passes and that the fixed-prefix `read_rules` selection
+        is non-empty with every recorded helper covered (repo checkout
+        helpers are auto-recorded, so the loop must iterate: with the
+        buggy prefix this assertion fails). The negative control returns
+        success for the denied control too and requires AssertionError,
+        pinning the exec-denial behavior rather than rule text alone.
+        """
+        target = _store_python()
+        with tempfile.TemporaryDirectory(prefix="prune-deny-witness-exec-") as raw:
+            root = Path(raw)
+            prefix, path_dir = _owned_prefix(root)
+            (path_dir / "python3").symlink_to(target)
+            python = prune._python_bindings(prefix, str(path_dir))
+            self.assertTrue(python.executables,
+                            "owned PATH interpreter must be recorded")
+            self.assertTrue(python.helpers,
+                            "checkout-oracle helpers must be recorded")
+            logdir = root / "log"
+            logdir.mkdir()
+            work = root / "work"
+            work.mkdir()
+            parent_profile = root / "parent.sb"
+            parent_profile.write_text("(version 1)\n(deny default)\n",
+                                      encoding="utf-8")
+            restricted = root / "no-python-prune.sb"
+            restricted.write_text("(version 1)\n(deny default)\n",
+                                  encoding="utf-8")
+            pro = SimpleNamespace(env={"PATH": str(path_dir)})
+
+            def _fake_run_child(test, logdir_arg, label, argv, cwd,
+                                timeout, env, tee_output=True):
+                joined = " ".join(str(arg) for arg in argv)
+                result = SimpleNamespace(args=list(argv))
+                if str(restricted) in joined:
+                    result.returncode = 1
+                    result.stdout = b""
+                    result.stderr = b"sb: deny\n"
+                elif str(parent_profile) in joined:
+                    result.returncode = 0
+                    result.stdout = prune.PROBE_OUT
+                    result.stderr = b""
+                else:
+                    raise AssertionError(
+                        f"unexpected witness launcher: {argv!r}")
+                return result
+
+            def _fake_run_child_denied_runs(test, logdir_arg, label, argv,
+                                            cwd, timeout, env,
+                                            tee_output=True):
+                result = SimpleNamespace(args=list(argv), returncode=0,
+                                         stdout=prune.PROBE_OUT,
+                                         stderr=b"")
+                return result
+
+            with mock.patch.object(prune.demo, "run_child",
+                                   side_effect=_fake_run_child):
+                prune._deny_witness(self, pro, logdir, work,
+                                    parent_profile, restricted, python)
+            read_rules = [rule for rule in python.deny_rules
+                          if rule.startswith("(deny file-read*")]
+            self.assertTrue(read_rules,
+                            "witness file-read rule selection is empty")
+            for helper in python.helpers:
+                with self.subTest(helper=str(helper)):
+                    self.assertTrue(
+                        any(str(helper) in rule for rule in read_rules),
+                        f"recorded Python helper lacks a file-read deny: "
+                        f"{helper}\nlog: {logdir}")
+            with mock.patch.object(prune.demo, "run_child",
+                                   side_effect=_fake_run_child_denied_runs):
+                with self.assertRaises(AssertionError):
+                    prune._deny_witness(self, pro, logdir, work,
+                                        parent_profile, restricted, python)
 
     def test_prune_evidence_files_frontend_tools_conditional(self) -> None:
         """Evidence dict binds `frontend_tools_path` only when the file exists."""
