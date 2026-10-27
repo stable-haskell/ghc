@@ -35,6 +35,10 @@ module InstalledResources
   , ProjectedPolicy (..), projectedBuildOrder, pinnedGhcPkgOf
   , deriveBuildPlan, applyRewriteRule
   , validateNoUnresolvedAbsolutes, verifyProjectedOutputHashes
+  , ProjectedStageLimits (..), maxProjectedFileBytes, maxProjectedTotalBytes
+  , defaultProjectedStageLimits
+  , ProjectedRecacheRequest (..), ProjectedRecacheReceipt (..), ProjectedRecacheRunner
+  , ProjectedOps (..), ProjectedBuildReceipt (..), executeProjectedBuild
   , discoverInstalledResources
   , discoverInstalledResourcesAt, verifyResourceDigests, refusalExitCode
   , bootValidationObligation, noteBootValidation
@@ -1122,10 +1126,14 @@ resolveProjectedLibdir Nothing = Left (ResourceRefusal MissingResource
 --   @\<oracle\>\/stage2\/store\/host\/aarch64-apple-darwin\/bin\/ghc-pkg@
 --   (see 'pinnedGhcPkgOf').
 --
--- Per-class builder policy encoded below: TEXT rewrites at any length
--- with recache; BINARY-DIAGNOSTIC rewrites only when length-preserving
--- (length-prefixed @.hi@ serialization, fixed NUL-padded object
--- fields); BINARY-LIVE-PATH (@Paths_*@ baked dirs) and anything else
+-- Per-class execution policy encoded below: TEXT rewrites at any length
+-- with recache; BINARY-DIAGNOSTIC is copied VERBATIM, never rewritten
+-- (the @.hi@ internal fingerprints and length-prefixed serialization
+-- make any byte-rewrite semantically unprovable, while a byte-for-byte
+-- copy preserves semantics trivially; stale diagnostic source paths
+-- inside binaries are therefore accepted and documented, and TEXT
+-- references still fail closed through the staged validator);
+-- BINARY-LIVE-PATH (@Paths_*@ baked dirs) and anything else
 -- are EXCLUDED with an explicit refusal. Hashing observations stay
 -- INJECTED as functions, exactly like 'verifyFrontendProjectedSeeds'.
 -- The producer record is never switched by this code: discovery, call
@@ -1197,10 +1205,12 @@ knownProjectedRewriteRule = "prefix-rewrite-v1"
 
 -- | Pure plan derivation from a verified manifest plus policy.
 -- Fail-closed: an unknown rewrite rule, a policy oracle root outside
--- the manifest store roots, a missing or excluded file class, or a
--- length-changing rewrite over binary-diagnostic files refuses with
--- the existing refusal type. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE
--- CLAIMED: the producer record is never switched by this code.
+-- the manifest store roots, or a missing or excluded file class
+-- refuses with the existing refusal type. Binary-diagnostic files need
+-- no length check here: the executor copies that class verbatim, so
+-- prefix lengths are irrelevant at plan time. FUTURE ROUTE, NOT WIRED,
+-- NO EQUIVALENCE CLAIMED: the producer record is never switched by
+-- this code.
 deriveBuildPlan :: FrontendProjectedSeeds -> ProjectedPolicy -> Either ResourceRefusal ProjectedSeedBuild
 deriveBuildPlan seeds policy = do
   let files = projectedFiles seeds
@@ -1222,10 +1232,10 @@ deriveBuildPlan seeds policy = do
   unlessE (dest /= oracle) MalformedResource planRecord
     "projection root coincides with the oracle root; refusing vacuous plan"
   classes <- mapM (classifyFile (policyFileClasses policy)) files
-  let needsFixedWidth = any ((== ProjectedBinaryDiagnostic) . snd) classes
-  unlessE (not needsFixedWidth || length oracle == length dest)
-    IncompatibleResource planRecord
-    "length-changing prefix rewrite is invalid for the binary-diagnostic class; refusing plan"
+  -- Verbatim-copy policy: binary-diagnostic files are staged byte-for-byte
+  -- by 'executeProjectedBuild' (byte-rewriting @.hi@ fingerprints and
+  -- length-prefixed serialization is semantically unprovable), so no
+  -- prefix-length relation is required of the plan here.
   let tool = pinnedGhcPkgOf oracle
   unlessE (length tool <= 512) MalformedResource planRecord
     "derived recache tool path is overlong; refusing plan"
@@ -1259,21 +1269,25 @@ deriveBuildPlan seeds policy = do
 
 -- | Bounded deterministic rewrite: the single known rule replaces every
 -- non-overlapping occurrence of the source prefix with the destination
--- prefix, byte-exact over the observed content. Excluded classes
--- refuse even when called directly; the binary-diagnostic class
--- additionally requires a length-preserving prefix pair so fixed-width
--- fields and length-prefixed serialization stay valid. FUTURE ROUTE,
--- NOT WIRED, NO EQUIVALENCE CLAIMED.
+-- prefix, byte-exact over the observed content. Only the TEXT class is
+-- rewritten: excluded classes refuse even when called directly, and the
+-- binary-diagnostic class refuses too -- @.hi@ internal fingerprints
+-- and length-prefixed serialization make any byte-rewrite semantically
+-- unprovable, so the executor copies that class verbatim instead (stale
+-- diagnostic paths accepted and documented there). FUTURE ROUTE, NOT
+-- WIRED, NO EQUIVALENCE CLAIMED.
 applyRewriteRule :: String -> ProjectedFileClass -> FilePath -> FilePath -> String -> Either ResourceRefusal String
 applyRewriteRule rule cls from to content = do
   unlessE (rule == knownProjectedRewriteRule) IncompatibleResource rewriteRecord
     ("unknown projected rewrite rule '" ++ rule ++ "'; refusing")
   case cls of
+    ProjectedText -> pure ()
+    ProjectedBinaryDiagnostic -> Left (ResourceRefusal IncompatibleResource rewriteRecord
+      "projected rewrite refuses the binary-diagnostic class: byte-rewriting .hi fingerprints/serialization is semantically unprovable; the executor copies this class verbatim; refusing")
     ProjectedBinaryLivePath -> Left (ResourceRefusal IncompatibleResource rewriteRecord
       "projected rewrite excludes the live-path binary class; refusing")
     ProjectedOutOfScope -> Left (ResourceRefusal IncompatibleResource rewriteRecord
       "projected rewrite excludes this out-of-scope file class; refusing")
-    _ -> pure ()
   unlessE (not (null from) && isAbsolute from && normalise from == from)
     MalformedResource rewriteRecord
     "projected rewrite source prefix must be canonical absolute"
@@ -1282,9 +1296,6 @@ applyRewriteRule rule cls from to content = do
     "projected rewrite destination prefix must be canonical absolute"
   unlessE (from /= to) MalformedResource rewriteRecord
     "projected rewrite source and destination coincide; refusing vacuous rewrite"
-  when (cls == ProjectedBinaryDiagnostic && length from /= length to)
-    (Left (ResourceRefusal IncompatibleResource rewriteRecord
-      "length-changing rewrite is invalid for the binary-diagnostic class; refusing"))
   pure (rewriteBytes from to content)
   where
     rewriteRecord = "projected-rewrite"
@@ -1361,3 +1372,365 @@ verifyProjectedOutputHashes wants rehash = do
         "projected output re-hash provider returned malformed SHA-256"
       unlessE (got == want) DigestMismatch path
         "projected output file changed; refusing substitution"
+
+-- | CONTRACT (v1, FUTURE ROUTE, NOT WIRED): bounded staging limits for
+-- the projected-seed executor. NO EQUIVALENCE CLAIMED.
+--
+-- The executor holds staged file contents in memory while rewriting,
+-- so both dimensions are bounded: per-file bytes cap any single read,
+-- and total bytes cap the staging directory. The producer record is
+-- never switched by this code: discovery, call sites, the CLI surface,
+-- and the installer keep using 'FrontendProducerSeeds' untouched.
+data ProjectedStageLimits = ProjectedStageLimits
+  { limitMaxFileBytes :: Int
+  , limitMaxTotalBytes :: Int }
+  deriving (Eq, Show)
+
+-- | Maximum bytes accepted for any single staged file (16 MiB).
+-- Sized from the committed survey in the builder contract above: 54
+-- line-oriented @.conf@ files (bytes each), 2215 @.hi@ files, and 102
+-- @.a@\/@.o@ archives including the two debug RTS archives (the largest
+-- single files, single-digit MiB); no @.so@\/@.dylib@ under the host
+-- lib. 16 MiB clears the largest surveyed archive with headroom while
+-- bounding rewrite memory. A sized bound, not a measured guarantee.
+-- FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
+maxProjectedFileBytes :: Int
+maxProjectedFileBytes = 16777216
+
+-- | Maximum summed bytes accepted for one staged projection (1 GiB).
+-- Sized from the same survey: the full closure (2215 @.hi@ files plus
+-- archives) is low hundreds of MiB, so 1 GiB stages it with headroom
+-- while bounding staging disk. A sized bound, not a measured
+-- guarantee. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
+maxProjectedTotalBytes :: Int
+maxProjectedTotalBytes = 1073741824
+
+-- | Default limits pairing the two justified constants. FUTURE ROUTE,
+-- NOT WIRED, NO EQUIVALENCE CLAIMED.
+defaultProjectedStageLimits :: ProjectedStageLimits
+defaultProjectedStageLimits =
+  ProjectedStageLimits maxProjectedFileBytes maxProjectedTotalBytes
+
+-- | CONTRACT (v1, FUTURE ROUTE, NOT WIRED): pinned-recache invocation
+-- for the staged projection. NO EQUIVALENCE CLAIMED.
+--
+-- The request binds the exact tool ('pinnedGhcPkgOf' of the plan oracle
+-- root, never an ambient @PATH@ lookup), the staging directory to
+-- recache, and the plan rewrite rule. The receipt carries the tool that
+-- actually ran plus its content hash, which the executor compares
+-- against the manifest @projectedRecacheSha256@. The production runner
+-- (a supervised call through the @ProcAdapter@\/@SupervisedCapture@
+-- seam) is integrator\/Root owned and NOT this slice: this module only
+-- injects the runner type, imports no process package, and spawns
+-- nothing. The producer record is never switched by this code.
+data ProjectedRecacheRequest = ProjectedRecacheRequest
+  { recacheTool :: FilePath
+  , recacheStageDir :: FilePath
+  , recacheRule :: String }
+  deriving (Eq, Show)
+
+-- | Recache receipt: the tool that ran plus its content hash. FUTURE
+-- ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
+data ProjectedRecacheReceipt = ProjectedRecacheReceipt
+  { recacheReceiptTool :: FilePath
+  , recacheReceiptHash :: String }
+  deriving (Eq, Show)
+
+-- | Injected recache runner. The production supervisor binding is
+-- integrator\/Root owned, NOT this slice. FUTURE ROUTE, NOT WIRED, NO
+-- EQUIVALENCE CLAIMED.
+type ProjectedRecacheRunner =
+  ProjectedRecacheRequest -> IO (Either ResourceRefusal ProjectedRecacheReceipt)
+
+-- | CONTRACT (v1, FUTURE ROUTE, NOT WIRED): every effect the
+-- projected-seed executor may perform, injected by the caller. NO
+-- EQUIVALENCE CLAIMED.
+--
+-- Production bindings (real filesystem operations plus the supervised
+-- pinned-tool recache) are integrator\/Root owned and NOT this slice;
+-- checks inject hermetic stubs over owned temp dirs. No effect is read
+-- from the ambient environment here: hashing, reads, writes, copies,
+-- sizes, existence, staging, publishing, cleanup, and the recache call
+-- all arrive as fields. The producer record is never switched by this
+-- code.
+data ProjectedOps = ProjectedOps
+  { opsRehash :: FilePath -> IO (Either ResourceRefusal String)
+  , opsReadText :: FilePath -> IO (Either ResourceRefusal String)
+  , opsWriteText :: FilePath -> String -> IO (Either ResourceRefusal ())
+  , opsCopyFile :: FilePath -> FilePath -> IO (Either ResourceRefusal ())
+  , opsFileSize :: FilePath -> IO (Either ResourceRefusal Integer)
+  , opsExists :: FilePath -> IO Bool
+  , opsStage :: IO FilePath
+  , opsPublish :: FilePath -> FilePath -> IO (Either ResourceRefusal ())
+  , opsCleanup :: FilePath -> IO ()
+  , opsRecache :: ProjectedRecacheRunner }
+
+-- | Build receipt: the pinned tool that ran, the manifest-bound recache
+-- hash, the publish destination, and every manifest source path paired
+-- with its published output path. Only 'executeProjectedBuild' builds
+-- this value. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
+data ProjectedBuildReceipt = ProjectedBuildReceipt
+  { buildReceiptTool :: FilePath
+  , buildReceiptHash :: String
+  , buildReceiptDest :: FilePath
+  , buildReceiptFiles :: [(FilePath, String)] }
+  deriving (Eq, Show)
+
+-- | Effectful executor for a derived 'ProjectedSeedBuild', running the
+-- canonical 'projectedBuildOrder' step for step. FUTURE ROUTE, NOT
+-- WIRED, NO EQUIVALENCE CLAIMED: the producer record is never switched
+-- by this code.
+--
+-- * VerifySourceHashes: every manifest binding is re-hashed through
+--   'opsRehash' and compared to its recorded digest (pre-staging, so no
+--   cleanup is owed yet).
+-- * StageCopy: a staging directory is acquired through 'opsStage'; each
+--   bound file is copied there verbatim under a deterministic
+--   @staging-N@ name (no path traversal: the manifest path never
+--   reaches the filesystem). Missing classes, live-path binaries, and
+--   out-of-scope files refuse here.
+-- * ApplyRewrite: staged TEXT files are rewritten in place through the
+--   pure 'applyRewriteRule'; staged binaries are left untouched
+--   (verbatim-copy policy: byte-rewriting @.hi@ fingerprints and
+--   length-prefixed serialization is semantically unprovable, so no
+--   rewrite is attempted and stale diagnostic paths inside binaries are
+--   accepted).
+-- * RecacheViaPinnedTool: the tool must equal 'pinnedGhcPkgOf' of the
+--   plan oracle (an ambient tool refuses); the injected runner is
+--   called, and the receipt tool and hash must equal the pinned tool
+--   and the manifest @projectedRecacheSha256@.
+-- * ValidateNoUnresolvedAbsolutes: run over the staged TEXT outputs
+--   with the manifest store roots as declared prefixes. Binaries are
+--   covered by the verbatim hash-equality argument instead: the copy
+--   plus the output-hash check below prove staged bytes equal verified
+--   source bytes, so no rewrite could have introduced or removed a
+--   reference there; TEXT references still fail closed here.
+-- * VerifyOutputHashes: binary staged files re-hash through 'opsRehash'
+--   to the manifest source digest; TEXT staged bytes must equal the
+--   pure rewrite of the re-read verified source.
+-- * AtomicPublish: the destination must not pre-exist (refusing
+--   overwrite); the staging directory is renamed through 'opsPublish'.
+--
+-- Size gates ('ProjectedStageLimits' per-file and total bounds) run
+-- after staging is acquired. Best-effort 'opsCleanup' runs on EVERY
+-- post-staging failure without masking the original refusal (a cleanup
+-- exception is swallowed and the refusal is preserved); success
+-- performs no cleanup.
+executeProjectedBuild :: ProjectedSeedBuild -> ProjectedStageLimits -> ProjectedOps
+  -> IO (Either ResourceRefusal ProjectedBuildReceipt)
+executeProjectedBuild plan limits ops = do
+  let seeds = projectedPlanManifest plan
+      files = projectedFiles seeds
+      rule = projectedPlanRule plan
+      oracle = projectedPlanSourceRoot plan
+      dest = projectedPlanDestRoot plan
+      tool = projectedPlanRecacheTool plan
+      classes = projectedPlanClasses plan
+      wantRecache = projectedRecacheSha256 seeds
+      prefixes = projectedStoreRoots seeds
+  if null files
+    then pure (Left (ResourceRefusal MalformedResource "projected-execution"
+      "no manifest file bindings; refusing vacuous execution"))
+    else if projectedPlanSteps plan /= projectedBuildOrder
+    then pure (Left (ResourceRefusal IncompatibleResource "projected-execution"
+      "plan steps differ from the canonical projected build order; refusing out-of-order execution"))
+    else if tool /= pinnedGhcPkgOf oracle
+    then pure (Left (ResourceRefusal IncompatibleResource tool
+      "recache tool is not the pinned oracle ghc-pkg; refusing ambient tool"))
+    else if dest == oracle
+    then pure (Left (ResourceRefusal MalformedResource "projected-execution"
+      "projection root coincides with the oracle root; refusing vacuous execution"))
+    else do
+      verified <- verifySources
+      case verified of
+        Left refusal -> pure (Left refusal)
+        Right () -> do
+          staging <- opsStage ops
+          outcome <- runStaged staging
+          case outcome of
+            Left refusal -> do
+              swallowProjectedCleanup ops staging
+              pure (Left refusal)
+            Right receipt -> pure (Right receipt)
+  where
+    verifySources = go files
+      where
+        go [] = pure (Right ())
+        go ((source, want) : rest) = do
+          outcome <- opsRehash ops source
+          case outcome of
+            Left refusal -> pure (Left refusal)
+            Right got
+              | not (isSha got) -> pure (Left (ResourceRefusal MalformedResource source
+                  "projected source re-hash provider returned malformed SHA-256"))
+              | got /= want -> pure (Left (ResourceRefusal DigestMismatch source
+                  "projected source file changed; refusing substitution"))
+              | otherwise -> go rest
+    runStaged staging =
+      checkSizes staging `andThen` \() ->
+      stageFiles staging `andThen` \outputs ->
+      applyStagedRewrite outputs `andThen` \() ->
+      runRecache staging `andThen` \receipt ->
+      runValidate outputs `andThen` \() ->
+      runVerifyHashes outputs `andThen` \() ->
+      runPublish staging receipt outputs
+    andThen action next = do
+      outcome <- action
+      case outcome of
+        Left refusal -> pure (Left refusal)
+        Right value -> next value
+    checkSizes staging = go 0 files
+      where
+        go _ [] = pure (Right ())
+        go total ((source, _) : rest) = do
+          outcome <- opsFileSize ops source
+          case outcome of
+            Left refusal -> pure (Left refusal)
+            Right size
+              | size > fromIntegral (limitMaxFileBytes limits) ->
+                  pure (Left (ResourceRefusal MalformedResource source
+                    "projected staged file exceeds the per-file byte bound; refusing oversized input"))
+              | total + size > fromIntegral (limitMaxTotalBytes limits) ->
+                  pure (Left (ResourceRefusal MalformedResource staging
+                    "projected staging exceeds the total byte bound; refusing oversized input"))
+              | otherwise -> go (total + size) rest
+    stageFiles staging = go ([0..] :: [Int]) files
+      where
+        go _ [] = pure (Right [])
+        go [] _ = pure (Left (ResourceRefusal MalformedResource staging
+          "projected staging ran out of output names; refusing"))
+        go (i : is) ((source, _) : rest) = do
+          let staged = staging </> ("staged-" ++ show i)
+          outcome <- stageOne source staged
+          case outcome of
+            Left refusal -> pure (Left refusal)
+            Right entry -> do
+              later <- go is rest
+              case later of
+                Left refusal -> pure (Left refusal)
+                Right entries -> pure (Right (entry : entries))
+        stageOne source staged = case lookup source classes of
+          Nothing -> pure (Left (ResourceRefusal IncompatibleResource source
+            "projected execution has no policy file class for this bound file; refusing out-of-scope input"))
+          Just ProjectedBinaryLivePath -> pure (Left (ResourceRefusal IncompatibleResource source
+            "projected execution excludes the live-path binary class (Paths-style baked dirs are read as paths at runtime); refusing"))
+          Just ProjectedOutOfScope -> pure (Left (ResourceRefusal IncompatibleResource source
+            "projected execution excludes this out-of-scope file class; refusing"))
+          Just cls -> do
+            outcome <- opsCopyFile ops source staged
+            case outcome of
+              Left refusal -> pure (Left refusal)
+              Right () -> pure (Right (source, staged, cls))
+    applyStagedRewrite outputs = go outputs
+      where
+        go [] = pure (Right ())
+        go ((_, staged, cls) : rest) = do
+          outcome <- rewriteOne staged cls
+          case outcome of
+            Left refusal -> pure (Left refusal)
+            Right () -> go rest
+        rewriteOne staged ProjectedText = do
+          readOutcome <- opsReadText ops staged
+          case readOutcome of
+            Left refusal -> pure (Left refusal)
+            Right content -> case applyRewriteRule rule ProjectedText oracle dest content of
+              Left refusal -> pure (Left refusal)
+              Right rewritten -> opsWriteText ops staged rewritten
+        rewriteOne _ ProjectedBinaryDiagnostic = pure (Right ())
+        rewriteOne _ ProjectedBinaryLivePath = pure (Left (ResourceRefusal IncompatibleResource
+          "projected-execution"
+          "projected execution excludes the live-path binary class; refusing"))
+        rewriteOne _ ProjectedOutOfScope = pure (Left (ResourceRefusal IncompatibleResource
+          "projected-execution"
+          "projected execution excludes this out-of-scope file class; refusing"))
+    runRecache staging = do
+      let request = ProjectedRecacheRequest tool staging rule
+      outcome <- opsRecache ops request
+      case outcome of
+        Left refusal -> pure (Left refusal)
+        Right receipt
+          | recacheReceiptTool receipt /= tool -> pure (Left (ResourceRefusal IncompatibleResource
+              (recacheReceiptTool receipt)
+              "projected recache receipt names a different tool than the pinned oracle ghc-pkg; refusing"))
+          | recacheReceiptHash receipt /= wantRecache -> pure (Left (ResourceRefusal DigestMismatch tool
+              "projected recache receipt hash does not match the manifest recache digest; refusing"))
+          | otherwise -> pure (Right receipt)
+    runValidate outputs = do
+      readOutcome <- readStagedText outputs
+      case readOutcome of
+        Left refusal -> pure (Left refusal)
+        Right stagedTexts -> pure (validateNoUnresolvedAbsolutes prefixes stagedTexts)
+      where
+        readStagedText [] = pure (Right [])
+        readStagedText ((_, staged, cls) : rest) = case cls of
+          ProjectedText -> do
+            outcome <- opsReadText ops staged
+            case outcome of
+              Left refusal -> pure (Left refusal)
+              Right content -> do
+                later <- readStagedText rest
+                case later of
+                  Left refusal -> pure (Left refusal)
+                  Right pairs -> pure (Right ((staged, content) : pairs))
+          _ -> readStagedText rest
+    runVerifyHashes outputs = go outputs
+      where
+        go [] = pure (Right ())
+        go ((source, staged, cls) : rest) = do
+          outcome <- checkOne source staged cls
+          case outcome of
+            Left refusal -> pure (Left refusal)
+            Right () -> go rest
+        checkOne source staged cls = case cls of
+          ProjectedBinaryDiagnostic -> do
+            outcome <- opsRehash ops staged
+            case outcome of
+              Left refusal -> pure (Left refusal)
+              Right got
+                | not (isSha got) -> pure (Left (ResourceRefusal MalformedResource staged
+                    "projected staged re-hash provider returned malformed SHA-256"))
+                | otherwise -> case lookup source files of
+                    Nothing -> pure (Left (ResourceRefusal MalformedResource source
+                      "projected execution lost the manifest binding for a staged binary; refusing"))
+                    Just want
+                      | got == want -> pure (Right ())
+                      | otherwise -> pure (Left (ResourceRefusal DigestMismatch staged
+                          "projected staged binary differs from the verified source bytes; refusing substitution"))
+          ProjectedText -> do
+            sourceOutcome <- opsReadText ops source
+            case sourceOutcome of
+              Left refusal -> pure (Left refusal)
+              Right sourceContent -> case applyRewriteRule rule ProjectedText oracle dest sourceContent of
+                Left refusal -> pure (Left refusal)
+                Right expected -> do
+                  stagedOutcome <- opsReadText ops staged
+                  case stagedOutcome of
+                    Left refusal -> pure (Left refusal)
+                    Right stagedContent
+                      | stagedContent == expected -> pure (Right ())
+                      | otherwise -> pure (Left (ResourceRefusal DigestMismatch staged
+                          "projected staged text does not equal the rewrite of the verified source; refusing substitution"))
+          ProjectedBinaryLivePath -> pure (Left (ResourceRefusal IncompatibleResource source
+            "projected execution excludes the live-path binary class; refusing"))
+          ProjectedOutOfScope -> pure (Left (ResourceRefusal IncompatibleResource source
+            "projected execution excludes this out-of-scope file class; refusing"))
+    runPublish staging receipt outputs = do
+      exists <- opsExists ops dest
+      if exists
+        then pure (Left (ResourceRefusal InvalidResourcePath dest
+          "projected publish destination already exists; refusing overwrite"))
+        else do
+          outcome <- opsPublish ops staging dest
+          case outcome of
+            Left refusal -> pure (Left refusal)
+            Right () -> pure (Right (ProjectedBuildReceipt tool (recacheReceiptHash receipt) dest
+              [(source, dest </> takeFileName staged) | (source, staged, _) <- outputs]))
+
+-- | Best-effort staging cleanup that never masks the refusal it
+-- accompanies: a cleanup exception is swallowed and the original
+-- refusal is preserved. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE
+-- CLAIMED.
+swallowProjectedCleanup :: ProjectedOps -> FilePath -> IO ()
+swallowProjectedCleanup ops path = do
+  _discarded <- (try (opsCleanup ops path) :: IO (Either IOException ()))
+  pure ()

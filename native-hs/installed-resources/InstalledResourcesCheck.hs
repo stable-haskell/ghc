@@ -9,17 +9,18 @@
 -- owned and removed with bracket even on check failure. No subprocesses.
 module Main (main) where
 
-import Control.Exception (bracket, finally, throwIO)
+import Control.Exception (IOException, bracket, evaluate, finally, throwIO, try)
 import Control.Monad (forM_, unless)
+import Data.IORef (modifyIORef, newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, isSuffixOf, nub, sort)
 import InstalledResources
 import System.Directory
-  ( canonicalizePath, createDirectory, createDirectoryIfMissing, createDirectoryLink, createFileLink
-  , findExecutable, getCurrentDirectory, getPermissions, getTemporaryDirectory
-  , executable, removeDirectory, removeDirectoryRecursive, removeFile, setPermissions, withCurrentDirectory )
+  ( canonicalizePath, copyFile, createDirectory, createDirectoryIfMissing, createDirectoryLink, createFileLink
+  , doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getFileSize, getPermissions, getTemporaryDirectory
+  , executable, removeDirectory, removeDirectoryRecursive, removeFile, renameDirectory, setPermissions, withCurrentDirectory )
 import System.Environment (getArgs)
 import System.FilePath ((</>), isAbsolute, makeRelative, takeDirectory)
-import System.IO (hClose, openTempFile)
+import System.IO (IOMode (ReadMode), hClose, hGetContents, hSetEncoding, openTempFile, utf8, withFile)
 import System.Posix.Files (setFileMode)
 import System.Posix.User (getEffectiveUserID)
 
@@ -305,6 +306,7 @@ main = do
     _ -> throwIO (userError "usage: check [READ_ONLY_INSTALL_PREFIX]")
   checkFrontendProjectedSeeds
   checkProjectedSeedBuild
+  checkProjectedExecution
   putStrLn "PASS installed-resource checks; owned fixtures removed"
 
 -- | Future-route projected-seed vectors (additive; no existing vector
@@ -347,11 +349,13 @@ checkFrontendProjectedSeeds = do
   expectCode "projected absent record means unavailable" MissingResource (resolveProjectedLibdir Nothing)
 
 -- | Future-route projected-seed builder core vectors (additive; no
--- existing vector edited). Covers: a valid plan derives with the
+-- existing vector edited except the binary legs corrected to the
+-- verbatim-copy policy). Covers: a valid plan derives with the
 -- canonical step order and the derived pinned recache tool; an unknown
 -- rewrite rule refuses; a live-path binary file is excluded; a file
--- without a policy class refuses; a length-changing binary plan and a
--- length-changing binary rewrite refuse; text rewrite is byte-exact; an
+-- without a policy class refuses; binary-diagnostic plans derive at any
+-- prefix length (verbatim copy needs no length relation) while binary
+-- rewrites refuse; text rewrite is byte-exact; an
 -- unresolved absolute (declared or foreign) fails closed listing the
 -- offending staged file; clean staged content validates; malformed
 -- validator inputs refuse; output digest mismatch refuses; oversized,
@@ -384,8 +388,12 @@ checkProjectedSeedBuild = do
   expectCode "projected class-less file refused" IncompatibleResource
     (deriveBuildPlan good policy { policyFileClasses = [] })
   let binaryPolicy = policy { policyFileClasses = [(bound, ProjectedBinaryDiagnostic)] }
-  expectCode "projected length-changing binary plan refuses" IncompatibleResource
-    (deriveBuildPlan good binaryPolicy)
+  -- Verbatim-copy policy: binary-diagnostic files stage byte-for-byte
+  -- (byte-rewriting .hi fingerprints/serialization is semantically
+  -- unprovable), so prefix lengths are irrelevant and every binary plan
+  -- derives; only the rewrite entry point refuses the class.
+  binaryPlan <- need "projected verbatim binary plan derives" (deriveBuildPlan good binaryPolicy)
+  check "projected verbatim plan binds dest" (projectedPlanDestRoot binaryPlan == root)
   let evenDest = "/tmp/" ++ replicate (length store - length "/tmp/") 'p'
       evenGood = good { projectedRoot = evenDest }
   evenPlan <- need "projected length-preserving binary plan derives" (deriveBuildPlan evenGood binaryPolicy)
@@ -400,11 +408,10 @@ checkProjectedSeedBuild = do
     (applyRewriteRule "prefix-rewrite-v1" ProjectedText "a" "/bb" "x")
   expectCode "projected rewrite excluded class refuses" IncompatibleResource
     (applyRewriteRule "prefix-rewrite-v1" ProjectedBinaryLivePath "/a" "/bb" "x")
-  expectCode "projected binary length-changing rewrite refuses" IncompatibleResource
+  expectCode "projected binary rewrite refuses (verbatim-copy policy)" IncompatibleResource
     (applyRewriteRule "prefix-rewrite-v1" ProjectedBinaryDiagnostic store root "x")
-  check "projected binary length-preserving rewrite applies" (applyRewriteRule "prefix-rewrite-v1"
-    ProjectedBinaryDiagnostic store evenDest ("see " ++ store ++ "/lib")
-    == Right ("see " ++ evenDest ++ "/lib"))
+  expectCode "projected binary length-preserving rewrite refuses (verbatim-copy policy)" IncompatibleResource
+    (applyRewriteRule "prefix-rewrite-v1" ProjectedBinaryDiagnostic store evenDest ("see " ++ store ++ "/lib"))
   check "projected clean staged content validates"
     (validateNoUnresolvedAbsolutes [store] [(bound, "import-dir: " ++ root ++ "/lib")] == Right ())
   let unresolved = validateNoUnresolvedAbsolutes [store] [(bound, "import-dir: " ++ store ++ "/lib")]
@@ -452,3 +459,186 @@ checkProjectedSeedBuild = do
       policy { policyOracleRoot = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-name" })
   expectCode "projected coincident roots refuse" MalformedResource
     (deriveBuildPlan (good { projectedRoot = store }) policy)
+
+-- | Future-route projected-seed execution vectors (additive; no existing
+-- vector edited). Hermetic stub ops over owned temp dirs (existing mint
+-- pattern): the rehash and recache observations are canned stubs while
+-- reads, writes, copies, sizes, existence, staging, publishing, and
+-- cleanup run against real owned temp dirs, so rename/exists/cleanup
+-- semantics are exercised without touching the oracle. Covers: an
+-- end-to-end receipt with a pinned-tool assertion; a source-hash
+-- mismatch; byte-exact staged text; verbatim staged binaries; a
+-- live-path refusal with cleanup; a recache mismatch with cleanup; an
+-- unresolved staged text with cleanup; a pre-existing destination with
+-- cleanup; oversize file and total bounds; and the justified limit
+-- constants. The G2 builder legs above are retained untouched apart
+-- from the verbatim-copy correction. FUTURE ROUTE, NOT WIRED, NO
+-- EQUIVALENCE CLAIMED.
+checkProjectedExecution :: IO ()
+checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
+  let oracle = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oracle"
+      foreignRoot = "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source"
+      srcDir = root </> "sources"
+      workDir = root </> "work"
+  createDirectory srcDir
+  createDirectory workDir
+  stageCounter <- newIORef (0 :: Int)
+  cleanupLog <- newIORef ([] :: [FilePath])
+  stagedLog <- newIORef ([] :: [FilePath])
+  toolLog <- newIORef (Nothing :: Maybe FilePath)
+  let strictRead path = withFile path ReadMode $ \h -> do
+        hSetEncoding h utf8
+        text <- hGetContents h
+        _ <- evaluate (length text)
+        pure text
+      failOp :: String -> FilePath -> IO (Either ResourceRefusal a)
+      failOp label path = pure (Left (ResourceRefusal UnreadableResource path
+        ("projected check stub cannot " ++ label ++ "; refusing")))
+      realOps rehash recache = ProjectedOps
+        { opsRehash = rehash
+        , opsReadText = \path -> do
+            outcome <- (try (strictRead path) :: IO (Either IOException String))
+            case outcome of
+              Left _ -> failOp "read" path
+              Right text -> pure (Right text)
+        , opsWriteText = \path content -> do
+            outcome <- (try (writeFile path content) :: IO (Either IOException ()))
+            case outcome of
+              Left _ -> failOp "write" path
+              Right () -> pure (Right ())
+        , opsCopyFile = \src dst -> do
+            outcome <- (try (copyFile src dst) :: IO (Either IOException ()))
+            case outcome of
+              Left _ -> failOp "copy" src
+              Right () -> pure (Right ())
+        , opsFileSize = \path -> do
+            outcome <- (try (getFileSize path) :: IO (Either IOException Integer))
+            case outcome of
+              Left _ -> failOp "size" path
+              Right size -> pure (Right size)
+        , opsExists = \path -> do
+            file <- doesFileExist path
+            dir <- doesDirectoryExist path
+            pure (file || dir)
+        , opsStage = do
+            n <- readIORef stageCounter
+            writeIORef stageCounter (n + 1)
+            let staging = workDir </> ("staging-" ++ show n)
+            createDirectory staging
+            modifyIORef stagedLog (staging :)
+            pure staging
+        , opsPublish = \src dst -> do
+            outcome <- (try (renameDirectory src dst) :: IO (Either IOException ()))
+            case outcome of
+              Left _ -> failOp "publish" src
+              Right () -> pure (Right ())
+        , opsCleanup = \path -> do
+            modifyIORef cleanupLog (path :)
+            _discarded <- (try (removeDirectoryRecursive path) :: IO (Either IOException ()))
+            pure ()
+        , opsRecache = recache
+        }
+      mkSeeds dest files rule receipt =
+        FrontendProjectedSeeds "1" dest (dest </> "lib") files [oracle] rule receipt
+      mkPolicy classes = ProjectedPolicy oracle ["prefix-rewrite-v1"] classes
+      assertCleaned label = do
+        staged <- readIORef stagedLog
+        cleaned <- readIORef cleanupLog
+        case staged of
+          [] -> throwIO (userError (label ++ ": no staging was acquired"))
+          (latest : _) -> do
+            gone <- doesDirectoryExist latest
+            check label (latest `elem` cleaned && not gone)
+      goodRehash _ = pure (Right hashA)
+      goodRecache req
+        | recacheTool req /= pinnedGhcPkgOf oracle = pure (Left (ResourceRefusal IncompatibleResource
+            (recacheTool req) "projected check stub refuses a non-pinned recache tool"))
+        | otherwise = do
+            writeIORef toolLog (Just (recacheTool req))
+            pure (Right (ProjectedRecacheReceipt (recacheTool req) hashB))
+  let destE2E = root </> "dest-e2e"
+      confSrc = srcDir </> "pkg.conf"
+      diagSrc = srcDir </> "Mod.hi"
+      confContent = "import-dirs: " ++ oracle ++ "/lib\nlibrary-dirs: " ++ oracle ++ "/lib\n"
+      diagContent = "HI-DIAG " ++ oracle ++ "/stage2/src/Mod.hi fingerprint=deadbeef\n"
+  writeFile confSrc confContent
+  writeFile diagSrc diagContent
+  let filesE2E = [(confSrc, hashA), (diagSrc, hashA)]
+      seedsE2E = mkSeeds destE2E filesE2E "prefix-rewrite-v1" hashB
+      policyE2E = mkPolicy [(confSrc, ProjectedText), (diagSrc, ProjectedBinaryDiagnostic)]
+  planE2E <- need "projected exec plan derives" (deriveBuildPlan seedsE2E policyE2E)
+  receiptE2E <- executeProjectedBuild planE2E defaultProjectedStageLimits
+    (realOps goodRehash goodRecache) >>= need "projected exec end-to-end"
+  check "projected exec receipt binds pinned tool, manifest hash, dest, and staged pairs"
+    (buildReceiptTool receiptE2E == pinnedGhcPkgOf oracle
+      && buildReceiptHash receiptE2E == hashB
+      && buildReceiptDest receiptE2E == destE2E
+      && buildReceiptFiles receiptE2E == [(confSrc, destE2E </> "staged-0"), (diagSrc, destE2E </> "staged-1")])
+  observedTool <- readIORef toolLog
+  check "projected exec recache used the pinned oracle tool" (observedTool == Just (pinnedGhcPkgOf oracle))
+  expectedConf <- need "projected exec expected rewrite"
+    (applyRewriteRule "prefix-rewrite-v1" ProjectedText oracle destE2E confContent)
+  stagedConf <- strictRead (destE2E </> "staged-0")
+  check "projected exec staged text is byte-exact" (stagedConf == expectedConf)
+  stagedDiag <- strictRead (destE2E </> "staged-1")
+  check "projected exec binary is verbatim" (stagedDiag == diagContent)
+  cleanedE2E <- readIORef cleanupLog
+  check "projected exec success performs no cleanup" (null cleanedE2E)
+  let badRehash path
+        | path == confSrc = pure (Right hashB)
+        | otherwise = pure (Right hashA)
+  expectCode "projected exec source-hash mismatch refuses" DigestMismatch
+    =<< executeProjectedBuild planE2E defaultProjectedStageLimits (realOps badRehash goodRecache)
+  let liveSrc = srcDir </> "live.conf"
+      destLive = root </> "dest-live"
+  writeFile liveSrc confContent
+  let liveSeeds = mkSeeds destLive [(liveSrc, hashA)] "prefix-rewrite-v1" hashB
+      livePlan = ProjectedSeedBuild liveSeeds projectedBuildOrder "prefix-rewrite-v1"
+        oracle destLive (pinnedGhcPkgOf oracle) [(liveSrc, ProjectedBinaryLivePath)]
+  expectCode "projected exec live-path refuses" IncompatibleResource
+    =<< executeProjectedBuild livePlan defaultProjectedStageLimits (realOps goodRehash goodRecache)
+  assertCleaned "projected exec live-path cleans staging"
+  let destRecache = root </> "dest-recache"
+  planRecache <- need "projected exec recache plan derives"
+    (deriveBuildPlan (mkSeeds destRecache filesE2E "prefix-rewrite-v1" hashB) policyE2E)
+  let badRecache req = pure (Right (ProjectedRecacheReceipt (recacheTool req) hashA))
+  expectCode "projected exec recache mismatch refuses" DigestMismatch
+    =<< executeProjectedBuild planRecache defaultProjectedStageLimits (realOps goodRehash badRecache)
+  assertCleaned "projected exec recache mismatch cleans staging"
+  let foreignSrc = srcDir </> "foreign.conf"
+      foreignContent = "import-dirs: " ++ oracle ++ "/lib\nsrc: " ++ foreignRoot ++ "/x.hs\n"
+      destForeign = root </> "dest-foreign"
+  writeFile foreignSrc foreignContent
+  planForeign <- need "projected exec foreign plan derives"
+    (deriveBuildPlan (mkSeeds destForeign [(foreignSrc, hashA)] "prefix-rewrite-v1" hashB)
+      (mkPolicy [(foreignSrc, ProjectedText)]))
+  expectCode "projected exec unresolved staged text refuses" InvalidResourcePath
+    =<< executeProjectedBuild planForeign defaultProjectedStageLimits (realOps goodRehash goodRecache)
+  assertCleaned "projected exec unresolved staged text cleans staging"
+  let destClash = root </> "dest-clash"
+  createDirectory destClash
+  planClash <- need "projected exec clash plan derives"
+    (deriveBuildPlan (mkSeeds destClash filesE2E "prefix-rewrite-v1" hashB) policyE2E)
+  clashOutcome <- executeProjectedBuild planClash defaultProjectedStageLimits
+    (realOps goodRehash goodRecache)
+  expectCode "projected exec pre-existing dest refuses" InvalidResourcePath clashOutcome
+  assertCleaned "projected exec pre-existing dest cleans staging"
+  clashSurvives <- doesDirectoryExist destClash
+  check "projected exec pre-existing dest is preserved" clashSurvives
+  let tinyFile = ProjectedStageLimits 4 maxProjectedTotalBytes
+      destTiny = root </> "dest-tiny"
+  planTiny <- need "projected exec tiny plan derives"
+    (deriveBuildPlan (mkSeeds destTiny filesE2E "prefix-rewrite-v1" hashB) policyE2E)
+  expectCode "projected exec oversize file refuses" MalformedResource
+    =<< executeProjectedBuild planTiny tinyFile (realOps goodRehash goodRecache)
+  assertCleaned "projected exec oversize file cleans staging"
+  let tinyTotal = ProjectedStageLimits maxProjectedFileBytes 10
+      destTotal = root </> "dest-total"
+  planTotal <- need "projected exec total plan derives"
+    (deriveBuildPlan (mkSeeds destTotal filesE2E "prefix-rewrite-v1" hashB) policyE2E)
+  expectCode "projected exec oversize total refuses" MalformedResource
+    =<< executeProjectedBuild planTotal tinyTotal (realOps goodRehash goodRecache)
+  assertCleaned "projected exec oversize total cleans staging"
+  check "projected stage limits are justified and ordered"
+    (maxProjectedFileBytes == 16777216 && maxProjectedTotalBytes == 1073741824
+      && defaultProjectedStageLimits == ProjectedStageLimits maxProjectedFileBytes maxProjectedTotalBytes)
