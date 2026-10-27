@@ -32,7 +32,7 @@ module InstalledResources
   , VerifiedFrontendProjectedSeeds (..), verifyFrontendProjectedSeeds
   , resolveProjectedLibdir
   , ProjectedFileClass (..), ProjectedBuildStep (..), ProjectedSeedBuild (..)
-  , ProjectedPolicy (..), projectedBuildOrder, pinnedGhcPkgOf
+  , ProjectedPolicy (..), projectedBuildOrder, pinnedGhcPkgOf, projectedTreeRelpath
   , deriveBuildPlan, applyRewriteRule
   , validateNoUnresolvedAbsolutes, verifyProjectedOutputHashes
   , ProjectedStageLimits (..), maxProjectedFileBytes, maxProjectedTotalBytes
@@ -55,7 +55,8 @@ import System.Directory
   , makeAbsolute, readable )
 import System.Environment (getExecutablePath, lookupEnv)
 import System.FilePath
-  ( (</>), isAbsolute, normalise, searchPathSeparator, takeDirectory, takeFileName )
+  ( (</>), isAbsolute, makeRelative, normalise, searchPathSeparator, splitDirectories
+  , takeDirectory, takeFileName )
 import System.IO
   ( IOMode (ReadMode), hFileSize, hGetContents, hSetEncoding, utf8, withFile )
 import System.IO.Error (isDoesNotExistError)
@@ -1442,6 +1443,30 @@ data ProjectedRecacheReceipt = ProjectedRecacheReceipt
 type ProjectedRecacheRunner =
   ProjectedRecacheRequest -> IO (Either ResourceRefusal ProjectedRecacheReceipt)
 
+-- | Pure libdir-relative placement for tree-structured staging.
+-- Both inputs must be canonical absolute; the result is the source
+-- path relative to the libdir, refused fail-closed when the source
+-- is not strictly under the libdir (uncontained), when the derived
+-- placement is absolute, or when any segment climbs out ('..').
+-- FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
+projectedTreeRelpath :: FilePath -> FilePath -> Either ResourceRefusal FilePath
+projectedTreeRelpath libdir source = do
+  validPath libdir libdir
+  unlessE (isAbsolute libdir && normalise libdir == libdir) MalformedResource libdir
+    "projected tree placement libdir must be canonical absolute; refusing"
+  validPath source source
+  unlessE (isAbsolute source && normalise source == source) MalformedResource source
+    "projected tree placement source must be canonical absolute; refusing"
+  let rel = makeRelative libdir source
+  unlessE (not (isAbsolute rel)) MalformedResource source
+    "projected tree placement escaped the libdir (absolute); refusing"
+  unlessE (rel /= "." && rel /= "" && all (/= "..") (splitDirectories rel))
+    InvalidResourcePath source
+    "projected tree placement escapes the libdir; refusing uncontained source"
+  unlessE (length rel <= 512) MalformedResource source
+    "projected tree placement is overlong; refusing"
+  pure rel
+
 -- | CONTRACT (v1, FUTURE ROUTE, NOT WIRED): every effect the
 -- projected-seed executor may perform, injected by the caller. NO
 -- EQUIVALENCE CLAIMED.
@@ -1485,10 +1510,12 @@ data ProjectedBuildReceipt = ProjectedBuildReceipt
 --   'opsRehash' and compared to its recorded digest (pre-staging, so no
 --   cleanup is owed yet).
 -- * StageCopy: a staging directory is acquired through 'opsStage'; each
---   bound file is copied there verbatim under a deterministic
---   @staging-N@ name (no path traversal: the manifest path never
---   reaches the filesystem). Missing classes, live-path binaries, and
---   out-of-scope files refuse here.
+--   bound file is copied there verbatim under its libdir-relative
+--   tree path (@staging/<relpath>@ via 'projectedTreeRelpath' against
+--   the conventional oracle libdir, replacing the flat @staging-N@
+--   names; no path traversal: the manifest path reaches the
+--   filesystem only through the refused-escape gate). Missing
+--   classes, live-path binaries, and out-of-scope files refuse here.
 -- * ApplyRewrite: staged TEXT files are rewritten in place through the
 --   pure 'applyRewriteRule'; staged binaries are left untouched
 --   (verbatim-copy policy: byte-rewriting @.hi@ fingerprints and
@@ -1594,18 +1621,25 @@ executeProjectedBuild plan limits ops = do
                   pure (Left (ResourceRefusal MalformedResource staging
                     "projected staging exceeds the total byte bound; refusing oversized input"))
               | otherwise -> go (total + size) rest
-    stageFiles staging = go ([0..] :: [Int]) files
+    stageFiles staging = go files
       where
-        go _ [] = pure (Right [])
-        go [] _ = pure (Left (ResourceRefusal MalformedResource staging
-          "projected staging ran out of output names; refusing"))
-        go (i : is) ((source, _) : rest) = do
-          let staged = staging </> ("staged-" ++ show i)
-          outcome <- stageOne source staged
-          case outcome of
+        -- Conventional oracle libdir layout per the builder-contract
+        -- survey above (settings, package.conf.d, archives all under
+        -- <oracle>/lib): staged files mirror the libdir subtree at
+        -- staging/<relpath>. Sources outside the oracle libdir refuse
+        -- fail-closed through 'projectedTreeRelpath'.
+        libdir = oracle </> "lib"
+        go [] = pure (Right [])
+        go ((source, _) : rest) = do
+          case projectedTreeRelpath libdir source of
             Left refusal -> pure (Left refusal)
-            Right entry -> do
-              later <- go is rest
+            Right rel -> do
+              let staged = staging </> rel
+              outcome <- stageOne source staged
+              case outcome of
+                Left refusal -> pure (Left refusal)
+                Right entry -> do
+                  later <- go rest
               case later of
                 Left refusal -> pure (Left refusal)
                 Right entries -> pure (Right (entry : entries))
@@ -1724,7 +1758,7 @@ executeProjectedBuild plan limits ops = do
           case outcome of
             Left refusal -> pure (Left refusal)
             Right () -> pure (Right (ProjectedBuildReceipt tool (recacheReceiptHash receipt) dest
-              [(source, dest </> takeFileName staged) | (source, staged, _) <- outputs]))
+              [(source, dest </> makeRelative staging staged) | (source, staged, _) <- outputs]))
 
 -- | Best-effort staging cleanup that never masks the refusal it
 -- accompanies: a cleanup exception is swallowed and the original

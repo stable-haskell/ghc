@@ -11,9 +11,12 @@ module Main (main) where
 
 import Control.Exception (IOException, bracket, evaluate, finally, throwIO, try)
 import Control.Monad (forM_, unless)
+import Data.Bits ((.&.))
 import Data.IORef (modifyIORef, newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, isSuffixOf, nub, sort)
 import InstalledResources
+import ProjectedProductionOps
+  ( ProductionProjectedConfig (..), mkProductionProjectedConfig, productionProjectedOps )
 import System.Directory
   ( canonicalizePath, copyFile, createDirectory, createDirectoryIfMissing, createDirectoryLink, createFileLink
   , doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getFileSize, getPermissions, getTemporaryDirectory
@@ -21,7 +24,7 @@ import System.Directory
 import System.Environment (getArgs)
 import System.FilePath ((</>), isAbsolute, makeRelative, takeDirectory)
 import System.IO (IOMode (ReadMode), hClose, hGetContents, hSetEncoding, openTempFile, utf8, withFile)
-import System.Posix.Files (setFileMode)
+import System.Posix.Files (fileMode, getFileStatus, setFileMode)
 import System.Posix.User (getEffectiveUserID)
 
 check :: String -> Bool -> IO ()
@@ -307,6 +310,8 @@ main = do
   checkFrontendProjectedSeeds
   checkProjectedSeedBuild
   checkProjectedExecution
+  checkProjectedTreeRelpath
+  checkProjectedProductionOps
   putStrLn "PASS installed-resource checks; owned fixtures removed"
 
 -- | Future-route projected-seed vectors (additive; no existing vector
@@ -460,27 +465,34 @@ checkProjectedSeedBuild = do
   expectCode "projected coincident roots refuse" MalformedResource
     (deriveBuildPlan (good { projectedRoot = store }) policy)
 
--- | Future-route projected-seed execution vectors (additive; no existing
--- vector edited). Hermetic stub ops over owned temp dirs (existing mint
--- pattern): the rehash and recache observations are canned stubs while
--- reads, writes, copies, sizes, existence, staging, publishing, and
--- cleanup run against real owned temp dirs, so rename/exists/cleanup
--- semantics are exercised without touching the oracle. Covers: an
--- end-to-end receipt with a pinned-tool assertion; a source-hash
--- mismatch; byte-exact staged text; verbatim staged binaries; a
--- live-path refusal with cleanup; a recache mismatch with cleanup; an
--- unresolved staged text with cleanup; a pre-existing destination with
--- cleanup; oversize file and total bounds; and the justified limit
--- constants. The G2 builder legs above are retained untouched apart
--- from the verbatim-copy correction. FUTURE ROUTE, NOT WIRED, NO
--- EQUIVALENCE CLAIMED.
+-- | Future-route projected-seed execution vectors (tree-structured
+-- staging; oracle-hermetic legs updated). Hermetic stub ops over owned
+-- temp dirs (existing mint pattern): the rehash and recache
+-- observations are canned stubs while reads, writes, copies, sizes,
+-- existence, staging, publishing, and cleanup run against real owned
+-- temp dirs, so rename/exists/cleanup semantics are exercised without
+-- touching a real oracle (the oracle itself is an owned directory:
+-- tree staging places sources relative to the oracle libdir). Covers:
+-- a tree end-to-end receipt with a pinned-tool assertion (top-level,
+-- nested, and binary placements); a source-hash mismatch; byte-exact
+-- staged text; verbatim staged binaries; a live-path refusal with
+-- cleanup; a recache mismatch with cleanup; an unresolved staged text
+-- with cleanup; a pre-existing destination with cleanup; oversize file
+-- and total bounds; and the justified limit constants. The G2 builder
+-- legs above are retained untouched apart from the verbatim-copy
+-- correction. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
 checkProjectedExecution :: IO ()
 checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
-  let oracle = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-oracle"
+  -- Hermetic oracle: tree staging places sources relative to the
+  -- oracle libdir, so the oracle is an owned directory here (the
+  -- builder core only needs oracle membership in the store roots, no
+  -- /nix/store shape). The foreign-root leg below keeps its real
+  -- /nix/store shape for the validator text scan.
+  let oracle = root </> "oracle"
+      oracleLib = oracle </> "lib"
       foreignRoot = "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source"
-      srcDir = root </> "sources"
       workDir = root </> "work"
-  createDirectory srcDir
+  createDirectoryIfMissing True (oracleLib </> "package.conf.d")
   createDirectory workDir
   stageCounter <- newIORef (0 :: Int)
   cleanupLog <- newIORef ([] :: [FilePath])
@@ -507,7 +519,8 @@ checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
               Left _ -> failOp "write" path
               Right () -> pure (Right ())
         , opsCopyFile = \src dst -> do
-            outcome <- (try (copyFile src dst) :: IO (Either IOException ()))
+            outcome <- (try (createDirectoryIfMissing True (takeDirectory dst)
+              >> copyFile src dst) :: IO (Either IOException ()))
             case outcome of
               Left _ -> failOp "copy" src
               Right () -> pure (Right ())
@@ -557,30 +570,42 @@ checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
             writeIORef toolLog (Just (recacheTool req))
             pure (Right (ProjectedRecacheReceipt (recacheTool req) hashB))
   let destE2E = root </> "dest-e2e"
-      confSrc = srcDir </> "pkg.conf"
-      diagSrc = srcDir </> "Mod.hi"
+      confSrc = oracleLib </> "pkg.conf"
+      nestedSrc = oracleLib </> "package.conf.d" </> "x.conf"
+      diagSrc = oracleLib </> "Mod.hi"
       confContent = "import-dirs: " ++ oracle ++ "/lib\nlibrary-dirs: " ++ oracle ++ "/lib\n"
+      nestedContent = "libdir: " ++ oracle ++ "/lib\n"
       diagContent = "HI-DIAG " ++ oracle ++ "/stage2/src/Mod.hi fingerprint=deadbeef\n"
   writeFile confSrc confContent
+  writeFile nestedSrc nestedContent
   writeFile diagSrc diagContent
-  let filesE2E = [(confSrc, hashA), (diagSrc, hashA)]
+  let filesE2E = [(confSrc, hashA), (nestedSrc, hashA), (diagSrc, hashA)]
       seedsE2E = mkSeeds destE2E filesE2E "prefix-rewrite-v1" hashB
-      policyE2E = mkPolicy [(confSrc, ProjectedText), (diagSrc, ProjectedBinaryDiagnostic)]
+      policyE2E = mkPolicy [(confSrc, ProjectedText), (nestedSrc, ProjectedText)
+        , (diagSrc, ProjectedBinaryDiagnostic)]
+      relConf = "pkg.conf"
+      relNested = "package.conf.d" </> "x.conf"
+      relDiag = "Mod.hi"
   planE2E <- need "projected exec plan derives" (deriveBuildPlan seedsE2E policyE2E)
   receiptE2E <- executeProjectedBuild planE2E defaultProjectedStageLimits
     (realOps goodRehash goodRecache) >>= need "projected exec end-to-end"
-  check "projected exec receipt binds pinned tool, manifest hash, dest, and staged pairs"
+  check "projected exec receipt binds pinned tool, manifest hash, dest, and tree pairs"
     (buildReceiptTool receiptE2E == pinnedGhcPkgOf oracle
       && buildReceiptHash receiptE2E == hashB
       && buildReceiptDest receiptE2E == destE2E
-      && buildReceiptFiles receiptE2E == [(confSrc, destE2E </> "staged-0"), (diagSrc, destE2E </> "staged-1")])
+      && buildReceiptFiles receiptE2E == [(confSrc, destE2E </> relConf)
+        , (nestedSrc, destE2E </> relNested), (diagSrc, destE2E </> relDiag)])
   observedTool <- readIORef toolLog
   check "projected exec recache used the pinned oracle tool" (observedTool == Just (pinnedGhcPkgOf oracle))
   expectedConf <- need "projected exec expected rewrite"
     (applyRewriteRule "prefix-rewrite-v1" ProjectedText oracle destE2E confContent)
-  stagedConf <- strictRead (destE2E </> "staged-0")
+  stagedConf <- strictRead (destE2E </> relConf)
   check "projected exec staged text is byte-exact" (stagedConf == expectedConf)
-  stagedDiag <- strictRead (destE2E </> "staged-1")
+  expectedNested <- need "projected exec expected nested rewrite"
+    (applyRewriteRule "prefix-rewrite-v1" ProjectedText oracle destE2E nestedContent)
+  stagedNested <- strictRead (destE2E </> relNested)
+  check "projected exec nested staged text is byte-exact" (stagedNested == expectedNested)
+  stagedDiag <- strictRead (destE2E </> relDiag)
   check "projected exec binary is verbatim" (stagedDiag == diagContent)
   cleanedE2E <- readIORef cleanupLog
   check "projected exec success performs no cleanup" (null cleanedE2E)
@@ -589,7 +614,7 @@ checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
         | otherwise = pure (Right hashA)
   expectCode "projected exec source-hash mismatch refuses" DigestMismatch
     =<< executeProjectedBuild planE2E defaultProjectedStageLimits (realOps badRehash goodRecache)
-  let liveSrc = srcDir </> "live.conf"
+  let liveSrc = oracleLib </> "live.conf"
       destLive = root </> "dest-live"
   writeFile liveSrc confContent
   let liveSeeds = mkSeeds destLive [(liveSrc, hashA)] "prefix-rewrite-v1" hashB
@@ -605,7 +630,7 @@ checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
   expectCode "projected exec recache mismatch refuses" DigestMismatch
     =<< executeProjectedBuild planRecache defaultProjectedStageLimits (realOps goodRehash badRecache)
   assertCleaned "projected exec recache mismatch cleans staging"
-  let foreignSrc = srcDir </> "foreign.conf"
+  let foreignSrc = oracleLib </> "foreign.conf"
       foreignContent = "import-dirs: " ++ oracle ++ "/lib\nsrc: " ++ foreignRoot ++ "/x.hs\n"
       destForeign = root </> "dest-foreign"
   writeFile foreignSrc foreignContent
@@ -642,3 +667,182 @@ checkProjectedExecution = bracket mint removeDirectoryRecursive $ \root -> do
   check "projected stage limits are justified and ordered"
     (maxProjectedFileBytes == 16777216 && maxProjectedTotalBytes == 1073741824
       && defaultProjectedStageLimits == ProjectedStageLimits maxProjectedFileBytes maxProjectedTotalBytes)
+
+-- | Tree-placement legs for 'projectedTreeRelpath' (pure): libdir
+-- children place by relative path (top-level and nested); uncontained
+-- sources, sibling-prefix lookalikes, parent escapes, the libdir
+-- itself, and non-canonical inputs refuse fail-closed. FUTURE ROUTE,
+-- NOT WIRED, NO EQUIVALENCE CLAIMED.
+checkProjectedTreeRelpath :: IO ()
+checkProjectedTreeRelpath = do
+  check "projected tree relpath places top-level children"
+    (projectedTreeRelpath "/o/lib" "/o/lib/settings" == Right "settings")
+  check "projected tree relpath places nested children"
+    (projectedTreeRelpath "/o/lib" "/o/lib/package.conf.d/x.conf"
+      == Right ("package.conf.d" </> "x.conf"))
+  expectCode "projected tree relpath uncontained refuses" InvalidResourcePath
+    (projectedTreeRelpath "/o/lib" "/o/other.conf")
+  expectCode "projected tree relpath sibling-prefix refuses" InvalidResourcePath
+    (projectedTreeRelpath "/o/lib" "/o/libevil/x.conf")
+  expectCode "projected tree relpath parent escape refuses" InvalidResourcePath
+    (projectedTreeRelpath "/o/lib" "/o/x.conf")
+  expectCode "projected tree relpath libdir itself refuses" InvalidResourcePath
+    (projectedTreeRelpath "/o/lib" "/o/lib")
+  expectCode "projected tree relpath relative source refuses" MalformedResource
+    (projectedTreeRelpath "/o/lib" "relative/x.conf")
+  expectCode "projected tree relpath relative libdir refuses" MalformedResource
+    (projectedTreeRelpath "relative/lib" "/o/lib/x.conf")
+  expectCode "projected tree relpath non-normalised source refuses" MalformedResource
+    (projectedTreeRelpath "/o/lib" "/o/lib//x.conf")
+
+-- | Production file-ops legs over owned temp dirs (no subprocesses):
+-- config validation, source containment with symlink-escape refusal,
+-- dest symlink refusal (broken links included), parent creation,
+-- unknown-publish-src refusal, dest-exists preservation,
+-- provider-error mapping, 0700 staging mint, best-effort cleanup, and
+-- recache pre-spawn refusals. The 'ProcOk' recache path is
+-- review-covered and flagged for the heavy differential: it needs a
+-- real supervisor and real ghc-pkg, which this hermetic check never
+-- spawns. FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
+checkProjectedProductionOps :: IO ()
+checkProjectedProductionOps = bracket mint removeDirectoryRecursive $ \root -> do
+  let sup = root </> "supervisor"
+      noExecSup = root </> "supervisor-noexec"
+      wok = root </> "work"
+      noSuchWok = root </> "no-such-work"
+      fileWok = root </> "file-work"
+      allowed = root </> "allowed"
+      outside = root </> "outside"
+  writeFile sup "#!/bin/sh\nexit 0\n"
+  setFileMode sup 0o755
+  writeFile noExecSup "#!/bin/sh\nexit 0\n"
+  setFileMode noExecSup 0o644
+  writeFile fileWok "not a directory"
+  createDirectory wok
+  createDirectory allowed
+  createDirectory outside
+  writeFile (allowed </> "a.txt") "hello"
+  writeFile (outside </> "secret.txt") "secret"
+  createFileLink (outside </> "secret.txt") (allowed </> "evil.txt")
+  good <- need "production config validates"
+    =<< mkProductionProjectedConfig sup wok 30 0
+  check "production config binds canonical roots and bounds"
+    (supervisor good == sup && workRoot good == wok
+      && timeoutSecs good == 30 && cpuSecs good == 0)
+  expectCode "production config relative supervisor refuses" MalformedResource
+    =<< mkProductionProjectedConfig "relative/sup" wok 30 0
+  expectCode "production config missing supervisor refuses" MissingResource
+    =<< mkProductionProjectedConfig (root </> "no-such-sup") wok 30 0
+  expectCode "production config non-executable supervisor refuses" UnreadableResource
+    =<< mkProductionProjectedConfig noExecSup wok 30 0
+  expectCode "production config missing work root refuses" MissingResource
+    =<< mkProductionProjectedConfig sup noSuchWok 30 0
+  expectCode "production config file work root refuses" MissingResource
+    =<< mkProductionProjectedConfig sup fileWok 30 0
+  expectCode "production config zero timeout refuses" MalformedResource
+    =<< mkProductionProjectedConfig sup wok 0 0
+  expectCode "production config negative timeout refuses" MalformedResource
+    =<< mkProductionProjectedConfig sup wok (-1) 0
+  expectCode "production config over-cap timeout refuses" MalformedResource
+    =<< mkProductionProjectedConfig sup wok 3601 0
+  expectCode "production config infinite timeout refuses" MalformedResource
+    =<< mkProductionProjectedConfig sup wok (1 / 0) 0
+  expectCode "production config negative cpu refuses" MalformedResource
+    =<< mkProductionProjectedConfig sup wok 30 (-1)
+  expectCode "production config over-cap cpu refuses" MalformedResource
+    =<< mkProductionProjectedConfig sup wok 30 86401
+  expectCode "production config subsecond cpu refuses" MalformedResource
+    =<< mkProductionProjectedConfig sup wok 30 0.5
+  expectCode "production config adapter overflow refuses" MalformedResource
+    =<< mkProductionProjectedConfig sup wok 3600 0
+  validCpu <- need "production config nonzero cpu validates"
+    =<< mkProductionProjectedConfig sup wok 30 60
+  check "production config carries cpu bound" (cpuSecs validCpu == 60)
+  let uniform _ = pure (Right hashA)
+  ops <- productionProjectedOps good [allowed] uniform
+  outcome <- opsReadText ops (allowed </> "a.txt")
+  check "production read serves contained sources" (outcome == Right "hello")
+  expectCode "production read symlink escape refuses" InvalidResourcePath
+    =<< opsReadText ops (allowed </> "evil.txt")
+  expectCode "production read missing refuses" MissingResource
+    =<< opsReadText ops (allowed </> "no-such.txt")
+  rehashed <- opsRehash ops (allowed </> "a.txt")
+  check "production rehash serves contained sources" (rehashed == Right hashA)
+  opsDown <- productionProjectedOps good [allowed] (\_ -> pure (Left "boom"))
+  expectCode "production rehash provider failure refuses" DigestUnavailable
+    =<< opsRehash opsDown (allowed </> "a.txt")
+  opsBad <- productionProjectedOps good [allowed] (\_ -> pure (Right "bad"))
+  expectCode "production rehash malformed provider refuses" MalformedResource
+    =<< opsRehash opsBad (allowed </> "a.txt")
+  opsThrow <- productionProjectedOps good [allowed]
+    (\_ -> throwIO (userError "provider exploded"))
+  expectCode "production rehash throwing provider refuses" UnreadableResource
+    =<< opsRehash opsThrow (allowed </> "a.txt")
+  sized <- opsFileSize ops (allowed </> "a.txt")
+  check "production size serves contained sources" (sized == Right 5)
+  expectCode "production size symlink escape refuses" InvalidResourcePath
+    =<< opsFileSize ops (allowed </> "evil.txt")
+  let deep = allowed </> "sub" </> "dir" </> "b.txt"
+  written <- opsWriteText ops deep "deep"
+  check "production write creates parents" (written == Right ())
+  reread <- opsReadText ops deep
+  check "production write round-trips" (reread == Right "deep")
+  createFileLink (allowed </> "a.txt") (allowed </> "link.txt")
+  createFileLink (root </> "no-such-target") (allowed </> "broken.txt")
+  expectCode "production write symlink dest refuses" InvalidResourcePath
+    =<< opsWriteText ops (allowed </> "link.txt") "x"
+  expectCode "production write broken symlink dest refuses" InvalidResourcePath
+    =<< opsWriteText ops (allowed </> "broken.txt") "x"
+  copied <- opsCopyFile ops (allowed </> "a.txt") (allowed </> "cp" </> "c.txt")
+  check "production copy creates parents" (copied == Right ())
+  expectCode "production copy escape src refuses" InvalidResourcePath
+    =<< opsCopyFile ops (allowed </> "evil.txt") (allowed </> "cp" </> "e.txt")
+  expectCode "production copy symlink dest refuses" InvalidResourcePath
+    =<< opsCopyFile ops (allowed </> "a.txt") (allowed </> "link.txt")
+  missing <- opsExists ops (allowed </> "no-such.txt")
+  check "production exists missing is False" (not missing)
+  present <- opsExists ops (allowed </> "a.txt")
+  check "production exists present is True" present
+  linkSeen <- opsExists ops (allowed </> "link.txt")
+  check "production exists symlink reads True" linkSeen
+  brokenSeen <- opsExists ops (allowed </> "broken.txt")
+  check "production exists broken symlink reads True" brokenSeen
+  stage <- opsStage ops
+  check "production stage mints under the work root" (takeDirectory stage == wok)
+  stageStatus <- getFileStatus stage
+  check "production stage mint is owner-only 0700"
+    (fileMode stageStatus .&. 0o777 == 0o700)
+  expectCode "production publish unknown src refuses" InvalidResourcePath
+    =<< opsPublish ops allowed (root </> "pub-unknown")
+  let destKeep = root </> "pub-keep"
+  published <- opsPublish ops stage destKeep
+  check "production publish mints to dest" (published == Right ())
+  writeFile (destKeep </> "keep.txt") "keep"
+  stageClash <- opsStage ops
+  clashOutcome <- opsPublish ops stageClash destKeep
+  check "production publish existing dest refuses" (case clashOutcome of
+    Left refusal -> refusalCode refusal == InvalidResourcePath
+    Right _ -> False)
+  kept <- readFile (destKeep </> "keep.txt")
+  check "production publish existing dest is preserved" (kept == "keep")
+  let goneDir = root </> "gone"
+  createDirectory goneDir
+  opsCleanup ops goneDir
+  gone <- doesDirectoryExist goneDir
+  check "production cleanup removes staging" (not gone)
+  let toolBin = wok </> "ghc-pkg"
+      badToolReq = ProjectedRecacheRequest sup stageClash "prefix-rewrite-v1"
+      unknownStageReq = ProjectedRecacheRequest toolBin allowed "prefix-rewrite-v1"
+      noDbReq = ProjectedRecacheRequest toolBin stageClash "prefix-rewrite-v1"
+  expectCode "production recache bad basename refuses" IncompatibleResource
+    =<< opsRecache ops badToolReq
+  expectCode "production recache unknown staging refuses" InvalidResourcePath
+    =<< opsRecache ops unknownStageReq
+  expectCode "production recache missing db refuses" MissingResource
+    =<< opsRecache ops noDbReq
+  createDirectory (stageClash </> "package.conf.d")
+  expectCode "production recache empty db refuses" MalformedResource
+    =<< opsRecache ops noDbReq
+  -- The ProcOk recache path is review-covered and flagged for the
+  -- heavy differential: it needs a real supervisor and real ghc-pkg,
+  -- which this hermetic check never spawns.
