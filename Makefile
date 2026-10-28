@@ -745,7 +745,8 @@ prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-l
 	  --out boot-archive-manifest.json; \
 	printf '%s\n' "$$ARCH_SHA" > "$$OUT/boot-archive.jar.sha256"; \
 	printf '%s\n' "$$RECEIPT_SHA" > "$$OUT/boot-archive-producer-receipt.sha256"; \
-	MINT_TMP="$(BUILD_ROOT)/boot-receipt-prefix"; rm -rf "$$MINT_TMP"; \
+	cd "$(CURDIR)"; \
+	MINT_TMP="$(BUILD_ROOT)/boot-receipt-prefix"; if [ -d "$$MINT_TMP" ]; then chmod -R u+w "$$MINT_TMP"; rm -rf "$$MINT_TMP"; fi; \
 	$(MAKE) install-demo-resources PREFIX="$$MINT_TMP"; \
 	$(MAKE) supervisor-build; \
 	SHA_BIN=$$(command -v sha256sum); \

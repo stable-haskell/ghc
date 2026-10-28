@@ -46,6 +46,7 @@ import SourceToJar
 import SupervisedCapture (CaptureCaps (..))
 import System.Directory
   ( createDirectory
+  , doesDirectoryExist
   , doesFileExist
   , getPermissions
   , executable
@@ -120,6 +121,16 @@ requireAbsoluteFile label path
         then return (Left (label ++ " is missing (got " ++ path ++ ")"))
         else return (Right ())
 
+requireAbsoluteDir :: String -> FilePath -> IO (Either String ())
+requireAbsoluteDir label path
+  | not (isAbsolute path) =
+      return (Left (label ++ " must be absolute (got " ++ path ++ ")"))
+  | otherwise = do
+      exists <- doesDirectoryExist path
+      if not exists
+        then return (Left (label ++ " is missing (got " ++ path ++ ")"))
+        else return (Right ())
+
 requireExecutable :: String -> FilePath -> IO (Either String ())
 requireExecutable label path = do
   plain <- requireAbsoluteFile label path
@@ -169,7 +180,7 @@ runMintInner home java supervisor shaExe out timeout cpu = do
           case shaOk of
             Left why -> return (Just why)
             Right () -> do
-              outOk <- requireAbsoluteFile "--out parent" out
+              outOk <- requireAbsoluteDir "--out" out
               case outOk of
                 Left why -> return (Just why)
                 Right () -> mintAfterPreflight home java supervisor shaExe out timeout cpu
