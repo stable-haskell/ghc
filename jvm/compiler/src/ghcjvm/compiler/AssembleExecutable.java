@@ -147,9 +147,18 @@ public final class AssembleExecutable {
       var entries = jar.entries();
       while (entries.hasMoreElements()) {
         JarEntry e = entries.nextElement();
-        String name = e.getName();
+        String raw = e.getName();
         if (e.isDirectory()) {
           continue;
+        }
+        // Normalize before any tracking: two spellings of one path
+        // ("a/b" and "a/./b") must refuse as duplicates instead of
+        // silently overwriting each other on extraction.
+        String name;
+        try {
+          name = JarAsm.normalizeEntryName(raw, "program jar");
+        } catch (IllegalStateException ex) {
+          throw new IOException("program jar has unsafe entry " + raw, ex);
         }
         // Refuse ambiguous input even when this entry would be filtered out.
         if (!seen.add(name)) {

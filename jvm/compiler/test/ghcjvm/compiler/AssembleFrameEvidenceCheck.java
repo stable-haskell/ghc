@@ -140,6 +140,22 @@ final class AssembleFrameEvidenceCheck {
         }
       }
 
+      // D-051: two spellings of one program path refuse as duplicates on
+      // the normalized identity instead of silently overwriting each
+      // other during extraction.
+      Path alias = work.resolve("alias.jar");
+      writeRawZip(alias,
+          new String[] {"com/example/Foo.class", "com/example/./Foo.class"},
+          new byte[][] {first, second});
+      Path aliasStage = Files.createDirectory(work.resolve("stage-alias"));
+      try {
+        extract(alias, aliasStage);
+        throw new AssertionError("alias accepted: com/example/Foo.class");
+      } catch (IOException expected) {
+        check("alias-normalized-refusal",
+            "program jar has duplicate entry com/example/Foo.class".equals(expected.getMessage()));
+      }
+
       // Repeated directories stay ignored and unique payloads stay intact.
       // Use filtered metadata for case-neighbor acceptance: on a case-folding
       // host filesystem, case-neighbor extracted paths would alias. This

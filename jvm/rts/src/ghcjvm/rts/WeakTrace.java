@@ -1002,12 +1002,22 @@ public final class WeakTrace {
         || o instanceof NioWait.Registration
         || o instanceof BoundThread
         || o instanceof StableTable
-        || o instanceof StableTable.StableName
         || o instanceof CafRegistry
         || o instanceof RtsLock
         || o instanceof Thread) {
       throw new UnsupportedRootException(
           "unclassified administrative capture " + o.getClass().getName());
+    }
+    if (o instanceof StableTable.StableName) {
+      // HEAPADDR-PROFILE: the StableName carrier is a semantic leaf --
+      // never an abort. A stable name must not retain its referent
+      // (GHC stable-name semantics: only StablePtr roots retain; the
+      // table's own entries are not roots), so no edge is offered even
+      // though the carrier holds a referent field. Referent
+      // reachability rides every other path; a directly rooted name
+      // simply contributes nothing. Stop here; never traverse into
+      // the referent.
+      return;
     }
     if (o instanceof Addr.Anchor) {
       // HEAPADDR-PROFILE: the managed anchor is administrative and

@@ -103,6 +103,19 @@ final class JarAsmCheck {
     return Files.createTempDirectory(prefix);
   }
 
+  /**
+   * D-050: no leftover publish temps beside {@code outJar}. Temps are
+   * unique ({@code <name>.<random>.tmp}), so the check matches the
+   * whole family, not one fixed name: a leftover from a concurrent
+   * build or a retried publish would match too.
+   */
+  private static boolean noTmpSiblings(Path dir, String prefix) throws IOException {
+    try (var stream = Files.list(dir)) {
+      return stream.map(p -> p.getFileName().toString())
+          .noneMatch(n -> n.startsWith(prefix) && n.endsWith(".tmp"));
+    }
+  }
+
   private static void writeFile(Path file, byte[] bytes) throws IOException {
     if (file.getParent() != null) {
       Files.createDirectories(file.getParent());
@@ -391,7 +404,7 @@ final class JarAsmCheck {
         ClassFile.of().parse(jarBytes(out, "ghcjvm/rts/RT.class")).thisClass().asInternalName()
             .equals("ghcjvm/rts/RT"));
 
-    check("no sibling temp left behind", Files.notExists(out.resolveSibling("out.jar.tmp")));
+    check("no sibling temp left behind", noTmpSiblings(out.getParent(), "out.jar."));
 
     Path bare = p.classes().getParent().resolve("bare.jar");
     JarAsm.assemble(p.classes(), p.rts(), null, p.entry(), null, bare);
@@ -465,6 +478,20 @@ final class JarAsmCheck {
     expectState("duplicate dep-vs-rts",
         () -> JarAsm.assemble(p.classes(), p.rts(), List.of(dupDep), p.entry(), null, out),
         "duplicate zip entry \"ghcjvm/rts/RT.class\"");
+    // D-051: two spellings of one dep path refuse as duplicates on the
+    // normalized identity instead of silently aliasing last-bytes-wins.
+    Path aliasDep = root.resolve("alias.jar");
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(aliasDep))) {
+      zip.putNextEntry(new ZipEntry("dep/Aliased.class"));
+      zip.write(tinyClass("dep/Aliased"));
+      zip.closeEntry();
+      zip.putNextEntry(new ZipEntry("dep/./Aliased.class"));
+      zip.write(tinyClass("dep/Aliased"));
+      zip.closeEntry();
+    }
+    expectState("normalized alias pair refuses as duplicate",
+        () -> JarAsm.assemble(p.classes(), p.rts(), List.of(aliasDep), p.entry(), null, out),
+        "duplicate zip entry \"dep/Aliased.class\" (twice from dep jar");
     Path stagedManifest = root.resolve("staged-manifest");
     writeFile(stagedManifest.resolve("ghcjvm/out/Main.class"), tinyClass("ghcjvm/out/Main"));
     writeFile(stagedManifest.resolve("META-INF/MANIFEST.MF"),
@@ -492,6 +519,17 @@ final class JarAsmCheck {
     expectState("dep jar is a directory",
         () -> JarAsm.assemble(p.classes(), p.rts(), List.of(emptyClasses), p.entry(), null, out),
         "unreadable dep jar");
+    // D-050: publish failure cleans the unique temp. A non-empty
+    // directory at the output path passes every validation, so the
+    // temp is fully written and only the atomic move fails; the temp
+    // must not survive the failure.
+    Path blocked = root.resolve("blocked.jar");
+    Files.createDirectories(blocked);
+    writeFile(blocked.resolve("keep.txt"), "x".getBytes(StandardCharsets.UTF_8));
+    expectIo("publish onto non-empty dir fails",
+        () -> JarAsm.assemble(p.classes(), p.rts(), List.of(), p.entry(), null, blocked),
+        "blocked.jar");
+    check("failed publish leaves no temp siblings", noTmpSiblings(root, "blocked.jar."));
     List<Path> nullDep = new ArrayList<>();
     nullDep.add(null);
     expectState("null dep element",

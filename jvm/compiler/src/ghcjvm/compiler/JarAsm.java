@@ -246,18 +246,33 @@ public final class JarAsm {
     }
 
     Path parent = outJar.toAbsolutePath().getParent();
-    if (parent != null) {
-      Files.createDirectories(parent);
+    if (parent == null) {
+      throw new IllegalStateException("jarasm: output jar has no parent directory: " + outJar);
     }
-    Path tmp = outJar.resolveSibling(outJar.getFileName() + ".tmp");
-    try (OutputStream os = Files.newOutputStream(tmp);
-        ZipOutputStream zip = new ZipOutputStream(os)) {
-      writeEntry(zip, MANIFEST_PATH, manifestBytes());
-      for (Map.Entry<String, byte[]> e : entries.entrySet()) {
-        writeEntry(zip, e.getKey(), e.getValue());
+    Files.createDirectories(parent);
+    // Unique owned temp beside the destination: a fixed ".tmp" sibling
+    // collides across concurrent builds and can resurrect a stale
+    // partial jar on retry. createTempFile fails closed when the
+    // directory is missing or unwritable, before any byte is written.
+    Path tmp =
+        Files.createTempFile(parent, outJar.getFileName() + ".", ".tmp");
+    try {
+      try (OutputStream os = Files.newOutputStream(tmp);
+          ZipOutputStream zip = new ZipOutputStream(os)) {
+        writeEntry(zip, MANIFEST_PATH, manifestBytes());
+        for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+          writeEntry(zip, e.getKey(), e.getValue());
+        }
       }
+      Files.move(tmp, outJar, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException | RuntimeException e) {
+      try {
+        Files.deleteIfExists(tmp);
+      } catch (IOException suppressed) {
+        e.addSuppressed(suppressed);
+      }
+      throw e;
     }
-    Files.move(tmp, outJar, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
   }
 
   /**
@@ -352,15 +367,16 @@ public final class JarAsm {
           continue;
         }
         checkRooted(name, "dep jar " + dep);
-        if (name.equals(MANIFEST_PATH) || isStaleSignature(name) || isModuleInfo(name)) {
+        String canonical = normalizeEntryName(name, "dep jar " + dep);
+        if (canonical.equals(MANIFEST_PATH) || isStaleSignature(canonical) || isModuleInfo(canonical)) {
           continue;
         }
-        if (out.containsKey(name)) {
-          throw new IllegalStateException("jarasm: duplicate zip entry \"" + name
+        if (out.containsKey(canonical)) {
+          throw new IllegalStateException("jarasm: duplicate zip entry \"" + canonical
               + "\" (twice from dep jar " + dep + ")");
         }
         try (var in = jar.getInputStream(entry)) {
-          out.put(name, in.readAllBytes());
+          out.put(canonical, in.readAllBytes());
         }
       }
     } catch (IllegalStateException e) {
@@ -393,6 +409,31 @@ public final class JarAsm {
   private static String unixRelativized(Path root, Path file) {
     String rel = root.relativize(file).toString().replace(java.io.File.separatorChar, '/');
     return rel;
+  }
+
+  /**
+   * Normalize an external zip entry name: resolve {@code .} segments and
+   * redundant separators so aliases share one canonical identity.
+   * Absolute paths, backslashes, and {@code ..} segments are refused
+   * upstream by {@link #checkRooted}; an entry that normalizes to
+   * nothing (for example {@code "."}) is refused here. Callers must
+   * normalize before any duplicate tracking, so two spellings of one
+   * path refuse as duplicates instead of silently aliasing.
+   */
+  static String normalizeEntryName(String name, String source) {
+    String[] parts = name.split("/", -1);
+    ArrayList<String> kept = new ArrayList<>(parts.length);
+    for (String part : parts) {
+      if (part.isEmpty() || part.equals(".")) {
+        continue;
+      }
+      kept.add(part);
+    }
+    if (kept.isEmpty()) {
+      throw new IllegalStateException("jarasm: entry name is empty after normalization: \"" + name
+          + "\" (from " + source + ")");
+    }
+    return String.join("/", kept);
   }
 
   /** Jar signing material under {@code META-INF/}: stale once our manifest replaces the signed one. */

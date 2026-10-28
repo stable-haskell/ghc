@@ -231,6 +231,7 @@ public final class WeakCheck {
     passRoundsObserved();
     passBudgetBounds();
     adminAndLeaves();
+    stableNameLeaf();
     safeClear();
     deliveryRoots();
     inboxRoots();
@@ -1094,6 +1095,32 @@ public final class WeakCheck {
     } finally {
       leafSeg.close();
     }
+  }
+
+  /**
+   * D-049: a directly rooted {@code StableName} carrier is a semantic
+   * leaf, never an abort. The name must not retain its referent (only
+   * {@code StablePtr} roots retain), so a weak keyed on the referent
+   * still dies exactly once while the pass completes cleanly. The
+   * table entry itself is not freed here: names have no free path in
+   * this tree (death cleanup is deferred), and the entry is keyed by
+   * the dead referent, so it cannot poison later passes.
+   */
+  private static void stableNameLeaf() throws Exception {
+    Weak.resetForTest();
+    Fiber mut = fresh();
+    MVar gate = new MVar();
+    Fiber parked = parkOn(gate);
+    Object target = box("sn-target");
+    StableTable.StableName sn = StableTable.RUNTIME.mkName(target);
+    Weak.mk(mut, target, box("sn-val"), act());
+    RootSnapshot snap = new RootSnapshot.Builder()
+        .addFiber(parked)
+        .rtsRoots(List.of((Object) sn))
+        .build();
+    WeakTrace.PassResult pass = WeakTrace.runPass(parked, snap);
+    check("stablename.leaf-no-abort", !pass.aborted, "reason=" + pass.abortReason);
+    check("stablename.leaf-no-edge", pass.deaths == 1, "deaths=" + pass.deaths);
   }
 
   private static Object readField(Object o, String name) throws Exception {
