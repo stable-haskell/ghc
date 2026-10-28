@@ -990,7 +990,7 @@ helperStabilityLegs sandbox = do
     check
       "anchor digests only manifest paths: no entry call, no directory listing"
       (strictAnchor == [(srcHelper, "helper-sha")] && strictSeen == 1)
-  units <- case planEnvelopeUnits srcMain stage entryDoc docs (Just manifest) of
+  units <- case planEnvelopeUnits srcMain stage entryDoc docs (Just strictManifest) of
     Left why -> do
       hPutStrLn stderr ("FAIL helper plan unexpectedly refused: " ++ why)
       return []
