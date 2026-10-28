@@ -175,6 +175,7 @@ module SourceToJar
   , compileRecordCommand
   , envelopeJavaCommand
   , EnvelopeUnit (..)
+  , planEnvelopeIO
   , planEnvelopeUnits
   , envelopeProducerArgs
   , checkHelperSources
@@ -189,9 +190,14 @@ module SourceToJar
   , digestSource
   , checkSourceStable
   , HelperDigests
-  , helperDigestCandidates
+  , DiscoveredManifest
+  , discoveryManifestName
+  , parseDiscoveryManifest
+  , checkDiscoveredEntry
+  , discoveryArgs
+  , frontendBaseArgs
+  , digestDiscoveredHelpers
   , helperUnitSources
-  , digestHelperSources
   , checkHelpersStable
   , recheckHelpersStable
   , exportMainJstg
@@ -1146,16 +1152,6 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
               prunePre <- case spec of
                 Nothing -> pure (Right Nothing)
                 Just _ -> fmap (fmap Just) (withPhase timing SourceDigest (digestSource req))
-              -- Helper pre-frontend anchor, mirroring the entry digest
-              -- above: every sibling helper source digested BEFORE the
-              -- frontend, so the post-frontend plan check and the
-              -- pre-publication recheck can both require helpers still
-              -- unchanged. Legacy (no prune spec) keeps no anchor and
-              -- stays byte-for-byte, with zero additional provider
-              -- calls when no sibling sources exist.
-              helperPre <- case spec of
-                Nothing -> pure Nothing
-                Just _ -> fmap Just (withPhase timing SourceDigest (digestHelperSources req))
               case (prunePre, bootOk) of
                 (Left failure, _) -> return (Left failure)
                 (_, Left failure) -> return (Left failure)
@@ -1170,130 +1166,146 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                       cpu = jrCpuSecs req
                       sup = jrSupervisor req
                       cp = buildClasspath layout
-                  ann ("Compiling " ++ takeFileName (jrSource req))
-                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
-                  case jstg of
-                    Left failure -> return (Left (JarJSTG failure))
-                    Right got -> do
-                      docs <- collectDocs jstgDir
-                      case docs of
-                        Left why ->
-                          return (Left (JarJSTG (JstgUnreadable jstgDir why)))
-                        Right files
-                          | null files ->
-                              return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
-                          | psPublish got `notElem` files ->
-                              return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
-                          | otherwise -> do
-                              extra <- withPhase timing SiblingValidation $
-                                validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
-                              case extra of
-                                Left failure -> return (Left failure)
-                                Right () -> do
-                                  -- Native-first, including under a prune
-                                  -- spec: an admitted fresh module
-                                  -- bypasses semantic Java lowering.
-                                  -- On a claim the envelope applies
-                                  -- first and the EXISTING pruning
-                                  -- stages then run on the
-                                  -- native-produced output; legacy
-                                  -- installs without a digest provider
-                                  -- keep the full-program
-                                  -- Java-lower-then-prune flow
-                                  -- byte-for-byte unchanged, while a
-                                  -- declined fresh module refuses
-                                  -- with no Java fallback. The
-                                  -- boot-docs-only compile argv is
-                                  -- retained as boot evidence alongside
-                                  -- the envelope receipts, each with
-                                  -- its observed wrapped/staged argv.
-                                  -- Pruned post-frontend stability: when a
-                                  -- prune spec is present, require the
-                                  -- source still equals the pre-frontend
-                                  -- digest before the envelope hashes it.
-                                  -- Reuses the true auto-path guard; legacy
-                                  -- (Nothing) skips and stays byte-for-byte.
-                                  -- Helper stability rides inside
-                                  -- 'attemptNativeEnvelope' below over the
-                                  -- pre-frontend helper anchor.
-                                  stableAfter <- case maybePre of
-                                    Nothing -> pure (Right ())
-                                    Just pre -> withPhase timing SourceDigest (checkSourceStable req pre)
-                                  case stableAfter of
+                  -- GHC-authoritative pre-frontend discovery and anchor,
+                  -- mirroring the entry digest above: dependency
+                  -- analysis runs BEFORE the frontend, and every
+                  -- discovered helper source is digested, so the
+                  -- post-frontend agreement and the pre-publication
+                  -- recheck can both require helpers still unchanged.
+                  -- Legacy (no prune spec) keeps no anchor and no
+                  -- discovery, staying byte-for-byte with zero
+                  -- additional provider calls.
+                  discovered <- case spec of
+                    Nothing -> pure (Right (Nothing, Nothing))
+                    Just _ -> withPhase timing SourceDigest
+                      (anchorDiscovered timing req layout ghcDir stage (frontendToolsDirs resources) penv)
+                  case discovered of
+                    Left failure -> return (Left failure)
+                    Right (helperPre, manifest) -> do
+                      ann ("Compiling " ++ takeFileName (jrSource req))
+                      jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resources) penv
+                      case jstg of
+                        Left failure -> return (Left (JarJSTG failure))
+                        Right got -> do
+                          docs <- collectDocs jstgDir
+                          case docs of
+                            Left why ->
+                              return (Left (JarJSTG (JstgUnreadable jstgDir why)))
+                            Right files
+                              | null files ->
+                                  return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
+                              | psPublish got `notElem` files ->
+                                  return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
+                              | otherwise -> do
+                                  extra <- withPhase timing SiblingValidation $
+                                    validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
+                                  case extra of
                                     Left failure -> return (Left failure)
                                     Right () -> do
-                                      -- 'frozenHelpers' is the frozen planned helper-source set the
-                                      -- pre-publication recheck selects from (never a late
-                                      -- directory listing). The claim branch passes the set
-                                      -- carried in the envelope claim; the legacy branch
-                                      -- passes []: no provider means 'attemptNativeEnvelope'
-                                      -- returned before planning, so no plan was frozen and
-                                      -- the anchor map is likewise empty (a vacuous gate).
-                                      let assembleWith cc wrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers = do
-                                            let ac = assembleCommand java layout programJar buildingJar
-                                            assembled <- withPhase timing Assembly $
-                                              runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
-                                            case assembled of
-                                              Left why -> return (Left (JarAssemble why))
-                                              Right assembleWrapped ->
-                                                finishAssembly timing resources spec maybePre helperPre req stage got cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers
-                                      envAttempt <- attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre
-                                      case envAttempt of
+                                      -- Native-first, including under a prune
+                                      -- spec: an admitted fresh module
+                                      -- bypasses semantic Java lowering.
+                                      -- On a claim the envelope applies
+                                      -- first and the EXISTING pruning
+                                      -- stages then run on the
+                                      -- native-produced output; legacy
+                                      -- installs without a digest provider
+                                      -- keep the full-program
+                                      -- Java-lower-then-prune flow
+                                      -- byte-for-byte unchanged, while a
+                                      -- declined fresh module refuses
+                                      -- with no Java fallback. The
+                                      -- boot-docs-only compile argv is
+                                      -- retained as boot evidence alongside
+                                      -- the envelope receipts, each with
+                                      -- its observed wrapped/staged argv.
+                                      -- Pruned post-frontend stability: when a
+                                      -- prune spec is present, require the
+                                      -- source still equals the pre-frontend
+                                      -- digest before the envelope hashes it.
+                                      -- Reuses the true auto-path guard; legacy
+                                      -- (Nothing) skips and stays byte-for-byte.
+                                      -- Helper stability rides inside
+                                      -- 'attemptNativeEnvelope' below over the
+                                      -- pre-frontend helper anchor.
+                                      stableAfter <- case maybePre of
+                                        Nothing -> pure (Right ())
+                                        Just pre -> withPhase timing SourceDigest (checkSourceStable req pre)
+                                      case stableAfter of
                                         Left failure -> return (Left failure)
-                                        Right (NativeDeclined reason) ->
-                                          return (Left (JarCompile ("native envelope declined fresh module; refusing without Java fallback: " ++ reason)))
-                                        Right NativeLegacy -> do
-                                          let cc = compileCommand java cp programJar (bootPaths resources ++ files)
-                                          ann ("Linking " ++ takeFileName (jrOutput req))
-                                          -- At-use receipt check: the fresh
-                                          -- native receipt (when one was
-                                          -- established) still covers the
-                                          -- boot documents the compiler is
-                                          -- about to read; drift refuses
-                                          -- with no fallback. Legacy and
-                                          -- Java-opt-in runs carry no
-                                          -- receipt and pass through
-                                          -- unchanged.
-                                          bootSame <- recheckBootReceipt req resources java bootReceipt
-                                          case bootSame of
+                                        Right () -> do
+                                          -- 'frozenHelpers' is the frozen planned helper-source set the
+                                          -- pre-publication recheck selects from (never a late
+                                          -- directory listing). The claim branch passes the set
+                                          -- carried in the envelope claim; the legacy branch
+                                          -- passes []: no provider means 'attemptNativeEnvelope'
+                                          -- returned before planning, so no plan was frozen and
+                                          -- the anchor map is likewise empty (a vacuous gate).
+                                          let assembleWith cc wrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers = do
+                                                let ac = assembleCommand java layout programJar buildingJar
+                                                assembled <- withPhase timing Assembly $
+                                                  runStage layout jstgDir sup (scTool ac) (scArgs ac) timeout cpu caps "assembly" stage penv
+                                                case assembled of
+                                                  Left why -> return (Left (JarAssemble why))
+                                                  Right assembleWrapped ->
+                                                    finishAssembly timing resources spec maybePre helperPre req stage got cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers
+                                          envAttempt <- attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre manifest
+                                          case envAttempt of
                                             Left failure -> return (Left failure)
-                                            Right () -> do
-                                              compiled <- withPhase timing JvmEmission $
-                                                runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
-                                              case compiled of
-                                                Left why -> return (Left (JarCompile why))
-                                                Right compileWrapped ->
-                                                  assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing []
-                                        Right (NativeClaimed envPaths) -> do
-                                          ann ("Linking " ++ takeFileName (jrOutput req))
-                                          -- At-use receipt check: the fresh
-                                          -- native receipt (when one was
-                                          -- established) still covers the
-                                          -- boot documents the compiler or
-                                          -- the archive reuse is about to
-                                          -- bind; drift refuses with no
-                                          -- fallback.
-                                          bootSame <- recheckBootReceipt req resources java bootReceipt
-                                          case bootSame of
-                                            Left failure -> return (Left failure)
-                                            Right () -> do
-                                              leg <- establishBootLibrary timing ann req resources java cp programJar
-                                                jstgDir sup timeout cpu caps stage penv files
-                                              case leg of
+                                            Right (NativeDeclined reason) ->
+                                              return (Left (JarCompile ("native envelope declined fresh module; refusing without Java fallback: " ++ reason)))
+                                            Right NativeLegacy -> do
+                                              let cc = compileCommand java cp programJar (bootPaths resources ++ files)
+                                              ann ("Linking " ++ takeFileName (jrOutput req))
+                                              -- At-use receipt check: the fresh
+                                              -- native receipt (when one was
+                                              -- established) still covers the
+                                              -- boot documents the compiler is
+                                              -- about to read; drift refuses
+                                              -- with no fallback. Legacy and
+                                              -- Java-opt-in runs carry no
+                                              -- receipt and pass through
+                                              -- unchanged.
+                                              bootSame <- recheckBootReceipt req resources java bootReceipt
+                                              case bootSame of
                                                 Left failure -> return (Left failure)
-                                                Right decided -> do
-                                                  let (bootEv, bootStageEv, bootReuse) = case decided of
-                                                        BootLibraryCompiled bootCc bootWrapped bootReceipt' ->
-                                                          (Just (scEvidence bootCc), bootWrapped, Just bootReceipt')
-                                                        BootLibraryReused reuseReceipt ->
-                                                          (Nothing, Nothing, Just reuseReceipt)
-                                                      ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths)
-                                                  enveloped <- withPhase timing JvmEmission $
-                                                    runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
-                                                  case enveloped of
+                                                Right () -> do
+                                                  compiled <- withPhase timing JvmEmission $
+                                                    runStage layout jstgDir sup (scTool cc) (scArgs cc) timeout cpu caps "compiler" stage penv
+                                                  case compiled of
                                                     Left why -> return (Left (JarCompile why))
-                                                    Right envelopeWrapped ->
-                                                      assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse (envHelperSources envPaths)
+                                                    Right compileWrapped ->
+                                                      assembleWith cc compileWrapped Nothing Nothing Nothing Nothing Nothing []
+                                            Right (NativeClaimed envPaths) -> do
+                                              ann ("Linking " ++ takeFileName (jrOutput req))
+                                              -- At-use receipt check: the fresh
+                                              -- native receipt (when one was
+                                              -- established) still covers the
+                                              -- boot documents the compiler or
+                                              -- the archive reuse is about to
+                                              -- bind; drift refuses with no
+                                              -- fallback.
+                                              bootSame <- recheckBootReceipt req resources java bootReceipt
+                                              case bootSame of
+                                                Left failure -> return (Left failure)
+                                                Right () -> do
+                                                  leg <- establishBootLibrary timing ann req resources java cp programJar
+                                                    jstgDir sup timeout cpu caps stage penv files
+                                                  case leg of
+                                                    Left failure -> return (Left failure)
+                                                    Right decided -> do
+                                                      let (bootEv, bootStageEv, bootReuse) = case decided of
+                                                            BootLibraryCompiled bootCc bootWrapped bootReceipt' ->
+                                                              (Just (scEvidence bootCc), bootWrapped, Just bootReceipt')
+                                                            BootLibraryReused reuseReceipt ->
+                                                              (Nothing, Nothing, Just reuseReceipt)
+                                                          ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths)
+                                                      enveloped <- withPhase timing JvmEmission $
+                                                        runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
+                                                      case enveloped of
+                                                        Left why -> return (Left (JarCompile why))
+                                                        Right envelopeWrapped ->
+                                                        assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse (envHelperSources envPaths)
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then construct
@@ -1600,44 +1612,49 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
               case pre of
                 Left failure -> return (Left failure)
                 Right srcPre -> do
-                  -- Helper pre-frontend anchor beside the entry digest:
-                  -- the provider already exists here (the entry digest
-                  -- just succeeded), so this only adds one digest per
-                  -- sibling helper source, zero when there are none.
-                  helperPre <- withPhase timing SourceDigest (digestHelperSources req)
-                  ann ("Compiling " ++ takeFileName (jrSource req))
-                  jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resourcesBoot) penv
-                  case jstg of
-                    Left failure -> return (Left (JarJSTG failure))
-                    Right got -> do
-                      docs <- collectDocs jstgDir
-                      case docs of
-                        Left why ->
-                          return (Left (JarJSTG (JstgUnreadable jstgDir why)))
-                        Right files
-                          | null files ->
-                              return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
-                          | psPublish got `notElem` files ->
-                              return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
-                          | otherwise -> do
-                              extra <- withPhase timing SiblingValidation $
-                                validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
-                              case extra of
-                                Left failure -> return (Left failure)
-                                Right () -> case jrSaveMainJstg req of
-                                  -- Absent option: no document read, bind
-                                  -- or retention here; the old IO/error/
-                                  -- memory path below is unchanged.
-                                  Nothing -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre bootReceipt (Just helperPre)
-                                  Just _ -> do
-                                    -- Bind the exact validated Main
-                                    -- document before emission; finish
-                                    -- sites re-read and compare before
-                                    -- any export.
-                                    boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
-                                    case boundDoc of
-                                      Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
-                                      Right gotDoc -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt (Just helperPre)
+                  -- GHC-authoritative pre-frontend discovery and anchor
+                  -- beside the entry digest: the provider already exists
+                  -- here (the entry digest just succeeded), and every
+                  -- discovered helper source adds one digest, zero when
+                  -- there are no helpers.
+                  discovered <- withPhase timing SourceDigest
+                    (anchorDiscovered timing req layout ghcDir stage (frontendToolsDirs resourcesBoot) penv)
+                  case discovered of
+                    Left failure -> return (Left failure)
+                    Right (helperPre, manifest) -> do
+                      ann ("Compiling " ++ takeFileName (jrSource req))
+                      jstg <- runStagedPipeline verifier timing req layout jstgDir ghcDir jstgFile stage (frontendToolsDirs resourcesBoot) penv
+                      case jstg of
+                        Left failure -> return (Left (JarJSTG failure))
+                        Right got -> do
+                          docs <- collectDocs jstgDir
+                          case docs of
+                            Left why ->
+                              return (Left (JarJSTG (JstgUnreadable jstgDir why)))
+                            Right files
+                              | null files ->
+                                  return (Left (JarJSTG (JstgUnreadable jstgDir "frontend produced no JSTG document")))
+                              | psPublish got `notElem` files ->
+                                  return (Left (JarJSTG (JstgUnreadable jstgFile "expected module document missing")))
+                              | otherwise -> do
+                                  extra <- withPhase timing SiblingValidation $
+                                    validateExtraDocs (jrSchema req) (jrMaxJstgBytes req) (filter (/= psPublish got) files)
+                                  case extra of
+                                    Left failure -> return (Left failure)
+                                    Right () -> case jrSaveMainJstg req of
+                                      -- Absent option: no document read, bind
+                                      -- or retention here; the old IO/error/
+                                      -- memory path below is unchanged.
+                                      Nothing -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre bootReceipt (Just helperPre) (Just manifest)
+                                      Just _ -> do
+                                        -- Bind the exact validated Main
+                                        -- document before emission; finish
+                                        -- sites re-read and compare before
+                                        -- any export.
+                                        boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
+                                        case boundDoc of
+                                          Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
+                                          Right gotDoc -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt (Just helperPre) (Just manifest)
 
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
@@ -1667,8 +1684,8 @@ runBoundPipelineIn cwd (Just verifier) timing req =
 -- flow byte-for-byte unchanged; a declined fresh module is a hard
 -- error with no Java fallback, as is a claimed module that later
 -- fails.
-autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PolicyBind -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> Maybe BootNativeReceipt -> Maybe HelperDigests -> IO (Either JarFailure (JarSuccess, Maybe applied))
-autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBound got files programJar buildingJar recordFile srcPre bootReceipt helperPre = do
+autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PolicyBind -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> Maybe BootNativeReceipt -> Maybe HelperDigests -> Maybe DiscoveredManifest -> IO (Either JarFailure (JarSuccess, Maybe applied))
+autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBound got files programJar buildingJar recordFile srcPre bootReceipt helperPre discovered = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -1689,7 +1706,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
           -- legacy installs without a digest provider run the
           -- legacy record flow byte-for-byte unchanged, while a
           -- declined fresh module refuses with no fallback.
-          envAttempt <- attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre
+          envAttempt <- attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre discovered
           case envAttempt of
             Left failure -> return (Left failure)
             Right (NativeDeclined reason) ->
@@ -1992,25 +2009,13 @@ checkSourceStable req before = do
                 "source changed during the build; refusing rather than attesting swapped bytes"))
 
 -- | Pre-frontend helper-source digests: the path-to-digest map over
--- every @.hs@ sibling beside the entry source, in sorted path order.
--- The entry source itself is excluded: it already has its own
--- pre-frontend digest ('digestSource') and stability guard
--- ('checkSourceStable').
+-- the discovered helper sources (see 'digestDiscoveredHelpers'), in
+-- manifest order. The entry source itself is excluded: it already has
+-- its own pre-frontend digest ('digestSource') and stability guard
+-- ('checkSourceStable'). Selection never lists a directory: the
+-- discovery manifest is the file list, so hierarchical helpers are
+-- covered exactly and unrelated files can never enter the anchor map.
 type HelperDigests = [(FilePath, String)]
-
--- | Pure helper-digest candidate selection: the sorted sibling @.hs@
--- paths beside the entry source, excluding the entry source itself
--- by basename (every candidate shares the entry directory, so a
--- shared basename is the same file). Non-@.hs@ names never qualify,
--- so unrelated artifacts cannot enter the anchor map.
-helperDigestCandidates :: FilePath -> [FilePath] -> [FilePath]
-helperDigestCandidates entrySource names =
-  sort
-    [ takeDirectory entrySource </> name
-    | name <- names
-    , ".hs" `isSuffixOf` name
-    , name /= takeFileName entrySource
-    ]
 
 -- | Planned helper sources: every planned unit source except the
 -- entry unit (selected by document, like 'checkHelperSources', so a
@@ -2021,30 +2026,6 @@ helperDigestCandidates entrySource names =
 helperUnitSources :: [EnvelopeUnit] -> FilePath -> [FilePath]
 helperUnitSources units entryDoc =
   [unitSource u | u <- units, unitDoc u /= entryDoc]
-
--- | Digest every helper candidate pre-frontend through the caller
--- provider. No provider (or an unreadable source directory) yields
--- an empty map with zero provider calls; a provider failure for one
--- candidate only omits that candidate, never the build -- an
--- unrelated unreadable file must not fail compilation. With no
--- sibling @.hs@ files this makes ZERO provider calls.
-digestHelperSources :: JarRequest -> IO HelperDigests
-digestHelperSources req =
-  case jrDigestProvider req of
-    Nothing -> return []
-    Just provider -> do
-      listed <-
-        try (listDirectory (takeDirectory (jrSource req))) :: IO (Either IOException [FilePath])
-      case listed of
-        Left _ -> return []
-        Right names -> gather provider (helperDigestCandidates (jrSource req) names)
-  where
-    gather _ [] = return []
-    gather provider (path : rest) = do
-      digest <- provider path
-      case digest of
-        Left _ -> gather provider rest
-        Right sha -> fmap ((path, sha) :) (gather provider rest)
 
 -- | Post-frontend helper stability over the planned units, before any
 -- producer runs: for each planned helper source, a map miss refuses
@@ -2141,6 +2122,206 @@ recheckHelpersStable req (Just before) frozen = go frozen
                           (JarAuto
                             ("helper source changed during the build: "
                               ++ source ++ "; refusing rather than attesting swapped bytes")))
+
+-- | GHC-authoritative discovered sources: the module-to-file manifest
+-- from a pinned-frontend @--discover-sources@ run. Module stems
+-- (document basenames minus @.jstg.json@) pair with the canonical
+-- absolute source paths dependency analysis actually found, sorted by
+-- module for determinism.
+type DiscoveredManifest = [(String, FilePath)]
+
+-- | Discovery manifest filename inside the owned GHC directory: never
+-- under the JSTG directory, so 'collectDocs' cannot pick it up, and
+-- never beside a document GHC itself writes.
+discoveryManifestName :: FilePath
+discoveryManifestName = "discovered-sources.json"
+
+-- | Manifest shape bounds: a build that names more modules, or longer
+-- names or paths, than these is refused rather than parsed. Real
+-- manifests are tiny; the bounds only stop a tampered manifest from
+-- becoming a resource sink.
+discoveryMaxEntries :: Int
+discoveryMaxEntries = 4096
+
+discoveryMaxModuleBytes :: Int
+discoveryMaxModuleBytes = 256
+
+discoveryMaxPathBytes :: Int
+discoveryMaxPathBytes = 4096
+
+-- | Strict discovery-manifest parse: exactly @{"schema_version": 1,
+-- "sources": [{"module", "file"}]}@ with absolute paths, no duplicate
+-- modules, no empty names. Anything else refuses with a discriminating
+-- diagnostic; there is no lenient shape and no fallback mapping.
+parseDiscoveryManifest :: String -> Either String DiscoveredManifest
+parseDiscoveryManifest text = case parseJson text of
+  Left why -> Left ("discovery manifest unparsable: " ++ why)
+  Right (JObj kvs) -> do
+    check (lookup "schema_version" kvs == Just (JNum "1"))
+      "discovery manifest needs schema_version 1"
+    srcs <- case lookup "sources" kvs of
+      Just (JArr vs) -> Right vs
+      _ -> Left "discovery manifest needs a sources array"
+    check (length srcs <= discoveryMaxEntries)
+      "discovery manifest lists too many sources; refusing"
+    entries <- mapM entry srcs
+    check (length (nub (map fst entries)) == length entries)
+      "discovery manifest names a duplicate module; refusing"
+    return (sort entries)
+  Right _ -> Left "discovery manifest must be an object"
+  where
+    check True _ = Right ()
+    check False why = Left why
+    entry (JObj fields) = do
+      modul <- case lookup "module" fields of
+        Just (JStr m) -> Right m
+        _ -> Left "discovery manifest source needs a module string"
+      path <- case lookup "file" fields of
+        Just (JStr p) -> Right p
+        _ -> Left "discovery manifest source needs a file string"
+      check (not (null modul) && length modul <= discoveryMaxModuleBytes && '\0' `notElem` modul)
+        "discovery manifest names an invalid module; refusing"
+      check (not (null path) && length path <= discoveryMaxPathBytes && '\0' `notElem` path && isAbsolute path)
+        "discovery manifest names a non-absolute file; refusing"
+      return (modul, path)
+    entry _ = Left "discovery manifest source must be an object"
+
+-- | Pure discovery argv: the manifest flag plus the shared frontend
+-- base args. The staged run below executes exactly this.
+discoveryArgs :: JarRequest -> FilePath -> FilePath -> [String]
+discoveryArgs req ghcDir manifestPath =
+  ["--discover-sources", manifestPath] ++ frontendBaseArgs req ghcDir
+
+-- | Digest every discovered helper pre-frontend through the caller
+-- provider: the manifest modules except the entry module. No provider
+-- yields an empty map; a provider failure for one candidate only
+-- omits that candidate (the post-frontend agreement names it loudly
+-- instead). Never lists a directory: the manifest is the file list.
+digestDiscoveredHelpers :: JarRequest -> DiscoveredManifest -> IO HelperDigests
+digestDiscoveredHelpers req manifest =
+  case jrDigestProvider req of
+    Nothing -> return []
+    Just provider -> gather provider [path | (modul, path) <- manifest, modul /= "Main"]
+  where
+    gather _ [] = return []
+    gather provider (path : rest) = do
+      digest <- provider path
+      case digest of
+        Left _ -> gather provider rest
+        Right sha -> fmap ((path, sha) :) (gather provider rest)
+
+-- | Discovery staging grants: the compile grants ('compilerStageInputs')
+-- with the owned tmp leaf swapped to @stage/discovery-tmp@. Discovery
+-- runs before the compile in the same stage, and each staged run
+-- exclusively owns its tmp ('makeOwnedDir' refuses an existing
+-- directory), so sharing @stage/child-tmp@ would make the second
+-- creation fail -- or worse, reuse a non-empty tmp.
+discoveryStageInputs :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
+  -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
+  -> StageInputs
+discoveryStageInputs frontendInvocation frontendTarget supInvocation supTarget
+    req ghcDir stage asmExecs env =
+  let base = compilerStageInputs frontendInvocation frontendTarget supInvocation supTarget
+        req ghcDir ghcDir stage asmExecs env
+      owned = stage </> "child-tmp"
+      tmp = stage </> "discovery-tmp"
+  in base
+    { readablePaths = nub (map (\p -> if p == owned then tmp else p) (readablePaths base))
+    , writableRoots = nub (map (\p -> if p == owned then tmp else p) (writableRoots base))
+    , pinnedEnv = map (\(k, v) -> if k == "TMPDIR" then (k, tmp) else (k, v)) (pinnedEnv base)
+    }
+
+-- | GHC-authoritative pre-frontend discovery: run the pinned frontend
+-- @--discover-sources@ with the compile flags (same
+-- 'frontendBaseArgs' definition, only the output flag differs),
+-- staged exactly like the compile (same sandbox grants, owned GHC
+-- directory as cwd and manifest home), and parse the manifest. Any
+-- launch, exit, read, or parse refusal fails the build loudly before
+-- the compile runs -- discovery never falls back and never guesses.
+runFrontendDiscovery :: Timing -> JarRequest -> InstalledLayout -> FilePath -> FilePath -> [FilePath] -> PolicyBind -> IO (Either JarFailure DiscoveredManifest)
+runFrontendDiscovery timing req layout ghcDir stage toolsDirs bind = do
+  let manifestPath = ghcDir </> discoveryManifestName
+      argv = discoveryArgs req ghcDir manifestPath
+  outcome <- case bind of
+    Nothing ->
+      fmap Right (withPhase timing SourceDigest
+        (runCapturedIn ghcDir
+          (SupervisedRequest (jrSupervisor req) (frontendExe layout) argv
+            (jrTimeoutSecs req) (jrCpuSecs req) (jrTimeoutSecs req))
+          (jrCaps req)))
+    Just (Left why) ->
+      return (Left why)
+    Just (Right env) -> do
+      feT <- resolveExecTarget (frontendExe layout)
+      case feT of
+        Left why ->
+          return (Left ("frontend executable unresolvable: " ++ why))
+        Right fe -> do
+          supT <- resolveExecTarget (jrSupervisor req)
+          case supT of
+            Left why ->
+              return (Left ("discovery supervisor unresolvable: " ++ why))
+            Right supTarget -> do
+              asmT <- resolveAssemblerExecs toolsDirs (fst env)
+              case asmT of
+                Left why ->
+                  return (Left ("frontend assembler unbound: " ++ why))
+                Right asmExecs -> do
+                  let feInvocation = frontendExe layout
+                      supInvocation = jrSupervisor req
+                      inputs = discoveryStageInputs feInvocation fe supInvocation supTarget
+                        req ghcDir stage asmExecs env
+                      policyDir = stage </> "discovery-policy"
+                  madeTmp <- makeOwnedDir (stage </> "discovery-tmp")
+                  case madeTmp of
+                    Left why -> return (Left why)
+                    Right _ -> do
+                      madePol <- makeOwnedDir policyDir
+                      case madePol of
+                        Left why -> return (Left why)
+                        Right _ -> do
+                          staged <- withStagedFrontendPolicy policyDir inputs $ \(eff, profile) ->
+                            case wrapRequestArgv eff profile (feInvocation : argv) of
+                              Left why -> pure (Left ("discovery policy refused: " ++ why))
+                              Right [] -> pure (Left "discovery policy produced empty argv")
+                              Right (exe : args) -> fmap Right (withPhase timing SourceDigest
+                                (runCapturedIn ghcDir
+                                  (SupervisedRequest (jrSupervisor req) exe args
+                                    (jrTimeoutSecs req) (jrCpuSecs req) (jrTimeoutSecs req))
+                                  (jrCaps req)))
+                          case staged of
+                            Left why -> pure (Left ("discovery staging failed: " ++ why))
+                            Right (Left why) -> pure (Left why)
+                            Right (Right captured) -> pure (Right captured)
+  case outcome of
+    Left why -> return (Left (JarJSTG (ToolUnbound (frontendExe layout) ("frontend discovery environment unavailable: " ++ why))))
+    Right captured -> case coProc captured of
+      ProcOk -> do
+        content <- readBoundedInput (jrMaxJstgBytes req) manifestPath
+        case content of
+          Left failure ->
+            return (Left (JarJSTG (JstgUnreadable manifestPath ("discovery manifest unreadable: " ++ show failure))))
+          Right bounded -> case parseDiscoveryManifest (decodedText bounded) of
+            Left why -> return (Left (JarJSTG (JstgUnreadable manifestPath ("discovery manifest refused: " ++ why))))
+            Right manifest -> return (Right manifest)
+      _ -> return (Left (JarJSTG (FrontendFailed captured)))
+
+-- | Pre-frontend discovery plus anchor in one step: run the manifest
+-- discovery, then digest every discovered helper through the caller
+-- provider. Returns the anchor map with the manifest it was built
+-- from, so planning can verify the same module set the digests
+-- covered; the pair threads together and 'planEnvelopeIO' refuses a
+-- split. A discovery failure fails the build before any digest, and
+-- a manifest that names no helpers yields an empty anchor with zero
+-- provider calls.
+anchorDiscovered :: Timing -> JarRequest -> InstalledLayout -> FilePath -> FilePath -> [FilePath] -> PolicyBind -> IO (Either JarFailure (Maybe HelperDigests, Maybe DiscoveredManifest))
+anchorDiscovered timing req layout ghcDir stage toolsDirs bind = do
+  found <- runFrontendDiscovery timing req layout ghcDir stage toolsDirs bind
+  case found of
+    Left failure -> return (Left failure)
+    Right manifest -> do
+      anchor <- withPhase timing SourceDigest (digestDiscoveredHelpers req manifest)
+      return (Right (Just anchor, Just manifest))
 
 -- | Thread ExpectedBindings through the established caller digest
 -- provider: the pre-frontend source SHA is kept as the expected
@@ -2655,6 +2836,31 @@ bindJavaExec _ann resources =
 bootPaths :: DiscoveredResources -> [FilePath]
 bootPaths resources = [bootPath doc | doc <- bootDocs resources]
 
+-- | Frontend base argv shared by compilation and pre-frontend
+-- discovery: the opt level, lint check flags, and the hermetic GHC
+-- invocation (@-no-link@, ambient package state disabled, owned
+-- output dir, the single @-i@ source directory, the entry source).
+-- Both argv are built from this one definition, so discovery cannot
+-- drift from the compile it precedes; only the output flag differs
+-- (@--jstg-out@ versus @--discover-sources@). Mirrors the reference
+-- step.
+frontendBaseArgs :: JarRequest -> FilePath -> [String]
+frontendBaseArgs req ghcDir =
+  [ jrOpt req ]
+  ++ map frontendCheckFlag (jrFrontendChecks req)
+  ++ [ "-no-link"
+     -- Ignore ambient package state: -no-user-package-db skips the
+     -- user DB (sandbox EPERM on ~/.ghc reads), and -package-env -
+     -- disables env-file/default/local searches that parseDynamicFlags
+     -- would otherwise probe via interpretPackageEnv (pinned GHC.hs).
+     -- The global/system DBs stay available.
+     , "-no-user-package-db"
+     , "-package-env", "-"
+     , "-outputdir", ghcDir
+     , "-i" ++ takeDirectory (jrSource req)
+     , jrSource req
+     ]
+
 -- | The JSTG-stage request: frontend argv mirrors the reference step.
 pipelineRequest :: JarRequest -> InstalledLayout -> FilePath -> FilePath -> FilePath -> PipelineRequest
 pipelineRequest req layout jstgDir ghcDir jstgFile =
@@ -2665,20 +2871,7 @@ pipelineRequest req layout jstgDir ghcDir jstgFile =
         SupervisedRequest
           (jrSupervisor req)
           (frontendExe layout)
-          ([ "--jstg-out", jstgDir, jrOpt req ]
-          ++ map frontendCheckFlag (jrFrontendChecks req)
-          ++ [ "-no-link"
-          -- Ignore ambient package state: -no-user-package-db skips the
-          -- user DB (sandbox EPERM on ~/.ghc reads), and -package-env -
-          -- disables env-file/default/local searches that parseDynamicFlags
-          -- would otherwise probe via interpretPackageEnv (pinned GHC.hs).
-          -- The global/system DBs stay available.
-          , "-no-user-package-db"
-          , "-package-env", "-"
-          , "-outputdir", ghcDir
-          , "-i" ++ takeDirectory (jrSource req)
-          , jrSource req
-          ])
+          ([ "--jstg-out", jstgDir ] ++ frontendBaseArgs req ghcDir)
           (jrTimeoutSecs req)
           (jrCpuSecs req)
           (jrTimeoutSecs req)
@@ -3513,24 +3706,39 @@ docStem doc =
          stem -> Right stem
        else Left ("envelope plan refuses an incomplete module document name: " ++ doc)
 
--- | Helper source for a document stem: the sibling source beside the
--- entry source spelling. The entry unit always keeps the caller
--- spelling itself, never this mapping.
+-- | Helper source for a document stem: GHC's module finder maps dots
+-- to directory separators under the single @-i@ directory the driver
+-- passes, so @Foo.Bar@ lives at @Foo/Bar.hs@ beside the entry source
+-- and a dotless stem stays a flat sibling. The entry unit always
+-- keeps the caller spelling itself, never this mapping. The mapping
+-- is verified per build against the discovery manifest
+-- ('checkDiscoveredAgreement'), never trusted on its own.
 helperSourceFor :: FilePath -> String -> FilePath
-helperSourceFor entrySource stem = takeDirectory entrySource </> stem ++ ".hs"
+helperSourceFor entrySource stem = takeDirectory entrySource </> map dotToSlash stem ++ ".hs"
+  where
+    dotToSlash '.' = '/'
+    dotToSlash c = c
 
 -- | Plan the multi-document envelope units for one producer
 -- invocation: the entry document (the frozen @Main.jstg.json@ seam,
 -- by filename) plus every helper document, with helpers sorted and
--- the entry last. Refusals, all before any tool runs: no documents,
--- the entry document missing from the collected documents, more than
--- one document carrying the entry basename (multiple entries), two
--- documents sharing a module stem (duplicate identities, which would
--- collide on one envelope output), or an incomplete module document
--- name. Helper-source readability is NOT checked here -- see
+-- the entry last. The optional discovery manifest selects helper
+-- sources GHC-authoritatively: with a manifest, every document stem
+-- must equal the manifest module set exactly (a compiled-but-
+-- undiscovered module, or a discovered-but-uncompiled one, means the
+-- graph changed between discovery and compilation and refuses), and
+-- each helper unit takes the manifest path verbatim -- never the
+-- guessed mapping. Without a manifest (legacy unanchored flow) helpers
+-- fall back to 'helperSourceFor'. Refusals, all before any tool runs:
+-- no documents, the entry document missing from the collected
+-- documents, more than one document carrying the entry basename
+-- (multiple entries), two documents sharing a module stem (duplicate
+-- identities, which would collide on one envelope output), an
+-- incomplete module document name, or any manifest disagreement.
+-- Helper-source readability is NOT checked here -- see
 -- 'checkHelperSources', which runs next in 'attemptNativeEnvelope'.
-planEnvelopeUnits :: FilePath -> FilePath -> FilePath -> [FilePath] -> Either String [EnvelopeUnit]
-planEnvelopeUnits entrySource stage entryDoc docs =
+planEnvelopeUnits :: FilePath -> FilePath -> FilePath -> [FilePath] -> Maybe DiscoveredManifest -> Either String [EnvelopeUnit]
+planEnvelopeUnits entrySource stage entryDoc docs discovered =
   case mapM docStem docs of
     Left why -> Left why
     Right stems -> planUnits (zip docs stems)
@@ -3548,11 +3756,14 @@ planEnvelopeUnits entrySource stage entryDoc docs =
       | otherwise = case lookup entryDoc named of
           Nothing ->
             Left ("envelope plan needs the entry document among the collected documents: " ++ entryDoc)
-          Just entryStem ->
-            Right [unitFor doc stem | (doc, stem) <- sortedHelpers ++ [(entryDoc, entryStem)]]
+          Just entryStem -> case discovered of
+            Nothing -> Right [unitForLegacy doc stem | (doc, stem) <- sortedHelpers ++ [(entryDoc, entryStem)]]
+            Just manifest -> do
+              checkManifestAgreement (map snd named) manifest
+              mapM (unitForManifest manifest) (sortedHelpers ++ [(entryDoc, entryStem)])
       where
         sortedHelpers = sort [(doc, stem) | (doc, stem) <- named, doc /= entryDoc]
-        unitFor doc stem = EnvelopeUnit doc source out
+        unitForLegacy doc stem = EnvelopeUnit doc source out
           where
             source
               | doc == entryDoc = entrySource
@@ -3560,6 +3771,24 @@ planEnvelopeUnits entrySource stage entryDoc docs =
             out
               | doc == entryDoc = stage </> "envelope.json"
               | otherwise = stage </> stem ++ ".envelope.json"
+        unitForManifest manifest (doc, stem) = case (doc == entryDoc, lookup stem manifest) of
+          (True, _) -> Right (EnvelopeUnit doc entrySource (stage </> "envelope.json"))
+          (False, Just path) -> Right (EnvelopeUnit doc path (stage </> stem ++ ".envelope.json"))
+          (False, Nothing) ->
+            Left ("envelope plan cannot map compiled module " ++ stem ++ " to a discovered source; refusing")
+    -- | Manifest agreement: the compiled document stems must equal the
+    -- discovered module set exactly, in either direction. Set equality
+    -- (not subset) detects a graph change between discovery and
+    -- compilation no matter which side gained or lost a module.
+    checkManifestAgreement :: [String] -> DiscoveredManifest -> Either String ()
+    checkManifestAgreement stems manifest =
+      let missing = sort [stem | stem <- stems, stem `notElem` map fst manifest]
+          extra = sort [modul | (modul, _) <- manifest, modul `notElem` stems]
+      in case (missing, extra) of
+        ([], []) -> Right ()
+        _ ->
+          Left ("envelope plan disagrees with the discovery manifest (compiled-but-undiscovered: "
+            ++ intercalate ", " missing ++ "; discovered-but-uncompiled: " ++ intercalate ", " extra ++ "); refusing")
 
 -- | Producer arguments for one envelope invocation over the planned
 -- units: repeatable (@--doc@, @--source@, @--out@) triples in unit
@@ -3593,26 +3822,56 @@ checkHelperSources entryDoc units = go [unitSource u | u <- units, unitDoc u /= 
         else return (Left ("native envelope refuses a missing or unreadable helper source: " ++ source ++ "; refusing without fallback"))
 
 -- | Plan plus helper-source checks for 'attemptNativeEnvelope': pure
--- planning first, then the readability gate, then the helper
--- stability gate over the pre-frontend anchor map, all before any
--- tool runs. Planning and readability refusals are 'JarCompile' with
--- no fallback; stability refusals are 'JarAuto', mirroring
+-- planning first, then the entry-against-manifest agreement, the
+-- readability gate, and the helper stability gate over the
+-- pre-frontend anchor map, all before any tool runs. Planning,
+-- agreement, and readability refusals are 'JarCompile' with no
+-- fallback; stability refusals are 'JarAuto', mirroring
 -- 'checkSourceStable' for the entry source. 'Nothing' skips the
--- stability gate (paths without a pre-frontend capture stay
--- byte-for-byte, and a single-unit plan never touches the provider).
-planEnvelopeIO :: JarRequest -> FilePath -> FilePath -> [FilePath] -> Maybe HelperDigests -> IO (Either JarFailure [EnvelopeUnit])
-planEnvelopeIO req stage entryDoc docs helperPre =
-  case planEnvelopeUnits (jrSource req) stage entryDoc docs of
-    Left why -> return (Left (JarCompile why))
-    Right units -> do
-      helperOk <- checkHelperSources entryDoc units
-      case helperOk of
-        Left why -> return (Left (JarCompile why))
-        Right () -> do
-          helperStable <- checkHelpersStable req helperPre units entryDoc
-          case helperStable of
-            Left failure -> return (Left failure)
-            Right () -> return (Right units)
+-- anchor and manifest gates (paths without a pre-frontend capture
+-- stay byte-for-byte, and a single-unit plan never touches the
+-- provider). A manifest without an anchor (or vice versa) is an
+-- internal gating divergence and refuses fail-closed.
+planEnvelopeIO :: JarRequest -> FilePath -> FilePath -> [FilePath] -> Maybe HelperDigests -> Maybe DiscoveredManifest -> IO (Either JarFailure [EnvelopeUnit])
+planEnvelopeIO req stage entryDoc docs helperPre discovered =
+  case (helperPre, discovered) of
+    (Nothing, Just _) -> return (Left (JarCompile "internal error: discovery manifest without helper anchor; refusing"))
+    (Just _, Nothing) -> return (Left (JarCompile "internal error: helper anchor without discovery manifest; refusing"))
+    _ -> case planEnvelopeUnits (jrSource req) stage entryDoc docs discovered of
+      Left why -> return (Left (JarCompile why))
+      Right units -> do
+        entryOk <- case discovered of
+          Nothing -> return (Right ())
+          Just manifest -> checkDiscoveredEntry (jrSource req) manifest
+        case entryOk of
+          Left failure -> return (Left failure)
+          Right () -> do
+            helperOk <- checkHelperSources entryDoc units
+            case helperOk of
+              Left why -> return (Left (JarCompile why))
+              Right () -> do
+                helperStable <- checkHelpersStable req helperPre units entryDoc
+                case helperStable of
+                  Left failure -> return (Left failure)
+                  Right () -> return (Right units)
+
+-- | Entry-against-manifest agreement: the discovery manifest must map
+-- @Main@ to the entry source itself (canonically compared, since the
+-- manifest carries canonical paths). A mismatch means the frontend
+-- discovered a different target than the driver requested -- a
+-- changed graph between discovery and compilation -- and refuses
+-- loudly rather than pairing the documents with the wrong sources.
+checkDiscoveredEntry :: FilePath -> DiscoveredManifest -> IO (Either JarFailure ())
+checkDiscoveredEntry entrySource manifest = do
+  canon <- try (canonicalizePath entrySource) :: IO (Either IOException FilePath)
+  case canon of
+    Left err -> return (Left (JarCompile ("cannot canonicalize entry source " ++ entrySource ++ ": " ++ show err ++ "; refusing")))
+    Right canonEntry -> case lookup "Main" manifest of
+      Just path
+        | path == canonEntry -> return (Right ())
+        | otherwise ->
+            return (Left (JarCompile ("discovery manifest maps Main to " ++ path ++ " but the entry source is " ++ canonEntry ++ "; target or graph changed; refusing")))
+      Nothing -> return (Left (JarCompile "discovery manifest names no Main module; refusing"))
 
 -- | Native envelope claim paths: the produced envelope files
 -- (helpers sorted, entry last) plus BOTH observed argv of the ONE
@@ -3663,8 +3922,8 @@ data NativeAttempt
   deriving (Eq, Show)
 
 attemptNativeEnvelope :: DiscoveredResources -> JarRequest -> FilePath -> FilePath -> [FilePath]
-  -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe HelperDigests -> IO (Either JarFailure NativeAttempt)
-attemptNativeEnvelope resources req stage jstgFile docs timeout cpu caps penv helperPre = do
+  -> Double -> Double -> CaptureCaps -> PolicyBind -> Maybe HelperDigests -> Maybe DiscoveredManifest -> IO (Either JarFailure NativeAttempt)
+attemptNativeEnvelope resources req stage jstgFile docs timeout cpu caps penv helperPre discovered = do
   -- Snapshot-before-resolve: a native claim is snapshot-bound, so
   -- without a caller digest provider no claim is available and the
   -- caller keeps the legacy Java lowering byte-for-byte
@@ -3683,14 +3942,14 @@ attemptNativeEnvelope resources req stage jstgFile docs timeout cpu caps penv he
     Just provider -> do
       -- Multi-document plan plus helper-source gates, before any
       -- snapshot or executable work: planning is pure, the readability
-      -- check only stats sibling sources, and the stability gate only
+      -- check only stats planned sources, and the stability gate only
       -- re-digests planned helper sources (vacuous on the legacy
       -- single-module shape), so a refusal here runs no tool and
       -- leaves no new failure mode on the legacy single-module shape.
-      -- The helper anchor rides in from the pre-frontend capture; a
-      -- missing anchor ('Nothing') skips the gate and stays
-      -- byte-for-byte.
-      planned <- planEnvelopeIO req stage jstgFile docs helperPre
+      -- The helper anchor and discovery manifest ride in from the
+      -- pre-frontend capture; missing both ('Nothing') skips the gates
+      -- and stays byte-for-byte.
+      planned <- planEnvelopeIO req stage jstgFile docs helperPre discovered
       case planned of
         Left failure -> pure (Left failure)
         Right units -> do
@@ -3742,9 +4001,10 @@ attemptNativeEnvelope resources req stage jstgFile docs timeout cpu caps penv he
                                   -- argv below, so evidence and execution
                                   -- cover the actual binaries selected from
                                   -- snapshot-covered bytes, never a
-                                  -- pre-snapshot guess. Every helper source is a
-                                  -- sibling of the entry source, so the bound
-                                  -- source directory already covers them, as the
+                                  -- pre-snapshot guess. Every helper source comes
+                                  -- from the discovery manifest under the entry
+                                  -- source directory, so the bound source
+                                  -- directory already covers them, as the
                                   -- bound JSTG directory covers every document.
                                   -- The producer runs through the staged native-tool
                                   -- policy (owned input/output/tool/hash/runtime

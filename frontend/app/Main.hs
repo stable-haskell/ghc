@@ -9,6 +9,17 @@
 --
 -- > ghc-jvm-frontend [--ghc-libdir DIR] --jstg-out DIR [--jstg-no-hook] GHC-FLAGS... MODULES...
 --
+-- > ghc-jvm-frontend [--ghc-libdir DIR] --discover-sources OUT GHC-FLAGS... MODULES...
+--
+-- @--discover-sources@ runs only GHC dependency analysis with the
+-- caller flags and reports the home source files GHC actually
+-- discovered (at @OUT@, a JSON object mapping module names to
+-- canonical absolute source paths established by canonicalization)
+-- without compiling anything. The installed driver runs it with the
+-- compile flags before compilation to anchor the exact helper
+-- sources GHC will read; only @--jstg-out@ is refused, keeping one
+-- output shape per run.
+--
 -- It compiles like @ghc --make@, always recompiling, and writes
 -- @DIR/<Module>.jstg.json@ for every module it compiles. The hook chains to
 -- the default codegen, so interfaces and objects are the oracle's own
@@ -48,16 +59,16 @@
 -- 3 a module failed to serialize or produced no document.
 module Main (main) where
 
-import Control.Exception (throwIO)
+import Control.Exception (IOException, throwIO, try)
 import Control.Monad (forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import qualified Data.ByteString.Builder as BB
 import Data.IORef
-import Data.List (group, sort)
-import System.Directory (createDirectoryIfMissing, renameFile)
+import Data.List (group, intercalate, sort, sortOn)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist, getPermissions, readable, renameFile)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath ((</>))
+import System.FilePath ((</>), takeDirectory)
 import System.IO (hPutStrLn, stderr, withBinaryFile, IOMode (..))
 
 import qualified GHC as G
@@ -99,9 +110,10 @@ import GHC.Utils.TmpFs (TempDir (..))
 import GHC.Unit.Home.Graph (HomeUnitGraph, lookupHugByModule)
 import GHC.Unit.Home.ModInfo (hm_iface)
 import GHC.Unit.Module (Module, mkModule, moduleName, moduleNameString, moduleUnit)
-import GHC.Unit.Module.Graph (mgModSummaries)
+import GHC.Unit.Module.Graph (ModuleGraph, mgModSummaries)
 import GHC.Unit.Module.ModIface (mi_mod_hash)
-import GHC.Unit.Module.ModSummary (ms_home_imps, ms_hsc_src, ms_hspp_opts, ms_mod, ms_mod_name)
+import GHC.Unit.Module.Location (ml_hs_file)
+import GHC.Unit.Module.ModSummary (ms_home_imps, ms_hsc_src, ms_hspp_opts, ms_location, ms_mod, ms_mod_name)
 import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
 import GHC.Version (cProjectVersion)
 
@@ -117,11 +129,12 @@ data Opts = Opts
   , optOut :: Maybe FilePath
   , optHook :: Bool
   , optJstgOnly :: Bool
+  , optDiscover :: Maybe FilePath
   , optRest :: [String]
   }
 
 parseOpts :: [String] -> Either String Opts
-parseOpts = go (Opts Nothing Nothing True False [])
+parseOpts = go (Opts Nothing Nothing True False Nothing [])
   where
     go o = \case
       [] -> Right o {optRest = reverse (optRest o)}
@@ -129,13 +142,15 @@ parseOpts = go (Opts Nothing Nothing True False [])
       "--jstg-out" : d : xs -> go o {optOut = Just d} xs
       "--jstg-no-hook" : xs -> go o {optHook = False} xs
       "--jstg-only" : xs -> go o {optJstgOnly = True} xs
-      [flag] | flag `elem` ["--ghc-libdir", "--jstg-out"] -> Left (flag ++ " needs an argument")
+      "--discover-sources" : d : xs -> go o {optDiscover = Just d} xs
+      [flag] | flag `elem` ["--ghc-libdir", "--jstg-out", "--discover-sources"] -> Left (flag ++ " needs an argument")
       x : xs -> go o {optRest = x : optRest o} xs
 
 usage :: String -> IO a
 usage msg = do
   hPutStrLn stderr ("ghc-jvm-frontend: " ++ msg)
   hPutStrLn stderr "usage: ghc-jvm-frontend [--ghc-libdir DIR] --jstg-out DIR [--jstg-no-hook | --jstg-only] GHC-FLAGS... MODULES..."
+  hPutStrLn stderr "   or: ghc-jvm-frontend [--ghc-libdir DIR] --discover-sources OUT GHC-FLAGS... MODULES..."
   exitWith (ExitFailure 2)
 
 -- | Flags whose effect on the hook path has not been measured (ADR 0010 §1).
@@ -304,10 +319,28 @@ main = do
     usage "--jstg-only requires explicit -no-link"
   when (optJstgOnly opts && "-fno-code" `elem` optRest opts) $
     usage "--jstg-only is incompatible with -fno-code"
+  case optDiscover opts of
+    -- Discovery reports dependency analysis with the exact caller
+    -- flags, so it accepts the compile surface: @--jstg-only@ runs
+    -- the identical isolation below, and @--jstg-no-hook@ is inert
+    -- (no codegen hook is installed without @--jstg-out@). Only
+    -- @--jstg-out@ is refused, keeping one output shape per run.
+    Just _ -> case optOut opts of
+      Just _ -> usage "--discover-sources cannot be combined with --jstg-out"
+      Nothing -> pure ()
+    Nothing -> pure ()
   libdir <- maybe (usage "--ghc-libdir is required for a development build") pure (maybe Paths.ghcLibdir Just (optLibdir opts))
-  outDir <- case (optHook opts, optOut opts) of
-    (True, Nothing) -> usage "--jstg-out is required"
-    (_, d) -> pure d
+  outDir <- case (optDiscover opts, optHook opts, optOut opts) of
+    (Just _, _, _) -> pure Nothing
+    (Nothing, True, Nothing) -> usage "--jstg-out is required"
+    (Nothing, _, d) -> pure d
+  -- @--jstg-only@ isolation root: the document directory for compiles,
+  -- the manifest parent for discovery, so both run the identical
+  -- preprocessing confinement and path checks below.
+  let isoDir = case (optJstgOnly opts, outDir, optDiscover opts) of
+        (True, Just dir, _) -> Just dir
+        (True, Nothing, Just out) -> Just (takeDirectory out)
+        _ -> Nothing
   written <- newIORef []
   pending <- newIORef []
   failures <- newIORef []
@@ -324,7 +357,7 @@ main = do
     -- and -dunique-increment are silently ignored (regression test in
     -- tests/e2e/test_frontend.py).
     liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
-    dfIsolated <- case (optJstgOnly opts, outDir) of
+    dfIsolated <- case (optJstgOnly opts, isoDir) of
       (True, Just dir) -> liftIO (isolateJstgOnlyArtifacts dir df1)
       _ -> pure df1
     _ <- G.setSessionDynFlags (gopt_set dfIsolated Opt_ForceRecomp)
@@ -338,7 +371,7 @@ main = do
     -- CPP/HsPp (pinned Pipeline.hs:721-733), so refuse there, before any
     -- pragma-driven preprocessing write. Post-depanal checks below remain
     -- as the module-naming backstop.
-    when (optJstgOnly opts) $ forM_ outDir $ \dir ->
+    when (optJstgOnly opts) $ forM_ isoDir $ \dir ->
       installJstgOnlyPhaseHook allowedBackend dir
     -- An OPTIONS_GHC pragma sets a refused flag in its module's own flags,
     -- which the command line never shows (Goal 0005 freeze section 11, N11).
@@ -352,10 +385,18 @@ main = do
         let refusedBackendHere = refusedJstgOnlyBackend allowedBackend (ms_hspp_opts ms)
         unless (null refusedBackendHere) $
           liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused backend: " ++ unwords refusedBackendHere))
-        forM_ outDir $ \dir -> do
+        forM_ isoDir $ \dir -> do
           let refusedPathsHere = refusedJstgOnlyPaths dir (ms_hspp_opts ms)
           unless (null refusedPathsHere) $
             liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused paths: " ++ unwords refusedPathsHere))
+    -- Discovery reports the dependency analysis and stops: no load,
+    -- no codegen, no documents. Session setup (flags, refusals,
+    -- isolation) is identical to the compile path above; passing the
+    -- compile flags is the caller's construction, enforced driver-side
+    -- by building both argv from one definition.
+    case optDiscover opts of
+      Just out -> liftIO (emitDiscovered out graph0) >> liftIO (exitWith ExitSuccess)
+      Nothing -> pure ()
     res <- G.load G.LoadAllTargets
     -- A module's interface, and with it its ABI hash, is made after codegen,
     -- so the documents are completed and written here (spec V2.7).
@@ -409,6 +450,78 @@ writeDocument dir written name doc = do
   withBinaryFile tmp WriteMode $ \h -> BB.hPutBuilder h (BB.stringUtf8 (render doc))
   renameFile tmp final
   modifyIORef' written (name :)
+
+-- | GHC-authoritative source discovery (@--discover-sources@): the home
+-- file modules dependency analysis actually found, as a JSON manifest
+-- mapping module names to source files GHC would read. Every home
+-- file module must carry a located source: an unlocated one refuses
+-- loudly instead of being silently omitted. Every path is
+-- established absolute by canonicalization (never claimed from the
+-- Finder spelling), then proved present and readable -- canonicalization
+-- alone does not prove the driver can anchor the file, and a file
+-- that vanishes or is unreadable refuses loudly instead of emitting
+-- a stale manifest. Sorted by module, written atomically; a failed
+-- analysis (or an empty home set, which cannot cover the requested
+-- target) refuses loudly instead of emitting an empty manifest.
+-- Document names stay flat (@\<Module>.jstg.json@); only this manifest
+-- carries paths, and only the driver consumes it (pre-frontend anchor
+-- and agreement check).
+emitDiscovered :: FilePath -> Maybe ModuleGraph -> IO ()
+emitDiscovered out mgraph = case mgraph of
+  Nothing -> do
+    hPutStrLn stderr "ghc-jvm-frontend: dependency analysis failed; refusing discovery"
+    exitWith (ExitFailure 1)
+  Just graph -> do
+    let home = [ms | ms <- mgModSummaries graph, ms_hsc_src ms == HsSrcFile]
+        unlocated =
+          [ moduleNameString (ms_mod_name ms)
+          | ms <- home
+          , Nothing <- [ml_hs_file (ms_location ms)]
+          ]
+    unless (null unlocated) $ do
+      hPutStrLn stderr ("ghc-jvm-frontend: dependency analysis found home modules without source files: "
+        ++ intercalate ", " unlocated ++ "; refusing discovery")
+      exitWith (ExitFailure 1)
+    let mods =
+          sortOn fst
+            [ (moduleNameString (ms_mod_name ms), file)
+            | ms <- home
+            , Just file <- [ml_hs_file (ms_location ms)]
+            ]
+    if null mods
+      then do
+        hPutStrLn stderr "ghc-jvm-frontend: dependency analysis found no home sources; refusing discovery"
+        exitWith (ExitFailure 1)
+      else do
+        canon <- mapM establish mods
+        createDirectoryIfMissing True (takeDirectory out)
+        let doc =
+              obj
+                [ ("schema_version", JNum 1)
+                , ("sources", JArr [obj [("file", JStr file), ("module", JStr name)] | (name, file) <- canon])
+                ]
+            tmp = out ++ ".tmp"
+        withBinaryFile tmp WriteMode $ \h -> BB.hPutBuilder h (BB.stringUtf8 (render doc))
+        renameFile tmp out
+        hPutStrLn stderr ("ghc-jvm-frontend: discovered " ++ show (length canon) ++ " sources")
+  where
+    establish (name, file) = do
+      established <- try (canonicalizePath file) :: IO (Either IOException FilePath)
+      case established of
+        Left err -> do
+          hPutStrLn stderr ("ghc-jvm-frontend: cannot establish discovered source for " ++ name ++ ": " ++ show err)
+          exitWith (ExitFailure 1)
+        Right absolute -> do
+          usable <- try (do
+            present <- doesFileExist absolute
+            if not present
+              then pure False
+              else readable <$> getPermissions absolute) :: IO (Either IOException Bool)
+          case usable of
+            Right True -> pure (name, absolute)
+            _ -> do
+              hPutStrLn stderr ("ghc-jvm-frontend: discovered source for " ++ name ++ " is missing or unreadable: " ++ absolute ++ "; refusing discovery")
+              exitWith (ExitFailure 1)
 
 installHook :: Bool -> String -> IORef [(String, Module, [Module], J)] -> IORef [(String, [String])] -> G.Ghc ()
 installHook jstgOnly optArg pending failures = do

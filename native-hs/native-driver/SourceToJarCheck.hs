@@ -71,8 +71,8 @@ import Data.Word (Word8)
 import DriverBinding (bindSchemaFile, readToolRecord)
 import InstalledResources (InstalledLayout (..), JavaBinding (..), expectedProfile, installLayout, schemaSha256)
 import Jstg.Json (JVal (..), parseJson)
-import Pipeline (PipelineFailure (..))
-import ProcAdapter (ProcOutcome (..))
+import Pipeline (PipelineFailure (..), PipelineRequest (..))
+import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import PruneStage (PruneFailure (..), PruneTools (..))
 import SourceToJar
   ( BootJavaValidation (..)
@@ -92,18 +92,23 @@ import SourceToJar
   , checkUsage
   , compileCommand
   , compileRecordCommand
-  , digestHelperSources
+  , checkDiscoveredEntry
+  , digestDiscoveredHelpers
+  , discoveryArgs
+  , discoveryManifestName
   , envelopeJavaCommand
   , envelopeProducerArgs
   , digestSource
   , entryDocFile
   , freshStageDir
-  , helperDigestCandidates
+  , frontendBaseArgs
   , helperSourceFor
   , helperUnitSources
   , isAsync
+  , parseDiscoveryManifest
   , recheckHelpersStable
   , mkJarSuccess
+  , planEnvelopeIO
   , planEnvelopeUnits
   , planSidecarFor
   , renderFailure
@@ -116,7 +121,8 @@ import SourceToJar
   )
 import SupervisedCapture (CapturedOutcome (..), CaptureCaps (..))
 import System.Directory
-  ( createDirectory
+  ( canonicalizePath
+  , createDirectory
   , createDirectoryIfMissing
   , getCurrentDirectory
   , listDirectory
@@ -740,7 +746,11 @@ receiptLegs = do
 -- source, and loud refusals for duplicate identities, multiple
 -- entries, a missing entry document, an incomplete module name, and
 -- a missing helper source. Single-module plans keep the legacy argv
--- byte-for-byte.
+-- byte-for-byte. Manifest planning binds each helper stem to the
+-- exact discovered path verbatim -- never the guessed sibling -- and
+-- refuses any compiled-but-undiscovered or discovered-but-uncompiled
+-- module, so a graph change between discovery and compilation cannot
+-- slip through on names alone.
 envelopeLegs :: FilePath -> IO Int
 envelopeLegs sandbox = do
   let jstg = sandbox </> "jstg"
@@ -755,7 +765,7 @@ envelopeLegs sandbox = do
   first <-
     check
       "envelope plan orders helpers sorted then entry last"
-      (case planEnvelopeUnits srcMain stage entry docs of
+      (case planEnvelopeUnits srcMain stage entry docs Nothing of
         Right units ->
           map unitDoc units == [helper, entry]
             && map unitSource units == [srcHelper, srcMain]
@@ -764,7 +774,7 @@ envelopeLegs sandbox = do
   second <-
     check
       "single-module plan keeps the entry spelling and legacy envelope name"
-      (case planEnvelopeUnits srcMain stage entry [entry] of
+      (case planEnvelopeUnits srcMain stage entry [entry] Nothing of
         Right [unit] ->
           unitDoc unit == entry
             && unitSource unit == srcMain
@@ -773,7 +783,7 @@ envelopeLegs sandbox = do
   third <-
     check
       "single-module producer argv is the legacy single triple"
-      (case planEnvelopeUnits srcMain stage entry [entry] of
+      (case planEnvelopeUnits srcMain stage entry [entry] Nothing of
         Right units ->
           envelopeProducerArgs "sha" entry units
             == ["--doc", entry, "--source", srcMain, "--out", entryEnv, "--sha256sum", "sha"]
@@ -781,7 +791,7 @@ envelopeLegs sandbox = do
   fourth <-
     check
       "multi-doc producer argv repeats triples and names the entry doc"
-      (case planEnvelopeUnits srcMain stage entry docs of
+      (case planEnvelopeUnits srcMain stage entry docs Nothing of
         Right units ->
           envelopeProducerArgs "sha" entry units
             == [ "--doc", helper, "--source", srcHelper, "--out", helperEnv
@@ -815,34 +825,75 @@ envelopeLegs sandbox = do
     check
       "duplicate identities across docs refuse"
       (let other = sandbox </> "other" </> "Helper.jstg.json"
-        in case planEnvelopeUnits srcMain stage entry [entry, helper, other] of
+        in case planEnvelopeUnits srcMain stage entry [entry, helper, other] Nothing of
             Left why -> "duplicate" `isInfixOf` why
             Right _ -> False)
   eighth <-
     check
       "multiple entry documents refuse"
       (let other = sandbox </> "other" </> "Main.jstg.json"
-        in case planEnvelopeUnits srcMain stage entry [entry, other] of
+        in case planEnvelopeUnits srcMain stage entry [entry, other] Nothing of
             Left why -> "multiple" `isInfixOf` why
             Right _ -> False)
   ninth <-
     check
       "no entry document among collected docs refuses"
-      (case planEnvelopeUnits srcMain stage entry [helper] of
+      (case planEnvelopeUnits srcMain stage entry [helper] Nothing of
         Left why -> "entry document" `isInfixOf` why
         Right _ -> False)
   tenth <-
     check
       "incomplete module document name refuses"
       (let bad = jstg </> "Helper.txt"
-        in case planEnvelopeUnits srcMain stage entry [entry, bad] of
+        in case planEnvelopeUnits srcMain stage entry [entry, bad] Nothing of
             Left why -> "incomplete module" `isInfixOf` why
             Right _ -> False)
   eleventh <-
     check
       "helper source maps beside the entry source"
       (helperSourceFor srcMain "Helper" == srcHelper)
-  planned <- case planEnvelopeUnits srcMain stage entry docs of
+  dotted <-
+    check
+      "dotted helper stem maps with the GHC finder rule, not a sibling guess"
+      (helperSourceFor srcMain "Foo.Bar" == sandbox </> "Foo" </> "Bar.hs"
+        && helperSourceFor srcMain "A.B.C" == sandbox </> "A" </> "B" </> "C.hs")
+  manifestPlanned <-
+    check
+      "manifest planning binds the exact discovered path verbatim"
+      (let nestedDoc = jstg </> "Foo.Bar.jstg.json"
+           -- Deliberately off the finder rule: the plan must take the
+           -- manifest path as-is, never re-derive it.
+           nestedSrc = sandbox </> "alt" </> "Bar.hs"
+           manifest = [("Main", srcMain), ("Foo.Bar", nestedSrc)]
+        in case planEnvelopeUnits srcMain stage entry [entry, nestedDoc] (Just manifest) of
+            Right [unit, entryUnit] ->
+              unitDoc unit == nestedDoc
+                && unitSource unit == nestedSrc
+                && unitSource unit /= helperSourceFor srcMain "Foo.Bar"
+                && unitSource entryUnit == srcMain
+            _ -> False)
+  manifestMissing <-
+    check
+      "compiled-but-undiscovered module refuses"
+      (let manifest = [("Main", srcMain)]
+        in case planEnvelopeUnits srcMain stage entry docs (Just manifest) of
+            Left why -> "undiscovered" `isInfixOf` why
+            Right _ -> False)
+  manifestExtra <-
+    check
+      "discovered-but-uncompiled module refuses"
+      (let manifest = [("Main", srcMain), ("Helper", srcHelper), ("Extra", sandbox </> "Extra.hs")]
+        in case planEnvelopeUnits srcMain stage entry docs (Just manifest) of
+            Left why -> "uncompiled" `isInfixOf` why
+            Right _ -> False)
+  legacyDotted <-
+    check
+      "legacy planning without a manifest keeps the finder-rule mapping"
+      (let nestedDoc = jstg </> "Foo.Bar.jstg.json"
+        in case planEnvelopeUnits srcMain stage entry [entry, nestedDoc] Nothing of
+            Right [unit, _] -> unitSource unit == helperSourceFor srcMain "Foo.Bar"
+            _ -> False)
+  planned <- case planEnvelopeUnits srcMain stage entry docs Nothing of
     Left why -> do
       hPutStrLn stderr ("FAIL envelope plan unexpectedly refused: " ++ why)
       return []
@@ -863,23 +914,23 @@ envelopeLegs sandbox = do
     units -> do
       present <- checkHelperSources entry units
       check "readable helper sources accept" (present == Right ())
-  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth, thirteenth])
+  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, dotted, manifestPlanned, manifestMissing, manifestExtra, legacyDotted, twelfth, thirteenth])
 
 -- | Helper-source stability legs (sandbox IO plus stub providers, no
--- tools): the pre-frontend anchor covers every sibling helper source
--- but never the entry, a helper mutated between capture and the
--- post-frontend check refuses, an unrelated sibling mutation is
--- ignored, a helper appearing mid-build refuses, and an unchanged
--- tree passes. Empty sibling sets and single-unit plans add zero
--- provider calls, and the pre-publication recheck mirrors the entry
--- guard over the FROZEN planned helper sources (never a late
--- directory listing): a changed or deleted unplanned sibling passes, a
--- deleted planned helper refuses, a single-unit plan with non-empty
--- anchors passes with zero provider calls, a changed consumed helper
--- refuses independent of late directory state, and an anchored but
--- unplanned sibling never enrolls (zero provider calls for it).
--- Full-flow refusal legs stay owed to a Root strict window with real
--- tools.
+-- tools, no directory listings): the pre-frontend anchor covers
+-- exactly the manifest helpers in manifest order but never the entry,
+-- a helper undigested at capture but present at the post-frontend
+-- check refuses as appeared, a helper mutated between capture and the
+-- post-frontend check refuses, a file outside the manifest is never
+-- even digested, and an unchanged tree passes. Entry-only manifests
+-- and single-unit plans add zero provider calls, and the
+-- pre-publication recheck mirrors the entry guard over the FROZEN
+-- planned helper sources: a changed or deleted unplanned helper
+-- passes, a deleted planned helper refuses, a single-unit plan with
+-- non-empty anchors passes with zero provider calls, a changed
+-- consumed helper refuses, and an anchored but unplanned helper never
+-- enrolls (zero provider calls for it). Full-flow refusal legs stay
+-- owed to a Root strict window with real tools.
 helperStabilityLegs :: FilePath -> IO Int
 helperStabilityLegs sandbox = do
   let srcs = sandbox </> "helper-srcs"
@@ -890,26 +941,7 @@ helperStabilityLegs sandbox = do
       helperDoc = srcs </> "Helper.jstg.json"
       stage = srcs </> "stage"
       docs = [entryDoc, helperDoc]
-  first <-
-    check
-      "helper candidates cover sorted siblings, never the entry"
-      (helperDigestCandidates srcMain ["Helper.hs", "Main.hs", "notes.txt", "A.hs", "Z.hs"]
-        == [srcs </> "A.hs", srcs </> "Helper.hs", srcs </> "Z.hs"])
-  loneCalls <- newIORef (0 :: Int)
-  let loneDir = sandbox </> "lone-srcs"
-      loneMain = loneDir </> "Main.hs"
-      loneProvider _ = modifyIORef' loneCalls (+ 1) >> return (Right "sha")
-      loneReq = (baseReq loneMain (sandbox </> "lone.jar")) {jrDigestProvider = Just loneProvider}
-  createDirectoryIfMissing True loneDir
-  writeFile loneMain "module Main where\n"
-  lonePre <- digestHelperSources loneReq
-  loneSeen <- readIORef loneCalls
-  second <-
-    check
-      "no siblings anchor nothing with zero provider calls"
-      (lonePre == [] && loneSeen == 0)
-  createDirectoryIfMissing True srcs
-  writeFile srcMain "module Main where\n"
+      manifest = [("Main", srcMain), ("Helper", srcHelper), ("Other", srcOther)]
   table <- newIORef [(srcHelper, "helper-sha"), (srcOther, "other-sha")]
   calls <- newIORef (0 :: Int)
   let provider path = do
@@ -919,10 +951,42 @@ helperStabilityLegs sandbox = do
           Just sha -> return (Right sha)
           Nothing -> return (Left ("no digest for " ++ path))
       req = (baseReq srcMain (sandbox </> "o.jar")) {jrDigestProvider = Just provider}
-  addedPre <- digestHelperSources req
-  writeFile srcHelper "module Helper where\n"
-  writeFile srcOther "module Other where\n"
-  units <- case planEnvelopeUnits srcMain stage entryDoc docs of
+  -- No directory is ever listed: the manifest is the file list, so
+  -- files outside it cannot enter the anchor map by construction.
+  anchor <- digestDiscoveredHelpers req manifest
+  first <-
+    check
+      "manifest anchor covers exactly the discovered helpers in order, never the entry"
+      (anchor == [(srcHelper, "helper-sha"), (srcOther, "other-sha")])
+  loneCalls <- newIORef (0 :: Int)
+  let loneProvider _ = modifyIORef' loneCalls (+ 1) >> return (Right "sha")
+      loneReq = (baseReq srcMain (sandbox </> "lone.jar")) {jrDigestProvider = Just loneProvider}
+  lonePre <- digestDiscoveredHelpers loneReq [("Main", srcMain)]
+  loneSeen <- readIORef loneCalls
+  second <-
+    check
+      "entry-only manifest anchors nothing with zero provider calls"
+      (lonePre == [] && loneSeen == 0)
+  noProvPre <- digestDiscoveredHelpers (baseReq srcMain (sandbox </> "np.jar")) manifest
+  noProvider <-
+    check
+      "missing provider anchors nothing"
+      (noProvPre == [])
+  strictCalls <- newIORef (0 :: Int)
+  let strictProvider path
+        | path == srcHelper =
+            modifyIORef' strictCalls (+ 1) >> return (Right "helper-sha")
+        | otherwise =
+            modifyIORef' strictCalls (+ 1) >> return (Left ("must not digest " ++ path))
+      strictReq = (baseReq srcMain (sandbox </> "strict.jar")) {jrDigestProvider = Just strictProvider}
+      strictManifest = [("Main", srcMain), ("Helper", srcHelper)]
+  strictAnchor <- digestDiscoveredHelpers strictReq strictManifest
+  strictSeen <- readIORef strictCalls
+  noListing <-
+    check
+      "anchor digests only manifest paths: no entry call, no directory listing"
+      (strictAnchor == [(srcHelper, "helper-sha")] && strictSeen == 1)
+  units <- case planEnvelopeUnits srcMain stage entryDoc docs (Just manifest) of
     Left why -> do
       hPutStrLn stderr ("FAIL helper plan unexpectedly refused: " ++ why)
       return []
@@ -930,22 +994,28 @@ helperStabilityLegs sandbox = do
   -- Frozen planned helper sources: the selection set every
   -- pre-publication recheck below runs over (never a directory).
   let frozenHelpers = helperUnitSources units entryDoc
+  -- A helper the anchor never digested (provider refused it
+  -- pre-frontend) is present at the post-frontend check: refuse as
+  -- appeared, exactly like a file created mid-build.
+  writeIORef table [(srcOther, "other-sha")]
+  appearedPre <- digestDiscoveredHelpers req manifest
+  writeIORef table [(srcHelper, "helper-sha"), (srcOther, "other-sha")]
   third <- case units of
     [] -> do
       hPutStrLn stderr "FAIL helper plan unexpectedly empty"
       return 0
     _ -> do
-      added <- checkHelpersStable req (Just addedPre) units entryDoc
-      check "helper added mid-build refuses as appeared" (isAppeared added)
+      added <- checkHelpersStable req (Just appearedPre) units entryDoc
+      check "helper undigested pre-frontend refuses as appeared" (isAppeared added)
   fourth <-
     check
       "planned helper sources skip the entry unit"
       (helperUnitSources units entryDoc == [srcHelper])
   writeIORef table [(srcHelper, "helper-sha"), (srcOther, "other-sha")]
-  steadyPre <- digestHelperSources req
+  steadyPre <- digestDiscoveredHelpers req manifest
   fifth <-
     check
-      "pre-frontend anchor covers every helper sibling"
+      "pre-frontend anchor covers every discovered helper"
       (steadyPre == [(srcHelper, "helper-sha"), (srcOther, "other-sha")])
   kept <- checkHelpersStable req (Just steadyPre) units entryDoc
   sixth <- check "unchanged helpers pass the post-frontend check" (kept == Right ())
@@ -963,8 +1033,8 @@ helperStabilityLegs sandbox = do
   ninth <- check "pre-publication recheck refuses a moved helper" (isChanged redrifted)
   writeIORef table [(srcHelper, "helper-sha"), (srcOther, "other-moved")]
   other <- checkHelpersStable req (Just steadyPre) units entryDoc
-  tenth <- check "unrelated sibling mutation does not refuse" (other == Right ())
-  singleUnits <- case planEnvelopeUnits srcMain stage entryDoc [entryDoc] of
+  tenth <- check "unrelated helper mutation does not refuse" (other == Right ())
+  singleUnits <- case planEnvelopeUnits srcMain stage entryDoc [entryDoc] (Just [("Main", srcMain)]) of
     Left why -> do
       hPutStrLn stderr ("FAIL single-unit plan unexpectedly refused: " ++ why)
       return []
@@ -982,13 +1052,13 @@ helperStabilityLegs sandbox = do
   siblingMoved <- recheckHelpersStable req (Just steadyPre) frozenHelpers
   thirteenth <-
     check
-      "frozen recheck ignores a changed unplanned sibling"
+      "frozen recheck ignores a changed unplanned helper"
       (siblingMoved == Right ())
   writeIORef table [(srcHelper, "helper-sha")]
   siblingGone <- recheckHelpersStable req (Just steadyPre) frozenHelpers
   fourteenth <-
     check
-      "frozen recheck ignores a deleted unplanned sibling"
+      "frozen recheck ignores a deleted unplanned helper"
       (siblingGone == Right ())
   writeIORef table [(srcOther, "other-sha")]
   helperGone <- recheckHelpersStable req (Just steadyPre) frozenHelpers
@@ -1009,18 +1079,16 @@ helperStabilityLegs sandbox = do
     check
       "single-unit frozen recheck passes with zero provider calls"
       (singleRecheck == Right () && singleAfter == singleBefore && null singleFrozen && not (null singleUnits))
-  -- Frozen selection never consults late directory state: the consumed
-  -- helper changed, so the recheck refuses from the frozen plan alone.
-  -- (The old missing-JSTG-dir leg is dropped with this change: a pure
-  -- filter takes no directory, so there is no listing left to fail
-  -- closed -- selection independence is what this leg pins instead.)
+  -- Frozen selection never consults late state of any kind: no
+  -- directory is ever listed and the recheck refuses from the frozen
+  -- plan alone.
   writeIORef table [(srcHelper, "helper-moved"), (srcOther, "other-sha")]
   lateGone <- recheckHelpersStable req (Just steadyPre) frozenHelpers
   seventeenth <-
     check
-      "frozen recheck refuses a changed helper independent of late dir state"
+      "frozen recheck refuses a changed helper independent of late manifest state"
       (isChanged lateGone)
-  -- An anchored but unplanned sibling can never enroll another source:
+  -- An anchored but unplanned helper can never enroll another source:
   -- the provider fails loudly for anything but the planned helper, and
   -- the recheck still passes with zero calls for the unenrolled source.
   enrolledCalls <- newIORef (0 :: Int)
@@ -1037,9 +1105,9 @@ helperStabilityLegs sandbox = do
   unenrolledSeen <- readIORef unenrolledCalls
   eighteenth <-
     check
-      "frozen recheck never enrolls an unplanned sibling source"
+      "frozen recheck never enrolls an unplanned helper source"
       (enrolled == Right () && unenrolledSeen == 0 && enrolledSeen == 1)
-  return (sum [first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth, thirteenth, fourteenth, fifteenth, sixteenth, seventeenth, eighteenth])
+  return (sum [first, second, noProvider, noListing, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth, thirteenth, fourteenth, fifteenth, sixteenth, seventeenth, eighteenth])
   where
     isAppeared (Left (JarAuto message)) = "appeared" `isInfixOf` message
     isAppeared _ = False
@@ -1050,6 +1118,112 @@ helperStabilityLegs sandbox = do
       "re-digest refused" `isInfixOf` message && "Helper.hs" `isInfixOf` message
     isGone _ = False
 
+-- | Discovery manifest legs (pure parse plus sandbox IO, no tools):
+-- a well-formed manifest parses to sorted module/path pairs, a wrong
+-- schema version, a non-object document, a duplicate module, a
+-- relative path, or an empty module name all refuse loudly, and an
+-- empty source list parses (the single-module flow). Entry agreement
+-- accepts the canonical entry path, refuses a manifest that maps
+-- @Main@ elsewhere, and refuses a manifest with no @Main@. The
+-- discovery argv shares the compile frontend base argv exactly (same
+-- definition, only the output flag differs), and a split
+-- anchor/manifest pair refuses as an internal error instead of
+-- planning.
+discoveryLegs :: FilePath -> IO Int
+discoveryLegs sandbox = do
+  let dir = sandbox </> "discovery"
+      srcMain = dir </> "Main.hs"
+      srcHelper = dir </> "Foo" </> "Bar.hs"
+      goodManifest =
+        "{\"schema_version\": 1, \"sources\": [{\"module\": \"Main\", \"file\": \"" ++ srcMain
+          ++ "\"}, {\"module\": \"Foo.Bar\", \"file\": \"" ++ srcHelper ++ "\"}]}"
+  createDirectoryIfMissing True dir
+  parsedGood <-
+    check
+      "well-formed manifest parses to sorted module/path pairs"
+      (parseDiscoveryManifest goodManifest == Right [("Foo.Bar", srcHelper), ("Main", srcMain)])
+  parsedSchema <-
+    check
+      "wrong schema version refuses"
+      (case parseDiscoveryManifest "{\"schema_version\": 2, \"sources\": []}" of
+        Left why -> "schema_version" `isInfixOf` why
+        Right _ -> False)
+  parsedShape <-
+    check
+      "non-object manifest refuses"
+      (case parseDiscoveryManifest "[]" of
+        Left why -> "object" `isInfixOf` why
+        Right _ -> False)
+  parsedDup <-
+    check
+      "duplicate module refuses"
+      (case parseDiscoveryManifest "{\"schema_version\": 1, \"sources\": [{\"module\": \"Main\", \"file\": \"/a.hs\"}, {\"module\": \"Main\", \"file\": \"/b.hs\"}]}" of
+        Left why -> "duplicate" `isInfixOf` why
+        Right _ -> False)
+  parsedRelative <-
+    check
+      "relative manifest path refuses"
+      (case parseDiscoveryManifest "{\"schema_version\": 1, \"sources\": [{\"module\": \"Main\", \"file\": \"Main.hs\"}]}" of
+        Left why -> "non-absolute" `isInfixOf` why
+        Right _ -> False)
+  parsedEmptyName <-
+    check
+      "empty module name refuses"
+      (case parseDiscoveryManifest "{\"schema_version\": 1, \"sources\": [{\"module\": \"\", \"file\": \"/a.hs\"}]}" of
+        Left _ -> True
+        Right _ -> False)
+  parsedEmpty <-
+    check
+      "empty source list parses for the single-module flow"
+      (parseDiscoveryManifest "{\"schema_version\": 1, \"sources\": []}" == Right [])
+  writeFile srcMain "module Main where\n"
+  canonMain <- canonicalizePath srcMain
+  entryMatch <- checkDiscoveredEntry srcMain [("Main", canonMain)]
+  entryOk <-
+    check
+      "entry agreement accepts the canonical entry path"
+      (entryMatch == Right ())
+  entryElsewhere <- checkDiscoveredEntry srcMain [("Main", dir </> "Elsewhere.hs")]
+  entryWrong <-
+    check
+      "manifest mapping Main elsewhere refuses as a target change"
+      (case entryElsewhere of
+        Left (JarCompile why) -> "target or graph changed" `isInfixOf` why
+        _ -> False)
+  entryMissing <- checkDiscoveredEntry srcMain [("Helper", srcHelper)]
+  entryAbsent <-
+    check
+      "manifest without Main refuses"
+      (case entryMissing of
+        Left (JarCompile why) -> "no Main module" `isInfixOf` why
+        _ -> False)
+  let req = baseReq srcMain (sandbox </> "d.jar")
+      jstgDir = dir </> "jstg"
+      ghcDir = dir </> "ghc"
+      compileArgv = srToolArgs (plFrontend (pipelineRequest req testLayout jstgDir ghcDir (jstgDir </> "Main.jstg.json")))
+      discoArgv = discoveryArgs req ghcDir (ghcDir </> discoveryManifestName)
+  argvSame <-
+    check
+      "discovery and compile share the exact frontend base argv"
+      (drop 2 compileArgv == drop 2 discoArgv
+        && take 2 compileArgv == ["--jstg-out", jstgDir]
+        && take 2 discoArgv == ["--discover-sources", ghcDir </> discoveryManifestName])
+  gateAnchor <- planEnvelopeIO req dir (dir </> "Main.jstg.json") [] (Just []) Nothing
+  gateAnchorOk <-
+    check
+      "anchor without manifest refuses as an internal error"
+      (case gateAnchor of
+        Left (JarCompile why) -> "internal error" `isInfixOf` why
+        _ -> False)
+  gateManifest <- planEnvelopeIO req dir (dir </> "Main.jstg.json") [] Nothing (Just [("Main", srcMain)])
+  gateManifestOk <-
+    check
+      "manifest without anchor refuses as an internal error"
+      (case gateManifest of
+        Left (JarCompile why) -> "internal error" `isInfixOf` why
+        _ -> False)
+  return (sum [parsedGood, parsedSchema, parsedShape, parsedDup, parsedRelative, parsedEmptyName, parsedEmpty, entryOk, entryWrong, entryAbsent, argvSame, gateAnchorOk, gateManifestOk])
+
 main :: IO ()
 main = do
   cwd <- getCurrentDirectory
@@ -1059,7 +1233,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, discoveryLegs root])
         return (sum own))
   if fails /= 0
     then do
