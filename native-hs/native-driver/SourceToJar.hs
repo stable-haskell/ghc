@@ -1645,7 +1645,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                       -- Absent option: no document read, bind
                                       -- or retention here; the old IO/error/
                                       -- memory path below is unchanged.
-                                      Nothing -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre bootReceipt (Just helperPre) (Just manifest)
+                                      Nothing -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
                                       Just _ -> do
                                         -- Bind the exact validated Main
                                         -- document before emission; finish
@@ -1654,7 +1654,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                         boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
                                         case boundDoc of
                                           Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
-                                          Right gotDoc -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt (Just helperPre) (Just manifest)
+                                          Right gotDoc -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
 
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
@@ -2217,7 +2217,7 @@ digestDiscoveredHelpers req manifest =
 -- directory), so sharing @stage/child-tmp@ would make the second
 -- creation fail -- or worse, reuse a non-empty tmp.
 discoveryStageInputs :: FilePath -> FilePath -> FilePath -> FilePath -> JarRequest
-  -> FilePath -> FilePath -> FilePath -> [FilePath] -> StageEnv
+  -> FilePath -> FilePath -> [FilePath] -> StageEnv
   -> StageInputs
 discoveryStageInputs frontendInvocation frontendTarget supInvocation supTarget
     req ghcDir stage asmExecs env =
