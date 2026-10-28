@@ -77,6 +77,7 @@ module Validate
   , validateJson
   ) where
 
+import Data.Char (ord)
 import Data.List (sortOn)
 import Jstg.Json (JVal (..), parseJson)
 
@@ -681,10 +682,26 @@ checkNames names =
     Just d -> Uncovered ("duplicate top-level binding name (no schema rule): " ++ d)
     Nothing -> Pass
 
+-- | Structural digest for duplicate pre-filtering ONLY. Equal names
+-- always hash equal, so an Int mismatch proves inequality and skips the
+-- full string compare; a match still runs the exact '(==)' decider, so
+-- the first duplicate in traversal order (and its message) is bit
+-- identical with or without the filter. Only CPU time changes.
+digestString :: String -> Int
+digestString = go 0
+  where
+    go h [] = h
+    go h (c : rest) =
+      let h' = h * 33 + ord c in h' `seq` go h' rest
+
 findDup :: [String] -> Maybe String
 findDup = go []
   where
     go _ [] = Nothing
-    go seen (n : ns)
-      | n `elem` seen = Just n
-      | otherwise = go (n : seen) ns
+    go seen (n : ns) =
+      let d = digestString n
+      in if memberDigest d n seen then Just n else go ((d, n) : seen) ns
+    memberDigest _ _ [] = False
+    memberDigest d n ((d', n') : rest)
+      | d == d' && n == n' = True
+      | otherwise = memberDigest d n rest

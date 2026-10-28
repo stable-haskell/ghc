@@ -15,6 +15,7 @@
 -- and preserve an outer binding when the same identity is nested again.
 module ScopeValidate (validateScope) where
 
+import Data.Char (ord)
 import Data.List (nub, sortOn)
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
@@ -22,7 +23,46 @@ import Validate (Verdict (..))
 type Check a = Either Verdict a
 type Ident = JVal
 type Scope = [Ident]
-data Context = Context (String, String) [Ident] [Ident]
+data Context = Context (String, String) [(Int, Ident)] [Ident]
+
+-- | Structural digest for membership pre-filtering ONLY. Equal idents
+-- always hash equal, so an Int mismatch proves absence and skips the
+-- full structural compare; a match still runs the exact '(==)' decider,
+-- so scope/top-level/external verdicts are bit identical with or without
+-- the filter. Only CPU time changes.
+hashJVal :: JVal -> Int
+hashJVal JNull = 1
+hashJVal (JBool False) = 2
+hashJVal (JBool True) = 3
+hashJVal (JNum s) = 4 * 33 + hashJValString s
+hashJVal (JStr s) = 5 * 33 + hashJValString s
+hashJVal (JArr xs) = hashJValList 6 xs
+hashJVal (JObj pairs) = hashJValPairs 7 pairs
+
+hashJValList :: Int -> [JVal] -> Int
+hashJValList h [] = h
+hashJValList h (x : xs) =
+  let h' = h * 33 + hashJVal x in h' `seq` hashJValList h' xs
+
+hashJValPairs :: Int -> [(String, JVal)] -> Int
+hashJValPairs h [] = h
+hashJValPairs h ((k, v) : rest) =
+  let h' = (h * 33 + hashJValString k) * 33 + hashJVal v
+  in h' `seq` hashJValPairs h' rest
+
+hashJValString :: String -> Int
+hashJValString = hashJValChars 0
+
+hashJValChars :: Int -> String -> Int
+hashJValChars h [] = h
+hashJValChars h (c : rest) =
+  let h' = h * 33 + ord c in h' `seq` hashJValChars h' rest
+
+memberDigest :: Int -> Ident -> [(Int, Ident)] -> Bool
+memberDigest _ _ [] = False
+memberDigest d ident ((d', ident') : rest)
+  | d == d' && ident == ident' = True
+  | otherwise = memberDigest d ident rest
 
 validateScope :: JVal -> Verdict
 validateScope value = either id (const Pass) $ do
@@ -39,7 +79,8 @@ validateScope value = either id (const Pass) $ do
   collected <- indexedM topItem "#/bindings" items
   external <- field "#" "externals" doc >>= array "#/externals"
   extIds <- indexedM externalId "#/externals" external
-  let ctx = Context home (concatMap fst collected) extIds
+  let tops = concatMap fst collected
+      ctx = Context home [(hashJVal ident, ident) | ident <- tops] extIds
   mapM_ (uncurry (rhs ctx [])) (concatMap snd collected)
 
 -- Top-level visibility is document-wide, including strings and all groups,
@@ -164,7 +205,7 @@ use (Context home tops externals) scope path value = do
   ident <- identity path value
   if not (isGlobal ident)
     then resolved (ident `elem` scope) "local identity is not in scope"
-    else if ident `elem` tops
+    else if memberDigest (hashJVal ident) ident tops
       then pure ()
       else if ident `elem` externals
         then do

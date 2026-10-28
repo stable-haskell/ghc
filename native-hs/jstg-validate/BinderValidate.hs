@@ -11,6 +11,7 @@
 -- global identities without ord do not consume an internal ordinal.
 module BinderValidate (validateBinders) where
 
+import Data.Char (ord)
 import Data.List (nub, sortOn)
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
@@ -49,22 +50,60 @@ rootMain ident = ident == JObj (sortOn fst
   [("entity", JStr "binding"), ("unit", JStr "main"), ("module", JStr ":Main"),
    ("name", JStr "main"), ("ns", JStr "v")])
 
+-- | Structural digest for duplicate pre-filtering ONLY. Equal documents
+-- always hash equal, so an Int mismatch proves inequality and skips the
+-- full structural compare; a match still runs the exact '(==)' decider,
+-- so the first duplicate (and its reporting path) is bit identical with
+-- or without the filter. Only CPU time changes.
+hashJVal :: JVal -> Int
+hashJVal JNull = 1
+hashJVal (JBool False) = 2
+hashJVal (JBool True) = 3
+hashJVal (JNum s) = 4 * 33 + hashJValString s
+hashJVal (JStr s) = 5 * 33 + hashJValString s
+hashJVal (JArr xs) = hashJValList 6 xs
+hashJVal (JObj pairs) = hashJValPairs 7 pairs
+
+hashJValList :: Int -> [JVal] -> Int
+hashJValList h [] = h
+hashJValList h (x : xs) =
+  let h' = h * 33 + hashJVal x in h' `seq` hashJValList h' xs
+
+hashJValPairs :: Int -> [(String, JVal)] -> Int
+hashJValPairs h [] = h
+hashJValPairs h ((k, v) : rest) =
+  let h' = (h * 33 + hashJValString k) * 33 + hashJVal v
+  in h' `seq` hashJValPairs h' rest
+
+hashJValString :: String -> Int
+hashJValString = hashJValChars 0
+
+hashJValChars :: Int -> String -> Int
+hashJValChars h [] = h
+hashJValChars h (c : rest) =
+  let h' = h * 33 + ord c in h' `seq` hashJValChars h' rest
+
 ordered :: String -> String -> [Binder] -> Check ()
 ordered duplicateRule ordinalRule = go [] []
   where
     go _ _ [] = pure ()
     go seen counters (Binder ident path key ordinal _ : rest) = do
-      case lookup ident seen of
+      let digest = hashJVal ident
+      case lookupDigest digest ident seen of
         Just first -> violation duplicateRule path ("duplicate full identity; first bound at " ++ first)
         Nothing -> pure ()
       case ordinal of
-        Nothing -> go ((ident, path) : seen) counters rest
+        Nothing -> go ((digest, ident, path) : seen) counters rest
         Just actual -> do
           let expected = maybe 0 id (lookup key counters)
           if actual == expected
-            then go ((ident, path) : seen) ((key, expected + 1) : counters) rest
+            then go ((digest, ident, path) : seen) ((key, expected + 1) : counters) rest
             else violation ordinalRule (path ++ "/ord")
               ("ordinal " ++ show actual ++ "; traversal order requires " ++ show expected)
+    lookupDigest _ _ [] = Nothing
+    lookupDigest d ident ((d', ident', path') : rest)
+      | d == d' && ident == ident' = Just path'
+      | otherwise = lookupDigest d ident rest
 
 -- Return top binders plus a separate local pre-order for EACH RHS. Strings
 -- contribute top binders (including internal ordinals), but no local walk.
