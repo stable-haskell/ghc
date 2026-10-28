@@ -35,10 +35,14 @@
 --   derive per document, never a fixed shared name.
 -- * the source digest binds pre-frontend with unchanged rechecks, and
 --   exclusive writes refuse any preexisting object including dangling
---   symlinks while preserving their bytes.
+--   symlinks while preserving their bytes. Rechecks detect changes
+--   that persist to the recheck; a change-and-restore between digests
+--   is undetectable (stable-input assumption, never an immutability
+--   proof or a same-bytes attestation).
 -- * helper sources carry the same pre-frontend digest/stability anchor
 --   as the entry source: a helper mutated or added mid-build refuses
---   while unrelated siblings stay ignored and empty/single-unit plans
+--   (subject to the same change-and-restore limitation) while
+--   unrelated siblings stay ignored and empty/single-unit plans
 --   add zero provider calls.
 --
 -- The boot++fresh wiring into 'compileCommand' is pinned by the
