@@ -758,7 +758,7 @@ prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-l
 	$(MAKE) boot-native-mint-build; \
 	timeout -k 60 1800 "$(BUILD_ROOT)/native-cli/bin/boot-native-mint" +RTS -A32M -RTS --home "$$MINT_TMP" --java "$$JAVA_HOME/bin/java" --supervisor "$(SUPERVISOR_BIN_DEFAULT)" --sha256sum "$$SHA_BIN" --out "$$OUT"; \
 	if [ ! -f "$$OUT/boot-native-receipt.json" ] || [ ! -f "$$OUT/boot-native-receipt.json.sha256" ]; then echo "prepare-boot-archive: native receipt mint left no receipt; refusing" >&2; exit 2; fi; \
-	rm -rf "$$MINT_TMP"; \
+	if [ -d "$$MINT_TMP" ]; then chmod -R u+w "$$MINT_TMP"; rm -rf "$$MINT_TMP"; fi; \
 	echo "prepare-boot-archive: wrote $$OUT (archive + manifest + sha records; producer receipt $$RECEIPT_SHA; native receipt + sha)"
 .PHONY: native-install-resource-layout-check
 native-install-resource-layout-check: ## Test public installer recipes with tiny version-only fixtures (no compiler/JVM or real runtime-root query)
