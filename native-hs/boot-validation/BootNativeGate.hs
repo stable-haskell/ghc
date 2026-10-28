@@ -152,9 +152,15 @@ gateAutomaticBoot ctx docs
 -- first input, digest or semantic refusal ends the run: later paths are
 -- never opened past the first input refusal, later snapshots are never
 -- hashed past the first digest refusal, and later texts are never
--- validated past the first semantic refusal. The receipt is built over
--- the same accumulated snapshots, so construction agrees with the
--- per-document verdicts by determinism.
+-- validated past the first semantic refusal. The receipt is built
+-- directly over the validated (path, digest) bindings in index order:
+-- only the current snapshot is live at any point (earlier snapshots are
+-- never retained), and construction agrees with the per-document
+-- verdicts by determinism -- the same deterministic validation over the
+-- same bytes just passed, so a second pass could neither refuse nor
+-- change a binding. Verdicts, refusal messages, provider-call order and
+-- receipt values are identical to the two-pass spelling; only CPU time
+-- and peak heap change.
 gateAutomaticBootFiles :: (BS.ByteString -> IO (Either String String)) -> BootNativeContext -> [(FilePath, String)] -> IO BootNativeReceipt
 gateAutomaticBootFiles hashBytes ctx entries
   | nativeContextValidator ctx /= bootNativeValidatorId = return (gateAutomaticBoot ctx [])
@@ -163,7 +169,7 @@ gateAutomaticBootFiles hashBytes ctx entries
   where
     cap = nativeContextCap ctx
     schema = nativeContextSchema ctx
-    go acc [] = return (gateAutomaticBoot ctx (reverse acc))
+    go acc [] = return (BootNativeValidated ctx (reverse acc))
     go acc ((path, digest) : rest) = do
       input <- readBoundedInput cap path
       case input of
@@ -176,7 +182,7 @@ gateAutomaticBootFiles hashBytes ctx entries
               | actual /= digest -> return (BootNativeRefused ["boot native input refusal for " ++ path ++ ": snapshot digest mismatch; refusing substitution"])
               | otherwise -> case validateBootTexts schema [(path, decodedText snapshot)] of
                   Left failure -> return (BootNativeRefused [renderBootFailure failure])
-                  Right () -> go (BootNativeDocument path digest snapshot : acc) rest
+                  Right () -> go ((path, digest) : acc) rest
 
 -- | Reuse check: a validated receipt covers exactly its recorded context
 -- and bindings in index order. A refused receipt never reuses, and any
