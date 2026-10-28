@@ -11,13 +11,29 @@ single explicit bridge between the two: it binds the producer index
 bytes to the consumer frontend bytes plus the ordered doc rows.
 
 Modes (only the standard library is used; no Nix, no network, no
-execution beyond the local ``python -m jstg2`` validator):
+execution beyond the local ``python -m jstg2`` validator, plus the
+in-repo ``demo_bootlib_index`` receipt verifier for ``--reuse-receipt``):
 
 - mint: full-validate every installed copy named by the snapshot
   index (``python -m jstg2`` must accept each one; Main-program
   documents and pin mismatches refuse), verify every live SHA the
   caller attests, then write the record atomically. Any failure
   refuses (exit 2) with nothing written.
+- mint ``--reuse-receipt RECEIPT``: skip the per-document
+  ``python -m jstg2`` runs and instead require the existing
+  ``validation-receipt.json`` to verify FRESH through the exact
+  ``demo_bootlib_index`` reuse check (index SHA, ordered doc bytes,
+  profile, producer frontend bytes, validator files plus schema,
+  interpreter identity, and jsonschema closure all fresh). Live new
+  consumer identity is still hashed and compared, old producer
+  provenance is retained from the live index, and per-document
+  Main-program plus pin checks still run over snapshot bytes. Any
+  absent, stale, or tampered input refuses (exit 2) with nothing
+  written. The minted record keeps ``tool=jstg2`` /
+  ``result=accepted`` / ``docs_validated=N`` and additionally records
+  ``reuse=validation-receipt`` plus the receipt SHA, so the reuse is
+  explicit and the gate's independent per-compile validation is still
+  required (a record is never proof).
 - ``--validate PATH``: strict grammar check of an existing record
   (exit 0 iff it parses exactly like the native reader).
 - ``--audit``: read-only cross-check of a record against live files
@@ -29,7 +45,8 @@ Usage::
         --snapshot-dir DIR --producer-frontend PATH \\
         --producer-frontend-sha 64HEX --consumer-frontend PATH \\
         --consumer-frontend-sha 64HEX --producer-index-sha 64HEX \\
-        --ghc-version 9.14 --jstg-abi jstg-2.2-draft --out PATH
+        --ghc-version 9.14 --jstg-abi jstg-2.2-draft --out PATH \\
+        [--reuse-receipt RECEIPT --validator-home DIR]
     python3 scripts/emit_boot_consumer_record.py --validate PATH
     python3 scripts/emit_boot_consumer_record.py --audit \\
         --snapshot-dir DIR --record PATH --producer-frontend PATH \\
@@ -240,6 +257,247 @@ def load_index(snapshot: Path) -> tuple[dict, list[dict], Path] | None:
     if not isinstance(rows, list) or not rows:
         return None
     return index, rows, index_path
+
+
+def verify_receipt_fresh(
+    index_path: Path,
+    receipt_path: Path,
+    validator_home: Path,
+    producer_frontend: Path,
+) -> tuple[bool, str]:
+    """Require a FRESH verdict from the exact receipt verifier.
+
+    Invokes ``demo_bootlib_index._reuse_check`` in-process (falling back
+    to the ``demo_bootlib_index.py reuse`` CLI with the same arguments
+    when the import is unavailable). The receipt's recorded frontend
+    path is never read; the live producer binary bytes must match. Any
+    exception is a STALE verdict, never a crash. A self-declared record
+    is never trusted: only a FRESH verdict from this check authorizes
+    receipt reuse.
+    """
+    scripts_dir = Path(__file__).resolve().parent
+    try:
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        import demo_bootlib_index as reuse_mod  # type: ignore[import]
+
+        fresh, line = reuse_mod._reuse_check(
+            str(index_path),
+            str(receipt_path),
+            str(validator_home),
+            str(producer_frontend),
+        )
+        return bool(fresh), str(line)
+    except Exception as exc:  # noqa: BLE001 -- fail closed via the CLI fallback
+        import_error = exc
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(scripts_dir / "demo_bootlib_index.py"),
+                "reuse",
+                "--index",
+                str(index_path),
+                "--receipt",
+                str(receipt_path),
+                "--frontend",
+                str(producer_frontend),
+                "--validator-home",
+                str(validator_home),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"receipt: STALE (receipt: verifier unavailable: {exc})"
+    line = proc.stdout.strip() or f"receipt verifier exit {proc.returncode}"
+    if proc.returncode == 0 and line.startswith("receipt: FRESH"):
+        return True, line
+    if line.startswith("receipt: STALE"):
+        return False, f"{line} (verifier fallback after import: {import_error})"
+    return False, f"receipt: STALE (verifier fallback refused: {line})"
+
+
+def mint_with_receipt(args: argparse.Namespace) -> int:
+    """Mint the consumer record on a FRESH validation receipt (no jstg2 rerun)."""
+    snapshot = Path(args.snapshot_dir)
+    index_loaded = load_index(snapshot)
+    if index_loaded is None:
+        return refuse(f"snapshot index unreadable or wrong schema: {snapshot}")
+    index, rows, index_path = index_loaded
+    for label, value in (
+        ("--producer-index-sha", args.producer_index_sha),
+        ("--producer-frontend-sha", args.producer_frontend_sha),
+        ("--consumer-frontend-sha", args.consumer_frontend_sha),
+    ):
+        problem = check_sha(label, value)
+        if problem is not None:
+            return refuse(problem)
+    try:
+        live_index_sha = sha256_file(index_path)
+    except OSError as exc:
+        return refuse(f"cannot hash snapshot index: {exc}")
+    if live_index_sha != args.producer_index_sha:
+        return refuse(
+            f"snapshot index bytes do not match --producer-index-sha "
+            f"(live {live_index_sha}, attested {args.producer_index_sha})"
+        )
+    profile = index.get("profile")
+    assert isinstance(profile, dict)
+    if profile.get("ghc_version") != args.ghc_version:
+        return refuse(
+            f"index ghc_version {profile.get('ghc_version')!r} != {args.ghc_version!r}"
+        )
+    if profile.get("jstg_abi") != args.jstg_abi:
+        return refuse(
+            f"index jstg_abi {profile.get('jstg_abi')!r} != {args.jstg_abi!r}"
+        )
+    index_front = profile.get("frontend_sha256")
+    if index_front != args.producer_frontend_sha:
+        return refuse(
+            f"index producer frontend {index_front!r} != --producer-frontend-sha "
+            f"{args.producer_frontend_sha!r}; refusing to bridge a mismatched producer"
+        )
+    for label, path_arg, want in (
+        ("producer frontend", args.producer_frontend, args.producer_frontend_sha),
+        ("consumer frontend", args.consumer_frontend, args.consumer_frontend_sha),
+    ):
+        candidate = Path(path_arg)
+        if not candidate.is_file():
+            return refuse(f"{label} binary is missing: {path_arg}")
+        try:
+            live = sha256_file(candidate)
+        except OSError as exc:
+            return refuse(f"cannot hash {label} binary: {exc}")
+        if live != want:
+            return refuse(
+                f"{label} binary bytes do not match the attested SHA "
+                f"(live {live}, attested {want})"
+            )
+    receipt_path = Path(args.reuse_receipt)
+    validator_home = (
+        Path(args.validator_home) if args.validator_home is not None else repo_root()
+    )
+    fresh, line = verify_receipt_fresh(
+        index_path, receipt_path, validator_home, Path(args.producer_frontend)
+    )
+    if not fresh:
+        print(f"{TOOL}: {line}", file=sys.stderr)
+        return refuse(
+            "validation receipt is not FRESH; refusing receipt reuse "
+            "(full validation remains available without --reuse-receipt)"
+        )
+    try:
+        receipt = json.loads(receipt_path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        return refuse(f"validation receipt unreadable after FRESH verdict: {exc}")
+    if not isinstance(receipt, dict):
+        return refuse("validation receipt is not an object; refusing")
+    if receipt.get("index_sha256") != live_index_sha:
+        return refuse("validation receipt index binding differs from the live index")
+    frontend_block = receipt.get("frontend")
+    if not isinstance(frontend_block, dict):
+        return refuse("validation receipt frontend binding malformed; refusing")
+    if frontend_block.get("sha256") != args.producer_frontend_sha:
+        return refuse(
+            "validation receipt producer binding differs from --producer-frontend-sha"
+        )
+    receipt_profile = receipt.get("profile")
+    if not isinstance(receipt_profile, dict):
+        return refuse("validation receipt profile binding malformed; refusing")
+    if receipt_profile.get("frontend_sha256") != args.producer_frontend_sha:
+        return refuse("validation receipt profile producer differs; refusing")
+    if receipt_profile.get("ghc_version") != args.ghc_version:
+        return refuse("validation receipt ghc_version differs; refusing")
+    if receipt_profile.get("jstg_abi") != args.jstg_abi:
+        return refuse("validation receipt jstg_abi differs; refusing")
+    receipt_docs = receipt.get("docs")
+    index_docs = [
+        {"path": row.get("path"), "sha256": row.get("sha256")}
+        for row in rows
+        if isinstance(row, dict)
+    ]
+    if receipt_docs != index_docs:
+        return refuse("validation receipt docs differ from the snapshot index rows")
+    try:
+        receipt_sha = sha256_file(receipt_path)
+    except OSError as exc:
+        return refuse(f"cannot hash validation receipt: {exc}")
+    docs_dir = snapshot / "docs"
+    ordered: list[tuple[str, str]] = []
+    for position, row in enumerate(rows):
+        if not isinstance(row, dict):
+            return refuse(f"index doc row {position} is not an object")
+        rel, digest = row.get("path"), row.get("sha256")
+        if not isinstance(rel, str) or not isinstance(digest, str):
+            return refuse(f"index doc row {position} has a non-string path/sha256")
+        installed = docs_dir / Path(rel).name
+        if not installed.is_file():
+            return refuse(f"index doc is missing from the snapshot: {rel}")
+        try:
+            live = sha256_file(installed)
+        except OSError as exc:
+            return refuse(f"cannot hash installed doc {rel}: {exc}")
+        if live != digest:
+            return refuse(
+                f"installed doc {rel} does not match the index row "
+                f"(live {live}, index {digest})"
+            )
+        try:
+            parsed = json.loads(installed.read_bytes().decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            return refuse(f"installed doc {rel} unreadable after receipt reuse: {exc}")
+        reason = main_program_reason(parsed)
+        if reason is not None:
+            return refuse(f"installed doc {rel} is a main-program document ({reason})")
+        doc_profile = parsed.get("profile") if isinstance(parsed, dict) else None
+        abi = doc_profile.get("jstg_abi") if isinstance(doc_profile, dict) else None
+        if abi != args.jstg_abi:
+            return refuse(f"installed doc {rel} profile.jstg_abi {abi!r} != {args.jstg_abi!r}")
+        producer = parsed.get("producer") if isinstance(parsed, dict) else None
+        ghc = producer.get("ghc") if isinstance(producer, dict) else None
+        if ghc != args.ghc_version:
+            return refuse(f"installed doc {rel} producer.ghc {ghc!r} != {args.ghc_version!r}")
+        ordered.append((rel, digest))
+    record = {
+        "schema": SCHEMA,
+        "producer": {
+            "frontend_sha256": args.producer_frontend_sha,
+            "index_sha256": args.producer_index_sha,
+        },
+        "consumer": {"frontend_sha256": args.consumer_frontend_sha},
+        "profile": {"ghc_version": args.ghc_version, "jstg_abi": args.jstg_abi},
+        "docs": [{"path": rel, "sha256": digest} for rel, digest in ordered],
+        "validation": {
+            "tool": "jstg2",
+            "result": "accepted",
+            "docs_validated": len(ordered),
+            "minted_utc": datetime.datetime.now(datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
+            "reuse": "validation-receipt",
+            "receipt_sha256": receipt_sha,
+        },
+    }
+    body = (json.dumps(record, indent=1, sort_keys=True) + "\n").encode("utf-8")
+    problem = grammar_problem(body)
+    if problem is not None:
+        return refuse(f"minted record fails strict validation: {problem}")
+    out = Path(args.out)
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(out.parent), prefix=".boot-consumer-", suffix=".tmp"
+        )
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(body)
+        os.replace(tmp_name, out)
+    except OSError as exc:
+        return refuse(f"cannot write {out}: {exc}")
+    print(f"{TOOL}: wrote {out} ({len(ordered)} docs via receipt reuse)")
+    return 0
 
 
 def mint(args: argparse.Namespace) -> int:
@@ -468,13 +726,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--validate", default=None)
     parser.add_argument("--audit", action="store_true")
     parser.add_argument("--record", default=None)
+    parser.add_argument("--reuse-receipt", default=None)
+    parser.add_argument("--validator-home", default=None)
     return parser
 
 
 def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
     if args.validate is not None:
-        if args.audit or args.snapshot_dir is not None or args.out is not None:
+        if (
+            args.audit
+            or args.snapshot_dir is not None
+            or args.out is not None
+            or args.reuse_receipt is not None
+            or args.validator_home is not None
+        ):
             return refuse("--validate takes no other flags")
         return validate(args)
     if args.audit:
@@ -488,6 +754,8 @@ def main(argv: list[str]) -> int:
                 "--audit requires --snapshot-dir, --record, "
                 "--producer-frontend and --consumer-frontend"
             )
+        if args.reuse_receipt is not None or args.validator_home is not None:
+            return refuse("--audit takes no --reuse-receipt/--validator-home flags")
         return audit(args)
     missing = [
         flag
@@ -508,6 +776,10 @@ def main(argv: list[str]) -> int:
         return refuse(f"mint requires {missing}")
     if args.record is not None:
         return refuse("mint takes no --record flag")
+    if args.validator_home is not None and args.reuse_receipt is None:
+        return refuse("--validator-home requires --reuse-receipt")
+    if args.reuse_receipt is not None:
+        return mint_with_receipt(args)
     return mint(args)
 
 
