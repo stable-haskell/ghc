@@ -77,6 +77,7 @@ import InstalledResources
   ( BootConsumerRecord (..)
   , BootDoc (..)
   , DigestRequest (..)
+  , DigestSnapshot (..)
   , DiscoveredResources (DiscoveredResources)
   , InstalledLayout (..)
   , JavaBinding (..)
@@ -88,7 +89,7 @@ import InstalledResources
   , schemaSha256
   )
 import Jstg.Json (JVal (..), parseJson)
-import Pipeline (PipelineFailure (..), PipelineRequest (..))
+import Pipeline (PipelineFailure (..), PipelineRequest (..), ResourceVerifier)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
 import PruneStage (PruneFailure (..), PruneTools (..))
 import SourceToJar
@@ -98,9 +99,13 @@ import SourceToJar
   , StageCommand (..)
   , EnvelopeUnit (..)
   , autoBootJavaValidation
+  , bindGateIndex
+  , legacyBootGate
   , legacyMaySkipBootValidation
+  , noTiming
   , resolveCliBootJava
   , validateBootJava
+  , validateBootDocsJavaWithVerifier
   , assembleCommand
   , autoArchiveCommand
   , buildClasspath
@@ -147,7 +152,7 @@ import System.Directory
   , removeDirectoryRecursive
   )
 import System.Environment (lookupEnv)
-import System.FilePath ((</>), takeFileName)
+import System.FilePath ((</>), normalise, takeDirectory, takeFileName)
 import System.Posix.Files (createSymbolicLink)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -1189,6 +1194,181 @@ provenanceLegs = do
         Right _ -> False)
   return (first + second + third + fourth + fifth + sixth + seventh + eighth + ninth + tenth)
 
+-- | Boot-gate route legs (sandbox IO, injected digests, no tools).
+-- These exercise the ACTUAL gate functions both production routes
+-- funnel through, so they fail if a caller stops invoking its gate
+-- (predicate-only legs would stay green through such a bypass).
+-- 'bindGateIndex' is the shared gate the native lane (via
+-- 'gateBootJavaAuto' -> 'validateBootDocsNative') and the Java lane
+-- (via 'validateBootDocsJavaWithVerifier') both bind through: a
+-- bridged mismatch authorizes only with an exact companion record, a
+-- bad producer index refuses, and -- the finding-1 contract -- a
+-- present record is authorized even when the parsed and verified
+-- frontend SHAs are equal (a stale record then refuses instead of
+-- being silently bypassed). The legacy direct-API route
+-- ('legacyBootGate', the exact branch the worker takes) runs its
+-- injected gate for bridged installs and keeps the frozen skip for
+-- single-frontend installs; gate refusals propagate. The Java route
+-- with an injected digest strategy refuses a bad producer index
+-- before any supervised launch, and even exact bindings never pass
+-- without the independent supervised validation. The companion
+-- record's own validation claim is never proof anywhere below.
+gateRouteLegs :: FilePath -> IO Int
+gateRouteLegs sandbox = do
+  let staged = replicate 64 'e'
+      parsedMismatch = replicate 64 'd'
+      verifiedMismatch = replicate 64 'f'
+      frontendSame = replicate 64 '0'
+      docSha = replicate 64 'b'
+      badIndex = replicate 64 'c'
+      docRel = "docs/a.jstg.json"
+      provider :: FilePath -> IO (Either String String)
+      provider _ = return (Right staged)
+      setup tag parsedFront verifiedFront maybeRecord bridged = do
+        let dir = sandbox </> ("gate-" ++ tag)
+            indexPath = dir </> "bootlib.index.json"
+            consumerPath = dir </> "bootlib.consumer.json"
+            frontendPath = dir </> "frontend"
+            boundDir = dir </> "bound"
+            docPath = normalise (takeDirectory indexPath </> docRel)
+        createDirectoryIfMissing True (takeDirectory docPath)
+        createDirectoryIfMissing True boundDir
+        writeFile indexPath
+          ("{\"schema\":1,\"profile\":{\"ghc_version\":\"9.14\",\"jstg_abi\":\"jstg-2.2-draft\",\"frontend_sha256\":\""
+            ++ parsedFront ++ "\"},\"docs\":[{\"path\":\"" ++ docRel ++ "\",\"sha256\":\"" ++ docSha ++ "\"}]}")
+        case maybeRecord of
+          Nothing -> return ()
+          Just (rProd, rIdx, rCons) -> writeFile consumerPath
+            ("{\"schema\":1,\"producer\":{\"frontend_sha256\":\"" ++ rProd ++ "\",\"index_sha256\":\"" ++ rIdx ++ "\"},"
+              ++ "\"consumer\":{\"frontend_sha256\":\"" ++ rCons ++ "\"},"
+              ++ "\"profile\":{\"ghc_version\":\"9.14\",\"jstg_abi\":\"jstg-2.2-draft\"},"
+              ++ "\"docs\":[{\"path\":\"" ++ docRel ++ "\",\"sha256\":\"" ++ docSha ++ "\"}],"
+              ++ "\"validation\":{\"tool\":\"jstg2\",\"result\":\"accepted\",\"docs_validated\":1}}")
+        let layout' = testLayout {bootlibIndex = indexPath, frontendExe = frontendPath}
+            resources =
+              DiscoveredResources
+                layout'
+                SearchPathJava
+                []
+                [BootDoc docPath docSha]
+                (if bridged
+                  then [DigestRequest "bootlib consumer record snapshot" consumerPath Nothing]
+                  else [])
+                []
+                []
+                []
+                []
+            snaps =
+              [ DigestSnapshot (DigestRequest "bootlib index snapshot" indexPath Nothing) staged
+              , DigestSnapshot (DigestRequest "frontend" frontendPath Nothing) verifiedFront
+              ]
+                ++ (if bridged
+                      then [DigestSnapshot (DigestRequest "bootlib consumer record snapshot" consumerPath Nothing) staged]
+                      else [])
+        return (resources, snaps, boundDir, docPath)
+      isRefusalWith needle result = case result of
+        Left failure -> needle `isInfixOf` renderFailure failure
+        Right _ -> False
+      assertPairs docPath pairs = return (pairs == Right [(docPath, docSha)])
+      setupStage stage = createDirectoryIfMissing True stage >> return stage
+  (res1, snaps1, bound1, doc1) <-
+    setup "bind-good" parsedMismatch verifiedMismatch (Just (parsedMismatch, staged, verifiedMismatch)) True
+  first <-
+    check "gate binds bridged mismatch only with an exact companion record"
+      =<< (bindGateIndex provider bound1 snaps1 res1 >>= assertPairs doc1)
+  (res2, snaps2, bound2, _doc2) <-
+    setup "bind-badindex" parsedMismatch verifiedMismatch (Just (parsedMismatch, badIndex, verifiedMismatch)) True
+  second <-
+    check "gate refuses a bad producer index at the actual gate"
+      =<< (isRefusalWith "boot consumer authorization refused" <$> bindGateIndex provider bound2 snaps2 res2)
+  (res3, snaps3, bound3, _doc3) <-
+    setup "bind-equal-stale" frontendSame frontendSame (Just (frontendSame, badIndex, frontendSame)) True
+  third <-
+    check "gate authorizes a present record even when frontends are equal (stale refuses, no bypass)"
+      =<< (isRefusalWith "boot consumer authorization refused" <$> bindGateIndex provider bound3 snaps3 res3)
+  (res4, snaps4, bound4, doc4) <-
+    setup "bind-equal-good" frontendSame frontendSame (Just (frontendSame, staged, frontendSame)) True
+  fourth <-
+    check "gate accepts a coherent record when frontends are equal"
+      =<< (bindGateIndex provider bound4 snaps4 res4 >>= assertPairs doc4)
+  (res5, snaps5, bound5, doc5) <-
+    setup "bind-single-equal" verifiedMismatch verifiedMismatch Nothing False
+  fifth <-
+    check "single-frontend equal frontends keep the legacy acceptance"
+      =<< (bindGateIndex provider bound5 snaps5 res5 >>= assertPairs doc5)
+  (res6, snaps6, bound6, _doc6) <-
+    setup "bind-single-mismatch" parsedMismatch verifiedMismatch Nothing False
+  sixth <-
+    check "single-frontend mismatch keeps the legacy refusal"
+      =<< (isRefusalWith "boot index frontend changed since discovery; refusing" <$> bindGateIndex provider bound6 snaps6 res6)
+  let singleRes = DiscoveredResources testLayout SearchPathJava [] [] [] [] [] [] []
+      bridgedRes =
+        DiscoveredResources
+          testLayout
+          SearchPathJava
+          []
+          []
+          [DigestRequest "bootlib consumer record snapshot" "/home/share/ghc-jvm/bootlib.consumer.json" Nothing]
+          []
+          []
+          []
+          []
+      stubReq = baseReq "/abs/in.hs" "/abs/out.jar"
+  seventh <- do
+    calls <- newIORef (0 :: Int)
+    let counting _ _ _ _ = modifyIORef' calls (+ 1) >> return (Right Nothing)
+    outcome <- legacyBootGate counting stubReq singleRes "/java" "/stage"
+    ran <- readIORef calls
+    check
+      "legacy single-frontend keeps the frozen skip without invoking the gate"
+      (outcome == Right Nothing && ran == 0)
+  eighth <- do
+    calls <- newIORef (0 :: Int)
+    let counting _ _ _ _ = modifyIORef' calls (+ 1) >> return (Right Nothing)
+    outcome <- legacyBootGate counting stubReq bridgedRes "/java" "/stage"
+    ran <- readIORef calls
+    check
+      "legacy bridged install runs the injected native gate instead of skipping"
+      (outcome == Right Nothing && ran == 1)
+  ninth <-
+    check "legacy bridged gate refusals propagate instead of passing silent"
+      =<< (((\outcome -> case outcome of
+              Left (JarUsage "stub gate refused") -> True
+              _ -> False)
+            <$> legacyBootGate (\_ _ _ _ -> return (Left (JarUsage "stub gate refused"))) stubReq bridgedRes "/java" "/stage"))
+  tenth <- do
+    (resJava, snapsJava, _boundJava, _docJava) <-
+      setup "java-badindex" parsedMismatch verifiedMismatch (Just (parsedMismatch, badIndex, verifiedMismatch)) True
+    stage <- setupStage (sandbox </> "gate-java-badindex-stage")
+    let verifier :: ResourceVerifier
+        verifier _ = return (Right snapsJava)
+        req = (baseReq "/abs/in.hs" "/abs/out.jar")
+          { jrDigestProvider = Just provider
+          , jrSupervisor = "/nonexistent/supervisor"
+          }
+    check "java route binds the producer index before any supervised launch"
+      =<< (isRefusalWith "boot consumer authorization refused" <$> validateBootDocsJavaWithVerifier (Just verifier) autoBootJavaValidation noTiming req resJava "/nonexistent/java" stage)
+  eleventh <- do
+    (resJavaGood, snapsJavaGood, _boundJavaGood, docJavaGood) <-
+      setup "java-goodbind" parsedMismatch verifiedMismatch (Just (parsedMismatch, staged, verifiedMismatch)) True
+    writeFile docJavaGood "{}"
+    stage <- setupStage (sandbox </> "gate-java-goodbind-stage")
+    let verifier :: ResourceVerifier
+        verifier _ = return (Right snapsJavaGood)
+        req = (baseReq "/abs/in.hs" "/abs/out.jar")
+          { jrDigestProvider = Just provider
+          , jrSupervisor = "/nonexistent/supervisor"
+          }
+    outcome <- validateBootDocsJavaWithVerifier (Just verifier) autoBootJavaValidation noTiming req resJavaGood "/nonexistent/java" stage
+    check
+      "java route still requires independent validation past exact bindings"
+      (case outcome of
+        Left failure ->
+          not ("authorization refused" `isInfixOf` renderFailure failure)
+            && not ("snapshot refused" `isInfixOf` renderFailure failure)
+        Right _ -> False)
+  return (first + second + third + fourth + fifth + sixth + seventh + eighth + ninth + tenth + eleventh)
+
 -- | Discovery manifest legs (pure parse plus sandbox IO, no tools):
 -- a well-formed manifest parses to sorted module/path pairs, a wrong
 -- schema version, a non-object document, a duplicate module, a
@@ -1304,7 +1484,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, discoveryLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, gateRouteLegs root, discoveryLegs root])
         return (sum own))
   if fails /= 0
     then do

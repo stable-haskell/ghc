@@ -158,6 +158,9 @@ module SourceToJar
   , validateBootDocsJava
   , verifyBootResourceDigests
   , legacyMaySkipBootValidation
+  , legacyBootGate
+  , bindGateIndex
+  , validateBootDocsJavaWithVerifier
   , autoBootJavaValidation
   , resolveCliBootJava
   , runSourceToJarBootJava
@@ -1116,6 +1119,22 @@ entryDocFile jstgDir = jstgDir </> "Main.jstg.json"
 legacyMaySkipBootValidation :: DiscoveredResources -> Bool
 legacyMaySkipBootValidation = not . hasBootConsumerBridge
 
+-- | Legacy direct-API boot route (the exact branch 'runStagesWorker'
+-- takes for no prune spec and no boot config). Single-frontend
+-- installs keep the frozen skip (no gate provider calls, hence the
+-- pinned provider-call totals); a present companion bridge runs the
+-- injected native gate with independent validation (validated or
+-- refused, never silent). The runner is injected so focused
+-- regressions can observe invocation versus skip; production passes
+-- a 'gateBootJavaAuto' section. The companion record's own
+-- validation claim is never proof.
+legacyBootGate :: (JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure (Maybe BootNativeReceipt)))
+               -> JarRequest -> DiscoveredResources -> FilePath -> FilePath
+               -> IO (Either JarFailure (Maybe BootNativeReceipt))
+legacyBootGate runGate req resources java stage
+  | legacyMaySkipBootValidation resources = return (Right Nothing)
+  | otherwise = runGate req resources java stage
+
 -- | The stages in order, inside caller-owned staging; the first
 -- refusal wins.
 runStages :: Maybe BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
@@ -1161,9 +1180,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                     Left failure -> return (Left failure)
                     Right () -> return (Right Nothing)
                 Nothing -> case spec of
-                  Nothing
-                    | legacyMaySkipBootValidation resources -> return (Right Nothing)
-                    | otherwise -> gateBootJavaAuto verifier Nothing timing req resources java stage probe
+                  Nothing -> legacyBootGate (\rq rs j s -> gateBootJavaAuto verifier Nothing timing rq rs j s probe) req resources java stage
                   Just _ -> gateBootJavaAuto verifier Nothing timing req resources java stage probe
               -- Pruned source-stability: reuse the true auto-path guard.
               -- Digest the source BEFORE the frontend when a prune spec is
@@ -3408,6 +3425,14 @@ bindGateSchema provider boundDir req resources = do
 -- docs, all exactly equal ('authorizeConsumerFrontend'). Anything else
 -- refuses exactly as before: no equality is weakened, and the frontend
 -- never reads boot docs.
+--
+-- A present companion record is ALWAYS authorized, even when the
+-- parsed and verified frontend SHAs are equal: equal frontends do not
+-- waive the record's exact producer-index/consumer/docs bindings, so
+-- a stale record lingering past a re-baselined install refuses
+-- fail-closed instead of being silently ignored (it must be removed
+-- or re-minted). Single-frontend installs (no bridge) keep the legacy
+-- exact-equality behavior byte-for-byte.
 bindGateIndex :: DigestProvider -> FilePath -> [DigestSnapshot] -> DiscoveredResources -> IO (Either JarFailure [(FilePath, String)])
 bindGateIndex provider boundDir depSnaps resources = do
   let indexPath = bootlibIndex (layoutOf resources)
@@ -3431,7 +3456,7 @@ bindGateIndex provider boundDir depSnaps resources = do
                     | otherwise ->
                         case [snapshotSha256 snap | snap <- depSnaps, digestPath (snapshotRequest snap) == frontendExe (layoutOf resources)] of
                           [verifiedFront]
-                            | parsedFront == verifiedFront ->
+                            | parsedFront == verifiedFront && not (hasBootConsumerBridge resources) ->
                                 return (Right [(bootPath doc, bootSha256 doc) | doc <- docs])
                             | otherwise ->
                                 authorizeConsumerFrontend provider boundDir depSnaps
