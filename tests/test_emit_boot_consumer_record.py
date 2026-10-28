@@ -9,11 +9,13 @@ fabricated FRESH receipts for the same corpus refuse even when FRESH
 relative to themselves, because FRESH alone never proves the
 historical validation ran (Goal 0029 records that acceptance with no
 original minting runlog). The reuse leg keeps live new consumer
-identity plus actual old producer provenance, binds a single immutable
-receipt snapshot through verification, parse and output hash,
-publishes atomically (owned temp cleaned, prior record preserved),
-and refuses fail-closed (exit 2, nothing published) on
-absent/stale/tampered/non-historical/unqualified inputs. Synthetic
+identity plus actual old producer provenance, binds a single capped
+immutable receipt snapshot through byte-seam verification, parse and
+output hash (one RECORD_CAP+1 bounded read; no receipt path or
+temporary copy is ever handed to the verifier), publishes atomically
+(owned temp cleaned, prior record preserved), and refuses
+fail-closed (exit 2, nothing published) on
+absent/stale/tampered/non-historical/unqualified/oversized inputs. Synthetic
 fixtures use one or two library docs rendered with the repo's own
 canonical renderer; the reuse legs patch the per-document
 ``python -m jstg2`` runner to raise when called, proving no full
@@ -448,8 +450,10 @@ class ReuseCase(unittest.TestCase):
 
     def test_replacement_during_verification_uses_snapshot(self):
         # A replacement of the receipt file between the snapshot read
-        # and verification must not change the output: verification,
-        # parse and output hash all bind the single immutable snapshot.
+        # and verification must not change the output: byte-seam
+        # verification, parse and output hash all bind the single
+        # capped snapshot (no receipt path or temporary copy is ever
+        # handed to the verifier, so there is nothing to substitute).
         home = self.validator_home_copy()
         index_path, profile, rows = self.stub_snapshot(
             {"a.jstg.json": lib_doc("LibA", "base")}
@@ -459,17 +463,18 @@ class ReuseCase(unittest.TestCase):
         sha0 = hashlib.sha256(receipt_bytes0).hexdigest()
         sums = self.shas(index_path)
         seen: dict = {}
-        real_verify = emitter.verify_receipt_fresh
+        real_check = demo_bootlib_index._reuse_check_bytes
 
-        def swapping_verify(index_arg, receipt_arg, home_arg, front_arg):
-            seen["tmp_path"] = str(receipt_arg)
-            seen["tmp_bytes"] = Path(receipt_arg).read_bytes()
+        def capturing_check(index_arg, receipt_bytes, home_arg, front_arg):
+            seen["receipt_bytes"] = bytes(receipt_bytes)
+            # Same-user substitution of the live receipt file after
+            # the snapshot read: must not affect verdict or output.
             attacker = json.loads(receipt_bytes0.decode("utf-8"))
             attacker["docs"] = []
             self.receipt_path.write_bytes(
                 (json.dumps(attacker, indent=1, sort_keys=True) + "\n").encode()
             )
-            return real_verify(index_arg, receipt_arg, home_arg, front_arg)
+            return real_check(index_arg, receipt_bytes, home_arg, front_arg)
 
         with mock.patch.object(
             emitter, "QUALIFIED_PRODUCER_INDEX_SHA256", sums["index"]
@@ -480,26 +485,142 @@ class ReuseCase(unittest.TestCase):
         ), mock.patch.object(
             emitter, "QUALIFIED_RECEIPT_SHA256", sha0
         ), mock.patch.object(
-            emitter, "verify_receipt_fresh", side_effect=swapping_verify
+            demo_bootlib_index, "_reuse_check_bytes",
+            side_effect=capturing_check,
         ), mock.patch.object(
             emitter, "run_jstg_validator",
             side_effect=AssertionError("reuse must not rerun the validator"),
         ):
             rc, _ = self.mint_reuse(index_path, home)
         self.assertEqual(rc, 0)
-        # Verification ran on the owned snapshot, not the live path.
-        self.assertNotEqual(seen["tmp_path"], str(self.receipt_path))
-        self.assertTrue(
-            Path(seen["tmp_path"]).name.startswith(".validation-receipt-")
-        )
-        self.assertEqual(seen["tmp_bytes"], receipt_bytes0)
-        self.assertFalse(Path(seen["tmp_path"]).exists())
+        # The verifier consumed exactly the pinned snapshot bytes.
+        self.assertEqual(seen.get("receipt_bytes"), receipt_bytes0)
         # The output cites the snapshot bytes, not the replaced file.
         record = json.loads(self.out.read_text(encoding="utf-8"))
         self.assertEqual(record["validation"]["receipt_sha256"], sha0)
         self.assertNotEqual(
             hashlib.sha256(self.receipt_path.read_bytes()).hexdigest(), sha0
         )
+
+    def test_oversized_receipt_refuses_without_full_read(self):
+        # A receipt larger than RECORD_CAP is refused from a bounded
+        # prefix read alone: the emitter must never hold the whole
+        # file in memory. The receipt here exceeds the cap, so even a
+        # fully-FRESH binding underneath must refuse with the prior
+        # record preserved.
+        home = self.validator_home_copy()
+        index_path, profile, rows = self.stub_snapshot(
+            {"a.jstg.json": lib_doc("LibA", "base")}
+        )
+        self.craft_receipt(index_path, profile, rows, home)
+        sums = self.shas(index_path)
+        sha0 = hashlib.sha256(self.receipt_path.read_bytes()).hexdigest()
+        self.receipt_path.write_bytes(
+            self.receipt_path.read_bytes() + b" " * (emitter.RECORD_CAP + 1024)
+        )
+        self.assertGreater(
+            self.receipt_path.stat().st_size, emitter.RECORD_CAP
+        )
+        self.out.parent.mkdir(parents=True, exist_ok=True)
+        before = b'{"prior": "record"}\n'
+        self.out.write_bytes(before)
+        real_read_bytes = Path.read_bytes
+        receipt_path = self.receipt_path
+
+        def guarded_read_bytes(target):
+            if target == receipt_path:
+                raise AssertionError(
+                    "oversized receipt must use the bounded read"
+                )
+            return real_read_bytes(target)
+
+        with mock.patch.object(
+            emitter, "QUALIFIED_PRODUCER_INDEX_SHA256", sums["index"]
+        ), mock.patch.object(
+            emitter, "QUALIFIED_PRODUCER_FRONTEND_SHA256", sums["producer"]
+        ), mock.patch.object(
+            emitter, "QUALIFIED_DOC_COUNT", len(rows)
+        ), mock.patch.object(
+            emitter, "QUALIFIED_RECEIPT_SHA256", sha0
+        ), mock.patch.object(
+            Path, "read_bytes", autospec=True,
+            side_effect=lambda target: guarded_read_bytes(target),
+        ), mock.patch.object(
+            emitter, "run_jstg_validator",
+            side_effect=AssertionError("reuse must not rerun the validator"),
+        ):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = emitter.main([
+                    "--snapshot-dir", str(self.snapshot),
+                    "--producer-frontend", str(self.producer),
+                    "--producer-frontend-sha", sums["producer"],
+                    "--consumer-frontend", str(self.consumer),
+                    "--consumer-frontend-sha", sums["consumer"],
+                    "--producer-index-sha", sums["index"],
+                    "--ghc-version", GHC_VERSION,
+                    "--jstg-abi", JSTG_ABI,
+                    "--out", str(self.out),
+                    "--reuse-receipt", str(self.receipt_path),
+                    "--validator-home", str(home),
+                ])
+        self.assertEqual(rc, 2)
+        self.assertIn("exceeds", err.getvalue())
+        self.assertEqual(self.out.read_bytes(), before)
+
+    def test_verifier_copy_substitution_uses_pinned_bytes(self):
+        # Even if a same-user process substitutes every receipt file
+        # after the snapshot read, the FRESH verdict still applies to
+        # exactly the pinned snapshot bytes cited by the record: the
+        # verifier never receives a receipt path (the path-based
+        # check must never run), so a substituted copy cannot change
+        # the verdict.
+        home = self.validator_home_copy()
+        index_path, profile, rows = self.stub_snapshot(
+            {"a.jstg.json": lib_doc("LibA", "base")}
+        )
+        self.craft_receipt(index_path, profile, rows, home)
+        receipt_bytes0 = self.receipt_path.read_bytes()
+        sha0 = hashlib.sha256(receipt_bytes0).hexdigest()
+        sums = self.shas(index_path)
+        seen: dict = {}
+        real_check = demo_bootlib_index._reuse_check_bytes
+
+        def capturing_check(index_arg, receipt_bytes, home_arg, front_arg):
+            seen["receipt_bytes"] = bytes(receipt_bytes)
+            # Substitute the live receipt with attacker bytes that
+            # are STALE on their own (schema-only, no bindings): the
+            # verdict must still follow the pinned bytes, not this
+            # file, and the record must cite the pinned bytes.
+            self.receipt_path.write_bytes(b'{"schema": 1}\n')
+            return real_check(index_arg, receipt_bytes, home_arg, front_arg)
+
+        with mock.patch.object(
+            emitter, "QUALIFIED_PRODUCER_INDEX_SHA256", sums["index"]
+        ), mock.patch.object(
+            emitter, "QUALIFIED_PRODUCER_FRONTEND_SHA256", sums["producer"]
+        ), mock.patch.object(
+            emitter, "QUALIFIED_DOC_COUNT", len(rows)
+        ), mock.patch.object(
+            emitter, "QUALIFIED_RECEIPT_SHA256", sha0
+        ), mock.patch.object(
+            demo_bootlib_index, "_reuse_check_bytes",
+            side_effect=capturing_check,
+        ), mock.patch.object(
+            demo_bootlib_index, "_reuse_check",
+            side_effect=AssertionError(
+                "reuse must not use the path-based verifier"
+            ),
+        ), mock.patch.object(
+            emitter, "run_jstg_validator",
+            side_effect=AssertionError("reuse must not rerun the validator"),
+        ):
+            rc, _ = self.mint_reuse(index_path, home)
+        self.assertEqual(rc, 0)
+        # The byte seam saw the pinned snapshot, not the substituted file.
+        self.assertEqual(seen.get("receipt_bytes"), receipt_bytes0)
+        record = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertEqual(record["validation"]["receipt_sha256"], sha0)
 
     def test_forged_fresh_receipt_for_qualified_closure_refuses(self):
         # Same qualified index/producer/count paired with different

@@ -24,11 +24,13 @@ in-repo ``demo_bootlib_index`` receipt verifier for ``--reuse-receipt``):
   ``validation-receipt.json`` to be byte-identical to the qualified
   historical receipt (index a0b6d397, producer frontend 830f1a5c,
   207 docs, receipt SHA-256 8cfaa4c3...), verified FRESH through the
-  exact ``demo_bootlib_index`` reuse check (index SHA, ordered doc
-  bytes, profile, producer frontend bytes, validator files plus
-  schema, interpreter identity, and jsonschema closure all fresh)
-  over a single immutable receipt snapshot (one read; verification,
-  parse and output hash all use the same bytes). Any other bytes
+  byte-consuming ``demo_bootlib_index._reuse_check_bytes`` seam
+  (index SHA, ordered doc bytes, profile, producer frontend bytes,
+  validator files plus schema, interpreter identity, and jsonschema
+  closure all fresh) over a single capped immutable receipt snapshot
+  (one RECORD_CAP+1 bounded read; byte-seam verification, parse and
+  output hash all use the same bytes; no receipt path or temporary
+  copy is ever handed to the verifier). Any other bytes
   refuse even when FRESH relative to themselves: a FRESH verdict
   alone never proves the historical validation ran, so a newly
   fabricated FRESH receipt for the same corpus must never mint a
@@ -344,23 +346,45 @@ def load_index(snapshot: Path) -> tuple[dict, list[dict], Path] | None:
     return index, rows, index_path
 
 
-def verify_receipt_fresh(
+def read_receipt_bytes_capped(receipt_path: Path) -> tuple[bytes | None, str | None]:
+    """Read the receipt file with a hard cap; never load the whole file.
+
+    Reads at most ``RECORD_CAP + 1`` bytes: an oversized receipt is
+    refused from that prefix alone without ever holding the full file
+    in memory. Returns ``(bytes, None)`` on success, ``(None, reason)``
+    when the file is unreadable or exceeds the cap.
+    """
+    try:
+        with open(receipt_path, "rb") as handle:
+            prefix = handle.read(RECORD_CAP + 1)
+    except OSError as exc:
+        return None, f"validation receipt unreadable: {exc}"
+    if len(prefix) > RECORD_CAP:
+        return None, f"validation receipt exceeds {RECORD_CAP} bytes"
+    return prefix, None
+
+
+def verify_receipt_fresh_bytes(
     index_path: Path,
-    receipt_path: Path,
+    receipt_bytes: bytes,
     validator_home: Path,
     producer_frontend: Path,
 ) -> tuple[bool, str]:
-    """Require a FRESH verdict from the exact receipt verifier.
+    """Require a FRESH verdict on exactly the pinned receipt bytes.
 
-    Invokes ``demo_bootlib_index._reuse_check`` in-process (falling back
-    to the ``demo_bootlib_index.py reuse`` CLI with the same arguments
-    when the import is unavailable). The receipt's recorded frontend
+    Invokes the byte-consuming ``demo_bootlib_index._reuse_check_bytes``
+    seam in-process, which parses only these bytes and applies the
+    single exact reuse binding -- no receipt path is ever handed to the
+    verifier, so no mutable file or temporary copy can be swapped
+    between the snapshot read and the verdict. There is deliberately no
+    CLI fallback: the ``reuse`` CLI only accepts a receipt path and
+    therefore cannot bind these bytes. The receipt's recorded frontend
     path is never read; the live producer binary bytes must match. Any
-    exception is a STALE verdict, never a crash. FRESH alone proves
-    only that the receipt's bound bytes are unchanged, never that the
-    historical validation ran: callers must additionally bind reuse to
-    the qualified historical receipt bytes before minting any
-    jstg2/accepted claim.
+    exception or unavailable seam is a STALE verdict, never a crash.
+    FRESH alone proves only that the receipt's bound bytes are
+    unchanged, never that the historical validation ran: callers must
+    additionally bind reuse to the qualified historical receipt bytes
+    before minting any jstg2/accepted claim.
     """
     scripts_dir = Path(__file__).resolve().parent
     try:
@@ -368,43 +392,18 @@ def verify_receipt_fresh(
             sys.path.insert(0, str(scripts_dir))
         import demo_bootlib_index as reuse_mod  # type: ignore[import]
 
-        fresh, line = reuse_mod._reuse_check(
+        check = getattr(reuse_mod, "_reuse_check_bytes", None)
+        if not callable(check):
+            return False, "receipt: STALE (receipt: verifier has no byte seam)"
+        fresh, line = check(
             str(index_path),
-            str(receipt_path),
+            bytes(receipt_bytes),
             str(validator_home),
             str(producer_frontend),
         )
         return bool(fresh), str(line)
-    except Exception as exc:  # noqa: BLE001 -- fail closed via the CLI fallback
-        import_error = exc
-    try:
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(scripts_dir / "demo_bootlib_index.py"),
-                "reuse",
-                "--index",
-                str(index_path),
-                "--receipt",
-                str(receipt_path),
-                "--frontend",
-                str(producer_frontend),
-                "--validator-home",
-                str(validator_home),
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=120,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
+    except Exception as exc:  # noqa: BLE001 -- fail closed, never a crash
         return False, f"receipt: STALE (receipt: verifier unavailable: {exc})"
-    line = proc.stdout.strip() or f"receipt verifier exit {proc.returncode}"
-    if proc.returncode == 0 and line.startswith("receipt: FRESH"):
-        return True, line
-    if line.startswith("receipt: STALE"):
-        return False, f"{line} (verifier fallback after import: {import_error})"
-    return False, f"receipt: STALE (verifier fallback refused: {line})"
 
 
 def mint_with_receipt(args: argparse.Namespace) -> int:
@@ -484,15 +483,10 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
             f"{len(rows)} docs"
         )
     receipt_path = Path(args.reuse_receipt)
-    try:
-        receipt_bytes = receipt_path.read_bytes()
-    except OSError as exc:
-        return refuse(f"validation receipt unreadable: {exc}")
-    if len(receipt_bytes) > RECORD_CAP:
-        return refuse(
-            f"validation receipt exceeds {RECORD_CAP} bytes "
-            f"(got {len(receipt_bytes)})"
-        )
+    receipt_bytes, read_problem = read_receipt_bytes_capped(receipt_path)
+    if receipt_bytes is None:
+        assert read_problem is not None
+        return refuse(read_problem)
     receipt_sha = hashlib.sha256(receipt_bytes).hexdigest()
     if receipt_sha != QUALIFIED_RECEIPT_SHA256:
         return refuse(
@@ -509,30 +503,14 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
     validator_home = (
         Path(args.validator_home) if args.validator_home is not None else repo_root()
     )
-    receipt_tmp: str | None = None
-    try:
-        fd, receipt_tmp = tempfile.mkstemp(
-            prefix=".validation-receipt-", suffix=".json"
-        )
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(receipt_bytes)
-        except OSError as exc:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            return refuse(f"validation receipt unreadable: {exc}")
-        fresh, line = verify_receipt_fresh(
-            index_path, Path(receipt_tmp), validator_home,
-            Path(args.producer_frontend),
-        )
-    finally:
-        if receipt_tmp is not None:
-            try:
-                os.unlink(receipt_tmp)
-            except OSError:
-                pass
+    # The verifier never sees a receipt path: the FRESH verdict below
+    # applies to exactly these pinned in-memory bytes (the same bytes
+    # hashed into receipt_sha, parsed into receipt, and cited by the
+    # minted record). No mutable temporary copy exists to substitute.
+    fresh, line = verify_receipt_fresh_bytes(
+        index_path, receipt_bytes, validator_home,
+        Path(args.producer_frontend),
+    )
     if not fresh:
         print(f"{TOOL}: {line}", file=sys.stderr)
         return refuse(
@@ -566,8 +544,9 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
     if receipt_docs != index_docs:
         return refuse("validation receipt docs differ from the snapshot index rows")
     # receipt_sha is the pinned historical bytes hash computed above from
-    # the same immutable snapshot; verification, parse and output hash
-    # all bind that one read.
+    # the same immutable snapshot; the byte-seam verification above,
+    # the parse into receipt, and the output hash all bind that one
+    # capped read (no receipt path or temporary copy exists).
     docs_dir = snapshot / "docs"
     ordered: list[tuple[str, str]] = []
     for position, row in enumerate(rows):

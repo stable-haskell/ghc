@@ -878,22 +878,22 @@ def _publish_build_receipt(
     return 0
 
 
-def _reuse_check(
+def _reuse_check_parsed(
+    receipt: object,
     index_arg: str,
-    receipt_arg: str,
     validator_home_arg: str | None,
     frontend_arg: str | None = None,
 ) -> tuple[bool, str]:
-    """Fresh verdict for a receipt; (False, one-line STALE reason) else.
+    """Fresh verdict for an already-parsed receipt object.
 
-    ``frontend_arg`` is the CURRENT frontend tool path to hash live;
-    the receipt's recorded frontend path is never read (installs
-    relocate; bytes must match).
+    This holds the single exact reuse binding: every receipt-shape,
+    index, docs, profile, frontend, validator, interpreter, and
+    jsonschema check lives here. Both the path-based ``_reuse_check``
+    (which reads the receipt file) and the byte-consuming
+    ``_reuse_check_bytes`` (which parses caller-held bytes, so a
+    mutable receipt copy on disk cannot be swapped between read and
+    verify) delegate here without reimplementation.
     """
-    try:
-        receipt = json.loads(Path(receipt_arg).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return False, f"receipt: STALE (receipt: unreadable: {_one_line(exc)})"
     if not isinstance(receipt, dict) or receipt.get("schema") != RECEIPT_SCHEMA:
         return False, "receipt: STALE (receipt: unknown schema)"
     for key in RECEIPT_KEYS:
@@ -1015,6 +1015,49 @@ def _reuse_check(
     if r_jsonschema.get("uninstalled") != binding["uninstalled"]:
         return False, "receipt: STALE (jsonschema: uninstalled differs from receipt)"
     return True, f"receipt: FRESH ({len(r_docs)} docs)"
+
+
+def _reuse_check(
+    index_arg: str,
+    receipt_arg: str,
+    validator_home_arg: str | None,
+    frontend_arg: str | None = None,
+) -> tuple[bool, str]:
+    """Fresh verdict for a receipt; (False, one-line STALE reason) else.
+
+    ``frontend_arg`` is the CURRENT frontend tool path to hash live;
+    the receipt's recorded frontend path is never read (installs
+    relocate; bytes must match).
+    """
+    try:
+        receipt = json.loads(Path(receipt_arg).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, f"receipt: STALE (receipt: unreadable: {_one_line(exc)})"
+    return _reuse_check_parsed(receipt, index_arg, validator_home_arg, frontend_arg)
+
+
+def _reuse_check_bytes(
+    index_arg: str,
+    receipt_bytes: bytes,
+    validator_home_arg: str | None,
+    frontend_arg: str | None = None,
+) -> tuple[bool, str]:
+    """Fresh verdict for caller-held receipt bytes; same binding as paths.
+
+    Parses exactly the given bytes (no filesystem read for the
+    receipt itself) and applies the single ``_reuse_check_parsed``
+    binding, so the FRESH verdict always describes these bytes. A
+    caller that pins these bytes (hash plus parse plus output use)
+    is immune to a same-user replacement of any receipt file or
+    temporary copy after the snapshot read.
+    """
+    if not isinstance(receipt_bytes, (bytes, bytearray)):
+        return False, "receipt: STALE (receipt: unreadable: not bytes)"
+    try:
+        receipt = json.loads(bytes(receipt_bytes).decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, f"receipt: STALE (receipt: unreadable: {_one_line(exc)})"
+    return _reuse_check_parsed(receipt, index_arg, validator_home_arg, frontend_arg)
 
 
 def reuse(args: argparse.Namespace) -> int:
