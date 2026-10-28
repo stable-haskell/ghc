@@ -30,7 +30,8 @@ module SizedWordArithmeticLiteral (projectSizedWordArithmeticLiteralPlan) where
 
 import Control.Monad (unless)
 import Data.Char (ord)
-import Data.List (foldl', nub)
+import Data.List (nub)
+import qualified Data.List as List
 import Jstg.Gate (Ident (..), checkUpdateReentrant, readIdent)
 import Jstg.Json (JVal (..))
 import PlanAdmission (MethodSpec (..), WantedWorker (..))
@@ -129,7 +130,7 @@ wordLiteral expectedRep upperBound value = do
   digits <- text "value" literalFields
   unless (length digits <= 10 && canonical digits)
     (Left "word literal is not bounded canonical unsigned ASCII decimal")
-  let number = foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
+  let number = List.foldl' (\n c -> n * 10 + toInteger (ord c - ord '0')) 0 digits
   unless (number <= upperBound) (Left "word literal exceeds representation bound")
   Right number
   where
