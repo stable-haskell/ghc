@@ -26,7 +26,8 @@ module MetadataPruneCompact
 
 import Control.Monad (filterM, foldM, unless)
 import Data.Char (chr, isDigit, ord)
-import Data.List (foldl', intersperse, sort, sortBy)
+import Data.List (intersperse, sort, sortBy)
+import qualified Data.List (foldl')
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -424,7 +425,7 @@ staticDefinitionsCompact :: CLinkTable -> CDefinitions
 staticDefinitionsCompact = Map.map definitions
   where
     definitions fields = case lookup "static_defs" fields of
-      Just (CArr rows) -> foldl' add Map.empty rows
+      Just (CArr rows) -> Data.List.foldl' add Map.empty rows
       _ -> Map.empty
     add defs (CObj rowFields) =
       case compactIdentityKey "static definition" (lookup "id" rowFields) of
@@ -494,7 +495,7 @@ filterCompactLinks keys links = do
   pure (reverse reversed, counts)
 
 countCompact :: [a] -> Integer
-countCompact = foldl' (\ !n _ -> n + 1) 0
+countCompact = Data.List.foldl' (\ !n _ -> n + 1) 0
 
 oneCompactLink :: Set.Set Text.Text -> ([CompactValue], PruneCounts) -> CompactValue
                -> Either String ([CompactValue], PruneCounts)
@@ -573,7 +574,7 @@ compactCanonicalSize (CObj fields) = do
 -- every step so large arrays and objects never retain a chain of
 -- suspended additions.
 strictSizeSum :: [Integer] -> Integer
-strictSizeSum = foldl' step 0
+strictSizeSum = Data.List.foldl' step 0
   where
     step !total size = let next = total + size in next `seq` next
 
