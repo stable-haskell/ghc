@@ -73,7 +73,20 @@ import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf)
 import Data.Word (Word8)
 import DriverBinding (bindSchemaFile, readToolRecord)
-import InstalledResources (InstalledLayout (..), JavaBinding (..), expectedProfile, installLayout, schemaSha256)
+import InstalledResources
+  ( BootConsumerRecord (..)
+  , BootDoc (..)
+  , DigestRequest (..)
+  , DiscoveredResources (DiscoveredResources)
+  , InstalledLayout (..)
+  , JavaBinding (..)
+  , authorizeBootConsumer
+  , checkBootConsumerProducer
+  , expectedProfile
+  , hasBootConsumerBridge
+  , installLayout
+  , schemaSha256
+  )
 import Jstg.Json (JVal (..), parseJson)
 import Pipeline (PipelineFailure (..), PipelineRequest (..))
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..))
@@ -85,6 +98,7 @@ import SourceToJar
   , StageCommand (..)
   , EnvelopeUnit (..)
   , autoBootJavaValidation
+  , legacyMaySkipBootValidation
   , resolveCliBootJava
   , validateBootJava
   , assembleCommand
@@ -1122,6 +1136,59 @@ helperStabilityLegs sandbox = do
       "re-digest refused" `isInfixOf` message && "Helper.hs" `isInfixOf` message
     isGone _ = False
 
+-- | Producer/consumer provenance legs (pure, no tools): the legacy
+-- direct-API skip is allowed only for single-frontend installs; a
+-- present companion bridge must run the native gate with independent
+-- validation, never skip. The Java path must bind the companion
+-- producer index hash through the authorization check, never over
+-- discovery docs alone: a record whose discovery-side producer/docs
+-- agreement accepts but whose live index hash mismatches refuses at
+-- use. The companion's own validation claim is never proof, and old
+-- docs stay under the producer frontend (830f analog), never
+-- relabelled as the consumer (2cde analog). Stable-input assumption
+-- only for source digests; no leg claims byte attestation from
+-- before/after path comparisons.
+provenanceLegs :: IO Int
+provenanceLegs = do
+  let hashA = replicate 64 'a'
+      hashB = replicate 64 'b'
+      hashC = replicate 64 'c'
+      single = DiscoveredResources testLayout SearchPathJava [] [] [] [] [] [] []
+      bridged = DiscoveredResources testLayout SearchPathJava []
+        [BootDoc "/home/share/ghc-jvm/docs/library with spaces.json" hashB]
+        [DigestRequest "bootlib consumer record snapshot" "/home/share/ghc-jvm/bootlib.consumer.json" Nothing]
+        [] [] [] []
+      indexDir = "/home/share/ghc-jvm"
+      indexDocs = [BootDoc "/home/share/ghc-jvm/docs/library with spaces.json" hashB]
+      goodRecord = BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashB)]
+  first <- check "single install carries no bridge signal" (not (hasBootConsumerBridge single))
+  second <- check "bridge install carries the routing signal" (hasBootConsumerBridge bridged)
+  third <- check "legacy single-frontend keeps the frozen skip" (legacyMaySkipBootValidation single)
+  fourth <- check "legacy bridge must not skip: requires the native gate" (not (legacyMaySkipBootValidation bridged))
+  fifth <- check "discovery-side producer/docs agreement accepts the good record"
+    (checkBootConsumerProducer goodRecord indexDir hashA indexDocs == Right ())
+  sixth <- check "java-path use binding refuses a mismatched producer index hash"
+    (case authorizeBootConsumer goodRecord indexDir hashB hashA hashB indexDocs of
+      Left _ -> True
+      Right _ -> False)
+  seventh <- check "java-path use binding refuses a mismatched consumer frontend"
+    (case authorizeBootConsumer (BootConsumerRecord hashA hashC hashA [("docs/library with spaces.json", hashB)])
+      indexDir hashC hashA hashB indexDocs of
+        Left _ -> True
+        Right _ -> False)
+  eighth <- check "java-path use binding accepts exact producer/consumer/index/docs bindings"
+    (authorizeBootConsumer goodRecord indexDir hashC hashA hashB indexDocs == Right ())
+  ninth <- check "old docs stay producer-truthful: producer and consumer frontends differ"
+    (consumerProducerFrontend goodRecord == hashA
+      && consumerFrontend goodRecord == hashB
+      && hashA /= hashB)
+  tenth <- check "swapped producer frontend refuses at discovery"
+    (case checkBootConsumerProducer (BootConsumerRecord hashB hashC hashB [("docs/library with spaces.json", hashB)])
+      indexDir hashA indexDocs of
+        Left _ -> True
+        Right _ -> False)
+  return (first + second + third + fourth + fifth + sixth + seventh + eighth + ninth + tenth)
+
 -- | Discovery manifest legs (pure parse plus sandbox IO, no tools):
 -- a well-formed manifest parses to sorted module/path pairs, a wrong
 -- schema version, a non-object document, a duplicate module, a
@@ -1237,7 +1304,7 @@ main = do
       (createDirectoryIfMissing True sandbox >> return sandbox)
       (\root -> removeDirectoryRecursive root)
       (\root -> do
-        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, discoveryLegs root])
+        own <- sequence (pureLegs ++ [stagingLeg root, noOutputLeg root, recordLegs root, renderLegs, bootJavaLegs, announceLegs, schemaLegs root, pruneLegs, asyncLegs, pruneRenderLegs, autoLegs, autoGuardLegs root, receiptLegs, envelopeLegs root, helperStabilityLegs root, provenanceLegs, discoveryLegs root])
         return (sum own))
   if fails /= 0
     then do

@@ -61,6 +61,9 @@ hashA, hashB :: String
 hashA = replicate 64 'a'
 hashB = replicate 64 'b'
 
+hashC :: String
+hashC = replicate 64 'c'
+
 -- Expected behavior comes from the existing schema-1 index contract:
 -- schema=1, ghc_version=9.14, jstg_abi=2.2-draft, per-doc lowercase SHA.
 -- Fixture hashes are synthetic; no fixture discovery claims integrity.
@@ -158,6 +161,104 @@ main = do
       == Right (FrontendProducerSeeds hashA ["/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-n" ++ show i | i <- ([1..64] :: [Int])]))
     writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashB ++ "\n" ++ unlines storeRoots)
     expectCode "stale producer record refuses" MalformedResource =<< discoverInstalledResourcesAt input
+    writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashA ++ "\n" ++ unlines storeRoots)
+    let consumerGood = "{\"schema\":1,"
+          ++ "\"producer\":{\"frontend_sha256\":\"" ++ hashA ++ "\",\"index_sha256\":\"" ++ hashC ++ "\"},"
+          ++ "\"consumer\":{\"frontend_sha256\":\"" ++ hashB ++ "\"},"
+          ++ "\"profile\":{\"ghc_version\":\"9.14\",\"jstg_abi\":\"jstg-2.2-draft\"},"
+          ++ "\"docs\":[{\"path\":\"docs/library with spaces.json\",\"sha256\":\"" ++ hashB ++ "\"}],"
+          ++ "\"validation\":{\"tool\":\"jstg2\",\"result\":\"accepted\",\"docs_validated\":1}}"
+        consumerPath = bootConsumerRecordPath layout
+        indexDir = takeDirectory (bootlibIndex layout)
+        indexDocs = bootDocs resources
+    check "consumer record round-trips" (parseBootConsumerRecord consumerPath consumerGood
+      == Right (BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashB)]))
+    check "consumer producer binding accepts" (checkBootConsumerProducer
+      (BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashB)])
+      indexDir hashA indexDocs == Right ())
+    expectCode "consumer producer frontend mismatch refuses" IncompatibleResource (checkBootConsumerProducer
+      (BootConsumerRecord hashB hashC hashB [("docs/library with spaces.json", hashB)])
+      indexDir hashA indexDocs)
+    expectCode "consumer doc sha mismatch refuses" IncompatibleResource (checkBootConsumerProducer
+      (BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashA)])
+      indexDir hashA indexDocs)
+    expectCode "consumer doc path mismatch refuses" IncompatibleResource (checkBootConsumerProducer
+      (BootConsumerRecord hashA hashC hashB [("docs/other.json", hashB)])
+      indexDir hashA indexDocs)
+    check "consumer use authorization accepts" (authorizeBootConsumer
+      (BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashB)])
+      indexDir hashC hashA hashB indexDocs == Right ())
+    expectCode "consumer index bytes mismatch refuses" IncompatibleResource (authorizeBootConsumer
+      (BootConsumerRecord hashA hashB hashB [("docs/library with spaces.json", hashB)])
+      indexDir hashC hashA hashB indexDocs)
+    expectCode "consumer producer frontend mismatch at use refuses" IncompatibleResource (authorizeBootConsumer
+      (BootConsumerRecord hashB hashC hashB [("docs/library with spaces.json", hashB)])
+      indexDir hashC hashA hashB indexDocs)
+    expectCode "consumer frontend mismatch at use refuses" IncompatibleResource (authorizeBootConsumer
+      (BootConsumerRecord hashA hashC hashA [("docs/library with spaces.json", hashB)])
+      indexDir hashC hashA hashB indexDocs)
+    expectCode "consumer docs mismatch at use refuses" IncompatibleResource (authorizeBootConsumer
+      (BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashA)])
+      indexDir hashC hashA hashB indexDocs)
+    expectCode "consumer record bad schema refuses" MalformedResource
+      (parseBootConsumerRecord consumerPath "{\"schema\":2}")
+    expectCode "consumer record unknown key refuses" MalformedResource
+      (parseBootConsumerRecord consumerPath "{\"schema\":1,\"extra\":1}")
+    expectCode "consumer record bad producer sha refuses" MalformedResource
+      (parseBootConsumerRecord consumerPath
+        ("{\"schema\":1,\"producer\":{\"frontend_sha256\":\"zzz\",\"index_sha256\":\"" ++ hashC ++ "\"}}"))
+    expectCode "consumer record bad consumer sha refuses" MalformedResource
+      (parseBootConsumerRecord consumerPath
+        ("{\"schema\":1,\"producer\":{\"frontend_sha256\":\"" ++ hashA ++ "\",\"index_sha256\":\"" ++ hashC ++ "\"},\"consumer\":{\"frontend_sha256\":\"zzz\"}}"))
+    expectCode "consumer record empty docs refuses" MalformedResource
+      (parseBootConsumerRecord consumerPath
+        ("{\"schema\":1,\"producer\":{\"frontend_sha256\":\"" ++ hashA ++ "\",\"index_sha256\":\"" ++ hashC ++ "\"},"
+        ++ "\"consumer\":{\"frontend_sha256\":\"" ++ hashB ++ "\"},"
+        ++ "\"profile\":{\"ghc_version\":\"9.14\",\"jstg_abi\":\"jstg-2.2-draft\"},\"docs\":[],"
+        ++ "\"validation\":{\"tool\":\"jstg2\",\"result\":\"accepted\",\"docs_validated\":0}}"))
+    expectCode "consumer record profile drift refuses" IncompatibleResource
+      (parseBootConsumerRecord consumerPath
+        ("{\"schema\":1,\"producer\":{\"frontend_sha256\":\"" ++ hashA ++ "\",\"index_sha256\":\"" ++ hashC ++ "\"},"
+        ++ "\"consumer\":{\"frontend_sha256\":\"" ++ hashB ++ "\"},"
+        ++ "\"profile\":{\"ghc_version\":\"9.8.4\",\"jstg_abi\":\"jstg-2.2-draft\"},"
+        ++ "\"docs\":[{\"path\":\"docs/library with spaces.json\",\"sha256\":\"" ++ hashB ++ "\"}],"
+        ++ "\"validation\":{\"tool\":\"jstg2\",\"result\":\"accepted\",\"docs_validated\":1}}"))
+    expectCode "consumer record unvalidated marker refuses" MalformedResource
+      (parseBootConsumerRecord consumerPath
+        ("{\"schema\":1,\"producer\":{\"frontend_sha256\":\"" ++ hashA ++ "\",\"index_sha256\":\"" ++ hashC ++ "\"},"
+        ++ "\"consumer\":{\"frontend_sha256\":\"" ++ hashB ++ "\"},"
+        ++ "\"profile\":{\"ghc_version\":\"9.14\",\"jstg_abi\":\"jstg-2.2-draft\"},"
+        ++ "\"docs\":[{\"path\":\"docs/library with spaces.json\",\"sha256\":\"" ++ hashB ++ "\"}],"
+        ++ "\"validation\":{\"tool\":\"jstg2\",\"result\":\"pending\",\"docs_validated\":1}}"))
+    expectCode "consumer record count mismatch refuses" MalformedResource
+      (parseBootConsumerRecord consumerPath
+        ("{\"schema\":1,\"producer\":{\"frontend_sha256\":\"" ++ hashA ++ "\",\"index_sha256\":\"" ++ hashC ++ "\"},"
+        ++ "\"consumer\":{\"frontend_sha256\":\"" ++ hashB ++ "\"},"
+        ++ "\"profile\":{\"ghc_version\":\"9.14\",\"jstg_abi\":\"jstg-2.2-draft\"},"
+        ++ "\"docs\":[{\"path\":\"docs/library with spaces.json\",\"sha256\":\"" ++ hashB ++ "\"}],"
+        ++ "\"validation\":{\"tool\":\"jstg2\",\"result\":\"accepted\",\"docs_validated\":2}}"))
+    check "single install carries no consumer bridge" (not (hasBootConsumerBridge resources))
+    writeFile consumerPath consumerGood
+    writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashB ++ "\n" ++ unlines storeRoots)
+    bridged <- discoverInstalledResourcesAt input >>= need "consumer record bridges producer to consumer frontend"
+    check "bridge install carries the consumer routing signal" (hasBootConsumerBridge bridged)
+    check "bridge keeps old docs under the producer frontend"
+      (consumerProducerFrontend (BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashB)]) == hashA
+        && consumerFrontend (BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashB)]) == hashB
+        && hashA /= hashB)
+    check "self-declared validation is not proof: discovery accepts but live index mismatch refuses"
+      (checkBootConsumerProducer
+        (BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashB)])
+        indexDir hashA indexDocs == Right ()
+        && case authorizeBootConsumer
+          (BootConsumerRecord hashA hashC hashB [("docs/library with spaces.json", hashB)])
+          indexDir hashB hashA hashB indexDocs of
+            Left _ -> True
+            Right _ -> False)
+    writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashA ++ "\n" ++ unlines storeRoots)
+    expectCode "consumer bridge keeps stale seeds refused" MalformedResource =<< discoverInstalledResourcesAt input
+    writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashB ++ "\n" ++ unlines storeRoots)
+    removeFile consumerPath
     writeFile (frontendProducerSeedsRecord layout) ("frontend " ++ hashA ++ "\n" ++ unlines storeRoots)
     case storeRoots of
       seed : _ -> writeFile (toolRuntimeSeedsRecord layout) (seed ++ "\n")

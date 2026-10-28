@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""emit_boot_consumer_record: mint, validate, or audit the v1 boot-closure
+producer/consumer separation record (``bootlib.consumer.json``).
+
+The boot docs stay exactly as produced (the index keeps the true
+producer frontend SHA; they are never rebuilt through a branch that
+would record the current frontend SHA over old bytes) while the
+installed frontend is the current consumer build. This record is the
+single explicit bridge between the two: it binds the producer index
+bytes to the consumer frontend bytes plus the ordered doc rows.
+
+Modes (only the standard library is used; no Nix, no network, no
+execution beyond the local ``python -m jstg2`` validator):
+
+- mint: full-validate every installed copy named by the snapshot
+  index (``python -m jstg2`` must accept each one; Main-program
+  documents and pin mismatches refuse), verify every live SHA the
+  caller attests, then write the record atomically. Any failure
+  refuses (exit 2) with nothing written.
+- ``--validate PATH``: strict grammar check of an existing record
+  (exit 0 iff it parses exactly like the native reader).
+- ``--audit``: read-only cross-check of a record against live files
+  (index bytes, both frontend binaries, ordered index rows).
+
+Usage::
+
+    python3 scripts/emit_boot_consumer_record.py \\
+        --snapshot-dir DIR --producer-frontend PATH \\
+        --producer-frontend-sha 64HEX --consumer-frontend PATH \\
+        --consumer-frontend-sha 64HEX --producer-index-sha 64HEX \\
+        --ghc-version 9.14 --jstg-abi jstg-2.2-draft --out PATH
+    python3 scripts/emit_boot_consumer_record.py --validate PATH
+    python3 scripts/emit_boot_consumer_record.py --audit \\
+        --snapshot-dir DIR --record PATH --producer-frontend PATH \\
+        --consumer-frontend PATH
+
+``--snapshot-dir`` holds ``bootlib.index.json`` plus the installed
+``docs/`` copies the index rows name. ``--producer-frontend`` must be
+the actual producer binary whose live bytes equal both
+``--producer-frontend-sha`` and the index profile ``frontend_sha256``;
+``--consumer-frontend`` live bytes must equal
+``--consumer-frontend-sha``. ``--producer-index-sha`` must equal the
+live index bytes. The record stores SHAs plus the ordered relative
+doc rows copied from the index; absolute snapshot paths are never
+recorded, so an installed tree still matches after a plain copy.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+TOOL = "emit_boot_consumer_record.py"
+
+SCHEMA = 1
+TOP_KEYS = ("consumer", "docs", "producer", "profile", "schema", "validation")
+HEX_CHARS = frozenset("0123456789abcdef")
+RECORD_CAP = 1048576
+DOC_TIMEOUT = 300
+
+
+def refuse(message: str) -> int:
+    """Report a refusal on stderr; all refusals exit nonzero (2)."""
+    print(f"{TOOL}: refusing: {message}", file=sys.stderr)
+    return 2
+
+
+def check_sha(label: str, value: str) -> str | None:
+    """Return a refusal message for a bad 64-hex SHA, else None."""
+    if len(value) != 64 or any(c not in HEX_CHARS for c in value):
+        return f"{label} must be exactly 64 lowercase hex digits (got {value!r})"
+    return None
+
+
+def sha256_file(path: Path) -> str:
+    """Return the lowercase hex SHA-256 of a file's raw bytes."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def repo_root() -> Path:
+    """Repo root for a script living in the repo's ``scripts/`` dir."""
+    return Path(__file__).resolve().parent.parent
+
+
+def run_jstg_validator(doc: Path) -> tuple[bool, str]:
+    """Accept a doc only when ``python -m jstg2 DOC`` exits 0 on its bytes."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "jstg2", str(doc)],
+            cwd=repo_root(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=DOC_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"validator did not run: {exc}"
+    if proc.returncode != 0:
+        report = proc.stdout.strip() or f"exit {proc.returncode}"
+        return False, f"validator refused (rc={proc.returncode}): {report}"
+    return True, ""
+
+
+def main_program_reason(doc: object) -> str | None:
+    """Why a parsed JSTG document is a main-program document, else None.
+
+    Mirrors ``scripts/demo_bootlib_index.py`` (module ``Main``; the
+    ``:Main.main`` root-main binder): a library closure never carries a
+    program module.
+    """
+    if not isinstance(doc, dict):
+        return None
+    module = doc.get("module")
+    if isinstance(module, dict) and module.get("name") == "Main":
+        return 'module.name is "Main"'
+    bindings = doc.get("bindings")
+    if not isinstance(bindings, list):
+        return None
+    for item in bindings:
+        if not isinstance(item, dict):
+            continue
+        if item.get("kind") == "string":
+            binders = [item.get("binder")]
+        else:
+            binds = item.get("binds")
+            if not isinstance(binds, list):
+                continue
+            binders = [b.get("binder") for b in binds if isinstance(b, dict)]
+        for binder in binders:
+            if not isinstance(binder, dict):
+                continue
+            ident = binder.get("id")
+            if (
+                isinstance(ident, dict)
+                and ident.get("entity") == "binding"
+                and ident.get("unit") == "main"
+                and ident.get("module") == ":Main"
+                and ident.get("name") == "main"
+                and ident.get("ns") == "v"
+                and "ord" not in ident
+                and "parent" not in ident
+            ):
+                return "root-main binder :Main.main present"
+    return None
+
+
+def grammar_problem(raw: bytes) -> str | None:
+    """Return a refusal message for a bad v1 record body, else None."""
+    if not raw:
+        return "record is empty"
+    if b"\x00" in raw:
+        return "record carries NUL (refusing)"
+    if len(raw) > RECORD_CAP:
+        return f"record exceeds {RECORD_CAP} bytes (got {len(raw)})"
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        return f"record is not valid JSON: {exc}"
+    if not isinstance(value, dict):
+        return "record must be a JSON object"
+    if sorted(value.keys()) != sorted(TOP_KEYS):
+        return f"record keys must be exactly {list(TOP_KEYS)} (got {sorted(value.keys())})"
+    if value.get("schema") != SCHEMA:
+        return f"record schema must be {SCHEMA}"
+
+    def section(name: str) -> dict | None:
+        part = value.get(name)
+        return part if isinstance(part, dict) else None
+
+    producer = section("producer")
+    consumer = section("consumer")
+    profile = section("profile")
+    validation = section("validation")
+    if producer is None or consumer is None or profile is None or validation is None:
+        return "record producer/consumer/profile/validation must be objects"
+    for label, part, key in (
+        ("producer.frontend_sha256", producer, "frontend_sha256"),
+        ("producer.index_sha256", producer, "index_sha256"),
+        ("consumer.frontend_sha256", consumer, "frontend_sha256"),
+    ):
+        text = part.get(key)
+        if not isinstance(text, str):
+            return f"record {label} must be a string"
+        problem = check_sha(f"record {label}", text)
+        if problem is not None:
+            return problem
+    if profile.get("ghc_version") != "9.14":
+        return 'record profile ghc_version must be "9.14"'
+    if profile.get("jstg_abi") != "jstg-2.2-draft":
+        return 'record profile jstg_abi must be "jstg-2.2-draft"'
+    rows = value.get("docs")
+    if not isinstance(rows, list) or not rows:
+        return "record docs must be a nonempty array"
+    for row in rows:
+        if not isinstance(row, dict):
+            return "record doc rows must be objects"
+        path, digest = row.get("path"), row.get("sha256")
+        if not isinstance(path, str) or not path or "\x00" in path:
+            return "record doc path must be a nonempty NUL-free string"
+        if not isinstance(digest, str):
+            return "record doc sha256 must be a string"
+        problem = check_sha("record doc sha256", digest)
+        if problem is not None:
+            return problem
+    if validation.get("tool") != "jstg2":
+        return 'record validation tool must be "jstg2"'
+    if validation.get("result") != "accepted":
+        return 'record validation result must be "accepted"'
+    if validation.get("docs_validated") != len(rows):
+        return "record validation docs_validated must equal the docs count"
+    return None
+
+
+def load_index(snapshot: Path) -> tuple[dict, list[dict], Path] | None:
+    """Read and minimally shape-check the snapshot index, else None."""
+    index_path = snapshot / "bootlib.index.json"
+    try:
+        index = json.loads(index_path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(index, dict):
+        return None
+    if index.get("schema") != SCHEMA:
+        return None
+    profile = index.get("profile")
+    if not isinstance(profile, dict):
+        return None
+    rows = index.get("docs")
+    if not isinstance(rows, list) or not rows:
+        return None
+    return index, rows, index_path
+
+
+def mint(args: argparse.Namespace) -> int:
+    snapshot = Path(args.snapshot_dir)
+    index_loaded = load_index(snapshot)
+    if index_loaded is None:
+        return refuse(f"snapshot index unreadable or wrong schema: {snapshot}")
+    index, rows, index_path = index_loaded
+    for label, value in (
+        ("--producer-index-sha", args.producer_index_sha),
+        ("--producer-frontend-sha", args.producer_frontend_sha),
+        ("--consumer-frontend-sha", args.consumer_frontend_sha),
+    ):
+        problem = check_sha(label, value)
+        if problem is not None:
+            return refuse(problem)
+    try:
+        live_index_sha = sha256_file(index_path)
+    except OSError as exc:
+        return refuse(f"cannot hash snapshot index: {exc}")
+    if live_index_sha != args.producer_index_sha:
+        return refuse(
+            f"snapshot index bytes do not match --producer-index-sha "
+            f"(live {live_index_sha}, attested {args.producer_index_sha})"
+        )
+    profile = index.get("profile")
+    assert isinstance(profile, dict)
+    if profile.get("ghc_version") != args.ghc_version:
+        return refuse(
+            f"index ghc_version {profile.get('ghc_version')!r} != {args.ghc_version!r}"
+        )
+    if profile.get("jstg_abi") != args.jstg_abi:
+        return refuse(
+            f"index jstg_abi {profile.get('jstg_abi')!r} != {args.jstg_abi!r}"
+        )
+    index_front = profile.get("frontend_sha256")
+    if index_front != args.producer_frontend_sha:
+        return refuse(
+            f"index producer frontend {index_front!r} != --producer-frontend-sha "
+            f"{args.producer_frontend_sha!r}; refusing to bridge a mismatched producer"
+        )
+    for label, path_arg, want in (
+        ("producer frontend", args.producer_frontend, args.producer_frontend_sha),
+        ("consumer frontend", args.consumer_frontend, args.consumer_frontend_sha),
+    ):
+        candidate = Path(path_arg)
+        if not candidate.is_file():
+            return refuse(f"{label} binary is missing: {path_arg}")
+        try:
+            live = sha256_file(candidate)
+        except OSError as exc:
+            return refuse(f"cannot hash {label} binary: {exc}")
+        if live != want:
+            return refuse(
+                f"{label} binary bytes do not match the attested SHA "
+                f"(live {live}, attested {want})"
+            )
+    docs_dir = snapshot / "docs"
+    ordered: list[tuple[str, str]] = []
+    failures: list[str] = []
+    for position, row in enumerate(rows):
+        if not isinstance(row, dict):
+            return refuse(f"index doc row {position} is not an object")
+        rel, digest = row.get("path"), row.get("sha256")
+        if not isinstance(rel, str) or not isinstance(digest, str):
+            return refuse(f"index doc row {position} has a non-string path/sha256")
+        installed = docs_dir / Path(rel).name
+        if not installed.is_file():
+            return refuse(f"index doc is missing from the snapshot: {rel}")
+        try:
+            live = sha256_file(installed)
+        except OSError as exc:
+            return refuse(f"cannot hash installed doc {rel}: {exc}")
+        if live != digest:
+            return refuse(
+                f"installed doc {rel} does not match the index row "
+                f"(live {live}, index {digest})"
+            )
+        ok, report = run_jstg_validator(installed.resolve())
+        if not ok:
+            failures.append(f"{rel}: {report}")
+            continue
+        try:
+            parsed = json.loads(installed.read_bytes().decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            return refuse(f"installed doc {rel} unreadable after validation: {exc}")
+        reason = main_program_reason(parsed)
+        if reason is not None:
+            return refuse(f"installed doc {rel} is a main-program document ({reason})")
+        doc_profile = parsed.get("profile") if isinstance(parsed, dict) else None
+        abi = doc_profile.get("jstg_abi") if isinstance(doc_profile, dict) else None
+        if abi != args.jstg_abi:
+            return refuse(f"installed doc {rel} profile.jstg_abi {abi!r} != {args.jstg_abi!r}")
+        producer = parsed.get("producer") if isinstance(parsed, dict) else None
+        ghc = producer.get("ghc") if isinstance(producer, dict) else None
+        if ghc != args.ghc_version:
+            return refuse(f"installed doc {rel} producer.ghc {ghc!r} != {args.ghc_version!r}")
+        ordered.append((rel, digest))
+    if failures:
+        for failure in failures:
+            print(f"{TOOL}: {failure}", file=sys.stderr)
+        return refuse(f"{len(failures)} of {len(rows)} docs failed validation")
+    record = {
+        "schema": SCHEMA,
+        "producer": {
+            "frontend_sha256": args.producer_frontend_sha,
+            "index_sha256": args.producer_index_sha,
+        },
+        "consumer": {"frontend_sha256": args.consumer_frontend_sha},
+        "profile": {"ghc_version": args.ghc_version, "jstg_abi": args.jstg_abi},
+        "docs": [{"path": rel, "sha256": digest} for rel, digest in ordered],
+        "validation": {
+            "tool": "jstg2",
+            "result": "accepted",
+            "docs_validated": len(ordered),
+            "minted_utc": datetime.datetime.now(datetime.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
+        },
+    }
+    body = (json.dumps(record, indent=1, sort_keys=True) + "\n").encode("utf-8")
+    problem = grammar_problem(body)
+    if problem is not None:
+        return refuse(f"minted record fails strict validation: {problem}")
+    out = Path(args.out)
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(out.parent), prefix=".boot-consumer-", suffix=".tmp"
+        )
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(body)
+        os.replace(tmp_name, out)
+    except OSError as exc:
+        return refuse(f"cannot write {out}: {exc}")
+    print(f"{TOOL}: wrote {out} ({len(ordered)} docs validated)")
+    return 0
+
+
+def validate(args: argparse.Namespace) -> int:
+    try:
+        raw = Path(args.validate).read_bytes()
+    except OSError as exc:
+        return refuse(f"record unreadable: {exc}")
+    problem = grammar_problem(raw)
+    if problem is not None:
+        print(f"{TOOL}: INVALID {args.validate}: {problem}", file=sys.stderr)
+        return 2
+    print(f"{TOOL}: valid ({args.validate})")
+    return 0
+
+
+def audit(args: argparse.Namespace) -> int:
+    record_path = Path(args.record)
+    try:
+        raw = record_path.read_bytes()
+    except OSError as exc:
+        return refuse(f"record unreadable: {exc}")
+    problem = grammar_problem(raw)
+    if problem is not None:
+        return refuse(f"record fails strict validation: {problem}")
+    record = json.loads(raw.decode("utf-8"))
+    snapshot = Path(args.snapshot_dir)
+    index_loaded = load_index(snapshot)
+    if index_loaded is None:
+        return refuse(f"snapshot index unreadable or wrong schema: {snapshot}")
+    index, rows, index_path = index_loaded
+    try:
+        live_index_sha = sha256_file(index_path)
+    except OSError as exc:
+        return refuse(f"cannot hash snapshot index: {exc}")
+    if live_index_sha != record["producer"]["index_sha256"]:
+        return refuse(
+            f"snapshot index bytes do not match the record producer index "
+            f"(live {live_index_sha}, record {record['producer']['index_sha256']})"
+        )
+    profile = index.get("profile")
+    assert isinstance(profile, dict)
+    if profile.get("frontend_sha256") != record["producer"]["frontend_sha256"]:
+        return refuse("index producer frontend does not match the record producer")
+    index_rows = [
+        (row.get("path"), row.get("sha256")) for row in rows if isinstance(row, dict)
+    ]
+    record_rows = [(row["path"], row["sha256"]) for row in record["docs"]]
+    if index_rows != record_rows:
+        return refuse("record docs do not equal the snapshot index rows in order")
+    for label, path_arg, key in (
+        ("producer frontend", args.producer_frontend, "frontend_sha256"),
+        ("consumer frontend", args.consumer_frontend, "frontend_sha256"),
+    ):
+        candidate = Path(path_arg)
+        if not candidate.is_file():
+            return refuse(f"{label} binary is missing: {path_arg}")
+        try:
+            live = sha256_file(candidate)
+        except OSError as exc:
+            return refuse(f"cannot hash {label} binary: {exc}")
+        want = record["producer" if label.startswith("producer") else "consumer"][key]
+        if live != want:
+            return refuse(
+                f"{label} binary bytes do not match the record "
+                f"(live {live}, record {want})"
+            )
+    print(
+        f"{TOOL}: audit PASS ({len(record_rows)} docs, "
+        f"index {live_index_sha[:12]}..., "
+        f"producer {record['producer']['frontend_sha256'][:12]}..., "
+        f"consumer {record['consumer']['frontend_sha256'][:12]}...)"
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=TOOL, description="Mint, validate, or audit bootlib.consumer.json (v1)."
+    )
+    parser.add_argument("--snapshot-dir", default=None)
+    parser.add_argument("--producer-frontend", default=None)
+    parser.add_argument("--producer-frontend-sha", default=None)
+    parser.add_argument("--consumer-frontend", default=None)
+    parser.add_argument("--consumer-frontend-sha", default=None)
+    parser.add_argument("--producer-index-sha", default=None)
+    parser.add_argument("--ghc-version", default=None)
+    parser.add_argument("--jstg-abi", default=None)
+    parser.add_argument("--out", default=None)
+    parser.add_argument("--validate", default=None)
+    parser.add_argument("--audit", action="store_true")
+    parser.add_argument("--record", default=None)
+    return parser
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+    if args.validate is not None:
+        if args.audit or args.snapshot_dir is not None or args.out is not None:
+            return refuse("--validate takes no other flags")
+        return validate(args)
+    if args.audit:
+        if (
+            args.snapshot_dir is None
+            or args.record is None
+            or args.producer_frontend is None
+            or args.consumer_frontend is None
+        ):
+            return refuse(
+                "--audit requires --snapshot-dir, --record, "
+                "--producer-frontend and --consumer-frontend"
+            )
+        return audit(args)
+    missing = [
+        flag
+        for flag in (
+            "snapshot_dir",
+            "producer_frontend",
+            "producer_frontend_sha",
+            "consumer_frontend",
+            "consumer_frontend_sha",
+            "producer_index_sha",
+            "ghc_version",
+            "jstg_abi",
+            "out",
+        )
+        if getattr(args, flag) is None
+    ]
+    if missing:
+        return refuse(f"mint requires {missing}")
+    if args.record is not None:
+        return refuse("mint takes no --record flag")
+    return mint(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

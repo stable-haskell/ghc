@@ -6845,3 +6845,42 @@ automatic reconnect. A successful inventory still needs fresh sustained
 remote admission and a separately bound implementation batch before a
 heavy run. Preserve unknowns and earlier failures. Source work is
 independent; no current build cap or lease changes.
+
+## Producer/consumer provenance decision (2026-10-28, sole integrator; acceptance criteria UNCHANGED)
+
+Context. The retained boot closure (207 JSTG docs, index
+`a0b6d3977c18ce892c0383dbabdf30d005af85bcc0e3c8b990f244aa084f14e1`)
+was produced by frontend `830f1a5cf992ac09a87cc66704d3f94169e93b255438e7ce8f9bee4a9d0ce63e`
+(all 207 doc hashes re-verified byte-equal in
+`jvm-ghc-wt-0029-recovery-20261028/.build/demo-bootlib/docs`).
+The current pinned frontend is
+`2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5`,
+which adds `--discover-sources` (required: the native driver runs it
+unconditionally for every fresh compile). Regenerating the 207 library
+docs with the current frontend is not responsibly feasible here: the
+exact per-module export flags for the base 204 are not recorded
+in-repo (only DynFlags names survive inside the docs), so byte-identical
+reproduction cannot be established by construction, only by unbounded
+trial. The `prepare-demo-stage` seed-build branch over the staged list
+(which names foreign-worktree absolute paths) would record the new
+frontend SHA over old bytes; that branch is NOT used for any provenance
+claim (source-path ABA stays explicit: staged docs are byte-copies of
+830f-produced retained docs, never products of 2cde).
+
+Decision. Keep producer truth byte-for-byte (retained index + docs
+reused, never rebuilt via seed-build) and add an explicit
+producer/consumer separation: new snapshot companion record
+`bootlib.consumer.json` (schema 1) binding producer
+(frontend 830f, index a0b6) to consumer frontend 2cde plus the ordered
+207 doc rows, minted only after full `jstg2` re-validation of all 207
+installed copies. The native boot gate keeps its exact-equality default
+(index frontend must equal the installed frontend); on mismatch it
+accepts ONLY with a strictly validated consumer record (live index
+bytes, live frontend snapshot, ordered docs, pins all exactly equal),
+otherwise it refuses exactly as today. No equality is weakened, no hash
+spoofed; the alternative path is more evidenced, never less. Validity
+of the boot docs is re-established per compile by the native
+BootValidation gate over snapshot bytes (frontend-independent; the
+frontend never reads boot docs). Recorded here; criteria 1-8 unchanged.
+Requires a fresh read-only adversarial review of scheme plus diff
+before the rebuilt native command is accepted for the Hello outcome.

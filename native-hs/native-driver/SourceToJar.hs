@@ -157,6 +157,7 @@ module SourceToJar
   , validateBootJava
   , validateBootDocsJava
   , verifyBootResourceDigests
+  , legacyMaySkipBootValidation
   , autoBootJavaValidation
   , resolveCliBootJava
   , runSourceToJarBootJava
@@ -215,7 +216,7 @@ import qualified Data.Text.Encoding as Encoding
 import qualified NativePlanAuto as Auto
 import qualified PlanRoute
 import Capture (CaptureFailure (..), DrainOutcome (..))
-import BoundedInput (BoundedInput (..), readBoundedInput)
+import BoundedInput (BoundedInput (..), InputFailure (..), readBoundedInput)
 import BootNativeGate
   ( BootNativeContext (..)
   , BootNativeReceipt (..)
@@ -277,8 +278,10 @@ import InstalledResources
   , JavaBinding (..)
   , PlannerResource (..)
   , ResourceRefusal
+  , authorizeBootConsumer
   , bootArchiveFilePath
   , bootArchiveWriterVersion
+  , bootConsumerFileName
   , digestLabel
   , digestPath
   , discoverBootArchiveConfig
@@ -286,8 +289,10 @@ import InstalledResources
   , discoverPlannerResource
   , envelopeSnapshotRequests
   , expectedProfile
+  , hasBootConsumerBridge
   , nativeEnvelopePath
   , noteBootValidation
+  , parseBootConsumerRecord
   , parseBootIndex
   , schemaSha256
   , verifyResourceDigests
@@ -1101,6 +1106,16 @@ freshStageDir outputPath = do
 entryDocFile :: FilePath -> FilePath
 entryDocFile jstgDir = jstgDir </> "Main.jstg.json"
 
+-- | Direct-API legacy skip decision: the frozen skip is allowed
+-- only for single-frontend installs (no companion bridge). A
+-- present bridge must run the native gate with independent
+-- validation, never skip; a missing provider then refuses
+-- fail-closed. The companion record's own validation claim is never
+-- proof. Stable-input assumption only for source digests; this
+-- decision itself performs no byte attestation.
+legacyMaySkipBootValidation :: DiscoveredResources -> Bool
+legacyMaySkipBootValidation = not . hasBootConsumerBridge
+
 -- | The stages in order, inside caller-owned staging; the first
 -- refusal wins.
 runStages :: Maybe BootJavaValidation -> Timing -> Maybe (PruneTools, Double) -> Announcer -> JarRequest -> FilePath -> IO (Either JarFailure (JarSuccess, Maybe PrunedStage))
@@ -1129,9 +1144,15 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
               -- establishes the bound native receipt (validated or
               -- refused, never silent, never Java-substituted). The
               -- legacy direct-API entry (no prune spec, no boot config)
-              -- keeps its frozen skip: its provider-call totals are
+              -- keeps its frozen skip ONLY for single-frontend installs
+              -- (no companion bridge): its provider-call totals are
               -- pinned exact by the live outcome acceptance, so any
-              -- hashing there would break that contract.
+              -- hashing there would break that contract. With a
+              -- present bridge the legacy path must NOT skip: it runs
+              -- the native gate with independent validation over the
+              -- bound index/consumer/document bindings (validated or
+              -- refused, never silent). The companion record's own
+              -- validation claim is never proof.
               bootOk <- case bootJava of
                 Just bj -> do
                   javaOk <- withPhase timing BootJava
@@ -1140,7 +1161,9 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                     Left failure -> return (Left failure)
                     Right () -> return (Right Nothing)
                 Nothing -> case spec of
-                  Nothing -> return (Right Nothing)
+                  Nothing
+                    | legacyMaySkipBootValidation resources -> return (Right Nothing)
+                    | otherwise -> gateBootJavaAuto verifier Nothing timing req resources java stage probe
                   Just _ -> gateBootJavaAuto verifier Nothing timing req resources java stage probe
               -- Pruned source-stability: reuse the true auto-path guard.
               -- Digest the source BEFORE the frontend when a prune spec is
@@ -3374,6 +3397,17 @@ bindGateSchema provider boundDir req resources = do
 -- pairs are unchanged. The returned pairs are therefore the snapshotted
 -- index bytes, and any index change since discovery or since the
 -- dependency snapshot refuses here, before any document is consulted.
+--
+-- Explicit producer/consumer bridge (Goal 0029 provenance decision
+-- 2026-10-28): the boot docs stay exactly as produced (the index keeps
+-- the true producer frontend SHA) while the installed frontend is the
+-- current consumer build. On a producer/consumer mismatch the gate
+-- accepts only with a strictly validated consumer record beside the
+-- index binding the snapshotted index bytes, the parsed producer
+-- frontend, the verified consumer frontend snapshot and the ordered
+-- docs, all exactly equal ('authorizeConsumerFrontend'). Anything else
+-- refuses exactly as before: no equality is weakened, and the frontend
+-- never reads boot docs.
 bindGateIndex :: DigestProvider -> FilePath -> [DigestSnapshot] -> DiscoveredResources -> IO (Either JarFailure [(FilePath, String)])
 bindGateIndex provider boundDir depSnaps resources = do
   let indexPath = bootlibIndex (layoutOf resources)
@@ -3397,11 +3431,48 @@ bindGateIndex provider boundDir depSnaps resources = do
                     | otherwise ->
                         case [snapshotSha256 snap | snap <- depSnaps, digestPath (snapshotRequest snap) == frontendExe (layoutOf resources)] of
                           [verifiedFront]
-                            | parsedFront /= verifiedFront ->
-                                return (Left (JarBootJava "boot index frontend changed since discovery; refusing"))
-                            | otherwise -> return (Right [(bootPath doc, bootSha256 doc) | doc <- docs])
+                            | parsedFront == verifiedFront ->
+                                return (Right [(bootPath doc, bootSha256 doc) | doc <- docs])
+                            | otherwise ->
+                                authorizeConsumerFrontend provider boundDir depSnaps
+                                  indexPath actual parsedFront verifiedFront docs
                           _ -> return (Left (JarBootJava "boot frontend snapshot missing from dependency verification; refusing"))
             _ -> return (Left (JarBootJava "boot index snapshot missing from dependency verification; refusing"))
+
+-- | Explicit producer/consumer authorization for the gate above: the
+-- companion record beside the index is captured through the same
+-- bounded strict-UTF8 read plus same-bytes snapshot discipline as the
+-- index (a record swapped in after the dependency snapshot refuses),
+-- then strictly parsed and authorized against the snapshotted index
+-- bytes, the parsed producer frontend, the verified consumer frontend
+-- snapshot and the ordered gate docs ('authorizeBootConsumer'). A
+-- missing record keeps the legacy refusal byte-for-byte; any other
+-- refusal names its mismatch class. Success returns the same gate
+-- pairs as the legacy path: the snapshotted index docs.
+authorizeConsumerFrontend :: DigestProvider -> FilePath -> [DigestSnapshot] -> FilePath -> String -> String -> String -> [BootDoc] -> IO (Either JarFailure [(FilePath, String)])
+authorizeConsumerFrontend provider boundDir depSnaps indexPath actual parsedFront verifiedFront docs = do
+  let consumerPath = takeDirectory indexPath </> bootConsumerFileName
+  input <- readBoundedInput 1048576 consumerPath
+  case input of
+    Left (InputIOFailure _ err) | isDoesNotExistError err ->
+      return (Left (JarBootJava "boot index frontend changed since discovery; refusing"))
+    Left failure ->
+      return (Left (JarBootJava ("boot consumer record snapshot refused: " ++ show failure)))
+    Right snapshot -> do
+      sha <- hashSnapshotBytes provider boundDir "consumer.json" (rawBytes snapshot)
+      case sha of
+        Left failure -> return (Left failure)
+        Right actualConsumer ->
+          case [snapshotSha256 snap | snap <- depSnaps, digestPath (snapshotRequest snap) == consumerPath] of
+            [want]
+              | actualConsumer /= want ->
+                  return (Left (JarBootJava "boot consumer record changed since dependency snapshot; refusing"))
+              | otherwise -> case parseBootConsumerRecord consumerPath (decodedText snapshot) of
+                  Left refusal -> return (Left (JarBootJava ("boot consumer record parse refused: " ++ show refusal)))
+                  Right parsed -> case authorizeBootConsumer parsed (takeDirectory indexPath) actual parsedFront verifiedFront docs of
+                    Left refusal -> return (Left (JarBootJava ("boot consumer authorization refused: " ++ show refusal)))
+                    Right () -> return (Right [(bootPath doc, bootSha256 doc) | doc <- docs])
+            _ -> return (Left (JarBootJava "boot consumer snapshot missing from dependency verification; refusing"))
 
 -- | Automatic-path native boot gate (Goal29 lane C): the installed boot
 -- index carries boot config with validated-or-refused semantics through
@@ -3553,18 +3624,23 @@ recheckBootReceipt req resources java (Just receipt@(BootNativeValidated _ bindi
 -- | Validate every installed boot document through the supervised Java
 -- validator: exact bound java and compiler:rts:bcprov:validator
 -- classpath from discovery, contract pinned per invocation, index
--- (path, sha) pairs from the boot index, caller digest provider for
--- pre/post evidence, and owned snapshot plus policy directories under
--- staging (policy outside the snapshot stage). A missing digest
--- provider refuses: snapshot evidence requires digests. Tool inputs
--- are snapshot-digested immediately before launch and re-snapshotted
--- after; a change refuses. Those snapshots are OBSERVED digests, never
--- trusted-pin authentication: the install boundary is trusted immutable
--- and the expected-pin obligation for tool jars is UNMET and named
--- here, never claimed. In particular this code never calls tool bytes
+-- (path, sha) pairs from the gate-bound index (single-frontend: the
+-- accepted index docs; bridge mismatch: 'bindGateIndex' pairs after
+-- exact index/producer/consumer/document authorization, otherwise
+-- refusing), caller digest provider for pre/post evidence, and owned
+-- snapshot plus policy directories under staging (policy outside the
+-- snapshot stage). A missing digest provider refuses: snapshot
+-- evidence requires digests. Tool inputs are snapshot-digested
+-- immediately before launch and re-snapshotted after; a change
+-- refuses. Those snapshots are OBSERVED digests, never trusted-pin
+-- authentication: the install boundary is trusted immutable and the
+-- expected-pin obligation for tool jars is UNMET and named here,
+-- never claimed. In particular this code never calls tool bytes
 -- R5-verified; the independent OS probe carries the exact R5 hash
--- binding separately. Native verdicts elsewhere are untouched.
--- SOURCE ONLY, UNRUN.
+-- binding separately. The companion record's own validation claim is
+-- never proof: bridge runs still require the bound authorization
+-- above plus this independent Java validation. Native verdicts
+-- elsewhere are untouched. SOURCE ONLY, UNRUN.
 validateBootDocsJava :: BootJavaValidation -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure ())
 validateBootDocsJava = validateBootDocsJavaWithVerifier Nothing
 
@@ -3596,47 +3672,67 @@ validateBootDocsJavaWithVerifier verifier cfg timing req resources java stage = 
             Left refusal ->
               return (Left (JarBootJava ("tool digest snapshot refused: " ++ show refusal)))
             Right preSnaps -> do
-              snap <- withPhase timing BootJavaDirSetup
-                (makeOwnedDir (stage </> "boot-snapshots"))
-              case snap of
-                Left why -> return (Left (JarBootJava why))
-                Right snapDir -> do
-                  pol <- withPhase timing BootJavaDirSetup
-                    (makeOwnedDir (stage </> "validator-policy"))
-                  case pol of
+              -- Bridge binding for the Java path: with a present
+              -- companion record, the supervised validator must run
+              -- over gate-bound pairs (exact index/producer/consumer/
+              -- document bindings via 'bindGateIndex'), never over
+              -- discovery docs alone. The companion's own validation
+              -- claim is never proof; independent Java validation over
+              -- the bound bytes is still required below. Single-frontend
+              -- installs (no bridge) keep the established docs
+              -- byte-for-byte with no additional hashing.
+              boundPairs <- if hasBootConsumerBridge resources
+                then do
+                  bound <- withPhase timing BootJavaPreDigest
+                    (makeOwnedDir (stage </> "boot-bound"))
+                  case bound of
                     Left why -> return (Left (JarBootJava why))
-                    Right polDir -> do
-                      outcome <- runBootValidationTimed timing RunInput
-                        { riLaunch = LaunchSpec java (bjMaxHeap cfg) [validatorClasspath (layoutOf resources)]
-                        , riContract = pinnedContract java (bjDeadlineMs cfg)
-                        , riSupervisor = jrSupervisor req
-                        , riEnvTool = "/usr/bin/env"
-                        , riPathVar = bjPathVar cfg
-                        , riTimeoutSecs = jrTimeoutSecs req
-                        , riCpuSecs = jrCpuSecs req
-                        -- The adapter bound is the supervisor timeout plus
-                        -- the documented cancel grace, so the supervisor's
-                        -- own 124 verdict wins the race; equal bounds are
-                        -- refused before launch by 'supervisorAdapterSecs'.
-                        , riAdapterSecs = adapterSecs
-                        , riCaps = jrCaps req
-                        , riStageDir = snapDir
-                        , riDocs = [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources]
-                        , riDigest = digest
-                        , riPolicyDir = Just polDir
-                        }
-                      case outcome of
-                        Left refusal -> return (Left (JarBootJava (show refusal)))
-                        Right () -> do
-                          post <- withPhase timing BootJavaPostDigest
-                            (verifyBootResourceDigests verifier digest resources)
-                          case post of
-                            Left refusal ->
-                              return (Left (JarBootJava ("tool post-run snapshot refused: " ++ show refusal)))
-                            Right postSnaps
-                              | postSnaps == preSnaps -> return (Right ())
-                              | otherwise ->
-                                  return (Left (JarBootJava "tool inputs changed during validation; refusing"))
+                    Right boundDir -> bindGateIndex digest boundDir preSnaps resources
+                else return (Right [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources])
+              case boundPairs of
+                Left failure -> return (Left failure)
+                Right boundDocs -> do
+                  snap <- withPhase timing BootJavaDirSetup
+                    (makeOwnedDir (stage </> "boot-snapshots"))
+                  case snap of
+                    Left why -> return (Left (JarBootJava why))
+                    Right snapDir -> do
+                      pol <- withPhase timing BootJavaDirSetup
+                        (makeOwnedDir (stage </> "validator-policy"))
+                      case pol of
+                        Left why -> return (Left (JarBootJava why))
+                        Right polDir -> do
+                          outcome <- runBootValidationTimed timing RunInput
+                            { riLaunch = LaunchSpec java (bjMaxHeap cfg) [validatorClasspath (layoutOf resources)]
+                            , riContract = pinnedContract java (bjDeadlineMs cfg)
+                            , riSupervisor = jrSupervisor req
+                            , riEnvTool = "/usr/bin/env"
+                            , riPathVar = bjPathVar cfg
+                            , riTimeoutSecs = jrTimeoutSecs req
+                            , riCpuSecs = jrCpuSecs req
+                            -- The adapter bound is the supervisor timeout plus
+                            -- the documented cancel grace, so the supervisor's
+                            -- own 124 verdict wins the race; equal bounds are
+                            -- refused before launch by 'supervisorAdapterSecs'.
+                            , riAdapterSecs = adapterSecs
+                            , riCaps = jrCaps req
+                            , riStageDir = snapDir
+                            , riDocs = boundDocs
+                            , riDigest = digest
+                            , riPolicyDir = Just polDir
+                            }
+                          case outcome of
+                            Left refusal -> return (Left (JarBootJava (show refusal)))
+                            Right () -> do
+                              post <- withPhase timing BootJavaPostDigest
+                                (verifyBootResourceDigests verifier digest resources)
+                              case post of
+                                Left refusal ->
+                                  return (Left (JarBootJava ("tool post-run snapshot refused: " ++ show refusal)))
+                                Right postSnaps
+                                  | postSnaps == preSnaps -> return (Right ())
+                                  | otherwise ->
+                                      return (Left (JarBootJava "tool inputs changed during validation; refusing"))
 
 -- | Exclusively create and verify a canonical, owned, empty mode-0700
 -- directory. Cleanup after a failed check uses non-recursive removal,

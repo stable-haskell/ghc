@@ -755,6 +755,16 @@ boot-archive-setup-check: ## Pure setup-manifest emitter checks (stdlib Python o
 	@"$(PYTHON)" -B -m py_compile scripts/emit_boot_archive_manifest.py tests/e2e/test_boot_archive_manifest_emit.py
 	@timeout -k 10 120 "$(PYTHON)" -B tests/e2e/test_boot_archive_manifest_emit.py
 
+# BOOT_PRODUCER_FRONTEND names the actual producer frontend binary the
+# consumer record bridges from (explicit, never defaulted from the build:
+# the producer is a historical artifact, not the current build output).
+BOOT_PRODUCER_FRONTEND ?= /Users/angerman/Projects/zw3rk/jvm-ghc-wt-0028-standalone-adopt/.build/frontend/bin/ghc-jvm-frontend
+.PHONY: boot-consumer-record-check
+boot-consumer-record-check: ## Strict audit of the snapshot producer/consumer bridge record (stdlib Python only; grammar plus live SHA/row cross-checks, no builds)
+	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json" ]; then echo "boot-consumer-record-check: no $(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json" >&2; exit 2; fi
+	@timeout -k 10 120 "$(PYTHON)" -B scripts/emit_boot_consumer_record.py --validate "$(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json"
+	@timeout -k 10 300 "$(PYTHON)" -B scripts/emit_boot_consumer_record.py --audit --snapshot-dir "$(BUILD_ROOT)/demo-bootlib" --record "$(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json" --producer-frontend "$(BOOT_PRODUCER_FRONTEND)" --consumer-frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend"
+
 install-demo-resources: ## Copy prepared compiler/frontend/boot/native resources to PREFIX without a driver or legacy Python assets (no builds)
 	@if [ -z "$(PREFIX)" ]; then echo "install-demo-resources: PREFIX=<dir> is required" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "install-demo-resources: run make prepare-demo first" >&2; exit 2; fi
@@ -781,6 +791,12 @@ install-demo-resources: ## Copy prepared compiler/frontend/boot/native resources
 	  cp "$(BUILD_ROOT)/demo-bootlib/validation-receipt.json" "$$P/share/ghc-jvm/validation-receipt.json"; \
 	else \
 	  echo "install-demo-resources: no validation receipt; run a full prepare-demo-stage first (compiles would revalidate everything)" >&2; exit 2; \
+	fi; \
+	if [ -f "$(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json" ]; then \
+	  cp "$(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json" "$$P/share/ghc-jvm/bootlib.consumer.json"; \
+	  echo "install-demo-resources: installed producer/consumer bridge record"; \
+	else \
+	  echo "install-demo-resources: no producer/consumer bridge record (single-frontend snapshot)"; \
 	fi; \
 	if [ -f "$(BUILD_ROOT)/boot-archive/boot-archive.jar" ]; then \
 	  for f in boot-archive.jar boot-archive.jar.sha256 boot-archive-manifest.json boot-archive-producer-receipt.sha256; do \

@@ -26,6 +26,9 @@ module InstalledResources
   , nativeEnvelopePath, envelopeSnapshotRequests
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
   , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
+  , BootConsumerRecord (..), parseBootConsumerRecord
+  , checkBootConsumerProducer, authorizeBootConsumer
+  , bootConsumerFileName, bootConsumerRecordPath, hasBootConsumerBridge
   , FrontendProducerSeeds (..), parseFrontendProducerSeeds
   , EnvelopeProducerSeeds (..), parseEnvelopeProducerSeeds
   , FrontendProjectedSeeds (..), parseFrontendProjectedSeeds
@@ -405,6 +408,121 @@ parseBootIndex index raw = do
       hash <- field index "sha256" obj >>= sha index
       pure (BootDoc (normalise (if isAbsolute p then p else takeDirectory index </> p)) hash)
 
+-- | CONTRACT (v1): boot-closure producer/consumer separation record.
+--
+-- The boot docs stay exactly as produced (the index keeps the true
+-- producer frontend SHA; they are never rebuilt through a branch that
+-- would record the current frontend SHA over old bytes) while the
+-- installed frontend is the current consumer build, which alone
+-- provides source discovery for fresh compiles. This record is the
+-- single explicit bridge between the two: it binds the producer index
+-- bytes to the consumer frontend bytes plus the ordered doc rows, and
+-- is minted only after full JSTG re-validation of every installed
+-- copy. The gate keeps its exact-equality default; on a
+-- producer/consumer mismatch it accepts only with a strictly validated
+-- record, otherwise it refuses exactly as before. No equality is
+-- weakened: every comparison below is exact, and the frontend never
+-- reads boot docs (validity is re-established per compile by the
+-- native boot-validation gate over snapshot bytes).
+bootConsumerFileName :: String
+bootConsumerFileName = "bootlib.consumer.json"
+
+-- | Consumer record path beside the bootlib index. Same directory,
+-- same file-name derivation as the boot-archive paths above.
+bootConsumerRecordPath :: InstalledLayout -> FilePath
+bootConsumerRecordPath layout =
+  takeDirectory (bootlibIndex layout) </> bootConsumerFileName
+
+-- | Mismatch routing signal: the discovery-time digest set names the
+-- companion record snapshot iff discovery accepted a
+-- producer/consumer bridge. This is routing only, never validation:
+-- 'True' means every use path must verify exact
+-- producer/consumer/index/document bindings plus appropriate
+-- independent validation, or fail closed. The record's own
+-- validation claim is never proof.
+hasBootConsumerBridge :: DiscoveredResources -> Bool
+hasBootConsumerBridge resources =
+  any ((== "bootlib consumer record snapshot") . digestLabel) (digestRequests resources)
+
+data BootConsumerRecord = BootConsumerRecord
+  { consumerProducerFrontend :: String
+  , consumerProducerIndex :: String
+  , consumerFrontend :: String
+  , consumerDocs :: [(String, String)] }
+  deriving (Eq, Show)
+
+parseBootConsumerRecord :: FilePath -> String -> Either ResourceRefusal BootConsumerRecord
+parseBootConsumerRecord record raw = do
+  obj <- jsonObject record raw
+  unlessE (sort (nub (map fst obj)) == ["consumer","docs","producer","profile","schema","validation"])
+    MalformedResource record "unknown boot consumer record shape"
+  schema <- field record "schema" obj
+  unlessE (schema == JNum "1") IncompatibleResource record "unknown boot consumer record schema"
+  producer <- field record "producer" obj >>= object record
+  producerFront <- field record "frontend_sha256" producer >>= sha record
+  producerIndex <- field record "index_sha256" producer >>= sha record
+  consumer <- field record "consumer" obj >>= object record
+  consumerFront <- field record "frontend_sha256" consumer >>= sha record
+  profile <- field record "profile" obj >>= object record
+  checkString record profile "ghc_version" "9.14"
+  checkString record profile "jstg_abi" "jstg-2.2-draft"
+  rows <- field record "docs" obj >>= array record
+  unlessE (not (null rows)) MalformedResource record "boot consumer record lists no docs"
+  docs <- mapM docRow rows
+  validation <- field record "validation" obj >>= object record
+  tool <- field record "tool" validation >>= string record
+  unlessE (tool == "jstg2") MalformedResource record "boot consumer record validation tool must be jstg2"
+  result <- field record "result" validation >>= string record
+  unlessE (result == "accepted") MalformedResource record "boot consumer record is not a fully validated acceptance"
+  count <- field record "docs_validated" validation
+  unlessE (count == JNum (show (length docs))) MalformedResource record "boot consumer record docs_validated does not match docs"
+  pure (BootConsumerRecord producerFront producerIndex consumerFront docs)
+  where
+    docRow value = do
+      row <- object record value
+      p <- field record "path" row >>= string record
+      validPath record p
+      hash <- field record "sha256" row >>= sha record
+      pure (p, hash)
+
+-- | Discovery-side producer agreement: the record's producer claim
+-- must match the accepted index frontend, and the record's ordered
+-- doc rows must reconstruct exactly the accepted index docs (relative
+-- rows resolve against the index directory, identically to the index
+-- parser, so a relocated install still matches). Exact equality only.
+-- Necessary but never sufficient: discovery acceptance here is NOT
+-- use authorization. Every use still requires gate authorization
+-- ('authorizeBootConsumer' over live index/consumer bindings) plus
+-- appropriate independent validation; the record's own validation
+-- claim is never proof.
+checkBootConsumerProducer :: BootConsumerRecord -> FilePath -> String -> [BootDoc] -> Either ResourceRefusal ()
+checkBootConsumerProducer parsed indexDir indexFront indexDocs = do
+  let record = indexDir </> bootConsumerFileName
+  unlessE (consumerProducerFrontend parsed == indexFront)
+    IncompatibleResource record "boot consumer record producer frontend does not match the accepted index"
+  let want = [BootDoc (normalise (if isAbsolute p then p else indexDir </> p)) hash
+             | (p, hash) <- consumerDocs parsed]
+  unlessE (want == indexDocs)
+    IncompatibleResource record "boot consumer record docs do not match the accepted index in order"
+
+-- | Gate-side consumer authorization: the discovery-side producer
+-- agreement plus the live bindings the snapshot phase establishes --
+-- the record's producer index SHA against the snapshotted index bytes
+-- and the record's consumer frontend SHA against the verified frontend
+-- snapshot. Exact equality only; anything else refuses. Authorization
+-- is still not validation: the caller must additionally run
+-- independent validation over the bound bytes (native gate or
+-- supervised Java validator); the record's validation claim is never
+-- proof.
+authorizeBootConsumer :: BootConsumerRecord -> FilePath -> String -> String -> String -> [BootDoc] -> Either ResourceRefusal ()
+authorizeBootConsumer parsed indexDir indexSha parsedFront verifiedFront docs = do
+  let record = indexDir </> bootConsumerFileName
+  checkBootConsumerProducer parsed indexDir parsedFront docs
+  unlessE (consumerProducerIndex parsed == indexSha)
+    IncompatibleResource record "boot consumer record producer index does not match the snapshotted index bytes"
+  unlessE (consumerFrontend parsed == verifiedFront)
+    IncompatibleResource record "boot consumer record consumer frontend does not match the verified frontend snapshot"
+
 parseFrontendTools :: FilePath -> String -> Either ResourceRefusal [FilePath]
 parseFrontendTools record raw = do
   -- Unlike filepath's splitSearchPath, the reference discards empty fields
@@ -603,6 +721,52 @@ noteBootValidation :: DiscoveredResources -> DiscoveredResources
 noteBootValidation resources =
   resources { pendingChecks = filter (/= bootValidationObligation) (pendingChecks resources) }
 
+-- | Opt-in discovery of the installer-owned producer/consumer bridge
+-- record beside the bootlib index (cf. the archive precedent:
+-- 'discoverBootArchiveConfig' stays opt-in). A missing record is the
+-- legacy single-frontend leg: 'Nothing', with nothing else read.
+-- A present record is strictly parsed and must agree with the
+-- accepted index (producer claim plus ordered docs, exact equality);
+-- present-but-invalid or disagreeing records refuse fail-closed.
+-- Only genuine ENOENT is the legacy leg: a directory, a dangling
+-- symlink, or any other stat failure refuses. Discovery acceptance
+-- is routing only, never use authorization: the record's validation
+-- claim is never proof, and every use path with a present record
+-- must still verify exact index/consumer bindings plus independent
+-- validation, or fail closed.
+discoverBootConsumer :: FilePath -> String -> [BootDoc] -> IO (Maybe BootConsumerRecord)
+discoverBootConsumer index frontHash docs = do
+  let record = takeDirectory index </> bootConsumerFileName
+  present <- probeConsumer record
+  if not present
+    then pure Nothing
+    else do
+      requireFile record
+      raw <- readRecord record
+      parsed <- either throwIO pure (parseBootConsumerRecord record raw)
+      either throwIO pure (checkBootConsumerProducer parsed (takeDirectory index) frontHash docs)
+      pure (Just parsed)
+  where
+    probeConsumer path = do
+      lstatted <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
+      case lstatted of
+        Left err
+          | isDoesNotExistError err -> pure False
+          | otherwise -> refuse UnreadableResource path
+              ("boot consumer record is unreadable: " ++ show err ++ "; refusing")
+        Right lst
+          | isDirectory lst -> refuse MalformedResource path
+              "boot consumer record path is a directory; refusing"
+          | otherwise -> do
+              stated <- try (getFileStatus path) :: IO (Either IOException FileStatus)
+              case stated of
+                Left err
+                  | isDoesNotExistError err -> refuse UnreadableResource path
+                      ("boot consumer record is a dangling symlink: " ++ path ++ "; refusing")
+                  | otherwise -> refuse UnreadableResource path
+                      ("boot consumer record is unreadable: " ++ show err ++ "; refusing")
+                Right _ -> pure True
+
 -- | Environment lookup and executable discovery; no PATH tool lookup or
 -- execution. An explicit/home override never falls back to a different tree.
 discoverInstalledResources :: Maybe FilePath -> IO (Either ResourceRefusal DiscoveredResources)
@@ -662,14 +826,25 @@ discover input = do
             | otherwise -> RecordedJava <$> javaPath (jdkRecord layout) (strip jdk)
   index <- readRecord (bootlibIndex layout)
   (frontHash, docs) <- either throwIO pure (parseBootIndex (bootlibIndex layout) index)
+  -- Opt-in producer/consumer bridge (see the v1 CONTRACT above): when
+  -- the companion record is present it must agree with the accepted
+  -- index (producer claim plus ordered docs, exact equality), and the
+  -- frontend bindings below follow the record's consumer frontend
+  -- instead of the index producer frontend. Absence keeps the legacy
+  -- single-frontend contract byte-for-byte: the producer record and
+  -- the frontend digest stay bound to the accepted index frontend.
+  mConsumer <- discoverBootConsumer (bootlibIndex layout) frontHash docs
+  let frontendExpected = maybe frontHash consumerFrontend mConsumer
   -- The producer record is bound to the accepted frontend identity: a
   -- record emitted for a different frontend binary (stale copy, swapped
   -- install) refuses here even when its roots are individually valid.
   -- The installed binary itself stays digest-bound through the
   -- existing "frontend" request below.
-  unless (producerFrontendSha256 producer == frontHash)
+  unless (producerFrontendSha256 producer == frontendExpected)
     (refuse MalformedResource (frontendProducerSeedsRecord layout)
-      "frontend producer record is stale: frontend SHA does not match the accepted index")
+      (case mConsumer of
+        Nothing -> "frontend producer record is stale: frontend SHA does not match the accepted index"
+        Just _ -> "frontend producer record is stale: frontend SHA does not match the accepted consumer frontend"))
   -- The producer seeds must have been part of the recorded install
   -- query AND its published closure; a query run that omitted them
   -- (or a swapped roots file that dropped them) refuses here.
@@ -730,8 +905,9 @@ discover input = do
           "envelope producer seeds are not covered by the recorded roots")
       pure (Just parsed)
   let envelopeExpected = fmap envelopeProducerSha256 envelopeSeeds
+      consumerPath = bootConsumerRecordPath layout
       requests =
-        [ DigestRequest "frontend" (frontendExe layout) (Just frontHash)
+        [ DigestRequest "frontend" (frontendExe layout) (Just frontendExpected)
         , DigestRequest "validator schema" (validatorSchema layout) (Just schemaSha256)
         , DigestRequest "compiler.jar snapshot" (compilerJar layout) Nothing
         , DigestRequest "rts.jar snapshot" (rtsJar layout) Nothing
@@ -743,6 +919,7 @@ discover input = do
         ++ [DigestRequest "tool runtime roots snapshot" (toolRuntimeRootsRecord layout) Nothing
            ,DigestRequest "tool runtime seeds snapshot" (toolRuntimeSeedsRecord layout) Nothing
            ,DigestRequest "frontend producer seeds snapshot" (frontendProducerSeedsRecord layout) Nothing ]
+        ++ [DigestRequest "bootlib consumer record snapshot" consumerPath Nothing | mConsumer /= Nothing]
         ++ [DigestRequest "native module envelope" envelopeBin envelopeExpected | envelopePresent]
         ++ [DigestRequest "envelope producer seeds snapshot" envelopeSeedsRecord Nothing | envelopePresent]
         ++ [DigestRequest "digest tool path record snapshot" shaRecord Nothing | shaPresent]
