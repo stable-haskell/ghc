@@ -223,6 +223,7 @@ import BoundedInput (BoundedInput (..), InputFailure (..), readBoundedInput)
 import BootNativeGate
   ( BootNativeContext (..)
   , BootNativeReceipt (..)
+  , bootNativeCapMax
   , bootNativeValidatorId
   , checkBootReuse
   , gateAutomaticBootFiles
@@ -3555,9 +3556,20 @@ validateBootDocsNative verifier req resources java stage =
                             case hashed of
                               Left failure -> return (Left (show failure))
                               Right sha -> return (Right sha)
+                          -- Boot documents use the fixed 16 MiB owner cap
+                            -- (bootNativeCapMax), independent of the
+                            -- fresh-document '--max-jstg-bytes' policy
+                            -- (default 1 MiB): the 207-document corpus
+                            -- carries 12.4 MB documents that the fresh cap
+                            -- cannot bound truthfully. Fresh/schema/index/
+                            -- consumer reads keep their own caps elsewhere;
+                            -- only boot document snapshots use this owner
+                            -- cap, which is never raised here. Full native
+                            -- validation runs unchanged (large docs refuse
+                            -- truthfully at the unchanged 2M-step bound).
                           context = BootNativeContext
                             { nativeContextSchema = jrSchema req
-                            , nativeContextCap = jrMaxJstgBytes req
+                            , nativeContextCap = bootNativeCapMax
                             , nativeContextValidator = bootNativeValidatorId
                             , nativeContextTool = java
                             , nativeContextProfile = show expectedProfile
@@ -3595,7 +3607,8 @@ gateBootJavaAuto verifier bootJava timing req resources java stage probe = case 
 -- | At-use receipt check: the fresh native receipt still covers the boot
 -- documents a compiler invocation is about to read. A FRESH context is
 -- derived here from the current bound inputs -- the bound validator, the
--- request cap, the request schema, the install-bound tool, the source
+-- 16 MiB boot owner cap (not the fresh-document request cap), the request
+-- schema, the install-bound tool, the source
 -- profile and freshly re-verified non-document dependency snapshots --
 -- and each bound path is re-hashed in index order through the caller
 -- provider; 'checkBootReuse' must then still accept the STORED receipt
@@ -3628,9 +3641,12 @@ recheckBootReceipt req resources java (Just receipt@(BootNativeValidated _ bindi
   where
     rehash _provider depSnaps [] acc =
       let freshBindings = reverse acc
+          -- Recheck uses the same 16 MiB boot owner cap and native
+          -- validator identity as establishment. Any cap/validator
+          -- drift refuses.
           fresh = BootNativeContext
             { nativeContextSchema = jrSchema req
-            , nativeContextCap = jrMaxJstgBytes req
+            , nativeContextCap = bootNativeCapMax
             , nativeContextValidator = bootNativeValidatorId
             , nativeContextTool = java
             , nativeContextProfile = show expectedProfile
