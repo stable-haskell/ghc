@@ -52,7 +52,7 @@ import System.IO (IOMode (ReadMode), hGetContents, hSetEncoding, utf8, withFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files
   ( FileStatus, fileAccess, getSymbolicLinkStatus, isSymbolicLink, setFileMode )
-import System.Posix.Process (getProcessId)
+import System.Posix.Process (getProcessID)
 
 -- | Production binding inputs: the frozen-protocol supervisor binary,
 -- the directory staging areas are minted under, and the supervisor
@@ -103,11 +103,15 @@ mkProductionProjectedConfig rawSupervisor rawWorkRoot timeout cpu = do
                 then pure (Left (ResourceRefusal MissingResource work
                   "production work root is missing or not a directory; refusing"))
                 else do
-                  executable <- fileAccess sup True False True
-                  if not executable
-                    then pure (Left (ResourceRefusal UnreadableResource sup
-                      "production supervisor is not readable/executable; refusing"))
-                    else pure (Right (ProductionProjectedConfig sup work timeout cpu))
+                  accessOutcome <- try (fileAccess sup True False True)
+                    :: IO (Either IOException Bool)
+                  case accessOutcome of
+                    Left err -> pure (Left (ioRefusal sup err))
+                    Right executable ->
+                      if not executable
+                        then pure (Left (ResourceRefusal UnreadableResource sup
+                          "production supervisor is not readable/executable; refusing"))
+                        else pure (Right (ProductionProjectedConfig sup work timeout cpu))
 
 checkPathShape :: FilePath -> FilePath -> Either ResourceRefusal ()
 checkPathShape record path
@@ -173,7 +177,7 @@ productionProjectedOps cfg allowedRoots provider = do
   canonRoots <- canonicalizeRoots allowedRoots
   mintedRef <- newIORef []
   counterRef <- newIORef (0 :: Int)
-  pid <- getProcessId
+  pid <- getProcessID
   let pidTag = show pid
       adapter = productionAdapterSecs cfg
   pure ProjectedOps

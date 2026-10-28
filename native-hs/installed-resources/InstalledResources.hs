@@ -894,9 +894,7 @@ jsonObject p raw = do
     checkTree (JNum text) = unlessE (all (`elem` "0123456789eE+.-") text
       && not ("--" `contains` text)) MalformedResource p "malformed JSON number"
     checkTree _ = Right ()
-    contains needle hay = any (\tailText -> take (length needle) tailText == needle) (tails hay)
-    tails [] = [[]]
-    tails s@(_:rest) = s : tails rest
+    contains = isInfixOf
 
 object :: FilePath -> JVal -> Either ResourceRefusal [(String, JVal)]
 object p (JObj obj) = do
@@ -1445,9 +1443,11 @@ type ProjectedRecacheRunner =
 
 -- | Pure libdir-relative placement for tree-structured staging.
 -- Both inputs must be canonical absolute; the result is the source
--- path relative to the libdir, refused fail-closed when the source
--- is not strictly under the libdir (uncontained), when the derived
--- placement is absolute, or when any segment climbs out ('..').
+-- path relative to the libdir, refused fail-closed with
+-- 'InvalidResourcePath' when the source is not strictly under the
+-- libdir (uncontained, an absolute derived placement, or any segment
+-- climbing out via '..'; 'makeRelative' leaves uncontained sources
+-- absolute on this filepath, while other versions may yield '..').
 -- FUTURE ROUTE, NOT WIRED, NO EQUIVALENCE CLAIMED.
 projectedTreeRelpath :: FilePath -> FilePath -> Either ResourceRefusal FilePath
 projectedTreeRelpath libdir source = do
@@ -1458,9 +1458,8 @@ projectedTreeRelpath libdir source = do
   unlessE (isAbsolute source && normalise source == source) MalformedResource source
     "projected tree placement source must be canonical absolute; refusing"
   let rel = makeRelative libdir source
-  unlessE (not (isAbsolute rel)) MalformedResource source
-    "projected tree placement escaped the libdir (absolute); refusing"
-  unlessE (rel /= "." && rel /= "" && all (/= "..") (splitDirectories rel))
+  unlessE (not (isAbsolute rel) && rel /= "." && rel /= ""
+    && all (/= "..") (splitDirectories rel))
     InvalidResourcePath source
     "projected tree placement escapes the libdir; refusing uncontained source"
   unlessE (length rel <= 512) MalformedResource source

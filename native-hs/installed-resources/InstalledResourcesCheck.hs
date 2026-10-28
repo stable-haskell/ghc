@@ -200,6 +200,7 @@ main = do
     writeFile (bootlibIndex layout) (indexText "9.14")
     expectCode "duplicate JSON key" MalformedResource (parseBootIndex "index" "{\"schema\":1,\"schema\":1}")
     expectCode "raw JSON control" MalformedResource (parseBootIndex "index" "{\"bad\nkey\":1}")
+    expectCode "double-minus JSON number refuses" MalformedResource (parseBootIndex "index" "{\"schema\":--1}")
     expectCode "empty library" MalformedResource (parseBootIndex "index"
       ("{\"schema\":1,\"profile\":{\"ghc_version\":\"9.14\",\"jstg_abi\":\"jstg-2.2-draft\",\"frontend_sha256\":\"" ++ hashA ++ "\"},\"docs\":[]}"))
     writeFile (frontendToolsRecord layout) "relative/tools"
@@ -353,7 +354,7 @@ checkFrontendProjectedSeeds = do
   expectCode "projected malformed provider digest refuses" MalformedResource
     (verifyFrontendProjectedSeeds seeds (\_ -> Right "bad"))
   expectCode "projected wrong version refuses" MalformedResource (parseFrontendProjectedSeeds "projected"
-    (unlines ("projected 2" : tail (lines good))))
+    (unlines ("projected 2" : drop 1 (lines good))))
   expectCode "projected relative root refuses" MalformedResource (parseFrontendProjectedSeeds "projected"
     (unlines ("projected 1" : "root relative/root" : drop 2 (lines good))))
   expectCode "projected oversized refuses" MalformedResource
@@ -957,7 +958,9 @@ checkProjectedProductionOps = bracket mint removeDirectoryRecursive $ \root -> d
       refusals = [refusal | Left refusal <- [outA, outB]]
   check "production concurrent publish yields one success" (successes == 1)
   check "production concurrent publish yields one no-overwrite refusal"
-    (length refusals == 1 && refusalCode (head refusals) == InvalidResourcePath)
+    (case refusals of
+      [refusal] -> refusalCode refusal == InvalidResourcePath
+      _ -> False)
   raceF <- readFile (raceDest </> "f.txt")
   raceG <- readFile (raceDest </> "g.txt")
   check "production concurrent publish winner tree intact"
