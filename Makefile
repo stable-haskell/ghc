@@ -756,7 +756,7 @@ prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-l
 	printf '%s\n' "$$SHA_BIN" > "$$MINT_TMP/libexec/ghc-jvm/sha256sum-path.txt"; \
 	$(MAKE) install-tool-runtime-roots PREFIX="$$MINT_TMP"; \
 	$(MAKE) boot-native-mint-build; \
-	timeout -k 60 1800 "$(BUILD_ROOT)/native-cli/bin/boot-native-mint" --home "$$MINT_TMP" --java "$$JAVA_HOME/bin/java" --supervisor "$(SUPERVISOR_BIN_DEFAULT)" --sha256sum "$$SHA_BIN" --out "$$OUT"; \
+	timeout -k 60 1800 "$(BUILD_ROOT)/native-cli/bin/boot-native-mint" +RTS -A32M -RTS --home "$$MINT_TMP" --java "$$JAVA_HOME/bin/java" --supervisor "$(SUPERVISOR_BIN_DEFAULT)" --sha256sum "$$SHA_BIN" --out "$$OUT"; \
 	if [ ! -f "$$OUT/boot-native-receipt.json" ] || [ ! -f "$$OUT/boot-native-receipt.json.sha256" ]; then echo "prepare-boot-archive: native receipt mint left no receipt; refusing" >&2; exit 2; fi; \
 	rm -rf "$$MINT_TMP"; \
 	echo "prepare-boot-archive: wrote $$OUT (archive + manifest + sha records; producer receipt $$RECEIPT_SHA; native receipt + sha)"
