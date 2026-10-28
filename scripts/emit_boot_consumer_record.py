@@ -21,25 +21,28 @@ in-repo ``demo_bootlib_index`` receipt verifier for ``--reuse-receipt``):
   refuses (exit 2) with nothing written.
 - mint ``--reuse-receipt RECEIPT``: skip the per-document
   ``python -m jstg2`` runs and instead require the existing
-  ``validation-receipt.json`` to be the qualified prior validation
-  record (index a0b6d397, producer frontend 830f1a5c, 207 docs),
-  verified FRESH through the exact ``demo_bootlib_index`` reuse check
-  (index SHA, ordered doc bytes, profile, producer frontend bytes,
-  validator files plus schema, interpreter identity, and jsonschema
-  closure all fresh) over a single immutable receipt snapshot (one
-  read; verification, parse and output hash all use the same bytes).
-  Any other snapshot refuses even when FRESH relative to itself: a
-  FRESH verdict alone never proves a real validation ran, so arbitrary
-  JSON must never mint a jstg2/accepted claim. Live new consumer
+  ``validation-receipt.json`` to be byte-identical to the qualified
+  historical receipt (index a0b6d397, producer frontend 830f1a5c,
+  207 docs, receipt SHA-256 8cfaa4c3...), verified FRESH through the
+  exact ``demo_bootlib_index`` reuse check (index SHA, ordered doc
+  bytes, profile, producer frontend bytes, validator files plus
+  schema, interpreter identity, and jsonschema closure all fresh)
+  over a single immutable receipt snapshot (one read; verification,
+  parse and output hash all use the same bytes). Any other bytes
+  refuse even when FRESH relative to themselves: a FRESH verdict
+  alone never proves the historical validation ran, so a newly
+  fabricated FRESH receipt for the same corpus must never mint a
+  jstg2/accepted claim citable as that acceptance. Live new consumer
   identity is still hashed and compared, old producer provenance is
   retained from the live index, and per-document Main-program plus pin
   checks still run over snapshot bytes. Any absent, stale, tampered,
-  or unqualified input refuses (exit 2) with nothing written. The
-  minted record keeps ``tool=jstg2`` / ``result=accepted`` /
-  ``docs_validated=207`` truthfully for the qualified receipt and
-  additionally records ``reuse=validation-receipt`` plus the receipt
-  SHA, so the reuse is explicit and the gate's independent
-  per-compile validation is still required (a record is never proof).
+  non-historical, or unqualified input refuses (exit 2) with nothing
+  written. The minted record keeps ``tool=jstg2`` /
+  ``result=accepted`` / ``docs_validated=207`` truthfully for the
+  qualified historical receipt and additionally records
+  ``reuse=validation-receipt`` plus the receipt SHA, so the reuse is
+  explicit and the gate's independent per-compile validation is still
+  required (a record is never proof).
 - ``--validate PATH``: strict grammar check of an existing record
   (exit 0 iff it parses exactly like the native reader).
 - ``--audit``: read-only cross-check of a record against live files
@@ -88,21 +91,30 @@ HEX_CHARS = frozenset("0123456789abcdef")
 RECORD_CAP = 1048576
 DOC_TIMEOUT = 300
 
-# Qualified producer closure that receipt reuse is bound to. The
-# historical old-producer receipt (index a0b6d397, producer frontend
-# 830f1a5c, 207 docs) returned FRESH on its exact bound interpreter,
-# validator, index and documents after a full jstg2 validation; reuse
-# mints a consumer record claiming jstg2/accepted ONLY for this
-# closure, verified FRESH, without rerunning jstg2. Any other snapshot
-# (e.g. synthetic 1-2 doc stubs, even when FRESH relative to
-# themselves) refuses: a FRESH verdict alone authenticates freshness,
-# never that a real validation ran, so arbitrary JSON must never mint
-# a jstg2/accepted claim. Every use still performs its own independent
-# validation (per-document Main-program plus pin checks here; the
-# native BootValidation gate plus authorizeBootConsumer plus audit at
-# use); the record is never proof. A future producer needs an explicit
-# code plus goal revision with a new full validation, never silent
-# reuse.
+# Qualified historical receipt that receipt reuse is bound to. Goal
+# 0029 (~l3087) records the historical acceptance of the old-producer
+# receipt (index a0b6d397, producer frontend 830f1a5c, 207 docs,
+# receipt bytes SHA-256 8cfaa4c3...) as preserved bytes verified FRESH
+# on the exact bound interpreter, validator, index and documents, and
+# explicitly says no original minting runlog was found. Reuse mints a
+# consumer record claiming jstg2/accepted ONLY for these exact receipt
+# bytes, verified FRESH, without rerunning jstg2: pinning the accepted
+# bytes does not independently prove the historical minting run, it
+# binds reuse to the accepted evidence so a newly fabricated FRESH
+# receipt for the same corpus cannot be cited as that acceptance.
+# FRESH plus the byte pin together bind the live validator,
+# interpreter, index and docs to the historical acceptance (the pinned
+# receipt already binds the historical validator/interpreter bindings;
+# FRESH requires the live ones to match it). Any other bytes (e.g. a
+# fresh self-minted receipt for the same index/producer/count, even
+# when FRESH relative to itself, or synthetic 1-2 doc stubs) refuse: a
+# FRESH verdict alone authenticates freshness, never that the
+# historical validation ran. Every use still performs its own
+# independent validation (per-document Main-program plus pin checks
+# here; the native BootValidation gate plus authorizeBootConsumer plus
+# audit at use); the record is never proof. A future producer needs an
+# explicit code plus goal revision with a new full validation, never
+# silent reuse.
 QUALIFIED_PRODUCER_INDEX_SHA256 = (
     "a0b6d3977c18ce892c0383dbabdf30d005af85bcc0e3c8b990f244aa084f14e1"
 )
@@ -110,6 +122,9 @@ QUALIFIED_PRODUCER_FRONTEND_SHA256 = (
     "830f1a5cf992ac09a87cc66704d3f94169e93b255438e7ce8f9bee4a9d0ce63e"
 )
 QUALIFIED_DOC_COUNT = 207
+QUALIFIED_RECEIPT_SHA256 = (
+    "8cfaa4c3796ad8ab519bfa24b222a0263a6ba1506b86135c8daaece118ce8047"
+)
 
 
 def refuse(message: str) -> int:
@@ -342,9 +357,9 @@ def verify_receipt_fresh(
     when the import is unavailable). The receipt's recorded frontend
     path is never read; the live producer binary bytes must match. Any
     exception is a STALE verdict, never a crash. FRESH alone proves
-    only that the receipt's bound bytes are unchanged, never that a
-    real validation ran: callers must additionally bind reuse to the
-    qualified prior validation closure before minting any
+    only that the receipt's bound bytes are unchanged, never that the
+    historical validation ran: callers must additionally bind reuse to
+    the qualified historical receipt bytes before minting any
     jstg2/accepted claim.
     """
     scripts_dir = Path(__file__).resolve().parent
@@ -478,6 +493,13 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
             f"validation receipt exceeds {RECORD_CAP} bytes "
             f"(got {len(receipt_bytes)})"
         )
+    receipt_sha = hashlib.sha256(receipt_bytes).hexdigest()
+    if receipt_sha != QUALIFIED_RECEIPT_SHA256:
+        return refuse(
+            "validation receipt reuse is bound to the qualified historical "
+            "receipt bytes; refusing non-historical receipt "
+            f"(live {receipt_sha}, qualified {QUALIFIED_RECEIPT_SHA256})"
+        )
     try:
         receipt = json.loads(receipt_bytes.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
@@ -543,7 +565,9 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
     ]
     if receipt_docs != index_docs:
         return refuse("validation receipt docs differ from the snapshot index rows")
-    receipt_sha = hashlib.sha256(receipt_bytes).hexdigest()
+    # receipt_sha is the pinned historical bytes hash computed above from
+    # the same immutable snapshot; verification, parse and output hash
+    # all bind that one read.
     docs_dir = snapshot / "docs"
     ordered: list[tuple[str, str]] = []
     for position, row in enumerate(rows):

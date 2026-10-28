@@ -2,22 +2,26 @@
 """Focused tests for boot consumer record receipt reuse (no 207-doc rerun).
 
 The emitter's ``--reuse-receipt`` path mints a jstg2/accepted claim
-ONLY for the qualified prior validation closure (index a0b6d397,
-producer 830f1a5c, 207 docs) verified FRESH, without rerunning jstg2;
-synthetic receipts refuse even when FRESH relative to themselves,
-because FRESH alone never proves a real validation ran. The reuse leg
-keeps live new consumer identity plus actual old producer provenance,
-binds a single immutable receipt snapshot through verification, parse
-and output hash, publishes atomically (owned temp cleaned, prior
-record preserved), and refuses fail-closed (exit 2, nothing published)
-on absent/stale/tampered/unqualified inputs. Synthetic fixtures use
-one or two library docs rendered with the repo's own canonical
-renderer; the reuse legs patch the per-document ``python -m jstg2``
-runner to raise when called, proving no full revalidation runs. One
-small full-validation leg uses the real validator on a single doc to
-prove the existing mode remains. One qualified leg uses the live
-historical 207-doc snapshot plus receipt (hash and pin checks only, no
-jstg2 rerun) to prove trusted reuse mints.
+ONLY for the qualified historical receipt bytes (index a0b6d397,
+producer 830f1a5c, 207 docs, receipt SHA-256 8cfaa4c3...) verified
+FRESH, without rerunning jstg2; synthetic receipts and newly
+fabricated FRESH receipts for the same corpus refuse even when FRESH
+relative to themselves, because FRESH alone never proves the
+historical validation ran (Goal 0029 records that acceptance with no
+original minting runlog). The reuse leg keeps live new consumer
+identity plus actual old producer provenance, binds a single immutable
+receipt snapshot through verification, parse and output hash,
+publishes atomically (owned temp cleaned, prior record preserved),
+and refuses fail-closed (exit 2, nothing published) on
+absent/stale/tampered/non-historical/unqualified inputs. Synthetic
+fixtures use one or two library docs rendered with the repo's own
+canonical renderer; the reuse legs patch the per-document
+``python -m jstg2`` runner to raise when called, proving no full
+revalidation runs. One small full-validation leg uses the real
+validator on a single doc to prove the existing mode remains. One
+qualified leg uses the live historical 207-doc snapshot plus receipt
+(hash and pin checks only, no jstg2 rerun) to prove trusted reuse
+mints.
 
 Receipt legs require the pinned interpreter plus dependency closure
 the receipt binds (same as ``demo_bootlib_index reuse`` itself):
@@ -289,6 +293,10 @@ class ReuseCase(unittest.TestCase):
         )
         self.assertEqual(record["validation"]["reuse"], "validation-receipt")
         self.assertEqual(record["validation"]["receipt_sha256"], receipt_sha)
+        self.assertEqual(
+            record["validation"]["receipt_sha256"],
+            emitter.QUALIFIED_RECEIPT_SHA256,
+        )
         # The minted record passes the strict grammar, validate, and audit.
         self.assertIsNone(emitter.grammar_problem(self.out.read_bytes()))
         self.assertEqual(emitter.main(["--validate", str(self.out)]), 0)
@@ -470,6 +478,8 @@ class ReuseCase(unittest.TestCase):
         ), mock.patch.object(
             emitter, "QUALIFIED_DOC_COUNT", len(rows)
         ), mock.patch.object(
+            emitter, "QUALIFIED_RECEIPT_SHA256", sha0
+        ), mock.patch.object(
             emitter, "verify_receipt_fresh", side_effect=swapping_verify
         ), mock.patch.object(
             emitter, "run_jstg_validator",
@@ -490,6 +500,77 @@ class ReuseCase(unittest.TestCase):
         self.assertNotEqual(
             hashlib.sha256(self.receipt_path.read_bytes()).hexdigest(), sha0
         )
+
+    def test_forged_fresh_receipt_for_qualified_closure_refuses(self):
+        # Same qualified index/producer/count paired with different
+        # otherwise-FRESH receipt bytes must refuse: the byte pin binds
+        # reuse to the historical acceptance, never to a newly
+        # fabricated FRESH receipt for the same corpus.
+        home = self.validator_home_copy()
+        home2 = self.validator_home_copy(dest=self.tmp / "vhome2")
+        index_path, profile, rows = self.stub_snapshot(
+            {"a.jstg.json": lib_doc("LibA", "base")}
+        )
+        self.craft_receipt(index_path, profile, rows, home)
+        receipt_bytes0 = self.receipt_path.read_bytes()
+        sha0 = hashlib.sha256(receipt_bytes0).hexdigest()
+        forged_dict = json.loads(receipt_bytes0.decode("utf-8"))
+        forged_bytes = (
+            json.dumps(forged_dict, indent=2, sort_keys=True) + "\n"
+        ).encode("utf-8")
+        self.assertNotEqual(forged_bytes, receipt_bytes0)
+        forged_path = self.tmp / "forged-receipt.json"
+        forged_path.write_bytes(forged_bytes)
+        forged_sha = hashlib.sha256(forged_bytes).hexdigest()
+        self.assertNotEqual(forged_sha, sha0)
+        # Both receipts are FRESH against their validator homes, so a
+        # closure-only pin (index/producer/count) would wrongly accept
+        # the forgery; only the historical byte pin refuses it.
+        fresh0, _ = demo_bootlib_index._reuse_check(
+            str(index_path), str(self.receipt_path),
+            str(home), str(self.producer),
+        )
+        fresh_forged, _ = demo_bootlib_index._reuse_check(
+            str(index_path), str(forged_path),
+            str(home2), str(self.producer),
+        )
+        self.assertTrue(fresh0, "pinned receipt must be FRESH here")
+        self.assertTrue(forged_sha and fresh_forged, "forgery must be FRESH here")
+        sums = self.shas(index_path)
+        self.out.parent.mkdir(parents=True, exist_ok=True)
+        before = b'{"prior": "record"}\n'
+        self.out.write_bytes(before)
+        argv = [
+            "--snapshot-dir", str(self.snapshot),
+            "--producer-frontend", str(self.producer),
+            "--producer-frontend-sha", sums["producer"],
+            "--consumer-frontend", str(self.consumer),
+            "--consumer-frontend-sha", sums["consumer"],
+            "--producer-index-sha", sums["index"],
+            "--ghc-version", GHC_VERSION,
+            "--jstg-abi", JSTG_ABI,
+            "--out", str(self.out),
+            "--reuse-receipt", str(forged_path),
+            "--validator-home", str(home2),
+        ]
+        err = io.StringIO()
+        with mock.patch.object(
+            emitter, "QUALIFIED_PRODUCER_INDEX_SHA256", sums["index"]
+        ), mock.patch.object(
+            emitter, "QUALIFIED_PRODUCER_FRONTEND_SHA256", sums["producer"]
+        ), mock.patch.object(
+            emitter, "QUALIFIED_DOC_COUNT", len(rows)
+        ), mock.patch.object(
+            emitter, "QUALIFIED_RECEIPT_SHA256", sha0
+        ), mock.patch.object(
+            emitter, "run_jstg_validator",
+            side_effect=AssertionError("reuse must not rerun the validator"),
+        ):
+            with contextlib.redirect_stderr(err):
+                rc = emitter.main(argv)
+        self.assertEqual(rc, 2)
+        self.assertIn("historical", err.getvalue())
+        self.assertEqual(self.out.read_bytes(), before)
 
     def test_replace_failure_cleans_owned_temp_preserves_record(self):
         # Injected os.replace failure: the owned temp is removed, the
