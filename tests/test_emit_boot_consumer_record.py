@@ -1,15 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 """Focused tests for boot consumer record receipt reuse (no 207-doc rerun).
 
-The emitter's ``--reuse-receipt`` path must mint only on a FRESH verdict
-from the exact ``demo_bootlib_index`` reuse verifier, keep live new
-consumer identity plus actual old producer provenance, and refuse
-fail-closed (exit 2, nothing published) on absent/stale/tampered
-inputs. All fixtures use one or two synthetic library docs rendered
-with the repo's own canonical renderer; the reuse legs patch the
-per-document ``python -m jstg2`` runner to raise when called, proving
-no full revalidation runs. One small full-validation leg uses the real
-validator on a single doc to prove the existing mode remains.
+The emitter's ``--reuse-receipt`` path mints a jstg2/accepted claim
+ONLY for the qualified prior validation closure (index a0b6d397,
+producer 830f1a5c, 207 docs) verified FRESH, without rerunning jstg2;
+synthetic receipts refuse even when FRESH relative to themselves,
+because FRESH alone never proves a real validation ran. The reuse leg
+keeps live new consumer identity plus actual old producer provenance,
+binds a single immutable receipt snapshot through verification, parse
+and output hash, publishes atomically (owned temp cleaned, prior
+record preserved), and refuses fail-closed (exit 2, nothing published)
+on absent/stale/tampered/unqualified inputs. Synthetic fixtures use
+one or two library docs rendered with the repo's own canonical
+renderer; the reuse legs patch the per-document ``python -m jstg2``
+runner to raise when called, proving no full revalidation runs. One
+small full-validation leg uses the real validator on a single doc to
+prove the existing mode remains. One qualified leg uses the live
+historical 207-doc snapshot plus receipt (hash and pin checks only, no
+jstg2 rerun) to prove trusted reuse mints.
 
 Receipt legs require the pinned interpreter plus dependency closure
 the receipt binds (same as ``demo_bootlib_index reuse`` itself):
@@ -17,7 +25,8 @@ run under the recorded pinned Python with the recorded validator
 paths, e.g. ``PYTHONPATH=$(cat .build/demo-bootlib/validator-pythonpath.txt)
 <pinned-python> -B tests/test_emit_boot_consumer_record.py``.
 Under any other interpreter the reuse legs correctly refuse STALE
-(interpreter/jsonschema mismatch) instead of passing.
+(interpreter/jsonschema mismatch) instead of passing; the qualified
+leg skips there instead of failing.
 """
 
 import contextlib
@@ -176,7 +185,10 @@ class ReuseCase(unittest.TestCase):
             rc = emitter.main(argv)
         return rc, err.getvalue()
 
-    def test_valid_reuse_mints_without_validator_rerun(self):
+    def test_synthetic_reuse_refuses_without_trusted_closure(self):
+        # A synthetic receipt is FRESH relative to its own stub, but it
+        # never resulted from a real validation: reuse must refuse
+        # rather than mint a jstg2/accepted claim from arbitrary JSON.
         home = self.validator_home_copy()
         index_path, profile, rows = self.stub_snapshot(
             {
@@ -189,38 +201,103 @@ class ReuseCase(unittest.TestCase):
             emitter, "run_jstg_validator",
             side_effect=AssertionError("reuse must not rerun the validator"),
         ):
-            rc, _ = self.mint_reuse(index_path, home)
+            rc, err = self.mint_reuse(index_path, home)
+        self.assertEqual(rc, 2)
+        self.assertIn("qualified", err)
+        self.assertFalse(self.out.exists())
+
+    def test_qualified_reuse_mints_without_validator_rerun(self):
+        # Trusted path: the live historical 207-doc snapshot plus its
+        # real receipt mints without rerunning jstg2 (hash and pin
+        # checks only). Skips off-pin instead of failing.
+        snapshot = REPO_ROOT / ".build" / "demo-bootlib"
+        index_path = snapshot / "bootlib.index.json"
+        receipt_src = snapshot / "validation-receipt.json"
+        if not index_path.is_file() or not receipt_src.is_file():
+            self.skipTest("historical snapshot unavailable")
+        producer_default = (
+            "/Users/angerman/Projects/zw3rk/jvm-ghc-wt-0028-standalone-adopt"
+            "/.build/frontend/bin/ghc-jvm-frontend"
+        )
+        import os as _os
+
+        producer = Path(
+            _os.environ.get("BOOT_PRODUCER_FRONTEND", producer_default)
+        )
+        consumer = REPO_ROOT / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
+        if not producer.is_file() or not consumer.is_file():
+            self.skipTest("producer/consumer frontends unavailable")
+        fresh, _ = demo_bootlib_index._reuse_check(
+            str(index_path), str(receipt_src), None, str(producer)
+        )
+        if not fresh:
+            self.skipTest("qualified receipt not FRESH here (needs pinned interpreter)")
+        live_index = hashlib.sha256(index_path.read_bytes()).hexdigest()
+        live_producer = hashlib.sha256(producer.read_bytes()).hexdigest()
+        self.assertEqual(live_index, emitter.QUALIFIED_PRODUCER_INDEX_SHA256)
+        self.assertEqual(
+            live_producer, emitter.QUALIFIED_PRODUCER_FRONTEND_SHA256
+        )
+        live_consumer = hashlib.sha256(consumer.read_bytes()).hexdigest()
+        self.assertNotEqual(live_consumer, live_producer)
+        receipt_sha = hashlib.sha256(receipt_src.read_bytes()).hexdigest()
+        err = io.StringIO()
+        with mock.patch.object(
+            emitter, "run_jstg_validator",
+            side_effect=AssertionError("reuse must not rerun the validator"),
+        ):
+            with contextlib.redirect_stderr(err):
+                rc = emitter.main([
+                    "--snapshot-dir", str(snapshot),
+                    "--producer-frontend", str(producer),
+                    "--producer-frontend-sha", live_producer,
+                    "--consumer-frontend", str(consumer),
+                    "--consumer-frontend-sha", live_consumer,
+                    "--producer-index-sha", live_index,
+                    "--ghc-version", GHC_VERSION,
+                    "--jstg-abi", JSTG_ABI,
+                    "--out", str(self.out),
+                    "--reuse-receipt", str(receipt_src),
+                ])
         self.assertEqual(rc, 0)
         self.assertTrue(self.out.is_file())
         record = json.loads(self.out.read_text(encoding="utf-8"))
-        sums = self.shas(index_path)
-        # Old producer provenance retained; live new consumer identity bound.
-        self.assertEqual(record["producer"]["frontend_sha256"], sums["producer"])
-        self.assertEqual(record["producer"]["index_sha256"], sums["index"])
-        self.assertEqual(record["consumer"]["frontend_sha256"], sums["consumer"])
-        self.assertEqual(record["profile"], {"ghc_version": GHC_VERSION, "jstg_abi": JSTG_ABI})
+        # Truthful old producer provenance; live new consumer identity.
+        self.assertEqual(
+            record["producer"]["frontend_sha256"],
+            emitter.QUALIFIED_PRODUCER_FRONTEND_SHA256,
+        )
+        self.assertEqual(
+            record["producer"]["index_sha256"],
+            emitter.QUALIFIED_PRODUCER_INDEX_SHA256,
+        )
+        self.assertEqual(record["consumer"]["frontend_sha256"], live_consumer)
+        self.assertEqual(
+            record["profile"], {"ghc_version": GHC_VERSION, "jstg_abi": JSTG_ABI}
+        )
+        live_rows = json.loads(index_path.read_text(encoding="utf-8"))["docs"]
+        self.assertEqual(len(record["docs"]), emitter.QUALIFIED_DOC_COUNT)
         self.assertEqual(
             [(r["path"], r["sha256"]) for r in record["docs"]],
-            [(r["path"], r["sha256"]) for r in rows],
+            [(r["path"], r["sha256"]) for r in live_rows],
         )
-        # Truthful acceptance: same accepted claim plus explicit reuse binding.
+        # Truthful acceptance for the qualified receipt plus reuse binding.
         self.assertEqual(record["validation"]["tool"], "jstg2")
         self.assertEqual(record["validation"]["result"], "accepted")
-        self.assertEqual(record["validation"]["docs_validated"], 2)
-        self.assertEqual(record["validation"]["reuse"], "validation-receipt")
         self.assertEqual(
-            record["validation"]["receipt_sha256"],
-            hashlib.sha256(self.receipt_path.read_bytes()).hexdigest(),
+            record["validation"]["docs_validated"], emitter.QUALIFIED_DOC_COUNT
         )
+        self.assertEqual(record["validation"]["reuse"], "validation-receipt")
+        self.assertEqual(record["validation"]["receipt_sha256"], receipt_sha)
         # The minted record passes the strict grammar, validate, and audit.
         self.assertIsNone(emitter.grammar_problem(self.out.read_bytes()))
         self.assertEqual(emitter.main(["--validate", str(self.out)]), 0)
         self.assertEqual(
             emitter.main([
-                "--audit", "--snapshot-dir", str(self.snapshot),
+                "--audit", "--snapshot-dir", str(snapshot),
                 "--record", str(self.out),
-                "--producer-frontend", str(self.producer),
-                "--consumer-frontend", str(self.consumer),
+                "--producer-frontend", str(producer),
+                "--consumer-frontend", str(consumer),
             ]),
             0,
         )
@@ -324,17 +401,11 @@ class ReuseCase(unittest.TestCase):
             {"a.jstg.json": lib_doc("LibA", "base")}
         )
         self.craft_receipt(index_path, profile, rows, home)
-        with mock.patch.object(
-            emitter, "run_jstg_validator",
-            side_effect=AssertionError("reuse must not rerun the validator"),
-        ):
-            self.assertEqual(self.mint_reuse(index_path, home)[0], 0)
-        before = self.out.read_bytes()
-        # Tamper a doc so the next reuse refuses; the published record stays.
-        target = self.snapshot / "docs" / "a.jstg.json"
-        with target.open("r+b") as handle:
-            handle.seek(-2, 2)
-            handle.write(b"7f")
+        # Synthetic reuse is unqualified, so seed a prior record by hand;
+        # the refused reuse must leave it byte-identical.
+        self.out.parent.mkdir(parents=True, exist_ok=True)
+        before = b'{"prior": "record"}\n'
+        self.out.write_bytes(before)
         rc, _ = self.mint_reuse(index_path, home)
         self.assertEqual(rc, 2)
         self.assertEqual(self.out.read_bytes(), before)
@@ -366,6 +437,95 @@ class ReuseCase(unittest.TestCase):
         self.assertEqual(record["validation"]["result"], "accepted")
         self.assertEqual(record["validation"]["docs_validated"], 1)
         self.assertNotIn("reuse", record["validation"])
+
+    def test_replacement_during_verification_uses_snapshot(self):
+        # A replacement of the receipt file between the snapshot read
+        # and verification must not change the output: verification,
+        # parse and output hash all bind the single immutable snapshot.
+        home = self.validator_home_copy()
+        index_path, profile, rows = self.stub_snapshot(
+            {"a.jstg.json": lib_doc("LibA", "base")}
+        )
+        self.craft_receipt(index_path, profile, rows, home)
+        receipt_bytes0 = self.receipt_path.read_bytes()
+        sha0 = hashlib.sha256(receipt_bytes0).hexdigest()
+        sums = self.shas(index_path)
+        seen: dict = {}
+        real_verify = emitter.verify_receipt_fresh
+
+        def swapping_verify(index_arg, receipt_arg, home_arg, front_arg):
+            seen["tmp_path"] = str(receipt_arg)
+            seen["tmp_bytes"] = Path(receipt_arg).read_bytes()
+            attacker = json.loads(receipt_bytes0.decode("utf-8"))
+            attacker["docs"] = []
+            self.receipt_path.write_bytes(
+                (json.dumps(attacker, indent=1, sort_keys=True) + "\n").encode()
+            )
+            return real_verify(index_arg, receipt_arg, home_arg, front_arg)
+
+        with mock.patch.object(
+            emitter, "QUALIFIED_PRODUCER_INDEX_SHA256", sums["index"]
+        ), mock.patch.object(
+            emitter, "QUALIFIED_PRODUCER_FRONTEND_SHA256", sums["producer"]
+        ), mock.patch.object(
+            emitter, "QUALIFIED_DOC_COUNT", len(rows)
+        ), mock.patch.object(
+            emitter, "verify_receipt_fresh", side_effect=swapping_verify
+        ), mock.patch.object(
+            emitter, "run_jstg_validator",
+            side_effect=AssertionError("reuse must not rerun the validator"),
+        ):
+            rc, _ = self.mint_reuse(index_path, home)
+        self.assertEqual(rc, 0)
+        # Verification ran on the owned snapshot, not the live path.
+        self.assertNotEqual(seen["tmp_path"], str(self.receipt_path))
+        self.assertTrue(
+            Path(seen["tmp_path"]).name.startswith(".validation-receipt-")
+        )
+        self.assertEqual(seen["tmp_bytes"], receipt_bytes0)
+        self.assertFalse(Path(seen["tmp_path"]).exists())
+        # The output cites the snapshot bytes, not the replaced file.
+        record = json.loads(self.out.read_text(encoding="utf-8"))
+        self.assertEqual(record["validation"]["receipt_sha256"], sha0)
+        self.assertNotEqual(
+            hashlib.sha256(self.receipt_path.read_bytes()).hexdigest(), sha0
+        )
+
+    def test_replace_failure_cleans_owned_temp_preserves_record(self):
+        # Injected os.replace failure: the owned temp is removed, the
+        # pre-existing record and sibling files are preserved.
+        home = self.validator_home_copy()
+        index_path, _, _ = self.stub_snapshot(
+            {"a.jstg.json": lib_doc("LibA", "base")}
+        )
+        sums = self.shas(index_path)
+        self.out.parent.mkdir(parents=True, exist_ok=True)
+        before = b'{"prior": "record"}\n'
+        self.out.write_bytes(before)
+        sibling = self.out.parent / "sibling.keep"
+        sibling.write_bytes(b"sibling\n")
+        argv = [
+            "--snapshot-dir", str(self.snapshot),
+            "--producer-frontend", str(self.producer),
+            "--producer-frontend-sha", sums["producer"],
+            "--consumer-frontend", str(self.consumer),
+            "--consumer-frontend-sha", sums["consumer"],
+            "--producer-index-sha", sums["index"],
+            "--ghc-version", GHC_VERSION,
+            "--jstg-abi", JSTG_ABI,
+            "--out", str(self.out),
+        ]
+        err = io.StringIO()
+        with mock.patch(
+            "os.replace", side_effect=OSError("injected replace failure")
+        ):
+            with contextlib.redirect_stderr(err):
+                rc = emitter.main(argv)
+        self.assertEqual(rc, 2)
+        self.assertIn("cannot write", err.getvalue())
+        self.assertEqual(self.out.read_bytes(), before)
+        self.assertEqual(sibling.read_bytes(), b"sibling\n")
+        self.assertEqual(list(self.out.parent.glob(".boot-consumer-*.tmp")), [])
 
 
 if __name__ == "__main__":

@@ -21,19 +21,25 @@ in-repo ``demo_bootlib_index`` receipt verifier for ``--reuse-receipt``):
   refuses (exit 2) with nothing written.
 - mint ``--reuse-receipt RECEIPT``: skip the per-document
   ``python -m jstg2`` runs and instead require the existing
-  ``validation-receipt.json`` to verify FRESH through the exact
-  ``demo_bootlib_index`` reuse check (index SHA, ordered doc bytes,
-  profile, producer frontend bytes, validator files plus schema,
-  interpreter identity, and jsonschema closure all fresh). Live new
-  consumer identity is still hashed and compared, old producer
-  provenance is retained from the live index, and per-document
-  Main-program plus pin checks still run over snapshot bytes. Any
-  absent, stale, or tampered input refuses (exit 2) with nothing
-  written. The minted record keeps ``tool=jstg2`` /
-  ``result=accepted`` / ``docs_validated=N`` and additionally records
-  ``reuse=validation-receipt`` plus the receipt SHA, so the reuse is
-  explicit and the gate's independent per-compile validation is still
-  required (a record is never proof).
+  ``validation-receipt.json`` to be the qualified prior validation
+  record (index a0b6d397, producer frontend 830f1a5c, 207 docs),
+  verified FRESH through the exact ``demo_bootlib_index`` reuse check
+  (index SHA, ordered doc bytes, profile, producer frontend bytes,
+  validator files plus schema, interpreter identity, and jsonschema
+  closure all fresh) over a single immutable receipt snapshot (one
+  read; verification, parse and output hash all use the same bytes).
+  Any other snapshot refuses even when FRESH relative to itself: a
+  FRESH verdict alone never proves a real validation ran, so arbitrary
+  JSON must never mint a jstg2/accepted claim. Live new consumer
+  identity is still hashed and compared, old producer provenance is
+  retained from the live index, and per-document Main-program plus pin
+  checks still run over snapshot bytes. Any absent, stale, tampered,
+  or unqualified input refuses (exit 2) with nothing written. The
+  minted record keeps ``tool=jstg2`` / ``result=accepted`` /
+  ``docs_validated=207`` truthfully for the qualified receipt and
+  additionally records ``reuse=validation-receipt`` plus the receipt
+  SHA, so the reuse is explicit and the gate's independent
+  per-compile validation is still required (a record is never proof).
 - ``--validate PATH``: strict grammar check of an existing record
   (exit 0 iff it parses exactly like the native reader).
 - ``--audit``: read-only cross-check of a record against live files
@@ -82,6 +88,29 @@ HEX_CHARS = frozenset("0123456789abcdef")
 RECORD_CAP = 1048576
 DOC_TIMEOUT = 300
 
+# Qualified producer closure that receipt reuse is bound to. The
+# historical old-producer receipt (index a0b6d397, producer frontend
+# 830f1a5c, 207 docs) returned FRESH on its exact bound interpreter,
+# validator, index and documents after a full jstg2 validation; reuse
+# mints a consumer record claiming jstg2/accepted ONLY for this
+# closure, verified FRESH, without rerunning jstg2. Any other snapshot
+# (e.g. synthetic 1-2 doc stubs, even when FRESH relative to
+# themselves) refuses: a FRESH verdict alone authenticates freshness,
+# never that a real validation ran, so arbitrary JSON must never mint
+# a jstg2/accepted claim. Every use still performs its own independent
+# validation (per-document Main-program plus pin checks here; the
+# native BootValidation gate plus authorizeBootConsumer plus audit at
+# use); the record is never proof. A future producer needs an explicit
+# code plus goal revision with a new full validation, never silent
+# reuse.
+QUALIFIED_PRODUCER_INDEX_SHA256 = (
+    "a0b6d3977c18ce892c0383dbabdf30d005af85bcc0e3c8b990f244aa084f14e1"
+)
+QUALIFIED_PRODUCER_FRONTEND_SHA256 = (
+    "830f1a5cf992ac09a87cc66704d3f94169e93b255438e7ce8f9bee4a9d0ce63e"
+)
+QUALIFIED_DOC_COUNT = 207
+
 
 def refuse(message: str) -> int:
     """Report a refusal on stderr; all refusals exit nonzero (2)."""
@@ -108,6 +137,47 @@ def sha256_file(path: Path) -> str:
 def repo_root() -> Path:
     """Repo root for a script living in the repo's ``scripts/`` dir."""
     return Path(__file__).resolve().parent.parent
+
+
+def _atomic_publish(out: Path, body: bytes) -> str | None:
+    """Publish ``body`` to ``out`` atomically; None on success.
+
+    On write/replace failure the owned temp file is removed and the
+    error is returned; a pre-existing ``out`` and any sibling files are
+    never touched. Any non-OSError propagates after the owned temp is
+    removed.
+    """
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return f"cannot write {out}: {exc}"
+    try:
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(out.parent), prefix=".boot-consumer-", suffix=".tmp"
+        )
+    except OSError as exc:
+        return f"cannot write {out}: {exc}"
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(body)
+        os.replace(tmp_name, out)
+    except OSError as exc:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        return f"cannot write {out}: {exc}"
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return None
 
 
 def run_jstg_validator(doc: Path) -> tuple[bool, str]:
@@ -271,9 +341,11 @@ def verify_receipt_fresh(
     to the ``demo_bootlib_index.py reuse`` CLI with the same arguments
     when the import is unavailable). The receipt's recorded frontend
     path is never read; the live producer binary bytes must match. Any
-    exception is a STALE verdict, never a crash. A self-declared record
-    is never trusted: only a FRESH verdict from this check authorizes
-    receipt reuse.
+    exception is a STALE verdict, never a crash. FRESH alone proves
+    only that the receipt's bound bytes are unchanged, never that a
+    real validation ran: callers must additionally bind reuse to the
+    qualified prior validation closure before minting any
+    jstg2/accepted claim.
     """
     scripts_dir = Path(__file__).resolve().parent
     try:
@@ -376,25 +448,75 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
                 f"{label} binary bytes do not match the attested SHA "
                 f"(live {live}, attested {want})"
             )
+    if live_index_sha != QUALIFIED_PRODUCER_INDEX_SHA256:
+        return refuse(
+            "validation receipt reuse is bound to the qualified producer "
+            "closure; refusing unqualified snapshot index "
+            f"(live {live_index_sha}, qualified "
+            f"{QUALIFIED_PRODUCER_INDEX_SHA256})"
+        )
+    if args.producer_frontend_sha != QUALIFIED_PRODUCER_FRONTEND_SHA256:
+        return refuse(
+            "validation receipt reuse is bound to the qualified producer "
+            "closure; refusing unqualified producer frontend "
+            f"(attested {args.producer_frontend_sha}, qualified "
+            f"{QUALIFIED_PRODUCER_FRONTEND_SHA256})"
+        )
+    if len(rows) != QUALIFIED_DOC_COUNT:
+        return refuse(
+            "validation receipt reuse is bound to the qualified producer "
+            f"closure ({QUALIFIED_DOC_COUNT} docs); refusing snapshot with "
+            f"{len(rows)} docs"
+        )
     receipt_path = Path(args.reuse_receipt)
+    try:
+        receipt_bytes = receipt_path.read_bytes()
+    except OSError as exc:
+        return refuse(f"validation receipt unreadable: {exc}")
+    if len(receipt_bytes) > RECORD_CAP:
+        return refuse(
+            f"validation receipt exceeds {RECORD_CAP} bytes "
+            f"(got {len(receipt_bytes)})"
+        )
+    try:
+        receipt = json.loads(receipt_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        return refuse(f"validation receipt unreadable: {exc}")
+    if not isinstance(receipt, dict):
+        return refuse("validation receipt is not an object; refusing")
     validator_home = (
         Path(args.validator_home) if args.validator_home is not None else repo_root()
     )
-    fresh, line = verify_receipt_fresh(
-        index_path, receipt_path, validator_home, Path(args.producer_frontend)
-    )
+    receipt_tmp: str | None = None
+    try:
+        fd, receipt_tmp = tempfile.mkstemp(
+            prefix=".validation-receipt-", suffix=".json"
+        )
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(receipt_bytes)
+        except OSError as exc:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            return refuse(f"validation receipt unreadable: {exc}")
+        fresh, line = verify_receipt_fresh(
+            index_path, Path(receipt_tmp), validator_home,
+            Path(args.producer_frontend),
+        )
+    finally:
+        if receipt_tmp is not None:
+            try:
+                os.unlink(receipt_tmp)
+            except OSError:
+                pass
     if not fresh:
         print(f"{TOOL}: {line}", file=sys.stderr)
         return refuse(
             "validation receipt is not FRESH; refusing receipt reuse "
             "(full validation remains available without --reuse-receipt)"
         )
-    try:
-        receipt = json.loads(receipt_path.read_bytes().decode("utf-8"))
-    except (OSError, ValueError) as exc:
-        return refuse(f"validation receipt unreadable after FRESH verdict: {exc}")
-    if not isinstance(receipt, dict):
-        return refuse("validation receipt is not an object; refusing")
     if receipt.get("index_sha256") != live_index_sha:
         return refuse("validation receipt index binding differs from the live index")
     frontend_block = receipt.get("frontend")
@@ -421,10 +543,7 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
     ]
     if receipt_docs != index_docs:
         return refuse("validation receipt docs differ from the snapshot index rows")
-    try:
-        receipt_sha = sha256_file(receipt_path)
-    except OSError as exc:
-        return refuse(f"cannot hash validation receipt: {exc}")
+    receipt_sha = hashlib.sha256(receipt_bytes).hexdigest()
     docs_dir = snapshot / "docs"
     ordered: list[tuple[str, str]] = []
     for position, row in enumerate(rows):
@@ -486,16 +605,9 @@ def mint_with_receipt(args: argparse.Namespace) -> int:
     if problem is not None:
         return refuse(f"minted record fails strict validation: {problem}")
     out = Path(args.out)
-    try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            dir=str(out.parent), prefix=".boot-consumer-", suffix=".tmp"
-        )
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(body)
-        os.replace(tmp_name, out)
-    except OSError as exc:
-        return refuse(f"cannot write {out}: {exc}")
+    failure = _atomic_publish(out, body)
+    if failure is not None:
+        return refuse(failure)
     print(f"{TOOL}: wrote {out} ({len(ordered)} docs via receipt reuse)")
     return 0
 
@@ -623,16 +735,9 @@ def mint(args: argparse.Namespace) -> int:
     if problem is not None:
         return refuse(f"minted record fails strict validation: {problem}")
     out = Path(args.out)
-    try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            dir=str(out.parent), prefix=".boot-consumer-", suffix=".tmp"
-        )
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(body)
-        os.replace(tmp_name, out)
-    except OSError as exc:
-        return refuse(f"cannot write {out}: {exc}")
+    failure = _atomic_publish(out, body)
+    if failure is not None:
+        return refuse(failure)
     print(f"{TOOL}: wrote {out} ({len(ordered)} docs validated)")
     return 0
 
