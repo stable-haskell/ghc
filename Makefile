@@ -776,7 +776,7 @@ install-demo-resources: ## Copy prepared compiler/frontend/boot/native resources
 	cp "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt" "$$P/libexec/ghc-jvm/frontend-tools-path.txt"; \
 	if [ ! -f "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt" ]; then echo "install-demo-resources: no frontend-producer-seeds record; run make prepare-demo-producer-seeds" >&2; exit 2; fi; \
 	cp "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt" "$$P/libexec/ghc-jvm/frontend-producer-seeds.txt"; \
-	rm -rf "$$P/libexec/ghc-jvm/frontend"; cp -R "$(BUILD_ROOT)/frontend" "$$P/libexec/ghc-jvm/frontend"; \
+	rm -rf "$$P/libexec/ghc-jvm/frontend"; cp -RL "$(BUILD_ROOT)/frontend" "$$P/libexec/ghc-jvm/frontend"; \
 	mkdir -p "$$P/libexec/ghc-jvm/jvm" "$$P/libexec/ghc-jvm/deps"; \
 	cp "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-validator.jar" "$$P/libexec/ghc-jvm/jvm/"; \
 	rm -rf "$$P/libexec/ghc-jvm/jvm/rts"; cp -R "$(BUILD_ROOT)/jvm/rts" "$$P/libexec/ghc-jvm/jvm/rts"; \
