@@ -105,13 +105,13 @@ import SourceToJar
   , digestSource
   , entryDocFile
   , freshStageDir
-  , frontendBaseArgs
   , helperSourceFor
   , helperUnitSources
   , isAsync
   , parseDiscoveryManifest
   , recheckHelpersStable
   , mkJarSuccess
+  , pipelineRequest
   , planEnvelopeIO
   , planEnvelopeUnits
   , planSidecarFor
