@@ -102,6 +102,8 @@ data SchemaStats = SchemaStats
   -- Actual one-Eval reuse and completed-entry depth-guard fallbacks.
   , ssExprMemoHits :: !Int
   , ssExprMemoDepthFallbacks :: !Int
+  -- Actual one-Eval certified discriminated oneOf dispatches.
+  , ssDispatchHits :: !Int
   } deriving (Eq, Show)
 
 -- The private trace has no Show instance and never leaves this module. One
@@ -189,6 +191,7 @@ emptyStats = SchemaStats
   , ssExprObservationBoundaryMisses = 0
   , ssExprMemoHits = 0
   , ssExprMemoDepthFallbacks = 0
+  , ssDispatchHits = 0
   }
 
 emptyObserver :: PairObserver
@@ -242,7 +245,8 @@ validateWith counters boundDoc schema doc = case prepare schema of
       Left reason -> (Uncovered reason, checked)
       Right () ->
         let started = seed (phase SchemaEvaluation checked)
-            (result, observed) = run defs 2000000 [Eval 0 schema doc] [] emptyMemo started
+            cert = certify defs
+            (result, observed) = run cert defs 2000000 [Eval 0 schema doc] [] emptyMemo started
             verdict = case result of
               Left reason -> Uncovered reason
               Right True -> Pass
@@ -580,6 +584,69 @@ countExpansion basic fields refs groups (Count stats observer) = Count (stats
     allBranches = [length values | ("allOf", JArr values) <- fields]
     oneBranches = [length values | ("oneOf", JArr values) <- fields]
 
+-- Certified Push-elided conjunction (bounded-work optimization).
+--
+-- When basic assertions already hold, Push True is the identity for the outer
+-- AND: True && AND(groups) == AND(groups). Dropping that single Push saves
+-- one task per object while every group Eval, inner Collect/Negate/Branch,
+-- depth check, memo hook, failure string and barrier order stays identical.
+-- Only active under certification with basic True; basic False keeps the
+-- generic Push/Collect so a later Uncovered still overrides the local Fail.
+-- Every remaining task keeps its unit cost and the two-million-task cap.
+countPushElided :: Bool -> [(String, JVal)] -> [[Task]] -> [[Task]] -> Counters -> Counters
+countPushElided _ _ _ _ Quiet = Quiet
+countPushElided _ fields refs groups (Count stats observer) = Count (stats
+  { ssTasksScheduled = ssTasksScheduled stats + scheduled
+  , ssRefEvalsScheduled = ssRefEvalsScheduled stats + refCount
+  , ssAllOfGroups = ssAllOfGroups stats + length allBranches
+  , ssAllOfBranchesScheduled = ssAllOfBranchesScheduled stats + sum allBranches
+  , ssOneOfGroups = ssOneOfGroups stats + length oneBranches
+  , ssOneOfBranchesScheduled = ssOneOfBranchesScheduled stats + sum oneBranches
+  , ssFalseBasicEvents = ssFalseBasicEvents stats
+  , ssFalseBasicTasksScheduled = ssFalseBasicTasksScheduled stats
+  , ssFalseBasicRefEvalsScheduled = ssFalseBasicRefEvalsScheduled stats
+  , ssConstOnlyEvalEvents = ssConstOnlyEvalEvents stats + constOnly
+  , ssConstOnlyTrueEvents = ssConstOnlyTrueEvents stats + constOnly
+  , ssConstOnlyFalseEvents = ssConstOnlyFalseEvents stats
+  , ssConstOnlyWrapperTasksScheduled = ssConstOnlyWrapperTasksScheduled stats + 2 * constOnly
+  , ssDispatchHits = ssDispatchHits stats + 1
+  }) observer
+  where
+    constOnly = if terminalConst fields then 1 else 0
+    scheduled = 1 + sum (map length groups)
+    refCount = length refs
+    allBranches = [length values | ("allOf", JArr values) <- fields]
+    oneBranches = [length values | ("oneOf", JArr values) <- fields]
+
+-- Certified single-child conjunction: basic True plus exactly one child Eval
+-- means the child verdict IS the conjunction verdict (True && x == x),
+-- including Uncovered propagation. Scheduling that single Eval directly
+-- saves both Push and the outer Collect. Basic False keeps generic.
+countSingleElided :: Bool -> [(String, JVal)] -> [[Task]] -> [[Task]] -> Counters -> Counters
+countSingleElided _ _ _ _ Quiet = Quiet
+countSingleElided _ fields refs groups (Count stats observer) = Count (stats
+  { ssTasksScheduled = ssTasksScheduled stats + scheduled
+  , ssRefEvalsScheduled = ssRefEvalsScheduled stats + refCount
+  , ssAllOfGroups = ssAllOfGroups stats + length allBranches
+  , ssAllOfBranchesScheduled = ssAllOfBranchesScheduled stats + sum allBranches
+  , ssOneOfGroups = ssOneOfGroups stats + length oneBranches
+  , ssOneOfBranchesScheduled = ssOneOfBranchesScheduled stats + sum oneBranches
+  , ssFalseBasicEvents = ssFalseBasicEvents stats
+  , ssFalseBasicTasksScheduled = ssFalseBasicTasksScheduled stats
+  , ssFalseBasicRefEvalsScheduled = ssFalseBasicRefEvalsScheduled stats
+  , ssConstOnlyEvalEvents = ssConstOnlyEvalEvents stats + constOnly
+  , ssConstOnlyTrueEvents = ssConstOnlyTrueEvents stats + constOnly
+  , ssConstOnlyFalseEvents = ssConstOnlyFalseEvents stats
+  , ssConstOnlyWrapperTasksScheduled = ssConstOnlyWrapperTasksScheduled stats + 2 * constOnly
+  , ssDispatchHits = ssDispatchHits stats + 1
+  }) observer
+  where
+    constOnly = if terminalConst fields then 1 else 0
+    scheduled = sum (map length groups)
+    refCount = length refs
+    allBranches = [length values | ("allOf", JArr values) <- fields]
+    oneBranches = [length values | ("oneOf", JArr values) <- fields]
+
 countBranch :: Counters -> Counters
 countBranch Quiet = Quiet
 countBranch (Count stats observer) = Count (stats { ssTasksScheduled = ssTasksScheduled stats + 1 }) observer
@@ -602,6 +669,349 @@ countTailReference (Count stats observer) = Count (stats
   { ssTasksScheduled = ssTasksScheduled stats + 1
   , ssRefEvalsScheduled = ssRefEvalsScheduled stats + 1
   }) observer
+
+countDispatch :: Bool -> Counters -> Counters
+countDispatch _ Quiet = Quiet
+countDispatch isRef (Count stats observer) = Count (stats
+  { ssTasksScheduled = ssTasksScheduled stats + 1
+  , ssRefEvalsScheduled = ssRefEvalsScheduled stats + if isRef then 1 else 0
+  , ssDispatchHits = ssDispatchHits stats + 1
+  }) observer
+
+-- Certified discriminated oneOf dispatch (bounded-work optimization).
+--
+-- Several pinned oneOf groups carry pairwise-disjoint discriminators: a
+-- string tag field ('expr'/'e', 'lit'/'l', 'op'/'k' plus 'target' for the
+-- foreign pair, 'item'/'rhs'/'kind', 'altCon'/'c', 'altType'/'t') or a
+-- key-presence shape ('arg' var/lit, 'bindingIdentity' module/unit/ord and
+-- the 'topBinder' id subset). Evaluating every branch of such a group is
+-- pure overhead: at most one branch can succeed, and every skipped branch
+-- fails on shallow grounds (a top-level const/enum assertion or a
+-- required/additionalProperties assertion) with no recursive $ref expansion
+-- on keys the document does not carry. 'certify' derives, from THIS run's
+-- bound definition environment, the exact group schemas and their branch
+-- conjunctions; a group is certified only when every branch resolves, every
+-- conjunction extracts from the branch shape, and every pair is provably
+-- exclusive. Anything else keeps the generic expansion. Run dispatches a
+-- matching object document directly to its single branch when exactly one
+-- conjunction holds, otherwise generic. Only skipped-branch tasks disappear;
+-- every remaining task keeps its unit cost and the two-million-task cap,
+-- depth checks, memo hooks, failure strings, and barrier order are unchanged.
+data DisPred = DEqOneOf ![String] | DPresent | DAbsent deriving (Eq, Show)
+type DisConj = [(String, DisPred)]
+data DisSite = DisSite !JVal ![(DisConj, Bool, JVal)]
+-- Certified sites plus the optionally certified exact parentRule fragment
+-- (a three-key if/then/else with shallow required/not/const checks only).
+data DisCert = DisCert ![DisSite] !(Maybe JVal)
+
+disHolds :: [(String, JVal)] -> DisConj -> Bool
+disHolds values = all check
+  where
+    check (key, DEqOneOf tags) = case lookup key values of
+      Just (JStr tag) -> tag `elem` tags
+      _ -> False
+    check (key, DPresent) = case lookup key values of
+      Just _ -> True
+      Nothing -> False
+    check (key, DAbsent) = case lookup key values of
+      Nothing -> True
+      Just _ -> False
+
+-- Bounded certification caps (fail-closed to the generic expansion).
+-- The pinned schema carries at most 8 branches per site and small tag sets
+-- (lit 8 branches, expr 7); key-presence sites span at most 7 keys. Caps sit
+-- far above pinned sizes and only refuse certification for arbitrary large
+-- schemas, never for the pinned run. Certification runs once per validation
+-- outside evaluator fuel, so caps bound that pre-pass to small constants.
+certMaxDefs, certMaxBranches, certMaxTags, certMaxKeys, certMaxConjLen :: Int
+certMaxDefs = 64
+certMaxBranches = 16
+certMaxTags = 32
+certMaxKeys = 16
+certMaxConjLen = 8
+
+disExclusive :: DisConj -> DisConj -> Bool
+disExclusive c1 c2
+  | length c1 > certMaxConjLen || length c2 > certMaxConjLen = False
+  | otherwise = any clash [(p1, p2) | p1 <- c1, p2 <- c2, fst p1 == fst p2]
+  where
+    clash ((_, DEqOneOf a), (_, DEqOneOf b))
+      | length a > certMaxTags || length b > certMaxTags = False
+      | otherwise = not (any (`elem` b) a)
+    clash ((_, DPresent), (_, DAbsent)) = True
+    clash ((_, DAbsent), (_, DPresent)) = True
+    clash ((_, DEqOneOf _), (_, DAbsent)) = True
+    clash ((_, DAbsent), (_, DEqOneOf _)) = True
+    clash _ = False
+
+pairwiseExclusive :: [DisConj] -> Bool
+pairwiseExclusive conjs
+  | length conjs > certMaxBranches = False
+  | any ((> certMaxConjLen) . length) conjs = False
+  | otherwise = go conjs
+  where
+    go [] = True
+    go (conj : rest) = all (disExclusive conj) rest && go rest
+
+pureOneOf :: JVal -> Maybe [JVal]
+pureOneOf (JObj [("oneOf", JArr branches)]) = Just branches
+pureOneOf _ = Nothing
+
+resolveBranch :: [(String, JVal)] -> JVal -> Maybe (Bool, JVal)
+resolveBranch defs (JObj [("$ref", JStr name)])
+  | "#/$defs/" `isPrefixOf` name
+  , Just target <- lookup (drop 8 name) defs
+  , JObj _ <- target = Just (True, target)
+resolveBranch _ branch@(JObj _) = Just (False, branch)
+resolveBranch _ _ = Nothing
+
+strTags :: JVal -> Maybe [String]
+strTags (JObj [("const", JStr tag)]) = Just [tag]
+strTags (JObj [("enum", JArr values)])
+  | length values > certMaxTags = Nothing
+  | otherwise = mapM tagOf values
+  where
+    tagOf (JStr tag) = Just tag
+    tagOf _ = Nothing
+strTags _ = Nothing
+
+multiConj :: String -> [String] -> JVal -> Maybe DisConj
+multiConj primary extras (JObj branchFields) = do
+  JObj props <- lookup "properties" branchFields
+  disc <- lookup primary props
+  tags <- strTags disc
+  rest <- mapM (extra props) extras
+  pure ((primary, DEqOneOf tags) : concat rest)
+  where
+    extra props field = case lookup field props of
+      Nothing -> Just []
+      Just disc -> do
+        tags <- strTags disc
+        Just [(field, DEqOneOf tags)]
+multiConj _ _ _ = Nothing
+
+-- Skip-safety: a dispatched branch is evaluated alone, so every skipped
+-- branch must fail shallowly on this document without unconditional
+-- applicator work ($ref/allOf/oneOf/not/if expand regardless of document
+-- keys and could hide an Uncovered behind a Fail). Key-gated property/array
+-- children only run for keys the document carries, so leaf branches (basic
+-- assertions plus key-gated children only) are safe to skip. A bare-$ref
+-- branch is safe exactly when its resolved target is a leaf. Anything else
+-- refuses certification and keeps the generic expansion.
+shallowBranch :: (Bool, JVal) -> Bool
+shallowBranch (True, JObj targetFields) =
+  null [key | key <- map fst targetFields, key `elem` shallowKeys]
+  where shallowKeys = ["$ref", "allOf", "oneOf", "not", "if"]
+shallowBranch (False, JObj branchFields) =
+  null [key | key <- map fst branchFields, key `elem` shallowKeys]
+  where shallowKeys = ["$ref", "allOf", "oneOf", "not", "if"]
+shallowBranch _ = False
+
+-- Certified parentRule allOf tolerance (bounded-work optimization).
+--
+-- globalBinding/internalBinding/localBinding each conjoin the exact certified
+-- parentRule fragment via a singleton allOf. That fragment evaluates without
+-- recursion ($ref-free required/not/const checks plus a depth guard at the
+-- same depth as the dispatched Eval), so a skipped branch cannot hide an
+-- Uncovered behind the matching branch verdict: shared property $refs are
+-- key-gated (absent keys never evaluate), and the parentRule depth outcome
+-- is identical at identical depth. Anything other than exactly
+-- allOf [$ref parentRule] refuses and keeps the generic expansion.
+parentAllOf :: [(String, JVal)] -> Bool
+parentAllOf fields = case lookup "allOf" fields of
+  Just (JArr [JObj [("$ref", JStr name)]]) -> name == "#/$defs/parentRule"
+  _ -> False
+
+shallowBranchAllowingParent :: Maybe JVal -> (Bool, JVal) -> Bool
+shallowBranchAllowingParent Nothing branch = shallowBranch branch
+shallowBranchAllowingParent (Just _) (True, JObj targetFields)
+  | parentAllOf targetFields =
+      null [key | key <- map fst targetFields, key `elem` ["$ref", "oneOf", "not", "if"]]
+shallowBranchAllowingParent (Just _) (False, JObj branchFields)
+  | parentAllOf branchFields =
+      null [key | key <- map fst branchFields, key `elem` ["$ref", "oneOf", "not", "if"]]
+shallowBranchAllowingParent _ branch = shallowBranch branch
+
+multiSite :: String -> [String] -> [(String, JVal)] -> Maybe DisSite
+multiSite group (primary : extras) defs = do
+  if length defs > certMaxDefs then Nothing else do
+    groupSchema <- lookup group defs
+    branches <- pureOneOf groupSchema
+    if length branches > certMaxBranches || length branches < 2 then Nothing else do
+      resolved <- mapM (resolveBranch defs) branches
+      if not (all shallowBranch resolved) then Nothing else do
+        conjs <- mapM (multiConj primary extras . snd) resolved
+        if any ((> certMaxConjLen) . length) conjs then Nothing else do
+          let alts = zipWith (\(isRef, branch) conj -> (conj, isRef, branch)) resolved conjs
+          if pairwiseExclusive (map (\(conj, _, _) -> conj) alts)
+            then Just (DisSite groupSchema alts)
+            else Nothing
+multiSite _ [] _ = Nothing
+
+reqKeys :: JVal -> Maybe [String]
+reqKeys (JObj fields) = case lookup "required" fields of
+  Just (JArr values) -> mapM keyOf values
+  _ -> Nothing
+  where
+    keyOf (JStr key) = Just key
+    keyOf _ = Nothing
+reqKeys _ = Nothing
+
+keySiteOn :: JVal -> [(String, JVal)] -> Maybe DisSite
+keySiteOn groupSchema defs = do
+  if length defs > certMaxDefs then Nothing else do
+    branches <- pureOneOf groupSchema
+    if length branches > certMaxBranches || length branches < 2 then Nothing else do
+      resolved <- mapM (resolveBranch defs) branches
+      if not (all shallowBranch resolved) then Nothing else do
+        reqs <- mapM (reqKeys . snd) resolved
+        let universe = nub (concat reqs)
+        if length universe > certMaxKeys || any ((> certMaxKeys) . length) reqs
+          then Nothing
+          else do
+            let conj req = [(key, DPresent) | key <- req]
+                  ++ [(key, DAbsent) | key <- universe, key `notElem` req]
+                conjs = map conj reqs
+                alts = zipWith (\(isRef, branch) c -> (c, isRef, branch)) resolved conjs
+            if pairwiseExclusive conjs then Just (DisSite groupSchema alts) else Nothing
+
+keySite :: String -> [(String, JVal)] -> Maybe DisSite
+keySite name defs = lookup name defs >>= (`keySiteOn` defs)
+
+keySiteOnWithParent :: Maybe JVal -> JVal -> [(String, JVal)] -> Maybe DisSite
+keySiteOnWithParent parent groupSchema defs = do
+  if length defs > certMaxDefs then Nothing else do
+    branches <- pureOneOf groupSchema
+    if length branches > certMaxBranches || length branches < 2 then Nothing else do
+      resolved <- mapM (resolveBranch defs) branches
+      if not (all (shallowBranchAllowingParent parent) resolved) then Nothing else do
+        reqs <- mapM (reqKeys . snd) resolved
+        let universe = nub (concat reqs)
+        if length universe > certMaxKeys || any ((> certMaxKeys) . length) reqs
+          then Nothing
+          else do
+            let conj req = [(key, DPresent) | key <- req]
+                  ++ [(key, DAbsent) | key <- universe, key `notElem` req]
+                conjs = map conj reqs
+                alts = zipWith (\(isRef, branch) c -> (c, isRef, branch)) resolved conjs
+            if pairwiseExclusive conjs then Just (DisSite groupSchema alts) else Nothing
+
+-- Certified bindingIdentity/topBinder.id sites: the three/two $ref branches
+-- carry the exact parentRule allOf, tolerated above. Key-presence
+-- discriminators (ord/module/unit) remain pairwise exclusive; dispatch still
+-- requires basic True and exactly one conjunction, otherwise generic.
+bindingIdentityParentSite :: [(String, JVal)] -> Maybe DisSite
+bindingIdentityParentSite defs = do
+  groupSchema <- lookup "bindingIdentity" defs
+  keySiteOnWithParent (certParent defs) groupSchema defs
+
+topBinderIdParentSite :: [(String, JVal)] -> Maybe DisSite
+topBinderIdParentSite defs = do
+  JObj topFields <- lookup "topBinder" defs
+  JObj props <- lookup "properties" topFields
+  idSchema <- lookup "id" props
+  keySiteOnWithParent (certParent defs) idSchema defs
+
+certify :: [(String, JVal)] -> DisCert
+certify defs
+  | length defs > certMaxDefs = DisCert [] Nothing
+  | otherwise = DisCert [site | Just site <- map ($ defs) builders] (certParent defs)
+  where
+    builders =
+      [ multiSite "expr" ["e"], multiSite "lit" ["l"]
+      , multiSite "op" ["k", "target"], multiSite "item" ["kind"]
+      , multiSite "rhs" ["kind"], multiSite "altCon" ["c"]
+      , multiSite "altType" ["t"], keySite "arg"
+      , bindingIdentityParentSite, topBinderIdParentSite
+      ]
+
+-- Exact parentRule shape: if/then/else over shallow required/not/const
+-- checks with no $ref, so the whole fragment evaluates without recursion.
+-- Any deviation (extra keys, different shapes) refuses certification and
+-- keeps the generic expansion.
+certParent :: [(String, JVal)] -> Maybe JVal
+certParent defs = do
+  if length defs > certMaxDefs then Nothing else do
+    rule@(JObj fields) <- lookup "parentRule" defs
+    if length fields /= 3 then Nothing else do
+      JObj elseFields <- lookup "else" fields
+      JObj ifFields <- lookup "if" fields
+      JObj thenFields <- lookup "then" fields
+      -- Exact nested key sets: duplicate keys are already refused by bounded,
+      -- so lengths plus successful lookups pin the exact shapes. A then with
+      -- an extra not:{} (length 2) or an else/if with extra keys refuses here
+      -- and keeps the generic expansion, which fails such documents.
+      if length elseFields /= 1 || length ifFields /= 2 || length thenFields /= 1
+        then Nothing
+        else case (lookup "not" elseFields, lookup "properties" ifFields
+             , lookup "required" ifFields, lookup "required" thenFields) of
+          (Just reqParent, Just (JObj props), Just (JArr [JStr nsKey])
+           , Just (JArr [JStr parentKey]))
+            | nsKey == "ns" && parentKey == "parent"
+            , reqParent == JObj [("required", JArr [JStr "parent"])]
+            , props == [("ns", JObj [("const", JStr "f")])] -> Just rule
+          _ -> Nothing
+
+-- Direct parentRule verdict for object documents. The generic expansion
+-- conjoins no local assertions with the conditional: the condition holds
+-- exactly when ns is the string "f", and the branches test parent presence.
+-- Non-object documents keep the generic path (required is vacuous there).
+parentDirect :: JVal -> Maybe Bool
+parentDirect (JObj values) =
+  let cond = case lookup "ns" values of Just (JStr "f") -> True; _ -> False
+      hasParent = case lookup "parent" values of Just _ -> True; Nothing -> False
+  in Just (if cond then hasParent else not hasParent)
+parentDirect _ = Nothing
+
+certParentRule :: DisCert -> Maybe JVal
+certParentRule (DisCert _ rule) = rule
+
+certActive :: DisCert -> Bool
+certActive (DisCert sites parent) = not (null sites) || hasParent parent
+  where
+    hasParent (Just _) = True
+    hasParent Nothing = False
+
+countCertHit :: Counters -> Counters
+countCertHit Quiet = Quiet
+countCertHit (Count stats observer) = Count (stats
+  { ssDispatchHits = ssDispatchHits stats + 1 }) observer
+
+-- Depth-exact $ref-child resolution. A bare-$ref child scheduled at
+-- depth+1 would tail-dispatch its target at depth+2; scheduling the
+-- resolved target there directly saves both admin tasks with identical
+-- verdicts and identical depth checks (the skipped entry check fails
+-- exactly when the fused one does). Non-$ref schemas keep depth+1.
+-- Only active under certification; generic runs keep the two-step path.
+fuseChild :: DisCert -> [(String, JVal)] -> Int -> JVal -> (Int, JVal)
+fuseChild cert defs depth (JObj [("$ref", JStr name)])
+  | certActive cert, "#/$defs/" `isPrefixOf` name
+  , Just target <- lookup (drop 8 name) defs = (depth + 2, target)
+fuseChild _ _ depth schema = (depth + 1, schema)
+
+childEval :: DisCert -> [(String, JVal)] -> Int -> JVal -> JVal -> Task
+childEval cert defs depth schema doc = Eval childDepth childSchema doc
+  where (childDepth, childSchema) = fuseChild cert defs depth schema
+
+-- Singleton-allOf fusion. [Eval, Collect 1 Every] is the identity wrapper
+-- for one branch; dropping the Collect saves its task while the
+-- resolved branch Eval keeps its depth (depth+2 for $ref targets, exactly
+-- as the tail step would). Only active under certification.
+fuseAllOf :: DisCert -> [(String, JVal)] -> Int -> [Task] -> [Task]
+fuseAllOf cert defs depth [Eval _ (JObj [("$ref", JStr name)]) doc, Collect 1 Every]
+  | certActive cert, "#/$defs/" `isPrefixOf` name
+  , Just target <- lookup (drop 8 name) defs = [Eval (depth + 2) target doc]
+fuseAllOf _ _ _ group = group
+
+dispatchBranch :: DisCert -> [(String, JVal)] -> JVal -> Maybe (Bool, JVal)
+dispatchBranch (DisCert sites _) fields (JObj values) =
+  case [site | site@(DisSite group _) <- sites, JObj fields == group] of
+    [DisSite _ alts] ->
+      case [(isRef, branch) | (conj, isRef, branch) <- alts, disHolds values conj] of
+        [match] -> Just match
+        _ -> Nothing
+    _ -> Nothing
+dispatchBranch _ _ _ = Nothing
 
 
 -- Exact measured terminal whitelist. Preparation has checked ALL schemas
@@ -714,12 +1124,12 @@ keyword defs (key, value)
       if null branches then Left "empty applicator" else pure branches
   | otherwise = Left ("unsupported keyword " ++ key)
 
-run :: [(String, JVal)] -> Int -> [Task] -> [Bool] -> MemoState -> Counters -> (Either String Bool, Counters)
-run _ fuel [] [result] memo counters =
+run :: DisCert -> [(String, JVal)] -> Int -> [Task] -> [Bool] -> MemoState -> Counters -> (Either String Bool, Counters)
+run _ _ fuel [] [result] memo counters =
   settleMemo [result] memo `seq` finish fuel (Right result) (settlePairs [result] counters)
-run _ fuel [] _ memo counters =
+run _ _ fuel [] _ memo counters =
   settleMemo [] memo `seq` finish fuel (Left "invalid evaluation stack") (settlePairs [] counters)
-run defs fuel (task : rest) results memo counters
+run cert defs fuel (task : rest) results memo counters
   | fuel <= 0 = settleMemo results memo `seq`
       finish fuel (Left "schema evaluation step bound exceeded") (settlePairs results counters)
   | otherwise =
@@ -738,7 +1148,7 @@ run defs fuel (task : rest) results memo counters
              else finish fuel (Left "invalid applicator stack") observed
         Branch depth yes no doc -> case results of
           condition : more -> case if condition then yes else no of
-            Just schema -> next 1 (Eval (depth + 1) schema doc : rest) more (countBranch observed)
+            Just schema -> next 1 (childEval cert defs depth schema doc : rest) more (countBranch observed)
             Nothing -> next 1 (Push True : rest) more (countBranch observed)
           _ -> finish fuel (Left "invalid conditional stack") observed
         Eval depth (JObj fields) doc
@@ -756,15 +1166,44 @@ run defs fuel (task : rest) results memo counters
                 | terminalConst fields -> next 0 rest (basic : results) (countConstFusion basic observed)
                 | basic, Just target <- tailReference defs fields ->
                     next 1 (Eval (depth + 1) target doc : rest) results (countTailReference observed)
+                -- Certified discriminated oneOf: exactly one branch can
+                -- succeed, so evaluate it directly. Anything ambiguous or
+                -- uncertified keeps the generic expansion below with
+                -- identical verdicts.
+                | basic, Just (isRef, branch) <- dispatchBranch cert fields doc ->
+                    next 1 (Eval (depth + (if isRef then 2 else 1)) branch doc : rest) results (countDispatch isRef observed)
+                -- Certified parentRule: the whole conditional is shallow,
+                -- so write its verdict directly. The depth guard covers the
+                -- deepest generic nesting (two levels); anything deeper
+                -- refuses with the identical bound string.
+                | basic, Just rule <- certParentRule cert
+                , JObj fields == rule
+                , Just value <- parentDirect doc ->
+                    if depth + 2 > 8192
+                      then finish fuel (Left "schema evaluation depth bound exceeded") observed
+                      else next 0 rest (value : results) (countCertHit observed)
                 | otherwise ->
-                    let children = propertyTasks depth fields doc ++ arrayTasks depth fields doc
+                    let children = propertyTasks cert defs depth fields doc
+                          ++ arrayTasks cert defs depth fields doc
                         ref = case lookup "$ref" fields of
                           Just (JStr name) -> maybe [] (\s -> [[Eval (depth + 1) s doc]]) (lookup (drop 8 name) defs)
                           _ -> []
-                        groups = ref ++ children ++ applicators depth fields doc
-                        tasks = Push basic : concat groups ++ [Collect (1 + length groups) Every]
-                        expanded = countExpansion basic fields ref groups observed
-                    in next (2 + sum (map length groups)) (tasks ++ rest) results expanded
+                        groups = ref ++ children
+                          ++ map (fuseAllOf cert defs depth) (applicators cert defs depth fields doc)
+                    in if certActive cert && null groups
+                       then next 0 rest (basic : results) (countCertHit observed)
+                       else case (certActive cert && basic, groups) of
+                         (True, [[single]]) ->
+                           let elided = countSingleElided basic fields ref groups observed
+                           in next 1 ([single] ++ rest) results elided
+                         (True, _) ->
+                           let tasks = concat groups ++ [Collect (length groups) Every]
+                               elided = countPushElided basic fields ref groups observed
+                           in next (1 + sum (map length groups)) (tasks ++ rest) results elided
+                         _ ->
+                           let tasks = Push basic : concat groups ++ [Collect (1 + length groups) Every]
+                               expanded = countExpansion basic fields ref groups observed
+                           in next (2 + sum (map length groups)) (tasks ++ rest) results expanded
         Eval _ _ _ -> finish fuel (Left "unsupported non-object schema") observed
   where
     (cached, depthFallback, prepared) = memoBefore task (settleMemo results memo)
@@ -772,29 +1211,30 @@ run defs fuel (task : rest) results memo counters
     -- inherited rest list is never scanned. Fuel still decrements once for
     -- each actual dispatched task, including every completed memo hit.
     next added tasks values observed = observed `seq`
-      run defs (fuel - 1) tasks values (memoAdvance added prepared) observed
+      run cert defs (fuel - 1) tasks values (memoAdvance added prepared) observed
 
-propertyTasks :: Int -> [(String, JVal)] -> JVal -> [[Task]]
-propertyTasks depth fields (JObj values) = case lookup "properties" fields of
-  Just (JObj properties) -> [[Eval (depth + 1) schema value] | (key, schema) <- properties, Just value <- [lookup key values]]
+propertyTasks :: DisCert -> [(String, JVal)] -> Int -> [(String, JVal)] -> JVal -> [[Task]]
+propertyTasks cert defs depth fields (JObj values) = case lookup "properties" fields of
+  Just (JObj properties) ->
+    [[childEval cert defs depth schema value] | (key, schema) <- properties, Just value <- [lookup key values]]
   _ -> []
-propertyTasks _ _ _ = []
+propertyTasks _ _ _ _ _ = []
 
-arrayTasks :: Int -> [(String, JVal)] -> JVal -> [[Task]]
-arrayTasks depth fields (JArr values) = case lookup "items" fields of
-  Just schema -> [[Eval (depth + 1) schema value] | value <- values]
+arrayTasks :: DisCert -> [(String, JVal)] -> Int -> [(String, JVal)] -> JVal -> [[Task]]
+arrayTasks cert defs depth fields (JArr values) = case lookup "items" fields of
+  Just schema -> [[childEval cert defs depth schema value] | value <- values]
   _ -> []
-arrayTasks _ _ _ = []
+arrayTasks _ _ _ _ _ = []
 
-applicators :: Int -> [(String, JVal)] -> JVal -> [[Task]]
-applicators depth fields doc = concatMap group fields ++ conditional
+applicators :: DisCert -> [(String, JVal)] -> Int -> [(String, JVal)] -> JVal -> [[Task]]
+applicators cert defs depth fields doc = concatMap group fields ++ conditional
   where
     group (key, JArr schemas) | key `elem` ["allOf", "oneOf"] =
-      [map (\s -> Eval (depth + 1) s doc) schemas ++ [Collect (length schemas) (if key == "oneOf" then ExactlyOne else Every)]]
-    group ("not", schema) = [[Eval (depth + 1) schema doc, Negate]]
+      [map (\s -> childEval cert defs depth s doc) schemas ++ [Collect (length schemas) (if key == "oneOf" then ExactlyOne else Every)]]
+    group ("not", schema) = [[childEval cert defs depth schema doc, Negate]]
     group _ = []
     conditional = case lookup "if" fields of
-      Just condition -> [[Eval (depth + 1) condition doc, Branch depth (lookup "then" fields) (lookup "else" fields) doc]]
+      Just condition -> [[childEval cert defs depth condition doc, Branch depth (lookup "then" fields) (lookup "else" fields) doc]]
       Nothing -> []
 
 assertions :: [(String, JVal)] -> JVal -> Either String Bool

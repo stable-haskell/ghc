@@ -1,9 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Reference-dispatch regression, not a replacement schema oracle.
--- Caller binds SCHEMA to 28acda00 and the two original F O0 producer documents
--- to cad3d194/9cde0bbb. Their expected Pass comes from the protected Python
--- oracle; the preceding 77cc kernel exhausted its unchanged 2m fuel on both.
+-- Caller binds SCHEMA to 28acda00 and two real pinned-producer documents.
+-- The original F O0 pair (cad3d194/9cde0bbb, upstream-int8 worktree) is
+-- absent here; the caller substitutes retained boot-corpus producer docs and
+-- records their hashes at invocation. Their expected Pass comes from the
+-- protected Python oracle (rechecked per substitution, never edited here);
+-- the preceding 77cc kernel exhausted its unchanged 2m fuel on the originals.
 -- Read/parse uses the established bounded UTF8 helper. No fixture is rewritten.
 -- Existing boot dependencies: base, bytestring-0.12.2.0 (BSD-3-Clause),
 -- text-2.1.3 (BSD-2-Clause); see SchemaProbe.hs for the common strict closure.
@@ -176,6 +179,201 @@ constFusionChecks = concatMap control controls' ++ physical
       && ssConstOnlyEvalEvents stats == 1 && ssConstOnlyFusedEvents stats == 1 && ssConstOnlyWrapperTasksScheduled stats == 0
 
 
+-- Independent-review adversarial regressions (exact-pinned-schema scope).
+-- certParent must refuse any nested deviation (extra keys in if/then/else)
+-- and keep the generic expansion, which fails documents the buggy direct
+-- verdict would accept. Push-elided conjunctions only run with basic True;
+-- basic False keeps generic so a later Uncovered still overrides Fail.
+-- Certified dispatch Sites are bounded (fail-closed to generic) and preserve
+-- quiet/stats parity. These use synthetic schemas only, never the corpus.
+certAdversarialChecks :: [(String, Bool)]
+certAdversarialChecks =
+  [ ("certParent exact shape passes parent-present", exactPass == Pass)
+  , ("certParent exact shape passes parent-absent", exactAbsentPass == Pass)
+  , ("certParent then extra not refuses (generic Fail)", mutatedThen == violation)
+  , ("certParent else extra const refuses (generic Fail)", mutatedElse == violation)
+  , ("certParent if extra const refuses (generic Fail)", mutatedIf == violation)
+  , ("certParent quiet/stats parity", and parentParity)
+  , ("certified expr dispatches single branch (Pass)", exprPass == Pass)
+  , ("certified expr rejects unknown tag (Fail)", exprReject == violation)
+  , ("certified expr quiet/stats parity", exprPassStats == exprPass && exprRejectStats == exprReject)
+  , ("certified expr dispatches (DispatchHits)", ssDispatchHits exprPassSt > 0)
+  , ("certified basic False still surfaces cycle Uncovered", certLoop == Uncovered "schema evaluation depth bound exceeded")
+  , ("certified basic False quiet/stats parity", certLoopStats == certLoop)
+  , ("certified bindingIdentity dispatches global/internal/local (Pass)", [identGlob, identInt, identLoc] == [Pass, Pass, Pass])
+  , ("certified bindingIdentity quiet/stats parity", and identParity)
+  , ("certified bindingIdentity dispatches (no generic oneOf branches)", ssOneOfBranchesScheduled identGlobSt == 0 && ssOneOfGroups identGlobSt == 0 && ssDispatchHits identGlobSt > 0)
+  , ("certified bindingIdentity unmatched doc keeps generic Fail", identNone == violation)
+  , ("certified bindingIdentity unmatched quiet/stats parity", identNoneStats == identNone)
+  , ("uncertified bindingIdentity mutant keeps generic branches", ssOneOfBranchesScheduled identMutSt == 3 && ssOneOfGroups identMutSt == 1)
+  , ("uncertified bindingIdentity mutant still passes passing doc", identMut == Pass)
+  , ("uncertified bindingIdentity mutant quiet/stats parity", identMutStats == identMut)
+  , ("certified topBinder.id dispatches (no generic oneOf branches)", ssOneOfBranchesScheduled topIdGlobSt == 0 && topIdGlob == Pass)
+  , ("certified topBinder.id quiet/stats parity", topIdGlobStats == topIdGlob)
+  , ("uncertified topBinder.id mutant keeps generic branches", ssOneOfBranchesScheduled topIdMutSt == 2 && topIdMut == Pass)
+  , ("uncertified topBinder.id mutant quiet/stats parity", topIdMutStats == topIdMut)
+  ]
+  where
+    parentRuleExact = JObj
+      [ ("if", JObj [("required", JArr [JStr "ns"])
+        , ("properties", JObj [("ns", JObj [("const", JStr "f")])])])
+      , ("then", JObj [("required", JArr [JStr "parent"])])
+      , ("else", JObj [("not", JObj [("required", JArr [JStr "parent"])])])
+      ]
+    parentRuleThenExtra = JObj
+      [ ("if", JObj [("required", JArr [JStr "ns"])
+        , ("properties", JObj [("ns", JObj [("const", JStr "f")])])])
+      , ("then", JObj [("required", JArr [JStr "parent"])
+        , ("not", JObj [])])
+      , ("else", JObj [("not", JObj [("required", JArr [JStr "parent"])])])
+      ]
+    parentRuleElseExtra = JObj
+      [ ("if", JObj [("required", JArr [JStr "ns"])
+        , ("properties", JObj [("ns", JObj [("const", JStr "f")])])])
+      , ("then", JObj [("required", JArr [JStr "parent"])])
+      , ("else", JObj [("not", JObj [("required", JArr [JStr "parent"])])
+        , ("const", JNum "0")])
+      ]
+    parentRuleIfExtra = JObj
+      [ ("if", JObj [("required", JArr [JStr "ns"])
+        , ("properties", JObj [("ns", JObj [("const", JStr "f")])])
+        , ("const", JNum "0")])
+      , ("then", JObj [("required", JArr [JStr "parent"])])
+      , ("else", JObj [("not", JObj [("required", JArr [JStr "parent"])])])
+      ]
+    refParent rule = withDefs [("parentRule", rule)] [("$ref", JStr "#/$defs/parentRule")]
+    docPresent = JObj [("ns", JStr "f"), ("parent", JStr "x")]
+    docAbsent = JObj [("ns", JStr "g")]
+    parentCases =
+      [ (refParent parentRuleExact, docPresent, Pass)
+      , (refParent parentRuleExact, docAbsent, Pass)
+      , (refParent parentRuleThenExtra, docPresent, violation)
+      , (refParent parentRuleElseExtra, docAbsent, violation)
+      , (refParent parentRuleIfExtra, docPresent, violation)
+      ]
+    parentResults = [(s, d, validateSchema s d, validateSchemaWithStats s d) | (s, d, _) <- parentCases]
+    exactPass = validateSchema (refParent parentRuleExact) docPresent
+    exactAbsentPass = validateSchema (refParent parentRuleExact) docAbsent
+    mutatedThen = validateSchema (refParent parentRuleThenExtra) docPresent
+    mutatedElse = validateSchema (refParent parentRuleElseExtra) docAbsent
+    mutatedIf = validateSchema (refParent parentRuleIfExtra) docPresent
+    parentParity =
+      [ normal == want && measured == normal
+      | ((_, _, want), (_, _, normal, (measured, _))) <- zip parentCases parentResults
+      ]
+    branch tag = JObj
+      [ ("type", JStr "object"), ("additionalProperties", JBool False)
+      , ("required", JArr [JStr "e"])
+      , ("properties", JObj [("e", JObj [("const", JStr tag)])])
+      ]
+    exprGroup = JObj [("oneOf", JArr [branch "a", branch "b"])]
+    exprSchema = withDefs [("expr", exprGroup)] [("$ref", JStr "#/$defs/expr")]
+    exprPass = validateSchema exprSchema (JObj [("e", JStr "a")])
+    exprReject = validateSchema exprSchema (JObj [("e", JStr "c")])
+    (exprPassStats, exprPassSt) = validateSchemaWithStats exprSchema (JObj [("e", JStr "a")])
+    (exprRejectStats, _) = validateSchemaWithStats exprSchema (JObj [("e", JStr "c")])
+    certLoopSchema = withDefs
+      [ ("expr", exprGroup)
+      , ("loop", ref "loop")
+      ] [("type", JStr "string"), ("$ref", JStr "#/$defs/loop")]
+    certLoop = validateSchema certLoopSchema (JNum "0")
+    (certLoopStats, _) = validateSchemaWithStats certLoopSchema (JNum "0")
+    -- Synthetic bindingIdentity/topBinder.id with the exact certified
+    -- parentRule allOf. Required keys are all listed in properties so
+    -- additionalProperties holds; docs carry no ns/parent so the exact
+    -- parentRule passes both arms. The mutant adds a shallow "not" to one
+    -- branch target, which refuses certification and keeps generic.
+    parentFrag = parentRuleExact
+    parentRef = JObj [("$ref", JStr "#/$defs/parentRule")]
+    identBranch reqs = JObj
+      [ ("type", JStr "object"), ("additionalProperties", JBool False)
+      , ("required", JArr (map JStr reqs))
+      , ("properties", JObj [(key, JObj []) | key <- reqs])
+      , ("allOf", JArr [parentRef])
+      ]
+    identDefs =
+      [ ("parentRule", parentFrag)
+      , ("glob", identBranch ["entity", "module", "unit"])
+      , ("int", identBranch ["entity", "module", "unit", "ord"])
+      , ("loc", identBranch ["entity", "ord"])
+      , ("bindingIdentity", JObj [("oneOf", JArr [ref "glob", ref "int", ref "loc"])])
+      ]
+    identSchema = withDefs identDefs [("$ref", JStr "#/$defs/bindingIdentity")]
+    identMutDefs =
+      [ ("parentRule", parentFrag)
+      , ("glob", identBranch ["entity", "module", "unit"])
+      , ("int", identBranch ["entity", "module", "unit", "ord"])
+      , ("loc", JObj
+          [ ("type", JStr "object"), ("additionalProperties", JBool False)
+          , ("required", JArr [JStr "entity", JStr "ord"])
+          , ("properties", JObj [("entity", JObj []), ("ord", JObj [])])
+          , ("allOf", JArr [parentRef])
+          , ("not", JObj [])
+          ])
+      , ("bindingIdentity", JObj [("oneOf", JArr [ref "glob", ref "int", ref "loc"])])
+      ]
+    identMutSchema = withDefs identMutDefs [("$ref", JStr "#/$defs/bindingIdentity")]
+    ent keys = JObj [(key, JStr "v") | key <- keys]
+    docGlob = ent ["entity", "module", "unit"]
+    docInt = ent ["entity", "module", "unit", "ord"]
+    docLoc = ent ["entity", "ord"]
+    docNone = ent ["entity"]
+    identGlob = validateSchema identSchema docGlob
+    identInt = validateSchema identSchema docInt
+    identLoc = validateSchema identSchema docLoc
+    identNone = validateSchema identSchema docNone
+    identMut = validateSchema identMutSchema docGlob
+    (identGlobStats, identGlobSt) = validateSchemaWithStats identSchema docGlob
+    (identIntStats, _) = validateSchemaWithStats identSchema docInt
+    (identLocStats, _) = validateSchemaWithStats identSchema docLoc
+    (identNoneStats, _) = validateSchemaWithStats identSchema docNone
+    (identMutStats, identMutSt) = validateSchemaWithStats identMutSchema docGlob
+    identParity =
+      [ identGlobStats == identGlob
+      , identIntStats == identInt
+      , identLocStats == identLoc
+      ]
+    -- Synthetic topBinder with a two-branch parentRule-allOf id oneOf.
+    topIdDefs =
+      [ ("parentRule", parentFrag)
+      , ("glob", identBranch ["entity", "module", "unit"])
+      , ("int", identBranch ["entity", "module", "unit", "ord"])
+      , ("topBinder", JObj
+          [ ("type", JStr "object"), ("additionalProperties", JBool False)
+          , ("required", JArr [JStr "id"])
+          , ("properties", JObj
+              [ ("id", JObj [("oneOf", JArr [ref "glob", ref "int"])])
+              ])
+          ])
+      ]
+    topIdSchema = withDefs topIdDefs
+      [("$ref", JStr "#/$defs/topBinder")]
+    topIdMutDefs =
+      [ ("parentRule", parentFrag)
+      , ("glob", identBranch ["entity", "module", "unit"])
+      , ("int", JObj
+          [ ("type", JStr "object"), ("additionalProperties", JBool False)
+          , ("required", JArr (map JStr ["entity", "module", "unit", "ord"]))
+          , ("properties", JObj [(key, JObj []) | key <- ["entity", "module", "unit", "ord"]])
+          , ("allOf", JArr [parentRef])
+          , ("not", JObj [])
+          ])
+      , ("topBinder", JObj
+          [ ("type", JStr "object"), ("additionalProperties", JBool False)
+          , ("required", JArr [JStr "id"])
+          , ("properties", JObj
+              [ ("id", JObj [("oneOf", JArr [ref "glob", ref "int"])])
+              ])
+          ])
+      ]
+    topIdMutSchema = withDefs topIdMutDefs
+      [("$ref", JStr "#/$defs/topBinder")]
+    topIdDoc = JObj [("id", docGlob)]
+    topIdGlob = validateSchema topIdSchema topIdDoc
+    topIdMut = validateSchema topIdMutSchema topIdDoc
+    (topIdGlobStats, topIdGlobSt) = validateSchemaWithStats topIdSchema topIdDoc
+    (topIdMutStats, topIdMutSt) = validateSchemaWithStats topIdMutSchema topIdDoc
+
 -- Classification fixtures take let/tick fragments from the independently bound
 -- schema, never the kernel's private diagnostic signatures. Other definitions
 -- stay prepared; four referenced leaves are empty to isolate local schedules.
@@ -242,13 +440,15 @@ bodyScheduleChecks (JObj schemaFields)
           onePrefix target doc =
             let present = stats target doc
                 absent = stats target (remove "body" doc)
-            -- body contains one reference Eval and an ordinary empty-schema
-            -- Eval/Push/Collect, hence one ref and four task units differ.
-            in ssRefEvalsScheduled present == ssRefEvalsScheduled absent + 1
-               && ssTasksScheduled present == ssTasksScheduled absent + 4
+            -- The body child $ref Eval fuses to its target depth directly and
+            -- the basic-True conjunction drops its Push, so a present body
+            -- costs no net reference/task units over the absent shape while
+            -- still counting exactly one fresh body-prefix bucket.
+            in ssRefEvalsScheduled present == ssRefEvalsScheduled absent
+               && ssTasksScheduled present == ssTasksScheduled absent
                && sum (bodyCounters present) == 1 && sum (bodyCounters absent) == 0
-      in [("let fresh local body prefix is exactly one reference/four tasks", onePrefix letSchema letDoc)
-         ,("tick fresh local body prefix is exactly one reference/four tasks", onePrefix tickSchema tickDoc)]
+      in [("let fresh local body prefix is fused to zero net reference/task units", onePrefix letSchema letDoc)
+         ,("tick fresh local body prefix is fused to zero net reference/task units", onePrefix tickSchema tickDoc)]
 bodyScheduleChecks _ = [("bound schema let/tick fragments available", False)]
 
 bodyCounters :: SchemaStats -> [Int]
@@ -309,7 +509,7 @@ pairObservationChecks (JObj fields)
             (JArr (map (JNum . show) [0 :: Int .. 4095]))
           fuelApp = JObj [("items", JObj [("oneOf", JArr (replicate 64 integer))])]
           fuelSchema = controlled [("appExpr", fuelApp)] [("$ref", JStr "#/$defs/expr")]
-          fuelDoc = JArr (replicate 12000 leaf)
+          fuelDoc = JArr (replicate 30000 leaf)
           (fuelVerdict, fuelStats) = validateSchemaWithStats fuelSchema fuelDoc
           annotated = case fragment of
             JObj fs -> JObj (("title", JStr "not the exact fragment") : fs)
@@ -333,24 +533,24 @@ pairObservationChecks (JObj fields)
           parity schema doc verdict = validateSchema schema doc == verdict
       in [("expr terminal completion returns observed true Bool", yes == Pass && completed yesStats 1 1 1 0)
          ,("expr terminal completion returns observed false Bool", no == violation && completed noStats 1 1 0 1)
-         ,("expr completed inclusive cost is 18 dispatched tasks, relative Eval peak is 2",
-             ranges yesStats 18 18 2 2 && ranges noStats 18 18 2 2)
+         ,("expr completed inclusive cost is 10 dispatched tasks, relative Eval peak is 2",
+             ranges yesStats 10 10 2 2 && ranges noStats 10 10 2 2)
          ,("expr terminal frame closes at end without a following dispatch", ssExprCompletedEvaluations yesStats == 1
-             && ssExprIncompleteEvaluations yesStats == 0 && ssFuelConsumed yesStats == 19)
+             && ssExprIncompleteEvaluations yesStats == 0 && ssFuelConsumed yesStats == 11)
          ,("equal values at distinct sibling occurrences are observations not occurrence IDs",
              repeated == Pass && completed repeatedStats 2 1 2 0)
          ,("completed sibling closes BEFORE opening the next same-pending frame",
              ssExprPostCompletionReentries repeatedStats == 1 && ssExprInProgressReentries repeatedStats == 0
              && ssExprMemoHits repeatedStats == 1
-             && ssFuelConsumed repeatedStats == 22 && ranges repeatedStats 1 18 0 2)
+             && ssFuelConsumed repeatedStats == 13 && ranges repeatedStats 1 10 0 2)
          ,("nested expr frames close both child and parent with true Bools",
              nested == Pass && completed nestedStats 2 2 2 0)
-         ,("nested completed inclusive costs are exactly child20 and parent41, relative peaks2 and6",
-             ranges nestedStats 20 41 2 6 && ssFuelConsumed nestedStats == 42)
+         ,("nested completed inclusive costs are exactly child10 and parent20, relative peaks2 and6",
+             ranges nestedStats 10 20 2 6 && ssFuelConsumed nestedStats == 21)
          ,("nested false completion is never counted as success",
-             nestedFalse == violation && completed nestedFalseStats 2 2 0 2 && ranges nestedFalseStats 20 41 2 6)
+             nestedFalse == violation && completed nestedFalseStats 2 2 0 2 && ranges nestedFalseStats 10 20 2 6)
          ,("equal completed values at different absolute depths retain local relative peaks",
-             mixed == Pass && completed mixedStats 3 2 3 0 && ranges mixedStats 1 41 0 6
+             mixed == Pass && completed mixedStats 3 2 3 0 && ranges mixedStats 1 20 0 6
              && ssExprPostCompletionReentries mixedStats == 1 && ssExprMemoHits mixedStats == 1
              && ssExprValuesWithCostVariation mixedStats == 1
              && ssExprValuesWithDepthVariation mixedStats == 1
@@ -364,12 +564,12 @@ pairObservationChecks (JObj fields)
              && ssExprInProgressReentries cycleStats' == 4095 && ssExprPostCompletionReentries cycleStats' == 0
              && ssExprCompletedEvaluations cycleStats' == 0 && ssExprCompletedTrue cycleStats' == 0
              && ssExprCompletedFalse cycleStats' == 0 && ssExprIncompleteEvaluations cycleStats' == 4096)
-         ,("4096 value saturation stops observation only and leaves all73749 evaluator tasks",
+         ,("4096 value saturation stops observation only and leaves all40972 evaluator tasks",
              saturatedVerdict == violation && ssExprObservationSaturated saturatedStats
-             && completed saturatedStats 4096 4096 1 4095 && ssFuelConsumed saturatedStats == 73749)
+             && completed saturatedStats 4096 4096 1 4095 && ssFuelConsumed saturatedStats == 40972)
          ,("open outer frame may complete after value-table saturation",
              outerVerdict == violation && ssExprObservationSaturated outerStats
-             && completed outerStats 4096 4096 1 4095 && ranges outerStats 20 81940 2 5)
+             && completed outerStats 4096 4096 1 4095 && ranges outerStats 10 40971 2 5)
          ,("fuel exhaustion leaves unfinished expr incomplete at original two-million units",
              fuelVerdict == Uncovered "schema evaluation step bound exceeded"
              && ssFuelConsumed fuelStats == 2000000 && ssTasksDispatched fuelStats == 2000000
@@ -594,12 +794,12 @@ main = do
             , ("cycle retains depth refusal before final decrement", ssMaxEvalDepth cycleStats == 8193
                 && ssTasksDispatched cycleStats == ssFuelConsumed cycleStats + 1 && not (ssFuelExhausted cycleStats))
             ]
-          actual = concatMap (actualChecks schema) [("original CmpInt8 O0", intDoc), ("original CmpWord8 O0", wordDoc)]
-          checks = inline ++ physical ++ constCounterChecks ++ constFusionChecks ++ bodyScheduleChecks schema ++ pairObservationChecks schema ++ memoSafetyChecks schema ++ actual
+          actual = concatMap (actualChecks schema) [("caller-bound producer doc 1", intDoc), ("caller-bound producer doc 2", wordDoc)]
+          checks = inline ++ physical ++ constCounterChecks ++ constFusionChecks ++ certAdversarialChecks ++ bodyScheduleChecks schema ++ pairObservationChecks schema ++ memoSafetyChecks schema ++ actual
       mapM_ report checks
       unless (all snd checks) exitFailure
       putStrLn ("SchemaWorkCheck: " ++ show (length checks) ++ " checks passed")
-    _ -> hPutStrLn stderr "usage: SchemaWorkCheck SCHEMA ORIGINAL_CMPINT8_DOC ORIGINAL_CMPWORD8_DOC" >> exitFailure
+    _ -> hPutStrLn stderr "usage: SchemaWorkCheck SCHEMA PRODUCER_DOC1 PRODUCER_DOC2" >> exitFailure
 
 actualChecks :: JVal -> (String, JVal) -> [(String, Bool)]
 actualChecks schema (name, doc) =
