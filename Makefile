@@ -693,7 +693,7 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	fi
 
 .PHONY: prepare-boot-archive
-prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-library archive from validated boot docs with the reference Java compiler and emit the installer-owned manifest + SHA records. Ordinary compiles reuse the bound artifact; they never rebuild it. Run after prepare-demo-stage.
+prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-library archive from validated boot docs with the reference Java compiler, emit the installer-owned manifest + SHA records, and mint the installer-owned native validation receipt with one fresh native FullValidation pass. Ordinary compiles reuse the bound artifacts; they never rebuild them. Run after prepare-demo-stage.
 	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "prepare-boot-archive: run make prepare-demo-stage first (missing demo-bootlib/bootlib.index.json)" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-boot-archive: missing compiler/rts jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "prepare-boot-archive: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
@@ -745,7 +745,20 @@ prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-l
 	  --out boot-archive-manifest.json; \
 	printf '%s\n' "$$ARCH_SHA" > "$$OUT/boot-archive.jar.sha256"; \
 	printf '%s\n' "$$RECEIPT_SHA" > "$$OUT/boot-archive-producer-receipt.sha256"; \
-	echo "prepare-boot-archive: wrote $$OUT (archive + manifest + sha records; producer receipt $$RECEIPT_SHA)"
+	MINT_TMP="$(BUILD_ROOT)/boot-receipt-prefix"; rm -rf "$$MINT_TMP"; \
+	$(MAKE) install-demo-resources PREFIX="$$MINT_TMP"; \
+	$(MAKE) supervisor-build; \
+	SHA_BIN=$$(command -v sha256sum); \
+	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "prepare-boot-archive: sha256sum is not the pinned Nix coreutils: $$SHA_BIN" >&2; exit 2;; esac; \
+	install -m 755 "$(SUPERVISOR_BIN_DEFAULT)" "$$MINT_TMP/libexec/ghc-jvm/supervisor"; \
+	printf '%s\n' "$$MINT_TMP/libexec/ghc-jvm/supervisor" > "$$MINT_TMP/libexec/ghc-jvm/supervisor-path.txt"; \
+	printf '%s\n' "$$SHA_BIN" > "$$MINT_TMP/libexec/ghc-jvm/sha256sum-path.txt"; \
+	$(MAKE) install-tool-runtime-roots PREFIX="$$MINT_TMP"; \
+	$(MAKE) boot-native-mint-build; \
+	timeout -k 60 1800 "$(BUILD_ROOT)/native-cli/bin/boot-native-mint" --home "$$MINT_TMP" --java "$$JAVA_HOME/bin/java" --supervisor "$(SUPERVISOR_BIN_DEFAULT)" --sha256sum "$$SHA_BIN" --out "$$OUT"; \
+	if [ ! -f "$$OUT/boot-native-receipt.json" ] || [ ! -f "$$OUT/boot-native-receipt.json.sha256" ]; then echo "prepare-boot-archive: native receipt mint left no receipt; refusing" >&2; exit 2; fi; \
+	rm -rf "$$MINT_TMP"; \
+	echo "prepare-boot-archive: wrote $$OUT (archive + manifest + sha records; producer receipt $$RECEIPT_SHA; native receipt + sha)"
 .PHONY: native-install-resource-layout-check
 native-install-resource-layout-check: ## Test public installer recipes with tiny version-only fixtures (no compiler/JVM or real runtime-root query)
 	@timeout -k 5 30 "$(PYTHON)" -B tests/test_native_install_resource_layout.py -v
@@ -754,6 +767,22 @@ native-install-resource-layout-check: ## Test public installer recipes with tiny
 boot-archive-setup-check: ## Pure setup-manifest emitter checks (stdlib Python only; no GHC/JVM/builds)
 	@"$(PYTHON)" -B -m py_compile scripts/emit_boot_archive_manifest.py tests/e2e/test_boot_archive_manifest_emit.py
 	@timeout -k 10 120 "$(PYTHON)" -B tests/e2e/test_boot_archive_manifest_emit.py
+
+.PHONY: native-boot-native-receipt-check-build
+.NOTPARALLEL: native-boot-native-receipt-check-build
+native-boot-native-receipt-check-build: ## Strict single-job build of the persisted native receipt format check (gate closure plus installed-resources; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativereceiptcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnative-receipt-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package directory -package filepath -package text -package unix \
+	  -inative-hs/boot-validation -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-receipt-check \
+	  native-hs/boot-validation/BootNativeReceiptCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-native-receipt-check"
+
+.PHONY: native-boot-native-receipt-check
+native-boot-native-receipt-check: native-boot-native-receipt-check-build ## Focused native receipt format legs (exact keys, refusal classes, reuse predicate; no builds beyond the check binary, no JVM)
+	@timeout -k 10 120 "$(BUILD_ROOT)/native-cli/bin/boot-native-receipt-check"
 
 # BOOT_PRODUCER_FRONTEND names the actual producer frontend binary the
 # consumer record bridges from (explicit, never defaulted from the build:
@@ -807,6 +836,15 @@ install-demo-resources: ## Copy prepared compiler/frontend/boot/native resources
 	else \
 	  echo "install-demo-resources: no bound boot archive (make prepare-boot-archive not run); ordinary compile owns boot docs"; \
 	fi; \
+	if [ -f "$(BUILD_ROOT)/boot-archive/boot-native-receipt.json" ]; then \
+	  for f in boot-native-receipt.json boot-native-receipt.json.sha256; do \
+	    if [ ! -f "$(BUILD_ROOT)/boot-archive/$$f" ]; then echo "install-demo-resources: incomplete bound native receipt ($$f missing); run make prepare-boot-archive" >&2; exit 2; fi; \
+	    cp "$(BUILD_ROOT)/boot-archive/$$f" "$$P/share/ghc-jvm/"; \
+	  done; \
+	  echo "install-demo-resources: installed bound native receipt (installer-owned validated reuse; missing or drifting receipts fall back to full validation)"; \
+	else \
+	  echo "install-demo-resources: no bound native receipt (make prepare-boot-archive not run); compiles will fully validate"; \
+	fi; \
 	TOOLS_DIR=$$(cat "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"); \
 	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "install-demo-resources: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
 	CLANG_VER=$$("$$TOOLS_DIR/clang" --version 2>&1 | head -1); \
@@ -846,6 +884,20 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 	"$$P/bin/jvm-unknown-java25-ghc-java" --version; \
 	echo "install-demo-java: installed to $$P"
 
+# Shared GHC -i closure for the native source-to-JAR seam (driver gate +
+# plan lanes). native-jar-build and boot-native-mint-build consume it so
+# the receipt mint binds exactly what the gate validates; keep the two
+# builds on the same closure.
+NATIVE_SEAM_INCLUDES := \
+ -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+ -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+ -inative-hs/proc-adapter -inative-hs/prune-stage \
+ -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
+ -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
+ -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+ -inative-hs/resource-digest-batch \
+ -inative-hs/boot-phase-timing \
+ -inative-hs/boot-validation
 NATIVE_JAR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native
 .NOTPARALLEL: install-demo-native install-native-cli install-tool-runtime-roots install-native-command supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-jar-cliprunecheck-build native-word64-cast-check-build native-int64-word64-cast-check-build native-int64-arithmetic-literal-check-build native-int64-chain-check-build native-int64-equalitycase-check-build native-int64-predicate-literal-check-build native-int64-shift-check-build native-int64-shift-literal-check-build native-word64-arithmetic-literal-check-build native-word64-bit-literal-check-build native-word64-equalitycase-check-build native-word64-predicate-literal-check-build native-word64-shift-check-build native-word64-shift-literal-check-build native-int64-ordercase-check-build native-word64-ordercase-check-build native-sized-word-cast-check-build native-sized-int-cast-check-build native-int-case-tree-check-build native-word-case-tree-check-build native-int64-case-tree-check-build native-word64-case-tree-check-build native-sized-int-case-tree-check-build native-int-bit-case-tree-check-build native-word-bit-case-tree-check-build native-word64-bit-case-tree-check-build native-sized-word-case-tree-check-build native-sized-word-bit-case-tree-check-build native-sized-word-complement-check-build native-sized-word-shift-check-build native-sized-int-shift-check-build native-int-narrow-check-build native-word-narrow-check-build native-word-chain-check-build native-int8-arithmetic-check-build native-word8-arithmetic-check-build native-int16-32-arithmetic-check-build native-word16-32-arithmetic-check-build native-float-add-check-build native-double-add-check-build native-float-mul-check-build native-double-mul-check-build native-float-div-check-build native-double-div-check-build native-fp-compare-check-build native-fp-compare-emit-check-build native-fp-compare-case-check-build native-int-nontail-call-shape-check-build native-int-nontail-frame-check-build native-int-nontail-codec-check-build native-word8-predicate-check-build native-int8-predicate-check-build native-word16-32-predicate-check-build native-int16-32-predicate-check-build native-int64-arithmetic-check-build native-word64-arithmetic-check-build native-word-ordercase-check-build native-word64-bit-check-build native-int64-predicate-check-build native-word64-predicate-check-build native-int64-negate-check-build native-word64-not-check-build native-resource-digest-batch-check-build native-pipeline-timing-check-build native-canonical-depth-check-build native-prune-stage-java-check-build native-jar-autoplancheck-build native-jar-outcomecheck-build native-jar-localmodulecheck-build native-jar-clioutcomecheck-build native-plan-targetaccept-check-build native-plan-encoder-build native-plan-route-check-build native-plan-auto-check-build native-plan-auto-ast-check-build native-plan-target-lookup-check-build native-full-validation-check-build native-int-arithmetic-check-build native-int-predicate-check-build native-int-chain-check-build native-int-chain-three-check-build native-int-ordercase-check-build native-int-negate-check-build native-word-check-build native-word-complement-check-build native-word-literal-check-build native-word-cast-check-build native-schema-probe-build native-schema-probecheck-build native-schema-workcheck-build native-word-bit-check-build native-word-bit-literal-check-build native-int-bit-check-build native-int-bit-literal-check-build native-int64-to-int-check-build native-int-shift-literal-check-build native-int-shift-check-build native-word-shift-literal-check-build native-word-shift-check-build native-word-equality-check-build native-word-order-check-build native-int-arithmetic-literal-check-build native-int-complement-check-build native-int-predicate-literal-check-build native-word-predicate-literal-check-build native-int-to-int64-check-build
 
@@ -1027,18 +1079,22 @@ native-jar-build: ## Strict single-job build of the experimental native source-t
 	OUTDIR="$(BUILD_ROOT)/native-cli/obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/resource-digest-batch \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	  $(NATIVE_SEAM_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-cli \
 	  native-hs/native-jar-cli/JarMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(NATIVE_JAR_BIN_DEFAULT)"
+
+.PHONY: boot-native-mint-build
+.NOTPARALLEL: boot-native-mint-build
+boot-native-mint-build: ## SETUP ONLY (heavy, Root window): build the installer-owned native receipt mint tool on the shared seam closure (same GHC argv as native-jar-build; separate owned obj/dumps)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativemint-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnative-mint-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package unix -package bytestring -package text \
+	  $(NATIVE_SEAM_INCLUDES) \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-mint \
+	  native-hs/boot-validation/BootNativeMint.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-native-mint"
 
 # Shared PlanRoute projector lane closure (the -i list of
 # native-plan-route-check-build plus plan-int-nontail-frame and

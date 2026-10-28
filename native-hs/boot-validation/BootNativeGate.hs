@@ -37,8 +37,10 @@
 -- boot-document use against freshly re-discovered hashes -- proceed or
 -- refuse, never skip validation on a carried receipt. A
 -- hand-reconstructed receipt carries a context the current run did not
--- establish, so reconstruction is never trusted proof: receipts are
--- in-memory only and are never persisted.
+-- establish, so reconstruction is never trusted proof: only a receipt the
+-- driver itself minted through a fresh pass ('BootNativeReceipt',
+-- installer-owned, versioned, SHA-bound) is accepted, and only on exact
+-- equality with freshly derived inputs.
 module BootNativeGate
   ( BootNativeDocument (..)
   , BootNativeContext (..)

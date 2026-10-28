@@ -23,6 +23,8 @@ module InstalledResources
   , bootArchiveWriterVersion, parseBootArchiveShaRecord
   , bootArchiveManifestPath, bootArchiveFilePath
   , bootArchiveShaRecordPath, bootArchiveReceiptRecordPath
+  , bootNativeReceiptPath, bootNativeReceiptShaRecordPath
+  , parseBootNativeReceiptShaRecord
   , nativeEnvelopePath, envelopeSnapshotRequests
   , expectedProfile, schemaSha256, installLayout, selectInstallHome
   , parseBootIndex, parseFrontendTools, parseToolRuntimeRoots, seedRootsCoveredBy
@@ -313,6 +315,30 @@ parseBootArchiveShaRecord label record raw = do
   unlessE (length raw == 65 && last raw == '\n' && isSha (take 64 raw))
     MalformedResource record (label ++ " must be exactly 64 lowercase hex digits followed by LF")
   pure (take 64 raw)
+
+-- | Fixed persisted native-validation receipt location derived from the
+-- discovered layout, beside the bootlib index. The file spelling matches
+-- @BootNativeReceipt.bootNativeReceiptFileName@ exactly (same directory,
+-- same file name); this module keeps the one-way dependency and does not
+-- import that module.
+bootNativeReceiptPath :: InstalledLayout -> FilePath
+bootNativeReceiptPath layout =
+  takeDirectory (bootlibIndex layout) </> "boot-native-receipt.json"
+
+-- | Installer-owned record binding the persisted native receipt bytes
+-- (SHA-256). The file spelling matches
+-- @BootNativeReceipt.bootNativeReceiptShaFileName@ exactly.
+bootNativeReceiptShaRecordPath :: InstalledLayout -> FilePath
+bootNativeReceiptShaRecordPath layout =
+  takeDirectory (bootlibIndex layout) </> "boot-native-receipt.json.sha256"
+
+-- | Exact installed native-receipt SHA record: 64 lowercase hexadecimal
+-- digits and one LF, mirroring 'parseBootArchiveShaRecord'. A missing or
+-- malformed record refuses REUSE (the gate falls back to a fresh full
+-- validation pass), never the run.
+parseBootNativeReceiptShaRecord :: FilePath -> String -> Either ResourceRefusal String
+parseBootNativeReceiptShaRecord record raw =
+  parseBootArchiveShaRecord "boot native receipt SHA record" record raw
 
 -- | Installer-owned boot-library archive binding: the manifest beside
 -- the index, the archive file, and the two bound SHA-256 hex digests

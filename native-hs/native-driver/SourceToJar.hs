@@ -110,10 +110,16 @@
 --   fallback). Discovery runs once here for
 --   install paths plus once inside 'Pipeline' for its stage
 --   (read-only both; the pipeline's own admission stays authoritative
---   for its stage). Receipts are in-memory only and are never persisted:
---   every run establishes a fresh pass, and 'checkBootReuse' is
---   consulted only at use sites against a fresh context and fresh
---   hashes (proceed-or-refuse), never to skip validation.
+--   for its stage). The gate additionally tries installer-owned persisted
+--   reuse first ('tryBootNativeReuse'): the receipt minted by one fresh
+--   native pass during setup ('mintBootNativeReceipt', persisted beside
+--   the bootlib index with its SHA record) is accepted WITHOUT semantic
+--   revalidation only when 'checkBootReuse' accepts it over a freshly
+--   derived context plus freshly re-hashed bytes exactly; any
+--   missing\/malformed\/drifting input refuses reuse and takes the full
+--   fallback pass, never a silent skip. 'checkBootReuse' is also
+--   consulted at use sites against a fresh context and fresh hashes
+--   (proceed-or-refuse), never to skip validation.
 -- * Existing entries are timing-free. The additive @...AnnouncedTimed@
 --   entries accept an explicit observation sink; events never attest a
 --   phase's semantic success or replace its typed receipt. Sibling-validation
@@ -160,6 +166,8 @@ module SourceToJar
   , legacyMaySkipBootValidation
   , legacyBootGate
   , bindGateIndex
+  , tryBootNativeReuse
+  , mintBootNativeReceipt
   , validateBootDocsJavaWithVerifier
   , autoBootJavaValidation
   , resolveCliBootJava
@@ -229,6 +237,16 @@ import BootNativeGate
   , gateAutomaticBootFiles
   , renderBootNativeReceipt
   )
+import BootNativeReceipt
+  ( PersistedBootNativeReceipt (..)
+  , bootNativeReceiptCap
+  , bootNativeReceiptFileName
+  , bootNativeReceiptShaFileName
+  , mintPersistedReceipt
+  , parseBootNativeReceipt
+  , persistedContextAndBindings
+  , renderBootNativeReceiptJson
+  )
 import BootValidatorCli (pinnedContract)
 import BootValidatorLaunch (LaunchSpec (..))
 import BootValidatorRun (RunInput (..), runBootValidationTimed, supervisorAdapterSecs)
@@ -286,6 +304,8 @@ import InstalledResources
   , bootArchiveFilePath
   , bootArchiveWriterVersion
   , bootConsumerFileName
+  , bootNativeReceiptPath
+  , bootNativeReceiptShaRecordPath
   , digestLabel
   , digestPath
   , discoverBootArchiveConfig
@@ -298,6 +318,7 @@ import InstalledResources
   , noteBootValidation
   , parseBootConsumerRecord
   , parseBootIndex
+  , parseBootNativeReceiptShaRecord
   , schemaSha256
   , verifyResourceDigests
   )
@@ -3385,8 +3406,10 @@ hashSnapshotBytes provider boundDir name bytes = do
 -- schema file through the bounded strict-UTF8 read, hash those exact
 -- bytes, require the pinned schema hash, then parse those same bytes and
 -- require the bound request schema. The parsed schema the gate validates
--- against is therefore the pinned-hash bytes, never a re-read.
-bindGateSchema :: DigestProvider -> FilePath -> JarRequest -> DiscoveredResources -> IO (Either JarFailure ())
+-- against is therefore the pinned-hash bytes, never a re-read. Success
+-- carries the captured schema text so the setup mint can persist exactly
+-- the bytes the fresh pass validated against.
+bindGateSchema :: DigestProvider -> FilePath -> JarRequest -> DiscoveredResources -> IO (Either JarFailure String)
 bindGateSchema provider boundDir req resources = do
   input <- readBoundedInput (jrMaxJstgBytes req) (validatorSchema (layoutOf resources))
   case input of
@@ -3403,7 +3426,7 @@ bindGateSchema provider boundDir req resources = do
               Right val
                 | val /= jrSchema req ->
                     return (Left (JarBootJava "bound schema does not match the installed schema bytes; refusing"))
-                | otherwise -> return (Right ())
+                | otherwise -> return (Right (decodedText snapshot))
 
 -- | Same-bytes index binding for the gate pairs: capture the installed
 -- boot index through the bounded strict-UTF8 read, hash those exact
@@ -3507,7 +3530,12 @@ authorizeConsumerFrontend provider boundDir depSnaps indexPath actual parsedFron
 -- boot documents are excluded here because each document hashes exactly
 -- once, in index order, inside the gate loop below). The schema and the
 -- index are then bound to the SAME captured bytes that are hashed and
--- parsed ('bindGateSchema', 'bindGateIndex'), and the document loop
+-- parsed ('bindGateSchema', 'bindGateIndex'). The gate then tries
+-- installer-owned persisted reuse first ('tryBootNativeReuse'): every
+-- bound document is re-hashed in index order through the caller provider
+-- and the persisted receipt is accepted WITHOUT semantic revalidation
+-- only when 'checkBootReuse' accepts it over the freshly derived context
+-- and bindings exactly. Otherwise the document loop
 -- ('gateAutomaticBootFiles') captures one bounded snapshot per boot
 -- document in index order, hashes those exact bytes through a staged
 -- copy, compares against the bound index digest, and validates the same
@@ -3519,67 +3547,222 @@ authorizeConsumerFrontend provider boundDir depSnaps indexPath actual parsedFron
 -- carries the exact context and bindings: the entry digest of each
 -- document provably equals the digest of its validated bytes, and the
 -- dependency fingerprints cover the verified non-document snapshots plus
--- those bound entry digests in request order. The receipt stays in memory
--- for this run only: it is never written, never read back, and every run
--- establishes a fresh pass. Timing phases stay with the Java path; no
--- new 'Phase' constructor is claimed here.
+-- those bound entry digests in request order. Timing phases stay with
+-- the Java path; no new 'Phase' constructor is claimed here.
 validateBootDocsNative :: Maybe ResourceVerifier -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> IO (Either JarFailure BootNativeReceipt)
 validateBootDocsNative verifier req resources java stage =
   case jrDigestProvider req of
     Nothing ->
       return (Left (JarBootJava "boot native gate needs a digest provider; refusing"))
     Just provider -> do
-      bound <- makeOwnedDir (stage </> "boot-bound")
-      case bound of
-        Left why -> return (Left (JarBootJava why))
-        Right boundDir -> do
-          let docPaths = [bootPath doc | doc <- bootDocs resources]
-              nonDocRequests = filter (\request -> digestPath request `notElem` docPaths) (digestRequests resources)
-          verified <- verifyBootResourceDigests verifier provider (resources { digestRequests = nonDocRequests })
-          case verified of
-            Left refusal ->
-              return (Left (JarBootJava ("boot native dependency snapshot refused: " ++ show refusal)))
-            Right depSnaps -> do
-              schemaBound <- bindGateSchema provider boundDir req resources
-              case schemaBound of
+      established <- establishNativeInputs verifier provider req resources stage
+      case established of
+        Left failure -> return (Left failure)
+        Right (boundDir, depSnaps, _schemaText, entries) -> do
+          fresh <- rehashDocsForReuse provider entries
+          case fresh of
+            -- A provider failure here is a malformed-input class: refuse
+            -- reuse and let the full pass surface the real error.
+            Nothing -> runFreshNativeValidation provider boundDir req java depSnaps entries
+            Just freshBindings -> do
+              let freshCtx = mkBootNativeContext req java depSnaps freshBindings
+              reused <- tryBootNativeReuse provider resources depSnaps freshCtx freshBindings
+              case reused of
+                Just receipt -> return (Right receipt)
+                Nothing -> runFreshNativeValidation provider boundDir req java depSnaps entries
+
+-- | Shared gate establishment: owned bound directory, verified
+-- non-document dependency snapshots, same-bytes schema binding (carrying
+-- the captured schema text) and same-bytes index pairs. Both the
+-- reuse-first production path and the setup mint run this exact
+-- derivation, so minted bindings match gate bindings by construction.
+establishNativeInputs :: Maybe ResourceVerifier -> DigestProvider -> JarRequest -> DiscoveredResources -> FilePath -> IO (Either JarFailure (FilePath, [DigestSnapshot], String, [(FilePath, String)]))
+establishNativeInputs verifier provider req resources stage = do
+  bound <- makeOwnedDir (stage </> "boot-bound")
+  case bound of
+    Left why -> return (Left (JarBootJava why))
+    Right boundDir -> do
+      let docPaths = [bootPath doc | doc <- bootDocs resources]
+          nonDocRequests = filter (\request -> digestPath request `notElem` docPaths) (digestRequests resources)
+      verified <- verifyBootResourceDigests verifier provider (resources { digestRequests = nonDocRequests })
+      case verified of
+        Left refusal ->
+          return (Left (JarBootJava ("boot native dependency snapshot refused: " ++ show refusal)))
+        Right depSnaps -> do
+          schemaBound <- bindGateSchema provider boundDir req resources
+          case schemaBound of
+            Left failure -> return (Left failure)
+            Right schemaText -> do
+              pairs <- bindGateIndex provider boundDir depSnaps resources
+              case pairs of
                 Left failure -> return (Left failure)
-                Right () -> do
-                  pairs <- bindGateIndex provider boundDir depSnaps resources
-                  case pairs of
-                    Left failure -> return (Left failure)
-                    Right entries -> do
-                      counter <- newIORef (0 :: Int)
-                      let hashNext bytes = do
-                            n <- readIORef counter
-                            writeIORef counter (n + 1)
-                            hashed <- hashSnapshotBytes provider boundDir ("doc-" ++ show n ++ ".json") bytes
-                            case hashed of
-                              Left failure -> return (Left (show failure))
-                              Right sha -> return (Right sha)
-                          -- Boot documents use the fixed 16 MiB owner cap
-                            -- (bootNativeCapMax), independent of the
-                            -- fresh-document '--max-jstg-bytes' policy
-                            -- (default 1 MiB): the 207-document corpus
-                            -- carries 12.4 MB documents that the fresh cap
-                            -- cannot bound truthfully. Fresh/schema/index/
-                            -- consumer reads keep their own caps elsewhere;
-                            -- only boot document snapshots use this owner
-                            -- cap, which is never raised here. Full native
-                            -- validation runs unchanged (large docs refuse
-                            -- truthfully at the unchanged 2M-step bound).
-                          context = BootNativeContext
-                            { nativeContextSchema = jrSchema req
-                            , nativeContextCap = bootNativeCapMax
-                            , nativeContextValidator = bootNativeValidatorId
-                            , nativeContextTool = java
-                            , nativeContextProfile = show expectedProfile
-                            , nativeContextDependencies =
-                                [snapshotSha256 snap | snap <- depSnaps] ++ [digest | (_, digest) <- entries]
-                            }
-                      receipt <- gateAutomaticBootFiles hashNext context entries
-                      case renderBootNativeReceipt receipt of
-                        Left why -> return (Left (JarBootJava why))
-                        Right _ -> return (Right receipt)
+                Right entries -> return (Right (boundDir, depSnaps, schemaText, entries))
+
+-- | Fresh gate context over caller-observed inputs: the bound schema,
+-- the 16 MiB boot owner cap (not the fresh-document request cap), the
+-- bound validator identity, the install-bound tool, the source profile
+-- and the freshly verified dependency snapshots plus the given bindings.
+mkBootNativeContext :: JarRequest -> FilePath -> [DigestSnapshot] -> [(FilePath, String)] -> BootNativeContext
+mkBootNativeContext req java depSnaps bindings = BootNativeContext
+  { nativeContextSchema = jrSchema req
+  , nativeContextCap = bootNativeCapMax
+  , nativeContextValidator = bootNativeValidatorId
+  , nativeContextTool = java
+  , nativeContextProfile = show expectedProfile
+  , nativeContextDependencies =
+      [snapshotSha256 snap | snap <- depSnaps] ++ [digest | (_, digest) <- bindings]
+  }
+
+-- | Re-hash every bound document in index order through the caller
+-- provider. 'Nothing' on any provider failure: the caller refuses reuse
+-- and takes the full fallback pass, which then owns the error.
+rehashDocsForReuse :: DigestProvider -> [(FilePath, String)] -> IO (Maybe [(FilePath, String)])
+rehashDocsForReuse _provider [] = return (Just [])
+rehashDocsForReuse provider ((path, _) : rest) = do
+  got <- provider path
+  case got of
+    Left _ -> return Nothing
+    Right sha -> do
+      tailBindings <- rehashDocsForReuse provider rest
+      case tailBindings of
+        Nothing -> return Nothing
+        Just done -> return (Just ((path, sha) : done))
+
+-- | Full fresh validation pass: the unchanged native gate over the bound
+-- index pairs. Reached on first establishment, on any reuse refusal
+-- (missing\/malformed\/drifting receipt) and on provider failure during
+-- the reuse re-hash. Never skipped, never Java-substituted.
+runFreshNativeValidation :: DigestProvider -> FilePath -> JarRequest -> FilePath -> [DigestSnapshot] -> [(FilePath, String)] -> IO (Either JarFailure BootNativeReceipt)
+runFreshNativeValidation provider boundDir req java depSnaps entries = do
+  counter <- newIORef (0 :: Int)
+  let hashNext bytes = do
+        n <- readIORef counter
+        writeIORef counter (n + 1)
+        hashed <- hashSnapshotBytes provider boundDir ("doc-" ++ show n ++ ".json") bytes
+        case hashed of
+          Left failure -> return (Left (show failure))
+          Right sha -> return (Right sha)
+      -- Boot documents use the fixed 16 MiB owner cap
+        -- (bootNativeCapMax), independent of the
+        -- fresh-document '--max-jstg-bytes' policy
+        -- (default 1 MiB): the 207-document corpus
+        -- carries 12.4 MB documents that the fresh cap
+        -- cannot bound truthfully. Fresh/schema/index/
+        -- consumer reads keep their own caps elsewhere;
+        -- only boot document snapshots use this owner
+        -- cap, which is never raised here. Full native
+        -- validation runs unchanged (large docs refuse
+        -- truthfully at the unchanged 2M-step bound).
+      context = mkBootNativeContext req java depSnaps entries
+  receipt <- gateAutomaticBootFiles hashNext context entries
+  case renderBootNativeReceipt receipt of
+    Left why -> return (Left (JarBootJava why))
+    Right _ -> return (Right receipt)
+
+-- | Fast reuse attempt for the automatic-path native boot gate: the
+-- installer-owned persisted receipt (with its SHA record) beside the
+-- bootlib index is read under the 1 MiB metadata cap, byte-bound to its
+-- SHA record through the caller provider, strictly parsed, resolved
+-- against the CURRENT index directory, cross-checked on its index and
+-- frontend hashes against the fresh dependency snapshots, and finally
+-- compared with 'checkBootReuse' over the freshly derived context and
+-- freshly re-hashed bindings. 'Just' the validated receipt on exact
+-- match -- WITHOUT semantic revalidation -- and 'Nothing' on ANY
+-- missing, unreadable, oversized, malformed, or drifting input. A
+-- 'Nothing' is never a refusal: the caller takes the full fresh pass.
+-- The production path stays Python-free (Haskell only).
+tryBootNativeReuse :: DigestProvider -> DiscoveredResources -> [DigestSnapshot] -> BootNativeContext -> [(FilePath, String)] -> IO (Maybe BootNativeReceipt)
+tryBootNativeReuse provider resources depSnaps freshCtx freshBindings = do
+  let layout = layoutOf resources
+      receiptFile = bootNativeReceiptPath layout
+      shaFile = bootNativeReceiptShaRecordPath layout
+      indexDir = takeDirectory (bootlibIndex layout)
+      indexPath = bootlibIndex layout
+      frontendPath = frontendExe layout
+      wantSha path = [snapshotSha256 snap | snap <- depSnaps, digestPath (snapshotRequest snap) == path]
+  shaInput <- readBoundedInput bootNativeReceiptCap shaFile
+  case shaInput of
+    Left _ -> return Nothing
+    Right shaSnap -> case parseBootNativeReceiptShaRecord shaFile (decodedText shaSnap) of
+      Left _ -> return Nothing
+      Right want -> do
+        got <- provider receiptFile
+        case got of
+          Left _ -> return Nothing
+          Right actual
+            | actual /= want -> return Nothing
+            | otherwise -> do
+                receiptInput <- readBoundedInput bootNativeReceiptCap receiptFile
+                case receiptInput of
+                  Left _ -> return Nothing
+                  Right snap -> case parseBootNativeReceipt receiptFile (decodedText snap) of
+                    Left _ -> return Nothing
+                    Right persisted
+                      | wantSha indexPath /= [persistedIndexSha256 persisted] -> return Nothing
+                      | wantSha frontendPath /= [persistedFrontendSha256 persisted] -> return Nothing
+                      | otherwise -> case persistedContextAndBindings persisted indexDir of
+                          Left _ -> return Nothing
+                          Right (storedCtx, storedBindings)
+                            | checkBootReuse (BootNativeValidated storedCtx storedBindings) freshCtx freshBindings ->
+                                return (Just (BootNativeValidated freshCtx freshBindings))
+                            | otherwise -> return Nothing
+
+-- | Setup-only mint: one fresh native FullValidation pass whose validated
+-- receipt is persisted beside the CURRENT index (installer-owned receipt
+-- plus SHA record) into the given output directory. Never consulted by
+-- the production gate: reuse reads the installed copy, and a refused
+-- fresh pass never mints. Runs under the default (unverified) digest
+-- strategy: verifier-bound runs fall back to full validation at use.
+mintBootNativeReceipt :: DigestProvider -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> FilePath -> IO (Either JarFailure BootNativeReceipt)
+mintBootNativeReceipt provider req resources java stage outDir = do
+  established <- establishNativeInputs Nothing provider req resources stage
+  case established of
+    Left failure -> return (Left failure)
+    Right (boundDir, depSnaps, schemaText, entries) -> do
+      fresh <- runFreshNativeValidation provider boundDir req java depSnaps entries
+      case fresh of
+        Left failure -> return (Left failure)
+        Right receipt -> do
+          written <- writeMintedReceipt provider resources depSnaps schemaText receipt outDir
+          case written of
+            Left why -> return (Left (JarBootJava why))
+            Right () -> return (Right receipt)
+
+-- | Persist a freshly validated receipt plus its SHA record into the
+-- setup output directory, both exclusively created (refusing to clobber).
+-- The index and frontend hashes name the fresh dependency snapshots; the
+-- document bindings relativize under the minting index directory. Any
+-- escape, duplication, or missing snapshot refuses the mint loudly: a
+-- receipt that cannot round-trip through the gate's own reuse check is
+-- never written.
+writeMintedReceipt :: DigestProvider -> DiscoveredResources -> [DigestSnapshot] -> String -> BootNativeReceipt -> FilePath -> IO (Either String ())
+writeMintedReceipt provider resources depSnaps schemaText receipt outDir = do
+  let layout = layoutOf resources
+      indexPath = bootlibIndex layout
+      indexDir = takeDirectory indexPath
+      frontendPath = frontendExe layout
+      wantSha path = [snapshotSha256 snap | snap <- depSnaps, digestPath (snapshotRequest snap) == path]
+  case (wantSha indexPath, wantSha frontendPath) of
+    ([indexSha], [frontendSha]) ->
+      case mintPersistedReceipt indexDir receipt schemaText indexSha frontendSha of
+        Left why -> return (Left why)
+        Right persisted -> do
+          let text = renderBootNativeReceiptJson persisted
+              receiptFile = outDir </> bootNativeReceiptFileName
+              shaFile = outDir </> bootNativeReceiptShaFileName
+          written <- writeBytesExclusive receiptFile (Encoding.encodeUtf8 (Text.pack text))
+          case written of
+            Left why -> return (Left ("boot native mint receipt write refused: " ++ why))
+            Right () -> do
+              digest <- provider receiptFile
+              case digest of
+                Left why -> return (Left ("boot native mint receipt digest refused: " ++ why))
+                Right sha -> do
+                  shaWritten <- writeBytesExclusive shaFile (Encoding.encodeUtf8 (Text.pack (sha ++ "\n")))
+                  case shaWritten of
+                    Left why -> return (Left ("boot native mint sha record write refused: " ++ why))
+                    Right () -> return (Right ())
+    _ -> return (Left "boot native mint refused: index or frontend snapshot missing from dependency verification; refusing")
 
 -- | JDK-probe gate with automatic boot validation: a probe failure
 -- refuses unchanged. An explicit boot config keeps the supervised Java
