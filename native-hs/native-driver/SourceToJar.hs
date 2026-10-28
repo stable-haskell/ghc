@@ -1305,7 +1305,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                       case enveloped of
                                                         Left why -> return (Left (JarCompile why))
                                                         Right envelopeWrapped ->
-                                                        assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse (envHelperSources envPaths)
+                                                          assembleWith ec envelopeWrapped (Just (envArgv envPaths)) (Just (envStageArgv envPaths)) bootEv bootStageEv bootReuse (envHelperSources envPaths)
 
 -- | Post-assembly finish: size the staging JAR first (a sizing
 -- failure refuses with the previous output untouched), then construct
