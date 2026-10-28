@@ -117,6 +117,7 @@ def _stage(test: unittest.TestCase, work: Path,
         test.assertTrue(src.is_file(), f"fixture missing: {src}")
         test.assertFalse((work / dst_name).exists(),
                          f"stage target already exists: {dst_name}")
+        (work / dst_name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, work / dst_name)
     return work
 
@@ -325,6 +326,32 @@ class FreshHelloMultiEnvelopeFixturesStructure(unittest.TestCase):
 
 class NativeFreshHelloAcceptance(unittest.TestCase):
     maxDiff = 4096
+
+    def test_hierarchical_local_module(self) -> None:
+        """Compile a fresh source tree with an ordinary Foo/Bar.hs module."""
+        pro = basics._prologue(self, "fresh-hierarchical")
+        logdir = pro.logdir
+        work = _stage(self, demo.fresh_work(self, "fresh-hierarchical-"),
+                      {"HierarchicalMain.hs": "Main.hs",
+                       "HierarchicalBar.hs": "Foo/Bar.hs"})
+        elsewhere = demo.fresh_work(self, "fresh-hierarchical-run-")
+        copied = elsewhere / "Main.jar"
+        commands = {
+            "compile": [str(pro.cli), "Main.hs"],
+            "run-1": [str(pro.java), "-jar", str(copied)],
+            "run-2": [str(pro.java), "-jar", str(copied)],
+        }
+        bindings = basics._record_inputs(
+            self, logdir,
+            files=_fixture_files(pro, "HierarchicalMain.hs", "HierarchicalBar.hs"),
+            commands=commands)
+        cpl = basics._compile(self, pro, "compile", commands["compile"], work)
+        demo.retain_build(logdir, "compile", work / "Main.hs", work / "Main.jar")
+        self.assertEqual(cpl.returncode, 0,
+                         f"compile rc={cpl.returncode}\nlog: {logdir}")
+        basics._place_only_jar(self, pro, work / "Main.jar", copied)
+        _assert_exact_runs(self, pro, elsewhere, copied, b"Hello nested!\n", "run")
+        basics._assert_file_bindings(self, bindings)
 
     def test_01_fresh_hello_fixture_exact(self) -> None:
         """Staged Hello fixture -> installed compile -> ONLY the built
