@@ -876,6 +876,55 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
+  /** Original native cgrun constructor against the independent Linker key. */
+  private static void sourceCafOwnerChecks(Path path) throws Exception {
+    byte[] source = Files.readAllBytes(path);
+    Map<String, Object> envelope = sourceEnvelope(source);
+    check("CAF owner fixture original native document hash", envelope.get("doc_sha256").equals(
+        "3c260d0dc1a50513cfedc06547a73762a7d77bff6d29eabfaa6119a49555055a"));
+    check("CAF owner fixture original Haskell source hash", envelope.get("source_sha256").equals(
+        "834eeb271912e92e4c018eb8d6e3467f93b497016878193ad8fec3db6224e02e"));
+    Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(source);
+    String binary = ((String) envelope.get("owner")).replace('/', '.');
+    byte[] bytes = entries.get(binary.replace('.', '/') + ".class");
+    class GeneratedLoader extends ClassLoader {
+      GeneratedLoader() { super(ModuleEnvelopeMainCheck.class.getClassLoader()); }
+      Class<?> define() { return defineClass(binary, bytes, 0, bytes.length); }
+    }
+    Class<?> cls = new GeneratedLoader().define();
+    List<Object> statics = Json.arr(envelope.get("statics"), "statics");
+    Object instance = cls.getConstructor(Info[].class, Object[].class, Info[].class).newInstance(
+        new Info[Json.arr(envelope.get("imports"), "imports").size()], new Object[statics.size()], new Info[0]);
+    var field = cls.getDeclaredField("statics"); field.setAccessible(true);
+    Object[] cells = (Object[]) field.get(instance);
+    var keyMethod = Linker.class.getDeclaredMethod("cafKey", String.class, String.class);
+    keyMethod.setAccessible(true);
+    Map<String, Object> manifest = Json.obj(envelope.get("manifest"), "manifest");
+    int count = 0;
+    int aliases = 0;
+    for (Object value : Json.arr(manifest.get("bindings"), "bindings")) {
+      Map<String, Object> row = Json.obj(value, "binding");
+      if (!"caf".equals(row.get("kind"))) continue;
+      Map<String, Object> id = Json.obj(row.get("id"), "binding.id");
+      String expected = (String) keyMethod.invoke(null, envelope.get("module"), Json.render(id));
+      int slot = statics.indexOf(id);
+      Object resident = slot < 0 ? null : cells[slot];
+      Info info = (Info) cls.getMethod("info", int.class).invoke(instance, row.get("label"));
+      check("native CAF exact slot is independent Linker resident " + id.get("module"),
+          resident instanceof ghcjvm.rts.Thunk thunk && thunk.info == info
+              && CafRegistry.RUNTIME.get(expected) == resident);
+      count++;
+      if (":Main".equals(id.get("module"))) {
+        aliases++;
+        String wrong = (String) keyMethod.invoke(null, ":Main", Json.render(id));
+        check("native :Main identity uses Main header owner without rewriting identity",
+            expected.startsWith("Main.{") && expected.contains("\"module\":\":Main\"")
+                && CafRegistry.RUNTIME.get(wrong) != resident);
+      }
+    }
+    check("native owner proof covers both CAFs and the recorded :Main alias", count == 2 && aliases == 1);
+  }
+
   /** Exercises closure-role admission against exact native producer output. */
   private static void sourceClosureEnvelopeChecks(Path path) throws Exception {
     byte[] source = Files.readAllBytes(path);
@@ -1057,6 +1106,12 @@ public final class ModuleEnvelopeMainCheck {
    * controller.
    */
   public static void main(String[] args) throws Exception {
+    if (args.length == 2 && args[0].equals("--caf-owner-envelope")) {
+      sourceCafOwnerChecks(Path.of(args[1]));
+      if (failures != 0) throw new AssertionError(failures + " of " + checks + " source CAF owner checks failed");
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " source CAF owner checks passed");
+      return;
+    }
     if (args.length == 2 && args[0].equals("--closure-envelope")) {
       sourceClosureEnvelopeChecks(Path.of(args[1]));
       if (failures != 0) {

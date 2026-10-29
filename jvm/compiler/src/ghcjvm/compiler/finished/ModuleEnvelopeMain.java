@@ -397,7 +397,7 @@ public final class ModuleEnvelopeMain {
       specLabel = -1;
     }
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
-        ownerBinary, methods, bindings, imports, statics, data, specLabel);
+        ownerBinary, methods, bindings, imports, statics, data, specLabel, module);
     byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,

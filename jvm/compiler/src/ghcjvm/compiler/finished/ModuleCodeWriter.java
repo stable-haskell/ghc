@@ -178,10 +178,24 @@ public final class ModuleCodeWriter {
       List<FinishedModuleReplay.Binding> imports,
       List<FinishedModuleReplay.Binding> statics,
       List<FinishedModuleReplay.Binding> dataBindings,
-      int entryLabel) {
+      int entryLabel,
+      String ownerModule) {
+    /** Legacy exact-profile API retains its historical CAF key bytes. */
+    public ModuleSpec(String ownerBinaryName,
+        List<FinishedModuleReplay.FinishedMethod> methods,
+        List<FinishedModuleReplay.Binding> methodBindings,
+        List<FinishedModuleReplay.Binding> imports,
+        List<FinishedModuleReplay.Binding> statics,
+        List<FinishedModuleReplay.Binding> dataBindings, int entryLabel) {
+      this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings, entryLabel, null);
+    }
+
     /** Compact constructor canonicalizing null rejection and copies. */
     public ModuleSpec {
       Objects.requireNonNull(ownerBinaryName, "spec.ownerBinaryName");
+      if (ownerModule != null && ownerModule.isBlank()) {
+        throw new FinishedModuleReplay.FinishedRefused("explicit owner module is empty");
+      }
       Objects.requireNonNull(methods, "spec.methods");
       Objects.requireNonNull(methodBindings, "spec.methodBindings");
       Objects.requireNonNull(imports, "spec.imports");
@@ -231,7 +245,7 @@ public final class ModuleCodeWriter {
   private record Parts(
       ClassDesc thisClass,
       List<FinishedModuleReplay.FinishedMethod> methods,
-      List<CafSlot> cafs) {}
+      List<CafSlot> cafs, String ownerModule) {}
 
   /**
    * Builds the module {@code ClassFile} bytes for the given spec.
@@ -347,7 +361,7 @@ public final class ModuleCodeWriter {
     for (int n = 0; n < 5; n++) {
       checkScaffoldAgreement(methods.get(n), n);
     }
-    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf.map(List::of).orElseGet(List::of));
+    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf.map(List::of).orElseGet(List::of), spec.ownerModule());
   }
 
   /**
@@ -490,7 +504,7 @@ public final class ModuleCodeWriter {
       checkCollectionAgreement(
           m, spec.statics().contains(m.binding()), pairEntryInfo(methods, pairs, n));
     }
-    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs);
+    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule());
   }
 
   /**
@@ -787,6 +801,15 @@ public final class ModuleCodeWriter {
    * 87-142 render them.
    */
   static String canonicalKey(FinishedModuleReplay.Binding binding) {
+    return canonicalKey(binding.module(), binding);
+  }
+
+  private static String registrationKey(ModuleSpec spec, FinishedModuleReplay.Binding binding) {
+    return canonicalKey(spec.ownerModule() == null ? binding.module() : spec.ownerModule(), binding);
+  }
+
+  /** Explicit manifest owner plus unchanged full defining identity. */
+  static String canonicalKey(String ownerModule, FinishedModuleReplay.Binding binding) {
     List<String[]> fields = new ArrayList<>();
     fields.add(new String[] {"entity", quote(binding.entity())});
     fields.add(new String[] {"unit", quote(binding.unit())});
@@ -801,7 +824,7 @@ public final class ModuleCodeWriter {
     }
     fields.sort((a, b) -> compareCodePoints(a[0], b[0]));
     StringBuilder sb = new StringBuilder();
-    sb.append(binding.module()).append('.').append('{');
+    sb.append(ownerModule).append('.').append('{');
     for (int i = 0; i < fields.size(); i++) {
       if (i > 0) {
         sb.append(',');
@@ -895,7 +918,7 @@ public final class ModuleCodeWriter {
               + cafMethod.owner() + "." + cafMethod.name());
     }
     return Optional.of(new CafSlot(
-        canonicalKey(cafMethod.binding()),
+        registrationKey(spec, cafMethod.binding()),
         spec.statics().indexOf(cafMethod.binding()),
         info.index()));
   }
@@ -932,7 +955,7 @@ public final class ModuleCodeWriter {
                 + method.owner() + "." + method.name());
       }
       cafs.add(new CafSlot(
-          canonicalKey(method.binding()),
+          registrationKey(spec, method.binding()),
           spec.statics().indexOf(method.binding()),
           info.index()));
     }

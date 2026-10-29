@@ -1330,6 +1330,59 @@ public final class ModuleCodeWriterCheck {
     return new GeneratedLoader().define();
   }
 
+  /** Independent Linker key contract; never the emitter's key helper. */
+  private static String linkerCafKey(String owner, FinishedModuleReplay.Binding binding)
+      throws ReflectiveOperationException {
+    Map<String, Object> id = new java.util.LinkedHashMap<>();
+    id.put("entity", binding.entity()); id.put("unit", binding.unit());
+    id.put("module", binding.module()); id.put("name", binding.name()); id.put("ns", binding.ns());
+    if (binding.ord() != null) id.put("ord", binding.ord());
+    if (binding.parent() != null) id.put("parent", binding.parent());
+    var cafKey = ghcjvm.rts.Linker.class.getDeclaredMethod("cafKey", String.class, String.class);
+    cafKey.setAccessible(true);
+    return (String) cafKey.invoke(null, owner, ghcjvm.rts.Json.render(id));
+  }
+
+  private static void explicitCafOwnerChecks(ModuleCodeWriter.ModuleSpec hello) {
+    ModuleCodeWriter.ModuleSpec base = collectionSpec(hello);
+    var old = base.methods().get(0);
+    var alias = new FinishedModuleReplay.Binding("binding", "main", ":Main", "numbered", "v", 7, "parent-scope");
+    var renamed = new FinishedModuleReplay.FinishedMethod(alias, old.owner(), old.name(), old.descriptor(),
+        old.docHash(), old.srcHash(), old.maxLocals(), old.infos(), old.code());
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(base.methods());
+    methods.set(0, renamed);
+    List<FinishedModuleReplay.Binding> statics = new ArrayList<>(base.statics());
+    int slot = statics.indexOf(old.binding());
+    statics.set(slot, alias);
+    ModuleCodeWriter.ModuleSpec source = new ModuleCodeWriter.ModuleSpec(base.ownerBinaryName(), methods,
+        methods.stream().map(FinishedModuleReplay.FinishedMethod::binding).toList(), base.imports(), statics,
+        base.dataBindings(), base.entryLabel(), "Owner.Module");
+    try {
+      byte[] bytes = ModuleCodeWriter.buildCollection(source);
+      Class<?> cls = defineGenerated(bytes);
+      Object instance = cls.getConstructor(Info[].class, Object[].class, Info[].class).newInstance(
+          new Info[source.imports().size()], new Object[source.statics().size()], new Info[0]);
+      var field = cls.getDeclaredField("statics"); field.setAccessible(true);
+      Object resident = ((Object[]) field.get(instance))[slot];
+      String expected = linkerCafKey("Owner.Module", alias);
+      check("explicit CAF owner matches independent Linker registry key",
+          resident instanceof Thunk && CafRegistry.RUNTIME.get(expected) == resident);
+      check("explicit CAF owner preserves full :Main/ordinal/parent identity",
+          expected.startsWith("Owner.Module.{") && expected.contains("\"module\":\":Main\"")
+              && expected.contains("\"ord\":7") && expected.contains("\"parent\":\"parent-scope\""));
+      check("explicit CAF owner is not inferred from binding or class",
+          CafRegistry.RUNTIME.get(linkerCafKey(":Main", alias)) != resident
+              && CafRegistry.RUNTIME.get(linkerCafKey("Main", alias)) != resident);
+      ModuleCodeWriter.ModuleSpec explicitHello = new ModuleCodeWriter.ModuleSpec(hello.ownerBinaryName(),
+          hello.methods(), hello.methodBindings(), hello.imports(), hello.statics(), hello.dataBindings(),
+          hello.entryLabel(), "Main");
+      check("explicit matching owner retains exact Hello class bytes",
+          java.util.Arrays.equals(ModuleCodeWriter.build(hello), ModuleCodeWriter.build(explicitHello)));
+    } catch (ReflectiveOperationException | LinkageError failure) {
+      throw new AssertionError("explicit CAF owner constructor check failed", failure);
+    }
+  }
+
   /** Runs the generated constructor and checks both exact registry residents. */
   private static void pluralCafRuntimeCheck(
       byte[] bytes, ModuleCodeWriter.ModuleSpec spec) {
@@ -2576,6 +2629,7 @@ public final class ModuleCodeWriterCheck {
     fidelityMutants(spec);
     refusalRows(spec);
     collectionChecks(spec);
+    explicitCafOwnerChecks(spec);
     if (failures != 0) {
       throw new AssertionError(
           failures + " of " + checks + " module writer checks failed");
