@@ -5,6 +5,7 @@ package ghcjvm.compiler.finished;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.Info;
+import ghcjvm.rts.Json;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
@@ -85,15 +86,60 @@ public final class NativeFmaExecutionCheck {
     return out.toString();
   }
 
-  private static FinishedModuleReplay.FinishedMethod readMethod(Path path, String expectedSha)
-      throws Exception {
-    String sha = hex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
-    check("source-produced FMA method bytes match captured " + path.getFileName(),
+  private static void renderEnvelopeValue(StringBuilder out, Object value) {
+    if (value instanceof String text) {
+      out.append('"');
+      for (int i = 0; i < text.length(); i++) {
+        char c = text.charAt(i);
+        if (c == '"' || c == '\\') out.append('\\').append(c);
+        else if (c < 0x20) {
+          out.append("\\u00").append(Character.forDigit(c >> 4, 16))
+              .append(Character.forDigit(c & 0xf, 16));
+        } else out.append(c);
+      }
+      out.append('"');
+    } else if (value instanceof Integer || value instanceof Long) {
+      out.append(value);
+    } else if (value instanceof Boolean flag) {
+      out.append(flag ? "true" : "false");
+    } else if (value instanceof List<?> items) {
+      out.append('[');
+      for (int i = 0; i < items.size(); i++) {
+        if (i != 0) out.append(',');
+        renderEnvelopeValue(out, items.get(i));
+      }
+      out.append(']');
+    } else if (value instanceof Map<?, ?> fields) {
+      List<String> keys = fields.keySet().stream().map(String.class::cast).sorted().toList();
+      out.append('{');
+      for (int i = 0; i < keys.size(); i++) {
+        if (i != 0) out.append(',');
+        renderEnvelopeValue(out, keys.get(i));
+        out.append(':');
+        renderEnvelopeValue(out, fields.get(keys.get(i)));
+      }
+      out.append('}');
+    } else {
+      throw new AssertionError("unsupported envelope method JSON value: " + value);
+    }
+  }
+
+  private static String renderEnvelopeValue(Object value) {
+    StringBuilder out = new StringBuilder();
+    renderEnvelopeValue(out, value);
+    return out.toString();
+  }
+
+  private static FinishedModuleReplay.FinishedMethod readMethod(String methodJson,
+      String label, String expectedSha) throws Exception {
+    byte[] bytes = methodJson.getBytes(StandardCharsets.UTF_8);
+    String sha = hex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    check("source-produced FMA method bytes match captured " + label,
         sha.equals(expectedSha));
     FinishedModuleReplay.FinishedMethod method =
-        FinishedModuleReplay.decode(Files.readString(path, StandardCharsets.UTF_8));
+        FinishedModuleReplay.decode(methodJson);
     if (method.infos().size() != 1) {
-      throw new AssertionError("FMA method must carry exactly one info: " + path);
+      throw new AssertionError("FMA method must carry exactly one info: " + label);
     }
     var info = method.infos().get(0);
     if (info.kind() != FinishedModuleReplay.InfoKind.FUNCTION
@@ -122,6 +168,12 @@ public final class NativeFmaExecutionCheck {
 
   private static Object load(String binaryName, byte[] bytes,
       FinishedModuleReplay.FinishedMethod method) throws Exception {
+    return load(binaryName, bytes, method, new Info[0], new Object[0], new Info[0]);
+  }
+
+  private static Object load(String binaryName, byte[] bytes,
+      FinishedModuleReplay.FinishedMethod method, Info[] imports, Object[] statics,
+      Info[] constructors) throws Exception {
     ClassModel model = ClassFile.of().parse(bytes);
     var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
         ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
@@ -131,7 +183,7 @@ public final class NativeFmaExecutionCheck {
     check("FMA finished class passes JVM class verification", errors.isEmpty());
     Class<?> generated = define(binaryName, bytes);
     Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)
-        .newInstance(new Info[0], new Object[0], new Info[0]);
+        .newInstance(imports, statics, constructors);
     check("FMA finished class loads and constructs", instance != null);
     check("FMA Info keeps the source RETURN ABI label",
         ((Info) generated.getMethod("info", int.class).invoke(
@@ -140,11 +192,8 @@ public final class NativeFmaExecutionCheck {
   }
 
   private static void runRows(String width,
-      FinishedModuleReplay.FinishedMethod method, Map<Integer, Long> oracle,
-      Inputs[] inputs, boolean float32) throws Exception {
-    String binaryName = method.owner().replace('/', '.');
-    byte[] bytes = emit(method);
-    Object instance = load(binaryName, bytes, method);
+      FinishedModuleReplay.FinishedMethod method, Object instance,
+      Map<Integer, Long> oracle, Inputs[] inputs, boolean float32) throws Exception {
     var run = instance.getClass().getMethod("run", int.class, Fiber.class);
     for (int i = 0; i < EDGE_ROWS.length; i++) {
       int row = EDGE_ROWS[i];
@@ -183,6 +232,55 @@ public final class NativeFmaExecutionCheck {
     }
   }
 
+  private record Library(Map<String, byte[]> entries,
+      List<FinishedModuleReplay.FinishedMethod> methods) {}
+
+  private static Library buildLibraryEnvelope(Path path) throws Exception {
+    byte[] envelope = Files.readAllBytes(path);
+    String sha = hex(MessageDigest.getInstance("SHA-256").digest(envelope));
+    check("actual source-produced FMA library envelope hash is pinned",
+        sha.equals("e04819de868c162a97772892326b88ea5b341f5833d952337b02b2577332523f"));
+    Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(envelope);
+    check("library envelope builds exactly its class and link manifest",
+        entries.size() == 2 && entries.keySet().stream().anyMatch(n -> n.endsWith(".class"))
+            && entries.keySet().stream().anyMatch(n -> n.endsWith(".link.json")));
+    Map<String, Object> decoded = ModuleEnvelopeMain.EnvelopeJson.obj(
+        ModuleEnvelopeMain.EnvelopeJson.parse(new String(envelope, StandardCharsets.UTF_8)),
+        "envelope");
+    List<Object> methodRows = ModuleEnvelopeMain.EnvelopeJson.arr(
+        decoded.get("methods"), "envelope.methods");
+    check("library envelope carries both source-produced FMA workers", methodRows.size() == 2);
+    if (methodRows.size() != 2) throw new AssertionError("FMA worker envelope method count");
+    List<FinishedModuleReplay.FinishedMethod> methods = List.of(
+        readMethod(renderEnvelopeValue(methodRows.get(0)), "fmaFloat",
+            "c88ffe707781cd5ee41de0458c35513f1f7bca1fa7636871335329b88a795068"),
+        readMethod(renderEnvelopeValue(methodRows.get(1)), "fmaDouble",
+            "4484774c6709fdd877d2acb63852a8144d62667f103be1daaeddce32eaea896b"));
+    check("library FMA methods retain source binding order",
+        methods.get(0).binding().name().equals("fmaFloat")
+            && methods.get(1).binding().name().equals("fmaDouble"));
+    return new Library(entries, methods);
+  }
+
+  private static Object loadLibrary(Map<String, byte[]> entries,
+      FinishedModuleReplay.FinishedMethod method) throws Exception {
+    String classEntry = entries.keySet().stream().filter(n -> n.endsWith(".class"))
+        .findFirst().orElseThrow(() -> new AssertionError("library class entry missing"));
+    String linkEntry = entries.keySet().stream().filter(n -> n.endsWith(".link.json"))
+        .findFirst().orElseThrow(() -> new AssertionError("library link manifest missing"));
+    check("envelope class identity matches source method owner",
+        classEntry.equals(method.owner() + ".class"));
+    Map<String, Object> manifest = Json.obj(Json.parse(entries.get(linkEntry)), "manifest");
+    check("library manifest class matches its emitted class entry",
+        (Json.str(manifest.get("class"), "manifest.class") + ".class").equals(classEntry));
+    Info[] imports = new Info[Json.arr(manifest.get("imports"), "manifest.imports").size()];
+    Object[] statics = new Object[Json.arr(manifest.get("statics"), "manifest.statics").size()];
+    Info[] constructors = new Info[
+        Json.arr(manifest.get("constructors"), "manifest.constructors").size()];
+    return load(method.owner().replace('/', '.'), entries.get(classEntry), method,
+        imports, statics, constructors);
+  }
+
   private static void fusedDiscriminator() {
     Inputs f = FLOAT_INPUTS[0];
     float fx = Float.intBitsToFloat((int) f.x());
@@ -200,22 +298,28 @@ public final class NativeFmaExecutionCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    if (args.length != 3) {
+    if (args.length != 2) {
       throw new IllegalArgumentException(
-          "usage: NativeFmaExecutionCheck FLOAT_FINISHED.json DOUBLE_FINISHED.json NATIVE_EXPECTED");
+          "usage: NativeFmaExecutionCheck LIBRARY_ENVELOPE.json NATIVE_EXPECTED");
     }
-    Map<Integer, Long> oracle = readOracle(Path.of(args[2]));
-    FinishedModuleReplay.FinishedMethod floatMethod = readMethod(Path.of(args[0]),
-        "6a1bcedda0bba6918743c636cc2ce7286bf4b7f1c19e18f6457d93e93d131831");
-    FinishedModuleReplay.FinishedMethod doubleMethod = readMethod(Path.of(args[1]),
-        "b8ee0b0a15a671f74812b43f84a849972f31b78ad4783992a076cbcb04dfb4e5");
+    Map<Integer, Long> oracle = readOracle(Path.of(args[1]));
+    Library library = buildLibraryEnvelope(Path.of(args[0]));
+    FinishedModuleReplay.FinishedMethod floatMethod = library.methods().get(0);
+    FinishedModuleReplay.FinishedMethod doubleMethod = library.methods().get(1);
     check("Float method owns its three FP operand conversions and Math.fma Float call",
         hasFmaCall(floatMethod, "(FFF)F"));
     check("Double method owns its three FP operand conversions and Math.fma Double call",
         hasFmaCall(doubleMethod, "(DDD)D"));
     fusedDiscriminator();
-    runRows("Float", floatMethod, oracle, FLOAT_INPUTS, true);
-    runRows("Double", doubleMethod, oracle, DOUBLE_INPUTS, false);
+    runRows("direct Float", floatMethod,
+        load(floatMethod.owner().replace('/', '.'), emit(floatMethod), floatMethod),
+        oracle, FLOAT_INPUTS, true);
+    runRows("direct Double", doubleMethod,
+        load(doubleMethod.owner().replace('/', '.'), emit(doubleMethod), doubleMethod),
+        oracle, DOUBLE_INPUTS, false);
+    Object envelopeModule = loadLibrary(library.entries(), floatMethod);
+    runRows("envelope Float", floatMethod, envelopeModule, oracle, FLOAT_INPUTS, true);
+    runRows("envelope Double", doubleMethod, envelopeModule, oracle, DOUBLE_INPUTS, false);
     System.out.println("NativeFmaExecutionCheck: " + checks + " checks passed");
   }
 
