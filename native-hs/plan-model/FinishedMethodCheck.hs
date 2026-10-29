@@ -21,6 +21,7 @@ main = do
   positiveRoundTrip
   constructorTagRoundTrip
   r2ReadWindows
+  w1ReadWindows
   savedRefPopWindows
   moduleTablesAdmit
   refusalRows
@@ -463,6 +464,45 @@ r2ReadWindows = do
     (refused ([FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;",
       FLdcInt 0, FArrayLoad, FCheckCast "ghcjvm.rts.ConN",
       FGetField "ghcjvm.rts.ConN" "r0" "Ljava/lang/Object;", FStoreRef 2] ++ finish) 3)
+
+w1ReadWindows :: IO ()
+w1ReadWindows = do
+  let (provided, labelMap) = pools
+      w1 = "ghcjvm.rts.Con$W1"
+      bank index = [FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;",
+                    FLdcInt index, FArrayLoad]
+      readWord index slot = bank index ++ [FCheckCast w1, FGetField w1 "w0" "J", FStoreWord slot]
+      finish = [FLdcInt 0, FIReturn]
+      valid code locals = let method = sampleMethod {fmCode=code ++ finish, fmMaxLocals=locals}
+                         in validateFinishedMethod provided labelMap [method] method == Right ()
+      refused code locals = not (valid code locals)
+  assert "W1 first REF register and two-slot local validate" (valid (readWord 0 2) 4)
+  assert "W1 last REF register validates" (valid (readWord 63 2) 4)
+  assert "W1 higher two-slot local validates" (valid (readWord 0 5) 7)
+  assert "W1 negative REF register refuses" (refused (readWord (-1) 2) 4)
+  assert "W1 REF register beyond bank refuses" (refused (readWord 64 2) 4)
+  assert "W1 long needs its second local slot" (refused (readWord 0 2) 3)
+  assert "W1 cannot overwrite receiver or Fiber" (refused (readWord 0 1) 4)
+  assert "W1 cannot read arbitrary object reference"
+    (refused [FLoadRef 0,FCheckCast w1,FGetField w1 "w0" "J",FStoreWord 2] 4)
+  assert "W1 field requires its exact cast"
+    (refused (bank 0 ++ [FGetField w1 "w0" "J",FStoreWord 2]) 4)
+  assert "W1 cast cannot escape its read window" (refused (bank 0 ++ [FCheckCast w1,FPop]) 4)
+  assert "W1 word cannot escape without a word-local store"
+    (refused (bank 0 ++ [FCheckCast w1,FGetField w1 "w0" "J",FPop2]) 4)
+  assert "W1 cannot use a reference store for its word"
+    (refused (bank 0 ++ [FCheckCast w1,FGetField w1 "w0" "J",FStoreRef 2]) 4)
+  assert "W1 cannot read another field"
+    (refused (bank 0 ++ [FCheckCast w1,FGetField w1 "w1" "J",FStoreWord 2]) 4)
+  assert "W1 cannot use a non-word payload descriptor"
+    (refused (bank 0 ++ [FCheckCast w1,FGetField w1 "w0" "I",FStoreWord 2]) 4)
+  assert "W1 cannot use a non-reference bank descriptor"
+    (refused ([FLoadRef 1,FGetField "ghcjvm.rts.Fiber" "w" "[J",FLdcInt 0,FArrayLoad,
+      FCheckCast w1,FGetField w1 "w0" "J",FStoreWord 2]) 4)
+  assert "W1 read window cannot be split by a branch label"
+    (refused (bank 0 ++ [FCheckCast w1,FLabel "split",FGetField w1 "w0" "J",FStoreWord 2]) 4)
+  assert "W1 cannot write its immutable payload"
+    (refused (bank 0 ++ [FCheckCast w1,FLdcLong 3,FPutField w1 "w0" "J"]) 4)
 
 savedRefPopWindows :: IO ()
 savedRefPopWindows = do

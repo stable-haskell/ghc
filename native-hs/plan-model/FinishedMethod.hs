@@ -722,6 +722,7 @@ validateFinishedMethod provided labelMap moduleMethods m = do
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkConstructorTagWindows ctx (fmCode m)
   checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
+  checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m)
   checkApplyStatusWindows ctx (fmCode m)
   checkApplyFrameWindows ctx (fmCode m)
@@ -775,7 +776,7 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     conInfo = FGetField castOwner "info" "Lghcjvm/rts/Info;"
     infoTag = FGetField "ghcjvm.rts.Info" "tag" "I"
     checkAt i = case drop i code of
-      FCheckCast cls : _ | cls == r2Owner -> Right ()
+      FCheckCast cls : _ | cls `elem` [r2Owner, "ghcjvm.rts.Con$W1"] -> Right ()
       FCheckCast cls : rest -> do
         unless (cls == castOwner)
           (Left ("checkcast target is not ghcjvm.rts.Con at " ++ ctx))
@@ -831,6 +832,34 @@ checkR2ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
     isRefArrayLoad start = case drop start code of
       FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
         field == rBank && 0 <= index && index < fiberRegisterCapacity
+      _ -> False
+
+-- | A boxed single-word constructor returns in the REF bank. Extract its
+-- payload only through the exact W1 cast/field window, consuming the long
+-- into two ordinary local slots. This is structural carrier validation;
+-- source-aware assembly must separately prove the constructor and compare
+-- the complete emitted method. It does not authorize arbitrary unboxing.
+checkW1ReadWindows :: String -> Int -> [FinishedOp] -> Either String ()
+checkW1ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    w1Owner = "ghcjvm.rts.Con$W1"
+    payload = FGetField w1Owner "w0" "J"
+    checkAt i = case drop i code of
+      FCheckCast cls : rest | cls == w1Owner -> do
+        unless (i >= 4 && isRefArrayLoad (i - 4))
+          (Left ("W1 cast is not fed by a bounded Fiber.r array load at " ++ ctx))
+        case rest of
+          field : FStoreWord slot : _ | field == payload && wordSlot slot -> Right ()
+          _ -> Left ("W1 cast lacks the exact word-local read window at " ++ ctx)
+      field : rest | field == payload ->
+        unless (i > 0 && code !! (i - 1) == FCheckCast w1Owner
+            && case rest of FStoreWord slot : _ -> wordSlot slot; _ -> False)
+          (Left ("W1 field read is outside the exact word-local window at " ++ ctx))
+      _ -> Right ()
+    wordSlot slot = 2 <= slot && slot < maxLocals - 1
+    isRefArrayLoad start = case drop start code of
+      FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        : FLdcInt index : FArrayLoad : _ -> 0 <= index && index < fiberRegisterCapacity
       _ -> False
 
 -- | One saved REF may be popped only after the resume has first popped
@@ -1110,7 +1139,7 @@ checkOp ctx owner maxLocals op = case op of
   FLdcLong _ -> Right ()
   FGetField o n d -> checkField False o n d
   FPutField o n d -> checkField True o n d
-  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R2"])
+  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R2", "ghcjvm.rts.Con$W1"])
     (Left ("checkcast target is not an admitted constructor at " ++ ctx))
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
@@ -1175,6 +1204,7 @@ checkOp ctx owner maxLocals op = case op of
       | (o, n, d) == ("ghcjvm.rts.Info", "tag", "I") = Right ()
       | o == "ghcjvm.rts.Con$R2"
           && (n, d) `elem` [("r0", "Ljava/lang/Object;"), ("r1", "Ljava/lang/Object;")] = Right ()
+      | (o, n, d) == ("ghcjvm.rts.Con$W1", "w0", "J") = Right ()
       | o == owner && n == "infos" && d == "[Lghcjvm/rts/Info;" = Right ()
       | o == owner && (n, d) `elem` admittedModuleFields = Right ()
       | otherwise = Left ("unlisted field at " ++ ctx ++ ": " ++ o ++ "." ++ n)
