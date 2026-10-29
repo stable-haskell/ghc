@@ -236,3 +236,7 @@ class NativeStaticFpLiteralAcceptance(unittest.TestCase):
 
     def test_static_double_literal(self) -> None:
         _run_case(self, "double")
+
+
+if __name__ == "__main__":
+    unittest.main()
