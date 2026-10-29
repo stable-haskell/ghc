@@ -36,39 +36,88 @@ native_tools = _load("native_reference_tools_for_static_fp_edges",
                      ROOT / "tests/e2e/native_reference_tools.py")
 common, demo, _sha = basics.common, basics.demo, basics._sha
 
-CASES = {
+COMBINED_SOURCE_CONTROLS = {
     "float": {
         "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/float/Main.hs",
         "sha256": "0deca7cdbe247eaa9fefaa981c2d4ce0c6e99aa2777d3aa25798c9ca9536096c",
-        "payload_sources": (b"negativeZero = castWord32ToFloat 0x80000000",
-                            b"F# 1.401298464324817e-45#",
-                            b"F# 1.1754943508222875e-38#",
-                            b"F# 3.4028234663852886e38#"),
+        "sources": (b"negativeZero = castWord32ToFloat 0x80000000",
+                    b"F# 1.401298464324817e-45#", b"F# 1.1754943508222875e-38#",
+                    b"F# 3.4028234663852886e38#"),
         "bits": (0x80000000, 1, 0x00800000, 0x7f7fffff),
-        "label": "Float#",
     },
     "double": {
         "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/double/Main.hs",
         "sha256": "0238d5415376456758244df5eb58fff0fd15910f42cd0e4d1fc05a326e2c3656",
-        "payload_sources": (b"negativeZero = castWord64ToDouble 0x8000000000000000",
-                            b"D# 4.9406564584124654e-324##",
-                            b"D# 2.2250738585072014e-308##",
-                            b"D# 1.7976931348623157e308##"),
-        "bits": (0x8000000000000000, 1, 0x0010000000000000, 0x7fefffffffffffff),
-        "label": "Double#",
+        "sources": (b"negativeZero = castWord64ToDouble 0x8000000000000000",
+                    b"D# 4.9406564584124654e-324##", b"D# 2.2250738585072014e-308##",
+                    b"D# 1.7976931348623157e308##"),
+        "bits": (0x8000000000000000, 1, 0x0010000000000000,
+                 0x7fefffffffffffff),
+    },
+}
+
+CASES = {
+    "float-negative-zero": {
+        "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/float/negative-zero/Main.hs",
+        "sha256": "45b3086ee3cf1e13ee0921c171d074ba6bae59feb2d3a6ef40bdb866ab72998c",
+        "source": b"edge = castWord32ToFloat 0x80000000",
+        "bits": 0x80000000, "label": "Float# negative zero",
+    },
+    "float-min-subnormal": {
+        "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/float/min-subnormal/Main.hs",
+        "sha256": "104056a5a4d18fa2e3704bf481b727bffd267f7fa5fa36b2abc2adddf5d4d11c",
+        "source": b"edge = F# 1.401298464324817e-45#",
+        "bits": 1, "label": "Float# minimum subnormal",
+    },
+    "float-min-normal": {
+        "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/float/min-normal/Main.hs",
+        "sha256": "5d4314199bfa5b26ee081054aa60dcd4ba2105c9dad9d8d5a2de5780a89caa0d",
+        "source": b"edge = F# 1.1754943508222875e-38#",
+        "bits": 0x00800000, "label": "Float# minimum normal",
+    },
+    "float-max-finite": {
+        "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/float/max-finite/Main.hs",
+        "sha256": "6114bd6afcb19806dd86f5e1b066906b6b57c10b83eb6c433ad80150be7b700c",
+        "source": b"edge = F# 3.4028234663852886e38#",
+        "bits": 0x7f7fffff, "label": "Float# maximum finite",
+    },
+    "double-negative-zero": {
+        "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/double/negative-zero/Main.hs",
+        "sha256": "423838f0cc6bd8417a8f9cec19ccb2a042b753f9c2526ec7501697c29c095f9e",
+        "source": b"edge = castWord64ToDouble 0x8000000000000000",
+        "bits": 0x8000000000000000, "label": "Double# negative zero",
+    },
+    "double-min-subnormal": {
+        "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/double/min-subnormal/Main.hs",
+        "sha256": "8cb818c1bd39b2dc6ed4cbcfb1bc24b4928e28c5d02d589600927bbb3af5f984",
+        "source": b"edge = D# 4.9406564584124654e-324##",
+        "bits": 1, "label": "Double# minimum subnormal",
+    },
+    "double-min-normal": {
+        "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/double/min-normal/Main.hs",
+        "sha256": "596e111da6144cd34aaac6aa57e59b4d21ddfb0ec4a13392559994a2c93519db",
+        "source": b"edge = D# 2.2250738585072014e-308##",
+        "bits": 0x0010000000000000, "label": "Double# minimum normal",
+    },
+    "double-max-finite": {
+        "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/double/max-finite/Main.hs",
+        "sha256": "914c3b69b15eca68d695dddb568fc0e834a91a35a8b18bde2a2f943f7dbd5444",
+        "source": b"edge = D# 1.7976931348623157e308##",
+        "bits": 0x7fefffffffffffff, "label": "Double# maximum finite",
     },
 }
 
 
+
 def _expected(case: str) -> bytes:
-    return b"".join(f"{word}\n".encode("ascii") for word in CASES[case]["bits"])
+    return f"{CASES[case]['bits']}\n".encode("ascii")
 
 
 def _validate_source_bytes(test: unittest.TestCase, case: str, data: bytes) -> bytes:
     spec = CASES[case]
     test.assertEqual(_sha(data), spec["sha256"], f"{spec['label']} edge fixture source changed")
-    for source in spec["payload_sources"]:
-        test.assertIn(source, data, f"fixture lost exact {spec['label']} payload source {source!r}")
+    test.assertIn(spec["source"], data,
+                  f"fixture lost exact {spec['label']} payload source {spec['source']!r}")
     return data
 
 
@@ -174,7 +223,7 @@ def _run_case(test: unittest.TestCase, case: str) -> None:
     (log / "attribution.json").write_text(json.dumps({
         "case": case, "fixture_sha256": spec["sha256"],
         "native_ghc_sha256": basics.PINNED_GHC_SHA256,
-        "expected_bits": list(spec["bits"]), "expected_stdout": expected.decode("ascii"),
+        "expected_bits": [spec["bits"]], "expected_stdout": expected.decode("ascii"),
         "native_oracle_status": "passed" if native_problem is None else "blocked-or-failed",
         "native_oracle_stage": native_stage, "native_oracle_problem": native_problem,
         "native_exception_file": "native-oracle-exception.txt" if native_exception else None,
@@ -191,12 +240,34 @@ def _run_case(test: unittest.TestCase, case: str) -> None:
 class NativeStaticFpEdgeFixtures(unittest.TestCase):
     """Pure source and raw-bit golden controls; no compiler or JVM children."""
 
-    def test_original_source_hashes_and_ieee_goldens(self) -> None:
-        self.assertEqual(_expected("float"), b"2147483648\n1\n8388608\n2139095039\n")
-        self.assertEqual(_expected("double"), b"9223372036854775808\n1\n4503599627370496\n9218868437227405311\n")
+    def test_split_source_hashes_and_ieee_goldens(self) -> None:
+        goldens = {
+            "float-negative-zero": b"2147483648\n",
+            "float-min-subnormal": b"1\n",
+            "float-min-normal": b"8388608\n",
+            "float-max-finite": b"2139095039\n",
+            "double-negative-zero": b"9223372036854775808\n",
+            "double-min-subnormal": b"1\n",
+            "double-min-normal": b"4503599627370496\n",
+            "double-max-finite": b"9218868437227405311\n",
+        }
         for case in CASES:
             with self.subTest(case=case):
                 _source(self, case)
+                self.assertEqual(_expected(case), goldens[case])
+        self.assertEqual(tuple(int(line) for line in b"2147483648\n1\n8388608\n2139095039\n".splitlines()),
+                         COMBINED_SOURCE_CONTROLS["float"]["bits"])
+        self.assertEqual(tuple(int(line) for line in b"9223372036854775808\n1\n4503599627370496\n9218868437227405311\n".splitlines()),
+                         COMBINED_SOURCE_CONTROLS["double"]["bits"])
+        for width, spec in COMBINED_SOURCE_CONTROLS.items():
+            data = spec["fixture"].read_bytes()
+            self.assertEqual(_sha(data), spec["sha256"], f"combined {width} source changed")
+            for source in spec["sources"]:
+                self.assertIn(source, data)
+        original_failed = ROOT / "tests/e2e/fixtures/static-fp-edges/original-failed/float/Main.hs"
+        self.assertEqual(_sha(original_failed.read_bytes()),
+                         "e574a418cab0a99ca55f9bdbd41d2fb8395c1a5f5251d17b3a0c3023e06b5025")
+        self.assertIn(b"negativeZero = F# (-0.0#)", original_failed.read_bytes())
 
     def test_mutated_source_is_refused(self) -> None:
         for case in CASES:
@@ -209,11 +280,29 @@ class NativeStaticFpEdgeFixtures(unittest.TestCase):
 class NativeStaticFpEdgeAcceptance(unittest.TestCase):
     maxDiff = 4096
 
-    def test_static_float_edge_payloads(self) -> None:
-        _run_case(self, "float")
+    def test_static_float_negative_zero_payload(self) -> None:
+        _run_case(self, "float-negative-zero")
 
-    def test_static_double_edge_payloads(self) -> None:
-        _run_case(self, "double")
+    def test_static_float_min_subnormal_payload(self) -> None:
+        _run_case(self, "float-min-subnormal")
+
+    def test_static_float_min_normal_payload(self) -> None:
+        _run_case(self, "float-min-normal")
+
+    def test_static_float_max_finite_payload(self) -> None:
+        _run_case(self, "float-max-finite")
+
+    def test_static_double_negative_zero_payload(self) -> None:
+        _run_case(self, "double-negative-zero")
+
+    def test_static_double_min_subnormal_payload(self) -> None:
+        _run_case(self, "double-min-subnormal")
+
+    def test_static_double_min_normal_payload(self) -> None:
+        _run_case(self, "double-min-normal")
+
+    def test_static_double_max_finite_payload(self) -> None:
+        _run_case(self, "double-max-finite")
 
 
 if __name__ == "__main__":
