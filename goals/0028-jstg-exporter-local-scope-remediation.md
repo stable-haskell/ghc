@@ -2247,7 +2247,7 @@ corrections but are not counted as active implementation.
 | Owner / model | Actual work | Reserved paths | Next result / dependency |
 | --- | --- | --- | --- |
 | Root / gpt-6.1-sol | Integration, consequential review, preserved qualification | Shared integration tree, Make/install, CURRENT | Preserve qualified T7689 installation; review native algebraic profile and assembled consumer before next installed-source check. |
-| sol_native_apply_finish / gpt-6.1-sol | Active compiler implementation | Isolated `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-sol-cgrun007-20261030`; native algebraic source/context/producer/envelope helpers | Full cgrun007 native envelope from fresh source; current producer declines `let is outside the producer scope`. Source-derived components pass, whole pipeline remains UNRUN. |
+| sol_native_apply_finish / gpt-6.1-sol | Active compiler implementation | Isolated `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-sol-cgrun007-20261030`; native algebraic source/context/producer/envelope helpers | Complete cgrun007 native request passes source validation/closed codec/global placement (request SHA5824e17a294a421eac5fd87f9cf8214ba6b74850604653ad99bfd687f1640790). Tree Typeable external uses narrowly source-proven deferred closure resolution, without guessing CAF/static lifetime. Next: actual five-method Function/resume/private-thunk emission, Java replay, then installed-source/JAR check; full envelope/JAR remains UNRUN. |
 | luna_upstream_ledger / gpt-6-luna | Active reporting implementation | Isolated `/private/tmp/jvm-ghc-upstream-ledger-20261030`; `scripts/ghc_testsuite_ledger.py`, runner integration, focused tests, `state/ghc-testsuite/ledger.json` | Cumulative official attempt ingestion and maintained report command, verified retained backfill, named discovered denominator, per-attempt and summary implementation commit/artifact/profile bindings. No compiler rebuild. |
 | luna_upstream_next / gpt-6-luna | Active Java algebraic-profile consumer implementation | Isolated `/private/tmp/jvm-ghc-algebraic-consumer-20261030`; finished ModuleEnvelopeMain/Writer/Replay and new typed algebraic contexts/checks | Consume source-owned Function/resume/private-thunk claims through the production Loader; frozen schema is available, actual whole native envelope is the next dependency. |
 
@@ -2258,6 +2258,42 @@ identities, nested module and shard positives, forbidden Arrays/<clinit>/foreign
 references, and preservation of prior output on failed rebuild. Maintained
 `make compiler-assemble-loader-check`; no broad rebuild was needed for this
 check. The qualified T7689 installation remains unchanged.
+
+User-authorized external Muse coexistence (2026-10-30): RESERVED for the
+side operator to launch; not yet counted as active implementation. Native
+Sol/Luna compiler ownership continues. Muse receives the substantial Goal0010/
+0023 wait-wake/STM/NIO outcome at isolated base39b067255e25bb4ca2caecfffc1748fca9bcaca0,
+worktree `/private/tmp/jvm-ghc-runtime-waitwake-20261030`, branch
+`agent/muse/runtime-waitwake-20261030`. Launch with
+`muse --yolo --parallel-tool-calls`; finite2h/512-step source assignment, at most
+ONE concurrent child in a SECOND isolated/disjoint worktree, no recursive fan-out.
+Root+3 native sessions+Muse+one child <=6 total writers; fewer under host contention.
+Reconcile DEFECTS.md against this CURRENT source before proposing fixes: D-028
+canonical retry groups/cancel boundaries and NIO closed rechecks are already in
+source, so their old reports are not new defects. Preserve original reproducers,
+source-only/UNRUN distinctions and all existing commits; do not invent changes.
+
+Muse-exclusive production candidates (existing public contracts remain stable):
+`jvm/rts/src/ghcjvm/rts/{StmTxn,StmRetryGroup,Stm,TVar,WaitEdge,NioWait}.java`.
+Muse may add focused tests under exclusive `MuseWaitWake*` / `MuseStm*` class
+names in `jvm/rts/test/ghcjvm/rts/` and Haskell cases under
+`tests/e2e/fixtures/runtime-waitwake/`; retain original independent oracles.
+Partition these paths with its one child before writing. No current Codex writer
+owns those files. Root retains Fiber/Scheduler/Thunk/AsyncUnwind, HeapClosureOps/
+Con/Abi/Info, Loader/Linker, all compiler/carrier/build/install/Make/registry/
+CURRENT/DEFECTS integration paths. Any needed shared-file change is a proposed
+patch to Root, never an edit in Root's tree or another author's branch. No
+interface/lifetime/JMM-ordering changes by implication; consequential runtime
+semantics receive Sol or requested Astra review before integration/expensive runs.
+
+Focused qualification requests go to Root with immutable commit(s), exact test
+class/target argv, required source/artifact/profile bindings, owned output path,
+expected assertions and existing CPU/RSS/wall limits. Mark UNRUN until Root
+consumes actual exit/output. Root alone schedules and executes under the existing
+ONE global heavy lease; Muse and child start no competing GHC/JVM/build/test job.
+Source work may continue with finite supervised allowances; source-work budgets
+do not relax compiler/test caps. No new approval packet/framework/push, and no
+completion claim for dependency-bound0012/0027/0013.
 
 Standing reporting requirement: EVERY upstream attempt and summary carries its
 relevant full implementation commit and available source/artifact/profile
