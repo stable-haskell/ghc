@@ -155,9 +155,10 @@ import ModuleCollection
   )
 import Data.Maybe (isNothing)
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
+import ModuleRefCaseLower (caseShape, lowerRefCaseMethods, unboxedCaseConstructor)
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
-import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
+import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..), bodyAltResumes)
 import ModuleScaffold
   ( CollectionAssembly (..)
   , ModuleAssembly
@@ -435,7 +436,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -529,6 +530,8 @@ collectionEnvelope docHash srcHash raw doc = do
       -- and refuse as an invalid document, never a first-match
       -- scalar fallback.
       [] -> case entry of
+        (_, _, Nothing, _) | Just alt <- lookupAlt ident, not (null (bodyAltResumes alt)) ->
+          either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
         (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
           (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
             Just (Right refMethods) -> Right refMethods
@@ -595,8 +598,8 @@ helperEntryPresent doc =
         && LM.identName ident == "main"
         && LM.identNs ident == "v"
         && LM.identOrd ident == Nothing
-    isPlannedRhs (AstClosure "reentrant" _ _ (_ : _) _ (Just reps) deadEnd) =
-      not (null reps) && deadEnd /= Just True
+    isPlannedRhs (AstClosure "reentrant" _ _ (_ : _) _ (Just _) deadEnd) =
+      deadEnd /= Just True
     isPlannedRhs (AstClosure "updatable" "caf" _ [] _ (Just reps) deadEnd) =
       not (null reps) && deadEnd /= Just True
     isPlannedRhs _ = False
@@ -604,7 +607,8 @@ helperEntryPresent doc =
 -- | The entryless collection join for one helper document: the same
 -- stages as 'collectionEnvelope' — admission, placements, the REF
 -- partition, scalar selection, per-block plans, the validated request
--- and placed entries — but helpers never bridge pairs or frames (a
+-- and placed entries, including source-derived REF case return points.
+-- Helpers never bridge the legacy scalar pairs or frames (a
 -- genuine scope decline stays a scope decline), the request carries
 -- no program entry, and the join and consumer are the entryless ones
 -- below. The exact join never runs here: route selection forced this
@@ -616,7 +620,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -665,21 +669,24 @@ helperLowerOne
   -> String
   -> (LM.Identity, Integer, Maybe Plan, [MethodInfo])
   -> Either EnvelopeRefusal [FinishedMethod]
-helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos) = case mplan of
-  Nothing -> case (lookupAlt ident, refBodyShape doc ident) of
-    (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
-      Just (Right refMethods) -> Right refMethods
-      Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
-      Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
-      Nothing -> Left (InvalidDocument ("library REF entry does not engage: " ++ LM.prettyIdentity ident))
-    (Nothing, _) -> Left (InvalidDocument ("library plan-less entry without a body alternative: " ++ LM.prettyIdentity ident))
-    (Just _, Nothing) -> Left (InvalidDocument ("library REF alternative disagrees with the AST probe: " ++ LM.prettyIdentity ident))
-  Just plan
-    | any isFrameOp (pCode plan) ->
-        Left (UnsupportedShape ("library frame continuation is outside the producer scope: " ++ LM.prettyIdentity ident))
-    | otherwise -> case adaptPureBody ident label infos plan of
-        Right scalarMethod -> Right [scalarMethod]
-        Left genericWhy -> Left (UnsupportedShape genericWhy)
+helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos)
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, not (null (bodyAltResumes a))] =
+      either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
+  | otherwise = case mplan of
+    Nothing -> case (lookupAlt ident, refBodyShape doc ident) of
+      (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
+        Just (Right refMethods) -> Right refMethods
+        Just (Left (RefScopeDecline why)) -> Left (UnsupportedShape why)
+        Just (Left (RefJoinContradiction why)) -> Left (InvalidDocument why)
+        Nothing -> Left (InvalidDocument ("library REF entry does not engage: " ++ LM.prettyIdentity ident))
+      (Nothing, _) -> Left (InvalidDocument ("library plan-less entry without a body alternative: " ++ LM.prettyIdentity ident))
+      (Just _, Nothing) -> Left (InvalidDocument ("library REF alternative disagrees with the AST probe: " ++ LM.prettyIdentity ident))
+    Just plan
+      | any isFrameOp (pCode plan) ->
+          Left (UnsupportedShape ("library frame continuation is outside the producer scope: " ++ LM.prettyIdentity ident))
+      | otherwise -> case adaptPureBody ident label infos plan of
+          Right scalarMethod -> Right [scalarMethod]
+          Left genericWhy -> Left (UnsupportedShape genericWhy)
   where
     entryTriple = (ident, label, infos)
     lookupAlt i = case [a | a <- mrBodyAlts req, rbaIdent a == i] of
@@ -726,20 +733,25 @@ runLibraryJoin doc req placed methods = do
   unless (rederived == methods)
     (Left "library methods are not the re-derivation of the bound entry plans")
   placements <- collectionPlacements req
-  unless (length methods == length placements)
-    (Left "library expects one entry method per placed binding")
-  unless (map fmName methods == ["b" ++ show (cmLabel cm) | cm <- placements])
-    (Left "library methods are not the placed entry labels in module-global order")
-  unless (map fmBinding methods == [cmBinding cm | cm <- placements])
+  let methodLabels cm = case [infos | (i,_,Nothing,infos) <- placed,i==cmBinding cm] of
+        [infos] | length infos > 1 -> map (toInteger . miIndex) infos
+        _ -> [cmLabel cm]
+      expectedNames = ["b"++show label | cm <- placements,label <- methodLabels cm]
+      libraryExpectedBindings = [cmBinding cm | cm <- placements,_ <- methodLabels cm]
+  unless (map fmName methods == expectedNames)
+    (Left "library methods are not the complete placed entry/resume labels in module-global order")
+  unless (map fmBinding methods == libraryExpectedBindings)
     (Left "library bindings disagree with the placed methods")
   mapM_ (checkPairMethodOwner owner) methods
   pairCheckDuplicateDecls methods
   libraryCheckTables req
   libraryJoinCaf (map LM.staticEntryId (mrStatics req)) methods
   let staticIds = map LM.staticEntryId (mrStatics req)
-  mapM_ (checkOne staticIds) (zip placements methods)
+  mapM_ (\cm -> case [m | m <- methods,fmBinding m==cmBinding cm,fmName m=="b"++show (cmLabel cm)] of
+      [entry] -> checkOne staticIds (cm,entry)
+      _ -> Left "library binding has no unique placed entry method") placements
   let provided = map cmBinding placements
-      labelMap = [(cmBinding cm, cmLabel cm) | cm <- placements]
+      labelMap = [(cmBinding cm,label) | cm <- placements,label <- methodLabels cm]
   mapM_ (validateFinishedMethod provided labelMap methods) methods
   where
     rederive placedTriples docHash srcHash entry = case helperLowerOne doc req placedTriples docHash srcHash entry of
@@ -1994,14 +2006,14 @@ buildImportRows tops exts extDecl importIds classified = mapM importRow importId
       _ -> Right []
 
 -- | Declared constructors with their tags and field
--- representations. Unboxed layouts are outside the envelope scope
--- and refuse, and every constructor's tycon must be declared with
+-- representations. Canonical zero/one unboxed case products have no
+-- boxed row; other unboxed layouts refuse. Each boxed tycon is declared with
 -- a matching tag, exactly as the ordinary producer demands:
 -- admission never checks the tables, so this gate is load-bearing.
 buildCtors :: AstDoc -> Either EnvelopeRefusal [LM.Constructor]
 buildCtors doc = do
   tyconTable <- mapM convertTycon (astTycons doc)
-  ctors <- mapM convert (astConstructors doc)
+  ctors <- mapM convert (filter (not . unboxedCaseConstructor) (astConstructors doc))
   mapM_ (checkTycon tyconTable) ctors
   pure ctors
   where

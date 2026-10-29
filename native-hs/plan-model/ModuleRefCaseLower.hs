@@ -1,0 +1,432 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Bounded source-derived REF cases. Every suspension owns an explicit
+-- return point; Java locals are reconstructed from incoming banks and saved
+-- stack payloads. External callable shapes are never guessed: Apply consumes
+-- source-proven lifted values and the source case proves its result lanes.
+module ModuleRefCaseLower
+  ( unboxedCaseConstructor, caseShape, caseMethodInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods ) where
+
+import Control.Monad (unless)
+import Data.List (elemIndex, nub)
+import qualified LinkMetadata as LM
+import FinishedMethod
+import Jstg.Ast
+import ModuleApplyTailLower (staticWordLiteral)
+import ModuleRefTailLower (voidPrimIdentity)
+import ModuleRequest
+
+key :: AstIdent -> Maybe LM.Identity
+key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
+  | not (null u), not (null m), not (null n)
+  , maybe True (\x -> x >= 0 && x <= 2147483647) o =
+      Just (LM.Identity "binding" u m n "v" (fmap fromInteger o) p)
+key _ = Nothing
+
+source :: AstDoc -> LM.Identity -> Maybe (AstBinder, AstRhs)
+source doc ident = case [(b,r) | AstBindGroup _ [AstBind b r] <- astItems doc,
+                                    key (binderIdent b) == Just ident] of
+  [x] -> Just x
+  _ -> Nothing
+
+caseShape :: AstDoc -> LM.Identity -> Bool
+caseShape doc ident = case source doc ident of
+  Just (_,AstClosure "reentrant" _ [] args@(_:_) AstCase{} (Just reps) Nothing) ->
+    reps `elem` [[],[AstRep "lifted"]] && all (\b -> binderReps b `elem` [[],[AstRep "lifted"]]) args
+  _ -> False
+
+bodyOf :: AstRhs -> AstExpr
+bodyOf AstClosure{closureBody = e} = e
+bodyOf _ = AstLit NullAddrLiteral
+argsOf :: AstRhs -> [AstBinder]
+argsOf AstClosure{closureArgs = bs} = bs
+argsOf _ = []
+repsOf :: AstRhs -> Maybe [AstRep]
+repsOf AstClosure{closureTypeReps = rs} = rs
+repsOf _ = Nothing
+
+locals :: AstExpr -> [AstIdent]
+locals e = case e of
+  AstCase scrut b _ as -> locals scrut ++ [binderIdent b] ++ concat
+    [map binderIdent bs ++ locals r | AstAlt _ bs r <- as]
+  _ -> []
+
+canonical :: Entity -> String -> AstIdent -> Bool
+canonical entity name i = identEntity i == entity && identName i == name
+  && identUnit i == Just "ghc-internal" && identModule i == Just "GHC.Internal.Types"
+  && identNamespace i == (if entity == ConstructorEntity then "d" else "t")
+  && identParent i == Nothing && identOrdinal i == Nothing
+
+free :: AstExpr -> [AstIdent]
+free e = nub $ case e of
+  AstApp f as -> [v | v <- f : [a | AstVar a <- as], key v == Nothing, v /= voidPrimIdentity]
+  AstCon _ as _ -> [v | AstVar v <- as, key v == Nothing, v /= voidPrimIdentity]
+  AstCase s b _ as -> free s ++ concat
+    [filter (`notElem` (binderIdent b : map binderIdent bs)) (free r) | AstAlt _ bs r <- as]
+  _ -> []
+
+caseGlobalRefs :: AstExpr -> [LM.Identity]
+caseGlobalRefs e = nub $ case e of
+  AstApp f as -> [k | v <- f : [a | AstVar a <- as], v /= voidPrimIdentity, Just k <- [key v]]
+  AstCon _ as _ -> [k | AstVar v <- as, Just k <- [key v]]
+  AstCase s _ _ as -> caseGlobalRefs s ++ concat [caseGlobalRefs r | AstAlt _ _ r <- as]
+  _ -> []
+
+-- Unboxed products are bank contracts, never boxed constructor-table rows.
+unboxedCaseConstructor :: AstConstructor -> Bool
+unboxedCaseConstructor (AstConstructor con tc tag arity (UnboxedLayout "tuple")) =
+  tag == 1 && ((canonical ConstructorEntity "(##)" con && canonical TyconEntity "Unit#" tc && arity == 0)
+    || (canonical ConstructorEntity "MkSolo#" con && canonical TyconEntity "Solo#" tc && arity == 1))
+unboxedCaseConstructor _ = False
+
+-- Source preorder allocates one ResumeBlock per case, not per branch.
+data Point = Point AstExpr [AstIdent] Int deriving (Eq, Show)
+points :: AstExpr -> Either String [Point]
+points e = case e of
+  AstCase scrut b typ alts -> do
+    unless (not (null alts)) (Left "REF case has no alternatives")
+    incoming <- case typ of
+      AlgAlt tc | canonical TyconEntity "List" tc -> do
+        unless (case alts of
+            [AstAlt DefaultAlt [] _] -> True
+            [AstAlt (DataAlt left) _ _,AstAlt (DataAlt right) _ _] ->
+              (canonical ConstructorEntity "[]" left && canonical ConstructorEntity ":" right)
+              || (canonical ConstructorEntity ":" left && canonical ConstructorEntity "[]" right)
+            _ -> False) (Left "REF List case needs exhaustive []/: or one default")
+        Right 1
+      MultiAlt n | n == 0 || n == 1 -> do
+        case alts of
+          [AstAlt (DataAlt con) bs _] -> do
+            unless (canonical ConstructorEntity (if n == 0 then "(##)" else "MkSolo#") con
+                && length bs == fromInteger n
+                && all ((== [AstRep "lifted"]) . binderReps) bs)
+              (Left "REF multi case does not prove its unboxed result lanes")
+            Right (fromInteger n)
+          _ -> Left "REF multi case needs one source data alternative"
+      _ -> Left "REF case type is outside the bounded family"
+    unless (case scrut of AstApp{} -> True; _ -> False)
+      (Left "REF case scrutinee is not an application")
+    let saved = nub (concat [filter (`notElem` (binderIdent b : map binderIdent bs)) (free r)
+                            | AstAlt _ bs r <- alts])
+    rest <- concat <$> mapM (\(AstAlt _ _ r) -> points r) alts
+    unless (null saved || all (\(AstAlt _ bs r) -> all (`notElem` free r) (binderIdent b:map binderIdent bs)) alts)
+      (Left "REF saved-reference case requires its incoming result to be discarded")
+    unless (length saved <= 1) (Left "REF case supports at most one saved reference")
+    pure (Point e saved incoming : rest)
+  AstApp{} -> Right []
+  AstCon{} -> Right []
+  _ -> Left "REF case body contains unsupported control flow"
+
+caseResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int,Int)]
+caseResumeLayout doc ident = do
+  (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
+  unless (caseShape doc ident) (Left "REF case source shape does not engage")
+  validateSource doc rhs
+  ps <- points (bodyOf rhs)
+  pure [(incoming,length saved) | Point _ saved incoming <- ps]
+
+-- | Source-owned entry and return-point descriptors. Consumers compare
+-- placement claims to these exact descriptors before using the tables.
+caseMethodInfos :: AstDoc -> LM.Identity -> Either String [MethodInfo]
+caseMethodInfos doc ident = do
+  (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
+  layout <- caseResumeLayout doc ident
+  base <- sourceLabel doc ident
+  let entry = MethodInfo (fromInteger base) Function ("b"++show base) (length (argsOf rhs)) 0
+        (length [() | b <- argsOf rhs,binderReps b == [AstRep "lifted"]]) 0 0 False
+      resumes = [MethodInfo (fromInteger label) ReturnPoint ("b"++show label) incoming 0 incoming 0 saved False
+        | (label,(incoming,saved)) <- zip [base+1..] layout]
+  pure (entry:resumes)
+
+sourceLabel :: AstDoc -> LM.Identity -> Either String Integer
+sourceLabel doc wanted = go 0 (astItems doc)
+  where
+    go _ [] = Left "REF case binding is absent from source placement"
+    go next (item:rest) = case item of
+      AstBindGroup _ [AstBind b rhs@AstClosure{}] -> do
+        ident <- maybe (Left "REF source placement lacks full identity") Right (key (binderIdent b))
+        count <- if caseShape doc ident then (1+) . length <$> points (bodyOf rhs)
+          else pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
+        if ident == wanted then Right next else go (next+toInteger count) rest
+      AstString{} -> go next rest
+      AstBindGroup _ [AstBind _ AstConRhs{}] -> go next rest
+      _ -> Left "REF source placement contains an unsupported top-level item"
+
+-- Lexical locals and representation contracts come from binders and source
+-- case products, never from invented wire call metadata or JVM local types.
+validateSource :: AstDoc -> AstRhs -> Either String ()
+validateSource doc rhs = walk (argsOf rhs) (maybe [] id (repsOf rhs)) (bodyOf rhs)
+  where
+    lifted = [AstRep "lifted"]
+    lookupRep scope v = case [binderReps b | b <- scope,binderIdent b == v] of
+      [rs] -> Right rs
+      _ -> case [rs | AstExternal i _ _ _ (Just rs) dead <- astExternals doc,i == v,dead /= Just True] of
+        [rs] | identOrdinal v == Nothing -> Right rs
+        _ -> case [binderReps b | AstBindGroup _ [AstBind b _] <- astItems doc,binderIdent b == v] of
+          [rs] -> Right rs
+          _ -> Left "REF case operand lacks a unique in-scope source declaration"
+    actual _ (AstVar v) | v == voidPrimIdentity = Right []
+    actual scope (AstVar v) = lookupRep scope v
+    actual _ (AstLitArg l) = do _ <- staticWordLiteral l; pure [AstRep "int"]
+    walk scope expected expr = case expr of
+      AstCase scrut b typ alts -> do
+        incoming <- case typ of
+          AlgAlt tc | canonical TyconEntity "List" tc -> Right lifted
+          MultiAlt n | n `elem` [0,1] -> Right (if n == 0 then [] else lifted)
+          _ -> Left "REF case result representation is outside family"
+        walk scope incoming scrut
+        mapM_ (branch scope expected b typ) alts
+      AstApp fun args -> do
+        reps <- mapM (actual scope) args
+        unless (all (\r -> r `elem` [[],lifted,[AstRep "int"]]) reps)
+          (Left "REF case argument representation is outside family")
+        case source doc =<< key fun of
+          Just (_,target@AstClosure{}) -> do
+            unless (closureUpdate target == "reentrant" && null (closureFree target)
+                && length args == length (argsOf target)
+                && reps == map binderReps (argsOf target)
+                && Just expected == repsOf target)
+              (Left "REF case own call disagrees with source formal/result contract")
+          _ | null args -> do
+                rs <- lookupRep scope fun
+                unless (rs == lifted && expected == lifted)
+                  (Left "REF local enter does not prove lifted result")
+            | key fun /= Nothing -> do
+                rs <- lookupRep scope fun
+                unless (rs == lifted) (Left "REF external callee is not a lifted source value")
+            | otherwise -> Left "REF case local higher-order application is outside family"
+      AstCon con args _ -> do
+        unless (canonical ConstructorEntity (if null expected then "(##)" else "MkSolo#") con
+            && expected `elem` [[],lifted] && length args == length expected)
+          (Left "REF unboxed return disagrees with enclosing result contract")
+        rs <- mapM (actual scope) args
+        unless (all (== lifted) rs) (Left "REF unboxed return operand is not lifted")
+        requireUnboxed con
+      _ -> Left "REF case contains unsupported effect/control flow"
+    branch scope expected binder typ (AstAlt con bs body) = do
+      unless (binderReps binder `elem` [[],lifted] && all ((== lifted).binderReps) bs)
+        (Left "REF case binder representation is outside family")
+      case (typ,con) of
+        (MultiAlt n,DataAlt c) -> do
+          unless (length bs == fromInteger n && canonical ConstructorEntity (if n==0 then "(##)" else "MkSolo#") c)
+            (Left "REF unboxed alternative contract disagrees")
+          requireUnboxed c
+        (AlgAlt tc,DataAlt c) -> case
+          [(ty,reps) | AstConstructor ci ty _ _ (FieldReps reps) <- astConstructors doc,ci==c] of
+          [(ty,reps)] | ty == tc, reps == map (const (AstRep "lifted")) bs
+            , (canonical ConstructorEntity "[]" c && null bs)
+              || (canonical ConstructorEntity ":" c && length bs==2) -> Right ()
+          _ -> Left "REF List pattern lacks matching source constructor fields"
+        (AlgAlt _,DefaultAlt) | null bs -> Right ()
+        _ -> Left "REF case alternative is outside family"
+      walk (bs ++ binder : scope) expected body
+    requireUnboxed c = case [d | d@(AstConstructor ci _ _ _ _) <- astConstructors doc,ci==c] of
+      [d@(AstConstructor _ tc tag _ _)] | unboxedCaseConstructor d
+        , [tags] <- [ts | AstTycon ti ts <- astTycons doc,ti==tc]
+        , lookup c tags == Just tag -> Right ()
+      _ -> Left "REF unboxed product lacks unique source layout/tycon proof"
+
+-- | The wire's labels/counts are placement claims only. Re-derive every
+-- result/saved lane and all emitted operations from the complete source.
+lowerRefCaseMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
+lowerRefCaseMethods doc req alt = do
+  (_,rhs) <- maybe (Left "REF case binding is not unique") Right (source doc ident)
+  unless (caseShape doc ident) (Left "REF case alternative disagrees with source")
+  validateSource doc rhs
+  ps <- points (bodyOf rhs)
+  expectedLabel <- sourceLabel doc ident
+  let resumes = bodyAltResumes alt
+  unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel
+      && map crLabel resumes == [expectedLabel+1 .. expectedLabel+toInteger (length ps)])
+    (Left "REF case labels disagree with source block allocation")
+
+  unless (length resumes == length ps && not (null resumes))
+    (Left "REF case resume count disagrees with source")
+  unless ([(crIncomingR r,crSavedR r) | r <- resumes] == [(n,length s) | Point _ s n <- ps])
+    (Left "REF case resume liveness disagrees with source")
+  let formals = argsOf rhs
+      spells = [if null (binderReps b) then "void" else "lifted" | b <- formals]
+  unless (all (\b -> binderReps b `elem` [[],[AstRep "lifted"]]) formals
+      && rbaKind alt == Function && rbaArity alt == length formals
+      && rbaArgSpells alt == spells
+      && rbaResultReps alt == map repSpelling (maybe [] id (repsOf rhs))
+      && rbaRefs alt == caseGlobalRefs (bodyOf rhs) && null (rbaCaptures alt))
+    (Left "REF case entry metadata disagrees with source")
+  unless (length (nub (map binderIdent formals ++ locals (bodyOf rhs))) <= 62)
+    (Left "REF case local bank exceeds bounded slot count")
+  let env = zip (nub (map binderIdent formals ++ locals (bodyOf rhs))) [2..]
+      maxLocals = 3 + length env
+      pointLabels = zip ps resumes
+      -- Reserve while incoming banks and the old explicit frame still
+      -- own every semantic root. Failure leaves that frame untouched;
+      -- success stages locals/frames without another reservation.
+      method label info prefix expr = do
+        code <- emit env pointLabels expr
+        pure (FinishedMethod ident owner ("b"++show label) descriptor
+          (mrDocHash req) (mrSrcHash req) maxLocals [info] (FLabel ("b"++show label) : reservation expr ++ prefix ++ code))
+  entryLoads <- concat <$> mapM (\(n,b) -> do
+    slot <- local env (binderIdent b)
+    pure (bankRef n ++ [FStoreRef slot]))
+    (zip [0..] [b | b <- formals, not (null (binderReps b))])
+  entry <- method (rbaLabel alt)
+    (MethodInfo (rbaInfoIndex alt) Function ("b"++show (rbaLabel alt)) (length formals) 0
+      (length [() | b <- formals, not (null (binderReps b))]) 0 0 False)
+    entryLoads (bodyOf rhs)
+  rest <- mapM (resumeMethod env pointLabels) pointLabels
+  expectedInfos <- caseMethodInfos doc ident
+  unless (concatMap fmInfos (entry:rest) == expectedInfos) (Left "REF case emitted infos disagree with source")
+  pure (entry : rest)
+  where
+    ident = rbaIdent alt
+    owner = "hs/" ++ astUnit doc ++ "/" ++ map (\c -> if c == '.' then '/' else c) (astModule doc)
+    descriptor = "(Lghcjvm/rts/Fiber;)I"
+    local env v = maybe (Left "REF case local has no source slot") Right (lookup v env)
+    resumeMethod env ps (Point e saved incoming,r) = case e of
+      AstCase _ binder typ alts -> do
+        pops <- concat <$> mapM (\v -> do
+          s <- local env v
+          pure ([FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FStoreRef s] ++ storeRef 0 [FLoadRef s])) (reverse saved)
+        let prefix = [FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FPop] ++ pops
+            info = MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r)) incoming 0 incoming 0 (length saved) False
+        branch <- branches env typ binder alts
+        -- Branches may themselves suspend; emit each RHS with the same
+        -- source-derived label environment rather than flattening cases.
+        codes <- mapM (\(name,setup,rhs) -> do c <- emit env ps rhs; pure (FLabel name:setup++c)) branch
+        dispatch <- case typ of
+          AlgAlt _ | length alts == 2 -> listDispatch env alts
+          _ -> Right []
+        pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
+          (mrDocHash req) (mrSrcHash req) (3+length env) [info]
+          (FLabel ("b"++show (crLabel r)):branchReservation alts++prefix++dispatch++concat codes))
+      _ -> Left "REF resume source is not a case"
+    branches env typ binder as = mapM one (zip [0::Int ..] as)
+      where
+        one (n,AstAlt con bs rhs) = do
+          bindSlot <- local env (binderIdent binder)
+          case typ of
+            MultiAlt count -> do
+              setup <- case (count,bs) of
+                (0,[]) -> Right []
+                (1,[b]) | binderIdent b `notElem` free rhs -> Right []
+                (1,[b]) -> do s <- local env (binderIdent b); pure (bankRef 0++[FStoreRef s])
+                _ -> Left "REF multi case binder count disagrees"
+              pure ("alt"++show n,setup,rhs)
+            AlgAlt _ -> do
+              fields <- case con of
+                DefaultAlt | null bs -> Right []
+                DataAlt c | canonical ConstructorEntity "[]" c, null bs -> Right []
+                DataAlt c | canonical ConstructorEntity ":" c, length bs == 2 -> concat <$> mapM
+                  (\(field,b) -> do
+                    unless (binderReps b == [AstRep "lifted"]) (Left "REF cons field is not lifted")
+                    s <- local env (binderIdent b)
+                    pure (bankRef 0++[FCheckCast "ghcjvm.rts.Con$R2",FGetField "ghcjvm.rts.Con$R2" field "Ljava/lang/Object;",FStoreRef s]))
+                  (zip ["r0","r1"] bs)
+                _ -> Left "REF algebraic alternative is outside List/default"
+              pure ("alt"++show n,bankRef 0++[FStoreRef bindSlot]++fields,rhs)
+            _ -> Left "REF unsupported case alternatives"
+    listDispatch env as = do
+      tags <- mapM (\(AstAlt con _ _) -> case con of
+        DataAlt c -> case [t | AstConstructor ci _ t _ (FieldReps _) <- astConstructors doc, ci == c] of
+          [t] -> Right (fromInteger t)
+          _ -> Left "REF List constructor tag is not uniquely declared"
+        _ -> Left "REF multiway case needs source data tags") as
+      case tags of
+        [a,b] | a /= b -> pure (bankRef 0++[FCheckCast "ghcjvm.rts.Con",FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;",
+          FGetField "ghcjvm.rts.Info" "tag" "I",FStoreInt (2+length env),FLoadInt (2+length env),FLdcInt (-a),FIAdd,FIfEq "alt0",FGoto "alt1"])
+        _ -> Left "REF List case tags are not distinct"
+    emit env ps expr = case expr of
+      AstCase scrut _ _ _ -> case [(saved,r) | (Point e saved _,r) <- ps,e == expr] of
+        [(saved,r)] -> do
+          values <- mapM (loadVar env) saved
+          call <- callCode env scrut
+          pure (concat [ [FLoadRef 1]++v++[FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"] | v <- values]
+            ++ [FLoadRef 1]++ownInfo (crLabel r)++[FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]++call)
+        _ -> Left "REF case has no unique resume placement"
+      AstApp{} -> callCode env expr
+      AstCon con args _ | any (\n -> canonical ConstructorEntity n con) ["(##)","MkSolo#"] -> do
+        vals <- mapM (value env) args
+        unless (length vals <= 1 && all ((=="ref").fst) vals) (Left "REF unboxed result shape disagrees")
+        pure (concat [storeRef n c | (n,(_,c)) <- zip [0..] vals]++[FLdcInt 2,FIReturn])
+      _ -> Left "REF unsupported result expression"
+    callCode env (AstApp fun args)
+      | null args, key fun == Nothing = do
+          c <- loadVar env fun; pure (storeRef 0 c++[FLdcInt 1,FIReturn])
+      | Just target <- key fun, target `elem` map mbId (mrBindings req) = do
+          b <- case [b | b <- mrBindings req,mbId b == target] of [b] -> Right b; _ -> Left "REF local call declaration missing"
+          vals <- mapM (value env) args
+          unless (mbKind b == LM.KindFunction && mbArity b == Just (toInteger (length args))
+              && mbArgReps b == Just [case t of "ref" -> "lifted"; "void" -> "void"; _ -> "int" | (t,_) <- vals])
+            (Left "REF own call formal contract disagrees")
+          label <- maybe (Left "REF own call label missing") Right (mbLabel b)
+          pure (concat [storeRef n c | (n,(_,c)) <- zip [0..] (filter ((=="ref").fst) vals)]
+            ++[FLoadRef 1]++ownInfo label++[FPutField fiber "next" "Lghcjvm/rts/Info;",FLdcInt 0,FIReturn])
+      | otherwise = do
+          callee <- loadVar env fun
+          unless (case args of AstVar first:_ -> key first /= Nothing || first == voidPrimIdentity; _ -> True)
+            (Left "REF external Apply first actual is not a rooted static or word")
+          vals <- mapM (value env) args
+          case vals of
+            [] -> pure (storeRef 0 callee++[FLdcInt 1,FIReturn])
+            (t,c):rest -> do
+              let push (typ,code) = (if typ == "void" then [] else [FLoadRef 1]++code++
+                    [FInvokeVirtual fiber (if typ=="ref" then "pushR" else "pushW") (if typ=="ref" then "(Ljava/lang/Object;)V" else "(J)V")])
+                    ++[FLoadRef 1,FInvokeStatic "ghcjvm.rts.ApplyFrame" (case typ of "ref"->"ref";"word"->"word";_->"voidFrame") "()Lghcjvm/rts/Info;",FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]
+              pure (concatMap push (reverse rest)++[FLoadRef 1]++callee++c++
+                [FInvokeStatic "ghcjvm.rts.Apply" (case t of "ref"->"applyRef";"word"->"applyWord";_->"applyVoid")
+                  (case t of "ref"->"(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I";"word"->"(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I";_->"(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"),FIReturn])
+    callCode _ _ = Left "REF case call is not source application"
+    value _ (AstVar v) | v == voidPrimIdentity = Right ("void",[])
+    value env (AstVar v) = do c <- loadVar env v; pure ("ref",c)
+    value _ (AstLitArg l) = do w <- staticWordLiteral l; pure ("word",[FLdcLong w])
+    loadVar env v = case key v of
+      Nothing -> do s <- local env v; pure [FLoadRef s]
+      Just k -> do
+        unless (case [() | AstExternal i _ _ _ (Just [AstRep "lifted"]) dead <- astExternals doc,i==v,dead/=Just True] of
+            [_] -> True; _ -> k `elem` map mbId (mrBindings req))
+          (Left "REF value lacks unique lifted source declaration")
+        n <- maybe (Left "REF global value has no static slot") Right (elemIndex k (map LM.staticEntryId (mrStatics req)))
+        expectedKind <- case source doc k of
+          Just (_,AstClosure "updatable" "caf" [] [] _ _ Nothing) -> Right "caf"
+          Just (_,AstConRhs{}) -> Right "static"
+          Just _ -> Left "REF global source value has no supported static lifecycle"
+          Nothing -> case [(arity,lf) | AstExternal i arity lf _ (Just [AstRep "lifted"]) dead <- astExternals doc,
+              i==v,dead/=Just True,identOrdinal i==Nothing] of
+            [(0,"thunk")] -> Right "caf"
+            [(0,"constructor")] -> Right "static"
+            [_] -> Right "closure"
+            _ -> Left "REF global static lacks unique lifted external proof"
+        unless ([LM.staticEntryKind row | row <- mrStatics req,LM.staticEntryId row==k] == [expectedKind])
+          (Left "REF global static lifecycle disagrees with source")
+        pure [FLoadRef 0,FGetField owner "statics" "[Ljava/lang/Object;",FLdcInt n,FArrayLoad]
+    reservation expr = let (w,r) = budget expr in if w+r == 0 then [] else reserveWR w r "case_reserved"
+    -- Branches share a bounded capacity reservation before any old-frame
+    -- pop. The reservation is capacity only; unused branch capacity does
+    -- not publish a frame or alter the logical stack.
+    branchReservation as =
+      let budgets = [budget rhs | AstAlt _ _ rhs <- as]
+          w = maximum (0:map fst budgets)
+          r = maximum (0:map snd budgets)
+      in if w+r == 0 then [] else reserveWR w r "case_reserved"
+    budget expr = case expr of
+      AstCase scrut _ _ _ ->
+        let saved = case points expr of Right (Point _ ss _:_) -> length ss; _ -> 0
+            (w,r) = callBudget scrut
+        in (w,r+saved+1)
+      AstApp{} -> callBudget expr
+      _ -> (0,0)
+    callBudget (AstApp fun args)
+      | Just k <- key fun, k `elem` map mbId (mrBindings req) = (0,0)
+      | otherwise = (length [() | AstLitArg _ <- drop 1 args],
+          length (drop 1 args) + length [() | AstVar v <- drop 1 args,v/=voidPrimIdentity])
+    callBudget _ = (0,0)
+    ownInfo label = [FLoadRef 0,FGetField owner "infos" "[Lghcjvm/rts/Info;",FLdcInt (fromInteger label),FArrayLoad]
+
+fiber :: String
+fiber = "ghcjvm.rts.Fiber"
+bankRef :: Int -> [FinishedOp]
+bankRef n = [FLoadRef 1,FGetField fiber "r" "[Ljava/lang/Object;",FLdcInt n,FArrayLoad]
+storeRef :: Int -> [FinishedOp] -> [FinishedOp]
+storeRef n c = [FLoadRef 1,FGetField fiber "r" "[Ljava/lang/Object;",FLdcInt n]++c++[FArrayStore]
+reserveWR :: Int -> Int -> String -> [FinishedOp]
+reserveWR w r label = [FLoadRef 1,FLdcInt w,FLdcInt r,FInvokeVirtual fiber "reserve" "(II)Z",FIfNe label,
+  FLoadRef 1,FInvokeVirtual fiber "reserveFailed" "()I",FIReturn,FLabel label]

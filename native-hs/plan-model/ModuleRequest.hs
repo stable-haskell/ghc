@@ -36,6 +36,8 @@ module ModuleRequest
   , ModuleBinding (..)
   , ProgramEntry (..)
   , RefBodyAlt (..)
+  , CaseResume (..)
+  , bodyAltResumes
   , RefusedBinding (..)
   , LiteralEntry (..)
   , ModuleRequest (..)
@@ -163,6 +165,10 @@ data LiteralEntry = LiteralEntry
 -- formal and result spells replay the validated closure. The helper
 -- agrees every fact against the validated AST before minting a
 -- method, so a forged alternative refuses at lowering, never emits.
+-- 'RefCaseBodyAlt' adds an explicit nonempty @resumes@ list. Its labels
+-- and lane counts are claims only: the full source re-derives the exact
+-- entry/resume method set and saved-reference liveness. The legacy
+-- constructor and wire remain unchanged.
 data RefBodyAlt = RefBodyAlt
   { rbaIdent :: LM.Identity
   , rbaLabel :: Integer
@@ -173,7 +179,28 @@ data RefBodyAlt = RefBodyAlt
   , rbaCaptures :: [LM.Identity]
   , rbaArgSpells :: [String]
   , rbaResultReps :: [String]
+  }
+  | RefCaseBodyAlt
+  { rbaIdent :: LM.Identity
+  , rbaLabel :: Integer
+  , rbaKind :: InfoKind
+  , rbaArity :: Int
+  , rbaInfoIndex :: Int
+  , rbaRefs :: [LM.Identity]
+  , rbaCaptures :: [LM.Identity]
+  , rbaArgSpells :: [String]
+  , rbaResultReps :: [String]
+  , rbaResumes :: [CaseResume]
   } deriving (Eq, Show)
+
+
+data CaseResume = CaseResume
+  { crLabel :: Integer, crIncomingR :: Int, crSavedR :: Int }
+  deriving (Eq, Show)
+
+bodyAltResumes :: RefBodyAlt -> [CaseResume]
+bodyAltResumes RefBodyAlt{} = []
+bodyAltResumes RefCaseBodyAlt{rbaResumes = rs} = rs
 
 -- | Finished whole-module request. @mrBlockEntries@ are the module's
 -- exported roots and must resolve to bindings; @mrInventory@ is the
@@ -516,7 +543,7 @@ literalKinds = ["string", "number", "char", "addr", "float-bits", "double-bits",
 -- ---------------------------------------------- body alternatives
 
 encodeRefBodyAlt :: RefBodyAlt -> PJson
-encodeRefBodyAlt alt = PObj
+encodeRefBodyAlt alt = PObj $
   [ ("arg_reps", PArr (map PStr (rbaArgSpells alt)))
   , ("arity", PInt (toInteger (rbaArity alt)))
   , ("captures", PArr (map encodeIdentity (rbaCaptures alt)))
@@ -526,7 +553,9 @@ encodeRefBodyAlt alt = PObj
   , ("label", PInt (rbaLabel alt))
   , ("refs", PArr (map encodeIdentity (rbaRefs alt)))
   , ("result_reps", PArr (map PStr (rbaResultReps alt)))
-  ]
+  ] ++ case alt of
+    RefBodyAlt{} -> []
+    RefCaseBodyAlt{} -> [("resumes",PArr [PObj [("incoming_r",PInt (toInteger (crIncomingR r))),("label",PInt (crLabel r)),("saved_r",PInt (toInteger (crSavedR r)))] | r <- bodyAltResumes alt])]
 
 decodeRefBodyAlt :: String -> JVal -> Either String RefBodyAlt
 decodeRefBodyAlt ctx val = do
@@ -534,7 +563,7 @@ decodeRefBodyAlt ctx val = do
   checkKeys ctx
     [ "arg_reps", "arity", "captures", "id", "info_index", "kind"
     , "label", "refs", "result_reps"
-    ] [] kvs
+    ] ["resumes"] kvs
   argSpells <- planField "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
     >>= mapM (reqNonempty (ctx ++ ".arg_reps[]"))
   arity <- reqWord kvs "arity"
@@ -548,8 +577,21 @@ decodeRefBodyAlt ctx val = do
     >>= mapM (decodeIdentity (ctx ++ ".refs[]"))
   resultReps <- planField "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
     >>= mapM (reqNonempty (ctx ++ ".result_reps[]"))
-  pure (RefBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps)
+  case lookup "resumes" kvs of
+    Nothing -> pure (RefBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps)
+    Just rs -> do
+      resumes <- asArr (ctx ++ ".resumes") rs >>= mapM resume
+      unless (not (null resumes)) (Left (ctx ++ ": empty case resumes"))
+      pure (RefCaseBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps resumes)
   where
+    resume value = do
+      fields <- asObj "case resume" value
+      checkKeys "case resume" ["label","incoming_r","saved_r"] [] fields
+      label <- reqWord fields "label"
+      incoming <- reqWord fields "incoming_r"
+      saved <- reqWord fields "saved_r"
+      unless (incoming <= 1 && saved <= 63) (Left "case resume lanes out of bounds")
+      pure (CaseResume label (fromInteger incoming) (fromInteger saved))
     -- 'kvs' is do-local, so it cannot be captured from the enclosing
     -- scope: it travels as an explicit parameter (same defect class as
     -- the earlier envelope 'req' fix).
@@ -1078,5 +1120,10 @@ validateBodyAlt r providedIds importIds alt = do
     (Left (ctx ++ ": alternative label out of range"))
   unless (0 <= toInteger (rbaArity alt) && toInteger (rbaArity alt) <= word32Max)
     (Left (ctx ++ ": alternative arity out of range"))
+  let rs = bodyAltResumes alt
+  unless (all (\x -> crLabel x > rbaLabel alt && crLabel x <= word32Max
+      && crIncomingR x `elem` [0,1] && crSavedR x >= 0 && crSavedR x <= 63) rs
+      && nub (map crLabel rs) == map crLabel rs)
+    (Left (ctx ++ ": invalid case resume placement"))
   mapM_ (requireMember (ctx ++ ".refs") (providedIds ++ importIds)) (rbaRefs alt)
   mapM_ (requireMember (ctx ++ ".captures") (providedIds ++ importIds)) (rbaCaptures alt)

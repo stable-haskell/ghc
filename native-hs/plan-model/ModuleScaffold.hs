@@ -161,7 +161,8 @@ import ModuleCollection
   , splitPushRegion
   , targetIdent
   )
-import ModuleRequest (ModuleRequest, mrDocHash, mrSrcHash)
+import ModuleRequest (ModuleRequest, mrDocHash, mrSrcHash, bodyAltResumes, rbaIdent, mrBodyAlts)
+import ModuleRefCaseLower (lowerRefCaseMethods)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
 import PlanModel
   ( MethodRef (mName)
@@ -529,7 +530,9 @@ assembleCollection doc geo req methods = do
 -- gates above stay independent of the emission they prove.
 placementLabels :: CollectionGeometry -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> CollectionMethod -> [Integer]
 placementLabels geo placed cm =
-  cmLabel cm : [resumeIndexFor geo (cmLabel cm) | isContinuationEntry]
+  cmLabel cm : case [infos | (i,_,Nothing,infos) <- placed, i == cmBinding cm] of
+    [infos] | length infos > 1 -> [toInteger (miIndex info) | info <- drop 1 infos]
+    _ -> [resumeIndexFor geo (cmLabel cm) | isContinuationEntry]
   where
     isContinuationEntry = any isFrameEntry [plan | (i, _, plan, _) <- placed, i == cmBinding cm]
     isFrameEntry (Just plan) = any isFrameOp (pCode plan)
@@ -631,26 +634,28 @@ isFrameOp _ = False
 -- reuses only the admitted table-window, bank-store and dispatch
 -- shapes the validators already accept.
 adaptPlaced :: AstDoc -> CollectionGeometry -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String [FinishedMethod]
-adaptPlaced doc geo req placed (ident, label, mplan, infos) = case mplan of
-  Nothing -> do
-    -- A plan-less entry re-derives through the REF lane against the
-    -- assembly-built tables and placement declarations, then
-    -- exact-compares with the supplied method at the caller's
-    -- equality gate (the same 'freshMethods == methods' demand as
-    -- scalar entries). A re-derivation failure contradicts the
-    -- assembly: a supplied method that cannot be re-derived from the
-    -- same request and placement is unsound, whatever lowering said.
-    method <- case refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) of
-      Left (RefScopeDecline msg) -> Left ("assembly REF re-derivation scope-declines: " ++ msg)
-      Left (RefJoinContradiction msg) -> Left ("assembly REF re-derivation contradicts: " ++ msg)
-      Right m -> Right m
-    pure [method]
-  Just plan -> case (any isTailOp (pCode plan), any isFrameOp (pCode plan)) of
-    (_, True) -> continueOrRefuse doc geo placed (ident, label, plan, infos)
-    (True, False) -> do
-      targets <- resolveWrapperTargets geo (cgMethods geo) ident plan
-      (: []) <$> adaptTailWrapper geo targets ident label infos plan
-    (False, False) -> (: []) <$> adaptPureBody ident label infos plan
+adaptPlaced doc geo req placed (ident, label, mplan, infos)
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, not (null (bodyAltResumes a))] = lowerRefCaseMethods doc req alt
+  | otherwise = case mplan of
+    Nothing -> do
+      -- A plan-less entry re-derives through the REF lane against the
+      -- assembly-built tables and placement declarations, then
+      -- exact-compares with the supplied method at the caller's
+      -- equality gate (the same 'freshMethods == methods' demand as
+      -- scalar entries). A re-derivation failure contradicts the
+      -- assembly: a supplied method that cannot be re-derived from the
+      -- same request and placement is unsound, whatever lowering said.
+      method <- case refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) of
+        Left (RefScopeDecline msg) -> Left ("assembly REF re-derivation scope-declines: " ++ msg)
+        Left (RefJoinContradiction msg) -> Left ("assembly REF re-derivation contradicts: " ++ msg)
+        Right m -> Right m
+      pure [method]
+    Just plan -> case (any isTailOp (pCode plan), any isFrameOp (pCode plan)) of
+      (_, True) -> continueOrRefuse doc geo placed (ident, label, plan, infos)
+      (True, False) -> do
+        targets <- resolveWrapperTargets geo (cgMethods geo) ident plan
+        (: []) <$> adaptTailWrapper geo targets ident label infos plan
+      (False, False) -> (: []) <$> adaptPureBody ident label infos plan
 
 -- | Resolve every tail-transfer target of one wrapper plan against
 -- the actual collection. Sibling targets resolve by full identity
@@ -1100,15 +1105,19 @@ checkPlacedMethod statics doc geo placed (cm, ms) = do
   entry <- case [e | e@(i, _, _, _) <- placed, i == cmBinding cm] of
     [e] -> Right e
     _ -> Left ("collection placement without exactly one placed entry: " ++ LM.prettyIdentity (cmBinding cm))
-  case ms of
-    [m] -> checkSinglePlacedMethod cm (cmBinding cm `elem` statics) m
-    -- A plan-less REF entry is a single dispatched tail method by
-    -- construction; a continuation pair for it contradicts the lane
-    -- and refuses here instead of reaching the frame guard.
-    [entryM, resumeM] -> case entry of
-      (_, _, Nothing, _) -> Left ("collection REF entry carries no continuation pair: " ++ LM.prettyIdentity (cmBinding cm))
-      (ident, label, Just plan, infos) -> checkContinuationPair cm (cmBinding cm `elem` statics) doc geo placed (ident, label, plan, infos) entryM resumeM
-    _ -> Left ("collection placement without one entry method or one entry/resume pair: " ++ LM.prettyIdentity (cmBinding cm))
+  case (entry,ms) of
+    ((_,_,Nothing,infos),first:rest) | length infos > 1 -> do
+      checkSinglePlacedMethod cm (cmBinding cm `elem` statics) first
+      unless (concatMap fmInfos (first:rest) == infos)
+        (Left "REF case method infos disagree with source-derived placement")
+    _ -> case ms of
+      [m] -> checkSinglePlacedMethod cm (cmBinding cm `elem` statics) m
+      -- Legacy plan-less tail alternatives remain single-method. Source
+      -- case alternatives were checked against their complete infos above.
+      [entryM, resumeM] -> case entry of
+        (_, _, Nothing, _) -> Left ("collection REF entry carries no continuation pair: " ++ LM.prettyIdentity (cmBinding cm))
+        (ident, label, Just plan, infos) -> checkContinuationPair cm (cmBinding cm `elem` statics) doc geo placed (ident, label, plan, infos) entryM resumeM
+      _ -> Left ("collection placement without one entry method or one entry/resume pair: " ++ LM.prettyIdentity (cmBinding cm))
 
 -- | Per-method collection agreement for a single dispatched entry
 -- method. Pure and tail-transfer methods declare exactly one info

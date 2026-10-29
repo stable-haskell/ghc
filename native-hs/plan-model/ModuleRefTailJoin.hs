@@ -102,6 +102,7 @@ import Jstg.Ast
   , astExternals
   , repSpelling
   )
+import ModuleRefCaseLower (caseMethodInfos)
 import ModuleApplyTailLower (applyValueCallee, lowerApplyTailMethod)
 import ModuleRefTailLower
   ( RefContext (..)
@@ -354,7 +355,7 @@ refTailAttempt
   -> Maybe (Either RefJoinRefusal [FinishedMethod])
 refTailAttempt doc imports statics entries (ident, labelNum, infos) docHash srcHash = do
   (item, _) <- refEngage doc ident labelNum infos
-  let decls = [decl | entry <- entries, Just decl <- [uncurry3 refDeclFor entry]]
+  let decls = [decl | entry <- entries, Just decl <- [entryDecl entry]]
       ctx = refBuildContext imports statics decls
   -- Agreement and lowering run INSIDE the returned Either: engagement
   -- stays a Maybe (the caller keeps its own verdict when the lane does
@@ -364,7 +365,11 @@ refTailAttempt doc imports statics entries (ident, labelNum, infos) docHash srcH
     agreeStaticKinds doc imports statics
     attemptLowered ctx docHash srcHash doc item
   where
-    uncurry3 f (a, b, c) = f a b c
+    entryDecl (i,l,infs) = case refDeclFor i l infs of
+      Just decl -> Just decl
+      Nothing | first:_ <- infs, Right expected <- caseMethodInfos doc i, infs == expected
+        -> refDeclFor i l [first]
+      _ -> Nothing
 
 -- | Lower one engaged item: the cross-lane callee escape pre-declines
 -- before the helper runs; every other helper refusal classifies

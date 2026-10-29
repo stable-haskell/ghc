@@ -44,6 +44,7 @@ module ModuleProduce
   , produceModule
   ) where
 
+import FinishedMethod (InfoKind (Function))
 import Control.Monad (unless, when)
 import Data.List (nub)
 import qualified LinkMetadata as LM
@@ -102,6 +103,7 @@ import ModuleCollection
   , validateSpecialModule
   )
 import ModuleRequest
+import ModuleRefCaseLower (caseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
 import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
 import ModuleRefTailJoin (RefBodyShape (..), refBodyShape)
 import ModuleRefTailLower (voidPrimIdentity)
@@ -221,7 +223,10 @@ skeletonPlacement tops doc = do
   val <- valTable tops
   extDecl <- extTable doc
   let plannedPairs = [(ident, item) | (ident, _, (item, _)) <- tops, isPlannedItem item]
-  rawSkels <- mapM (skeletonOf sib val (extReps extDecl)) plannedPairs
+  rawSkels <- mapM (\pair@(ident,_) -> if caseShape doc ident then do
+    rs <- caseResumeLayout doc ident
+    pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
+    else skeletonOf sib val (extReps extDecl) pair) plannedPairs
   -- Only the closed tail alternative owns generic value calls. Scalar
   -- skeletons retain their direct-call admission and import checks.
   let skels = [(ident, map (valueCalls ident) blocks) | (ident, blocks) <- rawSkels]
@@ -366,12 +371,13 @@ checkHex64 ctx text =
     isHexChar c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 -- | Declared constructors with their tags and field representations.
--- Unboxed layouts are outside the v2 constructor table and refuse.
+-- Canonical zero/one unboxed products belong to source case bank contracts,
+-- so they emit no boxed table row. Other unboxed layouts refuse.
 -- Every constructor's tycon must be declared with a matching tag.
 assembleConstructors :: AstDoc -> Either String [LM.Constructor]
 assembleConstructors doc = do
   tyconTable <- mapM convertTycon (astTycons doc)
-  ctors <- mapM convert (astConstructors doc)
+  ctors <- mapM convert (filter (not . unboxedCaseConstructor) (astConstructors doc))
   mapM_ (checkTycon tyconTable) ctors
   pure ctors
   where
@@ -938,9 +944,14 @@ refValueStatics doc tops = do
     bodyOperands (ident, rhs) = do
       body <- closureBody ident rhs
       pure (operands body)
+    caseCallees = nub [k | (ident,rhs) <- refBodies, caseShape doc ident,
+      k <- caseGlobalRefs (closureBodyOf rhs)]
+    closureBodyOf (AstClosure _ _ _ _ body _ _) = body
+    closureBodyOf _ = AstApp voidPrimIdentity []
+    caseCallee fun = maybe False (`elem` caseCallees) (toKey fun)
     operands body = case body of
       AstApp fun args -> argKeys args ++
-        [key | applyValueCallee doc fun (length args), Just key <- [toKey fun]]
+        [key | applyValueCallee doc fun (length args) || caseCallee fun, Just key <- [toKey fun]]
       AstOp _ args _ _ -> argKeys args
       AstCon _ args _ -> argKeys args
       AstCase scrut _ _ alts -> operands scrut ++ concat [operands rhs | AstAlt _ _ rhs <- alts]
@@ -1138,7 +1149,8 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- body alternative, never a scalar plan: the probe is the same
       -- one the envelope classifies with, so producer and envelope
       -- agree by construction instead of by duplicated shape tests.
-      case refBodyShape doc ident of
+      if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
+      else case refBodyShape doc ident of
         Just (RefBodyShape _ kind arity) -> assembleRefAlt ident entryGlobal cls rhs kind arity
         Nothing -> assembleClosure entryGlobal blockGlobals cls rhs
   where
@@ -1217,6 +1229,19 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (if fun_ then argSpells else [])
             resultReps
       pure (ident_, binding, Nothing, Just alt)
+    assembleCaseAlt ident_ label labels cls_ rhs_ = do
+      (_,_,formals,argSpells,resultReps) <- closureShape cls_
+      layout <- caseResumeLayout doc ident_
+      unless (length labels == length layout+1) (Left "REF case global block placement disagrees")
+      let refs = caseGlobalRefs (closureBodyOf rhs_)
+          resumes = [CaseResume l incoming saved | (l,(incoming,saved)) <- zip (drop 1 labels) layout]
+          binding = ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger (length formals)))
+            (Just argSpells) (Just resultReps) Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b"++show label++".info") argSpells [] (Just ident_)))
+          alt = RefCaseBodyAlt ident_ label Function (length formals) (fromInteger label) refs [] argSpells resultReps resumes
+      pure (ident_,binding,Nothing,Just alt)
+    closureBodyOf (AstClosure _ _ _ _ body _ _) = body
+    closureBodyOf _ = AstApp voidPrimIdentity []
     closureShape (FunClass c args spells resultReps) = Right (Reentrant, c, args, spells, resultReps)
     closureShape (CafClass c resultReps) = Right (Updatable, c, [], [], resultReps)
     isFun (FunClass _ _ _ _) = True
