@@ -28,6 +28,7 @@ module ModuleIntConstructorLetLower
   , iclTailCallee
   , iclTailDictionary
   , iclTailValue
+  , lowerIntConstructorLet
   , lowerValueSensitiveIntConstructorLet
   , emitIntConstructorAllocation
   ) where
@@ -105,47 +106,50 @@ iclTailDictionary (IntConstructorLet _ _ _ _ _ _ _ _ _ _ _ _ dict _) = dict
 iclTailValue :: IntConstructorLet -> AstIdent
 iclTailValue (IntConstructorLet _ _ _ _ _ _ _ _ _ _ _ _ _ value) = value
 
--- | Admit exactly the captured @Main.consume@ constructor-let body. The
--- constructor table is the resolved @mrConstructors@/manifest sequence;
--- its position is the @cons[]@ index used by the generated class and Linker.
-lowerValueSensitiveIntConstructorLet
-  :: AstDoc -> [LM.Constructor] -> Either String IntConstructorLet
-lowerValueSensitiveIntConstructorLet doc constructors = do
+-- | Admit one top-level reentrant closure with the bounded local boxed-Int
+-- binding. The entry identity is taken from the source inventory; generated
+-- source names and module names do not select the lane. The constructor table
+-- is the exact resolved @mrConstructors@/manifest sequence, whose position is
+-- the @cons[]@ index used by the generated class and Linker.
+lowerIntConstructorLet
+  :: AstDoc -> [LM.Constructor] -> LM.Identity -> Either String IntConstructorLet
+lowerIntConstructorLet doc constructors entry = do
   let unit = astUnit doc
-      entry = LM.Identity "binding" unit "Main" "consume" "v" (Just 0) Nothing
       intCon = constructor "ghc-internal" "GHC.Internal.Types" "I#"
       intTycon = tycon "ghc-internal" "GHC.Internal.Types" "Int"
       showDict = binding "ghc-internal" "GHC.Internal.Show" "$fShowInt"
       printFun = binding "ghc-internal" "GHC.Internal.System.IO" "print"
-  unless (astModule doc == "Main" && astUnit doc == "main")
-    (Left "value-sensitive constructor let requires the exact Main source module")
+  unless (LM.identEntity entry == "binding" && LM.identUnit entry == unit
+      && LM.identModule entry == astModule doc && LM.identNs entry == "v"
+      && not (null (LM.identName entry)))
+    (Left "constructor-let entry identity is outside the source module inventory")
   (binder, closure) <- uniqueEntry entry
   case closure of
     AstClosure update ccs free formals body reps dead -> do
       unless (binderReps binder == [AstRep "lifted"]
           && update == "reentrant" && ccs == "dont-care" && null free
           && reps == Just [AstRep "lifted"] && dead /= Just True)
-        (Left "Main.consume is outside the source reentrant lifted closure shape")
-      (wordIdent, wordLocal, referenceLocal, maxLocals) <- formalSlots formals
-      (localBinder, fieldIdent, tailDict, tailValue) <- case body of
+        (Left "constructor-let entry is outside the source reentrant lifted closure shape")
+      (formalSlotsByIdent, referenceLocal, maxLocals) <- formalSlots formals
+      (localBinder, fieldIdent, wordLocal, tailDict, tailValue) <- case body of
         AstLet False [AstBind local (AstConRhs ccs_ con [AstVar field] ticks)]
           (AstApp callee [AstVar dict, AstVar localValue]) -> do
             unless (ccs_ == "current" && (ticks == Nothing || ticks == Just []))
               (Left "local I# constructor binding must preserve current CCS without ticks")
             unless (binderReps local == [AstRep "lifted"] && validLocal (binderIdent local))
               (Left "local I# constructor binder must be one lifted local identity")
-            unless (identName (binderIdent local) == "consume_sat"
-                && identOrdinal (binderIdent local) == Just 0)
-              (Left "local I# constructor binder identity drifted from consume_sat[0]")
+            unless (binderIdent local `notElem` map fst formalSlotsByIdent)
+              (Left "local I# constructor binder reuses a source formal identity")
             unless (toIdentity con == Just intCon)
               (Left "local constructor binding is not the exact source I# identity")
-            unless (field == wordIdent)
-              (Left "local I# constructor payload is not the first source Int# formal")
+            wordLocal <- case lookup field formalSlotsByIdent of
+              Just slot -> Right slot
+              Nothing -> Left "local I# payload does not reference one source Int# formal"
             unless (callee == ident printFun && dict == ident showDict
                 && localValue == binderIdent local)
               (Left "local I# constructor tail is not print($fShowInt, localValue)")
-            Right (local, field, dict, localValue)
-        _ -> Left "Main.consume body is not one constructor let followed by print application"
+            Right (local, field, wordLocal, dict, localValue)
+        _ -> Left "entry body is not one constructor let followed by print application"
       validateExternal printFun
       validateExternal showDict
       (tag, constructorIndex) <- validateConstructor intCon intTycon constructors
@@ -165,15 +169,24 @@ lowerValueSensitiveIntConstructorLet doc constructors = do
       [] -> Left "Main.consume source closure is missing"
       _ -> Left "Main.consume source closure is ambiguous"
 
-    formalSlots formals = case formals of
-      [AstBinder word [AstRep "int"] _, AstBinder second [AstRep "int"] _]
-        | validLocal word && validLocal second && word /= second
-        , identName word == "x" && identOrdinal word == Just 0
-        , identName second == "ds" && identOrdinal second == Just 0 ->
-            let firstWordSlot = 2
-                referenceSlot = firstWordSlot + 2 + 2
-            in Right (word, firstWordSlot, referenceSlot, referenceSlot + 1)
-      _ -> Left "Main.consume must have exactly two Int# formals with source local identities"
+    formalSlots formals = do
+      unless (not (null formals) && length formals <= 2)
+        (Left "constructor-let closure must have one or two Int# formals")
+      identities <- mapM formalIdentity formals
+      unless (distinct identities)
+        (Left "constructor-let source formals must have distinct local identities")
+      let starts = scanl (+) 2 (map (const 2) formals)
+          slots = zip identities starts
+          referenceSlot = case reverse starts of
+            (lastSlot : _) -> lastSlot
+            [] -> 2
+      pure (slots, referenceSlot, referenceSlot + 1)
+      where
+        formalIdentity (AstBinder ident_ [AstRep "int"] _) | validLocal ident_ = Right ident_
+        formalIdentity _ = Left "constructor-let source formals must each be one local Int#"
+
+    distinct [] = True
+    distinct (ident_ : rest) = ident_ `notElem` rest && distinct rest
 
     validateExternal wanted = case
       [(arity, reps, dead) | AstExternal ident_ arity _ _ reps dead <- astExternals doc
@@ -229,6 +242,14 @@ lowerValueSensitiveIntConstructorLet doc constructors = do
         "tycon" -> TyconEntity
         _ -> BindingEntity)
       (Just unit) (Just modul) ns name parent (fmap toInteger ordinal)
+
+-- | Compatibility convenience for the captured fixture check. Production
+-- consumers call 'lowerIntConstructorLet' with the source inventory identity.
+lowerValueSensitiveIntConstructorLet
+  :: AstDoc -> [LM.Constructor] -> Either String IntConstructorLet
+lowerValueSensitiveIntConstructorLet doc constructors =
+  lowerIntConstructorLet doc constructors
+    (LM.Identity "binding" (astUnit doc) "Main" "consume" "v" (Just 0) Nothing)
 
 -- | Emit the source-derived physical allocation fragment. The call that
 -- follows is emitted by the existing generic Apply-tail consumer using the

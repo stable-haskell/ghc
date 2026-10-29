@@ -12,7 +12,7 @@ import Jstg.Ast
   , AstBinder (..)
   , AstConstructor (AstConstructor)
   , AstDoc (..)
-  , AstExpr (AstLet)
+  , AstExpr (AstApp, AstLet)
   , AstIdent (..)
   , AstItem (AstBindGroup, AstString)
   , AstRep (AstRep)
@@ -39,6 +39,7 @@ import ModuleIntConstructorLetLower
   , iclTailDictionary
   , iclTailValue
   , emitIntConstructorAllocation
+  , lowerIntConstructorLet
   , lowerValueSensitiveIntConstructorLet
   )
 import System.Environment (getArgs)
@@ -55,6 +56,7 @@ main = do
     Right parsed -> pure parsed
   let constructors = sourceConstructors doc
   positive doc constructors
+  generalized doc constructors
   refusal doc constructors
   putStrLn "ModuleIntConstructorLetLowerCheck: focused checks passed"
 
@@ -87,6 +89,23 @@ positive doc constructors = do
     (emitIntConstructorAllocation plan == expectedOps 0)
   assert "request constructor order must match every source row"
     (isLeft (lowerValueSensitiveIntConstructorLet doc (reverse constructors)))
+
+generalized :: AstDoc -> [LM.Constructor] -> IO ()
+generalized doc constructors = do
+  let alphaDoc = alphaRenameLocals doc
+  alpha <- right "alpha-renamed worker and second-formal payload" $
+    lowerIntConstructorLet alphaDoc constructors consumeIdentity
+  assert "generated local names do not select or constrain the constructor lane"
+    (iclField alpha == local "rawSecond" 17 && iclWordLocal alpha == 4
+      && iclReferenceLocal alpha == 6 && iclTailValue alpha == local "boxedAnswer" 22)
+  let otherModuleDoc = renameEntryModule "Worker" doc
+      otherEntry = LM.Identity "binding" "main" "Worker" "consume" "v" (Just 0) Nothing
+  otherModule <- right "non-Main source module" $
+    lowerIntConstructorLet otherModuleDoc constructors otherEntry
+  assert "entry identity and generated owner follow source module inventory"
+    (iclEntry otherModule == otherEntry && iclOwner otherModule == "hs/main/Worker")
+  assert "more than two Int# formals refuse"
+    (isLeft (lowerIntConstructorLet (addThirdFormal doc) constructors consumeIdentity))
 
 refusal :: AstDoc -> [LM.Constructor] -> IO ()
 refusal doc constructors = do
@@ -168,7 +187,7 @@ recursiveLet expression = case expression of
 wrongPayload :: AstExpr -> AstExpr
 wrongPayload expression = case expression of
   AstLet False [AstBind binder (AstConRhs ccs con [_] ticks)] body ->
-    AstLet False [AstBind binder (AstConRhs ccs con [AstVar (local "ds" 0)] ticks)] body
+    AstLet False [AstBind binder (AstConRhs ccs con [AstVar (local "missing" 77)] ticks)] body
   other -> other
 
 wrongCcs :: AstExpr -> AstExpr
@@ -176,6 +195,59 @@ wrongCcs expression = case expression of
   AstLet False [AstBind binder (AstConRhs _ con args ticks)] body ->
     AstLet False [AstBind binder (AstConRhs "caf" con args ticks)] body
   other -> other
+
+alphaRenameLocals :: AstDoc -> AstDoc
+alphaRenameLocals doc = doc { astItems = map renameItem (astItems doc) }
+  where
+    oldEntry = consumeAstIdent
+    newFormals = [AstBinder (local "rawFirst" 16) [AstRep "int"] Nothing,
+                  AstBinder (local "rawSecond" 17) [AstRep "int"] Nothing]
+    newLocal = AstBinder (local "boxedAnswer" 22) [AstRep "lifted"] Nothing
+    renameItem item = case item of
+      AstBindGroup recursive binds -> AstBindGroup recursive (map renameBind binds)
+      AstString binder value -> AstString binder value
+    renameBind (AstBind binder rhs) = AstBind binder $ case rhs of
+      AstClosure update ccs free _ body reps dead
+        | binderIdent binder == oldEntry ->
+            AstClosure update ccs free newFormals (renameBody body) reps dead
+      _ -> rhs
+    renameBody expression = case expression of
+      AstLet False [AstBind _ (AstConRhs ccs con [_] ticks)]
+          (AstApp callee [AstVar dict, AstVar _]) ->
+        AstLet False [AstBind newLocal (AstConRhs ccs con [AstVar (local "rawSecond" 17)] ticks)]
+          (AstApp callee [AstVar dict, AstVar (binderIdent newLocal)])
+      other -> other
+
+renameEntryModule :: String -> AstDoc -> AstDoc
+renameEntryModule modul doc = doc
+  { astModule = modul
+  , astItems = map renameItem (astItems doc)
+  }
+  where
+    renameItem item = case item of
+      AstBindGroup recursive binds -> AstBindGroup recursive (map renameBind binds)
+      AstString binder value -> AstString binder value
+    renameBind (AstBind binder rhs) = AstBind (renameBinder binder) rhs
+    renameBinder binder
+      | binderIdent binder == consumeAstIdent = binder
+          { binderIdent = AstIdent BindingEntity (Just "main") (Just modul)
+              "v" "consume" Nothing (Just 0) }
+      | otherwise = binder
+
+addThirdFormal :: AstDoc -> AstDoc
+addThirdFormal = mutateEntry $ \update ccs free args body reps dead ->
+  AstClosure update ccs free (args ++ [AstBinder (local "third" 3) [AstRep "int"] Nothing]) body reps dead
+
+mutateEntry :: (String -> String -> [AstIdent] -> [AstBinder] -> AstExpr -> Maybe [AstRep] -> Maybe Bool -> AstRhs) -> AstDoc -> AstDoc
+mutateEntry change doc = doc { astItems = map mutateItem (astItems doc) }
+  where
+    mutateItem item = case item of
+      AstBindGroup recursive binds -> AstBindGroup recursive (map mutateBind binds)
+      AstString binder value -> AstString binder value
+    mutateBind (AstBind binder rhs) = AstBind binder $ case rhs of
+      AstClosure update ccs free args body reps dead
+        | binderIdent binder == consumeAstIdent -> change update ccs free args body reps dead
+      _ -> rhs
 
 intConstructorId :: LM.Identity
 intConstructorId = LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "I#" "d" Nothing Nothing
