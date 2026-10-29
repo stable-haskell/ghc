@@ -2067,6 +2067,23 @@ native-apply-tail-check-build: ## Source-derived generic tail application checks
 native-apply-tail-check: native-apply-tail-check-build ## Run source-derived Apply/VOID/frame-order and refusal regressions (component checks, not compiled-Haskell qualification)
 	@timeout -k 5 30 "$(BUILD_ROOT)/native-cli/bin/apply-tail-check" +RTS -M384m -RTS
 
+.PHONY: native-ref-case-check-build
+.NOTPARALLEL: native-ref-case-check-build
+native-ref-case-check-build: ## Source-derived REF case and continuation checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/refcasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/refcase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-case-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleRefCaseLowerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ref-case-check"
+
+.PHONY: native-ref-case-check
+native-ref-case-check: native-ref-case-check-build ## Run source-derived REF case/source-layout/frame-rooting and refusal regressions (component checks, not compiled-Haskell qualification)
+	@ulimit -t 60 && timeout -k 5 30 "$(BUILD_ROOT)/native-cli/bin/ref-case-check" +RTS -M384m -RTS
+
 .PHONY: native-module-tail-lower-check-build
 native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
@@ -4602,6 +4619,10 @@ rts-startup-check: rts-test-build ## Run StartupCheck bootstrap harness (Goal 00
 
 rts-thunk-claim-reserve-check: rts-test-build ## Run ThunkClaimReserveFailureCheck D-013 entry-reserve regression (Goal 0023)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThunkClaimReserveFailureCheck </dev/null
+
+.PHONY: rts-frame-stable-reserve-check
+rts-frame-stable-reserve-check: rts-test-build-fast ## Check non-spilling resume reserve, typed roots, limits and ordinary spill/underflow behavior
+	@ulimit -t 60 && timeout -k 5 60 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.FrameStableReserveCheck </dev/null
 
 rts-active-inbox-throwto-check: rts-test-build ## Run ActiveInboxThrowToCheck D-014 self-dispatch repro (Goal 0023)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ActiveInboxThrowToCheck </dev/null
