@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 module Main (main) where
 import Control.Monad (unless)
-import Data.List (sort)
+import Data.List (sort,isInfixOf)
 import Jstg.Ast
 import Jstg.Json
 import ModuleProduce
@@ -51,6 +51,7 @@ main=do
  refuseMethods "duplicate private method" (methods++[m | m<-methods,fmName m=="b2"])
  refuseMethods "wrong private Info role" [if fmName m=="b2" then m{fmInfos=[i{miKind=ReturnPoint} | i<-fmInfos m]} else m | m<-methods]
  refuseMethods "stale private constructor bits" [m{fmCode=[case op of FLdcLong 32767->FLdcLong 32766; _->op | op<-fmCode m]} | m<-methods]
+ directCarrierChecks req rows methods
  writeFile "/private/tmp/sol-cgrun005-envelope.json" (encodeEnvelope env)
  putStrLn "ModuleClosedLetRouteCheck: actual producer/envelope/source replay and private-entry refusals passed; JVM program UNRUN"
 
@@ -66,3 +67,39 @@ canonicalKeys :: JVal -> Bool
 canonicalKeys (JObj fields)=map fst fields==sort (map fst fields) && all (canonicalKeys.snd) fields
 canonicalKeys (JArr values)=all canonicalKeys values
 canonicalKeys _=True
+
+-- These checks call the mechanical carrier directly: source-method equality
+-- must not be the reason a malformed private allocation is refused.
+directCarrierChecks :: ModuleRequest -> [PrivateInfo] -> [FinishedMethod] -> IO ()
+directCarrierChecks req rows methods=do
+ owner<-case [m | m<-methods,fmName m=="b0"] of [m]->pure m; _->fail "actual owner method missing"
+ let declarations=[(piOwner row,piLabel row) | row<-rows]
+     provided=map mbId (mrBindings req)
+     labels=[(fmBinding m,toInteger (miIndex i)) | m<-methods,i<-fmInfos m]
+     carrier scope m=validateFinishedMethodWithPrivateInfos declarations provided labels scope m
+     replace m=[if fmName old==fmName m then m else old | old<-methods]
+     refusesBecause label reason result=case result of
+       Left why | reason `isInfixOf` why -> pure ()
+       _ -> fail (label++": expected carrier refusal containing "++reason++", got "++show result)
+ either fail pure (carrier methods owner)
+ refusesBecause "default context refuses ordinary private allocation" "declared private constructor"
+   (validateFinishedMethod provided labels methods owner)
+ let extraInfo=[if fmName m=="b1" then m{fmInfos=fmInfos m++[i{miIndex=999,miName="b999"} | i<-fmInfos m]} else m | m<-methods]
+ refusesBecause "private target cannot carry an extra Info" "private Info is not one declared closed THUNK0"
+   (carrier extraInfo owner)
+ let code=fmCode owner
+     window=take 14 (dropWhile (/=FNew "ghcjvm.rts.Thunk") code)
+ unless (length window==14 && lastIsPushInfo window) (fail "actual complete ordinary thunk allocation window missing")
+ let (prefix,suffix)=splitAt (length code-11) code
+     extra=owner{fmCode=prefix++window++suffix}
+ refusesBecause "third allocation cannot exceed four reserved refs" "straight-line two-REF-frame"
+   (carrier (replace extra) extra)
+ ready<-case drop 9 code of FLabel label:_->pure label; _->fail "actual reservation success label missing"
+ let loop=owner{fmCode=take 10 code++[FGoto ready]++drop 10 code}
+ refusesBecause "post-reservation backedge cannot reuse the reservation" "straight-line two-REF-frame"
+   (carrier (replace loop) loop)
+ putStrLn "ModuleClosedLetRouteCheck: direct carrier positive/default-context/extra-Info/extra-frame/backedge controls passed"
+ where
+ lastIsPushInfo values=case reverse values of
+   FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V":_->True
+   _->False
