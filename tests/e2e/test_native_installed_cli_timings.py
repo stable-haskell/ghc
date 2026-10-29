@@ -51,7 +51,13 @@ demo = basics.demo
 TIMING_SOURCE = ROOT / "native-hs/native-pipeline/PipelineTiming.hs"
 PHASES = frozenset(("schema-binding", "source-digest", "jdk-probe", "resource-digests",
     "frontend", "native-full-validation", "native-sibling-validation", "jstg-publication",
-    "jvm-emission", "jvm-re-emission", "archive-binding", "assembly", "pruning", "publication"))
+    "jvm-emission", "jvm-re-emission", "archive-binding", "assembly", "pruning", "publication",
+    "boot-java-validation", "boot-java-pre-digest", "boot-java-dir-setup", "boot-java-post-digest",
+    "boot-validator-snapshot", "boot-snapshot-read", "boot-snapshot-write", "boot-snapshot-reread",
+    "boot-snapshot-compare", "boot-validator-version-tool", "boot-validator-validation-tool",
+    "boot-java-gate", "boot-java-supervisor-wait", "boot-java-supervisor-reap",
+    "boot-java-drain-join", "boot-java-cleanup", "boot-receipt-recheck",
+    "boot-archive-establishment", "native-envelope", "native-envelope-stage"))
 BEGIN = re.compile(rb"timing: BEGIN ([a-z-]+) monotonic_ns=([0-9]+)")
 END = re.compile(rb"timing: END ([a-z-]+) monotonic_ns=([0-9]+) elapsed_ns=([0-9]+) outcome=(returned|exception)")
 
@@ -226,6 +232,24 @@ class PureTimings(unittest.TestCase):
         self.assertEqual(parsed["issues"], [])
         self.assertEqual([p["elapsed_ns"] for p in parsed["phases"]], [7, 4, 0])
         self.assertEqual([p["outcome"] for p in parsed["phases"]], ["returned", "exception", "returned"])
+        self.assertTrue(all(p["completion"] == "COMPLETE" for p in parsed["phases"]))
+
+    def test_new_link_phases_parse_with_exact_order_and_durations(self):
+        raw = (b"timing: BEGIN boot-receipt-recheck monotonic_ns=10\n"
+               b"timing: END boot-receipt-recheck monotonic_ns=15 elapsed_ns=5 outcome=returned\n"
+               b"timing: BEGIN boot-archive-establishment monotonic_ns=20\n"
+               b"timing: END boot-archive-establishment monotonic_ns=28 elapsed_ns=8 outcome=returned\n"
+               b"timing: BEGIN native-envelope monotonic_ns=30\n"
+               b"timing: END native-envelope monotonic_ns=40 elapsed_ns=10 outcome=returned\n"
+               b"timing: BEGIN native-envelope-stage monotonic_ns=50\n"
+               b"timing: END native-envelope-stage monotonic_ns=80 elapsed_ns=30 outcome=returned\n")
+        parsed = _parse_timings(raw)
+        self.assertEqual(parsed["issues"], [])
+        self.assertEqual([p["phase"] for p in parsed["phases"]], [
+            "boot-receipt-recheck", "boot-archive-establishment",
+            "native-envelope", "native-envelope-stage",
+        ])
+        self.assertEqual([p["elapsed_ns"] for p in parsed["phases"]], [5, 8, 10, 30])
         self.assertTrue(all(p["completion"] == "COMPLETE" for p in parsed["phases"]))
 
     def test_incomplete_phase_has_no_invented_end_or_duration(self):
