@@ -2222,7 +2222,8 @@ binary stand unchanged — no rerun for the env record.
 ### Standing execution override: Sol supervision, concurrent Luna authors (2026-10-29)
 
 ADOPTED user scheduling directives from queued messages01a186d7-e824 and
-01a187a4-5826 (read12:36Z). These supersede the fixed two-fix trial limit:
+01a187a4-5826 (read12:36Z), reaffirmed by direct user steering13:42Z.
+These supersede the fixed two-fix trial limit:
 Root gpt-6.1-sol supervises, owns integration/host resources and reviews
 consequential batches; prefer native gpt-6-luna authors on large coherent
 independent outcomes. Normally root+3 useful authors within actual4-session
@@ -2235,7 +2236,7 @@ approval/review-clock/orchestration layer, changed hard caps, oracle weakening,
 Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
-Current execution allocation (2026-10-29, updated13:40Z): Root Sol supervises;
+Current execution allocation (2026-10-29, updated13:42Z): Root Sol supervises;
 the retained Sol case author continues his existing semantics. Luna owns the
 disjoint Java consumer, local-let family and FP regressions. The actual session
 limit is four, so completed/blocked authors release slots for runnable work.
@@ -2244,15 +2245,16 @@ These are continuing assignments; no Muse continuation or new approval cycle.
 | Owner | Actual work | Isolated owned paths | Next runnable result / dependency |
 | --- | --- | --- | --- |
 | Root `gpt-6.1-sol` | Integration, validation implementation and consequential review | This integration worktree; FinishedMethod, Make, CURRENT and receipts | Structural W1 gate798bddb3c passed focused checks and independent Sol review. Integrate the assembled runnable family once source/consumer deltas agree; preserve installed candidate meanwhile. |
-| Retained `sol_native_apply_finish`, `gpt-6.1-sol` | ACTIVE implementation: boxed-Int cases, CAF routing, word resumes and shared source placement | `jvm-ghc-wt-sol-boxed-int-case-20261029`; existing RefCaseLower/Request/Produce/Collection/Envelope/Scaffold and family checks reserved to this author | Strict native check underway; one bounded minimal-source frontend capture granted after FP terminal. Incoming boxed Int R1/W0, live x saved W, stable reserve before pop. No concurrent shared-file writer. |
-| `luna_closure_link_finish`, `gpt-6-luna` | ACTIVE implementation: JVM API writer group consumer | `/private/tmp/0029-boxed-int-writer-20261029`; `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter{,Check}.java` only | Checked THUNK0/word-resume group consumption plus refusal controls; agree exact native group/pop sequence directly with retained Sol author before depending on it. |
+| Retained `sol_native_apply_finish`, `gpt-6.1-sol` | ACTIVE implementation: boxed-Int cases, CAF routing, word resumes and shared source placement | `jvm-ghc-wt-sol-boxed-int-case-20261029`; existing RefCaseLower/Request/Produce/Collection/Envelope/Scaffold and family checks reserved to this author | Strict changed-module/old-FP check PASS6.68s. Fresh minimal frontend capture PASS, main retains x/y INT arguments; full producer currently declines a local string let in consume. Correct that control source or implement its genuine prerequisite, preserving honest value-sensitive qualification. Incoming boxed Int R1/W0, live x saved W, stable reserve before pop. |
+| `luna_closure_link_finish`, `gpt-6-luna` | ACTIVE implementation: JVM API writer group consumer | `/private/tmp/0029-boxed-int-writer-20261029`; `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter{,Check}.java` only | Checked THUNK0/word-resume consumer implemented, agreed exact native group/pop sequence. Strict incremental javac and346 legacy checks PASS; new-profile positive/refusal controls underway, actual native-produced group pending. |
 | `luna_upstream_next`, `gpt-6-luna` | Source plan delivered; emitter BLOCKED on genuine local-Info placement seam | `jvm-ghc-wt-luna-cgrun005-let-shape-20261029`; new ModuleLetBodyLower/Methods files and private checks only | Plan6b7a1a7f6 preserves three ordinary dynamic Thunk cells, five I# values and delayed calls. Native methods require exact source-local key→Info/label and constructor mapping from shared owner; no guessed labels or Java fallback. Not counted as active implementation while waiting. |
-| `luna_compiler_regressions`, `gpt-6-luna` | DELIVERED/retained for fixes: nested-case facts and split edge regressions; latest qualification consumed | `/private/tmp/0029-nested-case-lower-20261029` and `/private/tmp/0029-static-fp-edges-20261029` | Source analysis integratedab94fe074+dca0a9630, strict synthetic/captured checks PASS. Split one-CAF edge testsf74adff7d; native min-subnormal exact1LF, installed compile still refuses nested case. No pending child or blind retry. |
+| `luna_compiler_regressions`, `gpt-6-luna` | ACTIVE implementation: maintained boxed-Int compiled-Haskell acceptance | New isolated worktree fromac94ad8f4; `tests/e2e/test_native_boxed_int_cases.py` and its private fixture directory only | Fresh native/installed/copied-JAR selectors for the accepted nested-case control and a separate value-sensitive savedW case. Coordinate source subset with Sol; reuse pinned helpers. No heavy run before Root grant. Earlier nested facts/FP regressions delivered and qualification consumed. |
 
-Available slots are filled only with ready work. The local-let emitter is
-waiting for a concrete internal Info placement contract; the regression author
-has completed the granted run. Those workers are not active-implementation
-counts. The source and Java consumer writers proceed in disjoint worktrees;
+All four actual session slots are occupied: Root plus retained Sol source author,
+Luna Java consumer and Luna runnable-acceptance author. The local-let emitter
+waits for a concrete internal Info placement contract and is not active; its
+completed source-plan delivery does not occupy an implementation slot. No filler
+or competing shared-file writer was added. The three authors use disjoint paths;
 heavy checks are serialized, not counted as extra author capacity. Batch
 artifact/receipt refreshes only when the
 accepted product inputs change; these test/documentation deliveries do not
