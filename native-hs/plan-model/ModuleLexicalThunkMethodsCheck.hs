@@ -2,6 +2,7 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 module Main (main) where
 import Control.Monad (unless)
+import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json
 import FinishedMethod
@@ -46,6 +47,10 @@ main=do
  literalMethod:_<-pure [m | m<-methods,any isLiteral (fmCode m)]
  let literalMutant=literalMethod{fmCode=[if isLiteral op then FGetField (fmOwner literalMethod) "bodyLiterals" "[J" else op | op<-fmCode literalMethod]}
  assert "carrier refuses literal field descriptor mismatch" (isLeft (carrier (literalMutant:filter ((/=fmName literalMethod).fmName) methods) literalMutant))
+ conN:_<-pure [m | m<-methods,FInvokeSpecial "ghcjvm.rts.ConN" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V" `elem` fmCode m]
+ let wrongLayouts=[row{LM.ctorFieldReps=[if rep=="int" then "lifted" else rep | rep<-LM.ctorFieldReps row]} | row<-mrConstructors req]
+ assert "carrier pins ConN prefixes to source constructor layout"
+   (isLeft (validateFinishedMethodWithLexicalInfos scope literals wrongLayouts [owner] labels methods conN))
  assert "carrier refuses orphan unadmitted RTS allocation" (mutated (\m->m{fmCode=take 10 (fmCode m)++[FNew "ghcjvm.rts.Dispatcher",FPop]++drop 10 (fmCode m)}))
  assert "carrier refuses excess reserve capacity" (mutated (\m->m{fmCode=case fmCode m of a:b:FLdcInt n:rest->a:b:FLdcInt (n+1):rest;ops->ops}))
  assert "carrier refuses extra source Info on target" (isLeft (carrier (first{fmInfos=entryInfo:fmInfos first}:remaining) first))
