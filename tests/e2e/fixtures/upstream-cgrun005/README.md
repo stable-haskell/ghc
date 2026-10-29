@@ -29,8 +29,10 @@ unverified until the official harness attempt.
 
 Source, expected output, and all.T SHA-256 bindings are in `evidence.json`.
 `Main.jstg.json` is the actual pinned frontend `-O0` capture. It binds the
-exact non-recursive let shape. `native-hs/plan-model/ModuleLetBodyLower.hs`
-lowers that shape into a typed lexical plan for review and tests; it is not
-wired into the producer or executable backend. The producer and writer still
-need an explicit representation for lazy local allocation, update, sharing,
-and call lifetime before this case can run.
+exact non-recursive let shape, including three nested ordinary local thunks.
+`ModuleLocalThunkMethods` now emits source-bound owner and private methods for
+that shape, with ordinary `Thunk(Info)` allocation and rooted Apply frames.
+The focused emitter check passes. Fresh native-versus-installed-JAR acceptance
+is maintained in `tests/e2e/test_native_closed_let_pipeline.py`; it remains
+unrun until the Root-controlled execution lease is available. No runtime or
+upstream-suite pass is claimed here.
