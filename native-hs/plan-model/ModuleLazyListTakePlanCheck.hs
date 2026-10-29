@@ -37,6 +37,8 @@ main = do
   assert "cycle head payload is source-derived, not pinned to the upstream example value"
     (lazyListTakeCycleHead head2 == lazyListTakeCycleHead plan
       && topStaticLiteral head2Doc "ones" == Just "2")
+  assert "wrong I# constructor field layout refuses"
+    (isLeft (lowerLazyListTakePlan (docWithWrongIntLayout doc) constructors entry))
   assert "captured source enters through the uniquely selected full CAF identity"
     (lazyListTakeEntry plan == entry && lazyListTakeOwnerPath plan == [])
   assert "closed ordinary thunk retains its private source identity and placement path"
@@ -91,6 +93,8 @@ refusalControls doc constructors entry = do
     (mapDocument swapTakeArguments id doc)
   assertRefuses "ordinary local thunk update semantics mutation refuses"
     (mapDocument id changePrivateUpdate doc)
+  assertRefuses "capturing local thunk mutation refuses"
+    (mapDocument id addPrivateCapture doc)
   assert "constructor request order mutation refuses"
     (isLeft (lowerLazyListTakePlan doc (reverse constructors) entry))
   assert "wrong source-private top owner identity refuses"
@@ -222,3 +226,19 @@ changePrivateUpdate = change
       | closureCcs closure == "current" && null (closureArgs closure) && null (closureFree closure) =
           closure {closureUpdate = "single-entry"}
     change rhs = rhs
+
+addPrivateCapture :: AstRhs -> AstRhs
+addPrivateCapture closure@AstClosure{}
+  | closureCcs closure == "current" && null (closureArgs closure) =
+      closure {closureFree =
+        [AstIdent BindingEntity (Just "main") (Just "Main") "v" "ones1" Nothing (Just 0)]}
+addPrivateCapture rhs = rhs
+
+docWithWrongIntLayout :: AstDoc -> AstDoc
+docWithWrongIntLayout doc = doc
+  { astConstructors = map change (astConstructors doc) }
+  where
+    change (AstConstructor con tycon tag arity layout)
+      | identEntity con == ConstructorEntity && identName con == "I#" =
+          AstConstructor con tycon tag arity (FieldReps [AstRep "lifted"])
+      | otherwise = AstConstructor con tycon tag arity layout

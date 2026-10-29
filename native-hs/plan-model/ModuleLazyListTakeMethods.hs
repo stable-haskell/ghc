@@ -112,6 +112,7 @@ sourceCycleStaticSlot doc req plan = do
     [definition] | definition == expectedDef -> pure ()
     [] -> Left "lazy-list-take recursive source static definition is missing"
     _ -> Left "lazy-list-take recursive source static definition disagrees with the captured cycle"
+  validateCycleHeadStatic doc req plan
   let sourceCycleDefs =
         [ (binderKey binder, constructorKey con, args)
         | AstBindGroup True [AstBind binder (AstConRhs _ con args ticks)] <- astItems doc
@@ -121,6 +122,41 @@ sourceCycleStaticSlot doc req plan = do
       [AstVar (fullIdent cycleHead), AstVar (fullIdent cycleTail)])])
     (Left "lazy-list-take request static does not match the source self-cycle")
   staticSlot (mrStatics req) cycleTail "static"
+
+validateCycleHeadStatic :: AstDoc -> ModuleRequest -> LazyListTakePlan -> Either String ()
+validateCycleHeadStatic doc req plan = do
+  let cycleHead = lazyListTakeCycleHead plan
+      constructor = lazyListTakeIntConstructor plan
+  expectedDef <- case
+    [ (con, word, ticks)
+    | AstBindGroup False [AstBind binder (AstConRhs _ con
+        [AstLitArg (NumberLiteral "int" spelling)] ticks)] <- astItems doc
+    , fullBinding (binderIdent binder) == Just cycleHead
+    , Just word <- [readInt spelling]
+    ] of
+    [(con, word, ticks)]
+      | constructorKey con == Just constructor
+      , word >= negate (2 ^ (63 :: Int)), word < 2 ^ (63 :: Int)
+      , ticks == Nothing || ticks == Just [] ->
+          Right (LM.StaticDef cycleHead constructor [LM.ArgWord (show word)])
+    _ -> Left "lazy-list-take source cycle head is not one signed-64-bit I# static"
+  case [entry | entry <- mrStatics req, LM.staticEntryId entry == cycleHead] of
+    [entry] | entry == LM.StaticEntry cycleHead "static" -> pure ()
+    [] -> Left "lazy-list-take cycle head lacks its source static row"
+    _ -> Left "lazy-list-take cycle head static row is duplicated or incompatible"
+  case [binding | binding <- mrBindings req, mbId binding == cycleHead] of
+    [binding] | mbKind binding == LM.KindStatic && mbLabel binding == Nothing
+        && mbArity binding == Nothing && mbArgReps binding == Nothing
+        && mbResultReps binding == Nothing && mbBytes binding == Nothing
+        && mbRefusal binding == Nothing && mbRefs binding == [constructor]
+        && mbBody binding == Nothing && mbInfo binding == Nothing -> pure ()
+    _ -> Left "lazy-list-take cycle head binding does not match its source I# constructor"
+  case [definition | definition <- mrStaticDefs req, LM.staticDefId definition == cycleHead] of
+    [definition] | definition == expectedDef -> pure ()
+    [] -> Left "lazy-list-take cycle head static definition is missing"
+    _ -> Left "lazy-list-take cycle head static definition disagrees with its source literal"
+  _ <- staticSlot (mrStatics req) cycleHead "static"
+  pure ()
 
 staticSlot :: [LM.StaticEntry] -> LM.Identity -> String -> Either String Int
 staticSlot statics wanted expectedKind = case
@@ -223,6 +259,11 @@ constructorKey (AstIdent ConstructorEntity (Just unit) (Just modul) "d" name par
   | not (null unit) && not (null modul) && not (null name) && ordinal == Nothing =
       Just (LM.Identity "constructor" unit modul name "d" Nothing parent)
 constructorKey _ = Nothing
+
+readInt :: String -> Maybe Integer
+readInt spelling = case reads spelling of
+  [(value, "")] -> Just value
+  _ -> Nothing
 
 fullIdent :: LM.Identity -> AstIdent
 fullIdent ident = AstIdent BindingEntity (Just (LM.identUnit ident))

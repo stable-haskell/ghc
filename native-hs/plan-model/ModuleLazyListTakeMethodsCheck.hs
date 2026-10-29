@@ -29,6 +29,8 @@ main = do
   plan <- either fail pure (lowerLazyListTakePlan doc constructors entry)
   let ones = lazyListTakeCycleHead plan
       ones1 = lazyListTakeCycleTail plan
+  headWord <- either fail pure
+    (sourceIntStaticWord doc ones (lazyListTakeIntConstructor plan))
   (baseLabel, blockLabels, _) <- either fail pure (bindingPlacement doc entry)
   unless (blockLabels == [baseLabel, baseLabel + 1])
     (fail "captured owner must have one primary and one private method label")
@@ -41,18 +43,23 @@ main = do
       ownerBinding = ModuleBinding entry LM.KindCaf (Just baseLabel)
         Nothing Nothing Nothing Nothing Nothing refs Nothing
         (Just (BodyInfo ("b" ++ show baseLabel ++ ".info") [] [] Nothing))
+      headBinding = ModuleBinding ones LM.KindStatic Nothing Nothing Nothing Nothing
+        Nothing Nothing [lazyListTakeIntConstructor plan] Nothing Nothing
       cycleBinding = ModuleBinding ones1 LM.KindStatic Nothing Nothing Nothing Nothing
         Nothing Nothing [lazyListTakeListConstructor plan, ones, ones1] Nothing Nothing
       statics =
         [ LM.StaticEntry lengthId "closure"
         , LM.StaticEntry dictionaryId "closure"
         , LM.StaticEntry takeId "closure"
+        , LM.StaticEntry ones "static"
         , LM.StaticEntry ones1 "static"
         ]
+      headDefinition = LM.StaticDef ones (lazyListTakeIntConstructor plan)
+        [LM.ArgWord (show headWord)]
       cycleDefinition = LM.StaticDef ones1 (lazyListTakeListConstructor plan)
         [LM.ArgStatic ones "binding", LM.ArgStatic ones1 "binding"]
       req = ModuleRequest "main" "Main" docHash srcHash [] Nothing [] statics
-        [cycleDefinition] constructors [] [ownerBinding, cycleBinding]
+        [headDefinition, cycleDefinition] constructors [] [ownerBinding, headBinding, cycleBinding]
         [entry, ones, ones1] [] [] [alt]
       wrongPrivateAlt = case alt of
         RefLetBodyAlt{} -> alt {rbaPrivateInfos = [private {piPath = [0]}]}
@@ -88,15 +95,20 @@ main = do
         RefLetBodyAlt{} -> alt {rbaRefs = renamedRefs, rbaPrivateInfos = [renamedPrivate]}
         _ -> alt
       renamedOwner = ownerBinding {mbRefs = renamedRefs}
+      renamedHeadBinding = headBinding {mbId = renamedHead}
       renamedCycle = cycleBinding
         { mbId = renamedTail
         , mbRefs = [lazyListTakeListConstructor renamedPlan, renamedHead, renamedTail]
         }
+      renamedHeadDefinition = LM.StaticDef renamedHead
+        (lazyListTakeIntConstructor renamedPlan) [LM.ArgWord (show headWord)]
       renamedRequest = req
-        { mrStatics = take 3 statics ++ [LM.StaticEntry renamedTail "static"]
-        , mrStaticDefs = [LM.StaticDef renamedTail (lazyListTakeListConstructor renamedPlan)
-            [LM.ArgStatic renamedHead "binding", LM.ArgStatic renamedTail "binding"]]
-        , mrBindings = [renamedOwner, renamedCycle]
+        { mrStatics = take 3 statics ++
+            [LM.StaticEntry renamedHead "static", LM.StaticEntry renamedTail "static"]
+        , mrStaticDefs = [renamedHeadDefinition,
+            LM.StaticDef renamedTail (lazyListTakeListConstructor renamedPlan)
+              [LM.ArgStatic renamedHead "binding", LM.ArgStatic renamedTail "binding"]]
+        , mrBindings = [renamedOwner, renamedHeadBinding, renamedCycle]
         , mrInventory = [entry, renamedHead, renamedTail]
         , mrBodyAlts = [renamedAlt]
         }
@@ -125,13 +137,13 @@ main = do
   assert "owner loads source length/dictionary statics then returns apply status"
     (containsSubsequence (loadStatic "hs/main/Main" 0 ++ loadStatic "hs/main/Main" 1
       ++ [applyRef, FIReturn]) ownerCode)
-  assert "private method charges I# only after successful construction and queues ones1"
+  assert "private method charges I# only after successful construction and queues the source cycle tail"
     (reserveCount privateCode == Just 2
       && count (FNew "ghcjvm.rts.Con$W1") privateCode == 1
       && count (FLdcLong 13) privateCode == 1
       && count (FLdcLong 16) privateCode == 1
       && count (chargeAfterSuccess) privateCode == 1
-      && containsSubsequence (loadStatic "hs/main/Main" 3 ++ [pushR, applyFrame, pushInfo]) privateCode
+      && containsSubsequence (loadStatic "hs/main/Main" 4 ++ [pushR, applyFrame, pushInfo]) privateCode
       && count applyRef privateCode == 1
       && last privateCode == FIReturn)
   assert "private method keeps I# in a physical local through apply and never pushes it as a raw stack root"
@@ -147,10 +159,17 @@ main = do
       {mrBodyAlts = [wrongPrivateAlt]} wrongPrivateAlt))
   assert "source recursive static cannot borrow a closure lifetime"
     (isLeft (lowerLazyListTakeMethods doc req
-      {mrStatics = take 3 statics ++ [LM.StaticEntry ones1 "closure"]} alt))
+      {mrStatics = take 4 statics ++ [LM.StaticEntry ones1 "closure"]} alt))
   assert "owner refs cannot omit take or the cyclic static"
     (isLeft (lowerLazyListTakeMethods doc req
       {mrBodyAlts = [alt {rbaRefs = take 3 refs}]} (alt {rbaRefs = take 3 refs})))
+  assert "owner binding refs retain the private body's transitive callees and static"
+    (isLeft (lowerLazyListTakeMethods doc req
+      {mrBindings = ownerBinding {mbRefs = [lengthId, dictionaryId]} : [headBinding, cycleBinding]} alt))
+  assert "request head I# word remains joined to its source static payload"
+    (isLeft (lowerLazyListTakeMethods doc req
+      {mrStaticDefs = LM.StaticDef ones (lazyListTakeIntConstructor plan)
+        [LM.ArgWord (show (headWord + 1))] : [cycleDefinition]} alt))
   putStrLn "ModuleLazyListTakeMethodsCheck: source-bound method geometry passed; request fixture is not producer acceptance"
   where
     docHash = "cgrun006-method-check-doc"
@@ -192,6 +211,27 @@ main = do
     refDescriptor = "(Lghcjvm/rts/Fiber;)I"
     assert label condition = unless condition (fail ("assertion failed: " ++ label))
     global modul name = LM.Identity "binding" "ghc-internal" modul name "v" Nothing Nothing
+
+sourceIntStaticWord :: AstDoc -> LM.Identity -> LM.Identity -> Either String Integer
+sourceIntStaticWord doc key constructor = case
+  [spelling | AstBindGroup False [AstBind binder (AstConRhs _ con
+    [AstLitArg (NumberLiteral "int" spelling)] ticks)] <- astItems doc
+    , fullBinding (binderIdent binder) == Just key
+    , constructorKey con == Just constructor
+    , ticks == Nothing || ticks == Just []] of
+  [spelling] -> case reads spelling of
+    [(value, "")] -> Right value
+    _ -> Left "cycle head I# source word is not an integer"
+  _ -> Left "cycle head source static must provide one I# INT word"
+  where
+    fullBinding (AstIdent BindingEntity (Just unit) (Just modul) "v" name parent ordinal)
+      | not (null unit) && not (null modul) && not (null name) =
+          Just (LM.Identity "binding" unit modul name "v" (fmap fromInteger ordinal) parent)
+    fullBinding _ = Nothing
+    constructorKey (AstIdent ConstructorEntity (Just unit) (Just modul) "d" name parent ordinal)
+      | not (null unit) && not (null modul) && not (null name) =
+          Just (LM.Identity "constructor" unit modul name "d" (fmap fromInteger ordinal) parent)
+    constructorKey _ = Nothing
 
 mapI13To12 :: AstDoc -> AstDoc
 mapI13To12 doc = doc {astItems = map mapItem (astItems doc)}
