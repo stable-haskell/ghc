@@ -893,6 +893,7 @@ public final class ModuleCodeWriter {
     }
     int workerLabel = checkWordResultEntryWindow(entryMethod, ctx);
     boolean workerFound = false;
+    long resultMask = 0;
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       for (var info : method.infos()) {
         if (info.index() == workerLabel) {
@@ -903,6 +904,7 @@ public final class ModuleCodeWriter {
             throw new FinishedModuleReplay.FinishedRefused(
                 "word-result CAF next target is not the owned W3 worker at " + ctx);
           }
+          resultMask = wordResultMaskForWorker(method, ctx);
           workerFound = true;
         }
       }
@@ -911,7 +913,7 @@ public final class ModuleCodeWriter {
       throw new FinishedModuleReplay.FinishedRefused(
           "word-result CAF next target is missing at " + ctx);
     }
-    checkWordResultResumeWindow(resumeMethod, ctx);
+    checkWordResultResumeWindow(resumeMethod, resultMask, ctx);
     List<Integer> entryEdges = ownedResumeReferences(entryMethod);
     List<Integer> resumeEdges = ownedResumeReferences(resumeMethod);
     if (!entryEdges.equals(List.of(resume.index())) || !resumeEdges.isEmpty()) {
@@ -1043,8 +1045,24 @@ public final class ModuleCodeWriter {
     return count;
   }
 
-  private static void checkWordResultResumeWindow(
+  /** The source-bound observer preserves the exact width of its owned FMA worker. */
+  private static long wordResultMaskForWorker(
       FinishedModuleReplay.FinishedMethod method, String ctx) {
+    List<FinishedModuleReplay.InvokeOp> calls = method.code().stream()
+        .filter(op -> op instanceof FinishedModuleReplay.InvokeOp)
+        .map(op -> (FinishedModuleReplay.InvokeOp) op)
+        .filter(call -> call.owner().equals("java.lang.Math") && call.name().equals("fma"))
+        .toList();
+    if (calls.size() == 1 && calls.get(0).op().equals("invokestatic")) {
+      if (calls.get(0).descriptor().equals("(FFF)F")) return 0xffff_ffffL;
+      if (calls.get(0).descriptor().equals("(DDD)D")) return -1L;
+    }
+    throw new FinishedModuleReplay.FinishedRefused(
+        "word-result CAF target lacks one typed FMA result at " + ctx);
+  }
+
+  private static void checkWordResultResumeWindow(
+      FinishedModuleReplay.FinishedMethod method, long resultMask, String ctx) {
     List<FinishedModuleReplay.Op> code = method.code();
     int stableReserve = findInvoke(code, "ghcjvm.rts.Fiber", "reserveCurrentSegment");
     int infoPop = findInvoke(code, "ghcjvm.rts.Fiber", "popR");
@@ -1080,13 +1098,13 @@ public final class ModuleCodeWriter {
     }
     for (int i = 0; i + 3 < code.size(); i++) {
       if (code.get(i).equals(new FinishedModuleReplay.LoadOp("lload", 2))
-          && code.get(i + 1).equals(new FinishedModuleReplay.LdcLongOp(0xffff_ffffL))
+          && code.get(i + 1).equals(new FinishedModuleReplay.LdcLongOp(resultMask))
           && code.get(i + 2).equals(new FinishedModuleReplay.LAndOp())
           && code.get(i + 3).equals(new FinishedModuleReplay.StoreOp("lstore", 2))) mask = i;
     }
     if (wordRead <= infoPop + 1 || mask != wordRead + 5 || mask >= applyFrame) {
       throw new FinishedModuleReplay.FinishedRefused(
-          "word-result CAF resume lacks the bounded word0 read and 32-bit mask at " + ctx);
+          "word-result CAF resume lacks the bounded word0 read and matching result-width mask at " + ctx);
     }
     int pushR = findInvoke(code, "ghcjvm.rts.Fiber", "pushR");
     int pushInfo = findInvoke(code, "ghcjvm.rts.Fiber", "pushInfo");

@@ -2390,19 +2390,30 @@ public final class ModuleCodeWriterCheck {
   /** Actual source-owned THUNK0 -> one W1/R0 result-string resume. */
   private static void nativeWordResultEnvelopeChecks(Path envelopePath)
       throws ReflectiveOperationException {
+    nativeWordResultEnvelopeChecks(envelopePath, false);
+  }
+
+  private static void nativeWordResultEnvelopeChecks(Path envelopePath, boolean doubleResult)
+      throws ReflectiveOperationException {
     try {
       byte[] envelope = Files.readAllBytes(envelopePath);
       String raw = new String(envelope, StandardCharsets.UTF_8);
       Map<String, Object> root = ModuleEnvelopeMain.EnvelopeJson.obj(
           ModuleEnvelopeMain.EnvelopeJson.parse(raw), "envelope");
       check("native word-result source hash is pinned",
-          "38960623ca937d1d134bde4fbbac00c60181fa4f87c978f74e463bd52ab06915"
+          (doubleResult
+              ? "897552ef806645f5670b9dd80f391d0df9f74dc5c6997d5b5d9ad9c31a96aa59"
+              : "38960623ca937d1d134bde4fbbac00c60181fa4f87c978f74e463bd52ab06915")
               .equals(root.get("source_sha256")));
       check("native word-result document hash is pinned",
-          "06999dde86e17b7bf63471da5210b30c3f0f282679befd32ba51c87e0ccc1f46"
+          (doubleResult
+              ? "6686524493702b4a23abb3bb3df7ea5b24677fc4f9f7c0d48b9dc37cd1888494"
+              : "06999dde86e17b7bf63471da5210b30c3f0f282679befd32ba51c87e0ccc1f46")
               .equals(root.get("doc_sha256")));
       check("native word-result envelope hash is pinned",
-          "8250e494114428d40b3a2ca40878f242f721e0ab0c7a6c925e90b2beb2c76cfb"
+          (doubleResult
+              ? "9a5ced4206f070751c2c7626948f0d91fcbb88735227325b648efec0e7999832"
+              : "8250e494114428d40b3a2ca40878f242f721e0ab0c7a6c925e90b2beb2c76cfb")
               .equals(hexDigest(envelope)));
       List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
       for (String methodJson : rawObjectArray(raw, "methods")) {
@@ -2465,12 +2476,36 @@ public final class ModuleCodeWriterCheck {
           .invoke(instance, methods.get(1).infos().get(0).index(), fiber);
       check("word-result CAF entry returns CONTINUE", status == ghcjvm.rts.Abi.CONTINUE);
       check("word-result CAF entry sets next to the exact W3 worker", fiber.next == workerInfo);
-      check("word-result CAF entry stages all three Float bit words",
-          fiber.w[0] == 1065353217L && fiber.w[1] == 1065353214L
-              && fiber.w[2] == 3212836864L);
+      check("word-result CAF entry stages all three source bit words",
+          doubleResult
+              ? fiber.w[0] == 0x3ff0000000000001L && fiber.w[1] == 0x3feffffffffffffeL
+                  && fiber.w[2] == 0xbff0000000000000L
+              : fiber.w[0] == 1065353217L && fiber.w[1] == 1065353214L
+                  && fiber.w[2] == 3212836864L);
       check("word-result CAF entry pushes exactly its continuation Info",
           fiber.stackDepthRefs() == 1 && fiber.popR() == resumeInfo
               && fiber.stackDepthRefs() == 0);
+
+      var observer = methods.get(2);
+      List<FinishedModuleReplay.Op> wrongWidth = new ArrayList<>(observer.code());
+      boolean widthMutated = false;
+      for (int i = 0; i < wrongWidth.size(); i++) {
+        if (wrongWidth.get(i).equals(new FinishedModuleReplay.LdcLongOp(
+                doubleResult ? -1L : 0xffff_ffffL))) {
+          wrongWidth.set(i, new FinishedModuleReplay.LdcLongOp(
+              doubleResult ? 0xffff_ffffL : -1L));
+          widthMutated = true;
+          break;
+        }
+      }
+      check("word-result observer width mutant is located", widthMutated);
+      List<FinishedModuleReplay.FinishedMethod> wrongWidthMethods = new ArrayList<>(methods);
+      wrongWidthMethods.set(2, new FinishedModuleReplay.FinishedMethod(observer.binding(),
+          observer.owner(), observer.name(), observer.descriptor(), observer.docHash(), observer.srcHash(),
+          observer.maxLocals(), observer.infos(), wrongWidth));
+      expectRefusedContaining("word-result observer cannot truncate Double or widen Float",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, wrongWidthMethods, caseIds(root.get("statics")))), "matching result-width mask");
 
       List<FinishedModuleReplay.FinishedMethod> missingResume = new ArrayList<>(methods);
       missingResume.remove(2);
@@ -3408,6 +3443,12 @@ public final class ModuleCodeWriterCheck {
         throw new AssertionError(failures + " of " + checks + " native Double CAF checks failed");
       }
       System.out.println("ModuleCodeWriterCheck: " + checks + " native Double CAF checks passed");
+      return;
+    }
+    if (args.length == 2 && args[0].equals("--native-double-word-result-envelope")) {
+      nativeWordResultEnvelopeChecks(Path.of(args[1]), true);
+      if (failures != 0) throw new AssertionError(failures + " Double word-result checks failed");
+      System.out.println("ModuleCodeWriterCheck: " + checks + " native Double word-result checks passed");
       return;
     }
     if (args.length == 2 && args[0].equals("--native-word-result-envelope")) {
