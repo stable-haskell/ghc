@@ -1,0 +1,58 @@
+{
+  "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "source": "tests/codeGen/should_run/cgrun006.hs",
+  "source_sha256": "8ebf6f7f55e1a67a8c5694ac73b5498c8d16ebc804b2000810850ed9fe5aea82",
+  "source_filename": "cgrun006.hs",
+  "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+  "frontend_profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+  "flags": [
+    "--jstg-out",
+    "-O0",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-",
+    "-outputdir",
+    "<owned work>/ghc",
+    "-i<owned work>/source",
+    "cgrun006.hs"
+  ],
+  "frontend_returncode": 0,
+  "frontend_elapsed_seconds": 0.365171,
+  "jstg": "Main.jstg.json",
+  "jstg_sha256": "9a306449d0b09ad8232f7a7e99669379b9030a058da16f6dda18dcd3292631b8",
+  "jstg_bytes": 9804,
+  "producer_entry": "Main.main_sat",
+  "captured_facts": {
+    "top_static_groups": [
+      {
+        "identity": "Main.ones",
+        "recursive_group": false,
+        "constructor": "GHC.Internal.Types.I#",
+        "word": "1"
+      },
+      {
+        "identity": "Main.ones1",
+        "recursive_group": true,
+        "constructor": "GHC.Internal.Types.:",
+        "head": "Main.ones",
+        "tail": "Main.ones1"
+      }
+    ],
+    "entry": {
+      "identity": "Main.main_sat",
+      "kind": "updatable CAF",
+      "free": [],
+      "body": "one singleton non-recursive let, then length($fFoldableList, localThunk)"
+    },
+    "private_thunk": {
+      "identity": "Main.main_sat[ord=0]",
+      "kind": "updatable current thunk",
+      "free": [],
+      "arguments": [],
+      "body": "one singleton non-recursive let binding I# 13, then take(localI#, Main.ones1)"
+    }
+  },
+  "analysis_status": "actual O0 frontend capture inspected; producer refusal retained; runtime not run",
+  "compatibility_claim": "none"
+}

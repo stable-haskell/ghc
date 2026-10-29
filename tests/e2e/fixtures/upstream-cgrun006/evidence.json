@@ -22,13 +22,22 @@
   "source_semantics": {
     "description": "length (take (13::Int) ones), with ones = 1 : ones",
     "expected_stdout": "13\n",
-    "basis": "pinned original source and golden only; no AST/JSTG inference"
+    "basis": "pinned original source and captured O0 JSTG; facts are copied from the captured document"
   },
   "frontend_capture": {
-    "status": "NOT_CAPTURED_IN_FIXTURE_PREPARATION"
+    "status": "CAPTURED_O0",
+    "document": "Main.jstg.json",
+    "document_sha256": "9a306449d0b09ad8232f7a7e99669379b9030a058da16f6dda18dcd3292631b8",
+    "provenance": "capture.json",
+    "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+    "profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+    "returncode": 0
   },
   "official_run": {
-    "status": "UNRUN_BY_FIXTURE_AUTHOR",
-    "claim": "no compiler pass or runtime differential claimed"
+    "status": "COMPILE_FAILURE",
+    "classification": "official upstream normal-way selector; compile did not reach runtime",
+    "diagnostic": "module-envelope: declined: unsupported shape: envelope recursive group is outside the producer scope",
+    "runtime_started": false,
+    "claim": "no runtime differential or compatibility pass claimed"
   }
 }
