@@ -79,19 +79,38 @@ public final class TVar {
   }
 
   /**
-   * Snapshot stable across the value read (R-5). Loops until VALUE is unchanged
-   * around the VERSION acquire so two committers cannot publish
-   * {@code (newVersion, staleValue)} that still passes version-only validation.
-   * Optional seam callbacks are one-shot and null on the production path.
+   * Optimistic snapshot attempts before the {@link #commitLock} fallback
+   * (D007). A liveness guard, not a performance claim: the uncontended fast
+   * path still completes in a single triple, and the bound only caps how
+   * many lock-free triples a persistently contended TVar may burn before
+   * the lock is taken. Sized to clear both one-shot seam hooks (R-5 commits
+   * under each hook) plus stray contention, with margin.
+   */
+  private static final int SNAPSHOT_OPTIMISTIC_TRIPLES = 8;
+
+  /**
+   * Snapshot stable across the value read (R-5). Attempts a bounded prefix
+   * of VALUE/VERSION/VALUE acquire triples, then falls back to a single
+   * coherent read under {@link #commitLock} (D007 liveness: a persistently
+   * contended TVar cannot spin the optimistic resampling forever).
+   * Optional seam callbacks are one-shot, keep exactly their historical
+   * timing in the optimistic prefix, and never run under the fallback lock
+   * (the fallback path invokes no callbacks; production {@link #snapshot()}
+   * stays null-hook).
    */
   Snapshot snapshotSeam(Runnable afterFirstValue, Runnable inRetryBeforeVersion) {
     Runnable after = afterFirstValue;
     Runnable inRetry = inRetryBeforeVersion;
-    while (true) {
+    for (int attempt = 0; ; attempt++) {
       Object val = VALUE.getAcquire(this);
       if (after != null) {
         Runnable h = after;
         after = null;
+        h.run();
+      }
+      if (attempt > 0 && inRetry != null) {
+        Runnable h = inRetry;
+        inRetry = null;
         h.run();
       }
       long ver = (long) VERSION.getAcquire(this);
@@ -99,19 +118,36 @@ public final class TVar {
       if (val == val2) {
         return new Snapshot(ver, val);
       }
-      // Unstable across the first pair — re-sample (formerly one-shot broken path).
-      val = VALUE.getAcquire(this);
-      if (inRetry != null) {
-        Runnable h = inRetry;
-        inRetry = null;
-        h.run();
+      if (attempt + 1 >= SNAPSHOT_OPTIMISTIC_TRIPLES) {
+        return snapshotUnderCommitLock();
       }
-      ver = (long) VERSION.getAcquire(this);
-      val2 = VALUE.getAcquire(this);
-      if (val == val2) {
-        return new Snapshot(ver, val);
-      }
-      // Still unstable under concurrent commits — loop until a stable pair.
+    }
+  }
+
+  /**
+   * Single coherent snapshot under this TVar's {@link #commitLock} (D007
+   * fallback). One triple suffices with no stability recheck:
+   * {@link #applyWriteLocked} mutates value and version only while holding
+   * this same lock, so no commit can interleave between these reads and the
+   * closing read cannot differ from the opening one. Takes only this TVar's
+   * lock — never another TVar's, never {@link RtsLock#LOCK} — so the
+   * {@code commitLocks -> RtsLock} acquisition order is preserved
+   * (production callers {@link StmTxn#read} / {@link StmTxn#write} hold no
+   * locks). VarHandle acquire reads only: no trace, no callbacks, no yield.
+   * All reads stay {@code getAcquire}; no {@code setRelease}, no stronger
+   * ordering, no new lock.
+   */
+  private Snapshot snapshotUnderCommitLock() {
+    commitLock.lock();
+    try {
+      Object val = VALUE.getAcquire(this);
+      long ver = (long) VERSION.getAcquire(this);
+      // Same acquire-triple shape as the optimistic path; under this lock
+      // no commit can interleave, so no stability loop follows.
+      Object val2 = VALUE.getAcquire(this);
+      return new Snapshot(ver, val);
+    } finally {
+      commitLock.unlock();
     }
   }
 
