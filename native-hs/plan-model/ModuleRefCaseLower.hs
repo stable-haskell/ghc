@@ -8,6 +8,7 @@
 module ModuleRefCaseLower
   ( unboxedCaseConstructor, caseShape, caseMethodInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods ) where
 
+import ModulePrivateInfo (closedLetSource, closedLetMethods)
 import Control.Monad (unless)
 import Data.List (elemIndex, nub)
 import qualified LinkMetadata as LM
@@ -221,8 +222,10 @@ sourceLabel doc wanted = go 0 (astItems doc)
     go next (item:rest) = case item of
       AstBindGroup _ [AstBind b rhs@AstClosure{}] -> do
         ident <- maybe (Left "REF source placement lacks full identity") Right (key (binderIdent b))
-        count <- if caseShape doc ident then (1+) . length <$> caseResumeLayout doc ident
-          else pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
+        count <- case closedLetSource doc ident of
+          Right plan -> pure (length (closedLetMethods plan))
+          Left _ -> if caseShape doc ident then (1+) . length <$> caseResumeLayout doc ident
+            else pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
         if ident == wanted then Right next else go (next+toInteger count) rest
       AstString{} -> go next rest
       AstBindGroup _ [AstBind _ AstConRhs{}] -> go next rest

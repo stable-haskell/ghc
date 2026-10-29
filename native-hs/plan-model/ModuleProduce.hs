@@ -104,6 +104,7 @@ import ModuleCollection
   )
 import StaticImportSource
 import ModuleRequest
+import ModulePrivateInfo
 import ModuleRefCaseLower (caseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleFpFmaLower (fpFmaShape)
@@ -229,7 +230,10 @@ skeletonPlacement tops doc = do
   val <- valTable tops
   extDecl <- extTable doc
   let plannedPairs = [(ident, item) | (ident, _, (item, _)) <- tops, isPlannedItem item]
-  rawSkels <- mapM (\pair@(ident,_) -> if caseShape doc ident then do
+  rawSkels <- mapM (\pair@(ident,_) -> if closedLetShape doc ident then do
+    plan <- closedLetSource doc ident
+    pure (ident, [SkBlock EntryBlock [] [] [] | _ <- closedLetMethods plan])
+    else if caseShape doc ident then do
     rs <- caseResumeLayout doc ident
     pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
     else skeletonOf sib val (extReps extDecl) pair) plannedPairs
@@ -955,9 +959,10 @@ refValueStatics
 refValueStatics doc tops = do
   exts <- mapM convert (astExternals doc)
   used <- fmap nub (concat <$> mapM bodyOperands refBodies)
+  let letUsed=concat [closedLetRefs plan | (ident,_)<-refBodies,Right plan<-[closedLetSource doc ident]]
   pure [ LM.StaticEntry ident kind
        | (ident, arity, lf, reps) <- exts
-       , ident `elem` used
+       , ident `elem` (used++letUsed)
        , kind <- case (lf, arity, reps) of
            ("thunk", 0, Just ["lifted"]) -> ["caf"]
            ("constructor", 0, Just ["lifted"]) -> ["static"]
@@ -1181,7 +1186,8 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- body alternative, never a scalar plan: the probe is the same
       -- one the envelope classifies with, so producer and envelope
       -- agree by construction instead of by duplicated shape tests.
-      if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
+      if closedLetShape doc ident then assembleLetAlt ident entryGlobal blockGlobals
+      else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else case refBodyShape doc ident of
         Just (RefBodyShape _ kind arity) -> assembleRefAlt ident entryGlobal cls rhs kind arity
         Nothing -> assembleClosure entryGlobal blockGlobals cls rhs
@@ -1261,6 +1267,15 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (if fun_ then argSpells else [])
             resultReps
       pure (ident_, binding, Nothing, Just alt)
+    assembleLetAlt ident_ label labels = do
+      plan <- closedLetSource doc ident_
+      rows <- closedLetPrivateInfos doc ident_ label
+      unless (labels==label:map piLabel rows) (Left "closed let global placement disagrees with source")
+      let refs=closedLetRefs plan
+          binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
+          alt=RefLetBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] rows
+      pure (ident_,binding,Nothing,Just alt)
     assembleCaseAlt ident_ label labels cls_ rhs_ = do
       (_,_,formals,argSpells,resultReps) <- closureShape cls_
       layout <- caseResumeLayout doc ident_

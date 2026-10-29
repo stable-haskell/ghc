@@ -39,6 +39,8 @@ module ModuleRequest
   , CaseResume (..)
   , crSavedW
   , crIncomingW
+  , bodyAltPrivateInfos
+  , encodePrivateInfo
   , bodyAltResumes
   , RefusedBinding (..)
   , LiteralEntry (..)
@@ -58,7 +60,8 @@ import Data.Char (isHexDigit)
 import Data.List (nub)
 import FinishedMethod (InfoKind (..))
 import Jstg.Json (JVal (..), parseJson)
-import Jstg.Ast (AstDoc)
+import Jstg.Ast (AstDoc, AstIdent (..), Entity (BindingEntity))
+import ModulePrivateInfo (PrivateInfo (..), closedLetPrivateInfos)
 import StaticImportSource
 import qualified LinkMetadata as LM
 import PlanModel
@@ -197,6 +200,18 @@ data RefBodyAlt = RefBodyAlt
   , rbaArgSpells :: [String]
   , rbaResultReps :: [String]
   , rbaResumes :: [CaseResume]
+  }
+  | RefLetBodyAlt
+  { rbaIdent :: LM.Identity
+  , rbaLabel :: Integer
+  , rbaKind :: InfoKind
+  , rbaArity :: Int
+  , rbaInfoIndex :: Int
+  , rbaRefs :: [LM.Identity]
+  , rbaCaptures :: [LM.Identity]
+  , rbaArgSpells :: [String]
+  , rbaResultReps :: [String]
+  , rbaPrivateInfos :: [PrivateInfo]
   } deriving (Eq, Show)
 
 
@@ -217,7 +232,12 @@ crIncomingW _ = 0
 
 bodyAltResumes :: RefBodyAlt -> [CaseResume]
 bodyAltResumes RefBodyAlt{} = []
+bodyAltResumes RefLetBodyAlt{} = []
 bodyAltResumes RefCaseBodyAlt{rbaResumes = rs} = rs
+
+bodyAltPrivateInfos :: RefBodyAlt -> [PrivateInfo]
+bodyAltPrivateInfos RefLetBodyAlt{rbaPrivateInfos=rows}=rows
+bodyAltPrivateInfos _=[]
 
 -- | Finished whole-module request. @mrBlockEntries@ are the module's
 -- exported roots and must resolve to bindings; @mrInventory@ is the
@@ -572,6 +592,7 @@ encodeRefBodyAlt alt = PObj $
   , ("result_reps", PArr (map PStr (rbaResultReps alt)))
   ] ++ case alt of
     RefBodyAlt{} -> []
+    RefLetBodyAlt{} -> [("private_infos",PArr (map encodePrivateInfo (bodyAltPrivateInfos alt)))]
     RefCaseBodyAlt{} -> [("resumes",PArr [PObj ([("incoming_r",PInt (toInteger (crIncomingR r)))] ++ [("incoming_w",PInt (toInteger (crIncomingW r))) | crIncomingW r /= 0] ++ [("label",PInt (crLabel r)),("saved_r",PInt (toInteger (crSavedR r)))] ++ [("saved_w",PInt (toInteger (crSavedW r))) | crSavedW r /= 0]) | r <- bodyAltResumes alt])]
 
 decodeRefBodyAlt :: String -> JVal -> Either String RefBodyAlt
@@ -580,7 +601,7 @@ decodeRefBodyAlt ctx val = do
   checkKeys ctx
     [ "arg_reps", "arity", "captures", "id", "info_index", "kind"
     , "label", "refs", "result_reps"
-    ] ["resumes"] kvs
+    ] ["resumes","private_infos"] kvs
   argSpells <- planField "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
     >>= mapM (reqNonempty (ctx ++ ".arg_reps[]"))
   arity <- reqWord kvs "arity"
@@ -594,9 +615,14 @@ decodeRefBodyAlt ctx val = do
     >>= mapM (decodeIdentity (ctx ++ ".refs[]"))
   resultReps <- planField "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
     >>= mapM (reqNonempty (ctx ++ ".result_reps[]"))
-  case lookup "resumes" kvs of
-    Nothing -> pure (RefBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps)
-    Just rs -> do
+  case (lookup "resumes" kvs,lookup "private_infos" kvs) of
+    (Nothing,Nothing) -> pure (RefBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps)
+    (Nothing,Just values) -> do
+      rows <- asArr (ctx ++ ".private_infos") values >>= mapM decodePrivateInfo
+      unless (not (null rows)) (Left "empty private Info table")
+      pure (RefLetBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps rows)
+    (Just _,Just _) -> Left "private thunk entries cannot also be case resumes"
+    (Just rs,Nothing) -> do
       resumes <- asArr (ctx ++ ".resumes") rs >>= mapM resume
       unless (not (null resumes)) (Left (ctx ++ ": empty case resumes"))
       pure (RefCaseBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps resumes)
@@ -627,6 +653,36 @@ decodeRefBodyAlt ctx val = do
     reqWord kvs_ key = case lookup key kvs_ of
       Nothing -> Left (ctx ++ ": body alternative needs \"" ++ key ++ "\"")
       Just _ -> planField key kvs_ >>= asInt (ctx ++ "." ++ key) >>= checkWord32 (ctx ++ "." ++ key)
+
+encodePrivateInfo :: PrivateInfo -> PJson
+encodePrivateInfo row=PObj
+ [("owner",encodeIdentity (piOwner row)),("local",PObj
+   ([("entity",PStr "binding"),("ns",PStr "v"),("name",PStr (identName local))]
+    ++maybeField "ord" (fmap PInt (identOrdinal local))
+    ++maybeField "parent" (fmap PStr (identParent local))))
+ ,("path",PArr (map (PInt . toInteger) (piPath row)))
+ ,("label",PInt (piLabel row)),("info_index",PInt (toInteger (piInfoIndex row)))]
+ where local=piLocal row
+
+decodePrivateInfo :: JVal -> Either String PrivateInfo
+decodePrivateInfo value=do
+ fields<-asObj "private Info" value
+ checkKeys "private Info" ["owner","local","path","label","info_index"] [] fields
+ owner<-planField "owner" fields >>= decodeIdentity "private Info.owner"
+ localFields<-planField "local" fields >>= asObj "private Info.local"
+ checkKeys "private Info.local" ["entity","ns","name","ord"] ["parent"] localFields
+ entity<-planField "entity" localFields >>= asStr "private Info.local.entity"
+ ns<-planField "ns" localFields >>= asStr "private Info.local.ns"
+ name<-planField "name" localFields >>= reqNonempty "private Info.local.name"
+ ordinal<-planField "ord" localFields >>= asInt "private Info.local.ord"
+ parent<-case lookup "parent" localFields of Nothing->pure Nothing;Just v->Just <$> asStr "private Info.local.parent" v
+ path<-planField "path" fields >>= asArr "private Info.path" >>= mapM (asInt "private Info.path[]")
+ label<-planField "label" fields >>= asInt "private Info.label"
+ index<-planField "info_index" fields >>= asInt "private Info.info_index"
+ unless (entity=="binding" && ns=="v" && ordinal>=0 && ordinal<=2147483647
+   && not (null path) && all (`elem` [0,1]) path && label>=0 && label<=2147483647 && index==label)
+   (Left "invalid private Info identity/path/placement")
+ pure (PrivateInfo owner (AstIdent BindingEntity Nothing Nothing ns name parent (Just ordinal)) (map fromInteger path) label (fromInteger index))
 
 -- | Closed alternative-kind spellings. A body alternative is a lowered
 -- tail-call shape: only @function@ (reentrant, formal-counting) and
@@ -834,6 +890,13 @@ validateSourceModuleRequest :: AstDoc -> ModuleRequest -> Either String ()
 validateSourceModuleRequest doc r = do
   proofs <- checkedStaticImports doc (mrStatics r) (mrConstructors r)
   validateRequestWithStaticImports proofs r
+  mapM_ checkPrivate (mrBodyAlts r)
+  where
+    checkPrivate alt=case alt of
+      RefLetBodyAlt{} -> do
+        expected<-closedLetPrivateInfos doc (rbaIdent alt) (rbaLabel alt)
+        unless (bodyAltPrivateInfos alt==expected) (Left "private Info declarations disagree with source")
+      _ -> pure ()
 
 validateSourceStaticDefinitions :: AstDoc -> ModuleRequest -> Either String ()
 validateSourceStaticDefinitions doc r = do
@@ -1192,6 +1255,16 @@ validateBodyAlt r providedIds importIds alt = do
     (Left (ctx ++ ": alternative label out of range"))
   unless (0 <= toInteger (rbaArity alt) && toInteger (rbaArity alt) <= word32Max)
     (Left (ctx ++ ": alternative arity out of range"))
+  let privateRows=bodyAltPrivateInfos alt
+  unless (null privateRows || (rbaKind alt==Thunk && rbaArity alt==0
+      && null (rbaCaptures alt) && null (rbaArgSpells alt)
+      && map piOwner privateRows==replicate (length privateRows) (rbaIdent alt)
+      && map piLabel privateRows==[rbaLabel alt+1..rbaLabel alt+toInteger (length privateRows)]
+      && all (\row->toInteger (piInfoIndex row)==piLabel row && piLabel row<=2147483647
+           && not (null (piPath row)) && all (`elem` [0,1]) (piPath row)) privateRows
+      && nub (map piLocal privateRows)==map piLocal privateRows
+      && nub (map piPath privateRows)==map piPath privateRows))
+    (Left (ctx ++ ": invalid private thunk entry placement"))
   let rs = bodyAltResumes alt
   unless (all (\x -> crLabel x > rbaLabel alt && crLabel x <= word32Max
       && crIncomingR x `elem` [0,1] && crSavedR x >= 0 && crSavedR x <= 63

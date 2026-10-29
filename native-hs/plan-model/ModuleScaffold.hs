@@ -76,6 +76,7 @@ module ModuleScaffold
   , assembleCollection
   , joinCafRegistration
   , joinCafRegistrations
+  , joinCafRegistrationsWithPrivate
   , continueOrRefuse
   , lowerContinue
   ) where
@@ -164,7 +165,8 @@ import ModuleCollection
   , splitPushRegion
   , targetIdent
   )
-import ModuleRequest (ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
+import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo)
+import ModuleRequest (bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
 import PlanModel
@@ -516,7 +518,7 @@ assembleCollection doc geo req methods = do
   checkDuplicateDecls methods
   checkCollectionTables geo
   checkCollectionEntry geo
-  caf <- joinCollectionCaf geo methods
+  caf <- joinCafRegistrationsWithPrivate (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (cgStatics geo) methods
   grouped <- groupPlacementMethods geo placed placements methods
   mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) grouped
   let provided = map cmBinding placements
@@ -1045,8 +1047,6 @@ checkCollectionEntry geo =
 -- | The complete source-replayed collection CAF registrations. Each
 -- owned THUNK keeps its exact static-slot/info-slot join; this evidence
 -- is internal to the assembly.
-joinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String [(LM.Identity, Int, Int)]
-joinCollectionCaf geo = joinCafRegistrations (cgStatics geo)
 
 -- | Shared entry/library CAF gate. Absence of a static-bound method is
 -- valid only when no method declares a THUNK: dropping a CAF's static
@@ -1076,6 +1076,19 @@ joinCafRegistration statics methods = do
 -- needs exactly one static cell. A checked boxed-Int CAF group additionally
 -- owns two return points; only its entry registers a CAF cell.
 -- The legacy zero/one gate above remains unchanged for exact-profile callers.
+-- Private THUNK code entries share the public owner identity but have no
+-- static cell. Only explicitly declared, exact Info/method matches are removed
+-- from the legacy CAF join; source replay separately proves the declarations.
+joinCafRegistrationsWithPrivate :: [PrivateInfo] -> [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity,Int,Int)]
+joinCafRegistrationsWithPrivate rows statics methods=do
+  unless (nub (map piLabel rows)==map piLabel rows) (Left "duplicate private Info labels")
+  privateMethods<-mapM findPrivate rows
+  joinCafRegistrations statics [m | m<-methods,m `notElem` privateMethods]
+  where
+    findPrivate row=case [m | m<-methods,fmName m=="b"++show (piLabel row)] of
+      [m] | fmBinding m==piOwner row && fmInfos m==[privateInfoMethodInfo row] -> Right m
+      _ -> Left "private thunk declaration lacks exactly one owned THUNK0 method"
+
 joinCafRegistrations :: [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity, Int, Int)]
 joinCafRegistrations statics methods = do
   let owners = [m | m <- methods, fmBinding m `elem` statics]

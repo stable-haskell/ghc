@@ -160,7 +160,8 @@ import StaticImportSource (sourceStaticReference)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
-import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
+import ModulePrivateInfo (PrivateInfo, closedLetShape)
+import ModuleRequest (bodyAltPrivateInfos, encodePrivateInfo, ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
 import ModuleScaffold
   ( CollectionAssembly (..)
   , ModuleAssembly
@@ -175,6 +176,7 @@ import ModuleScaffold
   , expectedImports
   , expectedStatics
   , joinCafRegistrations
+  , joinCafRegistrationsWithPrivate
   , lowerContinue
   , sfDataOrder
   , voidIdentity
@@ -245,6 +247,7 @@ data Envelope = Envelope
   , envOwner :: String
   , envDocHash :: String
   , envSrcHash :: String
+  , envPrivateInfos :: [PrivateInfo]
   , envMethods :: [FinishedMethod]
   , envImports :: [LM.Identity]
   , envStatics :: [LM.Identity]
@@ -269,6 +272,7 @@ data LibraryEnvelope = LibraryEnvelope
   , libOwner :: String
   , libDocHash :: String
   , libSrcHash :: String
+  , libPrivateInfos :: [PrivateInfo]
   , libMethods :: [FinishedMethod]
   , libImports :: [LM.Identity]
   , libStatics :: [LM.Identity]
@@ -438,7 +442,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = closedLetShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -622,7 +626,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = closedLetShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -747,7 +751,7 @@ runLibraryJoin doc req placed methods = do
   mapM_ (checkPairMethodOwner owner) methods
   pairCheckDuplicateDecls methods
   libraryCheckTables req
-  libraryJoinCaf (map LM.staticEntryId (mrStatics req)) methods
+  () <$ joinCafRegistrationsWithPrivate (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (map LM.staticEntryId (mrStatics req)) methods
   let staticIds = map LM.staticEntryId (mrStatics req)
   mapM_ (\cm -> case [m | m <- methods,fmBinding m==cmBinding cm,fmName m=="b"++show (cmLabel cm)] of
       [entry] -> checkOne staticIds (cm,entry)
@@ -781,8 +785,6 @@ libraryCheckTables req = do
 
 -- | The complete CAF registration join validates each library cell:
 -- the entryless consumer records registration through its tables.
-libraryJoinCaf :: [LM.Identity] -> [FinishedMethod] -> Either String ()
-libraryJoinCaf statics methods = () <$ joinCafRegistrations statics methods
 
 -- | Data bindings for the entryless consumer, mirroring the shared
 -- geometry derivation: the request's address and static rows in
@@ -821,7 +823,7 @@ buildLibraryEnvelope doc req methods = do
       statics = map LM.staticEntryId (mrStatics req)
       staticRows =
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- statics]
-  Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) methods
+  Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) methods
     libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs)
 
 -- | Request call sites retain a "void" placeholder per erased formal so
@@ -1393,7 +1395,7 @@ buildCollectionEnvelope doc req casm = do
   defs <- collectionDefs classified req
   let staticRows =
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- cgStatics geo]
-  Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) methods
+  Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) methods
     (cgImports geo) (cgStatics geo) (cgData geo)
     entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs)
 
@@ -1698,7 +1700,7 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
   entryModule <- case astModule doc of
     [] -> Left (UnsupportedShape "envelope entry declaring module is empty")
     modul -> Right modul
-  Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash methods
+  Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash [] methods
     (asmImports asm) (asmStatics asm) (sfDataOrder facts)
     entryId entryModule entryLabel bindings imports staticRows ctors defs)
 
@@ -2138,7 +2140,7 @@ encodeEnvelope = renderJson . encodeEnvelopeValue
 -- order at every level matches the Java side's manifest field
 -- readers: sorted, with absent optionals omitted and no nulls.
 encodeEnvelopeValue :: Envelope -> PJson
-encodeEnvelopeValue env = PObj
+encodeEnvelopeValue env = PObj $
   [ ("class", PStr (envOwner env))
   , ("coverage", PStr envelopeCoverage)
   , ("data_bindings", PArr (map encodeIdentity (envDataBindings env)))
@@ -2155,7 +2157,7 @@ encodeEnvelopeValue env = PObj
   , ("source_sha256", PStr (envSrcHash env))
   , ("statics", PArr (map encodeIdentity (envStatics env)))
   , ("unit", PStr (envUnit env))
-  ]
+  ] ++ [("private_infos",PArr (map encodePrivateInfo (envPrivateInfos env))) | not (null (envPrivateInfos env))]
 
 encodeEntry :: LM.Identity -> String -> PJson
 encodeEntry ident modul = PObj
@@ -2182,7 +2184,7 @@ encodeLibraryEnvelope = renderJson . encodeLibraryEnvelopeValue
 -- entry key set minus @entry@ and @entry_label@, in the same sorted
 -- order; the schema, profile and coverage ride unchanged.
 encodeLibraryEnvelopeValue :: LibraryEnvelope -> PJson
-encodeLibraryEnvelopeValue env = PObj
+encodeLibraryEnvelopeValue env = PObj $
   [ ("class", PStr (libOwner env))
   , ("coverage", PStr envelopeCoverage)
   , ("data_bindings", PArr (map encodeIdentity (libDataBindings env)))
@@ -2197,7 +2199,7 @@ encodeLibraryEnvelopeValue env = PObj
   , ("source_sha256", PStr (libSrcHash env))
   , ("statics", PArr (map encodeIdentity (libStatics env)))
   , ("unit", PStr (libUnit env))
-  ]
+  ] ++ [("private_infos",PArr (map encodePrivateInfo (libPrivateInfos env))) | not (null (libPrivateInfos env))]
 
 encodeLibraryManifest :: LibraryEnvelope -> PJson
 encodeLibraryManifest env = PObj
