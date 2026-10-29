@@ -161,8 +161,8 @@ import ModuleCollection
   , splitPushRegion
   , targetIdent
   )
-import ModuleRequest (ModuleRequest, mrDocHash, mrSrcHash, bodyAltResumes, rbaIdent, mrBodyAlts)
-import ModuleRefCaseLower (lowerRefCaseMethods)
+import ModuleRequest (ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
+import ModuleRefCaseLower (lowerRefCaseMethods, caseShape)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
 import PlanModel
   ( MethodRef (mName)
@@ -635,7 +635,7 @@ isFrameOp _ = False
 -- shapes the validators already accept.
 adaptPlaced :: AstDoc -> CollectionGeometry -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String [FinishedMethod]
 adaptPlaced doc geo req placed (ident, label, mplan, infos)
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, not (null (bodyAltResumes a))] = lowerRefCaseMethods doc req alt
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
   | otherwise = case mplan of
     Nothing -> do
       -- A plan-less entry re-derives through the REF lane against the
@@ -1070,7 +1070,8 @@ joinCafRegistration statics methods = do
     _ -> Left "collection CAF join is not exactly one static-bound method"
 
 -- | Generic collection/library registration evidence. Every owned THUNK
--- needs exactly one static cell; every static-bound method must be a THUNK.
+-- needs exactly one static cell. A checked boxed-Int CAF group additionally
+-- owns two return points; only its entry registers a CAF cell.
 -- The legacy zero/one gate above remains unchanged for exact-profile callers.
 joinCafRegistrations :: [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity, Int, Int)]
 joinCafRegistrations statics methods = do
@@ -1078,13 +1079,44 @@ joinCafRegistrations statics methods = do
       thunks = [m | m <- methods, any ((== Thunk) . miKind) (fmInfos m)]
   unless (all (\m -> fmBinding m `elem` statics) thunks)
     (Left "collection THUNK method is missing its static CAF cell")
-  unless (nub (map fmBinding owners) == map fmBinding owners)
-    (Left "collection CAF owners are not distinct")
-  registrations <- mapM one owners
+  let identities = nub (map fmBinding owners)
+  entries <- mapM (groupEntry owners) identities
+  registrations <- mapM one entries
   unless (nub [i | (_, _, i) <- registrations] == [i | (_, _, i) <- registrations])
     (Left "collection CAF info slots are not distinct")
   pure registrations
   where
+    groupEntry owners ident = case [m | m <- owners,fmBinding m == ident] of
+      [single] -> Right single
+      entry:resumes | length resumes == 2 -> do
+        start <- case fmInfos entry of
+          [i] | miKind i == Thunk, miFormalArity i == 0, miIncomingW i == 0, miIncomingR i == 0
+            , miSavedW i == 0, miSavedR i == 0, not (miCaptureFullWidth i) -> Right (miIndex i)
+          _ -> Left "collection CAF owners are not distinct"
+        let labels = [start+1..start+length resumes]
+            refs = concatMap frameRefs (entry:resumes)
+        let positions = [n | (n,m)<-zip [0::Int ..] methods,fmBinding m == ident]
+            contiguous = case positions of [a,b,c] -> b == a+1 && c == b+1; _ -> False
+            foreignRefs = [n | m<-methods,fmBinding m /= ident,n<-frameRefs m,n `elem` labels]
+        unless (refs == labels && contiguous && null foreignRefs
+            && map frameRefs (entry:resumes) == [[start+1],[start+2],[]]
+            && map (map miSavedW . fmInfos) resumes == [[0],[1]]
+            && and [validResume entry label m | (label,m)<-zip labels resumes])
+          (Left "collection CAF resume group disagrees with source-owned word geometry")
+        pure entry
+      _ -> Left "collection CAF owners are not distinct"
+    validResume entry label m = fmOwner m == fmOwner entry && fmDocHash m == fmDocHash entry && fmSrcHash m == fmSrcHash entry
+      && fmName m == "b"++show label && case fmInfos m of
+        [i] -> miIndex i == label && miKind i == ReturnPoint && miFormalArity i == 1
+          && miIncomingW i == 0 && miIncomingR i == 1 && miSavedW i `elem` [0,1]
+          && miSavedR i == 0 && not (miCaptureFullWidth i)
+        _ -> False
+    frameRefs m = scan (fmCode m)
+      where
+        scan (FLoadRef 1:FLoadRef 0:FGetField owner "infos" "[Lghcjvm/rts/Info;":FLdcInt label:FArrayLoad:FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V":rest)
+          | owner == fmOwner m = label:scan rest
+        scan (_:rest) = scan rest
+        scan [] = []
     one caf = do
       info <- case fmInfos caf of
         [single] | miKind single == Thunk -> Right single

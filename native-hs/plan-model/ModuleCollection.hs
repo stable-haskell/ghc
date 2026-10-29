@@ -178,6 +178,7 @@ import ModuleRequest
   , peDeclaringModule
   , peWorker
   , CaseResume (..)
+  , crSavedW
   , bodyAltResumes
   , rbaArity
   , rbaIdent
@@ -511,7 +512,7 @@ collectEntryMethods doc req = do
             unless (rbaKind alt == cmKind cm && rbaArity alt == bgFormalArity (cmGeometry cm))
               (Left ("collection body alternative disagrees with the placed entry: "
                 ++ LM.prettyIdentity (cmBinding cm)))
-            let claims = collectionInfo cm : [MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r)) (crIncomingR r) 0 (crIncomingR r) 0 (crSavedR r) False | r <- bodyAltResumes alt]
+            let claims = collectionInfo cm : [MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r)) (crIncomingR r) 0 (crIncomingR r) (crSavedW r) (crSavedR r) False | r <- bodyAltResumes alt]
             unless (null (bodyAltResumes alt)) $ do
               expected <- caseMethodInfos doc (cmBinding cm)
               unless (claims == expected) (Left "collection REF case info claims disagree with source")

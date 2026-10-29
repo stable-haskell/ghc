@@ -160,7 +160,7 @@ import StaticImportSource (sourceStaticReference)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
-import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..), bodyAltResumes)
+import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
 import ModuleScaffold
   ( CollectionAssembly (..)
   , ModuleAssembly
@@ -532,7 +532,7 @@ collectionEnvelope docHash srcHash raw doc = do
       -- and refuse as an invalid document, never a first-match
       -- scalar fallback.
       [] -> case entry of
-        (_, _, Nothing, _) | Just alt <- lookupAlt ident, not (null (bodyAltResumes alt)) ->
+        (_, _, Nothing, _) | Just alt <- lookupAlt ident, caseShape doc ident ->
           either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
         (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
           (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
@@ -672,7 +672,7 @@ helperLowerOne
   -> (LM.Identity, Integer, Maybe Plan, [MethodInfo])
   -> Either EnvelopeRefusal [FinishedMethod]
 helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos)
-  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, not (null (bodyAltResumes a))] =
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] =
       either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
   | otherwise = case mplan of
     Nothing -> case (lookupAlt ident, refBodyShape doc ident) of
