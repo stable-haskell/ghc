@@ -167,6 +167,8 @@ import ModuleCollection
   , targetIdent
   )
 import ModuleListConstructorLetLower (listConstructorLetShape)
+import ModuleLazyListTakePlan (lazyListTakeSourceShape)
+import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
 import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
@@ -646,6 +648,7 @@ adaptPlaced :: AstDoc -> CollectionGeometry -> ModuleRequest -> [(LM.Identity, I
 adaptPlaced doc geo req placed (ident, label, mplan, infos)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, listConstructorLetShape doc ident] = lowerListConstructorLetMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, closedLetShape doc ident] = lowerClosedLetMethods doc req alt
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, lazyListTakeSourceShape doc ident] = lowerLazyListTakeMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
   | otherwise = case mplan of
     Nothing -> do
@@ -656,10 +659,8 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
       -- scalar entries). A re-derivation failure contradicts the
       -- assembly: a supplied method that cannot be re-derived from the
       -- same request and placement is unsound, whatever lowering said.
-      method <- case refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos) of
-        Left (RefScopeDecline msg) -> Left ("assembly REF re-derivation scope-declines: " ++ msg)
-        Left (RefJoinContradiction msg) -> Left ("assembly REF re-derivation contradicts: " ++ msg)
-        Right m -> Right m
+      method <- either (Left . assemblyRefRefusal) Right
+        (refAdaptEntry doc req [(i, l, inss) | (i, l, _, inss) <- placed] (ident, label, infos))
       pure [method]
     Just plan -> case (any isTailOp (pCode plan), any isFrameOp (pCode plan)) of
       (_, True) -> continueOrRefuse doc geo placed (ident, label, plan, infos)
@@ -667,6 +668,12 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
         targets <- resolveWrapperTargets geo (cgMethods geo) ident plan
         (: []) <$> adaptTailWrapper geo targets ident label infos plan
       (False, False) -> (: []) <$> adaptPureBody ident label infos plan
+
+-- Keep refusal decoding separate from the guarded family dispatcher so the
+-- host compiler's pattern checker need not duplicate its accumulated guards.
+assemblyRefRefusal :: RefJoinRefusal -> String
+assemblyRefRefusal (RefScopeDecline msg) = "assembly REF re-derivation scope-declines: " ++ msg
+assemblyRefRefusal (RefJoinContradiction msg) = "assembly REF re-derivation contradicts: " ++ msg
 
 -- | Resolve every tail-transfer target of one wrapper plan against
 -- the actual collection. Sibling targets resolve by full identity

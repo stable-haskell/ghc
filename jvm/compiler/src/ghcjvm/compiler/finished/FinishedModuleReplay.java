@@ -802,16 +802,23 @@ public final class FinishedModuleReplay {
       throw new FinishedRefused("ordinary Thunk allocation requires a closed THUNK0 method at " + ctx);
     }
     int current = method.infos().get(0).index();
+    long allocations = code.stream().filter(op -> op instanceof NewOp fresh
+        && (fresh.cls().equals("ghcjvm.rts.Thunk") || fresh.cls().equals("ghcjvm.rts.Con$W1"))).count();
+    if ((allocations != 1 && allocations != 2) || code.stream().anyMatch(op ->
+        op instanceof NewOp fresh && !fresh.cls().equals("ghcjvm.rts.Thunk")
+            && !fresh.cls().equals("ghcjvm.rts.Con$W1"))) {
+      throw new FinishedRefused("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation maximum at " + ctx);
+    }
     boolean reserve = code.size() >= 10 && code.get(0) instanceof LabelOp
         && code.get(1).equals(new LoadOp("aload", 1)) && code.get(2).equals(new LdcIntOp(0))
-        && code.get(3).equals(new LdcIntOp(4))
+        && code.get(3).equals(new LdcIntOp((int) (2 * allocations)))
         && code.get(4).equals(new InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "reserve", "(II)Z"))
         && code.get(5) instanceof IfNeOp branch
         && code.get(6).equals(new LoadOp("aload", 1))
         && code.get(7).equals(new InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
         && code.get(8) instanceof IReturnOp && code.get(9) instanceof LabelOp ready
         && branch.target().equals(ready.name());
-    if (!reserve) throw new FinishedRefused("ordinary Thunk allocation lacks its untouched four-REF reservation at " + ctx);
+    if (!reserve) throw new FinishedRefused("ordinary Thunk allocation lacks its untouched exact REF reservation at " + ctx);
     java.util.function.Predicate<Op> frame = op -> op.equals(new InvokeOp("invokestatic",
         "ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;"));
     java.util.function.ToLongFunction<String> calls = name -> code.stream().filter(op ->
@@ -820,12 +827,12 @@ public final class FinishedModuleReplay {
     boolean straight = code.subList(10, code.size()).stream().noneMatch(op ->
         op instanceof LabelOp || op instanceof GotoOp || op instanceof IfNeOp
             || op instanceof IfEqOp || op instanceof IfLtOp);
-    if (calls.applyAsLong("pushR") != 2 || calls.applyAsLong("pushInfo") != 2
-        || code.stream().filter(frame).count() != 2 || calls.applyAsLong("pushW") != 0
+    if (calls.applyAsLong("pushR") != allocations || calls.applyAsLong("pushInfo") != allocations
+        || code.stream().filter(frame).count() != allocations || calls.applyAsLong("pushW") != 0
         || calls.applyAsLong("popR") != 0 || calls.applyAsLong("popW") != 0
         || calls.applyAsLong("reserve") != 1 || calls.applyAsLong("reserveCurrentSegment") != 0
         || code.stream().filter(op -> op instanceof IReturnOp).count() != 2 || !straight) {
-      throw new FinishedRefused("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation at " + ctx);
+      throw new FinishedRefused("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation maximum or exact allocation budget at " + ctx);
     }
     for (int i : news) {
       if (i + 13 >= code.size() || !code.get(i + 1).equals(new DupOp())

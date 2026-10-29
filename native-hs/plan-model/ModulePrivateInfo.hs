@@ -5,7 +5,7 @@
 module ModulePrivateInfo
   ( PrivateInfo (..), ClosedLet, LetMethod (..)
   , closedLetSource, closedLetShape, closedLetMethods, closedLetRefs
-  , closedLetPrivateInfos, privateInfoMethodInfo
+  , closedLetPrivateInfos, sourcePrivateInfos, privateInfoMethodInfo
   ) where
 import Control.Monad (unless)
 import Data.List (nub)
@@ -14,6 +14,7 @@ import FinishedMethod (MethodInfo (..),InfoKind (Thunk))
 import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleLetBodyLower
+import ModuleLazyListTakePlan (lowerLazyListTakePlan, lazyListTakeSourceConstructors, lazyListTakePrivateThunk, lazyListTakePrivatePath)
 
 data PrivateInfo = PrivateInfo
   { piOwner :: LM.Identity, piLocal :: AstIdent, piPath :: [Int]
@@ -97,6 +98,16 @@ closedLetPrivateInfos doc owner label=do
  let keys=[(local,path) | LetMethod (Just (local,path)) _ _ _<-closedLetMethods plan]
  unless (label>=0 && label+toInteger (length keys)<=2147483647) (Left "private thunk placement exceeds Info-index bounds")
  pure [PrivateInfo owner local path n (fromInteger n) | (n,(local,path))<-zip [label+1..] keys]
+-- | All existing zero-capture private families retain the same wire shape.
+sourcePrivateInfos :: AstDoc -> LM.Identity -> Integer -> Either String [PrivateInfo]
+sourcePrivateInfos doc owner label
+ | closedLetShape doc owner = closedLetPrivateInfos doc owner label
+ | otherwise = do
+   plan <- lowerLazyListTakePlan doc (lazyListTakeSourceConstructors doc) owner
+   unless (label >= 0 && label < 2147483647) (Left "lazy-list private placement exceeds Info bounds")
+   pure [PrivateInfo owner (lazyListTakePrivateThunk plan) (lazyListTakePrivatePath plan)
+     (label+1) (fromInteger (label+1))]
+
 privateInfoMethodInfo :: PrivateInfo -> MethodInfo
 privateInfoMethodInfo row=MethodInfo (piInfoIndex row) Thunk ("b"++show (piLabel row)) 0 0 0 0 0 False
 

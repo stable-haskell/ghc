@@ -110,6 +110,7 @@ import ModulePrivateInfo
 import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
+import ModuleLazyListTakePlan (lazyListTakeSourceShape, lowerLazyListTakePlan, lazyListTakeSourceConstructors, lazyListTakeRefs)
 import ModuleFpFmaLower (fpFmaShape)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
@@ -237,6 +238,8 @@ skeletonPlacement tops doc = do
     else if closedLetShape doc ident then do
     plan <- closedLetSource doc ident
     pure (ident, [SkBlock EntryBlock [] [] [] | _ <- closedLetMethods plan])
+    else if lazyListTakeSourceShape doc ident then
+    pure (ident, [SkBlock EntryBlock [] [] [], SkBlock EntryBlock [] [] []])
     else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
@@ -968,6 +971,7 @@ refValueStatics doc tops = do
   used <- fmap nub (concat <$> mapM bodyOperands refBodies)
   let letUsed=concat [closedLetRefs plan | (ident,_)<-refBodies,Right plan<-[closedLetSource doc ident]]
         ++concat [refs | (ident,_)<-refBodies,Right refs<-[listConstructorLetRefs doc ident]]
+        ++concat [lazyListTakeRefs plan | (ident,_)<-refBodies,Right plan<-[lowerLazyListTakePlan doc (lazyListTakeSourceConstructors doc) ident]]
         ++concat [refs | (ident,_)<-refBodies,Right refs<-[lexicalGlobalRefs doc ident]]
   pure [ LM.StaticEntry ident kind
        | (ident, arity, lf, reps) <- exts
@@ -1198,6 +1202,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       if listConstructorLetShape doc ident then assembleListAlt ident entryGlobal blockGlobals
       else if closedLetShape doc ident then assembleLetAlt ident entryGlobal blockGlobals
       else if supportedCaseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
+      else if lazyListTakeSourceShape doc ident then assembleLazyAlt ident entryGlobal blockGlobals
       else if lexicalShape doc ident then assembleLexicalAlt ident entryGlobal blockGlobals
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else case refBodyShape doc ident of
@@ -1279,6 +1284,15 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (if fun_ then argSpells else [])
             resultReps
       pure (ident_, binding, Nothing, Just alt)
+    assembleLazyAlt ident_ label labels = do
+      plan <- lowerLazyListTakePlan doc ctors ident_
+      rows <- sourcePrivateInfos doc ident_ label
+      unless (labels == label:map piLabel rows) (Left "lazy-list source/private placement disagrees")
+      let refs=lazyListTakeRefs plan
+          binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
+          alt=RefLetBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] rows
+      pure (ident_,binding,Nothing,Just alt)
     assembleLexicalAlt ident_ label labels = do
       infos<-deriveLexicalInfos doc ident_ label
       uses<-deriveLiteralUses doc ident_ label

@@ -764,22 +764,26 @@ checkPrivateThunkWindows ctx privateInfos provided labels methods method = do
     current <- case fmInfos method of
       [info] | closedInfo info -> Right (miIndex info)
       _ -> Left ("ordinary Thunk allocation requires a closed THUNK0 method at " ++ ctx)
+    let allocations = length [() | FNew cls <- code, cls `elem` [thunk,"ghcjvm.rts.Con$W1"]]
+    unless (allocations `elem` [1,2] && all (\op -> case op of
+        FNew cls -> cls `elem` [thunk,"ghcjvm.rts.Con$W1"]; _ -> True) code)
+      (Left ("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation maximum at " ++ ctx))
     case code of
-      FLabel _ : FLoadRef 1 : FLdcInt 0 : FLdcInt 4
+      FLabel _ : FLoadRef 1 : FLdcInt 0 : FLdcInt reserved
         : FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z" : FIfNe target
         : FLoadRef 1 : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
-        : FIReturn : FLabel ready : _ | target == ready -> Right ()
-      _ -> Left ("ordinary Thunk allocation lacks its untouched four-REF reservation at " ++ ctx)
+        : FIReturn : FLabel ready : _ | target == ready && reserved == 2 * allocations -> Right ()
+      _ -> Left ("ordinary Thunk allocation lacks its untouched exact REF reservation at " ++ ctx)
     let calls name = length [() | FInvokeVirtual "ghcjvm.rts.Fiber" n _ <- code, n == name]
         frames = length [() | FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;" <- code]
         straight op = case op of
           FLabel{} -> False; FGoto{} -> False; FIfNe{} -> False; FIfEq{} -> False; FIfLt{} -> False
           _ -> True
-    unless (calls "pushR" == 2 && calls "pushInfo" == 2 && frames == 2
+    unless (calls "pushR" == allocations && calls "pushInfo" == allocations && frames == allocations
         && calls "pushW" == 0 && calls "popR" == 0 && calls "popW" == 0
         && calls "reserve" == 1 && calls "reserveCurrentSegment" == 0
         && length (filter (== FIReturn) code) == 2 && all straight (drop 10 code))
-      (Left ("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation at " ++ ctx))
+      (Left ("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation maximum or exact allocation budget at " ++ ctx))
     mapM_ (allocation current code) news
   where
     thunk = "ghcjvm.rts.Thunk"

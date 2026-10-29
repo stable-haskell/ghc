@@ -14,6 +14,7 @@ module ModuleLazyListTakePlan
   , ApplyArgument (..)
   , lowerLazyListTakePlan
   , lazyListTakeShape
+  , lazyListTakeSourceShape
   , lazyListTakeSourceConstructors
   ) where
 
@@ -70,6 +71,9 @@ lazyListTakeShape doc constructors entry = case lowerLazyListTakePlan doc constr
 
 -- | Lower the bounded closed CAF, one ordinary closed THUNK0, one local
 -- signed-64-bit @I#@ cell, and a source-named static lazy-list knot.
+lazyListTakeSourceShape :: AstDoc -> LM.Identity -> Bool
+lazyListTakeSourceShape doc = lazyListTakeShape doc (lazyListTakeSourceConstructors doc)
+
 lowerLazyListTakePlan
   :: AstDoc -> [LM.Constructor] -> LM.Identity -> Either String LazyListTakePlan
 lowerLazyListTakePlan doc requestConstructors wanted = do

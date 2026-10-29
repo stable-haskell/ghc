@@ -522,7 +522,7 @@ collectEntryMethods doc req = do
               expected<-deriveLexicalInfos doc (cmBinding cm) (cmLabel cm)
               unless (bodyAltLexicalInfos alt==expected) (Left "collection lexical Info claims disagree with source")
             unless (null (bodyAltPrivateInfos alt)) $ do
-              expected<-closedLetPrivateInfos doc (cmBinding cm) (cmLabel cm)
+              expected<-sourcePrivateInfos doc (cmBinding cm) (cmLabel cm)
               unless (bodyAltPrivateInfos alt==expected) (Left "collection private Info claims disagree with source")
             unless (null (bodyAltResumes alt)) $ do
               expected <- caseMethodInfos doc (cmBinding cm)

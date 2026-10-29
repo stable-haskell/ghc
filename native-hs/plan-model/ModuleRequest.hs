@@ -65,7 +65,7 @@ import Jstg.Json (JVal (..), parseJson)
 import Jstg.Ast (AstDoc, AstIdent (..), Entity (BindingEntity))
 import ModuleLexicalInfo
 import ModuleLexicalThunkPlan (analyzeLexicalThunkPlan)
-import ModulePrivateInfo (PrivateInfo (..), closedLetPrivateInfos)
+import ModulePrivateInfo (PrivateInfo (..), sourcePrivateInfos)
 import StaticImportSource
 import qualified LinkMetadata as LM
 import PlanModel
@@ -726,7 +726,7 @@ decodePrivateInfo value=do
  label<-planField "label" fields >>= asInt "private Info.label"
  index<-planField "info_index" fields >>= asInt "private Info.info_index"
  unless (entity=="binding" && ns=="v" && ordinal>=0 && ordinal<=2147483647
-   && not (null path) && all (`elem` [0,1]) path && label>=0 && label<=2147483647 && index==label)
+   && all (`elem` [0,1]) path && label>=0 && label<=2147483647 && index==label)
    (Left "invalid private Info identity/path/placement")
  pure (PrivateInfo owner (AstIdent BindingEntity Nothing Nothing ns name parent (Just ordinal)) (map fromInteger path) label (fromInteger index))
 
@@ -945,10 +945,10 @@ validateSourceModuleRequest doc r = do
       refs<-lexicalGlobalRefs doc (rbaIdent alt)
       unless (bodyAltLexicalInfos alt==expected && bodyAltLiteralUses alt==uses && rbaRefs alt==refs)
         (Left "lexical entry/literal/reference declarations disagree with source")
-    checkLexical alt=case (analyzeLexicalThunkPlan doc (rbaIdent alt),closedLetPrivateInfos doc (rbaIdent alt) (rbaLabel alt)) of
+    checkLexical alt=case (analyzeLexicalThunkPlan doc (rbaIdent alt),sourcePrivateInfos doc (rbaIdent alt) (rbaLabel alt)) of
       (Right _,Left _)->Left "source-owned lexical declarations are missing"
       _->pure ()
-    checkPrivate alt=case (alt,closedLetPrivateInfos doc (rbaIdent alt) (rbaLabel alt)) of
+    checkPrivate alt=case (alt,sourcePrivateInfos doc (rbaIdent alt) (rbaLabel alt)) of
       (RefLetBodyAlt{},Right expected) ->
         unless (bodyAltPrivateInfos alt==expected) (Left "private Info declarations disagree with source")
       (RefLetBodyAlt{},Left why) -> Left why
@@ -1327,7 +1327,7 @@ validateBodyAlt r providedIds importIds alt = do
       && map piOwner privateRows==replicate (length privateRows) (rbaIdent alt)
       && map piLabel privateRows==[rbaLabel alt+1..rbaLabel alt+toInteger (length privateRows)]
       && all (\row->toInteger (piInfoIndex row)==piLabel row && piLabel row<=2147483647
-           && not (null (piPath row)) && all (`elem` [0,1]) (piPath row)
+           && all (`elem` [0,1]) (piPath row)
            && (case piLocal row of
              AstIdent BindingEntity Nothing Nothing "v" name _ (Just ordinal) -> not (null name) && ordinal>=0 && ordinal<=2147483647
              _ -> False)) privateRows

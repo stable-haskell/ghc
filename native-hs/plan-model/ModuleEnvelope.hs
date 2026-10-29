@@ -161,6 +161,8 @@ import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
 import ModuleListConstructorLetLower (listConstructorLetShape)
+import ModuleLazyListTakePlan (lazyListTakeSourceShape)
+import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
 import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), closedLetShape)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
@@ -445,7 +447,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -543,6 +545,8 @@ collectionEnvelope docHash srcHash raw doc = do
           either (Left . InvalidDocument) Right (lowerListConstructorLetMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, closedLetShape doc ident ->
           either (Left . InvalidDocument) Right (lowerClosedLetMethods doc req alt)
+        (_, _, Nothing, _) | Just alt <- lookupAlt ident, lazyListTakeSourceShape doc ident ->
+          either (Left . InvalidDocument) Right (lowerLazyListTakeMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, caseShape doc ident ->
           either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
         (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
@@ -633,7 +637,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -687,9 +691,18 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
       either (Left . InvalidDocument) Right (lowerListConstructorLetMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, closedLetShape doc ident] =
       either (Left . InvalidDocument) Right (lowerClosedLetMethods doc req alt)
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, lazyListTakeSourceShape doc ident] =
+      either (Left . InvalidDocument) Right (lowerLazyListTakeMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] =
       either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
-  | otherwise = case mplan of
+  | otherwise = helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos)
+
+-- Separate the ordinary fallback from accumulated family-pattern guards.
+helperLowerOrdinary
+  :: AstDoc -> ModuleRequest -> [(LM.Identity,Integer,[MethodInfo])]
+  -> String -> String -> (LM.Identity,Integer,Maybe Plan,[MethodInfo])
+  -> Either EnvelopeRefusal [FinishedMethod]
+helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos) = case mplan of
     Nothing -> case (lookupAlt ident, refBodyShape doc ident) of
       (Just _, Just _) -> case refTailAttempt doc (mrImports req) (mrStatics req) placedTriples entryTriple docHash srcHash of
         Just (Right refMethods) -> Right refMethods
@@ -1590,7 +1603,7 @@ classifyItems doc = mapM classify (astItems doc)
         (ident, _) <- topIdent binder
         Right (DocString ident bytes)
       AstBindGroup recursive [AstBind binder rhs] -> do
-        unless (not recursive || isRecursiveFunction rhs)
+        unless (not recursive || isRecursiveFunction rhs || isRecursiveStatic rhs)
           (Left "envelope recursive group is outside the producer scope")
         (ident, _) <- topIdent binder
         case rhs of
@@ -1605,6 +1618,9 @@ classifyItems doc = mapM classify (astItems doc)
                 ++ LM.identityKey ident)
           AstConRhs _ con args _ -> Right (DocStatic ident con args)
       _ -> Left "envelope expects singleton bind groups and string items only"
+    -- Static constructor SCCs use the existing Linker holder protocol.
+    isRecursiveStatic AstConRhs{} = True
+    isRecursiveStatic _ = False
     isRecursiveFunction (AstClosure "reentrant" _ _ (_ : _) _ _ _) = True
     isRecursiveFunction _ = False
 
