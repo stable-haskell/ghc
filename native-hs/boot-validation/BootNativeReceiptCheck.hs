@@ -140,6 +140,17 @@ main = do
   assert "binding drift refuses"
     (not (checkBootReuse (BootNativeValidated storedCtx storedBindings) freshCtx [("/prefix/share/ghc-jvm/docs/a.jstg.json", shaC), ("/prefix/share/ghc-jvm/docs/b.jstg.json", shaB)]))
   assert "refused never reuses" (not (checkBootReuse (BootNativeRefused ["x"]) freshCtx freshBindings))
+  -- Dependency-universe skew refuses: a receipt minted against a
+  -- different install tree (an envelope pair present at use but absent
+  -- at mint, or any added/missing/reordered dependency snapshot) never
+  -- reuses; the gate falls back to full validation upstream. Order is
+  -- significant: the stored list compares exactly.
+  assert "extra dep snapshot refuses"
+    (not (checkBootReuse (BootNativeValidated storedCtx storedBindings) (freshCtx { nativeContextDependencies = nativeContextDependencies freshCtx ++ [shaA] }) freshBindings))
+  assert "missing dep snapshot refuses"
+    (not (checkBootReuse (BootNativeValidated storedCtx storedBindings) (freshCtx { nativeContextDependencies = drop 1 (nativeContextDependencies freshCtx) }) freshBindings))
+  assert "reordered dep snapshots refuse"
+    (not (checkBootReuse (BootNativeValidated storedCtx storedBindings) (freshCtx { nativeContextDependencies = reverse (nativeContextDependencies freshCtx) }) freshBindings))
 
   -- Minting: a refused receipt never mints; bindings escaping the mint
   -- index directory never mint.
@@ -160,7 +171,7 @@ main = do
   assert "hex refuses short" (not (isHexSha256 "abc"))
   assert "hex refuses upper" (not (isHexSha256 (map toUpperHex shaA)))
   assert "hex refuses empty" (not (isHexSha256 ""))
-  putStrLn "boot-native-receipt-check: 35 legs passed"
+  putStrLn "boot-native-receipt-check: 38 legs passed"
   where
     toUpperHex c
       | c >= 'a' && c <= 'f' = toEnum (fromEnum c - 32)

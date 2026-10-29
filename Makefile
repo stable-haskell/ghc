@@ -710,6 +710,10 @@ prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-l
 	ARCH_SHA=$$(shasum -a 256 "$$OUT/boot-archive.jar" | cut -d' ' -f1); \
 	INDEX_SHA=$$(shasum -a 256 "$$OUT/bootlib.index.json" | cut -d' ' -f1); \
 	FRONT_SHA=$$("$(PYTHON)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["profile"]["frontend_sha256"])' "$$OUT/bootlib.index.json"); \
+	if [ -f "$$SNAP/bootlib.consumer.json" ]; then \
+	  FRONT_SHA=$$("$(PYTHON)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["consumer"]["frontend_sha256"])' "$$SNAP/bootlib.consumer.json"); \
+	  echo "prepare-boot-archive: bridged setup; manifest binds the serving consumer frontend ($$FRONT_SHA), not the index producer frontend"; \
+	fi; \
 	FEATURE_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/demo-stage/nativedir/native.json" | cut -d' ' -f1); \
 	GHC_VER=$$("$(PINNED_GHC)" --numeric-version); \
 	COMPILER_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" | cut -d' ' -f1); \
@@ -4492,6 +4496,32 @@ endif
 	printf '%s\n' "$$DIGEST" > "$$L/metadata-planner.sha256"; \
 	if [ ! -x "$$L/module-envelope" ]; then echo "install-native-command: module envelope missing after install (envelope installs before install-native-cli)" >&2; exit 2; fi; \
 	if [ ! -f "$$L/envelope-producer-seeds.txt" ]; then echo "install-native-command: envelope-producer-seeds record missing after install" >&2; exit 2; fi
+	@$(MAKE) install-native-command-mint-receipt PREFIX="$(PREFIX)"
+
+# Mint staging requires canonical owned directories (verifyOwnedDir), so the
+# recipe canonicalizes PREFIX first: /tmp is a symlink on macOS and a
+# symlinked --home/--out would refuse before any hashing.
+.PHONY: install-native-command-mint-receipt
+install-native-command-mint-receipt: supervisor-build boot-native-mint-build ## Mint the installer-owned bound native receipt against the FINAL install PREFIX (post-install; the mint tree == the serve tree, so the gate's exact reuse check can fire; any skew still falls back to full validation)
+	@if [ -z "$(PREFIX)" ]; then echo "install-native-command-mint-receipt: PREFIX=<dir> is required" >&2; exit 2; fi
+	@set -eu; \
+	P="$(PREFIX)"; if [ ! -d "$$P" ]; then echo "install-native-command-mint-receipt: PREFIX is not a directory: $$P" >&2; exit 2; fi; \
+	P=$$(cd "$$P" && pwd -P); L="$$P/libexec/ghc-jvm"; S="$$P/share/ghc-jvm"; \
+	if [ ! -f "$$L/jdk-home.txt" ]; then echo "install-native-command-mint-receipt: no jdk-home record; refusing receipt mint" >&2; exit 2; fi; \
+	JAVA_EXE="$$(cat "$$L/jdk-home.txt")/bin/java"; \
+	if [ ! -x "$$JAVA_EXE" ]; then echo "install-native-command-mint-receipt: recorded java is not executable: $$JAVA_EXE" >&2; exit 2; fi; \
+	if [ ! -f "$$L/supervisor-path.txt" ]; then echo "install-native-command-mint-receipt: no supervisor record; refusing receipt mint" >&2; exit 2; fi; \
+	SUP_BIN=$$(cat "$$L/supervisor-path.txt"); \
+	if [ ! -x "$$SUP_BIN" ]; then echo "install-native-command-mint-receipt: recorded supervisor is not executable: $$SUP_BIN" >&2; exit 2; fi; \
+	if [ ! -f "$$L/sha256sum-path.txt" ]; then echo "install-native-command-mint-receipt: no sha256sum record; refusing receipt mint" >&2; exit 2; fi; \
+	SHA_BIN=$$(cat "$$L/sha256sum-path.txt"); \
+	if [ ! -x "$$SHA_BIN" ]; then echo "install-native-command-mint-receipt: recorded sha256sum is not executable: $$SHA_BIN" >&2; exit 2; fi; \
+	rm -f "$$S/boot-native-receipt.json" "$$S/boot-native-receipt.json.sha256"; \
+	MINT_LOG="$(BUILD_ROOT)/install-native-command-mint.log"; \
+	set +e; timeout -k 60 1800 "$(BUILD_ROOT)/native-cli/bin/boot-native-mint" +RTS -A32M -RTS --home "$$P" --java "$$JAVA_EXE" --supervisor "$$SUP_BIN" --sha256sum "$$SHA_BIN" --out "$$S" > "$$MINT_LOG" 2>&1; MINT_RC=$$?; set -e; \
+	if [ "$$MINT_RC" -ne 0 ]; then echo "install-native-command-mint-receipt: receipt mint failed (rc=$$MINT_RC); see $$MINT_LOG" >&2; exit 2; fi; \
+	if [ ! -f "$$S/boot-native-receipt.json" ] || [ ! -f "$$S/boot-native-receipt.json.sha256" ]; then echo "install-native-command-mint-receipt: receipt mint left no receipt; refusing" >&2; exit 2; fi; \
+	echo "install-native-command-mint-receipt: minted bound native receipt against the final prefix (log: $$MINT_LOG)"
 
 # The negative probe below passes ENVELOPE_PRODUCER_ROOT= explicitly: a
 # parent command line, MAKEFLAGS, or exported environment would otherwise

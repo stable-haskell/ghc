@@ -4313,7 +4313,12 @@ attemptNativeEnvelope resources req stage jstgFile docs timeout cpu caps penv he
                                       -- naming the entry document; a single unit keeps
                                       -- the legacy single-triple argv exactly.
                                       logical = envelopeToolPath resources : args
-                                      args = envelopeProducerArgs sha jstgFile units
+                                      -- '--sha256sum' carries the record alias, never the
+                                      -- resolved target: the pinned coreutils sha256sum
+                                      -- is a symlink to the multicall binary, which
+                                      -- dispatches on argv[0] and refuses the
+                                      -- resolved spelling.
+                                      args = envelopeProducerArgs shaRaw jstgFile units
                                   -- The executables resolved after the snapshot
                                   -- above (tool, supervisor and digest helper
                                   -- targets, plus both invocation spellings)
