@@ -17,6 +17,7 @@ import ModuleApplyTailLower (staticWordLiteral, applyValueCallee)
 import ModuleRefTailLower (voidPrimIdentity, externalFunctionValue)
 import ModuleRequest
 import ModuleBoxedFpCaseLower (boxedFpCaseShape, lowerBoxedFpCaseMethods)
+import ModuleBoxedDoubleCaseLower (boxedDoubleCaseShape, lowerBoxedDoubleCaseMethods)
 import ModuleIntConstructorLetLower
 
 key :: AstIdent -> Maybe LM.Identity
@@ -33,6 +34,7 @@ source doc ident = case [(length binds,b,r) | AstBindGroup _ binds <- astItems d
   _ -> Nothing
 
 caseShape :: AstDoc -> LM.Identity -> Bool
+caseShape doc ident | boxedDoubleCaseShape doc ident = True
 caseShape doc ident | boxedFpCaseShape doc ident = True
 caseShape doc ident = case source doc ident of
   Just (_,AstClosure "reentrant" _ [] args@(_:_) AstCase{} (Just reps) Nothing) ->
@@ -170,6 +172,7 @@ isInt (AlgAlt tc) = canonical TyconEntity "Int" tc
 isInt _ = False
 
 caseResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int,Int,Int)]
+caseResumeLayout doc ident | boxedDoubleCaseShape doc ident = Right [(1,0,0)]
 caseResumeLayout doc ident | boxedFpCaseShape doc ident = Right []
 caseResumeLayout doc ident | Right _ <- constructorPlan doc ident = Right []
 caseResumeLayout doc ident = do
@@ -296,6 +299,13 @@ validateSource doc rhs = walk (argsOf rhs) (maybe [] id (repsOf rhs)) (bodyOf rh
 -- result/saved lane and all emitted operations from the complete source.
 lowerRefCaseMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerRefCaseMethods doc req alt
+  | boxedDoubleCaseShape doc (rbaIdent alt) = do
+      expectedLabel <- sourceLabel doc (rbaIdent alt)
+      unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
+        (Left "boxed Double CAF placement disagrees with source block allocation")
+      unless (case bodyAltResumes alt of [CaseResume{}] -> True; _ -> False)
+        (Left "boxed Double CAF requires one ordinary REF-only resume claim")
+      lowerBoxedDoubleCaseMethods doc req alt
   | boxedFpCaseShape doc (rbaIdent alt) = do
       expectedLabel <- sourceLabel doc (rbaIdent alt)
       unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
