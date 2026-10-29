@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Source-bound lowering for the two scalar fused multiply-add primops.
+-- | Source-bound lowering for the eight scalar fused multiply-add/subtract primops.
 --
 -- The frontend carries Float#/Double# arguments as raw machine words in the
 -- Fiber word bank. This helper preserves those bits through local loads and
@@ -80,8 +80,14 @@ sourceShape doc wanted = do
         AstOp (PrimOp name) args [AstRep rep] Nothing -> do
           expected <- case name of
             "fmaddFloat#" -> Right "float"
+            "fmsubFloat#" -> Right "float"
+            "fnmaddFloat#" -> Right "float"
+            "fnmsubFloat#" -> Right "float"
             "fmaddDouble#" -> Right "double"
-            _ -> Left "source body is not fmaddFloat# or fmaddDouble#"
+            "fmsubDouble#" -> Right "double"
+            "fnmaddDouble#" -> Right "double"
+            "fnmsubDouble#" -> Right "double"
+            _ -> Left "source body is not a supported scalar FMA primop"
           unless (rep == expected && length args == 3)
             (Left "FMA source operation result or arity disagrees with its primitive")
           actuals <- mapM asVariable args
@@ -135,7 +141,7 @@ lowerFpFmaMethod doc req alt = do
       label = fromInteger (rbaLabel alt)
       info = MethodInfo label Function ("b" ++ show label) 3 3 0 0 0 False
       code = [FLabel ("b" ++ show label)] ++ inputLoads
-        ++ fmaOps rep ++ [FStoreWord 2] ++ outputStore ++ [FLdcInt 2, FIReturn]
+        ++ fmaOps rep (ffsPrimop shape) ++ [FStoreWord 2] ++ outputStore ++ [FLdcInt 2, FIReturn]
   Right (FinishedMethod
     (ffsEntry shape)
     ("hs/" ++ astUnit doc ++ "/" ++ map moduleSlash (astModule doc))
@@ -165,16 +171,39 @@ lowerFpFmaMethod doc req alt = do
           (Left "FMA body metadata disagrees with its word-formal source closure")
         Nothing -> Left "FMA binding placement lacks body metadata"
 
-fmaOps :: String -> [FinishedOp]
-fmaOps "float" = concatMap floatArg [2,4,6]
-  ++ [ FInvokeStatic "java.lang.Math" "fma" "(FFF)F"
-     , FInvokeStatic "java.lang.Float" "floatToRawIntBits" "(F)I"
-     , FI2L, FLdcLong 4294967295, FLAnd
-     ]
-fmaOps _ = concatMap doubleArg [2,4,6]
-  ++ [ FInvokeStatic "java.lang.Math" "fma" "(DDD)D"
-     , FInvokeStatic "java.lang.Double" "doubleToRawLongBits" "(D)J"
-     ]
+fmaOps :: String -> String -> [FinishedOp]
+fmaOps rep primop = concatMap (toggleSign rep) (signSlots primop)
+  ++ if rep == "float"
+    then concatMap floatArg [2,4,6]
+      ++ [ FInvokeStatic "java.lang.Math" "fma" "(FFF)F"
+         , FInvokeStatic "java.lang.Float" "floatToRawIntBits" "(F)I"
+         , FI2L, FLdcLong 4294967295, FLAnd
+         ]
+    else concatMap doubleArg [2,4,6]
+      ++ [ FInvokeStatic "java.lang.Math" "fma" "(DDD)D"
+         , FInvokeStatic "java.lang.Double" "doubleToRawLongBits" "(D)J"
+         ]
+
+-- GHC defines fmsub as x*y-z, fnmadd as -x*y+z, and fnmsub as -x*y-z.
+-- Negating raw input signs before bit-casting is exact and adds no rounding.
+signSlots :: String -> [Int]
+signSlots "fmaddFloat#" = []
+signSlots "fmaddDouble#" = []
+signSlots "fmsubFloat#" = [6]
+signSlots "fmsubDouble#" = [6]
+signSlots "fnmaddFloat#" = [2]
+signSlots "fnmaddDouble#" = [2]
+signSlots "fnmsubFloat#" = [2,6]
+signSlots "fnmsubDouble#" = [2,6]
+signSlots _ = []
+
+toggleSign :: String -> Int -> [FinishedOp]
+toggleSign rep slot =
+  [ FLoadWord slot
+  , FLdcLong (if rep == "float" then 0x80000000 else -9223372036854775808)
+  , FLXor
+  , FStoreWord slot
+  ]
 
 floatArg :: Int -> [FinishedOp]
 floatArg slot =

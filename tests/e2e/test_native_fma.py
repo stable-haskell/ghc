@@ -191,6 +191,33 @@ def _check_native_reference(test: unittest.TestCase, oracle: dict[int, int]) -> 
         else:
             signed = expected if width == 32 or expected < (1 << 63) else expected - (1 << 64)
             test.assertEqual(actual, signed, f"native FMA oracle case {index} differs from exact one-rounding model")
+    oracle_source, _, _ = _original_inputs(test)
+    sub_rows = _parse_fmsub_source(oracle_source)
+    test.assertEqual([row[0] for row in sub_rows], list(range(13, 26)) + list(range(39, 52)))
+    for index, elem, width, x, y, z in sub_rows:
+        sign = 1 << (width - 1)
+        expected = model.fma_lane("Fmadd", elem, x, y, z ^ sign)
+        actual = oracle[index]
+        if expected is None:
+            test.assertEqual(actual, 1, f"native FMSUB oracle case {index} must report the NaN predicate")
+        else:
+            signed = expected if width == 32 or expected < (1 << 63) else expected - (1 << 64)
+            test.assertEqual(actual, signed,
+                             f"native FMSUB oracle case {index} differs from one-rounding sign transform")
+
+
+def _parse_fmsub_source(source: bytes) -> list[tuple[int, str, int, int, int, int]]:
+    rows = []
+    pattern = re.compile(
+        rb"^\s*(\d+)# -> (float|double)Sub(?:Bits|NaN) "
+        rb"(0x[0-9a-f]+)## (0x[0-9a-f]+)## (0x[0-9a-f]+)##",
+        re.MULTILINE,
+    )
+    for match in pattern.finditer(source):
+        index, elem, x, y, z = match.groups()
+        width = 32 if elem == b"float" else 64
+        rows.append((int(index), elem.decode("ascii"), width, int(x, 16), int(y, 16), int(z, 16)))
+    return rows
 
 
 def _check_source_doc(test: unittest.TestCase, document_bytes: bytes, source: bytes,
@@ -473,6 +500,41 @@ class FmaSourceControls(unittest.TestCase):
         unfused_double = int.from_bytes(struct.pack(">d", xd * yd + zd), "big")
         self.assertEqual(unfused_double, 0)
         self.assertEqual(expected[27], 0xB970000000000000)
+
+    def test_other_primop_signs_share_single_rounding_contract(self) -> None:
+        oracle_source, _, _ = _original_inputs(self)
+        sub_rows = _parse_fmsub_source(oracle_source)
+        self.assertEqual([row[0] for row in sub_rows], list(range(13, 26)) + list(range(39, 52)))
+        for elem, width, rows in ROWS:
+            sign = 1 << (width - 1)
+            samples = {index: (x, y, z) for index, x, y, z in rows}
+            expected_samples = (
+                {0: (0x41200000, 0x40000000, 0xC0000000, 0xC1200000),
+                 1: (0xA8800000, 0x40000000, 0xC0000000, 0x28800000),
+                 2: (0x00000000, 0x00000000, 0x80000000, 0x00000000),
+                 5: (0x00000002, 0x80000000, 0x00000000, 0x80000002),
+                 10: (None, None, None, None)}
+                if elem == "F" else
+                {26: (0x4024000000000000, 0x4000000000000000,
+                      0xC000000000000000, 0xC024000000000000),
+                 27: (0xB970000000000000, 0x4000000000000000,
+                      0xC000000000000000, 0x3970000000000000),
+                 28: (0x0000000000000000, 0x0000000000000000,
+                      0x8000000000000000, 0x0000000000000000),
+                 31: (0x0000000000000002, 0x8000000000000000,
+                      0x0000000000000000, 0x8000000000000002),
+                 36: (None, None, None, None)}
+            )
+            for index, expected in expected_samples.items():
+                x, y, z = samples[index]
+                # Order: fmadd, fmsub, fnmadd, fnmsub.
+                actual = (
+                    model.fma_lane("Fmadd", elem, x, y, z),
+                    model.fma_lane("Fmadd", elem, x, y, z ^ sign),
+                    model.fma_lane("Fmadd", elem, x ^ sign, y, z),
+                    model.fma_lane("Fmadd", elem, x ^ sign, y, z ^ sign),
+                )
+                self.assertEqual(actual, expected, f"{elem} source vector {index}: FMA sign variants changed")
 
 
 class NativeFmaPipeline(unittest.TestCase):

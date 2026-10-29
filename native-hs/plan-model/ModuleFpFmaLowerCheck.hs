@@ -4,24 +4,34 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import System.Environment (getArgs)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (fmBinding, fmCode, fmInfos, fmOwner)
   , FinishedOp (..)
   , InfoKind (Function)
   , MethodInfo (MethodInfo)
+  , decodeFinishedMethod
   , validateFinishedMethod
   )
 import Jstg.Ast
+import Jstg.Json (JVal (..), parseJson)
 import ModuleFpFmaLower
 import ModuleRequest
 
 main :: IO ()
 main = do
-  checkFloat
-  checkDouble
-  refusalChecks
-  putStrLn "ModuleFpFmaLowerCheck: focused checks passed"
+  args <- getArgs
+  case args of
+    [] -> do
+      checkFloat
+      checkDouble
+      checkOtherPrimops
+      refusalChecks
+      putStrLn "ModuleFpFmaLowerCheck: focused checks passed"
+    ["--actual-worker-library", docPath, requestPath, envelopePath] ->
+      checkActualWorkerLibrary docPath requestPath envelopePath
+    _ -> ioError (userError "usage: ModuleFpFmaLowerCheck [--actual-worker-library JSTG REQUEST ENVELOPE]")
 
 assert :: String -> Bool -> IO ()
 assert label condition = unless condition (ioError (userError label))
@@ -35,7 +45,7 @@ data Fixture = Fixture AstDoc ModuleRequest RefBodyAlt
 fixture :: String -> String -> Fixture
 fixture modul op = Fixture doc request alt
   where
-    rep = if op == "fmaddFloat#" then "float" else "double"
+    rep = if op `elem` floatPrimops then "float" else "double"
     entry = LM.Identity "binding" "test-unit" modul "workerFma" "v" (Just 17) Nothing
     full ident = AstIdent BindingEntity (Just "test-unit") (Just modul) "v" ident Nothing (Just 17)
     local name ordinal = AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ordinal)
@@ -56,6 +66,96 @@ fixture modul op = Fixture doc request alt
       (Just (BodyInfo "b7.info" (replicate 3 rep) [] Nothing))
     request = ModuleRequest "test-unit" modul (replicate 64 'a') (replicate 64 'b')
       [entry] Nothing [] [] [] [] [] [binding] [entry] [] [] [alt]
+
+floatPrimops :: [String]
+floatPrimops = ["fmaddFloat#", "fmsubFloat#", "fnmaddFloat#", "fnmsubFloat#"]
+
+checkOtherPrimops :: IO ()
+checkOtherPrimops = mapM_ checkOne
+  [ ("fmsubFloat#", "float", [6])
+  , ("fnmaddFloat#", "float", [2])
+  , ("fnmsubFloat#", "float", [2,6])
+  , ("fmsubDouble#", "double", [6])
+  , ("fnmaddDouble#", "double", [2])
+  , ("fnmsubDouble#", "double", [2,6])
+  ]
+  where
+    checkOne (op, rep, slots) = case fixture "FmaVariants.Worker" op of
+      Fixture doc req alt -> case lowerFpFmaMethod doc req alt of
+        Left err -> ioError (userError (op ++ " lowering refused: " ++ err))
+        Right method -> do
+          assert (op ++ " source shape matches the expected Float#/Double# primitive")
+            (fpFmaShape doc (rbaIdent alt))
+          assert (op ++ " emits a valid stack and locals stream")
+            (verifyFmaMethod method == Right ())
+          assert (op ++ " passes FinishedMethod validation") (validateMethod method == Right ())
+          let descriptor = if rep == "float" then "(FFF)F" else "(DDD)D"
+              invocation = FInvokeStatic "java.lang.Math" "fma" descriptor
+              badDescriptor = FInvokeStatic "java.lang.Math" "fma" "()V"
+              badOwner = FInvokeStatic "java.lang.Runtime" "fma" descriptor
+          assert (op ++ " refuses the wrong fused descriptor")
+            (validateMethod (replaceOp invocation badDescriptor method) /= Right ())
+          assert (op ++ " refuses the wrong fused-call owner")
+            (validateMethod (replaceOp invocation badOwner method) /= Right ())
+          let actualToggles = take (4 * length slots) (drop 16 (fmCode method))
+              expectedToggles = concatMap (toggle rep) slots
+          assert (op ++ " toggles only the source-defined operand signs: "
+            ++ show actualToggles ++ " /= " ++ show expectedToggles)
+            (actualToggles == expectedToggles)
+          assert (op ++ " uses the fixed fused Math.fma overload exactly once")
+            (count (FInvokeStatic "java.lang.Math" "fma"
+              (if rep == "float" then "(FFF)F" else "(DDD)D")) (fmCode method) == 1)
+          assert (op ++ " retains W3/R0 and RETURN2")
+            (case fmInfos method of
+               [MethodInfo _ Function _ 3 3 0 0 0 False] ->
+                 verifyFmaMethod method == Right () && last (fmCode method) == FIReturn
+               _ -> False)
+    toggle rep slot =
+      [ FLoadWord slot
+      , FLdcLong (if rep == "float" then 0x80000000 else -9223372036854775808)
+      , FLXor
+      , FStoreWord slot
+      ]
+
+checkActualWorkerLibrary :: FilePath -> FilePath -> FilePath -> IO ()
+checkActualWorkerLibrary docPath requestPath envelopePath = do
+  docText <- readFile docPath
+  requestText <- readFile requestPath
+  envelopeText <- readFile envelopePath
+  docValue <- either (ioError . userError) pure (parseJson docText)
+  doc <- either (ioError . userError) pure (readAstDoc docValue)
+  requestValue <- either (ioError . userError) pure (parseJson requestText)
+  request <- either (ioError . userError) pure (decodeModuleRequest requestValue)
+  either (ioError . userError) pure (validateSourceModuleRequest doc request)
+  envelopeValue <- either (ioError . userError) pure (parseJson envelopeText)
+  envelopeMethods <- case envelopeValue of
+    JObj fields -> do
+      assert "actual envelope module matches the request"
+        (lookup "unit" fields == Just (JStr (mrUnit request))
+          && lookup "module" fields == Just (JStr (mrModule request)))
+      assert "actual envelope hashes match the request"
+        (lookup "doc_sha256" fields == Just (JStr (mrDocHash request))
+          && lookup "source_sha256" fields == Just (JStr (mrSrcHash request)))
+      case lookup "methods" fields of
+        Just (JArr values) -> either (ioError . userError) pure
+          (mapM (decodeFinishedMethod "envelope.methods[]") values)
+        _ -> ioError (userError "actual envelope lacks its finished methods")
+    _ -> ioError (userError "actual envelope is not a JSON object")
+  let alts = [alt | alt <- mrBodyAlts request, fpFmaShape doc (rbaIdent alt)]
+      names = map (LM.identName . rbaIdent) alts
+  assert "actual worker request contains both direct FMA source workers"
+    (names == ["fmaFloat", "fmaDouble"])
+  methods <- either (ioError . userError) pure
+    (mapM (lowerFpFmaMethod doc request) alts)
+  assert "actual envelope methods equal the source-bound helper output"
+    (methods == envelopeMethods)
+  let provided = map mbId (mrBindings request)
+      labels = [(rbaIdent alt, rbaLabel alt) | alt <- alts]
+      validate method = either (ioError . userError) pure
+        (validateFinishedMethod provided labels methods method)
+  mapM_ validate methods
+  mapM_ validate envelopeMethods
+  putStrLn ("ModuleFpFmaLowerCheck: actual source/request/envelope bindings passed for " ++ show names)
 
 checkFloat :: IO ()
 checkFloat = case fixture "Worker" "fmaddFloat#" of
@@ -199,6 +299,9 @@ verifyFmaMethod method = do
         FL2I -> convert LongValue IntValue stack locals
         FI2L -> convert IntValue LongValue stack locals
         FLAnd -> do
+          rest <- popTypes [LongValue, LongValue] stack
+          Right (LongValue : rest, locals)
+        FLXor -> do
           rest <- popTypes [LongValue, LongValue] stack
           Right (LongValue : rest, locals)
         FInvokeStatic "java.lang.Float" "intBitsToFloat" "(I)F" -> call [IntValue] FloatValue stack locals
