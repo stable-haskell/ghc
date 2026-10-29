@@ -293,11 +293,18 @@ class NativeDoubleFmaMainFixture(unittest.TestCase):
 def _run_full_pipeline(test: unittest.TestCase) -> None:
     source = (FIXTURE / "Main.hs").read_bytes()
     test.assertEqual(_sha(source), SOURCE_SHA256)
-    oracle_source, oracle_main, _ = native_fma._original_inputs(test)
-    oracle_selector = ORACLE_ROW
+    oracle_rows = native_fma._exact385_inputs(test)
+    oracle_source = native_fma.EXACT_ORACLE_SOURCE.read_bytes()
+    oracle_main_path = ROOT / "tests/primops/fixtures/fma-exact-oracle/FmaExactOracleNativeMain.hs"
+    oracle_main = oracle_main_path.read_bytes()
+    test.assertEqual(_sha(oracle_main), "d55282fcd664978e6dfdd982aea191ef2c29fe59915337f6d0fcbc5b688491fd")
+    oracle_expected = native_fma.EXACT_ORACLE_EXPECTED.read_bytes()
+    test.assertEqual(_sha(oracle_expected), native_fma.EXACT_ORACLE_EXPECTED_SHA256)
+    oracle_selector = DOUBLE_VARIANTS["fmadd"]["selector"]
     expected_bits = native_fma.model.fma_lane("Fmadd", "D", *ROW_BITS)
     test.assertEqual(expected_bits, EXPECTED_BITS)
     expected_signed = expected_bits if expected_bits < (1 << 63) else expected_bits - (1 << 64)
+    test.assertEqual(oracle_rows[oracle_selector], expected_signed)
     expected_stdout = f"{expected_signed}\n".encode("ascii")
     tag = "native-double-fma-main"
     pro = basics._prologue(test, tag)
@@ -307,12 +314,13 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
     native_profile = pro.logdir / "native-reference-tools.sb"
     native_tools.build_profile(pro.profile, native_profile, ghc=basics.PINNED_GHC,
                                expected_ghc_sha256=basics.PINNED_GHC_SHA256)
-    (work["oracle"] / "FloatingFmaSlice.hs").write_bytes(oracle_source)
-    (work["oracle"] / "FloatingFmaSliceNativeMain.hs").write_bytes(oracle_main)
+    (work["oracle"] / "FmaExactOracle.hs").write_bytes(oracle_source)
+    (work["oracle"] / "FmaExactOracleNativeMain.hs").write_bytes(oracle_main)
+    (work["oracle"] / "native-exact385.expected").write_bytes(oracle_expected)
     (work["native-main"] / "Main.hs").write_bytes(source)
     installed_source = work["installed"] / "Main.hs"
     installed_source.write_bytes(source)
-    oracle_bin = work["oracle"] / "floating-fma-oracle"
+    oracle_bin = work["oracle"] / "fma-exact-oracle"
     native_bin = work["native-main"] / "native-double-fma-main"
     jar = work["installed"] / "Main.jar"
     capture = work["installed"] / "capture"
@@ -320,7 +328,7 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
     test.assertFalse(capture.exists() or capture.is_symlink())
     commands = {
         "oracle_compile": [str(basics.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-mfma", "-rtsopts",
-                           "FloatingFmaSliceNativeMain.hs", "-o", str(oracle_bin)],
+                           "FmaExactOracleNativeMain.hs", "-o", str(oracle_bin)],
         "oracle_run": [str(oracle_bin), "+RTS", "-M384m", "-RTS"],
         "native_main_compile": [str(basics.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-mfma", "-rtsopts",
                                 "Main.hs", "-o", str(native_bin)],
@@ -340,8 +348,12 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
         "native_compiler_runner": Path(native_compile_tools.__file__),
         "native_reference_profile": native_profile,
         "pinned_native_ghc": basics.PINNED_GHC,
-        "oracle_source_copy": work["oracle"] / "FloatingFmaSlice.hs",
-        "oracle_main_copy": work["oracle"] / "FloatingFmaSliceNativeMain.hs",
+        "native_exact_source": native_fma.EXACT_ORACLE_SOURCE,
+        "native_exact_main": oracle_main_path,
+        "native_exact_expected": native_fma.EXACT_ORACLE_EXPECTED,
+        "oracle_source_copy": work["oracle"] / "FmaExactOracle.hs",
+        "oracle_main_copy": work["oracle"] / "FmaExactOracleNativeMain.hs",
+        "oracle_expected_copy": work["oracle"] / "native-exact385.expected",
         "native_main_source": work["native-main"] / "Main.hs",
         "installed_source": installed_source,
         "sandbox_helper": Path(common.jvm_sandbox.__file__),
@@ -354,21 +366,21 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
     record = {"native_oracle": "UNRUN", "native_main": "UNRUN", "installed_compile": "UNRUN",
               "copied_jar_runs": [], "oracle_selector": oracle_selector,
               "expected_stdout": expected_stdout.decode("ascii"),
-              "claim": "one source-bound Double# fmadd CAF Main, compared with accepted FloatingFmaSlice row 27"}
+              "claim": "one source-bound Double# fmadd CAF Main, compared with frozen native-exact385 selector 96"}
     try:
         built_oracle = native_compile_tools._run_compiler(test, pro.logdir, "oracle-compile",
             commands["oracle_compile"], work["oracle"], common.COMPILE_TIMEOUT, native_env, native_profile)
-        demo.retain_build(pro.logdir, "oracle", work["oracle"] / "FloatingFmaSlice.hs", oracle_bin)
-        test.assertEqual(built_oracle.returncode, 0, "pinned FloatingFmaSlice oracle failed to compile")
+        demo.retain_build(pro.logdir, "oracle", work["oracle"] / "FmaExactOracle.hs", oracle_bin)
+        test.assertEqual(built_oracle.returncode, 0, "pinned FmaExactOracle failed to compile")
         oracle_run = common._run_native_oracle(test, pro.logdir / "oracle-run", commands["oracle_run"],
                                                oracle_bin, work["native-home"])
         test.assertIsNone(oracle_run.ended)
-        test.assertEqual((oracle_run.status, oracle_run.stderr), (0, b""))
-        oracle_values = native_fma._parse_oracle(test, oracle_run.stdout)
-        native_fma._check_native_reference(test, oracle_values)
-        test.assertEqual(oracle_values[oracle_selector], expected_signed,
-                         "fresh native FloatingFmaSlice row 27 differs from exact FMA input model")
-        record["native_oracle"] = {"returncode": 0, "stdout_sha256": _sha(oracle_run.stdout), "rows": 52}
+        test.assertEqual((oracle_run.status, oracle_run.stderr), (0, b""), "fresh native exact oracle failed")
+        test.assertEqual(oracle_run.stdout, oracle_expected,
+                         "fresh native-exact385 output differs from its frozen bytes")
+        selected_line = f"{oracle_selector} {expected_signed}\n".encode("ascii")
+        test.assertEqual(oracle_run.stdout.splitlines()[oracle_selector], selected_line.rstrip(b"\n"))
+        record["native_oracle"] = {"returncode": 0, "stdout_sha256": _sha(oracle_run.stdout), "rows": 385}
 
         built_native = native_compile_tools._run_compiler(test, pro.logdir, "native-main-compile",
             commands["native_main_compile"], work["native-main"], common.COMPILE_TIMEOUT, native_env, native_profile)
