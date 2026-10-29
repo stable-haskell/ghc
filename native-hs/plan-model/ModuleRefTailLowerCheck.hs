@@ -86,7 +86,7 @@ import Jstg.Ast
   , AstDoc
   , AstExpr (AstApp)
   , AstIdent (AstIdent)
-  , AstItem (AstBindGroup)
+  , AstItem (AstBindGroup, AstString)
   , AstRep (AstRep)
   , AstRhs (AstClosure)
   , Entity (BindingEntity)
@@ -117,10 +117,10 @@ main = do
   let (synthPath, refusedPath, importPath) = case argv of
         (a : b : c : _) -> (a, b, c)
         (a : b : _) -> (a, b, "tests/e2e/fixtures-finished-method/ref-tail-import.jstg.json")
-        (a : _) -> (a, "tests/e2e/fixtures-finished-method/ref-tail-refused.jstg.json"
+        (a : _) -> (a, "native-hs/plan-model/fixtures/ref-tail-check/ref-tail-refused.jstg.json"
                        , "tests/e2e/fixtures-finished-method/ref-tail-import.jstg.json")
         _ -> ( "tests/e2e/fixtures-finished-method/ref-tail-synth.jstg.json"
-             , "tests/e2e/fixtures-finished-method/ref-tail-refused.jstg.json"
+             , "native-hs/plan-model/fixtures/ref-tail-check/ref-tail-refused.jstg.json"
              , "tests/e2e/fixtures-finished-method/ref-tail-import.jstg.json"
              )
   synthText <- readFile synthPath
@@ -381,8 +381,11 @@ refusalImport doc = do
   assertRefuses "unknown import arg rep refuses" badWeird
     "ref tail import arg rep is unknown: \"int\""
   badFunVal <- lowerEither importCtx doc "ReImport" "badFunValImp"
-  assertRefuses "imported function value as operand refuses" badFunVal
-    "ref tail operand is an imported function value"
+  -- unpackBytes has a source-proven external FUNCTION shape, but this
+  -- context supplies no RefClosureValue slot; callable import membership
+  -- alone cannot materialize the function value.
+  assertRefuses "imported function value without closure slot refuses" badFunVal
+    "ref tail external function value needs a proven closure static slot"
   badAddrOp <- lowerEither importCtx doc "ReImport" "badAddrOpImp"
   assertRefuses "lifted value at an addr formal refuses" badAddrOp
     "ref tail static kind is not address bytes: caf-cell"
@@ -481,6 +484,16 @@ findItem modul name doc = case filter wanted (astItems doc) of
       identModule (binderIdent binder) == Just modul
         && identName (binderIdent binder) == name
     wanted _ = False
+
+-- | Find one named string binding; string items are outside the closure
+-- selector by design, but their refusal is part of this suite.
+findStringItem :: String -> String -> AstDoc -> Maybe AstItem
+findStringItem modul name doc = case
+    [item | item@(AstString binder _) <- astItems doc
+          , identModule (binderIdent binder) == Just modul
+          , identName (binderIdent binder) == name] of
+  (found : _) -> Just found
+  _ -> Nothing
 
 -- | Lower one named item or fail the check.
 lowerNamed :: RefContext -> AstDoc -> String -> String -> IO FinishedMethod
@@ -677,7 +690,7 @@ refusalFile doc = do
     Just item -> assertRefuses "constructor static refuses"
       (lowerRefTailMethod badCtx docHash srcHash doc item)
       "ref tail constructor static has no tail-call method"
-  case findItem "ReBad" "blobBad" doc of
+  case findStringItem "ReBad" "blobBad" doc of
     Nothing -> ioError (userError "refused fixture is missing blobBad")
     Just item -> assertRefuses "string item refuses"
       (lowerRefTailMethod badCtx docHash srcHash doc item)
@@ -730,20 +743,20 @@ helloCtx = RefContext helloImports helloStatics [] helloDecls [] []
 -- imports-table order.
 positiveReal :: AstDoc -> IO ()
 positiveReal doc = do
-  main <- lowerNamed helloCtx doc "Main" "main"
+  mainMethod <- lowerNamed helloCtx doc "Main" "main"
   root <- lowerNamed helloCtx doc ":Main" "main"
-  assert "Main.main is b2" (fmName main == "b2")
+  assert "Main.main is b2" (fmName mainMethod == "b2")
   assert ":Main.main is b4" (fmName root == "b4")
   assert "real wrappers keep the document owner"
-    (fmOwner main == "hs/main/Main" && fmOwner root == "hs/main/Main")
+    (fmOwner mainMethod == "hs/main/Main" && fmOwner root == "hs/main/Main")
   assert "Main.main dispatches main1 info 1 with no banks"
-    (tableLoads "infos" main == [1] && bankStores main == [])
+    (tableLoads "infos" mainMethod == [1] && bankStores mainMethod == [])
   assert ":Main.main dispatches main4 info 3 with no banks"
     (tableLoads "infos" root == [3] && bankStores root == [])
   assert "real wrappers read no tables but infos"
-    (tableLoads "statics" main == [] && tableLoads "imports" main == []
+    (tableLoads "statics" mainMethod == [] && tableLoads "imports" mainMethod == []
       && tableLoads "statics" root == [] && tableLoads "imports" root == [])
-  assertUniqueAssembly "real" [main, root]
+  assertUniqueAssembly "real" [mainMethod, root]
   let checkOne method label = do
         let provided = [fmBinding method]
             labelMap = [(fmBinding method, label)]
@@ -751,14 +764,14 @@ positiveReal doc = do
         case checkRefTailJoin helloCtx docHash srcHash doc (mustFind method) method of
           Left why -> ioError (userError ("real join refused: " ++ why))
           Right () -> pure ()
-  checkOne main 2
+  checkOne mainMethod 2
   checkOne root 4
   -- Imports-table order is irrelevant to this lane: the reversed triple
   -- lowers byte-identical methods.
   let reversed = RefContext (reverse helloImports) helloStatics [] helloDecls [] []
   mainAgain <- lowerNamed reversed doc "Main" "main"
   rootAgain <- lowerNamed reversed doc ":Main" "main"
-  assert "imports order does not move the lowering" (mainAgain == main && rootAgain == root)
+  assert "imports order does not move the lowering" (mainAgain == mainMethod && rootAgain == root)
   where
     mustFind method = case filter ((== fmBinding method) . itemBinding) (astItems doc) of
       (found : _) -> found
@@ -914,17 +927,17 @@ boundaryCode synth refused hello importDoc = do
   -- validation-from-request happens at the coordinator's shared join):
   -- the re-derivation accepts the produced method and rejects every
   -- supplied-method mismatch class.
-  main <- lowerNamed helloCtx hello "Main" "main"
-  case checkRefTailJoin helloCtx docHash srcHash hello helloMain main of
+  mainMethod <- lowerNamed helloCtx hello "Main" "main"
+  case checkRefTailJoin helloCtx docHash srcHash hello helloMain mainMethod of
     Left why -> ioError (userError ("join refused the re-derived method: " ++ why))
     Right () -> pure ()
   let mismatch label method = assertRefuses label
         (checkRefTailJoin helloCtx docHash srcHash hello helloMain method)
         "ref tail supplied method disagrees with the re-derived method"
-  mismatch "renamed supply refuses" main { fmName = "b9" }
-  mismatch "re-coded supply refuses" main { fmCode = tail (fmCode main) }
+  mismatch "renamed supply refuses" mainMethod { fmName = "b9" }
+  mismatch "re-coded supply refuses" mainMethod { fmCode = drop 1 (fmCode mainMethod) }
   mismatch "re-bound supply refuses"
-    main { fmBinding = LM.Identity "binding" "main" "Main" "main4" "v" Nothing Nothing }
+    mainMethod { fmBinding = LM.Identity "binding" "main" "Main" "main4" "v" Nothing Nothing }
   where
     helloCtxWith decls = RefContext helloImports helloStatics [] decls [] []
     importCtxWith decls idecls iinfos = RefContext helloImports helloStatics [] decls idecls iinfos
@@ -1002,10 +1015,12 @@ mapRhs change modul name doc = doc { astItems = map fix (astItems doc) }
     fix item = item
 
 setIntRep :: AstRhs -> AstRhs
-setIntRep rhs = rhs { closureTypeReps = Just [AstRep "int"] }
+setIntRep rhs@AstClosure {} = rhs { closureTypeReps = Just [AstRep "int"] }
+setIntRep rhs = rhs
 
 setDeadEnd :: AstRhs -> AstRhs
-setDeadEnd rhs = rhs { closureDeadEnd = Just True }
+setDeadEnd rhs@AstClosure {} = rhs { closureDeadEnd = Just True }
+setDeadEnd rhs = rhs
 
 -- | Rewrite the formal binders of one named closure.
 mapArgs :: ([AstBinder] -> [AstBinder]) -> String -> String -> AstDoc -> AstDoc
@@ -1032,7 +1047,7 @@ mapBodyWith change modul name doc = doc { astItems = map fix (astItems doc) }
     fix item = item
 
 mapBodyItem :: (AstDoc -> AstExpr) -> String -> String -> AstDoc -> AstItem
-mapBodyItem change modul name doc = case findItem modul name (mapBodyWith (change doc) modul name doc) of
+mapBodyItem change modul name doc = case findItem modul name (mapBodyWith (\_ -> change doc) modul name doc) of
   Just item -> item
   Nothing -> error "mapBodyItem: item vanished"
 
