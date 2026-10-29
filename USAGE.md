@@ -471,6 +471,20 @@ outer-reporting correction are recorded in Goal 0028's CURRENT status.
 
 ## Native driver retirement gaps (provisional, bound results only)
 
+The later nested-Int candidate (source `372534b98`) passed the maintained
+value-sensitive test and fresh Hello in one 136.907-second supervised batch.
+Fresh source compiled independently with pinned native GHC and with the installed
+native command. The copied JAR printed exact `9223372036854775807\n`, with empty
+stderr and exit 0, preserving the outer word through the inner case and a fresh
+local `I#` allocation. Hello passed twice in that same batch. The installation is
+`/private/tmp/jvm-ghc-install-0029-int-value`; retained source, JARs, raw streams
+and exact installed bindings are under `.build/deliverables/int-value-batch-20261030/`.
+Reproduce under the existing admitted controller using selector
+`tests.e2e.test_native_boxed_int_cases.NativeBoxedIntCaseAcceptance.test_nested_int_value_sensitive_result`,
+with both compiler environment selectors bound to that installed command.
+This is a focused result, not full upstream T7689 or general boxed-Int support.
+
+
 The 2026-10-29 verified prepared installation used pinned GHC `9.14`, source
 `2c2ebfa8a18a017f023d3681efc98e6731281abd`, base `4.22.0.0`,
 Temurin `25.0.3`, JSTG `jstg-2.2-draft`, RTS `ghc-jvm-rts-0.4-draft`,

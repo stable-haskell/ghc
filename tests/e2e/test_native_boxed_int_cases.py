@@ -65,7 +65,7 @@ CASES = {
         ),
         "expected": b"9223372036854775807\n",
         "optimization": "-O0",
-        "claim": "unqualified saved-W/result candidate; dynamic I# allocation in consumer is not yet implemented",
+        "claim": "saved-W/result and dynamic I# allocation acceptance; qualify only against the exact installed candidate",
     },
 }
 
