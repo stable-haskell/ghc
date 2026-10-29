@@ -49,6 +49,47 @@ package ghcjvm.rts;
 public final class HeapClosureOps {
   private HeapClosureOps() {}
 
+  /**
+   * Copy one bounded captured-word prefix from the active Fiber register bank.
+   * The result is a fresh array and is safe to retain in a closure constructor;
+   * this helper has no scheduler or Haskell-visible effects.
+   *
+   * @param source active word bank
+   * @param count source-proven prefix length
+   * @return a fresh array containing exactly {@code source[0..count)}
+   * @throws NullPointerException if {@code source} is null
+   * @throws IllegalArgumentException if the prefix is outside the bank or
+   *     {@link Abi#REGISTER_CAPACITY}
+   */
+  public static long[] captureWords(long[] source, int count) {
+    requireCapturePrefix(source == null ? -1 : source.length, count, "word");
+    return java.util.Arrays.copyOf(source, count);
+  }
+
+  /**
+   * Copy one bounded captured-reference prefix from the active Fiber register
+   * bank. The returned array is fresh; the input register bank is unchanged.
+   *
+   * @param source active reference bank
+   * @param count source-proven prefix length
+   * @return a fresh array containing exactly {@code source[0..count)}
+   * @throws NullPointerException if {@code source} is null
+   * @throws IllegalArgumentException if the prefix is outside the bank or
+   *     {@link Abi#REGISTER_CAPACITY}
+   */
+  public static Object[] captureRefs(Object[] source, int count) {
+    requireCapturePrefix(source == null ? -1 : source.length, count, "reference");
+    return java.util.Arrays.copyOf(source, count);
+  }
+
+  private static void requireCapturePrefix(int length, int count, String bank) {
+    if (length < 0) throw new NullPointerException("HeapClosureOps.capture " + bank + " bank");
+    if (count < 0 || count > Abi.REGISTER_CAPACITY || count > length) {
+      throw new IllegalArgumentException("REFUSED: captured " + bank
+          + " prefix outside register bank (count=" + count + ", length=" + length + ")");
+    }
+  }
+
   /** Standard nonprofiling 64-bit constructor header, in machine words. */
   public static final int HEADER_WORDS = 1;
 

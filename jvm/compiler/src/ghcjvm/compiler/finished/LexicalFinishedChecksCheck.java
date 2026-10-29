@@ -52,14 +52,14 @@ public final class LexicalFinishedChecksCheck {
     checkActualRefusals(methods, contexts, literals, layouts);
     System.out.println("PASS actual source and " + methods.size() + " physical methods join "
         + contexts.size() + " lexical contexts and " + literals.size() + " body literals");
-    System.out.println("PASS 12 actual-method lexical refusal controls");
+    System.out.println("PASS 14 actual-method lexical refusal controls");
   }
 
   private static void checkActualEnvelope(Path path) throws Exception {
     byte[] bytes = Files.readAllBytes(path);
     String hash = java.util.HexFormat.of().formatHex(
         MessageDigest.getInstance("SHA-256").digest(bytes));
-    if (!hash.equals("7304f66832b99814793e4d39a34d6d92f9b7e56b887ae6f5ba37236523e79595")) {
+    if (!hash.equals("87d74fe30e448ff1eed4d0a9a73742ca266b889b7b86893e58f81c919770472c")) {
       throw new AssertionError("T7689 envelope bytes differ from the captured native envelope");
     }
     Map<String, Object> env = ModuleEnvelopeMain.EnvelopeJson.obj(
@@ -148,7 +148,8 @@ public final class LexicalFinishedChecksCheck {
       for (int i = 0; i < code.size(); i++) {
         FinishedModuleReplay.Op op = code.get(i);
         if (copyAt < 0 && op instanceof FinishedModuleReplay.InvokeOp call
-            && call.owner().equals("java.util.Arrays") && call.name().equals("copyOf")) {
+            && call.owner().equals("ghcjvm.rts.HeapClosureOps")
+            && (call.name().equals("captureWords") || call.name().equals("captureRefs"))) {
           copyMethod = m;
           copyAt = i;
         }
@@ -158,7 +159,7 @@ public final class LexicalFinishedChecksCheck {
           literalAt = i;
         }
         if (constructorMethod < 0 && op instanceof FinishedModuleReplay.InvokeOp call
-            && call.owner().equals("ghcjvm.rts.ConN")) constructorMethod = m;
+            && call.owner().equals("ghcjvm.rts.Con$ConN")) constructorMethod = m;
       }
     }
     for (LexicalInfoContext context : contexts) {
@@ -177,7 +178,18 @@ public final class LexicalFinishedChecksCheck {
     copyCode.set(copyAt - 1, new FinishedModuleReplay.LdcIntOp(65));
     badCopies.set(copyMethod, withCode(methods.get(copyMethod), copyCode));
     expectRefusal(() -> LexicalFinishedChecks.verifyModule(badCopies, contexts, literals, layouts),
-        "actual over-limit Arrays.copyOf prefix refuses");
+        "actual over-limit RTS capture prefix refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> legacyArrayCopy = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> legacyCopyCode = new ArrayList<>(methods.get(copyMethod).code());
+    FinishedModuleReplay.InvokeOp captureCall =
+        (FinishedModuleReplay.InvokeOp) legacyCopyCode.get(copyAt);
+    legacyCopyCode.set(copyAt, new FinishedModuleReplay.InvokeOp("invokestatic",
+        "java.util.Arrays", "copyOf", captureCall.descriptor()));
+    legacyArrayCopy.set(copyMethod, withCode(methods.get(copyMethod), legacyCopyCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        legacyArrayCopy, contexts, literals, layouts),
+        "legacy java.util.Arrays generated capture refuses");
 
     List<FinishedModuleReplay.FinishedMethod> badLiteral = new ArrayList<>(methods);
     List<FinishedModuleReplay.Op> literalCode = new ArrayList<>(methods.get(literalMethod).code());
@@ -193,7 +205,7 @@ public final class LexicalFinishedChecksCheck {
     badLayouts.set(0, new ConstructorLayoutContext(oldLayout.identity(), oldLayout.tag(),
         List.of("int", "int", "lifted", "lifted", "lifted", "lifted", "int")));
     expectRefusal(() -> LexicalFinishedChecks.verifyModule(methods, contexts, literals, badLayouts),
-        "actual ConN source field layout mismatch refuses");
+        "actual Con$ConN source field layout mismatch refuses");
 
     List<LexicalInfoContext> badResume = new ArrayList<>(contexts);
     for (int i = 0; i < badResume.size(); i++) {
@@ -218,9 +230,25 @@ public final class LexicalFinishedChecksCheck {
     badCtor.set(constructorMethod, withCode(target, ctorCode));
     expectRefusal(() -> LexicalFinishedChecks.verifyModule(badCtor, contexts, literals, layouts),
         "actual unlisted constructor call refuses");
+    List<FinishedModuleReplay.FinishedMethod> wrongConN = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> wrongConNCode = new ArrayList<>(target.code());
+    boolean changedConN = false;
+    for (int i = 0; i < wrongConNCode.size(); i++) {
+      if (wrongConNCode.get(i) instanceof FinishedModuleReplay.NewOp fresh
+          && fresh.cls().equals("ghcjvm.rts.Con$ConN")) {
+        wrongConNCode.set(i, new FinishedModuleReplay.NewOp("ghcjvm.rts.ConN"));
+        changedConN = true;
+        break;
+      }
+    }
+    if (!changedConN) throw new AssertionError("actual Con$ConN FNew missing");
+    wrongConN.set(constructorMethod, withCode(target, wrongConNCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        wrongConN, contexts, literals, layouts),
+        "nonexistent unnested ConN allocation refuses");
     int layoutlessConstructorMethod = constructorMethod;
     expectRefusal(() -> FinishedModuleReplay.verify(methods.get(layoutlessConstructorMethod), methods,
-        List.of(), contexts, literals), "ConN refuses without source constructor layouts");
+        List.of(), contexts, literals), "Con$ConN refuses without source constructor layouts");
 
     int resumeMethod = methodPosition(methods, resumeLabel);
     List<FinishedModuleReplay.FinishedMethod> badResumeReserve = new ArrayList<>(methods);
