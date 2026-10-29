@@ -26,7 +26,7 @@
 -- with default/data/literal alternatives. Anything else — ticks,
 -- lets, foreign or primcall operations, single-entry or jumped-to
 -- updates, unboxed constructor layouts, rubbish literals, nested
--- calls in argument position, constructor arguments naming imports,
+-- calls in argument position, unproven constructor reference arguments,
 -- or a missing exported flag — refuses explicitly. The plan bodies
 -- themselves stay the emitter lane's work behind 'BlockPlans'.
 --
@@ -102,6 +102,7 @@ import ModuleCollection
   , nativeUniqueAdmitted
   , validateSpecialModule
   )
+import StaticImportSource
 import ModuleRequest
 import ModuleRefCaseLower (caseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
 import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
@@ -138,8 +139,10 @@ produceModule doc docHash srcHash plans = do
   (sib, skels, globals, extDecl) <- skeletonPlacement tops doc
   refCalls <- refImportSites doc tops extDecl
   imports <- assembleImports doc extDecl skels refCalls
-  (statics, staticDefs) <- assembleStatics tops imports ctors
-  refVals <- refValueStatics doc tops
+  staticImports <- sourceStaticImports doc
+  (statics, staticDefs) <- assembleStatics doc tops imports ctors
+  refValues <- refValueStatics doc tops
+  let refVals = refValues ++ [row | row <- staticImportRows staticImports, row `notElem` refValues]
   let staticsPlus = statics ++ refVals
       inventoryPlus = inventory ++ map LM.staticEntryId refVals
   lits <- assembleLiterals tops
@@ -297,10 +300,11 @@ tyconIdentOf ident = do
 -- top-level references resolve to the address, constructor or
 -- binding pool; @null-addr@ passes through; label literals intern
 -- against the literal table. Number, character, string, float and
--- double literals have no static-argument shape and refuse, as do
--- references to imports: v2 static arguments cannot name imports.
-staticArgOf :: [LM.Identity] -> [LM.Identity] -> [LM.Identity] -> [LM.Identity] -> AstArg -> Either String LM.StaticArg
-staticArgOf addrIds ctorIds bindingIds importIds (AstVar v) = do
+-- double literals have no static-argument shape and refuse. New external
+-- value references require exact source-field provenance; callable imports
+-- are not admitted as static constructor arguments.
+staticArgOf :: AstDoc -> LM.Identity -> LM.Identity -> Int -> [LM.Identity] -> [LM.Identity] -> [LM.Identity] -> [LM.Identity] -> AstArg -> Either String LM.StaticArg
+staticArgOf doc def con position addrIds ctorIds bindingIds _importIds (AstVar v) = do
   ident <- refIdent "static argument" v
   let key = LM.identityKey ident
       member pool = key `elem` map LM.identityKey pool
@@ -310,14 +314,12 @@ staticArgOf addrIds ctorIds bindingIds importIds (AstVar v) = do
       then Right (LM.ArgStatic ident "constructor")
       else if member bindingIds
         then Right (LM.ArgStatic ident "binding")
-        else if member importIds
-          then Left ("static argument names an import, which v2 static arguments cannot carry: " ++ key)
-          else Left ("static argument names nothing the request provides: " ++ key)
-staticArgOf _ _ _ _ (AstLitArg lit@NumberLiteral{}) =
+        else fst <$> sourceStaticReference doc def con position v
+staticArgOf _ _ _ _ _ _ _ _ (AstLitArg lit@NumberLiteral{}) =
   LM.ArgWord . show <$> staticWordLiteral lit
-staticArgOf _ _ _ _ (AstLitArg NullAddrLiteral) = Right LM.ArgNullAddr
-staticArgOf _ _ _ _ (AstLitArg (LabelLiteral name _)) = Right (LM.ArgLabel name)
-staticArgOf _ _ _ _ (AstLitArg lit) =
+staticArgOf _ _ _ _ _ _ _ _ (AstLitArg NullAddrLiteral) = Right LM.ArgNullAddr
+staticArgOf _ _ _ _ _ _ _ _ (AstLitArg (LabelLiteral name _)) = Right (LM.ArgLabel name)
+staticArgOf _ _ _ _ _ _ _ _ (AstLitArg lit) =
   Left ("constructor argument literal has no static-argument shape (" ++ litKindOf lit ++ ")")
 
 -- | Identity of a reference that must name a table entry: locals
@@ -870,11 +872,12 @@ stringIdsOf tops = [ident | (ident, _, (TopString _, _)) <- tops]
 -- Linker materializes the @kind=addr@ cells and the existing
 -- statics window reads them. No runtime data ABI is invented.
 assembleStatics
-  :: [(LM.Identity, [String], (TopItem, Bool))]
+  :: AstDoc
+  -> [(LM.Identity, [String], (TopItem, Bool))]
   -> [LM.Import]
   -> [LM.Constructor]
   -> Either String ([LM.StaticEntry], [LM.StaticDef])
-assembleStatics tops imports ctors = do
+assembleStatics doc tops imports ctors = do
   rows <- mapM staticRow statics
   pure (map fst rows ++ cafCells ++ addrRows, map snd rows)
   where
@@ -900,7 +903,7 @@ assembleStatics tops imports ctors = do
       conIdent <- conIdentOf con
       unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
         (Left ("static definition names an undeclared constructor: " ++ LM.identityKey conIdent))
-      staticArgs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
+      staticArgs <- sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args]
       pure (LM.StaticEntry ident "static", LM.StaticDef ident conIdent staticArgs)
 
 -- | Imported value rows from admitted closure operands: every
@@ -1162,7 +1165,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let ctorIds = map LM.ctorId ctors
           bindingIds = inventory
           importIds = map LM.importId imports
-      staticArgs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
+      staticArgs <- sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args]
       pure (LM.StaticEntry ident "static", LM.StaticDef ident conIdent staticArgs)
     staticArgIdents def = [i | LM.ArgStatic i _ <- LM.staticDefArgs def]
     requireTop ref =

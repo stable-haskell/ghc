@@ -156,6 +156,7 @@ import ModuleCollection
 import Data.Maybe (isNothing)
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
 import ModuleRefCaseLower (caseShape, lowerRefCaseMethods, unboxedCaseConstructor)
+import StaticImportSource (sourceStaticReference)
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
 import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..), bodyAltResumes)
@@ -813,7 +814,7 @@ buildLibraryEnvelope doc req methods = do
   classified <- unsupported (classifyItems doc)
   exts <- unsupported (extDeclOf doc)
   ctors <- buildCtors doc
-  bindings <- collectionBindings classified req ctors exts
+  bindings <- collectionBindings doc classified req ctors exts
   defs <- collectionDefs classified req
   let libraries = map LM.importId (mrImports req)
       statics = map LM.staticEntryId (mrStatics req)
@@ -1387,7 +1388,7 @@ buildCollectionEnvelope doc req casm = do
   case [m | m <- methods, fmName m == "b" ++ show entryLabel, fmBinding m == entryId] of
     [_] -> Right ()
     _ -> Left (InvalidDocument "envelope collection entry does not resolve to exactly one method")
-  bindings <- collectionBindings classified req ctors exts
+  bindings <- collectionBindings doc classified req ctors exts
   defs <- collectionDefs classified req
   let staticRows =
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- cgStatics geo]
@@ -1405,8 +1406,8 @@ buildCollectionEnvelope doc req casm = do
 -- rule here). The label is the request-recorded module-global
 -- label. A row disagreeing with its request row contradicts the
 -- validated request itself.
-collectionBindings :: [DocBinding] -> ModuleRequest -> [LM.Constructor] -> [(LM.Identity, Integer, [String])] -> Either EnvelopeRefusal [LM.Binding]
-collectionBindings classified req ctors extDecl = mapM row classified
+collectionBindings :: AstDoc -> [DocBinding] -> ModuleRequest -> [LM.Constructor] -> [(LM.Identity, Integer, [String])] -> Either EnvelopeRefusal [LM.Binding]
+collectionBindings doc classified req ctors extDecl = mapM row classified
   where
     addrIds = [ident | DocString ident _ <- classified]
     ctorIds = map LM.ctorId ctors
@@ -1431,7 +1432,7 @@ collectionBindings classified req ctors extDecl = mapM row classified
         unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
           (Left (InvalidDocument ("envelope collection static definition names an undeclared constructor: "
             ++ LM.identityKey conIdent)))
-        staticArgs <- case mapM (staticArgOf addrIds ctorIds bindingIds importIds) args of
+        staticArgs <- case sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args] of
           Left why -> Left (InvalidDocument why)
           Right found -> Right found
         let refs = nub (conIdent : [arg | LM.ArgStatic arg _ <- staticArgs])
@@ -1683,9 +1684,9 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
       ctorIds = map LM.ctorId ctors
       bindingIds = map docIdent classified
       importIds = [ident | (ident, _, _) <- exts]
-  bindings <- unsupported (buildBindings addrIds ctorIds bindingIds importIds classified)
+  bindings <- unsupported (buildBindings doc addrIds ctorIds bindingIds importIds classified)
   imports <- buildImportRows tops extTable exts (asmImports asm) classified
-  defs <- invalid (buildStaticDefs classified ctors exts)
+  defs <- invalid (buildStaticDefs doc classified ctors exts)
   let facts = asmFacts asm
       staticRows =
         [LM.StaticEntry ident (staticKindOf classified doc ident) | ident <- asmStatics asm]
@@ -1796,13 +1797,14 @@ extDeclOf doc = do
 -- rows with the validated bytes; constructor right-hand sides are
 -- static rows resolving through the static definition table.
 buildBindings
-  :: [LM.Identity]
+  :: AstDoc
+  -> [LM.Identity]
   -> [LM.Identity]
   -> [LM.Identity]
   -> [LM.Identity]
   -> [DocBinding]
   -> Either String [LM.Binding]
-buildBindings addrIds ctorIds bindingIds importIds classified = go (0 :: Integer) classified
+buildBindings doc addrIds ctorIds bindingIds importIds classified = go (0 :: Integer) classified
   where
     go _ [] = Right []
     go label (binding : rest) = case binding of
@@ -1828,7 +1830,7 @@ buildBindings addrIds ctorIds bindingIds importIds classified = go (0 :: Integer
       }
     staticRow ident con args = do
       conIdent <- ctorRef con
-      sargs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
+      sargs <- sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args]
       let refs = nub (conIdent : [arg | LM.ArgStatic arg _ <- sargs])
       mapM_ requireTop refs
       Right (LM.Binding
@@ -1921,15 +1923,20 @@ valueRepOf scope tops exts arg = case arg of
 -- binding pool; @null-addr@ passes through; label literals intern
 -- against the literal table. Number, character, string, float and
 -- double literals have no static-argument shape and refuse, as do
--- references to imports, which static arguments cannot carry.
+-- unproven imports. Newly supported value references use an exact
+-- source definition/constructor/field proof, never a widened name pool.
 staticArgOf
-  :: [LM.Identity]
+  :: AstDoc
+  -> LM.Identity
+  -> LM.Identity
+  -> Int
+  -> [LM.Identity]
   -> [LM.Identity]
   -> [LM.Identity]
   -> [LM.Identity]
   -> AstArg
   -> Either String LM.StaticArg
-staticArgOf addrIds ctorIds bindingIds importIds arg = case arg of
+staticArgOf doc def con position addrIds ctorIds bindingIds _importIds arg = case arg of
   AstVar var -> do
     ident <- globalRef "envelope static argument" var
     let key = LM.identityKey ident
@@ -1940,9 +1947,7 @@ staticArgOf addrIds ctorIds bindingIds importIds arg = case arg of
         then Right (LM.ArgStatic ident "constructor")
         else if member bindingIds
           then Right (LM.ArgStatic ident "binding")
-          else if member importIds
-            then Left ("envelope static argument names an import, which static arguments cannot carry: " ++ key)
-            else Left ("envelope static argument names nothing the envelope provides: " ++ key)
+          else fst <$> sourceStaticReference doc def con position var
   AstLitArg lit -> case lit of
     NumberLiteral{} -> LM.ArgWord . show <$> staticWordLiteral lit
     NullAddrLiteral -> Right LM.ArgNullAddr
@@ -2077,11 +2082,12 @@ tyconRef ident = case ident of
 -- argument resolves against the address, constructor, binding or
 -- import pools.
 buildStaticDefs
-  :: [DocBinding]
+  :: AstDoc
+  -> [DocBinding]
   -> [LM.Constructor]
   -> [(LM.Identity, Integer, [String])]
   -> Either String [LM.StaticDef]
-buildStaticDefs classified ctors extDecl = mapM staticDef statics
+buildStaticDefs doc classified ctors extDecl = mapM staticDef statics
   where
     statics = [(ident, con, args) | DocStatic ident con args <- classified]
     addrIds = [ident | DocString ident _ <- classified]
@@ -2093,7 +2099,7 @@ buildStaticDefs classified ctors extDecl = mapM staticDef statics
       unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
         (Left ("envelope static definition names an undeclared constructor: "
           ++ LM.identityKey conIdent))
-      staticArgs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
+      staticArgs <- sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args]
       Right (LM.StaticDef ident conIdent staticArgs)
 
 -- ------------------------------------------------------------ encoding

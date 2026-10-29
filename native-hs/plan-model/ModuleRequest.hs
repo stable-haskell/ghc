@@ -46,6 +46,8 @@ module ModuleRequest
   , parseModuleRequest
   , decodeModuleRequest
   , validateModuleRequest
+  , validateSourceModuleRequest
+  , validateSourceStaticDefinitions
   , validateBodyAlt
   ) where
 
@@ -54,6 +56,8 @@ import Data.Char (isHexDigit)
 import Data.List (nub)
 import FinishedMethod (InfoKind (..))
 import Jstg.Json (JVal (..), parseJson)
+import Jstg.Ast (AstDoc)
+import StaticImportSource
 import qualified LinkMetadata as LM
 import PlanModel
   ( MethodRef (..)
@@ -797,7 +801,25 @@ decodeRefused ctx val = do
 -- identity uniqueness, kind/body agreement, hash binding of embedded
 -- plans, and every cross-table reference.
 validateModuleRequest :: ModuleRequest -> Either String ()
-validateModuleRequest r = do
+validateModuleRequest = validateRequestWithStaticImports []
+
+-- | Only the source-aware entry may admit an external binding in a static
+-- field. Exact per-occurrence permissions are re-derived, never decoded.
+validateSourceModuleRequest :: AstDoc -> ModuleRequest -> Either String ()
+validateSourceModuleRequest doc r = do
+  proofs <- checkedStaticImports doc (mrStatics r) (mrConstructors r)
+  validateRequestWithStaticImports proofs r
+
+validateSourceStaticDefinitions :: AstDoc -> ModuleRequest -> Either String ()
+validateSourceStaticDefinitions doc r = do
+  proofs <- checkedStaticImports doc (mrStatics r) (mrConstructors r)
+  checkStaticImportDefinitions proofs (mrStaticDefs r)
+  mapM_ (validateStaticDef (mrBindings r) (map LM.staticEntryId (mrStatics r))
+    (map LM.ctorId (mrConstructors r)) (map litLabel (mrLiterals r)) proofs) (mrStaticDefs r)
+
+validateRequestWithStaticImports :: [StaticImport] -> ModuleRequest -> Either String ()
+validateRequestWithStaticImports proofs r = do
+  checkStaticImportDefinitions proofs (mrStaticDefs r)
   unless (not (null (mrUnit r))) (Left "request.unit is empty")
   unless (not (null (mrModule r))) (Left "request.module is empty")
   unless (not (null (mrDocHash r))) (Left "request.doc_sha256 is empty")
@@ -826,7 +848,7 @@ validateModuleRequest r = do
   -- live only in the (empty) refusal rows, never as silent bindings.
   mapM_ (forbidRefusedKind "request.bindings[]") (mrBindings r)
   mapM_ (validateImport r) (mrImports r)
-  mapM_ (validateStaticDef (mrBindings r) staticIds ctorIds literalLabels) (mrStaticDefs r)
+  mapM_ (validateStaticDef (mrBindings r) staticIds ctorIds literalLabels proofs) (mrStaticDefs r)
   mapM_ (validateBinding r providedIds importIds) (mrBindings r)
   mapM_ (validateBodyAlt r providedIds importIds) (mrBodyAlts r)
   -- Methods live in generated classes: uniqueness is the
@@ -913,21 +935,46 @@ validateImport r imp =
 -- defined identity must be a declared static row, labels must resolve
 -- to interned literals, and static references must resolve to a pool
 -- matching their kind (bindings, constructors, or address bindings).
-validateStaticDef :: [ModuleBinding] -> [LM.Identity] -> [LM.Identity] -> [String] -> LM.StaticDef -> Either String ()
-validateStaticDef bindings staticIds ctorIds literalLabels def = do
+-- Every newly authorized definition is pinned before iterating request
+-- payloads: truncation or changing the constructor cannot erase permissions.
+checkStaticImportDefinitions :: [StaticImport] -> [LM.StaticDef] -> Either String ()
+checkStaticImportDefinitions proofs defs = mapM_ check (nub (map siDefinition proofs))
+  where
+    check ident = case [d | d <- defs,LM.staticDefId d==ident] of
+      [def] -> mapM_ (one def) [p | p <- proofs,siDefinition p==ident]
+      _ -> Left "new static reference definition is not present exactly once"
+    one def p = do
+      unless (LM.staticDefCon def==siConstructor p && length (LM.staticDefArgs def)==siArgumentCount p)
+        (Left "new static reference definition constructor/argument count disagrees with source")
+      unless (case drop (siArgument p) (LM.staticDefArgs def) of
+          arg:_ -> arg==LM.ArgStatic (siTarget p) (if siLifetime p=="constructor" then "constructor" else "binding")
+          _ -> False) (Left "new static reference source permission is not consumed at its exact argument")
+
+validateStaticDef :: [ModuleBinding] -> [LM.Identity] -> [LM.Identity] -> [String] -> [StaticImport] -> LM.StaticDef -> Either String ()
+validateStaticDef bindings staticIds ctorIds literalLabels proofs def = do
   requireMember "request.static_defs[].con" ctorIds (LM.staticDefCon def)
   requireMember "request.static_defs[].id" staticIds (LM.staticDefId def)
-  mapM_ (validateStaticArg bindings ctorIds literalLabels) (LM.staticDefArgs def)
+  mapM_ (\(n,arg) -> do
+    let atField = [p | p <- proofs,siDefinition p==LM.staticDefId def,siConstructor p==LM.staticDefCon def,siArgument p==n]
+    case atField of
+      [] -> pure ()
+      [p] -> unless (arg==LM.ArgStatic (siTarget p) (if siLifetime p=="constructor" then "constructor" else "binding"))
+        (Left "static argument disagrees with its exact source occurrence")
+      _ -> Left "static source occurrence permission is ambiguous"
+    validateStaticArg bindings ctorIds literalLabels atField arg)
+    (zip [0..] (LM.staticDefArgs def))
 
-validateStaticArg :: [ModuleBinding] -> [LM.Identity] -> [String] -> LM.StaticArg -> Either String ()
-validateStaticArg bindings ctorIds literalLabels arg = case arg of
+validateStaticArg :: [ModuleBinding] -> [LM.Identity] -> [String] -> [StaticImport] -> LM.StaticArg -> Either String ()
+validateStaticArg bindings ctorIds literalLabels proofs arg = case arg of
   LM.ArgWord _ -> pure ()
   LM.ArgNullAddr -> pure ()
   LM.ArgLabel name ->
     unless (name `elem` literalLabels)
       (Left ("unresolved literal label: " ++ name))
   LM.ArgStatic ident kind -> case kind of
-    "binding" -> requireMember "request.static_defs[].args[].static" bindingIds ident
+    "binding" | ident `elem` bindingIds -> Right ()
+      | [_] <- [p | p <- proofs,siTarget p==ident,siLifetime p `elem` ["caf","static"]] -> Right ()
+      | otherwise -> requireMember "request.static_defs[].args[].static" bindingIds ident
     "constructor" -> requireMember "request.static_defs[].args[].static" ctorIds ident
     "addr" -> requireMember "request.static_defs[].args[].static" addrIds ident
     _ -> Left ("unknown static kind: " ++ kind)

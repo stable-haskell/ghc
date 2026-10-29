@@ -184,7 +184,8 @@ import ModuleRequest
   , rbaKind
   , rbaLabel
   , validateBodyAlt
-  , validateModuleRequest
+  , validateSourceModuleRequest
+  , validateSourceStaticDefinitions
   )
 import PlanAdmission (MethodSpec, WantedWorker)
 import PlanModel
@@ -1719,7 +1720,7 @@ checkWrapperPrefixOp ctx op = case op of
 -- stays untouched; only the routing is new.
 validateSpecialModule :: AstDoc -> ModuleRequest -> Either String ()
 validateSpecialModule doc request
-  | null specialBindings = validateModuleRequest request
+  | null specialBindings = validateSourceModuleRequest doc request
   | otherwise = do
       geo <- collectionGeometry request
       placed <- collectEntryMethods doc request
@@ -1787,28 +1788,6 @@ routedValidateImport r imp =
     || LM.identModule (LM.importId imp) /= mrModule r)
     (Left "request.imports[] references the request module itself")
 
-routedValidateStaticDef :: [ModuleBinding] -> [LM.Identity] -> [LM.Identity] -> [String] -> LM.StaticDef -> Either String ()
-routedValidateStaticDef bindings staticIds ctorIds literalLabels def = do
-  routedRequireMember "request.static_defs[].con" ctorIds (LM.staticDefCon def)
-  routedRequireMember "request.static_defs[].id" staticIds (LM.staticDefId def)
-  mapM_ (routedValidateStaticArg bindings ctorIds literalLabels) (LM.staticDefArgs def)
-
-routedValidateStaticArg :: [ModuleBinding] -> [LM.Identity] -> [String] -> LM.StaticArg -> Either String ()
-routedValidateStaticArg bindings ctorIds literalLabels arg = case arg of
-  LM.ArgWord _ -> pure ()
-  LM.ArgNullAddr -> pure ()
-  LM.ArgLabel name ->
-    unless (name `elem` literalLabels)
-      (Left ("unresolved literal label: " ++ name))
-  LM.ArgStatic ident kind -> case kind of
-    "binding" -> routedRequireMember "request.static_defs[].args[].static" bindingIds ident
-    "constructor" -> routedRequireMember "request.static_defs[].args[].static" ctorIds ident
-    "addr" -> routedRequireMember "request.static_defs[].args[].static" addrIds ident
-    _ -> Left ("unknown static kind: " ++ kind)
-  where
-    bindingIds = map mbId bindings
-    addrIds = [mbId binding | binding <- bindings, mbKind binding == LM.KindAddr]
-
 -- | The request mirror: every check of the frozen request validator
 -- in the same order with the same messages, except the embedded
 -- body step, which routes by entry kind.
@@ -1838,7 +1817,7 @@ validateRoutedRequest doc geo placed request = do
   routedUniqueKeys "request static definitions" (map (LM.identityKey . LM.staticDefId) (mrStaticDefs request))
   mapM_ (routedForbidRefused "request.bindings[]") bindings
   mapM_ (routedValidateImport request) (mrImports request)
-  mapM_ (routedValidateStaticDef bindings staticIds ctorIds literalLabels) (mrStaticDefs request)
+  validateSourceStaticDefinitions doc request
   mapM_ (validateRoutedBinding doc geo placed providedIds importIds request) bindings
   routedUniqueKeys "request methods"
     [ mOwner (pMethod (routedExpectPlan binding)) ++ "." ++ mName (pMethod (routedExpectPlan binding))

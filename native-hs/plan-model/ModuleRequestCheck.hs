@@ -229,31 +229,31 @@ refusalRows = do
     (isLeft (validateModuleRequest (miniRequest {mrBindings = [miniFuncBinding, miniFuncBinding]})))
   assert "duplicate methods refuse"
     (isLeft (validateModuleRequest (miniRequest
-      {mrBindings = [miniFuncBinding, otherBinding]}))))
+      {mrBindings = [miniFuncBinding, otherBinding]})))
   assert "identity disagreement refuses"
     (isLeft (validateModuleRequest (miniRequest
-      {mrBindings = [miniFuncBinding {mbId = otherIdent}]}))))
+      {mrBindings = [miniFuncBinding {mbId = otherIdent}]})))
   assert "hash mismatch refuses"
-    (isLeft (validateModuleRequest (miniRequest {mrDocHash = replicate 64 'c'}))))
+    (isLeft (validateModuleRequest (miniRequest {mrDocHash = replicate 64 'c'})))
   assert "unresolved ref refuses"
     (isLeft (validateModuleRequest (miniRequest
-      {mrBindings = [miniFuncBinding {mbRefs = [otherIdent]}]}))))
+      {mrBindings = [miniFuncBinding {mbRefs = [otherIdent]}]})))
   assert "unresolved inventory refuses"
-    (isLeft (validateModuleRequest (miniRequest {mrInventory = [otherIdent]}))))
+    (isLeft (validateModuleRequest (miniRequest {mrInventory = [otherIdent]})))
   assert "entry outside bindings refuses"
     (isLeft (validateModuleRequest (miniRequest
-      {mrBlockEntries = [otherIdent]}))))
+      {mrBlockEntries = [otherIdent]})))
   assert "program entry outside bindings refuses"
     (isLeft (validateModuleRequest (miniRequest
-      {mrProgramEntry = Just (ProgramEntry otherIdent "hs/mymod/Main")})))))
+      {mrProgramEntry = Just (ProgramEntry otherIdent "hs/mymod/Main")})))
   assert "refused list under full coverage refuses"
     (isLeft (validateModuleRequest (miniRequest
-      {mrRefusedBindings = [RefusedBinding otherIdent "lowering gap"]})))))
+      {mrRefusedBindings = [RefusedBinding otherIdent "lowering gap"]})))
   assert "unplanned function body refuses"
     (isLeft (validateModuleRequest (miniRequest
-      {mrBindings = [miniFuncBinding {mbBody = Nothing}]}))))
+      {mrBindings = [miniFuncBinding {mbBody = Nothing}]})))
   assert "addr with body refuses"
-    (isLeft (validateModuleRequest addrRequest)))
+    (isLeft (validateModuleRequest addrRequest))
   assert "static without static def refuses"
     (isLeft (validateModuleRequest (miniRequest
       { mrBindings = [staticBinding]

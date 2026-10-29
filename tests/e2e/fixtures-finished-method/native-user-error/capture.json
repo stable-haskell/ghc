@@ -1,0 +1,16 @@
+{
+  "kind": "actual pinned frontend-only diagnostic capture; not installed/JVM qualification",
+  "frontend": "GHC 9.14 matching native frontend",
+  "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+  "source": "Main.hs",
+  "source_sha256": "25fc3f64bc9a726c33d8f2439723146b9f32ebc9556c6c5e5b49a17f0bbf6ab3",
+  "document": "Main.jstg.json",
+  "document_sha256": "719e5255fe0bf7fb2cc4f4a86cccdeacdc8fe57096f4bae7520ff6759034b9bf",
+  "flags": [
+    "-O1",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-"
+  ]
+}
