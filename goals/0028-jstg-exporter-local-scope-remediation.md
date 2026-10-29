@@ -2304,6 +2304,27 @@ provenance-line fix; no operational original-prefix references allowed.
 Retained `.build/deliverables/no-python-assets-batch-20261030/`. This is the
 asset-free native route, NOT global Python exec/read denial, which stays open.
 
+T7689 execution correction (2026-10-30 KST): first freshly installed source
+compiled/linked, but copied JAR refused at Loader before execution: generated
+java/util/Arrays is forbidden by ADR0012 section1. Preserve that boundary and
+all existing allowlist/profile/oracle assertions. Explicitly revise the earlier
+copy mechanism: frozen additive internal RTS helpers on already-allowed
+HeapClosureOps are captureWords(long[],int):long[] and
+captureRefs(Object[],int):Object[]. Each requires non-null input and
+0<=count<=Abi.REGISTER_CAPACITY and count<=input.length, returns an independent
+exact prefix using established JDK copies, and performs no Haskell callback,
+yield, park, state mutation or fault-channel action. Existing contextual gates
+still require fresh results consumed only by the immediately following declared
+Thunk/Con$ConN constructor; source banks and captured lifetimes stay unchanged.
+This is an explicitly recorded internal compiler/RTS helper extension replacing
+the earlier direct-JDK/no-new-helper implementation choice. Rebind both compiler
+and RTS hashes together; no claim that an older RTS supports new compiled code.
+No new FinishedOp, public primop, JSTG ABI, Loader permission or broad compatibility
+claim. Correct the generic constructor owner to public nested ghcjvm.rts.Con$ConN,
+which matches the actual runtime; do not expose a new class. Refresh generated
+artifact bindings as one batch; protected native outputs remain byte-identical.
+First failed installation/payload/evidence remains immutable.
+
 T7689 next consumer seam is additive/frozen: RefLexicalBodyAlt selects nonempty
 lexical_infos, excludes old private_infos/resumes; role thunk/resume rows bind
 source owner, allocating-Let/case paths, labels and typed INT/REF captures or
