@@ -110,6 +110,17 @@ public final class LexicalInfoContextCheck {
     LexicalInfoContext.validatePlacement(valid, publicEntries);
     check("valid source preorder and public/private resume parents validate", true);
 
+    List<Object> nestedLetRows = List.of(
+        thunk(List.of(), 1, "outer#1", 1, List.of()),
+        thunk(List.of(0, 0), 2, "inner#2", 2, List.of()),
+        resume(List.of(0, 0, 0, 1), 3, 2, List.of()),
+        resume(List.of(0, 1), 4, 1, List.of()),
+        resume(List.of(1), 5, 0, List.of()));
+    List<LexicalInfoContext> nestedLets = parse(nestedLetRows);
+    LexicalInfoContext.validatePlacement(nestedLets, publicEntries);
+    check("let RHS resumes bind to nearest lexical thunk and let tails keep outer owner",
+        true);
+
     Map<String, Object> laterOwner = Map.of("entity", "binding", "unit", "main",
         "module", "Main", "name", "aaa", "ns", "v");
     Map<String, Object> earlierOwner = Map.of("entity", "binding", "unit", "main",
@@ -230,6 +241,17 @@ public final class LexicalInfoContextCheck {
     List<LexicalInfoContext> wrongParent = parse(List.of(localThunk,
         resume(List.of(0, 0), 2, 0, saved), publicResume));
     placementRefused("nested resume must name nearest lexical thunk", wrongParent, publicEntries);
+    List<LexicalInfoContext> wrongLetTailParent = parse(List.of(
+        thunk(List.of(), 1, "outer#1", 1, List.of()),
+        resume(List.of(1), 2, 1, List.of())));
+    placementRefused("let tail resume remains in public containing entry",
+        wrongLetTailParent, publicEntries);
+    List<LexicalInfoContext> wrongNestedRhsParent = parse(List.of(
+        thunk(List.of(), 1, "outer#1", 1, List.of()),
+        thunk(List.of(0, 0), 2, "inner#2", 2, List.of()),
+        resume(List.of(0, 0, 0, 1), 3, 1, List.of())));
+    placementRefused("nested let RHS resume names its inner thunk", wrongNestedRhsParent,
+        publicEntries);
     List<LexicalInfoContext> labelHole = parse(List.of(localThunk,
         resume(List.of(0, 0), 3, 1, saved), resume(List.of(1), 4, 0, List.of())));
     placementRefused("lexical labels must remain dense", labelHole, publicEntries);

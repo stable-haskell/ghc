@@ -217,7 +217,7 @@ public record LexicalInfoContext(
         for (LexicalInfoContext candidate : contexts) {
           if (candidate.owner().equals(context.owner())
               && candidate.role() instanceof Thunk
-              && isStrictPrefix(candidate.path(), context.path())
+              && isInThunkRhs(candidate.path(), context.path())
               && candidate.path().size() > parentPathLength) {
             parentPathLength = candidate.path().size();
             parentLabel = candidate.infoIndex();
@@ -239,8 +239,10 @@ public record LexicalInfoContext(
     return Integer.compare(left.size(), right.size());
   }
 
-  private static boolean isStrictPrefix(List<Integer> prefix, List<Integer> path) {
-    return prefix.size() < path.size() && path.subList(0, prefix.size()).equals(prefix);
+  private static boolean isInThunkRhs(List<Integer> letPath, List<Integer> path) {
+    return path.size() > letPath.size()
+        && path.subList(0, letPath.size()).equals(letPath)
+        && path.get(letPath.size()) == 0;
   }
 
   private static List<Slot> slots(Object value, String where) {
