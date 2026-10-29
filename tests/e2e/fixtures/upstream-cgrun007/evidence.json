@@ -1,0 +1,33 @@
+{
+  "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "directory": "tests/codeGen/should_run",
+  "case": "cgrun007",
+  "declaration": "test('cgrun007', normal, compile_and_run, [''])",
+  "all_T_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+  "source_sha256": "99229ba801a294e7d60b05f07480219f4f7859e57f9ff7bbfd89a2f8a492aeb6",
+  "stdout_sha256": "f0b5c2c2211c8d67ed15e75e656c7862d086e9245420892a7de62cd9ec582a06",
+  "ghc_license_sha256": "e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1",
+  "source_binding": "tests/e2e/fixtures/upstream-cgrun007/cgrun007.hs",
+  "stdout_binding": "tests/e2e/fixtures/upstream-cgrun007/cgrun007.stdout",
+  "action": "normal",
+  "compiler_action": "compile_and_run",
+  "test_options": [],
+  "adapter_flags": ["-O0"],
+  "ways": {"selected": ["normal"], "expected_normal_passes": 1},
+  "frontend_capture": {
+    "status": "CAPTURED_O0",
+    "document": "Main.jstg.json",
+    "document_sha256": "6fdc9b819d573cbbddadf614a1ea2a857d746c3db3a91163dd570412c6986c5e",
+    "provenance": "capture.json",
+    "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+    "profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+    "returncode": 0
+  },
+  "initial_probe": {
+    "status": "COMPILE_DECLINE",
+    "diagnostic": "envelope recursive group is outside the producer scope",
+    "jar_produced": false,
+    "runtime_started": false,
+    "claim": "no runtime differential or compatibility pass claimed"
+  }
+}
