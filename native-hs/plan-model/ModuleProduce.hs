@@ -415,12 +415,23 @@ sibTable tops = mapM repOf tops
 -- Externals are global by the reader's gate; representation spells
 -- are required here because both calls and value uses replay them.
 extTable :: AstDoc -> Either String [(LM.Identity, Integer, [String])]
-extTable doc = mapM convert (astExternals doc)
+extTable doc = do
+  unless (length [() | AstExternal ident _ _ _ _ _ <- astExternals doc,
+                      ident == voidPrimIdentity] <= 1)
+    (Left "erased void# has duplicate external declarations")
+  mapM convert (astExternals doc)
   where
-    convert (AstExternal ident arity _ _ reps deadEnd) = do
+    convert (AstExternal ident arity lifecycle details reps deadEnd) = do
       ext <- refIdent "external" ident
       unless (deadEnd /= Just True)
         (Left ("dead-end external is outside the producer scope: " ++ LM.identityKey ext))
+      -- This reserved value has no runtime cell. Validate its declaration
+      -- before omitting its import below: erasure must not hide contradictory
+      -- source metadata. Other identities, including namesakes, stay ordinary.
+      when (ident == voidPrimIdentity) $
+        unless (arity == 0 && lifecycle == "absent" && details == "other"
+                && reps == Just [])
+          (Left "erased void# has a contradictory external declaration")
       -- A missing representation list refuses: the declaration is
       -- absent. An empty list is the valid VOID shape (observed
       -- @void#@): it contributes the @"void"@ spelling, never a word.
@@ -694,14 +705,21 @@ litRep (RubbishLiteral _) = Left "rubbish literal has no representation"
 -- the agreed result must match the external's declared spells. An
 -- external only referenced as a value (never called) contributes a
 -- value-use row with its declared arity and empty argument spells.
--- An external never referenced at all is omitted.
+-- Ordinary declarations retain their source order, including declarations
+-- without a call site. The validated reserved void# declaration is omitted:
+-- its erased argument has no Loader import or runtime value.
 assembleImports
   :: [(LM.Identity, Integer, [String])]
   -> [(LM.Identity, [SkBlock])]
   -> [(AstIdent, Int, [String], [String])]
   -> Either String [LM.Import]
-assembleImports extDecl skels refCalls = mapM importRow extDecl
+assembleImports extDecl skels refCalls = do
+  when (any ((== voidPrimIdentity) . callFun) calls)
+    (Left "erased void# cannot be an import callee")
+  mapM importRow [entry | entry@(ident, _, _) <- extDecl,
+                         refIdent "erased void#" voidPrimIdentity /= Right ident]
   where
+    callFun (fun, _, _, _) = fun
     calls =
       [ (fun, arity, argReps, expected)
       | (_, blocks) <- skels
@@ -1233,6 +1251,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- references are uses, not captures, and resolve through the
       -- provided constructors and con-use refs instead.
       pure (nub [capIdent | v <- candidates, Right capIdent <- [refIdent "capture" v]
+        , v /= voidPrimIdentity
         , scopeKey v `notElem` bound, identEntity v == BindingEntity])
     assembleContract binding update ccs captures resolved = case resolved of
       [] -> Left ("internal: contract without blocks: " ++ LM.identityKey binding)

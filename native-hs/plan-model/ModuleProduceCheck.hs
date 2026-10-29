@@ -46,6 +46,7 @@ import ModuleProduce
   , ProducedModule (pmContracts, pmRequest)
   , produceModule
   )
+import ModuleRefTailLower (voidPrimIdentity)
 import ModuleRequest
   ( mbArgReps
   , mbArity
@@ -72,6 +73,7 @@ main :: IO ()
 main = do
   positiveAssembly
   voidFormalAssembly
+  erasedVoidImportAssembly
   emptyResultAssembly
   refusalRows
   putStrLn "ModuleProduceCheck: focused checks passed"
@@ -289,6 +291,56 @@ voidFormalAssembly = case produceModule voidDoc docHash srcHash voidPlans of
       [ ((LM.Identity "binding" unit modul "v" "v" Nothing Nothing, "b0")
         , miniPlan (workerFor "v") "b0")
       ]
+
+-- | The exact compiler-reserved erased token has no Loader import. Its
+-- declaration still has to be truthful; similarly spelled ordinary globals
+-- retain their rows and their relative declaration order.
+erasedVoidImportAssembly :: IO ()
+erasedVoidImportAssembly = do
+  case produceModule (doc [sink, erased, namesake]) docHash srcHash plans of
+    Left why -> ioError (userError ("erased-void module refused: " ++ why))
+    Right pm -> do
+      let request = pmRequest pm
+          keys = map LM.importId (mrImports request)
+      assert "erased void# is omitted without dropping ordinary import rows"
+        (keys == [sinkKey, namesakeKey])
+      assert "erased void argument keeps its logical call position"
+        (case mrImports request of
+          first : _ -> LM.importArity first == 1 && LM.importArgReps first == ["void"]
+          _ -> False)
+      assert "erased void request validates" (validateModuleRequest request == Right ())
+  mapM_ (\(label, external) -> assert label
+    (isLeft (produceModule (doc [sink, external]) docHash srcHash plans)))
+    [ ("nonzero reserved void arity refuses", voidDecl 1 "absent" "other" (Just []) Nothing)
+    , ("callable reserved void lifecycle refuses", voidDecl 0 "function" "other" (Just []) Nothing)
+    , ("reserved void details contradiction refuses", voidDecl 0 "absent" "con-worker" (Just []) Nothing)
+    , ("reserved void runtime representation refuses", voidDecl 0 "absent" "other" (Just [rep "lifted"]) Nothing)
+    , ("missing reserved void representations refuse", voidDecl 0 "absent" "other" Nothing Nothing)
+    , ("dead-end reserved void declaration refuses", voidDecl 0 "absent" "other" (Just []) (Just True))
+    ]
+  assert "duplicate reserved void declarations refuse"
+    (isLeft (produceModule (doc [sink, erased, erased]) docHash srcHash plans))
+  let called = AstDoc "2.2" unit modul []
+        [AstBindGroup False [AstBind top
+          (AstClosure "reentrant" "dont-care" [] [formal]
+            (AstApp voidPrimIdentity []) (Just []) Nothing)]] [] [] [erased]
+  assert "reserved void used as a callee refuses"
+    (isLeft (produceModule called docHash srcHash plans))
+  where
+    sinkKey = LM.Identity "binding" "b" "Ext" "sink" "v" Nothing Nothing
+    namesakeKey = LM.Identity "binding" "b" "Ext" "void#" "v" Nothing Nothing
+    sink = AstExternal (eIdent "sink") 1 "function" "other" (Just [rep "lifted"]) Nothing
+    namesake = AstExternal (eIdent "void#") 0 "absent" "other" (Just []) Nothing
+    voidDecl = AstExternal voidPrimIdentity
+    erased = voidDecl 0 "absent" "other" (Just []) Nothing
+    top = AstBinder (bIdent "v") [] (Just True)
+    formal = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)) [] Nothing
+    doc externals = AstDoc "2.2" unit modul []
+      [AstBindGroup False [AstBind top
+        (AstClosure "reentrant" "dont-care" [] [formal]
+          (AstApp (eIdent "sink") [AstVar voidPrimIdentity]) (Just [rep "lifted"]) Nothing)]]
+      [] [] externals
+    plans = [((LM.Identity "binding" unit modul "v" "v" Nothing Nothing, "b0"), miniPlan (workerFor "v") "b0")]
 
 -- | An explicit empty result representation list is a known VOID
 -- result for a reentrant worker. Preserve it as @Just []@ through
