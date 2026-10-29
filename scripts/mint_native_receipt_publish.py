@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Mint a native receipt into private staging and publish only a full pair."""
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ from typing import Optional
 
 RECEIPT = "boot-native-receipt.json"
 DIGEST = RECEIPT + ".sha256"
+RECEIPT_CAP = 1048576
+DIGEST_CAP = 65
 active_child: Optional[subprocess.Popen] = None
 cleanup_proven = True
 
@@ -40,7 +43,7 @@ def stop_child() -> None:
         except subprocess.TimeoutExpired:
             cleanup_proven = False
             raise RuntimeError("native supervisor did not finish bounded group cleanup")
-    if status == 126:
+    if status == 126 or status < 0:
         cleanup_proven = False
 
 
@@ -60,17 +63,24 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def read_bounded(path: Path, cap: int, label: str) -> bytes:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{label} is not a regular file; refusing")
+    if info.st_size > cap:
+        raise ValueError(f"{label} exceeds {cap} bytes; refusing")
+    with path.open("rb") as source:
+        contents = source.read(cap + 1)
+    if len(contents) > cap:
+        raise ValueError(f"{label} exceeds {cap} bytes; refusing")
+    return contents
+
+
 def read_staged_pair(stage: Path) -> tuple[bytes, bytes]:
     receipt_path = stage / RECEIPT
     digest_path = stage / DIGEST
-    for path in (receipt_path, digest_path):
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError(f"mint left no regular {path.name}; refusing")
-    receipt = receipt_path.read_bytes()
-    if len(receipt) > 1048576:
-        raise ValueError("minted receipt exceeds 1 MiB; refusing")
-    digest_record = digest_path.read_bytes()
+    receipt = read_bounded(receipt_path, RECEIPT_CAP, f"minted {RECEIPT}")
+    digest_record = read_bounded(digest_path, DIGEST_CAP, f"minted {DIGEST}")
     expected = hashlib.sha256(receipt).hexdigest().encode("ascii") + b"\n"
     if digest_record != expected:
         raise ValueError("minted receipt SHA record is not the canonical digest of its receipt")
@@ -94,7 +104,8 @@ def publish_pair(
         else:
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError(f"installed {name} is not a regular file; refusing replacement")
-            previous[name] = (target.read_bytes(), stat.S_IMODE(info.st_mode))
+            cap = RECEIPT_CAP if name == RECEIPT else DIGEST_CAP
+            previous[name] = (read_bounded(target, cap, f"installed {name}"), stat.S_IMODE(info.st_mode))
 
     ready: dict[str, Path] = {}
     for name, contents in zip(names, pair):
@@ -178,7 +189,7 @@ def main() -> int:
             print(f"receipt publish: could not run mint: {exc}", file=sys.stderr)
             return 2
         if return_code != 0:
-            if return_code == 126:
+            if return_code == 126 or return_code < 0:
                 cleanup_proven = False
             print(f"receipt mint failed (rc={return_code}); see {log}", file=sys.stderr)
             return 2

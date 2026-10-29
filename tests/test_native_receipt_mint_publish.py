@@ -46,6 +46,11 @@ class NativeReceiptMintPublishCheck(unittest.TestCase):
             "  printf '%064d\\n' 0 > \"$out/boot-native-receipt.json.sha256\"\n"
             "  exit 0\n"
             "fi\n"
+            "if [ \"${MINT_MODE:-ok}\" = oversized ]; then\n"
+            "  dd if=/dev/zero of=\"$out/boot-native-receipt.json\" bs=1048577 count=1 2>/dev/null\n"
+            "  printf '%064d\\n' 0 > \"$out/boot-native-receipt.json.sha256\"\n"
+            "  exit 0\n"
+            "fi\n"
             "if [ \"${MINT_MODE:-ok}\" = interrupt ]; then\n"
             "  (trap '' TERM; while :; do sleep 1; done) &\n"
             "  stubborn=$!\n"
@@ -67,17 +72,21 @@ class NativeReceiptMintPublishCheck(unittest.TestCase):
             "exec \"$@\"\n"
         )
         self.mock_supervisor.chmod(0o755)
+        self.signaled_supervisor = self.root / "signaled-supervisor"
+        self.signaled_supervisor.write_text("#!/bin/sh\nkill -9 $$\n")
+        self.signaled_supervisor.chmod(0o755)
         self.supervisor = os.environ.get("GHCJVM_FROZEN_SUPERVISOR", str(self.mock_supervisor))
         self.log = self.root / "mint.log"
 
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def command(self) -> list[str]:
+    def command(self, supervisor: str | None = None) -> list[str]:
+        selected_supervisor = supervisor or self.supervisor
         return [
             sys.executable, str(PUBLISHER),
             "--prefix", str(self.prefix), "--mint", str(self.mint),
-            "--java", "/mock/java", "--supervisor", self.supervisor,
+            "--java", "/mock/java", "--supervisor", selected_supervisor,
             "--sha256sum", "/mock/sha256sum", "--log", str(self.log),
         ]
 
@@ -163,6 +172,39 @@ class NativeReceiptMintPublishCheck(unittest.TestCase):
         self.assertEqual((self.share / "boot-native-receipt.json").read_bytes(), b"old receipt")
         self.assertEqual((self.share / "boot-native-receipt.json.sha256").read_bytes(), b"old digest")
         self.assert_no_stage()
+
+    def test_oversized_staged_receipt_refuses_without_replacing_prior_pair(self) -> None:
+        receipt = self.share / "boot-native-receipt.json"
+        digest = self.share / "boot-native-receipt.json.sha256"
+        receipt.write_bytes(b"old receipt")
+        digest.write_bytes(b"old digest")
+        result = self.run_mint("oversized")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("exceeds 1048576 bytes", result.stderr)
+        self.assertEqual(receipt.read_bytes(), b"old receipt")
+        self.assertEqual(digest.read_bytes(), b"old digest")
+        self.assert_no_stage()
+
+    def test_oversized_prior_pair_refuses_before_replacement(self) -> None:
+        receipt = self.share / "boot-native-receipt.json"
+        digest = self.share / "boot-native-receipt.json.sha256"
+        with receipt.open("wb") as output:
+            output.truncate(1048577)
+        digest.write_bytes(b"old digest")
+        result = self.run_mint()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("installed boot-native-receipt.json exceeds", result.stderr)
+        self.assertEqual(receipt.stat().st_size, 1048577)
+        self.assertEqual(digest.read_bytes(), b"old digest")
+        self.assert_no_stage()
+
+    def test_signaled_supervisor_preserves_owned_stage(self) -> None:
+        result = subprocess.run(self.command(str(self.signaled_supervisor)), text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cleanup not proven", result.stderr)
+        stages = list(self.share.glob(".boot-native-mint-*"))
+        self.assertEqual(len(stages), 1)
+        self.assertEqual(list(stages[0].iterdir()), [])
 
     def test_second_replace_failure_restores_prior_pair(self) -> None:
         receipt = self.share / "boot-native-receipt.json"
