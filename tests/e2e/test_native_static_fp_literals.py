@@ -31,6 +31,8 @@ def _load(name: str, path: Path):
 
 basics = _load("installed_cli_basics_for_static_fp_literals",
                ROOT / "tests/e2e/test_native_installed_cli_basics.py")
+native_tools = _load("native_reference_tools_for_static_fp_literals",
+                     ROOT / "tests/e2e/native_reference_tools.py")
 common = basics.common
 demo = basics.demo
 _sha = basics._sha
@@ -90,6 +92,10 @@ def _run_case(test: unittest.TestCase, case: str) -> None:
     jar = installed_work / f"static-fp-{case}.jar"
     copied = copy_work / jar.name
     native_env = basics._sealed_env(test, native_tmp, native_home)
+    native_profile = log / "native-reference-tools.sb"
+    native_tools.build_profile(
+        pro.profile, native_profile, ghc=basics.PINNED_GHC,
+        expected_ghc_sha256=basics.PINNED_GHC_SHA256)
 
     native_compile_argv = [str(basics.PINNED_GHC), "+RTS", "-M384m", "-RTS",
                            "-O1", "-rtsopts", "Main.hs", "-o", str(native_bin)]
@@ -107,6 +113,8 @@ def _run_case(test: unittest.TestCase, case: str) -> None:
         "native_ghc": basics.PINNED_GHC,
         "native_oracle_helper": Path(common.__file__),
         "installed_cli_basics_helper": Path(basics.__file__),
+        "native_reference_tools_helper": Path(native_tools.__file__),
+        "native_reference_profile": native_profile,
     })
     commands = {
         "native_compile": native_compile_argv,
@@ -127,7 +135,7 @@ def _run_case(test: unittest.TestCase, case: str) -> None:
     try:
         native_compile = common._run_compiler(
             test, log, "native-compile", native_compile_argv, native_work,
-            COMPILE_TIMEOUT, native_env, pro.profile)
+            COMPILE_TIMEOUT, native_env, native_profile)
     except Exception as exc:
         native_problem_stage = "native-compile-helper"
         native_problem = f"{type(exc).__name__}: {exc}"
