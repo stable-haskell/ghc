@@ -2249,22 +2249,55 @@ installed acceptance126.928s all PASS, no failed expensive run in this repair
 batch. Old failures remain in their logs and earlier snapshots. Receipt binds
 the helper, so it was refreshed; unchanged Java/RTS/archive evidence carried.
 
-**Actual owners / next runnable work:**
-- Root: shared integration/Make/USAGE/status, next FP+startup assembled build,
-  then fresh installed Float/Double programs and startup trace measurement.
-- Luna `luna_closure_link_finish`: actively implements ONLY
-  `tests/e2e/test_native_static_fp_literals.py` (isolated WT), real source/copied
-  JAR acceptance reusing existing native-hs/plan-model/fixtures/static-{float,double}.
-- Sol FP author: DELIVERED clean4e027f5e9+89f57a94a, retained for corrections;
-  NOT active implementation. All-FP literal layouts only; mixed FP/nonFP declines;
-  indexed static-import callbacks retained. 26-bitvector + source/terminal +
-  actual userError/Apply controls PASS. Fresh frontend/JVM/native oracle UNRUN.
-- Luna startup candidate a885ac611: DELIVERED trace-only public JVM uptime at
-  image entry, javac-only; runtime check/measurement UNRUN. Sol review of this
-  and refreshed FP delta is clean. Reviewer completed, retained (not active).
-Two occupied of four sessions at this snapshot; one heavy slot FREE after
-consuming76813. Next build/qualification is serialized by Root. No invented
-writer tasks or queued/idle-as-implementation counts.
+**Current candidate / next runnable result (12:25Z):** Root integrated FP
+payload a0efabbc8+04e2ae993 and trace-only JVM uptime a86167904. Strict combined
+helper/RTS/test build PASS52.722s; actual StartupTimingsCheck PASS1.068s;
+archive/install/receipt PASS313.513s. Installed helper0b48ce7a..., RTS060f3652...,
+receiptdc33e1dc...; fresh ordinary Hello PASS70.838s (two copied runs exact
+streams/0), `/private/tmp/jvm-ghc-fp-startup-installed-hello-1/`. JAR e42456af...
+and bindings retained `.build/deliverables/native-fp-startup-batch-20261029/hello/`.
+
+Actual FP test cohort FAILED: both source compiles refused imported
+$fShowFloat2/$fShowDouble2 as operands; native references separately denied
+canonical otool. Preserved `/private/tmp/jvm-ghc-fp-startup-installed-acceptance-1/`,
+no JAR or differential qualification from that cohort. Root resolved recorded
+otool alias to immutable LLVM objdump; profile v3 binds canonical targets of
+existing compiler tools, preserves invocation names/source/flags/caps. One
+corrected native reference attempt is prepared, NOT run yet; old profiles/logs
+stay immutable. No closed cgrun reference allowance is reset.
+
+Retained Sol's complete source repair8ceeda6bf (author5e7cbbfca) now admits only
+unique positive-arity lifted external function values through proven closure
+slots, and owned closed/updatable/nullary/lifted CAF application through its
+existing CAF cell+THUNK declaration. No invented targetInfo/Pap or runtimeABI.
+Independent Sol review clean; actual producer/terminal/refusal and old Apply/
+userError checks passed. Strict helper build PASS8.169s. Captured Float+Double
+append/assembly/copied-JAR probes BOTH PASS89.489s: exact1.5LF/empty stderr/0,
+owned tmp empty; `/private/tmp/jvm-ghc-fp-closure-captured-probes-1/` + respective
+fp-closure-{float,double}-copied-runtime-1/checks.json. Captured-source diagnostics
+are NOT fresh installed or native differential qualification.
+
+Root NOW owns one running helper-only install+receipt window handle37151:
+`/private/tmp/jvm-ghc-fp-closure-install-mint-1/`; Java/RTS/archive unchanged.
+On success IMMEDIATELY run maintained `native-static-fp-literals-pipeline-check`
+through Nix with caller profile compiler-fp-native-reference-3.sb. Keep CPU60/
+RSS4GiB/process24/log32MiB/work300+cleanup90/390 acceptance bounds; setupCPU600/
+wall1800. No extra historical review or broad gate. Both authors are DELIVERED,
+retained for corrections, NOT active implementation: Sol owns source fixes;
+Luna owns tests/e2e/test_native_static_fp_literals.py (b7ce2fa9a+f4ceeb57c+
+6621cc856) and startup probes. Reviewer completed/retained. Root is active
+integration/qualification, 1/4 session slots; heavy slot occupied by mint.
+
+Startup uptime measurement on exact fresh e42456af JAR accepted2 launches:
+20.8642/20.5068s, first-image entryuptime8101/8055ms, second8092/8043ms,
+`/private/tmp/jvm-ghc-fp-startup-uptime-measurement-1/summary.json`. These include
+pre-hook tracer initialization, NOT proven normal VM-startup cost. Hypothesis:
+UUID/SecureRandom fallback may dominate; sandbox currently omits OS random
+reads. Luna delivered UNINTEGRATED bb9bd00ba default-off UUID/native-dir random
+probes (4RTS paths); only diff-check, no javac/JVM yet. Do NOT replace randomness,
+weaken sandbox/oracle, or optimize until direct measurements. Next performance
+work uses isolated diagnostic JAR to avoid changing this correctness install.
+
 
 Earlier case-batch bindings retain changed-greeting+args PASS164.438s,
 ExitFailure7 PASS51.502s, official cgrun003 normal PASS52.321s (1 declaration/
