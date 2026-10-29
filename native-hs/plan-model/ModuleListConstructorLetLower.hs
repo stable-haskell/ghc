@@ -5,9 +5,11 @@
 --
 -- This module does not select an entry by its generated name and does not
 -- allocate method labels or Info indices. A caller supplies the inventoried
--- entry and the exact request constructor/static tables. Every fresh cell is
--- rooted in the two Fiber reference registers before another cell is
--- allocated; only the final list crosses the generic Apply boundary.
+-- entry and the exact request constructor/static tables. Fresh cells are
+-- held in two physical Fiber reference scratch registers before another cell
+-- is allocated. Those values are not saved THUNK0 frame roots: this lane
+-- relies on its bounded no-dispatcher-poll profile, then transfers the final
+-- list through an explicit generic Apply frame.
 module ModuleListConstructorLetLower
   ( ListConstructorLet
   , listLetEntry
@@ -17,6 +19,7 @@ module ModuleListConstructorLetLower
   , listLetDictionary
   , listLetResult
   , listLetNil
+  , listLetMaxLocals
   , ListCell (..)
   , ListCellField (..)
   , listConstructorLetShape
@@ -145,11 +148,13 @@ lowerListConstructorLet doc constructors wanted = do
     nilWorker = binding "ghc-internal" "GHC.Internal.Types" "[]"
 
     uniqueEntry = case
-      [(b,r) | AstBindGroup False [AstBind b r] <- astItems doc
-        , toIdentity (binderIdent b) == Just wanted] of
-      [one] -> Right one
-      [] -> Left "list-let source entry is missing or not a singleton non-recursive group"
-      _ -> Left "list-let source entry is duplicated"
+      [(recursive, length binds, b, r)
+      | AstBindGroup recursive binds <- astItems doc
+      , AstBind b r <- binds
+      , toIdentity (binderIdent b) == Just wanted] of
+      [(False, 1, b, r)] -> Right (b, r)
+      [] -> Left "list-let source entry is missing"
+      _ -> Left "list-let source entry is duplicated or belongs to an incompatible binding group"
 
     flatten cells scope lastHead expression = case expression of
       AstLet False [AstBind local rhs_] tailExpr -> do
@@ -271,9 +276,22 @@ lowerListConstructorLet doc constructors wanted = do
     constructor unit modul name = LM.Identity "constructor" unit modul name "d" Nothing Nothing
     tycon unit modul name = LM.Identity "tycon" unit modul name "t" Nothing Nothing
 
--- | Emit the repeated constructor allocation/root sequence and terminal
--- generic Apply tail. The sole temporary JVM reference local is overwritten
--- within each allocation and is never live across the next allocation.
+-- | Maximum physical locals used by the emitted straight-line body: receiver,
+-- Fiber, and one temporary reference. The temporary is overwritten before
+-- any subsequent constructor allocation or dispatcher transfer.
+listLetMaxLocals :: ListConstructorLet -> Int
+listLetMaxLocals _ = 3
+
+-- | Emit the bounded, straight-line constructor chain. During this method the
+-- values in Fiber.r[0..1] are physical scratch references, not Haskell frame
+-- slots described by the incoming THUNK0 Info. After each successful
+-- constructor allocation, charge through the non-yielding constructor-size
+-- helper and publish into the next scratch register before another allocation.
+-- No dispatcher poll, callback, branch, or safe-point transfer occurs inside
+-- the chain. A future allocation poll or bounce must use a materialized
+-- continuation instead of extending this lane. The terminal list is first
+-- pushed into its explicit REF ApplyFrame; both scratch registers are then
+-- cleared before Apply.
 emitListConstructorLet
   :: ListConstructorLet -> [LM.StaticEntry] -> Either String [FinishedOp]
 emitListConstructorLet (ListConstructorLet _ owner cells callee dictionary result nilId) statics = do
@@ -349,8 +367,10 @@ emitListConstructorLet (ListConstructorLet _ owner cells callee dictionary resul
           "(Lghcjvm/rts/Fiber;J)V"
       ]
     clearRegister index =
-      FLoadRef 1 : FLdcInt index :
-      [FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;", FPop]
+      [ FLoadRef 1, FLdcInt index
+      , FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;"
+      , FStoreRef 2
+      ]
 
 toIdentity :: AstIdent -> Maybe LM.Identity
 toIdentity (AstIdent BindingEntity (Just unit) (Just modul) "v" name parent ordinal)

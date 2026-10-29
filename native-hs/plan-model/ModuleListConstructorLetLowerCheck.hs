@@ -46,7 +46,7 @@ main = do
                 ,LM.StaticEntry (listLetDictionary plan) "closure"
                 ,LM.StaticEntry (listLetNil plan) "static"]
   ops <- either fail pure (emitListConstructorLet plan statics)
-  positiveOps (listLetCells plan) ops
+  positiveOps plan ops
   let shortDoc = onePairDoc doc entry
       renamedDoc = renameLocalChain doc entry
   shortPlan <- either fail pure (lowerListConstructorLet shortDoc constructors entry)
@@ -63,8 +63,9 @@ main = do
   staticRefusalControls plan statics
   putStrLn "ModuleListConstructorLetLowerCheck: source and allocation controls passed"
 
-positiveOps :: [ListCell] -> [FinishedOp] -> IO ()
-positiveOps cells ops = do
+positiveOps :: ListConstructorLet -> [FinishedOp] -> IO ()
+positiveOps plan ops = do
+  let cells = listLetCells plan
   assert "one reservation precedes all allocations"
     (case ops of
       FLoadRef 1 : FLdcInt 0 : FLdcInt 2 : FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z" : FIfNe "list_reserved" : _ ->
@@ -84,7 +85,7 @@ positiveOps cells ops = do
       && countSequence [FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm/rts/Info;)I"
           , FI2L, FLdcLong 8, FLMul, FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess"
               "(Lghcjvm/rts/Fiber;J)V"] ops == 18)
-  assert "two Fiber roots alternate and each publish precedes the next allocation"
+  assert "two Fiber scratch registers alternate and publish before the next allocation"
     (publishedBeforeNextAllocation ops
       && count (FArrayStore) ops == length cells
       && count (FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;") ops >= 36)
@@ -93,8 +94,14 @@ positiveOps cells ops = do
       && count (FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
           "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I") ops == 1
       && count (FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;") ops == 2
-      && count FPop ops == 2
+      && countSequence [FLoadRef 1, FLdcInt 0,
+            FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;", FStoreRef 2] ops == 1
+      && countSequence [FLoadRef 1, FLdcInt 1,
+            FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;", FStoreRef 2] ops == 1
+      && FPop `notElem` ops
       && last ops == FIReturn)
+  assert "bounded straight-line method has only receiver, Fiber, and one temporary JVM local"
+    (listLetMaxLocals plan == 3)
   assert "every JVM type descriptor uses internal slashes while owners stay dotted"
     (all (not . ("Lghcjvm.rts/" `isInfixOf`)) (concatMap opDescriptors ops)
       && count (FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V") ops == 1
@@ -135,6 +142,20 @@ sourceRefusalControls doc constructors entry = do
   assert "non-INT boxed payload refuses" (not (listConstructorLetShape badLiteral entry))
   assert "duplicate full external identity refuses" (not (listConstructorLetShape duplicateExtern entry))
   assert "request constructor ordering is exact" (isLeft (lowerListConstructorLet doc (reverse constructors) entry))
+  case [ (binder,rhs)
+       | AstBindGroup _ bindings <- astItems doc
+       , AstBind binder rhs <- bindings
+       , toIdentity (binderIdent binder) == entry ] of
+    [(ownerBinder,ownerRhs)] -> do
+      let recursiveDuplicate = doc { astItems = astItems doc ++
+            [AstBindGroup True [AstBind ownerBinder ownerRhs]] }
+          multibindingDuplicate = doc { astItems = astItems doc ++
+            [AstBindGroup False [AstBind ownerBinder ownerRhs, AstBind ownerBinder ownerRhs]] }
+      assert "matching owner inside recursive group is counted before eligibility"
+        (isLeft (lowerListConstructorLet recursiveDuplicate constructors entry))
+      assert "matching owner inside multibinding group is counted before eligibility"
+        (isLeft (lowerListConstructorLet multibindingDuplicate constructors entry))
+    _ -> fail "captured fixture must contain exactly one list-let owner for duplicate controls"
 
 staticRefusalControls :: ListConstructorLet -> [LM.StaticEntry] -> IO ()
 staticRefusalControls plan statics = do
