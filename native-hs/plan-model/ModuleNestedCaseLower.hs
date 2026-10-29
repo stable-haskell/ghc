@@ -76,7 +76,7 @@ analyzeNestedIntCaseSpine doc wanted = do
       && LM.identNs wanted == "v")
     (Left "nested Int case entry identity is outside the source module")
   (entryBinder, rhs) <- case
-    [(binder, closure) | AstBindGroup False [AstBind binder closure@AstClosure{}] <- astItems doc
+    [(binder, rhs) | AstBindGroup _ binds <- astItems doc, AstBind binder rhs <- binds
       , toBindingIdentity (binderIdent binder) == Just wanted] of
     [one] -> Right one
     [] -> Left "nested Int case entry is missing from the source document"
@@ -153,9 +153,10 @@ analyzeNestedIntCaseSpine doc wanted = do
       unless (con == intConstructor)
         (Left "nested Int case alternative is not the source I# constructor")
       tag <- case
-        [value | AstConstructor ident tycon value 1 (FieldReps [AstRep "int"]) <- astConstructors doc
-               , ident == con, tycon == intTycon] of
-        [one] | one >= 0 && one <= 2147483647 -> Right one
+        [(tycon, value, arity, layout)
+        | AstConstructor ident tycon value arity layout <- astConstructors doc, ident == con] of
+        [(tycon, one, 1, FieldReps [AstRep "int"])]
+          | tycon == intTycon && one >= 0 && one <= 2147483647 -> Right one
         [] -> Left "nested I# case lacks a source-proven single INT field layout"
         _ -> Left "nested I# constructor layout is missing, duplicate, or incompatible"
       let declarations = [(tags, lookup con tags) | AstTycon ident tags <- astTycons doc

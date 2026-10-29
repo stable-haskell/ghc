@@ -49,6 +49,18 @@ main = do
   refuses "duplicate I# layout refuses"
     "nested I# constructor layout is missing, duplicate, or incompatible"
     (nestedDoc {astConstructors = astConstructors nestedDoc ++ [intConstructor]})
+  refuses "incompatible duplicate I# declaration is not hidden"
+    "nested I# constructor layout is missing, duplicate, or incompatible"
+    (nestedDoc {astConstructors = astConstructors nestedDoc
+      ++ [AstConstructor intCon intTycon 1 0 (FieldReps [])]})
+  let duplicatedEntry = nestedDoc {astItems = [AstBindGroup False
+        [ AstBind (AstBinder mainIdent [lifted] (Just True))
+            (AstClosure "updatable" "caf" [] [] nestedBody (Just [lifted]) Nothing)
+        , AstBind (AstBinder mainIdent [lifted] (Just True))
+            (AstConRhs "updatable" intCon [] Nothing)
+        ]]}
+  refuses "non-closure duplicate CAF identity is not hidden"
+    "nested Int case entry is not unique in the source document" duplicatedEntry
   refuses "constructor tag must agree with source tycon"
     "nested I# tag disagrees with the unique source Int tycon"
     (nestedDoc {astTycons = [AstTycon intTycon [(intCon, 2)]]})
