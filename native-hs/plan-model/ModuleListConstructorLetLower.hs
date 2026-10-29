@@ -296,11 +296,11 @@ emitListConstructorLet (ListConstructorLet _ owner cells callee dictionary resul
         , FLdcInt finalLocalSlot, FArrayLoad
         , FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
         , FLoadRef 1, FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"
-        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm.rts/Info;)V"
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
         ] ++ clearRegister 0 ++ clearRegister 1 ++
         [FLoadRef 1] ++ loadStatic calleeSlot ++ loadStatic dictionarySlot ++
         [ FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
-            "(Lghcjvm.rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+            "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
         , FIReturn
         ]
   unless (result == listCellLocal (last cells)) (Left "list-let final local changed after source proof")
@@ -314,15 +314,15 @@ emitListConstructorLet (ListConstructorLet _ owner cells callee dictionary resul
 
     emitCell nilSlot (index, cell) = do
       let (className, descriptor, fields) = case listCellFields cell of
-            [CellWord word] -> ("ghcjvm.rts.Con$W1", "(Lghcjvm.rts/Info;J)V", [FLdcLong word])
+            [CellWord word] -> ("ghcjvm.rts.Con$W1", "(Lghcjvm/rts/Info;J)V", [FLdcLong word])
             [CellLocal headSlot, tailField] -> ("ghcjvm.rts.Con$R2",
-              "(Lghcjvm.rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V",
+              "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V",
               loadRoot headSlot ++ loadListTail nilSlot tailField)
             _ -> ("", "", [])
           targetRoot = index `mod` 2
           allocate =
             [FNew className, FDup, FLoadRef 0,
-             FGetField owner "cons" "[Lghcjvm.rts/Info;",
+             FGetField owner "cons" "[Lghcjvm/rts/Info;",
              FLdcInt (listCellIndex cell), FArrayLoad]
               ++ fields
               ++ [FInvokeSpecial className "<init>" descriptor,
@@ -341,12 +341,12 @@ emitListConstructorLet (ListConstructorLet _ owner cells callee dictionary resul
     loadStatic slot = [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;",
                       FLdcInt slot, FArrayLoad]
     constructorCharge index =
-      [ FLoadRef 1, FLoadRef 0, FGetField owner "cons" "[Lghcjvm.rts/Info;"
+      [ FLoadRef 1, FLoadRef 0, FGetField owner "cons" "[Lghcjvm/rts/Info;"
       , FLdcInt index, FArrayLoad
-      , FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm.rts/Info;)I"
+      , FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm/rts/Info;)I"
       , FI2L, FLdcLong 8, FLMul
       , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess"
-          "(Lghcjvm.rts/Fiber;J)V"
+          "(Lghcjvm/rts/Fiber;J)V"
       ]
     clearRegister index =
       FLoadRef 1 : FLdcInt index :

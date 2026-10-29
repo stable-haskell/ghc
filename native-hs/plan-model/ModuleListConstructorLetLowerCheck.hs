@@ -73,17 +73,17 @@ positiveOps cells ops = do
   assert "every source constructor has one fresh shape allocation and exact source cons-index load"
     (count (FNew "ghcjvm.rts.Con$W1") ops == 9
       && count (FNew "ghcjvm.rts.Con$R2") ops == 9
-      && count (FGetField "hs/main/Main" "cons" "[Lghcjvm.rts/Info;") ops == 36
-      && count (FInvokeSpecial "ghcjvm.rts.Con$W1" "<init>" "(Lghcjvm.rts/Info;J)V") ops == 9
+      && count (FGetField "hs/main/Main" "cons" "[Lghcjvm/rts/Info;") ops == 36
+      && count (FInvokeSpecial "ghcjvm.rts.Con$W1" "<init>" "(Lghcjvm/rts/Info;J)V") ops == 9
       && count (FInvokeSpecial "ghcjvm.rts.Con$R2" "<init>"
-          "(Lghcjvm.rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V") ops == 9)
+          "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V") ops == 9)
   assert "constructor charge uses the exact source Info size formula after construction"
-    (count (FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm.rts/Info;)I") ops == 18
+    (count (FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm/rts/Info;)I") ops == 18
       && count (FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess"
-          "(Lghcjvm.rts/Fiber;J)V") ops == 18
-      && countSequence [FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm.rts/Info;)I"
+          "(Lghcjvm/rts/Fiber;J)V") ops == 18
+      && countSequence [FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm/rts/Info;)I"
           , FI2L, FLdcLong 8, FLMul, FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess"
-              "(Lghcjvm.rts/Fiber;J)V"] ops == 18)
+              "(Lghcjvm/rts/Fiber;J)V"] ops == 18)
   assert "two Fiber roots alternate and each publish precedes the next allocation"
     (publishedBeforeNextAllocation ops
       && count (FArrayStore) ops == length cells
@@ -91,10 +91,14 @@ positiveOps cells ops = do
   assert "terminal length applies after pushing its list argument and clears temporary roots"
     (length [() | FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" _ <- ops] == 1
       && count (FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
-          "(Lghcjvm.rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I") ops == 1
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I") ops == 1
       && count (FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;") ops == 2
       && count FPop ops == 2
       && last ops == FIReturn)
+  assert "every JVM type descriptor uses internal slashes while owners stay dotted"
+    (all (not . ("Lghcjvm.rts/" `isInfixOf`)) (concatMap opDescriptors ops)
+      && count (FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V") ops == 1
+      && count (FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z") ops == 1)
   assert "no local identity is reused and source allocation indices match table order"
     (length (map listCellLocal cells) == length (unique (map listCellLocal cells))
       && map listCellIndex cells == concat (replicate 9 [1,0]))
@@ -231,6 +235,15 @@ firstIndex predicate values = length (takeWhile (not . predicate) values)
 isAllocation :: FinishedOp -> Bool
 isAllocation (FNew name) = "ghcjvm.rts.Con$" `isInfixOf` name
 isAllocation _ = False
+
+opDescriptors :: FinishedOp -> [String]
+opDescriptors op = case op of
+  FGetField _ _ descriptor -> [descriptor]
+  FPutField _ _ descriptor -> [descriptor]
+  FInvokeSpecial _ _ descriptor -> [descriptor]
+  FInvokeStatic _ _ descriptor -> [descriptor]
+  FInvokeVirtual _ _ descriptor -> [descriptor]
+  _ -> []
 
 publishedBeforeNextAllocation :: [FinishedOp] -> Bool
 publishedBeforeNextAllocation = go False
