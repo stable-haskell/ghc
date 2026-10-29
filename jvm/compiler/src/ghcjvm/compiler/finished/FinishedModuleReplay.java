@@ -613,6 +613,8 @@ public final class FinishedModuleReplay {
   private static final List<String[]> ADMITTED_STATICS = List.of(
       new String[] {"ghcjvm.rts.AllocationCharge", "chargeAfterSuccess",
           "(Lghcjvm/rts/Fiber;J)V"},
+      new String[] {"ghcjvm.rts.HeapClosureOps", "constructorSizeWords",
+          "(Lghcjvm/rts/Info;)I"},
       new String[] {"ghcjvm.rts.Pap", "ofFunction",
           "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"},
       new String[] {"ghcjvm.rts.Apply", "applyRef",
