@@ -94,14 +94,14 @@ def sha(path: Path) -> str:
 
 
 def execution_utc(raw: str) -> tuple[str, str]:
-    """Parse the upstream host-local timestamp, retaining conversion basis."""
+    """Use only a timestamp with an explicit offset; never guess historical TZ."""
     try:
-        local = datetime.strptime(raw.strip(), '%a %b %d %H:%M:%S %Y')
-        zone = datetime.now().astimezone().tzinfo
-        aware = local.replace(tzinfo=zone)
-        return aware.astimezone(timezone.utc).isoformat(), f'upstream local timestamp converted using host timezone {zone}'
+        value = datetime.fromisoformat(raw.strip())
+        if value.tzinfo is None:
+            raise ValueError('timestamp has no timezone')
+        return value.astimezone(timezone.utc).isoformat(), 'retained timestamp carries explicit timezone offset'
     except (ValueError, TypeError):
-        return 'UNKNOWN: no parseable absolute timestamp', 'UNKNOWN: timezone basis unavailable'
+        return 'UNKNOWN: no retained timezone-qualified execution timestamp', 'UNKNOWN: timestamp timezone was not captured'
 
 
 def exact_compiler_arguments(line: str, test: str) -> tuple[list[str], list[str]]:
@@ -110,7 +110,15 @@ def exact_compiler_arguments(line: str, test: str) -> tuple[list[str], list[str]
         tokens = shlex.split(line, posix=True)
         adapter = next(token for token in tokens if token.endswith('ghc_testsuite_compiler_adapter.py'))
         args = list(observed_compiler_arguments(line, adapter))
-        flags = [arg for arg in args if arg.startswith('-') and arg != '-o']
+        flags = []
+        skip_output = False
+        for arg in args:
+            if skip_output:
+                skip_output = False
+            elif arg == '-o':
+                skip_output = True
+            elif not arg.lower().endswith(('.hs', '.lhs', '.hsc', '.c', '.cmm')):
+                flags.append(arg)
         return flags, args
     except (ValueError, StopIteration, Refused):
         return ['UNKNOWN: compiler arguments were not safely parseable'], []
@@ -138,6 +146,7 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
         selected = re.findall(r'test_([A-Za-z0-9_.-]+)_normal\b', argv_text)
         if not selected:
             selected = re.findall(r'test_([A-Za-z0-9_.-]+)_normal\s*\(', stdout + '\n' + stderr)
+        selected = list(dict.fromkeys(selected))
     if not selectors and not selected:
         raise ValueError('no retained official selector or named request; cannot classify this run')
     if not binding_path:
@@ -145,13 +154,7 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
         if supplied:
             binding_path = Path(supplied)
     manifest = json.loads(binding_path.read_text()) if binding_path and binding_path.is_file() else {}
-    tip = manifest.get('source_tip', request.get('installation_provenance', {}).get('installed_source_tip', 'UNKNOWN: no accepted artifact source tip'))
-    try:
-        if str(tip).startswith('UNKNOWN:'):
-            raise subprocess.CalledProcessError(128, ['git', 'rev-parse'])
-        installed_commit = subprocess.check_output(['git', 'rev-parse', '--verify', str(tip) + '^{commit}'], cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
-    except (OSError, subprocess.CalledProcessError):
-        installed_commit = f'UNKNOWN: cannot resolve artifact source tip {tip!r}'
+    tip = manifest.get('source_tip', 'UNKNOWN: no accepted artifact source tip')
     files = manifest.get('files', {})
     artifact_paths = {'native_driver': 'bin/jvm-unknown-java25-ghc-native', 'driver': 'bin/jvm-unknown-java25-ghc',
                       'compiler_jar': 'libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar', 'rts_jar': 'libexec/ghc-jvm/jvm/ghc-jvm-rts.jar',
@@ -159,6 +162,38 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
                       'planner': 'libexec/ghc-jvm/metadata-planner', 'supervisor': 'libexec/ghc-jvm/supervisor',
                       'boot_archive': 'share/ghc-jvm/boot-archive.jar'}
     artifact_bindings = {name: files.get(path, f'UNKNOWN: no accepted binding for {path}') for name, path in artifact_paths.items()}
+    install_prov = request.get('installation_provenance', {})
+    argv_text = ' '.join(map(str, inv.get('argv', [])))
+    compiler_match = re.search(r'GHC_JVM_TEST_COMPILER=([^\s]+)', argv_text)
+    compiler_path = compiler_match.group(1) if compiler_match else inv.get('env', {}).get('GHC_JVM_TEST_COMPILER', '')
+    invocation_prefix = str(Path(compiler_path).resolve().parent.parent) if compiler_path else ''
+    request_prefix = install_prov.get('prefix', '')
+    expected_prefix = str(Path(manifest.get('prefix', '')).resolve()) if manifest.get('prefix') else ''
+    prefix_matches = bool(expected_prefix
+                          and (not request_prefix or str(Path(request_prefix).resolve()) == expected_prefix)
+                          and (not invocation_prefix or invocation_prefix == expected_prefix))
+    captured = {}
+    captured_components = install_prov.get('installed_component_bindings', {})
+    if captured_components:
+        captured = {str(k): v for k, v in captured_components.items()}
+    elif isinstance(request.get('files'), dict):
+        captured = {str(k).removeprefix('installed:'): (v.get('sha256') if isinstance(v, dict) else v)
+                    for k, v in request['files'].items() if str(k).startswith('installed:')}
+    elif prefix_matches and expected_prefix:
+        # For legacy retained runs, bind current bytes only when every required
+        # component is still present and matches the original accepted manifest.
+        captured = {relative: sha(Path(expected_prefix) / relative) for relative in artifact_paths.values()
+                    if (Path(expected_prefix) / relative).is_file()}
+    component_match = bool(prefix_matches and all(
+        path in files and files[path] == captured.get(path) for path in artifact_paths.values()))
+    installed_commit = 'UNKNOWN: artifact prefix/component bytes do not verify against accepted manifest'
+    if component_match:
+        try:
+            if str(tip).startswith('UNKNOWN:'):
+                raise subprocess.CalledProcessError(128, ['git', 'rev-parse'])
+            installed_commit = subprocess.check_output(['git', 'rev-parse', '--verify', str(tip) + '^{commit}'], cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            installed_commit = f'UNKNOWN: cannot resolve artifact source tip {tip!r}'
     binding_sha = sha(binding_path) if binding_path and binding_path.is_file() else 'UNKNOWN: original accepted-bindings.json missing'
     artifact_bindings['accepted_manifest_sha256'] = binding_sha
     artifact_bindings['accepted_manifest_provenance'] = manifest.get('provenance', 'accepted-bindings.json retained') if binding_path else 'UNKNOWN: no accepted manifest'
@@ -173,12 +208,43 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
     evidence = [{'path': str(p.resolve()), 'sha256': sha(p)} for p in evidence_paths]
     start_match = re.search(r'Beginning test run at (.+)', stdout)
     raw_time = start_match.group(1).strip() if start_match else 'UNKNOWN: upstream run start absent'
-    utc_time, time_basis = execution_utc(raw_time)
+    utc_time, time_basis = execution_utc(request.get('attempt_started_at_utc', ''))
     suite_request = request.get('directory', '') or request.get('selected_directory', '')
     if suite_request in ('codeGen', 'primops'):
         suite_request += '/should_run'
     case_bindings = request.get('case_bindings', {})
     all_t_sha = request.get('upstream_all_t_sha256') or next((v for k, v in case_bindings.items() if k.endswith('/all.T')), '')
+    requested_selection = request.get('named_selection', {})
+    requested_members = requested_selection.get('members', [])
+    named_selection_known = bool(requested_selection.get('name') and requested_members and all_t_sha)
+    requested_by_test = {str(m.get('test')): m for m in requested_members}
+    effective_by_test = {}
+    for test, way in selectors:
+        if way != 'normal':
+            continue
+        command = next((line for line in stdout.splitlines()
+                        if 'ghc_testsuite_compiler_adapter.py' in line
+                        and re.search(r'\s-o\s+' + re.escape(test) + r'(?:\s|$)', line)), '')
+        effective_by_test[test] = exact_compiler_arguments(command, test) if command else (
+            ['UNKNOWN: no compiler command'], [])
+    profile_sha = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() if profile_known else 'UNKNOWN: incomplete profile-content binding'
+    selection_members = []
+    for test in (selected or [str(m.get('test')) for m in requested_members]) if named_selection_known else []:
+        requested_member = requested_by_test.get(test, {})
+        flags, compiler_args = effective_by_test.get(test, (['UNKNOWN: test was not compiled'], []))
+        selection_members.append({'test': test, 'way': 'normal',
+                                  'requested_flags': requested_member.get('requested_flags', request.get('requested_flags', [])),
+                                  'effective_flags': flags, 'compiler_arguments': compiler_args,
+                                  'profile_content_sha256': profile_sha})
+    selection_material = {'name': requested_selection.get('name', 'UNKNOWN: no named selection'),
+                          'upstream_revision': GHC_REV, 'suite': suite_request or 'UNKNOWN: suite missing',
+                          'all_t_sha256': all_t_sha or 'UNKNOWN: pinned all.T hash missing',
+                          'profile_bindings': profiles, 'members': selection_members}
+    selection_id = (hashlib.sha256(json.dumps(selection_material, sort_keys=True).encode()).hexdigest()
+                    if named_selection_known and profile_known and selection_members else 'UNKNOWN: no explicit pinned selection or complete profile')
+    selection = {**selection_material, 'id': selection_id}
+    for member in selection['members']:
+        member['id'] = hashlib.sha256(json.dumps({'selection_id': selection_id, **member}, sort_keys=True).encode()).hexdigest() if not selection_id.startswith('UNKNOWN:') else 'UNKNOWN: selection definition is incomplete'
     complete = []
 
     def make_event(test, way, index, outcome, flags, compiler_args, discovered, phase='NONE', detail=''):
@@ -191,14 +257,15 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
         request_impl = request.get('implementation_provenance', request.get('implementation', {}))
         install_prov = request.get('installation_provenance', {})
         actual_selected = selected or [request.get('selected_case')]
-        selection = request.get('named_selection', {})
-        selection_id = selection.get('id', 'UNKNOWN: no retained named selection definition')
+        selection_for_event = selection
         member = next((m for m in selection.get('members', []) if m.get('test') == str(test) and m.get('way') == way), None)
-        request_flags_match = bool(member and member.get('requested_flags') == flags)
+        request_flags_match = bool(member and member.get('effective_flags') == flags
+                                   and member.get('compiler_arguments') == compiler_args)
         member_id = (member.get('id') if member and profile_known and request_flags_match and way == 'normal'
                      else 'UNKNOWN: exact member recipe/profile is not reconciled')
-        if not profile_known or selection_id.startswith('UNKNOWN:'):
-            selection_id = 'UNKNOWN: selection profile or definition is incomplete'
+        event_selection_id = selection_for_event.get('id', 'UNKNOWN: no retained named selection definition')
+        if not profile_known or event_selection_id.startswith('UNKNOWN:'):
+            event_selection_id = 'UNKNOWN: selection profile or definition is incomplete'
         event = {'test': str(test), 'suite': suite, 'way': way, 'effective_flags': flags,
                  'compiler_arguments': compiler_args, 'profile': json.dumps(recipe, sort_keys=True),
                  'profile_content_sha256': profile_sha, 'recipe': json.dumps(recipe, sort_keys=True),
@@ -210,21 +277,26 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
                  'outcome': outcome, 'failure_phase': phase, 'failure_detail': detail,
                  'outer_postcheck': 'ERROR' if result.get('exit_code') not in (None, 0) and outcome == 'PASS' else ('PASS' if result.get('exit_code') == 0 else 'ERROR'),
                  'outer_status_scope': 'outer invocation result; independent from official test/way result',
-                 'evidence': evidence, 'implementation_commit': install_prov.get('installed_implementation_commit', installed_commit),
-                 'implementation_dirty_state': install_prov.get('dirty_state', 'UNKNOWN: install dirty state not retained'),
+                 'evidence': evidence, 'implementation_commit': installed_commit,
+                 'implementation_dirty_state': (install_prov.get('dirty_state', manifest.get('dirty_state', 'UNKNOWN: install dirty state not retained'))
+                                                if component_match else 'UNKNOWN: installation manifest not bound to actual compiler/components'),
                  'implementation_source_fingerprint': f"accepted artifact manifest sha256:{binding_sha}",
+                 'artifact_binding_verification': 'accepted manifest prefix and required component bytes matched' if component_match else 'UNKNOWN: actual prefix/component bytes not reconciled',
                  'harness_source_commit': request_impl.get('harness_source_commit', request_impl.get('implementation_commit', 'UNKNOWN: harness checkout commit not captured')),
                  'harness_dirty_state': request_impl.get('harness_dirty_state', request_impl.get('dirty_state', 'UNKNOWN: harness dirty state not captured')),
                  'harness_source_fingerprint': request_impl.get('harness_source_fingerprint', request_impl.get('source_fingerprint_sha256', 'UNKNOWN: harness source fingerprint not captured')),
                  'request_selected': str(test) in actual_selected,
                  'selection_name': selection.get('name', 'UNKNOWN: no named selection'),
-                 'selection_id': selection_id, 'selection_definition': selection,
+                 'selection_id': event_selection_id, 'selection_definition': selection_for_event,
                  'selection_member_id': member_id,
+                 'skip_attribution_basis': ('single normal selector and authoritative upstream skipped counter'
+                                            if way == 'g1' else 'NOT_APPLICABLE'),
                  'executed_at': raw_time, 'executed_at_utc': utc_time, 'execution_timestamp_basis': time_basis,
                  'execution_seconds': result.get('wall_seconds'), 'harness_exit_code': result.get('exit_code'),
                  'official_summary': outcome, 'attempt_id': ''}
         identity_blob = {'test': str(test), 'suite': suite, 'way': way, 'outcome': outcome,
-                         'evidence': evidence, 'selection': selection, 'accepted_bindings': binding_sha}
+                         'evidence': evidence, 'selection': selection_for_event, 'accepted_bindings': binding_sha,
+                         'ledger_interpretation_version': 2}
         event['attempt_id'] = hashlib.sha256(json.dumps(identity_blob, sort_keys=True).encode()).hexdigest()
         return event
 
@@ -260,7 +332,9 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
         flags, compiler_args = exact_compiler_arguments(command, test) if command else (['UNKNOWN: no compiler command'], [])
         record = make_event(test, way, index, outcome, flags, compiler_args, bool(section_start), phase, detail)
         complete.append(record)
-        if '1 were skipped' in stdout and way == 'normal':
+        single_case_scope = (len(selectors) == 1 and normal_count == 1
+                             and (not selected or selected == [test]))
+        if single_case_scope and '1 were skipped' in stdout and way == 'normal':
             complete.append(make_event(test, 'g1', f'{index}:g1', 'SKIPPED', flags, compiler_args, False))
     observed = {test for test, _ in selectors}
     for index, test in enumerate(selected):
@@ -330,7 +404,10 @@ def report(data: dict, current: str) -> dict:
         n = sum(item['outcome'] == 'PASS' for item in member_rows)
         m = len(members)
         complete_members = bool(m and len(member_rows) == m and all(item['discovered'] for item in member_rows)
-                                and all(re.fullmatch(r'[0-9a-f]{64}', str(item['member'].get('profile_content_sha256', ''))) for item in member_rows))
+                                and all(re.fullmatch(r'[0-9a-f]{64}', str(item['member'].get('profile_content_sha256', ''))) for item in member_rows)
+                                and all(isinstance(item['member'].get('effective_flags'), list)
+                                        and not any(str(flag).startswith('UNKNOWN:') for flag in item['member']['effective_flags'])
+                                        for item in member_rows))
         selection_reports.append({'name': definition.get('name', 'UNKNOWN: selection name missing'), 'id': sid,
                                   'N_over_M': f'{n}/{m}' if complete_members else 'UNAVAILABLE: named members not all officially discovered with exact profile recipe',
                                   'passed': n, 'members': m, 'members_detail': member_rows,

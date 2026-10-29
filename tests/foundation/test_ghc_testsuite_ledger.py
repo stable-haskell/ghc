@@ -19,13 +19,13 @@ def selection(test='cgrun003', suite='codeGen/should_run', way='normal', flags=N
     flags = flags or ['-O0']
     profiles = {'compiler': 'a' * 64, 'runtime': 'b' * 64} if profile_bytes else {'compiler': 'UNKNOWN: missing', 'runtime': 'UNKNOWN: missing'}
     phash = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() if profile_bytes else 'UNKNOWN: profile incomplete'
-    material = {'upstream_revision': ledger.GHC_REV, 'suite': suite, 'tests': [test], 'way': way,
-                'all_t_sha256': 'd' * 64, 'profile_bindings': profiles, 'requested_flags': flags}
+    member = {'test': test, 'way': way, 'requested_flags': flags, 'effective_flags': flags,
+              'compiler_arguments': ['-O0', '-DNAME=value with space'], 'profile_content_sha256': phash}
+    material = {'name': f'official:{test}:{way}', 'upstream_revision': ledger.GHC_REV, 'suite': suite,
+                'all_t_sha256': 'd' * 64, 'profile_bindings': profiles, 'members': [member]}
     sid = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest() if profile_bytes else 'UNKNOWN: profile incomplete'
-    member = {'test': test, 'way': way, 'requested_flags': flags, 'profile_content_sha256': phash}
     member['id'] = hashlib.sha256(json.dumps({'selection_id': sid, **member}, sort_keys=True).encode()).hexdigest() if profile_bytes else sid
-    return {'name': f'official:{test}:{way}', 'id': sid, **material,
-            'profile_content_sha256': phash, 'members': [member]}
+    return {'id': sid, 'profile_content_sha256': phash, **material}
 
 
 def event(outcome='PASS', *, test='cgrun003', suite='codeGen/should_run', flags=None,
@@ -38,7 +38,7 @@ def event(outcome='PASS', *, test='cgrun003', suite='codeGen/should_run', flags=
     selection_id = sid or sel['id']
     member_id = mid or sel['members'][0]['id']
     return {'test': test, 'suite': suite, 'way': way, 'effective_flags': flags,
-            'compiler_arguments': ['-o', test, test + '.hs', *flags], 'profile': profile,
+            'compiler_arguments': ['-O0', '-DNAME=value with space'], 'profile': profile,
             'profile_content_sha256': sel['profile_content_sha256'], 'recipe': profile,
             'ghc_source_rev': ledger.GHC_REV, 'artifact_bindings': {'accepted_manifest_sha256': 'c' * 64},
             'outcome': outcome, 'failure_phase': 'NONE' if outcome == 'PASS' else 'COMPILE',
@@ -90,7 +90,7 @@ class LedgerTest(unittest.TestCase):
             root = Path(tmp); run = root / 'run'; run.mkdir()
             (run / 'invocation.json').write_text(json.dumps({'argv': [], 'env': {}}))
             stdout = ('=====> cgrun003(normal) 1 of 1 [0, 0, 0]\n'
-                      'ghc_testsuite_compiler_adapter.py -o cgrun003 cgrun003.hs -O0\n'
+                      "ghc_testsuite_compiler_adapter.py -o cgrun003 cgrun003.hs -v0 -O0 -dcore-lint -dstg-lint -dcmm-lint -DNAME='value with space'\n"
                       'SUMMARY for test run started at Fri Oct 30 01:00:00 2026\n'
                       '1 were skipped\n1 expected passes\n0 unexpected failures\n')
             (run / 'stdout.log').write_text(stdout)
@@ -98,17 +98,28 @@ class LedgerTest(unittest.TestCase):
             (run / 'result.json').write_text(json.dumps({'exit_code': 1, 'wall_seconds': 5}))
             binds = root / 'accepted-bindings.json'
             binds.write_text(json.dumps({'source_tip': ledger.git_commit(REPO), 'files': {}}))
+            profiles = {'compiler': 'a' * 64, 'runtime': 'b' * 64}
+            named = selection('cgrun003', flags=['-O0'])
+            (run / 'run-request.json').write_text(json.dumps({'ghc_revision': ledger.GHC_REV,
+                'selected_requests': ['cgrun003'], 'selected_directory': 'codeGen/should_run',
+                'attempt_started_at_utc': '2026-10-30T01:00:00+00:00', 'profile_bindings': profiles,
+                'upstream_all_t_sha256': named['all_t_sha256'],
+                'named_selection': named}))
             path, cursor = root / 'ledger.json', root / 'cursor.json'
             args = ['--ledger', str(path), 'ingest', str(run), '--bindings', str(binds),
                     '--repo', str(REPO), '--cursor', str(cursor)]
             with contextlib.redirect_stdout(io.StringIO()) as stdout_report:
                 self.assertEqual(ledger.main(args), 0)
+            summary = json.loads(stdout_report.getvalue())
             rows = json.loads(path.read_text())['events']
             self.assertEqual([e['outcome'] for e in rows], ['PASS', 'SKIPPED'])
             self.assertEqual(rows[0]['outer_postcheck'], 'ERROR')
             self.assertEqual(rows[1]['outcome'], 'SKIPPED')
+            self.assertIn('single normal selector', rows[1]['skip_attribution_basis'])
             self.assertTrue(rows[0]['discovered'])
-            self.assertEqual(rows[0]['effective_flags'], ['-O0'])
+            self.assertEqual(rows[0]['effective_flags'], ['-v0', '-O0', '-dcore-lint', '-dstg-lint', '-dcmm-lint', '-DNAME=value with space'])
+            self.assertEqual(len(rows[0]['selection_member_id']), 64)
+            self.assertEqual(summary['named_pinned_discovered_selection']['selections'][0]['N_over_M'], '1/1')
             self.assertTrue(rows[0]['artifact_bindings']['driver'].startswith('UNKNOWN:'))
             self.assertEqual(len(rows[0]['evidence'][0]['sha256']), 64)
             count = len(rows)
@@ -138,7 +149,7 @@ class LedgerTest(unittest.TestCase):
                 '*** unexpected failure for cgrun004(normal)\n'
                 '=====> cgrun006(normal) 2 of 2 [0, 0, 0]\n'
                 'SUMMARY for test run started at Fri Oct 30 01:00:00 2026\n'
-                '1 expected passes\n1 unexpected failures\n')
+                '1 expected passes\n1 unexpected failures\n1 were skipped\n')
             (run / 'stderr.log').write_text('')
             (run / 'result.json').write_text(json.dumps({'exit_code': 1, 'wall_seconds': 5}))
             request = {'ghc_revision': ledger.GHC_REV, 'selected_requests': ['cgrun004', 'cgrun006'],
@@ -147,6 +158,45 @@ class LedgerTest(unittest.TestCase):
             rows = ledger.ingest(run, None, REPO)
             self.assertEqual([(e['test'], e['outcome']) for e in rows if e['way'] == 'normal'],
                              [('cgrun004', 'FAIL'), ('cgrun006', 'PASS')])
+            self.assertFalse(any(e['way'] == 'g1' for e in rows))
+
+    def test_installed_source_requires_exact_prefix_and_component_hashes(self):
+        component_paths = ('bin/jvm-unknown-java25-ghc-native', 'bin/jvm-unknown-java25-ghc',
+                           'libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar', 'libexec/ghc-jvm/jvm/ghc-jvm-rts.jar',
+                           'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend', 'libexec/ghc-jvm/module-envelope',
+                           'libexec/ghc-jvm/metadata-planner', 'libexec/ghc-jvm/supervisor',
+                           'share/ghc-jvm/boot-archive.jar')
+        for wrong_prefix, wrong_component in ((True, False), (False, True)):
+            with self.subTest(wrong_prefix=wrong_prefix, wrong_component=wrong_component), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp); run = root / 'run'; run.mkdir(); prefix = root / 'good-prefix'
+                (run / 'stdout.log').write_text(
+                    '=====> cgrun003(normal) 1 of 1 [0, 0, 0]\n'
+                    'ghc_testsuite_compiler_adapter.py -o cgrun003 cgrun003.hs -O0\n'
+                    '1 expected passes\n0 unexpected failures\n')
+                (run / 'result.json').write_text(json.dumps({'exit_code': 0}))
+                actual_prefix = root / ('wrong-prefix' if wrong_prefix else 'good-prefix')
+                (run / 'invocation.json').write_text(json.dumps({'argv': [], 'env': {
+                    'GHC_JVM_TEST_COMPILER': str(actual_prefix / 'bin/jvm-unknown-java25-ghc')}}))
+                expected = {path: 'a' * 64 for path in component_paths}
+                actual = dict(expected)
+                if wrong_component:
+                    actual['libexec/ghc-jvm/metadata-planner'] = 'b' * 64
+                binding = root / 'accepted-bindings.json'
+                binding.write_text(json.dumps({'prefix': str(prefix), 'source_tip': ledger.git_commit(REPO), 'files': expected}))
+                (run / 'run-request.json').write_text(json.dumps({'ghc_revision': ledger.GHC_REV,
+                    'selected_requests': ['cgrun003'], 'selected_directory': 'codeGen/should_run',
+                    'attempt_started_at_utc': '2026-10-30T01:00:00+00:00',
+                    'installation_provenance': {'prefix': str(prefix), 'installed_implementation_commit': ledger.git_commit(REPO),
+                        'installed_component_bindings': actual}}))
+                rows = ledger.ingest(run, binding, REPO)
+                self.assertTrue(rows[0]['implementation_commit'].startswith('UNKNOWN:'))
+
+    def test_unzoned_upstream_clock_is_not_converted_using_import_host_timezone(self):
+        utc, basis = ledger.execution_utc('Fri Oct 30 01:00:00 2026')
+        self.assertTrue(utc.startswith('UNKNOWN:'))
+        self.assertTrue(basis.startswith('UNKNOWN:'))
+        self.assertEqual(ledger.execution_utc('2026-10-30T01:00:00+00:00')[0],
+                         '2026-10-30T01:00:00+00:00')
 
     def test_retained_pytest_selector_preserves_pre_harness_attempt_as_blocked(self):
         with tempfile.TemporaryDirectory() as tmp:

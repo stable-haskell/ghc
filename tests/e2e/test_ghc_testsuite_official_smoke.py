@@ -30,6 +30,7 @@ host GHC capabilities, cached programs, manual workers or another compiler path.
 from __future__ import annotations
 
 import ast
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
@@ -149,7 +150,11 @@ def _ledger_provenance(environ, target, profiles, installed_files):
         manifest_path = Path(accepted_path)
         if manifest_path.is_file() and not manifest_path.is_symlink():
             manifest = json.loads(manifest_path.read_text())
-            if Path(manifest.get('prefix', '')).resolve() == target.prefix.resolve():
+            actual_installed = {str(k).removeprefix('installed:'): (v.get('sha256') if isinstance(v, dict) else v)
+                                for k, v in installed_files.items() if str(k).startswith('installed:')}
+            manifest_files = manifest.get('files', {})
+            files_match = bool(actual_installed and actual_installed == manifest_files)
+            if Path(manifest.get('prefix', '')).resolve() == target.prefix.resolve() and files_match:
                 manifest_sha = _sha(manifest_path.read_bytes())
                 source_tip = manifest.get('source_tip', '')
                 install_dirty = manifest.get('dirty_state', install_dirty)
@@ -157,20 +162,21 @@ def _ledger_provenance(environ, target, profiles, installed_files):
                     install_commit = subprocess.check_output(['git', 'rev-parse', '--verify', str(source_tip) + '^{commit}'], cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
                 except (OSError, subprocess.CalledProcessError):
                     install_commit = f'UNKNOWN: cannot resolve installed source tip {source_tip!r}'
-            else:
+            elif Path(manifest.get('prefix', '')).resolve() != target.prefix.resolve():
                 manifest_sha = 'UNKNOWN: accepted manifest prefix does not match selected target'
-    elif source_tip:
-        try:
-            install_commit = subprocess.check_output(['git', 'rev-parse', '--verify', source_tip + '^{commit}'], cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
-        except (OSError, subprocess.CalledProcessError):
-            install_commit = f'UNKNOWN: cannot resolve installed source commit {source_tip!r}'
+            else:
+                manifest_sha = 'UNKNOWN: accepted manifest hashes do not match captured installed files'
     install = {'installed_implementation_commit': install_commit, 'installed_source_tip': source_tip or 'UNKNOWN: no source tip',
                'accepted_bindings_path': str(Path(accepted_path).resolve()) if accepted_path else '',
                'accepted_bindings_sha256': manifest_sha, 'dirty_state': install_dirty,
+               'prefix': str(target.prefix),
+               'installed_component_bindings': {str(k).removeprefix('installed:'): (v.get('sha256') if isinstance(v, dict) else v)
+                                                for k, v in installed_files.items() if str(k).startswith('installed:')},
                'installed_files_sha256': hashlib.sha256(json.dumps(installed_files, sort_keys=True).encode()).hexdigest()}
     profile_bindings = {'compiler': common._file_binding(profiles[0])['sha256'],
                         'runtime': common._file_binding(profiles[1])['sha256']}
-    return {'harness': harness, 'installation': install,
+    return {'captured_at_utc': datetime.now(timezone.utc).isoformat(),
+            'harness': harness, 'installation': install,
             'profile_bindings': profile_bindings,
             'profile_paths': {'compiler': str(profiles[0]), 'runtime': str(profiles[1])}}
 
@@ -431,7 +437,8 @@ class GhcTestsuiteOfficialSmoke(unittest.TestCase):
         selection = _named_selection('ghc-testsuite:cgrun003:normal', 'codeGen/should_run',
                                      [SELECTED], PINS['tests/codeGen/should_run/all.T'],
                                      provenance['profile_bindings'], requested_flags)
-        (log / 'inputs.json').write_text(json.dumps({'files': bindings, 'argv': argv,
+        (log / 'inputs.json').write_text(json.dumps({'attempt_started_at_utc': provenance['captured_at_utc'],
+            'files': bindings, 'argv': argv,
             'cwd': str(work / 'discovery'), 'upstream_revision': REVISION,
             'selected_declarations': [SELECTED], 'selected_case': SELECTED,
             'selected_directory': 'codeGen/should_run',

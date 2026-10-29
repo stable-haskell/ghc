@@ -42,6 +42,7 @@ Actual qualification of THIS maintained entry is UNRUN until leased.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
@@ -132,7 +133,7 @@ def installation_state(target, environ: Mapping[str, str], repo: Path,
                        bindings: Mapping[str, str]) -> dict[str, str]:
     """Bind installed compiler inputs separately from the harness checkout."""
     commit = 'UNKNOWN: no accepted installed source binding supplied'
-    tip = environ.get('GHC_JVM_TEST_INSTALL_SOURCE_COMMIT', 'UNKNOWN: no source tip supplied')
+    tip = 'UNKNOWN: no accepted manifest source tip'
     manifest_path = environ.get('GHC_JVM_TEST_ACCEPTED_BINDINGS', '')
     manifest_hash = 'UNKNOWN: accepted-bindings.json not retained for this invocation'
     dirty = 'UNKNOWN: install dirty state not retained'
@@ -141,23 +142,39 @@ def installation_state(target, environ: Mapping[str, str], repo: Path,
         if path.is_file() and not path.is_symlink():
             try:
                 manifest = json.loads(path.read_text())
-                if Path(manifest.get('prefix', '')).resolve() == target.prefix.resolve():
+                manifest_files = manifest.get('files', {})
+                required = ('bin/jvm-unknown-java25-ghc-native', 'bin/jvm-unknown-java25-ghc',
+                            'libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar', 'libexec/ghc-jvm/jvm/ghc-jvm-rts.jar',
+                            'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend', 'libexec/ghc-jvm/module-envelope',
+                            'libexec/ghc-jvm/metadata-planner', 'libexec/ghc-jvm/supervisor',
+                            'share/ghc-jvm/boot-archive.jar')
+                actual = {str(Path(key).relative_to(target.prefix)): value for key, value in bindings.items()
+                          if Path(key).is_absolute() and Path(key).is_relative_to(target.prefix)}
+                components_match = all(manifest_files.get(path) == actual.get(path) for path in required)
+                if Path(manifest.get('prefix', '')).resolve() == target.prefix.resolve() and components_match:
                     tip = str(manifest.get('source_tip', tip))
                     manifest_hash = sha_file(path)
                     dirty = str(manifest.get('dirty_state', dirty))
+                elif Path(manifest.get('prefix', '')).resolve() != target.prefix.resolve():
+                    manifest_hash = 'UNKNOWN: accepted manifest prefix does not match selected target'
+                else:
+                    manifest_hash = 'UNKNOWN: accepted manifest component hashes do not match installed bytes'
             except (OSError, json.JSONDecodeError):
                 manifest_hash = 'UNKNOWN: accepted manifest could not be read'
         else:
             manifest_hash = 'UNKNOWN: accepted manifest path is missing or a symlink'
-    try:
-        commit = subprocess.check_output(['git', 'rev-parse', '--verify', tip + '^{commit}'], cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
-    except (OSError, subprocess.CalledProcessError):
-        commit = f'UNKNOWN: installed source tip cannot be resolved ({tip})'
+    if not manifest_hash.startswith('UNKNOWN:'):
+        try:
+            commit = subprocess.check_output(['git', 'rev-parse', '--verify', tip + '^{commit}'], cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            commit = f'UNKNOWN: installed source tip cannot be resolved ({tip})'
     installed = {key: value for key, value in bindings.items()
                  if Path(key).is_absolute() and Path(key).is_relative_to(target.prefix)}
+    relative_installed = {str(Path(key).relative_to(target.prefix)): value for key, value in installed.items()}
     return {'installed_implementation_commit': commit, 'installed_source_tip': tip,
             'accepted_bindings_path': str(Path(manifest_path).resolve()) if manifest_path else '',
             'accepted_bindings_sha256': manifest_hash, 'dirty_state': dirty,
+            'prefix': str(target.prefix), 'installed_component_bindings': relative_installed,
             'installed_components_sha256': hashlib.sha256(json.dumps(installed, sort_keys=True).encode()).hexdigest()}
 
 
@@ -374,7 +391,9 @@ def materialize(plan: RunPlan) -> None:
                   'profile_content_sha256': profile_bundle_sha}
         member['id'] = hashlib.sha256(json.dumps({'selection_id': selection_id, **member}, sort_keys=True).encode()).hexdigest() if selection_id.startswith('UNKNOWN:') is False else selection_id
         named_selection['members'].append(member)
-    request = {'request_only_not_outcome': True, 'ghc_source': str(PINNED_SOURCE),
+    request = {'request_only_not_outcome': True,
+               'attempt_started_at_utc': datetime.now(timezone.utc).isoformat(),
+               'ghc_source': str(PINNED_SOURCE),
                'ghc_revision': PINNED_REV,
                'recipe': 'JVM64/Java25 normal; supplied common/per-test options preserved; actual argv authoritative',
                'adapter_default_optimization': '-O0',

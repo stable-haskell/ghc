@@ -323,6 +323,7 @@ class RunEntry(unittest.TestCase):
         self.assertIn('actual argv authoritative', request)
         self.assertIn('source_fingerprint_sha256', request)
         self.assertIn('implementation_commit', request)
+        self.assertIn('attempt_started_at_utc', request)
         self.assertIn('upstream_all_t_sha256', request)
         self.assertNotIn('normal/O0', request)
         self.assertNotIn('expected_passes', request)

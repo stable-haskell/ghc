@@ -111,6 +111,7 @@ def _write_inputs(path, argv, target=None, profiles=None, environ=None):
                                        [CASE], EXPECTED['tests/primops/should_run/all.T'],
                                        provenance['profile_bindings'], requested_flags)
     record = {
+        'attempt_started_at_utc': provenance.get('captured_at_utc', 'UNKNOWN: request capture time unavailable'),
         'upstream_revision': smoke.REVISION,
         'selected_declaration': "test('T7689', normal, compile_and_run, [''])",
         'selected_case': CASE, 'way': 'normal', 'case_bindings': EXPECTED,
@@ -429,6 +430,7 @@ def _write_codegen_inputs(path, argv, case=CODEGEN_CASE, target=None, profiles=N
     selection = smoke._named_selection(f'ghc-testsuite:{case}:normal', CODEGEN_DIRECTORY,
                                        [case], pins[CODEGEN_ALL_T], provenance['profile_bindings'], requested_flags)
     path.write_text(json.dumps({
+        'attempt_started_at_utc': provenance.get('captured_at_utc', 'UNKNOWN: request capture time unavailable'),
         'upstream_revision': smoke.REVISION,
         'selected_declaration': CODEGEN_DECLARATIONS[case],
         'selected_case': case, 'directory': CODEGEN_DIRECTORY,
