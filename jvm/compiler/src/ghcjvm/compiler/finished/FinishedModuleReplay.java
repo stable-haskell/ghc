@@ -630,12 +630,15 @@ public final class FinishedModuleReplay {
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen
-   * emits: the imported-Info array and the static-value array. Reads
+   * emits: imported Infos, static values and constructor Infos in manifest
+   * order. The collection writer independently bounds each constructor read
+   * against its validated constructor-identity context. Reads
    * of any other module field refuse; writes to generated tables
    * refuse.
    */
   private static final List<String[]> ADMITTED_MODULE_FIELDS = List.of(
       new String[] {"imports", "[Lghcjvm/rts/Info;"},
+      new String[] {"cons", "[Lghcjvm/rts/Info;"},
       new String[] {"statics", "[Ljava/lang/Object;"});
 
   /**

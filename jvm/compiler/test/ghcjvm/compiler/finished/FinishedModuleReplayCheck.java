@@ -657,7 +657,7 @@ public final class FinishedModuleReplayCheck {
     expectVerifyRefused("undefined ifne refuses",
         good.replace(IFNE_S, "{\"op\":\"ifne\",\"target\":\"nowhere\"}"));
     expectVerifyRefused("unknown module field refuses",
-        good.replace("\"name\":\"infos\"", "\"name\":\"cons\""));
+        good.replace("\"name\":\"infos\"", "\"name\":\"not_a_table\""));
     expectVerifyRefused("putfield to imports refuses",
         good.replace(INFOS_GET,
             "{\"descriptor\":\"[Lghcjvm/rts/Info;\",\"name\":\"infos\","
@@ -729,6 +729,15 @@ public final class FinishedModuleReplayCheck {
         ClassFile.ACC_PRIVATE,
         cb -> FinishedModuleReplay.replay(cb, tables, List.of(tables))));
     check("module tables replay", true);
+    String conRead = ALOAD0
+        + ",{\"descriptor\":\"[Lghcjvm/rts/Info;\",\"name\":\"cons\",\"op\":\"getfield\",\"owner\":\"hs/u/M\"}"
+        + ",{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"},{\"op\":\"pop\"}"
+        + ",{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("constructor table literal window verifies", doc(conRead));
+    expectVerifyRefused("constructor table array cannot escape",
+        doc(conRead.replace("{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aaload\"},", "")));
+    expectVerifyRefused("constructor table cannot be written",
+        doc(conRead.replace("\"op\":\"getfield\"", "\"op\":\"putfield\"")));
 
     // Java frame vocabulary: the five new admitted Fiber calls verify
     // and replay through the existing invokevirtual arm with the exact

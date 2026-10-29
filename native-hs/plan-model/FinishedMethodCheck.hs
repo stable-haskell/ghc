@@ -206,6 +206,14 @@ moduleTablesAdmit = do
       let (provided, labelMap) = pools
       assert "table method validates against its own declaration"
         (validateFinishedMethod provided labelMap [back] back == Right ())
+  let readCon = [FLoadRef 0,FGetField owner "cons" "[Lghcjvm/rts/Info;",FLdcInt 0,FArrayLoad,FPop,FLdcInt 0,FIReturn]
+      valid code = let m = sampleMethod {fmCode=code}
+                   in validateFinishedMethod (fst pools) (snd pools) [m] m == Right ()
+  assert "constructor Info table has a literal read window" (valid readCon)
+  assert "constructor table array cannot escape"
+    (not (valid [FLoadRef 0,FGetField owner "cons" "[Lghcjvm/rts/Info;",FPop,FLdcInt 0,FIReturn]))
+  assert "constructor table cannot be mutated"
+    (not (valid [FLoadRef 0,FLoadRef 0,FPutField owner "cons" "[Lghcjvm/rts/Info;",FLdcInt 0,FIReturn]))
 
 constructorTagRoundTrip :: IO ()
 constructorTagRoundTrip = do

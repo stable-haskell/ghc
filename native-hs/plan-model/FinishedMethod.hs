@@ -627,10 +627,13 @@ admittedStatics =
 -- (Codegen.importLoad, 4591-4595) and the static-value array
 -- (Codegen static-value loader, 4691-4694 and 7801-7804). Reads of any
 -- other module field refuse; writes to generated tables refuse.
+-- The constructor Info array @cons@ uses manifest constructor order; source
+-- replay and the collection writer's constructor context bound its indices.
 admittedModuleFields :: [(String, String)]
 admittedModuleFields =
   [ ("imports", "[Lghcjvm/rts/Info;")
   , ("statics", "[Ljava/lang/Object;")
+  , ("cons", "[Lghcjvm/rts/Info;")
   ]
 
 -- | The admitted virtual calls: the slice-1 resume-Info push, closed
@@ -736,7 +739,7 @@ validateFinishedMethod provided labelMap moduleMethods m = do
         (Left ("branch to undefined label at " ++ c ++ ": " ++ target))
 
 -- | Table-read windows: a module-table array load (the owned @infos@
--- array, @imports@ or @statics@) must be immediately consumed by
+-- array, @imports@, @cons@ or @statics@) must be immediately consumed by
 -- @ldc@+@aaload@, exactly as the current Codegen emits. A generated
 -- table array reference can therefore never survive to a later store:
 -- 'aastore' targets are fiber banks (mutable scratch by design), fresh
