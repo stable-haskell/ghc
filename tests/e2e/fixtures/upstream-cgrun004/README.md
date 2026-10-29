@@ -10,10 +10,15 @@ test('cgrun004', normal, compile_and_run, [''])
 The original program computes `length` of a nine-element `[Int]` list and
 prints `9`. The action has no per-test compiler options; the existing official
 adapter supplies `-O0`. The unchanged `all.T` adds `g1`, so a normal-only
-selector expects one normal result and one skipped `g1` case.
+selector expects one normal result and one skipped `g1` case. The GHC license,
+source, and stdout golden are retained unchanged.
 
-The next coverage hypothesis is the static list value flowing through
-`length` and `print`. Static constructor definitions and generic lifted-value
-application already have producer/runtime support. This source has not yet
-been captured or compiled with the installed target, so readiness remains a
-hypothesis. See `evidence.json` for original hash bindings and capture status.
+The actual pinned O0 frontend capture is in `Main.jstg.json`; `capture.json`
+binds it to the exact source, frontend, profile, and flags. It contains 18
+nested singleton non-recursive local constructor bindings: nine `I#` literals
+alternating with nine `:` cells, ending in the external `length` operation.
+
+The official normal selector ran, but the installed compiler declined the
+module with `let is outside the producer scope`. Runtime and golden comparison
+did not start. `evidence.json` records the capture and compile failure; no
+compatibility claim is made.

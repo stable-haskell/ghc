@@ -13,21 +13,38 @@
   "test_options": [],
   "adapter_action": "-O0",
   "ways": {
-    "selected": ["normal"],
+    "selected": [
+      "normal"
+    ],
     "all_T_extra_way": "g1",
     "expected_normal_passes": 1,
     "expected_g1_skips": 1
   },
   "frontend_capture": {
-    "status": "PENDING",
-    "claim": "No actual O0 source capture or installed compiler result has been produced for this case."
+    "status": "CAPTURED_O0",
+    "document": "Main.jstg.json",
+    "document_sha256": "5eda5bcc7e8f11095504cd4bedfe6c6a945277ef00de7fd93bf1c08e524c3cce",
+    "provenance": "capture.json",
+    "source_sha256": "1a0213529f9a84fe5e68c128599a97da971b63c1cf7953b6fd4a80797b514aa4",
+    "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+    "profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+    "returncode": 0
   },
   "source_shape_hypothesis": {
     "program": "main = print (length ([9,8,7,6,5,4,3,2,1] :: [Int]))",
-    "expected_stdout": "9\\n",
-    "coverage": "static list construction passed to length, then printed",
-    "readiness_basis": "source statics and generic lifted-value application are existing producer/RTS mechanisms",
-    "status": "SOURCE-READINESS-HYPOTHESIS"
+    "expected_stdout": "9\n",
+    "coverage": "9 local boxed I# constructor cells alternating with 9 local two-reference list cells, followed by length($fFoldableList, finalList)",
+    "readiness_basis": "Actual O0 JSTG confirms the chain; current producer declines AstLet before emission.",
+    "status": "AST_CONFIRMED_PRODUCT_UNSUPPORTED"
   },
-  "compatibility_claim": "none; official run and frontend capture remain pending"
+  "compatibility_claim": "none; pinned frontend capture is present, but installed JVM compilation and upstream golden comparison failed at producer let admission",
+  "official_run": {
+    "classification": "compile-failure",
+    "normal_expected_passes": 0,
+    "g1_skips": 1,
+    "upstream_runtime_was_not_started": true,
+    "diagnostic": "module-envelope declined: unsupported shape: let is outside the producer scope",
+    "duration_seconds": 11.53,
+    "artifacts": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/demo-e2e-ysbtkmxo/GhcTestsuiteNextCodegenCase.test_cgrun004_normal"
+  }
 }
