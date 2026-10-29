@@ -2254,9 +2254,15 @@ compile qualification. First diagnostic run failed VM getcwd because Root's
 controller used the checkout cwd while granting only the owned runtime cwd;
 corrected the controller cwd, preserved both runs, no sandbox grant broadened.
 
-ONE heavy: combined helper/compiler build now running under Root. Next command:
-refresh exact-bound archive data, install matched helper/seed/consumer, mint ONE
-final-prefix receipt, then maintained fresh installed Hello + local-module cases.
+Combined helper/compiler build PASS29.835s; archive-data refresh PASS23.770s.
+Matched helper/seed/consumer installed, prior artifacts preserved under
+`/private/tmp/jvm-ghc-native-before-role-carrier-batch-20261029/`. New helper
+SHAacea821c003cbf23d5ea5245bdc5ad08dd0f4bae622db9b8743848e4b2dff47d,
+consumer SHAa7e6a6cefca4b8e3eb4e073945a5f1821a4b74094b2e85f08fbbaa3324664aee;
+archive bytes unchanged09a0639f but actual producer manifest regenerated.
+ONE heavy: final-prefix receipt mint running under Root,
+`/private/tmp/jvm-ghc-native-local-role-receipt-mint-1/`. Next command:
+maintained fresh installed Hello then local-module acceptance selectors.
 No new approval cycle. Setup childCPU600/wall1800; ordinary acceptance remains
 CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390.
 Latest previous receipt refresh PASS182.531s; prior269.246s and all failures
