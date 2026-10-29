@@ -2236,17 +2236,19 @@ Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
 Current execution allocation (2026-10-29, replacing the delivered-only roster
-below): all four session slots are occupied by Root Sol plus three Luna authors.
+below): all four session slots are assigned to Root Sol plus three Luna workers.
 These are continuing assignments; no Muse continuation or new approval cycle.
 
 | Owner | Actual work | Isolated owned paths | Next runnable result / dependency |
 | --- | --- | --- | --- |
-| Root `gpt-6.1-sol` | Integration, semantic interface review and qualification | This integration worktree; shared consumers/validators, CURRENT and receipts | One fresh Double native/JVM differential using the maintained tool-binding helper is running under the single heavy lease; keep installed candidate unchanged. |
-| `luna_compiler_regressions`, `gpt-6-luna` | Implementing source-derived nested boxed-Int case analysis | New `ModuleNestedCaseLower*.hs` and private family fixtures/checks in an isolated worktree | Narrow CAF/two-`I#` liveness/continuation analysis with positive/refusal checks. Actual method emission depends on Sol-reviewed word-field/word-resume contract and serialized routing; no unchecked JVM operations. Existing Sol application work remains with its author. |
-| `luna_closure_link_finish`, `gpt-6-luna` | Implementing native-GHC reference smoke coverage | New `tests/e2e/test_native_reference_pipeline.py` and private fixture directory | Fresh local-module compile/link/run with exact GHC/tool/otool bindings; actual run waits for Root's one-heavy lease. Native-only result, not JVM compatibility. |
-| `luna_upstream_next`, `gpt-6-luna` | Selecting and preparing the next original upstream case | `test_ghc_testsuite_next_cases.py` and new case fixture/evidence only | One pinned codeGen/should_run case through the official harness, preserving actions/flags/goldens/ways; actual attempt waits for the one-heavy lease. Selection is preparation, not active implementation or qualification. |
+| Root `gpt-6.1-sol` | Integration, semantic interface review and qualification | This integration worktree; shared consumers/validators, CURRENT and receipts | Preserve passing installed candidate; review source-derived continuation/let seams before shared integration. |
+| `luna_compiler_regressions`, `gpt-6-luna` | Implementing source-derived nested boxed-Int case analysis | `/private/tmp/0029-nested-case-lower-20261029`; new `ModuleNestedCaseLower*.hs` and private family checks | First strict GHC analyzer check PASS: CAF remains Thunk, incoming boxed result R1/W0, source-derived saved W liveness. Tighten refusal checks, then deliver. Actual emission depends on Sol-reviewed word-field/word-resume contract and serialized routing; no unchecked operations. Existing Sol application work stays with its author. |
+| `luna_closure_link_finish`, `gpt-6-luna` | Tool implementation COMPLETE; independent FP edge review/qualification | Retained `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-luna-native-link-trial-20261029`; no new product write ownership | Native smoke integrated3b71c427a and executed PASS. Reviewing delivered48d722881 edge test/source before a bounded attempt; original author retains corrections. Review/qualification is not active implementation. |
+| `luna_upstream_next`, `gpt-6-luna` | Diagnosing next compiler outcome: original cgrun005 local let | Retained `jvm-ghc-wt-luna-upstream-next2-20261029` evidence; new isolated `ModuleLetBodyLower*.hs`/private family paths if the captured source supports a disjoint helper | Official attempt FAILED compile on local let. One bounded fresh frontend diagnostic assigned, then concrete narrow lowering implementation; shared Produce/Envelope/validator edits remain Root-owned. |
 
-No session slot is unused. The nested-case author has useful analyzer work while
+No session slot is unassigned; only two authors currently own compiler source
+outcomes, while the third reviews/qualifies a ready delivery. The nested-case
+author has useful analyzer work while
 the shared word-resume interface is reviewed; heavy checks are serialized, not
 counted as extra author capacity. Batch artifact/receipt refreshes only when the
 accepted product inputs change; these test/documentation deliveries do not
@@ -2260,6 +2262,21 @@ source-derived fixture and original GHC license are maintained under
 `tests/e2e/fixtures/upstream-T7689/`. This is the next compiler-family blocker,
 not a failure of the already passing Hello/FP examples. Controller results:
 `/private/tmp/jvm-ghc-upstream-T7689-{official-2,shape-1}/result.json`.
+
+Latest completed qualification: maintained-tool Double native/JVM PASS91.050s
+(controller109.905s), `/private/tmp/jvm-ghc-maintained-native-tools-double-1/`;
+fresh source and copied JAR exact1.5LF/empty stderr/0. Native two-module smoke
+plus explicit pinned otool inspection PASS2.221s (controller8.291s),
+`/private/tmp/jvm-ghc-native-reference-smoke-1/`. Both terminal handles consumed,
+no tracked owned PIDs live. No product input/receipt change or broad rerun.
+
+Official cgrun005: one normal attempt/one g1 skip/zero passes/one compile failure
+in16.48s; diagnostic `let is outside the producer scope`, no runtime or JAR.
+Original source/golden/license and exact failure retained in
+`tests/e2e/fixtures/upstream-cgrun005/` and
+`/private/tmp/jvm-ghc-upstream-cgrun005-official-1/`. Sol caught the per-case
+denominator mismatch before this run; retained Luna fixed it with synthetic
+controls for both original way selections. No reclassification or retry.
 
 No-Python diagnostic delivery12802e529 (integrated de0eed048): six trusted-tool
 controls show identical nested profiles succeed, while a differing child
