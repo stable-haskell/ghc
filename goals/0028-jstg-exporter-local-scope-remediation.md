@@ -2241,8 +2241,8 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 | Codex ledger / Luna | Completed, source integrated; retained without active turn | 94 retained metadata records,23 active test-way records,71 superseded. Historical total unavailable; no named profile-bound denominator. |
 | Codex Java consumer / Luna | Completed, preserved commits7f59f378 and45d4e483; isolated algebraic-consumer WT | Actual full007 envelope production Loader/class definition PASS, shifted placement and6 refusal controls PASS. Guest Main remains UNRUN; hand to Muse compiler. |
 | Codex native compiler / Sol | Completed/retired, committed688fc015cc023cc93e4dd5cc2779245b149ae365; author tree preserved | Full native007 envelope01e832a8... PASS; last FinishedMethod tightening UNCOMPILED, exact next command retained externally. No owned heavy job. |
-| Muse runtime +<=1child | Completed first source slice5a6c4cb13;0 children reported; no live implementation claimed | Root consumed REQUEST: one concrete read-before-race fixture ordering correction required before qualification; REQUEST-RESPONSE.md sent to retained owner. Reservation remains unchanged. |
-| Muse compiler +<=2children | LIVE since07:52:56KST, owned PID32790; child activity not yet publicly reported | /Users/angerman/Projects/zw3rk/jvm-ghc-wt-muse-compiler-20261030; large source-derived constructor/recursive Function/pattern-match outcome through installed/upstream execution. Three retained commits intaken into ITS branch; final native tightening needs check. |
+| Muse runtime +<=1child | Retained assignment RESUMED08:34:53KST within original09:41 deadline; no duplicate root; children unreported until actual status | Fix5a6c4cb13 race ordering before qualification; D005 NioWait terminal-fault close protocol authorized, D007 finite optimistic snapshot/commitLock fallback conditioned on caller/lock-order proof. Scheduler remains excluded. |
+| Muse compiler +<=2children | First run completed with two child deliveries; retained outcome RESUMED08:28 within original09:52 deadline, not a new owner | Six-commit batchcd4a74889 intaken by Root throughafa3b7057. Source strict-c/route PASS; Java delta/new controls/install/guest still pending. Parent owns actual runnable qualification cohort and followup fixes, no stale cgrun006 reimplementation. |
 
 Compiler Muse launch: `muse exec --yolo --parallel-tool-calls --json
 --workspace <compiler-WT> --max-model-steps 512 --prompt-file <external-PROMPT>`;
@@ -2251,9 +2251,10 @@ source-tree RSS4GiB/process24 and owned root-worktree growth25GiB guards.
 Source allowances do not change product limits. External public status/request/
 report directory `/Users/angerman/.local/share/jvm-ghc-hourly-progress/muse-compiler-20261030`.
 Native handoff copied there; source688fc015c and Java7f59f378/45d4e483 preserved.
-No active native Codex authors remain. Child counts stay unreported until actual
-workflow status confirms them; do not equate the six reserved slots with six
-active implementers. Runtime side operator owns its continuation, no duplicate root.
+No active native Codex authors remain. First two compiler children delivered and retired; new continuation child counts
+are reported from actual status, never inferred from six reserved slots. Root
+resumed the completed runtime assignment on explicit monitor steering; its former
+process was terminal, and no duplicate root was launched.
 
 No speculative downstream Codex lane is launched. First consume existing
 compiler delivery and ledger evidence. The next useful downstream memory/atomic
@@ -2311,10 +2312,32 @@ bindings. Preserve all attempts, official versus component/direct outcomes,
 unknown provenance and stale snapshots. Denominators come only from a named
 pinned discovered selection; 227 is a historical planning pool, not a measured
 qualification denominator. Ledger implementation and focused checks now PASS (15 ledger+28 runner controls).
-Historical selection/profile/time bindings remain incomplete: hourly/status
-reports say **upstream total unavailable — no reconciled named selection**,
-with the current full source commit. Never promote metadata revision counts
+Historical global selection/profile/time bindings remain incomplete. New named
+selection `ghc-testsuite:T7689:normal` is **1/1** at artifact source
+`e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec`; full upstream total remains
+unavailable. Report the selection and full commit, never1/227 or global coverage. Never promote metadata revision counts
 into test execution or compatibility counts. Root owns CURRENT/Make integration; authors use explicit worktree paths.
+
+Latest official evidence: T7689 normal upstream harness PASS1/1/0unexpected
+failures, outer78.3598s, preserved `/private/tmp/jvm-ghc-upstream-T7689-official-4`.
+Outer fixture ERROR remains separately recorded (pinned SOURCE symlink rejected
+as an owned output after harness PASS). Callsite corrected303e09127 using the
+existing exact-pinned-target/identical-owned-copy input validator; focused source
+controls2 PASS. No full repeat of identical passed harness inputs. Earlier
+setup3 NameError remains BLOCKED; hash helper fixedffdc20a48/eccc7372c with a
+maintained direct capture control. Ledger has both attempts, UTC/actual installed
+component/profile bindings, official PASS versus outer ERROR, plus retained
+unknown history; report named selection ID7e4042626b878cfb688509c8dff3580951a36fd7c943af6b5efa2b033feb805e.
+
+Current compiler batch status: native strict-c5.143s and complete route8.264s
+PASS on byte-identical source. New carrier control compiled in attempt2 but
+Root's ad-hoc link/cache runner failed setup (missing interfaces, duplicate
+objects, then object-name assertion); no product failure or carrier-check pass
+claimed. Preserve carrier1/2/3 logs; parent qualification cohort must use correct
+owned Main.o/Make setup instead of repeating passed component proofs. New
+compiler source itself is integrated, not installed-qualified. cgrun006 remains
+ALREADY qualified13LF/officialnormal at1d711a994; its stale README decline is not
+a new source gap. Root returned that correction to Muse's continuing outcome.
 
 Latest functional result: T7689 original pinned source now PASSES fresh native
 GHC, fresh installed-native compilation, and TWO copied-only standalone JAR

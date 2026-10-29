@@ -411,8 +411,10 @@ source/capture/Loader diagnostics are not official harness passes. Cursor state
 stays under `.build/ghc-testsuite/`; first-report imports are baseline visibility,
 not newly implemented support.
 
-Historical backfill currently has no reconciled named, pinned discovered
-selection with complete profile bindings: **upstream total unavailable**.
+The named `ghc-testsuite:T7689:normal` selection now reports **1/1** on
+implementation `e8e7c67303c83a6dfe9e259a200b62ce9b57d4ec`; its official harness
+PASS and subsequent outer-fixture source-symlink error are recorded separately.
+The historical global upstream total remains unavailable.
 The 227-declaration planning pool is never a denominator. Each future N/M names
 its actual discovered selection and preserves recipe/profile distinctions.
 Missing historical timestamps or source fingerprints remain UNKNOWN.
