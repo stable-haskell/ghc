@@ -818,7 +818,7 @@ buildLibraryEnvelope doc req methods = do
   let libraries = map LM.importId (mrImports req)
       statics = map LM.staticEntryId (mrStatics req)
       staticRows =
-        [LM.StaticEntry ident (staticKindOf classified ident) | ident <- statics]
+        [LM.StaticEntry ident (staticKindOf classified doc ident) | ident <- statics]
   Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) methods
     libraries statics (libraryDataBindings req) bindings (mrImports req) staticRows ctors defs)
 
@@ -1397,7 +1397,7 @@ buildCollectionEnvelope doc req casm = do
   bindings <- collectionBindings classified req ctors exts
   defs <- collectionDefs classified req
   let staticRows =
-        [LM.StaticEntry ident (staticKindOf classified ident) | ident <- cgStatics geo]
+        [LM.StaticEntry ident (staticKindOf classified doc ident) | ident <- cgStatics geo]
   Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) methods
     (cgImports geo) (cgStatics geo) (cgData geo)
     entryId (peDeclaringModule entry) entryLabel bindings (mrImports req) staticRows ctors defs)
@@ -1688,7 +1688,7 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
   defs <- invalid (buildStaticDefs classified ctors exts)
   let facts = asmFacts asm
       staticRows =
-        [LM.StaticEntry ident (staticKindOf classified ident) | ident <- asmStatics asm]
+        [LM.StaticEntry ident (staticKindOf classified doc ident) | ident <- asmStatics asm]
   -- The declaring module is the owning document's module, never a
   -- guess stripped off the entry identity (R26114: OwningDoc.module()
   -- is separate, main-is-other included). Byte-identical on the Hello
@@ -1708,20 +1708,28 @@ docIdent binding = case binding of
   DocStatic ident _ _ -> ident
 
 -- | Manifest statics-plan kind of one assembly static, mirroring
--- @Codegen.staticVal@: address bytes ride @addr@, the own THUNK
--- cell (an updatable closure without formals) rides @caf@, a
--- constructor-entity value rides @constructor@, and every other
--- value — an import, a nullary constructor value, a constructor
--- cell — rides @binding@. The external lifecycle flag never
--- decides: an imported @thunk@ (@stdout@) and a @constructor@
--- worker used as a value (@True@) both ride @binding@.
-staticKindOf :: [DocBinding] -> LM.Identity -> String
-staticKindOf rows target =
+-- @Codegen.staticVal@: address bytes ride @addr@, and an own THUNK
+-- cell or an imported nullary thunk rides @caf@. The external case
+-- is read only from the exact external declaration in the bound AST;
+-- constructor-entity values retain @constructor@ precedence.
+staticKindOf :: [DocBinding] -> AstDoc -> LM.Identity -> String
+staticKindOf rows doc target =
   case [binding | binding <- rows, docIdent binding == target] of
     [DocString _ _] -> "addr"
     [DocCode _ "updatable" [] _ _] -> "caf"
-    _ | LM.identEntity target == "constructor" -> "constructor"
+    [_] -> "binding"
+    [] | LM.identEntity target == "constructor" -> "constructor"
+      | isNullaryThunk -> "caf"
       | otherwise -> "binding"
+    _ -> "binding"
+  where
+    isNullaryThunk = case
+      [ (arity, lf)
+      | AstExternal ident arity lf _ _ _ <- astExternals doc
+      , globalRef "envelope external" ident == Right target
+      ] of
+        [(0, "thunk")] -> True
+        _ -> False
 
 -- | Declared binder spellings per top-level identity key: address
 -- items denote addresses, closures replay their declared result

@@ -142,6 +142,7 @@ main = do
     Left refusal -> ioError (userError ("envelope refused: " ++ refusalMessage refusal))
     Right produced -> pure produced
   positive env docDigest srcDigest vectorDir
+  externalStaticKindControls doc docDigest srcDigest
   refusalRows doc docText docDigest srcDigest
   multiProducerRows tool doc raw docDigest srcDigest
   codecControls tool docText
@@ -298,12 +299,57 @@ positive env docDigest srcDigest vectorDir = do
   assert "envelope import rows match the admitted calls" (envImportRows env == expectedImportRows)
   assert "envelope static rows pin the table" (envStaticRows env == expectedStaticRows)
   assert "envelope static kinds mirror staticVal"
-    (map LM.staticEntryKind (envStaticRows env) == ["addr", "binding", "caf", "binding"])
+    (map LM.staticEntryKind (envStaticRows env) == ["addr", "caf", "caf", "binding"])
   assert "envelope constructors match the declaration" (envCtors env == expectedCtors)
   assert "envelope static defs match the document cells" (envStaticDefs env == expectedStaticDefs)
   checkMain3Bytes env
   mapM_ (checkVector vectorDir srcDigest) (envMethods env)
   checkEnvelopeOrder (encodeEnvelope env)
+
+-- | Static kinds for external references follow the exact source
+-- declaration. A nullary thunk is a CAF; a positive-arity thunk and
+-- an ordinary function remain bindings. The constructor worker row
+-- in the primary fixture remains pinned independently by
+-- 'expectedStaticRows'.
+externalStaticKindControls :: AstDoc -> String -> String -> IO ()
+externalStaticKindControls doc docDigest srcDigest = do
+  (_, stdout, _, _) <- pure staticQuad
+  thunkEnv <- produce (setExternal stdout 0 "thunk")
+  functionEnv <- produce (setExternal stdout 2 "thunk")
+  ordinaryEnv <- produce (setExternal stdout 0 "function")
+  let missingExternal = doc
+        { astExternals = filter ((/= Just stdout) . globalIdentity . externalIdent)
+            (astExternals doc) }
+  assert ("external nullary thunk is a CAF: " ++ show (staticKind thunkEnv stdout))
+    (staticKind thunkEnv stdout == Just "caf")
+  assert ("external positive-arity thunk is a binding: " ++ show (staticKind functionEnv stdout))
+    (staticKind functionEnv stdout == Just "binding")
+  assert ("external nullary function is a binding: " ++ show (staticKind ordinaryEnv stdout))
+    (staticKind ordinaryEnv stdout == Just "binding")
+  assert "missing external declaration still refuses"
+    (isLeft (produceEnvelope docDigest srcDigest missingExternal))
+  where
+    produce candidate = case produceEnvelope docDigest srcDigest candidate of
+      Left refusal -> ioError (userError ("external static control refused: " ++ refusalMessage refusal))
+      Right env -> pure env
+    setExternal target arity lifecycle = doc
+      { astExternals = map update (astExternals doc) }
+      where
+        update ext@(AstExternal ident _ _ details reps deadEnd)
+          | globalIdentity ident == Just target =
+              AstExternal ident arity lifecycle details reps deadEnd
+          | otherwise = ext
+    globalIdentity ident = case ident of
+      AstIdent BindingEntity (Just unit) (Just modul) ns name parent ordinal ->
+        Just (LM.Identity "binding" unit modul name ns (fmap fromInteger ordinal) parent)
+      AstIdent ConstructorEntity (Just unit) (Just modul) ns name parent ordinal ->
+        Just (LM.Identity "constructor" unit modul name ns (fmap fromInteger ordinal) parent)
+      _ -> Nothing
+    externalIdent (AstExternal ident _ _ _ _ _) = ident
+    staticKind env ident =
+      LM.staticEntryKind <$> case [row | row <- envStaticRows env, LM.staticEntryId row == ident] of
+        [row] -> Just row
+        _ -> Nothing
 
 checkMethod :: FinishedMethod -> IO ()
 checkMethod method = do
@@ -446,14 +492,13 @@ expectedImportRows =
   where
     (unpack, hPutStr2, runMainIO) = callTriple
 
--- | The four manifest statics with their @staticVal@ kinds: the
--- address bytes ride @addr@, the imported value and the nullary
--- constructor value ride @binding@, and the own THUNK cell rides
--- @caf@.
+-- | The four manifest statics with their @staticVal@ kinds: address
+-- bytes ride @addr@, the imported nullary thunk and own THUNK cell
+-- ride @caf@, and the nullary constructor value rides @binding@.
 expectedStaticRows :: [LM.StaticEntry]
 expectedStaticRows =
   [ LM.StaticEntry main3 "addr"
-  , LM.StaticEntry stdout "binding"
+  , LM.StaticEntry stdout "caf"
   , LM.StaticEntry main2 "caf"
   , LM.StaticEntry true "binding"
   ]
