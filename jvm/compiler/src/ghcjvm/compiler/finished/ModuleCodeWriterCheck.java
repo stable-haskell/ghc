@@ -5,6 +5,7 @@ package ghcjvm.compiler.finished;
 import static java.lang.constant.ConstantDescs.CD_int;
 
 import ghcjvm.rts.CafRegistry;
+import ghcjvm.rts.Fiber;
 import ghcjvm.rts.Info;
 import ghcjvm.rts.Json;
 import ghcjvm.rts.Thunk;
@@ -30,6 +31,8 @@ import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -2384,6 +2387,234 @@ public final class ModuleCodeWriterCheck {
     }
   }
 
+  /** Actual source-owned THUNK0 -> one W1/R0 result-string resume. */
+  private static void nativeWordResultEnvelopeChecks(Path envelopePath)
+      throws ReflectiveOperationException {
+    try {
+      byte[] envelope = Files.readAllBytes(envelopePath);
+      String raw = new String(envelope, StandardCharsets.UTF_8);
+      Map<String, Object> root = ModuleEnvelopeMain.EnvelopeJson.obj(
+          ModuleEnvelopeMain.EnvelopeJson.parse(raw), "envelope");
+      check("native word-result source hash is pinned",
+          "38960623ca937d1d134bde4fbbac00c60181fa4f87c978f74e463bd52ab06915"
+              .equals(root.get("source_sha256")));
+      check("native word-result document hash is pinned",
+          "06999dde86e17b7bf63471da5210b30c3f0f282679befd32ba51c87e0ccc1f46"
+              .equals(root.get("doc_sha256")));
+      check("native word-result envelope hash is pinned",
+          "8250e494114428d40b3a2ca40878f242f721e0ab0c7a6c925e90b2beb2c76cfb"
+              .equals(hexDigest(envelope)));
+      List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+      for (String methodJson : rawObjectArray(raw, "methods")) {
+        methods.add(FinishedModuleReplay.decode(methodJson));
+      }
+      ModuleCodeWriter.ModuleSpec spec = doubleCaseSpec(root, methods, caseIds(root.get("statics")));
+      check("word-result envelope carries seven source methods", methods.size() == 7);
+      check("word-result CAF entry and resume share one binding and occupy b1/b2",
+          methods.size() >= 3
+              && methods.get(1).binding().equals(methods.get(2).binding())
+              && methods.get(1).binding().name().equals("resultString")
+              && methods.get(1).infos().get(0).kind() == FinishedModuleReplay.InfoKind.THUNK
+              && methods.get(2).infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT
+              && methods.get(1).infos().get(0).index() == 1
+              && methods.get(2).infos().get(0).index() == 2
+              && methods.stream().filter(m -> m.binding().equals(methods.get(1).binding())).count() == 2);
+      check("word-result worker is a distinct source-owned W3 function",
+          methods.get(0).binding().name().equals("fused")
+              && methods.get(0).infos().get(0).kind() == FinishedModuleReplay.InfoKind.FUNCTION
+              && methods.get(0).infos().get(0).formalArity() == 3
+              && methods.get(0).infos().get(0).incomingW() == 3);
+
+      byte[] direct = ModuleCodeWriter.buildCollection(spec);
+      check("native word-result CAF builds through collection writer", direct.length > 0);
+      ClassModel model = ClassFile.of().parse(direct);
+      var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+          ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
+              model.superclass().orElseThrow().asSymbol()))
+              .orElse(ClassHierarchyResolver.defaultResolver())));
+      var errors = verifier.verify(model);
+      if (!errors.isEmpty()) System.out.println("  word-result class verification: " + errors);
+      check("native word-result class verifies", errors.isEmpty());
+
+      Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(List.of(envelope));
+      check("native word-result envelope consumer retains collection class",
+          java.util.Arrays.equals(entries.get("hs/main/Main.class"), direct));
+      Class<?> generated = defineGenerated(direct);
+      Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)
+          .newInstance(new Info[spec.imports().size()], new Object[spec.statics().size()],
+              new Info[spec.constructorBindings().size()]);
+      Info entryInfo = (Info) generated.getMethod("info", int.class)
+          .invoke(instance, methods.get(1).infos().get(0).index());
+      Info resumeInfo = (Info) generated.getMethod("info", int.class)
+          .invoke(instance, methods.get(2).infos().get(0).index());
+      Info workerInfo = (Info) generated.getMethod("info", int.class)
+          .invoke(instance, methods.get(0).infos().get(0).index());
+      check("native word-result info table retains THUNK, RETURN_POINT, FUNCTION",
+          entryInfo.kind == ghcjvm.rts.Abi.THUNK
+              && resumeInfo.kind == ghcjvm.rts.Abi.RETURN_POINT
+              && workerInfo.kind == ghcjvm.rts.Abi.FUNCTION);
+      var staticsField = generated.getDeclaredField("statics");
+      staticsField.setAccessible(true);
+      Object[] residents = (Object[]) staticsField.get(instance);
+      int cafSlot = spec.statics().indexOf(methods.get(1).binding());
+      check("native word-result generated constructor registers only its CAF entry",
+          cafSlot >= 0 && residents[cafSlot] instanceof Thunk
+              && java.util.Arrays.stream(residents).filter(value -> value instanceof Thunk).count() == 1);
+      Fiber fiber = new Fiber(1000L, 128, false);
+      int status = (int) generated.getMethod("run", int.class, Fiber.class)
+          .invoke(instance, methods.get(1).infos().get(0).index(), fiber);
+      check("word-result CAF entry returns CONTINUE", status == ghcjvm.rts.Abi.CONTINUE);
+      check("word-result CAF entry sets next to the exact W3 worker", fiber.next == workerInfo);
+      check("word-result CAF entry stages all three Float bit words",
+          fiber.w[0] == 1065353217L && fiber.w[1] == 1065353214L
+              && fiber.w[2] == 3212836864L);
+      check("word-result CAF entry pushes exactly its continuation Info",
+          fiber.stackDepthRefs() == 1 && fiber.popR() == resumeInfo
+              && fiber.stackDepthRefs() == 0);
+
+      List<FinishedModuleReplay.FinishedMethod> missingResume = new ArrayList<>(methods);
+      missingResume.remove(2);
+      expectRefused("word-result CAF cannot lose its resume",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, missingResume, caseIds(root.get("statics")))));
+
+      List<FinishedModuleReplay.FinishedMethod> detached = new ArrayList<>(methods);
+      FinishedModuleReplay.FinishedMethod originalEntry = detached.get(1);
+      List<FinishedModuleReplay.Op> detachedCode = new ArrayList<>(originalEntry.code());
+      boolean edgeRemoved = removeOwnResumeReference(detachedCode);
+      check("word-result detached-resume mutant is located", edgeRemoved);
+      detached.set(1, new FinishedModuleReplay.FinishedMethod(originalEntry.binding(),
+          originalEntry.owner(), originalEntry.name(), originalEntry.descriptor(),
+          originalEntry.docHash(), originalEntry.srcHash(), originalEntry.maxLocals(),
+          originalEntry.infos(), detachedCode));
+      expectRefused("word-result detached resume refuses",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, detached, caseIds(root.get("statics")))));
+
+      List<FinishedModuleReplay.FinishedMethod> foreign = new ArrayList<>(methods);
+      FinishedModuleReplay.FinishedMethod foreignMethod = foreign.get(3);
+      List<FinishedModuleReplay.Op> foreignCode = new ArrayList<>(foreignMethod.code());
+      int foreignReturn = foreignCode.size() - 1;
+      foreignCode.addAll(foreignReturn, List.of(
+          new FinishedModuleReplay.LoadOp("aload", 1),
+          new FinishedModuleReplay.LoadOp("aload", 0),
+          new FinishedModuleReplay.FieldOp("getfield", foreignMethod.owner(), "infos",
+              "[Lghcjvm/rts/Info;"),
+          new FinishedModuleReplay.LdcIntOp(originalEntry.infos().get(0).index() + 1),
+          new FinishedModuleReplay.ArrayOp("aaload"),
+          new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "pushInfo",
+              "(Lghcjvm/rts/Info;)V")));
+      foreign.set(3, new FinishedModuleReplay.FinishedMethod(foreignMethod.binding(),
+          foreignMethod.owner(), foreignMethod.name(), foreignMethod.descriptor(),
+          foreignMethod.docHash(), foreignMethod.srcHash(), foreignMethod.maxLocals(),
+          foreignMethod.infos(), foreignCode));
+      expectRefused("word-result resume refuses a foreign method owner",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, foreign, caseIds(root.get("statics")))));
+
+      List<FinishedModuleReplay.Op> selfCode = new ArrayList<>(originalEntry.code());
+      boolean selfTargeted = replaceOwnResumeTarget(
+          selfCode, originalEntry.infos().get(0).index());
+      check("word-result self-edge mutant is located", selfTargeted);
+      List<FinishedModuleReplay.FinishedMethod> selfEdge = new ArrayList<>(methods);
+      selfEdge.set(1, new FinishedModuleReplay.FinishedMethod(originalEntry.binding(),
+          originalEntry.owner(), originalEntry.name(), originalEntry.descriptor(),
+          originalEntry.docHash(), originalEntry.srcHash(), originalEntry.maxLocals(),
+          originalEntry.infos(), selfCode));
+      expectRefused("word-result self-edge refuses",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, selfEdge, caseIds(root.get("statics")))));
+
+      List<FinishedModuleReplay.FinishedMethod> extraResume = new ArrayList<>(methods);
+      FinishedModuleReplay.FinishedMethod originalContinuation = extraResume.get(2);
+      var continuationInfo = originalContinuation.infos().get(0);
+      extraResume.add(new FinishedModuleReplay.FinishedMethod(originalContinuation.binding(),
+          originalContinuation.owner(), "extraWordResult", originalContinuation.descriptor(),
+          originalContinuation.docHash(), originalContinuation.srcHash(),
+          originalContinuation.maxLocals(), List.of(new FinishedModuleReplay.MethodInfo(
+              7, continuationInfo.kind(), "b7", continuationInfo.formalArity(),
+              continuationInfo.incomingW(), continuationInfo.incomingR(),
+              continuationInfo.savedW(), continuationInfo.savedR(),
+              continuationInfo.captureWordsFullWidth())), originalContinuation.code()));
+      expectRefused("word-result extra same-binding resume refuses",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, extraResume, caseIds(root.get("statics")))));
+
+      List<FinishedModuleReplay.FinishedMethod> wrongGeometry = new ArrayList<>(methods);
+      FinishedModuleReplay.FinishedMethod originalResume = wrongGeometry.get(2);
+      FinishedModuleReplay.MethodInfo originalInfo = originalResume.infos().get(0);
+      wrongGeometry.set(2, new FinishedModuleReplay.FinishedMethod(originalResume.binding(),
+          originalResume.owner(), originalResume.name(), originalResume.descriptor(),
+          originalResume.docHash(), originalResume.srcHash(), originalResume.maxLocals(),
+          List.of(new FinishedModuleReplay.MethodInfo(originalInfo.index(), originalInfo.kind(),
+              originalInfo.name(), originalInfo.formalArity(), 0, 1,
+              originalInfo.savedW(), originalInfo.savedR(), originalInfo.captureWordsFullWidth())),
+          originalResume.code()));
+      expectRefused("word-result resume cannot claim REF geometry",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, wrongGeometry, caseIds(root.get("statics")))));
+
+      List<FinishedModuleReplay.FinishedMethod> wrongReceiver = new ArrayList<>(methods);
+      FinishedModuleReplay.FinishedMethod resume = wrongReceiver.get(2);
+      List<FinishedModuleReplay.Op> wrongReceiverCode = new ArrayList<>(resume.code());
+      int applyWord = -1;
+      for (int i = 0; i < wrongReceiverCode.size(); i++) {
+        if (wrongReceiverCode.get(i) instanceof FinishedModuleReplay.InvokeOp call
+            && call.owner().equals("ghcjvm.rts.Apply") && call.name().equals("applyWord")) {
+          applyWord = i;
+          break;
+        }
+      }
+      boolean receiverChanged = applyWord >= 6
+          && wrongReceiverCode.get(applyWord - 6).equals(new FinishedModuleReplay.LoadOp("aload", 1));
+      check("word-result ApplyWord wrong-receiver mutant is located", receiverChanged);
+      if (receiverChanged) {
+        wrongReceiverCode.set(applyWord - 6, new FinishedModuleReplay.LoadOp("aload", 0));
+        wrongReceiver.set(2, new FinishedModuleReplay.FinishedMethod(resume.binding(),
+            resume.owner(), resume.name(), resume.descriptor(), resume.docHash(), resume.srcHash(),
+            resume.maxLocals(), resume.infos(), wrongReceiverCode));
+        expectRefused("word-result ApplyWord refuses the wrong Fiber receiver",
+            () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+                root, wrongReceiver, caseIds(root.get("statics")))));
+      }
+      List<FinishedModuleReplay.Binding> noCaf = new ArrayList<>(caseIds(root.get("statics")));
+      noCaf.remove(methods.get(1).binding());
+      expectRefusedContaining("word-result THUNK cannot lose its CAF slot",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(root, methods, noCaf)),
+          "missing its static CAF cell");
+    } catch (java.io.IOException e) {
+      throw new AssertionError("cannot read native word-result envelope", e);
+    }
+  }
+
+  private static String hexDigest(byte[] bytes) {
+    try {
+      byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+      StringBuilder out = new StringBuilder(digest.length * 2);
+      for (byte value : digest) out.append(String.format("%02x", value & 0xff));
+      return out.toString();
+    } catch (NoSuchAlgorithmException impossible) {
+      throw new AssertionError("SHA-256 is unavailable", impossible);
+    }
+  }
+
+  private static boolean removeOwnResumeReference(List<FinishedModuleReplay.Op> code) {
+    for (int i = 0; i + 5 < code.size(); i++) {
+      if (code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 1).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+          && code.get(i + 2) instanceof FinishedModuleReplay.FieldOp field
+          && field.op().equals("getfield") && field.name().equals("infos")
+          && code.get(i + 3) instanceof FinishedModuleReplay.LdcIntOp
+          && code.get(i + 4).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+          && code.get(i + 5) instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals("pushInfo")) {
+        code.subList(i, i + 6).clear();
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Actual boxed-Float envelope and the old, invalid static-root store order. */
   private static void nativeFloatStoreEnvelopeChecks(Path envelopePath) {
     try {
@@ -3123,7 +3354,7 @@ public final class ModuleCodeWriterCheck {
    * Run only under the caller's admitted bounded native/JVM test
    * controller.
    */
-  public static void main(String[] args) {
+  public static void main(String[] args) throws ReflectiveOperationException {
     if (args.length == 2 && args[0].equals("--native-ref-case-envelope")) {
       nativeRefCaseChecks(Path.of(args[1]));
       if (failures != 0) {
@@ -3146,6 +3377,16 @@ public final class ModuleCodeWriterCheck {
         throw new AssertionError(failures + " of " + checks + " native Double CAF checks failed");
       }
       System.out.println("ModuleCodeWriterCheck: " + checks + " native Double CAF checks passed");
+      return;
+    }
+    if (args.length == 2 && args[0].equals("--native-word-result-envelope")) {
+      nativeWordResultEnvelopeChecks(Path.of(args[1]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks
+            + " native word-result CAF checks failed");
+      }
+      System.out.println("ModuleCodeWriterCheck: " + checks
+          + " native word-result CAF checks passed");
       return;
     }
     if (args.length == 2 && args[0].equals("--native-float-store-envelope")) {
