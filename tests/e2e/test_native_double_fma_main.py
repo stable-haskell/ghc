@@ -22,12 +22,16 @@ FIXTURE = ROOT / "tests/e2e/fixtures/native-double-fma-main"
 SOURCE_SHA256 = "897552ef806645f5670b9dd80f391d0df9f74dc5c6997d5b5d9ad9c31a96aa59"
 DOC_SHA256 = "6686524493702b4a23abb3bb3df7ea5b24677fc4f9f7c0d48b9dc37cd1888494"
 ORACLE_ROW = 27
+EXACT_ORACLE_SELECTOR = 96
 ROW_BITS = (0x3FF0000000000001, 0x3FEFFFFFFFFFFFFE, 0xBFF0000000000000)
 EXPECTED_BITS = 0xB970000000000000
 EXPECTED_SIGNED = -5084563979301289984
 DOUBLE_VARIANTS = {
     "fmadd": {
         "fixture": FIXTURE / "Main.hs",
+        "capture_fixture": FIXTURE / "Main.jstg.json",
+        "capture_provenance": FIXTURE / "capture.json",
+        "capture_doc_sha256": DOC_SHA256,
         "primitive": "fmaddDouble#",
         "selector": 96,
         "model": "Fmadd",
@@ -36,27 +40,36 @@ DOUBLE_VARIANTS = {
     },
     "fmsub": {
         "fixture": ROOT / "tests/e2e/fixtures/native-double-fma-main-fmsub/Main.hs",
+        "capture_fixture": ROOT / "tests/e2e/fixtures/native-double-fma-main-fmsub/Main.jstg.json",
+        "capture_provenance": ROOT / "tests/e2e/fixtures/native-double-fma-main-fmsub/capture.json",
         "primitive": "fmsubDouble#",
         "selector": 120,
         "model": "Fmsub",
         "source_sha256": "a0ed982d3bf5cb232ad67a0c2ea32c0167c85fce3bbd07ffa413ffffe2aa2fee",
-        "capture_status": "UNRUN",
+        "capture_doc_sha256": "5ddf3ac7d838656cd1c37a8230975e286dcf310aefac72882896b6205495f359",
+        "capture_status": "CAPTURED",
     },
     "fnmadd": {
         "fixture": ROOT / "tests/e2e/fixtures/native-double-fma-main-fnmadd/Main.hs",
+        "capture_fixture": ROOT / "tests/e2e/fixtures/native-double-fma-main-fnmadd/Main.jstg.json",
+        "capture_provenance": ROOT / "tests/e2e/fixtures/native-double-fma-main-fnmadd/capture.json",
         "primitive": "fnmaddDouble#",
         "selector": 144,
         "model": "Fnmadd",
         "source_sha256": "51f482b8bf43974c1d73593eeae968352261d96ed0099e8c3aa319ca127b960e",
-        "capture_status": "UNRUN",
+        "capture_doc_sha256": "5c66984d2b2641d6f056f6622a8163194976dc44d2d7544a259ec10592370bc8",
+        "capture_status": "CAPTURED",
     },
     "fnmsub": {
         "fixture": ROOT / "tests/e2e/fixtures/native-double-fma-main-fnmsub/Main.hs",
+        "capture_fixture": ROOT / "tests/e2e/fixtures/native-double-fma-main-fnmsub/Main.jstg.json",
+        "capture_provenance": ROOT / "tests/e2e/fixtures/native-double-fma-main-fnmsub/capture.json",
         "primitive": "fnmsubDouble#",
         "selector": 168,
         "model": "Fnmsub",
         "source_sha256": "12643890eef9c59b59781f9cbf7d9247565b5fd8b23d0fb27cb03536345ae74b",
-        "capture_status": "UNRUN",
+        "capture_doc_sha256": "99b4919f3f1ec89dd8ce0fe80b37e4d4d176bfd5d03f8124c1f5d0d21d348576",
+        "capture_status": "CAPTURED",
     },
 }
 NATIVE_FMA_TEST = ROOT / "tests/e2e/test_native_fma.py"
@@ -113,9 +126,12 @@ native_tools = _load("native_reference_tools_for_double_fma_main", ROOT / "tests
 common, demo = basics.common, basics.demo
 
 
-def _check_captured_doc(test: unittest.TestCase, source: bytes, doc_bytes: bytes) -> dict:
-    test.assertEqual(_sha(source), SOURCE_SHA256)
-    test.assertEqual(_sha(doc_bytes), DOC_SHA256)
+def _check_captured_doc(test: unittest.TestCase, source: bytes, doc_bytes: bytes,
+                        variant: str = "fmadd") -> dict:
+    case = DOUBLE_VARIANTS[variant]
+    test.assertEqual(_sha(source), case["source_sha256"])
+    test.assertIsNotNone(case["capture_doc_sha256"], f"{variant} capture is not yet pinned")
+    test.assertEqual(_sha(doc_bytes), case["capture_doc_sha256"])
     doc = json.loads(doc_bytes)
     test.assertEqual((doc.get("format"), doc.get("version"), doc.get("opt")),
                      ("jstg", "2.2-draft", "-O1"))
@@ -130,7 +146,7 @@ def _check_captured_doc(test: unittest.TestCase, source: bytes, doc_bytes: bytes
     test.assertIsInstance(formals, list)
     test.assertEqual([formal.get("reps") for formal in formals], [["double"], ["double"], ["double"]])
     test.assertEqual(rhs.get("body"), {"args": [{"var": formal["id"]} for formal in formals], "e": "op",
-                                        "op": {"k": "primop", "name": "fmaddDouble#"},
+                                        "op": {"k": "primop", "name": case["primitive"]},
                                         "result_reps": ["double"]})
     result_rhs = _entry(entries, "resultString")["rhs"]
     expr = result_rhs["body"]
@@ -140,7 +156,9 @@ def _check_captured_doc(test: unittest.TestCase, source: bytes, doc_bytes: bytes
     return {"worker_identity": worker_id, "result_identity": _entry(entries, "resultString")["binder"]["id"]}
 
 
-def _check_installed_capture(test: unittest.TestCase, capture: Path, jar: Path, source: bytes) -> dict:
+def _check_installed_capture(test: unittest.TestCase, capture: Path, jar: Path, source: bytes,
+                             variant: str = "fmadd") -> dict:
+    case = DOUBLE_VARIANTS[variant]
     test.assertTrue(capture.is_dir() and not capture.is_symlink(), "missing installed source capture")
     test.assertEqual({path.name for path in capture.iterdir()}, {CAPTURE_DOC, CAPTURE_RECEIPT})
     doc_path, receipt_path = capture / CAPTURE_DOC, capture / CAPTURE_RECEIPT
@@ -148,7 +166,7 @@ def _check_installed_capture(test: unittest.TestCase, capture: Path, jar: Path, 
     test.assertTrue(receipt_path.is_file() and not receipt_path.is_symlink())
     doc_bytes, receipt_bytes = doc_path.read_bytes(), receipt_path.read_bytes()
     test.assertLessEqual(len(doc_bytes), 1 << 20)
-    shape = _check_captured_doc(test, source, doc_bytes)
+    shape = _check_captured_doc(test, source, doc_bytes, variant)
     receipt = json.loads(receipt_bytes)
     test.assertEqual(set(receipt), {"schema_version", "phase", "source_sha256", "jstg_sha256", "jar_sha256"})
     test.assertEqual((receipt.get("schema_version"), receipt.get("phase")), (1, "assembled"))
@@ -204,7 +222,7 @@ class NativeDoubleFmaMainFixture(unittest.TestCase):
         self.assertEqual(self.doc["module"], {"unit": "main", "name": "Main"})
         self.assertEqual(self.doc["opt"], "-O1")
         self.assertEqual(self.capture["primitive"], "fmaddDouble#")
-        self.assertEqual(self.capture["oracle_selector"], ORACLE_ROW)
+        self.assertEqual(self.capture["oracle_selector"], EXACT_ORACLE_SELECTOR)
 
     def test_captured_double_worker_and_fused_witness_match_oracle_row(self) -> None:
         worker = _entry(self.entries, "fused")
@@ -281,18 +299,34 @@ class NativeDoubleFmaMainFixture(unittest.TestCase):
                 expected_signed = expected_bits if expected_bits < (1 << 63) else expected_bits - (1 << 64)
                 selector = case["selector"]
                 self.assertEqual(exact_rows[selector], expected_signed)
-                self.assertEqual(selector, 96 + 24 * (tuple(DOUBLE_VARIANTS).index(name)))
+                self.assertEqual(selector, EXACT_ORACLE_SELECTOR + 24 * (tuple(DOUBLE_VARIANTS).index(name)))
+                self.assertEqual(case["capture_status"], "CAPTURED")
+                capture = case["capture_fixture"].read_bytes()
+                shape = _check_captured_doc(self, source, capture, name)
+                self.assertEqual(shape["worker_identity"]["ord"], 0)
+                provenance = json.loads(case["capture_provenance"].read_bytes())
+                self.assertEqual(provenance["document_sha256"], _sha(capture))
+                self.assertEqual(provenance["document_bytes"], len(capture))
+                self.assertEqual(provenance["source_sha256"], _sha(source))
+                self.assertEqual(provenance["primitive"], case["primitive"])
+                self.assertEqual(provenance["oracle_selector"], selector)
+                self.assertEqual(provenance["capture_controller_exit"], 0)
+                self.assertEqual(provenance["frontend_sha256"],
+                                 "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5")
+                self.assertEqual(provenance["frontend_profile_sha256"],
+                                 "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4")
+                self.assertEqual(provenance["flags"], ["-O1", "-no-link", "-no-user-package-db", "-package-env", "-"])
+                self.assertEqual(provenance["capture_status"], "SOURCE_CAPTURE_ONLY")
                 if name == "fmadd":
-                    self.assertEqual(case["capture_status"], "CAPTURED")
-                    self.assertEqual((selector, expected_signed), (ORACLE_ROW + 69, EXPECTED_SIGNED))
-                else:
-                    self.assertEqual(case["capture_status"], "UNRUN",
-                                     "new variant captures await the shared bounded capture batch")
+                    self.assertEqual((selector, expected_signed), (EXACT_ORACLE_SELECTOR, EXPECTED_SIGNED))
 
 
-def _run_full_pipeline(test: unittest.TestCase) -> None:
-    source = (FIXTURE / "Main.hs").read_bytes()
-    test.assertEqual(_sha(source), SOURCE_SHA256)
+def _run_full_pipeline(test: unittest.TestCase, variant: str = "fmadd") -> None:
+    case = DOUBLE_VARIANTS[variant]
+    if case["capture_doc_sha256"] is None:
+        test.skipTest(f"{variant} frontend capture is UNRUN; installed pipeline awaits the shared capture batch")
+    source = case["fixture"].read_bytes()
+    test.assertEqual(_sha(source), case["source_sha256"])
     oracle_rows = native_fma._exact385_inputs(test)
     oracle_source = native_fma.EXACT_ORACLE_SOURCE.read_bytes()
     oracle_main_path = ROOT / "tests/primops/fixtures/fma-exact-oracle/FmaExactOracleNativeMain.hs"
@@ -300,13 +334,14 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
     test.assertEqual(_sha(oracle_main), "d55282fcd664978e6dfdd982aea191ef2c29fe59915337f6d0fcbc5b688491fd")
     oracle_expected = native_fma.EXACT_ORACLE_EXPECTED.read_bytes()
     test.assertEqual(_sha(oracle_expected), native_fma.EXACT_ORACLE_EXPECTED_SHA256)
-    oracle_selector = DOUBLE_VARIANTS["fmadd"]["selector"]
-    expected_bits = native_fma.model.fma_lane("Fmadd", "D", *ROW_BITS)
-    test.assertEqual(expected_bits, EXPECTED_BITS)
+    oracle_selector = case["selector"]
+    expected_bits = native_fma.model.fma_lane(case["model"], "D", *ROW_BITS)
+    if variant == "fmadd":
+        test.assertEqual(expected_bits, EXPECTED_BITS)
     expected_signed = expected_bits if expected_bits < (1 << 63) else expected_bits - (1 << 64)
     test.assertEqual(oracle_rows[oracle_selector], expected_signed)
     expected_stdout = f"{expected_signed}\n".encode("ascii")
-    tag = "native-double-fma-main"
+    tag = "native-double-fma-main" if variant == "fmadd" else "native-double-fma-main-" + variant
     pro = basics._prologue(test, tag)
     work_names = ("oracle", "native-main", "native-tmp", "native-home", "installed", "copy")
     work = {name: demo.fresh_work(test, f"{tag}-{name}-") for name in work_names}
@@ -338,8 +373,8 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
         "copied_jar_run": [str(pro.java), "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
     }
     files = basics._stable_files(pro) | {
-        "test": Path(__file__), "main_fixture": FIXTURE / "Main.hs",
-        "main_jstg_fixture": FIXTURE / "Main.jstg.json", "capture_provenance": FIXTURE / "capture.json",
+        "test": Path(__file__), "main_fixture": case["fixture"],
+        "main_jstg_fixture": case["capture_fixture"], "capture_provenance": case["capture_provenance"],
         "native_fma_contract": NATIVE_FMA_TEST,
         "native_reference_source": native_fma.ORACLE_PATH,
         "native_reference_main": native_fma.ORACLE_MAIN_PATH,
@@ -366,7 +401,7 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
     record = {"native_oracle": "UNRUN", "native_main": "UNRUN", "installed_compile": "UNRUN",
               "copied_jar_runs": [], "oracle_selector": oracle_selector,
               "expected_stdout": expected_stdout.decode("ascii"),
-              "claim": "one source-bound Double# fmadd CAF Main, compared with frozen native-exact385 selector 96"}
+              "claim": f"one source-bound Double# {variant} CAF Main, compared with frozen native-exact385 selector {oracle_selector}"}
     try:
         built_oracle = native_compile_tools._run_compiler(test, pro.logdir, "oracle-compile",
             commands["oracle_compile"], work["oracle"], common.COMPILE_TIMEOUT, native_env, native_profile)
@@ -390,7 +425,8 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
                                               native_bin, work["native-home"])
         test.assertIsNone(native_run.ended)
         test.assertEqual((native_run.status, native_run.stderr, native_run.stdout),
-                         (0, b"", expected_stdout), "fresh native Main differs from accepted oracle row 27")
+                         (0, b"", expected_stdout),
+                         f"fresh native Main differs from frozen native-exact385 selector {oracle_selector}")
         record["native_main"] = {"returncode": 0, "stdout_sha256": _sha(native_run.stdout)}
 
         built_cli = basics._compile(test, pro, "installed-compile", commands["installed_compile"], work["installed"])
@@ -406,7 +442,7 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
             test.assertEqual(built_cli.stderr, expected_notice,
                              "installed compile stderr changed beyond the existing Java alias notice")
             stderr_kind = "java-alias-notice"
-        shape = _check_installed_capture(test, capture, jar, source)
+        shape = _check_installed_capture(test, capture, jar, source, variant)
         capture_bindings = {name: basics._file_binding(capture / name)
                             for name in (CAPTURE_DOC, CAPTURE_RECEIPT)}
         record["installed_compile"] = {"returncode": 0, "stderr_classification": stderr_kind,
@@ -422,7 +458,8 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
                                                "stdout_sha256": _sha(run.stdout),
                                                "stderr_sha256": _sha(run.stderr)})
             test.assertEqual((run.returncode, run.stdout, run.stderr),
-                             (0, expected_stdout, b""), f"copied JAR launch {attempt} differs from oracle row 27")
+                             (0, expected_stdout, b""),
+                             f"copied JAR launch {attempt} differs from selector {oracle_selector}")
             ok, pids = demo.pgrep_marker(copied.name)
             test.assertTrue(ok, "owned JVM process probe failed")
             test.assertEqual(pids, [], "copied JAR process remains live after completion")
@@ -443,6 +480,11 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
 class NativeDoubleFmaMainPipeline(unittest.TestCase):
     def test_installed_native_double_fma_main(self) -> None:
         _run_full_pipeline(self)
+
+    def test_installed_native_double_fma_variants(self) -> None:
+        for variant in ("fmsub", "fnmadd", "fnmsub"):
+            with self.subTest(variant=variant):
+                _run_full_pipeline(self, variant)
 
 
 if __name__ == "__main__":

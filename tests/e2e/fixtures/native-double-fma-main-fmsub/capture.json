@@ -1,0 +1,24 @@
+{
+  "capture_controller_exit": 0,
+  "capture_seconds": 0.31472045900591183,
+  "capture_status": "SOURCE_CAPTURE_ONLY",
+  "claim": "pinned actual frontend O1 source capture only; this provenance does not record native or JVM execution",
+  "document": "tests/e2e/fixtures/native-double-fma-main-fmsub/Main.jstg.json",
+  "document_bytes": 11455,
+  "document_sha256": "5ddf3ac7d838656cd1c37a8230975e286dcf310aefac72882896b6205495f359",
+  "flags": [
+    "-O1",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-"
+  ],
+  "frontend_path": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+  "frontend_profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+  "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+  "frontend_tools_path_sha256": "89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73",
+  "oracle_selector": 120,
+  "primitive": "fmsubDouble#",
+  "source": "tests/e2e/fixtures/native-double-fma-main-fmsub/Main.hs",
+  "source_sha256": "a0ed982d3bf5cb232ad67a0c2ea32c0167c85fce3bbd07ffa413ffffe2aa2fee"
+}

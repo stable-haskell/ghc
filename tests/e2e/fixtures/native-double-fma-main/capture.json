@@ -1,20 +1,28 @@
 {
-  "claim": "pinned qualified frontend O1 source capture only; native and JVM program remain UNRUN",
+  "capture_controller_exit": 0,
+  "capture_controller_wall_seconds": 1.028,
+  "capture_seconds": 0.4381139278411865,
+  "capture_status": "SOURCE_CAPTURE_ONLY",
+  "claim": "pinned actual frontend O1 source capture only; this provenance does not record native or JVM execution",
   "document": "tests/e2e/fixtures/native-double-fma-main/Main.jstg.json",
   "document_bytes": 11455,
   "document_sha256": "6686524493702b4a23abb3bb3df7ea5b24677fc4f9f7c0d48b9dc37cd1888494",
-  "flags": ["-O1", "-no-link", "-no-user-package-db", "-package-env", "-"],
+  "flags": [
+    "-O1",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-"
+  ],
   "frontend_path": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
-  "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
   "frontend_profile_path": "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
   "frontend_profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+  "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
   "frontend_tools_path": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend-tools-path.txt",
   "frontend_tools_path_sha256": "89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73",
-  "source": "tests/e2e/fixtures/native-double-fma-main/Main.hs",
-  "source_sha256": "897552ef806645f5670b9dd80f391d0df9f74dc5c6997d5b5d9ad9c31a96aa59",
+  "oracle_selector": 96,
+  "oracle_selector_basis": "native-exact385",
   "primitive": "fmaddDouble#",
-  "oracle_selector": 27,
-  "capture_seconds": 0.4381139278411865,
-  "capture_controller_exit": 0,
-  "capture_controller_wall_seconds": 1.028
+  "source": "tests/e2e/fixtures/native-double-fma-main/Main.hs",
+  "source_sha256": "897552ef806645f5670b9dd80f391d0df9f74dc5c6997d5b5d9ad9c31a96aa59"
 }

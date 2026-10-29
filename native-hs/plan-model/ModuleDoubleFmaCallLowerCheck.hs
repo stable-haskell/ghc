@@ -3,7 +3,7 @@
 -- The capture is actual pinned O1 input; mutated ASTs below are refusals only.
 module Main (main) where
 
-import Control.Monad (unless)
+import Control.Monad (forM_, unless)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -74,13 +74,25 @@ main = do
       badLabel = withResumes [CaseWordResultResume (resumeLabel + 1) 0 0 1] changedAlt
   assert "wrong physical result-bank claim refuses" (isLeft (lowerDoubleFmaCallMethods doc (replaceReq badWords req) badWords))
   assert "wrong continuation label refuses" (isLeft (lowerDoubleFmaCallMethods doc req badLabel))
-  let workerOpChanged = mutateWorker worker (\name -> if name == "fmaddDouble#" then "fmsubDouble#" else name) doc
+  forM_ ["fmaddDouble#", "fmsubDouble#", "fnmaddDouble#", "fnmsubDouble#"] $ \op -> do
+    let operationDoc = mutateWorker worker (\name -> if name == "fmaddDouble#" then op else name) doc
+    assert ("direct Double operation is admitted: " ++ op)
+      (doubleFmaCallShape operationDoc caller
+        && either (const False) ((== 2) . length) (lowerDoubleFmaCallMethods operationDoc req changedAlt))
+  let unsupportedWorker = mutateWorker worker (\name -> if name == "fmaddDouble#" then "fmaddFloat#" else name) doc
+      unknownWorker = mutateWorker worker (\name -> if name == "fmaddDouble#" then "foreignFma#" else name) doc
+      reorderedWorker = mutateWorkerArgs worker reverse doc
+      wrongResultRep = mutateWorkerResult worker "float" doc
       castChanged = mutateExpr changeCast doc
       literalChanged = mutateExpr changeLiteral doc
-  assert "a different scalar operation cannot use the fmadd caller path" (not (doubleFmaCallShape workerOpChanged caller))
+  assert "Float FMA cannot use the source Double caller path" (not (doubleFmaCallShape unsupportedWorker caller))
+  assert "an unrecognized primitive cannot use the source Double caller path" (not (doubleFmaCallShape unknownWorker caller))
+  assert "reordered worker operands cannot use the source caller path" (not (doubleFmaCallShape reorderedWorker caller))
+  assert "a mismatched worker result representation cannot use the source caller path"
+    (not (doubleFmaCallShape wrongResultRep caller))
   assert "a different raw-bit cast cannot use the Double observer path" (not (doubleFmaCallShape castChanged caller))
   assert "FloatBits cannot replace a source DoubleBits actual" (not (doubleFmaCallShape literalChanged caller))
-  putStrLn "ModuleDoubleFmaCallLowerCheck: actual pinned Double source, source-bound W3 CAF, W1 observer, carrier and refusal checks passed; integrated installed program UNRUN"
+  putStrLn "ModuleDoubleFmaCallLowerCheck: four direct Double FMA operations, source-bound W3 CAF, W1 observer, carrier and refusal checks passed; installed variant pipeline not run"
  where
   fiber = "ghcjvm.rts.Fiber"
   assert label ok = unless ok (fail label)
@@ -111,6 +123,22 @@ main = do
     changeItem item = item
     changeBind original@(AstBind b c@AstClosure{closureBody = AstOp (PrimOp op) args reps target})
       | identity (binderIdent b) == Just ident = AstBind b (c { closureBody = AstOp (PrimOp (f op)) args reps target })
+      | otherwise = original
+    changeBind bind = bind
+  mutateWorkerArgs ident f doc = doc { astItems = map changeItem (astItems doc) }
+   where
+    changeItem (AstBindGroup rec binds) = AstBindGroup rec (map changeBind binds)
+    changeItem item = item
+    changeBind original@(AstBind b c@AstClosure{closureBody = AstOp op args reps target})
+      | identity (binderIdent b) == Just ident = AstBind b (c { closureBody = AstOp op (f args) reps target })
+      | otherwise = original
+    changeBind bind = bind
+  mutateWorkerResult ident resultRep doc = doc { astItems = map changeItem (astItems doc) }
+   where
+    changeItem (AstBindGroup rec binds) = AstBindGroup rec (map changeBind binds)
+    changeItem item = item
+    changeBind original@(AstBind b c@AstClosure{closureTypeReps = Just [_]})
+      | identity (binderIdent b) == Just ident = AstBind b (c { closureTypeReps = Just [AstRep resultRep] })
       | otherwise = original
     changeBind bind = bind
   mutateExpr change doc = doc { astItems = map changeItem (astItems doc) }

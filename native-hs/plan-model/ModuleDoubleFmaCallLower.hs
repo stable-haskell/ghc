@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Source-bound lowering for the closed Double# FMA caller CAF.
+-- | Source-bound lowering for closed Double# FMA caller CAFs.
 module ModuleDoubleFmaCallLower
   ( doubleFmaCallShape
   , doubleFmaCallCallee
@@ -63,7 +63,8 @@ sourceCall doc ident = do
     (Left "Double FMA caller target is not a proven owned direct worker")
   (_, workerRhs) <- uniqueSource doc worker
   unless (case workerRhs of
-    AstClosure "reentrant" _ [] formals (AstOp (PrimOp "fmaddDouble#") _ _ Nothing) (Just [AstRep "double"]) Nothing ->
+    AstClosure "reentrant" _ [] formals (AstOp (PrimOp op) _ _ Nothing) (Just [AstRep "double"]) Nothing
+      | op `elem` doubleFmaOps ->
       length formals == 3 && all ((== [rep "double"]) . binderReps) formals
     _ -> False) (Left "Double FMA caller target does not have the source W3 Double contract")
   unless (length args == 3) (Left "Double FMA caller needs exactly three typed Double literals")
@@ -78,6 +79,9 @@ sourceCall doc ident = do
       LM.ArgWord n -> staticWordLiteral (NumberLiteral "int64" n)
       _ -> Left "Double FMA literal has no word payload"
   literal _ = Left "Double FMA caller actual is not a source DoubleBits literal"
+
+doubleFmaOps :: [String]
+doubleFmaOps = ["fmaddDouble#", "fmsubDouble#", "fnmaddDouble#", "fnmsubDouble#"]
 
 lowerDoubleFmaCallMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerDoubleFmaCallMethods doc req alt = do
