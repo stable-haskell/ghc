@@ -11,7 +11,21 @@
 -- application to the generic Apply consumer. It does not manufacture Info
 -- indices or consume a CAF/static slot.
 module ModuleIntConstructorLetLower
-  ( IntConstructorLet (..)
+  ( IntConstructorLet
+  , iclEntry
+  , iclOwner
+  , iclLocalBinder
+  , iclConstructor
+  , iclConstructorIndex
+  , iclConstructorTag
+  , iclField
+  , iclWordLocal
+  , iclReferenceLocal
+  , iclReferenceRoot
+  , iclMaxLocals
+  , iclTailCallee
+  , iclTailDictionary
+  , iclTailValue
   , lowerValueSensitiveIntConstructorLet
   , emitIntConstructorAllocation
   ) where
