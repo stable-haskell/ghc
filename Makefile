@@ -4520,7 +4520,7 @@ install-native-command-mint-receipt: supervisor-build boot-native-mint-build ## 
 	if [ ! -x "$$SHA_BIN" ]; then echo "install-native-command-mint-receipt: recorded sha256sum is not executable: $$SHA_BIN" >&2; exit 2; fi; \
 	MINT_LOG="$(BUILD_ROOT)/install-native-command-mint.log"; \
 	"$(PYTHON)" scripts/mint_native_receipt_publish.py \
-	  --prefix "$$P" --mint "$(BUILD_ROOT)/native-cli/bin/boot-native-mint" \
+	  --prefix "$$P" --mint "$(abspath $(BUILD_ROOT))/native-cli/bin/boot-native-mint" \
 	  --java "$$JAVA_EXE" --supervisor "$$SUP_BIN" --sha256sum "$$SHA_BIN" \
 	  --log "$$MINT_LOG"
 
