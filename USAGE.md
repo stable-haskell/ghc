@@ -485,7 +485,14 @@ empty stderr and exit 0. Source capture proves a real call to the NOINLINE
 fused worker. The accepted installation is
 `/private/tmp/jvm-ghc-install-0029-fma-main`, with source, JAR, raw streams and
 667 installed bindings under `.build/deliverables/fma-main-batch-20261030/`.
-This is one full Float FMA program, separate from worker-library coverage.
+The subsequent source `5418739ec` batch also passed all three remaining
+Float FMA Main variants (`fmsub`, `fnmadd`, `fnmsub`) against fresh native GHC,
+each with two copied-JAR launches, exact output, empty runtime stderr and exit
+0 (3/3 tests, 207.125 seconds outer). The installation is
+`/private/tmp/jvm-ghc-install-0029-fma-float4`; retained evidence is under
+`.build/deliverables/fma-float4-batch-20261030/`. These are four full Float
+programs across bound installations, separate from eight-worker Float/Double
+coverage; full Double Main qualification remains pending.
 
 The repository worker-library regression generates its envelope afresh from
 maintained pinned JSTG and executes all eight Float/Double FMA variants against

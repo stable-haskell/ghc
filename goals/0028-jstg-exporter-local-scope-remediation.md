@@ -2236,50 +2236,51 @@ approval/review-clock/orchestration layer, changed hard caps, oracle weakening,
 Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
-Current execution allocation (2026-10-30 KST): Root plus two useful author
-lanes; one session slot free. Retain the completed Java author for corrections.
-All descendants count toward the actual4-session/project6-writer limits;
-one heavy job. No idle/completed author is counted as implementation.
+Current execution allocation (2026-10-30 KST): the latest user directive is
+ADOPTED. Root plus three author sessions occupy actual four-session capacity;
+no descendants, project maximum six writers, exactly one heavy job. Completed,
+queued and blocked workers are not counted as active implementation. Retain
+existing Sol semantic authorship; prefer Luna for independent implementation.
 
 | Owner / model | Actual work | Reserved paths | Next result / dependency |
 | --- | --- | --- | --- |
-| Root / gpt-6.1-sol | Integration and qualification | This integration tree; shared carriers, build/install, CURRENT | Preserve qualified fma-main prefix/source9ba664630; next assemble three additional Float FMA callers after real capture/source checks. |
-| sol_native_apply_finish / gpt-6.1-sol | Implementation/qualification: existing Float caller profile for the other3 FMA variants | Isolated boxed-case WT; ModuleFpFmaCallLower and family checks | aebdd0a0b delivered; real fmsub/fnmadd/fnmsub envelopes await Luna captures. Same W1 continuation, no new ABI. Current Main fixes take priority. |
-| luna_upstream_next / gpt-6-luna | Qualification + maintained test implementation: three additional Float Main sources | Isolated FMA WT; tests/e2e/test_native_fma_main.py and private fixtures | a34da2936 prepared source/oracle rows24/48/72. One serialized batch of3 qualified O1 frontend captures authorized; actual hashes pending. Then installed acceptance. |
-| luna_closure_link_finish / gpt-6-luna | COMPLETED, retained; slot available | Isolated writer/FMA-check branches; ModuleCodeWriter{,Check}.java | Word consumercf7a9f5e0/f6896445e integrated,26 actual +353 legacy +16 Double +5 Float checks passed. No independent consumer change needed for the3 same-profile variants. |
+| Root / gpt-6.1-sol | Integration + live qualification | Integration tree; shared carriers, build/install, CURRENT | cgrun005 compiler built23.583s and installed190.427s; official normal-way harness running with new prefix. Next fresh-native versus copied-JAR acceptance. |
+| sol_native_apply_finish / gpt-6.1-sol | Focused regression implementation; retained native semantic author | Isolated boxed-case WT; ModulePrivateInfoCheck/ModuleLocalThunkMethodsCheck | Add actual-source owner/path/capture/updatability/allocation-assumption refusals missing from current checks. Retained for actual cgrun findings. |
+| luna_upstream_next / gpt-6-luna | Maintained acceptance delivered; next upstream case diagnosis | Isolated local-thunk WT; test_native_closed_let_pipeline.py and new independent upstream fixtures/selectors | Integrated1291c4c61; source controls2/2 pass. Full native/installed/two-launch result UNRUN pending Root heavy job. Choose next genuine source slice without altering upstream flags/goldens. |
+| luna_closure_link_finish / gpt-6-luna | Independent Double FMA Main implementation | New isolated WT; new ModuleDoubleFmaCallLower helper/check and native-double-fma-main tests/fixtures | First source-derived shape/helper result. Shared hooks remain Root-owned; actual frontend capture waits for heavy lease. |
 
-The unused slot has a concrete ready-work limitation: the current consumer is
-complete, while variant qualification needs source captures and the serialized
-integration job. Do not add filler or count this retained author as active.
-The retained Sol author had one model-capacity error; one bounded continuation
-finished the delivery and restored the diagnostic artifact, so it is not a
-current product blocker.
+No session slot is available now. A lane waiting for a genuine source capture
+will be reported as waiting, not active implementation. The current candidate
+is stable while next-batch authors work; no second heavy build/test.
 
-Latest functional qualification: source9ba664630 built60.270s (including the
-maintained native/JVM eight-worker suite), installed into the separate
-`/private/tmp/jvm-ghc-install-0029-fma-main` in178.990s, and passed2/2 full
-acceptances in126.501s (outer127.825s): fresh native-exact385 oracle output
-matched all frozen bytes; fresh native Main and installed-native Main compiled;
-compiler-created JSTG/receipt/link metadata retained the real worker/call;
-only Main.jar was copied and launched twice with exact2826960896LF, empty
-runtime stderr and exit0. Fresh Hello also compiled and launched twice with
-exactHello JVM!LF/empty stderr/0. No tracked owned PIDs remain. Results:
-`/private/tmp/jvm-ghc-fma-main-assembled-{build,install,acceptance}-1/`.
-Retained `.build/deliverables/fma-main-batch-20261030/` with667 installed bindings:
-Main JAR e05710e9d3ded0993f3abf6c30b4fbbcede021c6bc00361550b1ad59b7e97212;
-Hello e42456aff1f3867345aa0b0c565d8b8e1c0ae58cd31afbc45def4d2e21f400ed.
-The earlier isolated native-reference check passed6.128s. Compiler alias notice
-remains an exact bound compile diagnostic; runtime stderr stays strictly empty.
+Latest full-program qualification: all four Float FMA variants now have
+fresh native GHC and installed-native/copy-only JAR evidence. Source5418739ec
+built7.146s, installed160.358s into the separate
+`/private/tmp/jvm-ghc-install-0029-fma-float4`; the three additional fmsub,
+fnmadd and fnmsub acceptances passed3/3 in202.778s (outer207.125s), with exact
+1073741824LF, 3221225472LF and679477248LF respectively, empty runtime stderr,
+exit0 and two copied-JAR launches each. Retained667 installed bindings under
+`.build/deliverables/fma-float4-batch-20261030/`. Earlier fmadd source9ba664630
+passed with2826960896LF plus fresh Hello twice, in127.825s outer; unchanged
+Java/RTS/driver/Hello evidence is carried forward rather than rerun.
 
-Native FMA library coverage: all8 methods from pinned full source0eb42115/doc
-830662d7/envelope59622c80 execute192 input cases against the unchanged385-row
-native oracle; maintained Java check passes768 assertions. New global primop
-names:0 (these names already had Java implementations). Installed full-Main
-qualification: one fused Float program; other3 Float Main captures/qualification
-pending. This is not all primops/base, general local lets, or Goal0029 completion.
-Next functional command is the maintained three-case NativeFmaMainPipeline
-batch after captures are bound, using a new installation; keep the passing
-prefix stable. No cap/oracle change, push, or new approval framework.
+Native FMA worker-library coverage remains all8 Float/Double operations,
+192 input observations/768 assertions against the unchanged native oracle.
+New global primop names:0; these already had Java implementations. Double
+full-Main qualification remains pending. No all-primops/base or Goal0029 claim.
+
+Current cgrun005 source candidate af41e46f3 has source-derived private local
+Thunk Info rows and three ordinary non-CAF allocations; no fake global exports.
+Consequential carrier/consumer review found and fixed extra-Info parity and
+frame-budget/backedge gaps before the expensive batch. Native source/envelope
+checks and45 Java actual/private mutations pass. Canonical envelope is
+c3cf7cecd62dfb7700c5965e218de18d9965b86e769507a021752a3121a8ed54.
+Build PASS23.583s; install PASS190.427s into
+`/private/tmp/jvm-ghc-install-0029-cgrun005`. Actual runtime result is PENDING:
+`/private/tmp/jvm-ghc-upstream-cgrun005-official-2/` is the current heavy job.
+The original compile refusal in official-1 remains recorded. The protected
+upstream stdout is196596LF; its old65532 source comment is not the oracle.
+Next direct selector is `NativeClosedLetPipeline.test_cgrun005_matches_fresh_native_and_two_copied_jar_runs`.
 
 Diagnostic evidence preserved: the first Float installed compile refused
 4294967295 in metadata-only Json.render. Method-only signed-int64 transport
