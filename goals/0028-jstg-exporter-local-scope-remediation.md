@@ -2245,14 +2245,27 @@ fixed two-fix trial and the stale roster below in historical evidence.
 | Owner / model | Actual work | Owned paths | Next runnable result / dependency |
 | --- | --- | --- | --- |
 | Root / gpt-6.1-sol | Integration, review and qualification | Integration tree, FinishedMethod/Replay, build/install, CURRENT | Float source-bound helper747e1bfcd/fc780dc4e/d20de647a and shared routeb2845b046 integrated; build/install a separate candidate, then fresh native/installed/copied-JAR Float min-subnormal exact1LF. |
-| Retained sol_native_apply_finish / gpt-6.1-sol | Implementation: Double CAF routing | Isolated `jvm-ghc-wt-sol-boxed-int-case-20261029`; shared native producer/placement and focused route checks | Source/request-proven THUNK plus one R1 Integer continuation using delivered ae3a27229; coordinate exact profile with Java owner. No shared Java edits. |
-| luna_closure_link_finish / gpt-6-luna | Implementation: Double checked JVM consumer | Isolated branch/worktree; ModuleCodeWriter{,Check}.java and private focused tests | Checked two-method CAF group; preserve existing three-method Int CFI. Actual native envelope depends on Sol routing. |
-| luna_upstream_next / gpt-6-luna | Implementation: maintained FMA acceptance | Isolated native-FMA worktree; new tests/e2e/test_native_fma.py and private fixtures | Real compiled-Haskell selectors and independent edge oracle coverage; execution waits for Root Math.fma admission and shared source routing. Helper9f8287346 delivered, not yet integrated/qualified. |
+| Retained sol_native_apply_finish / gpt-6.1-sol | Implementation: Double delivered; FMA source routing | Isolated `jvm-ghc-wt-sol-boxed-int-case-20261029`; shared native producer/placement and focused route checks | Double helper/shared route and author corrections integrated fd515cc43/effa1aab3/e286c0bb8/efba5c2b1. Next: real W3 Float/Double worker library request/methods; complete Main caller/observer remains blocked by local lets. No shared Java edits. |
+| luna_closure_link_finish / gpt-6-luna | Qualification test implementation: FMA direct methods | Isolated fma-execution branch; new NativeFmaExecutionCheck.java (Double consumer delivered e974e4468) | Double actual envelope16/16 and legacy353/353 passed. New FMA raw-word/oracle execution check compiles; waiting for actual source-produced worker methods. Waiting is not active implementation. |
+| luna_upstream_next / gpt-6-luna | Implementation/qualification: FMA admission controls | Isolated native-FMA worktree; new tests/e2e/test_native_fma.py and private fixtures | Source/check/runner commits9f8287346/26d0ce9b1/8d600e82d/5de9f50d7 delivered, not integrated. Actual O0 worker capture verified; check complete-method admission against Root exact Math.fma signatures. Main JAR execution still waits for shared caller/observer support. |
 
-No unused session slot. Author checks stay narrow; one shared heavy job.
+Four assigned sessions; completed/waiting authors release capacity. At this boundary the Java FMA checker waits for actual source-produced methods; that is an interface/artifact dependency, not active implementation. No unrelated filler was added. Author checks stay narrow; one shared heavy job.
 Luna Double helper ae3a27229 and its original author are retained for corrections;
 completed source deliveries do not count as active implementation. No additional
 worker or heavy job is implied by this roster.
+
+Next-batch diagnostic (2026-10-30 KST): corrected Float source helper121d163bb
+built7.190s/installed213.466s. Maintained Float-min-subnormal+Hello batch ran
+92.231s: native Float PASS, installed Float compilation FAILED before JAR because
+ModuleEnvelopeMain re-rendered signed-long mask4294967295 through int32-only RTS
+metadata JSON; Hello PASS. Retained `/private/tmp/jvm-ghc-float-case-corrected-acceptance-1/`.
+No runtime Float qualification. Root fixed method-only signed-int64 transport in
+24aec544b; scoped independent Sol review clean,18 full-envelope/range/refusal
+controls PASS2.088s including unchanged metadata restrictions. First check's
+harmless subclass multi-catch syntax error is retained in long-check-1; corrected
+checks2/3 pass. Initial pre-arraystore Float install is preserved, not qualified.
+Assemble corrected Float+Double and run one maintained native/installed/copied-JAR
+batch, preserving the passing int-value prefix. No hard cap/oracle changes.
 
 Latest actual functional result: source372534b98 built15.361s, installed325.656s
 into the separate int-value prefix, and passed two maintained acceptances in
