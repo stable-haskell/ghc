@@ -817,6 +817,126 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
+  /** Parses a fresh mutable copy of the real Haskell-produced envelope. */
+  private static Map<String, Object> sourceEnvelope(byte[] bytes) throws Json.Refused {
+    return Json.obj(mutableJson(Json.parse(bytes)), "source envelope");
+  }
+
+  /** Recursively copies the parser's immutable JSON values for one mutant. */
+  private static Object mutableJson(Object value) {
+    if (value instanceof Map<?, ?> map) {
+      Map<String, Object> copy = new LinkedHashMap<>();
+      for (Map.Entry<?, ?> entry : map.entrySet()) {
+        copy.put((String) entry.getKey(), mutableJson(entry.getValue()));
+      }
+      return copy;
+    }
+    if (value instanceof List<?> list) {
+      List<Object> copy = new ArrayList<>();
+      for (Object element : list) copy.add(mutableJson(element));
+      return copy;
+    }
+    return value;
+  }
+
+  /** Finds the first closure static row in a mutable source-envelope copy. */
+  private static int firstClosureStatic(Map<String, Object> envelope) throws Json.Refused {
+    Map<String, Object> manifest = Json.obj(envelope.get("manifest"), "manifest");
+    List<Object> rows = Json.arr(manifest.get("statics"), "manifest.statics");
+    for (int i = 0; i < rows.size(); i++) {
+      Map<String, Object> row = Json.obj(rows.get(i), "manifest.statics[" + i + "]");
+      if ("closure".equals(Json.str(row.get("kind"), "static.kind"))) return i;
+    }
+    return -1;
+  }
+
+  /** Changes the same identity in the raw table and manifest row when requested. */
+  private static void changeClosureIdentity(
+      Map<String, Object> envelope, int index, String field, Object value,
+      boolean changeRawTable) throws Json.Refused {
+    Map<String, Object> manifest = Json.obj(envelope.get("manifest"), "manifest");
+    List<Object> rows = Json.arr(manifest.get("statics"), "manifest.statics");
+    Map<String, Object> row = Json.obj(rows.get(index), "manifest.statics[" + index + "]");
+    Json.obj(row.get("id"), "manifest static id").put(field, value);
+    if (changeRawTable) {
+      List<Object> raw = Json.arr(envelope.get("statics"), "statics");
+      Json.obj(raw.get(index), "static id").put(field, value);
+    }
+  }
+
+  /** A source envelope mutant must fail as a closed envelope refusal. */
+  private static void expectSourceEnvelopeRefused(
+      String name, Map<String, Object> envelope) {
+    try {
+      ModuleEnvelopeMain.buildEntries(
+          Json.render(envelope).getBytes(StandardCharsets.UTF_8));
+      check(name, false);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      check(name, true);
+    }
+  }
+
+  /** Exercises closure-role admission against exact native producer output. */
+  private static void sourceClosureEnvelopeChecks(Path path) throws Exception {
+    byte[] source = Files.readAllBytes(path);
+    Map<String, Object> executable = sourceEnvelope(source);
+    Map<String, Object> manifest = Json.obj(executable.get("manifest"), "manifest");
+    List<Object> statics = Json.arr(manifest.get("statics"), "manifest.statics");
+    int closures = 0;
+    for (Object value : statics) {
+      Map<String, Object> row = Json.obj(value, "manifest static");
+      if ("closure".equals(row.get("kind"))) closures++;
+    }
+    check("native envelope has exactly three closure statics", closures == 3);
+    Map<String, byte[]> executableEntries = ModuleEnvelopeMain.buildEntries(source);
+    check("native closure executable envelope builds all three entries",
+        executableEntries.size() == 3
+            && executableEntries.containsKey("hs/main/Main.class")
+            && executableEntries.containsKey("hs/main/Main.link.json")
+            && executableEntries.containsKey("META-INF/ghcjvm/entry.json"));
+
+    Map<String, Object> library = sourceEnvelope(source);
+    library.remove("entry");
+    library.remove("entry_label");
+    Map<String, byte[]> libraryEntries = ModuleEnvelopeMain.buildEntries(
+        Json.render(library).getBytes(StandardCharsets.UTF_8));
+    check("native closure entryless envelope builds class and link only",
+        libraryEntries.size() == 2
+            && libraryEntries.containsKey("hs/main/Main.class")
+            && libraryEntries.containsKey("hs/main/Main.link.json")
+            && !libraryEntries.containsKey("META-INF/ghcjvm/entry.json"));
+
+    int closureIndex = firstClosureStatic(sourceEnvelope(source));
+    check("native envelope has a closure row to mutate", closureIndex >= 0);
+    if (closureIndex < 0) return;
+
+    Map<String, Object> wrongEntity = sourceEnvelope(source);
+    changeClosureIdentity(wrongEntity, closureIndex, "entity", "constructor", true);
+    expectSourceEnvelopeRefused("closure static rejects a non-binding entity", wrongEntity);
+
+    Map<String, Object> wrongNamespace = sourceEnvelope(source);
+    changeClosureIdentity(wrongNamespace, closureIndex, "ns", "d", true);
+    expectSourceEnvelopeRefused("closure static rejects a non-value namespace", wrongNamespace);
+
+    Map<String, Object> badOrdinal = sourceEnvelope(source);
+    changeClosureIdentity(badOrdinal, closureIndex, "ord", 7, false);
+    expectSourceEnvelopeRefused("closure static ordinal must match its raw table identity",
+        badOrdinal);
+
+    Map<String, Object> unknownKind = sourceEnvelope(source);
+    Map<String, Object> unknownManifest = Json.obj(unknownKind.get("manifest"), "manifest");
+    Map<String, Object> unknownRow = Json.obj(
+        Json.arr(unknownManifest.get("statics"), "manifest.statics").get(closureIndex),
+        "manifest static");
+    unknownRow.put("kind", "future-callable");
+    expectSourceEnvelopeRefused("closure static kind remains closed", unknownKind);
+
+    Map<String, Object> recordMismatch = sourceEnvelope(source);
+    changeClosureIdentity(recordMismatch, closureIndex, "name", "$fDifferent", false);
+    expectSourceEnvelopeRefused("closure static identity must match its raw table record",
+        recordMismatch);
+  }
+
   /** Asserts the scratch dir holds no envelope temp leftovers. */
   private static void assertNoTemps(String name, Path dir) throws Exception {
     boolean clean = true;
@@ -937,6 +1057,14 @@ public final class ModuleEnvelopeMainCheck {
    * controller.
    */
   public static void main(String[] args) throws Exception {
+    if (args.length == 2 && args[0].equals("--closure-envelope")) {
+      sourceClosureEnvelopeChecks(Path.of(args[1]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " source closure checks failed");
+      }
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " source closure checks passed");
+      return;
+    }
     if (args.length == 4 && args[0].equals("--native-local-link-probe")) {
       nativeLocalLinkProbe(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
       if (failures != 0) {

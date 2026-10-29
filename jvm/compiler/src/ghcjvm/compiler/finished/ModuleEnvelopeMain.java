@@ -54,7 +54,7 @@ import java.util.zip.ZipOutputStream;
  *  "imports":[{@code raw identities}],"statics":[{@code raw identities}],
  *  "data_bindings":[{@code raw identities}],
  *  "manifest":{"bindings":[{@code rows}],"imports":[{@code rows}],
- *  "statics":[{"id":{...},"kind":"binding|constructor|caf|addr"}],
+ *  "statics":[{"id":{...},"kind":"binding|constructor|caf|addr|closure"}],
  *  "constructors":[{"id":{...},"tag":n,"field_reps":[...]}],
  *  "static_defs":[{"id":{...},"con":{...},"args":[{...}]}}}
  * </pre>
@@ -76,8 +76,10 @@ import java.util.zip.ZipOutputStream;
  * as dead-but-harmless defense: the producer emits none); an {@code
  * addr} row carries {@code bytes}; a {@code static} row carries
  * neither. Static entry kinds pass through verbatim ({@code
- * binding}, {@code constructor}, {@code caf}, {@code addr} per {@code
- * Codegen.staticVal}). A {@code refused} row refuses the envelope
+ * binding}, {@code constructor}, {@code caf}, {@code addr}, {@code
+ * closure} per the source-proven static classifier). Closure rows
+ * retain a complete binding identity with entity {@code binding} and
+ * namespace {@code v}. A {@code refused} row refuses the envelope
  * outright: this lane asserts full coverage, so a refused binding
  * never reaches the manifest.
  *
@@ -790,13 +792,22 @@ public final class ModuleEnvelopeMain {
           List.of("id", "kind"));
       String kind = EnvelopeJson.str(row.get("kind"), where + ".kind");
       if (!kind.equals("binding") && !kind.equals("constructor")
-          && !kind.equals("caf") && !kind.equals("addr")) {
+          && !kind.equals("caf") && !kind.equals("addr")
+          && !kind.equals("closure")) {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " has unknown static kind: " + kind);
       }
+      Map<String, Object> id = EnvelopeJson.obj(
+          EnvelopeJson.req(row, "id", where), where + ".id");
+      if (kind.equals("closure")) {
+        FinishedModuleReplay.Binding target = identity(id, where + ".id");
+        if (!target.entity().equals("binding") || !target.ns().equals("v")) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              where + " closure target is not a lifted binding identity");
+        }
+      }
       Map<String, Object> out = new LinkedHashMap<>();
-      out.put("id", EnvelopeJson.obj(
-          EnvelopeJson.req(row, "id", where), where + ".id"));
+      out.put("id", id);
       out.put("kind", kind);
       rows.add(out);
     }
