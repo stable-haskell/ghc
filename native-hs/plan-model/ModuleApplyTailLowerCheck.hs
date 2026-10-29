@@ -52,6 +52,23 @@ main = do
   assert "duplicate external value proof refuses" (not (any
     (\(AstExternal ident _ _ _ _ _) -> applyValueCallee
       (doc { astExternals = astExternals doc ++ astExternals doc }) ident 2) (astExternals doc)))
+  let operandIds = [ident | AstBindGroup _ binds <- astItems doc,
+        AstBind _ AstClosure{closureBody = AstApp _ args} <- binds, AstVar ident <- args]
+      operandDecls = [ext | ext@(AstExternal ident _ _ _ _ _) <- astExternals doc,
+        ident `elem` operandIds]
+  assert "fixture has external generic operand" (not (null operandDecls))
+  assert "duplicate external operands refuse whole producer" (isLeft
+    (produceModule (doc { astExternals = astExternals doc ++ operandDecls }) docHash srcHash []))
+  let numberedExternals = doc { astExternals = map numbered (astExternals doc) }
+      numbered (AstExternal (AstIdent entity unit modul ns name parent _) arity lf ccs reps dead) =
+        AstExternal (AstIdent entity unit modul ns name parent (Just 17)) arity lf ccs reps dead
+      numberedRows = [e { LM.staticEntryId = (LM.staticEntryId e) { LM.identOrd = Just 17 } }
+        | e <- mrStatics req, LM.staticEntryKind e == "closure"]
+  assert "ordinal external generic callees refuse" (not (any
+    (\(AstExternal ident _ _ _ _ _) -> applyValueCallee numberedExternals ident 2)
+    (astExternals numberedExternals)))
+  assert "ordinal external closure statics refuse source agreement"
+    (isLeft (agreeStaticKinds numberedExternals [] numberedRows))
   putStrLn "ModuleApplyTailLowerCheck: actual cgrun003 producer/replay and refusal checks passed"
   where
     docHash = "3c260d0dc1a50513cfedc06547a73762a7d77bff6d29eabfaa6119a49555055a"

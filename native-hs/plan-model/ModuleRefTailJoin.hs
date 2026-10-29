@@ -283,7 +283,7 @@ agreeStaticKinds doc _imports = mapM_ agree
       [ (fmap (map repSpelling) reps, deadEnd)
       | AstExternal ext _ _ _ reps deadEnd <- astExternals doc
       , toStatic ext == Just ident ] of
-      [(Just ["lifted"], deadEnd)] -> deadEnd /= Just True
+      [(Just ["lifted"], deadEnd)] -> LM.identOrd ident == Nothing && deadEnd /= Just True
       _ -> False
     -- Compare full identities and every role-bearing declaration field.
     isDeclaredValue lifecycle ident = case

@@ -23,14 +23,15 @@ import Jstg.Ast
 import ModuleRefTailLower
 
 -- | A unique, non-dead-ending external lifted binding is a value proof, not
--- a FUNCTION/THUNK proof. A declared function at its exact arity stays on
+-- a FUNCTION/THUNK proof. Generic external lookup requires an unnumbered
+-- identity; ordinal owned binders and typed CAF operands remain independent. A declared function at its exact arity stays on
 -- the old direct-call path. All other application arities use its value.
 applyValueCallee :: AstDoc -> AstIdent -> Int -> Bool
 applyValueCallee doc callee actuals = callee /= voidPrimIdentity && case
   [ (arity, lf, reps, dead)
   | AstExternal ident arity lf _ reps dead <- astExternals doc, ident == callee ] of
   [(arity, lf, Just [AstRep "lifted"], dead)] ->
-    topKey callee /= Nothing && dead /= Just True
+    maybe False ((== Nothing) . LM.identOrd) (topKey callee) && dead /= Just True
       && not (lf == "function" && arity == toInteger actuals)
   _ -> False
 

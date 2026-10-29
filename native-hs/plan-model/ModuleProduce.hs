@@ -904,11 +904,10 @@ assembleStatics tops imports ctors = do
 -- constructor values as @static@ rows (constructor nullary values,
 -- exactly like the exact path's @True@ row). Rows follow document
 -- external order, so the producer and the assembly re-derivation read
--- the same table with no second rule. Callable imports never ride here
--- (their lifecycle is @function@, or their arity is positive): a
--- positive-arity imported function used as a value still refuses at
--- lowering, and the erased @void#@ (@absent@) is admitted in neither
--- table. Rows carry no static definition — like owned CAF cells they
+-- the same table with no second rule. Other lifted externals use @closure@
+-- without asserting callable arity or CAF lifecycle. These generic external
+-- rows must be unnumbered, matching the runtime resolver. The erased @void#@
+-- is admitted in neither table. Rows carry no static definition; they
 -- resolve through the Loader, never through a payload table. Their proof is
 -- the exact source external declaration, not a runtime Info import row;
 -- missing or contradictory declarations cannot mint a value cell.
@@ -925,7 +924,7 @@ refValueStatics doc tops = do
        , kind <- case (lf, arity, reps) of
            ("thunk", 0, Just ["lifted"]) -> ["caf"]
            ("constructor", 0, Just ["lifted"]) -> ["static"]
-           (_, _, Just ["lifted"]) -> ["closure"]
+           (_, _, Just ["lifted"]) | LM.identOrd ident == Nothing -> ["closure"]
            _ -> []
        ]
   where
