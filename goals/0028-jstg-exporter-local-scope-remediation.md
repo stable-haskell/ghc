@@ -2221,137 +2221,69 @@ binary stand unchanged — no rerun for the env record.
 
 ### Active execution override: Codex Luna/Sol trial (2026-10-29)
 
-CURRENT: Root gpt-6.1-sol owns shared integration/qualification. Native
-Luna-author / Sol-supervisor-and-reviewer routing remains; no Muse continuation
-or push. Original two-fix trial is qualified (record below); no model-speed
-claim. Actual implementation: Sol `sol_native_apply_finish` owns the current
-userError external-static provenance repair in new isolated
-sol/native-static-import-20261029; exact Main AST SHA719e5255... and original
-Haskell source retained. Root owns current installed candidate and tests. Luna
-retains authored exit/timing regressions through fixes (latest fixturef74032dd9,
-cgrun diagnostic69feacec0); startup prep delivered. FP candidateee1829c4a +
-20e98fc07 is reviewed SOURCE ONLY, not integrated: all-field agreement outside
-FP reps is not claimed; real capture/JVM still owed. Reviewer is completed,
-not active implementation. Two occupied of four session slots; <=6 writers/all
-descendants, one heavy job. No ready independent writer is being invented while
-the shared static provenance seam is repaired.
+Root gpt-6.1-sol owns integration/qualification. Luna authors coherent slices;
+Sol supervises/reviews and implements consequential provenance design directly.
+No Muse continuation or push. Original two-fix trial qualified; no model-speed
+claim. Keep one heavy job; <=6 writers including ALL descendants, actual session
+capacity4. Carry unchanged passed evidence; no ceremony or per-commit full gate.
 
-Functional progress: captured original cgrun003 through rebuilt native backend/
-assembler now copied JAR runs twice exact42+LF, empty stderr/0 and tmpempty;
-/full-probe53.391s. JAR540a7e83... retained `.build/deliverables/native-apply-batch-20261029/cgrun003/`.
-Captured original args input through same native route+new cases now copied JAR
-runs alpha/beta exact and emptyargv emptyoutput, both empty stderr/0/tmpempty;
-/full-probe43.250s. JARd18808e0... retained `.build/deliverables/native-case-batch-20261029/args/`.
-These are captured-source diagnostics, NOT fresh installed-source qualification.
-Latest ordinary installed command now freshly compiled Hello PASS65.518s,
-then changed greeting + args PASS164.438s (2 tests, 3 fresh compilations).
-Hello copied JAR ran twice exact Hello JVM! LF/empty stderr/0; changed source
-produced changed output; args produced exact alpha/beta lines. Current logs
-`/private/tmp/jvm-ghc-ref-case-installed-{hello,greeting-args}-1/`; tracked owned
-PIDs absent at both terminal results. Fresh Hello deliverable and exact SHA:
-`.build/deliverables/native-case-batch-20261029/fresh-hello/accepted-bindings.json`.
-Captured-source evidence above is distinct from these fresh installed results.
+**Latest functional result:** ordinary installed native CLI freshly compiled
+userError PASS58.356s and Hello PASS67.314s in one terminal126.928s batch:
+`/private/tmp/jvm-ghc-static-import-installed-error-hello-1/`. Copied userError JAR
+exited1/empty stdout/original diagnostic+Haskell call stack; copied Hello ran
+twice exact Hello JVM! LF/empty stderr/0. Tracked owned PIDs absent at terminal.
+JAR/source/input bindings in
+`.build/deliverables/native-static-import-batch-20261029/{hello,user-error}/`.
+Hello SHA93c38e8d... is byte-identical to the earlier passing case-batch JAR;
+userError815e8a17.... No whole Goal29/compatibility/primop-count claim.
 
-Integrated case batch: carriers6a2febd28 + compatibilityb64810ad2; non-spilling
-resume reserve596b2dc3e; cross-gate repair1d0973b2b + testfixture2927e69de;
-sourcecasesddfdc1434 and Java/source follow-through3952249fa; maintained check
-wiring759587a30. Original application/CAF fixes throughb64d66d78 retained.
-Independent review caught success-spill corruption before case build, then stable
-helper omitted from generic frame gates; retained authors repaired both. Callee
-Apply reserve complaint retracted after correct Dispatcher/unwind inspection.
-Reviewed final source/consumer repair has no further established consequential
-finding; this is not broad/full compatibility review. Preserved old pair/frozen
-geometry/refusals, exactHello bytes, explicit frame roots, libraryfull-exports.
+Current accepted source3593ec2d4 (author dabc637db), CLI2b79abd2...;
+native helper71dd680c... + final receipt eb33a4da.... Java compilercda6470d...,
+RTS66eefb32..., BC82cf3a2a..., archive09a0639f... unchanged. Source proof pins
+full definition/ctor/index/count/target/lifetime; strict default validator and
+old duplicate refusals preserved. Independent review found and closed missing
+proof-consumption/truncation/con-swap defects before expensive work. Focused
+actual-source/forgery, original Request and Apply checks passed. Strict helper
+build12.283s, captured-source append+JAR18.474s, bound receipt187.291s, fresh
+installed acceptance126.928s all PASS, no failed expensive run in this repair
+batch. Old failures remain in their logs and earlier snapshots. Receipt binds
+the helper, so it was refreshed; unchanged Java/RTS/archive evidence carried.
 
-Actual assembled setup build PASS222.656s (native helper/RTS/compiler + maintained
-`native-ref-case-check` and `rts-frame-stable-reserve-check`; realruntime21 checks).
-`/private/tmp/jvm-ghc-ref-case-batch-build-1/result.json`. Component native/Java
-checks and scoped repair review passed before this expensive job. Copied-JAR
-logs `/private/tmp/jvm-ghc-{caf-owner,ref-case}-full-probe-1/` and respective
-copied-runtime-1/checks.json. Native refs/cases are functioning on JVM for these
-inputs, no additional primop counts claimed. Actual sourceRequestCheck still has
-preexisting parse error:232, reported separately; new strict roundtrip/refusals
-passed, no weakened old assertion.
+**Actual owners / next runnable work:**
+- Root: shared integration/Make/USAGE/status, next FP+startup assembled build,
+  then fresh installed Float/Double programs and startup trace measurement.
+- Luna `luna_closure_link_finish`: actively implements ONLY
+  `tests/e2e/test_native_static_fp_literals.py` (isolated WT), real source/copied
+  JAR acceptance reusing existing native-hs/plan-model/fixtures/static-{float,double}.
+- Sol FP author: DELIVERED clean4e027f5e9+89f57a94a, retained for corrections;
+  NOT active implementation. All-FP literal layouts only; mixed FP/nonFP declines;
+  indexed static-import callbacks retained. 26-bitvector + source/terminal +
+  actual userError/Apply controls PASS. Fresh frontend/JVM/native oracle UNRUN.
+- Luna startup candidate a885ac611: DELIVERED trace-only public JVM uptime at
+  image entry, javac-only; runtime check/measurement UNRUN. Sol review of this
+  and refreshed FP delta is clean. Reviewer completed, retained (not active).
+Two occupied of four sessions at this snapshot; one heavy slot FREE after
+consuming76813. Next build/qualification is serialized by Root. No invented
+writer tasks or queued/idle-as-implementation counts.
 
-Archive/install/receipt window COMPLETE PASS266.638s, handle37352 consumed:
-`/private/tmp/jvm-ghc-ref-case-install-mint-1/`, CPU600/wall1800 with90s cleanup.
-Matched helpera0f77fd0..., compilercda6470d..., RTS66eefb32...;
-final receipt d728c42d...; prior install/build preserved
-`/private/tmp/jvm-ghc-before-case-batch-20261029/`. Normal native CLI SHA
-2b79abd2... unchanged, uses current native helper + matched archive/receipt.
-Ordinary acceptance keeps CPU60/RSS4GiB/process24/log32MiB/
-work300+cleanup90/total390; no cap increase. Direct pinned Make/Python preserves
-TMPDIR; Nix-develop nestedTMP caused an earlier official runtime asset denial.
-Official upstream remains 0PASS: first normal compiled but runtimepolicy failed;
-corrected run compile-timed-out at upstream120s. Do not raise that timeout;
-measure actual compile phases before optimizing/retrying that harness.
+Earlier case-batch bindings retain changed-greeting+args PASS164.438s,
+ExitFailure7 PASS51.502s, official cgrun003 normal PASS52.321s (1 declaration/
+2 candidateways, normal1PASS/g1skip1/framework0; original120s timeout). No fresh
+nativeGHC oracle or whole227-planning-pool claim. Source/pin/ABI/commands and
+current installed results are documented in USAGE.md. Strong no-Python exec/read
+exclusion remains UNQUALIFIED: expected Python-negative-control EPERM is separate
+from actual schema-child sandbox_apply EPERM; no production Python dependency
+is proven by that log. Native-only asset evidence retains its earlier bindings.
 
-NEXT functional result: userError must compile and its copied JAR must exit1
-with original diagnostic. Sol owns source-proven nullary constructor mapping,
-then any genuine external static field dependencies exposed by that input;
-Root reviews/integrates the complete bounded repair before expensive rebuild.
-First fixture failure corrected f74032dd9, 8 cheap controls PASS; compiler then
-exposed actual EmptyCallStack omission. Both failures are retained below.
-
-Actual fresh cgrun003 phase diagnostic PASS60.010s (outer60.682), original
-upstream source/golden SHA checked, ordinary native --timings -O0 invocation,
-copied JAR exact42LF/empty stderr/0. Logs
-`/private/tmp/jvm-ghc-cgrun003-installed-timings-1/`; no parse issues.
-Observed phase seconds: frontend0.522; nativevalidation0.0084;
-resource-digests2.983; native-envelope2.030; receipt-recheck2.793;
-archive-establishment6.309; JVM-emission9.790 (includes envelope-stage9.790);
-assembly12.040. Nested phases are NOT added twice; source-digest phases also
-nest. This is diagnostic, not official harness qualification/speedup. One
-current official-smoke-check now PASS52.321s (outer53.218), handle30910 consumed:
-1 declaration/2 candidateways, normal1PASS, g1skip1, framework0/failure0;
-original upstream120s timeout and assertions unchanged. Exact recorded golden
-stdout/empty stderr; outcome at `/private/tmp/jvm-ghc-ref-case-official-cgrun003-1/`
-and retained case demo-e2e-5uhrdidb. JARb1841a07..., no fresh nativeGHC oracle
-claim and not Goal0017/whole227pool qualification.
-
-Fresh Hello startup baseline collected by unchanged maintained measurement
-driver: `/private/tmp/jvm-ghc-fresh-hello-startup-measurement-1/summary.json`,
-JAR93c38e8d... /14,055,673bytes. Two ACCEPTED launches20.7773/19.9860s, exact
-Hello bytes/empty stderr/0; samePID reexec with distinct imageIDs, groupclean,
-owned Java tmp empty. Traces have all7 phases. Inclusive linking3.6621/3.0274s
-includes classload/init1.8030/1.5262s; metadata0.5775/0.4912s; jarread0.1888/
-0.1621s; RTSinit0.0986/0.0763s; Haskell0.0186/0.0149s; shutdown0.0143/0.0113s.
-Most outer time is outside these instrumented image phases; no speedup or cold/
-settled-cache claim, no optimization yet. CPU60/RSS4GiB/process24/log32MiB and
-normal work300+cleanup90/total390 preserved. Root measurement terminal40.964s,
-tracked owned PIDs gone. Original direct capture mistakes retained: parent
-profile denied clang spawn twice, diagnosed missing existing FRONTEND-only
-process-fork rule; exact-wrapper exec dependencies and that existing rule gave
-frontend-only capture PASS1.034s. This diagnostic is not installed acceptance.
-
-
-Installed errors suite ad3008292 + fixture correctionf74032dd9, Make targets
-3960269f7: fresh ExitFailure7 PASS51.502s (outer52.149s), actual copied JAR
-status7/emptystreams, tracked owned PIDs gone;
-`/private/tmp/jvm-ghc-ref-case-installed-exit-seven-1/`. Fresh userError compile
-FAIL14.209s (outer14.388s), no JAR: source-proven external static
-GHC.Internal.Stack.Types.EmptyCallStack omitted from request provision. Original
-refusal/assertions preserved in installed-exits-2. Root is collecting the
-validated actual frontend document via existing --save-main-jstg; retained Sol
-owns diagnosis/repair in new isolated sol/native-static-import-20261029.
-Exception runtime remains UNRUN; no skip/control counted as acceptance. FP helper
-candidateee1829c4a is source-only26-bitpattern controls, no new FPprimop/runtime
-claim; integration proposal retains source field/representation checks. Startup
-seam already has seven default-off phases + perimage true-exec checkpoint;
-maintained `scripts/measure_jar_startup.py` ready unchanged, no application
-measurement yet. Select exact freshly accepted HELLO SHA, never mtime/name (the
-latest cgrun-named scratch was actually args). No speedup/model-speed claim.
-
-Earlier failures retained: closure manifest fallback print-as-static fixed
-58667eb40; explicit Java closure consumer5ca7a2cee; CAF alias owner :Main vsMain
-fixedb64d66d78 with independent runtimeLinker key proof. Original wrongJARs,
-setupdefault105scontroller stop/correction, staleclasspath/mutatorfixture failures,
-and cleanup PermissionErrors retained; no blanket cleanup qualification. Tracked
-PID13957 from timed-out upstream attempt was subsequently authoritatively absent
-before new jobs. Native GHC oracle still UNQUALIFIED after its two setup failures;
-retry allowance not reset. No full Goal29/0017/overall completion or compatibility
-percentage. Master consolidation and remaining base/runtime/primop qualification
-remain ahead after functional installed path.
+Startup baseline exact Hello14,055,673B, two accepted launches20.7773/19.9860s:
+`/private/tmp/jvm-ghc-fresh-hello-startup-measurement-1/summary.json`. Seven image
+phases plus genuine samePID exec retained. Driver attribution505e1e9ad measured
+the same JAR20.6875/20.5489s; child-and-stream-drain20.6848/20.5468s, spawn~2ms,
+postdrain cleanup/join<0.2ms. Thus the ~16.17s outside image intervals is within
+the combined child/drain interval, NOT attributed to driver teardown. Still no
+VM-startup allocation or speedup/cold-cache claim. New uptime instrumentation is
+committed but unmeasured; measure before optimizing. CPU/RSS/disk/process/wall
+limits unchanged. Resource lease and all original incomplete evidence retained.
 
 Earlier source/trial history (bindings and failures retained):
 
