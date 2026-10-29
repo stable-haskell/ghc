@@ -144,7 +144,7 @@ constructorAllocation ctx locals target con args=do
      refsCode=[code | (rep,code)<-zip reps values,rep=="lifted"]
  unless (length wordsCode+length refsCode==length args) (Left "constructor field is outside lexical INT/REF layout")
  let (cls,desc)=shape (length wordsCode) (length refsCode)
- fields<-if cls=="ghcjvm.rts.ConN" then do
+ fields<-if cls=="ghcjvm.rts.Con$ConN" then do
    arrays<-packArrays locals wordsCode refsCode
    let (tw,tr,_)=temps locals
    pure (arrays,[FLoadRef tw,FLoadRef tr])
@@ -164,9 +164,9 @@ packArrays locals wordsCode refsCode=do
      writes kind values=concat [bankWrite kind i value | (i,value)<-zip [0..] values]
  pure (writes W wordsCode++writes R refsCode
    ++[FLoadRef 1,FGetField fiber "w" "[J",FLdcInt (length wordsCode)
-     ,FInvokeStatic "java.util.Arrays" "copyOf" "([JI)[J",FStoreRef tw
+     ,FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J",FStoreRef tw
      ,FLoadRef 1,FGetField fiber "r" "[Ljava/lang/Object;",FLdcInt (length refsCode)
-     ,FInvokeStatic "java.util.Arrays" "copyOf" "([Ljava/lang/Object;I)[Ljava/lang/Object;",FStoreRef tr])
+     ,FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;",FStoreRef tr])
 
 tailCall :: Context -> [Local] -> AstIdent -> [AstArg] -> Either String [FinishedOp]
 tailCall ctx locals fun args=do
@@ -318,7 +318,7 @@ shape wordCount refs=case (wordCount,refs) of
  (0,1)->("ghcjvm.rts.Con$R1","(Lghcjvm/rts/Info;Ljava/lang/Object;)V")
  (0,2)->("ghcjvm.rts.Con$R2","(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V")
  (1,1)->("ghcjvm.rts.Con$W1R1","(Lghcjvm/rts/Info;JLjava/lang/Object;)V")
- _->("ghcjvm.rts.ConN","(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V")
+ _->("ghcjvm.rts.Con$ConN","(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V")
 ownInfo,constructorInfo :: Context -> Integer -> [FinishedOp]
 ownInfo ctx index=[FLoadRef 0,FGetField (owner ctx) "infos" "[Lghcjvm/rts/Info;",FLdcInt (fromInteger index),FArrayLoad]
 constructorInfo ctx index=[FLoadRef 0,FGetField (owner ctx) "cons" "[Lghcjvm/rts/Info;",FLdcInt (fromInteger index),FArrayLoad]

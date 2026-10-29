@@ -1324,8 +1324,8 @@ contextualOp m op = op == FGetField (fmOwner m) "bodyLiterals" "[Ljava/lang/Obje
   || op `elem` [wordCopy, refCopy]
 
 wordCopy, refCopy :: FinishedOp
-wordCopy = FInvokeStatic "java.util.Arrays" "copyOf" "([JI)[J"
-refCopy = FInvokeStatic "java.util.Arrays" "copyOf" "([Ljava/lang/Object;I)[Ljava/lang/Object;"
+wordCopy = FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J"
+refCopy = FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;"
 
 -- | This accelerator has one fallible reservation while incoming state is
 -- intact, then a bounded straight-line region with no semantic safe point.
@@ -1380,7 +1380,7 @@ checkLexicalWindows scope literals constructors methods m = do
   unless (length actualLiterals == length expectedLiterals && all (\x -> length (filter (==x) actualLiterals) == length (filter (==x) expectedLiterals)) (nub (actualLiterals ++ expectedLiterals))) (bad "literal occurrence inventory")
   mapM_ checkLiteral [(i,op) | (i,op@(FGetField _ "bodyLiterals" _)) <- indexed]
   allocations <- mapM checkArrayCtor [(i,o) | (i,FInvokeSpecial o "<init>" d) <- indexed,
-    o `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.ConN"], d == arrayCtor]
+    o `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"], d == arrayCtor]
   let consumed = concatMap (\i->[i-15,i-10]) allocations
       copies = [i | (i,op) <- indexed, op == wordCopy || op == refCopy]
   unless (List.sort consumed == copies) (bad "copied array escapes constructor")
@@ -1391,9 +1391,9 @@ checkLexicalWindows scope literals constructors methods m = do
     FLoadRef slot | slot `elem` map fst arraySlots -> unless (i `elem` allowedLoads) (bad "copied array escape")
     FStoreRef slot | slot `elem` map fst arraySlots -> unless ((slot,i-1) `elem` arraySlots) (bad "copied array overwrite")
     FNew cls -> do
-      unless (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.ConN","ghcjvm.rts.Con$W1","ghcjvm.rts.Con$R2"])
+      unless (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN","ghcjvm.rts.Con$W1","ghcjvm.rts.Con$R2"])
         (bad "unadmitted allocation class")
-      when (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.ConN"])
+      when (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.Con$ConN"])
         (unless (i+8 `elem` allocations) (bad "unjoined allocation"))
     FInvokeSpecial cls "<init>" d -> unless ((cls,d) `elem` allowedCtors) (bad "constructor descriptor")
     _ -> Right ()) indexed
@@ -1418,7 +1418,7 @@ checkLexicalWindows scope literals constructors methods m = do
         ["reserve","reserveCurrentSegment","reserveFailed","pushR","pushW","pushInfo","popR","popW","takeR"]
       FInvokeStatic owner name _
         | owner == "ghcjvm.rts.Apply" -> name `elem` ["applyRef","applyWord","applyVoid"] && i == length code - 2
-        | otherwise -> (owner,name) `elem` [("java.util.Arrays","copyOf"),
+        | otherwise -> (owner,name) `elem` [("ghcjvm.rts.HeapClosureOps","captureWords"),("ghcjvm.rts.HeapClosureOps","captureRefs"),
           ("ghcjvm.rts.ApplyFrame","ref"),("ghcjvm.rts.ApplyFrame","word"),("ghcjvm.rts.ApplyFrame","voidFrame"),
           ("ghcjvm.rts.HeapClosureOps","constructorSizeWords"),("ghcjvm.rts.AllocationCharge","chargeAfterSuccess")]
       _ -> True
@@ -1441,7 +1441,7 @@ checkLexicalWindows scope literals constructors methods m = do
           && index >= 0 && local False slot -> Right ()
       _ -> bad "literal window"
     arrayCtor = "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"
-    allowedCtors = [("ghcjvm.rts.Thunk",arrayCtor),("ghcjvm.rts.ConN",arrayCtor),
+    allowedCtors = [("ghcjvm.rts.Thunk",arrayCtor),("ghcjvm.rts.Con$ConN",arrayCtor),
       ("ghcjvm.rts.Con$W1","(Lghcjvm/rts/Info;J)V"),
       ("ghcjvm.rts.Con$R2","(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V")]
     checkArrayCtor (i,cls) = case drop (i-18) code of

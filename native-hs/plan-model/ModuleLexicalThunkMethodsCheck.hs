@@ -42,12 +42,17 @@ main=do
  assert "carrier refuses missing reservation" (mutated (\m->m{fmCode=drop 10 (fmCode m)}))
  assert "carrier refuses inner backedge" (mutated (\m->m{fmCode=init (fmCode m)++[FGoto (fmName m),FIReturn]}))
  copying:_<-pure [m | m<-methods,wordCopyOp `elem` fmCode m]
- let copyMutant=copying{fmCode=[if op==wordCopyOp then FInvokeStatic "java.util.Arrays" "copyOf" "([JI)[Ljava/lang/Object;" else op | op<-fmCode copying]}
+ let copyMutant=copying{fmCode=[if op==wordCopyOp then FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[Ljava/lang/Object;" else op | op<-fmCode copying]}
+ let forbiddenArrays=copying{fmCode=[if op==wordCopyOp then FInvokeStatic "java.util.Arrays" "copyOf" "([JI)[J" else op | op<-fmCode copying]}
+ assert "carrier refuses generated references to java.util.Arrays" (isLeft (carrier (forbiddenArrays:filter ((/=fmName copying).fmName) methods) forbiddenArrays))
+ assert "default carrier does not admit contextual capture helpers" (isLeft (validateFinishedMethod [owner] labels methods copying))
  assert "carrier refuses copied-array descriptor mismatch" (isLeft (carrier (copyMutant:filter ((/=fmName copying).fmName) methods) copyMutant))
  literalMethod:_<-pure [m | m<-methods,any isLiteral (fmCode m)]
  let literalMutant=literalMethod{fmCode=[if isLiteral op then FGetField (fmOwner literalMethod) "bodyLiterals" "[J" else op | op<-fmCode literalMethod]}
  assert "carrier refuses literal field descriptor mismatch" (isLeft (carrier (literalMutant:filter ((/=fmName literalMethod).fmName) methods) literalMutant))
- conN:_<-pure [m | m<-methods,FInvokeSpecial "ghcjvm.rts.ConN" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V" `elem` fmCode m]
+ conN:_<-pure [m | m<-methods,FInvokeSpecial "ghcjvm.rts.Con$ConN" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V" `elem` fmCode m]
+ let nonexistentConN=conN{fmCode=[if op==FNew "ghcjvm.rts.Con$ConN" then FNew "ghcjvm.rts.ConN" else op | op<-fmCode conN]}
+ assert "carrier refuses the nonexistent unnested ConN owner" (isLeft (carrier (nonexistentConN:filter ((/=fmName conN).fmName) methods) nonexistentConN))
  let wrongLayouts=[row{LM.ctorFieldReps=[if rep=="int" then "lifted" else rep | rep<-LM.ctorFieldReps row]} | row<-mrConstructors req]
  assert "carrier pins ConN prefixes to source constructor layout"
    (isLeft (validateFinishedMethodWithLexicalInfos scope literals wrongLayouts [owner] labels methods conN))
@@ -58,13 +63,16 @@ main=do
  assert "carrier refuses wrong captured prefix count" (mutateCopy wrongPrefix)
  assert "carrier refuses call before complete tail transfer" (mutated (\m->m{fmCode=init (fmCode m)++[FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I",FIReturn]}))
  let code=concatMap fmCode methods
+ assert "generated captures stay inside the RTS boundary" (null [() | FInvokeStatic "java.util.Arrays" _ _<-code]
+   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J"<-code]==137
+   && length [() | FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/Object;I)[Ljava/lang/Object;"<-code]==137)
  assert "all four source literal occurrences load the owned data pool"
    (length [() | FGetField _ "bodyLiterals" "[Ljava/lang/Object;"<-code]==4)
  assert "ordinary dynamic captured thunk construction, never a CAF factory"
    (length [() | FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==136
     && null [() | FInvokeStatic _ "cafThunk" _<-code])
  assert "source SrcLoc uses its mixed-word/reference constructor"
-   (length [() | FInvokeSpecial "ghcjvm.rts.ConN" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==1)
+   (length [() | FInvokeSpecial "ghcjvm.rts.Con$ConN" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==1)
  let rebound a=req{mrBodyAlts=[if rbaIdent old==rbaIdent alt then a else old | old<-mrBodyAlts req]}
      forged=alt{rbaLiteralUses=[u{luEntryLabel=0} | u<-bodyAltLiteralUses alt]}
  assert "source literal occurrence cannot change physical method" (isLeft (lowerLexicalThunkMethods doc (rebound forged) forged))
@@ -79,7 +87,7 @@ main=do
  wrongPrefix (a:b:FLdcInt n:copy:rest) | copy==wordCopyOp = a:b:FLdcInt (n+1):copy:rest
  wrongPrefix (op:rest)=op:wrongPrefix rest
  wrongPrefix []=[]
- wordCopyOp=FInvokeStatic "java.util.Arrays" "copyOf" "([JI)[J"
+ wordCopyOp=FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureWords" "([JI)[J"
  isLiteral (FGetField _ "bodyLiterals" _)=True
  isLiteral _=False
  docHash="947936e97c4be60c90c4cde5bd53b2730753ba39052667ddd962e58f3567bf42"
