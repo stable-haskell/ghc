@@ -1,0 +1,13 @@
+{
+  "capture": {
+    "ast_sha256": "3b1509fe9b45ac20fca3512f8fa440e0de20eb22b29ba60b472e79f79c7b593b",
+    "frontend": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+    "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+    "optimization": "-O1",
+    "profile": "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+    "profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+    "result": "frontend AST capture only; no compiled program or JVM run",
+    "source": "tests/e2e/fixtures/static-fp-edges/float/min-subnormal/Main.hs",
+    "source_sha256": "104056a5a4d18fa2e3704bf481b727bffd267f7fa5fa36b2abc2adddf5d4d11c"
+  }
+}
