@@ -626,7 +626,9 @@ public final class FinishedModuleReplay {
       new String[] {"java.lang.Float", "floatToRawIntBits", "(F)I"},
       new String[] {"java.lang.Double", "longBitsToDouble", "(J)D"},
       new String[] {"java.lang.Double", "doubleToRawLongBits", "(D)J"},
-      new String[] {"java.lang.Math", "sqrt", "(D)D"});
+      new String[] {"java.lang.Math", "sqrt", "(D)D"},
+      new String[] {"java.lang.Math", "fma", "(FFF)F"},
+      new String[] {"java.lang.Math", "fma", "(DDD)D"});
 
   /**
    * Scaffold-owned module tables, read exactly as the current Codegen

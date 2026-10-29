@@ -620,6 +620,8 @@ admittedStatics =
   , ("java.lang.Double", "longBitsToDouble", "(J)D")
   , ("java.lang.Double", "doubleToRawLongBits", "(D)J")
   , ("java.lang.Math", "sqrt", "(D)D")
+  , ("java.lang.Math", "fma", "(FFF)F")
+  , ("java.lang.Math", "fma", "(DDD)D")
   ]
 
 -- | Module-class tables the scaffold owns, read exactly as the
