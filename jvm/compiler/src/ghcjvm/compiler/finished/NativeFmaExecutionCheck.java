@@ -20,17 +20,28 @@ import java.util.Map;
 
 /**
  * Executes source-produced scalar FMA finished methods against the frozen native oracle.
- * The methods are extracted from native library envelope e04819de868c162a97772892326b88ea
- * 5b341f5833d952337b02b2577332523f, produced from frontend document
- * 89cf3932f7e0882bd13fb1c082ef0ed6f8569db40d8b78f8501b2c5748db04a5 (full source
- * a810cc9950af2a708c35c9b2dafe6f6e983864da0158fa9c91ec962d8931f17b).
+ * Default mode checks the two-worker library envelope e04819de868c162a97772892326b88ea
+ * 5b341f5833d952337b02b2577332523f. {@code --all8} checks the eight-worker envelope
+ * 59622c803104512e2095412a177c9dde1db13d2c1709d5a2045a7ee8d262f83c, produced from
+ * frontend document 830662d7b11169d2a5dd2eddc4111cf2a87c2f4113630a734715e2f526d9a402
+ * and source 0eb421151ba2bd2720e29c5c49707de5be991c363e8c57ad67f4f19d1ad7eddc.
  */
 public final class NativeFmaExecutionCheck {
   private NativeFmaExecutionCheck() {}
 
+  private static final String ALL_EIGHT_ENVELOPE_SHA =
+      "59622c803104512e2095412a177c9dde1db13d2c1709d5a2045a7ee8d262f83c";
+  private static final String ALL_EIGHT_DOC_SHA =
+      "830662d7b11169d2a5dd2eddc4111cf2a87c2f4113630a734715e2f526d9a402";
+  private static final String ALL_EIGHT_SOURCE_SHA =
+      "0eb421151ba2bd2720e29c5c49707de5be991c363e8c57ad67f4f19d1ad7eddc";
+  private static final String ALL_EIGHT_FIXTURE_SHA =
+      "0eb421151ba2bd2720e29c5c49707de5be991c363e8c57ad67f4f19d1ad7eddc";
+
   private record Inputs(long x, long y, long z) {}
 
   private static final int[] EDGE_ROWS = {0, 1, 5, 9, 14, 17, 20, 23};
+  private static final int[] ALL_ROWS = java.util.stream.IntStream.range(0, 24).toArray();
   private static final Inputs[] FLOAT_INPUTS = {
       new Inputs(0x3f800001L, 0x3f7ffffeL, 0xbf800000L),
       new Inputs(0x3f800001L, 0x3f7ffffeL, 0x3f800000L),
@@ -49,6 +60,58 @@ public final class NativeFmaExecutionCheck {
       new Inputs(0x7fefffffffffffffL, 0x4000000000000000L, 0xffefffffffffffffL),
       new Inputs(0x7ff0000000000000L, 0x0000000000000000L, 0x3ff0000000000000L),
       new Inputs(0x7ff8123456789abcL, 0x4000000000000000L, 0x3ff0000000000000L),
+      new Inputs(0xbff8000000000000L, 0x4002000000000000L, 0x3fe8000000000000L)
+  };
+  private static final Inputs[] ALL_FLOAT_INPUTS = {
+      new Inputs(0x3f800001L, 0x3f7ffffeL, 0xbf800000L),
+      new Inputs(0x3f800001L, 0x3f7ffffeL, 0x3f800000L),
+      new Inputs(0x3f800001L, 0x3f800001L, 0xbf800002L),
+      new Inputs(0x3f800000L, 0x3f800000L, 0x33800000L),
+      new Inputs(0x3f800001L, 0x3f800000L, 0x33800000L),
+      new Inputs(0x00000000L, 0x3f800000L, 0x80000000L),
+      new Inputs(0x80000000L, 0x3f800000L, 0x00000000L),
+      new Inputs(0x80000000L, 0xbf800000L, 0x80000000L),
+      new Inputs(0x00000000L, 0xbf800000L, 0x80000000L),
+      new Inputs(0x00000001L, 0x3f000000L, 0x00000001L),
+      new Inputs(0x00000001L, 0x3f000000L, 0x00000000L),
+      new Inputs(0x007fffffL, 0x3f800000L, 0x00000001L),
+      new Inputs(0x00800000L, 0x3f000000L, 0x807fffffL),
+      new Inputs(0x00800000L, 0x00800000L, 0x80000000L),
+      new Inputs(0x7f7fffffL, 0x40000000L, 0xff7fffffL),
+      new Inputs(0x7f7fffffL, 0x40000000L, 0x7f7fffffL),
+      new Inputs(0x7f7fffffL, 0x3f800000L, 0xff7fffffL),
+      new Inputs(0x7f800000L, 0x00000000L, 0x3f800000L),
+      new Inputs(0x7f800000L, 0x3f800000L, 0xff800000L),
+      new Inputs(0xff800000L, 0xbf800000L, 0xff800000L),
+      new Inputs(0x7fc12345L, 0x40000000L, 0x3f800000L),
+      new Inputs(0x3f800000L, 0x7f800001L, 0xbf800000L),
+      new Inputs(0x3f800000L, 0x40000000L, 0xffc54321L),
+      new Inputs(0xbfc00000L, 0x40100000L, 0x3f400000L)
+  };
+  private static final Inputs[] ALL_DOUBLE_INPUTS = {
+      new Inputs(0x3ff0000000000001L, 0x3feffffffffffffeL, 0xbff0000000000000L),
+      new Inputs(0x3ff0000000000001L, 0x3feffffffffffffeL, 0x3ff0000000000000L),
+      new Inputs(0x3ff0000000000001L, 0x3ff0000000000001L, 0xbff0000000000002L),
+      new Inputs(0x3ff0000000000000L, 0x3ff0000000000000L, 0x3ca0000000000000L),
+      new Inputs(0x3ff0000000000001L, 0x3ff0000000000000L, 0x3ca0000000000000L),
+      new Inputs(0x0000000000000000L, 0x3ff0000000000000L, 0x8000000000000000L),
+      new Inputs(0x8000000000000000L, 0x3ff0000000000000L, 0x0000000000000000L),
+      new Inputs(0x8000000000000000L, 0xbff0000000000000L, 0x8000000000000000L),
+      new Inputs(0x0000000000000000L, 0xbff0000000000000L, 0x8000000000000000L),
+      new Inputs(0x0000000000000001L, 0x3fe0000000000000L, 0x0000000000000001L),
+      new Inputs(0x0000000000000001L, 0x3fe0000000000000L, 0x0000000000000000L),
+      new Inputs(0x000fffffffffffffL, 0x3ff0000000000000L, 0x0000000000000001L),
+      new Inputs(0x0010000000000000L, 0x3fe0000000000000L, 0x800fffffffffffffL),
+      new Inputs(0x0010000000000000L, 0x0010000000000000L, 0x8000000000000000L),
+      new Inputs(0x7fefffffffffffffL, 0x4000000000000000L, 0xffefffffffffffffL),
+      new Inputs(0x7fefffffffffffffL, 0x4000000000000000L, 0x7fefffffffffffffL),
+      new Inputs(0x7fefffffffffffffL, 0x3ff0000000000000L, 0xffefffffffffffffL),
+      new Inputs(0x7ff0000000000000L, 0x0000000000000000L, 0x3ff0000000000000L),
+      new Inputs(0x7ff0000000000000L, 0x3ff0000000000000L, 0xfff0000000000000L),
+      new Inputs(0xfff0000000000000L, 0xbff0000000000000L, 0xfff0000000000000L),
+      new Inputs(0x7ff8123456789abcL, 0x4000000000000000L, 0x3ff0000000000000L),
+      new Inputs(0x3ff0000000000000L, 0x7ff0000000000001L, 0xbff0000000000000L),
+      new Inputs(0x3ff0000000000000L, 0x4000000000000000L, 0xfff8fedcba987654L),
       new Inputs(0xbff8000000000000L, 0x4002000000000000L, 0x3fe8000000000000L)
   };
 
@@ -134,8 +197,10 @@ public final class NativeFmaExecutionCheck {
       String label, String expectedSha) throws Exception {
     byte[] bytes = methodJson.getBytes(StandardCharsets.UTF_8);
     String sha = hex(MessageDigest.getInstance("SHA-256").digest(bytes));
-    check("source-produced FMA method bytes match captured " + label,
-        sha.equals(expectedSha));
+    if (expectedSha != null) {
+      check("source-produced FMA method bytes match captured " + label,
+          sha.equals(expectedSha));
+    }
     FinishedModuleReplay.FinishedMethod method =
         FinishedModuleReplay.decode(methodJson);
     if (method.infos().size() != 1) {
@@ -281,6 +346,90 @@ public final class NativeFmaExecutionCheck {
         imports, statics, constructors);
   }
 
+  private static Library buildAllEightLibraryEnvelope(Path path, Path fixturePath)
+      throws Exception {
+    String fixtureSha = hex(MessageDigest.getInstance("SHA-256")
+        .digest(Files.readAllBytes(fixturePath)));
+    check("eight-worker fixture source hash is pinned", fixtureSha.equals(ALL_EIGHT_FIXTURE_SHA));
+    byte[] envelope = Files.readAllBytes(path);
+    String sha = hex(MessageDigest.getInstance("SHA-256").digest(envelope));
+    Map<String, Object> decoded = ModuleEnvelopeMain.EnvelopeJson.obj(
+        ModuleEnvelopeMain.EnvelopeJson.parse(new String(envelope, StandardCharsets.UTF_8)),
+        "envelope");
+    String docSha = ModuleEnvelopeMain.EnvelopeJson.str(decoded.get("doc_sha256"),
+        "envelope.doc_sha256");
+    String sourceSha = ModuleEnvelopeMain.EnvelopeJson.str(decoded.get("source_sha256"),
+        "envelope.source_sha256");
+    check("actual eight-worker FMA envelope hash is pinned",
+        sha.equals(ALL_EIGHT_ENVELOPE_SHA));
+    check("eight-worker frontend document hash is pinned", docSha.equals(ALL_EIGHT_DOC_SHA));
+    check("eight-worker full source hash is pinned", sourceSha.equals(ALL_EIGHT_SOURCE_SHA));
+    Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(envelope);
+    check("eight-worker library builds one class and its link manifest",
+        entries.size() == 2 && entries.keySet().stream().anyMatch(n -> n.endsWith(".class"))
+            && entries.keySet().stream().anyMatch(n -> n.endsWith(".link.json")));
+    List<Object> rows = ModuleEnvelopeMain.EnvelopeJson.arr(decoded.get("methods"), "methods");
+    List<String> names = List.of("fmaFloat", "fmsubFloat", "fnmaddFloat", "fnmsubFloat",
+        "fmaDouble", "fmsubDouble", "fnmaddDouble", "fnmsubDouble");
+    check("library envelope carries the eight ordered FMA workers", rows.size() == names.size());
+    if (rows.size() != names.size()) throw new AssertionError("FMA worker envelope method count");
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+    for (int i = 0; i < rows.size(); i++) {
+      FinishedModuleReplay.FinishedMethod method =
+          readMethod(renderEnvelopeValue(rows.get(i)), names.get(i), null);
+      check("envelope worker binding order " + i,
+          method.binding().name().equals(names.get(i))
+              && method.binding().unit().equals("main")
+              && method.binding().module().equals("NativeFma")
+              && method.binding().entity().equals("binding")
+              && method.binding().ns().equals("v"));
+      methods.add(method);
+    }
+    return new Library(entries, List.copyOf(methods));
+  }
+
+  private static void runAllRows(String label,
+      FinishedModuleReplay.FinishedMethod method, Object instance,
+      Map<Integer, Long> oracle, Inputs[] inputs, boolean float32, int variant)
+      throws Exception {
+    var run = instance.getClass().getMethod("run", int.class, Fiber.class);
+    int width = float32 ? 0 : 1;
+    for (int row : ALL_ROWS) {
+      Inputs input = inputs[row];
+      Fiber fiber = new Fiber(1000L, 128, false);
+      fiber.w[0] = float32 ? input.x() & 0xffff_ffffL : input.x();
+      fiber.w[1] = float32 ? input.y() & 0xffff_ffffL : input.y();
+      fiber.w[2] = float32 ? input.z() & 0xffff_ffffL : input.z();
+      long originalY = fiber.w[1];
+      long originalZ = fiber.w[2];
+      int status = (int) run.invoke(instance, method.infos().get(0).index(), fiber);
+      check(label + " row " + row + " returns ABI status 2", status == Abi.RETURN);
+      check(label + " row " + row + " preserves input W1/W2",
+          fiber.w[1] == originalY && fiber.w[2] == originalZ);
+      int selector = 96 * width + 24 * variant + row;
+      int nanSelector = 192 + selector;
+      boolean expectedNaN = oracle.get(nanSelector) == 1L;
+      boolean actualNaN;
+      long actualBits;
+      if (float32) {
+        int raw = (int) fiber.w[0];
+        float value = Float.intBitsToFloat(raw);
+        actualNaN = value != value;
+        actualBits = Integer.toUnsignedLong(raw);
+      } else {
+        double value = Double.longBitsToDouble(fiber.w[0]);
+        actualNaN = value != value;
+        actualBits = fiber.w[0];
+      }
+      check(label + " row " + row + " follows native NaN classification",
+          actualNaN == expectedNaN);
+      if (!expectedNaN) {
+        check(label + " row " + row + " matches exact native bits",
+            actualBits == oracle.get(selector));
+      }
+    }
+  }
+
   private static void fusedDiscriminator() {
     Inputs f = FLOAT_INPUTS[0];
     float fx = Float.intBitsToFloat((int) f.x());
@@ -298,9 +447,31 @@ public final class NativeFmaExecutionCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    if (args.length == 4 && args[0].equals("--all8")) {
+      Map<Integer, Long> oracle = readOracle(Path.of(args[2]));
+      Library library = buildAllEightLibraryEnvelope(Path.of(args[1]), Path.of(args[3]));
+      Object instance = loadLibrary(library.entries(), library.methods().get(0));
+      String[] names = {"fmaFloat", "fmsubFloat", "fnmaddFloat", "fnmsubFloat",
+          "fmaDouble", "fmsubDouble", "fnmaddDouble", "fnmsubDouble"};
+      fusedDiscriminator();
+      for (int i = 0; i < names.length; i++) {
+        boolean float32 = i < 4;
+        int variant = i % 4;
+        FinishedModuleReplay.FinishedMethod method = library.methods().get(i);
+        check("all-eight method " + i + " retains expected source identity",
+            method.binding().name().equals(names[i]));
+        check("all-eight method " + names[i] + " calls the matching Math.fma overload",
+            hasFmaCall(method, float32 ? "(FFF)F" : "(DDD)D"));
+        runAllRows(names[i], method, instance, oracle,
+            float32 ? ALL_FLOAT_INPUTS : ALL_DOUBLE_INPUTS, float32, variant);
+      }
+      System.out.println("NativeFmaExecutionCheck all8: " + checks + " checks passed");
+      return;
+    }
     if (args.length != 2) {
       throw new IllegalArgumentException(
-          "usage: NativeFmaExecutionCheck LIBRARY_ENVELOPE.json NATIVE_EXPECTED");
+          "usage: NativeFmaExecutionCheck LIBRARY_ENVELOPE.json NATIVE_EXPECTED; or "
+              + "--all8 LIBRARY_ENVELOPE.json NATIVE_EXPECTED NativeFma.hs");
     }
     Map<Integer, Long> oracle = readOracle(Path.of(args[1]));
     Library library = buildLibraryEnvelope(Path.of(args[0]));
