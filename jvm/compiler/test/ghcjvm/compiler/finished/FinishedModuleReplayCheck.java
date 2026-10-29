@@ -503,6 +503,14 @@ public final class FinishedModuleReplayCheck {
             "{\"class\":\"example.NotACon\",\"op\":\"checkcast\"}")));
     expectVerifyRefused("constructor cast must consume Fiber.r element",
         constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(ALOAD1 + "," + R_GET + ",", "")));
+    expectVerifyRefused("negative Fiber.r bank index refuses",
+        constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(
+            "{\"op\":\"ldc_int\",\"value\":0}",
+            "{\"op\":\"ldc_int\",\"value\":-1}")));
+    expectVerifyRefused("Fiber.r bank index outside register capacity refuses",
+        constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(
+            "{\"op\":\"ldc_int\",\"value\":0}",
+            "{\"op\":\"ldc_int\",\"value\":64}")));
     expectVerifyRefused("constructor tag int must be stored or returned immediately",
         constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(
             "{\"op\":\"istore\",\"slot\":2}", "{\"op\":\"pop\"}")));

@@ -70,6 +70,9 @@ public final class FinishedModuleReplay {
   /** Maximum finished-method document size in bytes (methods are tiny). */
   public static final int MAX_BYTES = 1 << 20;
 
+  /** Current {@code Abi.REGISTER_CAPACITY}: the physical Fiber bank bound. */
+  private static final int FIBER_REGISTER_CAPACITY = 64;
+
   /**
    * Fail-closed refusal for the finished-method carrier: every
    * malformed shape, whitelist miss, verification failure, and replay
@@ -838,7 +841,10 @@ public final class FinishedModuleReplay {
    * reference bank yields Object; only the immediately loaded element
    * may be cast to Con, followed by the exact Con.info and Info.tag
    * reads. The resulting int must be consumed by {@code ireturn} or
-   * {@code istore} in this physical window. This admits no general cast
+   * {@code istore} in this physical window. The literal bank index must
+   * fit the current 64-entry Fiber.r ABI bank. The carrier has no unique
+   * code-label-to-info binding, so the verifier does not infer a
+   * narrower bound from {@code incomingR}. This admits no general cast
    * or field dataflow.
    */
   private static void checkConstructorTagWindows(String ctx, List<Op> code) {
@@ -855,7 +861,9 @@ public final class FinishedModuleReplay {
             && code.get(i - 3) instanceof FieldOp bank
             && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r",
                 "[Ljava/lang/Object;")
-            && code.get(i - 2) instanceof LdcIntOp
+            && code.get(i - 2) instanceof LdcIntOp bankIndex
+            && bankIndex.value() >= 0
+            && bankIndex.value() < FIBER_REGISTER_CAPACITY
             && code.get(i - 1) instanceof ArrayOp array
             && array.op().equals("aaload");
         if (!bankObject) {

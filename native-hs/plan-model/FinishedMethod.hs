@@ -70,6 +70,7 @@ module FinishedMethod
 import Control.Monad (unless, when)
 import Data.Char (ord)
 import Data.List (isPrefixOf, nub)
+import qualified Data.List as List
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
 import PlanModel
@@ -95,6 +96,10 @@ methodProfile = "mplan-method-v1"
 -- | Match the replay reader's existing one-MiB document bound.
 methodMaxBytes :: Integer
 methodMaxBytes = 1 * 1024 * 1024
+
+-- | Current RTS @Abi.REGISTER_CAPACITY@: the physical Fiber bank bound.
+fiberRegisterCapacity :: Int
+fiberRegisterCapacity = 64
 
 -- | Explicit info-table entry kinds for slices 1-2. A THUNK entry
 -- starts a suspended closure body; a RETURN_POINT entry owns one
@@ -335,7 +340,7 @@ parseFinishedMethod text
       Right val -> decodeFinishedMethod "method" val
 
 utf8Length :: String -> Integer
-utf8Length = foldl' (\size c -> size + utf8CharLength c) 0
+utf8Length = List.foldl' (\size c -> size + utf8CharLength c) 0
 
 utf8CharLength :: Char -> Integer
 utf8CharLength c
@@ -744,7 +749,10 @@ checkTableWindows ctx owner = go
 -- immediately loaded element may be cast to Con, followed by the exact
 -- Con.info and Info.tag reads. The resulting int must be consumed by
 -- ireturn or istore in the same physical stream. This pins the stack
--- types locally without admitting arbitrary field/cast dataflow.
+-- types locally without admitting arbitrary field/cast dataflow. The
+-- literal bank index must fit the current 64-entry Fiber.r ABI bank.
+-- FinishedMethod does not carry a unique code-label-to-MethodInfo link,
+-- so this slice does not infer a narrower bound from incoming_r.
 checkConstructorTagWindows :: String -> [FinishedOp] -> Either String ()
 checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
   where
@@ -774,7 +782,8 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
     isIntStore (FStoreInt _) = True
     isIntStore _ = False
     isRefArrayLoad start = case drop start code of
-      FLoadRef 1 : field : FLdcInt _ : FArrayLoad : _ -> field == rBank
+      FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
+        field == rBank && 0 <= index && index < fiberRegisterCapacity
       _ -> False
 
 -- | Module info uniqueness: every declared info belongs to exactly one

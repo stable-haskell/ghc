@@ -298,6 +298,12 @@ validationRows = do
   assert "constructor cast without typed Fiber.r source refuses"
     (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
       (constructorTagMethod { fmCode = drop 1 constructorTagCode })))
+  assert "negative Fiber.r bank index refuses"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = replaceOp (FLdcInt 0) (FLdcInt (-1)) constructorTagCode })))
+  assert "Fiber.r bank index outside register capacity refuses"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = replaceOp (FLdcInt 0) (FLdcInt 64) constructorTagCode })))
   assert "Con.info without checkcast refuses"
     (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
       (constructorTagMethod { fmCode = replaceOp (FCheckCast "ghcjvm.rts.Con")
