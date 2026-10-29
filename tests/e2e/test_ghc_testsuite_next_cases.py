@@ -128,9 +128,37 @@ def _optional_output(work, name):
         return None
 
 
-def _compiled_source(work):
-    # Upstream nests source copies below its generated test working directory.
-    return smoke._unique_output(work, f'{CASE}.hs')
+def _compiled_source(work, *, pinned_source=None, expected_bytes=None):
+    """Find the harness input without weakening generated-artifact checks.
+
+    The upstream testsuite links the selected source through its discovery
+    directory, so its per-test working copy can itself be a symlink. For that
+    one source input, accept only the exact pinned source target or an owned
+    regular copy with byte-identical contents. Produced JARs and report files
+    continue through smoke._unique_output's stricter owned-file gate.
+    """
+    if pinned_source is None and expected_bytes is None:
+        # Preserve the existing T7689 test path and its original invariant.
+        return smoke._unique_output(work, f'{CASE}.hs')
+    if pinned_source is None or expected_bytes is None:
+        raise smoke.SmokeFailure('harness', 'source target and expected bytes must be supplied together')
+    source = Path(pinned_source).resolve(strict=True)
+    tmp = (Path(work) / 'tmp').resolve(strict=True)
+    matches = list((Path(work) / 'tmp').rglob(f'{CASE}.hs'))
+    if len(matches) != 1:
+        raise smoke.SmokeFailure('harness', f'expected one source input {CASE}.hs, got {len(matches)}')
+    path = matches[0]
+    if not path.absolute().is_relative_to(tmp) or not path.parent.resolve(strict=True).is_relative_to(tmp):
+        raise smoke.SmokeFailure('harness', 'compiled source path escapes the owned testsuite work directory')
+    resolved = path.resolve(strict=True)
+    if path.is_symlink():
+        if resolved != source:
+            raise smoke.SmokeFailure('harness', 'compiled source symlink does not target the pinned upstream source')
+    elif not resolved.is_relative_to(tmp):
+        raise smoke.SmokeFailure('harness', 'compiled source regular file is not owned by the testsuite work directory')
+    if not resolved.is_file() or resolved.read_bytes() != expected_bytes:
+        raise smoke.SmokeFailure('harness', 'compiled source bytes differ from the pinned upstream source')
+    return path
 
 
 def _observe_result(work, returncode, expected_summary=EXPECTED_SUMMARY):
@@ -403,7 +431,9 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
                 self.assertIsNotNone(outputs['comp.stderr'])
                 jar = smoke._unique_output(work, CODEGEN_CASE)
                 smoke.wrapper.check_target(str(jar))
-                self.assertEqual(_compiled_source(work).read_bytes(), original_source)
+                compiled_source = _compiled_source(work,
+                    pinned_source=source_dir / f'{CODEGEN_CASE}.hs', expected_bytes=original_source)
+                self.assertEqual(compiled_source.read_bytes(), original_source)
                 (log / 'outcome-cgrun005.json').write_text(json.dumps({
                     'result': 'PASS', 'official_normal_passes': 1,
                     'official_g1_skips': 1, 'stdout_sha256': _sha(outputs['run.stdout']),
@@ -439,6 +469,36 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
         counters = dict(smoke.SUMMARY)
         self.assertEqual(counters['expected passes'], 1)
         self.assertEqual(counters['were skipped'], 1)
+
+    def test_compiled_source_accepts_only_pinned_upstream_link_or_owned_copy(self):
+        source_dir = UPSTREAM / 'tests' / CODEGEN_DIRECTORY
+        pinned = source_dir / f'{CODEGEN_CASE}.hs'
+        original = pinned.read_bytes()
+        self.assertEqual(_sha(original), CODEGEN_PINS['tests/codeGen/should_run/cgrun005.hs'])
+        module = sys.modules[__name__]
+        with tempfile.TemporaryDirectory() as raw, mock.patch.object(module, 'CASE', CODEGEN_CASE):
+            work = Path(raw).resolve()
+            tmp = work / 'tmp'
+            linked = tmp / 'test spaces' / f'{CODEGEN_CASE}.run' / f'{CODEGEN_CASE}.hs'
+            linked.parent.mkdir(parents=True)
+            linked.symlink_to(pinned)
+            self.assertEqual(_compiled_source(work, pinned_source=pinned,
+                                              expected_bytes=original).resolve(), pinned.resolve())
+
+            linked.unlink()
+            wrong_target = tmp / 'wrong-source.hs'
+            wrong_target.write_bytes(original + b'\nchanged')
+            linked.symlink_to(wrong_target)
+            with self.assertRaisesRegex(smoke.SmokeFailure, 'does not target the pinned upstream source'):
+                _compiled_source(work, pinned_source=pinned, expected_bytes=original)
+
+            linked.unlink()
+            linked.write_bytes(original)
+            self.assertEqual(_compiled_source(work, pinned_source=pinned,
+                                              expected_bytes=original).read_bytes(), original)
+            linked.write_bytes(original + b'\nchanged')
+            with self.assertRaisesRegex(smoke.SmokeFailure, 'differ from the pinned upstream source'):
+                _compiled_source(work, pinned_source=pinned, expected_bytes=original)
 
     def test_cgrun005_record_and_original_argv(self):
         with tempfile.TemporaryDirectory() as raw:

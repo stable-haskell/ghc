@@ -209,7 +209,7 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     capture = work["installed"] / "capture"
     test.assertFalse(capture.exists() or capture.is_symlink())
     commands = {
-        "native_compile": [str(basics.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O0",
+        "native_compile": [str(basics.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O0", "-rtsopts",
                            SOURCE_NAME, "-o", str(native_bin)],
         "native_run": [str(native_bin), "+RTS", "-M384m", "-RTS"],
         "installed_compile": [str(pro.cli), "+RTS", "-M384m", "-RTS", "-O0",
