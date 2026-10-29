@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -13,7 +16,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHER = ROOT / "scripts" / "mint_native_receipt_publish.py"
 RECEIPT = b'{"attempt":"new"}\n'
-DIGEST = b"abc123  boot-native-receipt.json\n"
+DIGEST = hashlib.sha256(RECEIPT).hexdigest().encode("ascii") + b"\n"
+SPEC = importlib.util.spec_from_file_location("mint_native_receipt_publish", PUBLISHER)
+assert SPEC is not None and SPEC.loader is not None
+PUBLISHER_MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PUBLISHER_MODULE)
 
 
 class NativeReceiptMintPublishCheck(unittest.TestCase):
@@ -34,36 +41,55 @@ class NativeReceiptMintPublishCheck(unittest.TestCase):
             "  printf partial > \"$out/boot-native-receipt.json\"\n"
             "  exit 17\n"
             "fi\n"
+            "if [ \"${MINT_MODE:-ok}\" = bad-digest ]; then\n"
+            "  printf '{\\\"attempt\\\":\\\"new\\\"}\\n' > \"$out/boot-native-receipt.json\"\n"
+            "  printf '%064d\\n' 0 > \"$out/boot-native-receipt.json.sha256\"\n"
+            "  exit 0\n"
+            "fi\n"
             "if [ \"${MINT_MODE:-ok}\" = interrupt ]; then\n"
+            "  (trap '' TERM; while :; do sleep 1; done) &\n"
+            "  stubborn=$!\n"
+            "  echo \"$stubborn\" > \"$MINT_CHILD_PID\"\n"
             "  : > \"$MINT_MARKER\"\n"
-            "  sleep 60\n"
+            "  trap 'exit 0' TERM\n"
+            "  while :; do sleep 1; done\n"
             "fi\n"
             "printf '{\\\"attempt\\\":\\\"new\\\"}\\n' > \"$out/boot-native-receipt.json\"\n"
-            "printf 'abc123  boot-native-receipt.json\\n' > \"$out/boot-native-receipt.json.sha256\"\n"
+            f"printf '%s\\n' '{DIGEST.decode('ascii').strip()}' > \"$out/boot-native-receipt.json.sha256\"\n"
+            "if [ -n \"${stubborn:-}\" ]; then wait \"$stubborn\"; fi\n"
         )
         self.mint.chmod(0o755)
+        self.mock_supervisor = self.root / "mock-supervisor"
+        self.mock_supervisor.write_text(
+            "#!/bin/sh\n"
+            "while [ $# -gt 0 ] && [ \"$1\" != -- ]; do shift; done\n"
+            "[ $# -gt 0 ] && shift\n"
+            "exec \"$@\"\n"
+        )
+        self.mock_supervisor.chmod(0o755)
+        self.supervisor = os.environ.get("GHCJVM_FROZEN_SUPERVISOR", str(self.mock_supervisor))
         self.log = self.root / "mint.log"
 
     def tearDown(self) -> None:
         self.temp.cleanup()
 
+    def command(self) -> list[str]:
+        return [
+            sys.executable, str(PUBLISHER),
+            "--prefix", str(self.prefix), "--mint", str(self.mint),
+            "--java", "/mock/java", "--supervisor", self.supervisor,
+            "--sha256sum", "/mock/sha256sum", "--log", str(self.log),
+        ]
+
     def run_mint(self, mode: str = "ok") -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
         env["MINT_MODE"] = mode
-        return subprocess.run(
-            [
-                sys.executable, str(PUBLISHER),
-                "--prefix", str(self.prefix), "--mint", str(self.mint),
-                "--java", "/mock/java", "--supervisor", "/mock/supervisor",
-                "--sha256sum", "/mock/sha256sum", "--log", str(self.log),
-            ],
-            env=env, text=True, capture_output=True, check=False,
-        )
+        return subprocess.run(self.command(), env=env, text=True, capture_output=True, check=False)
 
     def assert_no_stage(self) -> None:
         self.assertEqual(list(self.share.glob(".boot-native-mint-*")), [])
 
-    def test_success_publishes_pair(self) -> None:
+    def test_success_publishes_pair_and_preserves_old_stage_evidence(self) -> None:
         stale = self.share / "mint-stage"
         stale.mkdir()
         (stale / "preserve-me").write_bytes(b"unowned prior evidence")
@@ -96,30 +122,96 @@ class NativeReceiptMintPublishCheck(unittest.TestCase):
         self.assert_no_stage()
 
     def test_interrupted_attempt_cleans_stage_before_successful_retry(self) -> None:
+        if not os.environ.get("GHCJVM_FROZEN_SUPERVISOR"):
+            self.skipTest("set GHCJVM_FROZEN_SUPERVISOR to exercise frozen C group cleanup")
         marker = self.root / "mint-started"
+        child_pid_file = self.root / "stubborn-child-pid"
         env = os.environ.copy()
         env["MINT_MODE"] = "interrupt"
         env["MINT_MARKER"] = str(marker)
-        command = [
-            sys.executable, str(PUBLISHER),
-            "--prefix", str(self.prefix), "--mint", str(self.mint),
-            "--java", "/mock/java", "--supervisor", "/mock/supervisor",
-            "--sha256sum", "/mock/sha256sum", "--log", str(self.log),
-        ]
-        process = subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        env["MINT_CHILD_PID"] = str(child_pid_file)
+        process = subprocess.Popen(self.command(), env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         deadline = time.monotonic() + 5
         while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertTrue(marker.exists(), "mock mint did not reach its interruption point")
         process.terminate()
-        _stdout, stderr = process.communicate(timeout=5)
+        _stdout, stderr = process.communicate(timeout=10)
         self.assertEqual(process.returncode, 143, stderr)
+        child_pid = int(child_pid_file.read_text())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status = subprocess.run(["ps", "-o", "stat=", "-p", str(child_pid)], capture_output=True, text=True)
+            state = status.stdout.strip()
+            if not state or state.startswith("Z"):
+                break
+            time.sleep(0.05)
+        self.assertTrue(not state or state.startswith("Z"), f"stubborn descendant still live in state {state}")
         self.assert_no_stage()
         succeeded = self.run_mint()
         self.assertEqual(succeeded.returncode, 0, succeeded.stderr)
         self.assertEqual((self.share / "boot-native-receipt.json").read_bytes(), RECEIPT)
         self.assertEqual((self.share / "boot-native-receipt.json.sha256").read_bytes(), DIGEST)
         self.assert_no_stage()
+
+    def test_staged_digest_must_be_canonical_and_match_receipt(self) -> None:
+        (self.share / "boot-native-receipt.json").write_bytes(b"old receipt")
+        (self.share / "boot-native-receipt.json.sha256").write_bytes(b"old digest")
+        result = self.run_mint("bad-digest")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("canonical digest", result.stderr)
+        self.assertEqual((self.share / "boot-native-receipt.json").read_bytes(), b"old receipt")
+        self.assertEqual((self.share / "boot-native-receipt.json.sha256").read_bytes(), b"old digest")
+        self.assert_no_stage()
+
+    def test_second_replace_failure_restores_prior_pair(self) -> None:
+        receipt = self.share / "boot-native-receipt.json"
+        digest = self.share / "boot-native-receipt.json.sha256"
+        receipt.write_bytes(b"prior receipt")
+        digest.write_bytes(b"prior digest")
+        stage = self.root / "publish-stage"
+        stage.mkdir()
+        (stage / "boot-native-receipt.json").write_bytes(RECEIPT)
+        (stage / "boot-native-receipt.json.sha256").write_bytes(DIGEST)
+        count = 0
+
+        def fail_second(source: Path, target: Path) -> None:
+            nonlocal count
+            count += 1
+            if count == 2:
+                raise OSError("injected second replace failure")
+            os.replace(source, target)
+
+        with self.assertRaisesRegex(OSError, "injected second replace failure"):
+            PUBLISHER_MODULE.publish_pair(stage, self.share, (RECEIPT, DIGEST), fail_second)
+        self.assertEqual(receipt.read_bytes(), b"prior receipt")
+        self.assertEqual(digest.read_bytes(), b"prior digest")
+
+    def test_catchable_signal_during_publish_restores_prior_pair(self) -> None:
+        receipt = self.share / "boot-native-receipt.json"
+        digest = self.share / "boot-native-receipt.json.sha256"
+        receipt.write_bytes(b"prior receipt")
+        digest.write_bytes(b"prior digest")
+        stage = self.root / "signal-stage"
+        stage.mkdir()
+        (stage / "boot-native-receipt.json").write_bytes(RECEIPT)
+        (stage / "boot-native-receipt.json.sha256").write_bytes(DIGEST)
+        def handle_term(_sig: int, _frame: object) -> None:
+            raise SystemExit(143)
+
+        old_handler = signal.signal(signal.SIGTERM, handle_term)
+
+        def signal_after_first_replace(source: Path, target: Path) -> None:
+            os.replace(source, target)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        try:
+            with self.assertRaises(SystemExit):
+                PUBLISHER_MODULE.publish_pair(stage, self.share, (RECEIPT, DIGEST), signal_after_first_replace)
+        finally:
+            signal.signal(signal.SIGTERM, old_handler)
+        self.assertEqual(receipt.read_bytes(), b"prior receipt")
+        self.assertEqual(digest.read_bytes(), b"prior digest")
 
 
 if __name__ == "__main__":

@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import signal
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -16,24 +18,30 @@ from typing import Optional
 RECEIPT = "boot-native-receipt.json"
 DIGEST = RECEIPT + ".sha256"
 active_child: Optional[subprocess.Popen] = None
+cleanup_proven = True
 
 
 def stop_child() -> None:
+    global cleanup_proven
     child = active_child
-    if child is None or child.poll() is not None:
+    if child is None:
         return
+    if child.stdin is not None and not child.stdin.closed:
+        child.stdin.close()
     try:
-        os.killpg(child.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    try:
-        child.wait(timeout=60)
+        status = child.wait(timeout=60)
     except subprocess.TimeoutExpired:
+        # The C supervisor owns tool-group termination. While its direct
+        # process is still unreaped, SIGTERM asks it to run that same bounded
+        # cleanup path; never kill the supervisor and claim containment.
+        child.send_signal(signal.SIGTERM)
         try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        child.wait()
+            status = child.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            cleanup_proven = False
+            raise RuntimeError("native supervisor did not finish bounded group cleanup")
+    if status == 126:
+        cleanup_proven = False
 
 
 def interrupted(signum: int, _frame: object) -> None:
@@ -52,7 +60,77 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def read_staged_pair(stage: Path) -> tuple[bytes, bytes]:
+    receipt_path = stage / RECEIPT
+    digest_path = stage / DIGEST
+    for path in (receipt_path, digest_path):
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"mint left no regular {path.name}; refusing")
+    receipt = receipt_path.read_bytes()
+    if len(receipt) > 1048576:
+        raise ValueError("minted receipt exceeds 1 MiB; refusing")
+    digest_record = digest_path.read_bytes()
+    expected = hashlib.sha256(receipt).hexdigest().encode("ascii") + b"\n"
+    if digest_record != expected:
+        raise ValueError("minted receipt SHA record is not the canonical digest of its receipt")
+    return receipt, digest_record
+
+
+def publish_pair(
+    stage: Path,
+    share: Path,
+    pair: tuple[bytes, bytes],
+    replace=os.replace,
+) -> None:
+    names = (RECEIPT, DIGEST)
+    previous: dict[str, tuple[bytes, int] | None] = {}
+    for name in names:
+        target = share / name
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            previous[name] = None
+        else:
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError(f"installed {name} is not a regular file; refusing replacement")
+            previous[name] = (target.read_bytes(), stat.S_IMODE(info.st_mode))
+
+    ready: dict[str, Path] = {}
+    for name, contents in zip(names, pair):
+        source = stage / name
+        ready_path = stage / ("publish-" + name)
+        ready_path.write_bytes(contents)
+        ready_path.chmod(stat.S_IMODE(source.lstat().st_mode))
+        ready[name] = ready_path
+
+    try:
+        replace(ready[RECEIPT], share / RECEIPT)
+        replace(ready[DIGEST], share / DIGEST)
+    except BaseException:
+        # A catchable failure or signal between renames restores the prior
+        # bytes (or removes newly introduced files) before it propagates.
+        for name in names:
+            target = share / name
+            saved = previous[name]
+            if saved is None:
+                try:
+                    target.unlink()
+                except FileNotFoundError:
+                    pass
+            else:
+                contents, mode = saved
+                rollback = stage / ("rollback-" + name)
+                with rollback.open("wb") as output:
+                    output.write(contents)
+                rollback.chmod(mode)
+                os.replace(rollback, target)
+        raise
+
+
 def main() -> int:
+    global cleanup_proven
+    cleanup_proven = True
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, interrupted)
     args = parse_args()
@@ -80,7 +158,11 @@ def main() -> int:
             with log.open("wb") as output:
                 global active_child
                 active_child = subprocess.Popen(
-                    command, stdout=output, stderr=subprocess.STDOUT,
+                    [
+                        args.supervisor, "--timeout-ms", "1800000",
+                        "--cpu-seconds", "600", "--", *command,
+                    ],
+                    stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
                     start_new_session=True,
                 )
                 try:
@@ -89,30 +171,31 @@ def main() -> int:
                     stop_child()
                     return_code = 124
                 finally:
+                    if active_child.stdin is not None and not active_child.stdin.closed:
+                        active_child.stdin.close()
                     active_child = None
         except OSError as exc:
             print(f"receipt publish: could not run mint: {exc}", file=sys.stderr)
             return 2
         if return_code != 0:
+            if return_code == 126:
+                cleanup_proven = False
             print(f"receipt mint failed (rc={return_code}); see {log}", file=sys.stderr)
             return 2
 
-        staged_receipt = stage / RECEIPT
-        staged_digest = stage / DIGEST
-        for path in (staged_receipt, staged_digest):
-            if not path.is_file() or path.is_symlink():
-                print(f"receipt mint left no regular {path.name}; refusing", file=sys.stderr)
-                return 2
-
-        # Mint failure never touches the installed receipt. Once minting has
-        # succeeded and both files exist, replace the installed pair from the
-        # same filesystem; a concurrent reader will refuse any brief mismatch.
-        os.replace(staged_receipt, share / RECEIPT)
-        os.replace(staged_digest, share / DIGEST)
+        try:
+            pair = read_staged_pair(stage)
+            publish_pair(stage, share, pair)
+        except (OSError, ValueError) as exc:
+            print(f"receipt publish refused: {exc}", file=sys.stderr)
+            return 2
         print(f"minted bound native receipt against the final prefix (log: {log})")
         return 0
     finally:
-        shutil.rmtree(stage)
+        if cleanup_proven:
+            shutil.rmtree(stage)
+        else:
+            print(f"receipt publish: cleanup not proven; preserving owned stage {stage}", file=sys.stderr)
 
 
 if __name__ == "__main__":
