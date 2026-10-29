@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Json;
+import ghcjvm.rts.Loader;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -9,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -81,6 +85,12 @@ public final class AssembleExecutable {
         extractProgram(program, stage);
       } catch (IOException e) {
         System.err.println("ghcjvm-assemble: program extract failed: " + e.getMessage());
+        return 1;
+      }
+      try {
+        validateGeneratedClasses(stage);
+      } catch (IOException e) {
+        System.err.println("ghcjvm-assemble: generated class validation failed: " + e.getMessage());
         return 1;
       }
       try {
@@ -184,6 +194,82 @@ public final class AssembleExecutable {
         }
         Files.createDirectories(target.getParent());
         Files.write(target, jar.getInputStream(e).readAllBytes());
+      }
+    }
+  }
+
+  /**
+   * Validate generated module classes with the production loader before the
+   * assembler can atomically publish an executable. Link records are the
+   * authority for each unit/module namespace; RTS and dependency classes are
+   * deliberately outside this scan. Every class under an admitted generated
+   * namespace is checked, including shard classes that runtime linking may
+   * not visit on a particular execution.
+   */
+  static void validateGeneratedClasses(Path stage) throws IOException {
+    Map<String, String> prefixes = new java.util.TreeMap<>();
+    try (var paths = Files.walk(stage)) {
+      for (Path path : paths.filter(Files::isRegularFile)
+          .filter(p -> p.getFileName().toString().endsWith(".link.json")).toList()) {
+        String relative = stage.relativize(path).toString().replace(path.getFileSystem().getSeparator(), "/");
+        Map<String, Object> link;
+        try {
+          link = Json.obj(Json.parse(Files.readAllBytes(path), Json.MAX_MANIFEST_DEPTH), relative);
+          if (!"ghc-jvm-link".equals(link.get("format"))
+              || Json.num(link.get("version"), relative + ".version") != 2
+              || !Abi.RTS_ABI.equals(Json.str(link.get("rts_abi"), relative + ".rts_abi"))) {
+            throw new IOException(relative + ": not a compatible version 2 link manifest");
+          }
+          String unit = Json.str(link.get("unit"), relative + ".unit");
+          String module = Json.str(link.get("module"), relative + ".module");
+          String className = Json.str(link.get("class"), relative + ".class");
+          if (unit.isEmpty() || module.isEmpty()) {
+            throw new IOException(relative + ": empty unit/module identity");
+          }
+          String prefix = "hs/" + unit + "/" + module.replace('.', '/');
+          if (!className.equals(prefix) && !className.startsWith(prefix + "$")) {
+            throw new IOException(relative + ": class " + className
+                + " is outside unit/module namespace " + prefix);
+          }
+          String previous = prefixes.putIfAbsent(prefix, className);
+          if (previous != null) {
+            throw new IOException(relative + ": duplicate link namespace " + prefix);
+          }
+          if (!Files.isRegularFile(stage.resolve(className + ".class"))) {
+            throw new IOException(relative + ": missing declared module class " + className + ".class");
+          }
+        } catch (Json.Refused | IllegalArgumentException e) {
+          throw new IOException(relative + ": invalid link identity: " + e.getMessage(), e);
+        }
+      }
+    }
+
+    Map<String, byte[]> generated = new java.util.TreeMap<>();
+    try (var paths = Files.walk(stage)) {
+      for (Path path : paths.filter(Files::isRegularFile)
+          .filter(p -> p.getFileName().toString().endsWith(".class")).toList()) {
+        String name = stage.relativize(path).toString().replace(path.getFileSystem().getSeparator(), "/");
+        if (name.startsWith("hs/")) {
+          generated.put(name.substring(0, name.length() - ".class".length()), Files.readAllBytes(path));
+        }
+      }
+    }
+    if (!generated.isEmpty() && prefixes.isEmpty()) {
+      throw new IOException("generated hs classes have no link manifest namespace");
+    }
+    for (Map.Entry<String, byte[]> generatedClass : generated.entrySet()) {
+      String className = generatedClass.getKey();
+      List<String> matches = prefixes.keySet().stream()
+          .filter(prefix -> className.equals(prefix) || className.startsWith(prefix + "$"))
+          .toList();
+      if (matches.size() != 1) {
+        throw new IOException(className + ": expected one link namespace, found " + matches.size());
+      }
+      String prefix = matches.get(0);
+      try {
+        Loader.check(className, prefix, generatedClass.getValue());
+      } catch (Loader.Rejected e) {
+        throw new IOException(className + ": " + e.getMessage(), e);
       }
     }
   }
