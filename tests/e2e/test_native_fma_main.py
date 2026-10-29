@@ -35,10 +35,15 @@ def _load(name: str, path: Path):
 
 basics = _load("installed_cli_basics_for_fma_main", ROOT / "tests/e2e/test_native_installed_cli_basics.py")
 native_fma = _load("native_fma_controls_for_fma_main", ROOT / "tests/e2e/test_native_fma.py")
+native_tools = _load("native_reference_tools_for_fma_main", ROOT / "tests/e2e/native_reference_tools.py")
+native_compile_tools = _load("native_compiler_runner_for_fma_main",
+                             ROOT / "tests/e2e/test_native_fp_negate_pipeline.py")
 common, demo = basics.common, basics.demo
 model = native_fma.model
 FIXTURE = ROOT / "tests/e2e/fixtures/native-fma-main/Main.hs"
 FIXTURE_SHA256 = "38960623ca937d1d134bde4fbbac00c60181fa4f87c978f74e463bd52ab06915"
+CAPTURE_FIXTURE = ROOT / "tests/e2e/fixtures/native-fma-main/Main.jstg.json"
+CAPTURE_PROVENANCE = ROOT / "tests/e2e/fixtures/native-fma-main/capture.json"
 SOURCE_PATH = "Main.hs"
 CAPTURE_DOC = "Main.jstg.json"
 CAPTURE_RECEIPT = "receipt.json"
@@ -62,6 +67,21 @@ def _fixture(test: unittest.TestCase) -> bytes:
     test.assertTrue(FIXTURE.is_file(), "missing original tiny FMA Main fixture")
     data = FIXTURE.read_bytes()
     test.assertEqual(_sha(data), FIXTURE_SHA256, "tiny FMA Main fixture changed")
+    return data
+
+
+def _capture_fixture(test: unittest.TestCase) -> bytes:
+    test.assertTrue(CAPTURE_FIXTURE.is_file(), "missing retained pinned O1 Main JSTG capture")
+    data = CAPTURE_FIXTURE.read_bytes()
+    test.assertEqual(_sha(data), CAPTURE_DOC_SHA256, "retained Main capture changed")
+    provenance = json.loads(CAPTURE_PROVENANCE.read_bytes())
+    test.assertEqual(provenance, {
+        "document_sha256": CAPTURE_DOC_SHA256,
+        "flags": ["-O1", "-no-link", "-no-user-package-db", "-package-env", "-"],
+        "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+        "purpose": "pinned actual frontend capture for the maintained tiny FMA Main source",
+        "source_sha256": FIXTURE_SHA256,
+    })
     return data
 
 
@@ -198,7 +218,11 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     expected_stdout = f"{expected_value}\n".encode("ascii")
     pro = basics._prologue(test, "native-fma-main")
     work = {name: demo.fresh_work(test, "native-fma-main-" + name + "-") for name in (
-        "oracle", "oracle-home", "native-main", "native-main-home", "installed", "copy")}
+        "oracle", "native-main", "installed", "copy", "native-tmp", "native-home")}
+    native_env = basics._sealed_env(test, work["native-tmp"], work["native-home"])
+    native_profile = pro.logdir / "native-reference-tools.sb"
+    native_tools.build_profile(pro.profile, native_profile, ghc=basics.PINNED_GHC,
+                               expected_ghc_sha256=basics.PINNED_GHC_SHA256)
     (work["oracle"] / "FmaExactOracle.hs").write_bytes(EXACT_ORACLE_SOURCE.read_bytes())
     (work["oracle"] / "FmaExactOracleNativeMain.hs").write_bytes(EXACT_ORACLE_MAIN.read_bytes())
     (work["oracle"] / "native-exact385.expected").write_bytes(oracle_expected_bytes)
@@ -224,10 +248,15 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     }
     files = basics._stable_files(pro) | {
         "test": Path(__file__), "main_fixture": FIXTURE,
+        "main_jstg_fixture": CAPTURE_FIXTURE,
+        "main_capture_provenance": CAPTURE_PROVENANCE,
         "native_exact_source": EXACT_ORACLE_SOURCE,
         "native_exact_main": EXACT_ORACLE_MAIN,
         "native_exact_expected": EXACT_ORACLE_EXPECTED,
         "native_fma_test": Path(native_fma.__file__),
+        "native_compiler_runner": Path(native_compile_tools.__file__),
+        "native_reference_tools_helper": Path(native_tools.__file__),
+        "native_reference_profile": native_profile,
         "exact_fma_model": Path(model.__file__),
         "pinned_native_ghc": basics.PINNED_GHC,
         "oracle_source_copy": work["oracle"] / "FmaExactOracle.hs",
@@ -248,11 +277,13 @@ def _run_pipeline(test: unittest.TestCase) -> None:
               "claim": "tiny compiled FMA Main only; no broad primop or compatibility claim"}
     try:
         print("[native-fma-main] compile fresh pinned native-exact385 oracle", flush=True)
-        built_oracle = basics._compile(test, pro, "oracle-compile", commands["oracle_compile"], work["oracle"])
+        built_oracle = native_compile_tools._run_compiler(
+            test, pro.logdir, "oracle-compile", commands["oracle_compile"], work["oracle"],
+            common.COMPILE_TIMEOUT, native_env, native_profile)
         demo.retain_build(pro.logdir, "oracle", work["oracle"] / "FmaExactOracle.hs", oracle_bin)
         test.assertEqual(built_oracle.returncode, 0, "pinned FmaExactOracle failed to compile")
         oracle_run = common._run_native_oracle(test, pro.logdir / "oracle-run", commands["oracle_run"],
-                                               oracle_bin, work["oracle-home"])
+                                               oracle_bin, work["native-home"])
         test.assertIsNone(oracle_run.ended)
         test.assertEqual((oracle_run.status, oracle_run.stderr), (0, b""), "fresh native exact oracle failed")
         test.assertEqual(oracle_run.stdout, oracle_expected_bytes,
@@ -262,12 +293,13 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         test.assertEqual(oracle_run.stdout.splitlines()[0], b"0 " + str(expected_value).encode("ascii"))
 
         print("[native-fma-main] compile fresh pinned native Main", flush=True)
-        built_native = basics._compile(test, pro, "native-main-compile", commands["native_main_compile"],
-                                       work["native-main"])
+        built_native = native_compile_tools._run_compiler(
+            test, pro.logdir, "native-main-compile", commands["native_main_compile"], work["native-main"],
+            common.COMPILE_TIMEOUT, native_env, native_profile)
         demo.retain_build(pro.logdir, "native-main", work["native-main"] / SOURCE_PATH, native_bin)
         test.assertEqual(built_native.returncode, 0, "fresh native tiny FMA Main failed to compile")
         native_run = common._run_native_oracle(test, pro.logdir / "native-main-run", commands["native_main_run"],
-                                              native_bin, work["native-main-home"])
+                                              native_bin, work["native-home"])
         test.assertIsNone(native_run.ended)
         test.assertEqual((native_run.status, native_run.stderr), (0, b""), "fresh native Main failed")
         test.assertEqual(native_run.stdout, expected_stdout,
@@ -333,10 +365,7 @@ class FmaMainSourceControls(unittest.TestCase):
 
     def test_root_o1_capture_keeps_source_worker_and_main_call(self) -> None:
         source = _fixture(self)
-        path = Path("/private/tmp/jvm-ghc-0029-admitted/shell-tmp/Fma-tiny-main-frontend-2/jstg/Main.jstg.json")
-        self.assertTrue(path.is_file(), "pinned actual O1 frontend capture is missing")
-        data = path.read_bytes()
-        self.assertEqual(_sha(data), CAPTURE_DOC_SHA256)
+        data = _capture_fixture(self)
         shape = _check_source_doc(self, data, source)
         self.assertEqual(shape["worker_identity"]["name"], "fused")
 
