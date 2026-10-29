@@ -46,9 +46,12 @@ sourceCall doc ident = do
  worker <- maybe (Left "FMA caller callee lacks full source identity") Right (key fun)
  unless (fpFmaShape doc worker && LM.identUnit worker==astUnit doc && LM.identModule worker==astModule doc)
    (Left "FMA caller target is not a proven owned direct worker")
+ -- fpFmaShape owns the exact supported scalar-FMA operator/operand proof.
+ -- Keeping Float formals and result here admits its four Float variants
+ -- while excluding Double and arbitrary word-producing source functions.
  (_,workerRhs) <- uniqueSource doc worker
  unless (case workerRhs of
-   AstClosure "reentrant" _ [] formals (AstOp (PrimOp "fmaddFloat#") _ _ Nothing) (Just [AstRep "float"]) Nothing ->
+   AstClosure "reentrant" _ [] formals (AstOp (PrimOp _) _ _ Nothing) (Just [AstRep "float"]) Nothing ->
      length formals==3 && all ((==[rep "float"]).binderReps) formals
    _ -> False) (Left "FMA caller target does not have the source W3 Float contract")
  unless (length args==3) (Left "FMA caller needs exactly three typed Float literals")
