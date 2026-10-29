@@ -2232,18 +2232,23 @@ consequential native provenance/import metadata in isolated
 `jvm-ghc-wt-sol-native-imports-20261029`; Root independently reviews before
 expensive builds. Read-only lifted-case research is complete, not implementation.
 
-Actual active: Root integration/provenance routing; retained Sol author now owns
-native source-derived lifted-case/continuation support for actual args test03 in
-his isolated native-imports worktree. Luna native-link author is read-only checking
-the official harness adapter's trusted-native-orchestrator seam; no source defect
-was found in its first controls53PASS. Luna receipt author is delivered/retained.
-Root + Sol author + Luna read-only =3/4 session slots; only Root and Sol may
-currently write, no Muse worker, no queued/idle-as-implementation count. New case
-consumers wait for a reviewed explicit-stack interface, not unrelated helper work.
-Root reviewed/integrated role/physical-import fix `ceeb0c199`, Luna constructor-tag
-carrier `ca01be225` and retained-author bounds correction `5536112f3`. Carrier
-checks119 Java + pinned9.14/9.8.4 Haskell PASS; source support only, no arguments
-qualification or primop addition.
+Actual active: Root `gpt-6.1-sol` senior integration/diagnosis/review, 1/4
+session slots. No live delegated implementation or heavy job. Luna
+`luna_native_link_fix1` and `luna_receipt_batch_fix1` (`gpt-6-luna`) delivered/
+retained; original Sol author failed a continuation at model capacity. Fresh
+Sol `sol_upstream_bridge_fix` (`gpt-6.1-sol`) authored accepted bridge correction,
+then a native-application continuation also hit model capacity before edits.
+Its clean branch `sol/native-application-20261029`, WT
+`jvm-ghc-wt-sol-upstream-bridge-20261029`, is111a752e4; all delivered commits
+preserved. No Muse worker or queued/idle-as-implementation count. Extra writers
+await a concrete generic external-value/manifest interface decision; do not
+invent callable metadata or duplicate ownership. Root owns that decision;
+Luna can take mechanical disjoint carriers after it is settled.
+
+Root reviewed/integrated role/physical-import fix `ceeb0c199`, Luna
+constructor-tag carrier `ca01be225` and retained-author bounds correction
+`5536112f3`. Carrier checks119 Java + pinned9.14/9.8.4 Haskell PASS; source
+support only, no arguments qualification or primop addition.
 
 Latest functional diagnostic: full boot-closure Linker probe11PASS5.152s,
 `/private/tmp/jvm-ghc-native-local-full-linker-probe-1/result.json`, reproduces
@@ -2276,10 +2281,44 @@ empty stderr/0. LINK LOOP CLOSED. Deliverable sources/JARs under
 `.build/deliverables/native-role-batch-20261029/{hello,local}/`; Hello SHA
 b24ba6e91920b015e893dcf31ceac78f6af1cb50c4f07b30f1b825278b19054c,
 local SHAb7d1a0192e7970e6269283e6d65a3053628817176fb23e156d58e969dcc6089e.
-ONE heavy FREE. Next qualification: official pinned cgrun003 after resolving its
-outer sandbox wrapper around native orchestration (known nested-policy EPERM;
-no unchanged retry). Keep per-stage generated-code sandboxes and hard caps.
-Next compiler outcome: actual args native cases/continuations, Sol retained owner.
+ONE heavy FREE. Official adapter native-orchestrator route integrated1bf463d05
+(Luna bab2a26ea,115focused controls); preserved sandboxed route and runtime JAR
+sandbox. First actual official attempt stopped PRE-COMPILE0.070s: serving
+frontend differs from original producer index. Sol direct correction111a752e4
+(37c6b6ea5),97controls +actual no-exec load_target PASS, mirrors existing native
+consumer bridge's exact producer/index/frontend/profile/ordered-doc bindings.
+No new product artifact or receipt refresh was needed for test-tooling changes.
+
+Actual maintained `make official-smoke-check` reached installed native compilation:
+`/private/tmp/jvm-ghc-official-native-cgrun003-2/result.json`,12.857s test /
+13.376s outer. Official denominator1 declaration/2ways: normal attempted1,
+passes0, COMPILE FAILURES1, runtime/differential0, unsupported-adapter0;
+extra g1 skipped1, framework errors/warnings0. Original source/action/golden /
+normalizers unchanged. Exact refusal: `REF application is oversaturated:
+2 argument(s) for arity 0`. No emitted JAR/runtime pass. All tracked owned PIDs
+gone at terminal; preserved cleanup signal PermissionErrors still prohibit a
+blanket cleanup qualification. Initial setup failure retained separately at
+`/private/tmp/jvm-ghc-official-native-cgrun003-1/`. Fresh native-GHC oracle UNRUN;
+Luna located exact GHC SHA4239868a... and maintained recipe, not a qualification.
+Runtime policy v2 controls: copied Hello PASS13.351s with only native extraction/
+perf writes; actual protected-file write refused and bytes unchanged. V1 denied
+asset directory because its counted regex repetition did not match; tiny mkdir
+controls isolated this, both profiles/results retained, no oracle grant broadened.
+
+NEXT compiler milestone: source-derived native application/value support,
+then official cgrun003 fresh compile/copied JAR and actual args. Targeted actual
+producer capture (not a qualification retry)10.236s reproduced the same decline:
+`/private/tmp/jvm-ghc-official-native-cgrun003-capture-1/captured/3c260d0dc1a50513cfedc06547a73762a7d77bff6d29eabfaa6119a49555055a.jstg.json`.
+Source SHA834eeb27... is pinned original cgrun003/O0. Actual AST has NO id2/s/k;
+GHC simplified it to I#42, but print/runMainIO/$fShowInt carry absent lifecycle /
+arity0 external metadata. That is unknown callable metadata, not proof of CAF.
+A generic closure-value manifest kind was PROPOSED by Sol, NOT adopted or
+implemented; review protocol/version, bound binding lookup, lifecycle/SCC roots
+and refusal semantics before accepting it. Alternative is exact bound boot
+interface enrichment. Existing Apply/ApplyFrame APIs already supply explicit-stack
+enter-then-apply, but do not simply relax old saturated RefTail guards or invent
+argument reps/imports. Root owns decision and next qualification; retain authors.
+
 No new approval cycle. Setup childCPU600/wall1800; ordinary acceptance remains
 CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390.
 Latest previous receipt refresh PASS182.531s; prior269.246s and all failures
