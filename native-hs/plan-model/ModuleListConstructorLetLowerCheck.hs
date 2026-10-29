@@ -27,6 +27,10 @@ main = do
     Right _ -> pure ()
   assert "captured source matches the list-let source shape"
     (listConstructorLetShape doc entry)
+  refs <- either fail pure (listConstructorLetRefs doc entry)
+  assert "producer source hook receives exact terminal globals and empty-list value"
+    (map LM.identName refs == ["length", "$fFoldableList", "[]"]
+      && all ((== "ghc-internal") . LM.identUnit) refs)
   plan <- either fail pure (lowerListConstructorLet doc constructors entry)
   assert "source plan retains entry owner, list length, and terminal application identities"
     (listLetEntry plan == entry && listLetOwner plan == "hs/main/Main"
