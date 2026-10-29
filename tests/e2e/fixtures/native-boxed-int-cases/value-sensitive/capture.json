@@ -1,0 +1,53 @@
+{
+  "source": "tests/e2e/fixtures/native-boxed-int-cases/value-sensitive/Main.hs",
+  "source_sha256": "2a1b3968e5104e7c7cf32fc1f49a9f778e148937ff40c7ac7a468723e681f5dd",
+  "frontend": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+  "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+  "frontend_profile": "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+  "frontend_profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+  "opt": "-O0",
+  "jstg": "Main.jstg.json",
+  "jstg_sha256": "ec0c03ff89be71a2b5347267c3d041a71596c163b3d3008e32587761db10c988",
+  "jstg_bytes": 9211,
+  "capture_command": "Root supervised normal route, CPU 60s, RSS 4 GiB, 24 process and 32 MiB log caps; frontend child exited 0, was reaped, process group gone, no owned processes live.",
+  "constructor": {
+    "identity": "ghc-internal:GHC.Internal.Types.I#",
+    "tag": 1,
+    "field_reps": [
+      "int"
+    ],
+    "rep_arity": 1
+  },
+  "local_binding": {
+    "entry": "Main.consume",
+    "binding_identity": "consume_sat[0]",
+    "rhs": "I# x",
+    "ccs": "current",
+    "binder_reps": [
+      "lifted"
+    ],
+    "field_identity": "x[0]",
+    "field_rep": "int"
+  },
+  "tail": "print($fShowInt, consume_sat[0])",
+  "claim": "actual pinned frontend source capture; no producer/backend/JAR execution",
+  "capture_work_directory": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/ValueSensitive-frontend-1",
+  "capture_supervision_directory": "/private/tmp/jvm-ghc-value-sensitive-frontend-supervision-1",
+  "frontend_argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+    "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+    "--jstg-out",
+    "<owned-work>/jstg",
+    "-O0",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-",
+    "-outputdir",
+    "<owned-work>/ghc",
+    "-i<owned-work>/source",
+    "<owned-work>/source/Main.hs"
+  ]
+}
