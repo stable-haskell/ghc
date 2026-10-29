@@ -2232,18 +2232,21 @@ consequential native provenance/import metadata in isolated
 `jvm-ghc-wt-sol-native-imports-20261029`; Root independently reviews before
 expensive builds. Read-only lifted-case research is complete, not implementation.
 
-Actual active: Root `gpt-6.1-sol` senior integration/diagnosis/review, 1/4
-session slots. No live delegated implementation or heavy job. Luna
-`luna_native_link_fix1` and `luna_receipt_batch_fix1` (`gpt-6-luna`) delivered/
-retained; original Sol author failed a continuation at model capacity. Fresh
-Sol `sol_upstream_bridge_fix` (`gpt-6.1-sol`) authored accepted bridge correction,
-then a native-application continuation also hit model capacity before edits.
-Its clean branch `sol/native-application-20261029`, WT
-`jvm-ghc-wt-sol-upstream-bridge-20261029`, is111a752e4; all delivered commits
-preserved. No Muse worker or queued/idle-as-implementation count. Extra writers
-await a concrete generic external-value/manifest interface decision; do not
-invent callable metadata or duplicate ownership. Root owns that decision;
-Luna can take mechanical disjoint carriers after it is settled.
+Actual active (2026-10-29): Root `gpt-6.1-sol` owns integration/review;
+Sol `sol_native_apply_finish` (`gpt-6.1-sol`) retains source lowering in
+`jvm-ghc-wt-sol-native-apply-20261029` (ModuleApplyTailLower, Body/Produce/
+Envelope/RefTailJoin/RefTailLower and focused fixture/check). Luna
+`luna_closure_link_finish` (`gpt-6-luna`) retains Linker.java and
+LinkerStaticAdmissionCheck.java in `jvm-ghc-wt-luna-native-link-trial-20261029`.
+Three occupied session slots including Root, one available; no competing writer
+on shared paths, no descendant or Muse continuation. Extra implementation waits
+for this shared application interface to run; no invented tasks to fill seats.
+Luna carrier delivery d915ad298 independently reviewed and integrated8f08e577d:
+Haskell focused checks and Java140 controls passed; physical carrier admission,
+not compiled-Haskell qualification. Sol delivered58af9755b (source only), focused
+producer/replay and forced -Wall -Werror checks PASS; retained-author correction
+aligns canonical external identity admission with runtime before integration.
+Old model-capacity stops remain historical; fresh selected Sol/Luna sessions work.
 
 Root reviewed/integrated role/physical-import fix `ceeb0c199`, Luna
 constructor-tag carrier `ca01be225` and retained-author bounds correction
@@ -2312,12 +2315,27 @@ producer capture (not a qualification retry)10.236s reproduced the same decline:
 Source SHA834eeb27... is pinned original cgrun003/O0. Actual AST has NO id2/s/k;
 GHC simplified it to I#42, but print/runMainIO/$fShowInt carry absent lifecycle /
 arity0 external metadata. That is unknown callable metadata, not proof of CAF.
-A generic closure-value manifest kind was PROPOSED by Sol, NOT adopted or
-implemented; review protocol/version, bound binding lookup, lifecycle/SCC roots
-and refusal semantics before accepting it. Alternative is exact bound boot
-interface enrichment. Existing Apply/ApplyFrame APIs already supply explicit-stack
-enter-then-apply, but do not simply relax old saturated RefTail guards or invent
-argument reps/imports. Root owns decision and next qualification; retain authors.
+Root adopted an explicit `statics[].kind=closure` extension (kind values
+are unpinned), bound to this RTS implementation. It is NOT an inferred CAF or
+callable import: source proves a unique non-dead-ending canonical external
+BindingEntity with lifted value representation; runtime resolves its exact
+validated binding to a positive-arity function PAP, resident CAF or validated
+static constructor. Reachability, SCC owner edges, pre-instantiation checks,
+CAF identity and refusal paths remain. No older-RTS compatibility claim. Existing
+saturated RefTail guards stay intact. New source bodies use explicit Apply and
+rightmost-first ApplyFrame surplus arguments; ordinary scalar route unchanged.
+
+Independent pinned native reference remains UNQUALIFIED: two bounded setup
+failures in `/private/tmp/jvm-ghc-cgrun003-native-reference-1/` (initial clang PATH,
+then Nix wrapper /dev/fd/63 read denied); no native runtime result. Diagnosed
+second failure as wrapper response-file process substitution, not Haskell defect.
+No blind third compile or reset of the one infrastructure-retry allowance.
+
+NEXT runnable result: review/assemble source+carrier+Linker batch, build current
+native helper/RTS/compiler once, refresh bound archive/installed receipt once,
+then original official cgrun003 normal via installed command and copied JAR.
+Actual expected output42+LF; still UNRUN. Arguments nested-case support remains
+separate and unresolved. Root owns qualification; retain authors through fixes.
 
 No new approval cycle. Setup childCPU600/wall1800; ordinary acceptance remains
 CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390.
