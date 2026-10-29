@@ -1,0 +1,20 @@
+{
+  "claim": "pinned qualified frontend O0 source capture only; complete Main and JVM program UNRUN",
+  "document": "native-hs/plan-model/fixtures/fma-worker-all8/NativeFma.jstg.json",
+  "document_bytes": 10507,
+  "document_sha256": "830662d7b11169d2a5dd2eddc4111cf2a87c2f4113630a734715e2f526d9a402",
+  "observed_actual_envelope_sha256": "59622c803104512e2095412a177c9dde1db13d2c1709d5a2045a7ee8d262f83c",
+  "flags": [
+    "-O0",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-"
+  ],
+  "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+  "frontend_profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+  "frontend_tools_path_sha256": "89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73",
+  "request_sha256": "fc082b61338bd6217714085e2d056a034c9db4e895ea2d3bcf3a674cecf70094",
+  "source": "tests/e2e/fixtures/native-fma-workers/NativeFma.hs",
+  "source_sha256": "0eb421151ba2bd2720e29c5c49707de5be991c363e8c57ad67f4f19d1ad7eddc"
+}
