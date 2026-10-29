@@ -1,0 +1,56 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Project validated source declarations into the physical carrier context.
+module ModuleLexicalCarrierContext
+  ( lexicalSourceShape, requestLexicalScopes, validateRequestFinishedMethods ) where
+
+import Control.Monad (unless)
+import qualified LinkMetadata as LM
+import Jstg.Ast (AstDoc)
+import FinishedMethod
+import ModuleCollection (collectionPlacements,collectionInfo,cmBinding)
+import ModuleLexicalInfo
+import ModulePrivateInfo (piOwner,piLabel)
+import ModuleRequest
+
+lexicalSourceShape :: AstDoc -> LM.Identity -> Bool
+lexicalSourceShape doc ident = case deriveLexicalInfos doc ident 0 of
+  Right _ -> True
+  Left _ -> False
+
+requestLexicalScopes :: ModuleRequest -> Either String [LexicalMethodScope]
+requestLexicalScopes req = do
+  placements <- collectionPlacements req
+  concat <$> mapM (one placements)
+    [alt | alt@RefLexicalBodyAlt{} <- mrBodyAlts req]
+  where
+    one placements alt = do
+      primary <- case [collectionInfo cm | cm <- placements,cmBinding cm == rbaIdent alt] of
+        [info] -> Right info
+        _ -> Left "lexical owner has no unique source primary Info"
+      let owner = rbaIdent alt
+          rows = bodyAltLexicalInfos alt
+      pure (LexicalMethodScope owner primary (miIndex primary) False : map scope rows)
+    scope row = case row of
+      LexicalThunkInfo owner label _ _ _ ->
+        LexicalMethodScope owner (lexicalMethodInfo row) (fromInteger label) True
+      LexicalResumeInfo owner _ entry _ _ ->
+        LexicalMethodScope owner (lexicalMethodInfo row) (fromInteger entry) False
+
+validateRequestFinishedMethods
+  :: ModuleRequest -> [LM.Identity] -> [(LM.Identity,Integer)]
+  -> [FinishedMethod] -> Either String ()
+validateRequestFinishedMethods req provided labels methods = do
+  scope <- requestLexicalScopes req
+  let privateRows = concatMap bodyAltPrivateInfos (mrBodyAlts req)
+      literalReads = [(rbaIdent alt,fromInteger (luEntryLabel use),luIndex use)
+        | alt <- mrBodyAlts req,use <- bodyAltLiteralUses alt]
+  if null scope then
+    mapM_ (validateFinishedMethodWithPrivateInfos
+      [(piOwner row,piLabel row) | row <- privateRows] provided labels methods) methods
+  else do
+    -- The additive module carrier has one selected private-entry profile.
+    -- Mixed old/new private profiles need their own explicit integration slice.
+    unless (null privateRows) (Left "mixed closed and lexical private module profiles are unsupported")
+    mapM_ (validateFinishedMethodWithLexicalInfos scope literalReads
+      (mrConstructors req) provided labels methods) methods

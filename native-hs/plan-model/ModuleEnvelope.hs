@@ -100,7 +100,7 @@ import Control.Exception (IOException, bracket, catch, evaluate, mask, onExcepti
 import Control.Monad (unless, when)
 import Data.Char (ord)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, nub, partition)
+import Data.List (isInfixOf, nub, partition, sortOn)
 import qualified LinkMetadata as LM
 import ModuleBody (BodyRole (..))
 import FinishedMethod
@@ -108,7 +108,6 @@ import FinishedMethod
   , InfoKind (..)
   , MethodInfo (..)
   , encodeFinishedMethodValue
-  , validateFinishedMethodWithPrivateInfos
   )
 import Jstg.Ast
   ( AstArg (..)
@@ -163,10 +162,14 @@ import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refT
 import ModuleListConstructorLetLower (listConstructorLetShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape)
 import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
+import ModuleLexicalThunkMethods (lowerLexicalThunkMethods)
+import ModuleLexicalCarrierContext (lexicalSourceShape, validateRequestFinishedMethods)
+import ModuleLexicalInfo (LexicalInfo, encodeLexicalInfo)
+import ModuleBodyLiteralPool (BodyLiteral, deriveBodyLiterals, encodeBodyLiteral)
 import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), closedLetShape)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
-import ModuleRequest (bodyAltPrivateInfos, encodePrivateInfo, ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
+import ModuleRequest (bodyAltLexicalInfos, bodyAltPrivateInfos, encodePrivateInfo, ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
 import ModuleScaffold
   ( CollectionAssembly (..)
   , ModuleAssembly
@@ -181,7 +184,7 @@ import ModuleScaffold
   , expectedImports
   , expectedStatics
   , joinCafRegistrations
-  , joinCafRegistrationsWithPrivate
+  , joinCafRegistrationsWithContexts
   , lowerContinue
   , sfDataOrder
   , voidIdentity
@@ -253,6 +256,8 @@ data Envelope = Envelope
   , envDocHash :: String
   , envSrcHash :: String
   , envPrivateInfos :: [PrivateInfo]
+  , envLexicalInfos :: [LexicalInfo]
+  , envBodyLiterals :: [BodyLiteral]
   , envMethods :: [FinishedMethod]
   , envImports :: [LM.Identity]
   , envStatics :: [LM.Identity]
@@ -278,6 +283,8 @@ data LibraryEnvelope = LibraryEnvelope
   , libDocHash :: String
   , libSrcHash :: String
   , libPrivateInfos :: [PrivateInfo]
+  , libLexicalInfos :: [LexicalInfo]
+  , libBodyLiterals :: [BodyLiteral]
   , libMethods :: [FinishedMethod]
   , libImports :: [LM.Identity]
   , libStatics :: [LM.Identity]
@@ -447,7 +454,7 @@ collectionEnvelope docHash srcHash raw doc = do
   -- their body alternative from the same probe, so the two agree by
   -- construction. Nullary CAFs still need the scalar/frame plan
   -- first: only probe-claimed bodies take this lane.
-  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -547,6 +554,8 @@ collectionEnvelope docHash srcHash raw doc = do
           either (Left . InvalidDocument) Right (lowerClosedLetMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, lazyListTakeSourceShape doc ident ->
           either (Left . InvalidDocument) Right (lowerLazyListTakeMethods doc req alt)
+        (_, _, Nothing, _) | Just alt <- lookupAlt ident, not (null (bodyAltLexicalInfos alt)) ->
+          either (Left . InvalidDocument) Right (lowerLexicalThunkMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, caseShape doc ident ->
           either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
         (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
@@ -637,7 +646,7 @@ helperCollectionEnvelope docHash srcHash raw doc = do
   placements <- mapM (unsupported . placementFor) codeBindings
   -- As on the entry path, closed REF/VOID tail alternatives are
   -- classified before any scalar selection query.
-  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
+  let isRefBinding (_, binding) = listConstructorLetShape doc (docIdent binding) || closedLetShape doc (docIdent binding) || lazyListTakeSourceShape doc (docIdent binding) || lexicalSourceShape doc (docIdent binding) || caseShape doc (docIdent binding) || case refBodyShape doc (docIdent binding) of
         Just _ -> True
         Nothing -> False
       (_, scalarPlaced) = partition isRefBinding (zip placements codeBindings)
@@ -693,6 +702,8 @@ helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos
       either (Left . InvalidDocument) Right (lowerClosedLetMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, lazyListTakeSourceShape doc ident] =
       either (Left . InvalidDocument) Right (lowerLazyListTakeMethods doc req alt)
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, not (null (bodyAltLexicalInfos a))] =
+      either (Left . InvalidDocument) Right (lowerLexicalThunkMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] =
       either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
   | otherwise = helperLowerOrdinary doc req placedTriples docHash srcHash (ident,label,mplan,infos)
@@ -775,14 +786,14 @@ runLibraryJoin doc req placed methods = do
   mapM_ (checkPairMethodOwner owner) methods
   pairCheckDuplicateDecls methods
   libraryCheckTables req
-  () <$ joinCafRegistrationsWithPrivate (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (map LM.staticEntryId (mrStatics req)) methods
+  () <$ joinCafRegistrationsWithContexts (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (map LM.staticEntryId (mrStatics req)) methods
   let staticIds = map LM.staticEntryId (mrStatics req)
   mapM_ (\cm -> case [m | m <- methods,fmBinding m==cmBinding cm,fmName m=="b"++show (cmLabel cm)] of
       [entry] -> checkOne staticIds (cm,entry)
       _ -> Left "library binding has no unique placed entry method") placements
   let provided = map cmBinding placements
       labelMap = [(cmBinding cm,label) | cm <- placements,label <- methodLabels cm]
-  mapM_ (validateFinishedMethodWithPrivateInfos [(piOwner row,piLabel row) | alt<-mrBodyAlts req,row<-bodyAltPrivateInfos alt] provided labelMap methods) methods
+  validateRequestFinishedMethods req provided labelMap methods
   where
     rederive placedTriples docHash srcHash entry = case helperLowerOne doc req placedTriples docHash srcHash entry of
       Right ms -> Right ms
@@ -847,7 +858,8 @@ buildLibraryEnvelope doc req methods = do
       statics = map LM.staticEntryId (mrStatics req)
       staticRows =
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- statics]
-  Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) methods
+  bodyLiterals <- invalid (deriveBodyLiterals doc req)
+  Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) bodyLiterals methods
     libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs)
 
 -- | Request call sites retain a "void" placeholder per erased formal so
@@ -1084,7 +1096,7 @@ assemblePairCollection doc req pairs methods = do
   mapM_ (checkPairPlacedMethod doc geo placed pairs) grouped
   let provided = map cmBinding (cgMethods geo)
       labelMap = [(cmBinding cm, l) | cm <- cgMethods geo, l <- pairMethodLabels pairs cm]
-  mapM_ (validateFinishedMethodWithPrivateInfos [(piOwner row,piLabel row) | alt<-mrBodyAlts req,row<-bodyAltPrivateInfos alt] provided labelMap methods) methods
+  validateRequestFinishedMethods req provided labelMap methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
@@ -1419,7 +1431,8 @@ buildCollectionEnvelope doc req casm = do
   defs <- collectionDefs classified req
   let staticRows =
         [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- cgStatics geo]
-  Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) methods
+  bodyLiterals <- invalid (deriveBodyLiterals doc req)
+  Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) bodyLiterals methods
     (cgImports geo) (cgStatics geo) (cgData geo)
     entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs)
 
@@ -1727,7 +1740,7 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
   entryModule <- case astModule doc of
     [] -> Left (UnsupportedShape "envelope entry declaring module is empty")
     modul -> Right modul
-  Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash [] methods
+  Right (Envelope (astUnit doc) (astModule doc) (asmOwner asm) docHash srcHash [] [] [] methods
     (asmImports asm) (asmStatics asm) (sfDataOrder facts)
     entryId entryModule entryLabel bindings imports staticRows ctors defs)
 
@@ -2167,7 +2180,7 @@ encodeEnvelope = renderJson . encodeEnvelopeValue
 -- order at every level matches the Java side's manifest field
 -- readers: sorted, with absent optionals omitted and no nulls.
 encodeEnvelopeValue :: Envelope -> PJson
-encodeEnvelopeValue env = PObj $
+encodeEnvelopeValue env = PObj $ sortOn fst $
   [ ("class", PStr (envOwner env))
   , ("coverage", PStr envelopeCoverage)
   , ("data_bindings", PArr (map encodeIdentity (envDataBindings env)))
@@ -2185,7 +2198,8 @@ encodeEnvelopeValue env = PObj $
   , ("source_sha256", PStr (envSrcHash env))
   , ("statics", PArr (map encodeIdentity (envStatics env)))
   , ("unit", PStr (envUnit env))
-  ]
+  ] ++ [("lexical_infos",PArr (map (encodeLexicalInfo encodeIdentity) (envLexicalInfos env))) | not (null (envLexicalInfos env))]
+    ++ [("body_literals",PArr (map (encodeBodyLiteral encodeIdentity) (envBodyLiterals env))) | not (null (envBodyLiterals env))]
 
 encodeEntry :: LM.Identity -> String -> PJson
 encodeEntry ident modul = PObj
@@ -2212,7 +2226,7 @@ encodeLibraryEnvelope = renderJson . encodeLibraryEnvelopeValue
 -- entry key set minus @entry@ and @entry_label@, in the same sorted
 -- order; the schema, profile and coverage ride unchanged.
 encodeLibraryEnvelopeValue :: LibraryEnvelope -> PJson
-encodeLibraryEnvelopeValue env = PObj $
+encodeLibraryEnvelopeValue env = PObj $ sortOn fst $
   [ ("class", PStr (libOwner env))
   , ("coverage", PStr envelopeCoverage)
   , ("data_bindings", PArr (map encodeIdentity (libDataBindings env)))
@@ -2228,7 +2242,8 @@ encodeLibraryEnvelopeValue env = PObj $
   , ("source_sha256", PStr (libSrcHash env))
   , ("statics", PArr (map encodeIdentity (libStatics env)))
   , ("unit", PStr (libUnit env))
-  ]
+  ] ++ [("lexical_infos",PArr (map (encodeLexicalInfo encodeIdentity) (libLexicalInfos env))) | not (null (libLexicalInfos env))]
+    ++ [("body_literals",PArr (map (encodeBodyLiteral encodeIdentity) (libBodyLiterals env))) | not (null (libBodyLiterals env))]
 
 encodeLibraryManifest :: LibraryEnvelope -> PJson
 encodeLibraryManifest env = PObj

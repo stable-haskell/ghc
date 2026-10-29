@@ -77,6 +77,7 @@ module ModuleScaffold
   , joinCafRegistration
   , joinCafRegistrations
   , joinCafRegistrationsWithPrivate
+  , joinCafRegistrationsWithContexts
   , continueOrRefuse
   , lowerContinue
   ) where
@@ -128,7 +129,6 @@ import FinishedMethod
   , miSavedR
   , miSavedW
   , validateFinishedMethod
-  , validateFinishedMethodWithPrivateInfos
   )
 import Jstg.Ast
   ( AstDoc
@@ -169,10 +169,13 @@ import ModuleCollection
 import ModuleListConstructorLetLower (listConstructorLetShape)
 import ModuleLazyListTakePlan (lazyListTakeSourceShape)
 import ModuleLazyListTakeMethods (lowerLazyListTakeMethods)
+import ModuleLexicalThunkMethods (lowerLexicalThunkMethods)
+import ModuleLexicalInfo (LexicalInfo, lexicalInfoLabel, lexicalInfoOwner, lexicalMethodInfo)
+import ModuleLexicalCarrierContext (validateRequestFinishedMethods)
 import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
-import ModuleRequest (bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
+import ModuleRequest (bodyAltLexicalInfos, bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
 import PlanModel
@@ -524,12 +527,12 @@ assembleCollection doc geo req methods = do
   checkDuplicateDecls methods
   checkCollectionTables geo
   checkCollectionEntry geo
-  caf <- joinCafRegistrationsWithPrivate (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (cgStatics geo) methods
+  caf <- joinCafRegistrationsWithContexts (concatMap bodyAltPrivateInfos (mrBodyAlts req)) (concatMap bodyAltLexicalInfos (mrBodyAlts req)) (cgStatics geo) methods
   grouped <- groupPlacementMethods geo placed placements methods
   mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) grouped
   let provided = map cmBinding placements
       labelMap = [(cmBinding cm, label) | cm <- placements, label <- placementLabels geo placed cm]
-  mapM_ (validateFinishedMethodWithPrivateInfos [(piOwner row,piLabel row) | alt<-mrBodyAlts req,row<-bodyAltPrivateInfos alt] provided labelMap methods) methods
+  validateRequestFinishedMethods req provided labelMap methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
@@ -649,6 +652,7 @@ adaptPlaced doc geo req placed (ident, label, mplan, infos)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, listConstructorLetShape doc ident] = lowerListConstructorLetMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, closedLetShape doc ident] = lowerClosedLetMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, lazyListTakeSourceShape doc ident] = lowerLazyListTakeMethods doc req alt
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, not (null (bodyAltLexicalInfos a))] = lowerLexicalThunkMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
   | otherwise = case mplan of
     Nothing -> do
@@ -1092,6 +1096,19 @@ joinCafRegistration statics methods = do
 -- Private THUNK code entries share the public owner identity but have no
 -- static cell. Only explicitly declared, exact Info/method matches are removed
 -- from the legacy CAF join; source replay separately proves the declarations.
+-- Source-bound lexical methods are private physical entries, including resume
+-- methods, rather than additional global CAFs for the same public owner.
+joinCafRegistrationsWithContexts :: [PrivateInfo] -> [LexicalInfo] -> [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity,Int,Int)]
+joinCafRegistrationsWithContexts privateRows lexicalRows statics methods = do
+  unless (nub (map lexicalInfoLabel lexicalRows) == map lexicalInfoLabel lexicalRows)
+    (Left "duplicate lexical Info labels")
+  hidden <- mapM findLexical lexicalRows
+  joinCafRegistrationsWithPrivate privateRows statics [m | m <- methods,m `notElem` hidden]
+  where
+    findLexical row = case [m | m <- methods,fmName m == "b" ++ show (lexicalInfoLabel row)] of
+      [m] | fmBinding m == lexicalInfoOwner row && fmInfos m == [lexicalMethodInfo row] -> Right m
+      _ -> Left "lexical declaration lacks exactly one owned physical method"
+
 joinCafRegistrationsWithPrivate :: [PrivateInfo] -> [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity,Int,Int)]
 joinCafRegistrationsWithPrivate rows statics methods=do
   unless (nub (map piLabel rows)==map piLabel rows) (Left "duplicate private Info labels")

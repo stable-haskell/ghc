@@ -1269,6 +1269,30 @@ compiler-native-lazy-list-take-check: native-lazy-list-take-check compiler-build
 	  ghcjvm.compiler.finished.NativeLazyListTakeExecutionCheck \
 	  "$(BUILD_ROOT)/native-cli/lazy-list-take-envelope.json"
 
+.PHONY: native-lexical-thunk-check compiler-native-lexical-thunk-check
+.NOTPARALLEL: native-lexical-thunk-check compiler-native-lexical-thunk-check
+native-lexical-thunk-check: native-module-envelope-build ## Check source-owned captured thunks, mixed resumes and complete T7689 assembly refusals
+	@mkdir -p "$(BUILD_ROOT)/native-cli/lexical-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; for CHECK in ModuleLexicalThunkMethodsCheck ModuleLexicalThunkRouteCheck; do \
+	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	    -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	    -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	    "native-hs/plan-model/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lexical-check-obj" \
+	    -o "$(BUILD_ROOT)/native-cli/bin/lexical-check"; \
+	  timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/lexical-check" +RTS -M384m -RTS; \
+	done
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope" +RTS -M384m -RTS \
+	  --doc tests/e2e/fixtures/upstream-T7689/T7689.jstg.json \
+	  --source tests/e2e/fixtures/upstream-T7689/T7689.hs \
+	  --out "$(BUILD_ROOT)/native-cli/lexical-thunk-envelope.json" \
+	  --sha256sum "$$(command -v sha256sum)"
+
+compiler-native-lexical-thunk-check: native-lexical-thunk-check compiler-build-fast ## Consume and verify the complete source-produced T7689 lexical class
+	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 \
+	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" \
+	  ghcjvm.compiler.finished.LexicalFinishedChecksCheck --actual-envelope \
+	  "$(BUILD_ROOT)/native-cli/lexical-thunk-envelope.json"
+
 .PHONY: native-fma-worker-check-build native-fma-worker-check compiler-native-fma-worker-check
 .NOTPARALLEL: native-fma-worker-check-build
 native-fma-worker-check-build: ## Build the source-bound native FMA worker-library regression
