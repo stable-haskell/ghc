@@ -2219,36 +2219,62 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-### Active execution override: two-fix Codex trial (2026-10-29)
+### Active execution override: Codex Luna/Sol trial (2026-10-29)
 
-User-directed trial supersedes Muse implementation dispatch for TWO coherent fixes.
-Root `gpt-6.1-sol` owns diagnosis/integration and heavy execution; independent
-`/root/sol_receipt_draft_review` uses `gpt-6.1-sol` for consequential deltas.
-Fix1 ACTIVE author `/root/luna_receipt_batch_fix1` (`gpt-6-luna`), isolated
-`jvm-ghc-wt-luna-receipt-batch-20261029`, owns SourceToJar receipt verification
-and focused checks. Measured target: fresh batched hashing through existing
-ResourceVerifier, exact request/order/hash/dependency comparisons, no cache.
-Fix2 retained author `/root/luna_native_link_fix1` (`gpt-6-luna`), isolated
-`jvm-ghc-wt-luna-native-link-trial-20261029`, owns installer receipt mint staging
-and focused tests. Corrections use frozen C supervisor, verified digest pair,
-prior-pair rollback; latest negative-supervisor/size-bound correction pending.
-Muse session `01a18434-b51d-7830-bcd4-60da091e00ca` stopped by owned SIGTERM;
-hello6 cancelled during the switch, not a semantic failure. Its export remains
-`/private/tmp/jvm-ghc-muse-final-trial.json`; original edits/logs are preserved.
-Instrumentation integrated `61f62700b`: 43 timing checks + pinned typecheck PASS;
-Root full native CLI build PASS. Installed binary SHA256 `8fb9bf38d4536041637cf046989b3c7c3a9fd288a54e6eb4772f34de27395f8c`.
-Actual maintained timings acceptance FAIL: compiler SIGXCPU(-24), 228.582s,
-last BEGIN boot-receipt-recheck; NO archive-establishment BEGIN or final JAR.
-Frontend 0.825s/native validation 0.021s/envelope 4.347s; overlapping phases
-must not be summed. Evidence `/private/tmp/jvm-ghc-luna-timings-acceptance-1.log`.
-Next command: focused corrected-slice checks, Sol delta review, one bounded
-native build/install + unchanged `make native-installed-hello-check`.
-One heavy job and existing CPU/RSS/disk/process/wall/oracle limits remain.
-Trial timings: initial diagnostic assignment 01:51:04Z → first check 01:51:23Z
-(19s); instrumentation review 10s. Fix2 first focused checks 115s after assignment;
-first review 9s returned cleanup/rollback defects, corrected review 30s returned
-negative supervisor-status handling. Product-qualified fixes 0/2 so far;
-expensive failed runs since trial 1, successful compiler builds 1. No speed claim.
+Root `gpt-6.1-sol` is senior diagnosis/integration/qualification owner.
+`/root/luna_receipt_batch_fix1` (`gpt-6-luna`, isolated
+`jvm-ghc-wt-luna-receipt-batch-20261029`) retains native-path corrections;
+`/root/luna_native_link_fix1` (`gpt-6-luna`, isolated
+`jvm-ghc-wt-luna-native-link-trial-20261029`) delivered mint cleanup and timing
+parser corrections. `/root/sol_receipt_draft_review` uses `gpt-6.1-sol` for
+independent consequential-delta review. Authors are currently delivered/retained,
+not active implementation; Root owns ONE live receipt-mint job (session 73755).
+Muse session `01a18434-b51d-7830-bcd4-60da091e00ca` is stopped; no continuation.
+Original work/logs/export `/private/tmp/jvm-ghc-muse-final-trial.json` preserved;
+hello6 was switch-cancelled, not a semantic failure.
+
+Integrated: receipt mint cleanup `cbed22af6` (10 focused tests), fresh receipt
+batching `ed7f46fd8` (7 checks), archive batching + ZIP header offset fix
+`7acce97b4` (176 archive checks), timing parser `1ee46c19f` (15 pure checks),
+external-CAF envelope classification `b7b67e4a7` (focused envelope check).
+Sol accepted consequential deltas. Root compiler/helper builds PASS. Original
+resource stops, parser fixture failure, and runtime refusal remain recorded.
+
+Measured native compile now succeeds and publishes a fresh standalone JAR
+(~47s): receipt recheck 3.725s, archive establishment 9.633s, assembly 11.724s.
+Earlier measured runs hit CPU60 during receipt/archive verification. Original
+third timing E2E failed its stale phase allowlist after compiler rc0; corrected
+parser re-read unchanged raw bytes with zero issues, without rerunning compile.
+Evidence `/private/tmp/jvm-ghc-luna-timing3-reparsed.json` and original logs.
+Normal installed-command Hello acceptance compiled successfully, then run1
+FAILED rc3: `GHC.Internal.IO.Handle.FD.stdout is not a static constructor`.
+Evidence `/private/tmp/jvm-ghc-luna-native-installed-hello-1.log`; exact retained
+JAR/source/streams remain under its reported case log. Actual Hello stdout,
+two-launch cleanup, no-Python qualification and whole Goal29 remain UNMET.
+
+Runtime cause: envelope re-derivation lost imported nullary-thunk CAF flavor.
+Correction preserves exact source identity, own-binding precedence and strict
+Linker checks. Rebuilt/installed helper SHA256
+`20efbdae1f0e92c1452f36bd03c028bcfd7134312a53635ea9d8423f54398c7c`
+plus regenerated producer record. Both installed compiler names bind native
+SHA256 `2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336`.
+Receipt refresh is a real prerequisite because helper input bindings changed;
+old receipt bytes preserved. Mint log `/private/tmp/jvm-ghc-luna-caf-receipt-mint.log`
+(and full inner `.build/install-native-command-mint.log`). Builds reused after
+PASS; mint runs existing setup CPU600/wall1800, then unchanged acceptance
+compiler CPU60/300s under target390s. One heavy job; no cap increase or push.
+Next command after successful mint: `make native-installed-hello-check` with
+normal installed command `/private/tmp/jvm-ghc-install-0029-native-cmd/bin/jvm-unknown-java25-ghc`
+and existing caller-bound compiler profile/lease. No speculative retry.
+
+Trial timing facts: first diagnostic assignment 01:51:04Z → check 01:51:23Z
+(19s); cleanup first focused checks 115s after assignment, corrected 10-test
+result 02:12:17Z. Consequential review durations recorded: instrumentation10s,
+cleanup9+30+3s (two returns), receipt batch32s, archive15+21s, CAF5s. Four
+expensive E2E failures so far: two CPU stops, one parser fixture failure after
+compile0, one real runtime link refusal after compile0. One canceled early
+unreviewed author compile at59/195 modules remains distinct from PASS. No
+model-speed or broad compatibility claim.
 
 
 | Owner | Paths | Result / next |
