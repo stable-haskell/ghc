@@ -4,6 +4,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import Data.List (isInfixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -44,6 +45,11 @@ main = do
       [entry, _] -> FGetField "ghcjvm.rts.Con$W1" "w0" "J" `elem` fmCode entry
         && FStoreWord 2 `elem` fmCode entry
         && FLdcLong 4294967295 `notElem` fmCode entry
+      _ -> False)
+  assert "aastore receives array/index/static-value in JVM operand order"
+    (case methods of
+      [entry, _] -> [FLoadRef 1,FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;",FLdcInt 0
+        ,FLoadRef 0,FGetField "hs/main/Main" "statics" "[Ljava/lang/Object;",FLdcInt 0,FArrayLoad,FArrayStore] `isInfixOf` fmCode entry
       _ -> False)
   assert "Integer result stays rooted for source formatter application"
     (case methods of

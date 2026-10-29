@@ -218,7 +218,7 @@ lowerBoxedDoubleCaseMethods doc req alt = do
         1 0 1 0 0 False
       entryCode = [FLabel (labelName entryLabel)]
         ++ reserve "boxed_double_entry_reserved" 0 1
-        ++ staticRef owner edgeSlot ++ storeRef0
+        ++ storeRef0 (staticRef owner edgeSlot)
         ++ [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayLoad
            , FCheckCast "ghcjvm.rts.Con$W1"
            , FGetField "ghcjvm.rts.Con$W1" "w0" "J", FStoreWord 2
@@ -319,8 +319,10 @@ staticRef :: String -> Int -> [FinishedOp]
 staticRef owner slot =
   [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt slot, FArrayLoad]
 
-storeRef0 :: [FinishedOp]
-storeRef0 = [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayStore]
+-- aastore consumes array, index, then value; keep the producer after the
+-- destination prefix so the payload is at the top of the JVM operand stack.
+storeRef0 :: [FinishedOp] -> [FinishedOp]
+storeRef0 value = [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0] ++ value ++ [FArrayStore]
 
 toIdentity :: AstIdent -> Maybe LM.Identity
 toIdentity (AstIdent entity (Just unit) (Just modul) ns name parent ordinal)
