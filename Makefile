@@ -2091,6 +2091,21 @@ native-apply-tail-check-build: ## Source-derived generic tail application checks
 native-apply-tail-check: native-apply-tail-check-build ## Run source-derived Apply/VOID/frame-order and refusal regressions (component checks, not compiled-Haskell qualification)
 	@timeout -k 5 30 "$(BUILD_ROOT)/native-cli/bin/apply-tail-check" +RTS -M384m -RTS
 
+.PHONY: native-static-import-check-build native-static-import-check
+.NOTPARALLEL: native-static-import-check-build
+native-static-import-check-build: ## Build exact source-field provenance and refusal regressions for imported static values
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix static-import-check \
+	  -main-is Main native-hs/plan-model/StaticImportSourceCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/static-import-check"
+
+native-static-import-check: native-static-import-check-build ## Run actual captured-userError metadata and exact source/request forgery refusals (not installed/JVM qualification)
+	@timeout -k 5 30 "$(BUILD_ROOT)/native-cli/bin/static-import-check" +RTS -M384m -RTS
+
 .PHONY: native-ref-case-check-build
 .NOTPARALLEL: native-ref-case-check-build
 native-ref-case-check-build: ## Source-derived REF case and continuation checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)

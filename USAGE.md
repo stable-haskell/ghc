@@ -509,9 +509,18 @@ uses the actual compiled source and a copied standalone JAR; Hello has exact
 `Hello JVM!\n`, arguments have exact `alpha\nbeta\n`, and exit 7 has empty
 stdout/stderr and status 7. The fresh Hello artifact and source are retained in
 `.build/deliverables/native-case-batch-20261029/fresh-hello/`.
-`native-installed-user-error-check` still fails during compilation on the
-source-derived external static value `GHC.Internal.Stack.Types.EmptyCallStack`;
-no exception runtime qualification is claimed. These results do not close
+The subsequent source-proven static-reference fix `3593ec2d4` refreshed only
+the native helper (`71dd680c5b7eed73852120c84c47b0d2fdb7f610a9fecfa55031ad4927dbb2af`)
+and its bound receipt (`eb33a4da5f2f3bc62dfbe9951d217a6ef6fa711deb0100c1bf94cb0b7eefe326`);
+Java/RTS/boot archive bytes stayed unchanged. `native-installed-user-error-check`
+then passed in 58.356 seconds: freshly compiled `ioError (userError
+"native-exit-boom")` ran from its copied JAR with exit 1, empty stdout, and the
+original exception diagnostic and Haskell call stack. The same installation
+passed `native-installed-hello-check` in 67.314 seconds, including two standalone
+launches. Source/JAR bindings are retained under
+`.build/deliverables/native-static-import-batch-20261029/{hello,user-error}/`.
+`native-static-import-check` maintains the captured-source field-provenance and
+request-forgery component checks; these are distinct from installed acceptance. These results do not close
 Goal 0029 or establish arbitrary Haskell support.
 
 Accepted R stays exactly scoped and unchanged: the normal command
