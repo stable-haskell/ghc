@@ -105,6 +105,7 @@ import ModuleCollection
 import StaticImportSource
 import ModuleRequest
 import ModuleRefCaseLower (caseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
+import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
 import ModuleRefTailJoin (RefBodyShape (..), refBodyShape)
 import ModuleRefTailLower (voidPrimIdentity)
@@ -321,6 +322,29 @@ staticArgOf _ _ _ _ _ _ _ _ (AstLitArg NullAddrLiteral) = Right LM.ArgNullAddr
 staticArgOf _ _ _ _ _ _ _ _ (AstLitArg (LabelLiteral name _)) = Right (LM.ArgLabel name)
 staticArgOf _ _ _ _ _ _ _ _ (AstLitArg lit) =
   Left ("constructor argument literal has no static-argument shape (" ++ litKindOf lit ++ ")")
+
+
+-- | Only all-FP source layouts enter this new literal-payload lane. Mixed
+-- layouts remain unsupported here rather than inheriting legacy field/type
+-- gaps. Non-FP arguments follow the unchanged, index-bound source converter.
+staticFpArgs :: [LM.Constructor] -> LM.Identity -> (Int -> AstArg -> Either String LM.StaticArg)
+  -> [AstArg] -> Either String [LM.StaticArg]
+staticFpArgs ctors ident legacy args
+  | not (any fpArg args) = sequence [legacy n arg | (n,arg) <- zip [0..] args]
+  | otherwise = do
+      fields <- case [LM.ctorFieldReps c | c <- ctors,LM.ctorId c==ident] of
+        [sourceFields] -> Right sourceFields
+        _ -> Left "static FP constructor needs one source field declaration"
+      unless (length fields==length args) (Left "static FP constructor field/argument count disagrees")
+      unless (all (`elem` ["float","double"]) fields)
+        (Left "static FP literal lane requires an all-FP source constructor layout")
+      sequence [convert field arg | (field,arg) <- zip fields args]
+  where
+    convert field (AstLitArg literal) = staticFpPayloadFor field literal
+    convert _ _ = Left "static FP field requires its matching literal"
+    fpArg (AstLitArg FloatBits{}) = True
+    fpArg (AstLitArg DoubleBits{}) = True
+    fpArg _ = False
 
 -- | Identity of a reference that must name a table entry: locals
 -- (formals, scrutinee and pattern variables) carry no unit or module
@@ -903,7 +927,7 @@ assembleStatics doc tops imports ctors = do
       conIdent <- conIdentOf con
       unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
         (Left ("static definition names an undeclared constructor: " ++ LM.identityKey conIdent))
-      staticArgs <- sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args]
+      staticArgs <- staticFpArgs ctors conIdent (\n arg -> staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg) args
       pure (LM.StaticEntry ident "static", LM.StaticDef ident conIdent staticArgs)
 
 -- | Imported value rows from admitted closure operands: every
@@ -1165,7 +1189,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let ctorIds = map LM.ctorId ctors
           bindingIds = inventory
           importIds = map LM.importId imports
-      staticArgs <- sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args]
+      staticArgs <- staticFpArgs ctors conIdent (\n arg -> staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg) args
       pure (LM.StaticEntry ident "static", LM.StaticDef ident conIdent staticArgs)
     staticArgIdents def = [i | LM.ArgStatic i _ <- LM.staticDefArgs def]
     requireTop ref =

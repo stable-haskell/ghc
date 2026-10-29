@@ -157,6 +157,7 @@ import Data.Maybe (isNothing)
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
 import ModuleRefCaseLower (caseShape, lowerRefCaseMethods, unboxedCaseConstructor)
 import StaticImportSource (sourceStaticReference)
+import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
 import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..), bodyAltResumes)
@@ -1432,7 +1433,7 @@ collectionBindings doc classified req ctors extDecl = mapM row classified
         unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
           (Left (InvalidDocument ("envelope collection static definition names an undeclared constructor: "
             ++ LM.identityKey conIdent)))
-        staticArgs <- case sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args] of
+        staticArgs <- case staticFpArgs ctors conIdent (\n arg -> staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg) args of
           Left why -> Left (InvalidDocument why)
           Right found -> Right found
         let refs = nub (conIdent : [arg | LM.ArgStatic arg _ <- staticArgs])
@@ -1684,7 +1685,7 @@ buildEnvelope doc docHash srcHash asm methods entryId entryLabel = do
       ctorIds = map LM.ctorId ctors
       bindingIds = map docIdent classified
       importIds = [ident | (ident, _, _) <- exts]
-  bindings <- unsupported (buildBindings doc addrIds ctorIds bindingIds importIds classified)
+  bindings <- unsupported (buildBindings doc ctors addrIds ctorIds bindingIds importIds classified)
   imports <- buildImportRows tops extTable exts (asmImports asm) classified
   defs <- invalid (buildStaticDefs doc classified ctors exts)
   let facts = asmFacts asm
@@ -1798,13 +1799,14 @@ extDeclOf doc = do
 -- static rows resolving through the static definition table.
 buildBindings
   :: AstDoc
+  -> [LM.Constructor]
   -> [LM.Identity]
   -> [LM.Identity]
   -> [LM.Identity]
   -> [LM.Identity]
   -> [DocBinding]
   -> Either String [LM.Binding]
-buildBindings doc addrIds ctorIds bindingIds importIds classified = go (0 :: Integer) classified
+buildBindings doc ctors addrIds ctorIds bindingIds importIds classified = go (0 :: Integer) classified
   where
     go _ [] = Right []
     go label (binding : rest) = case binding of
@@ -1830,7 +1832,7 @@ buildBindings doc addrIds ctorIds bindingIds importIds classified = go (0 :: Int
       }
     staticRow ident con args = do
       conIdent <- ctorRef con
-      sargs <- sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args]
+      sargs <- staticFpArgs ctors conIdent (\n arg -> staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg) args
       let refs = nub (conIdent : [arg | LM.ArgStatic arg _ <- sargs])
       mapM_ requireTop refs
       Right (LM.Binding
@@ -1955,6 +1957,29 @@ staticArgOf doc def con position addrIds ctorIds bindingIds _importIds arg = cas
       | not (null name) -> Right (LM.ArgLabel name)
       | otherwise -> Left "envelope static label argument is empty"
     _ -> Left "envelope constructor argument literal has no static-argument shape"
+
+
+-- | Only all-FP source layouts enter this new literal-payload lane. Mixed
+-- layouts remain unsupported here rather than inheriting legacy field/type
+-- gaps. Non-FP arguments follow the unchanged, index-bound source converter.
+staticFpArgs :: [LM.Constructor] -> LM.Identity -> (Int -> AstArg -> Either String LM.StaticArg)
+  -> [AstArg] -> Either String [LM.StaticArg]
+staticFpArgs ctors ident legacy args
+  | not (any fpArg args) = sequence [legacy n arg | (n,arg) <- zip [0..] args]
+  | otherwise = do
+      fields <- case [LM.ctorFieldReps c | c <- ctors,LM.ctorId c==ident] of
+        [sourceFields] -> Right sourceFields
+        _ -> Left "static FP constructor needs one source field declaration"
+      unless (length fields==length args) (Left "static FP constructor field/argument count disagrees")
+      unless (all (`elem` ["float","double"]) fields)
+        (Left "static FP literal lane requires an all-FP source constructor layout")
+      sequence [convert field arg | (field,arg) <- zip fields args]
+  where
+    convert field (AstLitArg literal) = staticFpPayloadFor field literal
+    convert _ _ = Left "static FP field requires its matching literal"
+    fpArg (AstLitArg FloatBits{}) = True
+    fpArg (AstLitArg DoubleBits{}) = True
+    fpArg _ = False
 
 -- | Import rows for the assembly imports in table order. Each
 -- callable import contributes the agreed call arity and argument
@@ -2099,7 +2124,7 @@ buildStaticDefs doc classified ctors extDecl = mapM staticDef statics
       unless (LM.identityKey conIdent `elem` map LM.identityKey ctorIds)
         (Left ("envelope static definition names an undeclared constructor: "
           ++ LM.identityKey conIdent))
-      staticArgs <- sequence [staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg | (n,arg) <- zip [0..] args]
+      staticArgs <- staticFpArgs ctors conIdent (\n arg -> staticArgOf doc ident conIdent n addrIds ctorIds bindingIds importIds arg) args
       Right (LM.StaticDef ident conIdent staticArgs)
 
 -- ------------------------------------------------------------ encoding

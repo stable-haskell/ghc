@@ -4,7 +4,7 @@
 -- storage conversion only: callers must independently prove that the source
 -- constructor field representation agrees with FloatBits or DoubleBits.
 -- It does not classify either literal as an integer source value.
-module StaticFpPayload (staticFpPayload) where
+module StaticFpPayload (staticFpPayload, staticFpPayloadFor) where
 
 import qualified LinkMetadata as LM
 import Jstg.Ast (AstLiteral (FloatBits, DoubleBits))
@@ -23,6 +23,14 @@ staticFpPayload literal = case literal of
           then bits64 - 18446744073709551616 else bits64
     pure (LM.ArgWord (show signed))
   _ -> Left "static FP payload requires FloatBits or DoubleBits"
+
+-- | A source constructor field may consume only the matching FP literal.
+-- The caller obtains this representation from the unique source constructor
+-- declaration; neither the source field nor the literal is reclassified.
+staticFpPayloadFor :: String -> AstLiteral -> Either String LM.StaticArg
+staticFpPayloadFor "float" literal@FloatBits{} = staticFpPayload literal
+staticFpPayloadFor "double" literal@DoubleBits{} = staticFpPayload literal
+staticFpPayloadFor _ _ = Left "static FP literal disagrees with its source constructor field"
 
 sourceBits :: Int -> String -> Either String Integer
 sourceBits width bits
