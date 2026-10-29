@@ -473,8 +473,21 @@ public final class FinishedModuleReplayCheck {
         + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
         + "{\"op\":\"aastore\"},{\"op\":\"ldc_int\",\"value\":0},"
         + "{\"op\":\"ireturn\"}";
+    String discardPopR = ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;") + ","
+        + "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("legacy THUNK saved captures retain discard-only popR",
+        doc(discardPopR, "%%INFOS%%",
+            INFO0.replace("\"saved_r\":0", "\"saved_r\":2"), "%%LOCALS%%", "2"));
+    expectVerifyAccepted("legacy RETURN_POINT popR discard remains admitted",
+        doc(discardPopR, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "2"));
     expectVerifyAccepted("saved REF pop restores Fiber.r[0] after reserve",
         doc(reserveR + payloadR, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    expectVerifyRefused("new saved REF store window rejects the wrong info kind",
+        doc(reserveR + payloadR,
+            "%%INFOS%%", INFO_REF_RESUME.replace("\"kind\":\"return-point\"", "\"kind\":\"thunk\""),
+            "%%LOCALS%%", "3"));
     expectVerifyRefused("saved REF pop rejects a non-rooted local window",
         doc(reserveR + payloadR.replace("\"slot\":2", "\"slot\":3"),
             "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));

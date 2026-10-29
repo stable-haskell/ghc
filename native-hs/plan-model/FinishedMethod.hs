@@ -842,10 +842,7 @@ checkSavedRefPopWindows ctx maxLocals infos code =
       hasReserve = any (== FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z") code
       reserveAt = [i | (i, op) <- zip [0 :: Int ..] code,
         op == FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"]
-  in if null savedAt
-      then unless (not (any ((> 0) . miSavedR) infos))
-        (Left ("saved REF resume does not store its payload at " ++ ctx))
-      else do
+  in if null savedAt then Right () else do
     info <- case infos of
       [one] -> Right one
       _ -> Left ("saved REF resume does not have exactly one info at " ++ ctx)

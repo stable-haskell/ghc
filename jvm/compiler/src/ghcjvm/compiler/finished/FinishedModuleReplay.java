@@ -992,12 +992,7 @@ public final class FinishedModuleReplay {
     }
     List<Integer> stored = pops.stream().filter(i -> i + 1 < code.size()
         && code.get(i + 1) instanceof StoreOp s && s.op().equals("astore")).toList();
-    if (stored.isEmpty()) {
-      if (infos.stream().anyMatch(info -> info.savedR() > 0)) {
-        throw new FinishedRefused("saved REF resume does not store its payload at " + ctx);
-      }
-      return; // the established discard-only popR lane
-    }
+    if (stored.isEmpty()) return; // the established discard-only popR lane
     if (stored.size() != 1 || pops.size() != 2 || infos.size() != 1) {
       throw new FinishedRefused("saved REF resume has the wrong pop/info count at " + ctx);
     }

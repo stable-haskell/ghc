@@ -471,6 +471,8 @@ savedRefPopWindows = do
       reserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
       reserveFailed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
       savedInfo = resumeInfo { miIncomingW = 0, miIncomingR = 1, miSavedR = 1 }
+      legacyDiscardInfo = thunkInfo { miSavedR = 2 }
+      legacyDiscardCode = [FLoadRef 1, popR, FPop, FLdcInt 0, FIReturn]
       prefix = [ FLoadRef 1, FLdcInt 1, FLdcInt 0, reserve, FIfNe "resume"
                , FLoadRef 1, reserveFailed, FIReturn, FLabel "resume"
                , FLoadRef 1, popR, FPop
@@ -488,6 +490,13 @@ savedRefPopWindows = do
         let method = sampleMethod
               { fmInfos = [savedInfo], fmCode = code, fmMaxLocals = locals }
         in isLeft (validateFinishedMethod provided labelMap [method] method)
+      legacyValid info =
+        let method = sampleMethod { fmInfos = [info], fmCode = legacyDiscardCode }
+        in validateFinishedMethod provided labelMap [method] method == Right ()
+  assert "legacy THUNK saved captures retain discard-only popR behavior"
+    (legacyValid legacyDiscardInfo)
+  assert "legacy RETURN_POINT saved refs retain discard-only popR behavior"
+    (legacyValid savedInfo)
   assert "one saved REF pops after reserve and restores Fiber.r[0]"
     (valid (prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn]) 3)
   assert "saved REF local is bounded"
@@ -511,6 +520,10 @@ savedRefPopWindows = do
   assert "saved REF lane refuses saved words"
     (let wordsSaved = savedInfo { miSavedW = 1 }
          method = sampleMethod { fmInfos = [wordsSaved], fmCode = prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn], fmMaxLocals = 3 }
+     in isLeft (validateFinishedMethod provided labelMap [method] method))
+  assert "new saved REF store window refuses the wrong info kind"
+    (let wrongKind = savedInfo { miKind = Thunk }
+         method = sampleMethod { fmInfos = [wrongKind], fmCode = prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn], fmMaxLocals = 3 }
      in isLeft (validateFinishedMethod provided labelMap [method] method))
 
 -- | Single textual substitution; the test inputs are fixed strings,
