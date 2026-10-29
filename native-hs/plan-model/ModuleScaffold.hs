@@ -166,6 +166,8 @@ import ModuleCollection
   , splitPushRegion
   , targetIdent
   )
+import ModuleListConstructorLetLower (listConstructorLetShape)
+import ModuleListConstructorLetMethods (lowerListConstructorLetMethods)
 import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
 import ModuleLocalThunkMethods (lowerClosedLetMethods)
 import ModuleRequest (bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
@@ -642,6 +644,7 @@ isFrameOp _ = False
 -- shapes the validators already accept.
 adaptPlaced :: AstDoc -> CollectionGeometry -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String [FinishedMethod]
 adaptPlaced doc geo req placed (ident, label, mplan, infos)
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, listConstructorLetShape doc ident] = lowerListConstructorLetMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, closedLetShape doc ident] = lowerClosedLetMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
   | otherwise = case mplan of

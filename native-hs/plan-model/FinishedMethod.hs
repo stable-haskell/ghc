@@ -602,7 +602,8 @@ fiberFields =
 -- windows below.
 admittedStatics :: [(String, String, String)]
 admittedStatics =
-  [ ("ghcjvm.rts.AllocationCharge", "chargeAfterSuccess", "(Lghcjvm/rts/Fiber;J)V")
+  [ ("ghcjvm.rts.HeapClosureOps", "constructorSizeWords", "(Lghcjvm/rts/Info;)I")
+  , ("ghcjvm.rts.AllocationCharge", "chargeAfterSuccess", "(Lghcjvm/rts/Fiber;J)V")
   , ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
   , ("ghcjvm.rts.Apply", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
   , ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
