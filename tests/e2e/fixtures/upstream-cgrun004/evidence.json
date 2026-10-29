@@ -1,0 +1,33 @@
+{
+  "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "directory": "tests/codeGen/should_run",
+  "case": "cgrun004",
+  "declaration": "test('cgrun004', normal, compile_and_run, [''])",
+  "all_T_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+  "source_sha256": "1a0213529f9a84fe5e68c128599a97da971b63c1cf7953b6fd4a80797b514aa4",
+  "stdout_sha256": "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a",
+  "ghc_license_sha256": "e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1",
+  "source_sha256_binding": "tests/e2e/fixtures/upstream-cgrun004/cgrun004.hs",
+  "stdout_sha256_binding": "tests/e2e/fixtures/upstream-cgrun004/cgrun004.stdout",
+  "action": "normal",
+  "test_options": [],
+  "adapter_action": "-O0",
+  "ways": {
+    "selected": ["normal"],
+    "all_T_extra_way": "g1",
+    "expected_normal_passes": 1,
+    "expected_g1_skips": 1
+  },
+  "frontend_capture": {
+    "status": "PENDING",
+    "claim": "No actual O0 source capture or installed compiler result has been produced for this case."
+  },
+  "source_shape_hypothesis": {
+    "program": "main = print (length ([9,8,7,6,5,4,3,2,1] :: [Int]))",
+    "expected_stdout": "9\\n",
+    "coverage": "static list construction passed to length, then printed",
+    "readiness_basis": "source statics and generic lifted-value application are existing producer/RTS mechanisms",
+    "status": "SOURCE-READINESS-HYPOTHESIS"
+  },
+  "compatibility_claim": "none; official run and frontend capture remain pending"
+}

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Run the next pinned official GHC case through the installed JVM compiler.
+"""Run pinned official GHC cases through the installed JVM compiler.
 
-The selected upstream declaration is primops/should_run/T7689(normal):
-compile_and_run with no extra options. It exercises Int# bitwise primops and
-compares unmodified stdout/stderr with the upstream golden. It is one normal
-way case; the suite's other ways are not claimed as passes.
+The selectors cover primops/should_run/T7689(normal) and
+codeGen/should_run/cgrun004, cgrun005(normal). Each uses its original
+compile_and_run declaration and upstream golden. The two codegen selectors
+count one normal result and one skipped g1 way; no other ways are claimed.
 """
 from __future__ import annotations
 
@@ -97,10 +97,10 @@ def _write_inputs(path, argv):
     path.write_text(json.dumps(record, indent=2) + '\n')
 
 
-def _retain_case(work, log):
+def _retain_case(work, log, case=CASE):
     """Retain this case's own produced artifacts on both PASS and RED."""
     retained = {}
-    for name in (f'{CASE}.comp.stderr', f'{CASE}.run.stdout', f'{CASE}.run.stderr', CASE):
+    for name in (f'{case}.comp.stderr', f'{case}.run.stdout', f'{case}.run.stderr', case):
         paths = list((work / 'tmp').rglob(name))
         retained[name] = []
         for index, path in enumerate(paths):
@@ -128,7 +128,7 @@ def _optional_output(work, name):
         return None
 
 
-def _compiled_source(work, *, pinned_source=None, expected_bytes=None):
+def _compiled_source(work, *, case=None, pinned_source=None, expected_bytes=None):
     """Find the harness input without weakening generated-artifact checks.
 
     The upstream testsuite links the selected source through its discovery
@@ -137,16 +137,17 @@ def _compiled_source(work, *, pinned_source=None, expected_bytes=None):
     regular copy with byte-identical contents. Produced JARs and report files
     continue through smoke._unique_output's stricter owned-file gate.
     """
+    case = CASE if case is None else case
     if pinned_source is None and expected_bytes is None:
         # Preserve the existing T7689 test path and its original invariant.
-        return smoke._unique_output(work, f'{CASE}.hs')
+        return smoke._unique_output(work, f'{case}.hs')
     if pinned_source is None or expected_bytes is None:
         raise smoke.SmokeFailure('harness', 'source target and expected bytes must be supplied together')
     source = Path(pinned_source).resolve(strict=True)
     tmp = (Path(work) / 'tmp').resolve(strict=True)
-    matches = list((Path(work) / 'tmp').rglob(f'{CASE}.hs'))
+    matches = list((Path(work) / 'tmp').rglob(f'{case}.hs'))
     if len(matches) != 1:
-        raise smoke.SmokeFailure('harness', f'expected one source input {CASE}.hs, got {len(matches)}')
+        raise smoke.SmokeFailure('harness', f'expected one source input {case}.hs, got {len(matches)}')
     path = matches[0]
     if not path.absolute().is_relative_to(tmp) or not path.parent.resolve(strict=True).is_relative_to(tmp):
         raise smoke.SmokeFailure('harness', 'compiled source path escapes the owned testsuite work directory')
@@ -161,8 +162,11 @@ def _compiled_source(work, *, pinned_source=None, expected_bytes=None):
     return path
 
 
-def _observe_result(work, returncode, expected_summary=EXPECTED_SUMMARY):
-    outputs = {suffix: _optional_output(work, f'{CASE}.{suffix}')
+def _observe_result(work, returncode, expected_summary=EXPECTED_SUMMARY,
+                    case=None, directory=None):
+    case = CASE if case is None else case
+    directory = DIRECTORY if directory is None else directory
+    outputs = {suffix: _optional_output(work, f'{case}.{suffix}')
                for suffix in ('comp.stderr', 'run.stdout', 'run.stderr')}
     summary_raw = smoke._read_report(work, 'summary.txt')
     junit_raw = smoke._read_report(work, 'junit.xml')
@@ -187,13 +191,13 @@ def _observe_result(work, returncode, expected_summary=EXPECTED_SUMMARY):
     elif (reason in ('bad stdout', 'bad stderr')
           or re.fullmatch(r'bad exit code \((?:0|[1-9][0-9]*|-[1-9][0-9]*)\)', reason)
           or reason == 'bad exit code (99): test timeout'
-          or outputs['run.stdout'] != (UPSTREAM / 'tests' / DIRECTORY / f'{CASE}.stdout').read_bytes()
+          or outputs['run.stdout'] != (UPSTREAM / 'tests' / directory / f'{case}.stdout').read_bytes()
           or outputs['run.stderr'] != b''):
         category = 'runtime-failure'
     elif (returncode == 0 and counters == expected_summary and suite.get('tests') == '1'
           and suite.get('failures') == '0' and suite.get('errors') == '0'
           and len(suite) == 1 and testcase is not None
-          and testcase.get('name') == f'{CASE}(normal)'):
+          and testcase.get('name') == f'{case}(normal)'):
         category = 'pass'
     else:
         category = 'framework-failure'
@@ -332,14 +336,26 @@ CODEGEN_PINS = {
     'tests/codeGen/should_run/cgrun005.stdout': 'a3aa43b3030cfe76e261cecfcbf8b1b6935f658f603751586e78439435498fee',
 }
 CODEGEN_ALL_T = 'tests/codeGen/should_run/all.T'
+CODEGEN_CASE_PINS = {
+    'cgrun005': CODEGEN_PINS,
+    'cgrun004': {
+        CODEGEN_ALL_T: '27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352',
+        'tests/codeGen/should_run/cgrun004.hs': '1a0213529f9a84fe5e68c128599a97da971b63c1cf7953b6fd4a80797b514aa4',
+        'tests/codeGen/should_run/cgrun004.stdout': '2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a',
+    },
+}
+CODEGEN_DECLARATIONS = {
+    case: f"test('{case}', normal, compile_and_run, [''])"
+    for case in CODEGEN_CASE_PINS
+}
 
 
-def _codegen_argv(work):
+def _codegen_argv(work, case=CODEGEN_CASE):
     for path in (work, PYTHON, smoke.CONFIG_PATH, smoke.WRAPPER_PATH):
         smoke._safe_shell_path(path)
     return [str(PYTHON), '-B', '-u', str(UPSTREAM / 'driver/runtests.py'),
             '--top', str(UPSTREAM), '--config-file', str(smoke.CONFIG_PATH),
-            '--rootdir', 'codeGen', '--only', CODEGEN_CASE,
+            '--rootdir', 'codeGen', '--only', case,
             '--way', 'normal', '--threads', '1',
             '--target-wrapper', shlex.join([str(PYTHON), '-B', str(smoke.WRAPPER_PATH)]),
             '--config', 'timeout_prog=' + repr(str(work / 'timeout')),
@@ -349,14 +365,15 @@ def _codegen_argv(work):
             '--junit', str(work / 'results/junit.xml')]
 
 
-def _write_codegen_inputs(path, argv):
+def _write_codegen_inputs(path, argv, case=CODEGEN_CASE):
+    pins = CODEGEN_CASE_PINS[case]
     path.write_text(json.dumps({
         'upstream_revision': smoke.REVISION,
-        'selected_declaration': "test('cgrun005', normal, compile_and_run, [''])",
-        'selected_case': CODEGEN_CASE, 'directory': CODEGEN_DIRECTORY,
+        'selected_declaration': CODEGEN_DECLARATIONS[case],
+        'selected_case': case, 'directory': CODEGEN_DIRECTORY,
         'way_selector': 'normal', 'all_T_extra_way': 'g1',
         'expected_normal_passes': 1, 'expected_g1_skips': 1,
-        'case_bindings': CODEGEN_PINS,
+        'case_bindings': pins,
         'adapter_bindings': {str(adapter_path): digest
                              for adapter_path, digest in smoke.ADAPTER_PINS.items()},
         'argv': argv, 'claim': 'one official normal-way upstream golden differential',
@@ -366,23 +383,31 @@ def _write_codegen_inputs(path, argv):
 
 class GhcTestsuiteNextCodegenCase(unittest.TestCase):
     def test_cgrun005_normal(self):
+        self._run_official_case(CODEGEN_CASE)
+
+    def test_cgrun004_normal(self):
+        self._run_official_case('cgrun004')
+
+    def _run_official_case(self, case):
+        pins = CODEGEN_CASE_PINS[case]
+        declaration = CODEGEN_DECLARATIONS[case]
         smoke._required(os.environ)
         self.assertEqual(Path(sys.executable).resolve(), PYTHON.resolve())
         smoke._check_pins(self)
-        for relative, digest in CODEGEN_PINS.items():
+        for relative, digest in pins.items():
             self.assertEqual(_sha((UPSTREAM / relative).read_bytes()), digest, relative)
         all_t = (UPSTREAM / CODEGEN_ALL_T).read_text()
-        self.assertIn("test('cgrun005', normal, compile_and_run, [''])", all_t)
+        self.assertIn(declaration, all_t)
         self.assertIn("extra_ways(['g1'])", all_t)
         source_dir = UPSTREAM / 'tests' / CODEGEN_DIRECTORY
-        self.assertEqual(sorted(p.name for p in source_dir.glob(CODEGEN_CASE + '.*')),
-                         ['cgrun005.hs', 'cgrun005.stdout'])
+        self.assertEqual(sorted(p.name for p in source_dir.glob(case + '.*')),
+                         [f'{case}.hs', f'{case}.stdout'])
         target = smoke.adapter.load_target(os.environ)
         profiles = tuple(smoke._profile(os.environ[name]) for name in smoke.PROFILE_NAMES)
         self.assertEqual(smoke.wrapper.resolve_java(os.environ).resolve(),
                          (target.java_home / 'bin/java').resolve())
         log = demo.case_log(self)
-        work = demo.fresh_work(self, 'official-cgrun005-')
+        work = demo.fresh_work(self, f'official-{case}-')
         for name in ('discovery', 'tmp', 'home', 'results'):
             (work / name).mkdir()
         (work / 'discovery/codeGen').symlink_to(
@@ -390,24 +415,25 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
         timeout = work / 'timeout'
         timeout.write_bytes(smoke._timeout_bytes((UPSTREAM / 'timeout/timeout.py').read_bytes()))
         timeout.chmod(0o700)
-        argv = _codegen_argv(work)
+        argv = _codegen_argv(work, case)
         env = smoke._harness_env(os.environ, work, target, profiles)
-        original_source = (source_dir / f'{CODEGEN_CASE}.hs').read_bytes()
-        original_stdout = (source_dir / f'{CODEGEN_CASE}.stdout').read_bytes()
-        (log / 'original-cgrun005.hs').write_bytes(original_source)
-        (log / 'original-cgrun005.stdout').write_bytes(original_stdout)
-        _write_codegen_inputs(log / 'inputs-cgrun005.json', argv)
+        original_source = (source_dir / f'{case}.hs').read_bytes()
+        original_stdout = (source_dir / f'{case}.stdout').read_bytes()
+        (log / f'original-{case}.hs').write_bytes(original_source)
+        (log / f'original-{case}.stdout').write_bytes(original_stdout)
+        _write_codegen_inputs(log / f'inputs-{case}.json', argv, case)
         primary = None
         module = sys.modules[__name__]
-        with mock.patch.object(module, 'CASE', CODEGEN_CASE), \
+        with mock.patch.object(module, 'CASE', case), \
              mock.patch.object(module, 'DIRECTORY', CODEGEN_DIRECTORY):
             try:
-                result = demo.run_child(self, log, 'official-harness-cgrun005',
+                result = demo.run_child(self, log, f'official-harness-{case}',
                                         smoke.common._limited(argv), work / 'discovery',
                                         smoke.HARNESS_WALL, env, tee_output=True)
                 classification, outputs, counters, suite, reason = _observe_result(
-                    work, result.returncode, expected_summary=smoke.SUMMARY)
-                (log / 'result-evidence-cgrun005.json').write_text(json.dumps({
+                    work, result.returncode, expected_summary=smoke.SUMMARY,
+                    case=case, directory=CODEGEN_DIRECTORY)
+                (log / f'result-evidence-{case}.json').write_text(json.dumps({
                     'classification': classification, 'returncode': result.returncode,
                     'counters': counters, 'junit_reason': reason,
                     'junit_tests': suite.get('tests') if suite is not None else None,
@@ -418,23 +444,23 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
                 }, indent=2) + '\n')
                 if classification != 'pass':
                     raise smoke.SmokeFailure(classification,
-                        f'official {CODEGEN_CASE} result: {reason or classification}')
+                        f'official {case} result: {reason or classification}')
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(counters, smoke.SUMMARY)
                 self.assertEqual(suite.get('tests'), '1')
                 self.assertEqual(suite.get('failures'), '0')
                 self.assertEqual(suite.get('errors'), '0')
                 self.assertEqual(len(suite), 1)
-                self.assertEqual(suite[0].get('name'), f'{CODEGEN_CASE}(normal)')
+                self.assertEqual(suite[0].get('name'), f'{case}(normal)')
                 self.assertEqual(outputs['run.stdout'], original_stdout)
                 self.assertEqual(outputs['run.stderr'], b'')
                 self.assertIsNotNone(outputs['comp.stderr'])
-                jar = smoke._unique_output(work, CODEGEN_CASE)
+                jar = smoke._unique_output(work, case)
                 smoke.wrapper.check_target(str(jar))
                 compiled_source = _compiled_source(work,
-                    pinned_source=source_dir / f'{CODEGEN_CASE}.hs', expected_bytes=original_source)
+                    case=case, pinned_source=source_dir / f'{case}.hs', expected_bytes=original_source)
                 self.assertEqual(compiled_source.read_bytes(), original_source)
-                (log / 'outcome-cgrun005.json').write_text(json.dumps({
+                (log / f'outcome-{case}.json').write_text(json.dumps({
                     'result': 'PASS', 'official_normal_passes': 1,
                     'official_g1_skips': 1, 'stdout_sha256': _sha(outputs['run.stdout']),
                     'jar_sha256': _sha(jar.read_bytes()),
@@ -442,7 +468,7 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
                 }, indent=2) + '\n')
             except BaseException as error:
                 primary = error
-                (log / 'failure-cgrun005.json').write_text(json.dumps({
+                (log / f'failure-{case}.json').write_text(json.dumps({
                     'phase': getattr(error, 'phase', 'harness-or-assertion'),
                     'classification': locals().get('classification'),
                     'error': repr(error),
@@ -453,11 +479,11 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
                 raise
             finally:
                 try:
-                    _retain_case(work, log)
+                    _retain_case(work, log, case)
                 except BaseException as error:
                     if primary is None:
                         raise
-                    primary.add_note('Additional cgrun005 artifact retention failure: ' + repr(error))
+                    primary.add_note(f'Additional {case} artifact retention failure: ' + repr(error))
 
     def test_pinned_cgrun005_action_and_denominator(self):
         smoke._check_pins(self)
@@ -469,6 +495,35 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
         counters = dict(smoke.SUMMARY)
         self.assertEqual(counters['expected passes'], 1)
         self.assertEqual(counters['were skipped'], 1)
+
+    def test_pinned_cgrun004_source_golden_and_action(self):
+        pins = CODEGEN_CASE_PINS['cgrun004']
+        fixture = ROOT / 'tests/e2e/fixtures/upstream-cgrun004'
+        source = (UPSTREAM / 'tests/codeGen/should_run/cgrun004.hs').read_bytes()
+        stdout = (UPSTREAM / 'tests/codeGen/should_run/cgrun004.stdout').read_bytes()
+        license_bytes = (UPSTREAM.parent / 'LICENSE').read_bytes()
+        self.assertEqual(_sha((UPSTREAM / CODEGEN_ALL_T).read_bytes()), pins[CODEGEN_ALL_T])
+        self.assertEqual(_sha(source), pins['tests/codeGen/should_run/cgrun004.hs'])
+        self.assertEqual(_sha(stdout), pins['tests/codeGen/should_run/cgrun004.stdout'])
+        self.assertEqual((fixture / 'cgrun004.hs').read_bytes(), source)
+        self.assertEqual((fixture / 'cgrun004.stdout').read_bytes(), stdout)
+        self.assertEqual((fixture / 'LICENSE').read_bytes(), license_bytes)
+        self.assertEqual(_sha(license_bytes),
+                         'e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1')
+        all_t = (UPSTREAM / CODEGEN_ALL_T).read_text()
+        self.assertIn(CODEGEN_DECLARATIONS['cgrun004'], all_t)
+        self.assertIn("extra_ways(['g1'])", all_t)
+        with tempfile.TemporaryDirectory() as raw:
+            argv = _codegen_argv(Path(raw).resolve(), 'cgrun004')
+            record = Path(raw) / 'inputs.json'
+            _write_codegen_inputs(record, argv, 'cgrun004')
+            bound = json.loads(record.read_text())
+            self.assertEqual(bound['selected_declaration'], CODEGEN_DECLARATIONS['cgrun004'])
+            self.assertEqual(bound['case_bindings'], pins)
+            self.assertEqual(bound['expected_normal_passes'], 1)
+            self.assertEqual(bound['expected_g1_skips'], 1)
+            self.assertEqual(argv[argv.index('--only') + 1], 'cgrun004')
+            self.assertEqual(argv[argv.index('--way') + 1], 'normal')
 
     def test_compiled_source_accepts_only_pinned_upstream_link_or_owned_copy(self):
         source_dir = UPSTREAM / 'tests' / CODEGEN_DIRECTORY
