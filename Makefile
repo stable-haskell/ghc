@@ -443,6 +443,11 @@ rts-build-fast: ## Host-javac RTS into $(BUILD_ROOT)/jvm/rts (atomic; no sibling
 compiler-build-fast: validator-build-fast ## Host-javac compiler into $(BUILD_ROOT)/jvm/compiler (requires rts-build-fast)
 	@$(PYTHON) scripts/jvm_module_build_fast.py compiler
 
+.PHONY: compiler-envelope-long-check
+compiler-envelope-long-check: compiler-build-fast ## Check signed-int64 method transport; METHOD_ENVELOPE_JSON=<native-produced Float envelope>
+	@test -n "$(METHOD_ENVELOPE_JSON)" && test -f "$(METHOD_ENVELOPE_JSON)" || { echo "METHOD_ENVELOPE_JSON=<existing native-produced Float envelope> is required" >&2; exit 2; }
+	@timeout -k 5 60 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.ModuleEnvelopeLongCheck "$(METHOD_ENVELOPE_JSON)"
+
 validator-build-fast: ## Host-javac independent validator into $(BUILD_ROOT)/jvm/validator (pure JDK, no classpath)
 	@$(PYTHON) scripts/jvm_module_build_fast.py validator
 

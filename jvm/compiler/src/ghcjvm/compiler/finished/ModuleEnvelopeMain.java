@@ -494,6 +494,40 @@ public final class ModuleEnvelopeMain {
     }
   }
 
+  // Method opcodes carry signed 64-bit ldc_long operands. The RTS metadata
+  // canonical renderer deliberately accepts only non-negative int32 numbers;
+  // keep that separate contract unchanged. Re-render only this method subtree
+  // in the integer domain its existing decoder accepts. That decoder still
+  // enforces its byte bound, exact keys, field ranges and instruction whitelist.
+  private static String renderMethodJson(Object value) {
+    if (value instanceof Integer || value instanceof Long) {
+      return value.toString();
+    }
+    if (value instanceof List<?> values) {
+      List<String> parts = new ArrayList<>();
+      for (Object element : values) parts.add(renderMethodJson(element));
+      return "[" + String.join(",", parts) + "]";
+    }
+    if (value instanceof Map<?, ?> fields) {
+      List<String> keys = new ArrayList<>();
+      for (Object key : fields.keySet()) {
+        if (!(key instanceof String text)) {
+          throw new IllegalArgumentException("method JSON object key must be a string");
+        }
+        keys.add(text);
+      }
+      // Valid method-schema keys are ASCII. Unknown keys still reach the
+      // unchanged exact-key decoder and refuse, including non-ASCII keys.
+      keys.sort(String::compareTo);
+      List<String> parts = new ArrayList<>();
+      for (String key : keys) {
+        parts.add(Json.render(key) + ":" + renderMethodJson(fields.get(key)));
+      }
+      return "{" + String.join(",", parts) + "}";
+    }
+    return Json.render(value); // Strings, booleans, null; floats still refuse.
+  }
+
   /**
    * Decodes the finished-method documents (any placed count;
    * Hello-shaped envelopes carry five) and asserts every method's
@@ -509,7 +543,7 @@ public final class ModuleEnvelopeMain {
       Map<String, Object> doc = EnvelopeJson.obj(raw.get(i), where);
       String text;
       try {
-        text = Json.render(doc);
+        text = renderMethodJson(doc);
       } catch (IllegalArgumentException e) {
         throw new FinishedModuleReplay.FinishedRefused(
             where + " is not canonical JSON: " + e.getMessage());
@@ -1116,9 +1150,9 @@ public final class ModuleEnvelopeMain {
    * surface. One documented divergence: integral values that fit in
    * an {@code int} come back as {@link Integer} (larger ones as {@link
    * Long}, fractional ones as {@link Double}), so the decoded method
-   * documents re-render through canonical {@link Json#render}; every
-   * value the slice carries fits, and anything else fails closed at
-   * render time.
+   * documents re-render through the method-only signed-integer renderer.
+   * RTS metadata retains its separate non-negative int32 canonical JSON
+   * contract. Fractional and out-of-int64 values still fail closed.
    */
   static final class EnvelopeJson {
     /** Maximum nesting depth, matching the method reader. */
