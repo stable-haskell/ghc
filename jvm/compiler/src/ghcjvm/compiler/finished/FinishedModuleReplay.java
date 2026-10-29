@@ -1141,7 +1141,9 @@ public final class FinishedModuleReplay {
         continue;
       }
       if (isTriple(new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
-          call.owner(), call.name(), call.descriptor())) reserves.add(i);
+          call.owner(), call.name(), call.descriptor())
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z"},
+              call.owner(), call.name(), call.descriptor())) reserves.add(i);
       if (isTriple(new String[] {"ghcjvm.rts.Fiber", "reserveFailed", "()I"},
           call.owner(), call.name(), call.descriptor())) failed.add(i);
       if (isTriple(new String[] {"ghcjvm.rts.Fiber", "pushW", "(J)V"},

@@ -1018,13 +1018,14 @@ checkFrameDiscipline ctx code
     indexed = zip ([0 :: Int ..]) code
     at triple = [i | (i, FInvokeVirtual o n d) <- indexed, (o, n, d) == triple]
     reserveTriple = ("ghcjvm.rts.Fiber", "reserve", "(II)Z")
+    stableReserveTriple = ("ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z")
     failedTriple = ("ghcjvm.rts.Fiber", "reserveFailed", "()I")
     pushWTriple = ("ghcjvm.rts.Fiber", "pushW", "(J)V")
     pushRTriple = ("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
     pushInfoTriple = ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
     popRTriple = ("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
     popWTriple = ("ghcjvm.rts.Fiber", "popW", "()J")
-    reserveAt = at reserveTriple
+    reserveAt = at reserveTriple ++ at stableReserveTriple
     failedAt = at failedTriple
     applyFrameTriples =
       [ ("ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;")

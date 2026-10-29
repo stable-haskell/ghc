@@ -487,6 +487,10 @@ savedRefPopWindows = do
         let method = sampleMethod
               { fmInfos = [savedInfo], fmCode = code, fmMaxLocals = locals }
         in validateFinishedMethod provided labelMap [method] method == Right ()
+      validWithInfo info code locals =
+        let method = sampleMethod
+              { fmInfos = [info], fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [method] method == Right ()
       refused code locals =
         let method = sampleMethod
               { fmInfos = [savedInfo], fmCode = code, fmMaxLocals = locals }
@@ -500,6 +504,26 @@ savedRefPopWindows = do
     (legacyValid savedInfo)
   assert "one saved REF pops after stable reserve and restores Fiber.r[0]"
     (valid (prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn]) 3)
+  let applyRef = FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+      applyTail =
+        [ FLoadRef 1, FLoadRef 2
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
+        , FLoadRef 1
+        , FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+        , FLoadRef 1, FLoadRef 0, FLoadRef 0, applyRef, FIReturn
+        ]
+      applyFrameTail =
+        [ FLoadRef 1
+        , FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+        , FLoadRef 1, FLoadRef 0, FLoadRef 0, applyRef, FIReturn
+        ]
+  assert "stable saved REF resume may push an ApplyFrame after restoring its root"
+    (valid (prefix ++ payload 2 0 ++ applyTail) 3)
+  assert "stable resume without saved REF may push an ApplyFrame"
+    (validWithInfo (savedInfo { miSavedR = 0 }) (prefix ++ applyFrameTail) 2)
   assert "straight-line saved REF pop needs no reserve"
     (valid ([FLoadRef 1, popR, FPop] ++ payload 2 0 ++ [FLdcInt 0, FIReturn]) 3)
   assert "new saved REF pop refuses spill-capable ordinary reserve"
