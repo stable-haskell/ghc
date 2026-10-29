@@ -2221,22 +2221,34 @@ binary stand unchanged — no rerun for the env record.
 
 ### Active execution override: two-fix Codex trial (2026-10-29)
 
-User-directed trial supersedes Muse dispatch for the next TWO coherent fixes.
-Root is `gpt-6.1-sol`, senior diagnosis/integration owner; implementation author
-`/root/luna_native_link_fix1` uses `gpt-6-luna` in isolated worktree
-`jvm-ghc-wt-luna-native-link-trial-20261029` (draft checkpoint `90a64f4c1`).
+User-directed trial supersedes Muse implementation dispatch for TWO coherent fixes.
+Root `gpt-6.1-sol` owns diagnosis/integration and heavy execution; independent
+`/root/sol_receipt_draft_review` uses `gpt-6.1-sol` for consequential deltas.
+Fix1 ACTIVE author `/root/luna_receipt_batch_fix1` (`gpt-6-luna`), isolated
+`jvm-ghc-wt-luna-receipt-batch-20261029`, owns SourceToJar receipt verification
+and focused checks. Measured target: fresh batched hashing through existing
+ResourceVerifier, exact request/order/hash/dependency comparisons, no cache.
+Fix2 retained author `/root/luna_native_link_fix1` (`gpt-6-luna`), isolated
+`jvm-ghc-wt-luna-native-link-trial-20261029`, owns installer receipt mint staging
+and focused tests. Corrections use frozen C supervisor, verified digest pair,
+prior-pair rollback; latest negative-supervisor/size-bound correction pending.
 Muse session `01a18434-b51d-7830-bcd4-60da091e00ca` stopped by owned SIGTERM;
-its final sampling compile hello6 was cancelled during the stop, not a semantic
-failure. Export `/private/tmp/jvm-ghc-muse-final-trial.json`, original edits and
-hello4/5/6 logs preserved. No further Muse continuation during this trial.
-First outcome: diagnose link/no-final-JAR and repair installed archive/receipt
-path. Next command: affected focused regression, then Sol review before a
-bounded build/install and unchanged `make native-installed-hello-check`.
-Second fix follows the first actual diagnostic; not dispatched speculatively.
-Receipt/provenance design beyond a defined implementation stays with Sol.
-One heavy job, existing hard limits and independent oracles remain. Measure
-assignment→first check, assignment→verified result, review time and expensive
-failed runs here; no speed claim yet. Fix1 assigned UTC: 2026-10-29T01:51:12.060093+00:00; results pending.
+hello6 cancelled during the switch, not a semantic failure. Its export remains
+`/private/tmp/jvm-ghc-muse-final-trial.json`; original edits/logs are preserved.
+Instrumentation integrated `61f62700b`: 43 timing checks + pinned typecheck PASS;
+Root full native CLI build PASS. Installed binary SHA256 `8fb9bf38d4536041637cf046989b3c7c3a9fd288a54e6eb4772f34de27395f8c`.
+Actual maintained timings acceptance FAIL: compiler SIGXCPU(-24), 228.582s,
+last BEGIN boot-receipt-recheck; NO archive-establishment BEGIN or final JAR.
+Frontend 0.825s/native validation 0.021s/envelope 4.347s; overlapping phases
+must not be summed. Evidence `/private/tmp/jvm-ghc-luna-timings-acceptance-1.log`.
+Next command: focused corrected-slice checks, Sol delta review, one bounded
+native build/install + unchanged `make native-installed-hello-check`.
+One heavy job and existing CPU/RSS/disk/process/wall/oracle limits remain.
+Trial timings: initial diagnostic assignment 01:51:04Z → first check 01:51:23Z
+(19s); instrumentation review 10s. Fix2 first focused checks 115s after assignment;
+first review 9s returned cleanup/rollback defects, corrected review 30s returned
+negative supervisor-status handling. Product-qualified fixes 0/2 so far;
+expensive failed runs since trial 1, successful compiler builds 1. No speed claim.
 
 
 | Owner | Paths | Result / next |
