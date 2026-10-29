@@ -193,12 +193,6 @@ public record LexicalInfoContext(
         throw refused("lexical info owner is absent from public entry inventory");
       }
     }
-    List<Integer> orderedPublicLabels = publicLabels.stream().sorted().toList();
-    for (int i = 0; i < orderedPublicLabels.size(); i++) {
-      if (orderedPublicLabels.get(i) != i) {
-        throw refused("public entry labels are not dense from zero");
-      }
-    }
     List<LexicalInfoContext> expectedOrder = contexts.stream()
         .sorted(Comparator.comparingInt((LexicalInfoContext c) -> ownerOrder.get(c.owner()))
             .thenComparing(LexicalInfoContext::path, LexicalInfoContext::comparePaths))
@@ -206,25 +200,41 @@ public record LexicalInfoContext(
     if (!contexts.equals(expectedOrder)) {
       throw refused("lexical infos are not in public-owner source preorder");
     }
-    int nextLabel = publicLabels.size();
+    Map<FinishedModuleReplay.Binding, List<LexicalInfoContext>> byOwner = new LinkedHashMap<>();
     for (LexicalInfoContext context : contexts) {
-      if (context.label() != nextLabel++) {
-        throw refused("lexical info labels are not dense after public entries");
-      }
-      if (context.role() instanceof Resume resume) {
-        int parentLabel = ownerOrder.get(context.owner());
-        int parentPathLength = -1;
-        for (LexicalInfoContext candidate : contexts) {
-          if (candidate.owner().equals(context.owner())
-              && candidate.role() instanceof Thunk
-              && isInThunkRhs(candidate.path(), context.path())
-              && candidate.path().size() > parentPathLength) {
-            parentPathLength = candidate.path().size();
-            parentLabel = candidate.infoIndex();
+      byOwner.computeIfAbsent(context.owner(), ignored -> new ArrayList<>()).add(context);
+    }
+    List<Map.Entry<FinishedModuleReplay.Binding, Integer>> orderedOwners = ownerOrder.entrySet()
+        .stream().sorted(Map.Entry.comparingByValue()).toList();
+    for (int ownerAt = 0; ownerAt < orderedOwners.size(); ownerAt++) {
+      var ownerEntry = orderedOwners.get(ownerAt);
+      List<LexicalInfoContext> ownerRows = byOwner.getOrDefault(ownerEntry.getKey(), List.of());
+      if (ownerRows.isEmpty()) continue;
+      int expectedLabel = ownerEntry.getValue() + 1;
+      for (LexicalInfoContext context : ownerRows) {
+        if (context.label() != expectedLabel++) {
+          throw refused("lexical info labels are not dense after their public owner entry");
+        }
+        if (context.role() instanceof Resume resume) {
+          int parentLabel = ownerEntry.getValue();
+          int parentPathLength = -1;
+          for (LexicalInfoContext candidate : ownerRows) {
+            if (candidate.role() instanceof Thunk
+                && isInThunkRhs(candidate.path(), context.path())
+                && candidate.path().size() > parentPathLength) {
+              parentPathLength = candidate.path().size();
+              parentLabel = candidate.infoIndex();
+            }
+          }
+          if (resume.entryLabel() != parentLabel) {
+            throw refused("lexical resume entry_label does not name its containing entry");
           }
         }
-        if (resume.entryLabel() != parentLabel) {
-          throw refused("lexical resume entry_label does not name its containing entry");
+      }
+      if (ownerAt + 1 < orderedOwners.size()) {
+        int nextPublicIndex = orderedOwners.get(ownerAt + 1).getValue();
+        if (expectedLabel > nextPublicIndex) {
+          throw refused("lexical info block collides with the next public entry");
         }
       }
     }

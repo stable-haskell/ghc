@@ -127,19 +127,43 @@ public final class LexicalInfoContextCheck {
         "module", "Main", "name", "zzz", "ns", "v");
     Map<String, Object> firstBySourceOrder = new HashMap<>(publicResume);
     firstBySourceOrder.put("owner", earlierOwner);
-    firstBySourceOrder.put("label", 2);
-    firstBySourceOrder.put("info_index", 2);
+    firstBySourceOrder.put("label", 1);
+    firstBySourceOrder.put("info_index", 1);
     Map<String, Object> secondBySourceOrder = new HashMap<>(publicResume);
     secondBySourceOrder.put("owner", laterOwner);
-    secondBySourceOrder.put("label", 3);
-    secondBySourceOrder.put("info_index", 3);
-    secondBySourceOrder.put("entry_label", 1);
+    secondBySourceOrder.put("label", 4);
+    secondBySourceOrder.put("info_index", 4);
+    secondBySourceOrder.put("entry_label", 3);
     List<LexicalInfoContext> sourceOwnerOrder = parse(
         List.of(firstBySourceOrder, secondBySourceOrder));
     LexicalInfoContext.validatePlacement(sourceOwnerOrder, Map.of(
         new FinishedModuleReplay.Binding("binding", "main", "Main", "zzz", "v", null, null), 0,
-        new FinishedModuleReplay.Binding("binding", "main", "Main", "aaa", "v", null, null), 1));
+        new FinishedModuleReplay.Binding("binding", "main", "Main", "aaa", "v", null, null), 3));
     check("owner order follows public source labels, not identity spelling", true);
+
+    FinishedModuleReplay.Binding colonMain = new FinishedModuleReplay.Binding(
+        "binding", "main", ":Main", "main", "v", null, null);
+    List<LexicalInfoContext> interleavedPublic = parse(List.of(
+        thunk(List.of(0), 1, "local#1", 1, List.of()),
+        resume(List.of(0, 0), 2, 1, List.of())));
+    LexicalInfoContext.validatePlacement(interleavedPublic, Map.of(binding(), 0, colonMain, 3));
+    check("owner-local labels 1 and 2 may precede public label 3", true);
+    placementRefused("lexical block may not collide with next public entry",
+        interleavedPublic, Map.of(binding(), 0, colonMain, 2));
+    Map<String, Object> laterOwnerResume = new HashMap<>(publicResume);
+    laterOwnerResume.put("owner", Map.of("entity", "binding", "unit", "main",
+        "module", ":Main", "name", "main", "ns", "v"));
+    laterOwnerResume.put("label", 5);
+    laterOwnerResume.put("info_index", 5);
+    laterOwnerResume.put("entry_label", 3);
+    List<LexicalInfoContext> wrongOwnerBlock = parse(List.of(
+        thunk(List.of(0), 1, "local#1", 1, List.of()), laterOwnerResume));
+    placementRefused("later owner block begins after its own public entry",
+        wrongOwnerBlock, Map.of(binding(), 0, colonMain, 3));
+    List<LexicalInfoContext> allPublicFirst = parse(List.of(
+        thunk(List.of(0), 4, "local#1", 1, List.of())));
+    placementRefused("lexical labels are allocated within each owner block",
+        allPublicFirst, Map.of(binding(), 0, colonMain, 3));
 
     refused("empty selected lexical infos refuse", List.of());
     Map<String, Object> badExtra = copy(localThunk);
