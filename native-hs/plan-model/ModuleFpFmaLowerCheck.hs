@@ -60,12 +60,14 @@ checkFloat = case fixture "Worker" "fmaddFloat#" of
       Left err -> ioError (userError ("Float# lowering refused: " ++ err))
       Right method -> do
         assert "Float# emitted stack and local types are valid" (verifyFmaMethod method == Right ())
+        assert "Float# returns its caller continuation, not CONTINUE"
+          (verifyFmaMethod (method { fmCode = replaceReturn 0 (fmCode method) }) /= Right ())
         assert "Float# entry info is W3/R0" (fmInfos method == [MethodInfo 7 Function "b7" 3 3 0 0 0 False])
         assert "Float# owner follows source module" (fmOwner method == "hs/test-unit/Worker")
         assert "Float# output remains zero-extended raw bits in W0"
           (drop (length (fmCode method) - 7) (fmCode method)
             == [FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0,
-                FLoadWord 2, FArrayStoreLong, FLdcInt 0, FIReturn])
+                FLoadWord 2, FArrayStoreLong, FLdcInt 2, FIReturn])
         assert "Float# uses one fused Java operation and the raw-bit lane"
           (count (FInvokeStatic "java.lang.Math" "fma" "(FFF)F") (fmCode method) == 1
             && FFMul `notElem` fmCode method && FFAdd `notElem` fmCode method
@@ -79,6 +81,8 @@ checkDouble = case fixture "Numeric.Worker" "fmaddDouble#" of
     Left err -> ioError (userError ("Double# lowering refused: " ++ err))
     Right method -> do
       assert "Double# emitted stack and local types are valid" (verifyFmaMethod method == Right ())
+      assert "Double# returns its caller continuation, not CONTINUE"
+        (verifyFmaMethod (method { fmCode = replaceReturn 0 (fmCode method) }) /= Right ())
       assert "Double# owner follows non-Main source module"
         (fmOwner method == "hs/test-unit/Numeric/Worker")
       assert "Double# uses exact fused primitive and raw-long path"
@@ -118,6 +122,11 @@ replaceBody doc body = doc
 count :: Eq a => a -> [a] -> Int
 count target = length . filter (== target)
 
+replaceReturn :: Int -> [FinishedOp] -> [FinishedOp]
+replaceReturn status code = case reverse code of
+  FIReturn : FLdcInt _ : rest -> reverse rest ++ [FLdcInt status, FIReturn]
+  _ -> code
+
 data StackType = IntValue | LongValue | RefValue | LongArrayValue | FloatValue | DoubleValue
   deriving (Eq, Show)
 
@@ -125,8 +134,8 @@ verifyFmaMethod :: FinishedMethod -> Either String ()
 verifyFmaMethod method = do
   (stack, initialized) <- foldl step (Right ([], [])) (fmCode method)
   unlessEither (null stack) "FMA method leaves operands on the JVM stack"
-  unlessEither (take 2 (reverse (fmCode method)) == [FIReturn, FLdcInt 0])
-    "FMA method must return Abi.CONTINUE after writing W0"
+  unlessEither (take 2 (reverse (fmCode method)) == [FIReturn, FLdcInt 2])
+    "FMA method must return Abi.RETURN after writing W0"
   unlessEither (initialized == [2,4,6]) "FMA method did not initialize exactly its three W formals"
   where
     step prior op = do

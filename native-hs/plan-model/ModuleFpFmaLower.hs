@@ -6,7 +6,10 @@
 -- Fiber word bank. This helper preserves those bits through local loads and
 -- uses only the fixed JDK bit conversions plus the matching Math.fma overload.
 -- It recognizes one direct, closed, reentrant three-formal source function;
--- it does not dispatch on generated binding names or extend PlanModel.
+-- it does not dispatch on generated binding names or extend PlanModel. After
+-- writing W0 it returns Abi.RETURN (2), letting Dispatcher resume the
+-- explicit caller continuation from Fiber.topInfo; CONTINUE would run the
+-- stale Fiber.next entry again.
 module ModuleFpFmaLower
   ( FpFmaShape (..)
   , fpFmaShape
@@ -132,7 +135,7 @@ lowerFpFmaMethod doc req alt = do
       label = fromInteger (rbaLabel alt)
       info = MethodInfo label Function ("b" ++ show label) 3 3 0 0 0 False
       code = [FLabel ("b" ++ show label)] ++ inputLoads
-        ++ fmaOps rep ++ [FStoreWord 2] ++ outputStore ++ [FLdcInt 0, FIReturn]
+        ++ fmaOps rep ++ [FStoreWord 2] ++ outputStore ++ [FLdcInt 2, FIReturn]
   Right (FinishedMethod
     (ffsEntry shape)
     ("hs/" ++ astUnit doc ++ "/" ++ map moduleSlash (astModule doc))
