@@ -25,6 +25,40 @@ ORACLE_ROW = 27
 ROW_BITS = (0x3FF0000000000001, 0x3FEFFFFFFFFFFFFE, 0xBFF0000000000000)
 EXPECTED_BITS = 0xB970000000000000
 EXPECTED_SIGNED = -5084563979301289984
+DOUBLE_VARIANTS = {
+    "fmadd": {
+        "fixture": FIXTURE / "Main.hs",
+        "primitive": "fmaddDouble#",
+        "selector": 96,
+        "model": "Fmadd",
+        "source_sha256": SOURCE_SHA256,
+        "capture_status": "CAPTURED",
+    },
+    "fmsub": {
+        "fixture": ROOT / "tests/e2e/fixtures/native-double-fma-main-fmsub/Main.hs",
+        "primitive": "fmsubDouble#",
+        "selector": 120,
+        "model": "Fmsub",
+        "source_sha256": "a0ed982d3bf5cb232ad67a0c2ea32c0167c85fce3bbd07ffa413ffffe2aa2fee",
+        "capture_status": "UNRUN",
+    },
+    "fnmadd": {
+        "fixture": ROOT / "tests/e2e/fixtures/native-double-fma-main-fnmadd/Main.hs",
+        "primitive": "fnmaddDouble#",
+        "selector": 144,
+        "model": "Fnmadd",
+        "source_sha256": "51f482b8bf43974c1d73593eeae968352261d96ed0099e8c3aa319ca127b960e",
+        "capture_status": "UNRUN",
+    },
+    "fnmsub": {
+        "fixture": ROOT / "tests/e2e/fixtures/native-double-fma-main-fnmsub/Main.hs",
+        "primitive": "fnmsubDouble#",
+        "selector": 168,
+        "model": "Fnmsub",
+        "source_sha256": "12643890eef9c59b59781f9cbf7d9247565b5fd8b23d0fb27cb03536345ae74b",
+        "capture_status": "UNRUN",
+    },
+}
 NATIVE_FMA_TEST = ROOT / "tests/e2e/test_native_fma.py"
 CAPTURE_DOC = "Main.jstg.json"
 CAPTURE_RECEIPT = "receipt.json"
@@ -227,6 +261,33 @@ class NativeDoubleFmaMainFixture(unittest.TestCase):
         self.assertEqual(separate_bits, 0, "row 27 must distinguish fused from separate operations")
         signed = fused_bits if fused_bits < (1 << 63) else fused_bits - (1 << 64)
         self.assertEqual(signed, EXPECTED_SIGNED)
+
+    def test_parameterized_double_variants_bind_frozen_exact_rows(self) -> None:
+        exact_rows = self.native_fma._exact385_inputs(self)
+        oracle_row = next(row for row in self.native_fma.DOUBLE_ROWS if row[0] == ORACLE_ROW)
+        self.assertEqual(tuple(oracle_row[1:]), ROW_BITS)
+        base_source = (FIXTURE / "Main.hs").read_bytes()
+        for name, case in DOUBLE_VARIANTS.items():
+            with self.subTest(variant=name):
+                source = case["fixture"].read_bytes()
+                self.assertEqual(_sha(source), case["source_sha256"])
+                self.assertEqual(
+                    source,
+                    base_source.replace(b"fmaddDouble#", case["primitive"].encode("ascii")),
+                    "variant fixture must preserve the fmadd Main except for its named primop",
+                )
+                expected_bits = self.native_fma.model.fma_lane(case["model"], "D", *ROW_BITS)
+                self.assertIsNotNone(expected_bits)
+                expected_signed = expected_bits if expected_bits < (1 << 63) else expected_bits - (1 << 64)
+                selector = case["selector"]
+                self.assertEqual(exact_rows[selector], expected_signed)
+                self.assertEqual(selector, 96 + 24 * (tuple(DOUBLE_VARIANTS).index(name)))
+                if name == "fmadd":
+                    self.assertEqual(case["capture_status"], "CAPTURED")
+                    self.assertEqual((selector, expected_signed), (ORACLE_ROW + 69, EXPECTED_SIGNED))
+                else:
+                    self.assertEqual(case["capture_status"], "UNRUN",
+                                     "new variant captures await the shared bounded capture batch")
 
 
 def _run_full_pipeline(test: unittest.TestCase) -> None:
