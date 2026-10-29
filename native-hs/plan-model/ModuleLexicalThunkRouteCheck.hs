@@ -13,6 +13,7 @@ import ModuleBodyLiteralPool
 import ModuleCollection (collectionGeometry)
 import ModuleEnvelope
 import ModuleLexicalInfo
+import ModuleLexicalCarrierContext (validateRequestFinishedMethods)
 import ModuleProduce
 import ModuleRequest
 import ModuleScaffold (assembleCollection,CollectionAssembly (..))
@@ -68,10 +69,14 @@ main=do
  refuseMethods "a foreign method owner refuses source placement" (replace private{fmBinding=owner{LM.identModule="Foreign"}})
  refuseMethods "captured logical arity cannot replace factory execution extent"
    (replace private{fmInfos=[i{miFormalArity=0} | i<-fmInfos private]})
+ let extraPure=private{fmCode=take 10 (fmCode private)++[FLdcLong 0,FPop2]++drop 10 (fmCode private)}
+     labels=[(fmBinding m,toInteger (miIndex info)) | m<-methods,info<-fmInfos m]
+ right "balanced extra pure operations remain mechanically well formed"
+   (validateRequestFinishedMethods req (map mbId (mrBindings req)) labels (replace extraPure))
  -- This harmless extra pair is mechanically valid, but not the source method.
  -- Its refusal therefore exercises exact full-method replay beyond op admission.
  refuseMethods "source replay rejects extra pure accelerator operations"
-   (replace private{fmCode=take 10 (fmCode private)++[FLdcLong 0,FPop2]++drop 10 (fmCode private)})
+   (replace extraPure)
  refuseMethods "source replay rejects changed allocation accounting"
    (replace charged{fmCode=[case op of FLdcLong 8->FLdcLong 7;_->op | op<-fmCode charged]})
  refuseMethods "literal loads cannot read a different interned slot"
