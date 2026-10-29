@@ -1013,6 +1013,9 @@ requireExported ident binder = case binderExported binder of
 -- | Right-hand side classification to the shapes the v2 envelope can
 -- carry. Constructor bodies become static rows; reentrant closures
 -- with formals become functions; updatable nullary CAFs become CAFs.
+-- Reentrant functions keep a present empty result list as a known
+-- zero-lane (VOID) result; an omitted list is still unknown. CAFs
+-- retain the existing nonempty result requirement.
 classifyRhs :: LM.Identity -> AstRhs -> Either String TopItem
 classifyRhs ident rhs = case rhs of
   AstConRhs _ con args ticks -> do
@@ -1025,7 +1028,7 @@ classifyRhs ident rhs = case rhs of
     argSpells <- formalArgReps ident args
     case (update, ccs, args) of
       ("reentrant", _, _ : _) -> do
-        resultReps <- requireReps ident reps
+        resultReps <- requireKnownResultReps ident reps
         pure (TopClosure (FunClass ccs args argSpells (map repSpelling resultReps)) rhs)
       ("updatable", "caf", []) -> do
         resultReps <- requireReps ident reps
@@ -1038,6 +1041,13 @@ classifyRhs ident rhs = case rhs of
     requireReps _ (Just reps)
       | not (null reps) = Right reps
     requireReps ident_ _ = Left ("binding lacks compiler-recorded result representations: " ++ LM.identityKey ident_)
+    -- A present empty declaration is the compiler's known zero-lane
+    -- (VOID) result. It is valid for functions and remains distinct
+    -- from an omitted, unknown declaration. CAF admission keeps its
+    -- existing nonempty result requirement above.
+    requireKnownResultReps _ (Just reps) = Right reps
+    requireKnownResultReps ident_ Nothing =
+      Left ("binding lacks compiler-recorded result representations: " ++ LM.identityKey ident_)
 
 -- | Assemble one classified top-level item into its request binding
 -- plus, for planned closures, its body contract. Block plans come

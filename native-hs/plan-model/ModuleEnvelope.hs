@@ -1567,10 +1567,12 @@ data DocBinding
   | DocStatic LM.Identity AstIdent [AstArg]
   deriving (Eq, Show)
 
--- | Classify every top-level item. Singleton groups only; strings
--- keep their validated bytes, closures keep their declared result
--- spellings (a missing or empty declaration refuses: the writer
--- replays one representation per result).
+-- | Classify every top-level item. Singleton groups only; recursive
+-- singleton groups keep their bound source semantics in 'AstDoc'
+-- while this projection records the same individual binder and RHS.
+-- Strings keep their validated bytes. A missing closure result
+-- declaration refuses, while an explicitly empty list means VOID
+-- (zero result words) and is retained as such.
 classifyItems :: AstDoc -> Either String [DocBinding]
 classifyItems doc = mapM classify (astItems doc)
   where
@@ -1578,7 +1580,7 @@ classifyItems doc = mapM classify (astItems doc)
       AstString binder bytes -> do
         (ident, _) <- topIdent binder
         Right (DocString ident bytes)
-      AstBindGroup False [AstBind binder rhs] -> do
+      AstBindGroup _ [AstBind binder rhs] -> do
         (ident, _) <- topIdent binder
         case rhs of
           AstClosure update _ _ args body typeReps deadEnd -> do
@@ -1586,7 +1588,7 @@ classifyItems doc = mapM classify (astItems doc)
               (Left ("envelope dead-end body is outside the producer scope: "
                 ++ LM.identityKey ident))
             case typeReps of
-              Just reps | not (null reps) ->
+              Just reps | (update == "reentrant" && not (null args)) || not (null reps) ->
                 Right (DocCode ident update args (map repSpelling reps) body)
               _ -> Left ("envelope closure without result representations: "
                 ++ LM.identityKey ident)

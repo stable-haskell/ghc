@@ -145,6 +145,7 @@ main = do
   externalStaticKindControls doc docDigest srcDigest
   refusalRows doc docText docDigest srcDigest
   multiProducerRows tool doc raw docDigest srcDigest
+  nativeArgsModuleControls tool
   codecControls tool docText
   digestFailureControls
   case mOut of
@@ -208,6 +209,60 @@ defaultDoc = "tests/e2e/fixtures-finished-method/hello-main.jstg.json"
 
 defaultVectorDir :: FilePath
 defaultVectorDir = "tests/e2e/fixtures-finished-method/hello-tail-methods"
+
+-- | Preserve the installed CLI's actual generated program-arguments
+-- document as an envelope regression. Its source contains one
+-- recursive singleton group (the recursive list worker) and
+-- reentrant workers with explicitly empty result representation
+-- lists. Both are admitted as known shapes; envelope construction
+-- then reports the separate nested-case boundary without changing
+-- the source or falling back to another producer.
+nativeArgsModuleControls :: FilePath -> IO ()
+nativeArgsModuleControls tool = do
+  (docText, docDigest) <- readAndHash tool nativeArgsDoc "args module document"
+  (_, srcDigest) <- readAndHash tool nativeArgsSource "args module source"
+  raw <- case parseJson docText of
+    Left why -> ioError (userError ("args fixture refused: " ++ why))
+    Right value -> pure value
+  doc <- case readAstDoc raw of
+    Left why -> ioError (userError ("args fixture refused: " ++ why))
+    Right parsed -> pure parsed
+  let recursiveGroups = [binds | AstBindGroup True binds <- astItems doc]
+  assert "args fixture retains exactly one recursive singleton group"
+    (case recursiveGroups of
+      [[AstBind binder _]] -> topName binder == "main2"
+      _ -> False)
+  case produceEnvelopeNative docDigest srcDigest raw doc of
+    Left refusal -> assert "args metadata reaches the distinct nested-case producer boundary"
+      (isUnsupported (Left refusal)
+        && "nested case is outside the producer scope" `isInfixOf` refusalMessage refusal)
+    Right env -> do
+      assert "args fixture envelope declares Main" (envEntryModule env == "Main")
+      assert "args fixture envelope keeps emitted bindings in source identity order"
+        (map LM.bindingId (envBindings env) == map topId (astItems doc))
+      let main2 = LM.Identity "binding" "main" "Main" "main2" "v" Nothing Nothing
+          worker = LM.Identity "binding" "main" "Main" "$wmain" "v" Nothing Nothing
+      assert "args recursive worker keeps a self-reference"
+        (case [row | row <- envBindings env, LM.bindingId row == main2] of
+          [row] -> main2 `elem` LM.bindingRefs row
+          _ -> False)
+      assert "args void worker keeps its explicit empty result reps"
+        (case [row | row <- envBindings env, LM.bindingId row == worker] of
+          [row] -> LM.bindingResultReps row == Just []
+          _ -> False)
+  where
+    nativeArgsDoc = "tests/e2e/fixtures-finished-method/native-args/Main.jstg.json"
+    nativeArgsSource = "tests/e2e/fixtures-finished-method/native-args/Main.hs"
+    topName binder = case binderIdent binder of
+      AstIdent _ _ _ _ name _ _ -> name
+    topId item = case item of
+      AstString binder _ -> binderIdentity binder
+      AstBindGroup _ (AstBind binder _ : _) -> binderIdentity binder
+      _ -> error "args fixture has a top-level item without a binder"
+    binderIdentity binder = case binderIdent binder of
+      AstIdent BindingEntity (Just unit) (Just modul) ns name parent ordinal ->
+        LM.Identity "binding" unit modul name ns (fmap fromInteger ordinal) parent
+      _ -> error "args fixture binder is not a named binding"
 
 assert :: String -> Bool -> IO ()
 assert label condition = unless condition (ioError (userError label))

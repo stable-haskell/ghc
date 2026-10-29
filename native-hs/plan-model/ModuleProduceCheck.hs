@@ -56,6 +56,7 @@ import ModuleRequest
   , encodeModuleRequest
   , parseModuleRequest
   , validateModuleRequest
+  , mbResultReps
   )
 import PlanModel
   ( Admission (..)
@@ -71,6 +72,7 @@ main :: IO ()
 main = do
   positiveAssembly
   voidFormalAssembly
+  emptyResultAssembly
   refusalRows
   putStrLn "ModuleProduceCheck: focused checks passed"
 
@@ -286,6 +288,48 @@ voidFormalAssembly = case produceModule voidDoc docHash srcHash voidPlans of
     voidPlans =
       [ ((LM.Identity "binding" unit modul "v" "v" Nothing Nothing, "b0")
         , miniPlan (workerFor "v") "b0")
+      ]
+
+-- | An explicit empty result representation list is a known VOID
+-- result for a reentrant worker. Preserve it as @Just []@ through
+-- request validation and round-trip; an omitted declaration remains
+-- unknown and refuses.
+emptyResultAssembly :: IO ()
+emptyResultAssembly = case produceModule emptyDoc docHash srcHash emptyPlans of
+  Left why -> ioError (userError ("empty-result module refused: " ++ why))
+  Right pm -> do
+    case mrBindings (pmRequest pm) of
+      [binding] -> assert "empty result reps stay explicitly known"
+        (mbResultReps binding == Just [])
+      _ -> ioError (userError "empty-result binding missing")
+    assert "empty result request validates"
+      (validateModuleRequest (pmRequest pm) == Right ())
+    case parseModuleRequest (encodeModuleRequest (pmRequest pm)) of
+      Left why -> ioError (userError ("empty-result request re-parse refused: " ++ why))
+      Right back -> assert "empty result request round-trips" (back == pmRequest pm)
+    assert "unknown result reps remain refused"
+      (isLeft (produceModule unknownDoc docHash srcHash emptyPlans))
+    assert "empty CAF result reps remain outside the producer scope"
+      (isLeft (produceModule emptyCafDoc docHash srcHash emptyPlans))
+  where
+    top = AstBinder (bIdent "voidResult") [rep "lifted"] (Just True)
+    formal = AstBinder (AstIdent BindingEntity Nothing Nothing "v" "x" Nothing (Just 0))
+      [rep "lifted"] Nothing
+    body = AstApp (eIdent "sink") [AstVar (binderIdent formal)]
+    rhs reps = AstClosure "reentrant" "dont-care" [] [formal] body reps Nothing
+    emptyDoc = AstDoc "2.2" unit modul []
+      [AstBindGroup False [AstBind top (rhs (Just []))]] [] []
+      [AstExternal (eIdent "sink") 1 "function" "other" (Just []) Nothing]
+    unknownDoc = AstDoc "2.2" unit modul []
+      [AstBindGroup False [AstBind top (rhs Nothing)]] [] []
+      [AstExternal (eIdent "sink") 1 "function" "other" (Just []) Nothing]
+    emptyCafDoc = AstDoc "2.2" unit modul []
+      [AstBindGroup False [AstBind top
+        (AstClosure "updatable" "caf" [] [] (AstApp (eIdent "sink") []) (Just []) Nothing)]] [] []
+      [AstExternal (eIdent "sink") 0 "function" "other" (Just []) Nothing]
+    emptyPlans =
+      [ ((LM.Identity "binding" unit modul "voidResult" "v" Nothing Nothing, "b0")
+        , miniPlan (workerFor "voidResult") "b0")
       ]
 
 refusalRows :: IO ()
