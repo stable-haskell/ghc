@@ -11,10 +11,12 @@ the native envelope stage. The compiler reported:
 > source-to-jar refused: native envelope declined fresh module; refusing with no fallback: module-envelope: declined: unsupported shape: nested case is outside the producer scope
 
 The bounded frontend capture used the same pinned frontend at `-O0`, the
-original source basename, and the installed `module-envelope`. Its raw JSTG
-document and command outputs remain in
-`/private/tmp/jvm-ghc-0029-admitted/shell-tmp/T7689-frontend-shape-1`; the
-document SHA-256 is recorded in `evidence.json`.
+original source basename, and the installed `module-envelope`. The exact
+138,719-byte JSTG document is retained as `T7689.jstg.json`; its hash and
+capture flags, source/tool bindings, and diagnostic controller references are
+in `T7689.jstg.provenance.json`. Raw command outputs remain in the original
+capture at `/private/tmp/jvm-ghc-0029-admitted/shell-tmp/T7689-frontend-shape-1`.
+The checked-in JSTG is source-shape input only, not an envelope or runtime pass.
 
 The first producer-rejected AST is in top-level binding `main`: its outer
 `case` scrutinizes `GHC.Internal.Enum.maxBound` and has an `I#` alternative;

@@ -30,8 +30,10 @@ UPSTREAM_LICENSE = UPSTREAM.parent / "LICENSE"
 SOURCE_SHA256 = "cc07739aba6202cb797398c249fa5f092c41c456d9b85e98ce06cbc3cfe54c5e"
 GOLDEN_SHA256 = "5a739d86002a7da226f1b8d5201d49cffab598cad77b77171a80f5e8bffa9d44"
 LICENSE_SHA256 = "e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1"
-EVIDENCE_SHA256 = "78427158ef5b175a26aeb6dc155a39a4471e9323262da3ca866aecec70d07785"
+EVIDENCE_SHA256 = "5aeabdc71f1ed059146371939859226f26d21a966c4cca08679f1df45663c821"
 CAPTURE_SHA256 = "947936e97c4be60c90c4cde5bd53b2730753ba39052667ddd962e58f3567bf42"
+CAPTURE_BYTES = 138719
+CAPTURE_PROVENANCE_SHA256 = "98a31e68c490fa4bade125b1f551a737e2fd2c796aa3da21c60ff837a8c7d95c"
 
 
 def _load(name: str, path: Path):
@@ -54,17 +56,25 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _inputs(test: unittest.TestCase) -> tuple[bytes, bytes, bytes, bytes]:
+def _inputs(test: unittest.TestCase) -> tuple[bytes, bytes, bytes, bytes, bytes, bytes]:
     test.assertTrue(SOURCE.is_file() and not SOURCE.is_symlink())
     test.assertTrue(GOLDEN.is_file() and not GOLDEN.is_symlink())
     test.assertTrue(LICENSE.is_file() and not LICENSE.is_symlink())
     test.assertTrue(EVIDENCE.is_file() and not EVIDENCE.is_symlink())
+    capture_doc = FIXTURE / "T7689.jstg.json"
+    capture_provenance = FIXTURE / "T7689.jstg.provenance.json"
+    test.assertTrue(capture_doc.is_file() and not capture_doc.is_symlink())
+    test.assertTrue(capture_provenance.is_file() and not capture_provenance.is_symlink())
     source, golden, license_bytes, evidence_bytes = (
         SOURCE.read_bytes(), GOLDEN.read_bytes(), LICENSE.read_bytes(), EVIDENCE.read_bytes())
+    capture_bytes, provenance_bytes = capture_doc.read_bytes(), capture_provenance.read_bytes()
     test.assertEqual(_sha(source), SOURCE_SHA256)
     test.assertEqual(_sha(golden), GOLDEN_SHA256)
     test.assertEqual(_sha(license_bytes), LICENSE_SHA256)
     test.assertEqual(_sha(evidence_bytes), EVIDENCE_SHA256)
+    test.assertEqual(_sha(capture_bytes), CAPTURE_SHA256)
+    test.assertEqual(len(capture_bytes), CAPTURE_BYTES)
+    test.assertEqual(_sha(provenance_bytes), CAPTURE_PROVENANCE_SHA256)
     test.assertEqual(UPSTREAM_SOURCE.read_bytes(), source, "local source differs from pinned upstream")
     test.assertEqual(UPSTREAM_GOLDEN.read_bytes(), golden, "local golden differs from pinned upstream")
     test.assertEqual(UPSTREAM_LICENSE.read_bytes(), license_bytes, "fixture license differs from upstream")
@@ -75,11 +85,44 @@ def _inputs(test: unittest.TestCase) -> tuple[bytes, bytes, bytes, bytes]:
     test.assertEqual(evidence["upstream"]["stdout_sha256"], GOLDEN_SHA256)
     test.assertEqual(evidence["capture"]["jstg_sha256"], CAPTURE_SHA256)
     test.assertEqual(evidence["capture"]["diagnostic_only"], True)
-    return source, golden, license_bytes, evidence_bytes
+    capture = json.loads(provenance_bytes)
+    doc = json.loads(capture_bytes)
+    test.assertEqual((doc.get("format"), doc.get("version"), doc.get("opt")),
+                     ("jstg", "2.2-draft", "-O0"))
+    test.assertEqual(doc.get("module"), {"name": "Main", "unit": "main"})
+    test.assertEqual(capture["source_sha256"], SOURCE_SHA256)
+    test.assertEqual(capture["source_filename"], "T7689.hs")
+    test.assertEqual(capture["document_filename"], "Main.jstg.json")
+    test.assertEqual(capture["document_fixture"], "T7689.jstg.json")
+    test.assertEqual(capture["document_sha256"], CAPTURE_SHA256)
+    test.assertEqual(capture["document_bytes"], CAPTURE_BYTES)
+    test.assertEqual(capture["frontend_sha256"],
+                     "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5")
+    test.assertEqual(capture["frontend_flags"], ["-O0", "-no-link", "-no-user-package-db", "-package-env", "-"])
+    test.assertEqual(capture["frontend_path"],
+                     "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend")
+    test.assertEqual(capture["frontend_result_sha256"],
+                     "833561964bd3b4956bbe181096dc01747f9cd9659dab7ecbd00fc496d9f4d3f9")
+    test.assertEqual(capture["frontend_profile_sha256"],
+                     "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4")
+    test.assertEqual(capture["module_envelope_sha256"],
+                     "5568588cca514773c9c1cfd35e09cc31cd0891bf9f00c7eb70bd6984bd15ac0c")
+    test.assertEqual(capture["sha256sum_sha256"],
+                     "b7cbe67774f9d0134630288077287782a2683613fc99244eac7ce34af2a1c8d9")
+    test.assertEqual(capture["controller_result_sha256"],
+                     "e3a96b8f8222bc232780dff99ba62e4c0292c1486c23d1620e62cae2a29d5512")
+    test.assertEqual(Path(capture["controller_reference"]).name, "T7689-frontend-shape-1")
+    test.assertEqual(Path(capture["frontend_argv"][-1]).name, "T7689.hs")
+    test.assertIn("-O0", capture["frontend_argv"])
+    test.assertEqual(capture["frontend_exit"], 0)
+    test.assertEqual(capture["document_count"], 1)
+    test.assertEqual(capture["envelope_exit"], 1)
+    test.assertEqual(capture["runtime_acceptance"], "NOT_CLAIMED")
+    return source, golden, license_bytes, evidence_bytes, capture_bytes, provenance_bytes
 
 
 def _run_pipeline(test: unittest.TestCase) -> None:
-    source, expected, license_bytes, evidence_bytes = _inputs(test)
+    source, expected, *_ = _inputs(test)
     pro = basics._prologue(test, "native-upstream-T7689")
     log = pro.logdir
     native_work = demo.fresh_work(test, "upstream-T7689-native-")
@@ -111,6 +154,9 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     files.update({
         "test": Path(__file__), "fixture_source": SOURCE, "fixture_golden": GOLDEN,
         "fixture_upstream_license": LICENSE, "fixture_capture_evidence": EVIDENCE,
+        "fixture_jstg_capture": FIXTURE / "T7689.jstg.json",
+        "fixture_jstg_provenance": FIXTURE / "T7689.jstg.provenance.json",
+        "fixture_readme": FIXTURE / "README.md",
         "upstream_source": UPSTREAM_SOURCE, "upstream_golden": UPSTREAM_GOLDEN,
         "upstream_license": UPSTREAM_LICENSE,
         "native_source": native_source, "installed_source": installed_source,
