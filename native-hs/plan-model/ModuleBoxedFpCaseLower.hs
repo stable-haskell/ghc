@@ -2,11 +2,9 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Source-bound analysis for one boxed Float32 bitcast case spine.
 --
--- The analyzer proves the static F# payload and the exact pure bitcast
--- continuation. It intentionally does not emit code: the pinned frontend
--- represents this body as a zero-argument reentrant closure passed as a
--- lifted reference, while the current module inventory has no value form
--- for that closure shape.
+-- Prove the static F# payload and exact pure bitcast continuation from the
+-- pinned source. Emit the updatable CAF as an ordinary THUNK; the static
+-- constructor is already WHNF and the normal itos call computes the text.
 module ModuleBoxedFpCaseLower
   ( BoxedFpCaseSource (..)
   , analyzeBoxedFpCase

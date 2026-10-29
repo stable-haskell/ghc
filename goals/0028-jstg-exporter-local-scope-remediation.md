@@ -2236,29 +2236,39 @@ approval/review-clock/orchestration layer, changed hard caps, oracle weakening,
 Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
-Current execution allocation (2026-10-29, updated13:42Z): Root Sol supervises;
-the retained Sol case author continues his existing semantics. Luna owns the
-disjoint Java consumer, local-let family and FP regressions. The actual session
-limit is four, so completed/blocked authors release slots for runnable work.
-These are continuing assignments; no Muse continuation or new approval cycle.
+Current execution allocation (2026-10-30 KST): four session slots assigned,
+Root plus three retained authors. Completed deliveries are not active writers.
+The passing installed candidate remains `/private/tmp/jvm-ghc-install-0029-int-value`
+(source372534b98); prepare the next batch separately. This supersedes the older
+fixed two-fix trial and the stale roster below in historical evidence.
 
-| Owner | Actual work | Isolated owned paths | Next runnable result / dependency |
+| Owner / model | Actual work | Owned paths | Next runnable result / dependency |
 | --- | --- | --- | --- |
-| Root `gpt-6.1-sol` | Integration, validation implementation and consequential review | This integration worktree; FinishedMethod, Make, CURRENT and receipts | Structural W1 gate798bddb3c passed focused checks and independent Sol review. Integrate the assembled runnable family once source/consumer deltas agree; preserve installed candidate meanwhile. |
-| Retained `sol_native_apply_finish`, `gpt-6.1-sol` | ACTIVE implementation: boxed-Int cases, CAF routing, word resumes and shared source placement | `jvm-ghc-wt-sol-boxed-int-case-20261029`; existing RefCaseLower/Request/Produce/Collection/Envelope/Scaffold and family checks reserved to this author | Strict changed-module/old-FP check PASS6.68s. Fresh minimal frontend capture PASS, main retains x/y INT arguments; full producer currently declines a local string let in consume. Correct that control source or implement its genuine prerequisite, preserving honest value-sensitive qualification. Incoming boxed Int R1/W0, live x saved W, stable reserve before pop. |
-| `luna_closure_link_finish`, `gpt-6-luna` | ACTIVE implementation: JVM API writer group consumer | `/private/tmp/0029-boxed-int-writer-20261029`; `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter{,Check}.java` only | Checked THUNK0/word-resume consumer implemented, agreed exact native group/pop sequence. Strict incremental javac and346 legacy checks PASS; new-profile positive/refusal controls underway, actual native-produced group pending. |
-| `luna_upstream_next`, `gpt-6-luna` | Source plan delivered; emitter BLOCKED on genuine local-Info placement seam | `jvm-ghc-wt-luna-cgrun005-let-shape-20261029`; new ModuleLetBodyLower/Methods files and private checks only | Plan6b7a1a7f6 preserves three ordinary dynamic Thunk cells, five I# values and delayed calls. Native methods require exact source-local key→Info/label and constructor mapping from shared owner; no guessed labels or Java fallback. Not counted as active implementation while waiting. |
-| `luna_compiler_regressions`, `gpt-6-luna` | ACTIVE implementation: maintained boxed-Int compiled-Haskell acceptance | New isolated worktree fromac94ad8f4; `tests/e2e/test_native_boxed_int_cases.py` and its private fixture directory only | Fresh native/installed/copied-JAR selectors for the accepted nested-case control and a separate value-sensitive savedW case. Coordinate source subset with Sol; reuse pinned helpers. No heavy run before Root grant. Earlier nested facts/FP regressions delivered and qualification consumed. |
+| Root / gpt-6.1-sol | Integration, review and qualification | Integration tree, FinishedMethod/Replay, build/install, CURRENT | Float source-bound helper747e1bfcd/fc780dc4e/d20de647a and shared routeb2845b046 integrated; build/install a separate candidate, then fresh native/installed/copied-JAR Float min-subnormal exact1LF. |
+| Retained sol_native_apply_finish / gpt-6.1-sol | Implementation: Double CAF routing | Isolated `jvm-ghc-wt-sol-boxed-int-case-20261029`; shared native producer/placement and focused route checks | Source/request-proven THUNK plus one R1 Integer continuation using delivered ae3a27229; coordinate exact profile with Java owner. No shared Java edits. |
+| luna_closure_link_finish / gpt-6-luna | Implementation: Double checked JVM consumer | Isolated branch/worktree; ModuleCodeWriter{,Check}.java and private focused tests | Checked two-method CAF group; preserve existing three-method Int CFI. Actual native envelope depends on Sol routing. |
+| luna_upstream_next / gpt-6-luna | Implementation: maintained FMA acceptance | Isolated native-FMA worktree; new tests/e2e/test_native_fma.py and private fixtures | Real compiled-Haskell selectors and independent edge oracle coverage; execution waits for Root Math.fma admission and shared source routing. Helper9f8287346 delivered, not yet integrated/qualified. |
 
-All four actual session slots are occupied: Root plus retained Sol source author,
-Luna Java consumer and Luna runnable-acceptance author. The local-let emitter
-waits for a concrete internal Info placement contract and is not active; its
-completed source-plan delivery does not occupy an implementation slot. No filler
-or competing shared-file writer was added. The three authors use disjoint paths;
-heavy checks are serialized, not counted as extra author capacity. Batch
-artifact/receipt refreshes only when the
-accepted product inputs change; these test/documentation deliveries do not
-invalidate the passing installed compiler or require a remint.
+No unused session slot. Author checks stay narrow; one shared heavy job.
+Luna Double helper ae3a27229 and its original author are retained for corrections;
+completed source deliveries do not count as active implementation. No additional
+worker or heavy job is implied by this roster.
+
+Latest actual functional result: source372534b98 built15.361s, installed325.656s
+into the separate int-value prefix, and passed two maintained acceptances in
+133.777s (outer136.907s): fresh pinned native GHC and installed compilation of the
+value-sensitive nested Int source printed9223372036854775807LF from a copied
+standalone JAR, and fresh Hello printedHello JVM!LF twice. Runtime stderr empty,
+exit0; no tracked owned PIDs remain. Results:
+`/private/tmp/jvm-ghc-int-value-{assembled-build-1,shadow-install-1,shadow-acceptance-1}/`.
+This qualifies saved outer W across the inner case and fresh local I# allocation,
+not full T7689/base/Goal0029. Retained artifacts:
+`.build/deliverables/int-value-batch-20261030/`. Cleanup telemetry still has
+killpg permission errors/group_cleanup_proven null; do not claim daemon cleanup.
+Earlier constant-output Int control (sourcef25562482) also passed with Hello in
+184.382s; it proved routing, not saved-word values. Old prefixes and evidence
+are preserved. Next functional milestone: Float minimum-subnormal source through
+the ordinary installed native command and copied JAR, exact1LF/empty stderr/0.
 
 New actual diagnostic: official T7689(normal), one case/zero skips, FAILED
 compilation in17.580s at `nested case is outside the producer scope`, with no
@@ -2300,7 +2310,7 @@ subnormal run: native exact1LF/empty stderr/0; installed compile still refused
 nested case, no JAR/JVM. `/private/tmp/jvm-ghc-static-float-min-subnormal-acceptance-2/`
 terminal16.365s, no tracked PIDs live. Earlier wrong-cwd setup failure is retained;
 reversible path repair used BUILD authorization, no new permission cycle.
-Next functional milestone is a fresh minimal nested-Int compiled example through
+Historical pre-integration milestone was a fresh minimal nested-Int compiled example through
 the installed native route; source/consumer owners above, blocked by completion
 of explicit word-resume/CAF routing and checked Java group consumption. Whole
 T7689 additionally needs the source-owned local-thunk family. No new primop-count,
