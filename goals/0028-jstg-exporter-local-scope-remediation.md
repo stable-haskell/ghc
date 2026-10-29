@@ -2237,12 +2237,23 @@ allowances are separate from compiler/test limits. Routine fixes need no packets
 
 | Owner | Actual phase / owned paths | Next result / dependency |
 | --- | --- | --- |
-| Root / Sol | Integration and bounded review; shared Make/install, CURRENT, ledger | Finish ledger delivery; collect native author handoff, then launch large compiler Muse workflow. One heavy lease remains free. |
+| Root / Sol | Integration and bounded review; shared Make/install, CURRENT, ledger | Ledger delivered and43 focused controls PASS. Muse compiler launched; consume its coherent qualification request. One heavy lease remains free. |
 | Codex ledger / Luna | Completed, source integrated; retained without active turn | 94 retained metadata records,23 active test-way records,71 superseded. Historical total unavailable; no named profile-bound denominator. |
 | Codex Java consumer / Luna | Completed, preserved commits7f59f378 and45d4e483; isolated algebraic-consumer WT | Actual full007 envelope production Loader/class definition PASS, shifted placement and6 refusal controls PASS. Guest Main remains UNRUN; hand to Muse compiler. |
-| Codex native compiler / Sol | Safe-handoff requested; retained author preserves native source commits/checks in sol-cgrun007 WT, no new assignment | Full native007 envelope01e832a8... PASS; collect clean commit/next command before retirement and Muse launch. |
-| Muse runtime +<=1child | Live external status shows runtime root implementing exclusive regression;0 observed children | Existing OWNERSHIP reservation below remains in force. Qualification requests via external REQUEST.md; Root lease only. |
-| Muse compiler +<=2children | Preparing large outcome; NOT launched or counted active yet | Own source-derived algebraic constructor/recursive Function/pattern-match family from delivered007 artifacts through actual installed/upstream results. Launch after Codex authors retire, preserve their work. |
+| Codex native compiler / Sol | Completed/retired, committed688fc015cc023cc93e4dd5cc2779245b149ae365; author tree preserved | Full native007 envelope01e832a8... PASS; last FinishedMethod tightening UNCOMPILED, exact next command retained externally. No owned heavy job. |
+| Muse runtime +<=1child | Completed first source slice5a6c4cb13;0 children reported; no live implementation claimed | Root consumed REQUEST: one concrete read-before-race fixture ordering correction required before qualification; REQUEST-RESPONSE.md sent to retained owner. Reservation remains unchanged. |
+| Muse compiler +<=2children | LIVE since07:52:56KST, owned PID32790; child activity not yet publicly reported | /Users/angerman/Projects/zw3rk/jvm-ghc-wt-muse-compiler-20261030; large source-derived constructor/recursive Function/pattern-match outcome through installed/upstream execution. Three retained commits intaken into ITS branch; final native tightening needs check. |
+
+Compiler Muse launch: `muse exec --yolo --parallel-tool-calls --json
+--workspace <compiler-WT> --max-model-steps 512 --prompt-file <external-PROMPT>`;
+owned bounded launcher session20684, finite7200s, private journal2GiB,
+source-tree RSS4GiB/process24 and owned root-worktree growth25GiB guards.
+Source allowances do not change product limits. External public status/request/
+report directory `/Users/angerman/.local/share/jvm-ghc-hourly-progress/muse-compiler-20261030`.
+Native handoff copied there; source688fc015c and Java7f59f378/45d4e483 preserved.
+No active native Codex authors remain. Child counts stay unreported until actual
+workflow status confirms them; do not equate the six reserved slots with six
+active implementers. Runtime side operator owns its continuation, no duplicate root.
 
 No speculative downstream Codex lane is launched. First consume existing
 compiler delivery and ledger evidence. The next useful downstream memory/atomic
