@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 import zipfile
 
@@ -61,6 +62,17 @@ X_BITS, Y_BITS, Z_BITS = 0x3F800001, 0x3F7FFFFE, 0xBF800000
 
 def _sha(data: bytes) -> str:
     return common._sha(data)
+
+
+def _compile_stderr_classification(stderr: bytes, java: Path) -> str | None:
+    """Accept empty compile stderr or SourceToJar's one exact Java notice."""
+    if stderr == b"":
+        return "empty"
+    canonical_java = Path(java).resolve(strict=True)
+    expected = f"Java alias resolves to {canonical_java}\n".encode("utf-8")
+    if stderr == expected:
+        return "java-alias-notice"
+    return None
 
 
 def _fixture(test: unittest.TestCase) -> bytes:
@@ -212,13 +224,16 @@ def _check_capture(test: unittest.TestCase, capture: Path, jar: Path, source: by
             "main_class_sha256": class_sha256, "worker": shape}
 
 
-def _run_pipeline(test: unittest.TestCase) -> None:
+def _run_pipeline(test: unittest.TestCase, *, native_only: bool = False) -> None:
     source = _fixture(test)
     oracle_expected_bytes, expected_value = _oracle_expected(test)
     expected_stdout = f"{expected_value}\n".encode("ascii")
-    pro = basics._prologue(test, "native-fma-main")
-    work = {name: demo.fresh_work(test, "native-fma-main-" + name + "-") for name in (
-        "oracle", "native-main", "installed", "copy", "native-tmp", "native-home")}
+    tag = "native-fma-main-native-only" if native_only else "native-fma-main"
+    pro = basics._prologue(test, tag)
+    work_names = ["oracle", "native-main", "native-tmp", "native-home"]
+    if not native_only:
+        work_names.extend(("installed", "copy"))
+    work = {name: demo.fresh_work(test, tag + "-" + name + "-") for name in work_names}
     native_env = basics._sealed_env(test, work["native-tmp"], work["native-home"])
     native_profile = pro.logdir / "native-reference-tools.sb"
     native_tools.build_profile(pro.profile, native_profile, ghc=basics.PINNED_GHC,
@@ -227,25 +242,29 @@ def _run_pipeline(test: unittest.TestCase) -> None:
     (work["oracle"] / "FmaExactOracleNativeMain.hs").write_bytes(EXACT_ORACLE_MAIN.read_bytes())
     (work["oracle"] / "native-exact385.expected").write_bytes(oracle_expected_bytes)
     (work["native-main"] / SOURCE_PATH).write_bytes(source)
-    (work["installed"] / SOURCE_PATH).write_bytes(source)
+    if not native_only:
+        (work["installed"] / SOURCE_PATH).write_bytes(source)
 
     oracle_bin = work["oracle"] / "fma-exact-oracle"
     native_bin = work["native-main"] / "native-fma-main"
-    jar = work["installed"] / "Main.jar"
-    copied = work["copy"] / "Main.jar"
-    capture = work["installed"] / "capture"
-    test.assertFalse(capture.exists() or capture.is_symlink())
     commands = {
         "oracle_compile": [str(basics.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-mfma", "-rtsopts",
                            "FmaExactOracleNativeMain.hs", "-o", str(oracle_bin)],
         "native_main_compile": [str(basics.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-mfma", "-rtsopts",
                                 SOURCE_PATH, "-o", str(native_bin)],
-        "installed_compile": [str(pro.cli), "+RTS", "-M384m", "-RTS", "-O1", "--save-main-jstg",
-                              str(capture), SOURCE_PATH],
         "oracle_run": [str(oracle_bin), "+RTS", "-M384m", "-RTS"],
         "native_main_run": [str(native_bin), "+RTS", "-M384m", "-RTS"],
-        "copied_jar_run": [str(pro.java), "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
     }
+    if not native_only:
+        jar = work["installed"] / "Main.jar"
+        copied = work["copy"] / "Main.jar"
+        capture = work["installed"] / "capture"
+        test.assertFalse(capture.exists() or capture.is_symlink())
+        commands.update({
+            "installed_compile": [str(pro.cli), "+RTS", "-M384m", "-RTS", "-O1", "--save-main-jstg",
+                                  str(capture), SOURCE_PATH],
+            "copied_jar_run": [str(pro.java), "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
+        })
     files = basics._stable_files(pro) | {
         "test": Path(__file__), "main_fixture": FIXTURE,
         "main_jstg_fixture": CAPTURE_FIXTURE,
@@ -263,18 +282,24 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         "oracle_main_copy": work["oracle"] / "FmaExactOracleNativeMain.hs",
         "oracle_expected_copy": work["oracle"] / "native-exact385.expected",
         "native_main_source": work["native-main"] / SOURCE_PATH,
-        "installed_source": work["installed"] / SOURCE_PATH,
         "sandbox_helper": Path(common.jvm_sandbox.__file__),
         "sandbox_exec": Path(common.jvm_sandbox.SANDBOX_EXEC),
         "procgroup_helper": ROOT / "scripts/procgroup.py",
         "env_helper": ROOT / "scripts/agent_env.py",
         "cpu_shell": Path("/bin/sh"),
     }
+    if not native_only:
+        files["installed_source"] = work["installed"] / SOURCE_PATH
     bindings = basics._record_inputs(test, pro.logdir, files=files, commands=commands)
-    record = {"native_exact_oracle": "UNRUN", "native_main": "UNRUN", "installed_compile": "UNRUN",
-              "copied_jar_runs": [], "source_capture": "UNSATISFIED", "oracle_selector": 0,
+    record = {"native_exact_oracle": "UNRUN", "native_main": "UNRUN",
+              "installed_compile": "NOT_RUN_NATIVE_ONLY" if native_only else "UNRUN",
+              "copied_jar_runs": [],
+              "source_capture": "NOT_RUN_NATIVE_ONLY" if native_only else "UNSATISFIED",
+              "oracle_selector": 0,
               "oracle_stdout_sha256": None, "expected_stdout": expected_stdout.decode("ascii"),
-              "claim": "tiny compiled FMA Main only; no broad primop or compatibility claim"}
+              "claim": ("fresh native oracle and native Main only; installed compiler/JVM UNRUN"
+                        if native_only else
+                        "tiny compiled FMA Main only; no broad primop or compatibility claim")}
     try:
         print("[native-fma-main] compile fresh pinned native-exact385 oracle", flush=True)
         built_oracle = native_compile_tools._run_compiler(
@@ -307,19 +332,26 @@ def _run_pipeline(test: unittest.TestCase) -> None:
         record["native_main"] = {"returncode": 0, "stdout_sha256": _sha(native_run.stdout),
                                  "expected_oracle_selector": 0}
 
+        if native_only:
+            record["acceptance"] = "NATIVE_ONLY_PASS"
+            return
+
         print("[native-fma-main] compile installed source and retain source capture", flush=True)
         built_cli = basics._compile(test, pro, "installed-compile", commands["installed_compile"],
                                     work["installed"])
         demo.retain_build(pro.logdir, "installed", work["installed"] / SOURCE_PATH, jar)
         demo.retain_build(pro.logdir, "capture", capture / CAPTURE_DOC, capture / CAPTURE_RECEIPT)
         test.assertEqual(built_cli.returncode, 0, "installed tiny FMA Main compile failed; preserve refusal evidence")
-        test.assertEqual((built_cli.stdout, built_cli.stderr),
-                         (b"Compiling Main.hs\nLinking Main.jar\n", b""))
+        test.assertEqual(built_cli.stdout, b"Compiling Main.hs\nLinking Main.jar\n")
+        compile_stderr = _compile_stderr_classification(built_cli.stderr, pro.java)
+        test.assertIsNotNone(compile_stderr, "installed compile stderr must be empty or the exact Java alias notice")
         test.assertTrue(jar.is_file(), "installed compiler did not produce Main.jar")
         captured = _check_capture(test, capture, jar, source)
         capture_bindings = {name: basics._file_binding(capture / name)
                             for name in (CAPTURE_DOC, CAPTURE_RECEIPT)}
-        record["installed_compile"] = {"returncode": 0, "stdout_sha256": _sha(built_cli.stdout)}
+        record["installed_compile"] = {"returncode": 0, "stdout_sha256": _sha(built_cli.stdout),
+                                        "stderr_classification": compile_stderr,
+                                        "java_canonical_target": str(pro.java.resolve(strict=True))}
         record["source_capture"] = captured
 
         basics._place_only_jar(test, pro, jar, copied)
@@ -369,10 +401,30 @@ class FmaMainSourceControls(unittest.TestCase):
         shape = _check_source_doc(self, data, source)
         self.assertEqual(shape["worker_identity"]["name"], "fused")
 
+    def test_compile_java_alias_notice_is_exact_and_canonical_target_bound(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            java = root / "jdk/bin/java"
+            java.parent.mkdir(parents=True)
+            java.write_bytes(b"bounded test executable placeholder")
+            alias = root / "java-alias"
+            alias.symlink_to(java)
+            notice = f"Java alias resolves to {java.resolve(strict=True)}\n".encode("utf-8")
+            self.assertEqual(_compile_stderr_classification(b"", alias), "empty")
+            self.assertEqual(_compile_stderr_classification(notice, alias), "java-alias-notice")
+            self.assertIsNone(_compile_stderr_classification(notice + b"unexpected\n", alias))
+            self.assertIsNone(_compile_stderr_classification(notice.replace(str(java).encode(), b"/wrong/java"), alias))
+            self.assertIsNone(_compile_stderr_classification(b"Java alias resolves to /wrong/java\n", alias))
+
 
 class NativeFmaMainPipeline(unittest.TestCase):
     def test_tiny_main_matches_native_exact_fma_row_zero(self) -> None:
         _run_pipeline(self)
+
+
+class NativeFmaMainReference(unittest.TestCase):
+    def test_tiny_main_matches_native_exact_fma_row_zero(self) -> None:
+        _run_pipeline(self, native_only=True)
 
 
 if __name__ == "__main__":
