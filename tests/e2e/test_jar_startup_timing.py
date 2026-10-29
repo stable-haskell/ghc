@@ -73,8 +73,40 @@ public final class Fixture {
 '''
 
 
+class DriverLifecycleTimingCheck(unittest.TestCase):
+    def test_optional_driver_lifecycle_intervals_use_parent_clock_order(self) -> None:
+        stages = measure_jar_startup.driver_lifecycle_stages(100, {
+            "spawn_return": 110,
+            "streams_drained": 160,
+            "sampler_joined": 163,
+            "cleanup_done": 168,
+            "orphan_check_done": 170,
+        })
+        self.assertEqual(stages["clock"], "parent_time.perf_counter_ns")
+        self.assertEqual(stages["stages_ns"], {
+            "spawn_call": 10,
+            "child_and_stream_drain": 50,
+            "sampler_stop_and_join": 3,
+            "owned_process_cleanup": 5,
+            "orphan_check": 2,
+        })
+        self.assertEqual(stages["elapsed_ns"], 70)
+        self.assertIn("not Java-only time", stages["meaning"])
+
+    def test_driver_lifecycle_refuses_nonmonotone_checkpoints(self) -> None:
+        with self.assertRaisesRegex(ValueError, "clock moved backwards"):
+            measure_jar_startup.driver_lifecycle_stages(100, {
+                "spawn_return": 110,
+                "streams_drained": 160,
+                "sampler_joined": 163,
+                "cleanup_done": 162,
+                "orphan_check_done": 170,
+            })
+
+
 @unittest.skipUnless(JAVA.is_file() and JAVAC.is_file() and JAR.is_file(), "pinned JDK 25 required")
 class JarStartupTimingCheck(unittest.TestCase):
+
     def test_unavailable_rss_sample_stops_live_owned_process(self) -> None:
         proc = mock.Mock()
         proc.pid = 48123

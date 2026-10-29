@@ -142,9 +142,39 @@ def read_trace(path: Path) -> list[dict[str, object]]:
     return records
 
 
+def driver_lifecycle_stages(start_ns: int, marks: dict[str, int]) -> dict[str, object]:
+    """Summarize optional parent-clock checkpoints around one child run.
+
+    These intervals explain driver-side accounting. ``child_and_stream_drain``
+    still includes JVM startup, both process images, and stream collection; it
+    must not be interpreted as a Java-only phase or compared as an exact clock
+    boundary with the image-local trace.
+    """
+    boundaries = ["spawn_return", "streams_drained", "sampler_joined",
+                  "cleanup_done", "orphan_check_done"]
+    previous = start_ns
+    stages: dict[str, int] = {}
+    names = ["spawn_call", "child_and_stream_drain", "sampler_stop_and_join",
+             "owned_process_cleanup", "orphan_check"]
+    for name, boundary in zip(names, boundaries):
+        current = marks[boundary]
+        if current < previous:
+            raise ValueError(f"driver lifecycle clock moved backwards at {boundary}")
+        stages[name] = current - previous
+        previous = current
+    return {
+        "clock": "parent_time.perf_counter_ns",
+        "stages_ns": stages,
+        "elapsed_ns": previous - start_ns,
+        "meaning": (
+            "driver lifecycle intervals; child_and_stream_drain includes JVM startup, "
+            "process images, and stream collection; not Java-only time"),
+    }
+
+
 def run_one(java: Path, jdk: Path, jar: Path, outdir: Path, index: int,
             timeout: float, heap_cap: str, cpu_cap: int, rss_cap_bytes: int,
-            args: list[str]) -> dict[str, object]:
+            args: list[str], driver_lifecycle_timings: bool = False) -> dict[str, object]:
     run_dir = outdir / f"launch-{index:02d}"
     run_dir.mkdir()
     work = run_dir / "work"
@@ -174,9 +204,12 @@ def run_one(java: Path, jdk: Path, jar: Path, outdir: Path, index: int,
 
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     start = time.perf_counter_ns()
+    marks: dict[str, int] = {}
     proc = subprocess.Popen(launch, cwd=cwd, env=clean_environment(home, tmp),
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, start_new_session=True, preexec_fn=limits)
+    if driver_lifecycle_timings:
+        marks["spawn_return"] = time.perf_counter_ns()
     timed_out = False
     ended: str | None = None
     stdout_bytes = stderr_bytes = b""
@@ -189,6 +222,8 @@ def run_one(java: Path, jdk: Path, jar: Path, outdir: Path, index: int,
     try:
         stdout_bytes, stderr_bytes, ended = jvm_sandbox._read(
             proc, time.monotonic() + timeout, OUTPUT_CAP)
+        if driver_lifecycle_timings:
+            marks["streams_drained"] = time.perf_counter_ns()
         timed_out = ended == "timeout"
     except BaseException:
         kill_owned_group(proc)
@@ -196,9 +231,15 @@ def run_one(java: Path, jdk: Path, jar: Path, outdir: Path, index: int,
     finally:
         sampler_stop.set()
         sampler.join(timeout=3)
+        if driver_lifecycle_timings:
+            marks["sampler_joined"] = time.perf_counter_ns()
         kill_owned_group(proc)
+        if driver_lifecycle_timings:
+            marks["cleanup_done"] = time.perf_counter_ns()
     rc = proc.returncode
     orphan_verdict = group_verdict(pgid)
+    if driver_lifecycle_timings:
+        marks["orphan_check_done"] = time.perf_counter_ns()
     wall_ns = time.perf_counter_ns() - start
     stdout_path.write_bytes(stdout_bytes)
     stderr_path.write_bytes(stderr_bytes)
@@ -263,6 +304,8 @@ def run_one(java: Path, jdk: Path, jar: Path, outdir: Path, index: int,
         "stderr_bytes": len(stderr_bytes), "stderr_sha256": digest(stderr_path),
         "owned_java_tmp_entries": sorted(p.relative_to(tmp).as_posix() for p in tmp.rglob("*")),
     }
+    if driver_lifecycle_timings:
+        result["driver_lifecycle"] = driver_lifecycle_stages(start, marks)
     accepted = (rc == 0 and ended is None and orphan_verdict == "clean" and valid_trace
                 and not sampled.get("rss_cap_exceeded") and sampled.get("rss_sampling_error") is None
                 and sampled.get("rss_sample_count", 0) > 0
@@ -298,6 +341,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--heap-cap", default="1g")
     parser.add_argument("--cpu-cap", type=int, default=4)
     parser.add_argument("--rss-cap-mib", type=int, default=4096)
+    parser.add_argument(
+        "--driver-lifecycle-timings", action="store_true",
+        help="record optional parent-clock spawn, drain, and cleanup intervals")
     parser.add_argument("--java")
     parser.add_argument("args", nargs=argparse.REMAINDER)
     opts = parser.parse_args(argv)
@@ -351,7 +397,8 @@ def main(argv: list[str] | None = None) -> int:
     runs = []
     for i in range(1, opts.runs + 1):
         run = run_one(java, jdk, jar, opts.output, i, opts.timeout, opts.heap_cap,
-                      opts.cpu_cap, opts.rss_cap_mib * 1024**2, args)
+                      opts.cpu_cap, opts.rss_cap_mib * 1024**2, args,
+                      driver_lifecycle_timings=opts.driver_lifecycle_timings)
         runs.append(run)
         if not run["accepted"]:
             summary["stopped_after_rejection"] = True
