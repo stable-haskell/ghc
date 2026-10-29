@@ -11,15 +11,21 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.zip.ZipFile;
 
 /**
  * Exercises the production envelope builder and RTS Loader on pinned original
  * T7689 producer output. This checks JVM verification and class definition; it
  * does not execute Main or claim the Haskell program's stdout.
  *
- * <p>Run with the actual native-produced envelope and the committed upstream
- * source:
+ * <p>Run the positive path with the actual native-produced envelope and the
+ * committed upstream source:
  * {@code NativeLexicalLoaderExecutionCheck ENVELOPE.json T7689.hs}
+ *
+ * <p>The optional old-artifact path checks a previously emitted JAR class with
+ * the production Loader and requires its direct {@code java/util/Arrays}
+ * reference to be rejected:
+ * {@code NativeLexicalLoaderExecutionCheck --old-module-jar OLD.jar T7689.hs}
  */
 public final class NativeLexicalLoaderExecutionCheck {
   private static final String SOURCE_SHA256 =
@@ -32,9 +38,14 @@ public final class NativeLexicalLoaderExecutionCheck {
   private NativeLexicalLoaderExecutionCheck() {}
 
   public static void main(String[] args) throws Exception {
+    if (args.length == 3 && args[0].equals("--old-module-jar")) {
+      expectOldModuleRejected(Path.of(args[1]), Path.of(args[2]));
+      return;
+    }
     if (args.length != 2) {
       throw new IllegalArgumentException(
-          "usage: NativeLexicalLoaderExecutionCheck ENVELOPE.json T7689.hs");
+          "usage: NativeLexicalLoaderExecutionCheck ENVELOPE.json T7689.hs\n"
+              + "   or: NativeLexicalLoaderExecutionCheck --old-module-jar OLD.jar T7689.hs");
     }
     Path envelopePath = Path.of(args[0]);
     Path sourcePath = Path.of(args[1]);
@@ -124,6 +135,33 @@ public final class NativeLexicalLoaderExecutionCheck {
         "generated class was not defined by the production Loader instance");
     System.out.println("NativeLexicalLoaderExecutionCheck: production Loader.load passed");
     System.out.println("NativeLexicalLoaderExecutionCheck: class verification/definition passed; guest Main not executed");
+  }
+
+  private static void expectOldModuleRejected(Path jarPath, Path sourcePath) throws Exception {
+    require(Files.isRegularFile(jarPath), "old module JAR is not a regular file");
+    require(Files.size(jarPath) <= 64L * 1024 * 1024,
+        "old module JAR exceeds 64 MiB check bound");
+    require(SOURCE_SHA256.equals(sha256(Files.readAllBytes(sourcePath))),
+        "pinned T7689 source hash changed");
+    byte[] classBytes;
+    try (ZipFile jar = new ZipFile(jarPath.toFile())) {
+      var entry = jar.getEntry(ENTRY_CLASS + ".class");
+      require(entry != null && entry.getSize() >= 0 && entry.getSize() <= 16L * 1024 * 1024,
+          "old module JAR lacks a bounded Main.class");
+      try (var input = jar.getInputStream(entry)) {
+        classBytes = input.readAllBytes();
+      }
+    }
+    Loader loader = new Loader(Map.of(ENTRY_CLASS, classBytes));
+    try {
+      loader.verify(ENTRY_CLASS, MODULE_PREFIX);
+    } catch (Loader.Rejected expected) {
+      require(expected.getMessage().contains("references java/util/Arrays"),
+          "old generated class refused for a different reason: " + expected.getMessage());
+      System.out.println("NativeLexicalLoaderExecutionCheck: production Loader rejected old class's direct java/util/Arrays reference");
+      return;
+    }
+    throw new IllegalStateException("old generated class unexpectedly passed production Loader.verify");
   }
 
   private static String sha256(byte[] bytes) throws Exception {
