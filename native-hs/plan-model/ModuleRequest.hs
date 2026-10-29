@@ -40,6 +40,8 @@ module ModuleRequest
   , crSavedW
   , crIncomingW
   , bodyAltLexicalInfos
+  , bodyAltAlgebraicInfos
+  , encodeIdentity, decodeIdentity
   , bodyAltLiteralUses
   , bodyAltPrivateInfos
   , encodePrivateInfo
@@ -64,6 +66,7 @@ import FinishedMethod (InfoKind (..))
 import Jstg.Json (JVal (..), parseJson)
 import Jstg.Ast (AstDoc, AstIdent (..), Entity (BindingEntity))
 import ModuleLexicalInfo
+import ModuleAlgebraicInfo
 import ModuleLexicalThunkPlan (analyzeLexicalThunkPlan)
 import ModulePrivateInfo (PrivateInfo (..), sourcePrivateInfos)
 import StaticImportSource
@@ -229,6 +232,18 @@ data RefBodyAlt = RefBodyAlt
   , rbaResultReps :: [String]
   , rbaLexicalInfos :: [LexicalInfo]
   , rbaLiteralUses :: [LiteralUse]
+  }
+  | RefAlgebraicBodyAlt
+  { rbaIdent :: LM.Identity
+  , rbaLabel :: Integer
+  , rbaKind :: InfoKind
+  , rbaArity :: Int
+  , rbaInfoIndex :: Int
+  , rbaRefs :: [LM.Identity]
+  , rbaCaptures :: [LM.Identity]
+  , rbaArgSpells :: [String]
+  , rbaResultReps :: [String]
+  , rbaAlgebraicInfos :: [AlgebraicInfo]
   } deriving (Eq, Show)
 
 
@@ -251,7 +266,12 @@ bodyAltResumes :: RefBodyAlt -> [CaseResume]
 bodyAltResumes RefBodyAlt{} = []
 bodyAltResumes RefLetBodyAlt{} = []
 bodyAltResumes RefLexicalBodyAlt{} = []
+bodyAltResumes RefAlgebraicBodyAlt{} = []
 bodyAltResumes RefCaseBodyAlt{rbaResumes = rs} = rs
+
+bodyAltAlgebraicInfos :: RefBodyAlt -> [AlgebraicInfo]
+bodyAltAlgebraicInfos RefAlgebraicBodyAlt{rbaAlgebraicInfos=rows}=rows
+bodyAltAlgebraicInfos _=[]
 
 bodyAltLexicalInfos :: RefBodyAlt -> [LexicalInfo]
 bodyAltLexicalInfos RefLexicalBodyAlt{rbaLexicalInfos=rows}=rows
@@ -606,6 +626,7 @@ literalKinds = ["string", "number", "char", "addr", "float-bits", "double-bits",
 
 encodeRefBodyAlt :: RefBodyAlt -> PJson
 encodeRefBodyAlt alt = PObj $
+  [("algebraic_infos",PArr (map (encodeAlgebraicInfo encodeIdentity) (bodyAltAlgebraicInfos alt))) | case alt of RefAlgebraicBodyAlt{}->True;_->False] ++
   [ ("arg_reps", PArr (map PStr (rbaArgSpells alt)))
   , ("arity", PInt (toInteger (rbaArity alt)))
   , ("captures", PArr (map encodeIdentity (rbaCaptures alt)))
@@ -622,6 +643,7 @@ encodeRefBodyAlt alt = PObj $
     RefBodyAlt{} -> []
     RefLetBodyAlt{} -> []
     RefLexicalBodyAlt{} -> []
+    RefAlgebraicBodyAlt{} -> []
     RefCaseBodyAlt{} -> [("resumes",PArr [PObj ([("incoming_r",PInt (toInteger (crIncomingR r)))] ++ [("incoming_w",PInt (toInteger (crIncomingW r))) | crIncomingW r /= 0] ++ [("label",PInt (crLabel r)),("saved_r",PInt (toInteger (crSavedR r)))] ++ [("saved_w",PInt (toInteger (crSavedW r))) | crSavedW r /= 0]) | r <- bodyAltResumes alt])]
 
 decodeRefBodyAlt :: String -> JVal -> Either String RefBodyAlt
@@ -630,7 +652,7 @@ decodeRefBodyAlt ctx val = do
   checkKeys ctx
     [ "arg_reps", "arity", "captures", "id", "info_index", "kind"
     , "label", "refs", "result_reps"
-    ] ["resumes","private_infos","lexical_infos","literal_uses"] kvs
+    ] ["resumes","private_infos","lexical_infos","literal_uses","algebraic_infos"] kvs
   argSpells <- planField "arg_reps" kvs >>= asArr (ctx ++ ".arg_reps")
     >>= mapM (reqNonempty (ctx ++ ".arg_reps[]"))
   arity <- reqWord kvs "arity"
@@ -644,33 +666,43 @@ decodeRefBodyAlt ctx val = do
     >>= mapM (decodeIdentity (ctx ++ ".refs[]"))
   resultReps <- planField "result_reps" kvs >>= asArr (ctx ++ ".result_reps")
     >>= mapM (reqNonempty (ctx ++ ".result_reps[]"))
-  case lookup "lexical_infos" kvs of
-    Just values -> do
-      unless (lookup "resumes" kvs==Nothing && lookup "private_infos" kvs==Nothing)
-        (Left "lexical infos cannot coexist with legacy resumes/private infos")
-      infos<-asArr (ctx++".lexical_infos") values >>= mapM (decodeLexicalInfo decodeIdentity (ctx++".lexical_infos[]"))
-      unless (not (null infos)) (Left "empty lexical Info table")
-      unless (kind==Thunk && arity==0 && infoIndex==label && null captures && null argSpells && resultReps==["lifted"])
-        (Left "lexical alternative must be a closed public THUNK0")
-      validateLexicalInfoRows ident label infos
-      literals<-case lookup "literal_uses" kvs of
-        Nothing->pure []
-        Just uses->asArr (ctx++".literal_uses") uses >>= mapM decodeLiteralUse
-      validateLiteralUses label infos literals
-      pure (RefLexicalBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps infos literals)
-    Nothing -> do
-      unless (lookup "literal_uses" kvs==Nothing) (Left "literal uses require lexical infos")
-      case (lookup "resumes" kvs,lookup "private_infos" kvs) of
-        (Nothing,Nothing) -> pure (RefBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps)
-        (Nothing,Just values) -> do
-          rows <- asArr (ctx ++ ".private_infos") values >>= mapM decodePrivateInfo
-          unless (not (null rows)) (Left "empty private Info table")
-          pure (RefLetBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps rows)
-        (Just _,Just _) -> Left "private thunk entries cannot also be case resumes"
-        (Just rs,Nothing) -> do
-          resumes <- asArr (ctx ++ ".resumes") rs >>= mapM resume
-          unless (not (null resumes)) (Left (ctx ++ ": empty case resumes"))
-          pure (RefCaseBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps resumes)
+  case lookup "algebraic_infos" kvs of
+    Just values->do
+      unless (all (\key->lookup key kvs==Nothing) ["resumes","private_infos","lexical_infos","literal_uses"])
+        (Left "algebraic infos cannot coexist with another continuation/private profile")
+      infos<-asArr (ctx++".algebraic_infos") values >>= mapM (decodeAlgebraicInfo decodeIdentity (ctx++".algebraic_infos[]"))
+      unless (kind==Function && arity==1 && infoIndex==label && null captures && argSpells==["lifted"] && resultReps==["lifted"])
+        (Left "algebraic alternative must be the source FUNCTION1R")
+      validateAlgebraicInfoRows ident label infos
+      pure (RefAlgebraicBodyAlt ident label kind 1 (fromInteger infoIndex) refs captures argSpells resultReps infos)
+    Nothing->do
+      case lookup "lexical_infos" kvs of
+        Just values -> do
+          unless (lookup "resumes" kvs==Nothing && lookup "private_infos" kvs==Nothing)
+            (Left "lexical infos cannot coexist with legacy resumes/private infos")
+          infos<-asArr (ctx++".lexical_infos") values >>= mapM (decodeLexicalInfo decodeIdentity (ctx++".lexical_infos[]"))
+          unless (not (null infos)) (Left "empty lexical Info table")
+          unless (kind==Thunk && arity==0 && infoIndex==label && null captures && null argSpells && resultReps==["lifted"])
+            (Left "lexical alternative must be a closed public THUNK0")
+          validateLexicalInfoRows ident label infos
+          literals<-case lookup "literal_uses" kvs of
+            Nothing->pure []
+            Just uses->asArr (ctx++".literal_uses") uses >>= mapM decodeLiteralUse
+          validateLiteralUses label infos literals
+          pure (RefLexicalBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps infos literals)
+        Nothing -> do
+          unless (lookup "literal_uses" kvs==Nothing) (Left "literal uses require lexical infos")
+          case (lookup "resumes" kvs,lookup "private_infos" kvs) of
+            (Nothing,Nothing) -> pure (RefBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps)
+            (Nothing,Just values) -> do
+              rows <- asArr (ctx ++ ".private_infos") values >>= mapM decodePrivateInfo
+              unless (not (null rows)) (Left "empty private Info table")
+              pure (RefLetBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps rows)
+            (Just _,Just _) -> Left "private thunk entries cannot also be case resumes"
+            (Just rs,Nothing) -> do
+              resumes <- asArr (ctx ++ ".resumes") rs >>= mapM resume
+              unless (not (null resumes)) (Left (ctx ++ ": empty case resumes"))
+              pure (RefCaseBodyAlt ident label kind (fromInteger arity) (fromInteger infoIndex) refs captures argSpells resultReps resumes)
   where
     resume value = do
       fields <- asObj "case resume" value
@@ -938,7 +970,15 @@ validateSourceModuleRequest doc r = do
   validateRequestWithStaticImports proofs r
   mapM_ checkPrivate (mrBodyAlts r)
   mapM_ checkLexical (mrBodyAlts r)
+  mapM_ checkAlgebraic (mrBodyAlts r)
   where
+    checkAlgebraic alt@RefAlgebraicBodyAlt{}=do
+      validateAlgebraicSourceRows doc (rbaIdent alt) (rbaLabel alt) (bodyAltAlgebraicInfos alt)
+      refs<-algebraicFunctionRefs doc (rbaIdent alt)
+      unless (rbaRefs alt==refs) (Left "algebraic function references disagree with source")
+    checkAlgebraic alt=case deriveAlgebraicFunctionInfos doc (rbaIdent alt) (rbaLabel alt) of
+      Right _->Left "source-owned algebraic declarations are missing"
+      Left _->Right ()
     checkLexical alt@RefLexicalBodyAlt{}=do
       expected<-deriveLexicalInfos doc (rbaIdent alt) (rbaLabel alt)
       uses<-deriveLiteralUses doc (rbaIdent alt) (rbaLabel alt)
@@ -1118,7 +1158,7 @@ validateStaticArg bindings ctorIds literalLabels proofs arg = case arg of
       (Left ("unresolved literal label: " ++ name))
   LM.ArgStatic ident kind -> case kind of
     "binding" | ident `elem` bindingIds -> Right ()
-      | [_] <- [p | p <- proofs,siTarget p==ident,siLifetime p `elem` ["caf","static"]] -> Right ()
+      | [_] <- [p | p <- proofs,siTarget p==ident,siLifetime p `elem` ["caf","static","closure"]] -> Right ()
       | otherwise -> requireMember "request.static_defs[].args[].static" bindingIds ident
     "constructor" -> requireMember "request.static_defs[].args[].static" ctorIds ident
     "addr" -> requireMember "request.static_defs[].args[].static" addrIds ident
@@ -1313,6 +1353,11 @@ validateBodyAlt r providedIds importIds alt = do
   unless (0 <= toInteger (rbaArity alt) && toInteger (rbaArity alt) <= word32Max)
     (Left (ctx ++ ": alternative arity out of range"))
   case alt of
+    RefAlgebraicBodyAlt{}->do
+      unless (rbaKind alt==Function && rbaArity alt==1 && null (rbaCaptures alt)
+        && rbaArgSpells alt==["lifted"] && rbaResultReps alt==["lifted"])
+        (Left (ctx++": algebraic public entry must be FUNCTION1R"))
+      validateAlgebraicInfoRows (rbaIdent alt) (rbaLabel alt) (bodyAltAlgebraicInfos alt)
     RefLexicalBodyAlt{}->do
       unless (rbaKind alt==Thunk && rbaArity alt==0 && null (rbaCaptures alt)
         && null (rbaArgSpells alt) && rbaResultReps alt==["lifted"])

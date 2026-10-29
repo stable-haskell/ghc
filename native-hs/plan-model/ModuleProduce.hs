@@ -105,6 +105,9 @@ import ModuleCollection
 import StaticImportSource
 import ModuleRequest
 import ModuleListConstructorLetLower
+import ModuleAlgebraicInfo
+import ModuleAlgebraicSource
+import ModuleConstructorWorkerPlan (constructorWorkerShape,lowerConstructorWorkerPlan,workerConstructorRows,workerArity)
 import ModuleLexicalInfo
 import ModulePrivateInfo
 import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
@@ -246,6 +249,10 @@ skeletonPlacement tops doc = do
     else if lexicalShape doc ident then do
       infos<-deriveLexicalInfos doc ident 0
       pure (ident,SkBlock EntryBlock [] [] []:[SkBlock (case row of LexicalThunkInfo{}->EntryBlock;LexicalResumeInfo{}->ResumeBlock) [] [] [] | row<-infos])
+    else if constructorWorkerShape doc ident || algebraicTreeMainShape doc ident then pure (ident,[SkBlock EntryBlock [] [] []])
+    else if algebraicFunctionShape doc ident then do
+      infos<-deriveAlgebraicFunctionInfos doc ident 0
+      pure (ident,SkBlock EntryBlock [] [] []:[SkBlock (case row of AlgebraicThunkInfo{}->EntryBlock;AlgebraicResumeInfo{}->ResumeBlock) [] [] [] | row<-infos])
     else skeletonOf sib val (extReps extDecl) pair) plannedPairs
   -- Only the closed tail alternative owns generic value calls. Scalar
   -- skeletons retain their direct-call admission and import checks.
@@ -973,6 +980,7 @@ refValueStatics doc tops = do
         ++concat [refs | (ident,_)<-refBodies,Right refs<-[listConstructorLetRefs doc ident]]
         ++concat [lazyListTakeRefs plan | (ident,_)<-refBodies,Right plan<-[lowerLazyListTakePlan doc (lazyListTakeSourceConstructors doc) ident]]
         ++concat [refs | (ident,_)<-refBodies,Right refs<-[lexicalGlobalRefs doc ident]]
+        ++concat [refs | (ident,_)<-refBodies,algebraicFunctionShape doc ident,Right refs<-[algebraicFunctionRefs doc ident]]
   pure [ LM.StaticEntry ident kind
        | (ident, arity, lf, reps) <- exts
        , ident `elem` (used++letUsed)
@@ -1204,6 +1212,9 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       else if supportedCaseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else if lazyListTakeSourceShape doc ident then assembleLazyAlt ident entryGlobal blockGlobals
       else if lexicalShape doc ident then assembleLexicalAlt ident entryGlobal blockGlobals
+      else if constructorWorkerShape doc ident then assembleConstructorWorkerAlt ident entryGlobal
+      else if algebraicTreeMainShape doc ident then assembleTreeMainAlt ident entryGlobal
+      else if algebraicFunctionShape doc ident then assembleAlgebraicAlt ident entryGlobal blockGlobals
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else case refBodyShape doc ident of
         Just (RefBodyShape _ kind arity) -> assembleRefAlt ident entryGlobal cls rhs kind arity
@@ -1301,6 +1312,29 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing refs Nothing
             (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
           alt=RefLexicalBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] infos uses
+      pure (ident_,binding,Nothing,Just alt)
+    assembleConstructorWorkerAlt ident_ label = do
+      rows<-workerConstructorRows doc
+      plan<-lowerConstructorWorkerPlan doc rows ident_
+      let arity=workerArity plan
+          args=replicate arity "lifted"
+          binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just (toInteger arity)) (Just args) (Just ["lifted"]) Nothing Nothing [] Nothing
+            (Just (BodyInfo ("b"++show label++".info") args [] Nothing))
+          alt=RefBodyAlt ident_ label Function arity (fromInteger label) [] [] args ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    assembleTreeMainAlt ident_ label = do
+      refs<-algebraicTreeMainRefs doc ident_
+      let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
+          alt=RefBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"]
+      pure (ident_,binding,Nothing,Just alt)
+    assembleAlgebraicAlt ident_ label labels = do
+      infos<-deriveAlgebraicFunctionInfos doc ident_ label
+      refs<-algebraicFunctionRefs doc ident_
+      unless (labels==label:map algebraicInfoLabel infos) (Left "algebraic source placement disagrees")
+      let binding=ModuleBinding ident_ LM.KindFunction (Just label) (Just 1) (Just ["lifted"]) (Just ["lifted"]) Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b"++show label++".info") ["lifted"] [] (Just ident_)))
+          alt=RefAlgebraicBodyAlt ident_ label Function 1 (fromInteger label) refs [] ["lifted"] ["lifted"] infos
       pure (ident_,binding,Nothing,Just alt)
     assembleListAlt ident_ label labels = do
       refs<-listConstructorLetRefs doc ident_

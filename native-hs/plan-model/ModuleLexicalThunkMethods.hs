@@ -3,7 +3,13 @@
 -- | Source-exact explicit-stack execution for the bounded lexical family.
 -- Each block reserves before mutation. Allocations/array copies form a bounded
 -- nonsafepoint region; live values are materialized before a value transfer.
-module ModuleLexicalThunkMethods (lowerLexicalThunkMethods) where
+module ModuleLexicalThunkMethods
+ ( lowerLexicalThunkMethods
+ -- Internal source-emitter primitives shared with the additive algebraic
+ -- family. These exports do not relax either family's source/carrier checks.
+ , Lane (..), Local (..), Context (..), localsFor, constructorAllocation
+ , packArrays, tailCall, loadVar, clearRefs, bankRead, bankWrite
+ , ownInfo, local, load, store, slot, temps, reserve ) where
 import Control.Monad (unless)
 import qualified LinkMetadata as LM
 import FinishedMethod

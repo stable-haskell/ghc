@@ -6,7 +6,7 @@
 module ModuleAlgebraicBranchContext
   ( TreePathStep (..), TreeLogicalEntry (..), TreePrivateContext (..)
   , TreeAlternativeContext (..), TreeBranchContext (..)
-  , deriveAlgebraicBranchContext, treePrivateCaptureBanks
+  , deriveAlgebraicBranchContext, deriveAlgebraicFunctionContext, treePrivateCaptureBanks
   ) where
 import Control.Monad (unless)
 import Data.List (nub)
@@ -63,8 +63,17 @@ deriveAlgebraicBranchContext doc plan = do
  constructors<-algebraicTreeSourceConstructors doc
  fresh<-lowerAlgebraicTreePlan doc constructors (algebraicTreeEntry plan)
  unless (fresh==plan) (Left "tree branch context received a stale source plan")
- let height=algebraicTreeFunction plan
-     owner=heightTreeFunction height
+ deriveContext doc (algebraicTreeFunction plan)
+
+-- Direct Function proof does not require an allocating CAF in the same module.
+deriveAlgebraicFunctionContext :: AstDoc -> LM.Identity -> Either String TreeBranchContext
+deriveAlgebraicFunctionContext doc owner=lowerHeightFunction doc owner >>= deriveContext doc
+
+deriveContext :: AstDoc -> HeightTreePlan -> Either String TreeBranchContext
+deriveContext doc height=do
+ let owner=heightTreeFunction height
+ unless (LM.identUnit owner==astUnit doc && LM.identModule owner==astModule doc)
+   (Left "algebraic Function owner is outside its source module")
  (argument,binder,tycon,alternatives)<-case
    [(recursive,b,rhs) | AstBindGroup recursive binds<-astItems doc,AstBind b rhs<-binds,key (binderIdent b)==Just owner] of
    [(True,b,AstClosure "reentrant" "dont-care" [] [arg]
@@ -119,7 +128,7 @@ deriveAlgebraicBranchContext doc plan = do
        unless (length fields==2) (Left "tree Branch field count changed")
        tailBudget body
        else Left "tree alternative constructor is outside its source tycon"
-   unless (owner==heightTreeFunction (algebraicTreeFunction plan)) (Left "tree branch owner changed")
+   unless (owner==heightTreeFunction height) (Left "tree branch owner changed")
    pure (TreeAlternativeContext index [TreeCaseAlternative index] full tag fields body budget)
  alternative _ _ _ _ _ _ _=Left "tree case requires two source data alternatives"
  validateBoxedLiteral (AstCon con [AstLitArg literal@(NumberLiteral "int" _)] resultReps)=do

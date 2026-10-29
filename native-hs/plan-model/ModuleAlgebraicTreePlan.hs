@@ -9,6 +9,8 @@ module ModuleAlgebraicTreePlan
   , TreeField (..)
   , HeightTreePlan (..)
   , lowerAlgebraicTreePlan
+  , lowerHeightFunction
+  , heightTreeRefs
   , algebraicTreeSourceConstructors
   , algebraicTreeEntry
   , algebraicTreeRoot

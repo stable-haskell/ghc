@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Project validated source declarations into the physical carrier context.
 module ModuleLexicalCarrierContext
-  ( lexicalSourceShape, requestLexicalScopes, validateRequestFinishedMethods ) where
+  ( lexicalSourceShape, requestLexicalScopes, requestAlgebraicProfiles, validateRequestFinishedMethods ) where
 
 import Control.Monad (unless)
 import qualified LinkMetadata as LM
@@ -10,6 +10,8 @@ import Jstg.Ast (AstDoc)
 import FinishedMethod
 import ModuleCollection (collectionPlacements,collectionInfo,cmBinding)
 import ModuleLexicalInfo
+import ModuleAlgebraicInfo
+import ModuleAlgebraicBranchContext (TreePathStep (TreeCaseAlternative))
 import ModulePrivateInfo (piOwner,piLabel)
 import ModuleRequest
 
@@ -42,10 +44,14 @@ validateRequestFinishedMethods
   -> [FinishedMethod] -> Either String ()
 validateRequestFinishedMethods req provided labels methods = do
   scope <- requestLexicalScopes req
+  algebraic <- requestAlgebraicProfiles req
   let privateRows = concatMap bodyAltPrivateInfos (mrBodyAlts req)
       literalReads = [(rbaIdent alt,fromInteger (luEntryLabel use),luIndex use)
         | alt <- mrBodyAlts req,use <- bodyAltLiteralUses alt]
-  if null scope then
+  if not (null algebraic) then do
+    unless (null scope && null privateRows) (Left "mixed algebraic/legacy private module profiles are unsupported")
+    mapM_ (validateFinishedMethodWithAlgebraicInfos algebraic (mrConstructors req) provided labels methods) methods
+  else if null scope then
     mapM_ (validateFinishedMethodWithPrivateInfos
       [(piOwner row,piLabel row) | row <- privateRows] provided labels methods) methods
   else do
@@ -54,3 +60,15 @@ validateRequestFinishedMethods req provided labels methods = do
     unless (null privateRows) (Left "mixed closed and lexical private module profiles are unsupported")
     mapM_ (validateFinishedMethodWithLexicalInfos scope literalReads
       (mrConstructors req) provided labels methods) methods
+
+
+requestAlgebraicProfiles :: ModuleRequest -> Either String [AlgebraicProfile]
+requestAlgebraicProfiles req=mapM one [alt | alt@RefAlgebraicBodyAlt{}<-mrBodyAlts req]
+ where
+ one alt=do
+   let rows=bodyAltAlgebraicInfos alt
+   validateAlgebraicInfoRows (rbaIdent alt) (rbaLabel alt) rows
+   branch<-case [index | AlgebraicThunkInfo _ _ _ [TreeCaseAlternative index] _<-rows] of
+     [index]->Right index
+     _->Left "algebraic case lacks one source Branch alternative"
+   pure (AlgebraicProfile (rbaIdent alt) (algebraicEntryInfo (rbaLabel alt)) (map algebraicMethodInfo rows) branch)

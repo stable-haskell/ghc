@@ -65,10 +65,14 @@ sourceStaticReference doc def con position target = do
     Just ctor -> pure (LM.ArgStatic ctor "constructor",Just (StaticImport def con position ctor "constructor" (length args)))
     Nothing -> do
       ident <- identity BindingEntity "v" target
-      kind <- case [(a,l,r,e) | AstExternal i a l _ r e <- astExternals doc,i==target] of
-        [(0,lf,Just [AstRep "lifted"],dead)] | dead/=Just True -> case lf of
+      kind <- case [(a,l,d,r,e) | AstExternal i a l d r e <- astExternals doc,i==target] of
+        [(0,lf,details,Just [AstRep "lifted"],dead)] | dead/=Just True -> case lf of
           "thunk" -> Right "caf"
           "constructor" -> Right "static"
+          -- Unknown source metadata is a deferred lifted binding value, not
+          -- evidence of CAF lifecycle or callable arity. The runtime resolver
+          -- still checks the reachable binding's actual role.
+          "absent" | details=="other" && LM.identOrd ident==Nothing -> Right "closure"
           _ -> Left "static external binding lacks a declared nullary value lifecycle"
         _ -> Left "static external binding lacks a unique lifted non-dead-ending declaration"
       -- A failed con-worker proof must not fall back to a binding alias.

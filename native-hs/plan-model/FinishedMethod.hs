@@ -68,6 +68,8 @@ module FinishedMethod
   , validateFinishedMethodWithPrivateInfos
   , LexicalMethodScope (..)
   , validateFinishedMethodWithLexicalInfos
+  , AlgebraicProfile (..)
+  , validateFinishedMethodWithAlgebraicInfos
   ) where
 
 import Control.Monad (unless, when)
@@ -699,7 +701,7 @@ validateFinishedMethod = validateFinishedMethodWithPrivateInfos []
 -- | Private declarations are source-owned (owner, global Info index) pairs.
 -- They do not turn local binders into public LinkMetadata identities.
 validateFinishedMethodWithPrivateInfos :: [(LM.Identity, Integer)] -> [LM.Identity] -> [(LM.Identity, Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-validateFinishedMethodWithPrivateInfos = validateFinishedMethodContext [] [] []
+validateFinishedMethodWithPrivateInfos = validateFinishedMethodContext [] [] [] []
 
 -- | Source projection, without importing the request model. The logical entry
 -- is separate from the physical resume label; private entries are never CAFs.
@@ -714,10 +716,10 @@ data LexicalMethodScope = LexicalMethodScope
 -- the validated source table order and complete layouts.
 validateFinishedMethodWithLexicalInfos :: [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
 validateFinishedMethodWithLexicalInfos scope literals constructors =
-  validateFinishedMethodContext scope literals constructors []
+  validateFinishedMethodContext [] scope literals constructors []
 
-validateFinishedMethodContext :: [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [(LM.Identity,Integer)] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-validateFinishedMethodContext scope literals constructors privateInfos provided labelMap moduleMethods m = do
+validateFinishedMethodContext :: [AlgebraicProfile] -> [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [(LM.Identity,Integer)] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+validateFinishedMethodContext algebraicProfiles scope literals constructors privateInfos provided labelMap moduleMethods m = do
   let ctx = "method(" ++ fmOwner m ++ "." ++ fmName m ++ ")"
   unless (fmBinding m `elem` provided)
     (Left ("unresolved method binding at " ++ ctx))
@@ -751,19 +753,21 @@ validateFinishedMethodContext scope literals constructors privateInfos provided 
     (Left ("duplicate info index at " ++ ctx))
   mapM_ (checkInfo ctx) (fmInfos m)
   let lexical = any (\row -> lmsOwner row == fmBinding m && fmInfos m == [lmsInfo row]) scope
-  mapM_ (\op -> if lexical && contextualOp m op then Right () else checkOp ctx (fmOwner m) (fmMaxLocals m) op) (fmCode m)
+      algebraic = any (\profile -> apOwner profile == fmBinding m && any (\info -> fmInfos m==[info]) (apEntryInfo profile:apPrivateInfos profile)) algebraicProfiles
+  mapM_ (\op -> if (lexical || algebraic) && contextualOp m op then Right () else checkOp ctx (fmOwner m) (fmMaxLocals m) op) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkConstructorTagWindows ctx (fmCode m)
   checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
-  unless lexical (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
+  unless (lexical || algebraic) (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
   checkApplyStatusWindows ctx (fmCode m)
   checkApplyFrameWindows ctx (fmCode m)
   checkTakeRWindows ctx (fmMaxLocals m) (fmCode m)
   checkModuleUnique ctx moduleMethods
   checkPapOperand ctx (fmOwner m) moduleMethods (fmCode m)
-  checkFrameDiscipline ctx (fmCode m)
-  if lexical then checkLexicalWindows scope literals constructors moduleMethods m
+  unless algebraic (checkFrameDiscipline ctx (fmCode m))
+  if algebraic then checkAlgebraicWindows algebraicProfiles constructors moduleMethods m
+    else if lexical then checkLexicalWindows scope literals constructors moduleMethods m
     else checkPrivateThunkWindows ctx privateInfos provided labelMap moduleMethods m
   where
     checkTarget labels c target =
@@ -1331,7 +1335,12 @@ refCopy = FInvokeStatic "ghcjvm.rts.HeapClosureOps" "captureRefs" "([Ljava/lang/
 -- intact, then a bounded straight-line region with no semantic safe point.
 -- Source replay separately proves every operand and local's lexical meaning.
 checkLexicalWindows :: [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-checkLexicalWindows scope literals constructors methods m = do
+checkLexicalWindows = checkLexicalWindowsWithParents [Thunk]
+
+-- The new algebraic branch calls this only after splitting and validating its
+-- tag dispatcher. Old lexical callers retain the original THUNK parent rule.
+checkLexicalWindowsWithParents :: [InfoKind] -> [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+checkLexicalWindowsWithParents parentKinds scope literals constructors methods m = do
   row <- one "method source scope" [r | r <- scope, lmsOwner r == fmBinding m, fmInfos m == [lmsInfo r]]
   unless (length (nub [(lmsOwner r,miIndex (lmsInfo r)) | r <- scope]) == length scope)
     (bad "duplicate lexical scope")
@@ -1361,7 +1370,7 @@ checkLexicalWindows scope literals constructors methods m = do
     unless (miIncomingW info == 0 && miIncomingR info == 1 && miFormalArity info == 1
       && not (miCaptureFullWidth info)) (bad "resume incoming geometry")
     parent <- one "resume logical entry" [r | r <- scope, lmsOwner r == lmsOwner row,
-      miIndex (lmsInfo r) == lmsEntry row, miKind (lmsInfo r) == Thunk]
+      miIndex (lmsInfo r) == lmsEntry row, miKind (lmsInfo r) `elem` parentKinds]
     unless (miIndex (lmsInfo parent) < miIndex info) (bad "resume precedes entry")
     rest <- prefix [FLoadRef 1,virtual "popR" "()Ljava/lang/Object;",FPop] (drop 10 code)
     (refSlots,afterRefs) <- popLocals False (miSavedR info) rest
@@ -1465,3 +1474,115 @@ checkLexicalWindows scope literals constructors methods m = do
             Right i
       _ -> bad "captured array constructor window"
       where current = case fmInfos m of [info] -> miIndex info; _ -> -1
+
+-- Source-derived primitive context, independent of the request model and its
+-- typed paths. No branch arm becomes an Info or a public binding.
+data AlgebraicProfile = AlgebraicProfile
+  { apOwner :: LM.Identity
+  , apEntryInfo :: MethodInfo
+  , apPrivateInfos :: [MethodInfo]
+  , apBranchIndex :: Int
+  } deriving (Eq,Show)
+
+validateFinishedMethodWithAlgebraicInfos :: [AlgebraicProfile] -> [LM.Constructor] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+validateFinishedMethodWithAlgebraicInfos profiles constructors = validateFinishedMethodContext profiles [] [] constructors []
+
+checkAlgebraicWindows :: [AlgebraicProfile] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+checkAlgebraicWindows profiles constructors methods method=do
+ profile<-one "source profile" [p | p<-profiles,apOwner p==fmBinding method,any (\i->fmInfos method==[i]) (apEntryInfo p:apPrivateInfos p)]
+ let entry=apEntryInfo profile
+     base=miIndex entry
+     allInfos=entry:apPrivateInfos profile
+     scope=[LexicalMethodScope (apOwner profile) info (if miKind info==ReturnPoint then base else miIndex info) (miKind info==Thunk) | info<-allInfos]
+ unless (entry==MethodInfo base Function ("b"++show base) 1 0 1 0 0 False
+   && apBranchIndex profile `elem` [0,1]
+   && apPrivateInfos profile==[MethodInfo (base+1) ReturnPoint ("b"++show (base+1)) 1 0 1 0 0 False
+     ,MethodInfo (base+2) Thunk ("b"++show (base+2)) 2 0 2 0 2 False
+     ,MethodInfo (base+3) Thunk ("b"++show (base+3)) 1 0 1 0 1 False
+     ,MethodInfo (base+4) Thunk ("b"++show (base+4)) 1 0 1 0 1 False]) (bad "source Info geometry")
+ mapM_ (\info->do
+   found<-one "complete singleton source method" [m | m<-methods,fmBinding m==apOwner profile,fmInfos m==[info]]
+   unless (fmName found=="b"++show (miIndex info)) (bad "source method label")) allInfos
+ current<-one "current singleton Info" (fmInfos method)
+ case miKind current of
+   Function->unless (fmCode method==[FLabel (fmName method)]++reservation "reserve" 0 1 "lexical_reserved"
+     ++[FLoadRef 1]++infoLoad (base+1)++[FInvokeVirtual fiber_ "pushInfo" "(Lghcjvm/rts/Info;)V",FLdcInt 1,FIReturn])
+       (bad "entry must publish one source case continuation before ENTER")
+   Thunk->do
+     let targets=thunkTargets (fmCode method)
+         news=[cls | FNew cls<-fmCode method]
+     unless (if miIncomingR current==2 then targets==[base+3,base+4] && news==replicate 2 "ghcjvm.rts.Thunk" else null targets && null news)
+       (bad "private allocation sites do not match source lexical ownership")
+     checkLexicalWindowsWithParents [Function] scope [] constructors methods method
+     if miIncomingR current==1 then
+       unless (takeLast 13 (fmCode method)==publishTail base && null [() | FInvokeStatic "ghcjvm.rts.Apply" _ _<-fmCode method])
+         (bad "private saturated tail transfer")
+       else unless (null [() | FPutField _ _ _<-fmCode method]) (bad "unexpected private transfer field")
+   ReturnPoint->do
+     let branchIndex=apBranchIndex profile
+         leafLabel=armName (1-branchIndex)
+         branchLabel=armName branchIndex
+     (tagSlot,body)<-case fmCode method of
+       FLabel entryName:FLoadRef 1:FGetField f "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:
+         FCheckCast "ghcjvm.rts.Con":FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;":
+         FGetField "ghcjvm.rts.Info" "tag" "I":FStoreInt slot_:FLoadInt slotAgain:FI2L:FLdcLong 1:FLCmp:FIfEq leaf:FGoto branch:rest
+           | entryName==fmName method && f==fiber_ && slot_==slotAgain && local slot_ && leaf==leafLabel && branch==branchLabel -> Right (slot_,rest)
+       _->bad "tag dispatch must precede frame mutation"
+     let firstLabel=armName 0;secondLabel=armName 1
+     (first,second)<-case body of
+       FLabel firstName:rest | firstName==firstLabel->case break (==FLabel secondLabel) rest of
+         (left,FLabel _:right)->Right (left,right)
+         _->bad "second source arm is missing"
+       _->bad "arm order is not source alternative order"
+     let (leafOps,branchOps)=if branchIndex==0 then (second,first) else (first,second)
+     checkLeaf leafOps
+     let branchMethod=method{fmCode=FLabel (fmName method):branchOps}
+     unless (thunkTargets branchOps==[base+2] && [cls | FNew cls<-branchOps]==["ghcjvm.rts.Thunk","ghcjvm.rts.Con$W1"])
+       (bad "Branch allocation sites do not match source lexical ownership")
+     case drop 13 (fmCode branchMethod) of
+       FLoadRef 1:FGetField f "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:FCheckCast "ghcjvm.rts.Con$R2":
+         FGetField "ghcjvm.rts.Con$R2" "r0" "Ljava/lang/Object;":FStoreRef left:
+         FLoadRef 1:FGetField f2 "r" "[Ljava/lang/Object;":FLdcInt 0:FArrayLoad:FCheckCast "ghcjvm.rts.Con$R2":
+         FGetField "ghcjvm.rts.Con$R2" "r1" "Ljava/lang/Object;":FStoreRef right:_
+           | f==fiber_ && f2==fiber_ && local left && local right && left/=right->Right ()
+       _->bad "Branch fields must be extracted in source order from the live incoming R0"
+     checkLexicalWindowsWithParents [Function] scope [] constructors methods branchMethod
+     unless (null [() | FPutField _ _ _<-branchOps] && tagSlot>=2) (bad "branch transfer changed")
+ where
+ code=fmCode method
+ thunkTargets operations=[target | (i,FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" _) <- zip [0::Int ..] operations
+   ,FLdcInt target:_ <- [drop (i-4) operations],i>=4]
+ bad detail=Left ("algebraic carrier "++detail++" at "++fmName method)
+ one _ [x]=Right x
+ one detail _=bad detail
+ local slot_=2<=slot_ && slot_<fmMaxLocals method
+ fiber_="ghcjvm.rts.Fiber"
+ infoLoad index=[FLoadRef 0,FGetField (fmOwner method) "infos" "[Lghcjvm/rts/Info;",FLdcInt index,FArrayLoad]
+ consLoad index=[FLoadRef 0,FGetField (fmOwner method) "cons" "[Lghcjvm/rts/Info;",FLdcInt index,FArrayLoad]
+ reservation helper words_ refs ready=[FLoadRef 1,FLdcInt words_,FLdcInt refs,FInvokeVirtual fiber_ helper "(II)Z",FIfNe ready
+   ,FLoadRef 1,FInvokeVirtual fiber_ "reserveFailed" "()I",FIReturn,FLabel ready]
+ armName :: Int -> String
+ armName index="tree_alt"++show index
+ takeLast n xs=drop (length xs-n) xs
+ publishTail base=case takeLast 13 code of
+   actual@[FLoadRef 1,FGetField f "r" "[Ljava/lang/Object;",FLdcInt 0,FLoadRef value,FArrayStore,
+     FLoadRef 1,FLoadRef 0,FGetField owner "infos" "[Lghcjvm/rts/Info;",FLdcInt target,FArrayLoad,
+     FPutField f2 "next" "Lghcjvm/rts/Info;",FLdcInt 0,FIReturn]
+       | f==fiber_ && f2==fiber_ && owner==fmOwner method && target==base && local value -> actual
+   _->[]
+ checkLeaf ops=case ops of
+   FLoadRef 1:FInvokeVirtual f "popR" "()Ljava/lang/Object;":FPop:FNew "ghcjvm.rts.Con$W1":FDup:
+     FLoadRef 0:FGetField owner "cons" "[Lghcjvm/rts/Info;":FLdcInt index:FArrayLoad:FLdcLong payload:
+     FInvokeSpecial "ghcjvm.rts.Con$W1" "<init>" "(Lghcjvm/rts/Info;J)V":FStoreRef target:rest
+       | f==fiber_ && owner==fmOwner method && local target -> do
+         unless (index>=0 && index<length constructors && LM.ctorId (constructors !! index)==intCon
+           && LM.ctorTag (constructors !! index)==1 && LM.ctorFieldReps (constructors !! index)==["int"]
+           && negate (2^(63::Int))<=payload && payload<2^(63::Int)) (bad "Leaf constructor descriptor/payload")
+         let charge=[FLoadRef 1]++consLoad index++[FInvokeStatic "ghcjvm.rts.HeapClosureOps" "constructorSizeWords" "(Lghcjvm/rts/Info;)I",FI2L,FLdcLong 8,FLMul
+               ,FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess" "(Lghcjvm/rts/Fiber;J)V"]
+         scratch<-case drop (length charge) rest of FLoadRef 1:FLdcInt 0:FInvokeVirtual _ "takeR" _:FStoreRef value:_->Right value;_->bad "Leaf clear window"
+         let clear=concat [[FLoadRef 1,FLdcInt n,FInvokeVirtual fiber_ "takeR" "(I)Ljava/lang/Object;",FStoreRef scratch] | n<-[0..63]]
+             publish=[FLoadRef 1,FGetField fiber_ "r" "[Ljava/lang/Object;",FLdcInt 0,FLoadRef target,FArrayStore,FLdcInt 2,FIReturn]
+         unless (local scratch && scratch/=target && rest==charge++clear++publish) (bad "Leaf must pop/box/charge/publish/RETURN without extra reserve")
+   _->bad "Leaf allocation/return window"
+ intCon=LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "I#" "d" Nothing Nothing

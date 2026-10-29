@@ -7,7 +7,8 @@ module ModuleLexicalInfo
  , lexicalInfoPath, lexicalMethodInfo, deriveLexicalInfos, deriveLiteralUses
  , lexicalLiteralPool, lexicalGlobalRefs
  , encodeLexicalInfo, decodeLexicalInfo, encodeLiteralUse, decodeLiteralUse
- , validateLexicalInfoRows, validateLiteralUses ) where
+ , validateLexicalInfoRows, validateLiteralUses
+ , encodeLocal, decodeLocal, encodeCapture, decodeCaptures ) where
 import Control.Monad (unless)
 import Data.List (nub,sortOn)
 import qualified LinkMetadata as LM

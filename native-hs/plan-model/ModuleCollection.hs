@@ -141,6 +141,7 @@ import IntNonTailCallFrame
 import Jstg.Json (JVal, parseJson)
 import ModuleBody (decodeIdentity, encodeIdentity)
 import ModuleLexicalInfo
+import ModuleAlgebraicInfo
 import ModulePrivateInfo
 import ModuleRefCaseLower (caseMethodInfos)
 import ModuleRequest
@@ -183,6 +184,7 @@ import ModuleRequest
   , crSavedW
   , crIncomingW
   , bodyAltLexicalInfos
+  , bodyAltAlgebraicInfos
   , bodyAltPrivateInfos
   , bodyAltResumes
   , rbaArity
@@ -517,7 +519,9 @@ collectEntryMethods doc req = do
             unless (rbaKind alt == cmKind cm && rbaArity alt == bgFormalArity (cmGeometry cm))
               (Left ("collection body alternative disagrees with the placed entry: "
                 ++ LM.prettyIdentity (cmBinding cm)))
-            let claims = collectionInfo cm : map lexicalMethodInfo (bodyAltLexicalInfos alt) ++ map privateInfoMethodInfo (bodyAltPrivateInfos alt) ++ [MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r)) (crIncomingW r+crIncomingR r) (crIncomingW r) (crIncomingR r) (crSavedW r) (crSavedR r) False | r <- bodyAltResumes alt]
+            let claims = collectionInfo cm : map algebraicMethodInfo (bodyAltAlgebraicInfos alt) ++ map lexicalMethodInfo (bodyAltLexicalInfos alt) ++ map privateInfoMethodInfo (bodyAltPrivateInfos alt) ++ [MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r)) (crIncomingW r+crIncomingR r) (crIncomingW r) (crIncomingR r) (crSavedW r) (crSavedR r) False | r <- bodyAltResumes alt]
+            unless (null (bodyAltAlgebraicInfos alt)) $ do
+              validateAlgebraicSourceRows doc (cmBinding cm) (cmLabel cm) (bodyAltAlgebraicInfos alt)
             unless (null (bodyAltLexicalInfos alt)) $ do
               expected<-deriveLexicalInfos doc (cmBinding cm) (cmLabel cm)
               unless (bodyAltLexicalInfos alt==expected) (Left "collection lexical Info claims disagree with source")
