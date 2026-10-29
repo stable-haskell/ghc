@@ -2050,6 +2050,23 @@ native-module-produce-check-build: ## Strict structural producer checks (exact -
 	  native-hs/plan-model/ModuleProduceCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-produce-check"
 
+.PHONY: native-apply-tail-check-build
+.NOTPARALLEL: native-apply-tail-check-build
+native-apply-tail-check-build: ## Source-derived generic tail application checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/applytailcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/applytail-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix apply-tail-check \
+	  -main-is Main \
+	  native-hs/plan-model/ModuleApplyTailLowerCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/apply-tail-check"
+
+.PHONY: native-apply-tail-check
+native-apply-tail-check: native-apply-tail-check-build ## Run source-derived Apply/VOID/frame-order and refusal regressions (component checks, not compiled-Haskell qualification)
+	@timeout -k 5 30 "$(BUILD_ROOT)/native-cli/bin/apply-tail-check" +RTS -M384m -RTS
+
 .PHONY: native-module-tail-lower-check-build
 native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
