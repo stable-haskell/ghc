@@ -202,6 +202,7 @@ data RefStaticKind
   | RefCafCell
   | RefEvaluatedClosure
   | RefConValue
+  | RefClosureValue
   | RefOtherStatic String
   deriving (Eq, Show)
 
@@ -212,6 +213,7 @@ refStaticKindSpelling RefAddressBytes = "address-bytes"
 refStaticKindSpelling RefCafCell = "caf-cell"
 refStaticKindSpelling RefEvaluatedClosure = "evaluated-closure"
 refStaticKindSpelling RefConValue = "con-value"
+refStaticKindSpelling RefClosureValue = "closure"
 refStaticKindSpelling (RefOtherStatic kind) = kind
 
 -- | One authoritative placement\/Info declaration, request-derived: the

@@ -87,7 +87,7 @@ import ModuleBody
   ( BodyBlock (BodyBlock)
   , BodyContract (BodyContract)
   , BodyRole (EntryBlock, ResumeBlock)
-  , CallFun (CallBinding, CallPrimop)
+  , CallFun (CallBinding, CallValue, CallPrimop)
   , CallSite (CallSite)
   , ConUse (ConUse, cuCon)
   , UpdateKind (Reentrant, Updatable)
@@ -102,6 +102,7 @@ import ModuleCollection
   , validateSpecialModule
   )
 import ModuleRequest
+import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
 import ModuleRefTailJoin (RefBodyShape (..), refBodyShape)
 import ModuleRefTailLower (voidPrimIdentity)
 import PlanModel (Plan, mName, mOwner, pDocHash, pMethod, pSrcHash)
@@ -220,7 +221,16 @@ skeletonPlacement tops doc = do
   val <- valTable tops
   extDecl <- extTable doc
   let plannedPairs = [(ident, item) | (ident, _, (item, _)) <- tops, isPlannedItem item]
-  skels <- mapM (skeletonOf sib val (extReps extDecl)) plannedPairs
+  rawSkels <- mapM (skeletonOf sib val (extReps extDecl)) plannedPairs
+  -- Only the closed tail alternative owns generic value calls. Scalar
+  -- skeletons retain their direct-call admission and import checks.
+  let skels = [(ident, map (valueCalls ident) blocks) | (ident, blocks) <- rawSkels]
+      valueCalls ident block = case refBodyShape doc ident of
+        Nothing -> block
+        Just _ -> block { skCalls = map generic (skCalls block) }
+      generic (SkFun fun arity args results)
+        | applyValueCallee doc fun arity = SkValue fun arity args results
+      generic call = call
   pure (sib, skels, assignGlobalLabels skels, extDecl)
 
 -- | Authoritative block placement for one planned binding: the
@@ -298,6 +308,8 @@ staticArgOf addrIds ctorIds bindingIds importIds (AstVar v) = do
         else if member importIds
           then Left ("static argument names an import, which v2 static arguments cannot carry: " ++ key)
           else Left ("static argument names nothing the request provides: " ++ key)
+staticArgOf _ _ _ _ (AstLitArg lit@NumberLiteral{}) =
+  LM.ArgWord . show <$> staticWordLiteral lit
 staticArgOf _ _ _ _ (AstLitArg NullAddrLiteral) = Right LM.ArgNullAddr
 staticArgOf _ _ _ _ (AstLitArg (LabelLiteral name _)) = Right (LM.ArgLabel name)
 staticArgOf _ _ _ _ (AstLitArg lit) =
@@ -444,6 +456,7 @@ extTable doc = do
 -- and the use-site expected result spells.
 data SkCall
   = SkFun AstIdent Int [String] [String]
+  | SkValue AstIdent Int [String] [String]
   | SkPrim String Int [String] [String]
   deriving (Eq, Show)
 
@@ -557,6 +570,9 @@ resolveCall
 resolveCall sib extDecl imports call = case call of
   SkPrim name arity argReps resultReps ->
     Right (CallSite (CallPrimop name) arity argReps resultReps)
+  SkValue fun arity argReps expected -> do
+    ident <- refIdent "value application" fun
+    Right (CallSite (CallValue ident) arity argReps expected)
   SkFun fun arity argReps expected -> do
     ident <- refIdent "call target" fun
     let key = LM.identityKey ident
@@ -775,6 +791,7 @@ refImportSites doc tops extDecl = concat <$> mapM siteOf refBodies
     siteOf (ident, rhs) = do
       body <- closureBody ident rhs
       case body of
+        AstApp fun args | applyValueCallee doc fun (length args) -> pure []
         AstApp fun args -> case refIdent "REF callee" fun of
           -- Local callee: the helper names it, and the alternative's
           -- refs refuse first at validation. No row is derivable.
@@ -908,6 +925,7 @@ refValueStatics doc tops = do
        , kind <- case (lf, arity, reps) of
            ("thunk", 0, Just ["lifted"]) -> ["caf"]
            ("constructor", 0, Just ["lifted"]) -> ["static"]
+           (_, _, Just ["lifted"]) -> ["closure"]
            _ -> []
        ]
   where
@@ -922,7 +940,8 @@ refValueStatics doc tops = do
       body <- closureBody ident rhs
       pure (operands body)
     operands body = case body of
-      AstApp _ args -> argKeys args
+      AstApp fun args -> argKeys args ++
+        [key | applyValueCallee doc fun (length args), Just key <- [toKey fun]]
       AstOp _ args _ _ -> argKeys args
       AstCon _ args _ -> argKeys args
       AstCase scrut _ _ alts -> operands scrut ++ concat [operands rhs | AstAlt _ _ rhs <- alts]

@@ -155,6 +155,7 @@ import ModuleCollection
   )
 import Data.Maybe (isNothing)
 import ModuleProduce (BlockPlans, ProducedModule (..), bindingPlacement, produceModule)
+import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
 import ModuleRequest (ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
 import ModuleScaffold
@@ -1912,6 +1913,7 @@ staticArgOf addrIds ctorIds bindingIds importIds arg = case arg of
             then Left ("envelope static argument names an import, which static arguments cannot carry: " ++ key)
             else Left ("envelope static argument names nothing the envelope provides: " ++ key)
   AstLitArg lit -> case lit of
+    NumberLiteral{} -> LM.ArgWord . show <$> staticWordLiteral lit
     NullAddrLiteral -> Right LM.ArgNullAddr
     LabelLiteral name _
       | not (null name) -> Right (LM.ArgLabel name)

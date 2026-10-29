@@ -102,6 +102,7 @@ import Jstg.Ast
   , astExternals
   , repSpelling
   )
+import ModuleApplyTailLower (applyValueCallee, lowerApplyTailMethod)
 import ModuleRefTailLower
   ( RefContext (..)
   , RefInfoDecl (..)
@@ -134,8 +135,9 @@ data RefJoinRefusal
 -- conversion exactly; the helper re-verifies every key it resolves.
 toStatic :: AstIdent -> Maybe LM.Identity
 toStatic ident = case ident of
-  AstIdent BindingEntity (Just unit) (Just modul) "v" name Nothing Nothing ->
-    Just (LM.Identity "binding" unit modul name "v" Nothing Nothing)
+  AstIdent BindingEntity (Just unit) (Just modul) "v" name parent ordinal
+    | maybe True (\n -> n >= 0 && n <= 2147483647) ordinal ->
+        Just (LM.Identity "binding" unit modul name "v" (fmap fromInteger ordinal) parent)
   _ -> Nothing
 
 -- | Find the unique code item binding one top-level identity:
@@ -247,6 +249,7 @@ refEngage doc ident labelNum infos = do
 -- reference bank; every other reported kind rides along quoted so
 -- the refusal can name it, never silently admitted.
 staticKindFor :: String -> RefStaticKind
+staticKindFor "closure" = RefClosureValue
 staticKindFor "addr" = RefAddressBytes
 staticKindFor "caf" = RefCafCell
 staticKindFor "static" = RefConValue
@@ -261,6 +264,7 @@ agreeStaticKinds :: AstDoc -> [LM.Import] -> [LM.StaticEntry] -> Either RefJoinR
 agreeStaticKinds doc _imports = mapM_ agree
   where
     agree entry = case (LM.staticEntryKind entry, findSourceItem doc (LM.staticEntryId entry)) of
+      ("closure", Nothing) | isDeclaredClosure (LM.staticEntryId entry) -> Right ()
       ("addr", Just (AstString _ _)) -> Right ()
       ("caf", Just (AstBindGroup _ [AstBind _ rhs])) | isCafClosure rhs -> Right ()
       ("caf", Nothing) | isDeclaredValue "thunk" (LM.staticEntryId entry) -> Right ()
@@ -275,6 +279,12 @@ agreeStaticKinds doc _imports = mapM_ agree
     isCafClosure AstClosure{ closureUpdate = update, closureCcs = ccs, closureArgs = args } =
       update == "updatable" && ccs == "caf" && null args
     isCafClosure _ = False
+    isDeclaredClosure ident = case
+      [ (fmap (map repSpelling) reps, deadEnd)
+      | AstExternal ext _ _ _ reps deadEnd <- astExternals doc
+      , toStatic ext == Just ident ] of
+      [(Just ["lifted"], deadEnd)] -> deadEnd /= Just True
+      _ -> False
     -- Compare full identities and every role-bearing declaration field.
     isDeclaredValue lifecycle ident = case
       [ (arity, lf, fmap (map repSpelling) reps, deadEnd)
@@ -366,9 +376,18 @@ attemptLowered :: RefContext -> String -> String -> AstDoc -> AstItem -> Either 
 attemptLowered ctx docHash srcHash doc item =
   case calleeEscape ctx doc item of
     Just msg -> Left (RefScopeDecline msg)
-    Nothing -> case lowerRefTailMethod ctx docHash srcHash doc item of
+    Nothing -> case lowerSelected ctx docHash srcHash doc item of
       Left msg -> Left (classifyRefJoin msg)
       Right method -> Right [method]
+
+-- | Generic value application is a distinct semantic route. The exact
+-- saturated REF helper remains unchanged and retains every arity gate.
+lowerSelected :: RefContext -> String -> String -> AstDoc -> AstItem -> Either String FinishedMethod
+lowerSelected ctx docHash srcHash doc item = case item of
+  AstBindGroup False [AstBind _ AstClosure{ closureBody = AstApp callee args }]
+    | applyValueCallee doc callee (length args) ->
+        lowerApplyTailMethod ctx docHash srcHash doc item
+  _ -> lowerRefTailMethod ctx docHash srcHash doc item
 
 -- | Re-derive one REF method for assembly: route the placed entry
 -- through the attempt with the assembly-built context and demand

@@ -120,6 +120,7 @@ renderBodyRole SharedBlock = "shared"
 data CallFun
   = CallBinding LM.Identity
   | CallPrimop String
+  | CallValue LM.Identity
   deriving (Eq, Show)
 
 -- | One call site: the callee, its arity, and the representation
@@ -314,6 +315,13 @@ encodeCall call = PObj $ case csFun call of
     , ("kind", PStr "binding")
     , ("result_reps", PArr (map PStr (csResultReps call)))
     ]
+  CallValue ident ->
+    [ ("arg_reps", PArr (map PStr (csArgReps call)))
+    , ("arity", PInt (toInteger (csArity call)))
+    , ("callee", encodeIdentity ident)
+    , ("kind", PStr "value")
+    , ("result_reps", PArr (map PStr (csResultReps call)))
+    ]
   CallPrimop name ->
     [ ("arg_reps", PArr (map PStr (csArgReps call)))
     , ("arity", PInt (toInteger (csArity call)))
@@ -330,6 +338,9 @@ decodeCall ctx val = do
     "binding" -> do
       checkKeys ctx ["arity", "arg_reps", "callee", "kind", "result_reps"] [] kvs
       CallBinding <$> (planField "callee" kvs >>= decodeIdentity (ctx ++ ".callee"))
+    "value" -> do
+      checkKeys ctx ["arity", "arg_reps", "callee", "kind", "result_reps"] [] kvs
+      CallValue <$> (planField "callee" kvs >>= decodeIdentity (ctx ++ ".callee"))
     "primop" -> do
       checkKeys ctx ["arity", "arg_reps", "kind", "primop", "result_reps"] [] kvs
       CallPrimop <$> (planField "primop" kvs >>= reqNonempty (ctx ++ ".primop"))
@@ -410,6 +421,11 @@ validateCall ctx providedIds importIds call = do
     CallBinding ident ->
       unless (ident `elem` providedIds ++ importIds)
         (Left ("unresolved call binding at " ++ cctx ++ ": " ++ LM.prettyIdentity ident))
+    CallValue ident -> do
+      unless (LM.identEntity ident == "binding" && LM.identNs ident == "v"
+          && ident `elem` providedIds && csArity call > 0
+          && length (csArgReps call) == csArity call)
+        (Left (cctx ++ ": invalid generic binding-value application"))
     CallPrimop name ->
       unless (not (null name)) (Left (cctx ++ ": empty primop name"))
   unless (0 <= csArity call && toInteger (csArity call) <= 2147483647)
