@@ -136,6 +136,8 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
         # BLOCKED attempt, but never to claim discovery or a test outcome.
         argv_text = ' '.join(str(token) for token in inv.get('argv', []))
         selected = re.findall(r'test_([A-Za-z0-9_.-]+)_normal\b', argv_text)
+        if not selected:
+            selected = re.findall(r'test_([A-Za-z0-9_.-]+)_normal\s*\(', stdout + '\n' + stderr)
     if not selectors and not selected:
         raise ValueError('no retained official selector or named request; cannot classify this run')
     if not binding_path:

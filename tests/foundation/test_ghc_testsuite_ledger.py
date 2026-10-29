@@ -148,6 +148,15 @@ class LedgerTest(unittest.TestCase):
             self.assertEqual([(e['test'], e['outcome']) for e in rows if e['way'] == 'normal'],
                              [('cgrun004', 'FAIL'), ('cgrun006', 'PASS')])
 
+    def test_retained_pytest_selector_preserves_pre_harness_attempt_as_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp); (run / 'stdout.log').write_text(
+                'test_cgrun003_normal (__main__.GhcTestsuiteOfficialSmoke.test_cgrun003_normal) ... ERROR\\n')
+            (run / 'result.json').write_text(json.dumps({'exit_code': 2, 'wall_seconds': 1}))
+            rows = ledger.ingest(run, None, REPO)
+            self.assertEqual([(row['test'], row['outcome']) for row in rows], [('cgrun003', 'BLOCKED')])
+            self.assertFalse(rows[0]['discovered'])
+
     def test_named_selection_is_reported_independently_of_unresolved_history(self):
         selected = event()
         legacy = event('FAIL', utc='UNKNOWN: timestamp missing', sid='UNKNOWN: old data', mid='UNKNOWN: old data')

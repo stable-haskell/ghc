@@ -3588,6 +3588,76 @@
       "supersession_reason": "Preserved baseline schema-1 event; corrected by retained-evidence reimport.",
       "test": "cgrun006",
       "way": "normal"
+    },
+    {
+      "artifact_bindings": {
+        "accepted_files_manifest_sha256": "UNKNOWN: no accepted artifact file map",
+        "accepted_manifest_provenance": "UNKNOWN: no accepted manifest",
+        "accepted_manifest_sha256": "UNKNOWN: original accepted-bindings.json missing",
+        "boot_archive": "UNKNOWN: no accepted binding for share/ghc-jvm/boot-archive.jar",
+        "compiler_jar": "UNKNOWN: no accepted binding for libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar",
+        "driver": "UNKNOWN: no accepted binding for bin/jvm-unknown-java25-ghc",
+        "frontend": "UNKNOWN: no accepted binding for libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+        "module_envelope": "UNKNOWN: no accepted binding for libexec/ghc-jvm/module-envelope",
+        "native_driver": "UNKNOWN: no accepted binding for bin/jvm-unknown-java25-ghc-native",
+        "planner": "UNKNOWN: no accepted binding for libexec/ghc-jvm/metadata-planner",
+        "request_bound_installed_files": {},
+        "rts_jar": "UNKNOWN: no accepted binding for libexec/ghc-jvm/jvm/ghc-jvm-rts.jar",
+        "run_request_sha256": "UNKNOWN: no per-attempt request record",
+        "supervisor": "UNKNOWN: no accepted binding for libexec/ghc-jvm/supervisor"
+      },
+      "attempt_id": "f879b049a6383fc29c23b99dc7c4f80cbedd4d0f93d29b5218e16937a6aea109",
+      "compiler_arguments": [],
+      "discovered": false,
+      "discovery_evidence": "UNKNOWN: request/source membership alone is not official discovery",
+      "effective_flags": [
+        "UNKNOWN: test was not compiled"
+      ],
+      "evidence": [
+        {
+          "path": "/private/tmp/jvm-ghc-official-native-cgrun003-1/result.json",
+          "sha256": "c6be26c5bac87384227f0b7f685cd80d33546f64f049da6179d3eaff64057d2c"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-official-native-cgrun003-1/stdout.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "/private/tmp/jvm-ghc-official-native-cgrun003-1/stderr.log",
+          "sha256": "c81fd162867ed772b1740e11cd46d5dde711480c8ec8b702d009239b8488d0a1"
+        }
+      ],
+      "executed_at": "UNKNOWN: upstream run start absent",
+      "executed_at_utc": "UNKNOWN: no parseable absolute timestamp",
+      "execution_seconds": 1.0258663749991683,
+      "execution_timestamp_basis": "UNKNOWN: timezone basis unavailable",
+      "failure_detail": "requested case did not reach official test marker",
+      "failure_phase": "SETUP_OR_DISCOVERY",
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_dirty_state": "UNKNOWN: harness dirty state not captured",
+      "harness_exit_code": 2,
+      "harness_source_commit": "UNKNOWN: harness checkout commit not captured",
+      "harness_source_fingerprint": "UNKNOWN: harness source fingerprint not captured",
+      "implementation_commit": "UNKNOWN: cannot resolve artifact source tip 'UNKNOWN: no accepted artifact source tip'",
+      "implementation_dirty_state": "UNKNOWN: install dirty state not retained",
+      "implementation_source_fingerprint": "accepted artifact manifest sha256:UNKNOWN: original accepted-bindings.json missing",
+      "official_summary": "BLOCKED",
+      "outcome": "BLOCKED",
+      "outer_postcheck": "ERROR",
+      "outer_status_scope": "outer invocation result; independent from official test/way result",
+      "profile": "{\"compiler_arguments\": [], \"flags\": [\"UNKNOWN: test was not compiled\"], \"profile_paths\": {}, \"profile_sha256\": \"UNKNOWN: incomplete profile-content binding\", \"way\": \"normal\"}",
+      "profile_content_sha256": "UNKNOWN: incomplete profile-content binding",
+      "recipe": "{\"compiler_arguments\": [], \"flags\": [\"UNKNOWN: test was not compiled\"], \"profile_paths\": {}, \"profile_sha256\": \"UNKNOWN: incomplete profile-content binding\", \"way\": \"normal\"}",
+      "request_selected": true,
+      "selection_definition": {},
+      "selection_id": "UNKNOWN: selection profile or definition is incomplete",
+      "selection_member_id": "UNKNOWN: exact member recipe/profile is not reconciled",
+      "selection_name": "UNKNOWN: no named selection",
+      "source_membership": true,
+      "suite": "codeGen/should_run",
+      "test": "cgrun003",
+      "upstream_all_t_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+      "way": "normal"
     }
   ],
   "schema": 2
