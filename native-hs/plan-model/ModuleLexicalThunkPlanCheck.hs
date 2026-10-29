@@ -13,7 +13,7 @@ main :: IO ()
 main=do
  args<-getArgs
  path<-case args of
-   []->pure "tests/e2e/fixtures/upstream-T7689/Main.jstg.json"
+   []->pure "tests/e2e/fixtures/upstream-T7689/T7689.jstg.json"
    [input]->pure input
    _->fail "usage: lexical-thunk-plan-check [actual-T7689.jstg.json]"
  raw<-readFile path
@@ -33,6 +33,11 @@ main=do
  complex<-case [t | t<-thunks,length (thunkCaptures t)==8] of t:_->pure t; _->fail "actual mixed capture example missing"
  assert "actual mixed environment keeps source capture order"
    (map captureReps (thunkCaptures complex)==map (\r->[AstRep r]) ["int","int","lifted","int","lifted","int","lifted","lifted"])
+ oldRaw<-readFile "tests/e2e/fixtures/upstream-cgrun005/Main.jstg.json"
+ oldDoc<-either fail pure (parseJson oldRaw >>= readAstDoc)
+ oldPlan<-either fail pure (analyzeLexicalThunkPlan oldDoc owner{LM.identName="main_sat",LM.identOrd=Just 0})
+ assert "existing closed-zero private allocation paths retain their convention"
+   (map thunkPath (lexicalThunks oldPlan)==[[1],[1,0,1],[1,0,1,0,1]])
  print ("actual saved W/R",saved)
  print ("typed metadata example",thunkLocal complex,thunkPath complex,thunkSourceArity complex,thunkIncomingWords complex,thunkIncomingRefs complex)
  let duplicates=[item | item@(AstBindGroup _ bs)<-astItems doc,any (\(AstBind b _)->binderIdent b==ownerAst) bs]

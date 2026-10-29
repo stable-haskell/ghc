@@ -3,6 +3,7 @@
 -- | Typed source facts for ordinary local thunks and their continuations.
 -- No labels, public binding identities, callable imports or bytecode are
 -- invented here. Paths follow let RHS=0/tail=1 and case scrutinee=0/alt=1.
+-- A thunk path identifies its allocating let, matching PrivateInfo paths.
 module ModuleLexicalThunkPlan
  ( LexicalPlan (..), LexicalThunk (..), LexicalCapture (..), LexicalCase (..)
  , LexicalLiteral (..), thunkSourceArity, thunkIncomingWords, thunkIncomingRefs
@@ -69,7 +70,7 @@ analyzeLexicalThunkPlan doc owner=do
              && count word captured<=64 && count lifted captured<=64)
              (Left "local thunk capture layout is outside INT/REF banks")
            facts<-walk (Just (binderIdent b)) (path++[0]) captured lifted body
-           pure (append ([LexicalThunk (binderIdent b) (path++[0]) captured body],[],[]) facts)
+           pure (append ([LexicalThunk (binderIdent b) path captured body],[],[]) facts)
        AstConRhs "current" con args ticks | ticks==Nothing || ticks==Just []->do
          constructor scope con args
          pure empty
@@ -127,11 +128,17 @@ analyzeLexicalThunkPlan doc owner=do
  argReps _ _=Left "lexical literal actual is outside source INT"
  valueReps scope ident
    | validLocal ident=captureReps <$> lookupLocal scope ident
-   | otherwise=case [(reps,dead) | AstExternal i _ _ _ reps dead<-astExternals doc,i==ident] of
-       [(Just r,dead)] | key ident/=Nothing && dead/=Just True->Right r
-       _->case [binderReps b | AstBindGroup _ bs<-astItems doc,AstBind b _<-bs,binderIdent b==ident] of
-         [r] | key ident/=Nothing->Right r
-         _->Left "lexical global value has no unique typed source declaration"
+   | otherwise=do
+       full<-maybe (Left "lexical global value lacks a full identity") Right (key ident)
+       let externals=[(reps,dead) | AstExternal i _ _ _ reps dead<-astExternals doc,i==ident]
+       if LM.identUnit full==astUnit doc && LM.identModule full==astModule doc
+         then case ([binderReps b | AstBindGroup _ bs<-astItems doc,AstBind b _<-bs,binderIdent b==ident]
+               ++[binderReps b | AstString b _<-astItems doc,binderIdent b==ident],externals) of
+           ([r],[])->Right r
+           _->Left "lexical owned value is missing or has conflicting declarations"
+         else case externals of
+           [(Just r,dead)] | dead/=Just True->Right r
+           _->Left "lexical external value has no unique typed nondead declaration"
  constructor scope ident args=do
    reps<-constructorLayout ident
    actuals<-mapM (argReps scope) args
@@ -144,7 +151,8 @@ analyzeLexicalThunkPlan doc owner=do
      && case [tags | AstTycon t tags<-astTycons doc,t==tc] of
        [tags]->length [() | (c,n)<-tags,c==ident,n==tag]==1
        _->False) (Left "lexical constructor parent/tag is ambiguous")
-   unless (all ((`elem` ["int","lifted"]) . repSpelling) reps)
+   unless (length (filter (==AstRep "int") reps)<=64 && length (filter (==AstRep "lifted") reps)<=64
+     && all ((`elem` ["int","lifted"]) . repSpelling) reps)
      (Left "lexical constructor has unsupported field representation")
    pure reps
 
