@@ -892,11 +892,12 @@ validateSourceModuleRequest doc r = do
   validateRequestWithStaticImports proofs r
   mapM_ checkPrivate (mrBodyAlts r)
   where
-    checkPrivate alt=case alt of
-      RefLetBodyAlt{} -> do
-        expected<-closedLetPrivateInfos doc (rbaIdent alt) (rbaLabel alt)
+    checkPrivate alt=case (alt,closedLetPrivateInfos doc (rbaIdent alt) (rbaLabel alt)) of
+      (RefLetBodyAlt{},Right expected) ->
         unless (bodyAltPrivateInfos alt==expected) (Left "private Info declarations disagree with source")
-      _ -> pure ()
+      (RefLetBodyAlt{},Left why) -> Left why
+      (_,Right _) -> Left "source-owned private thunk declarations are missing"
+      (_,Left _) -> pure ()
 
 validateSourceStaticDefinitions :: AstDoc -> ModuleRequest -> Either String ()
 validateSourceStaticDefinitions doc r = do
@@ -1256,14 +1257,15 @@ validateBodyAlt r providedIds importIds alt = do
   unless (0 <= toInteger (rbaArity alt) && toInteger (rbaArity alt) <= word32Max)
     (Left (ctx ++ ": alternative arity out of range"))
   let privateRows=bodyAltPrivateInfos alt
-  unless (null privateRows || (rbaKind alt==Thunk && rbaArity alt==0
+  unless ((case alt of RefLetBodyAlt{} -> not (null privateRows); _ -> null privateRows)
+      && (null privateRows || (rbaKind alt==Thunk && rbaArity alt==0
       && null (rbaCaptures alt) && null (rbaArgSpells alt)
       && map piOwner privateRows==replicate (length privateRows) (rbaIdent alt)
       && map piLabel privateRows==[rbaLabel alt+1..rbaLabel alt+toInteger (length privateRows)]
       && all (\row->toInteger (piInfoIndex row)==piLabel row && piLabel row<=2147483647
            && not (null (piPath row)) && all (`elem` [0,1]) (piPath row)) privateRows
       && nub (map piLocal privateRows)==map piLocal privateRows
-      && nub (map piPath privateRows)==map piPath privateRows))
+      && nub (map piPath privateRows)==map piPath privateRows)))
     (Left (ctx ++ ": invalid private thunk entry placement"))
   let rs = bodyAltResumes alt
   unless (all (\x -> crLabel x > rbaLabel alt && crLabel x <= word32Max
