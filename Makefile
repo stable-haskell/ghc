@@ -1001,6 +1001,22 @@ native-installed-hello-check: ## Run the fresh native-installed Hello source/com
 	  { echo "native-installed-hello-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_basics.py NativeInstalledCliBasics.test_01_fresh_hello_outside_checkout -v
 
+.PHONY: native-installed-user-error-check
+native-installed-user-error-check: ## Run a fresh installed-native userError program and require its standalone JAR exit 1 plus original diagnostic
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-installed-user-error-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_exits.py NativeInstalledExitStatus.test_uncaught_user_error_exits_one_with_diagnostic -v
+
+.PHONY: native-installed-exit-seven-check
+native-installed-exit-seven-check: ## Run a fresh installed-native ExitFailure 7 program and require standalone status 7 with empty streams
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-installed-exit-seven-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_exits.py NativeInstalledExitStatus.test_exit_failure_seven_propagates_without_output -v
+
 .PHONY: native-installed-cli-timings-check
 native-installed-cli-timings-check: ## Run the fresh native-installed --timings Hello compile/copied-JAR leg inside an admitted controller
 	@set -eu; \
