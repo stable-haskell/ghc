@@ -2229,8 +2229,8 @@ changed-greeting timeout diagnosis; retained for implementation corrections.
 `jvm-ghc-wt-luna-receipt-batch-20261029`) is delivered/retained for corrections.
 `/root/sol_receipt_draft_review` (`gpt-6.1-sol`) independently accepted the
 consequential integrated deltas. Root also owns Python-denial provenance/test
-design. Root is active; Luna authors are delivered/retained, and Sol is reviewing the
-bounded sandbox diagnosis. No duplicate ready product fix is established for
+design. Root is active; Luna authors and independent Sol reviewer are
+delivered/retained (1/4 session slots occupied; heavy0/1). No duplicate ready product fix is established for
 the spare slots; only Root writes shared paths.
 ONE heavy job globally, currently FREE. Muse session
 `01a18434-b51d-7830-bcd4-60da091e00ca` is stopped; no continuation. Original
@@ -2279,9 +2279,9 @@ profile grants literal read + same-sandbox signals; owned-child probe passed.
 Second attempt reached nested stage `sandbox_apply: Operation not permitted`.
 Small standalone probe reproduced refusal when inner profile adds kern.proc /
 fork denies; identical nested profile succeeded. No product/test assertion or
-stage policy weakened; strongest denial proof is NOT qualified. Sol reviews
-this bounded diagnosis; do not start another compiler attempt on unchanged
-policy. No Python-dependency inference follows from a sandbox setup failure.
+stage policy weakened; strongest denial proof is NOT qualified. Independent Sol accepted
+this narrow infrastructure diagnosis: no additional harmless caller repair is
+evidenced. Do not start another compiler attempt on unchanged policy. No Python-dependency inference follows from a sandbox setup failure.
 Resource evidence: last60s sample57 marginal intervals,43swapin pages / zero
 swapout pages (16KiB/page), disk266GiB; no sustained-swap observation. Both
 new attempts stayed below4GiB/24processes/log32MiB, normal300+cleanup90 /
