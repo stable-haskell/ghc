@@ -11,3 +11,12 @@ and field layout `[int]`.
 binds the source, frontend, sandbox profile, constructor layout, and observed
 local binding. The capture did not execute the producer, backend, or generated
 program.
+
+`ModuleIntConstructorLetLower.hs` emits the bounded physical allocation
+fragment from that exact closure and the exact request constructor sequence.
+It allocates a fresh `Con$W1`, applies the existing 16-byte logical charge
+after successful construction, stores the local reference, and roots it in
+`Fiber.r[0]` before the print application can reach a safe point. The focused
+check does not claim full-method validation or executable integration; the
+`cons[]` read admission and generic Apply-tail join remain shared compiler
+work.

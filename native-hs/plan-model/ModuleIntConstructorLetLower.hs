@@ -9,7 +9,9 @@
 -- two-word logical allocation charge after successful construction, and
 -- stores the new value in a Fiber reference root before returning the tail
 -- application to the generic Apply consumer. It does not manufacture Info
--- indices or consume a CAF/static slot.
+-- indices or consume a CAF/static slot. This fixture allocates no new local
+-- method Info: @consume_sat@ is only a lifted value local; its constructor
+-- Info index comes from the full source/request constructor sequence.
 module ModuleIntConstructorLetLower
   ( IntConstructorLet
   , iclEntry
@@ -46,7 +48,7 @@ import Jstg.Ast
   , AstRep (AstRep)
   , AstRhs (AstClosure, AstConRhs)
   , AstTycon (AstTycon)
-  , ConstructorLayout (FieldReps)
+  , ConstructorLayout (FieldReps, UnboxedLayout)
   , Entity (BindingEntity, ConstructorEntity, TyconEntity)
   , astExternals
   , astItems
@@ -55,21 +57,53 @@ import Jstg.Ast
   )
 
 data IntConstructorLet = IntConstructorLet
-  { iclEntry :: LM.Identity
-  , iclOwner :: String
-  , iclLocalBinder :: AstBinder
-  , iclConstructor :: LM.Identity
-  , iclConstructorIndex :: Int
-  , iclConstructorTag :: Int
-  , iclField :: AstIdent
-  , iclWordLocal :: Int
-  , iclReferenceLocal :: Int
-  , iclReferenceRoot :: Int
-  , iclMaxLocals :: Int
-  , iclTailCallee :: LM.Identity
-  , iclTailDictionary :: AstIdent
-  , iclTailValue :: AstIdent
-  } deriving (Eq, Show)
+  LM.Identity String AstBinder LM.Identity Int Int AstIdent Int Int Int Int
+    LM.Identity AstIdent AstIdent
+  deriving (Eq, Show)
+
+-- These are ordinary getter functions, deliberately not exported record
+-- labels: clients cannot forge or record-update a source-validated plan.
+iclEntry :: IntConstructorLet -> LM.Identity
+iclEntry (IntConstructorLet entry _ _ _ _ _ _ _ _ _ _ _ _ _) = entry
+
+iclOwner :: IntConstructorLet -> String
+iclOwner (IntConstructorLet _ owner _ _ _ _ _ _ _ _ _ _ _ _) = owner
+
+iclLocalBinder :: IntConstructorLet -> AstBinder
+iclLocalBinder (IntConstructorLet _ _ binder _ _ _ _ _ _ _ _ _ _ _) = binder
+
+iclConstructor :: IntConstructorLet -> LM.Identity
+iclConstructor (IntConstructorLet _ _ _ con _ _ _ _ _ _ _ _ _ _) = con
+
+iclConstructorIndex :: IntConstructorLet -> Int
+iclConstructorIndex (IntConstructorLet _ _ _ _ index _ _ _ _ _ _ _ _ _) = index
+
+iclConstructorTag :: IntConstructorLet -> Int
+iclConstructorTag (IntConstructorLet _ _ _ _ _ tag _ _ _ _ _ _ _ _) = tag
+
+iclField :: IntConstructorLet -> AstIdent
+iclField (IntConstructorLet _ _ _ _ _ _ field _ _ _ _ _ _ _) = field
+
+iclWordLocal :: IntConstructorLet -> Int
+iclWordLocal (IntConstructorLet _ _ _ _ _ _ _ slot _ _ _ _ _ _) = slot
+
+iclReferenceLocal :: IntConstructorLet -> Int
+iclReferenceLocal (IntConstructorLet _ _ _ _ _ _ _ _ slot _ _ _ _ _) = slot
+
+iclReferenceRoot :: IntConstructorLet -> Int
+iclReferenceRoot (IntConstructorLet _ _ _ _ _ _ _ _ _ slot _ _ _ _) = slot
+
+iclMaxLocals :: IntConstructorLet -> Int
+iclMaxLocals (IntConstructorLet _ _ _ _ _ _ _ _ _ _ slots _ _ _) = slots
+
+iclTailCallee :: IntConstructorLet -> LM.Identity
+iclTailCallee (IntConstructorLet _ _ _ _ _ _ _ _ _ _ _ callee _ _) = callee
+
+iclTailDictionary :: IntConstructorLet -> AstIdent
+iclTailDictionary (IntConstructorLet _ _ _ _ _ _ _ _ _ _ _ _ dict _) = dict
+
+iclTailValue :: IntConstructorLet -> AstIdent
+iclTailValue (IntConstructorLet _ _ _ _ _ _ _ _ _ _ _ _ _ value) = value
 
 -- | Admit exactly the captured @Main.consume@ constructor-let body. The
 -- constructor table is the resolved @mrConstructors@/manifest sequence;
@@ -115,22 +149,10 @@ lowerValueSensitiveIntConstructorLet doc constructors = do
       validateExternal printFun
       validateExternal showDict
       (tag, constructorIndex) <- validateConstructor intCon intTycon constructors
-      pure IntConstructorLet
-        { iclEntry = entry
-        , iclOwner = "hs/" ++ astUnit doc ++ "/" ++ map slash (astModule doc)
-        , iclLocalBinder = localBinder
-        , iclConstructor = intCon
-        , iclConstructorIndex = constructorIndex
-        , iclConstructorTag = tag
-        , iclField = fieldIdent
-        , iclWordLocal = wordLocal
-        , iclReferenceLocal = referenceLocal
-        , iclReferenceRoot = 0
-        , iclMaxLocals = maxLocals
-        , iclTailCallee = printFun
-        , iclTailDictionary = tailDict
-        , iclTailValue = tailValue
-        }
+      pure (IntConstructorLet entry
+        ("hs/" ++ astUnit doc ++ "/" ++ map slash (astModule doc))
+        localBinder intCon constructorIndex tag fieldIdent wordLocal
+        referenceLocal 0 maxLocals printFun tailDict tailValue)
     _ -> Left "Main.consume is not a source closure"
   where
     slash '.' = '/'
@@ -161,6 +183,9 @@ lowerValueSensitiveIntConstructorLet doc constructors = do
       _ -> Left ("source external is ambiguous or incompatible: " ++ LM.identityKey wanted)
 
     validateConstructor wanted wantedTycon table = do
+      expectedTable <- mapM sourceConstructorRow (astConstructors doc)
+      unless (table == expectedTable)
+        (Left "request constructor rows or ordering disagree with all source constructors")
       sourceTag <- case
         [(tycon_, tag, arity, layout) | AstConstructor ident_ tycon_ tag arity layout <- astConstructors doc
           , ident_ == ident wanted] of
@@ -177,10 +202,22 @@ lowerValueSensitiveIntConstructorLet doc constructors = do
         [ix] -> Right ix
         [] -> Left "request constructor table lacks the full source I# identity"
         _ -> Left "request constructor table duplicates the full source I# identity"
+      unless (index <= 2147483647)
+        (Left "source I# constructor index exceeds the FinishedMethod int operand range")
       let row = table !! index
       unless (LM.ctorTag row == fromInteger sourceTag && LM.ctorFieldReps row == ["int"])
         (Left "request I# constructor tag or field layout disagrees with source JSTG")
       pure (fromInteger sourceTag, index)
+
+    sourceConstructorRow (AstConstructor ident_ _ tag _ (FieldReps reps)) = do
+      identity <- maybe (Left "source constructor identity is not fully qualified") Right
+        (toIdentity ident_)
+      unless (0 <= tag && tag <= 2147483647)
+        (Left "source constructor tag exceeds the request constructor range")
+      pure (LM.Constructor identity (fromInteger tag) (map repText reps))
+    sourceConstructorRow (AstConstructor _ _ _ _ (UnboxedLayout shape)) =
+      Left ("value-sensitive fixture contains an unboxed constructor layout: " ++ shape)
+    repText (AstRep spelling) = spelling
 
     binding unit modul name = LM.Identity "binding" unit modul name "v" Nothing Nothing
     constructor unit modul name = LM.Identity "constructor" unit modul name "d" Nothing Nothing

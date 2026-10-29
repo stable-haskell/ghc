@@ -25,7 +25,19 @@ import Jstg.Ast
 import Jstg.Json (parseJson)
 import Jstg.Ast (readAstDoc)
 import ModuleIntConstructorLetLower
-  ( IntConstructorLet (..)
+  ( iclEntry
+  , iclOwner
+  , iclConstructor
+  , iclConstructorIndex
+  , iclConstructorTag
+  , iclField
+  , iclWordLocal
+  , iclReferenceLocal
+  , iclReferenceRoot
+  , iclMaxLocals
+  , iclTailCallee
+  , iclTailDictionary
+  , iclTailValue
   , emitIntConstructorAllocation
   , lowerValueSensitiveIntConstructorLet
   )
@@ -73,10 +85,8 @@ positive doc constructors = do
       && iclTailValue plan == local "consume_sat" 0)
   assert "physical allocation uses source cons index, raw word, fresh Con$W1, charge-after-success, and root store"
     (emitIntConstructorAllocation plan == expectedOps 0)
-  shifted <- right "reordered request constructor table" $
-    lowerValueSensitiveIntConstructorLet doc (otherConstructor : constructors)
-  assert "constructor position follows exact request/manifest order"
-    (iclConstructorIndex shifted == 1 && emitIntConstructorAllocation shifted == expectedOps 1)
+  assert "request constructor order must match every source row"
+    (isLeft (lowerValueSensitiveIntConstructorLet doc (reverse constructors)))
 
 refusal :: AstDoc -> [LM.Constructor] -> IO ()
 refusal doc constructors = do
@@ -137,11 +147,6 @@ corruptConstructor row
 
 constructorRow :: LM.Constructor
 constructorRow = LM.Constructor intConstructorId 1 ["int"]
-
-otherConstructor :: LM.Constructor
-otherConstructor = LM.Constructor
-  (LM.Identity "constructor" "ghc-internal" "GHC.Internal.Types" "ZZZ" "d" Nothing Nothing)
-  1 ["addr"]
 
 mutateConsumeBody :: (AstExpr -> AstExpr) -> AstDoc -> AstDoc
 mutateConsumeBody transform doc = doc { astItems = map mutateItem (astItems doc) }
