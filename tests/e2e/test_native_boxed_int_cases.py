@@ -4,9 +4,9 @@
 
 The fixtures use `-O0` to match the captured GHC 9.14 T7689 source profile.
 The constant-output case is a routing control only. The value-sensitive case
-expects maxBound xor minBound == -1 on the pinned 64-bit profile; a passing
-installed-CLI result would check that both extracted Int# words reach the
-NOINLINE consumer. Neither case claims full T7689 acceptance.
+prints maxBound on the pinned 64-bit profile; a passing installed-CLI result
+would check that the outer extracted Int# word survives the inner case and
+reaches the NOINLINE consumer. Neither case claims full T7689 acceptance.
 """
 from __future__ import annotations
 
