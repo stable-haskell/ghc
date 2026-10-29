@@ -469,11 +469,12 @@ savedRefPopWindows = do
   let (provided, labelMap) = pools
       popR = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
       reserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+      stableReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
       reserveFailed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
       savedInfo = resumeInfo { miIncomingW = 0, miIncomingR = 1, miSavedR = 1 }
       legacyDiscardInfo = thunkInfo { miSavedR = 2 }
       legacyDiscardCode = [FLoadRef 1, popR, FPop, FLdcInt 0, FIReturn]
-      prefix = [ FLoadRef 1, FLdcInt 1, FLdcInt 0, reserve, FIfNe "resume"
+      prefix = [ FLoadRef 1, FLdcInt 1, FLdcInt 0, stableReserve, FIfNe "resume"
                , FLoadRef 1, reserveFailed, FIReturn, FLabel "resume"
                , FLoadRef 1, popR, FPop
                ]
@@ -497,8 +498,18 @@ savedRefPopWindows = do
     (legacyValid legacyDiscardInfo)
   assert "legacy RETURN_POINT saved refs retain discard-only popR behavior"
     (legacyValid savedInfo)
-  assert "one saved REF pops after reserve and restores Fiber.r[0]"
+  assert "one saved REF pops after stable reserve and restores Fiber.r[0]"
     (valid (prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn]) 3)
+  assert "straight-line saved REF pop needs no reserve"
+    (valid ([FLoadRef 1, popR, FPop] ++ payload 2 0 ++ [FLdcInt 0, FIReturn]) 3)
+  assert "new saved REF pop refuses spill-capable ordinary reserve"
+    (refused (replaceOp stableReserve reserve prefix ++ payload 2 0
+      ++ [FLdcInt 0, FIReturn]) 3)
+  assert "stable reserve cannot follow the saved REF pop"
+    (refused ([FLoadRef 1, popR, FPop] ++ payload 2 0
+      ++ [FLoadRef 1, FLdcInt 1, FLdcInt 0, stableReserve, FIfNe "late-reserve"
+         , FLoadRef 1, reserveFailed, FIReturn, FLabel "late-reserve"
+         , FLdcInt 0, FIReturn]) 3)
   assert "saved REF local is bounded"
     (refused (prefix ++ payload 3 0 ++ [FLdcInt 0, FIReturn]) 3)
   assert "saved REF must restore to incoming Fiber.r[0]"

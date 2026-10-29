@@ -328,18 +328,33 @@ public final class Fiber implements Stack {
    * otherwise {@link Abi#FAULT}.
    */
   public boolean reserve(int words, int refs) {
+    return reserve(words, refs, true);
+  }
+
+  /**
+   * Make room in the current segment without spilling its existing frame
+   * layout. The logical stack limit and overflow behavior match
+   * {@link #reserve}; successful growth only enlarges the current lane arrays.
+   * This is for resumptions that must inspect the old frame after reserving.
+   */
+  public boolean reserveCurrentSegment(int words, int refs) {
+    return reserve(words, refs, false);
+  }
+
+  /** Shared reserve path; only ordinary reserve may install an underflow link. */
+  private boolean reserve(int words, int refs, boolean allowSpill) {
     int needW = wsp + words;
     int needR = rsp + refs;
     int seg = Abi.INITIAL_STACK;
     // Spill when this segment cannot hold the request within INITIAL_STACK, and
     // a fresh segment (plus the underflow frame) can. Otherwise grow.
-    boolean spill =
-        (needW > seg || needR > seg)
-            && words <= seg
-            && refs + 2 <= seg
-            && (wsp > 0 || rsp > 0)
-            && ws.length <= seg
-            && rs.length <= seg;
+    boolean spill = allowSpill
+        && (needW > seg || needR > seg)
+        && words <= seg
+        && refs + 2 <= seg
+        && (wsp > 0 || rsp > 0)
+        && ws.length <= seg
+        && rs.length <= seg;
     int totalW = committedW + wsp + words;
     // A spill installs a SavedSegment plus Underflow Info pair, both counted
     // by stackDepthRefs. Charge the pair before mutating so a capped fiber

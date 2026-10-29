@@ -640,6 +640,7 @@ admittedModuleFields =
 -- against the RTS @Fiber@ methods of the same names:
 -- @pushInfo(Info)@ (pre-existing),
 -- @reserve(int,int)boolean@,
+-- @reserveCurrentSegment(int,int)boolean@ (growth without a segment spill),
 -- @reserveFailed()int@ (the untouched failure status),
 -- @pushW(long)void@,
 -- @popR()Object@ (the return-Info pop, always discarded with @pop@),
@@ -648,6 +649,7 @@ admittedVirtuals :: [(String, String, String)]
 admittedVirtuals =
   [ ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
   , ("ghcjvm.rts.Fiber", "reserve", "(II)Z")
+  , ("ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z")
   , ("ghcjvm.rts.Fiber", "reserveFailed", "()I")
   , ("ghcjvm.rts.Fiber", "pushW", "(J)V")
   , ("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
@@ -664,6 +666,7 @@ admittedVirtuals =
 frameVirtuals :: [(String, String, String)]
 frameVirtuals =
   [ ("ghcjvm.rts.Fiber", "reserve", "(II)Z")
+  , ("ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z")
   , ("ghcjvm.rts.Fiber", "reserveFailed", "()I")
   , ("ghcjvm.rts.Fiber", "pushW", "(J)V")
   , ("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
@@ -837,11 +840,13 @@ checkR2ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
 checkSavedRefPopWindows :: String -> Int -> [MethodInfo] -> [FinishedOp] -> Either String ()
 checkSavedRefPopWindows ctx maxLocals infos code =
   let popTriple = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      ordinaryReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+      stableReserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
       popAt = [i | (i, op) <- zip [0 :: Int ..] code, op == popTriple]
       savedAt = [i | i <- popAt, case drop (i + 1) code of FStoreRef _ : _ -> True; _ -> False]
-      hasReserve = any (== FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z") code
-      reserveAt = [i | (i, op) <- zip [0 :: Int ..] code,
-        op == FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"]
+      ordinaryAt = [i | (i, op) <- zip [0 :: Int ..] code, op == ordinaryReserve]
+      stableAt = [i | (i, op) <- zip [0 :: Int ..] code, op == stableReserve]
+      hasReserve = not (null ordinaryAt && null stableAt)
   in if null savedAt then Right () else do
     info <- case infos of
       [one] -> Right one
@@ -868,19 +873,19 @@ checkSavedRefPopWindows ctx maxLocals infos code =
           unless (2 <= local && local < maxLocals && root == local)
             (Left ("saved REF payload is not restored from its bounded local root at " ++ ctx))
       _ -> Left ("saved REF payload pop is outside the immediate local-root window at " ++ ctx)
-    when hasReserve $ case reserveAt of
-      [reserveIndex] -> do
+    when hasReserve $ case (ordinaryAt, stableAt) of
+      ([], [reserveIndex]) -> do
         unless (reserveIndex < infoPop - 1)
-          (Left ("saved REF pop is not after its single reserve at " ++ ctx))
+          (Left ("saved REF pop is not after its stable reserve at " ++ ctx))
         case drop reserveIndex code of
-          FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+          FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
             : FIfNe target : FLoadRef 1
             : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
             : FIReturn : FLabel label : _ ->
               unless (target == label)
                 (Left ("saved REF reserve failure path is not untouched at " ++ ctx))
           _ -> Left ("saved REF reserve lacks its immediate failure return at " ++ ctx)
-      _ -> Left ("saved REF pop is not after its single reserve at " ++ ctx)
+      _ -> Left ("saved REF pop requires one stable current-segment reserve at " ++ ctx)
 
 -- | Apply statuses are RTS transfer codes. They must leave the method
 -- unchanged and be returned immediately, exactly as generated callers do.

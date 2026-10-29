@@ -460,7 +460,7 @@ public final class FinishedModuleReplayCheck {
 
     String reserveR = ALOAD1 + "," + "{\"op\":\"ldc_int\",\"value\":1},"
         + "{\"op\":\"ldc_int\",\"value\":0},"
-        + virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)Z") + ","
+        + virtualCall("ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z") + ","
         + "{\"op\":\"ifne\",\"target\":\"resume\"}," + ALOAD1 + ","
         + virtualCall("ghcjvm.rts.Fiber", "reserveFailed", "()I") + ","
         + "{\"op\":\"ireturn\"},{\"name\":\"resume\",\"op\":\"label\"},"
@@ -477,6 +477,9 @@ public final class FinishedModuleReplayCheck {
         + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;") + ","
         + "{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":0},"
         + "{\"op\":\"ireturn\"}";
+    String infoPopR = ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;") + ","
+        + "{\"op\":\"pop\"},";
     expectVerifyAccepted("legacy THUNK saved captures retain discard-only popR",
         doc(discardPopR, "%%INFOS%%",
             INFO0.replace("\"saved_r\":0", "\"saved_r\":2"), "%%LOCALS%%", "2"));
@@ -484,6 +487,27 @@ public final class FinishedModuleReplayCheck {
         doc(discardPopR, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "2"));
     expectVerifyAccepted("saved REF pop restores Fiber.r[0] after reserve",
         doc(reserveR + payloadR, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    expectVerifyAccepted("straight-line saved REF pop needs no reserve",
+        doc(infoPopR + payloadR, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    expectVerifyRefused("new saved REF pop refuses spill-capable ordinary reserve",
+        doc(reserveR.replace(virtualCall("ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z"),
+                virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)Z")) + payloadR,
+            "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    String statusReturn = ",{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+    int payloadEnd = payloadR.lastIndexOf(statusReturn);
+    check("saved REF source fixture has a removable status suffix", payloadEnd >= 0);
+    if (payloadEnd >= 0) {
+      String lateStableReserve = infoPopR + payloadR.substring(0, payloadEnd)
+          + ALOAD1 + ",{\"op\":\"ldc_int\",\"value\":1},"
+          + "{\"op\":\"ldc_int\",\"value\":0},"
+          + virtualCall("ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z") + ","
+          + "{\"op\":\"ifne\",\"target\":\"late\"}," + ALOAD1 + ","
+          + virtualCall("ghcjvm.rts.Fiber", "reserveFailed", "()I") + ","
+          + "{\"op\":\"ireturn\"},{\"name\":\"late\",\"op\":\"label\"},"
+          + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+      expectVerifyRefused("stable reserve cannot follow the saved REF pop",
+          doc(lateStableReserve, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    }
     expectVerifyRefused("new saved REF store window rejects the wrong info kind",
         doc(reserveR + payloadR,
             "%%INFOS%%", INFO_REF_RESUME.replace("\"kind\":\"return-point\"", "\"kind\":\"thunk\""),

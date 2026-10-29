@@ -642,11 +642,13 @@ public final class FinishedModuleReplay {
    * The admitted Java frame/register calls on {@code ghcjvm.rts.Fiber},
    * each with the exact triple. Operands arrive via preceding stack ops; replay emits
    * only the consuming invoke, verbatim per the PlanFrame111 precedent.
-   * No other virtual target admits.
+   * The current-segment reserve shares the reserve window but cannot spill
+   * the saved resume frame. No other virtual target admits.
    */
   private static final List<String[]> ADMITTED_VIRTUAL = List.of(
       new String[] {"ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"},
       new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
+      new String[] {"ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z"},
       new String[] {"ghcjvm.rts.Fiber", "reserveFailed", "()I"},
       new String[] {"ghcjvm.rts.Fiber", "pushW", "(J)V"},
       new String[] {"ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"},
@@ -981,13 +983,16 @@ public final class FinishedModuleReplay {
   private static void checkSavedRefPopWindows(
       String ctx, int maxLocals, List<MethodInfo> infos, List<Op> code) {
     List<Integer> pops = new ArrayList<>();
-    List<Integer> reserves = new ArrayList<>();
+    List<Integer> ordinaryReserves = new ArrayList<>();
+    List<Integer> stableReserves = new ArrayList<>();
     for (int i = 0; i < code.size(); i++) {
       if (code.get(i) instanceof InvokeOp call) {
         if (isTriple(new String[] {"ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;"},
             call.owner(), call.name(), call.descriptor())) pops.add(i);
         if (isTriple(new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
-            call.owner(), call.name(), call.descriptor())) reserves.add(i);
+            call.owner(), call.name(), call.descriptor())) ordinaryReserves.add(i);
+        if (isTriple(new String[] {"ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z"},
+            call.owner(), call.name(), call.descriptor())) stableReserves.add(i);
       }
     }
     List<Integer> stored = pops.stream().filter(i -> i + 1 < code.size()
@@ -1025,11 +1030,13 @@ public final class FinishedModuleReplay {
     if (!exact || local < 2 || local >= maxLocals) {
       throw new FinishedRefused("saved REF payload lacks its bounded immediate local-root window at " + ctx);
     }
-    if (!reserves.isEmpty()) {
-      if (reserves.size() != 1 || reserves.get(0) >= infoPop - 1) {
-        throw new FinishedRefused("saved REF pop is not after its single reserve at " + ctx);
+    if (!ordinaryReserves.isEmpty() || !stableReserves.isEmpty()) {
+      if (!ordinaryReserves.isEmpty() || stableReserves.size() != 1
+          || stableReserves.get(0) >= infoPop - 1) {
+        throw new FinishedRefused(
+            "saved REF pop requires one stable current-segment reserve at " + ctx);
       }
-      int reserve = reserves.get(0);
+      int reserve = stableReserves.get(0);
       if (reserve + 5 >= code.size()
           || !(code.get(reserve + 1) instanceof IfNeOp branch)
           || !(code.get(reserve + 2) instanceof LoadOp receiver
@@ -1040,7 +1047,7 @@ public final class FinishedModuleReplay {
           || !(code.get(reserve + 4) instanceof IReturnOp)
           || !(code.get(reserve + 5) instanceof LabelOp label)
           || !label.name().equals(branch.target())) {
-        throw new FinishedRefused("saved REF reserve lacks its immediate failure return at " + ctx);
+        throw new FinishedRefused("saved REF stable reserve lacks its immediate failure return at " + ctx);
       }
     }
   }
@@ -1154,6 +1161,8 @@ public final class FinishedModuleReplay {
               call.owner(), call.name(), call.descriptor());
       frame |= isApplyFrame(call)
           || isTriple(new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
+              call.owner(), call.name(), call.descriptor())
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "reserveCurrentSegment", "(II)Z"},
               call.owner(), call.name(), call.descriptor())
           || isTriple(new String[] {"ghcjvm.rts.Fiber", "reserveFailed", "()I"},
               call.owner(), call.name(), call.descriptor())
