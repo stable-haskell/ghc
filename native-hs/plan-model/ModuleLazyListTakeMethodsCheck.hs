@@ -6,6 +6,7 @@ module Main (main) where
 
 import Control.Monad (unless)
 import Data.Either (isLeft)
+import Data.List (isPrefixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
@@ -21,15 +22,16 @@ main = do
   raw <- readFile "tests/e2e/fixtures/upstream-cgrun006/Main.jstg.json"
   doc <- either fail pure (parseJson raw >>= readAstDoc)
   let entry = LM.Identity "binding" "main" "Main" "main_sat" "v" (Just 0) Nothing
-      ones = LM.Identity "binding" "main" "Main" "ones" "v" (Just 0) Nothing
-      ones1 = LM.Identity "binding" "main" "Main" "ones1" "v" (Just 0) Nothing
       lengthId = global "GHC.Internal.Data.Foldable" "length"
       dictionaryId = global "GHC.Internal.Data.Foldable" "$fFoldableList"
       takeId = global "GHC.Internal.List" "take"
       constructors = lazyListTakeSourceConstructors doc
   plan <- either fail pure (lowerLazyListTakePlan doc constructors entry)
+  let ones = lazyListTakeCycleHead plan
+      ones1 = lazyListTakeCycleTail plan
   (baseLabel, blockLabels, _) <- either fail pure (bindingPlacement doc entry)
-  unless (blockLabels == [baseLabel]) (fail "captured owner must have one primary block")
+  unless (blockLabels == [baseLabel, baseLabel + 1])
+    (fail "captured owner must have one primary and one private method label")
   let privateLabel = baseLabel + 1
       refs = lazyListTakeRefs plan
       private = PrivateInfo entry (lazyListTakePrivateThunk plan)
@@ -63,6 +65,47 @@ main = do
     (map fmName methods == ["b" ++ show baseLabel, "b" ++ show privateLabel])
   assert "private_infos0 wire path names the allocating root Let while typed RHS path remains separate"
     (piPath private == [] && lazyListTakePrivateSourcePath plan == [LetRhsAt 0])
+  count12Plan <- either fail pure
+    (lowerLazyListTakePlan (mapI13To12 doc) constructors entry)
+  count12Methods <- either fail pure
+    (lowerLazyListTakeMethods (mapI13To12 doc) req alt)
+  assert "method uses a changed source count instead of the captured example constant"
+    (lazyListTakeIntWord count12Plan == 12
+      && case count12Methods of
+        [_, private12] -> count (FLdcLong 12) (fmCode private12) == 1
+          && count (FLdcLong 13) (fmCode private12) == 0
+        _ -> False)
+  renamedDoc <- either fail pure (parseJson (renameFixtureIds raw) >>= readAstDoc)
+  renamedPlan <- either fail pure (lowerLazyListTakePlan renamedDoc constructors entry)
+  let renamedHead = lazyListTakeCycleHead renamedPlan
+      renamedTail = lazyListTakeCycleTail renamedPlan
+      renamedRefs = lazyListTakeRefs renamedPlan
+      renamedPrivate = private
+        { piLocal = lazyListTakePrivateThunk renamedPlan
+        , piPath = lazyListTakePrivatePath renamedPlan
+        }
+      renamedAlt = case alt of
+        RefLetBodyAlt{} -> alt {rbaRefs = renamedRefs, rbaPrivateInfos = [renamedPrivate]}
+        _ -> alt
+      renamedOwner = ownerBinding {mbRefs = renamedRefs}
+      renamedCycle = cycleBinding
+        { mbId = renamedTail
+        , mbRefs = [lazyListTakeListConstructor renamedPlan, renamedHead, renamedTail]
+        }
+      renamedRequest = req
+        { mrStatics = take 3 statics ++ [LM.StaticEntry renamedTail "static"]
+        , mrStaticDefs = [LM.StaticDef renamedTail (lazyListTakeListConstructor renamedPlan)
+            [LM.ArgStatic renamedHead "binding", LM.ArgStatic renamedTail "binding"]]
+        , mrBindings = [renamedOwner, renamedCycle]
+        , mrInventory = [entry, renamedHead, renamedTail]
+        , mrBodyAlts = [renamedAlt]
+        }
+  renamedMethods <- either fail pure
+    (lowerLazyListTakeMethods renamedDoc renamedRequest renamedAlt)
+  assert "renamed static knot and local binders remain source-derived through method lowering"
+    (LM.identName renamedHead == "streamHead" && LM.identName renamedTail == "streamCycle"
+      && identName (lazyListTakePrivateThunk renamedPlan) == "delayedLocal"
+      && length renamedMethods == 2)
   assert "method identity, source hashes, locals, and thunk infos bind to request"
     (all (\method -> fmBinding method == entry && fmOwner method == "hs/main/Main"
       && fmDescriptor method == refDescriptor && fmDocHash method == docHash
@@ -132,8 +175,39 @@ main = do
     prefixOf (x:xs) (y:ys) = x == y && prefixOf xs ys
     tails [] = [[]]
     tails xs@(_:rest) = xs : tails rest
+    renameFixtureIds = replaceAll "\"entity\":\"binding\",\"name\":\"main_sat\",\"ns\":\"v\",\"ord\":0"
+        "\"entity\":\"binding\",\"name\":\"delayedLocal\",\"ns\":\"v\",\"ord\":0"
+      . replaceAll "\"entity\":\"binding\",\"name\":\"main_sat\",\"ns\":\"v\",\"ord\":1"
+        "\"entity\":\"binding\",\"name\":\"countLocal\",\"ns\":\"v\",\"ord\":1"
+      . replaceAll "\"name\":\"ones1\"" "\"name\":\"streamCycle\""
+      . replaceAll "\"name\":\"ones\"" "\"name\":\"streamHead\""
+    replaceAll needle replacement = go
+      where
+        go [] = []
+        go input@(char:rest)
+          | needle `isPrefixOf` input = replacement ++ go (drop (length needle) input)
+          | otherwise = char : go rest
     loadStatic owner slot =
       [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt slot, FArrayLoad]
     refDescriptor = "(Lghcjvm/rts/Fiber;)I"
     assert label condition = unless condition (fail ("assertion failed: " ++ label))
     global modul name = LM.Identity "binding" "ghc-internal" modul name "v" Nothing Nothing
+
+mapI13To12 :: AstDoc -> AstDoc
+mapI13To12 doc = doc {astItems = map mapItem (astItems doc)}
+  where
+    mapItem (AstBindGroup recursive binds) = AstBindGroup recursive (map mapBind binds)
+    mapItem item@AstString{} = item
+    mapBind (AstBind binder rhs) = AstBind binder (mapRhs rhs)
+    mapRhs rhs = case rhs of
+      closure@AstClosure{} -> closure {closureBody = mapExpr (closureBody closure)}
+      AstConRhs ccs con [AstLitArg (NumberLiteral "int" "13")] ticks ->
+        AstConRhs ccs con [AstLitArg (NumberLiteral "int" "12")] ticks
+      other -> other
+    mapExpr expr = case expr of
+      AstLet recursive binds body -> AstLet recursive (map mapBind binds) (mapExpr body)
+      AstLetNoEscape recursive binds body -> AstLetNoEscape recursive (map mapBind binds) (mapExpr body)
+      AstCase scrut binder altType alts -> AstCase (mapExpr scrut) binder altType
+        [AstAlt con binders (mapExpr body) | AstAlt con binders body <- alts]
+      AstTick tick body -> AstTick tick (mapExpr body)
+      other -> other

@@ -58,9 +58,9 @@ lowerLazyListTakeMethods doc req alt@RefLetBodyAlt{} = do
     (global "GHC.Internal.Data.Foldable" "$fFoldableList") "closure"
   takeSlot <- externalSlot (mrStatics req) (astExternals doc)
     (global "GHC.Internal.List" "take") "closure"
-  ones1Slot <- sourceCycleStaticSlot doc req plan
+  cycleSlot <- sourceCycleStaticSlot doc req plan
   let ownerMethod = emitOwner req plan alt privateInfo lengthSlot dictionarySlot
-      privateMethod = emitPrivate req plan alt privateInfo takeSlot ones1Slot
+      privateMethod = emitPrivate req plan alt privateInfo takeSlot cycleSlot
   pure [ownerMethod, privateMethod]
 lowerLazyListTakeMethods _ _ _ =
   Left "lazy-list-take emitter requires the explicit RefLetBodyAlt variant"
@@ -91,36 +91,36 @@ externalSlot statics externals wanted kind = do
 
 sourceCycleStaticSlot :: AstDoc -> ModuleRequest -> LazyListTakePlan -> Either String Int
 sourceCycleStaticSlot doc req plan = do
-  let ones1 = lazyListTakeCycleTail plan
-      ones = lazyListTakeCycleHead plan
+  let cycleTail = lazyListTakeCycleTail plan
+      cycleHead = lazyListTakeCycleHead plan
       cons = lazyListTakeListConstructor plan
-      expectedDef = LM.StaticDef ones1 cons
-        [LM.ArgStatic ones "binding", LM.ArgStatic ones1 "binding"]
-  case [entry | entry <- mrStatics req, LM.staticEntryId entry == ones1] of
+      expectedDef = LM.StaticDef cycleTail cons
+        [LM.ArgStatic cycleHead "binding", LM.ArgStatic cycleTail "binding"]
+  case [entry | entry <- mrStatics req, LM.staticEntryId entry == cycleTail] of
     [entry] | LM.staticEntryKind entry == "static" -> pure ()
     [] -> Left "lazy-list-take recursive static lacks its source static row"
     _ -> Left "lazy-list-take recursive static row is ambiguous or not a constructor static"
-  case [binding | binding <- mrBindings req, mbId binding == ones1] of
+  case [binding | binding <- mrBindings req, mbId binding == cycleTail] of
     [binding] | mbKind binding == LM.KindStatic
         && mbLabel binding == Nothing && mbArity binding == Nothing
         && mbArgReps binding == Nothing && mbResultReps binding == Nothing
         && mbBytes binding == Nothing && mbRefusal binding == Nothing
-        && mbRefs binding == [cons, ones, ones1]
+        && mbRefs binding == [cons, cycleHead, cycleTail]
         && mbBody binding == Nothing && mbInfo binding == Nothing -> pure ()
     _ -> Left "lazy-list-take recursive source static binding is missing or incompatible"
-  case [definition | definition <- mrStaticDefs req, LM.staticDefId definition == ones1] of
+  case [definition | definition <- mrStaticDefs req, LM.staticDefId definition == cycleTail] of
     [definition] | definition == expectedDef -> pure ()
     [] -> Left "lazy-list-take recursive source static definition is missing"
     _ -> Left "lazy-list-take recursive source static definition disagrees with the captured cycle"
   let sourceCycleDefs =
         [ (binderKey binder, constructorKey con, args)
         | AstBindGroup True [AstBind binder (AstConRhs _ con args ticks)] <- astItems doc
-        , binderKey binder == Just ones1
+        , binderKey binder == Just cycleTail
         , ticks == Nothing || ticks == Just [] ]
-  unless (sourceCycleDefs == [(Just ones1, Just cons,
-      [AstVar (fullIdent ones), AstVar (fullIdent ones1)])])
-    (Left "lazy-list-take request static does not match the source ones1 self-cycle")
-  staticSlot (mrStatics req) ones1 "static"
+  unless (sourceCycleDefs == [(Just cycleTail, Just cons,
+      [AstVar (fullIdent cycleHead), AstVar (fullIdent cycleTail)])])
+    (Left "lazy-list-take request static does not match the source self-cycle")
+  staticSlot (mrStatics req) cycleTail "static"
 
 staticSlot :: [LM.StaticEntry] -> LM.Identity -> String -> Either String Int
 staticSlot statics wanted expectedKind = case
@@ -163,20 +163,21 @@ emitOwner req plan alt privateInfo lengthSlot dictionarySlot =
 emitPrivate
   :: ModuleRequest -> LazyListTakePlan -> RefBodyAlt -> PrivateInfo
   -> Int -> Int -> FinishedMethod
-emitPrivate req plan _alt privateInfo takeSlot ones1Slot =
+emitPrivate req plan _alt privateInfo takeSlot cycleSlot =
   FinishedMethod entry owner ("b" ++ show label) refDescriptor
     (mrDocHash req) (mrSrcHash req) 3 [info]
     (FLabel ("b" ++ show label) : reserveTwoR ++
       [ FNew "ghcjvm.rts.Con$W1", FDup
       , FLoadRef 0, FGetField owner "cons" "[Lghcjvm/rts/Info;"
-      , FLdcInt (lazyListTakeIntConstructorIndex plan), FArrayLoad, FLdcLong 13
+      , FLdcInt (lazyListTakeIntConstructorIndex plan), FArrayLoad
+      , FLdcLong (lazyListTakeIntWord plan)
       , FInvokeSpecial "ghcjvm.rts.Con$W1" "<init>" "(Lghcjvm/rts/Info;J)V"
       , FLoadRef 1, FLdcLong 16
       , FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess"
           "(Lghcjvm/rts/Fiber;J)V"
       , FStoreRef 2
       , FLoadRef 1
-      ] ++ loadStatic owner ones1Slot ++
+      ] ++ loadStatic owner cycleSlot ++
       [ FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
       , FLoadRef 1
       , FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"

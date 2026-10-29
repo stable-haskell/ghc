@@ -4,8 +4,8 @@
 --
 -- This module describes source-owned private paths and two generic Apply
 -- spines. It emits no wire, bytecode, RTS representation, or runtime state.
--- The static @ones1@ cycle remains a top-level constructor definition for the
--- existing Linker SCC/holder protocol.
+-- The source-named static cycle remains a top-level constructor definition
+-- for the existing Linker SCC/holder protocol.
 module ModuleLazyListTakePlan
   ( LazyListTakePlan (..)
   , SourcePathStep (..)
@@ -68,8 +68,8 @@ lazyListTakeShape doc constructors entry = case lowerLazyListTakePlan doc constr
   Right _ -> True
   Left _ -> False
 
--- | Lower only the observed closed CAF, one closed ordinary THUNK0, one local
--- @I# 13@ cell, and the two source generic-application spines.
+-- | Lower the bounded closed CAF, one ordinary closed THUNK0, one local
+-- signed-64-bit @I#@ cell, and a source-named static lazy-list knot.
 lowerLazyListTakePlan
   :: AstDoc -> [LM.Constructor] -> LM.Identity -> Either String LazyListTakePlan
 lowerLazyListTakePlan doc requestConstructors wanted = do
@@ -99,7 +99,7 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
     AstClosure "updatable" "current" [] [] body (Just [AstRep "lifted"]) dead
       | dead /= Just True -> Right body
     _ -> Left "lazy-list-take local value is not a closed ordinary updatable THUNK0"
-  (intBinder, intWord, takeSpine) <- case thunkBody of
+  (intBinder, intWord, takeSpine, cycleTailFromTake) <- case thunkBody of
     AstLet False [AstBind binder (AstConRhs "current" con [AstLitArg literal] ticks)] tailExpr -> do
       unless (ticks == Nothing || ticks == Just [])
         (Left "lazy-list-take I# cell has unsupported ticks")
@@ -109,21 +109,21 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
       word <- case literal of
         NumberLiteral "int" text -> maybe (Left "lazy-list-take I# literal is not an integer") Right (readMaybeInt text)
         _ -> Left "lazy-list-take I# payload is not an INT literal"
-      spine <- takeSpineFor tailExpr (binderIdent binder)
-      Right (binder, word, spine)
+      (spine, cycleTail) <- takeSpineFor tailExpr (binderIdent binder)
+      Right (binder, word, spine, cycleTail)
     _ -> Left "lazy-list-take private thunk must allocate one I# before take"
   unless (binderReps intBinder == [lifted] && binderExported intBinder == Nothing
       && localIdentity (binderIdent intBinder))
     (Left "lazy-list-take I# binder is not a lifted source-local identity")
-  unless (intWord == 13)
-    (Left "lazy-list-take local I# literal differs from the pinned source value")
-  (cycleHead, cycleTail) <- validateCycle
+  unless (signed64 intWord)
+    (Left "lazy-list-take local I# literal is outside signed 64-bit range")
+  (cycleHead, cycleTail) <- validateCycle cycleTailFromTake
   intIndex <- sourceIntIndex
   let orderedRefs = nub
         [ applySpineCallee entrySpine
         , dictionaryId
         , applySpineCallee takeSpine
-        , ones1Id
+        , cycleTail
         ]
   pure LazyListTakePlan
     { lazyListTakeEntry = wanted
@@ -147,13 +147,10 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
     lifted = AstRep "lifted"
     intConstructor = bindingConstructor "I#"
     listConstructor = bindingConstructor ":"
-    onesId = binding "ones"
-    ones1Id = binding "ones1"
     lengthId = externalBinding "GHC.Internal.Data.Foldable" "length"
     dictionaryId = externalBinding "GHC.Internal.Data.Foldable" "$fFoldableList"
     takeId = externalBinding "GHC.Internal.List" "take"
 
-    binding name = LM.Identity "binding" (astUnit doc) (astModule doc) name "v" (Just 0) Nothing
     externalBinding modul name =
       LM.Identity "binding" "ghc-internal" modul name "v" Nothing Nothing
     bindingConstructor name =
@@ -182,44 +179,58 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
       AstApp fun [AstVar value, AstVar cycleValue] -> do
         callee <- fullIdentity "take callee" fun
         cycleKey <- fullBindingE "take cycle argument" cycleValue
-        unless (callee == takeId && value == intLocal && cycleKey == ones1Id)
-          (Left "lazy-list-take thunk body does not apply take to its I# cell and recursive list")
+        unless (callee == takeId && value == intLocal
+            && sameModuleBinding cycleKey)
+          (Left "lazy-list-take thunk body does not apply take to its I# cell and a source-local static list")
         checkExternal takeId 0 "other"
-        Right (ApplySpine takeId [LocalConstructor intLocal, StaticBinding ones1Id])
+        Right (ApplySpine takeId [LocalConstructor intLocal, StaticBinding cycleKey], cycleKey)
       _ -> Left "lazy-list-take thunk tail is not a two-reference take application"
 
-    validateCycle = do
-      let onesGroups =
-            [ recursive | AstBindGroup recursive binds <- astItems doc
-                        , AstBind binder _ <- binds
-                        , fullBinding (binderIdent binder) == Just onesId ]
-      unless (onesGroups == [False])
-        (Left "lazy-list-take cycle head must be a singleton non-recursive static")
-      (onesBinder, onesRhs) <- uniqueTop onesId
-      unless (binderReps onesBinder == [lifted])
-        (Left "lazy-list-take cycle head is not one lifted binding")
-      case onesRhs of
-        AstConRhs "dont-care" con [AstLitArg (NumberLiteral "int" "1")] ticks -> do
-          unless ((ticks == Nothing || ticks == Just []) && fullConstructorE "cycle I#" con == Right intConstructor)
-            (Left "lazy-list-take cycle head is not the source I# 1 static")
-        _ -> Left "lazy-list-take cycle head is not the source I# 1 static"
-      cycles <- case
-        [(rec, binder, rhs) | AstBindGroup rec binds <- astItems doc, AstBind binder rhs <- binds
-          , fullBinding (binderIdent binder) == Just ones1Id] of
+    validateCycle cycleTail = do
+      unless (sameModuleBinding cycleTail)
+        (Left "lazy-list-take recursive static identity is outside the source module")
+      cycleGroups <- case
+        [(rec, length binds, binder, rhs) | AstBindGroup rec binds <- astItems doc
+          , AstBind binder rhs <- binds
+          , fullBinding (binderIdent binder) == Just cycleTail] of
         [one] -> Right [one]
-        [] -> Left "lazy-list-take recursive list static is missing"
-        _ -> Left "lazy-list-take recursive list static is duplicated"
-      case cycles of
-        [(True, binder, AstConRhs "dont-care" con [AstVar headValue, AstVar tailValue] ticks)] -> do
+        [] -> Left "lazy-list-take take operand does not name a source static binding"
+        _ -> Left "lazy-list-take take operand names a duplicated source static binding"
+      case cycleGroups of
+        [(True, 1, cycleBinder, AstConRhs "dont-care" con
+          [AstVar headValue, AstVar tailValue] ticks)] -> do
           constructor <- fullConstructorE "list constructor" con
           headKey <- fullBindingE "cycle head" headValue
           tailKey <- fullBindingE "cycle tail" tailValue
-          unless (binderReps binder == [lifted] && constructor == listConstructor
-              && headKey == onesId && tailKey == ones1Id
+          unless (binderReps cycleBinder == [lifted] && constructor == listConstructor
+              && headKey /= cycleTail && tailKey == cycleTail
               && (ticks == Nothing || ticks == Just []))
-            (Left "lazy-list-take static list cycle differs from the captured cons/ones knot")
-          pure (onesId, ones1Id)
-        _ -> Left "lazy-list-take list static is not a singleton recursive constructor group"
+            (Left "lazy-list-take static list is not a source constructor knot with a self-tail")
+          (headBinder, headRhs) <- uniqueTop headKey
+          let headGroups =
+                [(rec, length binds) | AstBindGroup rec binds <- astItems doc
+                  , AstBind binder _ <- binds
+                  , fullBinding (binderIdent binder) == Just headKey]
+          unless (headGroups == [(False, 1)] && binderReps headBinder == [lifted]
+              && sameModuleBinding headKey)
+            (Left "lazy-list-take cycle head is not one source non-recursive lifted static")
+          case headRhs of
+            AstConRhs "dont-care" headCon [AstLitArg literal] headTicks -> do
+              headConstructor <- fullConstructorE "cycle head I#" headCon
+              headWord <- case literal of
+                NumberLiteral "int" spelling -> maybe
+                  (Left "lazy-list-take cycle head I# is not an integer") Right (readMaybeInt spelling)
+                _ -> Left "lazy-list-take cycle head payload is not an INT literal"
+              unless (headConstructor == intConstructor && signed64 headWord
+                  && (headTicks == Nothing || headTicks == Just []))
+                (Left "lazy-list-take cycle head is not a source signed-64-bit I# static")
+              pure (headKey, cycleTail)
+            _ -> Left "lazy-list-take cycle head is not an I# constructor static"
+        _ -> Left "lazy-list-take list static is not one recursive constructor definition"
+
+    sameModuleBinding ident = LM.identEntity ident == "binding"
+      && LM.identNs ident == "v" && LM.identUnit ident == astUnit doc
+      && LM.identModule ident == astModule doc && LM.identOrd ident /= Nothing
 
     validateConstructors = do
       let intRows = [(tag, arity, layout) | AstConstructor ident _ tag arity layout <- astConstructors doc
@@ -266,6 +277,9 @@ readMaybeInt :: String -> Maybe Integer
 readMaybeInt text = case reads text of
   [(value, "")] -> Just value
   _ -> Nothing
+
+signed64 :: Integer -> Bool
+signed64 value = value >= negate (2 ^ (63 :: Int)) && value < 2 ^ (63 :: Int)
 
 fullBinding :: AstIdent -> Maybe LM.Identity
 fullBinding (AstIdent BindingEntity (Just unit) (Just modul) "v" name parent ordinal)

@@ -21,6 +21,22 @@ main = do
   let entry = LM.Identity "binding" "main" "Main" "main_sat" "v" (Just 0) Nothing
       constructors = lazyListTakeSourceConstructors doc
   plan <- either fail pure (lowerLazyListTakePlan doc constructors entry)
+  let count12Doc = mapDocument id rhsChangedLiteral doc
+      renamedDoc = renameCapturedIds doc
+      head2Doc = mapItemsOnly changeStaticHeadLiteral doc
+  count12 <- either fail pure (lowerLazyListTakePlan count12Doc constructors entry)
+  renamed <- either fail pure (lowerLazyListTakePlan renamedDoc constructors entry)
+  head2 <- either fail pure (lowerLazyListTakePlan head2Doc constructors entry)
+  assert "source I# counts are emitted from their signed-64-bit literal"
+    (lazyListTakeIntWord plan == 13 && lazyListTakeIntWord count12 == 12)
+  assert "cycle names and both colliding local names are derived from source identities"
+    (map LM.identName [lazyListTakeCycleHead renamed, lazyListTakeCycleTail renamed]
+        == ["streamHead", "streamCycle"]
+      && identName (lazyListTakePrivateThunk renamed) == "delayedLocal"
+      && identName (lazyListTakeIntCell renamed) == "countLocal")
+  assert "cycle head payload is source-derived, not pinned to the upstream example value"
+    (lazyListTakeCycleHead head2 == lazyListTakeCycleHead plan
+      && topStaticLiteral head2Doc "ones" == Just "2")
   assert "captured source enters through the uniquely selected full CAF identity"
     (lazyListTakeEntry plan == entry && lazyListTakeOwnerPath plan == [])
   assert "closed ordinary thunk retains its private source identity and placement path"
@@ -70,7 +86,7 @@ refusalControls doc constructors entry = do
   assertRefuses "top static self-cycle mutation refuses"
     (mapItemsOnly shortenCycleTail doc)
   assertRefuses "local I# payload mutation refuses"
-    (mapDocument id rhsChangedLiteral doc)
+    (mapDocument id rhsOutOfRange doc)
   assertRefuses "generic take argument order mutation refuses"
     (mapDocument swapTakeArguments id doc)
   assertRefuses "ordinary local thunk update semantics mutation refuses"
@@ -116,12 +132,83 @@ shortenCycleTail = map $ \item -> case item of
   where
     headIdentity tailId = tailId {identName = "ones"}
 
+changeStaticHeadLiteral :: [AstItem] -> [AstItem]
+changeStaticHeadLiteral = map $ \item -> case item of
+  AstBindGroup False [AstBind binder (AstConRhs ccs con [AstLitArg (NumberLiteral "int" "1")] ticks)]
+    | identName (binderIdent binder) == "ones" ->
+        AstBindGroup False [AstBind binder (AstConRhs ccs con
+          [AstLitArg (NumberLiteral "int" "2")] ticks)]
+  other -> other
+
+topStaticLiteral :: AstDoc -> String -> Maybe String
+topStaticLiteral doc name = case
+  [spelling | AstBindGroup False [AstBind binder (AstConRhs _ _ [AstLitArg (NumberLiteral "int" spelling)] _)] <- astItems doc
+    , identName (binderIdent binder) == name] of
+  [spelling] -> Just spelling
+  _ -> Nothing
+
 rhsChangedLiteral :: AstRhs -> AstRhs
 rhsChangedLiteral = change
   where
     change (AstConRhs ccs con [AstLitArg (NumberLiteral "int" "13")] ticks) =
       AstConRhs ccs con [AstLitArg (NumberLiteral "int" "12")] ticks
     change rhs = rhs
+
+rhsOutOfRange :: AstRhs -> AstRhs
+rhsOutOfRange (AstConRhs ccs con [AstLitArg (NumberLiteral "int" "13")] ticks) =
+  AstConRhs ccs con [AstLitArg (NumberLiteral "int" "9223372036854775808")] ticks
+rhsOutOfRange rhs = rhs
+
+renameCapturedIds :: AstDoc -> AstDoc
+renameCapturedIds doc = doc {astItems = map renameItem (astItems doc)}
+  where
+    renameItem (AstBindGroup recursive binds) =
+      AstBindGroup recursive (map renameBind binds)
+    renameItem (AstString binder bytes) = AstString (renameBinder binder) bytes
+    renameBind (AstBind binder rhs) = AstBind (renameBinder binder) (renameRhs rhs)
+    renameBinder binder = binder {binderIdent = renameIdent (binderIdent binder)}
+    renameRhs rhs = case rhs of
+      closure@AstClosure{} -> closure
+        { closureFree = map renameIdent (closureFree closure)
+        , closureArgs = map renameBinder (closureArgs closure)
+        , closureBody = renameExpr (closureBody closure)
+        }
+      AstConRhs ccs con args ticks -> AstConRhs ccs (renameIdent con)
+        (map renameArg args) ticks
+    renameExpr expr = case expr of
+      AstApp fun args -> AstApp (renameIdent fun) (map renameArg args)
+      AstLit literal -> AstLit literal
+      AstCon con args reps -> AstCon (renameIdent con) (map renameArg args) reps
+      AstOp op args reps call -> AstOp op (map renameArg args) reps (fmap renameIdent call)
+      AstCase scrut binder altType alts -> AstCase (renameExpr scrut)
+        (renameBinder binder) (renameAltType altType) (map renameAlt alts)
+      AstLet recursive binds body -> AstLet recursive (map renameBind binds) (renameExpr body)
+      AstLetNoEscape recursive binds body ->
+        AstLetNoEscape recursive (map renameBind binds) (renameExpr body)
+      AstTick tick body -> AstTick tick (renameExpr body)
+    renameArg (AstVar ident) = AstVar (renameIdent ident)
+    renameArg (AstLitArg literal) = AstLitArg literal
+    renameAlt (AstAlt con binders body) = AstAlt (renameAltCon con)
+      (map renameBinder binders) (renameExpr body)
+    renameAltCon DefaultAlt = DefaultAlt
+    renameAltCon (DataAlt ident) = DataAlt (renameIdent ident)
+    renameAltCon (LitAlt literal) = LitAlt literal
+    renameAltType (AlgAlt ident) = AlgAlt (renameIdent ident)
+    renameAltType other = other
+    renameIdent ident
+      | identEntity ident == BindingEntity
+      , identUnit ident == Just "main", identModule ident == Just "Main" =
+          case identName ident of
+            "ones" -> ident {identName = "streamHead"}
+            "ones1" -> ident {identName = "streamCycle"}
+            _ -> ident
+      | identEntity ident == BindingEntity
+      , identUnit ident == Nothing, identModule ident == Nothing
+      , identName ident == "main_sat" = case identOrdinal ident of
+          Just 0 -> ident {identName = "delayedLocal"}
+          Just 1 -> ident {identName = "countLocal"}
+          _ -> ident
+      | otherwise = ident
 
 swapTakeArguments :: AstExpr -> AstExpr
 swapTakeArguments (AstApp fun [first, second])
