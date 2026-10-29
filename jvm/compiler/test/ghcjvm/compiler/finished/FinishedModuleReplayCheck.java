@@ -457,6 +457,41 @@ public final class FinishedModuleReplayCheck {
         doc(r2Code.replace("\"value\":63", "\"value\":64"), "%%LOCALS%%", "3"));
     expectVerifyRefused("R2 extraction rejects non-r0/r1 field",
         doc(r2Code.replace("\"name\":\"r1\"", "\"name\":\"r2\""), "%%LOCALS%%", "3"));
+    String w1Code = r2Code.replace("Con$R2", "Con$W1")
+        .replace("\"name\":\"r1\"", "\"name\":\"w0\"")
+        .replace("\"descriptor\":\"Ljava/lang/Object;\"", "\"descriptor\":\"J\"")
+        .replace("\"op\":\"astore\"", "\"op\":\"lstore\"");
+    expectVerifyAccepted("W1 final REF slot and two-slot long local verify",
+        doc(w1Code, "%%LOCALS%%", "4"));
+    expectVerifyAccepted("W1 first REF slot verifies",
+        doc(w1Code.replace("\"value\":63", "\"value\":0"), "%%LOCALS%%", "4"));
+    expectVerifyAccepted("W1 higher two-slot local verifies",
+        doc(w1Code.replace("\"slot\":2", "\"slot\":5"), "%%LOCALS%%", "7"));
+    expectVerifyRefused("W1 negative REF slot refuses",
+        doc(w1Code.replace("\"value\":63", "\"value\":-1"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 out-of-range REF slot refuses",
+        doc(w1Code.replace("\"value\":63", "\"value\":64"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 reserves both long local slots", doc(w1Code, "%%LOCALS%%", "3"));
+    expectVerifyRefused("W1 cannot overwrite Fiber local",
+        doc(w1Code.replace("\"slot\":2", "\"slot\":1"), "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 requires the exact word field",
+        doc(w1Code.replace("\"name\":\"w0\"", "\"name\":\"w1\""), "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 requires the exact long descriptor",
+        doc(w1Code.replace("\"descriptor\":\"J\"", "\"descriptor\":\"I\""), "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 requires the REF bank",
+        doc(w1Code.replace(R_GET, W_GET), "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 requires the Fiber receiver",
+        doc(w1Code.replace(ALOAD1, ALOAD0), "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 requires a word local store",
+        doc(w1Code.replace("\"op\":\"lstore\"", "\"op\":\"astore\""), "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 field cannot be read without its cast",
+        doc(w1Code.replace("{\"class\":\"ghcjvm.rts.Con$W1\",\"op\":\"checkcast\"},", ""),
+            "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 field cannot escape without its local store",
+        doc(w1Code.replace("{\"op\":\"lstore\",\"slot\":2},", ""), "%%LOCALS%%", "4"));
+    expectVerifyRefused("W1 read cannot be split by a label",
+        doc(w1Code.replace("\"op\":\"checkcast\"}",
+            "\"op\":\"checkcast\"},{\"name\":\"split\",\"op\":\"label\"}"), "%%LOCALS%%", "4"));
 
     String reserveR = ALOAD1 + "," + "{\"op\":\"ldc_int\",\"value\":1},"
         + "{\"op\":\"ldc_int\",\"value\":0},"

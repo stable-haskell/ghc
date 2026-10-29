@@ -737,6 +737,7 @@ public final class FinishedModuleReplay {
     checkTableWindows(ctx, method.owner(), method.code());
     checkConstructorTagWindows(ctx, method.code());
     checkR2ReadWindows(ctx, method.maxLocals(), method.code());
+    checkW1ReadWindows(ctx, method.maxLocals(), method.code());
     checkSavedRefPopWindows(ctx, method.maxLocals(), method.infos(), method.code());
     checkApplyStatusWindows(ctx, method.code());
     checkApplyFrameWindows(ctx, method.code());
@@ -869,7 +870,8 @@ public final class FinishedModuleReplay {
     for (int i = 0; i < code.size(); i++) {
       Op op = code.get(i);
       if (op instanceof CheckCastOp cast) {
-        if (cast.cls().equals("ghcjvm.rts.Con$R2")) {
+        if (cast.cls().equals("ghcjvm.rts.Con$R2")
+            || cast.cls().equals("ghcjvm.rts.Con$W1")) {
           continue;
         }
         if (!cast.cls().equals("ghcjvm.rts.Con")) {
@@ -974,6 +976,46 @@ public final class FinishedModuleReplay {
         if (!exact) {
           throw new FinishedRefused(
               "R2 field read is outside the exact reference-local window at " + ctx);
+        }
+      }
+    }
+  }
+
+  /**
+   * Structural counterpart of native FinishedMethod.checkW1ReadWindows.
+   * Source replay separately proves the constructor and entire method;
+   * this admits only a bounded REF-bank W1 read into a two-slot long local.
+   */
+  private static void checkW1ReadWindows(String ctx, int maxLocals, List<Op> code) {
+    String owner = "ghcjvm.rts.Con$W1";
+    for (int i = 0; i < code.size(); i++) {
+      Op op = code.get(i);
+      if (op instanceof CheckCastOp cast && cast.cls().equals(owner)) {
+        boolean bankElement = i >= 4
+            && code.get(i - 4).equals(new LoadOp("aload", 1))
+            && code.get(i - 3).equals(new FieldOp(
+                "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+            && code.get(i - 2) instanceof LdcIntOp index
+            && index.value() >= 0 && index.value() < FIBER_REGISTER_CAPACITY
+            && code.get(i - 1).equals(new ArrayOp("aaload"));
+        boolean fieldRead = i + 2 < code.size()
+            && code.get(i + 1).equals(new FieldOp("getfield", owner, "w0", "J"))
+            && code.get(i + 2) instanceof StoreOp store
+            && store.op().equals("lstore")
+            && store.slot() >= 2 && store.slot() < maxLocals - 1;
+        if (!bankElement) {
+          throw new FinishedRefused("W1 cast is not fed by a bounded Fiber.r array load at " + ctx);
+        }
+        if (!fieldRead) {
+          throw new FinishedRefused("W1 cast lacks the exact word-local read window at " + ctx);
+        }
+      } else if (op.equals(new FieldOp("getfield", owner, "w0", "J"))) {
+        boolean exact = i > 0 && code.get(i - 1).equals(new CheckCastOp(owner))
+            && i + 1 < code.size() && code.get(i + 1) instanceof StoreOp store
+            && store.op().equals("lstore")
+            && store.slot() >= 2 && store.slot() < maxLocals - 1;
+        if (!exact) {
+          throw new FinishedRefused("W1 field read is outside the exact word-local window at " + ctx);
         }
       }
     }
@@ -1357,7 +1399,8 @@ public final class FinishedModuleReplay {
       }
     } else if (op instanceof CheckCastOp cast) {
       if (!cast.cls().equals("ghcjvm.rts.Con")
-          && !cast.cls().equals("ghcjvm.rts.Con$R2")) {
+          && !cast.cls().equals("ghcjvm.rts.Con$R2")
+          && !cast.cls().equals("ghcjvm.rts.Con$W1")) {
         throw new FinishedRefused(
             "checkcast target is not an admitted constructor at " + ctx);
       }
@@ -1442,7 +1485,8 @@ public final class FinishedModuleReplay {
         || (o.equals("ghcjvm.rts.Info") && n.equals("tag") && d.equals("I"))
         || (o.equals("ghcjvm.rts.Con$R2")
             && (n.equals("r0") || n.equals("r1"))
-            && d.equals("Ljava/lang/Object;"))) {
+            && d.equals("Ljava/lang/Object;"))
+        || (o.equals("ghcjvm.rts.Con$W1") && n.equals("w0") && d.equals("J"))) {
       return;
     }
     if (o.equals(owner)) {
