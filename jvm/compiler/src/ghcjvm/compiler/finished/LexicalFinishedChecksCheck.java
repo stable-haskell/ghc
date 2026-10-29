@@ -47,7 +47,7 @@ public final class LexicalFinishedChecksCheck {
     checkActualRefusals(methods, contexts, literals, layouts);
     System.out.println("PASS actual source and " + methods.size() + " physical methods join "
         + contexts.size() + " lexical contexts and " + literals.size() + " body literals");
-    System.out.println("PASS 5 actual-method lexical refusal controls");
+    System.out.println("PASS 6 actual-method lexical refusal controls");
   }
 
   private static void defineReplayedClass(List<FinishedModuleReplay.FinishedMethod> methods,
@@ -164,6 +164,9 @@ public final class LexicalFinishedChecksCheck {
     badCtor.set(constructorMethod, withCode(target, ctorCode));
     expectRefusal(() -> LexicalFinishedChecks.verifyModule(badCtor, contexts, literals, layouts),
         "actual unlisted constructor call refuses");
+    int layoutlessConstructorMethod = constructorMethod;
+    expectRefusal(() -> FinishedModuleReplay.verify(methods.get(layoutlessConstructorMethod), methods,
+        List.of(), contexts, literals), "ConN refuses without source constructor layouts");
   }
 
   private static FinishedModuleReplay.FinishedMethod withCode(

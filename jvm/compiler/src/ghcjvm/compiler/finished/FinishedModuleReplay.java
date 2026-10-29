@@ -386,6 +386,13 @@ public final class FinishedModuleReplay {
     replay(cb, method, moduleMethods, privateInfos, List.of(), List.of(), List.of());
   }
 
+  /** Lexical replay overload without constructor layouts; ConN remains refused in this scope. */
+  public static void replay(CodeBuilder cb, FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals) {
+    replay(cb, method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals, List.of());
+  }
+
   /** Replays a module method after validating source-owned lexical contexts and literal pool uses. */
   public static void replay(CodeBuilder cb, FinishedMethod method,
       List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
@@ -697,6 +704,13 @@ public final class FinishedModuleReplay {
   public static void verify(FinishedMethod method, List<FinishedMethod> moduleMethods,
       List<PrivateInfoContext> privateInfos) {
     verify(method, moduleMethods, privateInfos, List.of(), List.of(), List.of());
+  }
+
+  /** Lexical verification overload without constructor layouts; ConN remains refused here. */
+  public static void verify(FinishedMethod method, List<FinishedMethod> moduleMethods,
+      List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
+      List<BodyLiteralContext> bodyLiterals) {
+    verify(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals, List.of());
   }
 
   /** Verifies one method in an explicitly typed lexical-info and body-literal module context. */
