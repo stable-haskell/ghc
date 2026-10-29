@@ -31,6 +31,7 @@ import Jstg.Ast
   , ConstructorLayout (FieldReps)
   , Entity (BindingEntity, ConstructorEntity, TyconEntity)
   , astItems
+  , astExternals
   , binderIdent
   )
 import ModuleBody
@@ -53,6 +54,7 @@ import ModuleRequest
   , mrBindings
   , mrBlockEntries
   , mrImports
+  , mrStatics
   , mrProgramEntry
   , encodeModuleRequest
   , parseModuleRequest
@@ -74,6 +76,7 @@ main = do
   positiveAssembly
   voidFormalAssembly
   erasedVoidImportAssembly
+  externalRoleRefusals
   emptyResultAssembly
   refusalRows
   putStrLn "ModuleProduceCheck: focused checks passed"
@@ -191,9 +194,9 @@ miniDoc = AstDoc "2.2" unit modul []
   , AstConstructor iCon tCon 1 1 (FieldReps [rep "int"])
   ]
   [ AstTycon tCon [(mkCon, 0), (iCon, 1)] ]
-  [ AstExternal (eIdent "print") 0 "absent" "other" (Just [rep "lifted"]) Nothing
-  , AstExternal (eIdent "trace") 0 "absent" "other" (Just [rep "lifted"]) Nothing
-  , AstExternal (eIdent "val") 0 "absent" "other" (Just [rep "lifted"]) Nothing
+  [ AstExternal (eIdent "print") 1 "function" "other" (Just [rep "lifted"]) Nothing
+  , AstExternal (eIdent "trace") 2 "function" "other" (Just [rep "lifted"]) Nothing
+  , AstExternal (eIdent "val") 0 "thunk" "other" (Just [rep "lifted"]) Nothing
   ]
 
 -- | Method owner is the generated module class in the existing
@@ -212,6 +215,24 @@ miniPlan worker method =
 workerFor :: String -> WorkerIdent
 workerFor name = WorkerIdent unit modul name "v"
 
+-- | Wrong source roles cannot be hidden by table partitioning: a called
+-- CAF is no function import, and unsupported function values keep refusing.
+externalRoleRefusals :: IO ()
+externalRoleRefusals = do
+  let change name update = miniDoc { astExternals =
+        [if ident == eIdent name then update ext else ext
+        | ext@(AstExternal ident _ _ _ _ _) <- astExternals miniDoc] }
+      role lf (AstExternal ident arity _ details reps deadEnd) =
+        AstExternal ident arity lf details reps deadEnd
+      withArity n (AstExternal ident _ lf details reps deadEnd) =
+        AstExternal ident n lf details reps deadEnd
+  assert "a called thunk cannot become a function Info import"
+    (isLeft (produceModule (change "print" (role "thunk")) docHash srcHash miniPlans))
+  assert "source call arity must agree with its external declaration"
+    (isLeft (produceModule (change "print" (withArity 2)) docHash srcHash miniPlans))
+  assert "an unsupported imported function value cannot silently disappear"
+    (isLeft (produceModule (change "val" (role "function")) docHash srcHash miniPlans))
+
 miniPlans :: BlockPlans
 miniPlans =
   [ ((lmIdent "f", "b0"), miniPlan (workerFor "f") "b0")
@@ -229,7 +250,12 @@ positiveAssembly = case produceModule miniDoc docHash srcHash miniPlans of
   Right pm -> do
     let request = pmRequest pm
     assert "six bindings assembled" (length (mrBindings request) == 6)
-    assert "three imports assembled" (length (mrImports request) == 3)
+    assert "only the two callable imports are assembled in declaration order"
+      (map LM.importId (mrImports request)
+        == [LM.Identity "binding" "b" "Ext" name "v" Nothing Nothing | name <- ["print", "trace"]])
+    assert "external value retains its source-proven CAF cell"
+      (LM.StaticEntry (LM.Identity "binding" "b" "Ext" "val" "v" Nothing Nothing) "caf"
+        `elem` mrStatics request)
     assert "four contracts assembled" (length (pmContracts pm) == 4)
     assert "no program entry for the library module" (mrProgramEntry request == Nothing)
     assert "five block entries" (length (mrBlockEntries request) == 5)
@@ -255,8 +281,8 @@ roundTripContract contract = case parseBodyContract (encodeBodyContract contract
 
 -- | A single-VOID-formal function (the observed Hello @main1@ shape)
 -- assembles: arity counts the declared formal, the erased formal
--- contributes the @"void"@ spelling, and the VOID external imports
--- as a value with no runtime word.
+-- contributes the @"void"@ spelling, and the reserved VOID external
+-- occupies neither a runtime import nor a value cell.
 voidFormalAssembly :: IO ()
 voidFormalAssembly = case produceModule voidDoc docHash srcHash voidPlans of
   Left why -> ioError (userError ("void module refused: " ++ why))
@@ -268,7 +294,8 @@ voidFormalAssembly = case produceModule voidDoc docHash srcHash voidPlans of
         assert "void formal keeps arity one" (mbArity binding == Just 1)
         assert "void formal erases to void" (mbArgReps binding == Just ["void"])
       _ -> ioError (userError "void binding missing")
-    assert "void externals import" (length (mrImports request) == 2)
+    assert "unused ordinary void-valued declaration has no runtime import"
+      (length (mrImports request) == 1)
     assert "void call arg stays void"
       (any (\imp -> LM.importArity imp == 1 && LM.importArgReps imp == ["void"])
         (mrImports request))
@@ -281,11 +308,11 @@ voidFormalAssembly = case produceModule voidDoc docHash srcHash voidPlans of
       [ AstBindGroup False [AstBind vTopBinder vRhs] ]
       [] []
       [ AstExternal (eIdent "sink") 1 "function" "other" (Just [rep "lifted"]) Nothing
-      , AstExternal (eIdent "void#") 0 "absent" "other" (Just []) Nothing
+      , AstExternal voidPrimIdentity 0 "absent" "other" (Just []) Nothing
       ]
     vTopBinder = AstBinder (bIdent "v") [] (Just True)
     vLocalVoid = AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)
-    vBody = AstApp (eIdent "sink") [AstVar (eIdent "void#")]
+    vBody = AstApp (eIdent "sink") [AstVar voidPrimIdentity]
     vRhs = AstClosure "reentrant" "dont-care" [] [AstBinder vLocalVoid [] Nothing] vBody (Just [rep "lifted"]) Nothing
     voidPlans =
       [ ((LM.Identity "binding" unit modul "v" "v" Nothing Nothing, "b0")
@@ -293,8 +320,8 @@ voidFormalAssembly = case produceModule voidDoc docHash srcHash voidPlans of
       ]
 
 -- | The exact compiler-reserved erased token has no Loader import. Its
--- declaration still has to be truthful; similarly spelled ordinary globals
--- retain their rows and their relative declaration order.
+-- declaration still has to be truthful; a similarly spelled callable global
+-- retains its ordinary import row.
 erasedVoidImportAssembly :: IO ()
 erasedVoidImportAssembly = do
   case produceModule (doc [sink, erased, namesake]) docHash srcHash plans of
@@ -302,13 +329,22 @@ erasedVoidImportAssembly = do
     Right pm -> do
       let request = pmRequest pm
           keys = map LM.importId (mrImports request)
-      assert "erased void# is omitted without dropping ordinary import rows"
-        (keys == [sinkKey, namesakeKey])
+      assert "erased void# and unused values are omitted from runtime imports"
+        (keys == [sinkKey])
       assert "erased void argument keeps its logical call position"
         (case mrImports request of
           first : _ -> LM.importArity first == 1 && LM.importArgReps first == ["void"]
           _ -> False)
       assert "erased void request validates" (validateModuleRequest request == Right ())
+  let namesakeCall = AstDoc "2.2" unit modul []
+        [AstBindGroup False [AstBind top
+          (AstClosure "reentrant" "dont-care" [] [formal]
+            (AstApp (eIdent "void#") [AstVar voidPrimIdentity]) (Just [rep "lifted"]) Nothing)]]
+        [] [] [erased, AstExternal (eIdent "void#") 1 "function" "other" (Just [rep "lifted"]) Nothing]
+  case produceModule namesakeCall docHash srcHash plans of
+    Left why -> ioError (userError ("ordinary void# namesake refused: " ++ why))
+    Right pm -> assert "same-name ordinary function is not erased"
+      (map LM.importId (mrImports (pmRequest pm)) == [namesakeKey])
   mapM_ (\(label, external) -> assert label
     (isLeft (produceModule (doc [sink, external]) docHash srcHash plans)))
     [ ("nonzero reserved void arity refuses", voidDecl 1 "absent" "other" (Just []) Nothing)

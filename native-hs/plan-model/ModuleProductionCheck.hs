@@ -35,7 +35,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, zip4)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod (..)
@@ -60,6 +60,7 @@ import Jstg.Ast
   , AstRep (AstRep)
   , AstRhs (AstClosure)
   , Entity (BindingEntity)
+  , readAstDoc
   )
 import Jstg.Json (parseJson)
 import ModuleBody (BodyRole (EntryBlock, ResumeBlock))
@@ -895,7 +896,9 @@ helloNativeDocControl = do
   hPutStr2Pos <- case [n | (n, i) <- zip [0 :: Int ..] (envImports env), LM.identName i == "hPutStr2"] of
     [n] -> pure n
     _ -> ioError (userError "hello native envelope has no unique hPutStr2 import")
-  assert "hPutStr2 rides imports position 2" (hPutStr2Pos == 2)
+  assert "hPutStr2 rides callable imports position 1" (hPutStr2Pos == 1)
+  assert "native Hello runtime imports exclude value cells"
+    (map LM.identName (envImports env) == ["unpackCString#", "hPutStr2", "runMainIO1"])
   assert "main1 dispatches through the imports window at hPutStr2"
     (hasTableLoad "imports" hPutStr2Pos (fmCode main1))
   let slotOf ident = case [n | (n, i) <- zip [0 :: Int ..] (envStatics env), i == ident] of

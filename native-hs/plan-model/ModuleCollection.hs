@@ -103,6 +103,7 @@ module ModuleCollection
   , classifyEntry
   , targetIdent
   , validateSpecialModule
+  , validateRoutedRequest
   ) where
 
 import Control.Monad (foldM, unless)

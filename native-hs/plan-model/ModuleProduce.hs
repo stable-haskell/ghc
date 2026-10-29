@@ -134,9 +134,9 @@ produceModule doc docHash srcHash plans = do
   entry <- programEntry doc tops
   (sib, skels, globals, extDecl) <- skeletonPlacement tops doc
   refCalls <- refImportSites doc tops extDecl
-  imports <- assembleImports extDecl skels refCalls
+  imports <- assembleImports doc extDecl skels refCalls
   (statics, staticDefs) <- assembleStatics tops imports ctors
-  refVals <- refValueStatics doc tops imports
+  refVals <- refValueStatics doc tops
   let staticsPlus = statics ++ refVals
       inventoryPlus = inventory ++ map LM.staticEntryId refVals
   lits <- assembleLiterals tops
@@ -171,7 +171,7 @@ produceModule doc docHash srcHash plans = do
   -- frozen validator with the same checks and messages. Modules
   -- without special entries validate exactly as before.
   validateSpecialModule doc request
-  let provided = inventory
+  let provided = inventoryPlus
       importIds = map LM.importId imports
       contracts = [contract | (_, _, Just contract, _) <- assembled]
   mapM_ (validateBodyContract provided importIds ctors) contracts
@@ -703,21 +703,21 @@ litRep (RubbishLiteral _) = Left "rubbish literal has no representation"
 -- Each external called at least once contributes the agreed call
 -- arity and representations: all of its call sites must agree, and
 -- the agreed result must match the external's declared spells. An
--- external only referenced as a value (never called) contributes a
--- value-use row with its declared arity and empty argument spells.
--- Ordinary declarations retain their source order, including declarations
--- without a call site. The validated reserved void# declaration is omitted:
--- its erased argument has no Loader import or runtime value.
+-- external only referenced as a value contributes no runtime Info import:
+-- its source-proven cell belongs in the statics table instead. Unused
+-- declarations and the erased void# token likewise contribute no import.
+-- Callable rows preserve external-declaration order.
 assembleImports
-  :: [(LM.Identity, Integer, [String])]
+  :: AstDoc
+  -> [(LM.Identity, Integer, [String])]
   -> [(LM.Identity, [SkBlock])]
   -> [(AstIdent, Int, [String], [String])]
   -> Either String [LM.Import]
-assembleImports extDecl skels refCalls = do
+assembleImports doc extDecl skels refCalls = do
   when (any ((== voidPrimIdentity) . callFun) calls)
     (Left "erased void# cannot be an import callee")
   mapM importRow [entry | entry@(ident, _, _) <- extDecl,
-                         refIdent "erased void#" voidPrimIdentity /= Right ident]
+                         any ((== LM.identityKey ident) . funKey . callFun) calls]
   where
     callFun (fun, _, _, _) = fun
     calls =
@@ -730,10 +730,15 @@ assembleImports extDecl skels refCalls = do
       extKey <- Right (LM.identityKey ext)
       let sites = [(arity, argReps, expected) | (fun, arity, argReps, expected) <- calls, funKey fun == extKey]
       case sites of
-        [] -> pure (LM.Import ext (fromInteger declaredArity) [] (Just declaredReps))
+        [] -> Left "internal: import without a source call site"
         (first : rest) -> do
+          unless ([lf | AstExternal ident _ lf _ _ _ <- astExternals doc,
+                        refIdent "external call" ident == Right ext] == ["function"])
+            (Left ("called external is not a uniquely declared function: " ++ extKey))
           mapM_ (agree first) rest
           let (arity, argReps, expected) = first
+          unless (toInteger arity == declaredArity)
+            (Left ("call arity disagrees with the external declaration: " ++ extKey))
           unless (expected == declaredReps)
             (Left ("call result disagrees with the external declaration: " ++ extKey))
           pure (LM.Import ext (fromInteger (toInteger arity)) argReps (Just expected))
@@ -875,8 +880,8 @@ assembleStatics tops imports ctors = do
       staticArgs <- mapM (staticArgOf addrIds ctorIds bindingIds importIds) args
       pure (LM.StaticEntry ident "static", LM.StaticDef ident conIdent staticArgs)
 
--- | Imported value rows for the closed REF/VOID tail lane: every
--- external a probe-claimed REF body actually uses as an operand rides
+-- | Imported value rows from admitted closure operands: every
+-- source-proven external value actually used as an operand rides
 -- a proven statics slot — 0-arity imported thunks as @caf@ cells
 -- (Loader resident lookup, exactly like owned CAF cells) and imported
 -- constructor values as @static@ rows (constructor nullary values,
@@ -887,43 +892,42 @@ assembleStatics tops imports ctors = do
 -- positive-arity imported function used as a value still refuses at
 -- lowering, and the erased @void#@ (@absent@) is admitted in neither
 -- table. Rows carry no static definition — like owned CAF cells they
--- resolve through the Loader, never through a payload table. An
--- external without an import row cannot ride: the decl gate stays
--- load-bearing, so a decl-less value still refuses instead of minting
--- a row the helper would have to second-guess.
+-- resolve through the Loader, never through a payload table. Their proof is
+-- the exact source external declaration, not a runtime Info import row;
+-- missing or contradictory declarations cannot mint a value cell.
 refValueStatics
   :: AstDoc
   -> [(LM.Identity, [String], (TopItem, Bool))]
-  -> [LM.Import]
   -> Either String [LM.StaticEntry]
-refValueStatics doc tops imports = do
+refValueStatics doc tops = do
   exts <- mapM convert (astExternals doc)
   used <- fmap nub (concat <$> mapM bodyOperands refBodies)
   pure [ LM.StaticEntry ident kind
-       | (ident, arity, lf) <- exts
+       | (ident, arity, lf, reps) <- exts
        , ident `elem` used
-       , ident `elem` map LM.importId imports
-       , kind <- case (lf, arity) of
-           ("thunk", 0) -> ["caf"]
-           ("constructor", _) -> ["static"]
+       , kind <- case (lf, arity, reps) of
+           ("thunk", 0, Just ["lifted"]) -> ["caf"]
+           ("constructor", 0, Just ["lifted"]) -> ["static"]
            _ -> []
        ]
   where
-    convert (AstExternal extIdent arity lf _ _ deadEnd) = do
+    convert (AstExternal extIdent arity lf _ reps deadEnd) = do
       unless (deadEnd /= Just True)
         (Left "dead-end external is outside the producer scope")
       ext <- refIdent "external value" extIdent
-      pure (ext, arity, lf)
+      pure (ext, arity, lf, fmap (map repSpelling) reps)
     refBodies =
-      [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops, isRefBody ident]
-    isRefBody ident = case refBodyShape doc ident of
-      Just _ -> True
-      Nothing -> False
+      [(ident, rhs) | (ident, _, (TopClosure _ rhs, _)) <- tops]
     bodyOperands (ident, rhs) = do
       body <- closureBody ident rhs
-      case body of
-        AstApp _ args -> pure [key | AstVar v <- args, Just key <- [toKey v]]
-        _ -> pure []
+      pure (operands body)
+    operands body = case body of
+      AstApp _ args -> argKeys args
+      AstOp _ args _ _ -> argKeys args
+      AstCon _ args _ -> argKeys args
+      AstCase scrut _ _ alts -> operands scrut ++ concat [operands rhs | AstAlt _ _ rhs <- alts]
+      _ -> [] -- Other body shapes are refused by skeleton extraction.
+    argKeys args = [key | AstVar v <- args, Just key <- [toKey v]]
     toKey v = case refIdent "REF value operand" v of
       Right key -> Just key
       Left _ -> Nothing

@@ -22,10 +22,11 @@ import FinishedMethod
   , fmName
   , fmOwner
   )
-import Jstg.Ast (AstDoc, readAstDoc)
+import Jstg.Ast (AstDoc (..), AstExternal (..), AstRep (..), identName, readAstDoc)
 import Jstg.Json (parseJson)
 import ModuleRefTailJoin
   ( RefJoinRefusal (..)
+  , agreeStaticKinds
   , classifyRefJoin
   , refBuildContext
   , refDeclFor
@@ -66,9 +67,41 @@ main = do
   contradiction hello
   positive synth
   importPositive importDoc
+  importedValueProofControls importDoc
   importNegative importDoc
   calleeEscape synth
   putStrLn "ModuleRefTailJoinCheck: focused checks passed"
+
+-- | Runtime imports cannot stand in for value provenance. The source
+-- declaration alone proves a static CAF, and malformed roles still refuse
+-- even when a forged arity-zero Info-import row claims the identity.
+importedValueProofControls :: AstDoc -> IO ()
+importedValueProofControls doc = do
+  let key = extImpIdent "extThunkVal"
+      rows = [LM.StaticEntry key "caf"]
+      forgedImports = [LM.Import key 0 [] (Just ["lifted"])]
+      matches (AstExternal ident _ _ _ _ _) = ident == externalIdentity
+      externalIdentity = case [ident | AstExternal ident _ _ _ _ _ <- astExternals doc,
+                                      identName ident == "extThunkVal"] of
+        [ident] -> ident
+        _ -> error "value-proof fixture lacks a unique extThunkVal"
+      changed arity lf reps deadEnd = doc { astExternals =
+        [if matches ext then AstExternal ident arity lf details reps deadEnd else ext
+        | ext@(AstExternal ident _ _ details _ _) <- astExternals doc] }
+      refuses candidate = case agreeStaticKinds candidate forgedImports rows of
+        Left RefJoinContradiction{} -> True
+        _ -> False
+  assert "source-declared CAF needs no runtime Info import"
+    (agreeStaticKinds doc [] rows == Right ())
+  mapM_ (\(label, candidate) -> assert label (refuses candidate))
+    [ ("function declaration cannot prove a CAF", changed 0 "function" (Just [AstRep "lifted"]) Nothing)
+    , ("positive arity cannot prove a CAF", changed 1 "thunk" (Just [AstRep "lifted"]) Nothing)
+    , ("wrong result representation cannot prove a CAF", changed 0 "thunk" (Just [AstRep "addr"]) Nothing)
+    , ("missing representation cannot prove a CAF", changed 0 "thunk" Nothing Nothing)
+    , ("dead-end declaration cannot prove a CAF", changed 0 "thunk" (Just [AstRep "lifted"]) (Just True))
+    , ("missing declaration cannot be replaced by an Info import", doc { astExternals = filter (not . matches) (astExternals doc) })
+    , ("duplicate declarations cannot prove a CAF", doc { astExternals = astExternals doc ++ filter matches (astExternals doc) })
+    ]
 
 loadDoc :: String -> FilePath -> IO AstDoc
 loadDoc label path = do
@@ -203,7 +236,7 @@ importImports =
 
 -- | The import-document statics rows: the @blobImp@ address bytes and
 -- the 0-arity imported-thunk proven slot. The latter has no document
--- item; the join agrees it against the arity-0 import row instead.
+-- item; the join agrees it against the exact bound external declaration.
 importStatics :: [LM.StaticEntry]
 importStatics =
   [ LM.StaticEntry (impIdent "blobImp") "addr"

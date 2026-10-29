@@ -714,6 +714,43 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
+  /** Strict full-closure diagnostic: retain the bad JAR, overlay only fresh native entries. */
+  private static void nativeLocalLinkProbe(Path mainPath, Path helperPath, Path failedJar)
+      throws Exception {
+    Map<String, byte[]> original = readProgramJar(failedJar);
+    try {
+      linkRecordedRoot(original);
+      check("retained local JAR reproduces value-as-function import refusal", false);
+    } catch (Linker.Refused refused) {
+      check("retained local JAR reproduces value-as-function import refusal",
+          refused.getMessage().equals(
+              "Main imports GHC.Internal.IO.Handle.FD.stdout, which is not a function"));
+      System.out.println("  retained refusal: " + refused.getMessage());
+    }
+    nativeLocalEnvelopeChecks(mainPath, helperPath);
+    Map<String, byte[]> fresh = ModuleEnvelopeMain.buildEntries(
+        List.of(Files.readAllBytes(helperPath), Files.readAllBytes(mainPath)));
+    Map<String, byte[]> overlaid = new LinkedHashMap<>(original);
+    overlaid.putAll(fresh);
+    Info[] roots = linkRecordedRoot(overlaid);
+    check("fresh native local metadata links against the retained actual boot closure",
+        roots.length > 0 && roots[0] != null);
+    // No Fiber is run. This proves the strict Linker/constructor path only;
+    // fresh installed compilation and copied-JAR execution remain separate.
+  }
+
+  private static Info[] linkRecordedRoot(Map<String, byte[]> files) throws Exception {
+    Map<String, Object> record = Json.obj(
+        Json.parse(files.get(ModuleEnvelopeMain.ENTRY_RESOURCE)), "entry record");
+    if (Json.num(record.get("schema"), "schema") != 1
+        || !Boolean.TRUE.equals(record.get("io"))) {
+      throw new IllegalArgumentException("program JAR does not carry the recorded IO entry");
+    }
+    Map<String, Object> root = Json.obj(record.get("entry"), "entry");
+    String declaring = Json.str(record.get("declaring_module"), "declaring_module");
+    return new Linker(files).linkRoot(root, declaring, 1, List.of(), List.of("lifted"));
+  }
+
   /**
    * Repeatable {@code --envelope} collects in argv order, even with
    * {@code --jar} interleaved: two copies refuse the duplicate class
@@ -900,6 +937,14 @@ public final class ModuleEnvelopeMainCheck {
    * controller.
    */
   public static void main(String[] args) throws Exception {
+    if (args.length == 4 && args[0].equals("--native-local-link-probe")) {
+      nativeLocalLinkProbe(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " native local link checks failed");
+      }
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " native local link checks passed");
+      return;
+    }
     // Focused source-consumer check, not --program-jar execution acceptance.
     if (args.length == 3 && args[0].equals("--native-local-envelopes")) {
       nativeLocalEnvelopeChecks(Path.of(args[1]), Path.of(args[2]));

@@ -237,6 +237,13 @@ nativeLocalImportControls tool = do
     (all ((/= LM.KindCaf) . LM.bindingKind) (envBindings entry))
   assert "local Main binds the actual imported Greeting CAF"
     (LM.StaticEntry greeting "caf" `elem` envStaticRows entry)
+  assert "local Main runtime imports contain only its called functions in source order"
+    (map LM.identName (envImports entry) == ["hPutStr2", "runMainIO1"])
+  assert "local Main import arities remain logical while representations are physical"
+    (map (\imp -> (LM.importArity imp, LM.importArgReps imp)) (envImportRows entry)
+      == [(4, ["lifted", "lifted", "lifted"]), (2, ["lifted"])])
+  assert "local Greeting runtime imports contain only unpackCString#"
+    (map LM.identName (libImports helper) == ["unpackCString#"])
   assert "local Main main1 retains Greeting reachability"
     (case [row | row <- envBindings entry, LM.bindingId row == main1] of
       [row] -> greeting `elem` LM.bindingRefs row

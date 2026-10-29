@@ -807,7 +807,16 @@ buildLibraryEnvelope doc req methods = do
       staticRows =
         [LM.StaticEntry ident (staticKindOf classified doc ident) | ident <- statics]
   Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) methods
-    libraries statics (libraryDataBindings req) bindings (mrImports req) staticRows ctors defs)
+    libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs)
+
+-- | Request call sites retain a "void" placeholder per erased formal so
+-- their logical arity and source argument agreement remain checkable. The
+-- runtime manifest carries physical lanes, as Codegen does: erase only those
+-- validated placeholders, without changing arity or result representations.
+runtimeImportRows :: ModuleRequest -> [LM.Import]
+runtimeImportRows req =
+  [imp { LM.importArgReps = filter (/= "void") (LM.importArgReps imp) }
+  | imp <- mrImports req]
 
 -- | Derive one canonical selection from a code binding: the worker
 -- replays the recorded identity; the label is the authoritative
@@ -1371,7 +1380,7 @@ buildCollectionEnvelope doc req casm = do
         [LM.StaticEntry ident (staticKindOf classified doc ident) | ident <- cgStatics geo]
   Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) methods
     (cgImports geo) (cgStatics geo) (cgData geo)
-    entryId (peDeclaringModule entry) entryLabel bindings (mrImports req) staticRows ctors defs)
+    entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs)
 
 -- | Manifest binding rows for the generic collection join, in
 -- document order. String items are address rows with the validated

@@ -29,7 +29,8 @@
 --   against the source document first ('agreeStaticKinds': @addr@
 --   rows are string items, @caf@ rows are updatable @caf@ nullary
 --   closures, @static@ rows are constructor statics, and unpinned
---   kind strings contradict), then static kinds map the agreed rows
+--   kind strings contradict; imported values require matching nullary
+--   lifted external declarations), then static kinds map the agreed rows
 --   (@addr@ raw address bytes, @caf@ CAF cells, @static@ constructor
 --   statics; anything else rides along quoted, never admitted) and a
 --   forged @addr@-as-@caf@ row refuses at the helper's lifted-value
@@ -99,6 +100,7 @@ import Jstg.Ast
   , AstRhs (..)
   , Entity (..)
   , astExternals
+  , repSpelling
   )
 import ModuleRefTailLower
   ( RefContext (..)
@@ -250,34 +252,20 @@ staticKindFor "caf" = RefCafCell
 staticKindFor "static" = RefConValue
 staticKindFor other = RefOtherStatic other
 
--- | Agree every static row with the validated document and import
--- table before the context is built: the producer's static-kind
--- rows mirror the
--- source item shapes (@addr@ rows are string items, @caf@ rows are
--- updatable @caf@ nullary closures, @static@ rows are constructor
--- statics), with one import-table exception: a @caf@ row naming an
--- arity-0 import rides the coordinator-derived proven slot for
--- 0-arity imported thunks, which have no document item. A row whose
--- kind disagrees with its item — or resolves to no unique bound item
--- and no arity-0 import — contradicts the bound request instead of
--- relabelling the cell. Unpinned kind strings contradict
--- too: the producer only ever emits the three pinned rows, so
--- anything else is a forged or corrupted row, never a quiet
--- 'RefOtherStatic' admission through this lane.
+-- | Agree every static row with the bound source before building context.
+-- Owned rows retain their item-kind checks. Imported CAF/constructor values
+-- require a unique, nullary, lifted, non-dead-ending external declaration
+-- of the matching lifecycle; callable Info imports are not value proofs.
+-- Unpinned kinds and missing or contradictory declarations refuse.
 agreeStaticKinds :: AstDoc -> [LM.Import] -> [LM.StaticEntry] -> Either RefJoinRefusal ()
-agreeStaticKinds doc imports = mapM_ agree
+agreeStaticKinds doc _imports = mapM_ agree
   where
     agree entry = case (LM.staticEntryKind entry, findSourceItem doc (LM.staticEntryId entry)) of
       ("addr", Just (AstString _ _)) -> Right ()
       ("caf", Just (AstBindGroup _ [AstBind _ rhs])) | isCafClosure rhs -> Right ()
-      ("caf", Nothing) | isArityZeroImport (LM.staticEntryId entry) -> Right ()
+      ("caf", Nothing) | isDeclaredValue "thunk" (LM.staticEntryId entry) -> Right ()
       ("static", Just (AstBindGroup _ [AstBind _ AstConRhs{}])) -> Right ()
-      -- Imported constructor values (a @con-worker@ external used as a
-      -- value, e.g. @True@) have no document item: the identity rides
-      -- the import row's declaration, and the static row names that
-      -- same identity. Anything else without a source item still
-      -- contradicts, exactly as before.
-      ("static", Nothing) | isConstructorImport (LM.staticEntryId entry) -> Right ()
+      ("static", Nothing) | isDeclaredValue "constructor" (LM.staticEntryId entry) -> Right ()
       (_, Nothing) -> Left (RefJoinContradiction
         ("request static row resolves to no unique bound item: "
           ++ LM.prettyIdentity (LM.staticEntryId entry)))
@@ -287,20 +275,12 @@ agreeStaticKinds doc imports = mapM_ agree
     isCafClosure AstClosure{ closureUpdate = update, closureCcs = ccs, closureArgs = args } =
       update == "updatable" && ccs == "caf" && null args
     isCafClosure _ = False
-    -- 0-arity imported thunks ride proven statics slots but have no
-    -- document item: the coordinator derives 'RefCafCell' from the
-    -- arity-0 import row itself.
-    isArityZeroImport ident = case [imp | imp <- imports, LM.importId imp == ident] of
-      [imp] -> LM.importArity imp == 0
-      _ -> False
-    -- A constructor-identity external used as a value: exactly one
-    -- @constructor@ external converts to this identity. The import row
-    -- carries the declaration; the document carries no item by
-    -- construction, so this is the only leg that may mint the row.
-    isConstructorImport ident = case
-      [ () | AstExternal ext _ "constructor" _ _ _ <- astExternals doc
-           , toStatic ext == Just ident ] of
-      [_] -> True
+    -- Compare full identities and every role-bearing declaration field.
+    isDeclaredValue lifecycle ident = case
+      [ (arity, lf, fmap (map repSpelling) reps, deadEnd)
+      | AstExternal ext arity lf _ reps deadEnd <- astExternals doc
+      , toStatic ext == Just ident ] of
+      [(0, lf, Just ["lifted"], deadEnd)] -> lf == lifecycle && deadEnd /= Just True
       _ -> False
 
 -- | Build the authoritative lowering context from validated request
