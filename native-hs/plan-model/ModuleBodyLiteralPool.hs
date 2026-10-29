@@ -8,7 +8,7 @@ import Control.Monad (unless)
 import qualified LinkMetadata as LM
 import Jstg.Ast (AstDoc)
 import ModuleLexicalInfo
-import ModuleRequest
+import ModuleRequest hiding (encodeIdentity)
 import PlanModel (PJson (..))
 
 data BodyLiteral = BodyLiteral
