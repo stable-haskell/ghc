@@ -2245,14 +2245,14 @@ implementation. Accepted installations stay immutable while the next batch is pr
 
 | Owner / model | Actual work | Reserved paths | Next result / dependency |
 | --- | --- | --- | --- |
-| Root / gpt-6.1-sol | Senior supervision, integration, consequential review and qualification | Integration tree; shared Java writer/replay/envelope, Make/install, CURRENT | Keep qualified list/Double/no-Python installations unchanged. Native006 build passed8.193s and actual envelope3 passed1.025s; review exact one-frame carrier, then maintained installed006/JAR acceptance. One leased heavy job. |
-| sol_native_apply_finish / gpt-6.1-sol | Implementation: retained native T7689 source/capture/codec owner | Isolated T7689 WT; ModuleLexicalThunkPlan + native Model/Request/source projection | Actual947936 AST gives136 private thunks, max4W4R and four mixed resumes. Pure plan and actual codec/source projection PASS142 Info claims (136 private thunks+4 resumes+2 public). Continuing source-bound captured-thunk/mixed-resume method emission. Full T7689 envelope/JVM UNRUN. |
-| luna_upstream_next / gpt-6-luna | Implementation: new typed Java lexical context | Isolated lexical-info WT; typed context helpers/checks; proposed ModuleEnvelopeMain/ModuleCodeWriter consumer changes serialized at integration | Actual native request parity PASS55 lexical+24 literal controls. Continuing additive envelope/ModuleSpec/Info/literal-pool Java consumer in isolated WT; Root retains Replay gate and shared integration. Runtime waits for source-bound methods and reviewed carrier. |
-| luna_stm_retry_slice / gpt-6-luna | Implementation: cgrun006 bounded source family and existing closed-thunk method emission | Isolated006 WT; new ModuleLazyListTakePlan/Methods/Checks and fixture | Original recursive static list is supported by existing Linker SCC holders. Full native envelope now PASS from actual source/doc; adding actual class-execution and complete producer/refusal regression. Root integrates shared carrier and runs installed acceptance; no006 runtime pass yet. |
+| Root / gpt-6.1-sol | Senior supervision, integration, consequential review and qualification | Integration tree; shared Java writer/replay/envelope, Make/install, CURRENT | Qualified006 fresh-source/JAR and official normal harness PASS; guard fix0ecc narrow/native/JVM PASS. Keep passing prefixes immutable. Wire source-bound T7689 full envelope, review contextual carriers, then one assembled install/acceptance. |
+| sol_native_apply_finish / gpt-6.1-sol | Implementation: retained native T7689 source/capture/codec owner | Isolated T7689 WT; lexical source/codec/method helpers and proposed native FinishedMethod contextual gate | Actual947936 AST gives136 private thunks, max4W4R and four mixed resumes. Pure plan and actual codec/source projection PASS142 Info claims (136 private thunks+4 resumes+2 public). Actual141 lexical methods b0..140 emitted (maxlocals26/maxops453); native contextual gate under focused execution. Full142-method envelope/installed JVM UNRUN. |
+| luna_upstream_next / gpt-6-luna | Implementation: retained Java lexical consumer/carrier owner | Isolated /private/tmp/jvm-ghc-lexical-consumer-20261030; typed contexts, pool helper, proposed Main/Writer/Replay contextual gate; Root serializes intake | Actual native request parity PASS55 lexical+24 literal controls. Actual141 source methods verify/replay; pure pool8 and geometry12 controls pass. Retained author fixes exact reservation/array-local review findings before Root consequential intake. Full runtime waits for complete native envelope. |
+| luna_stm_retry_slice / gpt-6-luna | Implementation: next independent user-data/recursive-function source family; retained006 correction owner | New /private/tmp/0029-upstream-cgrun007-20261030; NEW ModuleAlgebraicTreePlan/Methods/Checks +007 fixture/E2E; no shared edits | 006 accepted and leaf refusal fixed. Actual007 O0 capture6fdc9b81; current native decline: let outside producer scope. Prove source-derived constructor chain and recursive height function using explicit-stack calls; shared integration later. |
 
 Latest direct user supervision directive ADOPTED: root Sol plus three retained
 authors are active (native captured-thunk emission, Java lexical consumer, and
-006 execution regressions). Occupied4/4 sessions; available0. No duplicate author
+007 constructor/function implementation). Occupied4/4 sessions; available0. No duplicate author
 or extra manager. Source-only deliveries remain separate from qualification.
 The completed Double/T7689-fixture author is retained for corrections without a
 live slot. Source deliveries, focused physical execution and compiled Haskell
@@ -2269,8 +2269,11 @@ install198.874s; maintained acceptance3/3 including2 source controls passed
 Retained667 installed bindings and logs/JAR in
 `.build/deliverables/cgrun006-batch-20261030/`. New regression found a separate
 malformed-envelope refusal gap: a constructor-only private leaf bypassed the
-exact reservation/frame-budget check. Root is repairing that gate before the
-next refusal-qualified installation; the valid-source execution above stands.
+exact reservation/frame-budget check. Fixed in0eccd33b5; maintained target
+PASS62.430s, including native direct refusals and39 generated JVM checks;
+353 legacy+45 closed-private+79 typed controls also PASS1.030s. These are
+focused source/physical-gate results; the prior installation remains immutable.
+Official006 normal-way also PASS55.461s (one normal pass, one g1skip).
 Private AST path claims are checked by native source re-derivation, not invented
 from Java's AST-free envelope. No Goal0029/full-compatibility completion claim.
 

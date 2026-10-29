@@ -493,6 +493,18 @@ under the existing bounded controller. It generates the native envelope from
 the pinned repository fixture, verifies the real generated class and checks
 its `9..1` list, explicit tail frame and logical allocation charge.
 
+The original `cgrun006` lazy-list program also passes fresh native and installed
+compilation at `-O0`, with two copied-only JAR launches printing exact `13\n`,
+empty runtime stderr and exit 0. The accepted installation is
+`/private/tmp/jvm-ghc-install-0029-cgrun006`; source/JSTG/JAR receipts and 667
+installed bindings are retained in `.build/deliverables/cgrun006-batch-20261030/`.
+The official upstream case passes one normal way with one skipped `g1` way.
+Run the maintained source, refusal and generated-thunk protocol checks under the
+existing bounded controller with
+`nix develop -c make compiler-native-lazy-list-take-check`. A subsequent focused
+repair closes malformed private-leaf reservation/frame refusals; the earlier
+installed valid-source result is kept bound to its original installation.
+
 The copied native-only installation also passed fresh Hello and changed-greeting
 compilation, with bound production source/JSTG/JAR receipts and two copied-JAR
 launches each. Evidence is under
