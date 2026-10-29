@@ -19,8 +19,9 @@ diagnostics and RTS flags remain unsupported. There is no quiet-output filter
 or alternate compiler pipeline; the default recipe remains normal/-O0.
 
 GHC_JVM_TEST_COMPILER selects one absolute installed bin/jvm-unknown-java25-ghc.
-Metadata checks bind that prefix's frontend/profile and recorded JDK; they do
-not prove an installation qualified, nor interrogate the host GHC. Actual runs
+Metadata checks bind that prefix's frontend/profile and recorded JDK, including
+the native boot-consumer bridge's exact producer/index/consumer/doc bindings.
+They do not prove an installation qualified, nor interrogate the host GHC. Actual runs
 still require a caller-bound complete installation and the existing admitted
 whole-tree/resource controller. That controller keeps the harness outside SB.
 With no native lease request, this adapter execs the caller-bound compiler SB
@@ -108,6 +109,77 @@ def _non_json_constant(value):
     raise AdapterError(f'non-JSON metadata constant: {value}')
 
 
+def _json(raw: bytes):
+    return json.loads(raw.decode('utf-8'), object_pairs_hook=_unique,
+                      parse_constant=_non_json_constant)
+
+
+def _sha(value) -> bool:
+    return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
+
+
+def _boot_docs(rows, directory: Path) -> list[tuple[Path, str]]:
+    if not isinstance(rows, list) or not rows:
+        raise AdapterError('boot-library metadata has no documents')
+    docs = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise AdapterError('boot-library document must be an object')
+        path, digest = row.get('path'), row.get('sha256')
+        if not isinstance(path, str) or not path or '\0' in path or not _sha(digest):
+            raise AdapterError('invalid boot-library document path/hash')
+        # Lexical only: retain .. and never resolve through filesystem symlinks.
+        docs.append((directory / path, digest))
+    return docs
+
+
+def _bind_boot_consumer(index: Path, raw: bytes, value: dict, frontend_sha: str) -> None:
+    """Mirror native bridge bindings, never its independent use-time validation.
+
+    parseBootConsumerRecord/checkBootConsumerProducer/authorizeBootConsumer in
+    InstalledResources.hs define this contract. A validation label is grammar,
+    not evidence: compilation still invokes the native gate over live bytes.
+    """
+    producer_sha = value['profile'].get('frontend_sha256')
+    if not _sha(producer_sha):
+        raise AdapterError('invalid boot profile frontend hash')
+    record = index.with_name('bootlib.consumer.json')
+    try:
+        record.lstat()
+    except FileNotFoundError:
+        # Only genuine absence selects the original single-frontend contract.
+        if producer_sha != frontend_sha:
+            raise AdapterError('installed frontend hash does not match boot profile')
+        return
+    bridge = _json(_read(record))  # directories/dangling links/read errors refuse
+    if not isinstance(bridge, dict) or set(bridge) != {
+            'schema', 'producer', 'consumer', 'profile', 'docs', 'validation'}:
+        raise AdapterError('unknown boot consumer record shape')
+    if type(bridge['schema']) is not int or bridge['schema'] != 1:
+        raise AdapterError('unsupported boot consumer record schema')
+    if any(not isinstance(bridge[k], dict)
+           for k in ('producer', 'consumer', 'profile', 'validation')):
+        raise AdapterError('invalid boot consumer record sections')
+    producer, consumer = bridge['producer'], bridge['consumer']
+    if not all(_sha(v) for v in (producer.get('frontend_sha256'),
+                                producer.get('index_sha256'), consumer.get('frontend_sha256'))):
+        raise AdapterError('invalid boot consumer record hash')
+    if any(bridge['profile'].get(k) != value['profile'][k]
+           for k in ('ghc_version', 'jstg_abi')):
+        raise AdapterError('boot consumer profile does not match boot profile')
+    docs = _boot_docs(bridge['docs'], index.parent)
+    validation = bridge['validation']
+    if validation.get('tool') != 'jstg2' or validation.get('result') != 'accepted' \
+            or type(validation.get('docs_validated')) is not int \
+            or validation['docs_validated'] != len(docs):
+        raise AdapterError('invalid boot consumer validation declaration')
+    if producer['frontend_sha256'] != producer_sha \
+            or producer['index_sha256'] != hashlib.sha256(raw).hexdigest() \
+            or consumer['frontend_sha256'] != frontend_sha \
+            or docs != _boot_docs(value.get('docs'), index.parent):
+        raise AdapterError('boot consumer producer/index/consumer/doc bindings do not match')
+
+
 def load_target(environ: Mapping[str, str]) -> InstalledTarget:
     """Read-only structural/byte binding, not a runtime or install receipt."""
     compiler = _absolute(environ.get(COMPILER_ENV, ''), COMPILER_ENV)
@@ -123,8 +195,7 @@ def load_target(environ: Mapping[str, str]) -> InstalledTarget:
         raise AdapterError('compiler must be a native executable, not a script/legacy alias')
     index = prefix / 'share/ghc-jvm/bootlib.index.json'
     raw = _read(index)
-    value = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique,
-                       parse_constant=_non_json_constant)
+    value = _json(raw)
     if not isinstance(value, dict) or type(value.get('schema')) is not int or value['schema'] != 1:
         raise AdapterError('unsupported boot-library index schema')
     profile = value.get('profile')
@@ -132,11 +203,10 @@ def load_target(environ: Mapping[str, str]) -> InstalledTarget:
             ('ghc_version', '9.14'), ('jstg_abi', 'jstg-2.2-draft'),
             ('ghc_src', str(PINNED_SOURCE)))):
         raise AdapterError('installed boot profile does not match pinned GHC9.14/JSTG2.2 source')
-    frontend_sha = profile.get('frontend_sha256')
     frontend = prefix / 'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend'
-    if not isinstance(frontend_sha, str) or not re.fullmatch('[0-9a-f]{64}', frontend_sha) \
-            or not frontend.is_file() or _sha_file(frontend) != frontend_sha:
-        raise AdapterError('installed frontend hash does not match boot profile')
+    if not frontend.is_file():
+        raise AdapterError('installed frontend is unavailable')
+    _bind_boot_consumer(index, raw, value, _sha_file(frontend))
     if not isinstance(value.get('docs'), list) or not value['docs']:
         raise AdapterError('boot-library index has no documents')
     record = _read(prefix / 'libexec/ghc-jvm/jdk-home.txt', 65536).decode('utf-8').strip()

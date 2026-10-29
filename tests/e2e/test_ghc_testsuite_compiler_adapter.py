@@ -46,6 +46,7 @@ class AdapterTest(unittest.TestCase):
         self.compiler = self.prefix / 'bin' / adapter.COMPILER_NAME
         self.frontend = self.prefix / 'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend'
         self.index = self.prefix / 'share/ghc-jvm/bootlib.index.json'
+        self.consumer = self.index.with_name('bootlib.consumer.json')
         self.jdk = Path('/__jvm_harness_memory__/jdk25')
         self.jdk_record = self.prefix / 'libexec/ghc-jvm/jdk-home.txt'
         self.profile = Path('/__jvm_harness_memory__/compiler.sb')
@@ -66,6 +67,7 @@ class AdapterTest(unittest.TestCase):
         self.env = {adapter.COMPILER_ENV: str(self.compiler),
                     adapter.PROFILE_ENV: str(self.profile)}
         original_open, original_resolve, original_file = Path.open, Path.resolve, Path.is_file
+        original_lstat = Path.lstat
 
         def memory(path):
             return str(path).startswith('/__jvm_harness_memory__/')
@@ -79,7 +81,15 @@ class AdapterTest(unittest.TestCase):
                 raise FileNotFoundError(str(path))
             return io.BytesIO(self.files[str(path)])
 
+        def lstatted(path, *args, **kwargs):
+            if not memory(path):
+                return original_lstat(path, *args, **kwargs)
+            if str(path) not in self.files:
+                raise FileNotFoundError(str(path))
+            return SimpleNamespace()
+
         patches = [mock.patch.object(Path, 'open', opened),
+                   mock.patch.object(Path, 'lstat', lstatted),
                    mock.patch.object(Path, 'resolve', lambda p, strict=False:
                                      p if memory(p) else original_resolve(p, strict=strict)),
                    mock.patch.object(Path, 'is_file', lambda p:
@@ -91,6 +101,24 @@ class AdapterTest(unittest.TestCase):
 
     def set_index(self, value):
         self.files[str(self.index)] = json.dumps(value).encode()
+
+    def bridge(self):
+        boot = copy.deepcopy(self.boot)
+        boot['profile']['frontend_sha256'] = 'b' * 64  # preserved old producer
+        boot['docs'].append({'path': 'docs/Other.jstg.json', 'sha256': 'c' * 64})
+        self.set_index(boot)
+        record = {'schema': 1, 'producer': {
+            'frontend_sha256': boot['profile']['frontend_sha256'],
+            'index_sha256': hashlib.sha256(self.files[str(self.index)]).hexdigest()},
+            'consumer': {'frontend_sha256': self.boot['profile']['frontend_sha256']},
+            'profile': {'ghc_version': '9.14', 'jstg_abi': 'jstg-2.2-draft'},
+            'docs': copy.deepcopy(boot['docs']),
+            'validation': {'tool': 'jstg2', 'result': 'accepted', 'docs_validated': 2}}
+        self.set_consumer(record)
+        return record
+
+    def set_consumer(self, record):
+        self.files[str(self.consumer)] = json.dumps(record).encode()
 
     def invoke(self, args, env=None):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -148,6 +176,119 @@ class AdapterTest(unittest.TestCase):
         self.set_index(dict(self.boot, docs=[]))
         with self.assertRaises(adapter.AdapterError):
             adapter.load_target(self.env)
+
+    def test_consumer_bridge_binds_preserved_index_and_serving_frontend_without_exec(self):
+        record = self.bridge()
+        # Match native relative/absolute lexical row normalization after relocation.
+        record['docs'][0]['path'] = str(self.index.parent / 'docs/./Prelude.jstg.json')
+        # Receipt annotations are native-compatible metadata, never validation proof.
+        record['validation'].update(reuse='validation-receipt', receipt_sha256='d' * 64)
+        self.set_consumer(record)
+        rc, stdout, stderr, execute = self.invoke(['--info'])
+        self.assertEqual((rc, stderr), (0, ''))
+        self.assertIn(hashlib.sha256(self.files[str(self.index)]).hexdigest(), stdout)
+        self.assertEqual(json.loads(self.files[str(self.index)])['profile']['frontend_sha256'], 'b' * 64)
+        execute.assert_not_called()
+
+    def test_consumer_bridge_refuses_each_mismatched_live_binding(self):
+        good = self.bridge()
+        changes = [(['producer', 'frontend_sha256'], 'e' * 64),
+                   (['producer', 'index_sha256'], 'e' * 64),
+                   (['consumer', 'frontend_sha256'], 'e' * 64),
+                   (['profile', 'ghc_version'], '9.12'),
+                   (['profile', 'jstg_abi'], 'jstg-2'),
+                   (['docs', 0, 'path'], 'docs/Wrong.jstg.json'),
+                   (['docs', 0, 'sha256'], 'e' * 64)]
+        for keys, value in changes:
+            changed = copy.deepcopy(good)
+            part = changed
+            for key in keys[:-1]:
+                part = part[key]
+            part[keys[-1]] = value
+            self.set_consumer(changed)
+            with self.subTest(keys=keys), self.assertRaises(adapter.AdapterError):
+                adapter.load_target(self.env)
+        changed = copy.deepcopy(good)
+        changed['docs'].reverse()
+        self.set_consumer(changed)
+        with self.assertRaisesRegex(adapter.AdapterError, 'bindings'):
+            adapter.load_target(self.env)
+        self.set_consumer(good)
+        self.files[str(self.index)] += b'\n'  # parsed object unchanged, exact bytes differ
+        with self.assertRaisesRegex(adapter.AdapterError, 'bindings'):
+            adapter.load_target(self.env)
+
+    def test_consumer_bridge_accepted_label_cannot_replace_actual_frontend_binding(self):
+        self.bridge()
+        self.files[str(self.frontend)] = b'a different serving frontend'
+        with self.assertRaisesRegex(adapter.AdapterError, 'bindings'):
+            adapter.load_target(self.env)
+
+    def test_consumer_bridge_schema_sections_hashes_paths_and_declarations_refuse(self):
+        good = self.bridge()
+        changes = [(['schema'], True), (['schema'], 2), (['schema'], '1'),
+                   (['extra'], 1), (['producer'], []), (['consumer'], None),
+                   (['profile'], '9.14'), (['validation'], True), (['docs'], []),
+                   (['docs'], [False]), (['docs', 0, 'path'], ''),
+                   (['docs', 0, 'path'], 'docs/\0bad'),
+                   (['docs', 0, 'sha256'], 'A' * 64),
+                   (['producer', 'index_sha256'], False),
+                   (['producer', 'frontend_sha256'], 'bad'),
+                   (['consumer', 'frontend_sha256'], 'A' * 64),
+                   (['validation', 'tool'], 'native'),
+                   (['validation', 'result'], 'pending'),
+                   (['validation', 'docs_validated'], True),
+                   (['validation', 'docs_validated'], 2.0),
+                   (['validation', 'docs_validated'], 1)]
+        for keys, value in changes:
+            changed = copy.deepcopy(good)
+            part = changed
+            for key in keys[:-1]:
+                part = part[key]
+            part[keys[-1]] = value
+            self.set_consumer(changed)
+            with self.subTest(keys=keys, value=value), self.assertRaises(adapter.AdapterError):
+                adapter.load_target(self.env)
+
+    def test_present_bad_consumer_refuses_even_for_matching_legacy_frontend(self):
+        for raw in (b'{}', b'{"schema":1,"schema":1}', b'\xff', b'{"schema":NaN}',
+                    b'x' * (adapter.MAX_METADATA + 1)):
+            self.files[str(self.consumer)] = raw
+            with self.subTest(size=len(raw)), self.assertRaises((adapter.AdapterError, UnicodeError)):
+                adapter.load_target(self.env)
+
+    def test_consumer_bridge_duplicate_nested_key_and_missing_fields_refuse(self):
+        good = self.bridge()
+        raw = json.dumps(good).replace('"consumer": {',
+                                      '"consumer": {"frontend_sha256": "' + 'e' * 64 + '", ')
+        self.files[str(self.consumer)] = raw.encode()
+        with self.assertRaisesRegex(adapter.AdapterError, 'duplicate JSON key'):
+            adapter.load_target(self.env)
+        for keys in (['docs'], ['profile', 'jstg_abi'], ['producer', 'index_sha256'],
+                     ['consumer', 'frontend_sha256'], ['validation', 'docs_validated']):
+            changed = copy.deepcopy(good)
+            part = changed
+            for key in keys[:-1]:
+                part = part[key]
+            del part[keys[-1]]
+            self.set_consumer(changed)
+            with self.subTest(keys=keys), self.assertRaises(adapter.AdapterError):
+                adapter.load_target(self.env)
+
+    def test_consumer_record_only_genuine_absence_uses_legacy_binding(self):
+        self.bridge()
+        del self.files[str(self.consumer)]
+        with self.assertRaisesRegex(adapter.AdapterError, 'frontend hash'):
+            adapter.load_target(self.env)
+        self.set_index(self.boot)
+        with mock.patch.object(Path, 'lstat', return_value=SimpleNamespace()):
+            # Present symlink whose read is ENOENT must not fall back to legacy.
+            with self.assertRaises(FileNotFoundError):
+                adapter.load_target(self.env)
+        for error in (PermissionError('denied'), IsADirectoryError('directory')):
+            with mock.patch.object(Path, 'lstat', side_effect=error):
+                with self.subTest(error=error), self.assertRaises(type(error)):
+                    adapter.load_target(self.env)
 
     def test_duplicate_invalid_utf8_and_oversize_metadata_refuse(self):
         for raw in (b'{"schema":1,"schema":1}', b'\xff', b'{"schema":NaN}',
