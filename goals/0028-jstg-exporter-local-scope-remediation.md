@@ -2219,13 +2219,49 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-### Active execution override: Codex Luna/Sol trial (2026-10-29)
+### Standing execution override: Sol supervision, concurrent Luna authors (2026-10-29)
 
-Root gpt-6.1-sol owns integration/qualification. Luna authors coherent slices;
-Sol supervises/reviews and implements consequential provenance design directly.
-No Muse continuation or push. Original two-fix trial qualified; no model-speed
-claim. Keep one heavy job; <=6 writers including ALL descendants, actual session
-capacity4. Carry unchanged passed evidence; no ceremony or per-commit full gate.
+ADOPTED user scheduling directives from queued messages01a186d7-e824 and
+01a187a4-5826 (read12:36Z). These supersede the fixed two-fix trial limit:
+Root gpt-6.1-sol supervises, owns integration/host resources and reviews
+consequential batches; prefer native gpt-6-luna authors on large coherent
+independent outcomes. Normally root+3 useful authors within actual4-session
+capacity; <=6 writers inclALLdescendants, one heavy job. Isolated/disjoint
+worktrees; retain existing Sol-authored semantic fixes with their author;
+refill ready slots, never count queued/idle/completed as implementation.
+Keep passing compiler/artifact bindings stable while authors prepare next
+batch; batch shared artifact/receipt refreshes, reuse valid checks. No new
+approval/review-clock/orchestration layer, changed hard caps, oracle weakening,
+Muse continuation or push. Startup work is secondary and instrument-first;
+Goal0030 research must not displace0029.
+
+Actual dispatched lanes and paths:
+- `/root/luna_compiler_regressions`: REF/application check repairs,
+  ModuleRefTailLowerCheck.hs +private ref-tail-check fixture; DELIVERED873609970,
+  integratede1496070b, strict GHC/runtime check PASS. Ready for next source-family
+  outcome; Sol retains application implementation8ceeda6bf.
+- `/root/luna_closure_link_finish`: native-GHC reference/tool bindings including
+  otool/LLVM aliases; DELIVERED4e0ca650a, integrated8ef50d049, native_reference_tools.py,
+  its test and FP consumer only. Ten combined pure controls PASS0.501s; actual
+  maintained helper qualification queued behind one-heavy lease, not counted
+  as active implementation.
+- `/root/luna_upstream_next`: next official pinned primops caseT7689,
+  test_ghc_testsuite_next_cases.py only; cec0a4af6+31d316555 integrated. Author
+  retained for actual setup correction: first invocation stopped before any
+  compiler while JSON-recording Path keys (0.158s test), preserved
+  `/private/tmp/jvm-ghc-upstream-T7689-official-1/`. No source/JVM failure claim.
+Root is consuming deliveries and running qualification. Delivered authors are
+idle/retained until concrete follow-up; unused slots here reflect completed
+outcomes awaiting Root's serialized qualification/new actual compiler diagnostic,
+not a host hold. Refill with useful source/test work as those dependencies resolve.
+
+Latest NEW accepted result: maintained freshFP differential BOTH PASS132.746s,
+outer137.900, `/private/tmp/jvm-ghc-fp-closure-installed-acceptance-1/` consumed57044.
+Original Float#/Double# source freshly compiled by pinned nativeGHC and ordinary
+installed native CLI; native and copiedJARs exact1.5LF/empty stderr/0. Recorded
+ownedPIDs absent at terminal; helper5568588c..., RTS060f3652..., matched receipt
+under before-fp-closure/qualified-new-inputs.json. No all-FP/primopcount/Goal29
+completion claim. Earlier source/path failures remain preserved below.
 
 **Latest functional result:** ordinary installed native CLI freshly compiled
 userError PASS58.356s and Hello PASS67.314s in one terminal126.928s batch:
