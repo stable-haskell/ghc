@@ -34,6 +34,9 @@ main = do
  assert "complete source methods, no synthetic return point" (length (envMethods env)==5 && [(miKind i,miFormalArity i,miIncomingW i,miIncomingR i) | i<-fmInfos method]==[(Thunk,0,0,0)])
  assert "Float static bits retain float source layout" ([LM.ctorFieldReps c | c<-envCtors env,LM.identName (LM.ctorId c)=="F#"]==[["float"]]
    && [LM.staticDefArgs d | d<-envStaticDefs env,LM.identName (LM.staticDefId d)=="edge"]==[[LM.ArgWord "1"]])
+ assert "static value store uses JVM array/index/value operand order"
+   ([FLoadRef 1,FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;",FLdcInt 0
+    ,FLoadRef 0,FGetField "hs/main/Main" "statics" "[Ljava/lang/Object;",FLdcInt 0,FArrayLoad,FArrayStore] `isInfixOf` fmCode method)
  assert "mask is computed from actual constructor payload" ([FGetField "ghcjvm.rts.Con$W1" "w0" "J",FStoreWord 2,FLoadWord 2,FLdcLong 4294967295,FLAnd,FStoreWord 2] `isInfixOf` fmCode method)
  assert "real itos call receives a word actual" (FInvokeStatic "ghcjvm.rts.Apply" "applyWord" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I" `elem` fmCode method)
  _ <- right "source replay" (lowerRefCaseMethods doc req alt)

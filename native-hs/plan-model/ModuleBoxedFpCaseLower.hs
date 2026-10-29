@@ -201,7 +201,8 @@ lowerBoxedFpCaseMethods doc req alt = do
         0 0 0 0 0 False
       code = [FLabel (labelName entryLabel)]
         ++ reserve "boxed_fp_entry_reserved" 0 2
-        ++ staticRef owner edgeSlot ++ storeRef0
+        ++ [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0]
+        ++ staticRef owner edgeSlot ++ [FArrayStore]
         ++ [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayLoad
            , FCheckCast "ghcjvm.rts.Con$W1"
            , FGetField "ghcjvm.rts.Con$W1" "w0" "J", FStoreWord 2
@@ -271,8 +272,6 @@ staticRef :: String -> Int -> [FinishedOp]
 staticRef owner slot =
   [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt slot, FArrayLoad]
 
-storeRef0 :: [FinishedOp]
-storeRef0 = [FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayStore]
 
 -- | Discover source entries by their complete accepted shape. This is for
 -- diagnostics and checks; no generated binder spelling selects a candidate.
