@@ -806,7 +806,7 @@ buildLibraryEnvelope doc req methods = do
   let libraries = map LM.importId (mrImports req)
       statics = map LM.staticEntryId (mrStatics req)
       staticRows =
-        [LM.StaticEntry ident (staticKindOf classified doc ident) | ident <- statics]
+        [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- statics]
   Right (LibraryEnvelope (astUnit doc) (astModule doc) (binaryOwner (mrUnit req) (mrModule req)) (mrDocHash req) (mrSrcHash req) methods
     libraries statics (libraryDataBindings req) bindings (runtimeImportRows req) staticRows ctors defs)
 
@@ -1378,7 +1378,7 @@ buildCollectionEnvelope doc req casm = do
   bindings <- collectionBindings classified req ctors exts
   defs <- collectionDefs classified req
   let staticRows =
-        [LM.StaticEntry ident (staticKindOf classified doc ident) | ident <- cgStatics geo]
+        [LM.StaticEntry ident (collectionStaticKindOf classified doc ident) | ident <- cgStatics geo]
   Right (Envelope (astUnit doc) (astModule doc) (cgOwner geo) (mrDocHash req) (mrSrcHash req) methods
     (cgImports geo) (cgStatics geo) (cgData geo)
     entryId (peDeclaringModule entry) entryLabel bindings (runtimeImportRows req) staticRows ctors defs)
@@ -1718,6 +1718,25 @@ staticKindOf rows doc target =
       ] of
         [(0, "thunk")] -> True
         _ -> False
+
+-- | The collection-only lifted external value extension. Keep the exact
+-- Hello consumer and established address/CAF/constructor/binding roles
+-- unchanged. A closure row asserts only a uniquely declared lifted binding
+-- value, never a callable signature or CAF lifecycle.
+collectionStaticKindOf :: [DocBinding] -> AstDoc -> LM.Identity -> String
+collectionStaticKindOf rows doc target
+  | legacy == "binding", target `notElem` map docIdent rows
+  , LM.identEntity target == "binding", LM.identNs target == "v"
+  , not (null (LM.identUnit target)), not (null (LM.identModule target))
+  , not (null (LM.identName target)), LM.identOrd target == Nothing
+  , [(arity,lf,Just [AstRep "lifted"],dead)] <- declarations
+  , dead /= Just True, not (arity == 0 && lf == "constructor") = "closure"
+  | otherwise = legacy
+  where
+    legacy = staticKindOf rows doc target
+    declarations = [(arity,lf,reps,dead)
+      | AstExternal ident arity lf _ reps dead <- astExternals doc
+      , globalRef "envelope external" ident == Right target]
 
 -- | Declared binder spellings per top-level identity key: address
 -- items denote addresses, closures replay their declared result

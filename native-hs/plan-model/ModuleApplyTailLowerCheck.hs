@@ -12,9 +12,9 @@ import Data.List (isInfixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
-import Jstg.Json (parseJson)
+import Jstg.Json (JVal (..), parseJson)
 import ModuleApplyTailLower
-import ModuleEnvelope (produceEnvelopeNative)
+import ModuleEnvelope (Envelope (..), LibraryEnvelope (..), produceEnvelopeNative, produceHelperEnvelope)
 import ModuleScaffold (joinCafRegistration, joinCafRegistrations)
 import ModuleProduce
 import ModuleRefTailJoin
@@ -44,8 +44,29 @@ main = do
   assert "every tail returns Apply status" (all (isInfixOf [FIReturn] . fmCode) methods)
   assert "single aggregate reserve on two-argument print" (length
     [() | m <- methods, FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z" <- fmCode m] == 1)
-  _ <- right "actual terminal native envelope" (either (Left . show) Right
+  envelope <- right "actual terminal native envelope" (either (Left . show) Right
     (produceEnvelopeNative docHash srcHash rawDoc doc))
+  let closureIds = [LM.staticEntryId row | row <- mrStatics req,LM.staticEntryKind row == "closure"]
+      terminalClosures = [LM.staticEntryId row | row <- envStaticRows envelope,LM.staticEntryKind row == "closure"]
+  assert "terminal manifest preserves exactly three proven closure rows" (terminalClosures == closureIds && length terminalClosures == 3)
+  let unknownZero = [ident | AstExternal ext 0 "absent" _ (Just [AstRep "lifted"]) _ <- astExternals doc,
+        Just ident <- [toExternal ext],ident `elem` closureIds]
+  assert "unknown LF zero arity is closure, never CAF" (not (null unknownZero) && all
+    (\ident -> [LM.staticEntryKind row | row <- envStaticRows envelope,LM.staticEntryId row == ident] == ["closure"])
+    unknownZero)
+  -- Synthetic entryless variation of the same captured document: remove
+  -- only the recorded root, retain every exported library binding.
+  helperRaw <- case rawDoc of
+    JObj fields -> pure (JObj [(name,case (name,v) of ("bindings",JArr xs) -> JArr [x | (x,item) <- zip xs (astItems doc),not (recordedRoot item)]; _ -> v) | (name,v) <- fields])
+    _ -> fail "fixture root is not an object"
+  helperDoc <- right "entryless source" (readAstDoc helperRaw)
+  helper <- right "entryless terminal envelope" (either (Left . show) Right
+    (produceHelperEnvelope docHash srcHash helperRaw helperDoc))
+  helperProduced <- right "entryless producer" (produceModule helperDoc docHash srcHash [])
+  let helperClosures = [LM.staticEntryId row | row <- libStaticRows helper,LM.staticEntryKind row == "closure"]
+  assert "library terminal manifest preserves proven closure rows" (helperClosures ==
+    [LM.staticEntryId row | row <- mrStatics (pmRequest helperProduced),LM.staticEntryKind row == "closure"]
+    && length helperClosures == 2)
   assert "terminal envelope refuses duplicate external source proofs" (isLeft
     (produceEnvelopeNative docHash srcHash rawDoc
       (doc { astExternals = astExternals doc ++ astExternals doc })))
@@ -96,6 +117,13 @@ main = do
   where
     docHash = "3c260d0dc1a50513cfedc06547a73762a7d77bff6d29eabfaa6119a49555055a"
     srcHash = "834eeb271912e92e4c018eb8d6e3467f93b497016878193ad8fec3db6224e02e"
+    recordedRoot (AstBindGroup _ [AstBind b _]) = case binderIdent b of
+      AstIdent BindingEntity (Just "main") (Just ":Main") "v" "main" _ Nothing -> True
+      _ -> False
+    recordedRoot _ = False
+    toExternal (AstIdent BindingEntity (Just unit) (Just modul) "v" name parent Nothing) =
+      Just (LM.Identity "binding" unit modul name "v" Nothing parent)
+    toExternal _ = Nothing
     hasStatic owner name m = any (\op -> case op of
       FInvokeStatic o n _ -> o == owner && n == name
       _ -> False) (fmCode m)
