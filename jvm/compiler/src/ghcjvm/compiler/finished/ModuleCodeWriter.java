@@ -402,10 +402,10 @@ public final class ModuleCodeWriter {
    * with {@code void#} refused from imports and statics, the owned CAF
    * joins (each declared-THUNK), the operand-bounds gate, per-method
    * verification with the joined methods as their own module context,
-   * and per-method collection agreement. Any number of bindings may
-   * repeat as a source-owned REF case group or pairwise, one genuine
-   * entry/resume pair per legacy continuation
-   * placement (distinct labels, entry FUNCTION versus resume
+   * and per-method collection agreement. Bindings may repeat as a
+   * source-owned REF case group, pairwise for one genuine legacy
+   * entry/resume pair, or as the closed three-method boxed-W1 CAF case
+   * group. Legacy pairs have distinct labels, an entry FUNCTION and a resume
    * RETURN_POINT roles, one info each with the resume geometry); each
    * resume is checked against its own pair's entry only. A pair-less
    * frame resume still refuses with the v1.11 seam named.
@@ -495,16 +495,19 @@ public final class ModuleCodeWriter {
       throw new FinishedModuleReplay.FinishedRefused(
           "collection data bindings are not distinct full identities");
     }
-    List<CafSlot> cafs = joinCafs(spec, methods);
+    List<CafSlot> cafs = joinCafs(spec, methods, groups.wordCases());
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       FinishedModuleReplay.verify(m, methods);
     }
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
+      boolean wordCase = containsPosition(groups.wordCases(), n);
       checkCollectionAgreement(
-          m, spec.statics().contains(m.binding()), pairEntryInfo(methods, groups.all(), n),
-          containsPosition(groups.refCases(), n));
+          m, spec.statics().contains(m.binding())
+              && !(wordCase && m.infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT),
+          pairEntryInfo(methods, groups.all(), n),
+          containsPosition(groups.refCases(), n), wordCase);
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule());
   }
@@ -513,20 +516,18 @@ public final class ModuleCodeWriter {
    * Collection binding coordination, mirroring the Haskell
    * {@code ModuleScaffold.groupPlacementMethods} split: one entry
    * method per placed binding, plus one resume method per continuation.
-   * Source REF case groups use one first entry plus its complete owned
-   * frame-edge label set. The legacy contract below remains separate.
-   * Every other binding occurs exactly once, except that a binding may occur
-   * exactly twice when the two methods form a genuine entry/resume
-   * pair (distinct module-global labels, entry FUNCTION versus resume
-   * RETURN_POINT roles, one info each with the resume geometry); the
-   * scaffold emits one such pair per continuation placement, so any
-   * number of disjoint genuine pairs is admitted. Any other
-   * duplication shape — three occurrences of one binding, a shared
-   * info, the same label twice, two FUNCTIONs for one binding —
-   * refuses, so the legitimate uniqueness refusal is preserved.
+   * Source REF case groups use one first entry plus their complete
+   * owned frame-edge label set. The boxed-W1 CAF case is a separate
+   * exact entry-to-two-resume chain; the legacy pair contract remains
+   * separate.
+   * Every other binding occurs once, except for two closed shapes: a
+   * pair of distinct FUNCTION/RETURN_POINT labels with one info per
+   * method, or a three-method THUNK/RETURN_POINT/RETURN_POINT chain.
+   * Any other duplication shape (shared info, repeated label, extra
+   * occurrence or multiple entry roles) refuses.
    *
-   * @return the admitted pairs as two-position method-order lists, in
-   *     first-occurrence order, else an empty list
+   * @return the admitted duplicate groups as method-order lists, in
+   *     first-occurrence order
    */
   private static BindingGroups checkBindingIdentities(
       List<FinishedModuleReplay.FinishedMethod> methods,
@@ -537,7 +538,14 @@ public final class ModuleCodeWriter {
     }
     List<List<Integer>> pairs = new ArrayList<>();
     List<List<Integer>> refCases = new ArrayList<>();
+    List<List<Integer>> wordCases = new ArrayList<>();
     for (List<Integer> positions : byBinding.values()) {
+      if (isWordCaseCandidate(methods, positions)) {
+        checkWordCaseGroup(methods, positions);
+        pairs.add(List.copyOf(positions));
+        wordCases.add(List.copyOf(positions));
+        continue;
+      }
       if (isRefCaseCandidate(methods, positions)) {
         checkRefCaseGroup(methods, positions);
         pairs.add(List.copyOf(positions));
@@ -556,10 +564,12 @@ public final class ModuleCodeWriter {
       checkEntryResumePair(methods.get(first), methods.get(second));
       pairs.add(List.of(first, second));
     }
-    return new BindingGroups(List.copyOf(pairs), List.copyOf(refCases));
+    return new BindingGroups(
+        List.copyOf(pairs), List.copyOf(refCases), List.copyOf(wordCases));
   }
 
-  private record BindingGroups(List<List<Integer>> all, List<List<Integer>> refCases) {}
+  private record BindingGroups(
+      List<List<Integer>> all, List<List<Integer>> refCases, List<List<Integer>> wordCases) {}
 
   private static boolean containsPosition(List<List<Integer>> groups, int position) {
     return groups.stream().anyMatch(group -> group.contains(position));
@@ -626,18 +636,210 @@ public final class ModuleCodeWriter {
     }
   }
 
+  /** A THUNK-headed duplicate identity is reserved for the boxed-W1 CAF case profile. */
+  private static boolean isWordCaseCandidate(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions) {
+    if (positions.size() < 2) return false;
+    var entry = methods.get(positions.get(0)).infos().get(0);
+    return entry.kind() == FinishedModuleReplay.InfoKind.THUNK
+        && entry.formalArity() == 0 && entry.incomingW() == 0 && entry.incomingR() == 0
+        && entry.savedW() == 0 && entry.savedR() == 0 && !entry.captureWordsFullWidth()
+        && positions.subList(1, positions.size()).stream().anyMatch(n ->
+            methods.get(n).infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT);
+  }
+
+  /**
+   * Closed CAF case group for a boxed one-word constructor. Source replay
+   * owns the constructor/tag meaning and complete method body; this gate
+   * pins the Java dispatch geometry, CAF ownership, bounded W1 field read,
+   * and (when present) the stable saved-word pop/root restore window.
+   */
+  private static void checkWordCaseGroup(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions) {
+    var entry = methods.get(positions.get(0)).infos().get(0);
+    String ctx = "collection boxed-word case " + methods.get(positions.get(0)).name();
+    if (positions.size() != 3 || entry.kind() != FinishedModuleReplay.InfoKind.THUNK
+        || entry.formalArity() != 0 || entry.incomingW() != 0 || entry.incomingR() != 0
+        || entry.savedW() != 0 || entry.savedR() != 0 || entry.captureWordsFullWidth()) {
+      throw new FinishedModuleReplay.FinishedRefused("boxed-word case entry geometry disagrees at " + ctx);
+    }
+    List<Integer> labels = new ArrayList<>();
+    for (int k = 0; k < positions.size(); k++) {
+      int position = positions.get(k);
+      var method = methods.get(position);
+      var info = method.infos().get(0);
+      if (position != positions.get(0) + k || info.index() != entry.index() + k) {
+        throw new FinishedModuleReplay.FinishedRefused("boxed-word case labels are not one ordered group at " + ctx);
+      }
+      if (k > 0) {
+        checkWordCaseResumeGeometry(info, ctx);
+        labels.add(info.index());
+        checkWordCaseResumeWindows(method, ctx);
+        int wantSavedW = k == 1 ? 0 : 1;
+        if (info.savedW() != wantSavedW) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "boxed-word case resume saved-word role disagrees at " + ctx);
+        }
+      } else if (method.code().stream().anyMatch(op -> op instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals("ghcjvm.rts.Fiber")
+          && (call.name().equals("popR") || call.name().equals("popW")))) {
+        throw new FinishedModuleReplay.FinishedRefused("boxed-word case entry pops a saved frame value at " + ctx);
+      }
+    }
+    List<Integer> entryEdges = ownedResumeReferences(methods.get(positions.get(0)));
+    List<Integer> firstResumeEdges = ownedResumeReferences(methods.get(positions.get(1)));
+    List<Integer> terminalEdges = ownedResumeReferences(methods.get(positions.get(2)));
+    if (!entryEdges.equals(List.of(labels.get(0)))
+        || !firstResumeEdges.equals(List.of(labels.get(1)))
+        || !terminalEdges.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word case edges are not the closed entry-to-terminal chain at " + ctx
+              + ": entry=" + entryEdges + " first=" + firstResumeEdges
+              + " terminal=" + terminalEdges);
+    }
+    for (int n = 0; n < methods.size(); n++) {
+      if (!positions.contains(n)
+          && ownedResumeReferences(methods.get(n)).stream().anyMatch(labels::contains)) {
+        throw new FinishedModuleReplay.FinishedRefused("boxed-word case resume has a foreign frame owner at " + ctx);
+      }
+    }
+  }
+
+  private static void checkWordCaseResumeGeometry(
+      FinishedModuleReplay.MethodInfo info, String ctx) {
+    if (info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT
+        || info.formalArity() != 1 || info.incomingW() != 0 || info.incomingR() != 1
+        || (info.savedW() != 0 && info.savedW() != 1) || info.savedR() != 0
+        || info.captureWordsFullWidth()) {
+      throw new FinishedModuleReplay.FinishedRefused("boxed-word case resume geometry disagrees at " + ctx);
+    }
+  }
+
+  private static void checkWordCaseResumeWindows(
+      FinishedModuleReplay.FinishedMethod method, String ctx) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    var infoPop = new FinishedModuleReplay.InvokeOp(
+        "invokevirtual", "ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;");
+    var wordPop = new FinishedModuleReplay.InvokeOp(
+        "invokevirtual", "ghcjvm.rts.Fiber", "popW", "()J");
+    var rBank = new FinishedModuleReplay.FieldOp(
+        "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;");
+    var wBank = new FinishedModuleReplay.FieldOp("getfield", "ghcjvm.rts.Fiber", "w", "[J");
+    List<Integer> infoPops = new ArrayList<>();
+    List<Integer> wordPops = new ArrayList<>();
+    List<Integer> stableReserves = new ArrayList<>();
+    List<Integer> ordinaryReserves = new ArrayList<>();
+    List<Integer> w1Reads = new ArrayList<>();
+    boolean outgoingFrame = false;
+    for (int i = 0; i < code.size(); i++) {
+      FinishedModuleReplay.Op op = code.get(i);
+      if (op.equals(infoPop)) infoPops.add(i);
+      if (op.equals(wordPop)) wordPops.add(i);
+      if (op instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals("ghcjvm.rts.Fiber") && call.descriptor().equals("(II)Z")) {
+        if (call.name().equals("reserveCurrentSegment")) stableReserves.add(i);
+        if (call.name().equals("reserve")) ordinaryReserves.add(i);
+      }
+      if (op instanceof FinishedModuleReplay.InvokeOp call
+          && ((call.owner().equals("ghcjvm.rts.Fiber")
+                  && (call.name().equals("pushInfo") || call.name().equals("pushW")
+                      || call.name().equals("pushR")))
+              || call.owner().equals("ghcjvm.rts.ApplyFrame"))) {
+        outgoingFrame = true;
+      }
+      if (i + 6 < code.size()
+          && code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 1).equals(rBank)
+          && code.get(i + 2).equals(new FinishedModuleReplay.LdcIntOp(0))
+          && code.get(i + 3).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+          && code.get(i + 4).equals(new FinishedModuleReplay.CheckCastOp("ghcjvm.rts.Con$W1"))
+          && code.get(i + 5).equals(new FinishedModuleReplay.FieldOp(
+              "getfield", "ghcjvm.rts.Con$W1", "w0", "J"))
+          && code.get(i + 6) instanceof FinishedModuleReplay.StoreOp store
+          && store.op().equals("lstore")) {
+        w1Reads.add(i);
+      }
+    }
+    if (infoPops.size() != 1 || infoPops.get(0) < 1
+        || !code.get(infoPops.get(0) - 1).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || infoPops.get(0) + 1 >= code.size()
+        || !(code.get(infoPops.get(0) + 1) instanceof FinishedModuleReplay.PopOp)) {
+      throw new FinishedModuleReplay.FinishedRefused("boxed-word case resume does not pop its own Info first at " + ctx);
+    }
+    if (w1Reads.size() != 1) {
+      throw new FinishedModuleReplay.FinishedRefused("boxed-word case resume lacks the exact incoming W1 read at " + ctx);
+    }
+    var info = method.infos().get(0);
+    if (!ordinaryReserves.isEmpty() || stableReserves.size() > 1
+        || (outgoingFrame && stableReserves.size() != 1)
+        || (!stableReserves.isEmpty() && stableReserves.get(0) >= infoPops.get(0) - 1)) {
+      throw new FinishedModuleReplay.FinishedRefused("boxed-word case resume does not use a pre-pop stable reserve at " + ctx);
+    }
+    if (!stableReserves.isEmpty()) {
+      checkStableReserveFailureWindow(code, stableReserves.get(0), ctx);
+    }
+    if (info.savedW() == 0) {
+      if (!wordPops.isEmpty()) {
+        throw new FinishedModuleReplay.FinishedRefused("boxed-word case savedW=0 resume pops a word at " + ctx);
+      }
+      if (w1Reads.get(0) <= infoPops.get(0) + 1) {
+        throw new FinishedModuleReplay.FinishedRefused("boxed-word case reads W1 before restoring its continuation at " + ctx);
+      }
+    } else {
+      if (wordPops.size() != 1 || wordPops.get(0) != infoPops.get(0) + 3) {
+        throw new FinishedModuleReplay.FinishedRefused("boxed-word case saved word is not popped after its Info at " + ctx);
+      }
+      int pop = wordPops.get(0);
+      if (pop + 6 >= code.size()
+          || !code.get(pop - 1).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          || !(code.get(pop + 1) instanceof FinishedModuleReplay.StoreOp local)
+          || !local.op().equals("lstore") || local.slot() < 2 || local.slot() >= method.maxLocals() - 1
+          || !code.get(pop + 2).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          || !code.get(pop + 3).equals(wBank)
+          || !code.get(pop + 4).equals(new FinishedModuleReplay.LdcIntOp(0))
+          || !(code.get(pop + 5) instanceof FinishedModuleReplay.LoadOp load)
+          || !load.op().equals("lload") || load.slot() != local.slot()
+          || !code.get(pop + 6).equals(new FinishedModuleReplay.ArrayOp("lastore"))) {
+        throw new FinishedModuleReplay.FinishedRefused("boxed-word saved payload is not immediately restored to Fiber.w[0] at " + ctx);
+      }
+      if (w1Reads.get(0) <= pop + 6) {
+        throw new FinishedModuleReplay.FinishedRefused("boxed-word case reads W1 before restoring its saved word at " + ctx);
+      }
+    }
+  }
+
+  private static void checkStableReserveFailureWindow(
+      List<FinishedModuleReplay.Op> code, int reserve, String ctx) {
+    if (reserve < 3 || reserve + 5 >= code.size()
+        || !code.get(reserve - 3).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || !(code.get(reserve - 2) instanceof FinishedModuleReplay.LdcIntOp)
+        || !(code.get(reserve - 1) instanceof FinishedModuleReplay.LdcIntOp)
+        || !(code.get(reserve + 1) instanceof FinishedModuleReplay.IfNeOp branch)
+        || !code.get(reserve + 2).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || !code.get(reserve + 3).equals(new FinishedModuleReplay.InvokeOp(
+            "invokevirtual", "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
+        || !(code.get(reserve + 4) instanceof FinishedModuleReplay.IReturnOp)
+        || !(code.get(reserve + 5) instanceof FinishedModuleReplay.LabelOp label)
+        || !branch.target().equals(label.name())) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-word case stable reserve failure branch is not untouched at " + ctx);
+    }
+  }
+
   private static List<Integer> ownedResumeReferences(FinishedModuleReplay.FinishedMethod method) {
     List<Integer> references = new ArrayList<>();
     List<FinishedModuleReplay.Op> code = method.code();
     for (int i = 0; i + 5 < code.size(); i++) {
       if (code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
-            && code.get(i + 1).equals(new FinishedModuleReplay.LoadOp("aload", 0))
-            && code.get(i + 2).equals(new FinishedModuleReplay.FieldOp(
-                "getfield", method.owner(), "infos", "[Lghcjvm/rts/Info;"))
-            && code.get(i + 3) instanceof FinishedModuleReplay.LdcIntOp label
-            && code.get(i + 4).equals(new FinishedModuleReplay.ArrayOp("aaload"))
-            && code.get(i + 5).equals(new FinishedModuleReplay.InvokeOp(
-                "invokevirtual", "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"))) {
+          && code.get(i + 1).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+            && code.get(i + 2) instanceof FinishedModuleReplay.FieldOp field
+          && field.op().equals("getfield") && field.owner().equals(method.owner())
+          && field.name().equals("infos") && field.descriptor().equals("[Lghcjvm/rts/Info;")
+          && code.get(i + 3) instanceof FinishedModuleReplay.LdcIntOp label
+          && code.get(i + 4).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+          && code.get(i + 5) instanceof FinishedModuleReplay.InvokeOp call
+          && call.op().equals("invokevirtual") && call.owner().equals("ghcjvm.rts.Fiber")
+          && call.name().equals("pushInfo") && call.descriptor().equals("(Lghcjvm/rts/Info;)V")) {
         references.add(label.value());
       }
     }
@@ -714,8 +916,10 @@ public final class ModuleCodeWriter {
 
   /**
    * Returns the unique entry info when method {@code n} is a resume
-   * in an admitted legacy pair or source REF case group (pair member whose own info is the
-   * RETURN_POINT), else null. Each resume resolves against its own
+   * in an admitted legacy pair or source REF case group (pair member
+   * whose own info is the RETURN_POINT), else null. Boxed-W1 CAF case
+   * resumes have a THUNK owner instead and are checked by their own
+   * group gate. Each legacy resume resolves against its own
    * pair's entry only — never a neighbouring pair's — so a cross-pair
    * entry reuse refuses at the geometry gate below. A lone
    * RETURN_POINT — pair-less, or the FUNCTION half — carries no entry
@@ -747,30 +951,34 @@ public final class ModuleCodeWriter {
    * Per-method collection agreement, mirroring the Haskell
    * {@code ModuleScaffold.checkSinglePlacedMethod}: a lone single info
    * is no frame resume (a pair-less RETURN_POINT still refuses with
-   * the v1.11 seam named — resumes dispatch only through their
-   * continuation pair), a THUNK sits exactly on the static cell join,
+   * the v1.11 seam named, except for the closed boxed-W1 group), a
+   * THUNK sits exactly on the static cell join,
    * and every lane count is a carried value, never negative. The
-   * resume half of an admitted entry/resume pair instead carries the
-   * allocated RETURN_POINT resume with the resume geometry below.
+   * resume half of an admitted entry/resume pair or bounded boxed-W1
+   * case carries the allocated RETURN_POINT resume with its geometry
+   * below.
    * Saved counts and captures replay verbatim from the record; the
    * Haskell join binds them to the seam-pinned bank geometry.
    *
    * @param entryInfo the checked owning entry for this resume, else null
    * @param refCase whether the method belongs to the closed REF case profile
+   * @param wordCase whether the method belongs to the closed boxed-W1 CAF case
    */
   private static void checkCollectionAgreement(
       FinishedModuleReplay.FinishedMethod method, boolean isCafStatic,
-      FinishedModuleReplay.MethodInfo entryInfo, boolean refCase) {
+      FinishedModuleReplay.MethodInfo entryInfo, boolean refCase, boolean wordCase) {
     String ctx = "collection." + method.name();
     FinishedModuleReplay.MethodInfo info = method.infos().get(0);
     if (info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
-      if (entryInfo == null) {
+      if (entryInfo == null && !wordCase) {
         throw new FinishedModuleReplay.FinishedRefused(
             "info kind is a frame resume at " + ctx
                 + ": v1.11 reserve/resume frames join on a later seam");
       }
       if (refCase) {
         checkRefCaseResumeGeometry(info, ctx);
+      } else if (wordCase) {
+        checkWordCaseResumeGeometry(info, ctx);
       } else {
         checkResumeGeometry(info, entryInfo, ctx);
       }
@@ -1041,16 +1249,19 @@ public final class ModuleCodeWriter {
   }
 
   /**
-   * Joins every collection-owned CAF independently. A static-bound
-   * method is one CAF owner and must carry exactly one THUNK info; every
-   * THUNK method must have its own distinct static identity. The method
-   * and info cardinalities were already checked by {@link #joinCollection}.
+   * Joins every collection-owned CAF independently. Each static-bound
+   * THUNK is one CAF owner; only the checked boxed-W1 group may share
+   * that binding with static-bound RETURN_POINT methods. Every THUNK
+   * method still needs its own distinct static identity. The method and
+   * info cardinalities were already checked by {@link #joinCollection}.
    */
   private static List<CafSlot> joinCafs(
-      ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
+      ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods,
+      List<List<Integer>> wordCases) {
     List<CafSlot> cafs = new ArrayList<>();
     Set<FinishedModuleReplay.Binding> owners = new LinkedHashSet<>();
-    for (FinishedModuleReplay.FinishedMethod method : methods) {
+    for (int position = 0; position < methods.size(); position++) {
+      FinishedModuleReplay.FinishedMethod method = methods.get(position);
       boolean isStatic = spec.statics().contains(method.binding());
       FinishedModuleReplay.MethodInfo info = method.infos().get(0);
       boolean isThunk = info.kind().equals(FinishedModuleReplay.InfoKind.THUNK);
@@ -1059,6 +1270,11 @@ public final class ModuleCodeWriter {
             "module THUNK method is missing its static CAF cell (static cell owner required)");
       }
       if (!isStatic) {
+        continue;
+      }
+      boolean wordCaseResume = containsPosition(wordCases, position)
+          && info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT;
+      if (!isThunk && wordCaseResume) {
         continue;
       }
       if (!owners.add(method.binding())) {
