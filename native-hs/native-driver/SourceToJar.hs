@@ -1311,7 +1311,8 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                   Left why -> return (Left (JarAssemble why))
                                                   Right assembleWrapped ->
                                                     finishAssembly timing resources spec maybePre helperPre req stage got cc ac buildingJar sup timeout cpu caps penv wrapped assembleWrapped envEv envStageEv bootEv bootStageEv bootReuse frozenHelpers
-                                          envAttempt <- attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre manifest
+                                          envAttempt <- withPhase timing NativeEnvelope $
+                                            attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre manifest
                                           case envAttempt of
                                             Left failure -> return (Left failure)
                                             Right (NativeDeclined reason) ->
@@ -1328,7 +1329,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                               -- Java-opt-in runs carry no
                                               -- receipt and pass through
                                               -- unchanged.
-                                              bootSame <- recheckBootReceipt req resources java bootReceipt
+                                              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
                                               case bootSame of
                                                 Left failure -> return (Left failure)
                                                 Right () -> do
@@ -1347,12 +1348,13 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                               -- the archive reuse is about to
                                               -- bind; drift refuses with no
                                               -- fallback.
-                                              bootSame <- recheckBootReceipt req resources java bootReceipt
+                                              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
                                               case bootSame of
                                                 Left failure -> return (Left failure)
                                                 Right () -> do
-                                                  leg <- establishBootLibrary timing ann req resources java cp programJar
-                                                    jstgDir sup timeout cpu caps stage penv files
+                                                  leg <- withPhase timing BootArchiveEstablishment $
+                                                    establishBootLibrary timing ann req resources java cp programJar
+                                                      jstgDir sup timeout cpu caps stage penv files
                                                   case leg of
                                                     Left failure -> return (Left failure)
                                                     Right decided -> do
@@ -1363,7 +1365,8 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                               (Nothing, Nothing, Just reuseReceipt)
                                                           ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths)
                                                       enveloped <- withPhase timing JvmEmission $
-                                                        runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
+                                                        withPhase timing NativeEnvelopeStage $
+                                                          runStage layout jstgDir sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
                                                       case enveloped of
                                                         Left why -> return (Left (JarCompile why))
                                                         Right envelopeWrapped ->
@@ -1768,7 +1771,8 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
           -- legacy installs without a digest provider run the
           -- legacy record flow byte-for-byte unchanged, while a
           -- declined fresh module refuses with no fallback.
-          envAttempt <- attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre discovered
+          envAttempt <- withPhase timing NativeEnvelope $
+            attemptNativeEnvelope resources req stage jstgFile files timeout cpu caps penv helperPre discovered
           case envAttempt of
             Left failure -> return (Left failure)
             Right (NativeDeclined reason) ->
@@ -1783,12 +1787,13 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
               -- legs' evidence. Any failure from here is a hard
               -- error, never a fallback.
               ann ("Linking " ++ takeFileName (jrOutput req))
-              bootSame <- recheckBootReceipt req resources java bootReceipt
+              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
               case bootSame of
                 Left failure -> return (Left failure)
                 Right () -> do
-                  leg <- establishBootLibrary timing ann req resources java cp programJar
-                    (takeDirectory jstgFile) sup timeout cpu caps stage penv files
+                  leg <- withPhase timing BootArchiveEstablishment $
+                    establishBootLibrary timing ann req resources java cp programJar
+                      (takeDirectory jstgFile) sup timeout cpu caps stage penv files
                   case leg of
                     Left failure -> return (Left failure)
                     -- The boot leg's evidence rides beside its staged
@@ -1804,7 +1809,8 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                               (Nothing, Nothing, Just reuseReceipt)
                           ec = envelopeJavaCommand java cp programJar (envEnvelopes envPaths)
                       enveloped <- withPhase timing JvmEmission $
-                        runStage layout (takeDirectory jstgFile) sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
+                        withPhase timing NativeEnvelopeStage $
+                          runStage layout (takeDirectory jstgFile) sup (scTool ec) (scArgs ec) timeout cpu caps "envelope" stage penv
                       case enveloped of
                         Left why -> return (Left (JarCompile why))
                         Right envelopeWrapped -> do
@@ -1817,7 +1823,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
             Right NativeLegacy -> do
               let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
               ann ("Linking " ++ takeFileName (jrOutput req))
-              bootSame <- recheckBootReceipt req resources java bootReceipt
+              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
               case bootSame of
                 Left failure -> return (Left failure)
                 Right () -> do
@@ -2514,7 +2520,7 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
             Left why -> return (Left (JarAuto why))
             Right () -> do
               let rc = compileCommand java cp programAuto (bootPaths resources ++ files)
-              bootSame <- recheckBootReceipt req resources java bootReceipt
+              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
               case bootSame of
                 Left failure -> return (Left failure)
                 Right () -> do

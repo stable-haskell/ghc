@@ -93,6 +93,25 @@ main = do
     "timing: BEGIN frontend monotonic_ns=123")
   check "fixed END rendering" (renderTimingEvent (TimingEnd FullValidation 130 7 Returned) ==
     "timing: END native-full-validation monotonic_ns=130 elapsed_ns=7 outcome=returned")
+  (useTiming, useEvents) <- observer [10, 20, 30, 50, 60, 90, 100, 120]
+  _ <- withPhase useTiming BootReceiptRecheck (return ())
+  _ <- withPhase useTiming BootArchiveEstablishment (return ())
+  _ <- withPhase useTiming NativeEnvelope (return ())
+  _ <- withPhase useTiming NativeEnvelopeStage (return ())
+  useTrace <- useEvents
+  check "at-use/link phases are observed in order" (useTrace ==
+    [TimingBegin BootReceiptRecheck 10, TimingEnd BootReceiptRecheck 20 10 Returned,
+     TimingBegin BootArchiveEstablishment 30, TimingEnd BootArchiveEstablishment 50 20 Returned,
+     TimingBegin NativeEnvelope 60, TimingEnd NativeEnvelope 90 30 Returned,
+     TimingBegin NativeEnvelopeStage 100, TimingEnd NativeEnvelopeStage 120 20 Returned])
+  check "fixed boot-receipt-recheck rendering" (renderTimingEvent (TimingBegin BootReceiptRecheck 123) ==
+    "timing: BEGIN boot-receipt-recheck monotonic_ns=123")
+  check "fixed boot-archive-establishment rendering" (renderTimingEvent (TimingBegin BootArchiveEstablishment 123) ==
+    "timing: BEGIN boot-archive-establishment monotonic_ns=123")
+  check "fixed native-envelope rendering" (renderTimingEvent (TimingBegin NativeEnvelope 123) ==
+    "timing: BEGIN native-envelope monotonic_ns=123")
+  check "fixed native-envelope-stage rendering" (renderTimingEvent (TimingBegin NativeEnvelopeStage 123) ==
+    "timing: BEGIN native-envelope-stage monotonic_ns=123")
   (bootTiming, bootEvents) <- observer [100, 125]
   _ <- withPhase bootTiming BootJava (return ())
   bootTrace <- bootEvents

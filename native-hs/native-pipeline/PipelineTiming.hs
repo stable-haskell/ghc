@@ -32,6 +32,7 @@ data Phase
   | BootJavaDrainJoin | BootJavaCleanup
   | JstgPublication | JvmEmission
   | JvmReEmission | ArchiveBinding | Assembly | Pruning | Publication
+  | BootReceiptRecheck | BootArchiveEstablishment | NativeEnvelope | NativeEnvelopeStage
   deriving (Eq, Show)
 
 data TimingExit = Returned | Raised deriving (Eq, Show)
@@ -136,3 +137,7 @@ phaseName phase = case phase of
   Assembly -> "assembly"
   Pruning -> "pruning"
   Publication -> "publication"
+  BootReceiptRecheck -> "boot-receipt-recheck"
+  BootArchiveEstablishment -> "boot-archive-establishment"
+  NativeEnvelope -> "native-envelope"
+  NativeEnvelopeStage -> "native-envelope-stage"
