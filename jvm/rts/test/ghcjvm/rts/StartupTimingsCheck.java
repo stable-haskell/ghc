@@ -38,6 +38,7 @@ public final class StartupTimingsCheck {
     try {
       Files.delete(trace);
       System.setProperty(StartupTimings.TRACE_PROPERTY, trace.toString());
+      StartupTimings.startImage();
       StartupTimings.Scope outer = StartupTimings.begin("jar_read");
       try {
         StartupTimings.Scope inner = StartupTimings.begin("metadata_parse");
@@ -74,6 +75,10 @@ public final class StartupTimingsCheck {
           "trace declares local monotonic clock");
       require(records.get(0).contains("other untimed launcher/runtime work"),
           "unattributed launcher/runtime work is explicit");
+      require(longField(records.get(0), "jvm_uptime_at_image_start_ms") >= 0,
+          "first image records public JVM uptime at application entry");
+      require(longField(records.get(1), "jvm_uptime_at_image_start_ms") >= 0,
+          "second image records its own public JVM uptime at application entry");
       require(records.get(0).contains("\"inclusive_ns\":"), "inclusive time recorded");
       require(records.get(0).contains("\"exclusive_ns\":"), "exclusive time recorded");
       require(!records.get(0).contains("nanoTime_origin"), "no cross-image clock origin claimed");
@@ -88,6 +93,7 @@ public final class StartupTimingsCheck {
 
   private static void recordSecondImage(Path trace) {
     System.setProperty(StartupTimings.TRACE_PROPERTY, trace.toString());
+    StartupTimings.startImage();
     StartupTimings.Scope phase = StartupTimings.begin("rts_init");
     phase.close();
     StartupTimings.finish(0);
@@ -190,6 +196,16 @@ public final class StartupTimingsCheck {
     int end = json.indexOf('"', start);
     if (end < 0) throw new AssertionError("unterminated field " + name);
     return json.substring(start, end);
+  }
+
+  private static long longField(String json, String name) {
+    String marker = "\"" + name + "\":";
+    int start = json.indexOf(marker);
+    if (start < 0) throw new AssertionError("missing field " + name + " in " + json);
+    start += marker.length();
+    int end = json.indexOf(',', start);
+    if (end < 0) throw new AssertionError("unterminated field " + name);
+    return Long.parseLong(json.substring(start, end));
   }
 
   private static void require(boolean condition, String message) {

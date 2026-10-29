@@ -49,6 +49,7 @@ public final class StartupTimings {
   private final Deque<Scope> active = new ArrayDeque<>();
   private final EnumMap<Phase, Totals> totals = new EnumMap<>(Phase.class);
   private long imageStartNanos;
+  private Long jvmUptimeAtImageStartMillis;
   private boolean checkpointed;
   private boolean finished;
 
@@ -77,8 +78,17 @@ public final class StartupTimings {
 
   /** Initialize the image-local clock before any packaged work begins. */
   public static void startImage() {
-    // Access forces the opt-in configuration and local clock to be sampled.
-    if (INSTANCE.destination != null) INSTANCE.imageStartNanos = System.nanoTime();
+    if (INSTANCE.destination == null) return;
+    // RuntimeMXBean uptime is a public, image-local measure from JVM startup
+    // to this application-entry point. Keep it separate from the nanoTime
+    // phase clock; it does not establish a wall-clock origin across exec.
+    try {
+      INSTANCE.jvmUptimeAtImageStartMillis =
+          ManagementFactory.getRuntimeMXBean().getUptime();
+    } catch (RuntimeException unavailable) {
+      INSTANCE.jvmUptimeAtImageStartMillis = null;
+    }
+    INSTANCE.imageStartNanos = System.nanoTime();
   }
 
   /**
@@ -147,7 +157,10 @@ public final class StartupTimings {
         .append(",\"boundary\":\"").append(boundary).append('"')
         .append(",\"clock\":\"local_System.nanoTime\"")
         .append(",\"observed_image_nanos\":").append(Math.max(0L, observedNanos))
-        .append(",\"exit_status\":");
+        .append(",\"jvm_uptime_at_image_start_ms\":");
+    if (jvmUptimeAtImageStartMillis == null) record.append("null");
+    else record.append(jvmUptimeAtImageStartMillis);
+    record.append(",\"exit_status\":");
     if (exitStatus == null) record.append("null");
     else record.append(exitStatus);
     record.append(",\"safe_vm_flags\":").append(safeVmFlags())
