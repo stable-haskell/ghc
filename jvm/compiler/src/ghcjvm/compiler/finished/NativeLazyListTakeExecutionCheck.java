@@ -19,9 +19,11 @@ import java.lang.classfile.ClassModel;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -34,6 +36,7 @@ public final class NativeLazyListTakeExecutionCheck {
   private static final String SOURCE_SHA =
       "8ebf6f7f55e1a67a8c5694ac73b5498c8d16ebc804b2000810850ed9fe5aea82";
   private static int checks;
+  private static final List<String> acceptedCarrierMutants = new ArrayList<>();
 
   private static void check(String label, boolean value) {
     checks++;
@@ -116,6 +119,45 @@ public final class NativeLazyListTakeExecutionCheck {
     throw new AssertionError("source constructor descriptor missing: " + suffix);
   }
 
+  private static byte[] mutateEnvelope(byte[] original,
+      java.util.function.Consumer<Map<String, Object>> mutation) throws Exception {
+    Map<String, Object> envelope = object(mutable(Json.parse(original)), "mutant envelope");
+    mutation.accept(envelope);
+    return Json.render(envelope).getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static Object mutable(Object value) {
+    if (value instanceof Map<?, ?> source) {
+      Map<String, Object> copy = new LinkedHashMap<>();
+      for (Map.Entry<?, ?> entry : source.entrySet()) {
+        copy.put((String) entry.getKey(), mutable(entry.getValue()));
+      }
+      return copy;
+    }
+    if (value instanceof List<?> source) {
+      List<Object> copy = new ArrayList<>(source.size());
+      for (Object item : source) copy.add(mutable(item));
+      return copy;
+    }
+    return value;
+  }
+
+  private static void refuses(String label, byte[] bytes) {
+    try {
+      ModuleEnvelopeMain.buildEntries(bytes);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      check(label, true);
+      return;
+    }
+    checks++;
+    acceptedCarrierMutants.add(label);
+  }
+
+  private static Map<String, Object> op(String name, String opcode, String owner, String descriptor) {
+    return new HashMap<>(Map.of("op", opcode, "name", name, "owner", owner,
+        "descriptor", descriptor));
+  }
+
   private static final class FunctionCode extends Code {
     private Info info;
     private Object[] observed;
@@ -176,6 +218,42 @@ public final class NativeLazyListTakeExecutionCheck {
     int privateIndex = number(privateRow.get("info_index"), "private_infos[0].info_index");
     check("private Info index binds to the emitted private method", privateIndex ==
         methods.get(1).infos().get(0).index());
+
+    refuses("carrier rejects reserve(4,0) for the one-reference private body", mutateEnvelope(bytes, mutant -> {
+      List<Object> rows = array(mutant.get("methods"), "mutant.methods");
+      List<Object> code = array(object(rows.get(1), "mutant.private").get("code"), "mutant.private.code");
+      int reserve = -1;
+      for (int i = 0; i < code.size(); i++) {
+        Map<String, Object> row = object(code.get(i), "mutant.code[" + i + "]");
+        if ("reserve".equals(row.get("name")) && "invokevirtual".equals(row.get("op"))) reserve = i;
+      }
+      if (reserve < 3) throw new AssertionError("private reserve geometry missing");
+      object(code.get(reserve - 2), "reserve words").put("value", 4);
+      object(code.get(reserve - 1), "reserve refs").put("value", 0);
+    }));
+    refuses("carrier rejects an extra pending REF frame", mutateEnvelope(bytes, mutant -> {
+      List<Object> rows = array(mutant.get("methods"), "mutant.methods");
+      List<Object> code = array(object(rows.get(1), "mutant.private").get("code"), "mutant.private.code");
+      int pushInfo = -1;
+      for (int i = 0; i < code.size(); i++) {
+        Map<String, Object> row = object(code.get(i), "mutant.code[" + i + "]");
+        if ("pushInfo".equals(row.get("name"))) pushInfo = i;
+      }
+      if (pushInfo < 0) throw new AssertionError("private ApplyFrame push missing");
+      code.add(pushInfo + 1, new HashMap<>(Map.of("op", "aload", "slot", 1)));
+      code.add(pushInfo + 2, op("ref", "invokestatic", "ghcjvm.rts.ApplyFrame",
+          "()Lghcjvm/rts/Info;"));
+      code.add(pushInfo + 3, op("pushInfo", "invokevirtual", "ghcjvm.rts.Fiber",
+          "(Lghcjvm/rts/Info;)V"));
+    }));
+    refuses("consumer rejects a private Info rebound to the wrong table index", mutateEnvelope(bytes, mutant -> {
+      Map<String, Object> row = object(array(mutant.get("private_infos"), "mutant.private_infos").get(0),
+          "mutant.private_infos[0]");
+      row.put("info_index", 0);
+    }));
+    refuses("consumer rejects a private Info path that points inside the owner RHS", mutateEnvelope(bytes,
+        mutant -> object(array(mutant.get("private_infos"), "mutant.private_infos").get(0),
+            "mutant.private_infos[0]").put("path", List.of(0))));
 
     Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(bytes);
     String classEntry = string(envelope.get("class"), "envelope.class") + ".class";
@@ -279,6 +357,8 @@ public final class NativeLazyListTakeExecutionCheck {
     check("test boundary receives the result published by the real thunk UPDATE frame",
         boundaryCode.result == cycleTail && thunk.stateAcquire() == Thunk.INDIRECTION
             && thunk.payload() == cycleTail);
+    check("carrier rejects every targeted mutation; accepted=" + acceptedCarrierMutants,
+        acceptedCarrierMutants.isEmpty());
     System.out.println("PASS " + checks + " cgrun006 generated lazy-list-take protocol checks");
   }
 
