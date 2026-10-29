@@ -2227,16 +2227,18 @@ its work/export/logs preserved. Luna authors (`gpt-6-luna`) retained:
 `luna_receipt_batch_fix1` delivered envelope corrections in isolated
 `jvm-ghc-wt-luna-receipt-batch-20261029`; `luna_native_link_fix1` delivered
 installed-options tests in `jvm-ghc-wt-luna-native-link-trial-20261029`.
-Sol `sol_receipt_draft_review` now DIRECTLY IMPLEMENTS local-import metadata /
+Sol `sol_receipt_draft_review` DIRECTLY IMPLEMENTED local-import metadata /
 zero-CAF follow-through in isolated `jvm-ghc-wt-sol-native-imports-20261029`:
 ModuleProduce/Check, ModuleEnvelope/Check, ModuleScaffold/Check; ownership
-transferred after Luna's clean correction. Root independently reviews it.
+transferred after Luna's clean correction. Root independently accepted the delta
+before the build; authors are now delivered/retained.
 `sol_lifted_case_design` completed read-only research, NOT implementation.
-Actual active: Root qualification/integration + Sol source writer (2/4 session
-slots); others delivered. No ready independent consumer seam yet for the
+Actual active: Root qualification/integration (1/4 session slots); other
+authors/researchers delivered/retained. No ready independent consumer seam yet for the
 missing lifted-case carrier; no idle/queued-as-implementation count. ONE heavy
-job FREE after Root test05 spaces PASS; caps unchanged CPU60/RSS4GiB/process24/
-log32MiB/no-output120/normal300+cleanup90/total390. No push.
+job Root receipt refresh session10757, setup childCPU600/wall1800, one attempt,
+no-output guard600s; passing mint/supervisor builds reused. Acceptance limits
+remain CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390. No push.
 
 Executed installed baseline: normal native CLI SHA
 `2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336`,
@@ -2272,8 +2274,13 @@ Pure probe now emits Greeting; Main reaches zero-own-CAF assembly restriction.
 Sol follow-through c8ec294dc source-reviewed/accepted by Root: optional CAF
 models absence explicitly, retains one-CAF validation,
 refuses hidden THUNK/multiple CAF scope, no fake cell or wire/RTS ABI change.
-NEXT functional milestone: reviewed combined helper batch -> one build/install
-and required receipt refresh -> actual unchanged test04 / copied local JAR.
+Combined helper build PASS15.452s, `/private/tmp/jvm-ghc-native-local-helper-build-1/result.json`.
+New installed helper SHA583b1cfe761d30ad90c1d3488f0d750aafe63d7e0dafae344fcf785d2f6303a3;
+seed regenerated against the same pinned GHC producer root. Prior helper/seed/
+receipt/log preserved at `/private/tmp/jvm-ghc-native-before-local-batch-20261029/`.
+Receipt refresh RUNNING, `/private/tmp/jvm-ghc-native-local-receipt-mint-1/result.json`
+when terminal; no new installed qualification until it passes.
+NEXT functional milestone: receipt refresh -> unchanged test04 / copied local JAR.
 Root owns this command. Do not remint each partial source commit.
 
 Args' next real dependency is source-derived lifted/VOID nested-case lowering:
