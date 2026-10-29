@@ -4,6 +4,9 @@ package ghcjvm.compiler.finished;
 
 import static java.lang.constant.ConstantDescs.CD_int;
 
+import ghcjvm.rts.CafRegistry;
+import ghcjvm.rts.Info;
+import ghcjvm.rts.Thunk;
 import java.lang.reflect.AccessFlag;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassHierarchyResolver;
@@ -1174,8 +1177,9 @@ public final class ModuleCodeWriterCheck {
     boolean runtime = false;
     boolean cafThunk = false;
     boolean putIfAbsent = false;
-    String cafKey = null;
-    int cafKeyCount = 0;
+    List<String> cafKeys = new ArrayList<>();
+    int cafThunkCount = 0;
+    int putIfAbsentCount = 0;
     if (initCode != null) {
       for (CodeElement e : initCode.elementList()) {
         if (e instanceof FieldInstruction field) {
@@ -1196,17 +1200,18 @@ public final class ModuleCodeWriterCheck {
           if (invoke.method().owner().asInternalName().equals("ghcjvm/rts/Thunk")
               && invoke.method().name().stringValue().equals("cafThunk")) {
             cafThunk = true;
+            cafThunkCount++;
           }
           if (invoke.method().owner().asInternalName().equals("ghcjvm/rts/CafRegistry")
               && invoke.method().name().stringValue().equals("putIfAbsent")) {
             putIfAbsent = true;
+            putIfAbsentCount++;
           }
         }
         if (e instanceof ConstantInstruction c
             && c.constantValue() instanceof String s
             && s.startsWith("Main.{")) {
-          cafKey = s;
-          cafKeyCount++;
+          cafKeys.add(s);
         }
       }
     }
@@ -1216,11 +1221,150 @@ public final class ModuleCodeWriterCheck {
         putOrder.equals(List.of("imports", "statics", "cons", "infos")));
     check("collection constructor registers CAF via putIfAbsent",
         runtime && cafThunk && putIfAbsent);
-    check("collection constructor CAF key is the canonical b0 key",
-        cafKeyCount == 1
-            && cafKey.equals(
-                ModuleCodeWriter.canonicalKey(spec.methods().get(0).binding())));
+    List<String> expectedCafKeys = new ArrayList<>();
+    for (FinishedModuleReplay.FinishedMethod method : spec.methods()) {
+      if (spec.statics().contains(method.binding())
+          && method.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
+        expectedCafKeys.add(ModuleCodeWriter.canonicalKey(method.binding()));
+      }
+    }
+    check("collection constructor registers every owned CAF by its canonical key",
+        expectedCafKeys.equals(cafKeys)
+            && cafThunkCount == expectedCafKeys.size()
+            && putIfAbsentCount == expectedCafKeys.size());
     checkCollectionFills(initCode, spec);
+  }
+
+  /** Checks plural CAF statics slots and info labels in their emitted registrations. */
+  private static void pluralCafChecks(ModuleCodeWriter.ModuleSpec collection) {
+    FinishedModuleReplay.Binding second = collection.methods().get(1).binding();
+    ModuleCodeWriter.ModuleSpec thunkMethod = withKind(
+        collection, 1, FinishedModuleReplay.InfoKind.THUNK);
+    List<FinishedModuleReplay.Binding> statics = new ArrayList<>(thunkMethod.statics());
+    statics.add(second);
+    ModuleCodeWriter.ModuleSpec two = withStatics(thunkMethod, List.copyOf(statics));
+    byte[] twoBytes = ModuleCodeWriter.buildCollection(two);
+    ClassModel model = ClassFile.of().parse(twoBytes);
+    CodeModel initCode = codeOf(findMethod(model, "<init>"));
+    collectionConstructorChecks(initCode, two);
+    pluralCafRuntimeCheck(twoBytes, two);
+    List<String> actual = new ArrayList<>();
+    for (CodeElement element : initCode.elementList()) {
+      if (element instanceof Instruction) {
+        actual.add(token(element));
+      }
+    }
+    boolean registrations = true;
+    int cafCount = 0;
+    for (FinishedModuleReplay.FinishedMethod method : two.methods()) {
+      if (!two.statics().contains(method.binding())
+          || !method.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
+        continue;
+      }
+      cafCount++;
+      List<String> window = List.of(
+          "LOAD:ALOAD_2:2",
+          "C:Integer:" + two.statics().indexOf(method.binding()),
+          "FIELD:GETSTATIC:ghcjvm/rts/CafRegistry.RUNTIME:Lghcjvm/rts/CafRegistry;",
+          "C:String:" + ModuleCodeWriter.canonicalKey(method.binding()),
+          "LOAD:ALOAD_0:0",
+          "FIELD:GETFIELD:hs/main/Main.infos:[Lghcjvm/rts/Info;",
+          "C:Integer:" + method.infos().get(0).index(),
+          "OP:AALOAD",
+          "INVOKE:INVOKESTATIC:ghcjvm/rts/Thunk.cafThunk:(Lghcjvm/rts/Info;)Lghcjvm/rts/Thunk;",
+          "INVOKE:INVOKEVIRTUAL:ghcjvm/rts/CafRegistry.putIfAbsent:(Ljava/lang/String;Ljava/lang/Object;)Ljava/lang/Object;",
+          "OP:AASTORE");
+      registrations &= containsWindow(actual, window);
+    }
+    check("collection emits two CAF registrations with their own static and info slots",
+        cafCount == 2 && registrations);
+
+    List<FinishedModuleReplay.Binding> oneCell = new ArrayList<>(two.statics());
+    oneCell.remove(second);
+    expectRefusedContaining("collection refuses the second THUNK without a CAF cell",
+        () -> ModuleCodeWriter.buildCollection(withStatics(two, List.copyOf(oneCell))),
+        "missing its static CAF cell");
+
+    ModuleCodeWriter.ModuleSpec nonThunk = withStatics(
+        collection,
+        append(collection.statics(), second));
+    expectRefusedContaining("collection refuses a non-THUNK static CAF owner",
+        () -> ModuleCodeWriter.buildCollection(nonThunk), "declared-THUNK");
+
+    List<FinishedModuleReplay.Binding> duplicateCells = new ArrayList<>(two.statics());
+    duplicateCells.add(second);
+    expectRefusedContaining("collection refuses a duplicated CAF static identity",
+        () -> ModuleCodeWriter.buildCollection(withStatics(two, List.copyOf(duplicateCells))),
+        "statics table is not distinct");
+    expectRefused("collection refuses two CAF methods aliasing one binding",
+        () -> ModuleCodeWriter.buildCollection(withBindingCopy(two, 1, 0)));
+  }
+
+  private static List<FinishedModuleReplay.Binding> append(
+      List<FinishedModuleReplay.Binding> values, FinishedModuleReplay.Binding value) {
+    List<FinishedModuleReplay.Binding> out = new ArrayList<>(values);
+    out.add(value);
+    return List.copyOf(out);
+  }
+
+  private static boolean containsWindow(List<String> actual, List<String> expected) {
+    for (int start = 0; start + expected.size() <= actual.size(); start++) {
+      if (actual.subList(start, start + expected.size()).equals(expected)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Defines an emitted Code class without adding it to the test class loader. */
+  private static Class<?> defineGenerated(byte[] bytes) {
+    class GeneratedLoader extends ClassLoader {
+      GeneratedLoader() {
+        super(ModuleCodeWriterCheck.class.getClassLoader());
+      }
+
+      Class<?> define() {
+        return defineClass("hs.main.Main", bytes, 0, bytes.length);
+      }
+    }
+    return new GeneratedLoader().define();
+  }
+
+  /** Runs the generated constructor and checks both exact registry residents. */
+  private static void pluralCafRuntimeCheck(
+      byte[] bytes, ModuleCodeWriter.ModuleSpec spec) {
+    try {
+      Class<?> generated = defineGenerated(bytes);
+      Object instance = generated.getConstructor(
+          Info[].class, Object[].class, Info[].class).newInstance(
+              new Info[spec.imports().size()],
+              new Object[spec.statics().size()],
+              new Info[0]);
+      java.lang.reflect.Field field = generated.getDeclaredField("statics");
+      field.setAccessible(true);
+      Object[] statics = (Object[]) field.get(instance);
+      List<Object> residents = new ArrayList<>();
+      for (FinishedModuleReplay.FinishedMethod method : spec.methods()) {
+        if (!spec.statics().contains(method.binding())
+            || !method.infos().get(0).kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
+          continue;
+        }
+        String key = ModuleCodeWriter.canonicalKey(method.binding());
+        Object resident = CafRegistry.RUNTIME.get(key);
+        int slot = spec.statics().indexOf(method.binding());
+        check("generated CAF slot equals its registry resident " + method.binding().name(),
+            resident instanceof Thunk && statics[slot] == resident);
+        residents.add(resident);
+      }
+      check("generated two CAF registrations have distinct residents",
+          residents.size() == 2 && residents.get(0) != residents.get(1));
+    } catch (ReflectiveOperationException | LinkageError failure) {
+      check("generated two-CAF constructor runs", false);
+      System.out.println("  generated constructor failed: " + failure);
+      Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException invocation
+          && invocation.getCause() != null ? invocation.getCause() : failure;
+      cause.printStackTrace(System.out);
+    }
   }
 
   /** Runs the structural assertions against the parsed collection module. */
@@ -1820,6 +1964,7 @@ public final class ModuleCodeWriterCheck {
     }
     collectionFidelity(spec);
     collectionRefusals(spec);
+    pluralCafChecks(spec);
     collectionBoundsChecks(spec);
     pairChecks(hello, spec);
     pairMultiChecks(hello);

@@ -227,11 +227,11 @@ public final class ModuleCodeWriter {
   /** One joined CAF registration: registry key, statics slot, info slot. */
   private record CafSlot(String key, int staticsIndex, int infoIndex) {}
 
-  /** Validated emission inputs: internal owner, class, methods, optional CAF slot. */
+  /** Validated emission inputs: internal owner, class, methods, and joined CAF slots. */
   private record Parts(
       ClassDesc thisClass,
       List<FinishedModuleReplay.FinishedMethod> methods,
-      Optional<CafSlot> caf) {}
+      List<CafSlot> cafs) {}
 
   /**
    * Builds the module {@code ClassFile} bytes for the given spec.
@@ -347,7 +347,7 @@ public final class ModuleCodeWriter {
     for (int n = 0; n < 5; n++) {
       checkScaffoldAgreement(methods.get(n), n);
     }
-    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf);
+    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf.map(List::of).orElseGet(List::of));
   }
 
   /**
@@ -385,8 +385,8 @@ public final class ModuleCodeWriter {
    * info index (module-global placement, self-describing), ordered
    * full-binding agreement with distinct identities and indices, entry
    * resolution to a declared index, hash agreement, distinct tables
-   * with {@code void#} refused from imports and statics, the single
-   * CAF join (declared-THUNK), the operand-bounds gate, per-method
+   * with {@code void#} refused from imports and statics, the owned CAF
+   * joins (each declared-THUNK), the operand-bounds gate, per-method
    * verification with the joined methods as their own module context,
    * and per-method collection agreement. Any number of bindings may
    * repeat pairwise, one genuine entry/resume pair per continuation
@@ -480,7 +480,7 @@ public final class ModuleCodeWriter {
       throw new FinishedModuleReplay.FinishedRefused(
           "collection data bindings are not distinct full identities");
     }
-    Optional<CafSlot> caf = joinCaf(spec, methods);
+    List<CafSlot> cafs = joinCafs(spec, methods);
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       FinishedModuleReplay.verify(m, methods);
@@ -490,7 +490,7 @@ public final class ModuleCodeWriter {
       checkCollectionAgreement(
           m, spec.statics().contains(m.binding()), pairEntryInfo(methods, pairs, n));
     }
-    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf);
+    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs);
   }
 
   /**
@@ -901,6 +901,45 @@ public final class ModuleCodeWriter {
   }
 
   /**
+   * Joins every collection-owned CAF independently. A static-bound
+   * method is one CAF owner and must carry exactly one THUNK info; every
+   * THUNK method must have its own distinct static identity. The method
+   * and info cardinalities were already checked by {@link #joinCollection}.
+   */
+  private static List<CafSlot> joinCafs(
+      ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
+    List<CafSlot> cafs = new ArrayList<>();
+    Set<FinishedModuleReplay.Binding> owners = new LinkedHashSet<>();
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      boolean isStatic = spec.statics().contains(method.binding());
+      FinishedModuleReplay.MethodInfo info = method.infos().get(0);
+      boolean isThunk = info.kind().equals(FinishedModuleReplay.InfoKind.THUNK);
+      if (isThunk && !isStatic) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "module THUNK method is missing its static CAF cell (static cell owner required)");
+      }
+      if (!isStatic) {
+        continue;
+      }
+      if (!owners.add(method.binding())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "collection CAF binding is duplicated: " + method.binding().name());
+      }
+      if (!isThunk) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "module CAF static-bound method does not declare a THUNK info (declared-THUNK"
+                + " requirement), got " + info.kind() + " at "
+                + method.owner() + "." + method.name());
+      }
+      cafs.add(new CafSlot(
+          canonicalKey(method.binding()),
+          spec.statics().indexOf(method.binding()),
+          info.index()));
+    }
+    return List.copyOf(cafs);
+  }
+
+  /**
    * Operand-bounds gate, running in {@code build}/{@code buildCollection}
    * before any replay emission: every module-table read window ({@code
    * getfield} on the owned {@code infos}/{@code imports}/{@code statics}
@@ -1064,9 +1103,9 @@ public final class ModuleCodeWriter {
         emitMethodInfo(cb, thisClass, m); // Line 779.
       }
       cb.putfield(thisClass, "infos", CD_INFO_ARR); // Line 781.
-      // CAF statics (Codegen line 782): the joined slot. Operand order
-      // mirrors lines 788-798 exactly.
-      parts.caf().ifPresent(caf -> {
+      // CAF statics (Codegen line 782): one registration per joined slot.
+      // Each registration preserves the exact operand order from lines 788-798.
+      for (CafSlot caf : parts.cafs()) {
         cb.aload(2); // Line 788: the statics parameter.
         cb.ldc(caf.staticsIndex()); // Line 789.
         cb.getstatic(CD_CAF_REGISTRY, "RUNTIME", CD_CAF_REGISTRY); // Line 790.
@@ -1078,7 +1117,7 @@ public final class ModuleCodeWriter {
         cb.invokestatic(CD_THUNK, "cafThunk", MT_THUNK_CAF); // Line 796.
         cb.invokevirtual(CD_CAF_REGISTRY, "putIfAbsent", MT_CAF_PUT); // Line 797.
         cb.aastore(); // Line 798.
-      });
+      }
       cb.return_(); // Line 800.
     });
   }
