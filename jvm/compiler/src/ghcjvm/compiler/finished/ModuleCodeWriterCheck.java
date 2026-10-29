@@ -6,6 +6,7 @@ import static java.lang.constant.ConstantDescs.CD_int;
 
 import ghcjvm.rts.CafRegistry;
 import ghcjvm.rts.Info;
+import ghcjvm.rts.Json;
 import ghcjvm.rts.Thunk;
 import java.lang.reflect.AccessFlag;
 import java.lang.classfile.ClassFile;
@@ -717,7 +718,7 @@ public final class ModuleCodeWriterCheck {
       ModuleCodeWriter.ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
     return new ModuleCodeWriter.ModuleSpec(
         spec.ownerBinaryName(), methods, spec.methodBindings(), spec.imports(),
-        spec.statics(), spec.dataBindings(), spec.entryLabel());
+        spec.statics(), spec.dataBindings(), spec.entryLabel(), spec.ownerModule());
   }
 
   /** Copies the spec with a different entry label. */
@@ -2569,11 +2570,132 @@ public final class ModuleCodeWriterCheck {
                 + "\"ord\":3,\"parent\":\"p\",\"unit\":\"u\"}"));
   }
 
+  /** Actual native args envelope; no hand-authored method substitutes. */
+  private static void nativeRefCaseChecks(Path envelopePath) {
+    try {
+      byte[] envelope = Files.readAllBytes(envelopePath);
+      var root = ModuleEnvelopeMain.EnvelopeJson.obj(
+          ModuleEnvelopeMain.EnvelopeJson.parse(new String(envelope, StandardCharsets.UTF_8)), "envelope");
+      check("REF case fixture original document hash", root.get("doc_sha256").equals(
+          "f19875c63e7aad2718c74b2ef65ac774a1333e5461d05119e3b42a7a42fe58cd"));
+      check("REF case fixture original source hash", root.get("source_sha256").equals(
+          "960f20ff8152b20470aea78516fd30ff620d9d0c32a540f7b68169c52a14783b"));
+      List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+      for (Object item : ModuleEnvelopeMain.EnvelopeJson.arr(root.get("methods"), "methods")) {
+        methods.add(FinishedModuleReplay.decode(Json.render(item)));
+      }
+      ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
+          ((String) root.get("owner")).replace('/', '.'), methods,
+          methods.stream().map(FinishedModuleReplay.FinishedMethod::binding).toList(),
+          caseIds(root.get("imports")), caseIds(root.get("statics")),
+          caseIds(root.get("data_bindings")), (Integer) root.get("entry_label"), (String) root.get("module"));
+      check("actual args has twelve entry/resume methods", methods.size() == 12);
+      check("actual args owns six REF case return points", methods.stream().filter(
+          m -> m.infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT).count() == 6);
+      byte[] bytes = ModuleCodeWriter.buildCollection(spec);
+      ClassModel model = ClassFile.of().parse(bytes);
+      var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+          ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
+              model.superclass().orElseThrow().asSymbol()))
+              .orElse(ClassHierarchyResolver.defaultResolver())));
+      var errors = verifier.verify(model);
+      if (!errors.isEmpty()) {
+        System.out.println("  REF case class verification: " + errors);
+      }
+      check("actual REF case class verifies", errors.isEmpty());
+      checkCollectionDispatch(codeOf(findMethod(model, "run")), "hs/main/Main", spec);
+      List<String> tokens = initTokens(bytes);
+      for (var method : methods) {
+        check("REF case exact Info factory operands " + method.name(),
+            containsWindow(tokens, expectedFill(method.infos().get(0))));
+      }
+      Class<?> generated = defineGenerated(bytes);
+      Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)
+          .newInstance(new Info[spec.imports().size()], new Object[spec.statics().size()], new Info[0]);
+      var infoLookup = generated.getMethod("info", int.class);
+      for (var method : methods) {
+        var expected = method.infos().get(0);
+        Info actual = (Info) infoLookup.invoke(instance, expected.index());
+        check("runtime Info preserves formal/result distinction " + method.name(),
+            actual.formalArity == expected.formalArity()
+                && actual.wordArgs == expected.incomingW() && actual.refArgs == expected.incomingR()
+                && actual.wordSlots == expected.savedW() && actual.refSlots == expected.savedR());
+      }
+      // The full envelope consumer keeps exactly one manifest entry per
+      // source binding while the mechanical writer owns all resume methods.
+      Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(List.of(envelope));
+      check("actual args terminal consumer retains emitted class", entries.containsKey("hs/main/Main.class"));
+      check("consumer class equals checked collection class", java.util.Arrays.equals(bytes, entries.get("hs/main/Main.class")));
+      List<FinishedModuleReplay.FinishedMethod> missing = new ArrayList<>(methods);
+      missing.remove(3);
+      expectRefused("REF case missing resume refuses", () -> ModuleCodeWriter.buildCollection(caseMethods(spec, missing)));
+      List<FinishedModuleReplay.FinishedMethod> extra = new ArrayList<>(methods);
+      extra.add(3, methods.get(3));
+      expectRefused("REF case extra resume refuses", () -> ModuleCodeWriter.buildCollection(caseMethods(spec, extra)));
+      expectRefused("REF case foreign resume kind refuses", () -> ModuleCodeWriter.buildCollection(
+          withKind(spec, 2, FinishedModuleReplay.InfoKind.THUNK)));
+      expectRefused("REF case second FUNCTION refuses", () -> ModuleCodeWriter.buildCollection(
+          withKind(spec, 2, FinishedModuleReplay.InfoKind.FUNCTION)));
+      expectRefused("REF case word result mixture refuses", () -> ModuleCodeWriter.buildCollection(withCounts(spec, 1, 1, 1, 0)));
+      expectRefused("REF case zero-result pair cannot become word profile", () -> ModuleCodeWriter.buildCollection(withCounts(spec, 8, 0, 1, 0)));
+      expectRefused("REF case duplicate label refuses", () -> ModuleCodeWriter.buildCollection(withIndex(spec, 2, 1)));
+      expectRefused("REF case saved word refuses", () -> ModuleCodeWriter.buildCollection(withSaved(spec, 1, 1, 0)));
+      expectRefused("REF case saved REF overflow refuses", () -> ModuleCodeWriter.buildCollection(withSaved(spec, 2, 0, 2)));
+      expectRefused("REF case zero-result saved REF refuses", () -> ModuleCodeWriter.buildCollection(withSaved(spec, 8, 0, 1)));
+      expectRefused("REF case resume formal differs from physical result refuses", () -> ModuleCodeWriter.buildCollection(withFormal(spec, 1, 0)));
+      expectRefused("REF case capture width refuses", () -> ModuleCodeWriter.buildCollection(withCapture(spec, 1, true)));
+      expectRefused("REF case empty entry formal refuses", () -> ModuleCodeWriter.buildCollection(withFormal(spec, 0, 0)));
+      expectRefused("REF case two VOID entry formal refuses", () -> ModuleCodeWriter.buildCollection(withCounts(spec, 0, 2, 0, 0)));
+      // Inject a foreign binding's explicit frame edge. Complete native
+      // source replay also rejects this mutation; no AST interpretation here.
+      var tail = methods.get(9);
+      List<FinishedModuleReplay.Op> foreignCode = new ArrayList<>(tail.code());
+      foreignCode.addAll(1, List.of(new FinishedModuleReplay.LoadOp("aload", 1),
+          new FinishedModuleReplay.LoadOp("aload", 0),
+          new FinishedModuleReplay.FieldOp("getfield", tail.owner(), "infos", "[Lghcjvm/rts/Info;"),
+          new FinishedModuleReplay.LdcIntOp(1), new FinishedModuleReplay.ArrayOp("aaload"),
+          new FinishedModuleReplay.InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")));
+      List<FinishedModuleReplay.FinishedMethod> foreign = new ArrayList<>(methods);
+      foreign.set(9, new FinishedModuleReplay.FinishedMethod(tail.binding(), tail.owner(), tail.name(),
+          tail.descriptor(), tail.docHash(), tail.srcHash(), tail.maxLocals(), tail.infos(), foreignCode));
+      expectRefused("REF case foreign frame owner refuses", () -> ModuleCodeWriter.buildCollection(caseMethods(spec, foreign)));
+    } catch (java.io.IOException | ReflectiveOperationException | LinkageError failure) {
+      throw new AssertionError("actual native REF case consumer failed", failure);
+    }
+  }
+
+  private static ModuleCodeWriter.ModuleSpec caseMethods(ModuleCodeWriter.ModuleSpec spec,
+      List<FinishedModuleReplay.FinishedMethod> methods) {
+    return new ModuleCodeWriter.ModuleSpec(spec.ownerBinaryName(), methods,
+        methods.stream().map(FinishedModuleReplay.FinishedMethod::binding).toList(),
+        spec.imports(), spec.statics(), spec.dataBindings(), spec.entryLabel(), spec.ownerModule());
+  }
+
+  private static List<FinishedModuleReplay.Binding> caseIds(Object value) {
+    List<FinishedModuleReplay.Binding> result = new ArrayList<>();
+    for (Object item : ModuleEnvelopeMain.EnvelopeJson.arr(value, "identities")) {
+      var id = ModuleEnvelopeMain.EnvelopeJson.obj(item, "identity");
+      result.add(new FinishedModuleReplay.Binding((String) id.get("entity"), (String) id.get("unit"),
+          (String) id.get("module"), (String) id.get("name"), (String) id.get("ns"),
+          (Integer) id.get("ord"), (String) id.get("parent")));
+    }
+    return List.copyOf(result);
+  }
+
+
   /**
    * Run only under the caller's admitted bounded native/JVM test
    * controller.
    */
   public static void main(String[] args) {
+    if (args.length == 2 && args[0].equals("--native-ref-case-envelope")) {
+      nativeRefCaseChecks(Path.of(args[1]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " native REF case writer checks failed");
+      }
+      System.out.println("ModuleCodeWriterCheck: " + checks + " native REF case checks passed");
+      return;
+    }
     Path dir = Path.of(args.length > 0
         ? args[0]
         : "tests/e2e/fixtures-finished-method/hello-tail-methods");

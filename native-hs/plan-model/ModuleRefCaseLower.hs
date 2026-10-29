@@ -32,7 +32,9 @@ source doc ident = case [(b,r) | AstBindGroup _ [AstBind b r] <- astItems doc,
 caseShape :: AstDoc -> LM.Identity -> Bool
 caseShape doc ident = case source doc ident of
   Just (_,AstClosure "reentrant" _ [] args@(_:_) AstCase{} (Just reps) Nothing) ->
-    reps `elem` [[],[AstRep "lifted"]] && all (\b -> binderReps b `elem` [[],[AstRep "lifted"]]) args
+    reps `elem` [[],[AstRep "lifted"]] && length args <= 2
+      && length [() | b <- args,binderReps b == [AstRep "lifted"]] <= 1
+      && length [() | b <- args,null (binderReps b)] <= 1 && all (\b -> binderReps b `elem` [[],[AstRep "lifted"]]) args
   _ -> False
 
 bodyOf :: AstRhs -> AstExpr
@@ -327,12 +329,12 @@ lowerRefCaseMethods doc req alt = do
     listDispatch env as = do
       tags <- mapM (\(AstAlt con _ _) -> case con of
         DataAlt c -> case [t | AstConstructor ci _ t _ (FieldReps _) <- astConstructors doc, ci == c] of
-          [t] -> Right (fromInteger t)
+          [t] | t >= 0 && t <= 2147483647 -> Right t
           _ -> Left "REF List constructor tag is not uniquely declared"
         _ -> Left "REF multiway case needs source data tags") as
       case tags of
         [a,b] | a /= b -> pure (bankRef 0++[FCheckCast "ghcjvm.rts.Con",FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;",
-          FGetField "ghcjvm.rts.Info" "tag" "I",FStoreInt (2+length env),FLoadInt (2+length env),FLdcInt (-a),FIAdd,FIfEq "alt0",FGoto "alt1"])
+          FGetField "ghcjvm.rts.Info" "tag" "I",FStoreInt (2+length env),FLoadInt (2+length env),FI2L,FLdcLong a,FLCmp,FIfEq "alt0",FGoto "alt1"])
         _ -> Left "REF List case tags are not distinct"
     emit env ps expr = case expr of
       AstCase scrut _ _ _ -> case [(saved,r) | (Point e saved _,r) <- ps,e == expr] of
@@ -398,15 +400,18 @@ lowerRefCaseMethods doc req alt = do
         unless ([LM.staticEntryKind row | row <- mrStatics req,LM.staticEntryId row==k] == [expectedKind])
           (Left "REF global static lifecycle disagrees with source")
         pure [FLoadRef 0,FGetField owner "statics" "[Ljava/lang/Object;",FLdcInt n,FArrayLoad]
-    reservation expr = let (w,r) = budget expr in if w+r == 0 then [] else reserveWR w r "case_reserved"
+    reservation expr = let (w,r) = budget expr in if w+r == 0 then [] else reserveWR "reserve" w r "case_reserved"
     -- Branches share a bounded capacity reservation before any old-frame
-    -- pop. The reservation is capacity only; unused branch capacity does
-    -- not publish a frame or alter the logical stack.
+    -- pop. The current-segment helper cannot spill a segment above that
+    -- frame on success. Unused branch capacity publishes no stack state.
+    -- This budget covers source-owned frames only: Apply may reserve its
+    -- own callee frame later, with ordinary RAISE propagation after our
+    -- continuation and all its saved roots are complete.
     branchReservation as =
       let budgets = [budget rhs | AstAlt _ _ rhs <- as]
           w = maximum (0:map fst budgets)
           r = maximum (0:map snd budgets)
-      in if w+r == 0 then [] else reserveWR w r "case_reserved"
+      in if w+r == 0 then [] else reserveWR "reserveCurrentSegment" w r "case_reserved"
     budget expr = case expr of
       AstCase scrut _ _ _ ->
         let saved = case points expr of Right (Point _ ss _:_) -> length ss; _ -> 0
@@ -427,6 +432,6 @@ bankRef :: Int -> [FinishedOp]
 bankRef n = [FLoadRef 1,FGetField fiber "r" "[Ljava/lang/Object;",FLdcInt n,FArrayLoad]
 storeRef :: Int -> [FinishedOp] -> [FinishedOp]
 storeRef n c = [FLoadRef 1,FGetField fiber "r" "[Ljava/lang/Object;",FLdcInt n]++c++[FArrayStore]
-reserveWR :: Int -> Int -> String -> [FinishedOp]
-reserveWR w r label = [FLoadRef 1,FLdcInt w,FLdcInt r,FInvokeVirtual fiber "reserve" "(II)Z",FIfNe label,
+reserveWR :: String -> Int -> Int -> String -> [FinishedOp]
+reserveWR helper w r label = [FLoadRef 1,FLdcInt w,FLdcInt r,FInvokeVirtual fiber helper "(II)Z",FIfNe label,
   FLoadRef 1,FInvokeVirtual fiber "reserveFailed" "()I",FIReturn,FLabel label]

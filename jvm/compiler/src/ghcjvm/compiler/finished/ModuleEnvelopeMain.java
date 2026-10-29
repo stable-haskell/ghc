@@ -532,7 +532,8 @@ public final class ModuleEnvelopeMain {
   /**
    * Validates the ordered binding rows and renders them in {@code
    * Codegen.manifest} order. Every method binding must appear exactly
-   * once, with the label and kind agreeing with the decoded record (a
+   * once per executable entry, including all checked same-binding resume
+   * methods, with label and kind agreeing with the entry record (a
    * THUNK decodes to kind {@code caf}, anything else the writer admits
    * to kind {@code function}); anything else in the row travels
    * verbatim from the envelope. A {@code refused} row refuses the
@@ -576,11 +577,33 @@ public final class ModuleEnvelopeMain {
       out.put("refs", sortedRefs(refs, where));
       out.put("kind", kind);
       if (method >= 0) {
+        // One manifest row belongs to the unique executable entry, not
+        // to each return point sharing that full source binding. The
+        // writer checks the complete owned resume graph independently.
+        List<Integer> owned = new ArrayList<>();
+        int entry = -1;
+        for (int n = 0; n < methodKeys.size(); n++) {
+          if (!methodKeys.get(n).equals(key)) continue;
+          owned.add(n);
+          if (methods.get(n).infos().size() != 1) {
+            throw new FinishedModuleReplay.FinishedRefused(where + " method needs exactly one info");
+          }
+          if (methods.get(n).infos().get(0).kind() != FinishedModuleReplay.InfoKind.RETURN_POINT) {
+            if (entry >= 0) {
+              throw new FinishedModuleReplay.FinishedRefused(where + " has multiple executable entry methods");
+            }
+            entry = n;
+          }
+        }
+        if (entry < 0) {
+          throw new FinishedModuleReplay.FinishedRefused(where + " has no executable entry method");
+        }
+        method = entry;
         if (seen.get(method)) {
           throw new FinishedModuleReplay.FinishedRefused(
               where + " repeats a method binding");
         }
-        seen.set(method, true);
+        for (int n : owned) seen.set(n, true);
         FinishedModuleReplay.FinishedMethod m = methods.get(method);
         if (m.infos().isEmpty()) {
           throw new FinishedModuleReplay.FinishedRefused(
@@ -604,8 +627,21 @@ public final class ModuleEnvelopeMain {
               List.of("arity", "id", "kind", "label", "refs"),
               where, List.of("arg_reps", "arity", "id", "kind", "label",
                   "refs", "result_reps"));
-          out.put("arity", rowInt(row, "arity", where));
-          out.put("arg_reps", repList(row, "arg_reps", where));
+          int arity = rowInt(row, "arity", where);
+          if (arity != m.infos().get(0).formalArity()) {
+            throw new FinishedModuleReplay.FinishedRefused(where + " arity disagrees with the entry info");
+          }
+          out.put("arity", arity);
+          List<Object> args = repList(row, "arg_reps", where);
+          boolean refCase = owned.size() > 1 && m.infos().get(0).incomingW() == 0
+              && owned.stream().allMatch(n -> methods.get(n).infos().get(0).incomingW() == 0);
+          if (refCase && (args.size() != m.infos().get(0).incomingR()
+              || !args.stream().allMatch("lifted"::equals)
+              || !row.containsKey("result_reps")
+              || !List.of(List.of(), List.of("lifted")).contains(repList(row, "result_reps", where)))) {
+            throw new FinishedModuleReplay.FinishedRefused(where + " REF case entry representations disagree");
+          }
+          out.put("arg_reps", args);
           if (row.containsKey("result_reps")) {
             out.put("result_reps", repList(row, "result_reps", where));
           }

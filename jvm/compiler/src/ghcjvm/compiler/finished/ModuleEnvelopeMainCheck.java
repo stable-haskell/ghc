@@ -925,6 +925,81 @@ public final class ModuleEnvelopeMainCheck {
     check("native owner proof covers both CAFs and the recorded :Main alias", count == 2 && aliases == 1);
   }
 
+  /** Complete native case envelope with one row per source binding. */
+  private static void sourceRefCaseEnvelopeChecks(Path path) throws Exception {
+    byte[] source = Files.readAllBytes(path);
+    Map<String, Object> envelope = sourceEnvelope(source);
+    Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(source);
+    check("native REF case executable emits class/link/entry", entries.size() == 3
+        && entries.containsKey("hs/main/Main.class")
+        && entries.containsKey("META-INF/ghcjvm/entry.json"));
+    Map<String, Object> link = Json.obj(Json.parse(entries.get("hs/main/Main.link.json")), "link");
+    List<Object> outputBindings = Json.arr(link.get("bindings"), "link.bindings");
+    long functions = outputBindings.stream().filter(item ->
+        item instanceof Map<?, ?> row && "function".equals(row.get("kind"))).count();
+    check("native REF case keeps six function rows for twelve methods", functions == 6
+        && Json.arr(envelope.get("methods"), "methods").size() == 12);
+    boolean emptyResult = false;
+    for (Object value : outputBindings) {
+      Map<String, Object> row = Json.obj(value, "binding");
+      Map<String, Object> id = Json.obj(row.get("id"), "id");
+      if ("main2".equals(id.get("name")) && "Main".equals(id.get("module"))) {
+        emptyResult = row.get("arity").equals(2)
+            && Json.arr(row.get("arg_reps"), "arg_reps").equals(List.of("lifted"))
+            && Json.arr(row.get("result_reps"), "result_reps").isEmpty();
+      }
+    }
+    check("native REF entry retains logical arity and zero result reps", emptyResult);
+    Map<String, Object> library = sourceEnvelope(source);
+    library.remove("entry");
+    library.remove("entry_label");
+    Map<String, byte[]> helper = ModuleEnvelopeMain.buildEntries(Json.render(library).getBytes(StandardCharsets.UTF_8));
+    check("native REF case library retains complete class without entry", helper.size() == 2
+        && java.util.Arrays.equals(entries.get("hs/main/Main.class"), helper.get("hs/main/Main.class")));
+    for (String field : List.of("label", "arity", "arg_reps", "result_reps")) {
+      Map<String, Object> mutant = sourceEnvelope(source);
+      Map<String, Object> row = refCaseBinding(mutant);
+      row.put(field, switch (field) {
+        case "label" -> 1; // The first resume cannot masquerade as its entry.
+        case "arity" -> 0;
+        case "arg_reps" -> List.of();
+        default -> List.of("int");
+      });
+      expectSourceEnvelopeRefused("native REF entry rejects forged " + field, mutant);
+    }
+    Map<String, Object> missingResult = sourceEnvelope(source);
+    refCaseBinding(missingResult).remove("result_reps");
+    expectSourceEnvelopeRefused("native REF entry requires known result contract", missingResult);
+    Map<String, Object> duplicate = sourceEnvelope(source);
+    Map<String, Object> manifest = Json.obj(duplicate.get("manifest"), "manifest");
+    Json.arr(manifest.get("bindings"), "bindings").add(refCaseBinding(duplicate));
+    expectSourceEnvelopeRefused("native REF duplicate source row refuses", duplicate);
+    Map<String, Object> missing = sourceEnvelope(source);
+    Map<String, Object> missingManifest = Json.obj(missing.get("manifest"), "manifest");
+    Json.arr(missingManifest.get("bindings"), "bindings").remove(refCaseBinding(missing));
+    expectSourceEnvelopeRefused("native REF missing entry row refuses", missing);
+    Map<String, Object> foreign = sourceEnvelope(source);
+    Json.obj(refCaseBinding(foreign).get("id"), "id").put("name", "foreign");
+    expectSourceEnvelopeRefused("native REF foreign source row refuses", foreign);
+    Map<String, Object> droppedResume = sourceEnvelope(source);
+    Json.arr(droppedResume.get("methods"), "methods").remove(3);
+    expectSourceEnvelopeRefused("native REF omitted resume refuses at mechanical join", droppedResume);
+    Map<String, Object> extraResume = sourceEnvelope(source);
+    List<Object> methods = Json.arr(extraResume.get("methods"), "methods");
+    methods.add(3, methods.get(3));
+    expectSourceEnvelopeRefused("native REF extra resume refuses at mechanical join", extraResume);
+  }
+
+  private static Map<String, Object> refCaseBinding(Map<String, Object> envelope) throws Json.Refused {
+    Map<String, Object> manifest = Json.obj(envelope.get("manifest"), "manifest");
+    for (Object value : Json.arr(manifest.get("bindings"), "bindings")) {
+      Map<String, Object> row = Json.obj(value, "binding");
+      Map<String, Object> id = Json.obj(row.get("id"), "id");
+      if ("main2".equals(id.get("name")) && "Main".equals(id.get("module"))) return row;
+    }
+    throw new AssertionError("native REF fixture lacks Main.main2");
+  }
+
   /** Exercises closure-role admission against exact native producer output. */
   private static void sourceClosureEnvelopeChecks(Path path) throws Exception {
     byte[] source = Files.readAllBytes(path);
@@ -1106,6 +1181,12 @@ public final class ModuleEnvelopeMainCheck {
    * controller.
    */
   public static void main(String[] args) throws Exception {
+    if (args.length == 2 && args[0].equals("--native-ref-case-envelope")) {
+      sourceRefCaseEnvelopeChecks(Path.of(args[1]));
+      if (failures != 0) throw new AssertionError(failures + " of " + checks + " native REF case envelope checks failed");
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " native REF case checks passed");
+      return;
+    }
     if (args.length == 2 && args[0].equals("--caf-owner-envelope")) {
       sourceCafOwnerChecks(Path.of(args[1]));
       if (failures != 0) throw new AssertionError(failures + " of " + checks + " source CAF owner checks failed");

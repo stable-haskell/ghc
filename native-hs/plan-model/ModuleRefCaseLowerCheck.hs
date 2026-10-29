@@ -35,8 +35,8 @@ main = do
   assert "logical VOID main2 arity retains only REF incoming lane" (any
     (\i -> miKind i == Function && miFormalArity i == 2 && miIncomingW i == 0 && miIncomingR i == 1)
     (concatMap fmInfos lowered))
-  assert "source alloca aggregate reserve W1/R5" (any (isInfixOf (reservePrefix 1 5) . fmCode) lowered)
-  assert "source hPut aggregate reserve W0/R7" (any (isInfixOf (reservePrefix 0 7) . fmCode) lowered)
+  assert "source alloca aggregate reserve W1/R5" (any (isInfixOf (reservePrefix "reserve" 1 5) . fmCode) lowered)
+  assert "source hPut aggregate reserve W0/R7" (any (isInfixOf (reservePrefix "reserveCurrentSegment" 0 7) . fmCode) lowered)
   mapM_ checkReserveBeforePop lowered
   envelope <- right "terminal native args envelope" (either (Left . show) Right (produceEnvelopeNative docHash srcHash value doc))
   assert "terminal preserves complete method set" (length (envMethods envelope) == 12)
@@ -79,17 +79,17 @@ main = do
   where
     docHash = "f19875c63e7aad2718c74b2ef65ac774a1333e5461d05119e3b42a7a42fe58cd"
     srcHash = "960f20ff8152b20470aea78516fd30ff620d9d0c32a540f7b68169c52a14783b"
-    reservePrefix w r = [FLoadRef 1,FLdcInt w,FLdcInt r,FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"]
+    reservePrefix helper w r = [FLoadRef 1,FLdcInt w,FLdcInt r,FInvokeVirtual "ghcjvm.rts.Fiber" helper "(II)Z"]
     forgeSlot (FStoreRef n) = FStoreRef (n+1)
     forgeSlot op = op
     checkReserveBeforePop m = case
       [n | (n,FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;") <- zip [0::Int ..] (fmCode m)] of
       [] -> pure ()
       first:_ -> do
-        let reserves = [n | (n,FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z") <- zip [0::Int ..] (fmCode m)]
+        let reserves = [n | (n,FInvokeVirtual "ghcjvm.rts.Fiber" helper "(II)Z") <- zip [0::Int ..] (fmCode m),helper `elem` ["reserve","reserveCurrentSegment"]]
         assert "every outgoing reserve precedes old-frame pops" (all (< first) reserves)
         unless (null reserves) $ assert "failed reserve returns with old frame untouched" (case fmCode m of
-          FLabel _ : FLoadRef 1 : FLdcInt _ : FLdcInt _ : FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+          FLabel _ : FLoadRef 1 : FLdcInt _ : FLdcInt _ : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveCurrentSegment" "(II)Z"
             : FIfNe ok : FLoadRef 1 : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I" : FIReturn : FLabel ready : _ -> ok==ready
           _ -> False)
     checkAlternative doc req alt@RefCaseBodyAlt{} = case bodyAltResumes alt of
