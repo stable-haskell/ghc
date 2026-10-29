@@ -471,6 +471,25 @@ outer-reporting correction are recorded in Goal 0028's CURRENT status.
 
 ## Native driver retirement gaps (provisional, bound results only)
 
+The 2026-10-29 prepared installation uses pinned GHC `9.14`, source
+`2c2ebfa8a18a017f023d3681efc98e6731281abd`, base `4.22.0.0`,
+Temurin `25.0.3`, JSTG `jstg-2.2-draft`, RTS `ghc-jvm-rts-0.4-draft`,
+and the 64-bit native profile on macOS `26.5.2` / ARM64. Its normal native
+command has SHA-256 `2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336`;
+the envelope helper has SHA-256 `20efbdae1f0e92c1452f36bd03c028bcfd7134312a53635ea9d8423f54398c7c`.
+Fresh external Hello and changed-greeting recompilation passed with copied
+standalone JAR execution, exact output, empty runtime stderr and exit 0.
+Output paths containing spaces and `-o` also passed. Syntax-error builds left
+no JAR or partials; failed rebuilds preserved the
+previous runnable artifact. The four installed help/version/option-refusal
+checks also passed. A copied installation without Python assets passed a
+fresh compile and two copied-JAR runs. The stronger Python execution/read
+denial test is blocked before compilation by differing nested sandbox policy
+application; global Python exclusion is unqualified. Arguments and local
+modules remain unsupported by this installed candidate. The existing CURRENT
+roster in Goal 0028 records their active native source fixes and exact logs.
+Fresh toolchain setup and broader compatibility remain unqualified.
+
 Accepted R stays exactly scoped and unchanged: the normal command
 `bin/jvm-unknown-java25-ghc` is qualified for fresh-Hello compile,
 preserved failed rebuild, and two copied no-Python JAR runs,

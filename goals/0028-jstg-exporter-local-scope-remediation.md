@@ -2221,114 +2221,83 @@ binary stand unchanged — no rerun for the env record.
 
 ### Active execution override: Codex Luna/Sol trial (2026-10-29)
 
-Root `gpt-6.1-sol` owns senior diagnosis, integration and qualification.
-`/root/luna_receipt_batch_fix1` (`gpt-6-luna`, isolated
-`jvm-ghc-wt-luna-receipt-batch-20261029`, base c12afb7ba) is ACTIVE implementing
-actual args support in ModuleEnvelope/ModuleProduce/ModuleCollection and their
-focused checks only. Retains original CAF fix; known declared zero-result
-closures and recursive singleton code follow existing contracts, not fallback.
-`/root/luna_native_link_fix1` (`gpt-6-luna`, isolated
-`jvm-ghc-wt-luna-native-link-trial-20261029`) is ACTIVE implementing NEW
-`tests/e2e/test_native_installed_cli_options.py` for actual installed help,
-version and option refusal. Shared Make/driver/status paths stay Root-owned.
-`/root/sol_receipt_draft_review` (`gpt-6.1-sol`) independently checks the args
-semantics then consequential delta before expensive qualification. Four
-occupied session slots / four capacity, three write-capable including Root;
-no other descendants. Exactly ONE heavy job globally, currently FREE.
-Muse session `01a18434-b51d-7830-bcd4-60da091e00ca` stopped, no continuation;
-original work/logs/export `/private/tmp/jvm-ghc-muse-final-trial.json` preserved.
-hello6 was switch-cancelled, not a product failure.
+Root `gpt-6.1-sol` owns diagnosis, shared integration and qualification.
+Muse session01a18434-b51d-7830-bcd4-60da091e00ca stopped; no continuation;
+its work/export/logs preserved. Luna authors (`gpt-6-luna`) retained:
+`luna_receipt_batch_fix1` delivered envelope corrections in isolated
+`jvm-ghc-wt-luna-receipt-batch-20261029`; `luna_native_link_fix1` delivered
+installed-options tests in `jvm-ghc-wt-luna-native-link-trial-20261029`.
+Sol `sol_receipt_draft_review` now DIRECTLY IMPLEMENTS local-import metadata /
+zero-CAF follow-through in isolated `jvm-ghc-wt-sol-native-imports-20261029`:
+ModuleProduce/Check, ModuleEnvelope/Check, ModuleScaffold/Check; ownership
+transferred after Luna's clean correction. Root independently reviews it.
+`sol_lifted_case_design` completed read-only research, NOT implementation.
+Actual active: Root qualification/integration + Sol source writer (2/4 session
+slots); others delivered. No ready independent consumer seam yet for the
+missing lifted-case carrier; no idle/queued-as-implementation count. ONE heavy
+job FREE after Root test05 spaces PASS; caps unchanged CPU60/RSS4GiB/process24/
+log32MiB/no-output120/normal300+cleanup90/total390. No push.
 
-Integrated: mint cleanup `cbed22af6` (10 controls), fresh receipt batching
-`ed7f46fd8` (7), archive batching/ZIP header fix `7acce97b4` (176), timing
-parser `1ee46c19f` (15), imported-CAF envelope fix `b7b67e4a7` (focused
-ModuleEnvelopeCheck), native-only fixture alias fix `e37368304` (9), and
-native-only Python-denial controls `b9afb754e` (13, Sol accepted). Compiler
-and helper builds PASS; receipt remint PASS, no remint needed for relocation.
-Installed compiler SHA256
+Executed installed baseline: normal native CLI SHA
 `2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336`,
-helper `20efbdae1f0e92c1452f36bd03c028bcfd7134312a53635ea9d8423f54398c7c`.
+envelope helper `20efbdae1f0e92c1452f36bd03c028bcfd7134312a53635ea9d8423f54398c7c`.
+GHC9.14 source2c2ebfa8a18a017f023d3681efc98e6731281abd/base4.22.0.0,
+Temurin25.0.3, JSTG jstg-2.2-draft, RTS ghc-jvm-rts-0.4-draft, jvm64/word64,
+observed macOS26.5.2 ARM64; no wider compatibility claim.
 
-EXECUTED PASS: `make native-installed-hello-check`, 84.990s, normal native
-installed command, fresh external source, copied standalone JAR run twice:
-exact `Hello JVM!\n`, empty stderr, exit0, process/extracted-asset cleanup.
-Log `/private/tmp/jvm-ghc-luna-native-installed-hello-2.log`.
-Delivered JAR `.build/deliverables/native-hello/Main.jar`, 14052610 bytes,
-SHA256 `b24ba6e91920b015e893dcf31ceac78f6af1cb50c4f07b30f1b825278b19054c`.
-EXECUTED PASS: `make native-without-python-assets-check`, 93.477s, authenticated
-native-only installation copy, fresh changed greeting, two copied-only JAR
-runs with exact stdout/empty stderr/0 and cleanup. Log
-`/private/tmp/jvm-ghc-luna-native-only-acceptance-1-launch-fixed.log`.
-Absence-of-assets proof is distinct from Python execution/read-denial proof;
-the latter has 13 pure controls + Sol review, but actual E2E has NOT passed.
+| Actual acceptance | Outcome / retained evidence |
+|---|---|
+| Fresh external Hello -> copied standalone JAR twice | PASS84.990s, exact11B Hello JVM!+LF, empty stderr/0, process/assets checks; `/private/tmp/jvm-ghc-luna-native-installed-hello-2.log` |
+| Authenticated native-only installation, no Python assets -> fresh changed greeting -> copied JAR twice | PASS93.477s; `/private/tmp/jvm-ghc-luna-native-only-acceptance-1-launch-fixed.log` |
+| Installed help/version/unknown flag/missing -o | 4PASS1.450s via new maintained `native-installed-cli-options-check`, `/private/tmp/jvm-ghc-luna-installed-options-1/result.json`; source13798fc0b, wiring41b96b18c |
+| Syntax error -> no final JAR or partials | PASS13.987s, actual GHC-58481 parse diagnostic; `/private/tmp/jvm-ghc-luna-installed-failed-fresh-1/result.json` |
+| Failed rebuild preserves bytes and copied program runs | PASS81.056s; `/private/tmp/jvm-ghc-luna-installed-failed-rebuild-1/result.json` |
+| Change source greeting, recompile same path, run new output | PASS224.282s, unchanged limits; `/private/tmp/jvm-ghc-luna-installed-changed-greeting-2/result.json`; original grouped390s timeout retained separately |
+| Output flag / spaces | PASS55.160s, fresh spaced source/output path and copied JAR exact stdout/empty stderr/0; `/private/tmp/jvm-ghc-luna-installed-spaces-1/result.json` |
 
-LATEST INCOMPLETE: `native-installed-cli-recompile-args-check` outer390s
-expired in test02's second compilation. First compile rc0 and run1 exact
-Hello stdout/empty stderr/0; no compile2 completion, test03 unrun. Original
-log `/private/tmp/jvm-ghc-luna-installed-recompile-args-1.log` preserved.
-Luna diagnosis: aggregate wall expired during normal reported linking;
-no compiler2 result exists. Test02 has two300s compile bounds + two120s run
-bounds inside group390; the group also queues test03. No cap was raised,
-and no compiler/runtime failure is inferred from the enclosing timeout.
+Actual args test03 FAIL13.794s: recursive singleton then nested-case source
+shape. Exact same-route capture f19875c63e7aad2718c74b2ef65ac774a1333e5461d05119e3b42a7a42fe58cd
+at `/private/tmp/jvm-ghc-luna-args-shape-capture-1/Main.jstg.json`.
+Accepted source-only f5f647ef0+08015fd52 admits recursive singleton FUNCTIONS
+and known zero-result function declarations, keeps recursive static/CAF/multi
+and missing-reps/dead-end refusals. Focused ModuleProduce/Envelope checks PASS;
+actual args still declines nested case. One review return corrected broad
+recursion admission BEFORE expensive build. No helper rebuild/remint yet.
 
-Python execution/read-denial E2E attempted twice before source compilation:
-`/private/tmp/jvm-ghc-luna-no-python-denial-1/result.json` (5.211s) and
-`...-2/result.json` (4.197s). Same recorded Python/code succeeded under base
-policy and was denied under derived policy in both; exact compiler-launcher
-witness exercised. First attempt failed native supervisor setup: independent
-small probe confirmed missing /dev/null read permission. Corrected caller
-profile grants literal read + same-sandbox signals; owned-child probe passed.
-Second attempt reached nested stage `sandbox_apply: Operation not permitted`.
-Small standalone probe reproduced refusal when inner profile adds kern.proc /
-fork denies; identical nested profile succeeded. No product/test assertion or
-stage policy weakened; strongest denial proof is NOT qualified. Independent Sol accepted
-this narrow infrastructure diagnosis: no additional harmless caller repair is
-evidenced. Do not start another compiler attempt on unchanged policy. No Python-dependency inference follows from a sandbox setup failure.
-Resource evidence: last60s sample57 marginal intervals,43swapin pages / zero
-swapout pages (16KiB/page), disk266GiB; no sustained-swap observation. Both
-new attempts stayed below4GiB/24processes/log32MiB, normal300+cleanup90 /
-total390, childCPU60, and reaped their direct jobs/group gone. Cleanup
-telemetry retains signal PermissionErrors; do not claim a blanket cleanup
-qualification from these failed setup attempts. Heavy lease FREE.
+Actual local-module test04 FAIL18.332s: erased void# emitted as runtime import.
+Sol producer fix4b6890431 validates exact reserved declaration and excludes it
+from imports/captures, preserving ordinary rows and consumer refusal; focused
+check PASS. Exact Main/Greeting capture `/private/tmp/jvm-ghc-sol-local-shape-capture-1/`.
+Pure probe now emits Greeting; Main reaches zero-own-CAF assembly restriction.
+Sol follow-through c8ec294dc source-reviewed/accepted by Root: optional CAF
+models absence explicitly, retains one-CAF validation,
+refuses hidden THUNK/multiple CAF scope, no fake cell or wire/RTS ABI change.
+NEXT functional milestone: reviewed combined helper batch -> one build/install
+and required receipt refresh -> actual unchanged test04 / copied local JAR.
+Root owns this command. Do not remint each partial source commit.
 
-NEXT REAL PRODUCT BLOCKER: standalone test03 args FAIL13.794s, native
-envelope refuses singleton recursive Main.main2, followed by known zero-result
-main2/$wmain closures (`type_reps: []`). No JAR published; no args runtime yet.
-Log `/private/tmp/jvm-ghc-luna-installed-args-1/result.json` and retained source.
-One bounded capture through the SAME installed frontend/CLI reproduced refusal
-(13.798s), retained actual doc before cleanup at
-`/private/tmp/jvm-ghc-luna-args-shape-capture-1/Main.jstg.json`, SHA256
-`f19875c63e7aad2718c74b2ef65ac774a1333e5461d05119e3b42a7a42fe58cd`.
-No producer-route switch or synthetic document. Luna keeps coherent args
-outcome through downstream corrections; Sol confirmed schema/producer meaning
-of Just[] vs unknown Nothing and existing single-recursive-binding inventory.
-Next runnable: reviewed helper delta + focused checks -> helper build/install
-and required bound receipt refresh -> unchanged test03 compile/copied-JAR
-acceptance under CPU60/4GiB/24process/390total. No retry on unchanged failure.
-Other CLI selectors (changed source/local modules/output spaces/atomicity)
-remain pending; stronger Python-denial blocked separately, not on critical
-path of these useful functional checks. Preserve previous passes/failures.
+Args' next real dependency is source-derived lifted/VOID nested-case lowering:
+old scalar Plan/frame guards lack ref spills/ENTER/constructor dispatch.
+FinishedMethod needs additive physical carriers and discriminating frame
+validation; runtime stack ABI already has reserve/pushR/popR/Info/YIELD.
+Root owns this design; no source-name shortcut, Java lowering fallback,
+structural case flattening or old-guard weakening. Research is not a pass.
 
-Terminal.app computer-use getApp was explicitly denied by the tool for safety;
-no UI demo/screenshot claimed and no alternate UI-control bypass attempted.
-Pinned matching profile: GHC9.14/base4.22.0.0, Temurin25.0.3,
-JSTG jstg-2.2-draft, RTS ghc-jvm-rts-0.4-draft, jvm64/word64,
-observed macOS26.5.2 ARM64. No other-platform compatibility claim.
-
-Measured timing control: successful fresh compile ~47s; receipt3.725s,
-archive9.633s, assembly11.724s. Earlier timing parser failure was repaired by
-re-reading unchanged raw bytes, not a new compile. Earlier CPU stops and
-runtime CAF refusal remain preserved. The current grouped timeout is a
-separate incomplete acceptance, not loss of the two passes above.
-Trial first assignment01:51:04Z -> first diagnostic01:51:23Z (19s); first passed installed-Hello log closed
-03:25:28.969Z (~94m25s from initial assignment, including diagnosis, source,
-review, builds and receipt refresh; not isolated author-speed measurement); cleanup
-corrected10-test result02:12:17Z. Reviews: instrumentation10s, cleanup9+30+3s
-(two returns), receipt32s, archive15+21s, CAF5s, Python-denial8s. Four earlier
-expensive E2E failures (twoCPU, stale timing parser, real CAF refusal), plus
-one incomplete grouped acceptance; no Luna speed claim. Goal29 remains
-ACTIVE: broader CLI, native validator/pruning, runtime/base support and
-compatibility qualification are not completed by Hello.
+Stronger Python denial attempted twice, FAILED before compile:
+`/private/tmp/jvm-ghc-luna-no-python-denial-{1,2}/result.json` (5.211/4.197s).
+Positive interpreter control and appended denial worked; first corrected
+missing /dev/null read, second differing nested stage policy sandbox_apply
+EPERM. Standalone same-profile nesting works, differing policy refuses;
+independent Sol accepted that narrow diagnosis only. No further unchanged
+attempt; no Python-dependency inference. Both direct groups reaped/gone;
+cleanup signal PermissionErrors retained, no blanket cleanup qualification.
+Original CPU stops/timing-parser/CAF refusal/group timeout retained. First
+trial assignment->diagnostic19s; first verified Hello log closed03:25:28.969Z
+(~94m25s incl all diagnosis/build/mint/review, not isolated author speed).
+Later assignment->first-check timing unrecorded, not invented. No Luna speed
+claim. Terminal.app computer-use explicitly denied; no UI screenshot claimed.
+Goal29 remains ACTIVE; fresh setup, broader runtime/base/primop/upstream and
+native pruning/validator qualification remain required.
 
 
 | Owner | Paths | Result / next |
