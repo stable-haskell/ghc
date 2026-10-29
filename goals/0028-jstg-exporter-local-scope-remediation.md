@@ -2223,14 +2223,18 @@ binary stand unchanged — no rerun for the env record.
 
 CURRENT: Root gpt-6.1-sol owns shared integration/qualification. Native
 Luna-author / Sol-supervisor-and-reviewer routing remains; no Muse continuation
-or push. Actual active implementation: Sol `sol_native_apply_finish` owns new
-StaticFpPayload helper/check and isolated FP-constructor proposal in original
-sol-native-apply WT; Root owns current batch/install/acceptance. Luna's exit
-regressions and startup measurement preparation are delivered/retained (NOT active
-implementation). Independent Sol repair review completed. Two occupied of four
-session slots; <=6 writers/all descendants, one heavy job. Further shared-field
-integration waits for this fixed installed candidate's acceptance; no invented
-writer work/queued-as-active count.
+or push. Original two-fix trial is qualified (record below); no model-speed
+claim. Actual implementation: Sol `sol_native_apply_finish` owns the current
+userError external-static provenance repair in new isolated
+sol/native-static-import-20261029; exact Main AST SHA719e5255... and original
+Haskell source retained. Root owns current installed candidate and tests. Luna
+retains authored exit/timing regressions through fixes (latest fixturef74032dd9,
+cgrun diagnostic69feacec0); startup prep delivered. FP candidateee1829c4a +
+20e98fc07 is reviewed SOURCE ONLY, not integrated: all-field agreement outside
+FP reps is not claimed; real capture/JVM still owed. Reviewer is completed,
+not active implementation. Two occupied of four session slots; <=6 writers/all
+descendants, one heavy job. No ready independent writer is being invented while
+the shared static provenance seam is repaired.
 
 Functional progress: captured original cgrun003 through rebuilt native backend/
 assembler now copied JAR runs twice exact42+LF, empty stderr/0 and tmpempty;
@@ -2282,14 +2286,40 @@ Official upstream remains 0PASS: first normal compiled but runtimepolicy failed;
 corrected run compile-timed-out at upstream120s. Do not raise that timeout;
 measure actual compile phases before optimizing/retrying that harness.
 
-NEXT: retained Luna corrects exit-suite input-binding fixture; first actual
-attempt stopped before compiler at `_record_inputs` (dict supplied instead of
-Path), 0.144s test/1.034s outer, preserved
-`/private/tmp/jvm-ghc-ref-case-installed-exits-1/`. No Haskell acceptance ran in
-that attempt. Root will review harmless fixture delta and run maintained error/
-exit checks on this installed batch. Startup trace measurement can reuse exact
-accepted fresh Hello artifact and existing driver; no optimizer work before
-measurement. No new Muse continuation, packet, review clock or cap change.
+NEXT functional result: userError must compile and its copied JAR must exit1
+with original diagnostic. Sol owns source-proven nullary constructor mapping,
+then any genuine external static field dependencies exposed by that input;
+Root reviews/integrates the complete bounded repair before expensive rebuild.
+First fixture failure corrected f74032dd9, 8 cheap controls PASS; compiler then
+exposed actual EmptyCallStack omission. Both failures are retained below.
+
+Actual fresh cgrun003 phase diagnostic PASS60.010s (outer60.682), original
+upstream source/golden SHA checked, ordinary native --timings -O0 invocation,
+copied JAR exact42LF/empty stderr/0. Logs
+`/private/tmp/jvm-ghc-cgrun003-installed-timings-1/`; no parse issues.
+Observed phase seconds: frontend0.522; nativevalidation0.0084;
+resource-digests2.983; native-envelope2.030; receipt-recheck2.793;
+archive-establishment6.309; JVM-emission9.790 (includes envelope-stage9.790);
+assembly12.040. Nested phases are NOT added twice; source-digest phases also
+nest. This is diagnostic, not official harness qualification/speedup. One
+current official-smoke-check now RUNNING Root handle30910, same batch/declared
+runtime profile, original upstream120s timeout and assertions unchanged.
+
+Fresh Hello startup baseline collected by unchanged maintained measurement
+driver: `/private/tmp/jvm-ghc-fresh-hello-startup-measurement-1/summary.json`,
+JAR93c38e8d... /14,055,673bytes. Two ACCEPTED launches20.7773/19.9860s, exact
+Hello bytes/empty stderr/0; samePID reexec with distinct imageIDs, groupclean,
+owned Java tmp empty. Traces have all7 phases. Inclusive linking3.6621/3.0274s
+includes classload/init1.8030/1.5262s; metadata0.5775/0.4912s; jarread0.1888/
+0.1621s; RTSinit0.0986/0.0763s; Haskell0.0186/0.0149s; shutdown0.0143/0.0113s.
+Most outer time is outside these instrumented image phases; no speedup or cold/
+settled-cache claim, no optimization yet. CPU60/RSS4GiB/process24/log32MiB and
+normal work300+cleanup90/total390 preserved. Root measurement terminal40.964s,
+tracked owned PIDs gone. Original direct capture mistakes retained: parent
+profile denied clang spawn twice, diagnosed missing existing FRONTEND-only
+process-fork rule; exact-wrapper exec dependencies and that existing rule gave
+frontend-only capture PASS1.034s. This diagnostic is not installed acceptance.
+
 
 Installed errors suite ad3008292 + fixture correctionf74032dd9, Make targets
 3960269f7: fresh ExitFailure7 PASS51.502s (outer52.149s), actual copied JAR
