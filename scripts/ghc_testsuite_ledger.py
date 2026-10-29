@@ -33,13 +33,13 @@ def git_commit(repo: Path) -> str:
 def validate(event: dict) -> dict:
     required = ('test', 'suite', 'way', 'profile', 'effective_flags', 'profile_content_sha256',
                 'ghc_source_rev', 'artifact_bindings', 'outcome', 'evidence',
-                'implementation_commit', 'executed_at', 'attempt_id')
+                'implementation_commit', 'executed_at', 'attempt_id', 'execution_id', 'execution_identity_basis')
     missing = [key for key in required if key not in event]
     if missing:
         raise ValueError('missing fields: ' + ', '.join(missing))
     if event['outcome'] not in STATUSES:
         raise ValueError('outcome must be one of ' + ', '.join(sorted(STATUSES)))
-    for key in ('test', 'suite', 'way', 'profile', 'ghc_source_rev', 'implementation_commit', 'executed_at', 'attempt_id'):
+    for key in ('test', 'suite', 'way', 'profile', 'ghc_source_rev', 'implementation_commit', 'executed_at', 'attempt_id', 'execution_id', 'execution_identity_basis'):
         if not isinstance(event[key], str) or not event[key]:
             raise ValueError(f'{key} must be a non-empty string (use UNKNOWN: reason)')
     if not isinstance(event['artifact_bindings'], dict) or not isinstance(event['evidence'], list):
@@ -81,6 +81,13 @@ def read(path: Path) -> dict:
             e.setdefault('selection_definition', {})
         data['schema'] = 2
     for event in data['events']:
+        event.setdefault('execution_id', 'UNKNOWN: retained ledger record predates physical execution identity')
+        event.setdefault('execution_identity_basis', 'UNKNOWN: execution identity was not captured for this record')
+        source_fingerprint = event.get('implementation_source_fingerprint', '')
+        if ('accepted artifact manifest sha256:' in str(source_fingerprint)
+                or str(source_fingerprint).startswith('accepted-bindings:')):
+            event.setdefault('artifact_bindings', {})['legacy_mislabelled_source_fingerprint'] = source_fingerprint
+            event['implementation_source_fingerprint'] = 'UNKNOWN: retained value was an artifact manifest hash, not a source fingerprint'
         validate(event)
     return data
 
@@ -169,7 +176,8 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
     invocation_prefix = str(Path(compiler_path).resolve().parent.parent) if compiler_path else ''
     request_prefix = install_prov.get('prefix', '')
     expected_prefix = str(Path(manifest.get('prefix', '')).resolve()) if manifest.get('prefix') else ''
-    prefix_matches = bool(expected_prefix
+    has_actual_prefix_binding = bool(request_prefix or invocation_prefix)
+    prefix_matches = bool(expected_prefix and has_actual_prefix_binding
                           and (not request_prefix or str(Path(request_prefix).resolve()) == expected_prefix)
                           and (not invocation_prefix or invocation_prefix == expected_prefix))
     captured = {}
@@ -280,7 +288,7 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
                  'evidence': evidence, 'implementation_commit': installed_commit,
                  'implementation_dirty_state': (install_prov.get('dirty_state', manifest.get('dirty_state', 'UNKNOWN: install dirty state not retained'))
                                                 if component_match else 'UNKNOWN: installation manifest not bound to actual compiler/components'),
-                 'implementation_source_fingerprint': f"accepted artifact manifest sha256:{binding_sha}",
+                 'implementation_source_fingerprint': 'UNKNOWN: installed source-tree fingerprint was not retained',
                  'artifact_binding_verification': 'accepted manifest prefix and required component bytes matched' if component_match else 'UNKNOWN: actual prefix/component bytes not reconciled',
                  'harness_source_commit': request_impl.get('harness_source_commit', request_impl.get('implementation_commit', 'UNKNOWN: harness checkout commit not captured')),
                  'harness_dirty_state': request_impl.get('harness_dirty_state', request_impl.get('dirty_state', 'UNKNOWN: harness dirty state not captured')),
@@ -293,7 +301,16 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
                                             if way == 'g1' else 'NOT_APPLICABLE'),
                  'executed_at': raw_time, 'executed_at_utc': utc_time, 'execution_timestamp_basis': time_basis,
                  'execution_seconds': result.get('wall_seconds'), 'harness_exit_code': result.get('exit_code'),
-                 'official_summary': outcome, 'attempt_id': ''}
+                 'official_summary': outcome, 'execution_id': 'UNKNOWN: no official selector observed',
+                 'execution_identity_basis': 'UNKNOWN: physical test-way execution could not be bound',
+                 'attempt_id': ''}
+        run_result_hashes = {Path(item['path']).name: item['sha256'] for item in evidence
+                             if Path(item['path']).name in ('result.json', 'stdout.log', 'stderr.log')}
+        if discovered and {'result.json', 'stdout.log', 'stderr.log'} <= run_result_hashes.keys():
+            execution_material = {'result_stdout_stderr_sha256': run_result_hashes,
+                                  'test': str(test), 'way': way, 'occurrence': index}
+            event['execution_id'] = hashlib.sha256(json.dumps(execution_material, sort_keys=True).encode()).hexdigest()
+            event['execution_identity_basis'] = 'hash of retained result/stdout/stderr plus test, way and occurrence; excludes outcome and artifact manifest'
         identity_blob = {'test': str(test), 'suite': suite, 'way': way, 'outcome': outcome,
                          'evidence': evidence, 'selection': selection_for_event, 'accepted_bindings': binding_sha,
                          'ledger_interpretation_version': 2}
@@ -412,6 +429,10 @@ def report(data: dict, current: str) -> dict:
                                   'N_over_M': f'{n}/{m}' if complete_members else 'UNAVAILABLE: named members not all officially discovered with exact profile recipe',
                                   'passed': n, 'members': m, 'members_detail': member_rows,
                                   'all_t_sha256': definition.get('all_t_sha256', 'UNKNOWN: selection manifest omitted all.T hash')})
+    known_execution_ids = {e.get('execution_id') for e in events if e.get('discovered') is True
+                           and re.fullmatch(r'[0-9a-f]{64}', str(e.get('execution_id', '')))}
+    unknown_execution_records = sum(e.get('discovered') is True
+                                    and not re.fullmatch(r'[0-9a-f]{64}', str(e.get('execution_id', ''))) for e in events)
     overall_fraction = (selection_reports[0]['N_over_M'] if len(selection_reports) == 1 else
                         'UNAVAILABLE: no named pinned selection reconciled' if not selection_reports else
                         'UNAVAILABLE: report each named selection separately')
@@ -421,8 +442,14 @@ def report(data: dict, current: str) -> dict:
             'distinct_test_way_profile_count': sum(not str(e.get('profile_content_sha256', '')).startswith('UNKNOWN:') for e in latest),
             'unresolved_profile_attempts': sum(str(e.get('profile_content_sha256', '')).startswith('UNKNOWN:') for e in latest),
             'latest_outcomes_by_recipe_or_unresolved_attempt': counts,
-            'retained_attempts': len(all_events), 'active_attempts': len(events),
-            'superseded_attempts': len(all_events) - len(events), 'latest': latest,
+            'retained_records': len(all_events), 'active_test_way_records': len(events),
+            'superseded_records': len(all_events) - len(events),
+            'physical_test_way_executions': {'count': len(known_execution_ids) if not unknown_execution_records else None,
+                'known_execution_ids': len(known_execution_ids),
+                'unknown_execution_records': unknown_execution_records,
+                'status': 'COMPLETE' if not unknown_execution_records else 'PARTIAL: legacy or pre-harness records lack execution identity'},
+            'record_count_semantics': 'retained_records counts immutable ledger event records, including superseded metadata revisions; it is not a run or execution count',
+            'latest': latest,
             'known_discovered_normal_attempts': sum(e.get('discovered') is True and e.get('way') == 'normal' for e in events),
             'named_pinned_discovered_selection': {'N_over_M': overall_fraction,
                 'selection_count': len(selection_reports), 'selections': selection_reports,

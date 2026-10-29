@@ -44,10 +44,11 @@ def event(outcome='PASS', *, test='cgrun003', suite='codeGen/should_run', flags=
             'outcome': outcome, 'failure_phase': 'NONE' if outcome == 'PASS' else 'COMPILE',
             'evidence': [{'path': '/tmp/result.json', 'sha256': 'd' * 64}],
             'implementation_commit': commit, 'implementation_dirty_state': 'UNKNOWN: install state not bound',
-            'implementation_source_fingerprint': 'artifact-manifest-sha256:' + 'c' * 64,
+            'implementation_source_fingerprint': 'UNKNOWN: source fingerprint not captured',
             'harness_source_commit': 'f' * 40, 'harness_dirty_state': 'clean',
             'harness_source_fingerprint': 'sha256:harness', 'executed_at': utc,
             'executed_at_utc': utc, 'execution_timestamp_basis': 'UTC test fixture',
+            'execution_id': 'e' * 64, 'execution_identity_basis': 'test fixture retained result/stdout/stderr hashes',
             'attempt_id': hashlib.sha256(f'{test}{outcome}{utc}'.encode()).hexdigest(),
             'selection_id': selection_id, 'selection_name': sel['name'], 'selection_definition': sel,
             'selection_member_id': member_id, 'selection_denominator_id': member_id,
@@ -120,6 +121,13 @@ class LedgerTest(unittest.TestCase):
             self.assertEqual(rows[0]['effective_flags'], ['-v0', '-O0', '-dcore-lint', '-dstg-lint', '-dcmm-lint', '-DNAME=value with space'])
             self.assertEqual(len(rows[0]['selection_member_id']), 64)
             self.assertEqual(summary['named_pinned_discovered_selection']['selections'][0]['N_over_M'], '1/1')
+            self.assertEqual(summary['physical_test_way_executions']['count'], 1)
+            self.assertEqual((summary['retained_records'], summary['active_test_way_records'],
+                              summary['superseded_records']), (2, 2, 0))
+            self.assertEqual(len(rows[0]['execution_id']), 64)
+            alternate_bindings = root / 'accepted-bindings-alternate.json'
+            alternate_bindings.write_text(json.dumps({'source_tip': 'UNRELATED: declared only', 'files': {}}))
+            self.assertEqual(ledger.ingest(run, alternate_bindings, REPO)[0]['execution_id'], rows[0]['execution_id'])
             self.assertTrue(rows[0]['artifact_bindings']['driver'].startswith('UNKNOWN:'))
             self.assertEqual(len(rows[0]['evidence'][0]['sha256']), 64)
             count = len(rows)
@@ -166,8 +174,9 @@ class LedgerTest(unittest.TestCase):
                            'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend', 'libexec/ghc-jvm/module-envelope',
                            'libexec/ghc-jvm/metadata-planner', 'libexec/ghc-jvm/supervisor',
                            'share/ghc-jvm/boot-archive.jar')
-        for wrong_prefix, wrong_component in ((True, False), (False, True)):
-            with self.subTest(wrong_prefix=wrong_prefix, wrong_component=wrong_component), tempfile.TemporaryDirectory() as tmp:
+        for wrong_prefix, wrong_component, missing_prefix in ((False, False, False), (True, False, False),
+                                                               (False, True, False), (False, False, True)):
+            with self.subTest(wrong_prefix=wrong_prefix, wrong_component=wrong_component, missing_prefix=missing_prefix), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp); run = root / 'run'; run.mkdir(); prefix = root / 'good-prefix'
                 (run / 'stdout.log').write_text(
                     '=====> cgrun003(normal) 1 of 1 [0, 0, 0]\n'
@@ -175,8 +184,9 @@ class LedgerTest(unittest.TestCase):
                     '1 expected passes\n0 unexpected failures\n')
                 (run / 'result.json').write_text(json.dumps({'exit_code': 0}))
                 actual_prefix = root / ('wrong-prefix' if wrong_prefix else 'good-prefix')
-                (run / 'invocation.json').write_text(json.dumps({'argv': [], 'env': {
-                    'GHC_JVM_TEST_COMPILER': str(actual_prefix / 'bin/jvm-unknown-java25-ghc')}}))
+                invocation_env = {} if missing_prefix else {
+                    'GHC_JVM_TEST_COMPILER': str(actual_prefix / 'bin/jvm-unknown-java25-ghc')}
+                (run / 'invocation.json').write_text(json.dumps({'argv': [], 'env': invocation_env}))
                 expected = {path: 'a' * 64 for path in component_paths}
                 actual = dict(expected)
                 if wrong_component:
@@ -186,10 +196,14 @@ class LedgerTest(unittest.TestCase):
                 (run / 'run-request.json').write_text(json.dumps({'ghc_revision': ledger.GHC_REV,
                     'selected_requests': ['cgrun003'], 'selected_directory': 'codeGen/should_run',
                     'attempt_started_at_utc': '2026-10-30T01:00:00+00:00',
-                    'installation_provenance': {'prefix': str(prefix), 'installed_implementation_commit': ledger.git_commit(REPO),
+                    'installation_provenance': {**({} if missing_prefix else {'prefix': str(prefix)}),
+                        'installed_implementation_commit': ledger.git_commit(REPO),
                         'installed_component_bindings': actual}}))
                 rows = ledger.ingest(run, binding, REPO)
-                self.assertTrue(rows[0]['implementation_commit'].startswith('UNKNOWN:'))
+                if not any((wrong_prefix, wrong_component, missing_prefix)):
+                    self.assertEqual(rows[0]['implementation_commit'], ledger.git_commit(REPO))
+                else:
+                    self.assertTrue(rows[0]['implementation_commit'].startswith('UNKNOWN:'))
 
     def test_unzoned_upstream_clock_is_not_converted_using_import_host_timezone(self):
         utc, basis = ledger.execution_utc('Fri Oct 30 01:00:00 2026')
