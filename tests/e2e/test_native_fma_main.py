@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Compiled Main acceptance for the tiny source-bound Float# FMA worker.
+
+Pure source/oracle controls:
+  python3 -B tests/e2e/test_native_fma_main.py FmaMainSourceControls -v
+
+The native compiler, installed CLI, and copied-JAR selector require Root's
+admitted heavy lease and current worker/caller route. This test deliberately
+uses the original pinned native-exact385 observation 0 as an independent
+reference; it does not change the protected oracle or weaken its NaN policy.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+basics = _load("installed_cli_basics_for_fma_main", ROOT / "tests/e2e/test_native_installed_cli_basics.py")
+native_fma = _load("native_fma_controls_for_fma_main", ROOT / "tests/e2e/test_native_fma.py")
+common, demo = basics.common, basics.demo
+model = native_fma.model
+FIXTURE = ROOT / "tests/e2e/fixtures/native-fma-main/Main.hs"
+FIXTURE_SHA256 = "38960623ca937d1d134bde4fbbac00c60181fa4f87c978f74e463bd52ab06915"
+SOURCE_PATH = "Main.hs"
+CAPTURE_DOC = "Main.jstg.json"
+CAPTURE_RECEIPT = "receipt.json"
+CAPTURE_DOC_SHA256 = "06999dde86e17b7bf63471da5210b30c3f0f282679befd32ba51c87e0ccc1f46"
+LINK_PATH = "hs/main/Main.link.json"
+COMPILE_TIMEOUT = 300
+
+EXACT_ORACLE_SOURCE = native_fma.EXACT_ORACLE_SOURCE
+EXACT_ORACLE_MAIN = ROOT / "tests/primops/fixtures/fma-exact-oracle/FmaExactOracleNativeMain.hs"
+EXACT_ORACLE_EXPECTED = native_fma.EXACT_ORACLE_EXPECTED
+EXACT_ORACLE_MAIN_SHA256 = "d55282fcd664978e6dfdd982aea191ef2c29fe59915337f6d0fcbc5b688491fd"
+
+X_BITS, Y_BITS, Z_BITS = 0x3F800001, 0x3F7FFFFE, 0xBF800000
+
+
+def _sha(data: bytes) -> str:
+    return common._sha(data)
+
+
+def _fixture(test: unittest.TestCase) -> bytes:
+    test.assertTrue(FIXTURE.is_file(), "missing original tiny FMA Main fixture")
+    data = FIXTURE.read_bytes()
+    test.assertEqual(_sha(data), FIXTURE_SHA256, "tiny FMA Main fixture changed")
+    return data
+
+
+def _oracle_expected(test: unittest.TestCase) -> tuple[bytes, int]:
+    values = native_fma._exact385_inputs(test)
+    expected = EXACT_ORACLE_EXPECTED.read_bytes()
+    test.assertEqual(_sha(EXACT_ORACLE_MAIN.read_bytes()), EXACT_ORACLE_MAIN_SHA256)
+    test.assertEqual(values[0], 2826960896, "native-exact385 FMA witness row 0 changed")
+    word = model.fma_lane("Fmadd", "F", X_BITS, Y_BITS, Z_BITS)
+    test.assertEqual(word, 0xA8800000, "exact single-rounding witness changed")
+    test.assertEqual(values[0], word, "native-exact385 row 0 differs from the exact FMA model")
+    return expected, values[0]
+
+
+def _entries(doc: dict) -> list[dict]:
+    result = []
+    for group in doc.get("bindings", []):
+        if isinstance(group, dict) and group.get("kind") == "bind":
+            result.extend(group.get("binds", []))
+    return result
+
+
+def _one_entry(test: unittest.TestCase, entries: list[dict], name: str) -> dict:
+    matches = [entry for entry in entries
+               if entry.get("binder", {}).get("id", {}).get("unit") == "main"
+               and entry.get("binder", {}).get("id", {}).get("module") == "Main"
+               and entry.get("binder", {}).get("id", {}).get("name") == name
+               and entry.get("binder", {}).get("id", {}).get("ns") == "v"]
+    test.assertEqual(len(matches), 1, f"captured Main must contain one full source binding for {name}")
+    return matches[0]
+
+
+def _check_source_doc(test: unittest.TestCase, document_bytes: bytes, source: bytes) -> dict:
+    doc = common.canonical.parse(document_bytes)
+    test.assertEqual((doc.get("format"), doc.get("version"), doc.get("opt")),
+                     ("jstg", "2.2-draft", "-O1"))
+    test.assertEqual(doc.get("module"), {"unit": "main", "name": "Main"})
+    entries = _entries(doc)
+
+    fused = _one_entry(test, entries, "fused")
+    fused_id = fused["binder"]["id"]
+    fused_rhs = fused.get("rhs", {})
+    test.assertEqual(fused_id.get("ord"), 0)
+    test.assertIs(fused["binder"].get("exported"), True)
+    test.assertEqual(fused["binder"].get("reps"), ["lifted"])
+    test.assertEqual((fused_rhs.get("kind"), fused_rhs.get("update"), fused_rhs.get("free"),
+                      fused_rhs.get("type_reps")), ("closure", "reentrant", [], ["float"]))
+    test.assertEqual(fused_rhs.get("ccs"), "dont-care")
+    formals = fused_rhs.get("args")
+    test.assertIsInstance(formals, list)
+    test.assertEqual(len(formals), 3)
+    formal_ids = []
+    for formal in formals:
+        test.assertEqual(formal.get("reps"), ["float"])
+        formal_ids.append(formal.get("id"))
+    test.assertEqual(len({common.canonical.render(identity) for identity in formal_ids}), 3)
+    fused_body = fused_rhs.get("body", {})
+    test.assertEqual((fused_body.get("e"), fused_body.get("op"), fused_body.get("result_reps")),
+                     ("op", {"k": "primop", "name": "fmaddFloat#"}, ["float"]))
+    test.assertEqual(fused_body.get("args"), [{"var": identity} for identity in formal_ids])
+
+    result_entry = _one_entry(test, entries, "resultString")
+    result_rhs = result_entry.get("rhs", {})
+    test.assertEqual(result_entry["binder"].get("reps"), ["lifted"])
+    test.assertEqual((result_rhs.get("kind"), result_rhs.get("update"), result_rhs.get("ccs"),
+                      result_rhs.get("free"), result_rhs.get("args")),
+                     ("closure", "updatable", "caf", [], []))
+    result_body = result_rhs.get("body", {})
+    test.assertEqual(result_body.get("e"), "case")
+    call = result_body.get("scrut", {})
+    test.assertEqual(call.get("e"), "app")
+    test.assertEqual(call.get("fun"), fused_id, "result CAF must retain a call to the source worker")
+    test.assertEqual(call.get("args"), [
+        {"lit": {"bits": "3f800001", "l": "float"}},
+        {"lit": {"bits": "3f7ffffe", "l": "float"}},
+        {"lit": {"bits": "bf800000", "l": "float"}},
+    ], "worker call operands must stay bound to the exact native witness")
+
+    main1 = _one_entry(test, entries, "main1")
+    main1_body = main1.get("rhs", {}).get("body", {})
+    test.assertEqual(main1_body.get("e"), "app")
+    test.assertEqual(main1_body.get("fun", {}).get("name"), "putStrLn1")
+    test.assertIn({"var": result_entry["binder"]["id"]}, main1_body.get("args", []))
+    return {"worker_identity": fused_id, "formal_ids": formal_ids,
+            "result_identity": result_entry["binder"]["id"], "source_sha256": _sha(source)}
+
+
+def _check_capture(test: unittest.TestCase, capture: Path, jar: Path, source: bytes) -> dict:
+    test.assertTrue(capture.is_dir() and not capture.is_symlink(), "missing compiler-created Main capture")
+    test.assertEqual({path.name for path in capture.iterdir()}, {CAPTURE_DOC, CAPTURE_RECEIPT})
+    doc_path, receipt_path = capture / CAPTURE_DOC, capture / CAPTURE_RECEIPT
+    test.assertTrue(doc_path.is_file() and not doc_path.is_symlink())
+    test.assertTrue(receipt_path.is_file() and not receipt_path.is_symlink())
+    doc_bytes, receipt_bytes = doc_path.read_bytes(), receipt_path.read_bytes()
+    test.assertLessEqual(len(doc_bytes), 1 << 20)
+    test.assertEqual(_sha(doc_bytes), CAPTURE_DOC_SHA256,
+                     "installed compiler Main capture differs from the pinned O1 frontend source capture")
+    receipt = json.loads(receipt_bytes)
+    test.assertEqual(set(receipt), {"schema_version", "phase", "source_sha256", "jstg_sha256", "jar_sha256"})
+    test.assertEqual((receipt.get("schema_version"), receipt.get("phase")), (1, "assembled"))
+    test.assertEqual(receipt.get("source_sha256"), _sha(source))
+    test.assertEqual(receipt.get("jstg_sha256"), _sha(doc_bytes))
+    test.assertEqual(receipt.get("jar_sha256"), _sha(jar.read_bytes()))
+    shape = _check_source_doc(test, doc_bytes, source)
+    with zipfile.ZipFile(jar) as archive:
+        names = archive.namelist()
+        test.assertIn(LINK_PATH, names, "missing Main source binding metadata")
+        link = json.loads(archive.read(LINK_PATH))
+        test.assertEqual((link.get("format"), link.get("version"), link.get("unit"), link.get("module")),
+                         ("ghc-jvm-link", 2, "main", "Main"))
+        owner = link.get("class")
+        test.assertIsInstance(owner, str)
+        class_path = owner + ".class"
+        test.assertEqual(names.count(class_path), 1, "missing or duplicate generated Main class")
+        class_bytes = archive.read(class_path)
+        test.assertTrue(class_bytes.startswith(b"\xca\xfe\xba\xbe"))
+        bindings = link.get("bindings")
+        test.assertIsInstance(bindings, list)
+        matches = [row for row in bindings if row.get("id") == shape["worker_identity"]]
+        test.assertEqual(len(matches), 1, "link metadata must retain the full fused worker identity")
+        row = matches[0]
+        test.assertEqual((row.get("kind"), row.get("arity"), row.get("arg_reps"), row.get("result_reps")),
+                         ("function", 3, ["float"] * 3, ["float"]))
+        test.assertRegex(str(row.get("label")), r"^(0|[1-9][0-9]*)$")
+        link_sha256, class_sha256 = _sha(archive.read(LINK_PATH)), _sha(class_bytes)
+    return {"source_sha256": _sha(source), "doc_sha256": _sha(doc_bytes),
+            "jar_sha256": _sha(jar.read_bytes()), "link_sha256": link_sha256,
+            "main_class_sha256": class_sha256, "worker": shape}
+
+
+def _run_pipeline(test: unittest.TestCase) -> None:
+    source = _fixture(test)
+    oracle_expected_bytes, expected_value = _oracle_expected(test)
+    expected_stdout = f"{expected_value}\n".encode("ascii")
+    pro = basics._prologue(test, "native-fma-main")
+    work = {name: demo.fresh_work(test, "native-fma-main-" + name + "-") for name in (
+        "oracle", "oracle-home", "native-main", "native-main-home", "installed", "copy")}
+    (work["oracle"] / "FmaExactOracle.hs").write_bytes(EXACT_ORACLE_SOURCE.read_bytes())
+    (work["oracle"] / "FmaExactOracleNativeMain.hs").write_bytes(EXACT_ORACLE_MAIN.read_bytes())
+    (work["oracle"] / "native-exact385.expected").write_bytes(oracle_expected_bytes)
+    (work["native-main"] / SOURCE_PATH).write_bytes(source)
+    (work["installed"] / SOURCE_PATH).write_bytes(source)
+
+    oracle_bin = work["oracle"] / "fma-exact-oracle"
+    native_bin = work["native-main"] / "native-fma-main"
+    jar = work["installed"] / "Main.jar"
+    copied = work["copy"] / "Main.jar"
+    capture = work["installed"] / "capture"
+    test.assertFalse(capture.exists() or capture.is_symlink())
+    commands = {
+        "oracle_compile": [str(basics.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-mfma", "-rtsopts",
+                           "FmaExactOracleNativeMain.hs", "-o", str(oracle_bin)],
+        "native_main_compile": [str(basics.PINNED_GHC), "+RTS", "-M384m", "-RTS", "-O1", "-mfma", "-rtsopts",
+                                SOURCE_PATH, "-o", str(native_bin)],
+        "installed_compile": [str(pro.cli), "+RTS", "-M384m", "-RTS", "-O1", "--save-main-jstg",
+                              str(capture), SOURCE_PATH],
+        "oracle_run": [str(oracle_bin), "+RTS", "-M384m", "-RTS"],
+        "native_main_run": [str(native_bin), "+RTS", "-M384m", "-RTS"],
+        "copied_jar_run": [str(pro.java), "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
+    }
+    files = basics._stable_files(pro) | {
+        "test": Path(__file__), "main_fixture": FIXTURE,
+        "native_exact_source": EXACT_ORACLE_SOURCE,
+        "native_exact_main": EXACT_ORACLE_MAIN,
+        "native_exact_expected": EXACT_ORACLE_EXPECTED,
+        "native_fma_test": Path(native_fma.__file__),
+        "exact_fma_model": Path(model.__file__),
+        "pinned_native_ghc": basics.PINNED_GHC,
+        "oracle_source_copy": work["oracle"] / "FmaExactOracle.hs",
+        "oracle_main_copy": work["oracle"] / "FmaExactOracleNativeMain.hs",
+        "oracle_expected_copy": work["oracle"] / "native-exact385.expected",
+        "native_main_source": work["native-main"] / SOURCE_PATH,
+        "installed_source": work["installed"] / SOURCE_PATH,
+        "sandbox_helper": Path(common.jvm_sandbox.__file__),
+        "sandbox_exec": Path(common.jvm_sandbox.SANDBOX_EXEC),
+        "procgroup_helper": ROOT / "scripts/procgroup.py",
+        "env_helper": ROOT / "scripts/agent_env.py",
+        "cpu_shell": Path("/bin/sh"),
+    }
+    bindings = basics._record_inputs(test, pro.logdir, files=files, commands=commands)
+    record = {"native_exact_oracle": "UNRUN", "native_main": "UNRUN", "installed_compile": "UNRUN",
+              "copied_jar_runs": [], "source_capture": "UNSATISFIED", "oracle_selector": 0,
+              "oracle_stdout_sha256": None, "expected_stdout": expected_stdout.decode("ascii"),
+              "claim": "tiny compiled FMA Main only; no broad primop or compatibility claim"}
+    try:
+        print("[native-fma-main] compile fresh pinned native-exact385 oracle", flush=True)
+        built_oracle = basics._compile(test, pro, "oracle-compile", commands["oracle_compile"], work["oracle"])
+        demo.retain_build(pro.logdir, "oracle", work["oracle"] / "FmaExactOracle.hs", oracle_bin)
+        test.assertEqual(built_oracle.returncode, 0, "pinned FmaExactOracle failed to compile")
+        oracle_run = common._run_native_oracle(test, pro.logdir / "oracle-run", commands["oracle_run"],
+                                               oracle_bin, work["oracle-home"])
+        test.assertIsNone(oracle_run.ended)
+        test.assertEqual((oracle_run.status, oracle_run.stderr), (0, b""), "fresh native exact oracle failed")
+        test.assertEqual(oracle_run.stdout, oracle_expected_bytes,
+                         "fresh native-exact385 output differs from its frozen bytes")
+        record["native_exact_oracle"] = {"returncode": 0, "stdout_sha256": _sha(oracle_run.stdout), "rows": 385}
+        record["oracle_stdout_sha256"] = _sha(oracle_run.stdout)
+        test.assertEqual(oracle_run.stdout.splitlines()[0], b"0 " + str(expected_value).encode("ascii"))
+
+        print("[native-fma-main] compile fresh pinned native Main", flush=True)
+        built_native = basics._compile(test, pro, "native-main-compile", commands["native_main_compile"],
+                                       work["native-main"])
+        demo.retain_build(pro.logdir, "native-main", work["native-main"] / SOURCE_PATH, native_bin)
+        test.assertEqual(built_native.returncode, 0, "fresh native tiny FMA Main failed to compile")
+        native_run = common._run_native_oracle(test, pro.logdir / "native-main-run", commands["native_main_run"],
+                                              native_bin, work["native-main-home"])
+        test.assertIsNone(native_run.ended)
+        test.assertEqual((native_run.status, native_run.stderr), (0, b""), "fresh native Main failed")
+        test.assertEqual(native_run.stdout, expected_stdout,
+                         "fresh native Main differs from exact native oracle row 0")
+        record["native_main"] = {"returncode": 0, "stdout_sha256": _sha(native_run.stdout),
+                                 "expected_oracle_selector": 0}
+
+        print("[native-fma-main] compile installed source and retain source capture", flush=True)
+        built_cli = basics._compile(test, pro, "installed-compile", commands["installed_compile"],
+                                    work["installed"])
+        demo.retain_build(pro.logdir, "installed", work["installed"] / SOURCE_PATH, jar)
+        demo.retain_build(pro.logdir, "capture", capture / CAPTURE_DOC, capture / CAPTURE_RECEIPT)
+        test.assertEqual(built_cli.returncode, 0, "installed tiny FMA Main compile failed; preserve refusal evidence")
+        test.assertEqual((built_cli.stdout, built_cli.stderr),
+                         (b"Compiling Main.hs\nLinking Main.jar\n", b""))
+        test.assertTrue(jar.is_file(), "installed compiler did not produce Main.jar")
+        captured = _check_capture(test, capture, jar, source)
+        capture_bindings = {name: basics._file_binding(capture / name)
+                            for name in (CAPTURE_DOC, CAPTURE_RECEIPT)}
+        record["installed_compile"] = {"returncode": 0, "stdout_sha256": _sha(built_cli.stdout)}
+        record["source_capture"] = captured
+
+        basics._place_only_jar(test, pro, jar, copied)
+        common.shared._check_process_probe(test, copied.name, work["copy"], pro.env)
+        outputs = []
+        for attempt in (1, 2):
+            before_tmp, before_home = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
+            print(f"[native-fma-main] copied-only JAR launch {attempt}", flush=True)
+            run = basics._run_jar(test, pro, f"copied-jar-{attempt}", commands["copied_jar_run"], work["copy"])
+            record["copied_jar_runs"].append({"returncode": run.returncode,
+                                               "stdout_sha256": _sha(run.stdout),
+                                               "stderr_sha256": _sha(run.stderr)})
+            test.assertEqual((run.returncode, run.stdout, run.stderr),
+                             (0, expected_stdout, b""), f"copied JAR launch {attempt} differs from native row 0")
+            self_ok, pids = demo.pgrep_marker(copied.name)
+            test.assertTrue(self_ok, "owned JVM process probe failed")
+            test.assertEqual(pids, [], "copied JAR process remains live after completion")
+            test.assertEqual(demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - before_tmp), [])
+            test.assertEqual(demo.snapshot_tree(pro.home) - before_home, set())
+            test.assertEqual(list(work["copy"].iterdir()), [copied])
+            test.assertEqual(_sha(copied.read_bytes()), _sha(jar.read_bytes()))
+            test.assertFalse(any(Path(path).name.startswith(demo.NATIVE_DIR_STEM)
+                                 for path in demo.snapshot_tree(pro.tmp)))
+            outputs.append(run.stdout)
+        test.assertEqual(outputs, [expected_stdout, expected_stdout])
+        basics._assert_file_bindings(test, capture_bindings)
+        record["acceptance"] = "PASS"
+    finally:
+        (pro.logdir / "fma-main-comparison.json").write_text(
+            json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        basics._assert_file_bindings(test, bindings)
+
+
+class FmaMainSourceControls(unittest.TestCase):
+    def test_fixture_is_exact_copy_and_oracle_witness_is_fixed(self) -> None:
+        source = _fixture(self)
+        expected_bytes, expected_value = _oracle_expected(self)
+        self.assertEqual(expected_value, 2826960896)
+        self.assertEqual(expected_bytes.splitlines()[0], b"0 2826960896")
+        self.assertIn(b"NOINLINE fused", source)
+        self.assertIn(b"fmaddFloat# x y z", source)
+        self.assertIn(b"fused 1.00000011920928955078125# 0.99999988079071044921875# (-1.0#)", source)
+
+    def test_root_o1_capture_keeps_source_worker_and_main_call(self) -> None:
+        source = _fixture(self)
+        path = Path("/private/tmp/jvm-ghc-0029-admitted/shell-tmp/Fma-tiny-main-frontend-2/jstg/Main.jstg.json")
+        self.assertTrue(path.is_file(), "pinned actual O1 frontend capture is missing")
+        data = path.read_bytes()
+        self.assertEqual(_sha(data), CAPTURE_DOC_SHA256)
+        shape = _check_source_doc(self, data, source)
+        self.assertEqual(shape["worker_identity"]["name"], "fused")
+
+
+class NativeFmaMainPipeline(unittest.TestCase):
+    def test_tiny_main_matches_native_exact_fma_row_zero(self) -> None:
+        _run_pipeline(self)
+
+
+if __name__ == "__main__":
+    unittest.main()
