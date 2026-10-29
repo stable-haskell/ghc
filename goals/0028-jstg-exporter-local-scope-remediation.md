@@ -2221,60 +2221,66 @@ binary stand unchanged — no rerun for the env record.
 
 ### Active execution override: Codex Luna/Sol trial (2026-10-29)
 
-Root `gpt-6.1-sol` is senior diagnosis/integration/qualification owner.
-`/root/luna_receipt_batch_fix1` (`gpt-6-luna`, isolated
-`jvm-ghc-wt-luna-receipt-batch-20261029`) retains native-path corrections;
+Root `gpt-6.1-sol` owns senior diagnosis, integration and qualification.
 `/root/luna_native_link_fix1` (`gpt-6-luna`, isolated
-`jvm-ghc-wt-luna-native-link-trial-20261029`) delivered mint cleanup and timing
-parser corrections. `/root/sol_receipt_draft_review` uses `gpt-6.1-sol` for
-independent consequential-delta review. Authors are currently delivered/retained,
-not active implementation; Root owns ONE live receipt-mint job (session 73755).
-Muse session `01a18434-b51d-7830-bcd4-60da091e00ca` is stopped; no continuation.
-Original work/logs/export `/private/tmp/jvm-ghc-muse-final-trial.json` preserved;
-hello6 was switch-cancelled, not a semantic failure.
+`jvm-ghc-wt-luna-native-link-trial-20261029`) is ACTIVE diagnosing the
+changed-greeting acceptance timeout from retained evidence, without heavy jobs.
+`/root/luna_receipt_batch_fix1` (`gpt-6-luna`, isolated
+`jvm-ghc-wt-luna-receipt-batch-20261029`) is delivered/retained for corrections.
+`/root/sol_receipt_draft_review` (`gpt-6.1-sol`) independently accepted the
+consequential integrated deltas. Root also owns Python-denial provenance/test
+design. Two occupied session slots, two available; only Root writes shared
+paths. No duplicate ready product fix is established for the spare slots.
+ONE heavy job globally, currently FREE. Muse session
+`01a18434-b51d-7830-bcd4-60da091e00ca` is stopped; no continuation. Original
+work/logs/export `/private/tmp/jvm-ghc-muse-final-trial.json` preserved;
+hello6 was switch-cancelled, not a product failure.
 
-Integrated: receipt mint cleanup `cbed22af6` (10 focused tests), fresh receipt
-batching `ed7f46fd8` (7 checks), archive batching + ZIP header offset fix
-`7acce97b4` (176 archive checks), timing parser `1ee46c19f` (15 pure checks),
-external-CAF envelope classification `b7b67e4a7` (focused envelope check).
-Sol accepted consequential deltas. Root compiler/helper builds PASS. Original
-resource stops, parser fixture failure, and runtime refusal remain recorded.
+Integrated: mint cleanup `cbed22af6` (10 controls), fresh receipt batching
+`ed7f46fd8` (7), archive batching/ZIP header fix `7acce97b4` (176), timing
+parser `1ee46c19f` (15), imported-CAF envelope fix `b7b67e4a7` (focused
+ModuleEnvelopeCheck), native-only fixture alias fix `e37368304` (9), and
+native-only Python-denial controls `b9afb754e` (13, Sol accepted). Compiler
+and helper builds PASS; receipt remint PASS, no remint needed for relocation.
+Installed compiler SHA256
+`2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336`,
+helper `20efbdae1f0e92c1452f36bd03c028bcfd7134312a53635ea9d8423f54398c7c`.
 
-Measured native compile now succeeds and publishes a fresh standalone JAR
-(~47s): receipt recheck 3.725s, archive establishment 9.633s, assembly 11.724s.
-Earlier measured runs hit CPU60 during receipt/archive verification. Original
-third timing E2E failed its stale phase allowlist after compiler rc0; corrected
-parser re-read unchanged raw bytes with zero issues, without rerunning compile.
-Evidence `/private/tmp/jvm-ghc-luna-timing3-reparsed.json` and original logs.
-Normal installed-command Hello acceptance compiled successfully, then run1
-FAILED rc3: `GHC.Internal.IO.Handle.FD.stdout is not a static constructor`.
-Evidence `/private/tmp/jvm-ghc-luna-native-installed-hello-1.log`; exact retained
-JAR/source/streams remain under its reported case log. Actual Hello stdout,
-two-launch cleanup, no-Python qualification and whole Goal29 remain UNMET.
+EXECUTED PASS: `make native-installed-hello-check`, 84.990s, normal native
+installed command, fresh external source, copied standalone JAR run twice:
+exact `Hello JVM!\n`, empty stderr, exit0, process/extracted-asset cleanup.
+Log `/private/tmp/jvm-ghc-luna-native-installed-hello-2.log`.
+Delivered JAR `.build/deliverables/native-hello/Main.jar`, 14052610 bytes,
+SHA256 `b24ba6e91920b015e893dcf31ceac78f6af1cb50c4f07b30f1b825278b19054c`.
+EXECUTED PASS: `make native-without-python-assets-check`, 93.477s, authenticated
+native-only installation copy, fresh changed greeting, two copied-only JAR
+runs with exact stdout/empty stderr/0 and cleanup. Log
+`/private/tmp/jvm-ghc-luna-native-only-acceptance-1-launch-fixed.log`.
+Absence-of-assets proof is distinct from Python execution/read-denial proof;
+the latter has 13 pure controls + Sol review, actual E2E still UNRUN.
 
-Runtime cause: envelope re-derivation lost imported nullary-thunk CAF flavor.
-Correction preserves exact source identity, own-binding precedence and strict
-Linker checks. Rebuilt/installed helper SHA256
-`20efbdae1f0e92c1452f36bd03c028bcfd7134312a53635ea9d8423f54398c7c`
-plus regenerated producer record. Both installed compiler names bind native
-SHA256 `2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336`.
-Receipt refresh is a real prerequisite because helper input bindings changed;
-old receipt bytes preserved. Mint log `/private/tmp/jvm-ghc-luna-caf-receipt-mint.log`
-(and full inner `.build/install-native-command-mint.log`). Builds reused after
-PASS; mint runs existing setup CPU600/wall1800, then unchanged acceptance
-compiler CPU60/300s under target390s. One heavy job; no cap increase or push.
-Next command after successful mint: `make native-installed-hello-check` with
-normal installed command `/private/tmp/jvm-ghc-install-0029-native-cmd/bin/jvm-unknown-java25-ghc`
-and existing caller-bound compiler profile/lease. No speculative retry.
+LATEST INCOMPLETE: `native-installed-cli-recompile-args-check` outer390s
+expired in test02's second compilation. First compile rc0 and run1 exact
+Hello stdout/empty stderr/0; no compile2 completion, test03 unrun. Original
+log `/private/tmp/jvm-ghc-luna-installed-recompile-args-1.log` preserved.
+Luna diagnoses before another attempt; no limit increase or blind retry.
+Root next: bind strict native-only caller sandbox, retain counterfactual
+Python controls, run existing `native-no-python-pipeline-check` under one
+lease and unchanged CPU60/compiler300s/outer390s after fresh host admission.
+Nix setup is not a prerequisite when exact already-pinned tools suffice.
 
-Trial timing facts: first diagnostic assignment 01:51:04Z → check 01:51:23Z
-(19s); cleanup first focused checks 115s after assignment, corrected 10-test
-result 02:12:17Z. Consequential review durations recorded: instrumentation10s,
-cleanup9+30+3s (two returns), receipt batch32s, archive15+21s, CAF5s. Four
-expensive E2E failures so far: two CPU stops, one parser fixture failure after
-compile0, one real runtime link refusal after compile0. One canceled early
-unreviewed author compile at59/195 modules remains distinct from PASS. No
-model-speed or broad compatibility claim.
+Measured timing control: successful fresh compile ~47s; receipt3.725s,
+archive9.633s, assembly11.724s. Earlier timing parser failure was repaired by
+re-reading unchanged raw bytes, not a new compile. Earlier CPU stops and
+runtime CAF refusal remain preserved. The current grouped timeout is a
+separate incomplete acceptance, not loss of the two passes above.
+Trial first assignment01:51:04Z -> first diagnostic01:51:23Z (19s); cleanup
+corrected10-test result02:12:17Z. Reviews: instrumentation10s, cleanup9+30+3s
+(two returns), receipt32s, archive15+21s, CAF5s, Python-denial8s. Four earlier
+expensive E2E failures (twoCPU, stale timing parser, real CAF refusal), plus
+one incomplete grouped acceptance; no Luna speed claim. Goal29 remains
+ACTIVE: broader CLI, native validator/pruning, runtime/base support and
+compatibility qualification are not completed by Hello.
 
 
 | Owner | Paths | Result / next |
