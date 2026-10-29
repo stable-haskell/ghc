@@ -59,17 +59,18 @@ checkFloat = case fixture "Worker" "fmaddFloat#" of
     case lowerFpFmaMethod doc req alt of
       Left err -> ioError (userError ("Float# lowering refused: " ++ err))
       Right method -> do
+        assert "Float# emitted stack and local types are valid" (verifyFmaMethod method == Right ())
         assert "Float# entry info is W3/R0" (fmInfos method == [MethodInfo 7 Function "b7" 3 3 0 0 0 False])
         assert "Float# owner follows source module" (fmOwner method == "hs/test-unit/Worker")
         assert "Float# output remains zero-extended raw bits in W0"
-          (drop (length (fmCode method) - 6) (fmCode method)
+          (drop (length (fmCode method) - 7) (fmCode method)
             == [FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0,
-                FArrayStoreLong, FLdcInt 0, FIReturn])
+                FLoadWord 2, FArrayStoreLong, FLdcInt 0, FIReturn])
         assert "Float# uses one fused Java operation and the raw-bit lane"
           (count (FInvokeStatic "java.lang.Math" "fma" "(FFF)F") (fmCode method) == 1
             && FFMul `notElem` fmCode method && FFAdd `notElem` fmCode method
             && FInvokeStatic "java.lang.Float" "floatToRawIntBits" "(F)I" `elem` fmCode method
-            && map (\slot -> count (FLoadWord slot) (fmCode method)) [2,4,6] == [1,1,1]
+            && map (\slot -> count (FLoadWord slot) (fmCode method)) [2,4,6] == [2,1,1]
             && count (FInvokeStatic "java.lang.Float" "intBitsToFloat" "(I)F") (fmCode method) == 3)
 
 checkDouble :: IO ()
@@ -77,6 +78,7 @@ checkDouble = case fixture "Numeric.Worker" "fmaddDouble#" of
   Fixture doc req alt -> case lowerFpFmaMethod doc req alt of
     Left err -> ioError (userError ("Double# lowering refused: " ++ err))
     Right method -> do
+      assert "Double# emitted stack and local types are valid" (verifyFmaMethod method == Right ())
       assert "Double# owner follows non-Main source module"
         (fmOwner method == "hs/test-unit/Numeric/Worker")
       assert "Double# uses exact fused primitive and raw-long path"
@@ -84,7 +86,7 @@ checkDouble = case fixture "Numeric.Worker" "fmaddDouble#" of
           && FDMul `notElem` fmCode method && FDAdd `notElem` fmCode method
           && FInvokeStatic "java.lang.Double" "longBitsToDouble" "(J)D" `elem` fmCode method
           && FInvokeStatic "java.lang.Double" "doubleToRawLongBits" "(D)J" `elem` fmCode method
-          && map (\slot -> count (FLoadWord slot) (fmCode method)) [2,4,6] == [1,1,1]
+          && map (\slot -> count (FLoadWord slot) (fmCode method)) [2,4,6] == [2,1,1]
           && count (FInvokeStatic "java.lang.Double" "longBitsToDouble" "(J)D") (fmCode method) == 3)
 
 refusalChecks :: IO ()
@@ -115,3 +117,66 @@ replaceBody doc body = doc
 
 count :: Eq a => a -> [a] -> Int
 count target = length . filter (== target)
+
+data StackType = IntValue | LongValue | RefValue | LongArrayValue | FloatValue | DoubleValue
+  deriving (Eq, Show)
+
+verifyFmaMethod :: FinishedMethod -> Either String ()
+verifyFmaMethod method = do
+  (stack, initialized) <- foldl step (Right ([], [])) (fmCode method)
+  unlessEither (null stack) "FMA method leaves operands on the JVM stack"
+  unlessEither (take 2 (reverse (fmCode method)) == [FIReturn, FLdcInt 0])
+    "FMA method must return Abi.CONTINUE after writing W0"
+  unlessEither (initialized == [2,4,6]) "FMA method did not initialize exactly its three W formals"
+  where
+    step prior op = do
+      (stack, locals) <- prior
+      case op of
+        FLabel _ -> emptyStack stack >> Right (stack, locals)
+        FLoadRef 1 -> Right (RefValue : stack, locals)
+        FGetField "ghcjvm.rts.Fiber" "w" "[J" -> do
+          rest <- popTypes [RefValue] stack
+          Right (LongArrayValue : rest, locals)
+        FLdcInt _ -> Right (IntValue : stack, locals)
+        FLdcLong _ -> Right (LongValue : stack, locals)
+        FArrayLoadLong -> do
+          rest <- popTypes [IntValue, LongArrayValue] stack
+          Right (LongValue : rest, locals)
+        FArrayStoreLong -> popTypes [LongValue, IntValue, LongArrayValue] stack >>= \rest -> Right (rest, locals)
+        FLoadWord slot -> do
+          unlessEither (slot `elem` locals) ("read of uninitialized word local " ++ show slot)
+          Right (LongValue : stack, locals)
+        FStoreWord slot -> do
+          rest <- popTypes [LongValue] stack
+          Right (rest, if slot `elem` locals then locals else locals ++ [slot])
+        FL2I -> convert LongValue IntValue stack locals
+        FI2L -> convert IntValue LongValue stack locals
+        FLAnd -> do
+          rest <- popTypes [LongValue, LongValue] stack
+          Right (LongValue : rest, locals)
+        FInvokeStatic "java.lang.Float" "intBitsToFloat" "(I)F" -> call [IntValue] FloatValue stack locals
+        FInvokeStatic "java.lang.Float" "floatToRawIntBits" "(F)I" -> call [FloatValue] IntValue stack locals
+        FInvokeStatic "java.lang.Double" "longBitsToDouble" "(J)D" -> call [LongValue] DoubleValue stack locals
+        FInvokeStatic "java.lang.Double" "doubleToRawLongBits" "(D)J" -> call [DoubleValue] LongValue stack locals
+        FInvokeStatic "java.lang.Math" "fma" "(FFF)F" -> call [FloatValue, FloatValue, FloatValue] FloatValue stack locals
+        FInvokeStatic "java.lang.Math" "fma" "(DDD)D" -> call [DoubleValue, DoubleValue, DoubleValue] DoubleValue stack locals
+        FIReturn -> do
+          rest <- popTypes [IntValue] stack
+          emptyStack rest
+          Right (rest, locals)
+        bad -> Left ("unexpected FMA emitter operation: " ++ show bad)
+    convert input output stack locals = do
+      rest <- popTypes [input] stack
+      Right (output : rest, locals)
+    call args result stack locals = do
+      rest <- popTypes args stack
+      Right (result : rest, locals)
+    popTypes expected values =
+      if take (length expected) values == expected
+        then Right (drop (length expected) values)
+        else Left ("operand stack mismatch: expected " ++ show expected ++ " at top, got " ++ show values)
+    emptyStack values = unlessEither (null values) ("expected empty stack, got " ++ show values)
+
+unlessEither :: Bool -> String -> Either String ()
+unlessEither True _ = Right ()
+unlessEither False message = Left message

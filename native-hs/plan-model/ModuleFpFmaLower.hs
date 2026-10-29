@@ -132,7 +132,7 @@ lowerFpFmaMethod doc req alt = do
       label = fromInteger (rbaLabel alt)
       info = MethodInfo label Function ("b" ++ show label) 3 3 0 0 0 False
       code = [FLabel ("b" ++ show label)] ++ inputLoads
-        ++ fmaOps rep ++ outputStore ++ [FLdcInt 0, FIReturn]
+        ++ fmaOps rep ++ [FStoreWord 2] ++ outputStore ++ [FLdcInt 0, FIReturn]
   Right (FinishedMethod
     (ffsEntry shape)
     ("hs/" ++ astUnit doc ++ "/" ++ map moduleSlash (astModule doc))
@@ -146,6 +146,7 @@ lowerFpFmaMethod doc req alt = do
       ]
     outputStore =
       [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0
+      , FLoadWord 2
       , FArrayStoreLong
       ]
     checkPlacement shape_ alt_ row = do
