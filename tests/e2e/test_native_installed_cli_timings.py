@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Measure the existing installed native CLI phases on one fresh Hello.
+"""Measure installed native CLI phases on fresh Hello and cgrun003 inputs.
 
 Pure, no children or writes:
   python3 -B tests/e2e/test_native_installed_cli_timings.py PureTimings -v
@@ -28,6 +28,12 @@ No native oracle, optimization, speedup or broad compatibility claim is made.
 Markers/profile existence are prerequisites, not admission. The outer owner
 binds source/tool/install/profile bytes and whole-tree wall/RSS/process/log caps.
 All compiler/JVM execution remains UNRUN until such an admitted window.
+
+The cgrun003 case is a phase diagnostic against the current installed CLI,
+not an official testsuite-harness pass, a fresh native-GHC differential, or a
+speed claim. It binds upstream's original source and 42-LF expected output,
+compiles at -O0 with an explicit JAR destination, and records compiler phases
+and exit before checking success.
 """
 from __future__ import annotations
 
@@ -49,6 +55,14 @@ sys.modules[SPEC.name] = basics
 SPEC.loader.exec_module(basics)
 demo = basics.demo
 TIMING_SOURCE = ROOT / "native-hs/native-pipeline/PipelineTiming.hs"
+UPSTREAM_CGRUN003_SOURCE = Path(
+    "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/testsuite/"
+    "tests/codeGen/should_run/cgrun003.hs"
+)
+UPSTREAM_CGRUN003_STDOUT = UPSTREAM_CGRUN003_SOURCE.with_suffix(".stdout")
+UPSTREAM_CGRUN003_SOURCE_SHA256 = "834eeb271912e92e4c018eb8d6e3467f93b497016878193ad8fec3db6224e02e"
+UPSTREAM_CGRUN003_STDOUT_SHA256 = "084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0"
+UPSTREAM_CGRUN003_EXPECTED = b"42\n"
 PHASES = frozenset(("schema-binding", "source-digest", "jdk-probe", "resource-digests",
     "frontend", "native-full-validation", "native-sibling-validation", "jstg-publication",
     "jvm-emission", "jvm-re-emission", "archive-binding", "assembly", "pruning", "publication",
@@ -211,8 +225,62 @@ class NativeInstalledCliTimings(unittest.TestCase):
         self.assertEqual((run.returncode, run.stdout, run.stderr), (0, basics.HELLO_OUT, b""))
         self.assertEqual(len(run.stdout), 11)
 
+    def test_fresh_cgrun003_with_timings(self):
+        pro = basics._prologue(self, "cgrun003-timings")
+        source_bytes = UPSTREAM_CGRUN003_SOURCE.read_bytes()
+        expected = UPSTREAM_CGRUN003_STDOUT.read_bytes()
+        self.assertEqual(basics._sha(source_bytes), UPSTREAM_CGRUN003_SOURCE_SHA256)
+        self.assertEqual(basics._sha(expected), UPSTREAM_CGRUN003_STDOUT_SHA256)
+        self.assertEqual(expected, UPSTREAM_CGRUN003_EXPECTED)
+
+        work = demo.fresh_work(self, "native-cli-cgrun003-timings-")
+        source = work / "Main.hs"
+        jar = work / "Main.jar"
+        source.write_bytes(source_bytes)
+        self.assertEqual(source.read_bytes(), source_bytes)
+        elsewhere = demo.fresh_work(self, "native-cli-cgrun003-timings-run-")
+        copied = elsewhere / "Main.jar"
+        argv = [str(pro.cli), "--timings", "-O0", "-o", str(jar), "Main.hs"]
+        run_argv = [str(pro.java), "-Xmx1g", "-XX:ActiveProcessorCount=4",
+                    "-jar", str(copied)]
+        files = dict(
+            basics._stable_files(pro),
+            timings_test=Path(__file__),
+            source=source,
+            upstream_source=UPSTREAM_CGRUN003_SOURCE,
+            upstream_expected_stdout=UPSTREAM_CGRUN003_STDOUT,
+            timing_source=TIMING_SOURCE,
+            demo_helper=Path(demo.__file__),
+            sandbox_helper=Path(basics.common.jvm_sandbox.__file__),
+            procgroup_helper=Path(demo.procgroup.__file__),
+        )
+        bindings = basics._record_inputs(
+            self, pro.logdir, files=files,
+            commands=dict(compile=argv, run=run_argv),
+        )
+        self.addCleanup(basics._assert_file_bindings, self, bindings)
+        # Preserve the immutable upstream contract before compiling, including
+        # if the installed compiler exits nonzero or raises in its wrapper.
+        demo.retain_build(pro.logdir, "upstream", UPSTREAM_CGRUN003_SOURCE,
+                          UPSTREAM_CGRUN003_STDOUT)
+
+        result, record = _compile_measured(self, pro, argv, work)
+        _require_compile_success(self, result, record)
+        self.assertTrue(jar.is_file(), "fresh explicit-output Main.jar absent after compiler rc0")
+        basics._place_only_jar(self, pro, jar, copied)
+        run = basics._run_jar(self, pro, "run", run_argv, elsewhere)
+        self.assertEqual((run.returncode, run.stdout, run.stderr),
+                         (0, UPSTREAM_CGRUN003_EXPECTED, b""))
+
 
 class PureTimings(unittest.TestCase):
+    def test_pinned_cgrun003_source_and_golden_bindings(self):
+        source = UPSTREAM_CGRUN003_SOURCE.read_bytes()
+        expected = UPSTREAM_CGRUN003_STDOUT.read_bytes()
+        self.assertEqual(basics._sha(source), UPSTREAM_CGRUN003_SOURCE_SHA256)
+        self.assertEqual(basics._sha(expected), UPSTREAM_CGRUN003_STDOUT_SHA256)
+        self.assertEqual(expected, b"42\n")
+
     def test_exact_native_argv(self):
         self.assertEqual(_compile_argv(Path("/owned prefix/bin/native")),
                          ["/owned prefix/bin/native", "--timings", "Main.hs"])
