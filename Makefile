@@ -1025,6 +1025,14 @@ native-installed-cli-timings-check: ## Run the fresh native-installed --timings 
 	  { echo "native-installed-cli-timings-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_timings.py NativeInstalledCliTimings.test_fresh_hello_with_timings -v
 
+.PHONY: native-static-fp-literals-pipeline-check
+native-static-fp-literals-pipeline-check: ## Compile original static Float#/Double# sources with installed native CLI and native GHC; compare copied standalone JARs
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-static-fp-literals-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_static_fp_literals.py NativeStaticFpLiteralAcceptance -v
+
 .PHONY: native-installed-cgrun003-timings-check
 native-installed-cgrun003-timings-check: ## Measure fresh installed-native cgrun003 compile phases and run its copied JAR (diagnostic, not official-harness qualification)
 	@set -eu; \
