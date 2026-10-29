@@ -134,7 +134,7 @@ def _ledger_provenance(environ, target, profiles, installed_files):
         untracked = subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '--', *relevant], cwd=ROOT, text=True).splitlines()
         untracked_hashes = {name: common._file_binding(ROOT / name)['sha256'] for name in untracked if (ROOT / name).is_file()}
         fingerprint = hashlib.sha256(json.dumps({'head': head, 'status': status,
-            'diff_sha256': _sha(diff), 'untracked': untracked_hashes}, sort_keys=True).encode()).hexdigest()
+            'diff_sha256': common._sha(diff), 'untracked': untracked_hashes}, sort_keys=True).encode()).hexdigest()
         harness = {'harness_source_commit': head, 'harness_dirty_state': 'dirty' if status else 'clean',
                    'harness_source_fingerprint': fingerprint, 'dirty_untracked_source_hashes': untracked_hashes}
     except (OSError, subprocess.CalledProcessError) as error:
@@ -155,7 +155,7 @@ def _ledger_provenance(environ, target, profiles, installed_files):
             manifest_files = manifest.get('files', {})
             files_match = bool(actual_installed and actual_installed == manifest_files)
             if Path(manifest.get('prefix', '')).resolve() == target.prefix.resolve() and files_match:
-                manifest_sha = _sha(manifest_path.read_bytes())
+                manifest_sha = common._sha(manifest_path.read_bytes())
                 source_tip = manifest.get('source_tip', '')
                 install_dirty = manifest.get('dirty_state', install_dirty)
                 try:
@@ -740,6 +740,28 @@ class OfficialSmokeControls(unittest.TestCase):
         self.assertEqual(ast.unparse(calls[0].args[5]), 'HARNESS_WALL')
         self.assertTrue(next(k.value.value for k in calls[0].keywords if k.arg == 'tee_output'))
         self.assertIs(demo.run_child, common.demo.run_child)
+
+
+class LedgerProvenanceControls(unittest.TestCase):
+    def test_harness_and_manifest_hashes_are_captured(self):
+        import tempfile
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            compiler_profile = root / 'compiler.sb'; compiler_profile.write_bytes(b'compiler profile')
+            runtime_profile = root / 'runtime.sb'; runtime_profile.write_bytes(b'runtime profile')
+            tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+            components = {'bin/jvm-unknown-java25-ghc': 'a' * 64}
+            manifest = root / 'accepted.json'
+            manifest.write_text(json.dumps({'prefix': str(root), 'source_tip': tip, 'files': components}))
+            result = _ledger_provenance({'GHC_JVM_TEST_ACCEPTED_BINDINGS': str(manifest)},
+                SimpleNamespace(prefix=root), (compiler_profile, runtime_profile),
+                {'installed:' + name: {'sha256': digest} for name, digest in components.items()})
+            self.assertEqual(len(result['harness']['harness_source_fingerprint']), 64)
+            self.assertEqual(result['installation']['installed_implementation_commit'], tip)
+            self.assertEqual(result['installation']['accepted_bindings_sha256'], common._sha(manifest.read_bytes()))
+            self.assertEqual(result['profile_bindings']['compiler'], common._sha(compiler_profile.read_bytes()))
+            self.assertTrue(result['captured_at_utc'].endswith('+00:00'))
 
 
 if __name__ == '__main__':
