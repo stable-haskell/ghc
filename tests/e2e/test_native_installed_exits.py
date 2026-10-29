@@ -11,7 +11,9 @@ plan lease; without it each leg skips and is not acceptance.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -76,7 +78,7 @@ class NativeInstalledExitStatus(unittest.TestCase):
         bindings = _record_inputs(
             self,
             logdir,
-            files={**_stable_files(pro), "source": _file_binding(source_path)},
+            files={**_stable_files(pro), "source": source_path},
             commands=commands,
         )
         compiled = _compile(self, pro, f"{tag}-compile", commands["installed_compile"], work)
@@ -102,6 +104,29 @@ class NativeInstalledExitStatus(unittest.TestCase):
         self.assertEqual(result.returncode, 7)
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, b"")
+
+
+class ExitInputRecordControl(unittest.TestCase):
+    """Pin the path-to-binding contract without invoking a compiler."""
+
+    def test_record_inputs_hashes_source_paths(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="native-exits-inputs-") as raw:
+            root = Path(raw)
+            logdir = root / "log"
+            logdir.mkdir()
+            source = root / "Main.hs"
+            source.write_text(IO_ERROR_SOURCE, encoding="utf-8")
+            commands = {"compile": ["/installed/native-cli", "Main.hs"]}
+            bindings = _record_inputs(
+                self,
+                logdir,
+                files={"source": source, "test": Path(__file__)},
+                commands=commands,
+            )
+            recorded = json.loads((logdir / "inputs.json").read_text(encoding="utf-8"))
+            self.assertEqual(bindings["source"], _file_binding(source))
+            self.assertEqual(recorded["files"]["source"], _file_binding(source))
+            self.assertEqual(recorded["commands"]["compile"], commands["compile"])
 
 
 if __name__ == "__main__":
