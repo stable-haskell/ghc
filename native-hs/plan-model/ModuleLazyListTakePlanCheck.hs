@@ -39,6 +39,8 @@ main = do
       && topStaticLiteral head2Doc "ones" == Just "2")
   assert "wrong I# constructor field layout refuses"
     (isLeft (lowerLazyListTakePlan (docWithWrongIntLayout doc) constructors entry))
+  assert "a direct-call external declaration cannot masquerade as the generic Apply value"
+    (isLeft (lowerLazyListTakePlan (docWithFunctionTake doc) constructors entry))
   assert "captured source enters through the uniquely selected full CAF identity"
     (lazyListTakeEntry plan == entry && lazyListTakeOwnerPath plan == [])
   assert "closed ordinary thunk retains its private source identity and placement path"
@@ -242,3 +244,12 @@ docWithWrongIntLayout doc = doc
       | identEntity con == ConstructorEntity && identName con == "I#" =
           AstConstructor con tycon tag arity (FieldReps [AstRep "lifted"])
       | otherwise = AstConstructor con tycon tag arity layout
+
+docWithFunctionTake :: AstDoc -> AstDoc
+docWithFunctionTake doc = doc
+  { astExternals = map change (astExternals doc) }
+  where
+    change (AstExternal ident arity _ details reps dead)
+      | identName ident == "take" && identModule ident == Just "GHC.Internal.List" =
+          AstExternal ident arity "function" details reps dead
+    change external = external

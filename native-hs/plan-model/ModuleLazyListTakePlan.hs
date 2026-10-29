@@ -170,8 +170,8 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
         dict <- fullIdentity "length dictionary" dictionary
         unless (callee == lengthId && dict == dictionaryId && value == thunk)
           (Left "lazy-list-take owner does not apply Foldable List length to its private thunk")
-        checkExternal lengthId 1 "class-op"
-        checkExternal dictionaryId 0 "other"
+        checkExternal lengthId 1 "absent" "class-op"
+        checkExternal dictionaryId 0 "absent" "other"
         Right (ApplySpine lengthId [StaticBinding dictionaryId, PrivateThunk thunk])
       _ -> Left "lazy-list-take owner tail is not the captured length application"
 
@@ -182,7 +182,7 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
         unless (callee == takeId && value == intLocal
             && sameModuleBinding cycleKey)
           (Left "lazy-list-take thunk body does not apply take to its I# cell and a source-local static list")
-        checkExternal takeId 0 "other"
+        checkExternal takeId 0 "absent" "other"
         Right (ApplySpine takeId [LocalConstructor intLocal, StaticBinding cycleKey], cycleKey)
       _ -> Left "lazy-list-take thunk tail is not a two-reference take application"
 
@@ -260,12 +260,13 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
         [] -> Left "lazy-list-take source constructor table lacks I#"
         _ -> Left "lazy-list-take source constructor table duplicates I#"
 
-    checkExternal wantedExternal arity details = case
-      [(actualArity, actualDetails, reps, dead)
-      | AstExternal ident actualArity _ actualDetails reps dead <- astExternals doc
+    checkExternal wantedExternal arity lf details = case
+      [(actualArity, actualLf, actualDetails, reps, dead)
+      | AstExternal ident actualArity actualLf actualDetails reps dead <- astExternals doc
       , fullBinding ident == Just wantedExternal] of
-      [(actualArity, actualDetails, Just [AstRep "lifted"], dead)]
-        | actualArity == arity && actualDetails == details && dead /= Just True -> Right ()
+      [(actualArity, actualLf, actualDetails, Just [AstRep "lifted"], dead)]
+        | actualArity == arity && actualLf == lf && actualDetails == details
+        && dead /= Just True -> Right ()
       [] -> Left ("lazy-list-take external declaration is missing: " ++ LM.prettyIdentity wantedExternal)
       _ -> Left ("lazy-list-take external declaration is ambiguous or incompatible: " ++ LM.prettyIdentity wantedExternal)
 
