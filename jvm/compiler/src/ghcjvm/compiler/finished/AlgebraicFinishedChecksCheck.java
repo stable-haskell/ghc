@@ -42,13 +42,25 @@ public final class AlgebraicFinishedChecksCheck {
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       FinishedModuleReplay.verify(method, methods, List.of(), List.of(), List.of(), layouts, contexts);
     }
+    int shiftedBy = 17;
+    List<AlgebraicInfoContext> shiftedContexts = shiftContexts(contexts, shiftedBy);
+    List<FinishedModuleReplay.FinishedMethod> shiftedMethods = shiftMethods(methods, shiftedBy);
+    AlgebraicFinishedChecks.verifyModule(shiftedMethods, shiftedContexts, layouts);
     refuseMutation(methods, contexts, 1, op -> op instanceof FinishedModuleReplay.LdcIntOp ldc
         && ldc.value() == 4, new FinishedModuleReplay.LdcIntOp(3),
         "branch reservation refuses a reduced root budget");
     refuseMutation(methods, contexts, 2, op -> op instanceof FinishedModuleReplay.LdcIntOp ldc
         && ldc.value() == 5, new FinishedModuleReplay.LdcIntOp(6),
         "local thunk allocation refuses a substituted private Info");
-    System.out.println("PASS source-owned algebraic method checks and 2 negative controls");
+    refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.BRANCH_POP_BEFORE_RESERVE,
+        "Branch pop before reserve is refused");
+    refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.LEAF_POP_IN_BRANCH,
+        "Leaf pop moved into Branch arm is refused");
+    refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.BACKEDGE_TO_ENTRY,
+        "jump back to algebraic resume entry is refused");
+    refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.WRONG_TAG,
+        "wrong source tag comparison is refused");
+    System.out.println("PASS source-owned algebraic method checks, shifted-global-base projection, and 6 negative controls");
   }
 
   private static List<ConstructorLayoutContext> constructorLayouts(Object value) {
@@ -101,6 +113,105 @@ public final class AlgebraicFinishedChecksCheck {
       refused = true;
     }
     require(refused, label);
+  }
+
+  private enum BranchMutation { BRANCH_POP_BEFORE_RESERVE, LEAF_POP_IN_BRANCH, BACKEDGE_TO_ENTRY, WRONG_TAG }
+
+  private static void refuseBranchMutation(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<AlgebraicInfoContext> contexts, List<ConstructorLayoutContext> layouts,
+      int methodPosition, BranchMutation mutation,
+      String label) {
+    FinishedModuleReplay.FinishedMethod original = methods.get(methodPosition);
+    List<FinishedModuleReplay.Op> code = new ArrayList<>(original.code());
+    int firstPop = -1, secondPop = -1, reserve = -1;
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call && call.name().equals("popR")) {
+        if (firstPop < 0) firstPop = i; else secondPop = i;
+      }
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && call.name().equals("reserveCurrentSegment")) reserve = i;
+    }
+    switch (mutation) {
+      case BRANCH_POP_BEFORE_RESERVE -> {
+        require(secondPop >= 0 && reserve >= 0, "Branch pop/reserve targets are present");
+        FinishedModuleReplay.Op pop = code.remove(secondPop);
+        code.add(reserve, pop);
+      }
+      case LEAF_POP_IN_BRANCH -> {
+        require(firstPop >= 0 && secondPop >= 0, "both source arm pops are present");
+        FinishedModuleReplay.Op leaf = code.remove(firstPop);
+        int branchLabel = code.indexOf(new FinishedModuleReplay.LabelOp("tree_alt1"));
+        require(branchLabel >= 0, "Branch source label is present");
+        code.add(branchLabel + 1, leaf);
+      }
+      case BACKEDGE_TO_ENTRY -> {
+        int jump = -1;
+        for (int i = 0; i < code.size(); i++) {
+          if (code.get(i).equals(new FinishedModuleReplay.GotoOp("tree_alt1"))) { jump = i; break; }
+        }
+        require(jump >= 0, "Branch selector jump is present");
+        code.set(jump, new FinishedModuleReplay.GotoOp(original.name()));
+      }
+      case WRONG_TAG -> {
+        int tag = -1;
+        for (int i = 0; i < code.size(); i++) {
+          if (code.get(i) instanceof FinishedModuleReplay.LdcLongOp ldc && ldc.value() == 1L) {
+            tag = i; break;
+          }
+        }
+        require(tag >= 0, "Leaf tag comparison is present");
+        code.set(tag, new FinishedModuleReplay.LdcLongOp(2L));
+      }
+    }
+    List<FinishedModuleReplay.FinishedMethod> changed = new ArrayList<>(methods);
+    changed.set(methodPosition, new FinishedModuleReplay.FinishedMethod(original.binding(),
+        original.owner(), original.name(), original.descriptor(), original.docHash(),
+        original.srcHash(), original.maxLocals(), original.infos(), code));
+    boolean refused = false;
+    try { AlgebraicFinishedChecks.verifyModule(changed, contexts, layouts); }
+    catch (FinishedModuleReplay.FinishedRefused expected) { refused = true; }
+    require(refused, label);
+  }
+
+  private static List<AlgebraicInfoContext> shiftContexts(
+      List<AlgebraicInfoContext> contexts, int delta) {
+    return contexts.stream().map(context -> {
+      AlgebraicInfoContext.Role role = context.role();
+      if (role instanceof AlgebraicInfoContext.Resume resume) {
+        role = new AlgebraicInfoContext.Resume(resume.entryLabel() + delta,
+            resume.incoming(), resume.saved());
+      }
+      return new AlgebraicInfoContext(context.owner(), context.label() + delta,
+          context.infoIndex() + delta, context.path(), role);
+    }).toList();
+  }
+
+  /** Shifts emitted Info labels and their exact owner.info[] loads, preserving unrelated constants. */
+  private static List<FinishedModuleReplay.FinishedMethod> shiftMethods(
+      List<FinishedModuleReplay.FinishedMethod> methods, int delta) {
+    List<FinishedModuleReplay.FinishedMethod> shifted = new ArrayList<>(methods.size());
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      List<FinishedModuleReplay.MethodInfo> infos = method.infos().stream().map(info ->
+          new FinishedModuleReplay.MethodInfo(info.index() + delta, info.kind(),
+              "b" + (info.index() + delta), info.formalArity(), info.incomingW(), info.incomingR(),
+              info.savedW(), info.savedR(), info.captureWordsFullWidth())).toList();
+      List<FinishedModuleReplay.Op> code = new ArrayList<>(method.code());
+      for (int i = 0; i < code.size(); i++) {
+        if (code.get(i) instanceof FinishedModuleReplay.LdcIntOp ldc && i > 0
+            && code.get(i - 1) instanceof FinishedModuleReplay.FieldOp field
+            && field.op().equals("getfield") && field.owner().equals(method.owner())
+            && field.name().equals("infos")) {
+          code.set(i, new FinishedModuleReplay.LdcIntOp(ldc.value() + delta));
+        } else if (code.get(i) instanceof FinishedModuleReplay.LabelOp label
+            && label.name().equals(method.name())) {
+          code.set(i, new FinishedModuleReplay.LabelOp("b" + (method.infos().getFirst().index() + delta)));
+        }
+      }
+      shifted.add(new FinishedModuleReplay.FinishedMethod(method.binding(), method.owner(),
+          "b" + (method.infos().getFirst().index() + delta), method.descriptor(), method.docHash(),
+          method.srcHash(), method.maxLocals(), infos, code));
+    }
+    return List.copyOf(shifted);
   }
 
   private static void require(boolean condition, String message) {

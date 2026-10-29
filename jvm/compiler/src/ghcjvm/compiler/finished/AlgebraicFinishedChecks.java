@@ -160,13 +160,22 @@ final class AlgebraicFinishedChecks {
             Map.entry(new CallKey("ghcjvm.rts.HeapClosureOps", "constructorSizeWords", "(Lghcjvm/rts/Info;)I"), 2),
             Map.entry(new CallKey("ghcjvm.rts.AllocationCharge", "chargeAfterSuccess", "(Lghcjvm/rts/Fiber;J)V"), 2)));
         expectNew(method, List.of("ghcjvm.rts.Con$W1", "ghcjvm.rts.Thunk", "ghcjvm.rts.Con$W1"));
-        checkCapturedThunkAllocations(method, List.of(4));
+        checkCapturedThunkAllocations(method, List.of(method.infos().getFirst().index() + 1));
         checkCaptureCopies(method, List.of(2));
         int reserve = invokeAt(method, "reserveCurrentSegment");
+        int leafLabel = labelPosition(method, "tree_alt0");
+        int branchLabel = labelPosition(method, "tree_alt1");
+        int branchReady = labelPosition(method, "tree_branch_ready");
+        int leafPop = nthInvokeAt(method, "popR", 0);
         int branchPop = nthInvokeAt(method, "popR", 1);
         if (reserve < 0 || branchPop <= reserve || !hasReserve(method.code(), reserve, 0, 4, "tree_branch_ready")) {
           throw refused("algebraic Branch arm does not reserve its complete frame before pop/allocation");
         }
+        if (!(leafLabel < leafPop && leafPop < branchLabel)
+            || !(branchLabel < reserve && reserve < branchReady && branchReady < branchPop)) {
+          throw refused("Leaf and Branch pops must remain in their own source arms, with Branch reserve ready first");
+        }
+        checkForwardDispatch(method);
         checkClearRuns(method, 2);
       }
       case "outer thunk" -> {
@@ -182,7 +191,8 @@ final class AlgebraicFinishedChecks {
             Map.entry(new CallKey("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"), 2),
             Map.entry(new CallKey("ghcjvm.rts.Apply", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"), 1)));
         expectNew(method, List.of("ghcjvm.rts.Thunk", "ghcjvm.rts.Thunk"));
-        checkCapturedThunkAllocations(method, List.of(5, 6));
+        int firstChild = method.infos().getFirst().index() + 1;
+        checkCapturedThunkAllocations(method, List.of(firstChild, firstChild + 1));
         checkCaptureCopies(method, List.of(1, 1));
         checkClearRuns(method, 1);
       }
@@ -356,6 +366,34 @@ final class AlgebraicFinishedChecks {
       }
     }
     return -1;
+  }
+
+  private static int labelPosition(FinishedModuleReplay.FinishedMethod method, String label) {
+    for (int i = 0; i < method.code().size(); i++) {
+      if (method.code().get(i).equals(new FinishedModuleReplay.LabelOp(label))) return i;
+    }
+    return -1;
+  }
+
+  /** The current algebraic profile is acyclic inside each Java method. */
+  private static void checkForwardDispatch(FinishedModuleReplay.FinishedMethod method) {
+    for (int i = 0; i < method.code().size(); i++) {
+      FinishedModuleReplay.Op op = method.code().get(i);
+      String target = op instanceof FinishedModuleReplay.GotoOp branch ? branch.target()
+          : op instanceof FinishedModuleReplay.IfEqOp branch ? branch.target()
+          : op instanceof FinishedModuleReplay.IfNeOp branch ? branch.target() : null;
+      if (target == null) continue;
+      int destination = labelPosition(method, target);
+      if (destination <= i) throw refused("algebraic dispatch contains a missing/backward branch target");
+    }
+    long equals = method.code().stream().filter(FinishedModuleReplay.IfEqOp.class::isInstance).count();
+    long notEquals = method.code().stream().filter(FinishedModuleReplay.IfNeOp.class::isInstance).count();
+    long gotos = method.code().stream().filter(FinishedModuleReplay.GotoOp.class::isInstance).count();
+    if (equals != 1 || notEquals != 1 || gotos != 1
+        || !method.code().contains(new FinishedModuleReplay.IfEqOp("tree_alt0"))
+        || !method.code().contains(new FinishedModuleReplay.GotoOp("tree_alt1"))) {
+      throw refused("algebraic dispatch must select exactly the source Leaf and Branch arms");
+    }
   }
 
   private static boolean hasReserve(List<FinishedModuleReplay.Op> code,
