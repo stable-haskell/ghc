@@ -2221,76 +2221,81 @@ binary stand unchanged — no rerun for the env record.
 
 ### Active execution override: Codex Luna/Sol trial (2026-10-29)
 
-CURRENT: Root gpt-6.1-sol owns diagnosis, shared integration and qualification;
-no Muse continuation or push. Sol `sol_native_apply_finish` gpt-6.1-sol actively
-owns explicit manifest-owner CAF correction (CodeWriter/Main/checks) in clean
-second WT `jvm-ghc-wt-sol-native-envelope-closure-20261029`; native REF-case and
-Java consumers in original sol-native-apply WT are preserved/paused for this
-priority correction. Luna `luna_closure_link_finish` gpt-6-luna delivered stable
-segment reservation + carrier corrections39614d545/fcac08ac3; author retained,
-not counted active implementation while delivered. Sol independent reviewer
-`sol_ref_case_review` delivered scoped review and repair-review findings below.
-Actual session capacity4, <=6 total writers/all descendants; source writers
-currently Root integration + Sol implementation, no competing shared edit.
-Refill ready disjoint source work after authors' correction/review boundaries;
-queued, paused and completed work do not count as implementation.
+CURRENT: Root gpt-6.1-sol owns shared integration/qualification. Native
+Luna-author / Sol-supervisor-and-reviewer routing remains; no Muse continuation
+or push. Actual active implementation: Sol `sol_native_apply_finish` owns new
+StaticFpPayload helper/check and isolated FP-constructor proposal in original
+sol-native-apply WT; Root owns current batch/install/acceptance. Luna's exit
+regressions and startup measurement preparation are delivered/retained (NOT active
+implementation). Independent Sol repair review completed. Two occupied of four
+session slots; <=6 writers/all descendants, one heavy job. Further shared-field
+integration waits for this fixed installed candidate's acceptance; no invented
+writer work/queued-as-active count.
 
-Functional baseline: fresh installed Hello and local-module tests PASS on the
-previous bound role/carrier artifacts (details below). No new cgrun003 PASS.
-Current reviewed source b64d66d78 includes unknown closure-value role, multiple
-CAF registration, source-proven final manifest role and explicit manifest-owner
-CAF key. Original fresh upstream compile first PASSED, runtime failed NativeAssets
-extraction because Root used nix-develop's nested TMPDIR outside the unchanged
-runtime policy. Corrected direct pinned Make run timed out upstream compile120s;
-original failure/timeout retained. One descendant was live at supervisor return,
-then authoritative ps found it gone before next job; cleanup qualification is
-not claimed. Do not raise upstream timeouts or repeat identical compile blindly.
+Functional progress: captured original cgrun003 through rebuilt native backend/
+assembler now copied JAR runs twice exact42+LF, empty stderr/0 and tmpempty;
+/full-probe53.391s. JAR540a7e83... retained `.build/deliverables/native-apply-batch-20261029/cgrun003/`.
+Captured original args input through same native route+new cases now copied JAR
+runs alpha/beta exact and emptyargv emptyoutput, both empty stderr/0/tmpempty;
+/full-probe43.250s. JARd18808e0... retained `.build/deliverables/native-case-batch-20261029/args/`.
+These are captured-source diagnostics, NOT fresh installed-source qualification.
+Actual fresh installed Hello/local PASS remains earlier bound evidence below.
 
-Carried first successful fresh program JAR to a new owned cwd with correct
-unchanged runtime policy: actual runtime refused print-as-static constructor.
-Root/Sol corrected generic terminal manifest kind58667eb40, then Luna explicit
-Java closure-kind admission5ca7a2cee. Next complete captured-source diagnostic
-assembled JAR6e0f931e... but actual JarMain refused ownCAF :Main.main resident:
-writer used defining binding module :Main instead of owning manifest module Main.
-Sol c0b4c275 (integratedb64d66d78) now passes validated ownerModule explicitly,
-retains full defining identity, and tests against independent Linker.cafKey.
-Both actual native CAF slots independently pass resident checks; legacy346 and
-Main51 checks PASS. Root compiler refresh RUNNING handle68480; next command is
-same bound native envelope -> Java append/assemble -> copied JarMain run. Current
-installed prefix remains prior e84 batch; do not claim new fixes installed.
+Integrated case batch: carriers6a2febd28 + compatibilityb64810ad2; non-spilling
+resume reserve596b2dc3e; cross-gate repair1d0973b2b + testfixture2927e69de;
+sourcecasesddfdc1434 and Java/source follow-through3952249fa; maintained check
+wiring759587a30. Original application/CAF fixes throughb64d66d78 retained.
+Independent review caught success-spill corruption before case build, then stable
+helper omitted from generic frame gates; retained authors repaired both. Callee
+Apply reserve complaint retracted after correct Dispatcher/unwind inspection.
+Reviewed final source/consumer repair has no further established consequential
+finding; this is not broad/full compatibility review. Preserved old pair/frozen
+geometry/refusals, exactHello bytes, explicit frame roots, libraryfull-exports.
 
-Evidence: /private/tmp/jvm-ghc-apply-batch-official-cgrun003-{1,2}/ (first runtime
-policy failure214.263s outer, second compile timeout126.749s); copied runtime
-/private/tmp/jvm-ghc-cgrun003-copied-runtime-1/ (print slot refusal);
-/private/tmp/jvm-ghc-closure-role-full-probe-{1,2}/ (closed Java kind refusal then
-ownCAF key refusal); compiler refresh /private/tmp/jvm-ghc-caf-owner-consumer-build-1/.
-Old artifacts/logs retained; no assertions/oracles/limits weakened.
+Actual assembled setup build PASS222.656s (native helper/RTS/compiler + maintained
+`native-ref-case-check` and `rts-frame-stable-reserve-check`; realruntime21 checks).
+`/private/tmp/jvm-ghc-ref-case-batch-build-1/result.json`. Component native/Java
+checks and scoped repair review passed before this expensive job. Copied-JAR
+logs `/private/tmp/jvm-ghc-{caf-owner,ref-case}-full-probe-1/` and respective
+copied-runtime-1/checks.json. Native refs/cases are functioning on JVM for these
+inputs, no additional primop counts claimed. Actual sourceRequestCheck still has
+preexisting parse error:232, reported separately; new strict roundtrip/refusals
+passed, no weakened old assertion.
 
-Independent case review found863199ba6's pre-pop Fiber.reserve could successfully
-spill and replace oldframe with Underflow/SavedSegment. Held integration. New
-Fiber.reserveCurrentSegment39614d545 preserves current segment positions with
-same limits/growth/accounting; ordinary reserve unchanged. Real RTS21 checks
-PASS. Reviewer caught generic carrier role omitted stablehelper; Luna repair
-fcac08ac3/Haskell PASS, Java execution pending Sol consumer check (Luna reported
-unavailable launcher; qualified JDK25 exact path supplied, no realization/fallback).
-Initial carrier124ee4148 had overbroad legacy savedR rejection; retained-author
-021b04a2 preserves oldTHUNKcaptures/discard paths. All pending case/carrier code
-stays out of current qualification candidate until reviewed as complete batch.
-Reviewer retracted separate firstApply reserve complaint after Dispatcher/Unwind/
-Underflow inspection: complete caller frames unwind correctly; aggregate claim
-covers source-owned frames, not arbitrary callee allocations.
+RUNNING one setup archive/install/receipt window: Root handle37352,
+`/private/tmp/jvm-ghc-ref-case-install-mint-1/`, CPU600/wall1800 with90s cleanup.
+Matched case helpera0f77fd0..., compilercda6470d..., RTS66eefb32...;
+prior install/build preserved `/private/tmp/jvm-ghc-before-case-batch-20261029/`.
+No ordinary compilation while receipt pair is staged. NEXT: maintained fresh
+installed --timings Hello (existing phase instrumentation) and args, then error/
+exit-status tests and scoped remaining regressions. Each ordinary run retains
+CPU60/RSS4GiB/process24/log32MiB/work300+cleanup90/total390; no cap increase.
+Use direct pinned Make/Python for acceptance to preserve exact declared TMPDIR;
+Nix-develop's nestedTMP caused first official runtime asset denial. Original
+normal upstream compile first PASSED, but official run failed that runtimepolicy;
+corrected run then compile-timed-out at upstream120s. Do not raise that timeout;
+measure actual compile phases before optimizing/retrying broad harness.
 
-Source case863199ba6 entry/library terminal component checks PASS12/11methods,
-6resumes; no installed/JVM args claim. Source/consumer follow-through has stricter
-source binding/geometry, stable reserve ordering, and explicit owner integration;
-old RequestCheck is mechanically blocked by preexisting parse error:232, preserved.
-Next functional milestones: captured cgrun JAR actual42+LF; batch final approved
-case/carrier fixes where ready, refresh matching install/receipt once, then actual
-fresh installed source+copied JAR checks with phase timing diagnostic if required
-for compile120s timeout. Preserve exact normalstdout/runtimeemptyerr/status checks.
-Fresh native-GHC reference remains unqualified after two sandbox setup failures;
-one infrastructure-retry allowance not reset. No primop additions, no fullGoal29/
-0017/overall completion, no model-speed comparison.
+Installed errors suite ad3008292, Make targets3960269f7: fresh userError expects
+exit1/originalmessage, ExitFailure7 expects7/emptystreams. Real behavior UNRUN;
+helper controls passed and absent-lease skips are NOT acceptance. FP helper
+candidateee1829c4a is source-only26-bitpattern controls, no new FPprimop/runtime
+claim; integration proposal retains source field/representation checks. Startup
+seam already has seven default-off phases + perimage true-exec checkpoint;
+maintained `scripts/measure_jar_startup.py` ready unchanged, no application
+measurement yet. Select exact freshly accepted HELLO SHA, never mtime/name (the
+latest cgrun-named scratch was actually args). No speedup/model-speed claim.
+
+Earlier failures retained: closure manifest fallback print-as-static fixed
+58667eb40; explicit Java closure consumer5ca7a2cee; CAF alias owner :Main vsMain
+fixedb64d66d78 with independent runtimeLinker key proof. Original wrongJARs,
+setupdefault105scontroller stop/correction, staleclasspath/mutatorfixture failures,
+and cleanup PermissionErrors retained; no blanket cleanup qualification. Tracked
+PID13957 from timed-out upstream attempt was subsequently authoritatively absent
+before new jobs. Native GHC oracle still UNQUALIFIED after its two setup failures;
+retry allowance not reset. No full Goal29/0017/overall completion or compatibility
+percentage. Master consolidation and remaining base/runtime/primop qualification
+remain ahead after functional installed path.
 
 Earlier source/trial history (bindings and failures retained):
 
