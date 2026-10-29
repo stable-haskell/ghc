@@ -23,6 +23,7 @@ main = do
   moduleTablesAdmit
   refusalRows
   validationRows
+  applicationCarrierControls
   putStrLn "FinishedMethodCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -337,6 +338,87 @@ validationRows = do
   bad "duplicate info index refuses" (\m -> m { fmInfos = [thunkInfo, thunkInfo] })
   assert "label disagreement refuses"
     (isLeft (validateFinishedMethod provided [(vIdent, 1)] [sampleMethod] sampleMethod))
+
+applicationCarrierControls :: IO ()
+applicationCarrierControls = do
+  let (provided, labelMap) = pools
+      valid code locals = let m = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [m] m == Right ()
+      refused code locals = let m = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in isLeft (validateFinishedMethod provided labelMap [m] m)
+      applyRef = FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+      applyWord = FInvokeStatic "ghcjvm.rts.Apply" "applyWord"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"
+      applyVoid = FInvokeStatic "ghcjvm.rts.Apply" "applyVoid"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+      statusCode call = [FLoadRef 1, FLoadRef 0, FLoadRef 0, call, FIReturn]
+      reserve = [ FLoadRef 1, FLdcInt 0, FLdcInt 1
+                , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FPop ]
+      reserveFailure = [ FLoadRef 1
+                       , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+                       , FIReturn ]
+      pushRCode = reserve ++
+        [ FLoadRef 1, FLoadRef 0
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
+        ] ++ reserveFailure
+      applyFrameCode = reserve ++
+        [ FLoadRef 1
+        , FInvokeStatic "ghcjvm.rts.ApplyFrame" "voidFrame" "()Lghcjvm/rts/Info;"
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+        ] ++ reserveFailure
+      takeRCode index slot =
+        [ FLoadRef 1, FLdcInt index
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "takeR" "(I)Ljava/lang/Object;"
+        , FStoreRef slot, FLdcInt 0, FIReturn
+        ]
+  assert "Apply.applyRef status may return immediately" (valid (statusCode applyRef) 2)
+  assert "Apply.applyWord status may return immediately" (valid (statusCode applyWord) 2)
+  assert "Apply.applyVoid status may return immediately" (valid [FLoadRef 1, FLoadRef 0, applyVoid, FIReturn] 2)
+  assert "overwritten Apply status refuses"
+    (refused [FLoadRef 1, FLoadRef 0, applyVoid, FPop, FIReturn] 2)
+  assert "Apply status with an intervening store refuses"
+    (refused [FLoadRef 1, FLoadRef 0, applyVoid, FStoreInt 2, FIReturn] 3)
+  assert "wrong Apply owner refuses"
+    (refused [FLoadRef 1, FLoadRef 0,
+      FInvokeStatic "ghcjvm.rts.Pap" "applyVoid" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I",
+      FIReturn] 2)
+  assert "wrong Apply descriptor refuses"
+    (refused [FLoadRef 1, FLoadRef 0,
+      FInvokeStatic "ghcjvm.rts.Apply" "applyVoid" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)J",
+      FPop2, FLdcInt 0, FIReturn] 2)
+  assert "pushR in reserved application frame validates" (valid pushRCode 2)
+  assert "pushR without reserve refuses"
+    (refused [FLoadRef 1, FLoadRef 0,
+      FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V",
+      FLdcInt 0, FIReturn] 2)
+  assert "pushR with a pop still requires reserve"
+    (refused [FLoadRef 1, FLoadRef 0,
+      FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V",
+      FLoadRef 1, FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;",
+      FPop, FLdcInt 0, FIReturn] 2)
+  assert "ApplyFrame exact reserved pushInfo window validates" (valid applyFrameCode 2)
+  assert "reservation must precede existing word push in an apply method"
+    (refused ([FLoadRef 1, FLdcLong 4,
+      FInvokeVirtual "ghcjvm.rts.Fiber" "pushW" "(J)V"]
+      ++ applyFrameCode) 2)
+  assert "ApplyFrame without Fiber receiver refuses"
+    (refused (reserve ++ [FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;",
+      FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ reserveFailure) 2)
+  assert "ApplyFrame value cannot escape pushInfo window"
+    (refused (reserve ++ [FLoadRef 1,
+      FInvokeStatic "ghcjvm.rts.ApplyFrame" "word" "()Lghcjvm/rts/Info;",
+      FPop] ++ reserveFailure) 2)
+  assert "wrong ApplyFrame descriptor refuses"
+    (refused (reserve ++ [FLoadRef 1,
+      FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Ljava/lang/Object;",
+      FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ reserveFailure) 2)
+  assert "takeR index zero validates" (valid (takeRCode 0 2) 3)
+  assert "takeR final register validates" (valid (takeRCode 63 2) 3)
+  assert "takeR index 64 refuses" (refused (takeRCode 64 2) 3)
+  assert "takeR negative index refuses" (refused (takeRCode (-1) 2) 3)
+  assert "takeR requires reference local store" (refused (takeRCode 0 2) 2)
+  assert "takeR cannot store over receiver or Fiber locals" (refused (takeRCode 0 1) 3)
 
 -- | Single textual substitution; the test inputs are fixed strings,
 -- so a missing needle is a test bug, not a refusal case.

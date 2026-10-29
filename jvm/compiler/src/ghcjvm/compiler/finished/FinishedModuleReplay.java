@@ -34,9 +34,9 @@ import java.util.Set;
  * FP bitcasts, {@code Long.reverse}, unsigned divide/remainder,
  * {@code Math.sqrt}), {@code pop}, reference array store, the frozen
  * Fiber field triple, the generated {@code infos} array, object
- * creation with explicit {@code <init>}, and the admitted
- * allocation-charge and {@code Pap.ofFunction} calls, plus the six
- * admitted Fiber frame calls. The additive constructor-tag slice
+ * creation with explicit {@code <init>}, allocation-charge and
+ * {@code Pap.ofFunction}, closed generic-application and ApplyFrame
+ * calls, plus admitted Fiber frame/register calls. The additive constructor-tag slice
  * admits only {@code checkcast Con}, {@code Con.info}, and
  * {@code Info.tag}, under a bounded typed window rooted in
  * {@code Fiber.r}. Reads of the
@@ -597,9 +597,9 @@ public final class FinishedModuleReplay {
       new String[] {"ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;"});
 
   /**
-   * The admitted static calls: the constructor allocation charge and
-   * PAP construction for function values, each with the exact triple
-   * the current Codegen emits, plus the additive pure-body slice: the
+   * The admitted static calls: constructor allocation charge, PAP
+   * construction, generic Apply status transfers, ApplyFrame
+   * constructors, each with the exact runtime triple, plus the pure-body slice: the
    * fixed JDK calls the pure adapter may emit ({@code Long.reverse},
    * unsigned {@code divideUnsigned}/{@code remainderUnsigned}, the four
    * FP bitcasts, {@code Math.sqrt}), each verified against the JDK
@@ -610,6 +610,15 @@ public final class FinishedModuleReplay {
           "(Lghcjvm/rts/Fiber;J)V"},
       new String[] {"ghcjvm.rts.Pap", "ofFunction",
           "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;"},
+      new String[] {"ghcjvm.rts.Apply", "applyRef",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"},
+      new String[] {"ghcjvm.rts.Apply", "applyWord",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"},
+      new String[] {"ghcjvm.rts.Apply", "applyVoid",
+          "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"},
+      new String[] {"ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;"},
+      new String[] {"ghcjvm.rts.ApplyFrame", "word", "()Lghcjvm/rts/Info;"},
+      new String[] {"ghcjvm.rts.ApplyFrame", "voidFrame", "()Lghcjvm/rts/Info;"},
       new String[] {"java.lang.Long", "reverse", "(J)J"},
       new String[] {"java.lang.Long", "divideUnsigned", "(JJ)J"},
       new String[] {"java.lang.Long", "remainderUnsigned", "(JJ)J"},
@@ -630,9 +639,8 @@ public final class FinishedModuleReplay {
       new String[] {"statics", "[Ljava/lang/Object;"});
 
   /**
-   * The admitted Java frame calls: the six entry/resume operations the
-   * current Codegen emits on {@code ghcjvm.rts.Fiber}, each with the
-   * exact triple. Operands arrive via preceding stack ops; replay emits
+   * The admitted Java frame/register calls on {@code ghcjvm.rts.Fiber},
+   * each with the exact triple. Operands arrive via preceding stack ops; replay emits
    * only the consuming invoke, verbatim per the PlanFrame111 precedent.
    * No other virtual target admits.
    */
@@ -641,6 +649,8 @@ public final class FinishedModuleReplay {
       new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
       new String[] {"ghcjvm.rts.Fiber", "reserveFailed", "()I"},
       new String[] {"ghcjvm.rts.Fiber", "pushW", "(J)V"},
+      new String[] {"ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"},
+      new String[] {"ghcjvm.rts.Fiber", "takeR", "(I)Ljava/lang/Object;"},
       new String[] {"ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;"},
       new String[] {"ghcjvm.rts.Fiber", "popW", "()J"});
 
@@ -724,8 +734,12 @@ public final class FinishedModuleReplay {
     }
     checkTableWindows(ctx, method.owner(), method.code());
     checkConstructorTagWindows(ctx, method.code());
+    checkApplyStatusWindows(ctx, method.code());
+    checkApplyFrameWindows(ctx, method.code());
+    checkTakeRWindows(ctx, method.maxLocals(), method.code());
     checkModuleUnique(ctx, moduleMethods);
     checkPapOperand(ctx, method.owner(), moduleMethods, method.code());
+    checkFrameDiscipline(ctx, method.code());
   }
 
   /**
@@ -903,6 +917,163 @@ public final class FinishedModuleReplay {
           throw new FinishedRefused(
               "Info.tag read is not immediately preceded by Con.info at " + ctx);
         }
+      }
+    }
+  }
+
+  /** Apply status codes transfer control and therefore return untouched. */
+  private static void checkApplyStatusWindows(String ctx, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof InvokeOp call) || !call.op().equals("invokestatic")
+          || !isApplyStatus(call)) {
+        continue;
+      }
+      if (i + 1 >= code.size() || !(code.get(i + 1) instanceof IReturnOp)) {
+        throw new FinishedRefused("Apply status is not returned immediately at " + ctx);
+      }
+    }
+  }
+
+  private static boolean isApplyStatus(InvokeOp call) {
+    return call.owner().equals("ghcjvm.rts.Apply")
+        && (call.name().equals("applyRef")
+            && call.descriptor().equals(
+                "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+            || call.name().equals("applyWord")
+            && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
+            || call.name().equals("applyVoid")
+            && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"));
+  }
+
+  /** ApplyFrame Info values only feed the exact Fiber.pushInfo window. */
+  private static void checkApplyFrameWindows(String ctx, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof InvokeOp call) || !call.op().equals("invokestatic")
+          || !isApplyFrame(call)) {
+        continue;
+      }
+      boolean exact = i > 0 && code.get(i - 1) instanceof LoadOp load
+          && load.op().equals("aload") && load.slot() == 1
+          && i + 1 < code.size() && code.get(i + 1) instanceof InvokeOp push
+          && push.op().equals("invokevirtual")
+          && isTriple(new String[] {"ghcjvm.rts.Fiber", "pushInfo",
+              "(Lghcjvm/rts/Info;)V"}, push.owner(), push.name(), push.descriptor());
+      if (!exact) {
+        throw new FinishedRefused(
+            "ApplyFrame value is outside the exact Fiber.pushInfo window at " + ctx);
+      }
+    }
+  }
+
+  private static boolean isApplyFrame(InvokeOp call) {
+    return call.owner().equals("ghcjvm.rts.ApplyFrame")
+        && (call.name().equals("ref") && call.descriptor().equals("()Lghcjvm/rts/Info;")
+            || call.name().equals("word") && call.descriptor().equals("()Lghcjvm/rts/Info;")
+            || call.name().equals("voidFrame")
+                && call.descriptor().equals("()Lghcjvm/rts/Info;"));
+  }
+
+  /** Fiber.takeR is only a bounded register read into a non-argument local. */
+  private static void checkTakeRWindows(
+      String ctx, int maxLocals, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof InvokeOp call) || !call.op().equals("invokevirtual")
+          || !call.owner().equals("ghcjvm.rts.Fiber") || !call.name().equals("takeR")
+          || !call.descriptor().equals("(I)Ljava/lang/Object;")) {
+        continue;
+      }
+      boolean exact = i >= 2 && code.get(i - 2) instanceof LoadOp load
+          && load.op().equals("aload") && load.slot() == 1
+          && code.get(i - 1) instanceof LdcIntOp index
+          && index.value() >= 0 && index.value() < FIBER_REGISTER_CAPACITY
+          && i + 1 < code.size() && code.get(i + 1) instanceof StoreOp store
+          && store.op().equals("astore") && store.slot() >= 2
+          && store.slot() < maxLocals;
+      if (!exact) {
+        throw new FinishedRefused(
+            "takeR is outside the exact bounded register read window at " + ctx);
+      }
+    }
+  }
+
+  /** Reserve frame capacity before any admitted frame push or pop role. */
+  private static void checkFrameDiscipline(String ctx, List<Op> code) {
+    List<Integer> reserves = new ArrayList<>();
+    List<Integer> failed = new ArrayList<>();
+    List<Integer> pushes = new ArrayList<>();
+    List<Integer> popR = new ArrayList<>();
+    List<Integer> popW = new ArrayList<>();
+    boolean frame = false;
+    boolean newCarrier = false;
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof InvokeOp call)) {
+        continue;
+      }
+      if (isTriple(new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
+          call.owner(), call.name(), call.descriptor())) reserves.add(i);
+      if (isTriple(new String[] {"ghcjvm.rts.Fiber", "reserveFailed", "()I"},
+          call.owner(), call.name(), call.descriptor())) failed.add(i);
+      if (isTriple(new String[] {"ghcjvm.rts.Fiber", "pushW", "(J)V"},
+          call.owner(), call.name(), call.descriptor())
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"},
+              call.owner(), call.name(), call.descriptor())
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "pushInfo",
+              "(Lghcjvm/rts/Info;)V"}, call.owner(), call.name(), call.descriptor())) {
+        pushes.add(i);
+      }
+      if (isTriple(new String[] {"ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;"},
+          call.owner(), call.name(), call.descriptor())) popR.add(i);
+      if (isTriple(new String[] {"ghcjvm.rts.Fiber", "popW", "()J"},
+          call.owner(), call.name(), call.descriptor())) popW.add(i);
+      newCarrier |= isApplyFrame(call)
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"},
+              call.owner(), call.name(), call.descriptor());
+      frame |= isApplyFrame(call)
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
+              call.owner(), call.name(), call.descriptor())
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "reserveFailed", "()I"},
+              call.owner(), call.name(), call.descriptor())
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "pushW", "(J)V"},
+              call.owner(), call.name(), call.descriptor())
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"},
+              call.owner(), call.name(), call.descriptor())
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;"},
+              call.owner(), call.name(), call.descriptor())
+          || isTriple(new String[] {"ghcjvm.rts.Fiber", "popW", "()J"},
+              call.owner(), call.name(), call.descriptor());
+    }
+    // Existing standalone operation probes remain a whitelist test. The
+    // reserve role is activated by the new generic-application carriers.
+    if (!frame || !newCarrier) return;
+    boolean hasReserve = !reserves.isEmpty();
+    boolean hasPops = !popR.isEmpty() || !popW.isEmpty();
+    if (newCarrier && !hasReserve) {
+      throw new FinishedRefused("application frame push without a reserve at " + ctx);
+    }
+    if (!hasReserve && !hasPops) {
+      throw new FinishedRefused("frame carrier without a reserve or pop role at " + ctx);
+    }
+    if (hasReserve) {
+      if (reserves.size() != 1) {
+        throw new FinishedRefused(
+            "frame reserve is not exactly one reserve before mutation at " + ctx);
+      }
+      int reserve = reserves.get(0);
+      if (pushes.stream().anyMatch(push -> push < reserve)) {
+        throw new FinishedRefused("frame reserve does not precede the first push at " + ctx);
+      }
+      if (failed.isEmpty()) {
+        throw new FinishedRefused("frame reserve without a reserve_failed return at " + ctx);
+      }
+      for (int index : failed) {
+        if (index + 1 >= code.size() || !(code.get(index + 1) instanceof IReturnOp)) {
+          throw new FinishedRefused("frame reserve_failed is not returned untouched at " + ctx);
+        }
+      }
+    }
+    for (int index : popR) {
+      if (index + 1 >= code.size() || !(code.get(index + 1) instanceof PopOp)) {
+        throw new FinishedRefused("frame popR is not discarded with pop at " + ctx);
       }
     }
   }

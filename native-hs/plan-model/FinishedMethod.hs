@@ -594,16 +594,21 @@ fiberFields =
   , ("ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;")
   ]
 
--- | The admitted static calls: the constructor allocation charge,
--- verified against
--- @ghcjvm.rts.AllocationCharge.chargeAfterSuccess(Fiber,long)@, and
--- PAP construction for function values, verified against
--- @ghcjvm.rts.Pap.ofFunction(Info)@ as Codegen.functionVal emits it
--- (Codegen 2615, @MT_PAP_OF_FUNCTION@).
+-- | The admitted static calls: allocation charge and Pap construction,
+-- generic Apply status transfers, ApplyFrame constructors, and fixed
+-- pure-body JDK calls. Every runtime call is bound to its exact ABI
+-- triple; generic Apply and ApplyFrame calls have additional typed
+-- windows below.
 admittedStatics :: [(String, String, String)]
 admittedStatics =
   [ ("ghcjvm.rts.AllocationCharge", "chargeAfterSuccess", "(Lghcjvm/rts/Fiber;J)V")
   , ("ghcjvm.rts.Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+  , ("ghcjvm.rts.Apply", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+  , ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
+  , ("ghcjvm.rts.Apply", "applyVoid", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+  , ("ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;")
+  , ("ghcjvm.rts.ApplyFrame", "word", "()Lghcjvm/rts/Info;")
+  , ("ghcjvm.rts.ApplyFrame", "voidFrame", "()Lghcjvm/rts/Info;")
   -- Additive pure-body slice: the fixed JDK calls the pure adapter may
   -- emit, each verified against the JDK signature it names. No other
   -- static target admits.
@@ -628,8 +633,8 @@ admittedModuleFields =
   , ("statics", "[Ljava/lang/Object;")
   ]
 
--- | The admitted virtual calls: the slice-1 resume-Info push plus the
--- five closed frame carriers. The frame carriers ride the EXISTING
+-- | The admitted virtual calls: the slice-1 resume-Info push, closed
+-- frame carriers, and bounded Fiber reference-bank operations. They ride the EXISTING
 -- 'FInvokeVirtual' vocabulary gated by these exact triples -- no new
 -- 'FinishedOp' constructor, closed vocabulary untouched. Verified
 -- against the RTS @Fiber@ methods of the same names:
@@ -645,21 +650,23 @@ admittedVirtuals =
   , ("ghcjvm.rts.Fiber", "reserve", "(II)Z")
   , ("ghcjvm.rts.Fiber", "reserveFailed", "()I")
   , ("ghcjvm.rts.Fiber", "pushW", "(J)V")
+  , ("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
+  , ("ghcjvm.rts.Fiber", "takeR", "(I)Ljava/lang/Object;")
   , ("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
   , ("ghcjvm.rts.Fiber", "popW", "()J")
   ]
 
--- | The five closed frame carriers beyond the pre-existing @pushInfo@:
--- the reserve-before-mutation accounting, the untouched failure
--- return, word pushes, return-Info pops and word pops. Methods that
--- carry none of these keep validating exactly as before; the
--- discipline below fires only when a new carrier is present, so the
--- slice-1 @pushInfo@ precedent (push without reserve) stays valid.
+-- | Closed frame operations governed by the reserve-before-mutation
+-- accounting, untouched failure return, typed payload pushes, and
+-- return-Info/word pops. The old slice-1 @pushInfo@ precedent remains
+-- valid by itself; ApplyFrame's newly admitted @pushInfo@ window joins
+-- this role explicitly.
 frameVirtuals :: [(String, String, String)]
 frameVirtuals =
   [ ("ghcjvm.rts.Fiber", "reserve", "(II)Z")
   , ("ghcjvm.rts.Fiber", "reserveFailed", "()I")
   , ("ghcjvm.rts.Fiber", "pushW", "(J)V")
+  , ("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
   , ("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
   , ("ghcjvm.rts.Fiber", "popW", "()J")
   ]
@@ -711,6 +718,9 @@ validateFinishedMethod provided labelMap moduleMethods m = do
   mapM_ (checkOp ctx (fmOwner m) (fmMaxLocals m)) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkConstructorTagWindows ctx (fmCode m)
+  checkApplyStatusWindows ctx (fmCode m)
+  checkApplyFrameWindows ctx (fmCode m)
+  checkTakeRWindows ctx (fmMaxLocals m) (fmCode m)
   checkModuleUnique ctx moduleMethods
   checkPapOperand ctx (fmOwner m) moduleMethods (fmCode m)
   checkFrameDiscipline ctx (fmCode m)
@@ -786,6 +796,58 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
         field == rBank && 0 <= index && index < fiberRegisterCapacity
       _ -> False
 
+-- | Apply statuses are RTS transfer codes. They must leave the method
+-- unchanged and be returned immediately, exactly as generated callers do.
+checkApplyStatusWindows :: String -> [FinishedOp] -> Either String ()
+checkApplyStatusWindows ctx code = mapM_ checkAt [0 .. length code - 1]
+  where
+    triples =
+      [ ("ghcjvm.rts.Apply", "applyRef", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+      , ("ghcjvm.rts.Apply", "applyWord", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
+      , ("ghcjvm.rts.Apply", "applyVoid", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+      ]
+    checkAt i = case drop i code of
+      FInvokeStatic o n d : rest | (o, n, d) `elem` triples -> case rest of
+        FIReturn : _ -> Right ()
+        _ -> Left ("Apply status is not returned immediately at " ++ ctx)
+      _ -> Right ()
+
+-- | ApplyFrame values may only be passed straight to Fiber.pushInfo
+-- with the exact Fiber receiver. This also marks the push as part of
+-- the reserve-before-frame-push discipline.
+checkApplyFrameWindows :: String -> [FinishedOp] -> Either String ()
+checkApplyFrameWindows ctx code = mapM_ checkAt [0 .. length code - 1]
+  where
+    triples =
+      [ ("ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;")
+      , ("ghcjvm.rts.ApplyFrame", "word", "()Lghcjvm/rts/Info;")
+      , ("ghcjvm.rts.ApplyFrame", "voidFrame", "()Lghcjvm/rts/Info;")
+      ]
+    checkAt i = case drop i code of
+      FInvokeStatic o n d : rest | (o, n, d) `elem` triples ->
+        unless (i > 0 && code !! (i - 1) == FLoadRef 1
+            && case rest of
+              FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V" : _ -> True
+              _ -> False)
+          (Left ("ApplyFrame value is outside the exact Fiber.pushInfo window at " ++ ctx))
+      _ -> Right ()
+
+-- | takeR is a physical register read, not an operand-stack pop. Its
+-- only admitted shape is Fiber receiver, literal in-range index, call,
+-- and immediate reference-local store.
+checkTakeRWindows :: String -> Int -> [FinishedOp] -> Either String ()
+checkTakeRWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    triple = ("ghcjvm.rts.Fiber", "takeR", "(I)Ljava/lang/Object;")
+    checkAt i = case drop i code of
+      FInvokeVirtual o n d : _ | (o, n, d) == triple -> case drop (i - 2) code of
+        FLoadRef 1 : FLdcInt index : FInvokeVirtual o' n' d' : FStoreRef slot : _
+          | (o', n', d') == triple
+              && 0 <= index && index < fiberRegisterCapacity
+              && 2 <= slot && slot < maxLocals -> Right ()
+        _ -> Left ("takeR is outside the exact bounded register read window at " ++ ctx)
+      _ -> Right ()
+
 -- | Module info uniqueness: every declared info belongs to exactly one
 -- @(module owner, index)@ declaration across the supplied native
 -- methods. Duplicates refuse even when identical: the declaration
@@ -854,6 +916,8 @@ checkPapOperand ctx owner moduleMethods = go
 checkFrameDiscipline :: String -> [FinishedOp] -> Either String ()
 checkFrameDiscipline ctx code
   | not (any isFrameInvoke code) = Right ()
+  | hasApplicationPush && not hasReserve =
+      Left ("application frame push without a reserve at " ++ ctx)
   | hasReserve = do
       checkEntryRole
       when hasPops checkResumeRole
@@ -865,18 +929,28 @@ checkFrameDiscipline ctx code
     reserveTriple = ("ghcjvm.rts.Fiber", "reserve", "(II)Z")
     failedTriple = ("ghcjvm.rts.Fiber", "reserveFailed", "()I")
     pushWTriple = ("ghcjvm.rts.Fiber", "pushW", "(J)V")
+    pushRTriple = ("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
     pushInfoTriple = ("ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V")
     popRTriple = ("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
     popWTriple = ("ghcjvm.rts.Fiber", "popW", "()J")
     reserveAt = at reserveTriple
     failedAt = at failedTriple
-    pushAt = at pushWTriple ++ at pushInfoTriple
+    applyFrameTriples =
+      [ ("ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;")
+      , ("ghcjvm.rts.ApplyFrame", "word", "()Lghcjvm/rts/Info;")
+      , ("ghcjvm.rts.ApplyFrame", "voidFrame", "()Lghcjvm/rts/Info;")
+      ]
+    pushAt = at pushWTriple ++ at pushRTriple ++ at pushInfoTriple
     popRAt = at popRTriple
     popWAt = at popWTriple
     hasReserve = not (null reserveAt)
     hasPops = not (null popRAt) || not (null popWAt)
     isFrameInvoke (FInvokeVirtual o n d) = (o, n, d) `elem` frameVirtuals
+    isFrameInvoke op@(FInvokeStatic _ _ _) = isApplyFrame op
     isFrameInvoke _ = False
+    isApplyFrame (FInvokeStatic o n d) = (o, n, d) `elem` applyFrameTriples
+    isApplyFrame _ = False
+    hasApplicationPush = not (null (at pushRTriple)) || any isApplyFrame code
     checkEntryRole = do
       unless (length reserveAt == 1)
         (Left ("frame reserve is not exactly one reserve before mutation at " ++ ctx))

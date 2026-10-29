@@ -232,6 +232,19 @@ public final class FinishedModuleReplayCheck {
     check(name, refused);
   }
 
+  private static void expectVerifyAccepted(String name, String json) {
+    boolean accepted = false;
+    try {
+      FinishedModuleReplay.FinishedMethod method =
+          FinishedModuleReplay.decode(json);
+      FinishedModuleReplay.verify(method, List.of(method));
+      accepted = true;
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      // Reported by check below.
+    }
+    check(name, accepted);
+  }
+
   private static void expectReplayRefused(String name, String json) {
     boolean refused = false;
     try {
@@ -601,6 +614,95 @@ public final class FinishedModuleReplayCheck {
             + virtualCall("ghcjvm.rts.Fiber", "popW", "()J") + ","
             + "{\"op\":\"pop2\"}," + int0,
         "popW", "()J");
+
+    String applyRefTriple =
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I";
+    String applyWordTriple = "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I";
+    String applyVoidTriple = "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I";
+    String applyRef = ALOAD1 + "," + ALOAD0 + "," + ALOAD0 + ","
+        + staticCall("ghcjvm.rts.Apply", "applyRef", applyRefTriple)
+        + ",{\"op\":\"ireturn\"}";
+    String applyWord = ALOAD1 + "," + ALOAD0
+        + ",{\"op\":\"ldc_long\",\"value\":1},"
+        + staticCall("ghcjvm.rts.Apply", "applyWord", applyWordTriple)
+        + ",{\"op\":\"ireturn\"}";
+    String applyVoid = ALOAD1 + "," + ALOAD0 + ","
+        + staticCall("ghcjvm.rts.Apply", "applyVoid", applyVoidTriple)
+        + ",{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("Apply.applyRef status validates", doc(applyRef));
+    expectVerifyAccepted("Apply.applyWord status validates", doc(applyWord));
+    expectVerifyAccepted("Apply.applyVoid status validates", doc(applyVoid));
+    check("Apply.applyRef replays with immediate IRETURN",
+        instructionNames(replayElements(applyRef)).get(3).equals("INVOKESTATIC")
+            && instructionNames(replayElements(applyRef)).get(4).equals("IRETURN"));
+    expectVerifyRefused("overwritten Apply status refuses",
+        doc(applyVoid.replace(",{\"op\":\"ireturn\"}",
+            ",{\"op\":\"pop\"},{\"op\":\"ireturn\"}")));
+    expectVerifyRefused("wrong Apply descriptor refuses",
+        doc(applyVoid.replace(applyVoidTriple, "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)J")));
+    expectVerifyRefused("wrong Apply owner refuses",
+        doc(applyVoid.replace("ghcjvm.rts.Apply", "ghcjvm.rts.Pap")));
+
+    String reserve = ALOAD1 + ",{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ldc_int\",\"value\":1},"
+        + virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)Z")
+        + ", {\"op\":\"pop\"}";
+    String failed = LS + "," + ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "reserveFailed", "()I")
+        + ",{\"op\":\"ireturn\"}";
+    String applyFrame = reserve + ", {\"op\":\"ifeq\",\"target\":\"s\"},"
+        + ALOAD1 + ","
+        + staticCall("ghcjvm.rts.ApplyFrame", "voidFrame", "()Lghcjvm/rts/Info;")
+        + "," + PUSH_INFO + ",{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ireturn\"}," + failed;
+    expectVerifyAccepted("reserved ApplyFrame pushInfo window validates",
+        doc(applyFrame));
+    expectVerifyRefused("reserve must precede existing word push in an apply method",
+        doc(ALOAD1 + ",{\"op\":\"ldc_long\",\"value\":7},"
+            + virtualCall("ghcjvm.rts.Fiber", "pushW", "(J)V") + "," + applyFrame));
+    expectVerifyRefused("ApplyFrame without Fiber receiver refuses",
+        doc(reserve + ","
+            + staticCall("ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;")
+            + "," + PUSH_INFO + "," + failed));
+    expectVerifyRefused("wrong ApplyFrame descriptor refuses",
+        doc(reserve + "," + ALOAD1 + ","
+            + staticCall("ghcjvm.rts.ApplyFrame", "ref", "()Ljava/lang/Object;")
+            + "," + PUSH_INFO + "," + failed));
+    String pushR = reserve + ", {\"op\":\"ifeq\",\"target\":\"s\"},"
+        + ALOAD1 + "," + ALOAD0 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
+        + ",{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}," + failed;
+    expectVerifyAccepted("reserved pushR validates", doc(pushR));
+    expectVerifyRefused("pushR without reserve refuses",
+        doc(ALOAD1 + "," + ALOAD0 + ","
+            + virtualCall("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
+            + ",{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"));
+    expectVerifyRefused("pushR with a pop still requires reserve",
+        doc(ALOAD1 + "," + ALOAD0 + ","
+            + virtualCall("ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V")
+            + "," + ALOAD1 + ","
+            + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;")
+            + ",{\"op\":\"pop\"},{\"op\":\"ldc_int\",\"value\":0},"
+            + "{\"op\":\"ireturn\"}"));
+
+    java.util.function.IntFunction<String> takeR = index -> ALOAD1 + ","
+        + "{\"op\":\"ldc_int\",\"value\":" + index + "},"
+        + virtualCall("ghcjvm.rts.Fiber", "takeR", "(I)Ljava/lang/Object;")
+        + ",{\"op\":\"astore\",\"slot\":2},{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("takeR register 0 validates", doc(takeR.apply(0), "%%LOCALS%%", "3"));
+    expectVerifyAccepted("takeR register 63 validates", doc(takeR.apply(63), "%%LOCALS%%", "3"));
+    expectVerifyRefused("takeR register 64 refuses", doc(takeR.apply(64), "%%LOCALS%%", "3"));
+    expectVerifyRefused("takeR non-Fiber receiver refuses",
+        doc(takeR.apply(0).replace(ALOAD1, ALOAD0), "%%LOCALS%%", "3"));
+    expectVerifyRefused("takeR must store outside receiver and Fiber locals",
+        doc(takeR.apply(0).replace("\"slot\":2", "\"slot\":1"), "%%LOCALS%%", "3"));
+    expectVerifyRefused("wrong takeR owner refuses",
+        doc(takeR.apply(0).replace("ghcjvm.rts.Fiber", "ghcjvm.rts.Apply"),
+            "%%LOCALS%%", "3"));
+    expectVerifyRefused("wrong takeR descriptor refuses",
+        doc(takeR.apply(0).replace("(I)Ljava/lang/Object;", "()Ljava/lang/Object;"),
+            "%%LOCALS%%", "3"));
 
     // Stack-plausible scaffolding for the RealClassFile legs below.
     // Every leg runs with a balanced, typed stack under default
