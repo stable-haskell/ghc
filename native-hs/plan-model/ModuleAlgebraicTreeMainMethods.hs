@@ -29,7 +29,7 @@ lowerAlgebraicTreeMainMethods doc req alt@RefBodyAlt{}=do
      cells=algebraicTreeCells plan
  unless (mrUnit req==astUnit doc && mrModule req==astModule doc
    && validHash (mrDocHash req) && validHash (mrSrcHash req)
-   && alt `elem` mrBodyAlts req && rbaIdent alt `elem` mrInventory req
+   && [a | a<-mrBodyAlts req,rbaIdent a==rbaIdent alt]==[alt] && rbaIdent alt `elem` mrInventory req
    && height `elem` mrInventory req && validLabel entry && rbaInfoIndex alt==fromInteger entry
    && rbaKind alt==Thunk && rbaArity alt==0 && rbaRefs alt==refs
    && null (rbaCaptures alt) && null (rbaArgSpells alt) && rbaResultReps alt==["lifted"])
@@ -46,7 +46,9 @@ lowerAlgebraicTreeMainMethods doc req alt@RefBodyAlt{}=do
  unless (validLabel targetLabel && targetLabel/=entry && mbKind target==LM.KindFunction
    && mbArity target==Just 1 && mbArgReps target==Just ["lifted"] && mbResultReps target==Just ["lifted"]
    && mbBytes target==Nothing && mbRefusal target==Nothing && mbBody target==Nothing
-   && mbInfo target==Just (BodyInfo (name targetLabel++".info") ["lifted"] [] (Just height)))
+   && mbInfo target==Just (BodyInfo (name targetLabel++".info") ["lifted"] [] (Just height))
+   && [mbId row | row<-mrBindings req,mbLabel row==Just entry]==[rbaIdent alt]
+   && [mbId row | row<-mrBindings req,mbLabel row==Just targetLabel]==[height])
    (Left "tree CAF own Function target differs from its source saturated R1 contract")
  validateSourceDescriptors doc (algebraicTreeFunction plan)
  root<-case reverse cells of cell:_->Right cell;_->Left "tree CAF has no source cells"

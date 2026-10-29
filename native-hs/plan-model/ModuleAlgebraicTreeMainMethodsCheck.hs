@@ -74,6 +74,9 @@ main=do
  refuse "CAF cannot replace the saturated Function target" (changeTarget (\row->row{mbKind=LM.KindCaf}))
  refuse "missing source Function declaration refuses" req{mrBindings=[caf]}
  refuse "duplicate source Function declaration refuses" req{mrBindings=mrBindings req++[fun]}
+ refuse "duplicate consumed body alternative refuses" req{mrBodyAlts=[alt,alt]}
+ refuse "a foreign provided row cannot alias the consumed Function Info slot"
+   req{mrBindings=mrBindings req++[fun{mbId=worker{LM.identName="unrelated"}}]}
  refuse "the own source CAF needs its validated CAF static cell" req{mrStatics=[LM.StaticEntry entry "static"]}
  refuse "request constructor order cannot be changed independently" req{mrConstructors=reverse constructors}
  refuse "request constructor tag cannot be changed independently" req{mrConstructors=[row{LM.ctorTag=LM.ctorTag row+1} | row<-constructors]}
