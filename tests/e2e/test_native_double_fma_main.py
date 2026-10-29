@@ -335,7 +335,7 @@ def _run_full_pipeline(test: unittest.TestCase) -> None:
         "native_main_run": [str(native_bin), "+RTS", "-M384m", "-RTS"],
         "installed_compile": [str(pro.cli), "+RTS", "-M384m", "-RTS", "-O1", "--save-main-jstg",
                               str(capture), "Main.hs"],
-        "copied_jar_run": [str(pro.java), "-Xmx384m", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
+        "copied_jar_run": [str(pro.java), "-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar", str(copied)],
     }
     files = basics._stable_files(pro) | {
         "test": Path(__file__), "main_fixture": FIXTURE / "Main.hs",
