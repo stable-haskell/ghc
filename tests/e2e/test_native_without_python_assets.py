@@ -573,7 +573,10 @@ class NativeWithoutPythonAssets(unittest.TestCase):
         self.assertFalse(capture_b.exists() or capture_b.is_symlink())
         elsewhere_a = demo.fresh_work(self, "native-without-python-assets-run-a-")
         elsewhere_b = demo.fresh_work(self, "native-without-python-assets-run-b-")
+        artifact_parent_a = demo.fresh_work(self, "native-without-python-assets-artifact-a-")
+        artifact_parent_b = demo.fresh_work(self, "native-without-python-assets-artifact-b-")
         copied_a, copied_b = elsewhere_a / "Main.jar", elsewhere_b / "Main.jar"
+        saved_jar_a, saved_jar_b = artifact_parent_a / "Main.jar", artifact_parent_b / "Main.jar"
         compile_a = [str(pro.cli), "--timings", "--save-main-jstg", str(capture_a), "Main.hs"]
         compile_b = [str(pro.cli), "--timings", "--save-main-jstg", str(capture_b), "Main.hs"]
         commands = {
@@ -646,11 +649,11 @@ class NativeWithoutPythonAssets(unittest.TestCase):
         bindings = basics._record_inputs(self, pro.logdir, files=files, commands=commands)
         tmp_before, home_before = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
         jars = {}
-        for label, source_file, source_bytes, expected_stdout, capture, command in (
+        for label, source_file, source_bytes, expected_stdout, capture, command, saved_jar in (
                 ("hello", hello_source, HELLO_SOURCE.encode("utf-8"), HELLO_EXPECTED,
-                 capture_a, compile_a),
+                 capture_a, compile_a, saved_jar_a),
                 ("changed", changed_source, CHANGED_SOURCE.encode("utf-8"), CHANGED_EXPECTED,
-                 capture_b, compile_b)):
+                 capture_b, compile_b, saved_jar_b)):
             self.assertEqual(source_file.read_bytes(), source_bytes,
                              f"{label} immutable source binding changed")
             source.write_bytes(source_bytes)
@@ -666,6 +669,11 @@ class NativeWithoutPythonAssets(unittest.TestCase):
             jar = work / "Main.jar"
             self.assertTrue(jar.is_file(), f"{label} compile did not create Main.jar")
             receipt = _check_source_capture(self, capture, source_bytes, jar)
+            jar_bytes = jar.read_bytes()
+            saved_jar.write_bytes(jar_bytes)
+            self.assertEqual(hashlib.sha256(saved_jar.read_bytes()).hexdigest(),
+                             receipt["jar_sha256"],
+                             f"{label} saved JAR differs from its production receipt")
             timings_record = timings._parse_timings(result.stderr)
             self.assertTrue(timings_record["events"],
                             f"{label} compile emitted no native-pipeline timing events")
@@ -681,7 +689,7 @@ class NativeWithoutPythonAssets(unittest.TestCase):
             self.assertTrue(all(row["completion"] == "COMPLETE" and row["outcome"] == "returned"
                                 for row in phase_rows.values()),
                             f"{label} compile has an incomplete or refused native phase")
-            jars[label] = {"path": jar, "bytes": jar.read_bytes(), "receipt": receipt,
+            jars[label] = {"path": saved_jar, "bytes": jar_bytes, "receipt": receipt,
                            "stdout": expected_stdout}
             self.assertEqual(source.read_bytes(), source_bytes,
                              "compiler changed the source during the build")
