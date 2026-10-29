@@ -15,13 +15,14 @@
 -- staging, cleanup) all execute against the synthesized files.
 module Main (main) where
 
+import Prelude hiding (log)
 import BootArchiveReuse
 import Control.Concurrent (forkIO, killThread, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, ThreadKilled (..), throwIO, try)
+import Control.Exception (AsyncException (ThreadKilled), IOException, throwIO, try)
 import Data.Bits (complement, shiftR, xor, (.&.))
 import Data.Char (intToDigit, ord)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.List (intercalate, sort)
+import Data.List (intercalate, isInfixOf, isPrefixOf, sort)
 import Data.Word (Word8, Word32)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (pokeArray)
@@ -31,10 +32,13 @@ import InstalledResources
   , DiscoveredResources (..)
   , InstalledLayout (..)
   , JavaBinding (..)
+  , bcprovJar
   , bootlibIndex
+  , compilerJar
   , installLayout
   , licensesDir
   , nativeDir
+  , rtsJar
   )
 import System.Directory
   ( canonicalizePath
@@ -56,7 +60,7 @@ import System.IO
   , openTempFile
   , withBinaryFile
   )
-import System.Info (arch, os)
+import qualified System.Info as Info
 
 -- | Leg assertion: prints PASS or throws (the runner then fails loud
 -- after owned cleanup).
@@ -262,8 +266,8 @@ cannedProfile =
   , ("jdk_profile", "jdk-25")
   , ("machine_model", "jvm64")
   , ("word_bits", "64")
-  , ("native_os", os)
-  , ("native_arch", arch)
+  , ("native_os", Info.os)
+  , ("native_arch", Info.arch)
   ]
 
 -- | Canned caller digest provider: an association lookup, never
@@ -517,7 +521,7 @@ pureLegs = do
   expectRefusal "bindings-profile" ArchiveStale
     "boot archive manifest is stale: profile tuple changed since the archive was built; refusing reuse"
     (checkManifestBindings baseExpect "/fixture/bootlib.index.json" baseDocs
-      baseManifest { manifestProfile = [("native_os", os)] })
+      baseManifest { manifestProfile = [("native_os", Info.os)] })
   expectRefusal "bindings-archive-path" ArchiveStale
     "boot archive manifest is stale: archive path changed since the archive was built; refusing reuse"
     (checkManifestBindings baseExpect "/fixture/bootlib.index.json" baseDocs
@@ -681,13 +685,13 @@ pureLegs = do
   check "compile-ok"
     (mkBootCompiled ["ghc", "--make"] "out.jar" 123
       == Right (BootCompiled ["ghc", "--make"] "out.jar" 123))
+  let identity = ManifestIdentity shaA "9.14" "jdk-25" "boot-archiver-1"
+        ReferenceJavaBootstrap cannedProfile shaE [("LICENSE", shaF)] shaR
+      reused = ArchiveReused shaD shaB baseDocs identity "/copy/boot-archive.jar" 12345
+      rendered = renderBootArchiveReuse reused
   check "render-reuse-no-argv"
-    (let rendered = renderBootArchiveReuse (ArchiveReused shaD shaB baseDocs
-        (ManifestIdentity shaA "9.14" "jdk-25" "boot-archiver-1" ReferenceJavaBootstrap cannedProfile
-          shaE [("LICENSE", shaF)] shaR)
-        "/copy/boot-archive.jar" 12345)
-     in not ("compile_argv" `elem` words rendered)
-       && ("archive_sha256 " ++ shaD) `elem` lines rendered)
+    (not ("compile_argv" `elem` words rendered)
+      && ("archive_sha256 " ++ shaD) `elem` lines rendered)
   check "render-compiled-argv"
     (("compile_argv ghc --make")
       `elem` lines (renderBootArchiveReuse (BootCompiled ["ghc", "--make"] "out.jar" 123)))
@@ -751,6 +755,184 @@ runStd slice table expect seam staging fresh =
   reuseBootArchive (providerWithCopy table) expect
     (resourcesFor (sliceLayout slice) (sliceDocs slice)) staging seam fresh
 
+-- | Opt-in archive batch path with an explicit fresh ordered verifier.
+runStdWithBindingVerifier
+  :: Slice
+  -> [(FilePath, String)]
+  -> BootArchiveExpectation
+  -> BindingVerifier
+  -> PublishSeam
+  -> FilePath
+  -> [FilePath]
+  -> IO (Either BootArchiveRefusal ReuseDecision)
+runStdWithBindingVerifier slice table expect verifier seam staging fresh =
+  reuseBootArchiveWithBindingVerifier verifier (providerWithCopy table) expect
+    (resourcesFor (sliceLayout slice) (sliceDocs slice)) staging seam fresh
+
+-- | The opt-in path invokes one fresh batch at establishment and another
+-- at use, preserving the full exact binding order and keeping copy hashing
+-- on the original provider path.
+batchedPositiveLeg :: FilePath -> IO ()
+batchedPositiveLeg dir = do
+  slice <- prepareStd dir
+  writeSliceManifest slice (sliceManifest slice)
+  log <- newIORef []
+  batches <- newIORef ([] :: [[(FilePath, String)]])
+  let bindings = archiveBindings slice
+      verifier found = do
+        modifyIORef' batches (++ [found])
+        pure (Right found)
+  outcome <- runStdWithBindingVerifier slice (sliceTable slice)
+    (expectFor (sliceArchive slice) (sliceIndex slice)) verifier
+    (stubSeam log) (sliceStaging slice) []
+  case outcome of
+    Right (ReuseAccepted _) -> check "batch-positive-accepted" True
+    _ -> check "batch-positive-accepted" False
+  calls <- readIORef batches
+  check "batch-positive-fresh-order-twice" (calls == [bindings, bindings])
+  seamCalls <- readIORef log
+  check "batch-positive-seam-once" (length seamCalls == 1)
+
+-- | The complete ordered batch reports the first logical mismatch path.
+batchedMismatchLeg :: FilePath -> IO ()
+batchedMismatchLeg dir = do
+  slice <- prepareStd dir
+  writeSliceManifest slice (sliceManifest slice)
+  log <- newIORef []
+  let wrongFirst = case archiveBindings slice of
+        [] -> []
+        (path, _) : rest -> (path, shaC) : rest
+      verifier _ = pure (Right wrongFirst)
+      firstPath = sliceArchive slice
+  outcome <- runStdWithBindingVerifier slice (sliceTable slice)
+    (expectFor (sliceArchive slice) (sliceIndex slice)) verifier
+    (stubSeam log) (sliceStaging slice) []
+  expectRefusal "batch-mismatch-first-path" ArchiveDigestMismatch
+    ("boot archive byte mismatch for " ++ firstPath
+      ++ ": expected " ++ shaD ++ ", observed " ++ shaC ++ "; refusing reuse")
+    outcome
+  seamCalls <- readIORef log
+  check "batch-mismatch-no-seam" (null seamCalls)
+
+-- | Incomplete or reordered callback outputs refuse against the batch
+-- anchor; they never fall back to per-file hashing. A complete malformed
+-- digest remains attributed to its actual ordered input path.
+batchedProtocolRefusalLeg :: FilePath -> IO ()
+batchedProtocolRefusalLeg dir = do
+  runCase "reordered" reverse (const "sha256sum batch")
+  runCase "short" dropLast (const "sha256sum batch")
+  runCase "extra" addDuplicate (const "sha256sum batch")
+  runCase "wrong-path" changeFirstPath (const "sha256sum batch")
+  runCase "malformed" malformedFirst firstBoundPath
+  where
+    firstBoundPath slice = case archiveBindings slice of
+      (path, _) : _ -> path
+      [] -> "sha256sum batch"
+    runCase name alter expectedPath = do
+      let caseDir = dir </> name
+      slice <- prepareStd caseDir
+      writeSliceManifest slice (sliceManifest slice)
+      providerCalls <- newIORef ([] :: [FilePath])
+      seamCalls <- newIORef []
+      let verifier found = pure (Right (alter found))
+          provider path = do
+            modifyIORef' providerCalls (++ [path])
+            providerWithCopy (sliceTable slice) path
+      outcome <- reuseBootArchiveWithBindingVerifier verifier provider
+        (expectFor (sliceArchive slice) (sliceIndex slice))
+        (resourcesFor (sliceLayout slice) (sliceDocs slice))
+        (sliceStaging slice) (stubSeam seamCalls) []
+      check ("batch-protocol-" ++ name)
+        (case outcome of
+          Left refusal -> archiveRefusalCode refusal == ArchiveDigestMismatch
+            && archiveRefusalPath refusal == expectedPath slice
+          Right _ -> False)
+      calls <- readIORef providerCalls
+      check ("batch-protocol-no-provider-fallback-" ++ name) (null calls)
+      seam <- readIORef seamCalls
+      check ("batch-protocol-no-seam-" ++ name) (null seam)
+      contents <- listDirectory (sliceStaging slice)
+      check ("batch-protocol-no-staging-" ++ name) (null contents)
+    dropLast [] = []
+    dropLast [_] = []
+    dropLast (value : rest) = value : dropLast rest
+    addDuplicate [] = []
+    addDuplicate [value] = [value, value]
+    addDuplicate (value : rest) = value : addDuplicate rest
+    changeFirstPath [] = []
+    changeFirstPath ((path, sha) : rest) = ((path ++ ".other", sha) : rest)
+    malformedFirst [] = []
+    malformedFirst ((path, _) : rest) = ((path, "bad") : rest)
+
+-- | A changed input on the second invocation refuses at use, and no seam
+-- runs. The same callback is called again instead of reusing establishment
+-- results.
+batchedAtUseMutationLeg :: FilePath -> IO ()
+batchedAtUseMutationLeg dir = do
+  slice <- prepareStd dir
+  writeSliceManifest slice (sliceManifest slice)
+  log <- newIORef []
+  batches <- newIORef (0 :: Int)
+  let verifier bindings = do
+        n <- readIORef batches
+        modifyIORef' batches (+ 1)
+        pure (Right (if n == 0 then bindings else changeFirst bindings))
+      changeFirst [] = []
+      changeFirst ((path, _) : rest) = (path, shaC) : rest
+  outcome <- runStdWithBindingVerifier slice (sliceTable slice)
+    (expectFor (sliceArchive slice) (sliceIndex slice)) verifier
+    (stubSeam log) (sliceStaging slice) []
+  expectRefusal "batch-atuse-mutation" ArchiveDigestMismatch
+    ("boot archive byte mismatch for " ++ sliceArchive slice
+      ++ ": expected " ++ shaD ++ ", observed " ++ shaC ++ "; refusing reuse")
+    outcome
+  calls <- readIORef batches
+  check "batch-atuse-fresh-call" (calls == 2)
+  seamCalls <- readIORef log
+  check "batch-atuse-no-seam" (null seamCalls)
+  contents <- listDirectory (sliceStaging slice)
+  check "batch-atuse-cleanup" (null contents)
+
+-- | A failed batch refuses at a batch-level anchor and never retries via
+-- the legacy provider.
+batchedFailureLeg :: FilePath -> IO ()
+batchedFailureLeg dir = do
+  slice <- prepareStd dir
+  writeSliceManifest slice (sliceManifest slice)
+  providerCalls <- newIORef ([] :: [FilePath])
+  seamCalls <- newIORef []
+  let provider path = do
+        modifyIORef' providerCalls (++ [path])
+        providerWithCopy (sliceTable slice) path
+      verifier _ = pure (Left "controlled batch refusal")
+  outcome <- reuseBootArchiveWithBindingVerifier verifier provider
+    (expectFor (sliceArchive slice) (sliceIndex slice))
+    (resourcesFor (sliceLayout slice) (sliceDocs slice))
+    (sliceStaging slice) (stubSeam seamCalls) []
+  check "batch-failure-anchor" (case outcome of
+    Left refusal -> archiveRefusalCode refusal == ArchiveDigestMismatch
+      && archiveRefusalPath refusal == "sha256sum batch"
+      && "controlled batch refusal" `isInfixOf` archiveRefusalDetail refusal
+    Right _ -> False)
+  hashed <- readIORef providerCalls
+  check "batch-failure-no-provider-fallback" (null hashed)
+  seam <- readIORef seamCalls
+  check "batch-failure-no-seam" (null seam)
+  contents <- listDirectory (sliceStaging slice)
+  check "batch-failure-no-staging" (null contents)
+
+archiveBindings :: Slice -> [(FilePath, String)]
+archiveBindings slice =
+  [ (sliceArchive slice, shaD)
+  , (sliceIndex slice, shaB)
+  ] ++ sliceDocs slice
+    ++ [(sliceFeature slice, shaE)]
+    ++ [(sliceLicDir slice </> "LICENSE", shaF)]
+    ++ [ (bcprovJar (sliceLayout slice), shaA)
+       , (compilerJar (sliceLayout slice), shaB)
+       , (rtsJar (sliceLayout slice), shaC)
+       ]
+
 -- | Positive leg: full reuse, seam invocation, receipt evidence and
 -- owned cleanup of both the copy and its staging directory.
 positiveLeg :: FilePath -> IO ()
@@ -786,7 +968,9 @@ declineLeg dir = do
   slice <- prepareStd dir
   writeSliceManifest slice (sliceManifest slice)
   log <- newIORef []
-  let colliding = fst (head (sliceDocs slice))
+  colliding <- case sliceDocs slice of
+    (path, _) : _ -> pure path
+    [] -> throwIO (userError "FAIL decline: fixture has no boot documents")
   outcome <- runStd slice (sliceTable slice)
     (expectFor (sliceArchive slice) (sliceIndex slice))
     (stubSeam log) (sliceStaging slice) [colliding]
@@ -1078,8 +1262,10 @@ relativeStagingLeg dir = do
   calls <- readIORef log
   check "staging-relative-no-seam" (null calls)
 
--- | A stored manifest entry declaring an executable attribute refuses,
--- naming the attribute: filename allowance alone never clears it.
+-- | A stored manifest entry with a nonzero body size and executable
+-- attribute is read from its valid local header, then refuses naming the
+-- attribute. This pins the local-header size field before manifest bytes
+-- are inspected; filename allowance alone never clears the entry.
 executableManifestLeg :: FilePath -> IO ()
 executableManifestLeg dir = do
   slice <- prepareStd dir
@@ -1091,7 +1277,7 @@ executableManifestLeg dir = do
   outcome <- runStd slice (sliceTable slice)
     (expectFor (sliceArchive slice) (sliceIndex slice))
     (stubSeam log) (sliceStaging slice) []
-  expectRefusal "executable-manifest" ArchiveExecutableEntry
+  expectRefusal "stored-manifest-nonempty-body" ArchiveExecutableEntry
     "boot archive manifest entry declares executable-entry metadata (Main-Class); refusing reuse"
     outcome
   calls <- readIORef log
@@ -1173,7 +1359,9 @@ symlinkLeg dir = do
   slice <- prepareStd dir
   writeSliceManifest slice (sliceManifest slice)
   log <- newIORef []
-  let (victim, _) = head (sliceDocs slice)
+  victim <- case sliceDocs slice of
+    (path, _) : _ -> pure path
+    [] -> throwIO (userError "FAIL symlink: fixture has no boot documents")
   removeFile victim
   createSymbolicLink (sliceIndex slice) victim
   outcome <- runStd slice (sliceTable slice)
@@ -1361,15 +1549,17 @@ copyDigestMismatchLeg dir = do
   writeSliceManifest slice (sliceManifest slice)
   log <- newIORef []
   let provider = lyingCopyProvider (sliceTable slice)
-      copy = sliceStaging slice </> "boot-archive.jar"
   outcome <- reuseBootArchive provider
     (expectFor (sliceArchive slice) (sliceIndex slice))
     (resourcesFor (sliceLayout slice) (sliceDocs slice))
     (sliceStaging slice) (stubSeam log) []
-  expectRefusal "copy-digest-mismatch" ArchiveDigestMismatch
-    ("boot archive byte mismatch for " ++ copy
-      ++ ": expected " ++ shaD ++ ", observed " ++ shaC ++ "; refusing reuse")
-    outcome
+  check "copy-digest-mismatch" (case outcome of
+    Left refusal -> archiveRefusalCode refusal == ArchiveDigestMismatch
+      && (sliceStaging slice ++ "/") `isPrefixOf` archiveRefusalPath refusal
+      && takeFileName (archiveRefusalPath refusal) == "boot-archive.jar"
+      && ("expected " ++ shaD ++ ", observed " ++ shaC ++ "; refusing reuse")
+        `isInfixOf` archiveRefusalDetail refusal
+    Right _ -> False)
   calls <- readIORef log
   check "copy-digest-mismatch-no-seam" (null calls)
   contents <- listDirectory (sliceStaging slice)
@@ -1416,6 +1606,11 @@ cancellationLeg dir = do
 ioLegs :: FilePath -> IO ()
 ioLegs root = do
   positiveLeg (root </> "positive")
+  batchedPositiveLeg (root </> "batched-positive")
+  batchedMismatchLeg (root </> "batched-mismatch")
+  batchedProtocolRefusalLeg (root </> "batched-protocol")
+  batchedAtUseMutationLeg (root </> "batched-atuse-mutation")
+  batchedFailureLeg (root </> "batched-failure")
   declineLeg (root </> "decline")
   freshAlongsideLeg (root </> "alongside")
   mismatchLeg (root </> "mismatch")

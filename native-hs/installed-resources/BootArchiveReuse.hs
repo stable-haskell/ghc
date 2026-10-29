@@ -90,6 +90,7 @@ module BootArchiveReuse
   , renderBootArchiveReuse
   , ReuseDecision (..)
   , PublishSeam
+  , BindingVerifier
   , manifestPathOf
   , parseBootArchiveManifest
   , checkManifestBindings
@@ -97,6 +98,7 @@ module BootArchiveReuse
   , readZipEntryNames
   , walkLicenseTree
   , reuseBootArchive
+  , reuseBootArchiveWithBindingVerifier
   ) where
 
 import Control.Exception
@@ -390,6 +392,11 @@ data ReuseDecision
 -- classfile restrictions and duplicate\/collision refusal are
 -- preserved exactly by routing through that seam.
 type PublishSeam = FilePath -> IO (Either String ())
+
+-- | Fresh verifier for an ordered set of caller-bound path/digest pairs.
+-- It returns observations in request order; the archive module checks
+-- cardinality, path identity, digest shape and expected values itself.
+type BindingVerifier = [(FilePath, String)] -> IO (Either String [(FilePath, String)])
 
 -- | Fixed manifest location derived from the discovered layout: beside
 -- the bootlib index. The archive itself is named inside the manifest.
@@ -1035,7 +1042,9 @@ readStoredEntry path localOff = withBinaryFile path ReadMode (\handle -> do
       | otherwise -> do
           let nameLen = u16le bytes 26
               extraLen = u16le bytes 28
-              compSize = u32le bytes 30
+              -- The local-file header stores compressed size at byte 18;
+              -- byte 30 is the end of this fixed 30-byte header.
+              compSize = u32le bytes 18
           hSeek handle RelativeSeek (fromIntegral nameLen + fromIntegral extraLen)
           if compSize > manifestEntryCap
             then pure (Left "boot archive manifest entry exceeds 1MiB; refusing reuse")
@@ -1445,19 +1454,21 @@ checkInventory archive classes links actual =
 -- state added or removed since establish refuses); every trusted
 -- input, including the producer artifacts re-derived from the caller
 -- layout (never manifest paths), is ownership re-proved; and every
--- establish-time byte binding plus the owned copy is re-hashed
--- through the caller provider in the same order (the copy digest
--- binds the copied bytes). A producer artifact mutated after
+-- establish-time byte bindings are freshly re-hashed through the
+-- caller-selected ordered verifier; the owned copy is then separately
+-- re-hashed through the legacy provider before publication. A producer
+-- artifact mutated after
 -- establish therefore refuses here, before the publication seam.
 recheckAtUse
-  :: BootArchiveExpectation
+  :: Maybe BindingVerifier
+  -> BootArchiveExpectation
   -> DiscoveredResources
   -> BootArchiveManifest
   -> DigestProvider
   -> [(FilePath, String)]
   -> FilePath
   -> IO (Either BootArchiveRefusal ())
-recheckAtUse expect resources manifest provider bindings copy = do
+recheckAtUse bindingVerifier expect resources manifest provider bindings copy = do
   let layout = discoveredLayout resources
       manifestPath = manifestPathOf layout
       boundDocs = [(bootPath doc, bootSha256 doc) | doc <- bootDocs resources]
@@ -1485,9 +1496,40 @@ recheckAtUse expect resources manifest provider bindings copy = do
                       `andThen` \licPairs ->
                     requireOwnedInputs licPairs "license entry" `andThen` \_ ->
                     requireOwnedInputs prodPairs "producer artifact" `andThen` \_ ->
-                    verifyOrderedBytes provider
-                      (bindings ++ [(copy, manifestArchiveSha256 manifest)])
+                    verifyBoundBytes bindingVerifier provider bindings
+                    `andThen` \_ ->
+                    verifyOrderedBytes provider [(copy, manifestArchiveSha256 manifest)]
                     `andThen` \_ -> pure (Right ())
+
+-- | Verify caller-bound archive inputs with the legacy provider or one
+-- fresh batch. Batch protocol failures use a batch anchor because no
+-- specific input can be named truthfully; a complete ordered batch is
+-- checked in logical binding order and reports the first digest mismatch.
+verifyBoundBytes
+  :: Maybe BindingVerifier
+  -> DigestProvider
+  -> [(FilePath, String)]
+  -> IO (Either BootArchiveRefusal [(FilePath, String)])
+verifyBoundBytes Nothing provider bindings = verifyOrderedBytes provider bindings
+verifyBoundBytes (Just verifier) _provider bindings = do
+  attempted <- try (verifier bindings)
+  pure $ case attempted of
+    Left err -> batchRefusal ("digest batch threw: " ++ show (err :: IOException))
+    Right (Left why) -> batchRefusal ("digest batch refused: " ++ why)
+    Right (Right observed)
+      | length observed /= length bindings ->
+          batchRefusal "digest batch count mismatch; refusing substitution"
+      | map fst observed /= map fst bindings ->
+          batchRefusal "digest batch changed path identity or order; refusing substitution"
+      | otherwise -> checkObserved (zip bindings observed)
+  where
+    batchRefusal detail = Left (BootArchiveRefusal ArchiveDigestMismatch "sha256sum batch"
+      ("boot archive batch byte verification refused: " ++ detail ++ "; refusing reuse"))
+    checkObserved [] = Right []
+    checkObserved (((path, want), (_, got)) : rest)
+      | not (isHex64 got) = Left (mismatchAt path "digest malformed")
+      | got /= want = Left (mismatchAt path ("expected " ++ want ++ ", observed " ++ got))
+      | otherwise = ((path, got) :) <$> checkObserved rest
 
 -- | Installed boot-library archive reuse. The decline gate runs
 -- first (pure, before any IO). Every later stage follows the
@@ -1503,7 +1545,31 @@ reuseBootArchive
   -> PublishSeam
   -> [FilePath]
   -> IO (Either BootArchiveRefusal ReuseDecision)
-reuseBootArchive provider expect resources stageParent seam fresh =
+reuseBootArchive = reuseBootArchiveUsing Nothing
+
+-- | Opt-in reuse entry for callers with a fresh batch verifier. The
+-- legacy entry remains bound to the provider's original per-file path.
+reuseBootArchiveWithBindingVerifier
+  :: BindingVerifier
+  -> DigestProvider
+  -> BootArchiveExpectation
+  -> DiscoveredResources
+  -> FilePath
+  -> PublishSeam
+  -> [FilePath]
+  -> IO (Either BootArchiveRefusal ReuseDecision)
+reuseBootArchiveWithBindingVerifier verifier = reuseBootArchiveUsing (Just verifier)
+
+reuseBootArchiveUsing
+  :: Maybe BindingVerifier
+  -> DigestProvider
+  -> BootArchiveExpectation
+  -> DiscoveredResources
+  -> FilePath
+  -> PublishSeam
+  -> [FilePath]
+  -> IO (Either BootArchiveRefusal ReuseDecision)
+reuseBootArchiveUsing bindingVerifier provider expect resources stageParent seam fresh =
   case declineForFresh (map fst boundDocs) fresh of
     Just why -> pure (Right (ReuseDeclined why))
     Nothing -> do
@@ -1541,7 +1607,7 @@ reuseBootArchive provider expect resources stageParent seam fresh =
              requireLicenses (licensesDir layout) (manifestLicenses manifest) `andThen` \_ ->
              requireOwnedInputs licPairs "license entry" `andThen` \_ ->
              requireOwnedInputs prodPairs "producer artifact" `andThen` \_ ->
-             verifyOrderedBytes provider bindings `andThen` \_ -> do
+             verifyBoundBytes bindingVerifier provider bindings `andThen` \_ -> do
                inventory <- readZipEntries archive
                case inventory of
                  Left why -> pure (Left (BootArchiveRefusal ArchiveMalformed archive why))
@@ -1571,7 +1637,7 @@ reuseBootArchive provider expect resources stageParent seam fresh =
               | otherwise ->
                   verifyOrderedBytes provider [(copy, manifestArchiveSha256 manifest)]
                   `andThen` \_ ->
-                  recheckAtUse expect resources manifest
+                  recheckAtUse bindingVerifier expect resources manifest
                     provider bindings copy `andThen` \_ -> do
                   outcome <- try (seam copy)
                   case outcome of

@@ -285,10 +285,12 @@ import BootArchiveReuse
   ( BootArchiveExpectation (..)
   , BootArchiveRefusal (..)
   , BootArchiveReuse (..)
+  , BindingVerifier
   , ProducerKind (..)
   , ReuseDecision (..)
   , mkBootCompiled
   , reuseBootArchive
+  , reuseBootArchiveWithBindingVerifier
   , walkLicenseTree
   )
 import InstalledResources
@@ -687,11 +689,11 @@ data BootLibraryLeg
 -- compile leg; every other fresh module is normal alongside reuse.
 -- The at-use boot receipt check stays at the call sites: it runs
 -- before this leg and covers the boot documents the compile reads.
-establishBootLibrary :: Timing -> Announcer -> JarRequest -> DiscoveredResources
+establishBootLibrary :: Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> DiscoveredResources
   -> FilePath -> FilePath -> FilePath -> FilePath -> FilePath
   -> Double -> Double -> CaptureCaps -> FilePath -> PolicyBind -> [FilePath]
   -> IO (Either JarFailure BootLibraryLeg)
-establishBootLibrary timing _ann req resources java cp programJar jstgDir sup
+establishBootLibrary verifier timing _ann req resources java cp programJar jstgDir sup
   timeout cpu caps stage penv fresh =
   case jrDigestProvider req of
     Nothing ->
@@ -703,14 +705,16 @@ establishBootLibrary timing _ann req resources java cp programJar jstgDir sup
           return (Left (JarDiscovery ("bound boot archive unusable: " ++ show refusal)))
         Right Nothing -> compileLeg
         Right (Just cfg) -> do
-          expected <- buildBootArchiveExpectation provider resources cfg
+          expected <- buildBootArchiveExpectation verifier provider resources cfg
           case expected of
             Left failure -> return (Left failure)
             Right expect -> do
-              outcome <- reuseBootArchive provider expect resources
-                stage
-                (publishBootCopy provider programJar (bootArchiveExpectedSha256 cfg))
-                fresh
+              let publish = publishBootCopy provider programJar (bootArchiveExpectedSha256 cfg)
+                  reuse = case verifier of
+                    Nothing -> reuseBootArchive provider
+                    Just batch -> reuseBootArchiveWithBindingVerifier
+                      (archiveBindingVerifier batch provider resources) provider
+              outcome <- reuse expect resources stage publish fresh
               case outcome of
                 Left refusal ->
                   return (Left (JarBootJava
@@ -741,6 +745,48 @@ establishBootLibrary timing _ann req resources java cp programJar jstgDir sup
               Right receipt ->
                 return (Right (BootLibraryCompiled bootCc bootWrapped receipt))
 
+-- | Invoke the caller-selected verifier over exact ordered requests,
+-- then independently check the snapshot identity, cardinality, digest
+-- shape, and (when requested) every caller-bound expected digest.
+verifyExactResourceSnapshots
+  :: Maybe ResourceVerifier -> DigestProvider -> DiscoveredResources
+  -> [DigestRequest] -> Bool -> IO (Either String [DigestSnapshot])
+verifyExactResourceSnapshots verifier provider resources requests checkExpected = do
+  result <- verifyBootResourceDigests verifier provider
+    (resources { digestRequests = requests })
+  pure $ case result of
+    Left refusal -> Left (show refusal)
+    Right snapshots
+      | map snapshotRequest snapshots /= requests ->
+          Left "resource batch changed request identity, order, or cardinality"
+      | otherwise -> checkRows (zip requests snapshots)
+  where
+    checkRows [] = Right []
+    checkRows ((request, snapshot) : rest)
+      | not (validSha256 (snapshotSha256 snapshot)) =
+          Left ("resource batch returned malformed SHA-256 for " ++ digestPath request)
+      | checkExpected
+      , Just wanted <- expectedSha256 request
+      , snapshotSha256 snapshot /= wanted =
+          Left (digestLabel request ++ " changed; refusing substitution: " ++ digestPath request)
+      | otherwise = (snapshot :) <$> checkRows rest
+    validSha256 digest = length digest == 64
+      && all (`elem` "0123456789abcdef") digest
+
+-- | Adapt the caller's established ResourceVerifier to the archive
+-- module's path/digest callback. Requests and snapshots preserve the
+-- ordered bound inputs; digest equality is left to BootArchiveReuse so
+-- a complete batch reports its first logical mismatch by input path.
+archiveBindingVerifier
+  :: ResourceVerifier -> DigestProvider -> DiscoveredResources -> BindingVerifier
+archiveBindingVerifier verifier provider resources bindings = do
+  let requests =
+        [DigestRequest "boot archive reuse binding" path (Just wanted)
+        | (path, wanted) <- bindings]
+  checked <- verifyExactResourceSnapshots (Just verifier) provider resources requests False
+  pure (fmap (map (\snapshot ->
+    (digestPath (snapshotRequest snapshot), snapshotSha256 snapshot))) checked)
+
 -- | Caller-bound boot-archive expectation, derived from the
 -- installer/compiler-held verified bindings, never from the
 -- archive-manifest declarations they are checked against: the
@@ -750,22 +796,22 @@ establishBootLibrary timing _ann req resources java cp programJar jstgDir sup
 -- the pinned toolchain and writer identities, the setup producer
 -- with its installer-owned receipt record, the pinned profile
 -- tuple, the feature-manifest digest from its snapshot, and the
--- live license inventory (sorted names hashed through the caller
--- provider). Any missing binding refuses; nothing is inferred from
+-- live license inventory (sorted names hashed through the caller-bound
+-- verifier or, on the legacy entry, the caller provider). Any missing
+-- binding refuses; nothing is inferred from
 -- the stored archive itself.
-buildBootArchiveExpectation :: DigestProvider -> DiscoveredResources
+buildBootArchiveExpectation :: Maybe ResourceVerifier -> DigestProvider -> DiscoveredResources
   -> BootArchiveConfig -> IO (Either JarFailure BootArchiveExpectation)
-buildBootArchiveExpectation provider resources cfg = do
+buildBootArchiveExpectation verifier provider resources cfg = do
   let layout = layoutOf resources
       docPaths = [bootPath doc | doc <- bootDocs resources]
       nonDocRequests =
         filter (\request -> digestPath request `notElem` docPaths) (digestRequests resources)
-  freshDeps <- verifyBootResourceDigests Nothing provider
-    (resources { digestRequests = nonDocRequests })
+  freshDeps <- verifyExactResourceSnapshots verifier provider resources nonDocRequests True
   case freshDeps of
-    Left refusal ->
+    Left why ->
       return (Left (JarBootJava
-        ("boot archive dependency snapshot refused: " ++ show refusal)))
+        ("boot archive dependency snapshot refused: " ++ why)))
     Right depSnaps -> do
       licenses <- bindLicenses (licensesDir layout)
       case licenses of
@@ -827,15 +873,17 @@ buildBootArchiveExpectation provider resources cfg = do
       case walked of
         Left refusal -> return (Left (JarBootJava
           ("boot archive license inventory refused: " ++ archiveRefusalDetail refusal)))
-        Right names -> go dir names []
-      where
-        go _ [] acc = return (Right (reverse acc))
-        go root (name : rest) acc = do
-          sha <- provider (root </> name)
-          case sha of
-            Left why -> return (Left (JarBootJava
-              ("boot archive license digest refused for " ++ (root </> name) ++ ": " ++ why)))
-            Right digest -> go root rest ((name, digest) : acc)
+        Right names -> do
+          let requests =
+                [DigestRequest "boot archive license snapshot" (dir </> name) Nothing
+                | name <- names]
+          checked <- verifyExactResourceSnapshots verifier provider resources requests True
+          pure $ case checked of
+            Left why -> Left (JarBootJava
+              ("boot archive license digest refused: " ++ why))
+            Right snapshots -> Right
+              [(name, snapshotSha256 snapshot)
+              | (name, snapshot) <- zip names snapshots]
 
 -- | Publication seam for the reuse callback: the verified owned
 -- copy becomes the stage-owned program JAR. The program JAR lives on
@@ -1355,7 +1403,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                                 Left failure -> return (Left failure)
                                                 Right () -> do
                                                   leg <- withPhase timing BootArchiveEstablishment $
-                                                    establishBootLibrary timing ann req resources java cp programJar
+                                                    establishBootLibrary verifier timing ann req resources java cp programJar
                                                       jstgDir sup timeout cpu caps stage penv files
                                                   case leg of
                                                     Left failure -> return (Left failure)
@@ -1794,7 +1842,7 @@ autoAfterDocs mode pack verifier timing ann req resources java stage penv jstgFi
                 Left failure -> return (Left failure)
                 Right () -> do
                   leg <- withPhase timing BootArchiveEstablishment $
-                    establishBootLibrary timing ann req resources java cp programJar
+                    establishBootLibrary verifier timing ann req resources java cp programJar
                       (takeDirectory jstgFile) sup timeout cpu caps stage penv files
                   case leg of
                     Left failure -> return (Left failure)
