@@ -54,7 +54,8 @@
 -- * Thunk value: a 0-arity imported @THUNK@ at a @lifted@ formal falls
 --   through to its proven statics slot (the coordinator derives
 --   @CafCell@ for arity-0 import rows); the slot kind gate decides.
---   Positive-arity imported identities as values still refuse.
+--   A uniquely source-proven lifted external function instead requires an
+--   exact RefClosureValue static slot; callable Info rows never prove a value.
 --
 -- Everything else refuses loudly with 'Left' (the coordinator maps
 -- scope declines to @UnsupportedShape@ and join contradictions to
@@ -66,7 +67,7 @@
 -- items, partial or oversaturated applications (owned or imported, same
 -- messages), non-owned or unproven callees, imports without a validated
 -- decl or imports-table position, unknown import argument reps,
--- positive-arity imported identities as values, unproven operands,
+-- unproven imported function values, unproven operands,
 -- address-bytes or otherwise non-lifted static kinds at lifted value
 -- positions, non-address static kinds at address positions, literals or
 -- the erased @void#@ at address positions, local values at any operand
@@ -108,6 +109,7 @@ module ModuleRefTailLower
   , refMaxLocals
   , refEntryLabel
   , voidPrimIdentity
+  , externalFunctionValue
   ) where
 
 import Control.Monad (unless, when)
@@ -597,6 +599,18 @@ checkOperand ctx doc callerKind cls arg = case (cls, arg) of
         AstIdent _ Nothing _ _ _ _ _ -> Left "ref tail operand is a local value"
         _ -> Just <$> staticOperand ctx doc AddrRef ident
 
+-- | A callable external's declaration proves a lifted value only when the
+-- full identity and declaration are unique. Its runtime closure comes from
+-- the source-joined closure static slot, never the callable Info table.
+externalFunctionValue :: AstDoc -> AstIdent -> Bool
+externalFunctionValue doc ident = case ident of
+  AstIdent BindingEntity (Just unit) (Just modul) "v" name _ Nothing
+    | not (null unit), not (null modul), not (null name) -> case
+        [(arity,lf,reps,dead) | AstExternal target arity lf _ reps dead <- astExternals doc, target == ident] of
+        [(arity,"function",Just [AstRep "lifted"],dead)] -> arity > 0 && dead /= Just True
+        _ -> False
+  _ -> False
+
 -- | Resolve one value-position variable against its formal: an owned
 -- positive-arity @FUNCTION@ is a source-proven lifted function value
 -- and banks a fresh @Pap@ (which additionally needs a @FUNCTION@
@@ -604,8 +618,8 @@ checkOperand ctx doc callerKind cls arg = case (cls, arg) of
 -- imported @THUNK@ with a validated decl falls through to its proven
 -- statics slot; anything else must materialize through a proven
 -- statics slot whose authoritative kind is compared against the lifted
--- formal in 'staticOperand'. Positive-arity imported identities as
--- values still refuse, as do decl-less imported functions; decl-less
+-- formal in 'staticOperand'. Positive-arity imported functions require
+-- the independent source proof and closure static slot below; decl-less
 -- imported thunks keep the legacy slot lookup.
 valueOperand :: RefContext -> AstDoc -> InfoKind -> FormalClass -> AstIdent -> Either String OperandBank
 valueOperand ctx doc callerKind formal ident
@@ -619,6 +633,11 @@ valueOperand ctx doc callerKind formal ident
       Just decl | ridKind decl == Function ->
         Left "ref tail operand FUNCTION arity is not positive"
       _ -> staticOperand ctx doc formal ident
+  | externalFunctionValue doc ident = do
+      key <- toStatic ident
+      unless (lookup key (rcStaticKinds ctx) == Just RefClosureValue)
+        (Left "ref tail external function value needs a proven closure static slot")
+      staticClosureOperand key
   | ident `elem` importedFunctions doc || ident `elem` importedThunks doc =
       case lookupImportDecl ctx ident of
         Just decl
@@ -635,6 +654,12 @@ valueOperand ctx doc callerKind formal ident
               staticOperand ctx doc formal ident
   | otherwise = staticOperand ctx doc formal ident
   where
+    staticClosureOperand key = do
+      unless (formal == ValueRef)
+        (Left "ref tail external function value is not at a lifted position")
+      case [n | (n,target) <- zip [0..] (rcStatics ctx), target == key] of
+        [n] -> Right (StaticBank n)
+        _ -> Left "ref tail external function value has no unique closure static slot"
     toStaticEither ident_ = case toStatic ident_ of
       Right key -> Just key
       Left _ -> Nothing

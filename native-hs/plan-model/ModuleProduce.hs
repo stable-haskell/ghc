@@ -108,7 +108,7 @@ import ModuleRefCaseLower (caseShape, caseResumeLayout, caseGlobalRefs, unboxedC
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
 import ModuleRefTailJoin (RefBodyShape (..), refBodyShape)
-import ModuleRefTailLower (voidPrimIdentity)
+import ModuleRefTailLower (voidPrimIdentity, externalFunctionValue)
 import PlanModel (Plan, mName, mOwner, pDocHash, pMethod, pSrcHash)
 
 -- | Per-block method plans supplied by the code-emitter backend,
@@ -840,7 +840,7 @@ refImportSites doc tops extDecl = concat <$> mapM siteOf refBodies
               when (toInteger spine > arity)
                 (Left ("REF application is oversaturated: " ++ show spine
                   ++ " argument(s) for arity " ++ show arity))
-              argReps <- mapM (refOperandRep tops extDecl) args
+              argReps <- mapM (refOperandRep doc tops extDecl) args
               pure [(fun, spine, argReps, resultReps)]
             _ -> Left ("REF callee has duplicate external declarations: "
               ++ LM.identityKey calleeKey)
@@ -851,15 +851,16 @@ refImportSites doc tops extDecl = concat <$> mapM siteOf refBodies
 -- | Representation spelling of one REF spine operand: the erased
 -- @void#@ is void, literals use the literal table, document strings
 -- are addresses, closures and constructor statics ride lifted, and
--- 0-arity imports ride the proven lifted slot. Anything else (notably
--- a callable import) refuses here instead of minting a bogus rep the
+-- 0-arity imports and uniquely source-proven lifted external functions
+-- ride their static slots. Anything else refuses instead of minting a rep the
 -- helper would have to second-guess.
 refOperandRep
-  :: [(LM.Identity, [String], (TopItem, Bool))]
+  :: AstDoc
+  -> [(LM.Identity, [String], (TopItem, Bool))]
   -> [(LM.Identity, Integer, [String])]
   -> AstArg
   -> Either String String
-refOperandRep tops extDecl arg = case arg of
+refOperandRep doc tops extDecl arg = case arg of
   AstVar v | v == voidPrimIdentity -> Right "void"
   AstVar v -> case refIdent "REF operand" v of
     Left _ -> Left "REF call site operand is not a top-level value"
@@ -867,6 +868,7 @@ refOperandRep tops extDecl arg = case arg of
       Just (TopString _) -> Right "addr"
       Just (TopClosure _ _) -> Right "lifted"
       Just (TopStatic _ _) -> Right "lifted"
+      Nothing | externalFunctionValue doc v -> Right "lifted"
       Nothing -> case [arity | (e, arity, _) <- extDecl, e == key] of
         [0] -> Right "lifted"
         _ -> Left ("REF call site operand is an imported function value: "

@@ -26,14 +26,26 @@ import ModuleRefTailLower
 -- a FUNCTION/THUNK proof. Generic external lookup requires an unnumbered
 -- identity; ordinal owned binders and typed CAF operands remain independent. A declared function at its exact arity stays on
 -- the old direct-call path. All other application arities use its value.
+-- A unique owned non-recursive lifted CAF uses its existing cell as a value;
+-- Apply enters that cell before applying the actuals to its result.
 applyValueCallee :: AstDoc -> AstIdent -> Int -> Bool
-applyValueCallee doc callee actuals = callee /= voidPrimIdentity && case
-  [ (arity, lf, reps, dead)
-  | AstExternal ident arity lf _ reps dead <- astExternals doc, ident == callee ] of
-  [(arity, lf, Just [AstRep "lifted"], dead)] ->
-    maybe False ((== Nothing) . LM.identOrd) (topKey callee) && dead /= Just True
-      && not (lf == "function" && arity == toInteger actuals)
-  _ -> False
+applyValueCallee doc callee actuals = callee /= voidPrimIdentity && (ownedCaf || externalValue)
+  where
+  ownedCaf = actuals > 0 && case
+    [(rec,b,r) | AstBindGroup rec binds <- astItems doc, AstBind b r <- binds, binderIdent b == callee] of
+    [(False, AstBinder _ [AstRep "lifted"] _, AstClosure "updatable" "caf" [] [] _ (Just [AstRep "lifted"]) Nothing)] ->
+      case topKey callee of
+        Just key -> LM.identUnit key == astUnit doc && LM.identModule key == astModule doc
+          && null [() | AstExternal target _ _ _ _ _ <- astExternals doc, target == callee]
+        _ -> False
+    _ -> False
+  externalValue = case
+    [ (arity, lf, reps, dead)
+    | AstExternal ident arity lf _ reps dead <- astExternals doc, ident == callee ] of
+    [(arity, lf, Just [AstRep "lifted"], dead)] ->
+      maybe False ((== Nothing) . LM.identOrd) (topKey callee) && dead /= Just True
+        && not (lf == "function" && arity == toInteger actuals)
+    _ -> False
 
 topKey :: AstIdent -> Maybe LM.Identity
 topKey (AstIdent BindingEntity (Just unit) (Just modul) "v" name parent ordinal)
@@ -70,6 +82,16 @@ lowerApplyTailMethod ctx docHash srcHash doc item = do
     [d] | ridKind d == kind, ridArity d == length formals -> Right d
     _ -> Left "apply tail caller declaration disagrees with the AST"
   target <- staticOf callee
+  -- The additive owned-CAF route must retain its source-derived cell and
+  -- THUNK declaration; a generic closure slot is not a CAF lifecycle proof.
+  case topKey callee of
+    Just key | LM.identUnit key == astUnit doc && LM.identModule key == astModule doc -> do
+      unless (lookup key (rcStaticKinds ctx) == Just RefCafCell)
+        (Left "apply tail owned CAF needs its proven CAF cell")
+      case [d | d <- rcDecls ctx, ridIdentity d == key] of
+        [d] | ridKind d == Thunk, ridArity d == 0 -> pure ()
+        _ -> Left "apply tail owned CAF needs its unique THUNK declaration"
+    _ -> pure ()
   actuals <- mapM actualOf args
   (first, surplus) <- case actuals of
     a : rest -> Right (a, rest)
