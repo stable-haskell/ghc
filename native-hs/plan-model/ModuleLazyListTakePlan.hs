@@ -44,7 +44,9 @@ data LazyListTakePlan = LazyListTakePlan
   { lazyListTakeEntry :: LM.Identity
   , lazyListTakeOwnerPath :: [Int]
   , lazyListTakePrivateThunk :: AstIdent
+  -- Existing @private_infos0@ paths name the allocating Let node, not its RHS.
   , lazyListTakePrivatePath :: [Int]
+  -- This typed path is the separate AST traversal from that Let RHS.
   , lazyListTakePrivateSourcePath :: [SourcePathStep]
   , lazyListTakePrivateKind :: PrivateThunkKind
   , lazyListTakeIntCell :: AstIdent
@@ -127,7 +129,7 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
     { lazyListTakeEntry = wanted
     , lazyListTakeOwnerPath = []
     , lazyListTakePrivateThunk = binderIdent thunkBinder
-    , lazyListTakePrivatePath = [0]
+    , lazyListTakePrivatePath = []
     , lazyListTakePrivateSourcePath = [LetRhsAt 0]
     , lazyListTakePrivateKind = ClosedOrdinaryThunk0
     , lazyListTakeIntCell = binderIdent intBinder

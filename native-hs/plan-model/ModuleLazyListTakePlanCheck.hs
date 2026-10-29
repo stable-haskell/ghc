@@ -25,7 +25,7 @@ main = do
     (lazyListTakeEntry plan == entry && lazyListTakeOwnerPath plan == [])
   assert "closed ordinary thunk retains its private source identity and placement path"
     (lazyListTakePrivateKind plan == ClosedOrdinaryThunk0
-      && lazyListTakePrivatePath plan == [0]
+      && lazyListTakePrivatePath plan == []
       && identName (lazyListTakePrivateThunk plan) == "main_sat"
       && LM.identName (lazyListTakeEntry plan) == identName (lazyListTakePrivateThunk plan)
       && LM.identOrd (lazyListTakeEntry plan) == Just 0

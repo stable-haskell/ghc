@@ -52,12 +52,17 @@ main = do
       req = ModuleRequest "main" "Main" docHash srcHash [] Nothing [] statics
         [cycleDefinition] constructors [] [ownerBinding, cycleBinding]
         [entry, ones, ones1] [] [] [alt]
+      wrongPrivateAlt = case alt of
+        RefLetBodyAlt{} -> alt {rbaPrivateInfos = [private {piPath = [0]}]}
+        _ -> alt
   methods <- either fail pure (lowerLazyListTakeMethods doc req alt)
   (ownerMethod, privateMethod) <- case methods of
     [owner, privateMethod_] -> pure (owner, privateMethod_)
     _ -> fail "method lowering must return one owner and one private method"
   assert "primary and private source labels are consecutive"
     (map fmName methods == ["b" ++ show baseLabel, "b" ++ show privateLabel])
+  assert "private_infos0 wire path names the allocating root Let while typed RHS path remains separate"
+    (piPath private == [] && lazyListTakePrivateSourcePath plan == [LetRhsAt 0])
   assert "method identity, source hashes, locals, and thunk infos bind to request"
     (all (\method -> fmBinding method == entry && fmOwner method == "hs/main/Main"
       && fmDescriptor method == refDescriptor && fmDocHash method == docHash
@@ -96,8 +101,7 @@ main = do
     (isLeft (lowerLazyListTakeMethods doc req {mrConstructors = reverse constructors} alt))
   assert "private path cannot be rebound to another AST local"
     (isLeft (lowerLazyListTakeMethods doc req
-      {mrBodyAlts = [alt {rbaPrivateInfos = [private {piPath = [9]}]}]} 
-      (alt {rbaPrivateInfos = [private {piPath = [9]}]})))
+      {mrBodyAlts = [wrongPrivateAlt]} wrongPrivateAlt))
   assert "source recursive static cannot borrow a closure lifetime"
     (isLeft (lowerLazyListTakeMethods doc req
       {mrStatics = take 3 statics ++ [LM.StaticEntry ones1 "closure"]} alt))
