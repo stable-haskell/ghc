@@ -193,10 +193,11 @@ def _check_native_reference(test: unittest.TestCase, oracle: dict[int, int]) -> 
             test.assertEqual(actual, signed, f"native FMA oracle case {index} differs from exact one-rounding model")
 
 
-def _check_source_doc(test: unittest.TestCase, document_bytes: bytes, source: bytes) -> dict:
+def _check_source_doc(test: unittest.TestCase, document_bytes: bytes, source: bytes,
+                      expected_opt: str = "-O1") -> dict:
     doc = common.canonical.parse(document_bytes)
     test.assertEqual((doc.get("format"), doc.get("version"), doc.get("opt")),
-                     ("jstg", "2.2-draft", "-O1"))
+                     ("jstg", "2.2-draft", expected_opt))
     test.assertEqual(doc.get("module"), {"unit": "main", "name": "Main"})
     entries = []
     for group in doc.get("bindings", []):
@@ -216,6 +217,8 @@ def _check_source_doc(test: unittest.TestCase, document_bytes: bytes, source: by
         ident = binder.get("id")
         test.assertEqual(ident.get("entity"), "binding")
         test.assertEqual((ident.get("unit"), ident.get("module"), ident.get("ns")), ("main", "Main", "v"))
+        test.assertEqual(ident.get("ord"), 0)
+        test.assertIs(binder.get("exported"), True)
         test.assertEqual(binder.get("reps"), ["lifted"])
         test.assertEqual((rhs.get("kind"), rhs.get("update"), rhs.get("free"), rhs.get("type_reps")),
                          ("closure", "reentrant", [], [rep]))
