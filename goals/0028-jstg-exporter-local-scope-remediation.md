@@ -2260,10 +2260,12 @@ references, and preservation of prior output on failed rebuild. Maintained
 check. The qualified T7689 installation remains unchanged.
 
 User-authorized external Muse coexistence (2026-10-30): RESERVED for the
-side operator to launch; not yet counted as active implementation. Native
+side operator to launch; implementation_allowed=true recorded in its existing
+`/Users/angerman/.local/share/jvm-ghc-hourly-progress/muse-runtime-20261030/OWNERSHIP.json`.
+Launch/worker activity must be observed before counting it as active implementation. Native
 Sol/Luna compiler ownership continues. Muse receives the substantial Goal0010/
 0023 wait-wake/STM/NIO outcome at isolated base39b067255e25bb4ca2caecfffc1748fca9bcaca0,
-worktree `/private/tmp/jvm-ghc-runtime-waitwake-20261030`, branch
+worktree `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-muse-runtime-20261030`, branch
 `agent/muse/runtime-waitwake-20261030`. Launch with
 `muse --yolo --parallel-tool-calls`; finite2h/512-step source assignment, at most
 ONE concurrent child in a SECOND isolated/disjoint worktree, no recursive fan-out.
