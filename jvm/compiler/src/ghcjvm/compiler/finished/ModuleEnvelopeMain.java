@@ -431,7 +431,8 @@ public final class ModuleEnvelopeMain {
     }
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
         ownerBinary, methods, bindings, imports, statics, data, specLabel, module,
-        constructorBindings(constructors), privateInfos, lexicalInfos, bodyLiterals);
+        constructorBindings(constructors), privateInfos, lexicalInfos, bodyLiterals,
+        constructorLayouts(constructors));
     byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
@@ -1034,6 +1035,26 @@ public final class ModuleEnvelopeMain {
       bindings.add(binding);
     }
     return List.copyOf(bindings);
+  }
+
+  /** Retains exact constructor layout rows in the same order as the module {@code cons} table. */
+  private static List<ConstructorLayoutContext> constructorLayouts(
+      List<Map<String, Object>> rows) {
+    List<ConstructorLayoutContext> layouts = new ArrayList<>();
+    for (int i = 0; i < rows.size(); i++) {
+      Map<String, Object> row = rows.get(i);
+      List<String> fieldReps = new ArrayList<>();
+      List<Object> rawReps = EnvelopeJson.arr(row.get("field_reps"),
+          "envelope.manifest.constructors[" + i + "].field_reps");
+      for (Object rep : rawReps) {
+        fieldReps.add(EnvelopeJson.str(rep,
+            "envelope.manifest.constructors[" + i + "].field_reps"));
+      }
+      layouts.add(new ConstructorLayoutContext(
+          identity(row.get("id"), "envelope.manifest.constructors[" + i + "].id"),
+          rowInt(row, "tag", "envelope.manifest.constructors[" + i + "]"), fieldReps));
+    }
+    return List.copyOf(layouts);
   }
 
   /** Validates the manifest static-definition rows (Codegen static-argument shapes). */

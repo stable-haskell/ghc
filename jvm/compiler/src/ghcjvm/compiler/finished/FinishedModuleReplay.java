@@ -383,10 +383,18 @@ public final class FinishedModuleReplay {
 
   public static void replay(CodeBuilder cb, FinishedMethod method,
       List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos) {
+    replay(cb, method, moduleMethods, privateInfos, List.of(), List.of(), List.of());
+  }
+
+  /** Replays a module method after validating source-owned lexical contexts and literal pool uses. */
+  public static void replay(CodeBuilder cb, FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts) {
     if (cb == null || method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("replay needs a builder, a method, and module methods");
     }
-    verify(method, moduleMethods, privateInfos);
+    verify(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals, constructorLayouts);
     try {
       replayChecked(cb, method);
     } catch (FinishedRefused r) {
@@ -688,9 +696,29 @@ public final class FinishedModuleReplay {
 
   public static void verify(FinishedMethod method, List<FinishedMethod> moduleMethods,
       List<PrivateInfoContext> privateInfos) {
+    verify(method, moduleMethods, privateInfos, List.of(), List.of(), List.of());
+  }
+
+  /** Verifies one method in an explicitly typed lexical-info and body-literal module context. */
+  public static void verify(FinishedMethod method, List<FinishedMethod> moduleMethods,
+      List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
+      List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts) {
     if (method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("verify needs a method and module methods");
     }
+    if (lexicalInfos == null || bodyLiterals == null || constructorLayouts == null) {
+      throw new FinishedRefused("verify needs nonnull lexical module contexts");
+    }
+    boolean lexical = !lexicalInfos.isEmpty();
+    if (!lexical && !bodyLiterals.isEmpty()) {
+      throw new FinishedRefused("body literal pool requires lexical-info contexts");
+    }
+    if (lexical && !privateInfos.isEmpty()) {
+      throw new FinishedRefused("private_infos and lexical_infos are mutually exclusive");
+    }
+    if (lexical) LexicalFinishedChecks.verifyModule(
+        moduleMethods, lexicalInfos, bodyLiterals, constructorLayouts);
     String ctx = "method(" + method.owner() + "." + method.name() + ")";
     if (!isMethodOwner(method.owner())) {
       throw new FinishedRefused(
@@ -749,20 +777,30 @@ public final class FinishedModuleReplay {
       checkInfo(ctx, info);
     }
     for (Op op : method.code()) {
-      checkOp(ctx, method.owner(), method.maxLocals(), op);
+      if (!(lexical && LexicalFinishedChecks.isContextualOp(method, op))) {
+        checkOp(ctx, method.owner(), method.maxLocals(), op);
+      }
     }
     checkTableWindows(ctx, method.owner(), method.code());
     checkConstructorTagWindows(ctx, method.code());
     checkR2ReadWindows(ctx, method.maxLocals(), method.code());
     checkW1ReadWindows(ctx, method.maxLocals(), method.code());
-    checkSavedRefPopWindows(ctx, method.maxLocals(), method.infos(), method.code());
+    if (lexical) {
+      // The lexical validator checks source-sized mixed saved REF/word pop prefixes.
+    } else {
+      checkSavedRefPopWindows(ctx, method.maxLocals(), method.infos(), method.code());
+    }
     checkApplyStatusWindows(ctx, method.code());
     checkApplyFrameWindows(ctx, method.code());
     checkTakeRWindows(ctx, method.maxLocals(), method.code());
     checkModuleUnique(ctx, moduleMethods);
     checkPapOperand(ctx, method.owner(), moduleMethods, method.code());
     checkFrameDiscipline(ctx, method.code());
-    checkPrivateThunkWindows(ctx, method, moduleMethods, privateInfos);
+    if (lexical) {
+      // Allocation, capture-copy and pool-read windows are source-bound as one strict profile.
+    } else {
+      checkPrivateThunkWindows(ctx, method, moduleMethods, privateInfos);
+    }
   }
 
   /** Ordinary closed cells require an explicit source-owned private context. */
@@ -797,15 +835,14 @@ public final class FinishedModuleReplay {
     if (!inits.equals(news.stream().map(i -> i + 6).toList())) {
       throw new FinishedRefused("ordinary Thunk constructor lacks its exact allocation window at " + ctx);
     }
-    // A leaf private thunk can allocate only constructors. It still owns pending
-    // application frames and must reserve their exact REF budget before mutation.
-    boolean declaredPrivate = method.infos().size() == 1 && privateInfos.stream().anyMatch(p ->
-        p.owner().equals(method.binding()) && p.label() == method.infos().get(0).index());
+    // Constructor-only leaf thunks still own pending application frames.
+    int current = method.infos().size() == 1 ? method.infos().get(0).index() : -1;
+    boolean declaredPrivate = method.infos().size() == 1 && privateInfos.stream()
+        .anyMatch(p -> p.owner().equals(method.binding()) && p.label() == current);
     if (news.isEmpty() && !declaredPrivate) return;
     if (method.infos().size() != 1 || !closedThunkInfo(method.infos().get(0))) {
       throw new FinishedRefused("ordinary Thunk allocation requires a closed THUNK0 method at " + ctx);
     }
-    int current = method.infos().get(0).index();
     long allocations = code.stream().filter(op -> op instanceof NewOp fresh
         && (fresh.cls().equals("ghcjvm.rts.Thunk") || fresh.cls().equals("ghcjvm.rts.Con$W1"))).count();
     if ((allocations != 1 && allocations != 2) || code.stream().anyMatch(op ->

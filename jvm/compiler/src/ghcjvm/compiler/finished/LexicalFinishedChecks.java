@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+package ghcjvm.compiler.finished;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Closed lexical-context validation for the finished-method carrier. */
+final class LexicalFinishedChecks {
+  private static final String FIBER = "ghcjvm.rts.Fiber";
+  private static final String ARRAYS = "java.util.Arrays";
+  private static final String WORD_COPY = "([JI)[J";
+  private static final String REF_COPY = "([Ljava/lang/Object;I)[Ljava/lang/Object;";
+  private static final String BYTE_ARRAY = "[Ljava/lang/Object;";
+
+  private LexicalFinishedChecks() {}
+
+  /** Validates all lexical rows against the supplied physical method inventory and bodies. */
+  static void verifyModule(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<LexicalInfoContext> contexts, List<BodyLiteralContext> literals,
+      List<ConstructorLayoutContext> constructorLayouts) {
+    if (methods == null || contexts == null || literals == null || contexts.isEmpty()) {
+      throw refused("lexical verification needs module methods and nonempty source contexts");
+    }
+    if (LexicalInfoContext.methodPositions(contexts, methods).size() != contexts.size()) {
+      throw refused("lexical source rows do not uniquely join physical methods");
+    }
+    LexicalInfoContext.validatePlacement(contexts,
+        LexicalInfoContext.publicEntryIndices(contexts, methods));
+    Map<Integer, LexicalInfoContext> byLabel = new HashMap<>();
+    for (LexicalInfoContext context : contexts) byLabel.put(context.label(), context);
+    Map<Integer, FinishedModuleReplay.FinishedMethod> methodByLabel = new HashMap<>();
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      if (method.infos().size() != 1) throw refused("lexical method must declare one Info");
+      FinishedModuleReplay.MethodInfo info = method.infos().get(0);
+      if (methodByLabel.put(info.index(), method) != null) {
+        throw refused("module lexical Info index is duplicated");
+      }
+    }
+    for (LexicalInfoContext context : contexts) {
+      FinishedModuleReplay.FinishedMethod method = methodByLabel.get(context.label());
+      if (method == null || !method.binding().equals(context.owner())
+          || !method.name().equals("b" + context.label())
+          || method.infos().get(0).index() != context.infoIndex()) {
+        throw refused("lexical source context does not match its physical method");
+      }
+      checkInfoGeometry(context, method.infos().get(0));
+      if (context.role() instanceof LexicalInfoContext.Resume resume) {
+        checkResumePopPrefix(method, resume);
+      }
+    }
+    checkBodyLiteralReads(methods, literals);
+    checkAllocationWindows(methods, contexts, byLabel, constructorLayouts);
+  }
+
+  /** True only for the two op forms admitted by the lexical carrier extension. */
+  static boolean isContextualOp(FinishedModuleReplay.FinishedMethod method,
+      FinishedModuleReplay.Op op) {
+    if (op instanceof FinishedModuleReplay.FieldOp field) {
+      return field.op().equals("getfield") && field.owner().equals(method.owner())
+          && field.name().equals("bodyLiterals") && field.descriptor().equals(BYTE_ARRAY);
+    }
+    if (op instanceof FinishedModuleReplay.InvokeOp call) {
+      return call.op().equals("invokestatic") && call.owner().equals(ARRAYS)
+          && call.name().equals("copyOf")
+          && (call.descriptor().equals(WORD_COPY) || call.descriptor().equals(REF_COPY));
+    }
+    return false;
+  }
+
+  private static void checkInfoGeometry(LexicalInfoContext context,
+      FinishedModuleReplay.MethodInfo info) {
+    boolean valid;
+    if (context.role() instanceof LexicalInfoContext.Thunk thunk) {
+      valid = info.kind() == FinishedModuleReplay.InfoKind.THUNK
+          && info.formalArity() == thunk.factoryFormalArity()
+          && info.incomingW() == thunk.captureWords()
+          && info.incomingR() == thunk.captureRefs()
+          && info.savedW() == thunk.captureWords()
+          && info.savedR() == thunk.captureRefs()
+          && info.captureWordsFullWidth() == (thunk.captureWords() != 0);
+    } else if (context.role() instanceof LexicalInfoContext.Resume resume) {
+      valid = info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT
+          && info.formalArity() == 1
+          && info.incomingW() == 0 && info.incomingR() == 1
+          && info.savedW() == resume.savedWords() && info.savedR() == resume.savedRefs()
+          && !info.captureWordsFullWidth();
+    } else {
+      valid = false;
+    }
+    if (!valid) throw refused("physical Info geometry disagrees with lexical source context");
+  }
+
+  /** Pins the incoming REF drop and the source-declared mixed saved-bank pop order. */
+  private static void checkResumePopPrefix(FinishedModuleReplay.FinishedMethod method,
+      LexicalInfoContext.Resume resume) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    if (code.size() < 13 || !(code.get(0) instanceof FinishedModuleReplay.LabelOp entry)
+        || !entry.name().equals(method.name())
+        || !code.get(1).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || !(code.get(2) instanceof FinishedModuleReplay.LdcIntOp reserveW)
+        || reserveW.value() < 0 || reserveW.value() > 64
+        || !(code.get(3) instanceof FinishedModuleReplay.LdcIntOp reserveR)
+        || reserveR.value() < 0 || reserveR.value() > 64
+        || !code.get(4).equals(new FinishedModuleReplay.InvokeOp("invokevirtual", FIBER,
+            "reserveCurrentSegment", "(II)Z"))
+        || !(code.get(5) instanceof FinishedModuleReplay.IfNeOp branch)
+        || !code.get(6).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || !code.get(7).equals(new FinishedModuleReplay.InvokeOp("invokevirtual", FIBER,
+            "reserveFailed", "()I"))
+        || !(code.get(8) instanceof FinishedModuleReplay.IReturnOp)
+        || !(code.get(9) instanceof FinishedModuleReplay.LabelOp reserved)
+        || !reserved.name().equals(branch.target())
+        || countCall(method, FIBER, "reserveCurrentSegment") != 1
+        || countCall(method, FIBER, "reserve") != 0) {
+      throw refused("resume lacks its one bounded stable-segment reservation prefix");
+    }
+    int at = 10;
+    expect(method, at++, new FinishedModuleReplay.LoadOp("aload", 1));
+    expect(method, at++, new FinishedModuleReplay.InvokeOp(
+        "invokevirtual", FIBER, "popR", "()Ljava/lang/Object;"));
+    expect(method, at++, new FinishedModuleReplay.PopOp());
+    Set<Integer> localWords = new HashSet<>();
+    Set<Integer> localRefs = new HashSet<>();
+    for (int i = 0; i < resume.savedRefs(); i++) {
+      expect(method, at++, new FinishedModuleReplay.LoadOp("aload", 1));
+      expect(method, at++, new FinishedModuleReplay.InvokeOp(
+          "invokevirtual", FIBER, "popR", "()Ljava/lang/Object;"));
+      if (at >= code.size() || !(code.get(at++) instanceof FinishedModuleReplay.StoreOp store)
+          || !store.op().equals("astore") || store.slot() < 2
+          || store.slot() >= method.maxLocals() || !localRefs.add(store.slot())) {
+        throw refused("resume saved REF lane is not popped into one distinct typed local");
+      }
+    }
+    for (int i = 0; i < resume.savedWords(); i++) {
+      expect(method, at++, new FinishedModuleReplay.LoadOp("aload", 1));
+      expect(method, at++, new FinishedModuleReplay.InvokeOp(
+          "invokevirtual", FIBER, "popW", "()J"));
+      if (at >= code.size() || !(code.get(at++) instanceof FinishedModuleReplay.StoreOp store)
+          || !store.op().equals("lstore") || store.slot() < 2
+          || store.slot() + 1 >= method.maxLocals() || !localWords.add(store.slot())) {
+        throw refused("resume saved word lane is not popped into one distinct typed local");
+      }
+    }
+    for (int word : localWords) {
+      if (localRefs.contains(word) || localRefs.contains(word + 1)) {
+        throw refused("resume saved word and REF locals overlap");
+      }
+    }
+    if (countCall(method, FIBER, "popR") != resume.savedRefs() + 1
+        || countCall(method, FIBER, "popW") != resume.savedWords()) {
+      throw refused("resume physical pop counts disagree with source saved banks");
+    }
+  }
+
+  private static void expect(FinishedModuleReplay.FinishedMethod method, int index,
+      FinishedModuleReplay.Op expected) {
+    if (index >= method.code().size() || !method.code().get(index).equals(expected)) {
+      throw refused("resume saved-bank pop order disagrees with its source lane geometry");
+    }
+  }
+
+  private static long countCall(FinishedModuleReplay.FinishedMethod method,
+      String owner, String name) {
+    return method.code().stream().filter(op -> op instanceof FinishedModuleReplay.InvokeOp call
+        && call.owner().equals(owner) && call.name().equals(name)).count();
+  }
+
+  private static void checkBodyLiteralReads(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<BodyLiteralContext> literals) {
+    Map<ReadKey, Integer> expected = new HashMap<>();
+    for (BodyLiteralContext literal : literals) {
+      for (BodyLiteralContext.Use use : literal.uses()) {
+        expected.merge(new ReadKey(use.owner(), use.entryLabel(), literal.index()), 1, Integer::sum);
+      }
+    }
+    Map<ReadKey, Integer> actual = new HashMap<>();
+    int fields = 0;
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      List<FinishedModuleReplay.Op> code = method.code();
+      for (int i = 0; i < code.size(); i++) {
+        if (!(code.get(i) instanceof FinishedModuleReplay.FieldOp field)
+            || !field.name().equals("bodyLiterals")) continue;
+        fields++;
+        if (!field.op().equals("getfield") || !field.owner().equals(method.owner())
+            || !field.descriptor().equals(BYTE_ARRAY) || i < 1 || i + 3 >= code.size()
+            || !code.get(i - 1).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+            || !(code.get(i + 1) instanceof FinishedModuleReplay.LdcIntOp index)
+            || !code.get(i + 2).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+            || !(code.get(i + 3) instanceof FinishedModuleReplay.StoreOp store)
+            || !store.op().equals("astore") || store.slot() < 2
+            || store.slot() >= method.maxLocals()) {
+          throw refused("body literal read is not the exact module-pool load window");
+        }
+        actual.merge(new ReadKey(method.binding(), method.infos().get(0).index(), index.value()),
+            1, Integer::sum);
+      }
+    }
+    int uses = expected.values().stream().mapToInt(Integer::intValue).sum();
+    if (fields != uses || !actual.equals(expected)) {
+      throw refused("physical body literal reads disagree with source literal use ownership");
+    }
+  }
+
+  private static void checkAllocationWindows(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<LexicalInfoContext> contexts, Map<Integer, LexicalInfoContext> contextByLabel,
+      List<ConstructorLayoutContext> constructorLayouts) {
+    Map<CopyKey, CopyResult> copies = new LinkedHashMap<>();
+    Set<CopyKey> consumedCopies = new HashSet<>();
+    Set<OpPosition> copiedArrayLoads = new HashSet<>();
+    Set<OpPosition> constructedArrayClosures = new HashSet<>();
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      List<FinishedModuleReplay.Op> code = method.code();
+      for (int i = 0; i < code.size(); i++) {
+        if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+            && call.owner().equals(ARRAYS) && call.name().equals("copyOf")) {
+          if (!(isWordCopy(call) || isRefCopy(call)) || i < 3 || i + 1 >= code.size()
+              || !code.get(i - 3).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+              || !(code.get(i - 2) instanceof FinishedModuleReplay.FieldOp field)
+              || !field.op().equals("getfield") || !field.owner().equals(FIBER)
+              || !field.name().equals(isWordCopy(call) ? "w" : "r")
+              || !field.descriptor().equals(isWordCopy(call) ? "[J" : BYTE_ARRAY)
+              || !(code.get(i - 1) instanceof FinishedModuleReplay.LdcIntOp prefix)
+              || prefix.value() < 0 || prefix.value() > 64
+              || !(code.get(i + 1) instanceof FinishedModuleReplay.StoreOp store)
+              || !store.op().equals("astore") || store.slot() < 2
+              || store.slot() >= method.maxLocals()) {
+            throw refused("Arrays.copyOf must capture a bounded current Fiber bank prefix");
+          }
+          copies.put(new CopyKey(method, i),
+              new CopyResult(method, prefix.value(), store.slot()));
+        }
+      }
+    }
+    Set<Integer> thunkTargets = new HashSet<>();
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      List<FinishedModuleReplay.Op> code = method.code();
+      for (int i = 0; i < code.size(); i++) {
+        if (!(code.get(i) instanceof FinishedModuleReplay.InvokeOp call)
+            || !call.op().equals("invokespecial") || !call.name().equals("<init>")) continue;
+        if (!allowedConstructor(call)) {
+          throw refused("lexical module uses an unadmitted constructor call");
+        }
+        boolean thunk = call.owner().equals("ghcjvm.rts.Thunk");
+        boolean conN = call.owner().equals("ghcjvm.rts.ConN");
+        if (!thunk && !conN) continue;
+        String descriptor = "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V";
+        if (!call.descriptor().equals(descriptor) || i < 15 || i + 1 >= code.size()
+            || !(code.get(i - 15) instanceof FinishedModuleReplay.InvokeOp wordCopy)
+            || !isWordCopy(wordCopy) || !(code.get(i - 10) instanceof FinishedModuleReplay.InvokeOp refCopy)
+            || !isRefCopy(refCopy)
+            || !(code.get(i - 8) instanceof FinishedModuleReplay.NewOp fresh)
+            || !fresh.cls().equals(call.owner())
+            || !code.get(i - 7).equals(new FinishedModuleReplay.DupOp())
+            || !code.get(i - 6).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+            || !(code.get(i - 5) instanceof FinishedModuleReplay.FieldOp table)
+            || !table.op().equals("getfield") || !table.owner().equals(method.owner())
+            || !table.name().equals(thunk ? "infos" : "cons")
+            || !table.descriptor().equals("[Lghcjvm/rts/Info;")
+            || !(code.get(i - 4) instanceof FinishedModuleReplay.LdcIntOp target)
+            || !code.get(i - 3).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+            || !(code.get(i - 2) instanceof FinishedModuleReplay.LoadOp wordLoad)
+            || !wordLoad.op().equals("aload")
+            || !(code.get(i - 1) instanceof FinishedModuleReplay.LoadOp refLoad)
+            || !refLoad.op().equals("aload")
+            || !(code.get(i + 1) instanceof FinishedModuleReplay.StoreOp stored)
+            || !stored.op().equals("astore") || stored.slot() < 2
+            || stored.slot() >= method.maxLocals()) {
+          throw refused("captured closure allocation is not the exact typed array constructor window");
+        }
+        if (!constructedArrayClosures.add(new OpPosition(method, i - 8))) {
+          throw refused("captured closure allocation window is duplicated");
+        }
+        CopyKey wordIndex = new CopyKey(method, i - 15);
+        CopyKey refIndex = new CopyKey(method, i - 10);
+        CopyResult word = copies.get(wordIndex);
+        CopyResult refs = copies.get(refIndex);
+        if (word == null || refs == null || word.method() != method || refs.method() != method
+            || word.local() != wordLoad.slot() || refs.local() != refLoad.slot()
+            || !consumedCopies.add(wordIndex) || !consumedCopies.add(refIndex)) {
+          throw refused("captured closure arrays are not freshly copied and consumed once");
+        }
+        copiedArrayLoads.add(new OpPosition(method, i - 2));
+        copiedArrayLoads.add(new OpPosition(method, i - 1));
+        if (thunk) {
+          LexicalInfoContext context = contextByLabel.get(target.value());
+          if (context == null || !context.owner().equals(method.binding())
+              || !(context.role() instanceof LexicalInfoContext.Thunk shape)
+              || word.prefix() != shape.captureWords() || refs.prefix() != shape.captureRefs()) {
+            throw refused("local Thunk constructor target or capture prefixes disagree with source");
+          }
+          thunkTargets.add(target.value());
+        } else {
+          if (target.value() < 0 || target.value() >= constructorLayouts.size()) {
+            throw refused("ConN target index is outside the source constructor table");
+          }
+          ConstructorLayoutContext layout = constructorLayouts.get(target.value());
+          layout.requireArrayRepresentable();
+          if (word.prefix() != layout.wordFields()
+              || refs.prefix() != layout.referenceFields()) {
+            throw refused("ConN copied bank prefixes disagree with its source field layout");
+          }
+        }
+      }
+    }
+    for (CopyKey index : copies.keySet()) {
+      if (!consumedCopies.contains(index)) {
+        throw refused("copied Fiber bank prefix escapes its one approved closure constructor");
+      }
+    }
+    Set<CopyLocal> copiedArrayLocals = new HashSet<>();
+    for (CopyResult result : copies.values()) {
+      copiedArrayLocals.add(new CopyLocal(result.method(), result.local()));
+    }
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      List<FinishedModuleReplay.Op> code = method.code();
+      for (int i = 0; i < code.size(); i++) {
+        FinishedModuleReplay.Op op = code.get(i);
+        if (op instanceof FinishedModuleReplay.LoadOp load && load.op().equals("aload")
+            && copiedArrayLocals.contains(new CopyLocal(method, load.slot()))
+            && !copiedArrayLoads.contains(new OpPosition(method, i))) {
+          throw refused("copied Fiber bank array is read outside its one closure constructor");
+        }
+        if (op instanceof FinishedModuleReplay.StoreOp store && store.op().equals("astore")
+            && copiedArrayLocals.contains(new CopyLocal(method, store.slot()))) {
+          boolean copyResult = i > 0 && code.get(i - 1) instanceof FinishedModuleReplay.InvokeOp call
+              && call.owner().equals(ARRAYS) && call.name().equals("copyOf");
+          if (!copyResult) throw refused("copied Fiber bank local is overwritten outside copyOf");
+        }
+        if (op instanceof FinishedModuleReplay.NewOp fresh
+            && !Set.of("ghcjvm.rts.Thunk", "ghcjvm.rts.ConN", "ghcjvm.rts.Con$W1",
+                "ghcjvm.rts.Con$R2").contains(fresh.cls())) {
+          throw refused("lexical module allocates an unadmitted RTS class");
+        }
+        if (op instanceof FinishedModuleReplay.NewOp fresh
+            && (fresh.cls().equals("ghcjvm.rts.Thunk") || fresh.cls().equals("ghcjvm.rts.ConN"))
+            && !constructedArrayClosures.contains(new OpPosition(method, i))) {
+          throw refused("captured closure allocation has no matching typed constructor call");
+        }
+      }
+    }
+    for (LexicalInfoContext context : contexts) {
+      if (context.role() instanceof LexicalInfoContext.Thunk
+          && !thunkTargets.contains(context.label())) {
+        throw refused("source lexical Thunk lacks one constructor allocation site");
+      }
+    }
+  }
+
+  private static boolean isWordCopy(FinishedModuleReplay.InvokeOp call) {
+    return call.op().equals("invokestatic") && call.owner().equals(ARRAYS)
+        && call.name().equals("copyOf") && call.descriptor().equals(WORD_COPY);
+  }
+
+  private static boolean isRefCopy(FinishedModuleReplay.InvokeOp call) {
+    return call.op().equals("invokestatic") && call.owner().equals(ARRAYS)
+        && call.name().equals("copyOf") && call.descriptor().equals(REF_COPY);
+  }
+
+  private static boolean allowedConstructor(FinishedModuleReplay.InvokeOp call) {
+    if (!call.name().equals("<init>") || !call.op().equals("invokespecial")) return false;
+    return switch (call.owner()) {
+      case "ghcjvm.rts.Thunk", "ghcjvm.rts.ConN" ->
+          call.descriptor().equals("(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V");
+      case "ghcjvm.rts.Con$W1" ->
+          call.descriptor().equals("(Lghcjvm/rts/Info;J)V");
+      case "ghcjvm.rts.Con$R2" -> call.descriptor().equals(
+          "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V");
+      default -> false;
+    };
+  }
+
+  private static FinishedModuleReplay.FinishedRefused refused(String message) {
+    return new FinishedModuleReplay.FinishedRefused(message);
+  }
+
+  private record CopyKey(FinishedModuleReplay.FinishedMethod method, int operation) {}
+
+  private record CopyResult(FinishedModuleReplay.FinishedMethod method, int prefix, int local) {}
+
+  private record CopyLocal(FinishedModuleReplay.FinishedMethod method, int slot) {}
+
+  private record OpPosition(FinishedModuleReplay.FinishedMethod method, int index) {}
+
+  private record ReadKey(FinishedModuleReplay.Binding owner, int entryLabel, int literalIndex) {}
+}

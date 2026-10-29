@@ -184,7 +184,8 @@ public final class ModuleCodeWriter {
       List<FinishedModuleReplay.Binding> constructorBindings,
       List<PrivateInfoContext> privateInfos,
       List<LexicalInfoContext> lexicalInfos,
-      List<BodyLiteralContext> bodyLiterals) {
+      List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts) {
     /** Existing internal callers have no private-info context. */
     public ModuleSpec(String ownerBinaryName,
         List<FinishedModuleReplay.FinishedMethod> methods,
@@ -194,7 +195,22 @@ public final class ModuleCodeWriter {
         List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
         String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
-          entryLabel, ownerModule, constructorBindings, List.of(), List.of(), List.of());
+          entryLabel, ownerModule, constructorBindings, List.of(), List.of(), List.of(), List.of());
+    }
+
+    /** Existing typed-context callers without constructor-layout consumers. */
+    public ModuleSpec(String ownerBinaryName,
+        List<FinishedModuleReplay.FinishedMethod> methods,
+        List<FinishedModuleReplay.Binding> methodBindings,
+        List<FinishedModuleReplay.Binding> imports,
+        List<FinishedModuleReplay.Binding> statics,
+        List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
+        String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings,
+        List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
+        List<BodyLiteralContext> bodyLiterals) {
+      this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
+          entryLabel, ownerModule, constructorBindings, privateInfos, lexicalInfos,
+          bodyLiterals, List.of());
     }
 
     /** Existing callers carrying closed thunk contexts have no lexical metadata. */
@@ -247,6 +263,7 @@ public final class ModuleCodeWriter {
       Objects.requireNonNull(privateInfos, "spec.privateInfos");
       Objects.requireNonNull(lexicalInfos, "spec.lexicalInfos");
       Objects.requireNonNull(bodyLiterals, "spec.bodyLiterals");
+      Objects.requireNonNull(constructorLayouts, "spec.constructorLayouts");
       methods = List.copyOf(methods);
       methodBindings = List.copyOf(methodBindings);
       imports = List.copyOf(imports);
@@ -256,6 +273,7 @@ public final class ModuleCodeWriter {
       privateInfos = List.copyOf(privateInfos);
       lexicalInfos = List.copyOf(lexicalInfos);
       bodyLiterals = List.copyOf(bodyLiterals);
+      constructorLayouts = List.copyOf(constructorLayouts);
       if (!privateInfos.isEmpty() && !lexicalInfos.isEmpty()) {
         throw new FinishedModuleReplay.FinishedRefused(
             "private-info and lexical-info contexts are mutually exclusive");
@@ -269,6 +287,18 @@ public final class ModuleCodeWriter {
       if (distinctConstructors.size() != constructorBindings.size()) {
         throw new FinishedModuleReplay.FinishedRefused(
             "constructor bindings are not distinct full identities");
+      }
+      if (!constructorLayouts.isEmpty()) {
+        if (constructorLayouts.size() != constructorBindings.size()) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "constructor layout rows do not match constructor table size");
+        }
+        for (int i = 0; i < constructorLayouts.size(); i++) {
+          if (!constructorLayouts.get(i).identity().equals(constructorBindings.get(i))) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                "constructor layout row disagrees with constructor table order at " + i);
+          }
+        }
       }
       for (FinishedModuleReplay.Binding constructor : constructorBindings) {
         if (!constructor.entity().equals("constructor")
@@ -330,7 +360,8 @@ public final class ModuleCodeWriter {
       List<CafSlot> cafs, String ownerModule,
       List<PrivateInfoContext> privateInfos,
       List<LexicalInfoContext> lexicalInfos,
-      List<BodyLiteralContext> bodyLiterals) {}
+      List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts) {}
 
   /**
    * Builds the module {@code ClassFile} bytes for the given spec.
@@ -452,7 +483,7 @@ public final class ModuleCodeWriter {
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods,
         caf.map(List::of).orElseGet(List::of), spec.ownerModule(), List.of(),
-        List.of(), List.of());
+        List.of(), List.of(), List.of());
   }
 
   /**
@@ -594,8 +625,8 @@ public final class ModuleCodeWriter {
         groups.wordResultCases(), nonPublicPositions);
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
-      FinishedModuleReplay.verify(
-          m, methods, spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals());
+      FinishedModuleReplay.verify(m, methods, spec.privateInfos(), spec.lexicalInfos(),
+          spec.bodyLiterals(), spec.constructorLayouts());
     }
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
@@ -611,7 +642,7 @@ public final class ModuleCodeWriter {
           containsPosition(groups.refCases(), n), wordCase, doubleCase, wordResultCase);
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule(),
-        spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals());
+        spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals(), spec.constructorLayouts());
   }
 
   /** Recheck lexical placement and physical body-literal reader labels at the writer boundary. */
@@ -2237,7 +2268,8 @@ public final class ModuleCodeWriter {
       MethodTypeDesc mt = MethodTypeDesc.ofDescriptor(m.descriptor());
       clb.withMethodBody(m.name(), mt, ClassFile.ACC_PRIVATE,
           cb -> FinishedModuleReplay.replay(
-              cb, m, methods, parts.privateInfos(), parts.lexicalInfos(), parts.bodyLiterals()));
+              cb, m, methods, parts.privateInfos(), parts.lexicalInfos(), parts.bodyLiterals(),
+              parts.constructorLayouts()));
     }
     emitConstructor(clb, parts);
     emitRun(clb, parts);

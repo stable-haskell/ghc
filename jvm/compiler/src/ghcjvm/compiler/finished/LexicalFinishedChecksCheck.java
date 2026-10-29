@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+package ghcjvm.compiler.finished;
+
+import ghcjvm.rts.Json;
+import java.lang.classfile.ClassFile;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/** Actual request-to-method lexical carrier check, with no compiler or JVM program execution. */
+public final class LexicalFinishedChecksCheck {
+  private LexicalFinishedChecksCheck() {}
+
+  public static void main(String[] args) throws Exception {
+    if (args.length != 3 || !args[0].equals("--actual-source-methods")) {
+      throw new IllegalArgumentException(
+          "usage: LexicalFinishedChecksCheck --actual-source-methods REQUEST METHODS.json");
+    }
+    Map<String, Object> request = ModuleEnvelopeMain.EnvelopeJson.obj(
+        Json.parse(Files.readAllBytes(Path.of(args[1]))), "request");
+    List<Object> alts = ModuleEnvelopeMain.EnvelopeJson.arr(request.get("body_alts"),
+        "request.body_alts");
+    List<Object> rawContexts = new ArrayList<>();
+    for (int i = 0; i < alts.size(); i++) {
+      Map<String, Object> alt = ModuleEnvelopeMain.EnvelopeJson.obj(alts.get(i),
+          "request.body_alts[" + i + "]");
+      if (alt.containsKey("lexical_infos")) {
+        rawContexts.addAll(ModuleEnvelopeMain.EnvelopeJson.arr(alt.get("lexical_infos"),
+            "request.body_alts[" + i + "].lexical_infos"));
+      }
+    }
+    List<LexicalInfoContext> contexts = LexicalInfoContext.parse(rawContexts);
+    List<BodyLiteralContext> literals = BodyLiteralContext.sourceProjection(
+        request.get("body_alts"));
+    List<FinishedModuleReplay.FinishedMethod> methods = readMethods(Path.of(args[2]));
+    List<ConstructorLayoutContext> layouts = constructorLayouts(request.get("constructors"));
+    LexicalFinishedChecks.verifyModule(methods, contexts, literals, layouts);
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      FinishedModuleReplay.verify(method, methods, List.of(), contexts, literals, layouts);
+    }
+    defineReplayedClass(methods, contexts, literals, layouts);
+    checkActualRefusals(methods, contexts, literals, layouts);
+    System.out.println("PASS actual source and " + methods.size() + " physical methods join "
+        + contexts.size() + " lexical contexts and " + literals.size() + " body literals");
+    System.out.println("PASS 5 actual-method lexical refusal controls");
+  }
+
+  private static void defineReplayedClass(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<LexicalInfoContext> contexts, List<BodyLiteralContext> literals,
+      List<ConstructorLayoutContext> layouts) {
+    ClassDesc owner = ClassDesc.of("hs.main.Main");
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc object = ClassDesc.of("java.lang.Object");
+    byte[] classBytes = ClassFile.of().build(owner, builder -> {
+      builder.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      builder.withSuperclass(ClassDesc.of("ghcjvm.rts.Code"));
+      builder.withField("infos", info.arrayType(), ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+      builder.withField("imports", info.arrayType(), ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+      builder.withField("statics", object.arrayType(), ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+      builder.withField("cons", info.arrayType(), ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+      builder.withField("bodyLiterals", object.arrayType(),
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+      for (FinishedModuleReplay.FinishedMethod method : methods) {
+        MethodTypeDesc descriptor = MethodTypeDesc.ofDescriptor(method.descriptor());
+        builder.withMethodBody(method.name(), descriptor, ClassFile.ACC_PRIVATE,
+            code -> FinishedModuleReplay.replay(
+                code, method, methods, List.of(), contexts, literals, layouts));
+      }
+    });
+    ClassFile.of().parse(classBytes);
+    try {
+      new Loader().define("hs.main.Main", classBytes);
+    } catch (LinkageError error) {
+      throw new AssertionError("replayed lexical class did not pass JVM class verification", error);
+    }
+  }
+
+  private static void checkActualRefusals(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<LexicalInfoContext> contexts, List<BodyLiteralContext> literals,
+      List<ConstructorLayoutContext> layouts) {
+    int copyMethod = -1;
+    int copyAt = -1;
+    int literalMethod = -1;
+    int literalAt = -1;
+    int constructorMethod = -1;
+    int resumeLabel = -1;
+    for (int m = 0; m < methods.size(); m++) {
+      List<FinishedModuleReplay.Op> code = methods.get(m).code();
+      for (int i = 0; i < code.size(); i++) {
+        FinishedModuleReplay.Op op = code.get(i);
+        if (copyAt < 0 && op instanceof FinishedModuleReplay.InvokeOp call
+            && call.owner().equals("java.util.Arrays") && call.name().equals("copyOf")) {
+          copyMethod = m;
+          copyAt = i;
+        }
+        if (literalAt < 0 && op instanceof FinishedModuleReplay.FieldOp field
+            && field.name().equals("bodyLiterals")) {
+          literalMethod = m;
+          literalAt = i;
+        }
+        if (constructorMethod < 0 && op instanceof FinishedModuleReplay.InvokeOp call
+            && call.owner().equals("ghcjvm.rts.ConN")) constructorMethod = m;
+      }
+    }
+    for (LexicalInfoContext context : contexts) {
+      if (context.role() instanceof LexicalInfoContext.Resume resume
+          && resume.savedWords() > 0 && resume.savedRefs() > 0) {
+        resumeLabel = context.label();
+        break;
+      }
+    }
+    if (copyAt < 1 || literalAt < 0 || constructorMethod < 0 || resumeLabel < 0) {
+      throw new AssertionError("actual method fixture lacks a required discriminating shape");
+    }
+
+    List<FinishedModuleReplay.FinishedMethod> badCopies = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> copyCode = new ArrayList<>(methods.get(copyMethod).code());
+    copyCode.set(copyAt - 1, new FinishedModuleReplay.LdcIntOp(65));
+    badCopies.set(copyMethod, withCode(methods.get(copyMethod), copyCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(badCopies, contexts, literals, layouts),
+        "actual over-limit Arrays.copyOf prefix refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badLiteral = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> literalCode = new ArrayList<>(methods.get(literalMethod).code());
+    FinishedModuleReplay.LdcIntOp oldIndex =
+        (FinishedModuleReplay.LdcIntOp) literalCode.get(literalAt + 1);
+    literalCode.set(literalAt + 1, new FinishedModuleReplay.LdcIntOp(oldIndex.value() + 1));
+    badLiteral.set(literalMethod, withCode(methods.get(literalMethod), literalCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(badLiteral, contexts, literals, layouts),
+        "actual literal reader index mismatch refuses");
+
+    List<ConstructorLayoutContext> badLayouts = new ArrayList<>(layouts);
+    ConstructorLayoutContext oldLayout = badLayouts.get(0);
+    badLayouts.set(0, new ConstructorLayoutContext(oldLayout.identity(), oldLayout.tag(),
+        List.of("int", "int", "lifted", "lifted", "lifted", "lifted", "int")));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(methods, contexts, literals, badLayouts),
+        "actual ConN source field layout mismatch refuses");
+
+    List<LexicalInfoContext> badResume = new ArrayList<>(contexts);
+    for (int i = 0; i < badResume.size(); i++) {
+      LexicalInfoContext context = badResume.get(i);
+      if (context.label() == resumeLabel) {
+        LexicalInfoContext.Resume resume = (LexicalInfoContext.Resume) context.role();
+        List<LexicalInfoContext.Slot> saved = resume.saved().subList(1, resume.saved().size());
+        badResume.set(i, new LexicalInfoContext(context.owner(), context.path(), context.label(),
+            context.infoIndex(), new LexicalInfoContext.Resume(resume.entryLabel(),
+                resume.incoming(), saved)));
+        break;
+      }
+    }
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(methods, badResume, literals, layouts),
+        "actual RP saved-bank geometry mismatch refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badCtor = new ArrayList<>(methods);
+    FinishedModuleReplay.FinishedMethod target = methods.get(constructorMethod);
+    List<FinishedModuleReplay.Op> ctorCode = new ArrayList<>(target.code());
+    ctorCode.add(new FinishedModuleReplay.InvokeOp(
+        "invokespecial", "ghcjvm.rts.Unlisted", "<init>", "()V"));
+    badCtor.set(constructorMethod, withCode(target, ctorCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(badCtor, contexts, literals, layouts),
+        "actual unlisted constructor call refuses");
+  }
+
+  private static FinishedModuleReplay.FinishedMethod withCode(
+      FinishedModuleReplay.FinishedMethod method, List<FinishedModuleReplay.Op> code) {
+    return new FinishedModuleReplay.FinishedMethod(method.binding(), method.owner(), method.name(),
+        method.descriptor(), method.docHash(), method.srcHash(), method.maxLocals(),
+        method.infos(), code);
+  }
+
+  private static void expectRefusal(Runnable action, String label) {
+    try {
+      action.run();
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      return;
+    }
+    throw new AssertionError(label);
+  }
+
+  private static List<FinishedModuleReplay.FinishedMethod> readMethods(Path path) throws Exception {
+    String text = Files.readString(path);
+    int at = skipSpace(text, 0);
+    if (at >= text.length() || text.charAt(at++) != '[') {
+      throw new IllegalArgumentException("methods input must be a JSON array");
+    }
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+    while (true) {
+      at = skipSpace(text, at);
+      if (at >= text.length()) throw new IllegalArgumentException("unterminated methods array");
+      if (text.charAt(at) == ']') {
+        if (skipSpace(text, at + 1) != text.length()) {
+          throw new IllegalArgumentException("trailing content after methods array");
+        }
+        return List.copyOf(methods);
+      }
+      int start = at;
+      int depth = 0;
+      boolean quoted = false;
+      boolean escaped = false;
+      for (; at < text.length(); at++) {
+        char c = text.charAt(at);
+        if (quoted) {
+          if (escaped) escaped = false;
+          else if (c == '\\') escaped = true;
+          else if (c == '"') quoted = false;
+          continue;
+        }
+        if (c == '"') quoted = true;
+        else if (c == '{') depth++;
+        else if (c == '}' && --depth == 0) {
+          methods.add(FinishedModuleReplay.decode(text.substring(start, at + 1)));
+          at++;
+          break;
+        }
+      }
+      if (at >= text.length() && depth != 0) {
+        throw new IllegalArgumentException("unterminated method object");
+      }
+      at = skipSpace(text, at);
+      if (at < text.length() && text.charAt(at) == ',') at++;
+      else if (at >= text.length() || text.charAt(at) != ']') {
+        throw new IllegalArgumentException("methods array delimiter is invalid");
+      }
+    }
+  }
+
+  private static int skipSpace(String text, int at) {
+    while (at < text.length() && Character.isWhitespace(text.charAt(at))) at++;
+    return at;
+  }
+
+  private static List<ConstructorLayoutContext> constructorLayouts(Object value) {
+    List<Object> rows = ModuleEnvelopeMain.EnvelopeJson.arr(value, "request.constructors");
+    List<ConstructorLayoutContext> layouts = new ArrayList<>();
+    for (int i = 0; i < rows.size(); i++) {
+      String where = "request.constructors[" + i + "]";
+      Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(rows.get(i), where);
+      FinishedModuleReplay.Binding identity = LexicalInfoContext.parseBindingIdentity(
+          row.get("id"), where + ".id");
+      int tag = ModuleEnvelopeMain.EnvelopeJson.num(row.get("tag"), where + ".tag");
+      List<Object> rawReps = ModuleEnvelopeMain.EnvelopeJson.arr(
+          row.get("field_reps"), where + ".field_reps");
+      List<String> reps = new ArrayList<>();
+      for (Object rep : rawReps) {
+        reps.add(ModuleEnvelopeMain.EnvelopeJson.str(rep, where + ".field_reps"));
+      }
+      layouts.add(new ConstructorLayoutContext(identity, tag, reps));
+    }
+    return List.copyOf(layouts);
+  }
+
+  private static final class Loader extends ClassLoader {
+    Class<?> define(String name, byte[] bytes) { return defineClass(name, bytes, 0, bytes.length); }
+  }
+}
