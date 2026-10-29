@@ -4,9 +4,11 @@
 
 Under an admitted controller, select NativeWithoutPythonAssets.test_fresh_source.
 The owned installation copy has no recorded Python driver/package/helpers. A
-fresh source must compile with that copy's native CLI/resources and its copied
-JAR must run twice. Global Python installations remain available; this is NOT
-the stronger test_native_no_python_pipeline exclusion claim. No Goal29 closure.
+fresh Hello source and a changed-greeting recompile must go through that copy's
+native CLI/resources with source/JSTG/JAR receipts, then each copied JAR runs
+twice. Python stays available to the harness, test tooling, and oracle. This is
+NOT the stronger test_native_no_python_pipeline process/read exclusion claim.
+No Goal29 closure.
 Prune and boot-validator paths are staged in their own lanes
 (prune-transport, boot-java hello, boot-validator read-only), not here.
 The existing native helper supplies all child supervision and JAR sandboxes.
@@ -36,6 +38,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = '-- SPDX-License-Identifier: Apache-2.0\nmodule Main where\nmain :: IO ()\nmain = putStrLn "No Python in compiler child"\n'
 EXPECTED = b"No Python in compiler child\n"
+HELLO_SOURCE = ('-- SPDX-License-Identifier: Apache-2.0\nmodule Main where\nmain :: IO ()\n'
+                'main = putStrLn "Hello JVM!"\n')
+HELLO_EXPECTED = b"Hello JVM!\n"
+CHANGED_SOURCE = HELLO_SOURCE.replace("Hello JVM!", "Hello Again!")
+CHANGED_EXPECTED = b"Hello Again!\n"
+CAPTURE_DOC = "Main.jstg.json"
+CAPTURE_RECEIPT = "receipt.json"
 # RESOURCE-BUDGETS reproduction-bundle soft bound; no disk/capture cap increase.
 COPY_MAX_BYTES = 1024 ** 3
 COPY_MAX_NODES = 65536
@@ -205,6 +214,44 @@ def _helpers():
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _timing_helpers():
+    spec = importlib.util.spec_from_file_location(
+        "native_cli_timings_for_without_python_assets",
+        ROOT / "tests/e2e/test_native_installed_cli_timings.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _check_source_capture(test: unittest.TestCase, capture: Path,
+                          source_bytes: bytes, jar: Path) -> dict:
+    """Check the installed CLI's source/JSTG/JAR-bound production receipt."""
+    test.assertTrue(capture.is_dir() and not capture.is_symlink(),
+                    f"missing compiler-created capture directory: {capture}")
+    test.assertEqual({path.name for path in capture.iterdir()},
+                     {CAPTURE_DOC, CAPTURE_RECEIPT})
+    doc_path, receipt_path = capture / CAPTURE_DOC, capture / CAPTURE_RECEIPT
+    test.assertTrue(doc_path.is_file() and not doc_path.is_symlink())
+    test.assertTrue(receipt_path.is_file() and not receipt_path.is_symlink())
+    doc_bytes, receipt_bytes = doc_path.read_bytes(), receipt_path.read_bytes()
+    test.assertLessEqual(len(doc_bytes), 1 << 20, "captured Main JSTG exceeds its bound")
+    receipt = json.loads(receipt_bytes)
+    test.assertEqual(set(receipt), {
+        "schema_version", "phase", "source_sha256", "jstg_sha256", "jar_sha256"})
+    test.assertEqual((receipt.get("schema_version"), receipt.get("phase")),
+                     (1, "assembled"))
+    test.assertEqual(receipt.get("source_sha256"), hashlib.sha256(source_bytes).hexdigest())
+    test.assertEqual(receipt.get("jstg_sha256"), hashlib.sha256(doc_bytes).hexdigest())
+    test.assertEqual(receipt.get("jar_sha256"), hashlib.sha256(jar.read_bytes()).hexdigest())
+    document = json.loads(doc_bytes)
+    test.assertEqual((document.get("format"), document.get("version"),
+                      document.get("module")),
+                     ("jstg", "2.2-draft", {"unit": "main", "name": "Main"}))
+    return receipt
 
 
 def prepare_fixture(source: Path, dest: Path, cli_relative: Path, record: Path) -> None:
@@ -504,6 +551,7 @@ class NativeWithoutPythonAssets(unittest.TestCase):
         use_native_only = bool(raw_native_only)
         snapshot = verify_native_only_fixture(record, cli) if use_native_only else verify_fixture(record, cli)
         basics = _helpers()
+        timings = _timing_helpers()
         pro = basics._prologue(self, "without-python-assets")
         self.assertEqual(pro.cli, cli)
         for key in ("GHC_JVM_HOME", "PYTHONPATH"):
@@ -511,32 +559,154 @@ class NativeWithoutPythonAssets(unittest.TestCase):
         demo = basics.demo
         work = demo.fresh_work(self, "native-without-python-assets-source-")
         source = work / "Main.hs"
-        source.write_text(SOURCE, encoding="utf-8")
-        elsewhere = demo.fresh_work(self, "native-without-python-assets-run-")
-        copied = elsewhere / "Main.jar"
-        commands = {"compile": [str(pro.cli), "Main.hs"],
-                    "run-1": [str(pro.java), "-jar", str(copied)], "run-2": [str(pro.java), "-jar", str(copied)]}
+        source_evidence = demo.fresh_work(self, "native-without-python-assets-inputs-")
+        hello_source = source_evidence / "hello/Main.hs"
+        changed_source = source_evidence / "changed/Main.hs"
+        hello_source.parent.mkdir()
+        changed_source.parent.mkdir()
+        hello_source.write_text(HELLO_SOURCE, encoding="utf-8")
+        changed_source.write_text(CHANGED_SOURCE, encoding="utf-8")
+        capture_parent_a = demo.fresh_work(self, "native-without-python-assets-capture-a-")
+        capture_parent_b = demo.fresh_work(self, "native-without-python-assets-capture-b-")
+        capture_a, capture_b = capture_parent_a / "capture", capture_parent_b / "capture"
+        self.assertFalse(capture_a.exists() or capture_a.is_symlink())
+        self.assertFalse(capture_b.exists() or capture_b.is_symlink())
+        elsewhere_a = demo.fresh_work(self, "native-without-python-assets-run-a-")
+        elsewhere_b = demo.fresh_work(self, "native-without-python-assets-run-b-")
+        copied_a, copied_b = elsewhere_a / "Main.jar", elsewhere_b / "Main.jar"
+        compile_a = [str(pro.cli), "--timings", "--save-main-jstg", str(capture_a), "Main.hs"]
+        compile_b = [str(pro.cli), "--timings", "--save-main-jstg", str(capture_b), "Main.hs"]
+        commands = {
+            "compile-hello": compile_a,
+            "compile-changed": compile_b,
+            "run-hello-1": [str(pro.java), "-jar", str(copied_a)],
+            "run-hello-2": [str(pro.java), "-jar", str(copied_a)],
+            "run-changed-1": [str(pro.java), "-jar", str(copied_b)],
+            "run-changed-2": [str(pro.java), "-jar", str(copied_b)],
+        }
+        prefix = cli.parent.parent
+        envelope_tool = prefix / "libexec/ghc-jvm/module-envelope"
+        envelope_sha_record = prefix / "libexec/ghc-jvm/sha256sum-path.txt"
+        _native(envelope_tool)
+        self.assertTrue(envelope_sha_record.is_file(),
+                        f"installed native-envelope digest-tool record is missing: {envelope_sha_record}")
+        recorded_digest_tool = Path(envelope_sha_record.read_text(encoding="utf-8").strip())
+        self.assertTrue(recorded_digest_tool.is_absolute(),
+                        "installed native-envelope digest-tool path must be absolute")
+        recorded_digest_tool = recorded_digest_tool.resolve(strict=True)
+        self.assertTrue(recorded_digest_tool.is_file() and os.access(recorded_digest_tool, os.X_OK),
+                        f"installed native-envelope digest tool is not executable: {recorded_digest_tool}")
+        native_receipt = prefix / "share/ghc-jvm/boot-native-receipt.json"
+        native_receipt_sha = prefix / "share/ghc-jvm/boot-native-receipt.json.sha256"
+        self.assertEqual(native_receipt.is_file(), native_receipt_sha.is_file(),
+                         "installed boot-native receipt and digest record must appear together")
+        if native_receipt.is_file():
+            receipt_bytes = native_receipt.read_bytes()
+            self.assertEqual(native_receipt_sha.read_bytes(),
+                             (hashlib.sha256(receipt_bytes).hexdigest() + "\n").encode("ascii"),
+                             "installed boot-native receipt digest does not match its bytes")
+        expected_sources = {
+            "hello": hashlib.sha256(HELLO_SOURCE.encode("utf-8")).hexdigest(),
+            "changed": hashlib.sha256(CHANGED_SOURCE.encode("utf-8")).hexdigest(),
+        }
+        self.assertNotEqual(expected_sources["hello"], expected_sources["changed"])
+        (source_evidence / "source-build-bindings.json").write_text(
+            json.dumps({
+                "schema": 1,
+                "installed_cli": {"path": str(cli), "sha256": basics._sha(cli.read_bytes())},
+                "installed_native_envelope": {
+                    "path": str(envelope_tool), "sha256": basics._sha(envelope_tool.read_bytes())},
+                "prepared_prefix_fixture_sha256": basics._sha(record.read_bytes()),
+                "boot_native_receipt_sha256": (
+                    basics._sha(native_receipt.read_bytes()) if native_receipt.is_file() else None),
+                "builds": [
+                    {"label": "compile-hello", "source": "hello/Main.hs",
+                     "source_sha256": expected_sources["hello"], "argv": compile_a},
+                    {"label": "compile-changed", "source": "changed/Main.hs",
+                     "source_sha256": expected_sources["changed"], "argv": compile_b},
+                ],
+            }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        source_build_bindings = source_evidence / "source-build-bindings.json"
         files = basics._stable_files(pro)
-        files.update({"test_without_python_assets": Path(__file__).resolve(), "prepared_fixture": record,
-                      "original_native_cli": Path(snapshot["original"]) / snapshot["cli_relative"], "fresh_source": source})
+        files.update({
+            "test_without_python_assets": Path(__file__).resolve(),
+            "timings_helper": Path(timings.__file__).resolve(strict=True),
+            "prepared_fixture": record,
+            "original_native_cli": Path(snapshot["original"]) / snapshot["cli_relative"],
+            "copied_native_envelope": envelope_tool,
+            "copied_envelope_digest_tool_record": envelope_sha_record,
+            "installed_envelope_digest_tool": recorded_digest_tool,
+            "hello_source_binding": hello_source,
+            "changed_source_binding": changed_source,
+            "source_build_bindings": source_build_bindings,
+        })
+        if native_receipt.is_file():
+            files["copied_boot_native_receipt"] = native_receipt
+            files["copied_boot_native_receipt_sha256"] = native_receipt_sha
         bindings = basics._record_inputs(self, pro.logdir, files=files, commands=commands)
         tmp_before, home_before = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
-        result = basics._compile(self, pro, "compile-without-python-assets", commands["compile"], work)
-        demo.retain_build(pro.logdir, "compile-without-python-assets", source, work / "Main.jar")
-        self.assertEqual(result.returncode, 0, f"fresh copied-prefix compile failed: {result.stderr!r}; {pro.logdir}")
-        self.assertTrue((work / "Main.jar").is_file())
-        self.assertEqual(sorted(p.name for p in work.iterdir()), ["Main.hs", "Main.jar"])
-        self.assertEqual(demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - tmp_before), [])
-        self.assertEqual(demo.snapshot_tree(pro.home) - home_before, set())
-        basics._place_only_jar(self, pro, work / "Main.jar", copied)
-        for label in ("run-1", "run-2"):
-            tmp_before, home_before = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
-            run = basics._run_jar(self, pro, label, commands[label], elsewhere)
-            self.assertEqual((run.returncode, run.stdout, run.stderr), (0, EXPECTED, b""))
+        jars = {}
+        for label, source_file, source_bytes, expected_stdout, capture, command in (
+                ("hello", hello_source, HELLO_SOURCE.encode("utf-8"), HELLO_EXPECTED,
+                 capture_a, compile_a),
+                ("changed", changed_source, CHANGED_SOURCE.encode("utf-8"), CHANGED_EXPECTED,
+                 capture_b, compile_b)):
+            self.assertEqual(source_file.read_bytes(), source_bytes,
+                             f"{label} immutable source binding changed")
+            source.write_bytes(source_bytes)
+            self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(),
+                             expected_sources[label], "compile input differs from its bound source")
+            result = basics._compile(self, pro, f"compile-{label}-without-python-assets",
+                                     command, work)
+            demo.retain_build(pro.logdir, f"compile-{label}", source, work / "Main.jar")
+            demo.retain_build(pro.logdir, f"capture-{label}", capture / CAPTURE_DOC,
+                              capture / CAPTURE_RECEIPT)
+            self.assertEqual(result.returncode, 0,
+                             f"fresh copied-prefix {label} compile failed: {result.stderr!r}; {pro.logdir}")
+            jar = work / "Main.jar"
+            self.assertTrue(jar.is_file(), f"{label} compile did not create Main.jar")
+            receipt = _check_source_capture(self, capture, source_bytes, jar)
+            timings_record = timings._parse_timings(result.stderr)
+            self.assertTrue(timings_record["events"],
+                            f"{label} compile emitted no native-pipeline timing events")
+            self.assertEqual(timings_record["issues"], [],
+                             f"{label} compile timing stream is incomplete or malformed")
+            phase_rows = {row["phase"]: row for row in timings_record["phases"]}
+            self.assertTrue({"frontend", "jstg-publication", "jvm-emission", "assembly", "publication"}
+                            <= phase_rows.keys(), f"{label} compile omitted native source-to-JAR phases")
+            self.assertIn("native-envelope", phase_rows,
+                          f"{label} compile did not traverse the installed native-envelope route")
+            self.assertIn("native-envelope-stage", phase_rows,
+                          f"{label} compile fell back before the installed native-envelope stage")
+            self.assertTrue(all(row["completion"] == "COMPLETE" and row["outcome"] == "returned"
+                                for row in phase_rows.values()),
+                            f"{label} compile has an incomplete or refused native phase")
+            jars[label] = {"path": jar, "bytes": jar.read_bytes(), "receipt": receipt,
+                           "stdout": expected_stdout}
+            self.assertEqual(source.read_bytes(), source_bytes,
+                             "compiler changed the source during the build")
+            self.assertEqual(sorted(p.name for p in work.iterdir()), ["Main.hs", "Main.jar"])
             self.assertEqual(demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - tmp_before), [])
             self.assertEqual(demo.snapshot_tree(pro.home) - home_before, set())
-            self.assertEqual(list(elsewhere.iterdir()), [copied])
-            self.assertFalse(any(Path(p).name.startswith(demo.NATIVE_DIR_STEM) for p in demo.snapshot_tree(pro.tmp)))
+        self.assertNotEqual(jars["hello"]["bytes"], jars["changed"]["bytes"],
+                            "changed source re-used the prior compiled JAR")
+        self.assertEqual(demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - tmp_before), [])
+        self.assertEqual(demo.snapshot_tree(pro.home) - home_before, set())
+        for variant in ("hello", "changed"):
+            copied = copied_a if variant == "hello" else copied_b
+            elsewhere = elsewhere_a if variant == "hello" else elsewhere_b
+            basics._place_only_jar(self, pro, jars[variant]["path"], copied)
+            for repetition in (1, 2):
+                label = f"run-{variant}-{repetition}"
+                tmp_before, home_before = demo.snapshot_tree(pro.tmp), demo.snapshot_tree(pro.home)
+                run = basics._run_jar(self, pro, label, commands[label], elsewhere)
+                self.assertEqual((run.returncode, run.stdout, run.stderr),
+                                 (0, jars[variant]["stdout"], b""))
+                self.assertEqual(demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - tmp_before), [])
+                self.assertEqual(demo.snapshot_tree(pro.home) - home_before, set())
+                self.assertEqual(list(elsewhere.iterdir()), [copied])
+                self.assertFalse(any(Path(p).name.startswith(demo.NATIVE_DIR_STEM)
+                                     for p in demo.snapshot_tree(pro.tmp)))
         recheck = verify_native_only_fixture(record, cli) if use_native_only else verify_fixture(record, cli)
         self.assertEqual(recheck, snapshot)
         basics._assert_file_bindings(self, bindings)
