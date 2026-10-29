@@ -378,10 +378,15 @@ public final class FinishedModuleReplay {
    */
   public static void replay(
       CodeBuilder cb, FinishedMethod method, List<FinishedMethod> moduleMethods) {
-    if (cb == null || method == null || moduleMethods == null) {
+    replay(cb, method, moduleMethods, List.of());
+  }
+
+  public static void replay(CodeBuilder cb, FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos) {
+    if (cb == null || method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("replay needs a builder, a method, and module methods");
     }
-    verify(method, moduleMethods);
+    verify(method, moduleMethods, privateInfos);
     try {
       replayChecked(cb, method);
     } catch (FinishedRefused r) {
@@ -676,7 +681,12 @@ public final class FinishedModuleReplay {
    *     module info declarations
    */
   public static void verify(FinishedMethod method, List<FinishedMethod> moduleMethods) {
-    if (method == null || moduleMethods == null) {
+    verify(method, moduleMethods, List.of());
+  }
+
+  public static void verify(FinishedMethod method, List<FinishedMethod> moduleMethods,
+      List<PrivateInfoContext> privateInfos) {
+    if (method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("verify needs a method and module methods");
     }
     String ctx = "method(" + method.owner() + "." + method.name() + ")";
@@ -750,6 +760,97 @@ public final class FinishedModuleReplay {
     checkModuleUnique(ctx, moduleMethods);
     checkPapOperand(ctx, method.owner(), moduleMethods, method.code());
     checkFrameDiscipline(ctx, method.code());
+    checkPrivateThunkWindows(ctx, method, moduleMethods, privateInfos);
+  }
+
+  /** Ordinary closed cells require an explicit source-owned private context. */
+  private static void checkPrivateThunkWindows(String ctx, FinishedMethod method,
+      List<FinishedMethod> scope, List<PrivateInfoContext> privateInfos) {
+    List<String> declarations = new ArrayList<>();
+    for (PrivateInfoContext p : privateInfos) {
+      if (p == null) throw new FinishedRefused("null private Info at " + ctx);
+      String key = p.owner() + "#" + p.label();
+      if (declarations.contains(key)) throw new FinishedRefused("duplicate private Info at " + ctx);
+      declarations.add(key);
+      List<FinishedMethod> targets = scope.stream().filter(m -> m.binding().equals(p.owner())
+          && m.infos().size() == 1 && m.infos().get(0).index() == p.label()).toList();
+      if (targets.size() != 1 || !closedThunkInfo(targets.get(0).infos().get(0))
+          || !targets.get(0).owner().equals(method.owner())
+          || !targets.get(0).name().equals("b" + p.label())
+          || !targets.get(0).infos().get(0).name().equals(targets.get(0).name())) {
+        throw new FinishedRefused("private Info is not one declared closed THUNK0 method at " + ctx);
+      }
+      int primary = scope.stream().filter(m -> m.binding().equals(p.owner()))
+          .flatMap(m -> m.infos().stream()).mapToInt(MethodInfo::index).min().orElse(p.label());
+      if (p.label() <= primary) throw new FinishedRefused("private Info aliases its public primary at " + ctx);
+    }
+    List<Op> code = method.code();
+    List<Integer> news = new ArrayList<>();
+    List<Integer> inits = new ArrayList<>();
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i).equals(new NewOp("ghcjvm.rts.Thunk"))) news.add(i);
+      if (code.get(i) instanceof InvokeOp call && call.op().equals("invokespecial")
+          && call.owner().equals("ghcjvm.rts.Thunk")) inits.add(i);
+    }
+    if (!inits.equals(news.stream().map(i -> i + 6).toList())) {
+      throw new FinishedRefused("ordinary Thunk constructor lacks its exact allocation window at " + ctx);
+    }
+    if (news.isEmpty()) return;
+    if (method.infos().size() != 1 || !closedThunkInfo(method.infos().get(0))) {
+      throw new FinishedRefused("ordinary Thunk allocation requires a closed THUNK0 method at " + ctx);
+    }
+    int current = method.infos().get(0).index();
+    boolean reserve = code.size() >= 10 && code.get(0) instanceof LabelOp
+        && code.get(1).equals(new LoadOp("aload", 1)) && code.get(2).equals(new LdcIntOp(0))
+        && code.get(3).equals(new LdcIntOp(4))
+        && code.get(4).equals(new InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "reserve", "(II)Z"))
+        && code.get(5) instanceof IfNeOp branch
+        && code.get(6).equals(new LoadOp("aload", 1))
+        && code.get(7).equals(new InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "reserveFailed", "()I"))
+        && code.get(8) instanceof IReturnOp && code.get(9) instanceof LabelOp ready
+        && branch.target().equals(ready.name());
+    if (!reserve) throw new FinishedRefused("ordinary Thunk allocation lacks its untouched four-REF reservation at " + ctx);
+    java.util.function.Predicate<Op> frame = op -> op.equals(new InvokeOp("invokestatic",
+        "ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;"));
+    java.util.function.ToLongFunction<String> calls = name -> code.stream().filter(op ->
+        op instanceof InvokeOp call && call.op().equals("invokevirtual")
+            && call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals(name)).count();
+    boolean straight = code.subList(10, code.size()).stream().noneMatch(op ->
+        op instanceof LabelOp || op instanceof GotoOp || op instanceof IfNeOp
+            || op instanceof IfEqOp || op instanceof IfLtOp);
+    if (calls.applyAsLong("pushR") != 2 || calls.applyAsLong("pushInfo") != 2
+        || code.stream().filter(frame).count() != 2 || calls.applyAsLong("pushW") != 0
+        || calls.applyAsLong("popR") != 0 || calls.applyAsLong("popW") != 0
+        || calls.applyAsLong("reserve") != 1 || calls.applyAsLong("reserveCurrentSegment") != 0
+        || code.stream().filter(op -> op instanceof IReturnOp).count() != 2 || !straight) {
+      throw new FinishedRefused("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation at " + ctx);
+    }
+    for (int i : news) {
+      if (i + 13 >= code.size() || !code.get(i + 1).equals(new DupOp())
+          || !code.get(i + 2).equals(new LoadOp("aload", 0))
+          || !code.get(i + 3).equals(new FieldOp("getfield", method.owner(), "infos", "[Lghcjvm/rts/Info;"))
+          || !(code.get(i + 4) instanceof LdcIntOp target)
+          || !code.get(i + 5).equals(new ArrayOp("aaload"))
+          || !code.get(i + 6).equals(new InvokeOp("invokespecial", "ghcjvm.rts.Thunk", "<init>", "(Lghcjvm/rts/Info;)V"))
+          || !(code.get(i + 7) instanceof StoreOp stored) || !stored.op().equals("astore")
+          || stored.slot() < 2 || stored.slot() >= method.maxLocals()
+          || !code.get(i + 8).equals(new LoadOp("aload", 1))
+          || !code.get(i + 9).equals(new LoadOp("aload", stored.slot()))
+          || !code.get(i + 10).equals(new InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"))
+          || !code.get(i + 11).equals(new LoadOp("aload", 1))
+          || !code.get(i + 12).equals(new InvokeOp("invokestatic", "ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;"))
+          || !code.get(i + 13).equals(new InvokeOp("invokevirtual", "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"))
+          || target.value() <= current || privateInfos.stream().noneMatch(p ->
+              p.owner().equals(method.binding()) && p.label() == target.value())) {
+        throw new FinishedRefused("ordinary Thunk allocation is not a declared private constructor with immediate REF-frame rooting at " + ctx);
+      }
+    }
+  }
+
+  private static boolean closedThunkInfo(MethodInfo info) {
+    return info.kind() == InfoKind.THUNK && info.formalArity() == 0
+        && info.incomingW() == 0 && info.incomingR() == 0 && info.savedW() == 0
+        && info.savedR() == 0 && !info.captureWordsFullWidth();
   }
 
   /**

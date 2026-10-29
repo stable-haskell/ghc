@@ -65,6 +65,7 @@ module FinishedMethod
   , parseFinishedMethod
   , decodeFinishedMethod
   , validateFinishedMethod
+  , validateFinishedMethodWithPrivateInfos
   ) where
 
 import Control.Monad (unless, when)
@@ -690,7 +691,12 @@ frameVirtuals =
 -- loaded index resolves against. A method on its own never admits a
 -- Pap call into another method's info; pass the actual collection.
 validateFinishedMethod :: [LM.Identity] -> [(LM.Identity, Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-validateFinishedMethod provided labelMap moduleMethods m = do
+validateFinishedMethod = validateFinishedMethodWithPrivateInfos []
+
+-- | Private declarations are source-owned (owner, global Info index) pairs.
+-- They do not turn local binders into public LinkMetadata identities.
+validateFinishedMethodWithPrivateInfos :: [(LM.Identity, Integer)] -> [LM.Identity] -> [(LM.Identity, Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+validateFinishedMethodWithPrivateInfos privateInfos provided labelMap moduleMethods m = do
   let ctx = "method(" ++ fmOwner m ++ "." ++ fmName m ++ ")"
   unless (fmBinding m `elem` provided)
     (Left ("unresolved method binding at " ++ ctx))
@@ -735,10 +741,73 @@ validateFinishedMethod provided labelMap moduleMethods m = do
   checkModuleUnique ctx moduleMethods
   checkPapOperand ctx (fmOwner m) moduleMethods (fmCode m)
   checkFrameDiscipline ctx (fmCode m)
+  checkPrivateThunkWindows ctx privateInfos provided labelMap moduleMethods m
   where
     checkTarget labels c target =
       unless (target `elem` labels)
         (Left ("branch to undefined label at " ++ c ++ ": " ++ target))
+
+-- | The closed local-thunk family may construct only a declared forward
+-- private THUNK0. Publish its fresh cell to an explicit REF ApplyFrame before
+-- another operation can allocate or expose a semantic safe point. Ordinary
+-- public CAF entries, captured constructors and standalone methods refuse.
+checkPrivateThunkWindows :: String -> [(LM.Identity,Integer)] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+checkPrivateThunkWindows ctx privateInfos provided labels methods method = do
+  unless (nub privateInfos == privateInfos) (Left ("duplicate private Info declaration at " ++ ctx))
+  mapM_ declaration privateInfos
+  let code = fmCode method
+      news = [i | (i,FNew cls) <- zip [0::Int ..] code, cls == thunk]
+      inits = [i | (i,FInvokeSpecial cls _ _) <- zip [0::Int ..] code, cls == thunk]
+  unless (inits == map (+6) news) (Left ("ordinary Thunk constructor lacks its exact allocation window at " ++ ctx))
+  unless (null news) $ do
+    current <- case fmInfos method of
+      [info] | closedInfo info -> Right (miIndex info)
+      _ -> Left ("ordinary Thunk allocation requires a closed THUNK0 method at " ++ ctx)
+    case code of
+      FLabel _ : FLoadRef 1 : FLdcInt 0 : FLdcInt 4
+        : FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z" : FIfNe target
+        : FLoadRef 1 : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+        : FIReturn : FLabel ready : _ | target == ready -> Right ()
+      _ -> Left ("ordinary Thunk allocation lacks its untouched four-REF reservation at " ++ ctx)
+    let calls name = length [() | FInvokeVirtual "ghcjvm.rts.Fiber" n _ <- code, n == name]
+        frames = length [() | FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;" <- code]
+        straight op = case op of
+          FLabel{} -> False; FGoto{} -> False; FIfNe{} -> False; FIfEq{} -> False; FIfLt{} -> False
+          _ -> True
+    unless (calls "pushR" == 2 && calls "pushInfo" == 2 && frames == 2
+        && calls "pushW" == 0 && calls "popR" == 0 && calls "popW" == 0
+        && calls "reserve" == 1 && calls "reserveCurrentSegment" == 0
+        && length (filter (== FIReturn) code) == 2 && all straight (drop 10 code))
+      (Left ("ordinary Thunk allocation exceeds its straight-line two-REF-frame reservation at " ++ ctx))
+    mapM_ (allocation current code) news
+  where
+    thunk = "ghcjvm.rts.Thunk"
+    closedInfo info = miKind info == Thunk && miFormalArity info == 0
+      && miIncomingW info == 0 && miIncomingR info == 0
+      && miSavedW info == 0 && miSavedR info == 0 && not (miCaptureFullWidth info)
+    declaration pair@(owner,label) = do
+      unless (owner `elem` provided && pair `elem` labels && label >= 0)
+        (Left ("private Info lacks an owned recorded label at " ++ ctx))
+      case [n | (binding,n) <- labels, binding == owner] of
+        first:rest -> unless (label > foldr min first rest)
+          (Left ("private Info aliases its public primary at " ++ ctx))
+        [] -> Left ("private Info has no public primary at " ++ ctx)
+      case [(m,info) | m <- methods, fmBinding m == owner, info <- fmInfos m, toInteger (miIndex info) == label] of
+        [(m,info)] | fmInfos m == [info] && closedInfo info && fmName m == "b"++show label
+          && miName info == fmName m && fmOwner m == fmOwner method -> Right ()
+        _ -> Left ("private Info is not one declared closed THUNK0 method at " ++ ctx)
+    allocation current code i = case drop i code of
+      FNew cls : FDup : FLoadRef 0
+        : FGetField owner "infos" "[Lghcjvm/rts/Info;" : FLdcInt target : FArrayLoad
+        : FInvokeSpecial initOwner "<init>" "(Lghcjvm/rts/Info;)V" : FStoreRef slot
+        : FLoadRef 1 : FLoadRef root
+        : FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"
+        : FLoadRef 1 : FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"
+        : FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V" : _
+          | cls == thunk && initOwner == thunk && owner == fmOwner method
+          , 2 <= slot && slot < fmMaxLocals method && root == slot
+          , target > current && (fmBinding method,toInteger target) `elem` privateInfos -> Right ()
+      _ -> Left ("ordinary Thunk allocation is not a declared private constructor with immediate REF-frame rooting at " ++ ctx)
 
 -- | Table-read windows: a module-table array load (the owned @infos@
 -- array, @imports@, @cons@ or @statics@) must be immediately consumed by
