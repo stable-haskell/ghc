@@ -82,12 +82,24 @@ public final class MuseStmMultiCarrierRetryCheck {
     }
   }
 
-  /** Park {@code f} on reads [a, b] (read order fixes the canonical first edge). */
-  private static StmTxn.Outcome parkAB(Fiber f, TVar a, TVar b, List<String> trace) {
+  /**
+   * Establish both read snapshots on [a, b] (read order fixes the canonical
+   * first edge). Split from the finish so a two-thread race can gate the
+   * park-finish vs commit window on completed reads: a commit that wins after
+   * the reads but before park validation reports CONFLICT, and a commit can
+   * no longer slip entirely before the reads and strand a legitimate park
+   * with no future wake.
+   */
+  private static StmTxn beginReadAB(TVar a, TVar b, List<String> trace) {
     StmTxn txn = new StmTxn(trace);
     txn.read(a);
     txn.read(b);
-    return txn.finish(f, true);
+    return txn;
+  }
+
+  /** Park {@code f} on reads [a, b] (read order fixes the canonical first edge). */
+  private static StmTxn.Outcome parkAB(Fiber f, TVar a, TVar b, List<String> trace) {
+    return beginReadAB(a, b, trace).finish(f, true);
   }
 
   private static StmTxn.Outcome commitWrite(Fiber w, TVar tv, Object value, List<String> trace) {
@@ -108,7 +120,11 @@ public final class MuseStmMultiCarrierRetryCheck {
   /**
    * Race a park on [a, b] against a single commit of {@code target} on two
    * platform threads. {@code label} names the leg ("first" for the
-   * discriminating non-last write, "last" for the waking control).
+   * discriminating non-last write, "last" for the waking control). Both read
+   * snapshots are established before the park-finish vs commit window opens,
+   * so the only remaining schedules are commit-before-validation (CONFLICT)
+   * and park-before-commit (exactly one wake); the race itself stays genuinely
+   * concurrent after the gate.
    */
   private static void raceSingleWrite(String label, boolean targetIsFirst) {
     List<String> trace = Collections.synchronizedList(new ArrayList<>());
@@ -118,6 +134,7 @@ public final class MuseStmMultiCarrierRetryCheck {
     TVar target = targetIsFirst ? a : b;
     Fiber waiter = scheduler.newFiber(0);
     Fiber writer = scheduler.newFiber(1);
+    CountDownLatch readsDone = new CountDownLatch(1);
     CountDownLatch go = new CountDownLatch(1);
     AtomicReference<StmTxn.Outcome> parkOutcome = new AtomicReference<>();
     AtomicReference<StmTxn.Outcome> commitOutcome = new AtomicReference<>();
@@ -128,8 +145,10 @@ public final class MuseStmMultiCarrierRetryCheck {
             () -> {
               scheduler.bindCarrier(0);
               try {
-                await(go, label + " parker start");
-                parkOutcome.set(parkAB(waiter, a, b, trace));
+                StmTxn txn = beginReadAB(a, b, trace);
+                readsDone.countDown();
+                await(go, label + " parker finish");
+                parkOutcome.set(txn.finish(waiter, true));
               } catch (Throwable problem) {
                 failure.compareAndSet(null, problem);
               } finally {
@@ -155,6 +174,7 @@ public final class MuseStmMultiCarrierRetryCheck {
     committer.setDaemon(true);
     parker.start();
     committer.start();
+    await(readsDone, label + " reads");
     go.countDown();
     joinBounded(parker, label + " parker");
     joinBounded(committer, label + " committer");
@@ -226,6 +246,42 @@ public final class MuseStmMultiCarrierRetryCheck {
     check(
         "muse-race-" + label + "-no-duplicate",
         wakeCount(trace) == 1 && waiter.state == FiberState.READY,
+        trace.toString());
+  }
+
+  /**
+   * Deterministic commit-after-read/before-park control: the parker's reads
+   * complete, then a commit of {@code a} runs to completion on this thread
+   * (main-thread commits are established practice, cf. StmCheck), and only
+   * then the parker finishes. The finish must report CONFLICT with no
+   * registration, no strand, and no wake on either code version. This is the
+   * schedule the two-thread race covers non-deterministically.
+   */
+  private static void raceConflictAfterRead() {
+    List<String> trace = Collections.synchronizedList(new ArrayList<>());
+    Scheduler scheduler = new Scheduler(2);
+    TVar a = Stm.newTVar(0, trace);
+    TVar b = Stm.newTVar(0, trace);
+    Fiber waiter = scheduler.newFiber(0);
+    Fiber writer = scheduler.newFiber(1);
+    StmTxn txn = beginReadAB(a, b, trace);
+    check(
+        "muse-race-ordered-commit",
+        commitWrite(writer, a, 1, trace) == StmTxn.Outcome.COMMITTED,
+        "commit did not win");
+    StmTxn.Outcome parkOutcome = txn.finish(waiter, true);
+    check(
+        "muse-race-ordered-conflict",
+        parkOutcome == StmTxn.Outcome.CONFLICT,
+        "park=" + parkOutcome);
+    check(
+        "muse-race-ordered-unparked",
+        waiter.state != FiberState.BLOCKED,
+        "state=" + waiter.state);
+    checkClean("muse-race-ordered", waiter);
+    check(
+        "muse-race-ordered-no-wake",
+        wakeCount(trace) == 0,
         trace.toString());
   }
 
@@ -311,6 +367,7 @@ public final class MuseStmMultiCarrierRetryCheck {
   public static void main(String[] args) {
     raceSingleWrite("first", true);
     raceSingleWrite("last", false);
+    raceConflictAfterRead();
     raceCancelVsCommit();
     if (!FAILURES.isEmpty()) {
       System.out.println("failed: " + FAILURES);
