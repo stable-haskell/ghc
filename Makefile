@@ -1292,6 +1292,19 @@ compiler-native-lexical-thunk-check: native-lexical-thunk-check compiler-build-f
 	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" \
 	  ghcjvm.compiler.finished.LexicalFinishedChecksCheck --actual-envelope \
 	  "$(BUILD_ROOT)/native-cli/lexical-thunk-envelope.json"
+	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 \
+	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" \
+	  ghcjvm.compiler.finished.NativeLexicalLoaderExecutionCheck \
+	  "$(BUILD_ROOT)/native-cli/lexical-thunk-envelope.json" tests/e2e/fixtures/upstream-T7689/T7689.hs
+
+.PHONY: rts-heap-capture-check
+.NOTPARALLEL: rts-heap-capture-check
+rts-heap-capture-check: rts-build-fast ## Check bounded lexical capture prefixes and the canonical mixed constructor
+	@mkdir -p "$(BUILD_ROOT)/jvm/rts-test"
+	@timeout -k 5 60 javac --release 25 -Xlint:all -Werror -cp "$(BUILD_ROOT)/jvm/rts" \
+	  -d "$(BUILD_ROOT)/jvm/rts-test" jvm/rts/test/ghcjvm/rts/HeapClosureCaptureCheck.java
+	@timeout -k 5 60 java -Xmx384m -Xverify:all -XX:ActiveProcessorCount=4 \
+	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.HeapClosureCaptureCheck
 
 .PHONY: native-fma-worker-check-build native-fma-worker-check compiler-native-fma-worker-check
 .NOTPARALLEL: native-fma-worker-check-build
