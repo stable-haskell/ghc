@@ -235,6 +235,13 @@ public final class NioWait implements AutoCloseable {
    */
   private final Object creditLock = new Object();
   /**
+   * D005 per-instance selectNow fault (null on every production path).
+   * Final and set at construction; {@link #selectNowTransport} consults it
+   * once per poll outside every guard.
+   */
+  private final SelectNowFault selectNowFault;
+
+  /**
    * Service closed flag. Claimed once (volatile write) at {@link #close}
    * entry, before waiter selection and before teardown: the claim's program
    * order ahead of close's own {@link RtsLock#LOCK} and {@link
@@ -262,6 +269,17 @@ public final class NioWait implements AutoCloseable {
     T open() throws IOException;
   }
 
+  /**
+   * D005 per-instance poll-transport fault for the deterministic regression
+   * probe. Null on every production path; the probe installs a hook that
+   * throws a terminal {@link IOException} from the selectNow step. Never a
+   * global or mutable hook: a final per-instance field, consulted once per
+   * poll outside every guard. Package-visible for the in-package probe only.
+   */
+  interface SelectNowFault {
+    int selectNow(Selector selector) throws IOException;
+  }
+
   public NioWait(List<String> trace) throws IOException {
     this(trace, Selector::open, Pipe::open);
   }
@@ -274,6 +292,20 @@ public final class NioWait implements AutoCloseable {
    */
   NioWait(List<String> trace, ChannelOpener<Selector> selOpen, ChannelOpener<Pipe> pipeOpen)
       throws IOException {
+    this(trace, selOpen, pipeOpen, null);
+  }
+
+  /**
+   * Full construction path with injectable acquisition and an optional
+   * per-instance selectNow fault (D005 probe seam; production passes null).
+   */
+  NioWait(
+      List<String> trace,
+      ChannelOpener<Selector> selOpen,
+      ChannelOpener<Pipe> pipeOpen,
+      SelectNowFault selectNowFault)
+      throws IOException {
+    this.selectNowFault = selectNowFault;
     this.trace = trace;
     Selector sel = selOpen.open();
     try {
@@ -429,43 +461,69 @@ public final class NioWait implements AutoCloseable {
    * close either scans before teardown (and its waiter race resolves by
    * settlement: woken or close-picked, exactly once) or observes {@code
    * closed} and returns 0.
+   *
+   * <p>D005 terminal transport failure: a transport {@link IOException}
+   * that is not benign shutdown (anything other than {@link
+   * ClosedSelectorException}, {@link CancelledKeyException}, or {@link
+   * ClosedChannelException}, which keep their return-0 behavior) fails the
+   * service closed via {@link #close} — exact-token {@code postClosed} /
+   * {@code RESOURCE_CLOSED} owner messages for every live waiter — and the
+   * original exception is rethrown. This is service failure, never
+   * successful readiness: no readiness winner is selected on this path.
+   * Already-selected (settled) completions are untouched ({@link #close}
+   * skips them) and selected-unapplied roots stay traced until owner apply.
    */
   public int poll() throws IOException {
     if (closed) {
       return 0;
     }
     boolean readable;
+    // D005: recorded inside the transport section, acted on only after
+    // leaving it. Failing the service closed calls close(), which takes
+    // RtsLock then transportLock in sequence — invoking it under
+    // transportLock here would reverse the lock order.
+    IOException transportFailure = null;
     synchronized (transportLock) {
       if (closed) {
         return 0;
       }
       int n;
       try {
-        n = selector.selectNow();
+        n = selectNowTransport();
       } catch (ClosedSelectorException | CancelledKeyException e) {
         return 0;
-      }
-      if (n == 0) {
-        return 0;
+      } catch (IOException e) {
+        transportFailure = e;
+        n = 0;
       }
       readable = false;
-      try {
-        for (Iterator<SelectionKey> it = selector.selectedKeys().iterator(); it.hasNext(); ) {
-          SelectionKey key = it.next();
-          it.remove();
-          if (!key.isValid() || !key.isReadable()) {
-            continue;
-          }
-          drainSource();
-          readable = true;
-          break;
+      if (transportFailure == null) {
+        if (n == 0) {
+          return 0;
         }
-      } catch (ClosedChannelException | CancelledKeyException | ClosedSelectorException e) {
+        try {
+          for (Iterator<SelectionKey> it = selector.selectedKeys().iterator(); it.hasNext(); ) {
+            SelectionKey key = it.next();
+            it.remove();
+            if (!key.isValid() || !key.isReadable()) {
+              continue;
+            }
+            drainSource();
+            readable = true;
+            break;
+          }
+        } catch (ClosedChannelException | CancelledKeyException | ClosedSelectorException e) {
+          return 0;
+        } catch (IOException e) {
+          transportFailure = e;
+        }
+      }
+      if (transportFailure == null && !readable) {
         return 0;
       }
-      if (!readable) {
-        return 0;
-      }
+    }
+    if (transportFailure != null) {
+      failClosedTransport(transportFailure);
     }
     // One wake per observed signal (P1-2): the credit count — not the
     // drained byte count — is the budget. Surplus beyond the unsettled
@@ -511,6 +569,45 @@ public final class NioWait implements AutoCloseable {
     while (pipe.source().read(buf) > 0) {
       buf.clear();
     }
+  }
+
+  /**
+   * SelectNow step with the per-instance D005 probe fault. Production passes
+   * a null fault and calls the selector directly (one final-field check);
+   * the probe hook throws its terminal {@link IOException} instead. Caller
+   * holds {@link #transportLock}; the hook itself takes no lock.
+   */
+  private int selectNowTransport() throws IOException {
+    SelectNowFault fault = selectNowFault;
+    if (fault != null) {
+      return fault.selectNow(selector);
+    }
+    return selector.selectNow();
+  }
+
+  /**
+   * D005 terminal transport failure: fail the service closed, then rethrow
+   * the original failure. Runs strictly outside {@link #transportLock},
+   * {@link RtsLock#LOCK}, and {@code creditLock} ({@link #close} takes
+   * {@link RtsLock#LOCK} then {@link #transportLock} in sequence, so calling
+   * it under any guard would reverse the lock order). The close posts
+   * exact-token {@code postClosed} / {@code RESOURCE_CLOSED} owner messages
+   * for every live waiter while skipping already-settled readiness/cancel
+   * winners, so no pending waiter strands and no winner is duplicated; a
+   * teardown failure from the close is suppressed onto the original, which
+   * is always preserved and rethrown. Never returns normally.
+   */
+  private void failClosedTransport(IOException failure) throws IOException {
+    try {
+      close();
+    } catch (IOException closeFailure) {
+      if (closeFailure != failure) {
+        failure.addSuppressed(closeFailure);
+      }
+    } catch (RuntimeException | Error teardownProblem) {
+      failure.addSuppressed(teardownProblem);
+    }
+    throw failure;
   }
 
   /**
