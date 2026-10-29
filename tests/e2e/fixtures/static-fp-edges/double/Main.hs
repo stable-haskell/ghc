@@ -4,11 +4,11 @@
 module Main (main) where
 
 import GHC.Exts (Double (D#))
-import GHC.Float (castDoubleToWord64)
+import GHC.Float (castDoubleToWord64, castWord64ToDouble)
 
 {-# NOINLINE negativeZero #-}
 negativeZero :: Double
-negativeZero = D# (-0.0##)
+negativeZero = castWord64ToDouble 0x8000000000000000
 
 {-# NOINLINE minSubnormal #-}
 minSubnormal :: Double

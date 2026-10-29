@@ -4,11 +4,11 @@
 module Main (main) where
 
 import GHC.Exts (Float (F#))
-import GHC.Float (castFloatToWord32)
+import GHC.Float (castFloatToWord32, castWord32ToFloat)
 
 {-# NOINLINE negativeZero #-}
 negativeZero :: Float
-negativeZero = F# (-0.0#)
+negativeZero = castWord32ToFloat 0x80000000
 
 {-# NOINLINE minSubnormal #-}
 minSubnormal :: Float

@@ -3,9 +3,10 @@
 """Fresh-source static Float#/Double# IEEE edge payload checks.
 
 The fixture CAFs cover negative zero, the least subnormal, least normal,
-and largest finite value at both widths. Fresh pinned native GHC and the
-installed CLI compile committed originals; raw integer output is checked
-against independent IEEE goldens and native output. Runtime acceptance
+and largest finite value at both widths. Each negative-zero CAF is derived
+from its raw word through GHC.Float; the other CAFs use exact source literals.
+Fresh pinned native GHC and the installed CLI compile committed originals;
+raw integer output is checked against independent IEEE goldens and native output. Runtime acceptance
 requires the normal native-plan lease. No cached program is used.
 """
 from __future__ import annotations
@@ -38,17 +39,21 @@ common, demo, _sha = basics.common, basics.demo, basics._sha
 CASES = {
     "float": {
         "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/float/Main.hs",
-        "sha256": "e574a418cab0a99ca55f9bdbd41d2fb8395c1a5f5251d17b3a0c3023e06b5025",
-        "literals": (b"F# (-0.0#)", b"F# 1.401298464324817e-45#",
-                     b"F# 1.1754943508222875e-38#", b"F# 3.4028234663852886e38#"),
+        "sha256": "0deca7cdbe247eaa9fefaa981c2d4ce0c6e99aa2777d3aa25798c9ca9536096c",
+        "payload_sources": (b"negativeZero = castWord32ToFloat 0x80000000",
+                            b"F# 1.401298464324817e-45#",
+                            b"F# 1.1754943508222875e-38#",
+                            b"F# 3.4028234663852886e38#"),
         "bits": (0x80000000, 1, 0x00800000, 0x7f7fffff),
         "label": "Float#",
     },
     "double": {
         "fixture": ROOT / "tests/e2e/fixtures/static-fp-edges/double/Main.hs",
-        "sha256": "10681a896d48bf06c3732348830ba1dea9ced2ecab74a04993080a6c58a01c3a",
-        "literals": (b"D# (-0.0##)", b"D# 4.9406564584124654e-324##",
-                     b"D# 2.2250738585072014e-308##", b"D# 1.7976931348623157e308##"),
+        "sha256": "0238d5415376456758244df5eb58fff0fd15910f42cd0e4d1fc05a326e2c3656",
+        "payload_sources": (b"negativeZero = castWord64ToDouble 0x8000000000000000",
+                            b"D# 4.9406564584124654e-324##",
+                            b"D# 2.2250738585072014e-308##",
+                            b"D# 1.7976931348623157e308##"),
         "bits": (0x8000000000000000, 1, 0x0010000000000000, 0x7fefffffffffffff),
         "label": "Double#",
     },
@@ -61,9 +66,9 @@ def _expected(case: str) -> bytes:
 
 def _validate_source_bytes(test: unittest.TestCase, case: str, data: bytes) -> bytes:
     spec = CASES[case]
-    test.assertEqual(_sha(data), spec["sha256"], f"original {spec['label']} edge fixture changed")
-    for literal in spec["literals"]:
-        test.assertIn(literal, data, f"fixture lost exact {spec['label']} literal {literal!r}")
+    test.assertEqual(_sha(data), spec["sha256"], f"{spec['label']} edge fixture source changed")
+    for source in spec["payload_sources"]:
+        test.assertIn(source, data, f"fixture lost exact {spec['label']} payload source {source!r}")
     return data
 
 
@@ -197,7 +202,7 @@ class NativeStaticFpEdgeFixtures(unittest.TestCase):
         for case in CASES:
             with self.subTest(case=case):
                 label = CASES[case]["label"]
-                with self.assertRaisesRegex(AssertionError, f"original {label} edge fixture changed"):
+                with self.assertRaisesRegex(AssertionError, f"{label} edge fixture source changed"):
                     _validate_source_bytes(self, case, b"module Main where\nmain = print 99\n")
 
 
