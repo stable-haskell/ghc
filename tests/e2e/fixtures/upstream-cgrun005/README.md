@@ -28,4 +28,9 @@ constant; whether that path is admitted by the current native producer is
 unverified until the official harness attempt.
 
 Source, expected output, and all.T SHA-256 bindings are in `evidence.json`.
-No compiler run has been made in this preparation step.
+`Main.jstg.json` is the actual pinned frontend `-O0` capture. It binds the
+exact non-recursive let shape. `native-hs/plan-model/ModuleLetBodyLower.hs`
+lowers that shape into a typed lexical plan for review and tests; it is not
+wired into the producer or executable backend. The producer and writer still
+need an explicit representation for lazy local allocation, update, sharing,
+and call lifetime before this case can run.

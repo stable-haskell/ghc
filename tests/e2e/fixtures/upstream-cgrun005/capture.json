@@ -1,0 +1,150 @@
+{
+  "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "source": "tests/codeGen/should_run/cgrun005.hs",
+  "source_sha256": "19c9379d2a97451a1d04023a41365341444bfb9f362ab2361bdd310be271d401",
+  "source_filename": "cgrun005.hs",
+  "frontend": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+  "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+  "frontend_profile": "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+  "frontend_profile_sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4",
+  "flags": [
+    "--jstg-out",
+    "-O0",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-outputdir",
+    "-i<owned source directory>",
+    "cgrun005.hs"
+  ],
+  "frontend_returncode": 0,
+  "jstg": "Main.jstg.json",
+  "jstg_sha256": "01dc31e549c4740fd4206167ad89f9e165ea6e0feba4cdc19652180337d7145e",
+  "jstg_bytes": 11082,
+  "producer_entry": {
+    "identity": "Main.main_sat",
+    "update": "updatable",
+    "ccs": "caf",
+    "free": [],
+    "arguments": [],
+    "result_reps": [
+      "lifted"
+    ],
+    "body": "eight nested non-recursive singleton lets terminating in multiply call"
+  },
+  "local_bindings_in_nested_let_order": [
+    {
+      "identity": "main_sat[0]",
+      "binder_reps": [
+        "lifted"
+      ],
+      "rhs": "I# 6"
+    },
+    {
+      "identity": "main_sat[1]",
+      "binder_reps": [
+        "lifted"
+      ],
+      "rhs": "updatable/current thunk",
+      "free": [],
+      "arguments": [],
+      "result_reps": [
+        "lifted"
+      ],
+      "body_terminal": "subtract($fNumInt, main_sat[3], main_sat[2])"
+    },
+    {
+      "identity": "main_sat[2]",
+      "binder_reps": [
+        "lifted"
+      ],
+      "rhs": "I# 4"
+    },
+    {
+      "identity": "main_sat[3]",
+      "binder_reps": [
+        "lifted"
+      ],
+      "rhs": "updatable/current thunk",
+      "free": [],
+      "arguments": [],
+      "result_reps": [
+        "lifted"
+      ],
+      "body_terminal": "add($fNumInt, main_sat[5], main_sat[4])"
+    },
+    {
+      "identity": "main_sat[4]",
+      "binder_reps": [
+        "lifted"
+      ],
+      "rhs": "I# 32767"
+    },
+    {
+      "identity": "main_sat[5]",
+      "binder_reps": [
+        "lifted"
+      ],
+      "rhs": "updatable/current thunk",
+      "free": [],
+      "arguments": [],
+      "result_reps": [
+        "lifted"
+      ],
+      "body_terminal": "add($fNumInt, main_sat[7], main_sat[6])"
+    },
+    {
+      "identity": "main_sat[6]",
+      "binder_reps": [
+        "lifted"
+      ],
+      "rhs": "I# 2"
+    },
+    {
+      "identity": "main_sat[7]",
+      "binder_reps": [
+        "lifted"
+      ],
+      "rhs": "I# 1"
+    }
+  ],
+  "terminal_call_sequence": [
+    "add($fNumInt, main_sat[7], main_sat[6])",
+    "add($fNumInt, main_sat[5], main_sat[4])",
+    "subtract($fNumInt, main_sat[3], main_sat[2])",
+    "multiply($fNumInt, main_sat[1], main_sat[0])"
+  ],
+  "scope_and_lifetime_facts": [
+    "all eight AstLet groups are non-recursive and bind one local identifier each",
+    "each identifier is visible in the following let tail only",
+    "each local thunk is a nullary updatable/current closure with an empty recorded free list",
+    "each thunk body has its own nested let chain; no outer local identity is captured",
+    "constructor RHS values and thunk identities stay local; no top-level hoisting or CAF/function reclassification is implied"
+  ],
+  "current_producer_seam": {
+    "source_file": "native-hs/plan-model/ModuleProduce.hs",
+    "headParts": "AstLet _ _ _ -> Left \"let is outside the producer scope\"",
+    "sk_block": "only call sites, constructor uses, and case alternatives; no local binding node",
+    "existing_tail_lowerer": "ModuleTailLower.hs is the source-bound Hello tail-application lane and does not represent this local let/thunk chain"
+  },
+  "analysis_status": "frontend facts verified from captured JSTG; source lowering plan tested; executable producer/writer/RTS integration not implemented",
+  "frontend_argv": [
+    "/usr/bin/sandbox-exec",
+    "-f",
+    "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+    "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+    "--jstg-out",
+    "<owned-work>/jstg",
+    "-O0",
+    "-no-link",
+    "-no-user-package-db",
+    "-package-env",
+    "-",
+    "-outputdir",
+    "<owned-work>/ghc",
+    "-i<owned-work>/source",
+    "<owned-work>/source/cgrun005.hs"
+  ],
+  "capture_work_directory": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/Cgrun005-frontend-shape-1",
+  "upstream_license_sha256": "e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1"
+}
