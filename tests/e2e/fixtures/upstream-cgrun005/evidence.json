@@ -1,5 +1,5 @@
 {
-  "status": "prepared; official compiler/JVM attempt pending Root heavy lease",
+  "status": "official upstream attempt completed with compile failure; no runtime/JAR result",
   "upstream": {
     "revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
     "directory": "tests/codeGen/should_run",
@@ -16,5 +16,39 @@
     "normal_expected_passes": 1,
     "g1_expected_skips": 1,
     "selection_reason": "small integer arithmetic plus print; no explicit MagicHash, strict I# unboxing, or nested case source shape"
+  },
+  "official_attempt": {
+    "controller_output": "/private/tmp/jvm-ghc-upstream-cgrun005-official-1",
+    "case_log": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/demo-e2e-5u4rvo69/GhcTestsuiteNextCodegenCase.test_cgrun005_normal",
+    "result_classification": "compile-failure",
+    "harness_returncode": 1,
+    "junit_reason": "exit code non-0",
+    "upstream_counts": {
+      "total_tests": 1,
+      "test_cases": 2,
+      "skipped": 1,
+      "expected_passes": 0,
+      "unexpected_failures": 1,
+      "framework_failures": 0,
+      "framework_warnings": 0
+    },
+    "compiler_diagnostic": "source-to-jar refused: native envelope declined fresh module; refusing with no fallback: module-envelope: declined: unsupported shape: let is outside the producer scope",
+    "compiler_stderr_sha256": "8b7edbe23e3928bf9eec2a17dd7f373a0e072b61d97b26b817de3cacf01a0b66",
+    "run_stdout": null,
+    "run_stderr": null,
+    "jar": null,
+    "runtime_profile_parent_sha256": "052a401243620ff8efd1a3acd1d0903ebc58b96ad358d414050c966d3cbce70b",
+    "runtime_profile_derived_sha256": "cc12994dc2c53a7252bb6e279c60924e07da85e2bad705c3d4013bd97983faa3",
+    "controller": {
+      "exit_code": 1,
+      "wall_seconds": 16.47660591600288,
+      "stop_reason": null,
+      "peak_processes": 8,
+      "peak_rss_bytes": 190922752,
+      "tracked_owned_processes_live": 0,
+      "group_probe_status": "gone",
+      "group_cleanup_proven": null
+    },
+    "claim": "one official normal-way run failed before execution; no runtime differential or qualification"
   }
 }
