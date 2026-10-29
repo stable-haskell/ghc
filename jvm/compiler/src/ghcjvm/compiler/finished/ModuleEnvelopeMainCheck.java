@@ -940,6 +940,20 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
+  private static void expectReplayRefusedContaining(String name,
+      FinishedModuleReplay.FinishedMethod method,
+      List<FinishedModuleReplay.FinishedMethod> scope,
+      List<PrivateInfoContext> contexts, String fragment) {
+    try {
+      FinishedModuleReplay.verify(method, scope, contexts);
+      check(name, false);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      boolean matches = expected.getMessage() != null && expected.getMessage().contains(fragment);
+      if (!matches) System.out.println("  refusal misses " + fragment + ": " + expected.getMessage());
+      check(name, matches);
+    }
+  }
+
   private static int privateThunkTargetOperand(
       FinishedModuleReplay.FinishedMethod method) {
     List<FinishedModuleReplay.Op> code = method.code();
@@ -1034,6 +1048,22 @@ public final class ModuleEnvelopeMainCheck {
     lateReserve.addAll(20, reservePrefix);
     expectReplayRefused("private allocation refuses reservation after earlier allocation",
         withCode(entry, lateReserve), scope, contexts);
+
+    List<FinishedModuleReplay.Op> thirdFrame = new ArrayList<>(entry.code());
+    List<FinishedModuleReplay.Op> duplicateWindow = new ArrayList<>(
+        entry.code().subList(alloc, alloc + 14));
+    duplicateWindow.set(4, new FinishedModuleReplay.LdcIntOp(2));
+    thirdFrame.addAll(alloc + 14, duplicateWindow);
+    expectReplayRefusedContaining(
+        "private allocation refuses a third full THUNK REF frame under four-slot reserve",
+        withCode(entry, thirdFrame), scope, contexts,
+        "straight-line two-REF-frame reservation");
+
+    List<FinishedModuleReplay.Op> backedge = new ArrayList<>(entry.code());
+    backedge.add(10, new FinishedModuleReplay.GotoOp("b0"));
+    expectReplayRefusedContaining("private allocation refuses a post-ready backedge",
+        withCode(entry, backedge), scope, contexts,
+        "straight-line two-REF-frame reservation");
   }
 
   /** Native cgrun005 private infos stay owner-bound and non-public. */
