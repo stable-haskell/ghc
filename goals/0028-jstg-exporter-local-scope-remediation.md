@@ -2239,9 +2239,9 @@ Goal0030 research must not displace0029.
 Current execution allocation (2026-10-30 KST): ledger directive ADOPTED.
 Root Sol supervises and integrates; retained Sol semantic author continues the
 native algebraic-function compiler slice. Luna owns cumulative official-harness
-reporting independently. Three of four sessions are active; the fourth is
-available for the next disjoint consumer once its source/schema seam is fixed.
-No heavy job is running. Completed constructor-worker authors are retained for
+reporting independently. Four of four sessions are active: Root, native compiler, ledger, and Java
+algebraic consumer. The assembler correction author completed focused checks
+and is retained without an active slot. No heavy job is running. Completed constructor-worker authors are retained for
 corrections but are not counted as active implementation.
 
 | Owner / model | Actual work | Reserved paths | Next result / dependency |
@@ -2249,6 +2249,15 @@ corrections but are not counted as active implementation.
 | Root / gpt-6.1-sol | Integration, consequential review, preserved qualification | Shared integration tree, Make/install, CURRENT | Preserve qualified T7689 installation; review native algebraic profile and assembled consumer before next installed-source check. |
 | sol_native_apply_finish / gpt-6.1-sol | Active compiler implementation | Isolated `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-sol-cgrun007-20261030`; native algebraic source/context/producer/envelope helpers | Full cgrun007 native envelope from fresh source; current producer declines `let is outside the producer scope`. Source-derived components pass, whole pipeline remains UNRUN. |
 | luna_upstream_ledger / gpt-6-luna | Active reporting implementation | Isolated `/private/tmp/jvm-ghc-upstream-ledger-20261030`; `scripts/ghc_testsuite_ledger.py`, runner integration, focused tests, `state/ghc-testsuite/ledger.json` | Cumulative official attempt ingestion and maintained report command, verified retained backfill, named discovered denominator, per-attempt and summary implementation commit/artifact/profile bindings. No compiler rebuild. |
+| luna_upstream_next / gpt-6-luna | Active Java algebraic-profile consumer implementation | Isolated `/private/tmp/jvm-ghc-algebraic-consumer-20261030`; finished ModuleEnvelopeMain/Writer/Replay and new typed algebraic contexts/checks | Consume source-owned Function/resume/private-thunk claims through the production Loader; frozen schema is available, actual whole native envelope is the next dependency. |
+
+Integrated assembler correction `f912436dc` (with521640ad2/cf9b0ba41):
+production Loader validation precedes executable publication for all generated
+module/shard classes. Focused pinned-JDK check PASS, including malformed path
+identities, nested module and shard positives, forbidden Arrays/<clinit>/foreign
+references, and preservation of prior output on failed rebuild. Maintained
+`make compiler-assemble-loader-check`; no broad rebuild was needed for this
+check. The qualified T7689 installation remains unchanged.
 
 Standing reporting requirement: EVERY upstream attempt and summary carries its
 relevant full implementation commit and available source/artifact/profile
@@ -2268,6 +2277,9 @@ Qualified implementation source `e8e7c6730`; immutable installation
 maintained checks41.921s, install171.932s, acceptance2 tests78.826s
 (outer83.104s), retained attempt
 `/private/tmp/jvm-ghc-T7689-native-installed-acceptance-2`.
+Retained667 installed bindings, direct logs and JAR under
+`.build/deliverables/T7689-capture-batch-20261030/`; JAR SHA-256
+`8e17e1ebeac6ec3e7ee27fe3ea7710ae3c5d327e18477d7bbb621bdc474549f5`.
 This is DIRECT acceptance, not an official upstream-harness pass. The earlier
 Loader refusal of java.util.Arrays remains preserved; the corrected compiler
 uses bounded RTS capture helpers and canonical Con$ConN, without weakening the

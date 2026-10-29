@@ -230,6 +230,11 @@ native-frontend-producer-check-build: ## Strict single-job build of the frontend
 native-frontend-producer-check: native-frontend-producer-check-build ## Run the frontend producer seed record helper checks (pure legs, owned binary, stdin closed)
 	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/frontend-producer-check" </dev/null
 
+.PHONY: compiler-assemble-loader-check
+compiler-assemble-loader-check: compiler-build-fast ## Validate generated classes before executable publication, including refused rebuild preservation
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@timeout -k 5 120 java -Xmx384m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" ghcjvm.compiler.AssembleExecutableLoaderCheck
+
 .PHONY: ghc-testsuite-check
 ghc-testsuite-check: ## Run pinned official JVM normal/O0 cgrun003 inside the admitted controller
 	@$(PYTHON) -B scripts/ghc_testsuite_run.py --work-root "$$GHC_JVM_TEST_WORK_ROOT" \
