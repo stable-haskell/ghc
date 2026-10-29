@@ -247,14 +247,6 @@ lowerBoxedFpCaseMethods doc req alt = do
               && defs == [LM.StaticDef (bfcStaticFloat source) fConstructor [expected]])
             (Left "boxed Float static request definition differs from source F# payload")
         _ -> Left "boxed Float source static definition is ambiguous or incompatible"
-      unless (importRows request (bfcItos source)
-          == [LM.Import (bfcItos source) 2 ["int", "lifted"] (Just ["lifted"])])
-        (Left "boxed Float itos import contract differs from source external")
-      unless (importRows request (bfcNil source)
-          == [LM.Import (bfcNil source) 0 [] (Just ["lifted"])])
-        (Left "boxed Float [] import contract differs from source external")
-
-    importRows request ident = [row | row <- mrImports request, LM.importId row == ident]
     staticSlot request ident expectedKind = case
       [slot | (slot, row) <- zip [0..] (mrStatics request)
         , LM.staticEntryId row == ident, LM.staticEntryKind row == expectedKind] of

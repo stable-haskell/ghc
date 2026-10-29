@@ -10,9 +10,12 @@ import Jstg.Json (parseJson)
 import FinishedMethod
 import ModuleBoxedFpCaseLower
 import ModuleRequest
+import System.Environment (getArgs)
 
 main :: IO ()
 main = do
+  args <- getArgs
+  unless (length args <= 1) (fail "usage: ModuleBoxedFpCaseLowerCheck [actual-module-request.json]")
   raw <- readFile "native-hs/plan-model/fixtures/boxed-fp-case/Main.jstg.json"
   doc <- right "captured boxed Float source" (parseJson raw >>= readAstDoc)
   source <- case findBoxedFpCases doc of
@@ -62,6 +65,10 @@ main = do
   refuses "entry duplicate with a non-closure RHS is visible"
     "boxed Float case entry is not unique in the source document"
     (duplicateEntry doc source)
+  case args of
+    [path] -> checkActualRequest path doc source
+    [] -> pure ()
+    _ -> pure ()
   putStrLn "ModuleBoxedFpCaseLowerCheck: captured source and refusal controls passed"
   where
     assert label ok = unless ok (fail label)
@@ -80,6 +87,30 @@ main = do
       _ -> fail (label ++ ": malformed source was still discovered as supported")
     right label = either (fail . ((label ++ ": ") ++)) pure
 
+checkActualRequest :: FilePath -> AstDoc -> BoxedFpCaseSource -> IO ()
+checkActualRequest path doc source = do
+  raw <- readFile path
+  request <- right "actual produced module request" (parseModuleRequest raw)
+  alternative <- case [alt | alt <- mrBodyAlts request, rbaIdent alt == bfcEntry source] of
+    [one] -> pure one
+    rows -> fail ("actual request has " ++ show (length rows) ++ " alternatives for the captured CAF")
+  let provided = map mbId (mrBindings request)
+        ++ map LM.staticEntryId (mrStatics request)
+        ++ map LM.ctorId (mrConstructors request)
+      imported = map LM.importId (mrImports request)
+      labels = [(mbId binding, label) | binding <- mrBindings request, Just label <- [mbLabel binding]]
+        ++ [(rbaIdent alt, crLabel resume) | alt <- mrBodyAlts request, resume <- bodyAltResumes alt]
+  right "actual body alternative" (validateBodyAlt request provided imported alternative)
+  let unrelatedInfoImports = filter (`elem` [bfcItos source, bfcNil source]) imported
+  assertIO "actual generic Apply route has no invented itos/[] Info imports" (null unrelatedInfoImports)
+  methods <- right "lower actual produced request" (lowerBoxedFpCaseMethods doc request alternative)
+  mapM_ (\method -> right "actual finished method contract"
+    (validateFinishedMethod (map mbId (mrBindings request)) labels methods method)) methods
+  assertIO "actual request lowers to exactly one source CAF method" (length methods == 1)
+  where
+    right label = either (fail . ((label ++ ": ") ++)) pure
+    assertIO label ok = unless ok (fail label)
+
 requestFor :: BoxedFpCaseSource -> (ModuleRequest, RefBodyAlt)
 requestFor source = (request, alternative)
   where
@@ -95,10 +126,7 @@ requestFor source = (request, alternative)
       , mrSrcHash = "fixture-source"
       , mrBlockEntries = [entry]
       , mrProgramEntry = Nothing
-      , mrImports =
-          [ LM.Import (bfcItos source) 2 ["int", "lifted"] (Just ["lifted"])
-          , LM.Import (bfcNil source) 0 [] (Just ["lifted"])
-          ]
+      , mrImports = []
       , mrStatics =
           [ LM.StaticEntry (bfcStaticFloat source) "static"
           , LM.StaticEntry (bfcItos source) "closure"
