@@ -108,7 +108,7 @@ import FinishedMethod
   , InfoKind (..)
   , MethodInfo (..)
   , encodeFinishedMethodValue
-  , validateFinishedMethod
+  , validateFinishedMethodWithPrivateInfos
   )
 import Jstg.Ast
   ( AstArg (..)
@@ -160,7 +160,8 @@ import StaticImportSource (sourceStaticReference)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (staticWordLiteral)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry, refBodyShape, refTailAttempt)
-import ModulePrivateInfo (PrivateInfo, closedLetShape)
+import ModulePrivateInfo (PrivateInfo (..), closedLetShape)
+import ModuleLocalThunkMethods (lowerClosedLetMethods)
 import ModuleRequest (bodyAltPrivateInfos, encodePrivateInfo, ModuleBinding (..), ModuleRequest (..), ProgramEntry (..), RefBodyAlt (..))
 import ModuleScaffold
   ( CollectionAssembly (..)
@@ -536,6 +537,8 @@ collectionEnvelope docHash srcHash raw doc = do
       -- and refuse as an invalid document, never a first-match
       -- scalar fallback.
       [] -> case entry of
+        (_, _, Nothing, _) | Just alt <- lookupAlt ident, closedLetShape doc ident ->
+          either (Left . InvalidDocument) Right (lowerClosedLetMethods doc req alt)
         (_, _, Nothing, _) | Just alt <- lookupAlt ident, caseShape doc ident ->
           either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
         (_, _, Nothing, _) -> case (lookupAlt ident, refBodyShape doc ident) of
@@ -676,6 +679,8 @@ helperLowerOne
   -> (LM.Identity, Integer, Maybe Plan, [MethodInfo])
   -> Either EnvelopeRefusal [FinishedMethod]
 helperLowerOne doc req placedTriples docHash srcHash (ident, label, mplan, infos)
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, closedLetShape doc ident] =
+      either (Left . InvalidDocument) Right (lowerClosedLetMethods doc req alt)
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] =
       either (Left . InvalidDocument) Right (lowerRefCaseMethods doc req alt)
   | otherwise = case mplan of
@@ -758,7 +763,7 @@ runLibraryJoin doc req placed methods = do
       _ -> Left "library binding has no unique placed entry method") placements
   let provided = map cmBinding placements
       labelMap = [(cmBinding cm,label) | cm <- placements,label <- methodLabels cm]
-  mapM_ (validateFinishedMethod provided labelMap methods) methods
+  mapM_ (validateFinishedMethodWithPrivateInfos [(piOwner row,piLabel row) | alt<-mrBodyAlts req,row<-bodyAltPrivateInfos alt] provided labelMap methods) methods
   where
     rederive placedTriples docHash srcHash entry = case helperLowerOne doc req placedTriples docHash srcHash entry of
       Right ms -> Right ms
@@ -1060,7 +1065,7 @@ assemblePairCollection doc req pairs methods = do
   mapM_ (checkPairPlacedMethod doc geo placed pairs) grouped
   let provided = map cmBinding (cgMethods geo)
       labelMap = [(cmBinding cm, l) | cm <- cgMethods geo, l <- pairMethodLabels pairs cm]
-  mapM_ (validateFinishedMethod provided labelMap methods) methods
+  mapM_ (validateFinishedMethodWithPrivateInfos [(piOwner row,piLabel row) | alt<-mrBodyAlts req,row<-bodyAltPrivateInfos alt] provided labelMap methods) methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
@@ -2153,11 +2158,12 @@ encodeEnvelopeValue env = PObj $
   , ("methods", PArr (map encodeFinishedMethodValue (envMethods env)))
   , ("module", PStr (envModule env))
   , ("owner", PStr (envOwner env))
-  , ("profile", PStr envelopeProfile)
+  ] ++ [("private_infos",PArr (map encodePrivateInfo (envPrivateInfos env))) | not (null (envPrivateInfos env))] ++
+  [ ("profile", PStr envelopeProfile)
   , ("source_sha256", PStr (envSrcHash env))
   , ("statics", PArr (map encodeIdentity (envStatics env)))
   , ("unit", PStr (envUnit env))
-  ] ++ [("private_infos",PArr (map encodePrivateInfo (envPrivateInfos env))) | not (null (envPrivateInfos env))]
+  ]
 
 encodeEntry :: LM.Identity -> String -> PJson
 encodeEntry ident modul = PObj
@@ -2195,11 +2201,12 @@ encodeLibraryEnvelopeValue env = PObj $
   , ("methods", PArr (map encodeFinishedMethodValue (libMethods env)))
   , ("module", PStr (libModule env))
   , ("owner", PStr (libOwner env))
-  , ("profile", PStr envelopeProfile)
+  ] ++ [("private_infos",PArr (map encodePrivateInfo (libPrivateInfos env))) | not (null (libPrivateInfos env))] ++
+  [ ("profile", PStr envelopeProfile)
   , ("source_sha256", PStr (libSrcHash env))
   , ("statics", PArr (map encodeIdentity (libStatics env)))
   , ("unit", PStr (libUnit env))
-  ] ++ [("private_infos",PArr (map encodePrivateInfo (libPrivateInfos env))) | not (null (libPrivateInfos env))]
+  ]
 
 encodeLibraryManifest :: LibraryEnvelope -> PJson
 encodeLibraryManifest env = PObj

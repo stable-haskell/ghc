@@ -128,6 +128,7 @@ import FinishedMethod
   , miSavedR
   , miSavedW
   , validateFinishedMethod
+  , validateFinishedMethodWithPrivateInfos
   )
 import Jstg.Ast
   ( AstDoc
@@ -165,7 +166,8 @@ import ModuleCollection
   , splitPushRegion
   , targetIdent
   )
-import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo)
+import ModulePrivateInfo (PrivateInfo (..), privateInfoMethodInfo, closedLetShape)
+import ModuleLocalThunkMethods (lowerClosedLetMethods)
 import ModuleRequest (bodyAltPrivateInfos, ModuleRequest, mrDocHash, mrSrcHash, rbaIdent, mrBodyAlts)
 import ModuleRefCaseLower (lowerRefCaseMethods, caseShape)
 import ModuleRefTailJoin (RefJoinRefusal (..), refAdaptEntry)
@@ -523,7 +525,7 @@ assembleCollection doc geo req methods = do
   mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) grouped
   let provided = map cmBinding placements
       labelMap = [(cmBinding cm, label) | cm <- placements, label <- placementLabels geo placed cm]
-  mapM_ (validateFinishedMethod provided labelMap methods) methods
+  mapM_ (validateFinishedMethodWithPrivateInfos [(piOwner row,piLabel row) | alt<-mrBodyAlts req,row<-bodyAltPrivateInfos alt] provided labelMap methods) methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
   pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
@@ -640,6 +642,7 @@ isFrameOp _ = False
 -- shapes the validators already accept.
 adaptPlaced :: AstDoc -> CollectionGeometry -> ModuleRequest -> [(LM.Identity, Integer, Maybe Plan, [MethodInfo])] -> (LM.Identity, Integer, Maybe Plan, [MethodInfo]) -> Either String [FinishedMethod]
 adaptPlaced doc geo req placed (ident, label, mplan, infos)
+  | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, closedLetShape doc ident] = lowerClosedLetMethods doc req alt
   | [alt] <- [a | a <- mrBodyAlts req, rbaIdent a == ident, caseShape doc ident] = lowerRefCaseMethods doc req alt
   | otherwise = case mplan of
     Nothing -> do

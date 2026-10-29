@@ -588,11 +588,12 @@ encodeRefBodyAlt alt = PObj $
   , ("info_index", PInt (toInteger (rbaInfoIndex alt)))
   , ("kind", PStr (encodeRefKind (rbaKind alt)))
   , ("label", PInt (rbaLabel alt))
-  , ("refs", PArr (map encodeIdentity (rbaRefs alt)))
+  ] ++ [("private_infos",PArr (map encodePrivateInfo (bodyAltPrivateInfos alt))) | not (null (bodyAltPrivateInfos alt))] ++
+  [ ("refs", PArr (map encodeIdentity (rbaRefs alt)))
   , ("result_reps", PArr (map PStr (rbaResultReps alt)))
   ] ++ case alt of
     RefBodyAlt{} -> []
-    RefLetBodyAlt{} -> [("private_infos",PArr (map encodePrivateInfo (bodyAltPrivateInfos alt)))]
+    RefLetBodyAlt{} -> []
     RefCaseBodyAlt{} -> [("resumes",PArr [PObj ([("incoming_r",PInt (toInteger (crIncomingR r)))] ++ [("incoming_w",PInt (toInteger (crIncomingW r))) | crIncomingW r /= 0] ++ [("label",PInt (crLabel r)),("saved_r",PInt (toInteger (crSavedR r)))] ++ [("saved_w",PInt (toInteger (crSavedW r))) | crSavedW r /= 0]) | r <- bodyAltResumes alt])]
 
 decodeRefBodyAlt :: String -> JVal -> Either String RefBodyAlt
@@ -656,12 +657,13 @@ decodeRefBodyAlt ctx val = do
 
 encodePrivateInfo :: PrivateInfo -> PJson
 encodePrivateInfo row=PObj
- [("owner",encodeIdentity (piOwner row)),("local",PObj
-   ([("entity",PStr "binding"),("ns",PStr "v"),("name",PStr (identName local))]
+ [("info_index",PInt (toInteger (piInfoIndex row))),("label",PInt (piLabel row))
+ ,("local",PObj
+   ([("entity",PStr "binding"),("name",PStr (identName local)),("ns",PStr "v")]
     ++maybeField "ord" (fmap PInt (identOrdinal local))
     ++maybeField "parent" (fmap PStr (identParent local))))
- ,("path",PArr (map (PInt . toInteger) (piPath row)))
- ,("label",PInt (piLabel row)),("info_index",PInt (toInteger (piInfoIndex row)))]
+ ,("owner",encodeIdentity (piOwner row))
+ ,("path",PArr (map (PInt . toInteger) (piPath row)))]
  where local=piLocal row
 
 decodePrivateInfo :: JVal -> Either String PrivateInfo
@@ -1263,7 +1265,10 @@ validateBodyAlt r providedIds importIds alt = do
       && map piOwner privateRows==replicate (length privateRows) (rbaIdent alt)
       && map piLabel privateRows==[rbaLabel alt+1..rbaLabel alt+toInteger (length privateRows)]
       && all (\row->toInteger (piInfoIndex row)==piLabel row && piLabel row<=2147483647
-           && not (null (piPath row)) && all (`elem` [0,1]) (piPath row)) privateRows
+           && not (null (piPath row)) && all (`elem` [0,1]) (piPath row)
+           && (case piLocal row of
+             AstIdent BindingEntity Nothing Nothing "v" name _ (Just ordinal) -> not (null name) && ordinal>=0 && ordinal<=2147483647
+             _ -> False)) privateRows
       && nub (map piLocal privateRows)==map piLocal privateRows
       && nub (map piPath privateRows)==map piPath privateRows)))
     (Left (ctx ++ ": invalid private thunk entry placement"))

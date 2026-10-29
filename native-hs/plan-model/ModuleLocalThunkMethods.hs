@@ -74,7 +74,7 @@ emitOne
   :: AstDoc -> ModuleRequest -> RefBodyAlt -> String -> LM.Identity
   -> Integer -> Int -> MethodInfo -> LetMethod -> [LM.Constructor]
   -> [PrivateInfo] -> Either String FinishedMethod
-emitOne doc req alt owner entry label infoIndex info method constructors privateInfos = do
+emitOne doc req _alt owner entry label infoIndex info method _constructors privateInfos = do
   ensure (0 <= label && label <= 2147483647 && infoIndex == fromInteger label)
     "closed-let method label or Info index is out of range"
   ensure (miIndex info == infoIndex && miName info == "b" ++ show label

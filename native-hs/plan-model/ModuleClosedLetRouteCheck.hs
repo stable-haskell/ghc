@@ -2,19 +2,27 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 module Main (main) where
 import Control.Monad (unless)
+import Data.List (sort)
 import Jstg.Ast
 import Jstg.Json
 import ModuleProduce
 import ModuleRequest
+import ModuleEnvelope
+import ModuleCollection (collectionGeometry)
+import ModuleScaffold (assembleCollection,joinCafRegistrationsWithPrivate)
+import FinishedMethod
 import ModulePrivateInfo
 
 main :: IO ()
 main=do
  raw<-readFile "tests/e2e/fixtures/upstream-cgrun005/Main.jstg.json"
- doc<-either fail pure (parseJson raw >>= readAstDoc)
+ value<-either fail pure (parseJson raw)
+ doc<-either fail pure (readAstDoc value)
  produced<-either fail pure (produceModule doc "01dc31e549c4740fd4206167ad89f9e165ea6e0feba4cdc19652180337d7145e" "19c9379d2a97451a1d04023a41365341444bfb9f362ab2361bdd310be271d401" [])
  let req=pmRequest produced
  decoded<-either fail pure (parseModuleRequest (encodeModuleRequest req))
+ requestJson<-either fail pure (parseJson (encodeModuleRequest req))
+ unless (canonicalKeys requestJson) (fail "request keys are not canonical")
  unless (decoded==req) (fail "private Info request wire roundtrip")
  either fail pure (validateSourceModuleRequest doc req)
  alt<-case [a | a@RefLetBodyAlt{}<-mrBodyAlts req] of [a]->pure a; _->fail "one closed let source alternative"
@@ -30,7 +38,21 @@ main=do
    ,("empty private declaration",[])]
  refuse "private alternative cannot erase its constructor" (altered (RefBodyAlt (rbaIdent alt) (rbaLabel alt) (rbaKind alt) (rbaArity alt) (rbaInfoIndex alt) (rbaRefs alt) (rbaCaptures alt) (rbaArgSpells alt) (rbaResultReps alt)))
  writeFile "/private/tmp/sol-cgrun005-request.json" (encodeModuleRequest req)
- putStrLn "ModuleClosedLetRouteCheck: actual producer/request/source replay passed; native envelope pending emitter"
+ env<-either (fail.show) pure (produceEnvelopeNative (mrDocHash req) (mrSrcHash req) value doc)
+ envelopeJson<-either fail pure (parseJson (encodeEnvelope env))
+ unless (canonicalKeys envelopeJson) (fail "envelope private keys are not canonical")
+ unless (envPrivateInfos env==rows && map fmName (envMethods env)==map (("b"++).show) [0::Int ..5]) (fail "actual complete source method/private Info set")
+ registrations<-either fail pure (joinCafRegistrationsWithPrivate rows (envStatics env) (envMethods env))
+ unless ([i | (_,_,i)<-registrations]==[0,4,5]) (fail "only public CAF entries register")
+ geo<-either fail pure (collectionGeometry req)
+ let methods=envMethods env
+     refuseMethods label ms=unless (isLeft (assembleCollection doc geo req ms)) (fail label)
+ refuseMethods "missing private method" [m | m<-methods,fmName m/="b2"]
+ refuseMethods "duplicate private method" (methods++[m | m<-methods,fmName m=="b2"])
+ refuseMethods "wrong private Info role" [if fmName m=="b2" then m{fmInfos=[i{miKind=ReturnPoint} | i<-fmInfos m]} else m | m<-methods]
+ refuseMethods "stale private constructor bits" [m{fmCode=[case op of FLdcLong 32767->FLdcLong 32766; _->op | op<-fmCode m]} | m<-methods]
+ writeFile "/private/tmp/sol-cgrun005-envelope.json" (encodeEnvelope env)
+ putStrLn "ModuleClosedLetRouteCheck: actual producer/envelope/source replay and private-entry refusals passed; JVM program UNRUN"
 
 isLeft :: Either a b -> Bool
 isLeft (Left _)=True
@@ -39,3 +61,8 @@ isLeft _=False
 withRows :: RefBodyAlt -> [PrivateInfo] -> RefBodyAlt
 withRows alt@RefLetBodyAlt{} rows=alt{rbaPrivateInfos=rows}
 withRows alt _=alt
+
+canonicalKeys :: JVal -> Bool
+canonicalKeys (JObj fields)=map fst fields==sort (map fst fields) && all (canonicalKeys.snd) fields
+canonicalKeys (JArr values)=all canonicalKeys values
+canonicalKeys _=True
