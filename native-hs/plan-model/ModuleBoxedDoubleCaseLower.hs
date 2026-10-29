@@ -237,7 +237,7 @@ lowerBoxedDoubleCaseMethods doc req alt = do
         ++ [FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"
            , FLoadRef 1, FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"
            , FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"
-           , FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayLoad
+           , FLoadRef 1, FLoadRef 1, FGetField fiber "r" "[Ljava/lang/Object;", FLdcInt 0, FArrayLoad
            , FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"
            , FLoadRef 1, FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"
            , FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"
@@ -277,14 +277,9 @@ lowerBoxedDoubleCaseMethods doc req alt = do
               && defs == [LM.StaticDef (bdcStaticDouble source) constructor [expected]])
             (Left "boxed Double static request definition differs from source D# payload")
         _ -> Left "boxed Double source static definition is ambiguous or incompatible"
-      let fromWord64Rows = [row | row <- mrImports request, LM.importId row == bdcFromWord64 source]
-          showsPrecRows = [row | row <- mrImports request, LM.importId row == bdcShowsPrec source]
-      unless (fromWord64Rows ==
-          [LM.Import (bdcFromWord64 source) 1 ["word64"] (Just ["lifted"])])
-        (Left "boxed Double integerFromWord64# import differs from source call")
-      unless (showsPrecRows ==
-          [LM.Import (bdcShowsPrec source) 3 ["int", "lifted", "lifted"] (Just ["lifted"])])
-        (Left "boxed Double formatter import differs from source call")
+      -- Generic Apply reads the proven closure handles. These expressions
+      -- create no callable Info imports; unrelated imports are checked by
+      -- whole-module validation and must not be fabricated here.
 
     staticSlot request ident expectedKind = case
       [(slot, LM.staticEntryKind row) | (slot, row) <- zip [0..] (mrStatics request)

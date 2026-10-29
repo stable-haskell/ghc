@@ -56,6 +56,11 @@ main = do
       [_, resume] -> countApplyWord (fmCode resume) == 1
         && FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;" `elem` fmCode resume
       _ -> False)
+  assert "incoming Integer push retains Fiber receiver below the value"
+    (case methods of
+      [_,resume] -> [FLoadRef 1,FLoadRef 1,FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;",FLdcInt 0,FArrayLoad
+        ,FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V"] `isInfixOf` fmCode resume
+      _ -> False)
   refusesLower "incorrect CAF lane refuses"
     "boxed Double body alternative disagrees with its source CAF references"
     doc request (alternative {rbaKind = Function})
@@ -63,11 +68,7 @@ main = do
   refusesLower "request Double bits are source checked"
     "boxed Double static request definition differs from source D# payload"
     doc wrongPayload alternative
-  let missingWord64Import = request {mrImports = filter
-        ((/= bdcFromWord64 source) . LM.importId) (mrImports request)}
-  refusesLower "source Word64 import contract is required"
-    "boxed Double integerFromWord64# import differs from source call"
-    doc missingWord64Import alternative
+  assert "generic Apply does not require invented callable imports" (null (mrImports request))
   let wrongKindDuplicate = request {mrStatics = mrStatics request
         ++ [LM.StaticEntry (bdcStaticDouble source) "caf"]}
   refusesLower "wrong-kind duplicate static remains visible"
@@ -117,10 +118,7 @@ requestFor source = do
         , mrSrcHash = "fixture-source"
         , mrBlockEntries = [entry]
         , mrProgramEntry = Nothing
-        , mrImports =
-            [ LM.Import (bdcFromWord64 source) 1 ["word64"] (Just ["lifted"])
-            , LM.Import (bdcShowsPrec source) 3 ["int", "lifted", "lifted"] (Just ["lifted"])
-            ]
+        , mrImports = []
         , mrStatics =
             [ LM.StaticEntry (bdcStaticDouble source) "static"
             , LM.StaticEntry (bdcFromWord64 source) "closure"
