@@ -48,6 +48,25 @@ public final class AssembleExecutableLoaderCheck {
       }
       byte[] acceptedBytes = Files.readAllBytes(accepted);
 
+      Path nestedStage = root.resolve("nested-stage");
+      Files.createDirectories(nestedStage.resolve("hs/main/Main"));
+      Files.write(nestedStage.resolve("hs/main/Main/Sub.class"),
+          generated("hs/main/Main/Sub", null, false));
+      Files.write(nestedStage.resolve("hs/main/Main/Sub.link.json"), ghcjvm.rts.Json.render(Map.of(
+          "class", "hs/main/Main/Sub", "format", "ghc-jvm-link", "module", "Main.Sub",
+          "rts_abi", Abi.RTS_ABI, "unit", "main", "version", 2))
+          .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      AssembleExecutable.validateGeneratedClasses(nestedStage);
+
+      Path validShard = root.resolve("valid-shard.jar");
+      writeProgram(program, generated(MODULE, null, false),
+          Map.of(MODULE + "$Shard", generated(MODULE + "$Shard", null, false)));
+      Result acceptedShard = assemble(program, rts, validShard);
+      require(acceptedShard.status() == 0, "valid generated shard must assemble: " + acceptedShard.stderr());
+      try (ZipFile zip = new ZipFile(validShard.toFile())) {
+        require(zip.getEntry(MODULE + "$Shard.class") != null, "assembled JAR must include valid shard");
+      }
+
       Path freshArrays = root.resolve("fresh-arrays.jar");
       writeProgram(program, generated(MODULE, "Ljava/util/Arrays;", false), Map.of());
       Result arrays = assemble(program, rts, freshArrays);
