@@ -1245,6 +1245,30 @@ compiler-native-list-constructor-check: native-list-constructor-envelope-check c
 	  ghcjvm.compiler.finished.NativeListConstructorExecutionCheck \
 	  "$(BUILD_ROOT)/native-cli/list-constructor-envelope.json"
 
+.PHONY: native-lazy-list-take-check compiler-native-lazy-list-take-check
+.NOTPARALLEL: native-lazy-list-take-check compiler-native-lazy-list-take-check
+native-lazy-list-take-check: native-module-envelope-build ## Check source-derived lazy take plans, native methods and refusal behavior
+	@mkdir -p "$(BUILD_ROOT)/native-cli/lazy-list-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; for CHECK in ModuleLazyListTakePlanCheck ModuleLazyListTakeMethodsCheck; do \
+	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	    -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	    -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	    "native-hs/plan-model/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lazy-list-check-obj" \
+	    -o "$(BUILD_ROOT)/native-cli/bin/lazy-list-check"; \
+	  timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/lazy-list-check" +RTS -M384m -RTS; \
+	done
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope" +RTS -M384m -RTS \
+	  --doc tests/e2e/fixtures/upstream-cgrun006/Main.jstg.json \
+	  --source tests/e2e/fixtures/upstream-cgrun006/cgrun006.hs \
+	  --out "$(BUILD_ROOT)/native-cli/lazy-list-take-envelope.json" \
+	  --sha256sum "$$(command -v sha256sum)"
+
+compiler-native-lazy-list-take-check: native-lazy-list-take-check compiler-build-fast ## Verify and execute the native lazy-take thunk protocol from unchanged upstream source
+	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 \
+	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" \
+	  ghcjvm.compiler.finished.NativeLazyListTakeExecutionCheck \
+	  "$(BUILD_ROOT)/native-cli/lazy-list-take-envelope.json"
+
 .PHONY: native-fma-worker-check-build native-fma-worker-check compiler-native-fma-worker-check
 .NOTPARALLEL: native-fma-worker-check-build
 native-fma-worker-check-build: ## Build the source-bound native FMA worker-library regression

@@ -760,7 +760,12 @@ checkPrivateThunkWindows ctx privateInfos provided labels methods method = do
       news = [i | (i,FNew cls) <- zip [0::Int ..] code, cls == thunk]
       inits = [i | (i,FInvokeSpecial cls _ _) <- zip [0::Int ..] code, cls == thunk]
   unless (inits == map (+6) news) (Left ("ordinary Thunk constructor lacks its exact allocation window at " ++ ctx))
-  unless (null news) $ do
+  -- Constructor-only leaf thunks also own application frames. Their source
+  -- private declaration activates the same exact reservation/straight-line gate.
+  let declaredPrivate = case fmInfos method of
+        [info] -> (fmBinding method,toInteger (miIndex info)) `elem` privateInfos
+        _ -> False
+  unless (null news && not declaredPrivate) $ do
     current <- case fmInfos method of
       [info] | closedInfo info -> Right (miIndex info)
       _ -> Left ("ordinary Thunk allocation requires a closed THUNK0 method at " ++ ctx)

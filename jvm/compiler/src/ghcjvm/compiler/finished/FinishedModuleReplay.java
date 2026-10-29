@@ -797,7 +797,11 @@ public final class FinishedModuleReplay {
     if (!inits.equals(news.stream().map(i -> i + 6).toList())) {
       throw new FinishedRefused("ordinary Thunk constructor lacks its exact allocation window at " + ctx);
     }
-    if (news.isEmpty()) return;
+    // A leaf private thunk can allocate only constructors. It still owns pending
+    // application frames and must reserve their exact REF budget before mutation.
+    boolean declaredPrivate = method.infos().size() == 1 && privateInfos.stream().anyMatch(p ->
+        p.owner().equals(method.binding()) && p.label() == method.infos().get(0).index());
+    if (news.isEmpty() && !declaredPrivate) return;
     if (method.infos().size() != 1 || !closedThunkInfo(method.infos().get(0))) {
       throw new FinishedRefused("ordinary Thunk allocation requires a closed THUNK0 method at " + ctx);
     }
