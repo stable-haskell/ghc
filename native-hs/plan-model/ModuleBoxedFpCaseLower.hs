@@ -248,9 +248,11 @@ lowerBoxedFpCaseMethods doc req alt = do
             (Left "boxed Float static request definition differs from source F# payload")
         _ -> Left "boxed Float source static definition is ambiguous or incompatible"
     staticSlot request ident expectedKind = case
-      [slot | (slot, row) <- zip [0..] (mrStatics request)
-        , LM.staticEntryId row == ident, LM.staticEntryKind row == expectedKind] of
-      [slot] -> Right slot
+      [(slot, LM.staticEntryKind row) | (slot, row) <- zip [0..] (mrStatics request)
+        , LM.staticEntryId row == ident] of
+      [(slot, kind)] | kind == expectedKind -> Right slot
+      [(_, kind)] -> Left ("boxed Float static source kind disagrees for "
+        ++ LM.identityKey ident ++ ": " ++ kind)
       [] -> Left ("boxed Float source lacks one " ++ expectedKind ++ " static: " ++ LM.identityKey ident)
       _ -> Left ("boxed Float source has duplicate static rows: " ++ LM.identityKey ident)
     slash '.' = '/'

@@ -56,6 +56,12 @@ main = do
   case lowerBoxedFpCaseMethods doc wrongPayload alternative of
     Left why -> assert "forged request payload refuses" (why == "boxed Float static request definition differs from source F# payload")
     Right _ -> fail "forged request payload unexpectedly lowered"
+  let wrongKindDuplicate = request {mrStatics = mrStatics request
+        ++ [LM.StaticEntry (bfcStaticFloat source) "caf"]}
+  case lowerBoxedFpCaseMethods doc wrongKindDuplicate alternative of
+    Left why -> assert "wrong-kind duplicate static row remains visible"
+      (why == "boxed Float source has duplicate static rows: " ++ LM.identityKey (bfcStaticFloat source))
+    Right _ -> fail "wrong-kind duplicate static row unexpectedly lowered"
   refuses "incompatible duplicate F# constructor is visible"
     "boxed Float F# constructor source declaration is duplicate or incompatible"
     (doc {astConstructors = astConstructors doc ++ [AstConstructor fCon fTycon 1 0 (FieldReps [])]})
