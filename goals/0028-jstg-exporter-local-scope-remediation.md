@@ -2221,24 +2221,47 @@ binary stand unchanged — no rerun for the env record.
 
 ### Active execution override: Codex Luna/Sol trial (2026-10-29)
 
-Root `gpt-6.1-sol` owns diagnosis, shared integration and qualification.
-Muse session01a18434-b51d-7830-bcd4-60da091e00ca stopped; no continuation;
-its work/export/logs preserved. Luna authors (`gpt-6-luna`) retained:
-`luna_receipt_batch_fix1` delivered envelope corrections in isolated
-`jvm-ghc-wt-luna-receipt-batch-20261029`; `luna_native_link_fix1` delivered
-installed-options tests in `jvm-ghc-wt-luna-native-link-trial-20261029`.
-Sol `sol_receipt_draft_review` DIRECTLY IMPLEMENTED local-import metadata /
-zero-CAF follow-through in isolated `jvm-ghc-wt-sol-native-imports-20261029`:
-ModuleProduce/Check, ModuleEnvelope/Check, ModuleScaffold/Check; ownership
-transferred after Luna's clean correction. Root independently accepted the delta
-before the build; authors are now delivered/retained.
-`sol_lifted_case_design` completed read-only research, NOT implementation.
-Actual active: Root qualification/integration (1/4 session slots); other
-authors/researchers delivered/retained. No ready independent consumer seam yet for the
-missing lifted-case carrier; no idle/queued-as-implementation count. ONE heavy
-job FREE after receipt refresh PASS269.246s and local consumer refusal; setup childCPU600/wall1800,
-no-output guard600s; passing mint/supervisor builds reused. Acceptance limits
-remain CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390. No push.
+Root `gpt-6.1-sol` owns diagnosis, shared integration, independent review and
+qualification. Muse session01a18434-b51d-7830-bcd4-60da091e00ca stopped; no
+continuation; findings/export/logs preserved. Native Codex routing supersedes
+older Muse dispatch for this continuing loop. Luna `luna_receipt_batch_fix1`
+and `luna_native_link_fix1` (`gpt-6-luna`) are delivered/retained in their
+isolated receipt-batch and native-link-trial worktrees. Sol
+`sol_receipt_draft_review` (`gpt-6.1-sol`) is the retained direct author of
+consequential native provenance/import metadata in isolated
+`jvm-ghc-wt-sol-native-imports-20261029`; Root independently reviews before
+expensive builds. Read-only lifted-case research is complete, not implementation.
+
+Actual active: Root integration/qualification, 1/4 session slots; no live
+product subagent. Delivered authors are not counted as active implementation.
+The immediate loop is local-module execution; no competing author on shared
+producer/carrier paths. New nested-case consumers need a source-derived frame/
+case design; idle capacity is not filled with unrelated helpers. Root reviewed
+and integrated source role/physical import fix `ceeb0c199`, Luna constructor-tag
+carrier `ca01be225` and retained-author bounds correction `5536112f3`. Carrier
+checks passed119 Java cases and pinned9.14/9.8.4 Haskell checks; it is source
+support only, not arguments qualification or a primop addition.
+
+Latest functional diagnostic: full boot-closure Linker probe11PASS5.152s,
+`/private/tmp/jvm-ghc-native-local-full-linker-probe-1/result.json`, reproduces
+the retained old-JAR stdout-as-function error then links fresh native metadata.
+Native envelope append2.059s and assembly4.120s succeeded. Copied standalone
+local-module diagnostic JAR printed exact `Hello Local!\n`, empty stderr/exit0
+in13.348s with no files left in owned runtime tmp:
+`/private/tmp/jvm-ghc-native-local-runtime-diagnostic-2/{result,checks}.json`.
+This diagnostic reuses captured native source output; it is NOT a fresh installed
+compile qualification. First diagnostic run failed VM getcwd because Root's
+controller used the checkout cwd while granting only the owned runtime cwd;
+corrected the controller cwd, preserved both runs, no sandbox grant broadened.
+
+ONE heavy: combined helper/compiler build now running under Root. Next command:
+refresh exact-bound archive data, install matched helper/seed/consumer, mint ONE
+final-prefix receipt, then maintained fresh installed Hello + local-module cases.
+No new approval cycle. Setup childCPU600/wall1800; ordinary acceptance remains
+CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390.
+Latest previous receipt refresh PASS182.531s; prior269.246s and all failures
+retained. Initial two-fix trial metrics and no-speed-claim limits remain below.
+No push.
 
 Executed installed baseline: normal native CLI SHA
 `2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336`,
@@ -2296,8 +2319,8 @@ sha256sum guard stopped it (no compiler/mint). It could remove the old
 Original archive evidence preserved in `.build/boot-archive-before-zero-caf-consumer-20261029`;
 installed artifact backups and immutable native-only copy remain. Do not use
 recursive make dry-run as a no-side-effect proof.
-NEXT functional milestone: matched consumer/archive -> final receipt -> actual
-local-module copied JAR result.
+NEXT functional milestone: refreshed matched native installation -> fresh
+external local modules -> copied standalone JAR with exact stdout/empty stderr/0.
 Root owns this command. Do not remint each partial source commit.
 
 Args' next real dependency is source-derived lifted/VOID nested-case lowering:
