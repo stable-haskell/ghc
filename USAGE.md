@@ -477,6 +477,25 @@ bounded controller, run `nix develop -c make compiler-envelope-long-check
 METHOD_ENVELOPE_JSON=/absolute/path/to/envelope.json`. It exercises full envelope
 assembly and signed-long boundaries while preserving RTS metadata restrictions.
 
+The native Float FMA Main batch (source `9ba664630`) passed the maintained
+`NativeFmaMainPipeline.test_tiny_main_matches_native_exact_fma_row_zero` and
+fresh Hello in 127.825 seconds. Its freshly compiled native GHC reference and
+copied standalone JAR both printed exact `2826960896\n`; two JAR launches had
+empty stderr and exit 0. Source capture proves a real call to the NOINLINE
+fused worker. The accepted installation is
+`/private/tmp/jvm-ghc-install-0029-fma-main`, with source, JAR, raw streams and
+667 installed bindings under `.build/deliverables/fma-main-batch-20261030/`.
+This is one full Float FMA program, separate from worker-library coverage.
+
+The repository worker-library regression generates its envelope afresh from
+maintained pinned JSTG and executes all eight Float/Double FMA variants against
+the frozen native oracle (192 input cases, 768 assertions). Under the existing
+bounded controller, run:
+
+```sh
+nix develop -c make compiler-native-fma-worker-check
+```
+
 The subsequent Float/Double case batch (source `be88767fa`) passed three
 maintained tests in 173.436 seconds: fresh native and installed compilation of
 the Float and Double minimum-subnormal bit-observer programs, copied JARs with
