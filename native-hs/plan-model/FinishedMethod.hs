@@ -66,6 +66,8 @@ module FinishedMethod
   , decodeFinishedMethod
   , validateFinishedMethod
   , validateFinishedMethodWithPrivateInfos
+  , LexicalMethodScope (..)
+  , validateFinishedMethodWithLexicalInfos
   ) where
 
 import Control.Monad (unless, when)
@@ -697,7 +699,25 @@ validateFinishedMethod = validateFinishedMethodWithPrivateInfos []
 -- | Private declarations are source-owned (owner, global Info index) pairs.
 -- They do not turn local binders into public LinkMetadata identities.
 validateFinishedMethodWithPrivateInfos :: [(LM.Identity, Integer)] -> [LM.Identity] -> [(LM.Identity, Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
-validateFinishedMethodWithPrivateInfos privateInfos provided labelMap moduleMethods m = do
+validateFinishedMethodWithPrivateInfos = validateFinishedMethodContext [] [] []
+
+-- | Source projection, without importing the request model. The logical entry
+-- is separate from the physical resume label; private entries are never CAFs.
+data LexicalMethodScope = LexicalMethodScope
+  { lmsOwner :: LM.Identity
+  , lmsInfo :: MethodInfo
+  , lmsEntry :: Int
+  , lmsPrivate :: Bool
+  } deriving (Eq, Show)
+
+-- | Literal triples retain occurrence multiplicity. Constructor rows retain
+-- the validated source table order and complete layouts.
+validateFinishedMethodWithLexicalInfos :: [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+validateFinishedMethodWithLexicalInfos scope literals constructors =
+  validateFinishedMethodContext scope literals constructors []
+
+validateFinishedMethodContext :: [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [(LM.Identity,Integer)] -> [LM.Identity] -> [(LM.Identity,Integer)] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+validateFinishedMethodContext scope literals constructors privateInfos provided labelMap moduleMethods m = do
   let ctx = "method(" ++ fmOwner m ++ "." ++ fmName m ++ ")"
   unless (fmBinding m `elem` provided)
     (Left ("unresolved method binding at " ++ ctx))
@@ -730,19 +750,21 @@ validateFinishedMethodWithPrivateInfos privateInfos provided labelMap moduleMeth
   unless (length (nub indices) == length indices)
     (Left ("duplicate info index at " ++ ctx))
   mapM_ (checkInfo ctx) (fmInfos m)
-  mapM_ (checkOp ctx (fmOwner m) (fmMaxLocals m)) (fmCode m)
+  let lexical = any (\row -> lmsOwner row == fmBinding m && fmInfos m == [lmsInfo row]) scope
+  mapM_ (\op -> if lexical && contextualOp m op then Right () else checkOp ctx (fmOwner m) (fmMaxLocals m) op) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkConstructorTagWindows ctx (fmCode m)
   checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
   checkW1ReadWindows ctx (fmMaxLocals m) (fmCode m)
-  checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m)
+  unless lexical (checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m))
   checkApplyStatusWindows ctx (fmCode m)
   checkApplyFrameWindows ctx (fmCode m)
   checkTakeRWindows ctx (fmMaxLocals m) (fmCode m)
   checkModuleUnique ctx moduleMethods
   checkPapOperand ctx (fmOwner m) moduleMethods (fmCode m)
   checkFrameDiscipline ctx (fmCode m)
-  checkPrivateThunkWindows ctx privateInfos provided labelMap moduleMethods m
+  if lexical then checkLexicalWindows scope literals constructors moduleMethods m
+    else checkPrivateThunkWindows ctx privateInfos provided labelMap moduleMethods m
   where
     checkTarget labels c target =
       unless (target `elem` labels)
@@ -1295,3 +1317,147 @@ checkOp ctx owner maxLocals op = case op of
     checkRtsClass cls =
       unless (cls == owner || "ghcjvm.rts." `isPrefixOf` cls)
         (Left ("class outside ghcjvm.rts at " ++ ctx ++ ": " ++ cls))
+
+-- Contextual operations are never admitted by the default validator.
+contextualOp :: FinishedMethod -> FinishedOp -> Bool
+contextualOp m op = op == FGetField (fmOwner m) "bodyLiterals" "[Ljava/lang/Object;"
+  || op `elem` [wordCopy, refCopy]
+
+wordCopy, refCopy :: FinishedOp
+wordCopy = FInvokeStatic "java.util.Arrays" "copyOf" "([JI)[J"
+refCopy = FInvokeStatic "java.util.Arrays" "copyOf" "([Ljava/lang/Object;I)[Ljava/lang/Object;"
+
+-- | This accelerator has one fallible reservation while incoming state is
+-- intact, then a bounded straight-line region with no semantic safe point.
+-- Source replay separately proves every operand and local's lexical meaning.
+checkLexicalWindows :: [LexicalMethodScope] -> [(LM.Identity,Int,Int)] -> [LM.Constructor] -> [FinishedMethod] -> FinishedMethod -> Either String ()
+checkLexicalWindows scope literals constructors methods m = do
+  row <- one "method source scope" [r | r <- scope, lmsOwner r == fmBinding m, fmInfos m == [lmsInfo r]]
+  unless (length (nub [(lmsOwner r,miIndex (lmsInfo r)) | r <- scope]) == length scope)
+    (bad "duplicate lexical scope")
+  mapM_ (\r -> do
+    target <- one "source physical method" [x | x <- methods, fmBinding x == lmsOwner r, fmInfos x == [lmsInfo r]]
+    unless (fmName target == "b" ++ show (miIndex (lmsInfo r))) (bad "source method label")) scope
+  let info = lmsInfo row
+      virtual name desc = FInvokeVirtual "ghcjvm.rts.Fiber" name desc
+      count op = length (filter (== op) code)
+      popsR = count (virtual "popR" "()Ljava/lang/Object;")
+      popsW = count (virtual "popW" "()J")
+      pushW = count (virtual "pushW" "(J)V")
+      pushR = count (virtual "pushR" "(Ljava/lang/Object;)V")
+      pushInfo = count (virtual "pushInfo" "(Lghcjvm/rts/Info;)V")
+      isResume = miKind info == ReturnPoint
+      reserve = virtual (if isResume then "reserveCurrentSegment" else "reserve") "(II)Z"
+  case take 10 code of
+    [FLabel entry,FLoadRef 1,FLdcInt w,FLdcInt r,call,FIfNe success,FLoadRef 1,failed,FIReturn,FLabel ready] ->
+      unless (entry == fmName m && call == reserve && success == ready
+        && failed == virtual "reserveFailed" "()I" && bounded w && bounded r
+        && w == pushW && r == pushR + pushInfo) (bad "reservation budget/prefix")
+    _ -> bad "reservation prefix"
+  unless (count (virtual "reserve" "(II)Z") + count (virtual "reserveCurrentSegment" "(II)Z") == 1
+    && count FIReturn == 2 && not (null code) && last code == FIReturn
+    && all straight (drop 10 code) && all allowedCall (zip [0::Int ..] code)) (bad "non-straight allocation region")
+  if isResume then do
+    unless (miIncomingW info == 0 && miIncomingR info == 1 && miFormalArity info == 1
+      && not (miCaptureFullWidth info)) (bad "resume incoming geometry")
+    parent <- one "resume logical entry" [r | r <- scope, lmsOwner r == lmsOwner row,
+      miIndex (lmsInfo r) == lmsEntry row, miKind (lmsInfo r) == Thunk]
+    unless (miIndex (lmsInfo parent) < miIndex info) (bad "resume precedes entry")
+    rest <- prefix [FLoadRef 1,virtual "popR" "()Ljava/lang/Object;",FPop] (drop 10 code)
+    (refSlots,afterRefs) <- popLocals False (miSavedR info) rest
+    (wordSlots,_) <- popLocals True (miSavedW info) afterRefs
+    unless (popsR == miSavedR info + 1 && popsW == miSavedW info
+      && length (nub (refSlots ++ concatMap (\n->[n,n+1]) wordSlots)) == length refSlots + 2*length wordSlots)
+      (bad "mixed saved lanes overlap/count")
+  else unless (miKind info == Thunk && miFormalArity info == miIncomingW info + miIncomingR info
+    && miIncomingW info == miSavedW info && miIncomingR info == miSavedR info
+    && miCaptureFullWidth info == (miIncomingW info /= 0) && popsR == 0 && popsW == 0)
+      (bad "thunk capture geometry")
+  let actualLiterals = [(fmBinding m,miIndex info,index) |
+        (i,FGetField _ "bodyLiterals" _) <- indexed,
+        FLdcInt index : _ <- [drop (i+1) code]]
+      expectedLiterals = [x | x@(owner,label,_) <- literals, owner == fmBinding m, label == miIndex info]
+  unless (length actualLiterals == length expectedLiterals && all (\x -> length (filter (==x) actualLiterals) == length (filter (==x) expectedLiterals)) (nub (actualLiterals ++ expectedLiterals))) (bad "literal occurrence inventory")
+  mapM_ checkLiteral [(i,op) | (i,op@(FGetField _ "bodyLiterals" _)) <- indexed]
+  allocations <- mapM checkArrayCtor [(i,o) | (i,FInvokeSpecial o "<init>" d) <- indexed,
+    o `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.ConN"], d == arrayCtor]
+  let consumed = concatMap (\i->[i-15,i-10]) allocations
+      copies = [i | (i,op) <- indexed, op == wordCopy || op == refCopy]
+  unless (List.sort consumed == copies) (bad "copied array escapes constructor")
+  let arraySlots = [(slot,i) | (i,op) <- indexed, op == wordCopy || op == refCopy,
+        FStoreRef slot : _ <- [drop (i+1) code]]
+      allowedLoads = concatMap (\i->[i-2,i-1]) allocations
+  mapM_ (\(i,op) -> case op of
+    FLoadRef slot | slot `elem` map fst arraySlots -> unless (i `elem` allowedLoads) (bad "copied array escape")
+    FStoreRef slot | slot `elem` map fst arraySlots -> unless ((slot,i-1) `elem` arraySlots) (bad "copied array overwrite")
+    FNew cls | cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.ConN"] -> unless (i+8 `elem` allocations) (bad "unjoined allocation")
+    FInvokeSpecial cls "<init>" d -> unless ((cls,d) `elem` allowedCtors) (bad "constructor descriptor")
+    _ -> Right ()) indexed
+  where
+    code = fmCode m
+    indexed = zip [0::Int ..] code
+    bad detail = Left ("lexical carrier " ++ detail ++ " at " ++ fmName m)
+    one _ [x] = Right x
+    one detail _ = bad detail
+    bounded n = 0 <= n && n <= 64
+    local word n = 2 <= n && n + (if word then 1 else 0) < fmMaxLocals m
+    straight op = case op of
+      FLabel _ -> False
+      FGoto _ -> False
+      FIfNe _ -> False
+      FIfEq _ -> False
+      FIfLt _ -> False
+      FAReturn -> False
+      _ -> True
+    allowedCall (i,op) = case op of
+      FInvokeVirtual owner name _ -> owner == "ghcjvm.rts.Fiber" && name `elem`
+        ["reserve","reserveCurrentSegment","reserveFailed","pushR","pushW","pushInfo","popR","popW","takeR"]
+      FInvokeStatic owner name _
+        | owner == "ghcjvm.rts.Apply" -> name `elem` ["applyRef","applyWord","applyVoid"] && i == length code - 2
+        | otherwise -> (owner,name) `elem` [("java.util.Arrays","copyOf"),
+          ("ghcjvm.rts.ApplyFrame","ref"),("ghcjvm.rts.ApplyFrame","word"),("ghcjvm.rts.ApplyFrame","voidFrame"),
+          ("ghcjvm.rts.HeapClosureOps","constructorSizeWords"),("ghcjvm.rts.AllocationCharge","chargeAfterSuccess")]
+      _ -> True
+    prefix expected xs = if take (length expected) xs == expected then Right (drop (length expected) xs) else bad "saved prefix"
+    popLocals _ 0 xs = Right ([],xs)
+    popLocals word n xs | bounded n = case xs of
+      FLoadRef 1 : FInvokeVirtual "ghcjvm.rts.Fiber" name desc : store : rest
+        | (name,desc) == (if word then ("popW","()J") else ("popR","()Ljava/lang/Object;")) -> do
+          slot <- case store of
+            FStoreWord s | word && local True s -> Right s
+            FStoreRef s | not word && local False s -> Right s
+            _ -> bad "saved local store"
+          (slots,tailOps) <- popLocals word (n-1) rest
+          Right (slot:slots,tailOps)
+      _ -> bad "saved bank pop"
+    popLocals _ _ _ = bad "saved bank bounds"
+    checkLiteral (i,field) = case drop (i-1) code of
+      FLoadRef 0 : f : FLdcInt index : FArrayLoad : FStoreRef slot : _
+        | i > 0 && f == field && field == FGetField (fmOwner m) "bodyLiterals" "[Ljava/lang/Object;"
+          && index >= 0 && local False slot -> Right ()
+      _ -> bad "literal window"
+    arrayCtor = "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"
+    allowedCtors = [("ghcjvm.rts.Thunk",arrayCtor),("ghcjvm.rts.ConN",arrayCtor),
+      ("ghcjvm.rts.Con$W1","(Lghcjvm/rts/Info;J)V"),
+      ("ghcjvm.rts.Con$R2","(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V")]
+    checkArrayCtor (i,cls) = case drop (i-18) code of
+      FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "w" "[J" : FLdcInt w : wc : FStoreRef ws :
+        FLoadRef 1 : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;" : FLdcInt r : rc : FStoreRef rs :
+        FNew fresh : FDup : FLoadRef 0 : FGetField owner table "[Lghcjvm/rts/Info;" : FLdcInt target : FArrayLoad :
+        FLoadRef wl : FLoadRef rl : FInvokeSpecial called "<init>" d : FStoreRef result : _
+          | i >= 18 && bounded w && bounded r && wc == wordCopy && rc == refCopy
+            && fresh == cls && called == cls && d == arrayCtor && owner == fmOwner m
+            && ws == wl && rs == rl && ws /= rs && all (local False) [ws,rs,result] -> do
+            if cls == "ghcjvm.rts.Thunk" then do
+              targetRow <- one "private constructor target" [row | row <- scope, lmsPrivate row,
+                lmsOwner row == fmBinding m, miIndex (lmsInfo row) == target, miKind (lmsInfo row) == Thunk]
+              unless (table == "infos" && target > current && miIncomingW (lmsInfo targetRow) == w
+                && miIncomingR (lmsInfo targetRow) == r) (bad "capture prefix/forward target")
+            else do
+              unless (table == "cons" && target >= 0 && target < length constructors) (bad "constructor index")
+              let reps = LM.ctorFieldReps (constructors !! target)
+              unless (all (`elem` ["int","lifted"]) reps && length (filter (=="int") reps) == w
+                && length (filter (=="lifted") reps) == r) (bad "constructor prefix/layout")
+            Right i
+      _ -> bad "captured array constructor window"
+      where current = case fmInfos m of [info] -> miIndex info; _ -> -1

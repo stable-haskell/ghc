@@ -1,0 +1,83 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+module Main (main) where
+import Control.Monad (unless)
+import Jstg.Ast
+import Jstg.Json
+import FinishedMethod
+import ModuleProduce
+import ModuleRequest
+import ModuleLexicalInfo
+import ModuleLexicalThunkMethods
+import PlanModel (PJson (PArr),renderJson)
+import System.Environment (getArgs)
+import System.Directory (createDirectoryIfMissing)
+import System.FilePath ((</>))
+
+main :: IO ()
+main=do
+ args<-getArgs
+ output<-case args of []->pure Nothing;[directory]->pure (Just directory);_->fail "usage: lexical-thunk-methods-check [output-directory]"
+ raw<-readFile "tests/e2e/fixtures/upstream-T7689/T7689.jstg.json"
+ doc<-either fail pure (parseJson raw >>= readAstDoc)
+ produced<-either fail pure (produceModule doc docHash sourceHash [])
+ let req=pmRequest produced
+ alt@RefLexicalBodyAlt{}<-case [a | a@RefLexicalBodyAlt{}<-mrBodyAlts req] of [a]->pure a;_->fail "actual lexical owner missing"
+ methods<-either fail pure (lowerLexicalThunkMethods doc req alt)
+ assert "actual complete 141-method lexical body" (map fmName methods==map (("b"++).show) [0::Int ..140])
+ assert "actual methods retain full source owner and hashes" (all (\m->fmBinding m==rbaIdent alt && fmDocHash m==docHash && fmSrcHash m==sourceHash) methods)
+ assert "source info geometry retained" (concatMap fmInfos (drop 1 methods)==map lexicalMethodInfo (bodyAltLexicalInfos alt))
+ first:remaining<-pure methods
+ [entryInfo]<-pure (fmInfos first)
+ let owner=rbaIdent alt
+     scope=LexicalMethodScope owner entryInfo 0 False :
+       [LexicalMethodScope owner (lexicalMethodInfo row) (case row of LexicalThunkInfo _ label _ _ _->fromInteger label; LexicalResumeInfo _ _ entry _ _->fromInteger entry)
+         (case row of LexicalThunkInfo{}->True;_->False) | row<-bodyAltLexicalInfos alt]
+     literals=[(owner,fromInteger (luEntryLabel u),luIndex u) | u<-bodyAltLiteralUses alt]
+     labels=[(owner,toInteger (miIndex info)) | m<-methods,info<-fmInfos m]
+     carrier ms m=validateFinishedMethodWithLexicalInfos scope literals (mrConstructors req) [owner] labels ms m
+ mapM_ (either fail pure . carrier methods) methods
+ let mutated change=let bad=change first;ms=bad:remaining in isLeft (carrier ms bad)
+ assert "carrier refuses missing reservation" (mutated (\m->m{fmCode=drop 10 (fmCode m)}))
+ assert "carrier refuses inner backedge" (mutated (\m->m{fmCode=init (fmCode m)++[FGoto (fmName m),FIReturn]}))
+ copying:_<-pure [m | m<-methods,wordCopyOp `elem` fmCode m]
+ let copyMutant=copying{fmCode=[if op==wordCopyOp then FInvokeStatic "java.util.Arrays" "copyOf" "([JI)[Ljava/lang/Object;" else op | op<-fmCode copying]}
+ assert "carrier refuses copied-array descriptor mismatch" (isLeft (carrier (copyMutant:filter ((/=fmName copying).fmName) methods) copyMutant))
+ literalMethod:_<-pure [m | m<-methods,any isLiteral (fmCode m)]
+ let literalMutant=literalMethod{fmCode=[if isLiteral op then FGetField (fmOwner literalMethod) "bodyLiterals" "[J" else op | op<-fmCode literalMethod]}
+ assert "carrier refuses literal field descriptor mismatch" (isLeft (carrier (literalMutant:filter ((/=fmName literalMethod).fmName) methods) literalMutant))
+ assert "carrier refuses excess reserve capacity" (mutated (\m->m{fmCode=case fmCode m of a:b:FLdcInt n:rest->a:b:FLdcInt (n+1):rest;ops->ops}))
+ assert "carrier refuses extra source Info on target" (isLeft (carrier (first{fmInfos=entryInfo:fmInfos first}:remaining) first))
+ let mutateCopy transform=let bad=copying{fmCode=transform (fmCode copying)} in isLeft (carrier (bad:filter ((/=fmName copying).fmName) methods) bad)
+ assert "carrier refuses wrong captured prefix count" (mutateCopy wrongPrefix)
+ assert "carrier refuses call before complete tail transfer" (mutated (\m->m{fmCode=init (fmCode m)++[FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I",FIReturn]}))
+ let code=concatMap fmCode methods
+ assert "all four source literal occurrences load the owned data pool"
+   (length [() | FGetField _ "bodyLiterals" "[Ljava/lang/Object;"<-code]==4)
+ assert "ordinary dynamic captured thunk construction, never a CAF factory"
+   (length [() | FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==136
+    && null [() | FInvokeStatic _ "cafThunk" _<-code])
+ assert "source SrcLoc uses its mixed-word/reference constructor"
+   (length [() | FInvokeSpecial "ghcjvm.rts.ConN" "<init>" "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)V"<-code]==1)
+ let rebound a=req{mrBodyAlts=[if rbaIdent old==rbaIdent alt then a else old | old<-mrBodyAlts req]}
+     forged=alt{rbaLiteralUses=[u{luEntryLabel=0} | u<-bodyAltLiteralUses alt]}
+ assert "source literal occurrence cannot change physical method" (isLeft (lowerLexicalThunkMethods doc (rebound forged) forged))
+ case output of
+   Nothing->pure ()
+   Just directory->do
+     createDirectoryIfMissing True directory
+     writeFile (directory </> "methods.json") (renderJson (PArr (map encodeFinishedMethodValue methods)))
+     writeFile (directory </> "request.json") (encodeModuleRequest req)
+ putStrLn "ModuleLexicalThunkMethodsCheck: actual 141 source-bound lexical methods and contextual native carrier checks passed; JVM/program execution PENDING"
+ where
+ wrongPrefix (a:b:FLdcInt n:copy:rest) | copy==wordCopyOp = a:b:FLdcInt (n+1):copy:rest
+ wrongPrefix (op:rest)=op:wrongPrefix rest
+ wrongPrefix []=[]
+ wordCopyOp=FInvokeStatic "java.util.Arrays" "copyOf" "([JI)[J"
+ isLiteral (FGetField _ "bodyLiterals" _)=True
+ isLiteral _=False
+ docHash="947936e97c4be60c90c4cde5bd53b2730753ba39052667ddd962e58f3567bf42"
+ sourceHash="cc07739aba6202cb797398c249fa5f092c41c456d9b85e98ce06cbc3cfe54c5e"
+ assert label ok=unless ok (fail label)
+ isLeft (Left _)=True
+ isLeft _=False
