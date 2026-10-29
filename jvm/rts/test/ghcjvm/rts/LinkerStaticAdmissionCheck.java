@@ -8,13 +8,16 @@ import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Malformed-manifest refusal checks for reachable static definitions and
- * constructor-kind slots/arguments. All bytecode and manifests belong to
- * this fixture; linking uses the real Loader without running guest code.
+ * constructor-kind slots/arguments, including lifted closure slots. All
+ * bytecode and manifests belong to this fixture; linking uses the real
+ * Loader without running guest code.
  * Source expectations are contract-derived, not native-observed outcomes.
  */
 public final class LinkerStaticAdmissionCheck {
@@ -30,7 +33,11 @@ public final class LinkerStaticAdmissionCheck {
   }
 
   private static Map<String, Object> bindingId(String name) {
-    return Map.of("entity", "binding", "module", "A", "name", name, "ns", "v", "unit", "main");
+    return bindingId("A", name);
+  }
+
+  private static Map<String, Object> bindingId(String module, String name) {
+    return Map.of("entity", "binding", "module", module, "name", name, "ns", "v", "unit", "main");
   }
 
   private static Map<String, Object> constructorId(String name) {
@@ -95,6 +102,234 @@ public final class LinkerStaticAdmissionCheck {
     });
   }
 
+  /** Two-label fixture used to prove closure slots resolve the declared target, not the entry by convention. */
+  private static byte[] closureModule(String runtimeTargetKind, int runtimeArity) {
+    return closureModule("A", "target", runtimeTargetKind, runtimeArity);
+  }
+
+  private static byte[] closureModule(String moduleName, String targetName,
+      String runtimeTargetKind, int runtimeArity) {
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc thunkClass = ClassDesc.of("ghcjvm.rts.Thunk");
+    ClassDesc registry = ClassDesc.of("ghcjvm.rts.CafRegistry");
+    MethodTypeDesc init = MethodTypeDesc.of(ConstantDescs.CD_void, info.arrayType(),
+        ConstantDescs.CD_Object.arrayType(), info.arrayType());
+    MethodTypeDesc block = MethodTypeDesc.of(info, code,
+        ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_String,
+        ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_int,
+        ConstantDescs.CD_int, ConstantDescs.CD_int);
+    MethodTypeDesc thunkInfo = MethodTypeDesc.of(info, code, ConstantDescs.CD_int, ConstantDescs.CD_String);
+    MethodTypeDesc thunkInit = MethodTypeDesc.of(ConstantDescs.CD_void, info);
+    MethodTypeDesc putIfAbsent = MethodTypeDesc.of(ConstantDescs.CD_Object,
+        ConstantDescs.CD_String, ConstantDescs.CD_Object);
+    return ClassFile.of().build(ClassDesc.ofInternalName("hs/main/" + moduleName), clb -> {
+      clb.withSuperclass(code);
+      clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      clb.withMethodBody("<init>", init, ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        if ("caf".equals(runtimeTargetKind)) {
+          cb.aload(2);
+          cb.iconst_0();
+          cb.getstatic(registry, "RUNTIME", registry);
+          cb.ldc(moduleName + "." + Json.render(bindingId(moduleName, targetName)));
+          cb.new_(thunkClass);
+          cb.dup();
+          cb.aload(0);
+          cb.iconst_1();
+          cb.ldc(moduleName + "." + targetName);
+          cb.invokestatic(info, "thunk", thunkInfo);
+          cb.invokespecial(thunkClass, "<init>", thunkInit);
+          cb.invokevirtual(registry, "putIfAbsent", putIfAbsent);
+          cb.aastore();
+        }
+        cb.return_();
+      });
+      clb.withMethodBody("run", MethodTypeDesc.of(ConstantDescs.CD_int,
+          ConstantDescs.CD_int, ClassDesc.of("ghcjvm.rts.Fiber")), ClassFile.ACC_PUBLIC, cb -> {
+            cb.ldc(Abi.RETURN);
+            cb.ireturn();
+          });
+      clb.withMethodBody("info", MethodTypeDesc.of(info, ConstantDescs.CD_int), ClassFile.ACC_PUBLIC, cb -> {
+        var entry = cb.newLabel();
+        var missing = cb.newLabel();
+        cb.iload(1);
+        cb.ifeq(entry);
+        cb.iload(1);
+        cb.iconst_1();
+        cb.if_icmpne(missing);
+        cb.aload(0);
+        cb.iload(1);
+        if ("caf".equals(runtimeTargetKind)) {
+          cb.ldc(moduleName + "." + targetName);
+          cb.invokestatic(info, "thunk", thunkInfo);
+        } else {
+          cb.ldc(Abi.FUNCTION);
+          cb.ldc(moduleName + "." + targetName);
+          cb.iconst_0();
+          cb.iconst_0();
+          cb.ldc(runtimeArity);
+          cb.iconst_0();
+          cb.iconst_0();
+          cb.invokestatic(info, "blockWithFormal", block);
+        }
+        cb.areturn();
+        cb.labelBinding(entry);
+        cb.aload(0);
+        cb.iload(1);
+        cb.ldc(Abi.FUNCTION);
+        cb.ldc("A.entry");
+        cb.iconst_1(); cb.iconst_0(); cb.iconst_1(); cb.iconst_0(); cb.iconst_0();
+        cb.invokestatic(info, "blockWithFormal", block);
+        cb.areturn();
+        cb.labelBinding(missing);
+        cb.aconst_null();
+        cb.areturn();
+      });
+    });
+  }
+
+  private static Map<String, byte[]> closureFixture(String slotKind, String targetKind,
+      int targetArity, int targetLabel, boolean reachableTarget) {
+    return closureFixture(slotKind, targetKind, targetKind, targetArity, targetLabel, reachableTarget, true);
+  }
+
+  private static Map<String, byte[]> closureFixture(String slotKind, String targetKind, String runtimeTargetKind,
+      int targetArity, int targetLabel, boolean reachableTarget, boolean includeTarget) {
+    return closureFixture(slotKind, targetKind, runtimeTargetKind, targetArity, targetLabel,
+        reachableTarget, includeTarget, true);
+  }
+
+  private static Map<String, byte[]> closureFixture(String slotKind, String targetKind, String runtimeTargetKind,
+      int targetArity, int targetLabel, boolean reachableTarget, boolean includeTarget, boolean includeStaticDefinition) {
+    return closureFixture(slotKind, targetKind, runtimeTargetKind, targetArity, targetArity,
+        targetLabel, reachableTarget, includeTarget, includeStaticDefinition);
+  }
+
+  private static Map<String, byte[]> closureFixture(String slotKind, String targetKind, String runtimeTargetKind,
+      int targetArity, int runtimeArity, int targetLabel, boolean reachableTarget,
+      boolean includeTarget, boolean includeStaticDefinition) {
+    List<Object> refs = reachableTarget ? List.of(bindingId("target")) : List.of();
+    List<Object> bindings = new ArrayList<>();
+    bindings.add(Map.of("id", bindingId("entry"), "refs", refs, "kind", "function",
+        "label", 0, "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int")));
+    Map<String, Object> target = new HashMap<>();
+    target.put("id", bindingId("target"));
+    target.put("refs", List.of());
+    target.put("kind", targetKind);
+    target.put("label", targetLabel);
+    target.put("result_reps", List.of("int#"));
+    if ("function".equals(targetKind)) {
+      target.put("arity", targetArity);
+      target.put("arg_reps", targetArity == 0 ? List.of() : List.of("int"));
+    }
+    if (includeTarget) {
+      if ("refused".equals(targetKind)) {
+        target.put("refusal", "fixture refusal");
+      }
+      bindings.add(target);
+    }
+    List<Object> closureConstructors = "static".equals(targetKind) && includeStaticDefinition
+        ? List.of(constructor("Nul", 1, List.of())) : List.of();
+    List<Object> closureDefinitions = "static".equals(targetKind) && includeStaticDefinition
+        ? List.of(definition("target", "Nul", List.of())) : List.of();
+    byte[] manifest = Json.render(Map.ofEntries(
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"),
+        Map.entry("module", "A"), Map.entry("class", "hs/main/A"),
+        Map.entry("bindings", bindings), Map.entry("imports", List.of()),
+        Map.entry("constructors", closureConstructors),
+        Map.entry("statics", List.of(Map.of("id", bindingId("target"), "kind", slotKind))),
+        Map.entry("static_defs", closureDefinitions))).getBytes(StandardCharsets.UTF_8);
+    Map<String, byte[]> jar = new HashMap<>();
+    jar.put("hs/main/A.class", closureModule(runtimeTargetKind, runtimeArity));
+    jar.put("hs/main/A.link.json", manifest);
+    return jar;
+  }
+
+  private static void closureSlots() throws Linker.Refused, Loader.Rejected, Json.Refused {
+    Linker callable = link(closureFixture("closure", "function", 1, 1, true));
+    Pap pap = null;
+    for (Object value : callable.staticsSnapshot()) {
+      if (value instanceof Pap found) {
+        pap = found;
+      }
+    }
+    check("closure function becomes PAP", pap != null && "A.target".equals(pap.fun.name) && pap.arityLeft == 1);
+
+    link(closureFixture("closure", "caf", 0, 1, true));
+    Object caf = CafRegistry.RUNTIME.get(Linker.cafKey("A", Json.render(bindingId("target"))));
+    check("closure CAF is the rooted registry resident", caf instanceof Thunk);
+
+    Linker constructorValue = link(closureFixture("closure", "static", 1, 1, true));
+    check("closure static value is constructed", constructorValue.staticsSnapshot().stream()
+        .anyMatch(value -> value instanceof Con.C0 con && "A.Nul".equals(con.info.name)));
+
+    Linker unreachable = link(closureFixture("closure", "addr", 1, 0, false));
+    check("unreachable bad closure remains null", unreachable.staticsSnapshot().isEmpty());
+
+    refused(closureFixture("closure", "addr", 1, 1, true),
+        "closure slot A.target names a binding of unsupported kind addr");
+    refused(closureFixture("closure", "data", 1, 1, true),
+        "closure slot A.target names a binding of unsupported kind data");
+    refused(closureFixture("closure", "function", 0, 1, true),
+        "closure slot A.target names a function with formal arity 0");
+    refused(closureFixture("closure", "function", 1, 2, true),
+        "closure slot A.target names A.target, which labels no info in A");
+    refused(closureFixture("closure", "function", "caf", 1, 1, true, true),
+        "closure slot A.target labels a THUNK info, not a FUNCTION");
+    refused(closureFixture("closure", "function", "function", 1, 0, 1, true, true, true),
+        "closure slot A.target labels a function with formal arity 0");
+    refused(closureFixture("closure", "caf", "caf", 0, 0, 0, true, true, true),
+        "closure slot A.target label resolves to A.entry");
+    refused(closureFixture("addr", "function", 1, 1, true),
+        "static address A.target is not an addr binding");
+    refused(closureFixture("closure", "static", "function", 0, 1, true, true, false),
+        "reachable binding A.target is not a static constructor");
+    refused(closureFixture("closure", "refused", 0, 1, true),
+        "reachable binding A.target is refused: fixture refusal");
+    refused(closureFixture("closure", "function", "function", 1, 1, true, false),
+        "missing identity A.target");
+    Linker crossModule = link(twoModuleClosureFixture(false));
+    check("cross-module closure owner is resolved", crossModule.staticsSnapshot().stream()
+        .anyMatch(value -> value instanceof Pap papValue && "B.target".equals(papValue.fun.name)));
+    Linker sameScc = link(twoModuleClosureFixture(true));
+    Set<String> functions = new HashSet<>();
+    for (Object value : sameScc.staticsSnapshot()) {
+      if (value instanceof Pap papValue) {
+        functions.add(papValue.fun.name);
+      }
+    }
+    check("same-SCC closure values fill after both instances", functions.containsAll(List.of("A.entry", "B.target")));
+  }
+
+  private static Map<String, byte[]> twoModuleClosureFixture(boolean cycle) {
+    List<Object> aBindings = List.of(Map.of("id", bindingId("entry"),
+        "refs", List.of(bindingId("B", "target")), "kind", "function", "label", 0,
+        "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int")));
+    List<Object> bBindings = List.of(Map.of("id", bindingId("B", "target"),
+        "refs", cycle ? List.of(bindingId("entry")) : List.of(), "kind", "function", "label", 1,
+        "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int")));
+    Map<String, byte[]> jar = new HashMap<>();
+    jar.put("hs/main/A.class", closureModule("A", "target", "function", 1));
+    jar.put("hs/main/B.class", closureModule("B", "target", "function", 1));
+    jar.put("hs/main/A.link.json", closureManifest("A", "hs/main/A", aBindings,
+        List.of(Map.of("id", bindingId("B", "target"), "kind", "closure"))));
+    jar.put("hs/main/B.link.json", closureManifest("B", "hs/main/B", bBindings,
+        cycle ? List.of(Map.of("id", bindingId("entry"), "kind", "closure")) : List.of()));
+    return jar;
+  }
+
+  private static byte[] closureManifest(String module, String className,
+      List<Object> bindings, List<Object> statics) {
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
+        Map.entry("class", className), Map.entry("bindings", bindings), Map.entry("imports", List.of()),
+        Map.entry("constructors", List.of()), Map.entry("statics", statics), Map.entry("static_defs", List.of())))
+        .getBytes(StandardCharsets.UTF_8);
+  }
+
   /** In-memory JAR entries, with explicit bindings and reachability. */
   private static Map<String, byte[]> fixture(List<Object> constructors,
       List<Object> slots, List<Object> definitions, List<String> staticNames,
@@ -138,7 +373,7 @@ public final class LinkerStaticAdmissionCheck {
       link(jar);
       throw new AssertionError("linked malformed manifest: expected " + expected);
     } catch (Linker.Refused problem) {
-      check("exact refusal: " + expected, expected.equals(problem.getMessage()));
+      check("exact refusal: " + expected + "; got " + problem.getMessage(), expected.equals(problem.getMessage()));
     }
   }
 
@@ -251,6 +486,7 @@ public final class LinkerStaticAdmissionCheck {
     definitions();
     constructorKinds();
     nullarySharing();
+    closureSlots();
     System.out.println("linker-static-admission-checks " + checks);
   }
 }

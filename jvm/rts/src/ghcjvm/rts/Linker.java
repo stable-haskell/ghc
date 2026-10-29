@@ -34,10 +34,12 @@ import java.util.Set;
  * constructor therefore never runs for a program that is refused. After all
  * instances exist, {@link #fillCafs} fills every deferred slot in one pass:
  * cross-module CAF slots, own-CAF slots (asserted identical to the
- * constructor-written resident: one logical writer), and static constructors
+ * constructor-written resident: one logical writer), static constructors
  * (function fields become {@code Pap.ofFunction} values, CAF fields the
- * registry cells). A reachable cross-module CAF reference, and any static
- * constructor field naming another module's binding, pulls the owner's
+ * registry cells), and lifted {@code closure} slots (functions become PAPs;
+ * CAFs reuse their registry cells). A reachable cross-module CAF reference,
+ * and any static constructor or closure field naming another module's
+ * binding, pulls the owner's
  * module into the planned and constructed set like an import.
  *
  * <p>Both {@code plan} and {@code instance} walk the module-import graph with
@@ -60,7 +62,8 @@ public final class Linker {
 
   /** A checked module: its class, namespace prefix, imports, statics and constructors. */
   private record Plan(String className, String modulePrefix, String[] importModules, int[] importLabels, Object[] statics,
-      Info[] constructors, List<CafFill> cafFills, List<OwnCaf> ownCafs, List<String> staticOwners) {}
+      Info[] constructors, List<CafFill> cafFills, List<OwnCaf> ownCafs, List<ClosureFunctionFill> closureFunctions,
+      List<ClosureCafFill> closureCafs, List<String> staticOwners) {}
 
   /**
    * A reachable cross-module CAF slot. The cell cannot be built during {@link #plan}: it needs the owning module's
@@ -74,6 +77,12 @@ public final class Linker {
    * asserts identity, so the two writes are one logical writer (XR-7).
    */
   private record OwnCaf(int index, String key, int label) {}
+
+  /** A reachable lifted binding value whose function PAP needs its owner's constructed instance. */
+  private record ClosureFunctionFill(int index, String owner, String key, int label) {}
+
+  /** A reachable lifted CAF binding value; an owner module's slot still asserts its constructor-written resident. */
+  private record ClosureCafFill(int index, String owner, String key, int label) {}
 
   /** A statics-array slot naming a deferred static constructor. */
   private record Slot(String module, int index) {}
@@ -731,7 +740,10 @@ public final class Linker {
     Object[] statics = new Object[st.size()];
     List<CafFill> cafFills = new ArrayList<>();
     List<OwnCaf> ownCafs = new ArrayList<>();
+    List<ClosureFunctionFill> closureFunctions = new ArrayList<>();
+    List<ClosureCafFill> closureCafs = new ArrayList<>();
     List<String> deferred = new ArrayList<>();
+    Set<String> owners = new HashSet<>();
     for (int k = 0; k < statics.length; k++) {
       Map<String, Object> sm = Json.obj(st.get(k), "static");
       String sk = key(sm.get("id"));
@@ -743,6 +755,41 @@ public final class Linker {
         statics[k] = reachable.contains(sk) ? addrValue(sk) : null;
       } else if (kind.equals("constructor")) {
         statics[k] = nullaryValue(sk);
+      } else if (kind.equals("closure")) {
+        if (reachable.contains(sk)) {
+          Binding target = bindings.get(sk);
+          if (target == null) {
+            throw new Refused("missing identity " + prettyKey(sk));
+          }
+          Map<String, Object> id = Json.obj(target.entry().get("id"), "id");
+          if (!"binding".equals(id.get("entity")) || id.containsKey("ord")) {
+            throw new Refused("closure slot " + prettyKey(sk) + " is not a unique external binding");
+          }
+          Object targetKind = target.entry().get("kind");
+          if ("refused".equals(targetKind)) {
+            throw new Refused("reachable binding " + pretty(target.entry().get("id")) + " is refused: "
+                + target.entry().get("refusal"));
+          }
+          if ("function".equals(targetKind)) {
+            int arity = Json.num(target.entry().get("arity"), "arity");
+            if (arity < 1) {
+              throw new Refused("closure slot " + prettyKey(sk) + " names a function with formal arity " + arity);
+            }
+            owners.add(target.module());
+            closureFunctions.add(new ClosureFunctionFill(k, target.module(), sk,
+                Json.num(target.entry().get("label"), "label")));
+          } else if ("caf".equals(targetKind)) {
+            owners.add(target.module());
+            closureCafs.add(new ClosureCafFill(k, target.module(), sk,
+                Json.num(target.entry().get("label"), "label")));
+          } else if ("static".equals(targetKind)) {
+            staticSlots.computeIfAbsent(sk, x -> new ArrayList<>()).add(new Slot(module, k));
+            deferred.add(sk);
+          } else {
+            throw new Refused("closure slot " + prettyKey(sk) + " names a binding of unsupported kind " + targetKind);
+          }
+        }
+        statics[k] = null;
       } else if (reachable.contains(sk)) {
         staticSlots.computeIfAbsent(sk, x -> new ArrayList<>()).add(new Slot(module, k));
         deferred.add(sk);
@@ -755,7 +802,6 @@ public final class Linker {
     // cycle and reachability checks all run in plan(), before any class
     // is instantiated. Values are built by fillCafs after all instances
     // exist. Slots are validated in manifest order, like the old builder.
-    Set<String> owners = new HashSet<>();
     validateStatics(deferred, owners);
     List<String> staticOwners = new ArrayList<>(owners);
     staticOwners.sort(null);
@@ -779,7 +825,7 @@ public final class Linker {
     }
     checked.put(module,
         new Plan(className, modulePrefix, importModules, importLabels, statics, cons, List.copyOf(cafFills),
-            List.copyOf(ownCafs), List.copyOf(staticOwners)));
+            List.copyOf(ownCafs), List.copyOf(closureFunctions), List.copyOf(closureCafs), List.copyOf(staticOwners)));
     ModuleFrame frame = new ModuleFrame(module);
     frame.importModules = importModules;
     frame.importLabels = importLabels;
@@ -921,6 +967,31 @@ public final class Linker {
         }
         p.statics()[o.index()] = resident;
       }
+      for (ClosureFunctionFill f : p.closureFunctions()) {
+        Object value = staticValues.get(f.key());
+        if (value == null) {
+          value = closureFunctionValue(f.owner(), f.key(), f.label());
+          staticValues.put(f.key(), value);
+        }
+        p.statics()[f.index()] = value;
+      }
+      for (ClosureCafFill c : p.closureCafs()) {
+        Info info = ownerInfo("closure slot " + prettyKey(c.key()), c.owner(), c.key(), c.label());
+        if (!prettyKey(c.key()).equals(info.name)) {
+          throw new Refused("closure slot " + prettyKey(c.key()) + " label resolves to " + info.name);
+        }
+        if (info.kind != Abi.THUNK) {
+          throw new Refused("closure slot " + prettyKey(c.key()) + " labels a " + infoKindName(info.kind) + " info, not a THUNK");
+        }
+        Object resident = CafRegistry.RUNTIME.putIfAbsent(cafKey(c.owner(), c.key()), Thunk.cafThunk(info));
+        if (c.owner().equals(module)) {
+          Object current = p.statics()[c.index()];
+          if (current != resident) {
+            throw new Refused("own closure CAF slot " + prettyKey(c.key()) + " holds a second cell, not the registry resident");
+          }
+        }
+        p.statics()[c.index()] = resident;
+      }
     }
     for (List<String> group : buildOrder) {
       if (group.size() == 1 && !isSelfLoop(group.get(0))) {
@@ -1029,6 +1100,21 @@ public final class Linker {
     if (info.kind != Abi.FUNCTION) {
       throw new Refused("static " + prettyKey(context) + " names " + prettyKey(key) + " as a function, but it labels a "
           + infoKindName(info.kind) + " info, not a FUNCTION");
+    }
+    return Pap.ofFunction(info);
+  }
+
+  /** A closure slot may expose only the exact, positive-arity function recorded for its binding identity. */
+  private Object closureFunctionValue(String ownerModule, String key, int label) throws Refused {
+    Info info = ownerInfo("closure slot " + prettyKey(key), ownerModule, key, label);
+    if (!prettyKey(key).equals(info.name)) {
+      throw new Refused("closure slot " + prettyKey(key) + " label resolves to " + info.name);
+    }
+    if (info.kind != Abi.FUNCTION) {
+      throw new Refused("closure slot " + prettyKey(key) + " labels a " + infoKindName(info.kind) + " info, not a FUNCTION");
+    }
+    if (info.formalArity < 1) {
+      throw new Refused("closure slot " + prettyKey(key) + " labels a function with formal arity " + info.formalArity);
     }
     return Pap.ofFunction(info);
   }
