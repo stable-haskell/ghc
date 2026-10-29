@@ -213,11 +213,23 @@ public final class NativeLazyListTakeExecutionCheck {
     List<Object> privateRows = array(envelope.get("private_infos"), "envelope.private_infos");
     check("private Info is exactly one root-allocation row", privateRows.size() == 1);
     Map<String, Object> privateRow = object(privateRows.get(0), "private_infos[0]");
+    check("private Info wire owner is the exact public Main.main_sat binding",
+        identityKey(privateRow.get("owner"), "private_infos[0].owner").equals(
+            "main/Main/main_sat/v/0"));
+    Map<String, Object> privateLocal = object(privateRow.get("local"), "private_infos[0].local");
+    check("private Info local key stays owner-local with its colliding source name and ordinal",
+        !privateLocal.containsKey("unit") && !privateLocal.containsKey("module")
+            && string(privateLocal.get("name"), "private_infos[0].local.name").equals("main_sat")
+            && number(privateLocal.get("ord"), "private_infos[0].local.ord") == 0);
     check("wire private path is the empty allocation-root path", array(privateRow.get("path"),
         "private_infos[0].path").isEmpty());
     int privateIndex = number(privateRow.get("info_index"), "private_infos[0].info_index");
+    int privateLabel = number(privateRow.get("label"), "private_infos[0].label");
     check("private Info index binds to the emitted private method", privateIndex ==
         methods.get(1).infos().get(0).index());
+    check("private Info label follows its source private method and owner label",
+        privateLabel == methods.get(1).infos().get(0).index()
+            && privateLabel > methods.get(0).infos().get(0).index());
 
     refuses("carrier rejects reserve(4,0) for the one-reference private body", mutateEnvelope(bytes, mutant -> {
       List<Object> rows = array(mutant.get("methods"), "mutant.methods");
@@ -251,9 +263,20 @@ public final class NativeLazyListTakeExecutionCheck {
           "mutant.private_infos[0]");
       row.put("info_index", 0);
     }));
-    refuses("consumer rejects a private Info path that points inside the owner RHS", mutateEnvelope(bytes,
-        mutant -> object(array(mutant.get("private_infos"), "mutant.private_infos").get(0),
-            "mutant.private_infos[0]").put("path", List.of(0))));
+    refuses("consumer rejects a private Info owner absent from the emitted source methods",
+        mutateEnvelope(bytes, mutant -> {
+          Map<String, Object> row = object(array(mutant.get("private_infos"), "mutant.private_infos").get(0),
+              "mutant.private_infos[0]");
+          object(row.get("owner"), "private_infos[0].owner").put("module", "Elsewhere");
+        }));
+    refuses("consumer rejects a private Info label that disagrees with the emitted method",
+        mutateEnvelope(bytes, mutant -> object(
+            array(mutant.get("private_infos"), "mutant.private_infos").get(0),
+            "mutant.private_infos[0]").put("label", 0)));
+    check("binary consumer accepts a structurally valid path value; source-path proof stays in the producer",
+        !ModuleEnvelopeMain.buildEntries(mutateEnvelope(bytes, mutant -> object(
+            array(mutant.get("private_infos"), "mutant.private_infos").get(0),
+            "mutant.private_infos[0]").put("path", List.of(0)))).isEmpty());
 
     Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(bytes);
     String classEntry = string(envelope.get("class"), "envelope.class") + ".class";

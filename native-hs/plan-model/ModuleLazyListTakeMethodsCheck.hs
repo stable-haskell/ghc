@@ -59,8 +59,24 @@ main = do
   cycleSlot <- maybe (fail "actual request omitted recursive cycle static") pure
     (elemIndex cycleTail (map LM.staticEntryId (mrStatics req)))
   direct <- either fail pure (lowerLazyListTakeMethods doc req alt)
+  let privateDeclarations = [(piOwner private, piLabel private)]
+      providedBindings = map mbId (mrBindings req)
+      methodLabels = [(fmBinding method, toInteger (miIndex info))
+        | method <- direct, info <- fmInfos method]
+      carrier methods method = validateFinishedMethodWithPrivateInfos
+        privateDeclarations providedBindings methodLabels methods method
   case direct of
     [owner, privateMethod] -> do
+      assert "finished-method carrier accepts the declared source private thunk"
+        (not (isLeft (carrier direct privateMethod)))
+      assert "finished-method carrier rejects private reserve(4,0) for one REF frame"
+        (isLeft (carrier [owner, privateMethod
+          {fmCode = changePrivateReserve (fmCode privateMethod)}] privateMethod
+          {fmCode = changePrivateReserve (fmCode privateMethod)}))
+      assert "finished-method carrier rejects an extra pending REF frame"
+        (isLeft (carrier [owner, privateMethod
+          {fmCode = addPrivateFrame (fmCode privateMethod)}] privateMethod
+          {fmCode = addPrivateFrame (fmCode privateMethod)}))
       assert "actual source placement reserves one public and one private method"
         (blockLabels == [baseLabel, baseLabel + 1]
           && map fmName direct == ["b" ++ show baseLabel, "b" ++ show (baseLabel + 1)])
@@ -159,6 +175,8 @@ main = do
                       | old <- mrBodyAlts request]}
   assert "private path cannot be rebound from the allocating root Let to its RHS"
     (isLeft (lowerLazyListTakeMethods doc (replaceAlt req badPath) badPath))
+  assert "native source request validator rejects a non-root private allocation path"
+    (isLeft (validateSourceModuleRequest doc (replaceAlt req badPath)))
   badPrivateOwner <- case alt of
     RefLetBodyAlt{} -> pure (alt {rbaPrivateInfos = [private {piOwner = entry {LM.identOrd = Just 1}}]})
     _ -> fail "actual lazy-list owner must retain RefLetBodyAlt"
@@ -232,6 +250,15 @@ main = do
     sourceAlt request = case [a | a@RefLetBodyAlt{} <- mrBodyAlts request, rbaIdent a == entry] of
       [one] -> pure one
       _ -> fail "actual producer must emit exactly one cgrun006 RefLetBodyAlt"
+    changePrivateReserve (FLoadRef 1 : FLdcInt 0 : FLdcInt 2 : rest) =
+      FLoadRef 1 : FLdcInt 4 : FLdcInt 0 : changePrivateReserve rest
+    changePrivateReserve (op:rest) = op : changePrivateReserve rest
+    changePrivateReserve [] = []
+    addPrivateFrame code = case break (== pushInfo) code of
+      (prefix, op:suffix) -> prefix ++ [op, FLoadRef 1, FLoadRef 2, pushR,
+        FLoadRef 1, FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;",
+        pushInfo] ++ suffix
+      (_, []) -> code
     changeStaticKind key kind row
       | LM.staticEntryId row == key = row {LM.staticEntryKind = kind}
       | otherwise = row
