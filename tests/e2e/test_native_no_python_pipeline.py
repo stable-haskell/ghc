@@ -18,8 +18,10 @@ interpreter must also be denied by the derived profile before the compiler
 runs. This covers the normal fresh-source path only; metadata pruning and the
 optional --prune route are outside this test (staged in the prune-transport
 lane), as is boot/Java validation (staged in the boot-validator lanes).
-Actual no-Python qualification is UNRUN here and owed to the admitted heavy
-window owned by Root.
+Native-only copies may bind GHC_JVM_NATIVE_ONLY_FIXTURE: its exact inventory
+authenticates absent legacy assets while the retained receipt still supplies
+Python provenance. The fixture is rechecked after the test, including failure.
+Actual no-Python qualification is owed to the admitted heavy window.
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +43,12 @@ basics = importlib.util.module_from_spec(BASICS_SPEC)
 sys.modules[BASICS_SPEC.name] = basics
 BASICS_SPEC.loader.exec_module(basics)
 common, demo, jvm_sandbox = basics.common, basics.demo, basics.common.jvm_sandbox
+ASSETS_SPEC = importlib.util.spec_from_file_location(
+    "native_only_assets_for_no_python", ROOT / "tests/e2e/test_native_without_python_assets.py")
+assert ASSETS_SPEC is not None and ASSETS_SPEC.loader is not None
+assets = importlib.util.module_from_spec(ASSETS_SPEC)
+sys.modules[ASSETS_SPEC.name] = assets
+ASSETS_SPEC.loader.exec_module(assets)
 
 SOURCE = (
     "-- SPDX-License-Identifier: Apache-2.0\n"
@@ -82,15 +91,27 @@ def _store_root(path: Path) -> Path:
     return store / relative.parts[0]
 
 
-def _python_bindings(prefix: Path, clean_path: str) -> PythonBindings:
-    """Derive only from the installed receipt, Python path record and PATH."""
+def _python_bindings(prefix: Path, clean_path: str, *,
+                     native_only_record: Path | None = None,
+                     native_only_cli: Path | None = None) -> PythonBindings:
+    """Bind recorded Python denies; absent assets require an authenticated copy.
+
+    The native-only inventory proves absence before and after execution. It
+    does not replace interpreter/library provenance or any sandbox control.
+    """
+    native_only = native_only_record is not None
+    if native_only:
+        if native_only_cli is None or native_only_cli.parent.parent != prefix:
+            raise AssertionError("native-only fixture must bind this exact installed CLI")
+        assets.verify_native_only_fixture(native_only_record, native_only_cli)
     lib = prefix / "libexec/ghc-jvm"
     share = prefix / "share/ghc-jvm"
     receipt_path = share / "validation-receipt.json"
     index_path = share / "bootlib.index.json"
     pythonpath_path = lib / "validator-pythonpath.txt"
     frontend_tools_path = lib / "frontend-tools-path.txt"
-    for path in (receipt_path, index_path, pythonpath_path, frontend_tools_path):
+    for path in (receipt_path, index_path, frontend_tools_path,
+                 *(() if native_only else (pythonpath_path,))):
         if not path.is_file():
             raise AssertionError(f"installed Python provenance is missing: {path}")
 
@@ -124,9 +145,10 @@ def _python_bindings(prefix: Path, clean_path: str) -> PythonBindings:
     for origin in origins:
         python_roots.add(_store_root(Path(origin)))
 
-    recorded_paths = pythonpath_path.read_text(encoding="utf-8").strip()
+    recorded_paths = (pythonpath_path.read_text(encoding="utf-8").strip()
+                      if pythonpath_path.is_file() else "")
     python_paths = [Path(value).resolve(strict=True) for value in recorded_paths.split(os.pathsep) if value]
-    if not python_paths:
+    if not python_paths and not native_only:
         raise AssertionError("installed Python import-path record is empty")
     for path in python_paths:
         python_roots.add(_store_root(path))
@@ -155,9 +177,13 @@ def _python_bindings(prefix: Path, clean_path: str) -> PythonBindings:
 
     helpers: set[Path] = set()
     validator_package = lib / "jstg2"
-    if not validator_package.is_dir():
+    if not validator_package.is_dir() and not native_only:
         raise AssertionError(f"installed legacy validator package is missing: {validator_package}")
-    helpers.add(validator_package.resolve(strict=True))
+    helpers.add(validator_package.resolve(strict=not native_only))
+    if native_only:
+        helpers.update(lib / name for name in
+                       ("ghc_jvm.py", "procgroup.py", "agent_env.py",
+                        "prune_executable_metadata.py"))
     for path in lib.rglob("*.py"):
         if path.is_file():
             helpers.add(path.resolve(strict=True))
@@ -178,19 +204,24 @@ def _python_bindings(prefix: Path, clean_path: str) -> PythonBindings:
             raise AssertionError(f"protected Python helper source is missing: {path}")
         helpers.add(path.resolve(strict=True))
     for helper in sorted(helpers, key=str):
-        if helper.is_dir():
+        if helper == validator_package or helper.is_dir():
             deny_rules.append(f'(deny file-read* (subpath "{_safe_literal(helper)}"))')
         else:
             deny_rules.append(f'(deny file-read* (literal "{_safe_literal(helper)}"))')
     # The path record itself is only legacy Python launch configuration.
-    deny_rules.append(f'(deny file-read* (literal "{_safe_literal(pythonpath_path.resolve(strict=True))}"))')
+    deny_rules.append(f'(deny file-read* (literal "{_safe_literal(pythonpath_path.resolve(strict=not native_only))}"))')
 
     files: dict[str, Path] = {
         "python_validation_receipt": receipt_path,
         "bootlib_index": index_path,
-        "validator_pythonpath": pythonpath_path,
         "frontend_tools_path": frontend_tools_path,
     }
+    if native_only:
+        assert native_only_record is not None
+        files["native_only_fixture"] = native_only_record
+        files["native_only_fixture_helper"] = Path(assets.__file__).resolve(strict=True)
+    else:
+        files["validator_pythonpath"] = pythonpath_path
     for number, executable in enumerate(sorted(python_bins, key=str)):
         if executable.is_file():
             files[f"python_executable_{number}"] = executable
@@ -234,7 +265,15 @@ class NativeNoPythonPipeline(unittest.TestCase):
         work = demo.fresh_work(self, "native-no-python-")
         source = work / "Main.hs"
         source.write_text(SOURCE, encoding="utf-8")
-        python = _python_bindings(pro.cli.parent.parent, pro.env.get("PATH", ""))
+        raw_fixture = os.environ.get("GHC_JVM_NATIVE_ONLY_FIXTURE")
+        native_only_record = Path(raw_fixture) if raw_fixture else None
+        python = _python_bindings(pro.cli.parent.parent, pro.env.get("PATH", ""),
+                                  native_only_record=native_only_record,
+                                  native_only_cli=pro.cli if native_only_record else None)
+        if native_only_record is not None:
+            # Admission also runs on failure: assets introduced during a run
+            # cannot disappear from the result merely because compilation failed.
+            self.addCleanup(assets.verify_native_only_fixture, native_only_record, pro.cli)
         restricted = _restricted_profile(self, pro.profile, work / "no-python.sb", python.deny_rules)
         parent_profile = pro.profile
         pro.profile = restricted
@@ -268,6 +307,7 @@ class NativeNoPythonPipeline(unittest.TestCase):
             "python_exec_denied": [str(path) for path in python.executables],
             "python_runtime_and_recorded_library_roots_denied": [str(path) for path in python.roots],
             "installed_and_checkout_python_helpers_denied": [str(path) for path in python.helpers],
+            "authenticated_native_only_fixture": str(native_only_record) if native_only_record else None,
             "counterfactual": "same recorded interpreter and code must succeed under caller profile and fail under derived no-Python profile",
             "metadata_pruning": "outside this test",
             "validator_boot_routes": "tests/e2e/test_native_boot_java_installed_hello_pipeline.py and tests/e2e/test_boot_validator_java_readonly_pipeline.py (not this test)",
@@ -400,7 +440,9 @@ class NoPythonPureControls(unittest.TestCase):
         self.assertIn("_python_bindings", source)
         self.assertIn('files["no_python_test_module"]', source)
         self.assertIn('files["generated_main_source"]', source)
-        self.assertIn("basics._compile", source)
+        self.assertIn("commands[\"required_compile_launcher\"]", source)
+        self.assertIn("demo.run_child", source)
+        self.assertIn("_assert_compiler_profile_applied", source)
         self.assertIn("basics._run_jar", source)
         self.assertIn("metadata_pruning", source)
 
@@ -430,6 +472,77 @@ class NoPythonPureControls(unittest.TestCase):
         self.assertIn("_store_root", segment)
         self.assertNotIn("/nix/store/*", segment)
         self.assertNotIn("rglob", segment.split("# Deny exact Python executables")[0])
+
+
+
+class NativeOnlyPythonBindingsControls(unittest.TestCase):
+    def setUp(self) -> None:
+        import tempfile
+        temporary = tempfile.TemporaryDirectory(prefix="native-only-python-denies-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve(strict=True)
+        self.prefix = self.root / "install"
+        self.lib = self.prefix / "libexec/ghc-jvm"
+        share = self.prefix / "share/ghc-jvm"
+        self.lib.mkdir(parents=True)
+        share.mkdir(parents=True)
+        self.cli = self.prefix / "bin/native"
+        self.record = self.root / "fixture.json"
+        self.record.write_text("{}", encoding="utf-8")
+        self.tools = self.root / "tools"
+        self.tools.mkdir()
+        index = b'{"fixture":"bound-index"}'
+        (share / "bootlib.index.json").write_bytes(index)
+        receipt = {"schema": 1, "index_sha256": basics._sha(index),
+                   "interpreter": {"executable": sys.executable},
+                   "jsonschema": {"module": json.__file__, "closure": []}}
+        (share / "validation-receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+        (self.lib / "frontend-tools-path.txt").write_text(str(self.tools), encoding="utf-8")
+
+    def test_absent_assets_without_fixture_still_refuse(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "installed Python provenance is missing"):
+            _python_bindings(self.prefix, str(self.tools))
+
+    def test_invalid_fixture_cannot_waive_missing_assets(self) -> None:
+        with mock.patch.object(assets, "verify_native_only_fixture",
+                               side_effect=ValueError("unbound fixture")) as verify:
+            with self.assertRaisesRegex(ValueError, "unbound fixture"):
+                _python_bindings(self.prefix, str(self.tools),
+                                 native_only_record=self.record, native_only_cli=self.cli)
+            verify.assert_called_once_with(self.record, self.cli)
+
+    def test_authenticated_native_only_keeps_provenance_and_absent_path_denies(self) -> None:
+        with mock.patch.object(assets, "verify_native_only_fixture", return_value={}) as verify:
+            bound = _python_bindings(self.prefix, str(self.tools),
+                                     native_only_record=self.record, native_only_cli=self.cli)
+            verify.assert_called_once_with(self.record, self.cli)
+        self.assertEqual(bound.interpreter, Path(sys.executable).resolve(strict=True))
+        self.assertTrue(bound.roots)
+        self.assertEqual(bound.files["native_only_fixture"], self.record)
+        self.assertNotIn("validator_pythonpath", bound.files)
+        self.assertIn(f'(deny file-read* (subpath "{self.lib / "jstg2"}"))', bound.deny_rules)
+        for name in ("validator-pythonpath.txt", "ghc_jvm.py"):
+            self.assertIn(f'(deny file-read* (literal "{self.lib / name}"))', bound.deny_rules)
+        self.assertTrue(any("deny process-exec" in rule for rule in bound.deny_rules))
+
+    def test_fixture_cannot_authenticate_another_prefix(self) -> None:
+        with mock.patch.object(assets, "verify_native_only_fixture") as verify:
+            with self.assertRaisesRegex(AssertionError, "exact installed CLI"):
+                _python_bindings(self.prefix, str(self.tools), native_only_record=self.record,
+                                 native_only_cli=self.root / "other/bin/native")
+            verify.assert_not_called()
+
+    def test_legacy_path_keeps_its_records_and_package_requirements(self) -> None:
+        pythonpath = self.lib / "validator-pythonpath.txt"
+        pythonpath.write_text(str(Path(json.__file__).parent), encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "legacy validator package is missing"):
+            _python_bindings(self.prefix, str(self.tools))
+        (self.lib / "jstg2").mkdir()
+        with mock.patch.object(assets, "verify_native_only_fixture") as verify:
+            bound = _python_bindings(self.prefix, str(self.tools))
+            verify.assert_not_called()
+        self.assertEqual(bound.files["validator_pythonpath"], pythonpath)
+        self.assertNotIn("native_only_fixture", bound.files)
 
 
 if __name__ == "__main__":
