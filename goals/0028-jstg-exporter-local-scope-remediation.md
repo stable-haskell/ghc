@@ -2232,15 +2232,18 @@ consequential native provenance/import metadata in isolated
 `jvm-ghc-wt-sol-native-imports-20261029`; Root independently reviews before
 expensive builds. Read-only lifted-case research is complete, not implementation.
 
-Actual active: Root integration/qualification, 1/4 session slots; no live
-product subagent. Delivered authors are not counted as active implementation.
-The immediate loop is local-module execution; no competing author on shared
-producer/carrier paths. New nested-case consumers need a source-derived frame/
-case design; idle capacity is not filled with unrelated helpers. Root reviewed
-and integrated source role/physical import fix `ceeb0c199`, Luna constructor-tag
+Actual active: Root integration/provenance routing; retained Sol author now owns
+native source-derived lifted-case/continuation support for actual args test03 in
+his isolated native-imports worktree. Luna native-link author is read-only checking
+the official harness adapter's trusted-native-orchestrator seam; no source defect
+was found in its first controls53PASS. Luna receipt author is delivered/retained.
+Root + Sol author + Luna read-only =3/4 session slots; only Root and Sol may
+currently write, no Muse worker, no queued/idle-as-implementation count. New case
+consumers wait for a reviewed explicit-stack interface, not unrelated helper work.
+Root reviewed/integrated role/physical-import fix `ceeb0c199`, Luna constructor-tag
 carrier `ca01be225` and retained-author bounds correction `5536112f3`. Carrier
-checks passed119 Java cases and pinned9.14/9.8.4 Haskell checks; it is source
-support only, not arguments qualification or a primop addition.
+checks119 Java + pinned9.14/9.8.4 Haskell PASS; source support only, no arguments
+qualification or primop addition.
 
 Latest functional diagnostic: full boot-closure Linker probe11PASS5.152s,
 `/private/tmp/jvm-ghc-native-local-full-linker-probe-1/result.json`, reproduces
@@ -2260,9 +2263,23 @@ Matched helper/seed/consumer installed, prior artifacts preserved under
 SHAacea821c003cbf23d5ea5245bdc5ad08dd0f4bae622db9b8743848e4b2dff47d,
 consumer SHAa7e6a6cefca4b8e3eb4e073945a5f1821a4b74094b2e85f08fbbaa3324664aee;
 archive bytes unchanged09a0639f but actual producer manifest regenerated.
-ONE heavy: final-prefix receipt mint running under Root,
-`/private/tmp/jvm-ghc-native-local-role-receipt-mint-1/`. Next command:
-maintained fresh installed Hello then local-module acceptance selectors.
+Final-prefix receipt mint PASS311.713s,
+`/private/tmp/jvm-ghc-native-local-role-receipt-mint-1/result.json`;
+receipt SHAcbd74394492f2bd78942dd6797379d7ac7dd6b9be9214006b3f9b97792a76b41.
+Maintained `make native-installed-hello-check` PASS80.060s (outer80.658),
+`/private/tmp/jvm-ghc-native-local-role-installed-hello-1/`: fresh external source,
+copied JAR twice exact Hello JVM!+LF, empty runtime stderr/0 and maintained cleanup.
+Actual `NativeInstalledCliBasics.test_04_local_import` PASS61.412s (outer61.865),
+`/private/tmp/jvm-ghc-native-local-role-installed-local-1/`: fresh Main+Greeting
+compiled by normal installed native command, copied JAR exact Hello Local!+LF,
+empty stderr/0. LINK LOOP CLOSED. Deliverable sources/JARs under
+`.build/deliverables/native-role-batch-20261029/{hello,local}/`; Hello SHA
+b24ba6e91920b015e893dcf31ceac78f6af1cb50c4f07b30f1b825278b19054c,
+local SHAb7d1a0192e7970e6269283e6d65a3053628817176fb23e156d58e969dcc6089e.
+ONE heavy FREE. Next qualification: official pinned cgrun003 after resolving its
+outer sandbox wrapper around native orchestration (known nested-policy EPERM;
+no unchanged retry). Keep per-stage generated-code sandboxes and hard caps.
+Next compiler outcome: actual args native cases/continuations, Sol retained owner.
 No new approval cycle. Setup childCPU600/wall1800; ordinary acceptance remains
 CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390.
 Latest previous receipt refresh PASS182.531s; prior269.246s and all failures
@@ -2325,9 +2342,8 @@ sha256sum guard stopped it (no compiler/mint). It could remove the old
 Original archive evidence preserved in `.build/boot-archive-before-zero-caf-consumer-20261029`;
 installed artifact backups and immutable native-only copy remain. Do not use
 recursive make dry-run as a no-side-effect proof.
-NEXT functional milestone: refreshed matched native installation -> fresh
-external local modules -> copied standalone JAR with exact stdout/empty stderr/0.
-Root owns this command. Do not remint each partial source commit.
+Local milestone now QUALIFIED by the fresh installed test above. Root owns
+next assembled qualification; do not remint each partial source commit.
 
 Args' next real dependency is source-derived lifted/VOID nested-case lowering:
 old scalar Plan/frame guards lack ref spills/ENTER/constructor dispatch.

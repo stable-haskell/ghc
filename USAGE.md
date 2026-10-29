@@ -471,23 +471,32 @@ outer-reporting correction are recorded in Goal 0028's CURRENT status.
 
 ## Native driver retirement gaps (provisional, bound results only)
 
-The 2026-10-29 verified prepared-installation baseline used pinned GHC `9.14`, source
+The 2026-10-29 verified prepared installation used pinned GHC `9.14`, source
 `2c2ebfa8a18a017f023d3681efc98e6731281abd`, base `4.22.0.0`,
 Temurin `25.0.3`, JSTG `jstg-2.2-draft`, RTS `ghc-jvm-rts-0.4-draft`,
 and the 64-bit native profile on macOS `26.5.2` / ARM64. Its normal native
 command had SHA-256 `2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336`;
-the envelope helper had SHA-256 `20efbdae1f0e92c1452f36bd03c028bcfd7134312a53635ea9d8423f54398c7c`.
-Fresh external Hello and changed-greeting recompilation passed with copied
-standalone JAR execution, exact output, empty runtime stderr and exit 0.
-Output paths containing spaces and `-o` also passed. Syntax-error builds left
-no JAR or partials; failed rebuilds preserved the
-previous runnable artifact. The four installed help/version/option-refusal
-checks also passed. A copied installation without Python assets passed a
-fresh compile and two copied-JAR runs. The stronger Python execution/read
-denial test is blocked before compilation by differing nested sandbox policy
-application; global Python exclusion is unqualified. This baseline refused arguments and local modules. The existing CURRENT
-roster in Goal 0028 records their active native source fixes and exact logs.
-Fresh toolchain setup and broader compatibility remain unqualified.
+the refreshed native envelope helper had SHA-256
+`acea821c003cbf23d5ea5245bdc5ad08dd0f4bae622db9b8743848e4b2dff47d`.
+The maintained `native-installed-hello-check` passed on that installation in
+80.060 seconds. Fresh external `Main.hs` compiled; only its JAR was copied to
+unrelated directories and launched twice with exact `Hello JVM!\n`, empty
+runtime stderr and exit 0. The local-module regression also passed in 61.412
+seconds: new `Main.hs` and `Greeting.hs` in the same source directory compiled,
+and the copied JAR printed exact `Hello Local!\n`, empty stderr and exit 0.
+The accepted JARs and source are retained under
+`.build/deliverables/native-role-batch-20261029/{hello,local}/` in the integration
+worktree. These are selected native compiler results, not full compatibility.
+
+Earlier bound installations passed changed-greeting recompilation, `-o` and
+paths containing spaces, failed-build atomicity and four installed option checks.
+A copied installation without Python assets passed a fresh compile and two
+copied-JAR runs. Their original bindings remain in Goal 0028 CURRENT; they are
+not fresh executions of every vector on the latest helper. The stronger Python
+execution/read denial test is blocked before compilation by differing nested
+sandbox policy application; global Python exclusion is unqualified. Arguments
+still refuse at native nested-case lowering. Fresh toolchain setup and broader
+compatibility remain unqualified.
 
 Accepted R stays exactly scoped and unchanged: the normal command
 `bin/jvm-unknown-java25-ghc` is qualified for fresh-Hello compile,
