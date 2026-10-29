@@ -129,7 +129,7 @@ public final class NativeListConstructorExecutionCheck {
         // Applying the source's dictionary leaves one reference argument pending. This fake
         // function is only a tail sink; it is never entered or used as an oracle.
         values[i] = Info.blockWithFormal(null, 0, Abi.FUNCTION, "<list-tail-sink>",
-            0, 0, 2, 0, 0);
+            0, 2, 2, 0, 0);
       } else if (kind.equals("caf")) {
         values[i] = null; // The generated module constructor installs its real CAF thunk.
       } else {
