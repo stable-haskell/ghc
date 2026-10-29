@@ -19,6 +19,7 @@ import ModuleRequest
 import ModuleBoxedFpCaseLower (boxedFpCaseShape, lowerBoxedFpCaseMethods)
 import ModuleBoxedDoubleCaseLower (boxedDoubleCaseShape, lowerBoxedDoubleCaseMethods)
 import ModuleIntConstructorLetLower
+import ModuleFpFmaCallLower
 import ModuleFpFmaLower (fpFmaShape, lowerFpFmaMethod)
 
 key :: AstIdent -> Maybe LM.Identity
@@ -35,6 +36,7 @@ source doc ident = case [(length binds,b,r) | AstBindGroup _ binds <- astItems d
   _ -> Nothing
 
 caseShape :: AstDoc -> LM.Identity -> Bool
+caseShape doc ident | fpFmaCallShape doc ident = True
 caseShape doc ident | fpFmaShape doc ident = True
 caseShape doc ident | boxedDoubleCaseShape doc ident = True
 caseShape doc ident | boxedFpCaseShape doc ident = True
@@ -174,6 +176,7 @@ isInt (AlgAlt tc) = canonical TyconEntity "Int" tc
 isInt _ = False
 
 caseResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int,Int,Int)]
+caseResumeLayout doc ident | fpFmaCallShape doc ident = Right [(0,0,0)]
 caseResumeLayout doc ident | fpFmaShape doc ident = Right []
 caseResumeLayout doc ident | boxedDoubleCaseShape doc ident = Right [(1,0,0)]
 caseResumeLayout doc ident | boxedFpCaseShape doc ident = Right []
@@ -194,6 +197,10 @@ caseResumeLayout doc ident = do
 -- | Source-owned entry and return-point descriptors. Consumers compare
 -- placement claims to these exact descriptors before using the tables.
 caseMethodInfos :: AstDoc -> LM.Identity -> Either String [MethodInfo]
+caseMethodInfos doc ident | fpFmaCallShape doc ident = do
+  label <- sourceLabel doc ident
+  pure [MethodInfo (fromInteger label) Thunk ("b"++show label) 0 0 0 0 0 False
+       ,MethodInfo (fromInteger (label+1)) ReturnPoint ("b"++show (label+1)) 1 1 0 0 0 False]
 caseMethodInfos doc ident | fpFmaShape doc ident = do
   label <- sourceLabel doc ident
   pure [MethodInfo (fromInteger label) Function ("b"++show label) 3 3 0 0 0 False]
@@ -305,6 +312,15 @@ validateSource doc rhs = walk (argsOf rhs) (maybe [] id (repsOf rhs)) (bodyOf rh
 -- result/saved lane and all emitted operations from the complete source.
 lowerRefCaseMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerRefCaseMethods doc req alt
+  | fpFmaCallShape doc (rbaIdent alt) = do
+      expected <- sourceLabel doc (rbaIdent alt)
+      unless (rbaLabel alt==expected && rbaInfoIndex alt==fromInteger expected)
+        (Left "FMA caller placement disagrees with source block allocation")
+      callee <- fpFmaCallCallee doc (rbaIdent alt)
+      workerLabel <- sourceLabel doc callee
+      unless ([mbLabel b | b<-mrBindings req,mbId b==callee]==[Just workerLabel])
+        (Left "FMA caller target label disagrees with source worker placement")
+      lowerFpFmaCallMethods doc req alt
   | fpFmaShape doc (rbaIdent alt) = do
       expectedLabel <- sourceLabel doc (rbaIdent alt)
       unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
@@ -336,7 +352,7 @@ lowerRefCaseMethods doc req alt = do
   let resumes = bodyAltResumes alt
   unless (case (null ps,alt) of (True,RefBodyAlt{}) -> True; (False,RefCaseBodyAlt{}) -> True; _ -> False)
     (Left "case alternative constructor disagrees with source suspension count")
-  unless (all (\r -> case r of CaseResume{} -> True; CaseWordResume{} -> crSavedW r == 1 && crSavedR r == 0 && crIncomingR r == 1) resumes)
+  unless (all (\r -> case r of CaseResume{} -> True; CaseWordResume{} -> crSavedW r == 1 && crSavedR r == 0 && crIncomingR r == 1; CaseWordResultResume{} -> False) resumes)
     (Left "word case resume variant must claim exactly one saved word")
   unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel
       && map crLabel resumes == [expectedLabel+1 .. expectedLabel+toInteger (length ps)])

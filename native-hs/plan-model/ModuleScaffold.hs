@@ -88,6 +88,8 @@ import FinishedMethod
   ( FinishedMethod (FinishedMethod)
   , FinishedOp
     ( FArrayLoad
+    , FArrayLoadLong
+    , FArrayStoreLong
     , FGetField
     , FGoto
     , FIfEq
@@ -1100,14 +1102,20 @@ joinCafRegistrations statics methods = do
             foreignRefs = [n | m<-methods,fmBinding m /= ident,n<-frameRefs m,n==label]
             wordRead = FGetField "ghcjvm.rts.Con$W1" "w0" "J"
             pops m = [name | FInvokeVirtual "ghcjvm.rts.Fiber" name _<-fmCode m,name `elem` ["popR","popW"]]
-        unless (validResume entry label resume && fmMaxLocals entry == 4 && fmMaxLocals resume == 2
-            && map miSavedW (fmInfos resume) == [0] && contiguous && null foreignRefs
+        let doubleProfile = validResume entry label resume && fmMaxLocals entry == 4 && fmMaxLocals resume == 2
+              && map miSavedW (fmInfos resume) == [0]
+              && length (filter (==wordRead) (fmCode entry)) == 1 && wordRead `notElem` fmCode resume
+              && reservePrefix "reserveCurrentSegment" 0 4 (fmCode resume)
+            wordProfile = validWordResume entry label resume && fmMaxLocals entry == 2 && fmMaxLocals resume == 4
+              && wordRead `notElem` fmCode entry && wordRead `notElem` fmCode resume
+              && length (filter (==FArrayStoreLong) (fmCode entry)) == 3
+              && length (filter (==FArrayLoadLong) (fmCode resume)) == 1
+              && reservePrefix "reserveCurrentSegment" 0 2 (fmCode resume)
+        unless ((doubleProfile || wordProfile) && contiguous && null foreignRefs
             && map frameRefs [entry,resume] == [[label],[]]
-            && length (filter (==wordRead) (fmCode entry)) == 1 && wordRead `notElem` fmCode resume
             && null (pops entry) && pops resume == ["popR"]
-            && reservePrefix "reserve" 0 1 (fmCode entry)
-            && reservePrefix "reserveCurrentSegment" 0 4 (fmCode resume))
-          (Left "collection CAF resume group disagrees with source-owned Double geometry")
+            && reservePrefix "reserve" 0 1 (fmCode entry))
+          (Left "collection CAF resume group disagrees with source-owned Double/word-result geometry")
         pure entry
       entry:resumes | length resumes == 2 -> do
         start <- case fmInfos entry of
@@ -1126,6 +1134,11 @@ joinCafRegistrations statics methods = do
           (Left "collection CAF resume group disagrees with source-owned word geometry")
         pure entry
       _ -> Left "collection CAF owners are not distinct"
+    validWordResume entry label m = fmOwner m==fmOwner entry && fmDocHash m==fmDocHash entry && fmSrcHash m==fmSrcHash entry
+      && fmName m=="b"++show label && case fmInfos m of
+        [i] -> miIndex i==label && miKind i==ReturnPoint && miFormalArity i==1
+          && miIncomingW i==1 && miIncomingR i==0 && miSavedW i==0 && miSavedR i==0 && not (miCaptureFullWidth i)
+        _ -> False
     reservePrefix helper wordsNeeded refsNeeded code = case code of
       FLabel _:FLoadRef 1:FLdcInt w:FLdcInt r:FInvokeVirtual "ghcjvm.rts.Fiber" name "(II)Z"
         :FIfNe ok:FLoadRef 1:FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I":FIReturn:FLabel ready:_ ->

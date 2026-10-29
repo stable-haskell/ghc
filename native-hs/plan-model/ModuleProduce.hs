@@ -105,6 +105,7 @@ import ModuleCollection
 import StaticImportSource
 import ModuleRequest
 import ModuleRefCaseLower (caseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
+import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleFpFmaLower (fpFmaShape)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
@@ -1265,7 +1266,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       layout <- caseResumeLayout doc ident_
       unless (length labels == length layout+1) (Left "REF case global block placement disagrees")
       let refs = caseGlobalRefs (closureBodyOf rhs_)
-          resumes = [if savedW == 0 then CaseResume l incoming saved else CaseWordResume l incoming saved savedW | (l,(incoming,saved,savedW)) <- zip (drop 1 labels) layout]
+          resumes = [if fpFmaCallShape doc ident_ then CaseWordResultResume l 0 0 1 else if savedW == 0 then CaseResume l incoming saved else CaseWordResume l incoming saved savedW | (l,(incoming,saved,savedW)) <- zip (drop 1 labels) layout]
           binding = ModuleBinding ident_ (if isFun cls_ then LM.KindFunction else LM.KindCaf) (Just label) (if isFun cls_ then Just (toInteger (length formals)) else Nothing)
             (if isFun cls_ then Just argSpells else Nothing) (if isFun cls_ then Just resultReps else Nothing) Nothing Nothing refs Nothing
             (Just (BodyInfo ("b"++show label++".info") argSpells [] (if fpFmaShape doc ident_ then Nothing else if isFun cls_ || not (null resumes) then Just ident_ else Nothing)))

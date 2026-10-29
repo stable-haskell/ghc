@@ -1,0 +1,13 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+{-# LANGUAGE MagicHash #-}
+module Main (main) where
+import GHC.Exts
+  ( Float#, Int (I#), fmaddFloat#, castFloatToWord32#
+  , word32ToWord#, word2Int# )
+{-# NOINLINE fused #-}
+fused :: Float# -> Float# -> Float# -> Float#
+fused x y z = fmaddFloat# x y z
+main :: IO ()
+main = case fused 1.00000011920928955078125# 0.99999988079071044921875# (-1.0#) of
+  result -> print (I# (word2Int# (word32ToWord# (castFloatToWord32# result))))

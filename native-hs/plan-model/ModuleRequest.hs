@@ -38,6 +38,7 @@ module ModuleRequest
   , RefBodyAlt (..)
   , CaseResume (..)
   , crSavedW
+  , crIncomingW
   , bodyAltResumes
   , RefusedBinding (..)
   , LiteralEntry (..)
@@ -202,11 +203,17 @@ data RefBodyAlt = RefBodyAlt
 data CaseResume = CaseResume
   { crLabel :: Integer, crIncomingR :: Int, crSavedR :: Int }
   | CaseWordResume { crLabel :: Integer, crIncomingR :: Int, crSavedR :: Int, crWordCount :: Int }
+  | CaseWordResultResume { crLabel :: Integer, crIncomingR :: Int, crSavedR :: Int, crResultWords :: Int }
   deriving (Eq, Show)
 
 crSavedW :: CaseResume -> Int
 crSavedW CaseResume{} = 0
 crSavedW CaseWordResume{crWordCount=n} = n
+crSavedW CaseWordResultResume{} = 0
+
+crIncomingW :: CaseResume -> Int
+crIncomingW CaseWordResultResume{crResultWords=n} = n
+crIncomingW _ = 0
 
 bodyAltResumes :: RefBodyAlt -> [CaseResume]
 bodyAltResumes RefBodyAlt{} = []
@@ -565,7 +572,7 @@ encodeRefBodyAlt alt = PObj $
   , ("result_reps", PArr (map PStr (rbaResultReps alt)))
   ] ++ case alt of
     RefBodyAlt{} -> []
-    RefCaseBodyAlt{} -> [("resumes",PArr [PObj ([("incoming_r",PInt (toInteger (crIncomingR r))),("label",PInt (crLabel r)),("saved_r",PInt (toInteger (crSavedR r)))] ++ [("saved_w",PInt (toInteger (crSavedW r))) | crSavedW r /= 0]) | r <- bodyAltResumes alt])]
+    RefCaseBodyAlt{} -> [("resumes",PArr [PObj ([("incoming_r",PInt (toInteger (crIncomingR r)))] ++ [("incoming_w",PInt (toInteger (crIncomingW r))) | crIncomingW r /= 0] ++ [("label",PInt (crLabel r)),("saved_r",PInt (toInteger (crSavedR r)))] ++ [("saved_w",PInt (toInteger (crSavedW r))) | crSavedW r /= 0]) | r <- bodyAltResumes alt])]
 
 decodeRefBodyAlt :: String -> JVal -> Either String RefBodyAlt
 decodeRefBodyAlt ctx val = do
@@ -596,18 +603,24 @@ decodeRefBodyAlt ctx val = do
   where
     resume value = do
       fields <- asObj "case resume" value
-      checkKeys "case resume" ["label","incoming_r","saved_r"] ["saved_w"] fields
+      checkKeys "case resume" ["label","incoming_r","saved_r"] ["saved_w","incoming_w"] fields
       label <- reqWord fields "label"
       incoming <- reqWord fields "incoming_r"
       saved <- reqWord fields "saved_r"
       unless (incoming <= 1 && saved <= 63) (Left "case resume lanes out of bounds")
-      case lookup "saved_w" fields of
-        Nothing -> pure (CaseResume label (fromInteger incoming) (fromInteger saved))
-        Just _ -> do
+      case (lookup "incoming_w" fields,lookup "saved_w" fields) of
+        (Nothing,Nothing) -> pure (CaseResume label (fromInteger incoming) (fromInteger saved))
+        (Just _,Nothing) -> do
+          incomingWords <- reqWord fields "incoming_w"
+          unless (incomingWords == 1 && incoming == 0 && saved == 0)
+            (Left "word-result case resume lanes out of bounds")
+          pure (CaseWordResultResume label 0 0 1)
+        (Nothing,Just _) -> do
           wordsSaved <- reqWord fields "saved_w"
           unless (wordsSaved == 1 && incoming == 1 && saved == 0)
             (Left "word case resume lanes out of bounds")
           pure (CaseWordResume label (fromInteger incoming) (fromInteger saved) 1)
+        _ -> Left "mixed incoming/saved word case resume is outside the bounded family"
     -- 'kvs' is do-local, so it cannot be captured from the enclosing
     -- scope: it travels as an explicit parameter (same defect class as
     -- the earlier envelope 'req' fix).
@@ -1182,7 +1195,7 @@ validateBodyAlt r providedIds importIds alt = do
   let rs = bodyAltResumes alt
   unless (all (\x -> crLabel x > rbaLabel alt && crLabel x <= word32Max
       && crIncomingR x `elem` [0,1] && crSavedR x >= 0 && crSavedR x <= 63
-      && (case x of CaseResume{} -> True; CaseWordResume{} -> crSavedW x == 1 && crIncomingR x == 1 && crSavedR x == 0)) rs
+      && (case x of CaseResume{} -> True; CaseWordResume{} -> crSavedW x == 1 && crIncomingR x == 1 && crSavedR x == 0; CaseWordResultResume{} -> crIncomingW x == 1 && crIncomingR x == 0 && crSavedR x == 0)) rs
       && nub (map crLabel rs) == map crLabel rs)
     (Left (ctx ++ ": invalid case resume placement"))
   mapM_ (requireMember (ctx ++ ".refs") (providedIds ++ importIds)) (rbaRefs alt)
