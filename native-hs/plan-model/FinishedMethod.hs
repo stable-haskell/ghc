@@ -1390,7 +1390,11 @@ checkLexicalWindows scope literals constructors methods m = do
   mapM_ (\(i,op) -> case op of
     FLoadRef slot | slot `elem` map fst arraySlots -> unless (i `elem` allowedLoads) (bad "copied array escape")
     FStoreRef slot | slot `elem` map fst arraySlots -> unless ((slot,i-1) `elem` arraySlots) (bad "copied array overwrite")
-    FNew cls | cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.ConN"] -> unless (i+8 `elem` allocations) (bad "unjoined allocation")
+    FNew cls -> do
+      unless (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.ConN","ghcjvm.rts.Con$W1","ghcjvm.rts.Con$R2"])
+        (bad "unadmitted allocation class")
+      when (cls `elem` ["ghcjvm.rts.Thunk","ghcjvm.rts.ConN"])
+        (unless (i+8 `elem` allocations) (bad "unjoined allocation"))
     FInvokeSpecial cls "<init>" d -> unless ((cls,d) `elem` allowedCtors) (bad "constructor descriptor")
     _ -> Right ()) indexed
   where
