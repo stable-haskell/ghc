@@ -57,12 +57,20 @@ model = simd_fma.model
 FIXTURE_DIR = ROOT / "tests/e2e/fixtures/native-fma-words"
 MAIN_PATH = FIXTURE_DIR / "Main.hs"
 MAIN_SHA256 = "f4f29be9511630be0c40b04e3cf52508679bd5d4f75df7400af70dc546207b9b"
+WORKER_LIBRARY_PATH = ROOT / "tests/e2e/fixtures/native-fma-workers/NativeFma.hs"
+WORKER_LIBRARY_SHA256 = "0eb421151ba2bd2720e29c5c49707de5be991c363e8c57ad67f4f19d1ad7eddc"
 ORACLE_PATH = ROOT / "tests/primops/fixtures/FloatingFmaSlice.hs"
 ORACLE_MAIN_PATH = ROOT / "tests/primops/fixtures/FloatingFmaSliceNativeMain.hs"
 ORACLE_SHA256 = "a587cb7ec823ee1ae3cf2fb2b5f39fb36ce0bb577d08b9e9f0105202c9deaf7a"
 ORACLE_MAIN_SHA256 = "04aa0b6988b4ac25cfe56dcc39c98f26716b4f19395daea608e71d99beb17e45"
 CASE_PATH = ROOT / "tests/primops/reg_cases/float-fma.json"
 CASE_SHA256 = "d0ca4cdf8a6a4092cd89d03ac6ee39de2503436a6b031f639bc31089f8f75016"
+EXACT_ORACLE_SOURCE = ROOT / "tests/primops/fixtures/fma-exact-oracle/FmaExactOracle.hs"
+EXACT_ORACLE_SOURCE_SHA256 = "3b221105d9addca259b6d68252804af088c39e15a74b20798c0d26664cc429dc"
+EXACT_ORACLE_EXPECTED = ROOT / "tests/primops/fixtures/fma-exact-oracle/native-exact385.expected"
+EXACT_ORACLE_EXPECTED_SHA256 = "4756a38eb9164cced1203610dc6d55298dc3cdc87bf88947eb9f1f614666ca1d"
+EXACT_ORACLE_README = ROOT / "tests/primops/fixtures/fma-exact-oracle/README.md"
+EXACT_ORACLE_README_SHA256 = "c42536c2cb99cae1ed9afa2b70bcba6288920d6b3eae17e2a2b0b9610f770791"
 CAPTURE_DOC = "Main.jstg.json"
 CAPTURE_RECEIPT = "receipt.json"
 LINK_PATH = "hs/main/Main.link.json"
@@ -134,6 +142,30 @@ def _original_inputs(test: unittest.TestCase) -> tuple[bytes, bytes, bytes]:
     test.assertEqual(case.get("families"), ["float", "double"])
     test.assertIn("exact finite/zero/subnormal/inf bits; NaN only result!=itself", case.get("evidence", ""))
     return result[0], result[1], result[2]
+
+
+def _exact385_inputs(test: unittest.TestCase) -> list[int]:
+    inputs = []
+    for path, digest, label in (
+        (EXACT_ORACLE_SOURCE, EXACT_ORACLE_SOURCE_SHA256, "FmaExactOracle source"),
+        (EXACT_ORACLE_EXPECTED, EXACT_ORACLE_EXPECTED_SHA256, "native-exact385 expected"),
+        (EXACT_ORACLE_README, EXACT_ORACLE_README_SHA256, "FmaExactOracle coordinate contract"),
+    ):
+        test.assertTrue(path.is_file(), f"missing protected {label}")
+        data = path.read_bytes()
+        test.assertEqual(_sha(data), digest, f"protected {label} changed")
+        inputs.append(data)
+    rows = []
+    for expected_selector, line in enumerate(inputs[1].splitlines()):
+        match = re.fullmatch(rb"(0|[1-9][0-9]*) (-?(?:0|[1-9][0-9]*))", line)
+        test.assertIsNotNone(match, f"native-exact385 malformed row {line!r}")
+        assert match is not None
+        selector, value = int(match.group(1)), int(match.group(2))
+        test.assertEqual(selector, expected_selector, "native-exact385 selector sequence changed")
+        rows.append(value)
+    test.assertEqual(len(rows), 385, "native-exact385 observation count changed")
+    test.assertEqual(rows[384], -1, "native-exact385 default selector changed")
+    return rows
 
 
 def _expected_rows() -> list[tuple[int, int | None]]:
@@ -465,6 +497,51 @@ class FmaSourceControls(unittest.TestCase):
         self.assertTrue(native_main and case)
         self.assertEqual(len(_expected_rows()), 26)
         self.assertEqual([index for index, _ in _expected_rows()], list(ORACLE_INDICES))
+
+    def test_all_eight_worker_bindings_and_exact385_selectors(self) -> None:
+        test_source = WORKER_LIBRARY_PATH.read_bytes()
+        self.assertEqual(_sha(test_source), WORKER_LIBRARY_SHA256, "all-eight worker fixture changed")
+        worker_rows = (
+            ("fmaFloat", "Float#", "fmaddFloat#", 0, 0),
+            ("fmsubFloat", "Float#", "fmsubFloat#", 0, 1),
+            ("fnmaddFloat", "Float#", "fnmaddFloat#", 0, 2),
+            ("fnmsubFloat", "Float#", "fnmsubFloat#", 0, 3),
+            ("fmaDouble", "Double#", "fmaddDouble#", 1, 0),
+            ("fmsubDouble", "Double#", "fmsubDouble#", 1, 1),
+            ("fnmaddDouble", "Double#", "fnmaddDouble#", 1, 2),
+            ("fnmsubDouble", "Double#", "fnmsubDouble#", 1, 3),
+        )
+        for name, rep, primop, _, _ in worker_rows:
+            pattern = (rb"\{-# NOINLINE " + re.escape(name.encode()) + rb" #-\}\n"
+                       + re.escape(name.encode()) + rb" :: " + re.escape(rep.encode())
+                       + rb" -> " + re.escape(rep.encode()) + rb" -> " + re.escape(rep.encode())
+                       + rb" -> " + re.escape(rep.encode()) + rb"\n"
+                       + re.escape(name.encode()) + rb" x# y# z# = " + re.escape(primop.encode())
+                       + rb" x# y# z#")
+            self.assertEqual(len(re.findall(pattern, test_source)), 1, f"{name} direct worker changed")
+        observations = _exact385_inputs(self)
+        bit_selectors = []
+        flag_selectors = []
+        names = []
+        for name, _, _, width, variant in worker_rows:
+            names.append(name)
+            base = 96 * width + 24 * variant
+            bits = list(range(base, base + 24))
+            flags = list(range(192 + base, 192 + base + 24))
+            bit_selectors.extend(bits)
+            flag_selectors.extend(flags)
+            self.assertEqual(len(bits), 24)
+            self.assertEqual(len(flags), 24)
+            bit_values = [observations[index] for index in bits]
+            limit = 1 << (32 if width == 0 else 63)
+            self.assertTrue(all(-limit <= value < limit for value in bit_values),
+                            f"{name} bits block exceeds its native Int# observation width")
+            self.assertTrue(all(observations[index] in (0, 1) for index in flags),
+                            f"{name} NaN block is not Boolean")
+        self.assertEqual(names, ["fmaFloat", "fmsubFloat", "fnmaddFloat", "fnmsubFloat",
+                                 "fmaDouble", "fmsubDouble", "fnmaddDouble", "fnmsubDouble"])
+        self.assertEqual(sorted(bit_selectors), list(range(192)))
+        self.assertEqual(sorted(flag_selectors), list(range(192, 384)))
 
     def test_fused_edges_and_nan_contract(self) -> None:
         expected = dict(_expected_rows())

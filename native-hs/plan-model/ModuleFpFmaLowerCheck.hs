@@ -30,8 +30,10 @@ main = do
       refusalChecks
       putStrLn "ModuleFpFmaLowerCheck: focused checks passed"
     ["--actual-worker-library", docPath, requestPath, envelopePath] ->
-      checkActualWorkerLibrary docPath requestPath envelopePath
-    _ -> ioError (userError "usage: ModuleFpFmaLowerCheck [--actual-worker-library JSTG REQUEST ENVELOPE]")
+      checkActualWorkerLibrary ["fmaFloat", "fmaDouble"] docPath requestPath envelopePath
+    ["--actual-worker-library-all8", docPath, requestPath, envelopePath] ->
+      checkActualWorkerLibrary allWorkerNames docPath requestPath envelopePath
+    _ -> ioError (userError "usage: ModuleFpFmaLowerCheck [--actual-worker-library[-all8] JSTG REQUEST ENVELOPE]")
 
 assert :: String -> Bool -> IO ()
 assert label condition = unless condition (ioError (userError label))
@@ -69,6 +71,12 @@ fixture modul op = Fixture doc request alt
 
 floatPrimops :: [String]
 floatPrimops = ["fmaddFloat#", "fmsubFloat#", "fnmaddFloat#", "fnmsubFloat#"]
+
+allWorkerNames :: [String]
+allWorkerNames =
+  [ "fmaFloat", "fmsubFloat", "fnmaddFloat", "fnmsubFloat"
+  , "fmaDouble", "fmsubDouble", "fnmaddDouble", "fnmsubDouble"
+  ]
 
 checkOtherPrimops :: IO ()
 checkOtherPrimops = mapM_ checkOne
@@ -117,8 +125,8 @@ checkOtherPrimops = mapM_ checkOne
       , FStoreWord slot
       ]
 
-checkActualWorkerLibrary :: FilePath -> FilePath -> FilePath -> IO ()
-checkActualWorkerLibrary docPath requestPath envelopePath = do
+checkActualWorkerLibrary :: [String] -> FilePath -> FilePath -> FilePath -> IO ()
+checkActualWorkerLibrary expectedNames docPath requestPath envelopePath = do
   docText <- readFile docPath
   requestText <- readFile requestPath
   envelopeText <- readFile envelopePath
@@ -143,8 +151,8 @@ checkActualWorkerLibrary docPath requestPath envelopePath = do
     _ -> ioError (userError "actual envelope is not a JSON object")
   let alts = [alt | alt <- mrBodyAlts request, fpFmaShape doc (rbaIdent alt)]
       names = map (LM.identName . rbaIdent) alts
-  assert "actual worker request contains both direct FMA source workers"
-    (names == ["fmaFloat", "fmaDouble"])
+  assert "actual worker request contains exactly its direct source FMA workers"
+    (names == expectedNames)
   methods <- either (ioError . userError) pure
     (mapM (lowerFpFmaMethod doc request) alts)
   assert "actual envelope methods equal the source-bound helper output"
