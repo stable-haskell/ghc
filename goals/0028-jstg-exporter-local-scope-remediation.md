@@ -2291,9 +2291,16 @@ exit checks on this installed batch. Startup trace measurement can reuse exact
 accepted fresh Hello artifact and existing driver; no optimizer work before
 measurement. No new Muse continuation, packet, review clock or cap change.
 
-Installed errors suite ad3008292, Make targets3960269f7: fresh userError expects
-exit1/originalmessage, ExitFailure7 expects7/emptystreams. Real behavior UNRUN;
-helper controls passed and absent-lease skips are NOT acceptance. FP helper
+Installed errors suite ad3008292 + fixture correctionf74032dd9, Make targets
+3960269f7: fresh ExitFailure7 PASS51.502s (outer52.149s), actual copied JAR
+status7/emptystreams, tracked owned PIDs gone;
+`/private/tmp/jvm-ghc-ref-case-installed-exit-seven-1/`. Fresh userError compile
+FAIL14.209s (outer14.388s), no JAR: source-proven external static
+GHC.Internal.Stack.Types.EmptyCallStack omitted from request provision. Original
+refusal/assertions preserved in installed-exits-2. Root is collecting the
+validated actual frontend document via existing --save-main-jstg; retained Sol
+owns diagnosis/repair in new isolated sol/native-static-import-20261029.
+Exception runtime remains UNRUN; no skip/control counted as acceptance. FP helper
 candidateee1829c4a is source-only26-bitpattern controls, no new FPprimop/runtime
 claim; integration proposal retains source field/representation checks. Startup
 seam already has seven default-off phases + perimage true-exec checkpoint;

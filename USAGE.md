@@ -494,9 +494,25 @@ A copied installation without Python assets passed a fresh compile and two
 copied-JAR runs. Their original bindings remain in Goal 0028 CURRENT; they are
 not fresh executions of every vector on the latest helper. The stronger Python
 execution/read denial test is blocked before compilation by differing nested
-sandbox policy application; global Python exclusion is unqualified. Arguments
-still refuse at native nested-case lowering. Fresh toolchain setup and broader
-compatibility remain unqualified.
+sandbox policy application; global Python exclusion is unqualified. Fresh
+toolchain setup and broader compatibility remain unqualified.
+
+The later reviewed REF-case batch refreshed that prepared installation with
+native envelope helper `a0f77fd08ec01485c75e4b0a5c58c09b1dc242c0f310aa536795c21fb21cfac1`,
+compiler JAR `cda6470da304bcea118b4c63c8202146c6feb53312bc227d2cf505af087c59d0`,
+RTS JAR `66eefb32be3fc86740839ca1c1f3eef068ca89845acf315b066c11a7c966a45d`,
+and matching native receipt `d728c42d4f3ed68a39267779f71e45d64a86cdc89bc6d258dc64ee4d177f7146`.
+The ordinary installed native command then passed fresh Hello in 65.518 seconds,
+changed-greeting recompilation and arguments in 164.438 seconds (two tests),
+and a fresh `exitWith (ExitFailure 7)` program in 51.502 seconds. Each result
+uses the actual compiled source and a copied standalone JAR; Hello has exact
+`Hello JVM!\n`, arguments have exact `alpha\nbeta\n`, and exit 7 has empty
+stdout/stderr and status 7. The fresh Hello artifact and source are retained in
+`.build/deliverables/native-case-batch-20261029/fresh-hello/`.
+`native-installed-user-error-check` still fails during compilation on the
+source-derived external static value `GHC.Internal.Stack.Types.EmptyCallStack`;
+no exception runtime qualification is claimed. These results do not close
+Goal 0029 or establish arbitrary Haskell support.
 
 Accepted R stays exactly scoped and unchanged: the normal command
 `bin/jvm-unknown-java25-ghc` is qualified for fresh-Hello compile,
