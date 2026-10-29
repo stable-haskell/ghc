@@ -2236,26 +2236,52 @@ approval/review-clock/orchestration layer, changed hard caps, oracle weakening,
 Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
-Current execution allocation (2026-10-30 KST): the latest user directive is
-ADOPTED. Root plus three Luna author sessions occupy actual four-session capacity;
-no descendants, project maximum six writers, exactly one heavy job. Completed,
-queued and blocked workers are not counted as active implementation. Retain
-existing Sol semantic authorship; prefer Luna for independent implementation.
+Current execution allocation (2026-10-30 KST): latest user directive ADOPTED,
+superseding the old two-fix trial. Root plus three useful author sessions occupy
+actual four-session capacity; no descendants, project maximum six writers,
+exactly one heavy job. Completed, queued and blocked workers are not counted
+as active implementation. Retain Sol semantic ownership; prefer Luna for
+independent implementation. Current accepted Double prefix stays immutable.
 
 | Owner / model | Actual work | Reserved paths | Next result / dependency |
 | --- | --- | --- | --- |
-| Root / gpt-6.1-sol | Integration + live qualification | Integration tree; shared carriers, build/install, CURRENT | cgrun005 accepted; current heavy job is cgrun004 official normal-way diagnostic on the unchanged accepted installation. |
-| luna_stm_retry_slice / gpt-6-luna | Bounded runtime-defect investigation, not implementation | Isolated runtime WT; HaskellStack/StackSegment/new focused check only if a remaining defect is confirmed | D028 already source-fixed with existing multi-TVar regression; no duplicate edit. Reconcile D017/D040 against current fixes before implementing. |
-| luna_upstream_next / gpt-6-luna | cgrun004 next runnable outcome; awaiting actual diagnostic | Isolated local-thunk WT; new independent upstream fixtures/selectors and family helper if required | Source/selector df347207b integrated; official diagnostic running. Retain author through fixes; no flags/golden changes. |
-| luna_closure_link_finish / gpt-6-luna | Independent Double FMA Main implementation | New isolated WT; new ModuleDoubleFmaCallLower helper/check and native-double-fma-main tests/fixtures | First source-derived shape/helper result. Shared hooks remain Root-owned; actual frontend capture waits for heavy lease. |
+| Root / gpt-6.1-sol | Integration, consequential review and qualification | Integration tree; Java FinishedModuleReplay, build/install, CURRENT | Double Main accepted. Next no-Python-assets two-source acceptance; batch list and three other Double callers next. |
+| sol_native_apply_finish / gpt-6.1-sol | Implementation: retained native list semantic integration | New isolated WT; ModuleListConstructorLetMethods + native Produce/Envelope/Scaffold/FinishedMethod | Source-proven cgrun004 full envelope and assembly replay, exact placement/static/constructor joins; no heavy without Root. |
+| luna_upstream_next / gpt-6-luna | Implementation: real generated list execution regression | Isolated local-thunk WT; new NativeListConstructorExecutionCheck.java | Actual class verifies and constructs9..1 with correct fields/charge/tail; depends on Sol envelope and Root Java admission. Source/helper/test commits delivered, authors retained. |
+| luna_closure_link_finish / gpt-6-luna | Implementation: remaining three Double FMA callers | Isolated Double FMA WT; helper/check, native-double-fma fixtures/test | All3 O1 captures now pass; source/helper predicate and maintained installed selectors next. No new ABI/shared hooks. |
 
-No session slot is available now. One Luna lane is implementation (Double FMA),
-one owns the executing upstream outcome, and one is bounded defect investigation;
-these are not three active implementation claims. The retained Sol semantic
-author completed eight missing negative controls in3d001e958 and remains available
-for corrections without occupying a live slot. A lane waiting for a source capture
-is reported as waiting, not active implementation. The current candidate
-is stable while next-batch authors work; no second heavy build/test.
+No session slot is free. The no-Python test author completed and remains
+available for corrections without occupying a live slot. Source deliveries,
+focused runtime checks and full compiled-program qualification stay separate.
+No new routine approval/review-clock/orchestration framework or push.
+
+Latest new full-program result: sourcec6603e285 built13.307s; separate compiler
+check build8.200s;353 legacy +28 actual Float +28 actual Double writer checks
+pass, including wrong-width refusal; old Float envelope remains8250e494 exact.
+Independent Sol review clean. Installation into
+`/private/tmp/jvm-ghc-install-0029-double-fma` passed192.508s. Maintained
+Double fmadd Main acceptance3 passed1/1 in63.794s (outer67.465s): fresh native
+385-observation oracle matched immutable SHA4756a38e..., fresh native Main,
+installed fresh source/capture/link, and two copied-only JAR launches printed
+exact-5084563979301289984LF/empty runtime stderr/0. Retained
+`.build/deliverables/double-fma-main-batch-20261030/` with667 installed bindings;
+JAR e36c80df11b7452a78f885c4f2d15d285acc0179cfa3c2ce85d720e3775bf2a9.
+Original acceptance1 exposed the legacy52 mixed-operation oracle FMSUB
+mismatch before installed compilation; original oracle/helper unchanged.
+The new test now uses the already established immutable385 full-byte oracle.
+Acceptance2 compiled successfully but exhausted its mistakenly lower384MiB
+JVM heap before Haskell execution; test now uses established1GiB, no hard-cap
+increase. Both original failures are preserved. Three other Double full Main
+programs remain UNRUN; their O1 captures passed one1.026s bound batch.
+
+No-Python-assets strengthened test compiles Hello and a changed greeting
+through the same copied native installation and output paths, binds each
+production source/JSTG/JAR receipt and native timing phases, preserves distinct
+JARs, and launches each twice. Source fixture controls pass; qualification
+PENDING. First setup copy refused historical install_prefix in provenance;
+minimal exact-history-line guard correction ba4ff6495 preserves bytes/hashes
+and still refuses original operational paths (14+14 fixture controls pass).
+This is asset-absence qualification, not global Python exec/read denial.
 
 Latest full-program qualification: all four Float FMA variants now have
 fresh native GHC and installed-native/copy-only JAR evidence. Source5418739ec

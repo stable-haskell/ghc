@@ -507,6 +507,19 @@ each with two copied-JAR launches, exact output, empty runtime stderr and exit
 programs across bound installations, separate from eight-worker Float/Double
 coverage; full Double Main qualification remains pending.
 
+The Double `fmaddDouble#` full Main (source `c6603e285`) also passed fresh
+native compilation and installed source-to-JAR acceptance, including two copied
+JAR launches printing exact `-5084563979301289984\n`, empty stderr and exit 0.
+The fresh 385-observation native oracle matched its unchanged frozen bytes.
+The accepted prefix is `/private/tmp/jvm-ghc-install-0029-double-fma`; retained
+artifacts and 667 installed bindings are in
+`.build/deliverables/double-fma-main-batch-20261030/`. The maintained selector is
+`NativeDoubleFmaMainPipeline.test_installed_native_double_fma_main` in
+`tests/e2e/test_native_double_fma_main.py`, under the existing bounded controller.
+This uses the established 1 GiB JAR heap profile. The earlier 384 MiB metadata
+parse OOME is preserved; lower-heap support is not claimed. Other three Double
+full-Main variants remain pending.
+
 The repository worker-library regression generates its envelope afresh from
 maintained pinned JSTG and executes all eight Float/Double FMA variants against
 the frozen native oracle (192 input cases, 768 assertions). Under the existing
