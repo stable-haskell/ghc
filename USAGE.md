@@ -925,11 +925,13 @@ emission plus a `receipt.json` attesting assembly only
 (`schema_version: 1`, actual source/JSTG/JAR hashes). Absent,
 behavior and streams are unchanged; `--prune` refuses the
 combination. Check with `native-cli-save-jstg-check-build`.
-Three maintained follow-on groups use the same caller admission:
+Four maintained follow-on groups use the same caller admission:
 `native-installed-cli-recompile-args-check` (changed greeting,
 program args), `native-installed-cli-paths-modules-check` (local
 import, -o/spaces, default output),
-`native-installed-cli-atomicity-check` (failed-build atomicity) —
+`native-installed-cli-atomicity-check` (failed-build atomicity), and
+`native-installed-cli-options-check` (actual installed help/version and
+unknown or incomplete option refusal) —
 test tooling only, run by the admitted controller. A fourth group,
 `native-tool-runtime-roots-pipeline-check`, clones the installed
 prefix, removes exactly the Root-bound `GHC_JVM_TEST_HASHER_DEP_ROOT`

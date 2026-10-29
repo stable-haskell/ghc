@@ -1016,6 +1016,14 @@ native-installed-cli-paths-modules-check: ## Run the installed-CLI local-import,
 	  { echo "native-installed-cli-paths-modules-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_basics.py -f -v NativeInstalledCliBasics.test_04_local_import NativeInstalledCliBasics.test_05_output_flag_and_spaces NativeInstalledCliBasics.test_06_default_output_name
 
+.PHONY: native-installed-cli-options-check
+native-installed-cli-options-check: ## Check actual installed-native help, version and option refusals inside an admitted controller
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
+	  { echo "native-installed-cli-options-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_installed_cli_options.py NativeInstalledCliOptions -v
+
 .PHONY: native-installed-cli-atomicity-check
 native-installed-cli-atomicity-check: ## Run the installed-CLI failed-build atomicity legs inside an admitted controller
 	@set -eu; \
