@@ -2302,8 +2302,12 @@ resource-digests2.983; native-envelope2.030; receipt-recheck2.793;
 archive-establishment6.309; JVM-emission9.790 (includes envelope-stage9.790);
 assembly12.040. Nested phases are NOT added twice; source-digest phases also
 nest. This is diagnostic, not official harness qualification/speedup. One
-current official-smoke-check now RUNNING Root handle30910, same batch/declared
-runtime profile, original upstream120s timeout and assertions unchanged.
+current official-smoke-check now PASS52.321s (outer53.218), handle30910 consumed:
+1 declaration/2 candidateways, normal1PASS, g1skip1, framework0/failure0;
+original upstream120s timeout and assertions unchanged. Exact recorded golden
+stdout/empty stderr; outcome at `/private/tmp/jvm-ghc-ref-case-official-cgrun003-1/`
+and retained case demo-e2e-5uhrdidb. JARb1841a07..., no fresh nativeGHC oracle
+claim and not Goal0017/whole227pool qualification.
 
 Fresh Hello startup baseline collected by unchanged maintained measurement
 driver: `/private/tmp/jvm-ghc-fresh-hello-startup-measurement-1/summary.json`,

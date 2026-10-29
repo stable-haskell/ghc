@@ -969,6 +969,21 @@ no settled-state claim). `native-installed-hello-check` stays the
 user-facing evidence; normal installed use is still `compiler
 Main.hs` + `java -jar`, with no test-environment knowledge.
 The native `--timings` flag is default-off measurement tooling.
+`native-installed-cgrun003-timings-check` uses the same installed-command
+boundary to compile the exact pinned upstream cgrun003 source at `-O0`, retain
+phase/exit observations, and run only its copied JAR against the original
+`42\n` golden. This diagnostic passed in 60.010 seconds on the later REF-case
+batch above. Separately, `official-smoke-check` passed that batch through the
+original upstream harness: one normal-way pass, one skipped way, zero failures,
+52.321 seconds; the original 120-second limit stayed unchanged.
+
+The unchanged `scripts/measure_jar_startup.py` measured its fresh Hello JAR
+(SHA-256 `93c38e8de7ccc84235db67516217f0d789003dea8a63aad9f04779b9c0fddf6a`,
+14,055,673 bytes) in two traced standalone launches: 20.777 and 19.986 seconds.
+These are a baseline, with no cache flush or startup-speedup claim. Linking
+includes class loading; much of the outer launch time is outside the current
+image-phase timers. Both runs preserved exact Hello streams/status, same-PID
+re-exec, clean owned process groups and empty extracted-asset directories.
 The native `--save-main-jstg DIR` flag is default-off diagnostics:
 DIR must be absolute and fresh (any preexisting object refuses);
 it receives the exact validated `Main.jstg.json` supplied to
