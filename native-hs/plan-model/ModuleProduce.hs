@@ -105,6 +105,7 @@ import ModuleCollection
 import StaticImportSource
 import ModuleRequest
 import ModuleRefCaseLower (caseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
+import ModuleFpFmaLower (fpFmaShape)
 import StaticFpPayload (staticFpPayloadFor)
 import ModuleApplyTailLower (applyValueCallee, staticWordLiteral)
 import ModuleRefTailJoin (RefBodyShape (..), refBodyShape)
@@ -1267,7 +1268,7 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
           resumes = [if savedW == 0 then CaseResume l incoming saved else CaseWordResume l incoming saved savedW | (l,(incoming,saved,savedW)) <- zip (drop 1 labels) layout]
           binding = ModuleBinding ident_ (if isFun cls_ then LM.KindFunction else LM.KindCaf) (Just label) (if isFun cls_ then Just (toInteger (length formals)) else Nothing)
             (if isFun cls_ then Just argSpells else Nothing) (if isFun cls_ then Just resultReps else Nothing) Nothing Nothing refs Nothing
-            (Just (BodyInfo ("b"++show label++".info") argSpells [] (if isFun cls_ || not (null resumes) then Just ident_ else Nothing)))
+            (Just (BodyInfo ("b"++show label++".info") argSpells [] (if fpFmaShape doc ident_ then Nothing else if isFun cls_ || not (null resumes) then Just ident_ else Nothing)))
           alt = if null resumes then RefBodyAlt ident_ label (if isFun cls_ then Function else Thunk) (length formals) (fromInteger label) refs [] argSpells resultReps
             else RefCaseBodyAlt ident_ label (if isFun cls_ then Function else Thunk) (length formals) (fromInteger label) refs [] argSpells resultReps resumes
       pure (ident_,binding,Nothing,Just alt)

@@ -19,6 +19,7 @@ import ModuleRequest
 import ModuleBoxedFpCaseLower (boxedFpCaseShape, lowerBoxedFpCaseMethods)
 import ModuleBoxedDoubleCaseLower (boxedDoubleCaseShape, lowerBoxedDoubleCaseMethods)
 import ModuleIntConstructorLetLower
+import ModuleFpFmaLower (fpFmaShape, lowerFpFmaMethod)
 
 key :: AstIdent -> Maybe LM.Identity
 key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
@@ -34,6 +35,7 @@ source doc ident = case [(length binds,b,r) | AstBindGroup _ binds <- astItems d
   _ -> Nothing
 
 caseShape :: AstDoc -> LM.Identity -> Bool
+caseShape doc ident | fpFmaShape doc ident = True
 caseShape doc ident | boxedDoubleCaseShape doc ident = True
 caseShape doc ident | boxedFpCaseShape doc ident = True
 caseShape doc ident = case source doc ident of
@@ -172,6 +174,7 @@ isInt (AlgAlt tc) = canonical TyconEntity "Int" tc
 isInt _ = False
 
 caseResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int,Int,Int)]
+caseResumeLayout doc ident | fpFmaShape doc ident = Right []
 caseResumeLayout doc ident | boxedDoubleCaseShape doc ident = Right [(1,0,0)]
 caseResumeLayout doc ident | boxedFpCaseShape doc ident = Right []
 caseResumeLayout doc ident | Right _ <- constructorPlan doc ident = Right []
@@ -191,6 +194,9 @@ caseResumeLayout doc ident = do
 -- | Source-owned entry and return-point descriptors. Consumers compare
 -- placement claims to these exact descriptors before using the tables.
 caseMethodInfos :: AstDoc -> LM.Identity -> Either String [MethodInfo]
+caseMethodInfos doc ident | fpFmaShape doc ident = do
+  label <- sourceLabel doc ident
+  pure [MethodInfo (fromInteger label) Function ("b"++show label) 3 3 0 0 0 False]
 caseMethodInfos doc ident = do
   (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
   layout <- caseResumeLayout doc ident
@@ -299,6 +305,14 @@ validateSource doc rhs = walk (argsOf rhs) (maybe [] id (repsOf rhs)) (bodyOf rh
 -- result/saved lane and all emitted operations from the complete source.
 lowerRefCaseMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerRefCaseMethods doc req alt
+  | fpFmaShape doc (rbaIdent alt) = do
+      expectedLabel <- sourceLabel doc (rbaIdent alt)
+      unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
+        (Left "FMA placement disagrees with source block allocation")
+      unless (case alt of RefBodyAlt{} -> True; _ -> False)
+        (Left "FMA source worker requires an ordinary no-resume alternative")
+      method <- lowerFpFmaMethod doc req alt
+      pure [method]
   | boxedDoubleCaseShape doc (rbaIdent alt) = do
       expectedLabel <- sourceLabel doc (rbaIdent alt)
       unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
