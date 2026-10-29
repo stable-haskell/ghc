@@ -1,0 +1,20 @@
+{
+  "status": "prepared; official compiler/JVM attempt pending Root heavy lease",
+  "upstream": {
+    "revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "directory": "tests/codeGen/should_run",
+    "declaration": "test('cgrun005', normal, compile_and_run, [''])",
+    "global_way_rule": "setTestOpts(unless(fast(), [extra_ways(['g1']), omit_ways(['nonmoving', 'nonmoving_thr', 'nonmoving_thr_ghc'])]))",
+    "source_sha256": "19c9379d2a97451a1d04023a41365341444bfb9f362ab2361bdd310be271d401",
+    "stdout_sha256": "a3aa43b3030cfe76e261cecfcbf8b1b6935f658f603751586e78439435498fee",
+    "all_T_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+    "license": "upstream GHC License, copied as LICENSE"
+  },
+  "selection": {
+    "compiler_options": "original all.T empty per-test option string; adapter normal path supplies -O0",
+    "selected_way": "normal",
+    "normal_expected_passes": 1,
+    "g1_expected_skips": 1,
+    "selection_reason": "small integer arithmetic plus print; no explicit MagicHash, strict I# unboxing, or nested case source shape"
+  }
+}
