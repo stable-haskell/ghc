@@ -2221,32 +2221,78 @@ binary stand unchanged — no rerun for the env record.
 
 ### Active execution override: Codex Luna/Sol trial (2026-10-29)
 
-Root `gpt-6.1-sol` owns diagnosis, shared integration, independent review and
-qualification. Muse session01a18434-b51d-7830-bcd4-60da091e00ca stopped; no
-continuation; findings/export/logs preserved. Native Codex routing supersedes
-older Muse dispatch for this continuing loop. Luna `luna_receipt_batch_fix1`
-and `luna_native_link_fix1` (`gpt-6-luna`) are delivered/retained in their
-isolated receipt-batch and native-link-trial worktrees. Sol
-`sol_receipt_draft_review` (`gpt-6.1-sol`) is the retained direct author of
-consequential native provenance/import metadata in isolated
-`jvm-ghc-wt-sol-native-imports-20261029`; Root independently reviews before
-expensive builds. Read-only lifted-case research is complete, not implementation.
+CURRENT: Root gpt-6.1-sol owns diagnosis, shared integration and qualification;
+no Muse continuation or push. Sol `sol_native_apply_finish` gpt-6.1-sol actively
+owns explicit manifest-owner CAF correction (CodeWriter/Main/checks) in clean
+second WT `jvm-ghc-wt-sol-native-envelope-closure-20261029`; native REF-case and
+Java consumers in original sol-native-apply WT are preserved/paused for this
+priority correction. Luna `luna_closure_link_finish` gpt-6-luna delivered stable
+segment reservation + carrier corrections39614d545/fcac08ac3; author retained,
+not counted active implementation while delivered. Sol independent reviewer
+`sol_ref_case_review` delivered scoped review and repair-review findings below.
+Actual session capacity4, <=6 total writers/all descendants; source writers
+currently Root integration + Sol implementation, no competing shared edit.
+Refill ready disjoint source work after authors' correction/review boundaries;
+queued, paused and completed work do not count as implementation.
 
-Actual active (2026-10-29): Root `gpt-6.1-sol` owns integration/review;
-Sol `sol_native_apply_finish` (`gpt-6.1-sol`) retains source lowering in
-`jvm-ghc-wt-sol-native-apply-20261029` (ModuleApplyTailLower, Body/Produce/
-Envelope/RefTailJoin/RefTailLower and focused fixture/check). Luna
-`luna_closure_link_finish` (`gpt-6-luna`) retains Linker.java and
-LinkerStaticAdmissionCheck.java in `jvm-ghc-wt-luna-native-link-trial-20261029`.
-Three occupied session slots including Root, one available; no competing writer
-on shared paths, no descendant or Muse continuation. Extra implementation waits
-for this shared application interface to run; no invented tasks to fill seats.
-Luna carrier delivery d915ad298 independently reviewed and integrated8f08e577d:
-Haskell focused checks and Java140 controls passed; physical carrier admission,
-not compiled-Haskell qualification. Sol delivered58af9755b (source only), focused
-producer/replay and forced -Wall -Werror checks PASS; retained-author correction
-aligns canonical external identity admission with runtime before integration.
-Old model-capacity stops remain historical; fresh selected Sol/Luna sessions work.
+Functional baseline: fresh installed Hello and local-module tests PASS on the
+previous bound role/carrier artifacts (details below). No new cgrun003 PASS.
+Current reviewed source b64d66d78 includes unknown closure-value role, multiple
+CAF registration, source-proven final manifest role and explicit manifest-owner
+CAF key. Original fresh upstream compile first PASSED, runtime failed NativeAssets
+extraction because Root used nix-develop's nested TMPDIR outside the unchanged
+runtime policy. Corrected direct pinned Make run timed out upstream compile120s;
+original failure/timeout retained. One descendant was live at supervisor return,
+then authoritative ps found it gone before next job; cleanup qualification is
+not claimed. Do not raise upstream timeouts or repeat identical compile blindly.
+
+Carried first successful fresh program JAR to a new owned cwd with correct
+unchanged runtime policy: actual runtime refused print-as-static constructor.
+Root/Sol corrected generic terminal manifest kind58667eb40, then Luna explicit
+Java closure-kind admission5ca7a2cee. Next complete captured-source diagnostic
+assembled JAR6e0f931e... but actual JarMain refused ownCAF :Main.main resident:
+writer used defining binding module :Main instead of owning manifest module Main.
+Sol c0b4c275 (integratedb64d66d78) now passes validated ownerModule explicitly,
+retains full defining identity, and tests against independent Linker.cafKey.
+Both actual native CAF slots independently pass resident checks; legacy346 and
+Main51 checks PASS. Root compiler refresh RUNNING handle68480; next command is
+same bound native envelope -> Java append/assemble -> copied JarMain run. Current
+installed prefix remains prior e84 batch; do not claim new fixes installed.
+
+Evidence: /private/tmp/jvm-ghc-apply-batch-official-cgrun003-{1,2}/ (first runtime
+policy failure214.263s outer, second compile timeout126.749s); copied runtime
+/private/tmp/jvm-ghc-cgrun003-copied-runtime-1/ (print slot refusal);
+/private/tmp/jvm-ghc-closure-role-full-probe-{1,2}/ (closed Java kind refusal then
+ownCAF key refusal); compiler refresh /private/tmp/jvm-ghc-caf-owner-consumer-build-1/.
+Old artifacts/logs retained; no assertions/oracles/limits weakened.
+
+Independent case review found863199ba6's pre-pop Fiber.reserve could successfully
+spill and replace oldframe with Underflow/SavedSegment. Held integration. New
+Fiber.reserveCurrentSegment39614d545 preserves current segment positions with
+same limits/growth/accounting; ordinary reserve unchanged. Real RTS21 checks
+PASS. Reviewer caught generic carrier role omitted stablehelper; Luna repair
+fcac08ac3/Haskell PASS, Java execution pending Sol consumer check (Luna reported
+unavailable launcher; qualified JDK25 exact path supplied, no realization/fallback).
+Initial carrier124ee4148 had overbroad legacy savedR rejection; retained-author
+021b04a2 preserves oldTHUNKcaptures/discard paths. All pending case/carrier code
+stays out of current qualification candidate until reviewed as complete batch.
+Reviewer retracted separate firstApply reserve complaint after Dispatcher/Unwind/
+Underflow inspection: complete caller frames unwind correctly; aggregate claim
+covers source-owned frames, not arbitrary callee allocations.
+
+Source case863199ba6 entry/library terminal component checks PASS12/11methods,
+6resumes; no installed/JVM args claim. Source/consumer follow-through has stricter
+source binding/geometry, stable reserve ordering, and explicit owner integration;
+old RequestCheck is mechanically blocked by preexisting parse error:232, preserved.
+Next functional milestones: captured cgrun JAR actual42+LF; batch final approved
+case/carrier fixes where ready, refresh matching install/receipt once, then actual
+fresh installed source+copied JAR checks with phase timing diagnostic if required
+for compile120s timeout. Preserve exact normalstdout/runtimeemptyerr/status checks.
+Fresh native-GHC reference remains unqualified after two sandbox setup failures;
+one infrastructure-retry allowance not reset. No primop additions, no fullGoal29/
+0017/overall completion, no model-speed comparison.
+
+Earlier source/trial history (bindings and failures retained):
 
 Root reviewed/integrated role/physical-import fix `ceeb0c199`, Luna
 constructor-tag carrier `ca01be225` and retained-author bounds correction
