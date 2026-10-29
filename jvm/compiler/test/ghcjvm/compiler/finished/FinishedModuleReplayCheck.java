@@ -7,7 +7,9 @@ import java.lang.classfile.Instruction;
 import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.instruction.BranchInstruction;
+import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.TypeCheckInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
@@ -86,6 +88,23 @@ public final class FinishedModuleReplayCheck {
   private static final String R_GET =
       "{\"descriptor\":\"[Ljava/lang/Object;\",\"name\":\"r\",\"op\":\"getfield\","
           + "\"owner\":\"ghcjvm.rts.Fiber\"}";
+  private static final String CHECKCAST_CON =
+      "{\"class\":\"ghcjvm.rts.Con\",\"op\":\"checkcast\"}";
+  private static final String CON_INFO_GET =
+      "{\"descriptor\":\"Lghcjvm/rts/Info;\",\"name\":\"info\",\"op\":\"getfield\","
+          + "\"owner\":\"ghcjvm.rts.Con\"}";
+  private static final String INFO_TAG_GET =
+      "{\"descriptor\":\"I\",\"name\":\"tag\",\"op\":\"getfield\","
+          + "\"owner\":\"ghcjvm.rts.Info\"}";
+  private static final String CONSTRUCTOR_TAG_CODE = ALOAD1 + "," + R_GET + ","
+      + "{\"op\":\"ldc_int\",\"value\":0},"
+      + "{\"op\":\"aaload\"}," + CHECKCAST_CON + ","
+      + CON_INFO_GET + "," + INFO_TAG_GET + ","
+      + "{\"op\":\"istore\",\"slot\":2}," + ALOAD1 + "," + W_GET + ","
+      + "{\"op\":\"ldc_int\",\"value\":0},"
+      + "{\"op\":\"iload\",\"slot\":2},{\"op\":\"i2l\"},"
+      + "{\"op\":\"lastore\"},{\"op\":\"ldc_int\",\"value\":2},"
+      + "{\"op\":\"ireturn\"}";
   private static final String GOTO_S = "{\"op\":\"goto\",\"target\":\"s\"}";
   private static final String IFNE_S = "{\"op\":\"ifne\",\"target\":\"s\"}";
   private static final String LS = "{\"name\":\"s\",\"op\":\"label\"}";
@@ -177,6 +196,10 @@ public final class FinishedModuleReplayCheck {
     return out;
   }
 
+  private static String constructorTagDoc(String code) {
+    return doc(code, "%%LOCALS%%", "3");
+  }
+
   private static void check(String name, boolean ok) {
     checks++;
     if (!ok) {
@@ -237,9 +260,9 @@ public final class FinishedModuleReplayCheck {
    * failure stays loud. Stack discipline stays the producer's job:
    * the bytes are built and parsed, never loaded or executed.
    */
-  private static List<CodeElement> replayElements(String code) {
+  private static List<CodeElement> replayElements(String code, String... kv) {
     FinishedModuleReplay.FinishedMethod method =
-        FinishedModuleReplay.decode(doc(code));
+        FinishedModuleReplay.decode(doc(code, kv));
     ClassDesc owner = ClassDesc.of("finishedcheck.Echo");
     MethodTypeDesc mt = MethodTypeDesc.of(ConstantDescs.CD_int,
         ClassDesc.of("ghcjvm.rts.Fiber"));
@@ -261,6 +284,16 @@ public final class FinishedModuleReplayCheck {
       }
     }
     return names;
+  }
+
+  /** Index of one opcode at or after the supplied instruction position. */
+  private static int indexOfOpcode(List<String> names, String opcode, int from) {
+    for (int i = Math.max(0, from); i < names.size(); i++) {
+      if (names.get(i).equals(opcode)) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   /** One canonical invokestatic JSON op with sorted keys. */
@@ -340,6 +373,61 @@ public final class FinishedModuleReplayCheck {
         parsed.methodTypeSymbol().descriptorString()
             .equals("(Lghcjvm/rts/Fiber;)I"));
 
+    // Constructor tag inspection consumes an Object from the existing
+    // Fiber reference bank, casts to the single admitted Con type, and
+    // reads the exact Con.info then Info.tag fields, stores the tag in
+    // Fiber.w[0], and returns the RTS Abi.RETURN status (2). The
+    // Class-File API emits and parses the complete physical method.
+    FinishedModuleReplay.FinishedMethod tagMethod =
+        FinishedModuleReplay.decode(constructorTagDoc(CONSTRUCTOR_TAG_CODE));
+    FinishedModuleReplay.verify(tagMethod, List.of(tagMethod));
+    List<CodeElement> tagElements = replayElements(
+        CONSTRUCTOR_TAG_CODE, "%%LOCALS%%", "3");
+    List<String> tagNames = instructionNames(tagElements);
+    int castAt = tagNames.indexOf("CHECKCAST");
+    int infoAt = indexOfOpcode(tagNames, "GETFIELD", castAt + 1);
+    int tagAt = indexOfOpcode(tagNames, "GETFIELD", infoAt + 1);
+    int localStoreAt = indexOfOpcode(tagNames, "ISTORE_2", tagAt + 1);
+    int wordStoreAt = indexOfOpcode(tagNames, "LASTORE", localStoreAt + 1);
+    TypeCheckInstruction castInstruction = null;
+    List<FieldInstruction> tagFields = new ArrayList<>();
+    for (CodeElement element : tagElements) {
+      if (element instanceof TypeCheckInstruction checkcast
+          && checkcast.opcode().name().equals("CHECKCAST")) {
+        castInstruction = checkcast;
+      } else if (element instanceof FieldInstruction field
+          && field.opcode().name().equals("GETFIELD")) {
+        tagFields.add(field);
+      }
+    }
+    boolean exactOperands = castInstruction != null
+        && castInstruction.type().asInternalName().equals("ghcjvm/rts/Con")
+        && tagFields.size() == 4
+        && tagFields.get(0).owner().asInternalName().equals("ghcjvm/rts/Fiber")
+        && tagFields.get(0).name().stringValue().equals("r")
+        && tagFields.get(0).typeSymbol().descriptorString().equals("[Ljava/lang/Object;")
+        && tagFields.get(1).owner().asInternalName().equals("ghcjvm/rts/Con")
+        && tagFields.get(1).name().stringValue().equals("info")
+        && tagFields.get(1).typeSymbol().descriptorString().equals("Lghcjvm/rts/Info;")
+        && tagFields.get(2).owner().asInternalName().equals("ghcjvm/rts/Info")
+        && tagFields.get(2).name().stringValue().equals("tag")
+        && tagFields.get(2).typeSymbol().descriptorString().equals("I")
+        && tagFields.get(3).owner().asInternalName().equals("ghcjvm/rts/Fiber")
+        && tagFields.get(3).name().stringValue().equals("w")
+        && tagFields.get(3).typeSymbol().descriptorString().equals("[J");
+    check("constructor tag method replays exact cast and field references",
+        castAt >= 0 && infoAt == castAt + 1 && tagAt == infoAt + 1
+            && tagAt < tagNames.lastIndexOf("GETFIELD")
+            && localStoreAt > tagAt && wordStoreAt > localStoreAt
+            && tagNames.get(tagNames.size() - 1).equals("IRETURN")
+            && exactOperands);
+    List<FinishedModuleReplay.Op> tagOps = tagMethod.code();
+    check("constructor-tag method returns Abi.RETURN after storing the tag",
+        tagOps.size() >= 2
+            && tagOps.get(tagOps.size() - 2) instanceof FinishedModuleReplay.LdcIntOp status
+            && status.value() == 2
+            && tagOps.get(tagOps.size() - 1) instanceof FinishedModuleReplay.IReturnOp);
+
     // The seven-field binding identity maps positionally: entity,
     // unit, module, name, ns, ord, parent. All seven values are
     // distinct so a transposition fails loudly.
@@ -387,6 +475,8 @@ public final class FinishedModuleReplayCheck {
         good.replace("\"slot\":1", "\"slot\":-1"));
     expectDecodeRefused("null document refuses", null);
     expectDecodeRefused("trailing content refuses", good + " {}");
+    expectDecodeRefused("oversize method document refuses",
+        " ".repeat(FinishedModuleReplay.MAX_BYTES + 1));
 
     // Contract refusals (verify layer: decode succeeds, verify refuses).
     expectVerifyRefused("bad owner refuses",
@@ -408,6 +498,26 @@ public final class FinishedModuleReplayCheck {
         good.replace(INFOS_GET,
             "{\"descriptor\":\"[Lghcjvm/rts/Info;\",\"name\":\"infos\","
                 + "\"op\":\"putfield\",\"owner\":\"hs/u/M\"}"));
+    expectVerifyRefused("constructor cast target is exactly Con",
+        constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(CHECKCAST_CON,
+            "{\"class\":\"example.NotACon\",\"op\":\"checkcast\"}")));
+    expectVerifyRefused("constructor cast must consume Fiber.r element",
+        constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(ALOAD1 + "," + R_GET + ",", "")));
+    expectVerifyRefused("constructor tag int must be stored or returned immediately",
+        constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(
+            "{\"op\":\"istore\",\"slot\":2}", "{\"op\":\"pop\"}")));
+    expectVerifyRefused("Con.info exact descriptor required",
+        constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(CON_INFO_GET,
+            CON_INFO_GET.replace("Lghcjvm/rts/Info;", "Ljava/lang/Object;"))));
+    expectVerifyRefused("Info.tag exact descriptor required",
+        constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(INFO_TAG_GET,
+            INFO_TAG_GET.replace("\"descriptor\":\"I\"", "\"descriptor\":\"J\""))));
+    expectVerifyRefused("putfield to Con refuses",
+        constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(CON_INFO_GET,
+            CON_INFO_GET.replace("\"op\":\"getfield\"", "\"op\":\"putfield\""))));
+    expectVerifyRefused("putfield to Info refuses",
+        constructorTagDoc(CONSTRUCTOR_TAG_CODE.replace(INFO_TAG_GET,
+            INFO_TAG_GET.replace("\"op\":\"getfield\"", "\"op\":\"putfield\""))));
 
     // Scaffold-table vocabulary: import/static reads and Pap
     // construction verify and replay with the exact Codegen triples.

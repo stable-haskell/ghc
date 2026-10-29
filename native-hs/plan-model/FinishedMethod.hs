@@ -43,7 +43,9 @@
 -- declared @function@ info with formal arity at least one in the same
 -- method. Everything else (switches, virtual calls beyond
 -- @Fiber.pushInfo@, general external call lowering) still refuses and
--- joins only with its own grounding.
+-- joins only with its own grounding. The additive constructor-tag
+-- inspection slice admits only a @checkcast Con@ followed by the exact
+-- @Con.info@ and @Info.tag@ reads rooted in a @Fiber.r@ array load.
 --
 -- Method identity reuses the existing gate conventions
 -- (@PlanModel.checkTop@): owner @hs/\<unit\>/\<module slash\>@, name
@@ -66,6 +68,7 @@ module FinishedMethod
   ) where
 
 import Control.Monad (unless, when)
+import Data.Char (ord)
 import Data.List (isPrefixOf, nub)
 import qualified LinkMetadata as LM
 import Jstg.Json (JVal (..), parseJson)
@@ -88,6 +91,10 @@ methodSchema = 1
 -- the scalar plan profiles.
 methodProfile :: String
 methodProfile = "mplan-method-v1"
+
+-- | Match the replay reader's existing one-MiB document bound.
+methodMaxBytes :: Integer
+methodMaxBytes = 1 * 1024 * 1024
 
 -- | Explicit info-table entry kinds for slices 1-2. A THUNK entry
 -- starts a suspended closure body; a RETURN_POINT entry owns one
@@ -135,6 +142,7 @@ data FinishedOp
   | FLdcLong Integer
   | FGetField String String String
   | FPutField String String String
+  | FCheckCast String
   | FArrayLoad
   | FArrayLoadLong
   | FArrayStore
@@ -250,6 +258,7 @@ encodeOp op = case op of
   FPutField owner name descriptor -> PObj
     [("descriptor", PStr descriptor), ("name", PStr name)
     , ("op", PStr "putfield"), ("owner", PStr owner)]
+  FCheckCast cls -> PObj [("class", PStr cls), ("op", PStr "checkcast")]
   FArrayLoad -> PObj [("op", PStr "aaload")]
   FArrayLoadLong -> PObj [("op", PStr "laload")]
   FArrayStore -> PObj [("op", PStr "aastore")]
@@ -318,9 +327,24 @@ maybeField key (Just value) = [(key, value)]
 
 -- | Parse canonical wire bytes, then decode and validate.
 parseFinishedMethod :: String -> Either String FinishedMethod
-parseFinishedMethod text = case parseJson text of
-  Left why -> Left ("method is not canonical JSON: " ++ why)
-  Right val -> decodeFinishedMethod "method" val
+parseFinishedMethod text
+  | utf8Length text > methodMaxBytes =
+      Left ("method document exceeds " ++ show methodMaxBytes ++ " bytes")
+  | otherwise = case parseJson text of
+      Left why -> Left ("method is not canonical JSON: " ++ why)
+      Right val -> decodeFinishedMethod "method" val
+
+utf8Length :: String -> Integer
+utf8Length = foldl' (\size c -> size + utf8CharLength c) 0
+
+utf8CharLength :: Char -> Integer
+utf8CharLength c
+  | value <= 0x7f = 1
+  | value <= 0x7ff = 2
+  | value <= 0xffff = 3
+  | otherwise = 4
+  where
+    value = ord c
 
 -- | Strict decode: no duplicate or unknown keys, required shapes only.
 decodeFinishedMethod :: String -> JVal -> Either String FinishedMethod
@@ -412,6 +436,9 @@ decodeOp ctx val = do
       pure (FLdcLong value)
     "getfield" -> uncurry3 FGetField <$> refFields ctx kvs
     "putfield" -> uncurry3 FPutField <$> refFields ctx kvs
+    "checkcast" -> do
+      checkKeys ctx ["class", "op"] [] kvs
+      FCheckCast <$> (planField "class" kvs >>= reqNonempty (ctx ++ ".class"))
     "aaload" -> bare ctx kvs FArrayLoad
     "laload" -> bare ctx kvs FArrayLoadLong
     "aastore" -> bare ctx kvs FArrayStore
@@ -678,6 +705,7 @@ validateFinishedMethod provided labelMap moduleMethods m = do
   mapM_ (checkInfo ctx) (fmInfos m)
   mapM_ (checkOp ctx (fmOwner m) (fmMaxLocals m)) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
+  checkConstructorTagWindows ctx (fmCode m)
   checkModuleUnique ctx moduleMethods
   checkPapOperand ctx (fmOwner m) moduleMethods (fmCode m)
   checkFrameDiscipline ctx (fmCode m)
@@ -710,6 +738,44 @@ checkTableWindows ctx owner = go
         && ( (n, d) == ("infos", "[Lghcjvm/rts/Info;")
               || (n, d) `elem` admittedModuleFields
            )
+
+-- | Bounded JVM stack typing for the only admitted constructor
+-- inspection window. The Fiber reference bank yields Object; only its
+-- immediately loaded element may be cast to Con, followed by the exact
+-- Con.info and Info.tag reads. The resulting int must be consumed by
+-- ireturn or istore in the same physical stream. This pins the stack
+-- types locally without admitting arbitrary field/cast dataflow.
+checkConstructorTagWindows :: String -> [FinishedOp] -> Either String ()
+checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
+  where
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    castOwner = "ghcjvm.rts.Con"
+    conInfo = FGetField castOwner "info" "Lghcjvm/rts/Info;"
+    infoTag = FGetField "ghcjvm.rts.Info" "tag" "I"
+    checkAt i = case drop i code of
+      FCheckCast cls : rest -> do
+        unless (cls == castOwner)
+          (Left ("checkcast target is not ghcjvm.rts.Con at " ++ ctx))
+        unless (i >= 4 && isRefArrayLoad (i - 4))
+          (Left ("constructor cast is not fed by Fiber.r array load at " ++ ctx))
+        case rest of
+          x : y : terminal : _ | x == conInfo && y == infoTag ->
+            unless (terminal == FIReturn || isIntStore terminal)
+              (Left ("constructor tag int is not consumed by ireturn or istore at " ++ ctx))
+          _ -> Left ("constructor cast lacks the exact Con.info/Info.tag read window at " ++ ctx)
+      FGetField o n d : _
+        | (o, n, d) == ("ghcjvm.rts.Con", "info", "Lghcjvm/rts/Info;") ->
+            unless (i > 0 && code !! (i - 1) == FCheckCast castOwner)
+              (Left ("Con.info read is not immediately preceded by checkcast Con at " ++ ctx))
+        | (o, n, d) == ("ghcjvm.rts.Info", "tag", "I") ->
+            unless (i > 0 && code !! (i - 1) == conInfo)
+              (Left ("Info.tag read is not immediately preceded by Con.info at " ++ ctx))
+      _ -> Right ()
+    isIntStore (FStoreInt _) = True
+    isIntStore _ = False
+    isRefArrayLoad start = case drop start code of
+      FLoadRef 1 : field : FLdcInt _ : FArrayLoad : _ -> field == rBank
+      _ -> False
 
 -- | Module info uniqueness: every declared info belongs to exactly one
 -- @(module owner, index)@ declaration across the supplied native
@@ -868,6 +934,8 @@ checkOp ctx owner maxLocals op = case op of
   FLdcLong _ -> Right ()
   FGetField o n d -> checkField False o n d
   FPutField o n d -> checkField True o n d
+  FCheckCast cls -> unless (cls == "ghcjvm.rts.Con")
+    (Left ("checkcast target is not ghcjvm.rts.Con at " ++ ctx))
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
   FArrayStore -> Right ()
@@ -924,7 +992,11 @@ checkOp ctx owner maxLocals op = case op of
     validLabel name = not (null name) && all isLabelChar name
     checkField isPut o n d
       | (o, n, d) `elem` fiberFields = Right ()
+      | isPut && o `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Info"] =
+          Left ("putfield to Con or Info is refused at " ++ ctx ++ ": " ++ o ++ "." ++ n)
       | isPut = Left ("putfield to a generated table is refused at " ++ ctx ++ ": " ++ o ++ "." ++ n)
+      | (o, n, d) == ("ghcjvm.rts.Con", "info", "Lghcjvm/rts/Info;") = Right ()
+      | (o, n, d) == ("ghcjvm.rts.Info", "tag", "I") = Right ()
       | o == owner && n == "infos" && d == "[Lghcjvm/rts/Info;" = Right ()
       | o == owner && (n, d) `elem` admittedModuleFields = Right ()
       | otherwise = Left ("unlisted field at " ++ ctx ++ ": " ++ o ++ "." ++ n)

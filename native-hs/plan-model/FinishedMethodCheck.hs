@@ -19,6 +19,7 @@ import FinishedMethod
 main :: IO ()
 main = do
   positiveRoundTrip
+  constructorTagRoundTrip
   moduleTablesAdmit
   refusalRows
   validationRows
@@ -141,6 +142,39 @@ tableMethod = FinishedMethod
   , FIReturn
   ]
 
+constructorTagCode :: [FinishedOp]
+constructorTagCode =
+  [ FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+  , FLdcInt 0
+  , FArrayLoad
+  , FCheckCast "ghcjvm.rts.Con"
+  , conInfoOp
+  , infoTagOp
+  , FStoreInt 2
+  , FLoadRef 1
+  , FGetField "ghcjvm.rts.Fiber" "w" "[J"
+  , FLdcInt 0
+  , FLoadInt 2
+  , FI2L
+  , FArrayStoreLong
+  -- The constructor tag is a value, not an RTS block status. Preserve it
+  -- in the word bank and return Abi.RETURN (2) to the scheduler.
+  , FLdcInt 2
+  , FIReturn
+  ]
+
+conInfoOp, infoTagOp :: FinishedOp
+conInfoOp = FGetField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;"
+infoTagOp = FGetField "ghcjvm.rts.Info" "tag" "I"
+
+constructorTagMethod :: FinishedMethod
+constructorTagMethod = sampleMethod
+  { fmInfos = [thunkInfo]
+  , fmMaxLocals = 3
+  , fmCode = constructorTagCode
+  }
+
 -- | A genuine fiber-next write: the stack before @putfield@ is exactly
 -- the @Fiber@ receiver and the loaded @Info@ value, consumed cleanly
 -- before the @CONTINUE@ word returns as an int.
@@ -167,6 +201,19 @@ moduleTablesAdmit = do
         (encodeFinishedMethod back == text)
       let (provided, labelMap) = pools
       assert "table method validates against its own declaration"
+        (validateFinishedMethod provided labelMap [back] back == Right ())
+
+constructorTagRoundTrip :: IO ()
+constructorTagRoundTrip = do
+  let text = encodeFinishedMethod constructorTagMethod
+  case parseFinishedMethod text of
+    Left why -> ioError (userError ("constructor-tag method refused: " ++ why))
+    Right back -> do
+      assert "constructor-tag method round-trips" (back == constructorTagMethod)
+      assert "constructor-tag method re-encodes byte-identically"
+        (encodeFinishedMethod back == text)
+      let (provided, labelMap) = pools
+      assert "constructor-tag method validates against its binding and label"
         (validateFinishedMethod provided labelMap [back] back == Right ())
 
 pools :: ([LM.Identity], [(LM.Identity, Integer)])
@@ -200,13 +247,17 @@ refusalRows = do
   assert "function kind parses"
     (case parseFinishedMethod (swap "\"kind\":\"thunk\"" "\"kind\":\"function\"" text) of
       Left why -> error why
-      Right back -> miKind (head (fmInfos back)) == Function)
+      Right back -> case fmInfos back of
+        info : _ -> miKind info == Function
+        [] -> False)
   assert "bad doc hash refuses"
     (isLeft (parseFinishedMethod (swap docHash (replicate 64 'g') text)))
   assert "missing doc hash refuses"
     (isLeft (parseFinishedMethod (swap ("\"doc_sha256\":\"" ++ docHash ++ "\",") "" text)))
   assert "negative slot refuses"
     (isLeft (parseFinishedMethod (swap "\"slot\":1" "\"slot\":-1" text)))
+  assert "oversize method document refuses"
+    (isLeft (parseFinishedMethod (replicate (1024 * 1024 + 1) ' ')))
 
 validationRows :: IO ()
 validationRows = do
@@ -240,6 +291,36 @@ validationRows = do
   bad "slot outside max_locals refuses" (code [FLoadRef 2, FReturn])
   bad "unlisted field refuses"
     (code [FGetField "java.lang.System" "out" "Ljava/io/PrintStream;", FReturn])
+  assert "wrong checkcast target refuses"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = replaceOp (FCheckCast "ghcjvm.rts.Con")
+        (FCheckCast "example.NotACon") constructorTagCode })))
+  assert "constructor cast without typed Fiber.r source refuses"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = drop 1 constructorTagCode })))
+  assert "Con.info without checkcast refuses"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = replaceOp (FCheckCast "ghcjvm.rts.Con")
+        (FPop) constructorTagCode })))
+  assert "constructor tag int must be stored or returned immediately"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = replaceOp (FStoreInt 2) FPop constructorTagCode })))
+  assert "bad Con.info descriptor refuses"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = replaceOp conInfoOp
+        (FGetField "ghcjvm.rts.Con" "info" "Ljava/lang/Object;") constructorTagCode })))
+  assert "bad Info.tag descriptor refuses"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = replaceOp infoTagOp
+        (FGetField "ghcjvm.rts.Info" "tag" "J") constructorTagCode })))
+  assert "putfield to Con refuses"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = replaceOp conInfoOp
+        (FPutField "ghcjvm.rts.Con" "info" "Lghcjvm/rts/Info;") constructorTagCode })))
+  assert "putfield to Info refuses"
+    (isLeft (validateFinishedMethod provided labelMap [constructorTagMethod]
+      (constructorTagMethod { fmCode = replaceOp infoTagOp
+        (FPutField "ghcjvm.rts.Info" "tag" "I") constructorTagCode })))
   bad "unlisted class refuses" (code [FNew "java.lang.Object", FReturn])
   bad "non-init invokespecial refuses"
     (code [FInvokeSpecial "ghcjvm.rts.Con$W1" "run" "(I)V", FReturn])
@@ -258,3 +339,6 @@ swap _ _ [] = []
 swap needle replacement hay@(c : cs)
   | needle `isPrefixOf` hay = replacement ++ drop (length needle) hay
   | otherwise = c : swap needle replacement cs
+
+replaceOp :: FinishedOp -> FinishedOp -> [FinishedOp] -> [FinishedOp]
+replaceOp before after = map (\op -> if op == before then after else op)

@@ -36,7 +36,10 @@ import java.util.Set;
  * Fiber field triple, the generated {@code infos} array, object
  * creation with explicit {@code <init>}, and the admitted
  * allocation-charge and {@code Pap.ofFunction} calls, plus the six
- * admitted Fiber frame calls. Reads of the
+ * admitted Fiber frame calls. The additive constructor-tag slice
+ * admits only {@code checkcast Con}, {@code Con.info}, and
+ * {@code Info.tag}, under a bounded typed window rooted in
+ * {@code Fiber.r}. Reads of the
  * scaffold-owned {@code imports}/{@code statics} module tables join
  * with the exact triple the current Codegen emits. Anything outside
  * the whitelist refuses; later slices join with their own grounding.
@@ -122,11 +125,11 @@ public final class FinishedModuleReplay {
 
   /**
    * One physical JVM op with every operand explicit; the closed
-   * slices 1-3 grammar.
+   * slices 1-3 grammar plus the bounded constructor-tag inspection op.
    */
   public sealed interface Op
       permits LabelOp, GotoOp, IfNeOp, IfEqOp, IfLtOp, LoadOp, StoreOp,
-          LdcIntOp, LdcLongOp, FieldOp, ArrayOp, NewOp, DupOp, PopOp,
+          LdcIntOp, LdcLongOp, FieldOp, CheckCastOp, ArrayOp, NewOp, DupOp, PopOp,
           Pop2Op, InvokeOp, IAddOp, I2LOp, LMulOp, LAddOp, LSubOp,
           LCmpOp, LAndOp, LOrOp, LXorOp, LShlOp, LShrOp, LUshrOp, L2IOp,
           FAddOp, DAddOp, FMulOp, DMulOp, FDivOp, DDivOp, F2DOp, D2FOp,
@@ -204,6 +207,14 @@ public final class FinishedModuleReplay {
       Objects.requireNonNull(owner, "field.owner");
       Objects.requireNonNull(name, "field.name");
       Objects.requireNonNull(descriptor, "field.descriptor");
+    }
+  }
+
+  /** {@code checkcast} to the sole admitted class {@code ghcjvm.rts.Con}. */
+  public record CheckCastOp(String cls) implements Op {
+    /** Compact constructor canonicalizing null rejection. */
+    public CheckCastOp {
+      Objects.requireNonNull(cls, "checkcast.class");
     }
   }
 
@@ -452,6 +463,8 @@ public final class FinishedModuleReplay {
         case "putfield" -> cb.putfield(owner, f.name(), type);
         default -> throw new FinishedRefused("replay unknown field " + f.op());
       }
+    } else if (op instanceof CheckCastOp cast) {
+      cb.checkcast(binaryName(cast.cls(), "checkcast.class"));
     } else if (op instanceof ArrayOp array) {
       switch (array.op()) {
         case "aaload" -> cb.aaload();
@@ -707,6 +720,7 @@ public final class FinishedModuleReplay {
       checkOp(ctx, method.owner(), method.maxLocals(), op);
     }
     checkTableWindows(ctx, method.owner(), method.code());
+    checkConstructorTagWindows(ctx, method.code());
     checkModuleUnique(ctx, moduleMethods);
     checkPapOperand(ctx, method.owner(), moduleMethods, method.code());
   }
@@ -817,6 +831,78 @@ public final class FinishedModuleReplay {
                 + field.owner() + "." + field.name());
       }
     }
+  }
+
+  /**
+   * Bounded stack typing for constructor-tag inspection. The Fiber
+   * reference bank yields Object; only the immediately loaded element
+   * may be cast to Con, followed by the exact Con.info and Info.tag
+   * reads. The resulting int must be consumed by {@code ireturn} or
+   * {@code istore} in this physical window. This admits no general cast
+   * or field dataflow.
+   */
+  private static void checkConstructorTagWindows(String ctx, List<Op> code) {
+    for (int i = 0; i < code.size(); i++) {
+      Op op = code.get(i);
+      if (op instanceof CheckCastOp cast) {
+        if (!cast.cls().equals("ghcjvm.rts.Con")) {
+          throw new FinishedRefused(
+              "checkcast target is not ghcjvm.rts.Con at " + ctx);
+        }
+        boolean bankObject = i >= 4
+            && code.get(i - 4) instanceof LoadOp load
+            && load.op().equals("aload") && load.slot() == 1
+            && code.get(i - 3) instanceof FieldOp bank
+            && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r",
+                "[Ljava/lang/Object;")
+            && code.get(i - 2) instanceof LdcIntOp
+            && code.get(i - 1) instanceof ArrayOp array
+            && array.op().equals("aaload");
+        if (!bankObject) {
+          throw new FinishedRefused(
+              "constructor cast is not fed by Fiber.r array load at " + ctx);
+        }
+        boolean tagWindow = i + 3 < code.size()
+            && code.get(i + 1) instanceof FieldOp info
+            && isField(info, "getfield", "ghcjvm.rts.Con", "info",
+                "Lghcjvm/rts/Info;")
+            && code.get(i + 2) instanceof FieldOp tag
+            && isField(tag, "getfield", "ghcjvm.rts.Info", "tag", "I")
+            && (code.get(i + 3) instanceof IReturnOp
+                || code.get(i + 3) instanceof StoreOp store
+                    && store.op().equals("istore"));
+        if (!tagWindow) {
+          throw new FinishedRefused(
+              "constructor cast lacks typed Con.info/Info.tag read window at " + ctx);
+        }
+      } else if (op instanceof FieldOp field
+          && field.op().equals("getfield")
+          && field.owner().equals("ghcjvm.rts.Con")
+          && field.name().equals("info")
+          && field.descriptor().equals("Lghcjvm/rts/Info;")) {
+        if (i == 0 || !(code.get(i - 1) instanceof CheckCastOp cast)
+            || !cast.cls().equals("ghcjvm.rts.Con")) {
+          throw new FinishedRefused(
+              "Con.info read is not immediately preceded by checkcast Con at " + ctx);
+        }
+      } else if (op instanceof FieldOp field
+          && field.op().equals("getfield")
+          && field.owner().equals("ghcjvm.rts.Info")
+          && field.name().equals("tag") && field.descriptor().equals("I")) {
+        if (i == 0 || !(code.get(i - 1) instanceof FieldOp info)
+            || !isField(info, "getfield", "ghcjvm.rts.Con", "info",
+                "Lghcjvm/rts/Info;")) {
+          throw new FinishedRefused(
+              "Info.tag read is not immediately preceded by Con.info at " + ctx);
+        }
+      }
+    }
+  }
+
+  private static boolean isField(
+      FieldOp field, String op, String owner, String name, String descriptor) {
+    return field.op().equals(op) && field.owner().equals(owner)
+        && field.name().equals(name) && field.descriptor().equals(descriptor);
   }
 
   /** Module tables readable only through the window above. */
@@ -952,6 +1038,11 @@ public final class FinishedModuleReplay {
             f.owner(), f.name(), f.descriptor());
         default -> throw new FinishedRefused("unknown field at " + ctx + ": " + f.op());
       }
+    } else if (op instanceof CheckCastOp cast) {
+      if (!cast.cls().equals("ghcjvm.rts.Con")) {
+        throw new FinishedRefused(
+            "checkcast target is not ghcjvm.rts.Con at " + ctx);
+      }
     } else if (op instanceof NewOp n) {
       checkRtsClass(ctx, n.cls(), owner);
     } else if (op instanceof InvokeOp call) {
@@ -1017,11 +1108,20 @@ public final class FinishedModuleReplay {
       }
     }
     if (isPut) {
+      if (o.equals("ghcjvm.rts.Con") || o.equals("ghcjvm.rts.Info")) {
+        throw new FinishedRefused(
+            "putfield to Con or Info is refused at " + ctx + ": " + o + "." + n);
+      }
       throw new FinishedRefused(
           "putfield to a generated table is refused at " + ctx + ": " + o + "." + n);
     }
     if (o.equals(owner) && n.equals("infos")
         && d.equals("[Lghcjvm/rts/Info;")) {
+      return;
+    }
+    if ((o.equals("ghcjvm.rts.Con") && n.equals("info")
+            && d.equals("Lghcjvm/rts/Info;"))
+        || (o.equals("ghcjvm.rts.Info") && n.equals("tag") && d.equals("I"))) {
       return;
     }
     if (o.equals(owner)) {
@@ -1066,11 +1166,12 @@ public final class FinishedModuleReplay {
       Set.of("descriptor", "name", "op", "owner");
   private static final Set<String> BARE_KEYS = Set.of("op");
   private static final Set<String> NEW_KEYS = Set.of("class", "op");
+  private static final Set<String> CHECKCAST_KEYS = Set.of("class", "op");
 
   private static final Set<String> KNOWN_OPS = Set.of(
       "label", "goto", "ifne", "ifeq", "iflt", "lload", "aload", "iload",
       "lstore", "astore", "istore", "ldc_int", "ldc_long", "getfield",
-      "putfield", "aaload", "laload", "aastore", "lastore", "new", "dup",
+      "putfield", "aaload", "laload", "aastore", "lastore", "new", "checkcast", "dup",
       "pop", "pop2", "invokespecial", "invokestatic", "invokevirtual",
       "iadd", "i2l", "lmul", "ladd", "lsub", "lcmp", "land", "lor",
       "lxor", "lshl", "lshr", "lushr", "l2i", "fadd", "dadd", "fmul",
@@ -1271,6 +1372,11 @@ public final class FinishedModuleReplay {
       case "new" -> {
         exactKeys(m, NEW_KEYS, NEW_KEYS, where);
         yield new NewOp(nonEmpty(
+            str(m.get("class"), where + ".class"), where + ".class"));
+      }
+      case "checkcast" -> {
+        exactKeys(m, CHECKCAST_KEYS, CHECKCAST_KEYS, where);
+        yield new CheckCastOp(nonEmpty(
             str(m.get("class"), where + ".class"), where + ".class"));
       }
       case "dup" -> {
