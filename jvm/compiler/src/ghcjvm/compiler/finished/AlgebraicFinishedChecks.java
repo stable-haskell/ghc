@@ -3,10 +3,12 @@
 package ghcjvm.compiler.finished;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Set;
 
 /** Physical Info joins for the source-owned algebraic Function profile. */
 final class AlgebraicFinishedChecks {
@@ -66,8 +68,20 @@ final class AlgebraicFinishedChecks {
     if (methods == null || contexts == null || contexts.isEmpty()) {
       throw refused("algebraic verification requires module methods and source contexts");
     }
-    AlgebraicInfoContext.validatePlacement(contexts,
-        AlgebraicInfoContext.publicEntryIndices(contexts, methods));
+    checkDuplicateInfoIndices(methods);
+    if (!(contexts.getFirst().role() instanceof AlgebraicInfoContext.Resume resume)) {
+      throw refused("algebraic Function profile requires its public-entry case resume");
+    }
+    int entryLabel = resume.entryLabel();
+    Set<Integer> sourceLabels = new HashSet<>();
+    for (AlgebraicInfoContext context : contexts) sourceLabels.add(context.label());
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      checkInfoOwnership(method, contexts.getFirst().owner(), entryLabel, sourceLabels);
+    }
+    Map<FinishedModuleReplay.Binding, Integer> entries =
+        AlgebraicInfoContext.publicEntryIndices(contexts, methods);
+    AlgebraicInfoContext.validatePlacement(contexts, entries);
+    int entry = entries.get(contexts.getFirst().owner());
     AlgebraicInfoContext.methodPositions(contexts, methods);
     Map<Integer, AlgebraicInfoContext> byLabel = new HashMap<>();
     for (AlgebraicInfoContext context : contexts) byLabel.put(context.label(), context);
@@ -98,13 +112,54 @@ final class AlgebraicFinishedChecks {
         throw refused("unknown algebraic physical role");
       }
     }
-    int entry = AlgebraicInfoContext.publicEntryIndices(contexts, methods)
-        .get(contexts.getFirst().owner());
     long publicEntries = methods.stream().filter(method -> method.binding().equals(contexts.getFirst().owner()))
         .flatMap(method -> method.infos().stream())
         .filter(info -> info.index() == entry && info.kind() == FinishedModuleReplay.InfoKind.FUNCTION)
         .count();
     if (publicEntries != 1) throw refused("algebraic source owner lacks its unique public Function Info");
+  }
+
+  /** Every physical Info index is globally unique across the module. */
+  private static void checkDuplicateInfoIndices(List<FinishedModuleReplay.FinishedMethod> methods) {
+    Map<Integer, String> first = new HashMap<>();
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      for (FinishedModuleReplay.MethodInfo info : method.infos()) {
+        String owner = first.putIfAbsent(info.index(), method.name());
+        if (owner != null) {
+          throw refused("algebraic info index " + info.index()
+              + " is duplicated across physical methods " + owner + " and " + method.name());
+        }
+      }
+    }
+  }
+
+  /**
+   * Owner binding, method name, and Info index must resolve to the source
+   * table before the bijection runs: foreign bindings carry no source Info,
+   * and owner methods carry only the public entry or a source-row Info.
+   * Branch-arm interiors are never method-level Infos.
+   */
+  private static void checkInfoOwnership(FinishedModuleReplay.FinishedMethod method,
+      FinishedModuleReplay.Binding owner, int entry, Set<Integer> sourceLabels) {
+    if (!method.binding().equals(owner)) {
+      for (FinishedModuleReplay.MethodInfo info : method.infos()) {
+        if (info.index() == entry || sourceLabels.contains(info.index())) {
+          throw refused("algebraic source Info " + info.index()
+              + " is bound to non-source owner " + method.binding().name());
+        }
+      }
+      return;
+    }
+    if (method.infos().size() != 1) throw refused("algebraic physical method must declare one Info");
+    FinishedModuleReplay.MethodInfo info = method.infos().getFirst();
+    if (!method.name().equals("b" + info.index())) {
+      throw refused("algebraic Info placement mismatches the source table: method "
+          + method.name() + " carries Info " + info.index());
+    }
+    if (info.index() != entry && !sourceLabels.contains(info.index())) {
+      throw refused("algebraic branch-arm Info " + info.index()
+          + " is not a source method Info for owner " + owner.name());
+    }
   }
 
   private record CallKey(String owner, String name, String descriptor) {}
@@ -143,7 +198,8 @@ final class AlgebraicFinishedChecks {
         }
       }
       case "resume" -> {
-        if (constructorLayouts != null) checkTreeDispatch(method, constructorLayouts);
+        checkTagDispatchWords(method, constructorLayouts);
+        checkResumePushGeometry(method);
         expectCalls(calls, Map.ofEntries(
             Map.entry(new CallKey("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;"), 2),
             Map.entry(new CallKey("ghcjvm.rts.Fiber", "takeR", "(I)Ljava/lang/Object;"), 128),
@@ -235,20 +291,104 @@ final class AlgebraicFinishedChecks {
     }
   }
 
-  private static void checkTreeDispatch(FinishedModuleReplay.FinishedMethod method,
+  /**
+   * Exact static call-word prefix of the source tag dispatch: the scrutinee
+   * word load, the constructor tag read, and the canonical long-word
+   * comparison selecting exactly the Leaf and Branch alternatives.
+   */
+  private static void checkTagDispatchWords(FinishedModuleReplay.FinishedMethod method,
       List<ConstructorLayoutContext> layouts) {
-    int leafTag = layouts.stream().filter(row -> row.identity().name().equals("Leaf"))
-        .findFirst().orElseThrow(() -> refused("Leaf constructor row is missing")).tag();
-    if (method.code().size() <= 14
-        || !method.code().get(5).equals(new FinishedModuleReplay.CheckCastOp("ghcjvm.rts.Con"))
-        || !method.code().get(6).equals(new FinishedModuleReplay.FieldOp(
-            "getfield", "ghcjvm.rts.Con", "info", "Lghcjvm/rts/Info;"))
-        || !method.code().get(7).equals(new FinishedModuleReplay.FieldOp(
-            "getfield", "ghcjvm.rts.Info", "tag", "I"))
-        || !method.code().get(11).equals(new FinishedModuleReplay.LdcLongOp(leafTag))
+    Long leafTag = null;
+    if (layouts != null) {
+      leafTag = (long) layouts.stream().filter(row -> row.identity().name().equals("Leaf"))
+          .findFirst().orElseThrow(() -> refused("Leaf constructor row is missing")).tag();
+    }
+    List<FinishedModuleReplay.Op> prefix = List.of(
+        new FinishedModuleReplay.LabelOp(method.name()),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.FieldOp(
+            "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.ArrayOp("aaload"),
+        new FinishedModuleReplay.CheckCastOp("ghcjvm.rts.Con"),
+        new FinishedModuleReplay.FieldOp(
+            "getfield", "ghcjvm.rts.Con", "info", "Lghcjvm/rts/Info;"),
+        new FinishedModuleReplay.FieldOp(
+            "getfield", "ghcjvm.rts.Info", "tag", "I"),
+        new FinishedModuleReplay.StoreOp("istore", 2),
+        new FinishedModuleReplay.LoadOp("iload", 2),
+        new FinishedModuleReplay.I2LOp());
+    if (method.code().size() < 15 || !method.code().subList(0, 11).equals(prefix)) {
+      throw refused("algebraic case does not open with the source tag-dispatch word run");
+    }
+    if (!(method.code().get(11) instanceof FinishedModuleReplay.LdcLongOp word)
+        || (leafTag != null && word.value() != leafTag)
+        || !(method.code().get(12) instanceof FinishedModuleReplay.LCmpOp)
         || !method.code().get(13).equals(new FinishedModuleReplay.IfEqOp("tree_alt0"))
         || !method.code().get(14).equals(new FinishedModuleReplay.GotoOp("tree_alt1"))) {
       throw refused("algebraic case does not dispatch the source constructor tag to its matching source alternatives");
+    }
+  }
+
+  /**
+   * Exact static call-word geometry of the resume return point: both
+   * constructions charge the canonical 8-byte word run, and the final
+   * charge is followed by the exact RP push run of the two fresh values.
+   */
+  private static void checkResumePushGeometry(FinishedModuleReplay.FinishedMethod method) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    List<Integer> charges = callPositions(method, "chargeAfterSuccess");
+    if (charges.size() != 2) {
+      throw refused("algebraic resume does not charge exactly its two source constructions");
+    }
+    for (int at : charges) {
+      if (at < 4 || at + 1 >= code.size()
+          || !(code.get(at - 4) instanceof FinishedModuleReplay.InvokeOp size
+              && size.name().equals("constructorSizeWords"))
+          || !(code.get(at - 3) instanceof FinishedModuleReplay.I2LOp)
+          || !(code.get(at - 2) instanceof FinishedModuleReplay.LdcLongOp words
+              && words.value() == 8L)
+          || !(code.get(at - 1) instanceof FinishedModuleReplay.LMulOp)) {
+        throw refused("algebraic allocation charge does not follow the exact size-words/i2l/8/lmul word run");
+      }
+    }
+    List<Integer> inits = new ArrayList<>();
+    for (int i = 0; i < charges.getLast(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call && call.name().equals("<init>")) {
+        inits.add(i);
+      }
+    }
+    if (inits.size() < 2
+        || inits.get(inits.size() - 2) + 1 >= code.size()
+        || inits.get(inits.size() - 1) + 1 >= code.size()
+        || !(code.get(inits.get(inits.size() - 2) + 1) instanceof FinishedModuleReplay.StoreOp first
+            && first.op().equals("astore"))
+        || !(code.get(inits.get(inits.size() - 1) + 1) instanceof FinishedModuleReplay.StoreOp second
+            && second.op().equals("astore"))) {
+      throw refused("algebraic branch-arm allocations do not publish their two pushed values");
+    }
+    int base = charges.getLast() + 1;
+    List<FinishedModuleReplay.Op> push = List.of(
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.LoadOp("aload", first.slot()),
+        new FinishedModuleReplay.InvokeOp(
+            "invokevirtual", "ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.InvokeOp("invokestatic",
+            "ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;"),
+        new FinishedModuleReplay.InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.LoadOp("aload", second.slot()),
+        new FinishedModuleReplay.InvokeOp(
+            "invokevirtual", "ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"),
+        new FinishedModuleReplay.LoadOp("aload", 1),
+        new FinishedModuleReplay.InvokeOp("invokestatic",
+            "ghcjvm.rts.ApplyFrame", "ref", "()Lghcjvm/rts/Info;"),
+        new FinishedModuleReplay.InvokeOp("invokevirtual",
+            "ghcjvm.rts.Fiber", "pushInfo", "(Lghcjvm/rts/Info;)V"));
+    if (base + 12 > code.size() || !code.subList(base, base + 12).equals(push)) {
+      throw refused("algebraic resume RP push geometry disagrees with the source frame");
     }
   }
 
