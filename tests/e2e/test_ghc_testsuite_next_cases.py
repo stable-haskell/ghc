@@ -80,6 +80,19 @@ def _argv(work):
             '--junit', str(work / 'results/junit.xml')]
 
 
+def _write_inputs(path, argv):
+    record = {
+        'upstream_revision': smoke.REVISION,
+        'selected_declaration': "test('T7689', normal, compile_and_run, [''])",
+        'selected_case': CASE, 'way': 'normal', 'case_bindings': EXPECTED,
+        'adapter_bindings': {str(path): digest for path, digest in smoke.ADAPTER_PINS.items()},
+        'argv': argv,
+        'claim': 'one official normal-way upstream golden differential',
+        'admission_marker_is_not_proof': True,
+    }
+    path.write_text(json.dumps(record, indent=2) + '\n')
+
+
 def _retain_case(work, log):
     """Retain this case's own produced artifacts on both PASS and RED."""
     retained = {}
@@ -178,14 +191,7 @@ class GhcTestsuiteNextCases(unittest.TestCase):
         original_stdout = (source / 'T7689.stdout').read_bytes()
         (log / 'original.T7689.hs').write_bytes(original_source)
         (log / 'original.T7689.stdout').write_bytes((source / 'T7689.stdout').read_bytes())
-        (log / 'inputs.json').write_text(json.dumps({
-            'upstream_revision': smoke.REVISION,
-            'selected_declaration': "test('T7689', normal, compile_and_run, [''])",
-            'selected_case': CASE, 'way': 'normal', 'case_bindings': EXPECTED,
-            'adapter_bindings': smoke.ADAPTER_PINS, 'argv': argv,
-            'claim': 'one official normal-way upstream golden differential',
-            'admission_marker_is_not_proof': True,
-        }, indent=2, default=str) + '\n')
+        _write_inputs(log / 'inputs.json', argv)
         primary = None
         try:
             result = demo.run_child(self, log, 'official-harness', smoke.common._limited(argv),
@@ -251,6 +257,15 @@ class GhcTestsuiteNextCases(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_bytes(b'original source')
             self.assertEqual(_compiled_source(work).read_bytes(), b'original source')
+
+    def test_inputs_record_serializes_bound_adapter_paths(self):
+        with tempfile.TemporaryDirectory() as raw:
+            destination = Path(raw) / 'inputs.json'
+            _write_inputs(destination, ['runner', '--only', CASE])
+            record = json.loads(destination.read_text())
+            self.assertEqual(record['adapter_bindings'], {
+                str(path): digest for path, digest in smoke.ADAPTER_PINS.items()})
+            self.assertEqual(record['argv'], ['runner', '--only', CASE])
 
     def test_compile_failure_is_classified_without_run_streams(self):
         with tempfile.TemporaryDirectory() as raw:
