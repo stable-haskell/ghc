@@ -126,7 +126,7 @@ def _profile(raw):
 def _ledger_provenance(environ, target, profiles, installed_files):
     """Bind future official evidence to harness source, profiles and installed inputs."""
     relevant = ('jvm/compiler', 'jvm/rts', 'frontend', 'compiler', 'scripts/ghc_testsuite_*',
-                'tests/ghc-testsuite', 'tests/e2e/test_ghc_testsuite_*')
+                'tests/ghc-testsuite', 'tests/e2e/test_ghc_testsuite_*', 'native-hs')
     try:
         head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
         status = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], cwd=ROOT, text=True)

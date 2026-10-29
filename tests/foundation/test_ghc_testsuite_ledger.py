@@ -60,9 +60,10 @@ class LedgerTest(unittest.TestCase):
     def test_logical_identity_keeps_suite_flags_profile_recipe_and_named_selection(self):
         base = event()
         different = [event(suite='primops/should_run'), event(flags=['-O2']),
-                     event(profile='p2'), event(sid='e' * 64)]
+                     event(profile='p2')]
         for item in different:
             self.assertNotEqual(ledger.identity(base), ledger.identity(item))
+        self.assertEqual(ledger.identity(base), ledger.identity(event(sid='e' * 64)))
 
     def test_utc_latest_attempt_wins_even_when_appended_out_of_order(self):
         old_pass = event('PASS', utc='2026-10-29T15:00:00+00:00')
@@ -71,6 +72,14 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(report['latest'][0]['outcome'], 'FAIL')
         self.assertIn('stale', report['latest'][0]['freshness'])
         self.assertEqual(report['latest_attributable_implementation_commit'], 'a' * 40)
+
+    def test_later_failure_in_a_different_cohort_supersedes_global_pass(self):
+        first = event('PASS', sid='1' * 64, utc='2026-10-29T15:00:00+00:00')
+        later = event('FAIL', sid='2' * 64, utc='2026-10-30T01:00:00+00:00')
+        result = ledger.report({'schema': 2, 'events': [later, first]}, 'f' * 40)
+        self.assertEqual(len(result['latest']), 1)
+        self.assertEqual(result['latest'][0]['outcome'], 'FAIL')
+        self.assertEqual(result['named_pinned_discovered_selection']['selection_count'], 2)
 
     def test_unknown_timestamps_do_not_arbitrarily_rank_attempts(self):
         first = event('PASS', utc='UNKNOWN: timestamp absent')
@@ -120,6 +129,7 @@ class LedgerTest(unittest.TestCase):
             self.assertTrue(rows[0]['discovered'])
             self.assertEqual(rows[0]['effective_flags'], ['-v0', '-O0', '-dcore-lint', '-dstg-lint', '-dcmm-lint', '-DNAME=value with space'])
             self.assertEqual(len(rows[0]['selection_member_id']), 64)
+            self.assertEqual(len(rows[0]['selection_definition']['members']), 1)
             self.assertEqual(summary['named_pinned_discovered_selection']['selections'][0]['N_over_M'], '1/1')
             self.assertEqual(summary['physical_test_way_executions']['count'], 1)
             self.assertEqual((summary['retained_records'], summary['active_test_way_records'],
@@ -204,6 +214,43 @@ class LedgerTest(unittest.TestCase):
                     self.assertEqual(rows[0]['implementation_commit'], ledger.git_commit(REPO))
                 else:
                     self.assertTrue(rows[0]['implementation_commit'].startswith('UNKNOWN:'))
+
+    def test_missing_components_cannot_attribute_an_installed_source_commit(self):
+        import types
+        import ghc_testsuite_run as runner
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / 'bindings.json'
+            manifest.write_text(json.dumps({'prefix': str(root),
+                'source_tip': ledger.git_commit(REPO), 'files': {}}))
+            state = runner.installation_state(types.SimpleNamespace(prefix=root),
+                {'GHC_JVM_TEST_ACCEPTED_BINDINGS': str(manifest)}, REPO, {})
+            self.assertTrue(state['installed_implementation_commit'].startswith('UNKNOWN:'))
+
+    def test_ingest_reconciles_actual_lint_flags_and_quoted_option_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            (run / 'result.json').write_text(json.dumps({'exit_code': 0, 'wall_seconds': 1}))
+            (run / 'stdout.log').write_text(
+                '=====> cgrun003(normal) 1 of 1 [0, 0, 0]\n'
+                "ghc_testsuite_compiler_adapter.py -o cgrun003 cgrun003.hs -O0 -v0 -dcore-lint -dstg-lint -dcmm-lint -O0 -I 'path with spaces'\n"
+                '1 expected passes\n0 unexpected failures\n')
+            request = {'ghc_revision': ledger.GHC_REV, 'selected_requests': ['cgrun003'],
+                'selected_directory': 'codeGen/should_run',
+                'upstream_all_t_sha256': 'd' * 64,
+                'attempt_started_at_utc': '2026-10-30T01:00:00+00:00',
+                'profile_bindings': {'compiler': 'a' * 64, 'runtime': 'b' * 64},
+                'named_selection': selection()}
+            request['selected_requests'].append('cgrun003')  # requests retained; membership is distinct
+            (run / 'run-request.json').write_text(json.dumps(request))
+            rows = ledger.ingest(run, None, REPO)
+            self.assertEqual(rows[0]['effective_flags'],
+                ['-O0', '-v0', '-dcore-lint', '-dstg-lint', '-dcmm-lint', '-O0', '-I', 'path with spaces'])
+            self.assertEqual(rows[0]['selection_definition']['members'][0]['requested_flags'], ['-O0'])
+            self.assertEqual(len(rows[0]['selection_member_id']), 64)
+            self.assertEqual(len(rows[0]['selection_definition']['members']), 1)
+            self.assertEqual(ledger.report({'schema': 2, 'events': rows}, 'f' * 40)
+                ['named_pinned_discovered_selection']['selections'][0]['N_over_M'], '1/1')
 
     def test_unzoned_upstream_clock_is_not_converted_using_import_host_timezone(self):
         utc, basis = ledger.execution_utc('Fri Oct 30 01:00:00 2026')

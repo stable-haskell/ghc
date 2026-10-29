@@ -237,7 +237,7 @@ def ingest(run: Path, binding_path: Path | None, repo: Path, request_path: Path 
             ['UNKNOWN: no compiler command'], [])
     profile_sha = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() if profile_known else 'UNKNOWN: incomplete profile-content binding'
     selection_members = []
-    for test in (selected or [str(m.get('test')) for m in requested_members]) if named_selection_known else []:
+    for test in dict.fromkeys(selected or [str(m.get('test')) for m in requested_members]) if named_selection_known else []:
         requested_member = requested_by_test.get(test, {})
         flags, compiler_args = effective_by_test.get(test, (['UNKNOWN: test was not compiled'], []))
         selection_members.append({'test': test, 'way': 'normal',
@@ -378,8 +378,7 @@ def report(data: dict, current: str) -> dict:
     groups = {}
     for position, event in enumerate(events):
         groups.setdefault(identity(event), []).append((position, event))
-    latest = []
-    for records in groups.values():
+    def most_recent(records):
         dated = [(timestamp(e), position, e) for position, e in records if timestamp(e) is not None]
         if len(dated) == len(records):
             dated.sort(key=lambda x: x[0])
@@ -394,21 +393,24 @@ def report(data: dict, current: str) -> dict:
             selected['outcome'] = 'BLOCKED'
             selected['ordering_status'] = 'UNKNOWN: one or more attempts lack comparable UTC time'
         selected['freshness'] = 'current' if selected['implementation_commit'] == current else 'carried/stale or unknown artifact commit'
-        latest.append(selected)
+        return selected
+    latest = [most_recent(records) for records in groups.values()]
     counts = {status: sum(e['outcome'] == status for e in latest) for status in sorted(STATUSES)}
     chron = sorted(((timestamp(e), pos, e) for pos, e in enumerate(events) if timestamp(e) is not None), key=lambda x: x[0])
     latest_event = chron[-1][2] if chron else None
     attributable = latest_event['implementation_commit'] if latest_event else 'UNKNOWN: no event has a comparable absolute execution timestamp'
+    # A cohort name must not hide a later result for the same test recipe.
+    # Keep cohort snapshots separate from the global latest-result index.
     selection_events = {}
-    unresolved_selection_attempts = []
-    for event in latest:
+    unresolved_selection_attempts = [e for e in latest
+        if not re.fullmatch(r'[0-9a-f]{64}', str(e.get('selection_id', '')))]
+    for position, event in enumerate(events):
         sid = event.get('selection_id', 'UNKNOWN: no selection id')
-        if not re.fullmatch(r'[0-9a-f]{64}', str(sid)):
-            unresolved_selection_attempts.append(event)
-        else:
-            selection_events.setdefault(sid, []).append(event)
+        if re.fullmatch(r'[0-9a-f]{64}', str(sid)):
+            selection_events.setdefault(sid, {}).setdefault(identity(event), []).append((position, event))
     selection_reports = []
-    for sid, rows in selection_events.items():
+    for sid, member_attempts in selection_events.items():
+        rows = [most_recent(records) for records in member_attempts.values()]
         definition = next((e.get('selection_definition') for e in rows if e.get('selection_definition')), {})
         members = definition.get('members', [])
         row_by_member = {e.get('selection_member_id'): e for e in rows if re.fullmatch(r'[0-9a-f]{64}', str(e.get('selection_member_id', '')))}
@@ -439,6 +441,8 @@ def report(data: dict, current: str) -> dict:
     return {'schema': 2, 'working_tree_head': current,
             'current_source_commit': current,
             'latest_attributable_implementation_commit': attributable,
+            'known_attributable_implementation_commits': sorted({e['implementation_commit'] for e in events
+                if re.fullmatch(r'[0-9a-f]{40}', str(e.get('implementation_commit', '')))}),
             'distinct_test_way_profile_count': sum(not str(e.get('profile_content_sha256', '')).startswith('UNKNOWN:') for e in latest),
             'unresolved_profile_attempts': sum(str(e.get('profile_content_sha256', '')).startswith('UNKNOWN:') for e in latest),
             'latest_outcomes_by_recipe_or_unresolved_attempt': counts,
@@ -460,7 +464,7 @@ def report(data: dict, current: str) -> dict:
 
 def identity(e):
     key = (e['ghc_source_rev'], e['suite'], e['test'], e['way'],
-           tuple(e['effective_flags']), e['profile_content_sha256'], e.get('recipe', 'UNKNOWN: recipe not recorded'), e.get('selection_id', 'UNKNOWN'))
+           tuple(e['effective_flags']), e['profile_content_sha256'], e.get('recipe', 'UNKNOWN: recipe not recorded'))
     if str(e['profile_content_sha256']).startswith('UNKNOWN:') or not re.fullmatch(r'[0-9a-f]{64}', str(e.get('selection_member_id', 'UNKNOWN'))):
         return key + (e['attempt_id'],)
     return key
@@ -517,7 +521,9 @@ def main(argv=None) -> int:
             previous = json.loads(cursor.read_text()) if cursor.exists() else {'events': 0, 'latest': {}}
             old = previous.get('latest', {})
             current_latest = {hashlib.sha256(json.dumps(identity(e), sort_keys=True).encode()).hexdigest(): e for e in latest}
-            result['since_previous_report'] = {'new_passes': [], 'regressions': []}
+            result['since_previous_report'] = {'new_passes': [], 'regressions': [],
+                'comparison_basis': 'previous report cursor' if cursor.exists() else 'initial ledger baseline',
+                'scope': 'newly visible ledger results; historical imports are not new implementation progress'}
             for k, e in current_latest.items():
                 before = old.get(k)
                 if e['outcome'] == 'PASS' and (not before or before.get('outcome') != 'PASS'):

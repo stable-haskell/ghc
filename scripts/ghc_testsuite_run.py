@@ -114,7 +114,7 @@ def implementation_state(repo: Path) -> dict[str, str]:
             relative = line[3:]
             if relative.startswith(('scripts/ghc_testsuite_', 'scripts/conformance_import_ghc_testsuite.py',
                                     'tests/ghc-testsuite/', 'jvm/compiler/', 'jvm/rts/',
-                                    'frontend/', 'compiler/')):
+                                    'frontend/', 'compiler/', 'native-hs/')):
                 path = repo / relative
                 relevant.append((relative, sha_file(path) if path.is_file() else 'UNKNOWN: dirty path is not a regular file'))
         payload = json.dumps({'head': head, 'workspace_status': status,
@@ -150,7 +150,10 @@ def installation_state(target, environ: Mapping[str, str], repo: Path,
                             'share/ghc-jvm/boot-archive.jar')
                 actual = {str(Path(key).relative_to(target.prefix)): value for key, value in bindings.items()
                           if Path(key).is_absolute() and Path(key).is_relative_to(target.prefix)}
-                components_match = all(manifest_files.get(path) == actual.get(path) for path in required)
+                components_match = all(
+                    path in manifest_files and path in actual
+                    and re.fullmatch(r'[0-9a-f]{64}', str(actual[path]))
+                    and manifest_files[path] == actual[path] for path in required)
                 if Path(manifest.get('prefix', '')).resolve() == target.prefix.resolve() and components_match:
                     tip = str(manifest.get('source_tip', tip))
                     manifest_hash = sha_file(path)
