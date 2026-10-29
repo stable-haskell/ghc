@@ -6,6 +6,12 @@ module Main (main) where
 import Control.Monad (unless)
 import qualified LinkMetadata as LM
 import FinishedMethod
+  ( FinishedMethod (fmBinding, fmCode, fmInfos, fmOwner)
+  , FinishedOp (..)
+  , InfoKind (Function)
+  , MethodInfo (MethodInfo)
+  , validateFinishedMethod
+  )
 import Jstg.Ast
 import ModuleFpFmaLower
 import ModuleRequest
@@ -60,6 +66,14 @@ checkFloat = case fixture "Worker" "fmaddFloat#" of
       Left err -> ioError (userError ("Float# lowering refused: " ++ err))
       Right method -> do
         assert "Float# emitted stack and local types are valid" (verifyFmaMethod method == Right ())
+        assert "Float# emitted method passes the admitted finished-method validator"
+          (validateMethod method == Right ())
+        assert "Float# wrong Math.fma descriptor is refused"
+          (validateMethod (replaceOp (FInvokeStatic "java.lang.Math" "fma" "(FFF)F")
+            (FInvokeStatic "java.lang.Math" "fma" "(FF)F") method) /= Right ())
+        assert "Float# wrong Math.fma owner is refused"
+          (validateMethod (replaceOp (FInvokeStatic "java.lang.Math" "fma" "(FFF)F")
+            (FInvokeStatic "java.lang.Runtime" "fma" "(FFF)F") method) /= Right ())
         assert "Float# returns its caller continuation, not CONTINUE"
           (verifyFmaMethod (method { fmCode = replaceReturn 0 (fmCode method) }) /= Right ())
         assert "Float# entry info is W3/R0" (fmInfos method == [MethodInfo 7 Function "b7" 3 3 0 0 0 False])
@@ -81,6 +95,14 @@ checkDouble = case fixture "Numeric.Worker" "fmaddDouble#" of
     Left err -> ioError (userError ("Double# lowering refused: " ++ err))
     Right method -> do
       assert "Double# emitted stack and local types are valid" (verifyFmaMethod method == Right ())
+      assert "Double# emitted method passes the admitted finished-method validator"
+        (validateMethod method == Right ())
+      assert "Double# wrong Math.fma descriptor is refused"
+        (validateMethod (replaceOp (FInvokeStatic "java.lang.Math" "fma" "(DDD)D")
+          (FInvokeStatic "java.lang.Math" "fma" "(DD)D") method) /= Right ())
+      assert "Double# wrong Math.fma owner is refused"
+        (validateMethod (replaceOp (FInvokeStatic "java.lang.Math" "fma" "(DDD)D")
+          (FInvokeStatic "java.lang.Runtime" "fma" "(DDD)D") method) /= Right ())
       assert "Double# returns its caller continuation, not CONTINUE"
         (verifyFmaMethod (method { fmCode = replaceReturn 0 (fmCode method) }) /= Right ())
       assert "Double# owner follows non-Main source module"
@@ -126,6 +148,22 @@ replaceReturn :: Int -> [FinishedOp] -> [FinishedOp]
 replaceReturn status code = case reverse code of
   FIReturn : FLdcInt _ : rest -> reverse rest ++ [FLdcInt status, FIReturn]
   _ -> code
+
+replaceOp :: FinishedOp -> FinishedOp -> FinishedMethod -> FinishedMethod
+replaceOp old new method = method { fmCode = replaceOne old new (fmCode method) }
+
+replaceOne :: Eq a => a -> a -> [a] -> [a]
+replaceOne _ _ [] = []
+replaceOne old new (value : rest)
+  | value == old = new : rest
+  | otherwise = value : replaceOne old new rest
+
+validateMethod :: FinishedMethod -> Either String ()
+validateMethod method = validateFinishedMethod
+  [fmBinding method]
+  [(fmBinding method, 7)]
+  [method]
+  method
 
 data StackType = IntValue | LongValue | RefValue | LongArrayValue | FloatValue | DoubleValue
   deriving (Eq, Show)
