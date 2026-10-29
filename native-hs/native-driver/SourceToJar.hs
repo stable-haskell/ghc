@@ -163,6 +163,7 @@ module SourceToJar
   , validateBootJava
   , validateBootDocsJava
   , verifyBootResourceDigests
+  , rehashBootReceiptDocs
   , legacyMaySkipBootValidation
   , legacyBootGate
   , bindGateIndex
@@ -295,6 +296,7 @@ import InstalledResources
   , BootDoc (..)
   , DigestSnapshot (..)
   , DigestProvider
+  , DigestRequest (..)
   , DiscoveredResources (..)
   , InstalledLayout (..)
   , JavaBinding (..)
@@ -1329,7 +1331,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                               -- Java-opt-in runs carry no
                                               -- receipt and pass through
                                               -- unchanged.
-                                              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
+                                              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
                                               case bootSame of
                                                 Left failure -> return (Left failure)
                                                 Right () -> do
@@ -1348,7 +1350,7 @@ runStagesWorker verifier bootJava timing spec ann req stage = do
                                               -- the archive reuse is about to
                                               -- bind; drift refuses with no
                                               -- fallback.
-                                              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
+                                              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
                                               case bootSame of
                                                 Left failure -> return (Left failure)
                                                 Right () -> do
@@ -1710,7 +1712,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                       -- Absent option: no document read, bind
                                       -- or retention here; the old IO/error/
                                       -- memory path below is unchanged.
-                                      Nothing -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
+                                      Nothing -> autoAfterDocs mode pack verifier timing ann req resourcesBoot java stage penv jstgFile BS.empty got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
                                       Just _ -> do
                                         -- Bind the exact validated Main
                                         -- document before emission; finish
@@ -1719,7 +1721,7 @@ runStagesAutoWorker mode pack verifier bootJava timing _tools ann req stage = do
                                         boundDoc <- readBoundedInput (jrMaxJstgBytes req) jstgFile
                                         case boundDoc of
                                           Left why -> return (Left (JarJSTG (JstgUnreadable jstgFile (show why))))
-                                          Right gotDoc -> autoAfterDocs mode pack timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
+                                          Right gotDoc -> autoAfterDocs mode pack verifier timing ann req resourcesBoot java stage penv jstgFile (rawBytes gotDoc) got files programJar buildingJar recordFile srcPre bootReceipt helperPre manifest
 
 runBoundPipeline :: Maybe ResourceVerifier -> Timing -> PipelineRequest -> IO (Either PipelineFailure PipelineSuccess)
 runBoundPipeline Nothing = runPipelineTimed
@@ -1749,8 +1751,8 @@ runBoundPipelineIn cwd (Just verifier) timing req =
 -- flow byte-for-byte unchanged; a declined fresh module is a hard
 -- error with no Java fallback, as is a claimed module that later
 -- fails.
-autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PolicyBind -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> Maybe BootNativeReceipt -> Maybe HelperDigests -> Maybe DiscoveredManifest -> IO (Either JarFailure (JarSuccess, Maybe applied))
-autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBound got files programJar buildingJar recordFile srcPre bootReceipt helperPre discovered = do
+autoAfterDocs :: AutoMode -> ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Timing -> Announcer -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> PolicyBind -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> String -> Maybe BootNativeReceipt -> Maybe HelperDigests -> Maybe DiscoveredManifest -> IO (Either JarFailure (JarSuccess, Maybe applied))
+autoAfterDocs mode pack verifier timing ann req resources java stage penv jstgFile docBound got files programJar buildingJar recordFile srcPre bootReceipt helperPre discovered = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -1787,7 +1789,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
               -- legs' evidence. Any failure from here is a hard
               -- error, never a fallback.
               ann ("Linking " ++ takeFileName (jrOutput req))
-              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
+              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
               case bootSame of
                 Left failure -> return (Left failure)
                 Right () -> do
@@ -1823,7 +1825,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
             Right NativeLegacy -> do
               let cc = compileRecordCommand java cp programJar recordFile (bootPaths resources ++ files)
               ann ("Linking " ++ takeFileName (jrOutput req))
-              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
+              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
               case bootSame of
                 Left failure -> return (Left failure)
                 Right () -> do
@@ -1843,7 +1845,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                         (_, Right (_, _, Auto.FrameRefused reason)) ->
                           return (Left (JarAuto ("automatic frame selection refused: " ++ show reason)))
                         (SingleAuto, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), decoded, Auto.FrameSelected worker sidecar)) ->
-                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame worker sidecar) srcPre bootReceipt helperPre []
+                          recompileAuto pack verifier timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame worker sidecar) srcPre bootReceipt helperPre []
                         -- One frame caller beside one legacy plan callee: the
                         -- retained input-matrix shape (rawCallee y=y+#1 admits as
                         -- IntArithmeticLiteral/RecompileOne while rawCaller selects
@@ -1855,7 +1857,7 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                         -- hence NoFrame).
                         (SingleAuto, Right (Auto.ExistingAuto (Auto.RecompileOne legacyWorker _), decoded, Auto.FrameSelected frameWorker sidecar))
                           | legacyWorker /= frameWorker ->
-                              recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame frameWorker sidecar) srcPre bootReceipt helperPre []
+                              recompileAuto pack verifier timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedFrame frameWorker sidecar) srcPre bootReceipt helperPre []
                         (_, Right (Auto.ExistingAuto (Auto.KeepOrdinary _), _, Auto.NoFrame)) -> do
                           let ac = assembleCommand java layout programJar buildingJar
                           assembled <- withPhase timing Assembly $
@@ -1864,9 +1866,9 @@ autoAfterDocs mode pack timing ann req resources java stage penv jstgFile docBou
                             Left why -> return (Left (JarAssemble why))
                             Right assembleWrapped -> finishOrdinaryAuto timing req got cc ac buildingJar srcPre jstgFile docBound compileWrapped assembleWrapped Nothing Nothing Nothing Nothing Nothing helperPre []
                         (_, Right (Auto.ExistingAuto (Auto.RecompileOne worker plan), decoded, Auto.NoFrame)) ->
-                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre bootReceipt helperPre []
+                          recompileAuto pack verifier timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedOne worker plan) srcPre bootReceipt helperPre []
                         (_, Right (Auto.RecompilePair pair, decoded, Auto.NoFrame)) ->
-                          recompileAuto pack timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre bootReceipt helperPre []
+                          recompileAuto pack verifier timing req resources java jstgFile docBound got files programJar buildingJar recordFile decoded (SelectedPair pair) srcPre bootReceipt helperPre []
                         (_, Right _) ->
                           return (Left (JarAuto "automatic worker selection refused: frame lane conflicts with the selected lane"))
 
@@ -2497,8 +2499,8 @@ wantedOf ident =
 -- provider means 'attemptNativeEnvelope' returned before planning, so
 -- no plan was frozen: they pass [], and the anchor map is likewise
 -- empty there (a vacuous gate, as before).
-recompileAuto :: ([AutoApplied] -> Either String applied) -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> Maybe BootNativeReceipt -> Maybe HelperDigests -> [FilePath] -> IO (Either JarFailure (JarSuccess, Maybe applied))
-recompileAuto pack timing req resources java entryDoc docBound got files programJar buildingJar recordFile decoded selected srcPre bootReceipt helperPre frozenHelpers = do
+recompileAuto :: ([AutoApplied] -> Either String applied) -> Maybe ResourceVerifier -> Timing -> JarRequest -> DiscoveredResources -> FilePath -> FilePath -> BS.ByteString -> PipelineSuccess -> [FilePath] -> FilePath -> FilePath -> FilePath -> Auto.TargetRecord -> SelectedPlans -> String -> Maybe BootNativeReceipt -> Maybe HelperDigests -> [FilePath] -> IO (Either JarFailure (JarSuccess, Maybe applied))
+recompileAuto pack verifier timing req resources java entryDoc docBound got files programJar buildingJar recordFile decoded selected srcPre bootReceipt helperPre frozenHelpers = do
   let layout = layoutOf resources
       cp = buildClasspath layout
       caps = jrCaps req
@@ -2520,7 +2522,7 @@ recompileAuto pack timing req resources java entryDoc docBound got files program
             Left why -> return (Left (JarAuto why))
             Right () -> do
               let rc = compileCommand java cp programAuto (bootPaths resources ++ files)
-              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt req resources java bootReceipt)
+              bootSame <- withPhase timing BootReceiptRecheck (recheckBootReceipt verifier req resources java bootReceipt)
               case bootSame of
                 Left failure -> return (Left failure)
                 Right () -> do
@@ -3565,12 +3567,12 @@ validateBootDocsNative verifier req resources java stage =
       case established of
         Left failure -> return (Left failure)
         Right (boundDir, depSnaps, _schemaText, entries) -> do
-          fresh <- rehashDocsForReuse provider entries
+          fresh <- rehashBootReceiptDocs verifier provider resources entries
           case fresh of
-            -- A provider failure here is a malformed-input class: refuse
-            -- reuse and let the full pass surface the real error.
-            Nothing -> runFreshNativeValidation provider boundDir req java depSnaps entries
-            Just freshBindings -> do
+            -- A provider or batch failure here refuses reuse and lets the
+            -- full pass surface the real input error.
+            Left _ -> runFreshNativeValidation provider boundDir req java depSnaps entries
+            Right freshBindings -> do
               let freshCtx = mkBootNativeContext req java depSnaps freshBindings
               reused <- tryBootNativeReuse provider resources depSnaps freshCtx freshBindings
               case reused of
@@ -3619,20 +3621,39 @@ mkBootNativeContext req java depSnaps bindings = BootNativeContext
       [snapshotSha256 snap | snap <- depSnaps] ++ [digest | (_, digest) <- bindings]
   }
 
--- | Re-hash every bound document in index order through the caller
--- provider. 'Nothing' on any provider failure: the caller refuses reuse
--- and takes the full fallback pass, which then owns the error.
-rehashDocsForReuse :: DigestProvider -> [(FilePath, String)] -> IO (Maybe [(FilePath, String)])
-rehashDocsForReuse _provider [] = return (Just [])
-rehashDocsForReuse provider ((path, _) : rest) = do
-  got <- provider path
-  case got of
-    Left _ -> return Nothing
-    Right sha -> do
-      tailBindings <- rehashDocsForReuse provider rest
-      case tailBindings of
-        Nothing -> return Nothing
-        Just done -> return (Just ((path, sha) : done))
+-- | Re-hash every bound document in index order. The verifier receives
+-- requests derived only from the already-bound receipt pairs, with no
+-- expected digest claim supplied by discovery. Its result must preserve
+-- exact request identity/order and contain well-formed digests.
+rehashBootReceiptDocs :: Maybe ResourceVerifier -> DigestProvider -> DiscoveredResources
+  -> [(FilePath, String)] -> IO (Either String [(FilePath, String)])
+rehashBootReceiptDocs Nothing provider _resources bindings = perFile bindings []
+  where
+    perFile [] acc = pure (Right (reverse acc))
+    perFile ((path, _) : rest) acc = do
+      got <- provider path
+      case got of
+        Left why -> pure (Left ("boot receipt recheck refused for " ++ path ++ ": " ++ why))
+        Right sha -> perFile rest ((path, sha) : acc)
+rehashBootReceiptDocs (Just verifier) provider resources bindings = do
+  let requests =
+        [DigestRequest "boot document" path (Just wanted) | (path, wanted) <- bindings]
+  checked <- verifyBootResourceDigests (Just verifier) provider
+    (resources { digestRequests = requests })
+  pure $ case checked of
+    Left refusal -> Left (show refusal)
+    Right snapshots
+      | map snapshotRequest snapshots /= requests ->
+          Left "boot document batch changed request identity or order"
+      | any (not . validSha256 . snapshotSha256) snapshots ->
+          Left "boot document batch returned malformed SHA-256"
+      | map snapshotSha256 snapshots /= map snd bindings ->
+          Left "boot document batch digest changed since receipt binding"
+      | otherwise -> Right
+          (zip (map fst bindings) (map snapshotSha256 snapshots))
+  where
+    validSha256 digest = length digest == 64
+      && all (`elem` "0123456789abcdef") digest
 
 -- | Full fresh validation pass: the unchanged native gate over the bound
 -- index pairs. Reached on first establishment, on any reuse refusal
@@ -3799,8 +3820,9 @@ gateBootJavaAuto verifier bootJava timing req resources java stage probe = case 
 -- 16 MiB boot owner cap (not the fresh-document request cap), the request
 -- schema, the install-bound tool, the source
 -- profile and freshly re-verified non-document dependency snapshots --
--- and each bound path is re-hashed in index order through the caller
--- provider; 'checkBootReuse' must then still accept the STORED receipt
+-- and each bound path is re-hashed in index order through the caller-bound
+-- verifier (or the legacy per-file provider); 'checkBootReuse' must then
+-- still accept the STORED receipt
 -- over that fresh context and the freshly observed bindings, so any
 -- schema, cap, tool, profile or dependency drift refuses just like a
 -- document change. The receipt's own saved context is never consulted:
@@ -3811,26 +3833,30 @@ gateBootJavaAuto verifier bootJava timing req resources java stage probe = case 
 -- no native receipt by contract. This never skips validation on a
 -- carried receipt -- it only proceeds when the current bytes still
 -- match, otherwise it refuses.
-recheckBootReceipt :: JarRequest -> DiscoveredResources -> FilePath -> Maybe BootNativeReceipt -> IO (Either JarFailure ())
-recheckBootReceipt _ _ _ Nothing = return (Right ())
-recheckBootReceipt _ _ _ (Just (BootNativeRefused reasons)) =
+recheckBootReceipt :: Maybe ResourceVerifier -> JarRequest -> DiscoveredResources -> FilePath -> Maybe BootNativeReceipt -> IO (Either JarFailure ())
+recheckBootReceipt _ _ _ _ Nothing = return (Right ())
+recheckBootReceipt _ _ _ _ (Just (BootNativeRefused reasons)) =
   return (Left (JarBootJava ("boot native receipt refused; refusing reuse: " ++ intercalate "; " reasons)))
-recheckBootReceipt req resources java (Just receipt@(BootNativeValidated _ bindings)) =
+recheckBootReceipt verifier req resources java (Just receipt@(BootNativeValidated _ bindings)) =
   case jrDigestProvider req of
     Nothing ->
       return (Left (JarBootJava "boot native receipt recheck needs a digest provider; refusing"))
     Just provider -> do
       let docPaths = [bootPath doc | doc <- bootDocs resources]
           nonDocRequests = filter (\request -> digestPath request `notElem` docPaths) (digestRequests resources)
-      freshDeps <- verifyBootResourceDigests Nothing provider (resources { digestRequests = nonDocRequests })
+      freshDeps <- verifyBootResourceDigests verifier provider (resources { digestRequests = nonDocRequests })
       case freshDeps of
         Left refusal ->
           return (Left (JarBootJava ("boot native dependency snapshot refused at reuse; refusing reuse: " ++ show refusal)))
-        Right depSnaps -> rehash provider depSnaps bindings []
+        Right depSnaps -> do
+          freshBindings <- rehashBootReceiptDocs verifier provider resources bindings
+          case freshBindings of
+            Left why -> return (Left (JarBootJava
+              ("boot receipt document recheck refused; refusing reuse: " ++ why)))
+            Right fresh -> finishRecheck depSnaps fresh
   where
-    rehash _provider depSnaps [] acc =
-      let freshBindings = reverse acc
-          -- Recheck uses the same 16 MiB boot owner cap and native
+    finishRecheck depSnaps freshBindings =
+      let -- Recheck uses the same 16 MiB boot owner cap and native
           -- validator identity as establishment. Any cap/validator
           -- drift refuses.
           fresh = BootNativeContext
@@ -3845,11 +3871,6 @@ recheckBootReceipt req resources java (Just receipt@(BootNativeValidated _ bindi
       in if checkBootReuse receipt fresh freshBindings
         then return (Right ())
         else return (Left (JarBootJava "boot context or documents changed since validation; refusing reuse"))
-    rehash provider depSnaps ((path, _) : rest) acc = do
-      got <- provider path
-      case got of
-        Left why -> return (Left (JarBootJava ("boot receipt recheck refused for " ++ path ++ ": " ++ why)))
-        Right sha -> rehash provider depSnaps rest ((path, sha) : acc)
 
 -- | Validate every installed boot document through the supervised Java
 -- validator: exact bound java and compiler:rts:bcprov:validator
