@@ -397,7 +397,8 @@ public final class ModuleEnvelopeMain {
       specLabel = -1;
     }
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
-        ownerBinary, methods, bindings, imports, statics, data, specLabel, module);
+        ownerBinary, methods, bindings, imports, statics, data, specLabel, module,
+        constructorBindings(constructors));
     byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
@@ -867,6 +868,22 @@ public final class ModuleEnvelopeMain {
       rows.add(out);
     }
     return rows;
+  }
+
+  /** Extracts full constructor identities from validated rows in manifest order. */
+  private static List<FinishedModuleReplay.Binding> constructorBindings(
+      List<Map<String, Object>> rows) {
+    List<FinishedModuleReplay.Binding> bindings = new ArrayList<>();
+    for (int i = 0; i < rows.size(); i++) {
+      String where = "envelope.manifest.constructors[" + i + "].id";
+      FinishedModuleReplay.Binding binding = identity(rows.get(i).get("id"), where);
+      if (!binding.entity().equals("constructor") || !binding.ns().equals("d")) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            where + " is not a data-constructor identity");
+      }
+      bindings.add(binding);
+    }
+    return List.copyOf(bindings);
   }
 
   /** Validates the manifest static-definition rows (Codegen static-argument shapes). */

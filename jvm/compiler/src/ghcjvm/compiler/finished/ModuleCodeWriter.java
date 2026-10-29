@@ -165,9 +165,10 @@ public final class ModuleCodeWriter {
   /**
    * The small explicit module record the writer consumes: the owner binary
    * name, the five decoded finished methods with their infos, the five
-   * expected full method bindings in b0..b4 order, the three resolved
-   * import identities, the four resolved static identities in first-use
-   * order, the six data-binding identities in document order, and the
+   * expected full method bindings in b0..b4 order, resolved import
+   * identities, static identities in first-use order, data-binding
+   * identities in document order, constructor identities in manifest
+   * order, and the
    * integer entry label the runtime {@code run(int,Fiber)} dispatcher
    * switches on. No string dispatch keys exist at runtime.
    */
@@ -179,7 +180,20 @@ public final class ModuleCodeWriter {
       List<FinishedModuleReplay.Binding> statics,
       List<FinishedModuleReplay.Binding> dataBindings,
       int entryLabel,
-      String ownerModule) {
+      String ownerModule,
+      List<FinishedModuleReplay.Binding> constructorBindings) {
+    /** Existing internal callers have no constructor-read context. */
+    public ModuleSpec(String ownerBinaryName,
+        List<FinishedModuleReplay.FinishedMethod> methods,
+        List<FinishedModuleReplay.Binding> methodBindings,
+        List<FinishedModuleReplay.Binding> imports,
+        List<FinishedModuleReplay.Binding> statics,
+        List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
+        String ownerModule) {
+      this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
+          entryLabel, ownerModule, List.of());
+    }
+
     /** Legacy exact-profile API retains its historical CAF key bytes. */
     public ModuleSpec(String ownerBinaryName,
         List<FinishedModuleReplay.FinishedMethod> methods,
@@ -201,11 +215,27 @@ public final class ModuleCodeWriter {
       Objects.requireNonNull(imports, "spec.imports");
       Objects.requireNonNull(statics, "spec.statics");
       Objects.requireNonNull(dataBindings, "spec.dataBindings");
+      Objects.requireNonNull(constructorBindings, "spec.constructorBindings");
       methods = List.copyOf(methods);
       methodBindings = List.copyOf(methodBindings);
       imports = List.copyOf(imports);
       statics = List.copyOf(statics);
       dataBindings = List.copyOf(dataBindings);
+      constructorBindings = List.copyOf(constructorBindings);
+      Set<FinishedModuleReplay.Binding> distinctConstructors =
+          new LinkedHashSet<>(constructorBindings);
+      if (distinctConstructors.size() != constructorBindings.size()) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "constructor bindings are not distinct full identities");
+      }
+      for (FinishedModuleReplay.Binding constructor : constructorBindings) {
+        if (!constructor.entity().equals("constructor")
+            || !constructor.ns().equals("d")) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "constructor binding is not a data-constructor identity: "
+                  + constructor.name());
+        }
+      }
     }
   }
 
@@ -1298,7 +1328,7 @@ public final class ModuleCodeWriter {
   /**
    * Operand-bounds gate, running in {@code build}/{@code buildCollection}
    * before any replay emission: every module-table read window ({@code
-   * getfield} on the owned {@code infos}/{@code imports}/{@code statics}
+   * getfield} on the owned {@code infos}/{@code imports}/{@code statics}/{@code cons}
    * array followed by {@code ldc} and {@code aaload}, exactly the shape
    * {@code FinishedModuleReplay.checkTableWindows} admits) must address a
    * declared slot. The {@code infos} array is module-wide at runtime (one
@@ -1315,7 +1345,7 @@ public final class ModuleCodeWriter {
    * reads self-contained. Oversize or unplaced indices refuse with {@code
    * FinishedRefused}.
    */
-  private static void checkOperandBounds(
+  static void checkOperandBounds(
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
     Set<Integer> placed = new LinkedHashSet<>();
     int infoSlots = 0;
@@ -1347,6 +1377,9 @@ public final class ModuleCodeWriter {
         } else if (field.name().equals("statics")
             && field.descriptor().equals("[Ljava/lang/Object;")) {
           bound = spec.statics().size();
+        } else if (field.name().equals("cons")
+            && field.descriptor().equals("[Lghcjvm/rts/Info;")) {
+          bound = spec.constructorBindings().size();
         } else {
           continue;
         }

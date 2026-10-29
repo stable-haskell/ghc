@@ -2104,6 +2104,59 @@ public final class ModuleCodeWriterCheck {
         () -> ModuleCodeWriter.build(withTableIndex(spec, 1, "statics", 0, 4)));
   }
 
+  /** Constructor table context is immutable, full-identity keyed, and closed. */
+  private static void constructorContextChecks(ModuleCodeWriter.ModuleSpec base) {
+    FinishedModuleReplay.Binding con = new FinishedModuleReplay.Binding(
+        "constructor", "ghc-internal", "GHC.Internal.Types", "I#", "d", null, null);
+    List<FinishedModuleReplay.Binding> input = new ArrayList<>(List.of(con));
+    ModuleCodeWriter.ModuleSpec withConstructor = new ModuleCodeWriter.ModuleSpec(
+        base.ownerBinaryName(), base.methods(), base.methodBindings(), base.imports(),
+        base.statics(), base.dataBindings(), base.entryLabel(), base.ownerModule(), input);
+    input.clear();
+    check("constructor context is copied in caller order",
+        withConstructor.constructorBindings().equals(List.of(con)));
+    check("legacy ModuleSpec has no constructor-read context",
+        base.constructorBindings().isEmpty());
+    expectRefused("duplicate constructor identity context refuses",
+        () -> new ModuleCodeWriter.ModuleSpec(base.ownerBinaryName(), base.methods(),
+            base.methodBindings(), base.imports(), base.statics(), base.dataBindings(),
+            base.entryLabel(), base.ownerModule(), List.of(con, con)));
+    expectRefused("non-constructor identity in constructor context refuses",
+        () -> new ModuleCodeWriter.ModuleSpec(base.ownerBinaryName(), base.methods(),
+            base.methodBindings(), base.imports(), base.statics(), base.dataBindings(),
+            base.entryLabel(), base.ownerModule(), List.of(id("main", "Main", "x"))));
+
+    FinishedModuleReplay.FinishedMethod original = base.methods().get(2);
+    List<FinishedModuleReplay.Op> code = new ArrayList<>(original.code());
+    code.addAll(1, List.of(
+        new FinishedModuleReplay.LoadOp("aload", 0),
+        new FinishedModuleReplay.FieldOp("getfield", original.owner(), "cons",
+            "[Lghcjvm/rts/Info;"),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.ArrayOp("aaload"),
+        new FinishedModuleReplay.PopOp()));
+    FinishedModuleReplay.FinishedMethod withConsRead =
+        new FinishedModuleReplay.FinishedMethod(original.binding(), original.owner(),
+            original.name(), original.descriptor(), original.docHash(), original.srcHash(),
+            original.maxLocals(), original.infos(), code);
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(base.methods());
+    methods.set(2, withConsRead);
+    ModuleCodeWriter.ModuleSpec bounded = new ModuleCodeWriter.ModuleSpec(
+        base.ownerBinaryName(), methods, base.methodBindings(), base.imports(), base.statics(),
+        base.dataBindings(), base.entryLabel(), base.ownerModule(), List.of(con));
+    ModuleCodeWriter.checkOperandBounds(bounded, methods);
+    check("cons index zero fits one constructor identity", true);
+    expectRefusedContaining("cons read without constructor context refuses",
+        () -> ModuleCodeWriter.checkOperandBounds(base, methods), "cons[0]");
+    List<FinishedModuleReplay.Op> oversizeCode = new ArrayList<>(code);
+    oversizeCode.set(3, new FinishedModuleReplay.LdcIntOp(1));
+    methods.set(2, new FinishedModuleReplay.FinishedMethod(original.binding(),
+        original.owner(), original.name(), original.descriptor(), original.docHash(),
+        original.srcHash(), original.maxLocals(), original.infos(), oversizeCode));
+    expectRefusedContaining("cons read beyond constructor context refuses",
+        () -> ModuleCodeWriter.checkOperandBounds(bounded, methods), "cons[1]");
+  }
+
   /**
    * Fidelity mutants without name changes: the info-name mutant must
    * appear verbatim in the emission with exactly one token of
@@ -2714,6 +2767,7 @@ public final class ModuleCodeWriterCheck {
       throw new AssertionError("cannot check the module writer without five methods");
     }
     ModuleCodeWriter.ModuleSpec spec = helloSpec(methods);
+    constructorContextChecks(spec);
     String entryName = null;
     for (FinishedModuleReplay.FinishedMethod m : spec.methods()) {
       if (m.binding().module().equals(":Main")
