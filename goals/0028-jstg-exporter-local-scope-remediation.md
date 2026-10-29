@@ -2260,6 +2260,20 @@ qualification remain separate. A slot waiting on the frozen source contract or
 single-heavy lease is reported as waiting, never active implementation. No filler,
 new approval/review-clock/orchestration layer, changed caps/oracles, or push.
 
+Latest functional result: cgrun006 source1d711a994 now PASSES fresh native
+GHC and actual installed-native compilation, source/JSTG/JAR receipts, two
+copied-only JAR launches with exact13LF/empty runtime stderr/exit0. Separate
+prefix `/private/tmp/jvm-ghc-install-0029-cgrun006`: build8.198s,
+install198.874s; maintained acceptance3/3 including2 source controls passed
+66.547s (outer70.683s). JAR16e65447e839e5355ed3f0daf1dc4f5e190c3990c7a68199b966794f8fd8db03.
+Retained667 installed bindings and logs/JAR in
+`.build/deliverables/cgrun006-batch-20261030/`. New regression found a separate
+malformed-envelope refusal gap: a constructor-only private leaf bypassed the
+exact reservation/frame-budget check. Root is repairing that gate before the
+next refusal-qualified installation; the valid-source execution above stands.
+Private AST path claims are checked by native source re-derivation, not invented
+from Java's AST-free envelope. No Goal0029/full-compatibility completion claim.
+
 Latest integrated batch sourcea2d662336 built22.556s; generated-source checks
 pass52 actual list construction assertions and re-derive all three new Double
 envelopes. First fmadd envelope remains9a5ced42 exact. Separate installation
