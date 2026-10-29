@@ -2157,6 +2157,110 @@ public final class ModuleCodeWriterCheck {
         () -> ModuleCodeWriter.checkOperandBounds(bounded, methods), "cons[1]");
   }
 
+  /** Full buildCollection consumers for the new bounded owner.cons read window. */
+  private static void constructorReadWindowChecks(ModuleCodeWriter.ModuleSpec base) {
+    FinishedModuleReplay.Binding con = new FinishedModuleReplay.Binding(
+        "constructor", "ghc-internal", "GHC.Internal.Types", "I#", "d", null, null);
+    FinishedModuleReplay.FinishedMethod original = base.methods().get(2);
+    List<FinishedModuleReplay.Op> code = new ArrayList<>(original.code());
+    code.addAll(1, List.of(
+        new FinishedModuleReplay.LoadOp("aload", 0),
+        new FinishedModuleReplay.FieldOp("getfield", original.owner(), "cons",
+            "[Lghcjvm/rts/Info;"),
+        new FinishedModuleReplay.LdcIntOp(0),
+        new FinishedModuleReplay.ArrayOp("aaload"),
+        new FinishedModuleReplay.PopOp()));
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>(base.methods());
+    methods.set(2, new FinishedModuleReplay.FinishedMethod(original.binding(),
+        original.owner(), original.name(), original.descriptor(), original.docHash(),
+        original.srcHash(), original.maxLocals(), original.infos(), code));
+    ModuleCodeWriter.ModuleSpec withCon = new ModuleCodeWriter.ModuleSpec(
+        base.ownerBinaryName(), methods, base.methodBindings(), base.imports(), base.statics(),
+        base.dataBindings(), base.entryLabel(), base.ownerModule(), List.of(con));
+    try {
+      ModuleCodeWriter.buildCollection(withCon);
+      check("full collection build admits cons[0] with matching constructor context", true);
+    } catch (FinishedModuleReplay.FinishedRefused refused) {
+      check("full collection build admits cons[0] with matching constructor context", false);
+      System.out.println("  refused: " + refused.getMessage());
+    }
+    expectRefused("full collection build refuses cons[0] with missing context",
+        () -> ModuleCodeWriter.buildCollection(new ModuleCodeWriter.ModuleSpec(
+            base.ownerBinaryName(), methods, base.methodBindings(), base.imports(),
+            base.statics(), base.dataBindings(), base.entryLabel(), base.ownerModule())));
+
+    List<FinishedModuleReplay.Op> oversize = new ArrayList<>(code);
+    oversize.set(3, new FinishedModuleReplay.LdcIntOp(1));
+    methods.set(2, new FinishedModuleReplay.FinishedMethod(original.binding(),
+        original.owner(), original.name(), original.descriptor(), original.docHash(),
+        original.srcHash(), original.maxLocals(), original.infos(), oversize));
+    expectRefused("full collection build refuses cons index past context",
+        () -> ModuleCodeWriter.buildCollection(new ModuleCodeWriter.ModuleSpec(
+            base.ownerBinaryName(), methods, base.methodBindings(), base.imports(),
+            base.statics(), base.dataBindings(), base.entryLabel(), base.ownerModule(),
+            List.of(con))));
+
+    List<FinishedModuleReplay.Op> foreign = new ArrayList<>(code);
+    foreign.set(2, new FinishedModuleReplay.FieldOp("getfield", "hs/main/Other", "cons",
+        "[Lghcjvm/rts/Info;"));
+    methods.set(2, new FinishedModuleReplay.FinishedMethod(original.binding(),
+        original.owner(), original.name(), original.descriptor(), original.docHash(),
+        original.srcHash(), original.maxLocals(), original.infos(), foreign));
+    expectRefused("full collection build refuses foreign cons table owner",
+        () -> ModuleCodeWriter.buildCollection(new ModuleCodeWriter.ModuleSpec(
+            base.ownerBinaryName(), methods, base.methodBindings(), base.imports(),
+            base.statics(), base.dataBindings(), base.entryLabel(), base.ownerModule(),
+            List.of(con))));
+
+    List<FinishedModuleReplay.Op> escaped = new ArrayList<>(code);
+    escaped.remove(3); // Remove the literal/index window after owner.cons.
+    methods.set(2, new FinishedModuleReplay.FinishedMethod(original.binding(),
+        original.owner(), original.name(), original.descriptor(), original.docHash(),
+        original.srcHash(), original.maxLocals(), original.infos(), escaped));
+    expectRefused("full collection build refuses escaped cons table reference",
+        () -> ModuleCodeWriter.buildCollection(new ModuleCodeWriter.ModuleSpec(
+            base.ownerBinaryName(), methods, base.methodBindings(), base.imports(),
+            base.statics(), base.dataBindings(), base.entryLabel(), base.ownerModule(),
+            List.of(con))));
+  }
+
+  /** Full native envelope consumer check for the source-produced I# constructor read. */
+  private static void nativeConsEnvelopeChecks(Path envelopePath) {
+    try {
+      byte[] input = Files.readAllBytes(envelopePath);
+      Map<String, Object> root = ModuleEnvelopeMain.EnvelopeJson.obj(
+          ModuleEnvelopeMain.EnvelopeJson.parse(new String(input, StandardCharsets.UTF_8)),
+          "envelope");
+      check("constructor envelope source hash is pinned",
+          "2a1b3968e5104e7c7cf32fc1f49a9f778e148937ff40c7ac7a468723e681f5dd"
+              .equals(root.get("source_sha256")));
+      List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+      for (Object item : ModuleEnvelopeMain.EnvelopeJson.arr(root.get("methods"), "methods")) {
+        methods.add(FinishedModuleReplay.decode(Json.render(item)));
+      }
+      long consReads = methods.stream().flatMap(method -> method.code().stream())
+          .filter(op -> op instanceof FinishedModuleReplay.FieldOp field
+              && field.op().equals("getfield")
+              && field.owner().equals(methods.get(0).owner())
+              && field.name().equals("cons")
+              && field.descriptor().equals("[Lghcjvm/rts/Info;"))
+          .count();
+      check("source envelope includes constructor table read", consReads > 0);
+      Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(List.of(input));
+      check("native constructor envelope builds its generated class",
+          entries.containsKey("hs/main/Main.class"));
+      Map<String, Object> sourceManifest = ModuleEnvelopeMain.EnvelopeJson.obj(
+          root.get("manifest"), "manifest");
+      Map<String, Object> emittedLink = ModuleEnvelopeMain.EnvelopeJson.obj(
+          ModuleEnvelopeMain.EnvelopeJson.parse(new String(
+              entries.get("hs/main/Main.link.json"), StandardCharsets.UTF_8)), "link");
+      check("native consumer preserves complete constructor order",
+          sourceManifest.get("constructors").equals(emittedLink.get("constructors")));
+    } catch (java.io.IOException e) {
+      throw new AssertionError("cannot read native constructor envelope", e);
+    }
+  }
+
   /**
    * Fidelity mutants without name changes: the info-name mutant must
    * appear verbatim in the emission with exactly one token of
@@ -2749,7 +2853,15 @@ public final class ModuleCodeWriterCheck {
       System.out.println("ModuleCodeWriterCheck: " + checks + " native REF case checks passed");
       return;
     }
-    Path dir = Path.of(args.length > 0
+    if (args.length == 2 && args[0].equals("--native-cons-envelope")) {
+      nativeConsEnvelopeChecks(Path.of(args[1]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " native cons envelope checks failed");
+      }
+      System.out.println("ModuleCodeWriterCheck: " + checks + " native cons envelope checks passed");
+      return;
+    }
+    Path dir = Path.of(args.length > 0 && !args[0].startsWith("--")
         ? args[0]
         : "tests/e2e/fixtures-finished-method/hello-tail-methods");
     List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
@@ -2768,6 +2880,14 @@ public final class ModuleCodeWriterCheck {
     }
     ModuleCodeWriter.ModuleSpec spec = helloSpec(methods);
     constructorContextChecks(spec);
+    if (args.length == 1 && args[0].equals("--cons-context-only")) {
+      constructorReadWindowChecks(spec);
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " cons context checks failed");
+      }
+      System.out.println("ModuleCodeWriterCheck: " + checks + " cons context checks passed");
+      return;
+    }
     String entryName = null;
     for (FinishedModuleReplay.FinishedMethod m : spec.methods()) {
       if (m.binding().module().equals(":Main")
