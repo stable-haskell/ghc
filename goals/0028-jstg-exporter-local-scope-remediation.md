@@ -2331,11 +2331,34 @@ then Nix wrapper /dev/fd/63 read denied); no native runtime result. Diagnosed
 second failure as wrapper response-file process substitution, not Haskell defect.
 No blind third compile or reset of the one infrastructure-retry allowance.
 
-NEXT runnable result: review/assemble source+carrier+Linker batch, build current
-native helper/RTS/compiler once, refresh bound archive/installed receipt once,
-then original official cgrun003 normal via installed command and copied JAR.
-Actual expected output42+LF; still UNRUN. Arguments nested-case support remains
-separate and unresolved. Root owns qualification; retain authors through fixes.
+Current assembled source: carriers8f08e577d, source tail apply27b8c23f7 with
+retained-author canonical external correction2d469548e, runtime closure slots
+68deff43c. Maintained component target `native-apply-tail-check` added7449889e8.
+Root consequential source/runtime review found and corrected the ordinal mismatch
+before build. Combined native helper/RTS/compiler build PASS40.312s, archive-data
+refresh PASS26.921s; exact results under `/private/tmp/jvm-ghc-apply-batch-{build,archive}-1/`.
+Old install/build inputs preserved `/private/tmp/jvm-ghc-before-apply-batch-20261029/`.
+
+Fast actual native envelope probe FAILED1.035s before receipt mint/install:
+`/private/tmp/jvm-ghc-apply-batch-envelope-probe-1/`; two legitimate owned CAFs
+in cgrun003 exceed the existing zero-or-one collection CAF join. Pure producer
+checks had missed this terminal gate. No updated installed/runtime success.
+Retained Sol author now owns native ModuleScaffold/Envelope plural CAF proof
+and terminal regression; Luna owns disjoint Java ModuleCodeWriter collection
+registration plus focused tests. Each CAF still requires exact unique THUNK
+info/static slot/identity, complete list carried, no truncation. Legacy exact
+single-CAF path retains old contract/bytes. No public wire schema change.
+Receipt refresh is HELD for this concrete product correction, not another review
+packet. Root integrates/reviews, then one rebuild of changed modules and one
+receipt refresh before official acceptance. Three active slots including Root;
+one session slot available but no additional writer on these shared seams.
+
+NEXT runnable result: corrected terminal native envelope + mechanical Java
+append of original cgrun003; then installed command and original official harness
+normal. Expected runtime output42+LF remains UNRUN. Actual args requires source-
+derived REF case/continuation support (List extraction, explicit saved refs,
+unboxed result banks, saturated mixed-bank calls); bounded read-only diagnosis
+completed, no implementation or qualification claimed. No primop additions.
 
 No new approval cycle. Setup childCPU600/wall1800; ordinary acceptance remains
 CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390.
