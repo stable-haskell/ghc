@@ -16,6 +16,7 @@ import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral, applyValueCallee)
 import ModuleRefTailLower (voidPrimIdentity, externalFunctionValue)
 import ModuleRequest
+import ModuleBoxedFpCaseLower (boxedFpCaseShape, lowerBoxedFpCaseMethods)
 import ModuleIntConstructorLetLower
 
 key :: AstIdent -> Maybe LM.Identity
@@ -32,6 +33,7 @@ source doc ident = case [(length binds,b,r) | AstBindGroup _ binds <- astItems d
   _ -> Nothing
 
 caseShape :: AstDoc -> LM.Identity -> Bool
+caseShape doc ident | boxedFpCaseShape doc ident = True
 caseShape doc ident = case source doc ident of
   Just (_,AstClosure "reentrant" _ [] args@(_:_) AstCase{} (Just reps) Nothing) ->
     reps `elem` [[],[AstRep "lifted"]] && length args <= 2
@@ -168,6 +170,7 @@ isInt (AlgAlt tc) = canonical TyconEntity "Int" tc
 isInt _ = False
 
 caseResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int,Int,Int)]
+caseResumeLayout doc ident | boxedFpCaseShape doc ident = Right []
 caseResumeLayout doc ident | Right _ <- constructorPlan doc ident = Right []
 caseResumeLayout doc ident = do
   (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
@@ -293,6 +296,11 @@ validateSource doc rhs = walk (argsOf rhs) (maybe [] id (repsOf rhs)) (bodyOf rh
 -- result/saved lane and all emitted operations from the complete source.
 lowerRefCaseMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
 lowerRefCaseMethods doc req alt
+  | boxedFpCaseShape doc (rbaIdent alt) = do
+      expectedLabel <- sourceLabel doc (rbaIdent alt)
+      unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel)
+        (Left "boxed Float CAF placement disagrees with source block allocation")
+      lowerBoxedFpCaseMethods doc req alt
   | Just (_,AstClosure _ _ _ _ AstLet{} _ _) <- source doc (rbaIdent alt) =
       lowerConstructorLetMethod doc req alt
 lowerRefCaseMethods doc req alt = do
