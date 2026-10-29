@@ -2331,34 +2331,66 @@ then Nix wrapper /dev/fd/63 read denied); no native runtime result. Diagnosed
 second failure as wrapper response-file process substitution, not Haskell defect.
 No blind third compile or reset of the one infrastructure-retry allowance.
 
-Current assembled source: carriers8f08e577d, source tail apply27b8c23f7 with
-retained-author canonical external correction2d469548e, runtime closure slots
-68deff43c. Maintained component target `native-apply-tail-check` added7449889e8.
-Root consequential source/runtime review found and corrected the ordinal mismatch
-before build. Combined native helper/RTS/compiler build PASS40.312s, archive-data
-refresh PASS26.921s; exact results under `/private/tmp/jvm-ghc-apply-batch-{build,archive}-1/`.
-Old install/build inputs preserved `/private/tmp/jvm-ghc-before-apply-batch-20261029/`.
+Current fixed qualification candidate e84d7d25a: carriers8f08e577d, source tail
+apply27b8c23f7/correction2d469548e, runtime closure slots68deff43c, native plural
+CAF joinfb7897cc4 and Java writer e84d7d25a. Root reviewed consequential deltas
+before builds. Native helper/RTS/compiler initial build PASS40.312s; native
+terminal regression maintained as `make native-apply-tail-check` (7449889e8).
+Its first build was stopped105.905s by Root controller's mistaken default105s
+work timeline, NOT the authorized300s; corrected explicit existing300+90/390
+binding, reused compiled objects, target PASS8.206s. No CPU/RSS/disk/process/wall
+cap was raised. Original failed run retained under
+`/private/tmp/jvm-ghc-apply-batch-native-caf-build-1/`, corrected run at
+`/private/tmp/jvm-ghc-apply-batch-native-caf-check-2/`.
 
 Fast actual native envelope probe FAILED1.035s before receipt mint/install:
 `/private/tmp/jvm-ghc-apply-batch-envelope-probe-1/`; two legitimate owned CAFs
-in cgrun003 exceed the existing zero-or-one collection CAF join. Pure producer
-checks had missed this terminal gate. No updated installed/runtime success.
-Retained Sol author now owns native ModuleScaffold/Envelope plural CAF proof
-and terminal regression; Luna owns disjoint Java ModuleCodeWriter collection
-registration plus focused tests. Each CAF still requires exact unique THUNK
-info/static slot/identity, complete list carried, no truncation. Legacy exact
-single-CAF path retains old contract/bytes. No public wire schema change.
-Receipt refresh is HELD for this concrete product correction, not another review
-packet. Root integrates/reviews, then one rebuild of changed modules and one
-receipt refresh before official acceptance. Three active slots including Root;
-one session slot available but no additional writer on these shared seams.
+exceeded the existing zero-or-one collection join. Retained authors fixed native
+complete-list evidence and Java complete registration, preserving legacy exact
+zero/one gate/Hello byte identity. Source actual terminal regression PASS; Java
+342 checks PASS including executed generated constructor: both CAF slots equal
+their distinct registry residents. Root returned the observed stale-classpath
+fixture failure for correction; runtime assertion retained. A temporary author
+edit in Root's writer path was preserved/hash-compared/moved to isolated WT and
+only that authored delta restored before any build; no competing writer or
+unreviewed artifact used. Both failures retained, no acceptance weakened.
 
-NEXT runnable result: corrected terminal native envelope + mechanical Java
-append of original cgrun003; then installed command and original official harness
-normal. Expected runtime output42+LF remains UNRUN. Actual args requires source-
-derived REF case/continuation support (List extraction, explicit saved refs,
-unboxed result banks, saturated mixed-bank calls); bounded read-only diagnosis
-completed, no implementation or qualification claimed. No primop additions.
+Compiler refresh PASS13.393s. Corrected native envelope + mechanical Java append
+PASS4.157s on original captured cgrun003 source/doc with exact hashes:
+`/private/tmp/jvm-ghc-apply-batch-envelope-probe-2/`. This is a captured-source
+diagnostic, NOT a fresh installed/runtime qualification. Archive producer inputs
+were regenerated after compiler change; prior artifacts/installation preserved
+`/private/tmp/jvm-ghc-before-apply-batch-20261029/`. Matched install staged;
+final-prefix receipt mint is RUNNING in existing setup CPU600/wall1800 window,
+Root handle76775, `/private/tmp/jvm-ghc-apply-batch-install-mint-1/`. Do not launch
+a second heavy job. Old installed receipt remains until successful atomic pair
+publication. New helper8692598f..., compiler85be90af..., RTS1a89c75d...;
+archive09a0639f... bytes unchanged, manifestdc473177... regenerated.
+
+Actual source authors (separate from fixed qualification candidate): Sol
+`sol_native_apply_finish` gpt-6.1-sol owns native REF-case/continuation source,
+request/placement/Envelope proof in existing sol-native-apply WT; Luna
+`luna_closure_link_finish` gpt-6-luna owns only FinishedMethod/Replay typed Con.R2
+extraction and saved-reference carrier guards/tests in native-link-trial WT.
+Both use new branches from e84d7d25a, no Root product edits. Root integrates/
+reviews and qualifies; three occupied of four actual session slots, <=6 total
+writers/all descendants; one unused slot has no additional disjoint ready seam.
+No Muse continuation. Ordinary source corrections stay with authors.
+
+Approved small next seam: additive strict RefCaseBodyAlt with explicit source-
+derived resume labels/incomingR/savedR; old alternative/wire unchanged. No manifest
+change. Source replay proves complete method/Info set, logical VOID vs physical
+banks, List tags/R2 fields, unboxed zero/one-REF results, saved-ref stack layout
+and unknown external value application without invented callable imports.
+Reserve outgoing capacity while old banks/frame still root live values; no sole
+Java-local reference across safe points, no invented extra-root registers.
+Authors' component checks do not qualify compiled-Haskell behavior.
+
+NEXT actual functional command after mint PASS: maintained `make official-smoke-check`
+through normal installed command and original upstream source/harness/golden.
+Expected42+LF still UNRUN; original1 normal compile failure preserved. Then
+fresh installed Hello regression on changed product batch. Args acceptance
+remains unqualified pending case family. No primop additions or goal completion.
 
 No new approval cycle. Setup childCPU600/wall1800; ordinary acceptance remains
 CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390.
