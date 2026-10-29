@@ -2,6 +2,9 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 module Main (main) where
 import Control.Monad (unless)
+import System.Environment (getArgs)
+import System.Directory (createDirectoryIfMissing)
+import System.FilePath ((</>))
 import qualified LinkMetadata as LM
 import Jstg.Ast
 import Jstg.Json
@@ -16,6 +19,11 @@ import FinishedMethod
 
 main :: IO ()
 main=do
+ args<-getArgs
+ output<-case args of
+   []->pure Nothing
+   [directory]->pure (Just directory)
+   _->fail "usage: list-constructor-let-methods-check [output-directory]"
  raw<-readFile "tests/e2e/fixtures/upstream-cgrun004/Main.jstg.json"
  value<-either fail pure (parseJson raw)
  doc<-either fail pure (readAstDoc value)
@@ -55,8 +63,12 @@ main=do
  replayRefuses "source-exact scratch store mutation accepted" wrongScratchStore
  replayRefuses "semantic callback inside allocation accelerator accepted" (callbackBeforeSecondAllocation 0)
 
- writeFile "/private/tmp/sol-cgrun004-request.json" (encodeModuleRequest req)
- writeFile "/private/tmp/sol-cgrun004-envelope.json" (encodeEnvelope env)
+ case output of
+   Nothing->pure ()
+   Just directory->do
+     createDirectoryIfMissing True directory
+     writeFile (directory </> "request.json") (encodeModuleRequest req)
+     writeFile (directory </> "envelope.json") (encodeEnvelope env)
  putStrLn "ModuleListConstructorLetMethodsCheck: actual producer/envelope/source replay passed; JVM program UNRUN"
  where
  docHash="5eda5bcc7e8f11095504cd4bedfe6c6a945277ef00de7fd93bf1c08e524c3cce"
