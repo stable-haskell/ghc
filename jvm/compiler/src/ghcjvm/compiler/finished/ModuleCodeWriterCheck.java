@@ -2,8 +2,11 @@
 // Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 package ghcjvm.compiler.finished;
 
+import static java.lang.constant.ConstantDescs.CD_int;
+
 import java.lang.reflect.AccessFlag;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassHierarchyResolver;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.CodeModel;
@@ -172,38 +175,38 @@ public final class ModuleCodeWriterCheck {
   private static final MethodTypeDesc MT_BLOCK_WITH_FORMAL = MethodTypeDesc.of(
       CD_INFO_RTS,
       ClassDesc.of("ghcjvm.rts.Code"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
+      CD_int,
+      CD_int,
       ClassDesc.ofDescriptor("Ljava/lang/String;"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"));
+      CD_int,
+      CD_int,
+      CD_int,
+      CD_int,
+      CD_int);
 
   /** Thunk-factory descriptor, rebuilt rather than transcribed. */
   private static final MethodTypeDesc MT_THUNK_BLOCK = MethodTypeDesc.of(
       CD_INFO_RTS,
       ClassDesc.of("ghcjvm.rts.Code"),
-      ClassDesc.ofDescriptor("I"),
+      CD_int,
       ClassDesc.ofDescriptor("Ljava/lang/String;"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
+      CD_int,
+      CD_int,
+      CD_int,
+      CD_int,
       ClassDesc.ofDescriptor("Z"));
 
   /** Plain-block descriptor, rebuilt rather than transcribed. */
   private static final MethodTypeDesc MT_BLOCK = MethodTypeDesc.of(
       CD_INFO_RTS,
       ClassDesc.of("ghcjvm.rts.Code"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
+      CD_int,
+      CD_int,
       ClassDesc.ofDescriptor("Ljava/lang/String;"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"),
-      ClassDesc.ofDescriptor("I"));
+      CD_int,
+      CD_int,
+      CD_int,
+      CD_int);
 
   /**
    * The hello module spec: owner binary name, the five decoded methods,
@@ -612,37 +615,37 @@ public final class ModuleCodeWriterCheck {
   private static List<String> expectedFill(FinishedModuleReplay.MethodInfo info) {
     List<String> tokens = new ArrayList<>();
     tokens.add("OP:DUP");
-    tokens.add("C:" + info.index());
+    tokens.add("C:Integer:" + info.index());
     tokens.add("LOAD:ALOAD_0:0");
-    tokens.add("C:" + info.index());
+    tokens.add("C:Integer:" + info.index());
     if (info.kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
-      tokens.add("C:" + info.name());
-      tokens.add("C:" + info.incomingW());
-      tokens.add("C:" + info.incomingR());
-      tokens.add("C:" + info.savedW());
-      tokens.add("C:" + info.savedR());
-      tokens.add("C:" + (info.captureWordsFullWidth() ? 1 : 0));
+      tokens.add("C:String:" + info.name());
+      tokens.add("C:Integer:" + info.incomingW());
+      tokens.add("C:Integer:" + info.incomingR());
+      tokens.add("C:Integer:" + info.savedW());
+      tokens.add("C:Integer:" + info.savedR());
+      tokens.add("C:Integer:" + (info.captureWordsFullWidth() ? 1 : 0));
       tokens.add("INVOKE:INVOKESTATIC:ghcjvm/rts/Info.thunkBlock:"
           + MT_THUNK_BLOCK.descriptorString());
     } else {
       int kind = info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION) ? 1 : 2;
-      tokens.add("C:" + kind);
-      tokens.add("C:" + info.name());
-      tokens.add("C:" + info.incomingW());
-      tokens.add("C:" + info.incomingR());
+      tokens.add("C:Integer:" + kind);
+      tokens.add("C:String:" + info.name());
+      tokens.add("C:Integer:" + info.incomingW());
+      tokens.add("C:Integer:" + info.incomingR());
       if (info.kind().equals(FinishedModuleReplay.InfoKind.FUNCTION)
           || info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
         // Explicit formal arity for both dispatch roles: the resume
         // half carries its recorded closed-profile formal (0 legacy
         // generic, 1 frozen pair) through blockWithFormal.
-        tokens.add("C:" + info.formalArity());
-        tokens.add("C:" + info.savedW());
-        tokens.add("C:" + info.savedR());
+        tokens.add("C:Integer:" + info.formalArity());
+        tokens.add("C:Integer:" + info.savedW());
+        tokens.add("C:Integer:" + info.savedR());
         tokens.add("INVOKE:INVOKESTATIC:ghcjvm/rts/Info.blockWithFormal:"
             + MT_BLOCK_WITH_FORMAL.descriptorString());
       } else {
-        tokens.add("C:" + info.savedW());
-        tokens.add("C:" + info.savedR());
+        tokens.add("C:Integer:" + info.savedW());
+        tokens.add("C:Integer:" + info.savedR());
         tokens.add("INVOKE:INVOKESTATIC:ghcjvm/rts/Info.block:"
             + MT_BLOCK.descriptorString());
       }
@@ -1793,6 +1796,7 @@ public final class ModuleCodeWriterCheck {
   private static void collectionChecks(ModuleCodeWriter.ModuleSpec hello) {
     collectionHelloIdentity(hello);
     ModuleCodeWriter.ModuleSpec spec = collectionSpec(hello);
+    zeroCafChecks(spec);
     byte[] bytes = null;
     try {
       bytes = ModuleCodeWriter.buildCollection(spec);
@@ -1820,6 +1824,53 @@ public final class ModuleCodeWriterCheck {
     pairChecks(hello, spec);
     pairMultiChecks(hello);
     frozenPairChecks(hello, spec);
+  }
+
+  /** Zero own CAFs emit no registry operation; a lost THUNK slot refuses. */
+  private static void zeroCafChecks(ModuleCodeWriter.ModuleSpec spec) {
+    // Keep decoded FUNCTION bodies/table windows, omitting only the own
+    // THUNK method. Actual source-derived zero-CAF envelopes are checked by
+    // ModuleEnvelopeMainCheck's --native-local-envelopes mode separately.
+    ModuleCodeWriter.ModuleSpec zero = new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), spec.methods().subList(1, spec.methods().size()),
+        spec.methodBindings().subList(1, spec.methodBindings().size()),
+        spec.imports(), spec.statics(), spec.dataBindings(), spec.entryLabel());
+    ClassModel model = ClassFile.of().parse(ModuleCodeWriter.buildCollection(zero));
+    CodeModel init = codeOf(findMethod(model, "<init>"));
+    Set<String> stores = new LinkedHashSet<>();
+    boolean registryCall = false;
+    boolean thunkCall = false;
+    for (CodeElement element : init.elementList()) {
+      if (element instanceof FieldInstruction field && field.opcode() == Opcode.PUTFIELD) {
+        stores.add(field.name().stringValue());
+      }
+      if (element instanceof InvokeInstruction invoke) {
+        registryCall |= invoke.method().name().stringValue().equals("putIfAbsent");
+        thunkCall |= invoke.method().name().stringValue().equals("cafThunk");
+      }
+    }
+    check("zero-CAF constructor initializes every module table",
+        stores.equals(Set.of("imports", "statics", "cons", "infos")));
+    check("zero-CAF constructor invents no registry registration", !registryCall && !thunkCall);
+    // Resolve the generated class from its actual header rather than loading
+    // it as a guest class. All other hierarchy facts use the normal resolver.
+    var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+        ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
+            model.superclass().orElseThrow().asSymbol()))
+            .orElse(ClassHierarchyResolver.defaultResolver())));
+    var verificationErrors = verifier.verify(model);
+    if (!verificationErrors.isEmpty()) {
+      System.out.println("  zero-CAF verification: " + verificationErrors);
+    }
+    check("zero-CAF class verifies", verificationErrors.isEmpty());
+    FinishedModuleReplay.Binding caf = spec.methods().get(0).binding();
+    List<FinishedModuleReplay.Binding> missingCell = new ArrayList<>(spec.statics());
+    missingCell.remove(caf);
+    ModuleCodeWriter.ModuleSpec broken = new ModuleCodeWriter.ModuleSpec(
+        spec.ownerBinaryName(), spec.methods(), spec.methodBindings(), spec.imports(),
+        List.copyOf(missingCell), spec.dataBindings(), spec.entryLabel());
+    expectRefusedContaining("THUNK without CAF slot cannot become zero CAF",
+        () -> ModuleCodeWriter.buildCollection(broken), "missing its static CAF cell");
   }
 
   /** Runs the refusal rows: gates, bindings, CAF kind, and table bounds. */

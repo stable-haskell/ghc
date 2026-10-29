@@ -9,6 +9,8 @@ import ghcjvm.rts.Json;
 import ghcjvm.rts.Linker;
 import ghcjvm.rts.Loader;
 import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassHierarchyResolver;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -81,6 +84,9 @@ import java.util.stream.Stream;
  * {@code java -cp $RTS_CLASSES:/tmp/menv-check
  * ghcjvm.compiler.finished.ModuleEnvelopeMainCheck --envelope ENVELOPE.json
  * --program-jar PROGRAM.jar}
+ * For a focused native local-module consumer check without guest execution,
+ * use {@code --native-local-envelopes MAIN_ENVELOPE.json GREETING_ENVELOPE.json}
+ * with the source-bound Haskell-produced envelopes.
  * for actual-output acceptance (PROGRAM.jar carries the real
  * boot/already-built import closure; Root supplies it).
  */
@@ -634,6 +640,81 @@ public final class ModuleEnvelopeMainCheck {
   }
 
   /**
+   * Consume the actual Haskell-produced local-module envelopes without
+   * linking/running a guest program. Main must own no CAF, Greeting its
+   * real greeting CAF. No smoke envelope or invented methods enter here.
+   */
+  private static void nativeLocalEnvelopeChecks(Path mainPath, Path helperPath) throws Exception {
+    Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(
+        List.of(Files.readAllBytes(helperPath), Files.readAllBytes(mainPath)));
+    check("native local envelopes produce both exact modules and one entry",
+        entries.keySet().equals(Set.of("hs/main/Main.class", "hs/main/Main.link.json",
+            "hs/main/Greeting.class", "hs/main/Greeting.link.json",
+            ModuleEnvelopeMain.ENTRY_RESOURCE)));
+    Map<String, Object> mainLink = Json.obj(
+        Json.parse(entries.get("hs/main/Main.link.json")), "Main link");
+    Map<String, Object> helperLink = Json.obj(
+        Json.parse(entries.get("hs/main/Greeting.link.json")), "Greeting link");
+    int mainCafs = 0;
+    boolean reachesGreeting = false;
+    for (Object value : Json.arr(mainLink.get("bindings"), "bindings")) {
+      Map<String, Object> binding = Json.obj(value, "binding");
+      if ("caf".equals(binding.get("kind"))) {
+        mainCafs++;
+      }
+      if (id("main", "Main", "main1").equals(binding.get("id"))) {
+        reachesGreeting = Json.arr(binding.get("refs"), "refs")
+            .contains(id("main", "Greeting", "greeting"));
+      }
+    }
+    int helperCafs = 0;
+    for (Object value : Json.arr(helperLink.get("bindings"), "bindings")) {
+      Map<String, Object> binding = Json.obj(value, "binding");
+      if ("caf".equals(binding.get("kind"))) {
+        helperCafs++;
+        check("native helper CAF keeps its defining identity",
+            id("main", "Greeting", "greeting").equals(binding.get("id")));
+      }
+    }
+    check("native Main has no fake own CAF", mainCafs == 0);
+    check("native Main retains local Greeting reachability", reachesGreeting);
+    check("native Greeting retains one own CAF", helperCafs == 1);
+    for (String module : List.of("Main", "Greeting")) {
+      var model = ClassFile.of().parse(entries.get("hs/main/" + module + ".class"));
+      // This generated class is intentionally absent from the host classpath.
+      // Supply only its actual recorded parent; resolve RTS/JDK classes normally.
+      var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+          ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
+              model.superclass().orElseThrow().asSymbol()))
+              .orElse(ClassHierarchyResolver.defaultResolver())));
+      var verificationErrors = verifier.verify(model);
+      if (!verificationErrors.isEmpty()) {
+        System.out.println("  " + module + " verification: " + verificationErrors);
+      }
+      check("native " + module + " class verifies", verificationErrors.isEmpty());
+      int registrations = 0;
+      int thunkFactories = 0;
+      for (var method : model.methods()) {
+        if (method.methodName().stringValue().equals("<init>")) {
+          for (var element : method.code().orElseThrow().elementList()) {
+            if (element instanceof InvokeInstruction invoke) {
+              if (invoke.method().name().stringValue().equals("putIfAbsent")) {
+                registrations++;
+              }
+              if (invoke.method().name().stringValue().equals("cafThunk")) {
+                thunkFactories++;
+              }
+            }
+          }
+        }
+      }
+      int expected = module.equals("Main") ? 0 : 1;
+      check("native " + module + " constructor registers exactly its own CAF population",
+          registrations == expected && thunkFactories == expected);
+    }
+  }
+
+  /**
    * Repeatable {@code --envelope} collects in argv order, even with
    * {@code --jar} interleaved: two copies refuse the duplicate class
    * and create no jar, while the single-envelope control still appends.
@@ -819,6 +900,15 @@ public final class ModuleEnvelopeMainCheck {
    * controller.
    */
   public static void main(String[] args) throws Exception {
+    // Focused source-consumer check, not --program-jar execution acceptance.
+    if (args.length == 3 && args[0].equals("--native-local-envelopes")) {
+      nativeLocalEnvelopeChecks(Path.of(args[1]), Path.of(args[2]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " native local checks failed");
+      }
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " native local checks passed");
+      return;
+    }
     Path envelopePath = null;
     Path programJarPath = null;
     for (int i = 0; i < args.length; i++) {

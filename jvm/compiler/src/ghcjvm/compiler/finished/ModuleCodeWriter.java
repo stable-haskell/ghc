@@ -20,6 +20,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -226,11 +227,11 @@ public final class ModuleCodeWriter {
   /** One joined CAF registration: registry key, statics slot, info slot. */
   private record CafSlot(String key, int staticsIndex, int infoIndex) {}
 
-  /** Validated emission inputs: internal owner, class, methods, CAF slot. */
+  /** Validated emission inputs: internal owner, class, methods, optional CAF slot. */
   private record Parts(
       ClassDesc thisClass,
       List<FinishedModuleReplay.FinishedMethod> methods,
-      CafSlot caf) {}
+      Optional<CafSlot> caf) {}
 
   /**
    * Builds the module {@code ClassFile} bytes for the given spec.
@@ -338,7 +339,7 @@ public final class ModuleCodeWriter {
       throw new FinishedModuleReplay.FinishedRefused(
           "module needs exactly six distinct data bindings");
     }
-    CafSlot caf = joinCaf(spec, methods);
+    Optional<CafSlot> caf = joinCaf(spec, methods);
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       FinishedModuleReplay.verify(m, methods);
@@ -479,7 +480,7 @@ public final class ModuleCodeWriter {
       throw new FinishedModuleReplay.FinishedRefused(
           "collection data bindings are not distinct full identities");
     }
-    CafSlot caf = joinCaf(spec, methods);
+    Optional<CafSlot> caf = joinCaf(spec, methods);
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       FinishedModuleReplay.verify(m, methods);
@@ -848,20 +849,33 @@ public final class ModuleCodeWriter {
   }
 
   /**
-   * The single CAF join: exactly one method binding lives in the statics
-   * table. The registry key is the canonical CAF key, the statics slot is
+   * The zero-or-one own-CAF join. A collection with no static-bound
+   * method is valid only when no method declares a THUNK: a missing
+   * CAF cell must refuse. For one owner the registry key is the canonical
+   * CAF key, the statics slot is
    * the identity position, and the info slot is the method's recorded
    * info index. The static-bound method must declare a THUNK info: the
    * Linker only cells THUNK infos, so anything else refuses here naming
    * the declared-THUNK requirement instead of emitting a bad resident.
    */
-  private static CafSlot joinCaf(
+  private static Optional<CafSlot> joinCaf(
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
     List<FinishedModuleReplay.FinishedMethod> owners = new ArrayList<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       if (spec.statics().contains(m.binding())) {
         owners.add(m);
       }
+    }
+    if (owners.isEmpty()) {
+      for (FinishedModuleReplay.FinishedMethod method : methods) {
+        for (FinishedModuleReplay.MethodInfo info : method.infos()) {
+          if (info.kind().equals(FinishedModuleReplay.InfoKind.THUNK)) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                "module THUNK method is missing its static CAF cell");
+          }
+        }
+      }
+      return Optional.empty();
     }
     if (owners.size() != 1) {
       throw new FinishedModuleReplay.FinishedRefused(
@@ -880,10 +894,10 @@ public final class ModuleCodeWriter {
               + " requirement), got " + info.kind() + " at "
               + cafMethod.owner() + "." + cafMethod.name());
     }
-    return new CafSlot(
+    return Optional.of(new CafSlot(
         canonicalKey(cafMethod.binding()),
         spec.statics().indexOf(cafMethod.binding()),
-        info.index());
+        info.index()));
   }
 
   /**
@@ -1011,13 +1025,12 @@ public final class ModuleCodeWriter {
    * Emits the public {@code (Info[],Object[],Info[])V} constructor. This
    * mirrors {@code Codegen.constructorSingle} (lines 760-801) step for
    * step: superclass call, imports/statics/cons stores, the
-   * {@code infos} array fill, and the single joined CAF registration
-   * through {@code CafRegistry.RUNTIME.putIfAbsent}. No null-skip: an
-   * unresolvable CAF slot refuses at the join, never at emission.
+   * {@code infos} array fill, and any joined CAF registration through
+   * {@code CafRegistry.RUNTIME.putIfAbsent}. Absence is proven at the
+   * join; an unresolvable CAF slot still refuses before emission.
    */
   private static void emitConstructor(ClassBuilder clb, Parts parts) {
     ClassDesc thisClass = parts.thisClass();
-    CafSlot caf = parts.caf();
     // Codegen line 761.
     MethodTypeDesc mt =
         MethodTypeDesc.of(CD_void, CD_INFO_ARR, CD_OBJECT_ARR, CD_INFO_ARR);
@@ -1053,17 +1066,19 @@ public final class ModuleCodeWriter {
       cb.putfield(thisClass, "infos", CD_INFO_ARR); // Line 781.
       // CAF statics (Codegen line 782): the joined slot. Operand order
       // mirrors lines 788-798 exactly.
-      cb.aload(2); // Line 788: the statics parameter.
-      cb.ldc(caf.staticsIndex()); // Line 789.
-      cb.getstatic(CD_CAF_REGISTRY, "RUNTIME", CD_CAF_REGISTRY); // Line 790.
-      cb.ldc(caf.key()); // Line 791: module plus the canonical full-identity key.
-      cb.aload(0); // Line 792.
-      cb.getfield(thisClass, "infos", CD_INFO_ARR); // Line 793.
-      cb.ldc(caf.infoIndex()); // Line 794.
-      cb.aaload(); // Line 795.
-      cb.invokestatic(CD_THUNK, "cafThunk", MT_THUNK_CAF); // Line 796.
-      cb.invokevirtual(CD_CAF_REGISTRY, "putIfAbsent", MT_CAF_PUT); // Line 797.
-      cb.aastore(); // Line 798.
+      parts.caf().ifPresent(caf -> {
+        cb.aload(2); // Line 788: the statics parameter.
+        cb.ldc(caf.staticsIndex()); // Line 789.
+        cb.getstatic(CD_CAF_REGISTRY, "RUNTIME", CD_CAF_REGISTRY); // Line 790.
+        cb.ldc(caf.key()); // Line 791: module plus the canonical full-identity key.
+        cb.aload(0); // Line 792.
+        cb.getfield(thisClass, "infos", CD_INFO_ARR); // Line 793.
+        cb.ldc(caf.infoIndex()); // Line 794.
+        cb.aaload(); // Line 795.
+        cb.invokestatic(CD_THUNK, "cafThunk", MT_THUNK_CAF); // Line 796.
+        cb.invokevirtual(CD_CAF_REGISTRY, "putIfAbsent", MT_CAF_PUT); // Line 797.
+        cb.aastore(); // Line 798.
+      });
       cb.return_(); // Line 800.
     });
   }
