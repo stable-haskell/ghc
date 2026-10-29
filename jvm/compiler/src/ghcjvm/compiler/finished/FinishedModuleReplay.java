@@ -398,10 +398,21 @@ public final class FinishedModuleReplay {
       List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
       List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
       List<ConstructorLayoutContext> constructorLayouts) {
+    replay(cb, method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
+        constructorLayouts, List.of());
+  }
+
+  /** Replays methods after their source-owned algebraic context and exact operations validate. */
+  public static void replay(CodeBuilder cb, FinishedMethod method,
+      List<FinishedMethod> moduleMethods, List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos, List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos) {
     if (cb == null || method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("replay needs a builder, a method, and module methods");
     }
-    verify(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals, constructorLayouts);
+    verify(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
+        constructorLayouts, algebraicInfos);
     try {
       replayChecked(cb, method);
     } catch (FinishedRefused r) {
@@ -718,21 +729,37 @@ public final class FinishedModuleReplay {
       List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
       List<BodyLiteralContext> bodyLiterals,
       List<ConstructorLayoutContext> constructorLayouts) {
+    verify(method, moduleMethods, privateInfos, lexicalInfos, bodyLiterals,
+        constructorLayouts, List.of());
+  }
+
+  /** Verifies methods in a source-owned algebraic Info context. */
+  public static void verify(FinishedMethod method, List<FinishedMethod> moduleMethods,
+      List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
+      List<BodyLiteralContext> bodyLiterals,
+      List<ConstructorLayoutContext> constructorLayouts,
+      List<AlgebraicInfoContext> algebraicInfos) {
     if (method == null || moduleMethods == null || privateInfos == null) {
       throw new FinishedRefused("verify needs a method and module methods");
     }
-    if (lexicalInfos == null || bodyLiterals == null || constructorLayouts == null) {
+    if (lexicalInfos == null || bodyLiterals == null || constructorLayouts == null
+        || algebraicInfos == null) {
       throw new FinishedRefused("verify needs nonnull lexical module contexts");
     }
     boolean lexical = !lexicalInfos.isEmpty();
+    boolean algebraic = !algebraicInfos.isEmpty();
+    boolean algebraicOwnerMethod = algebraic && algebraicInfos.stream()
+        .anyMatch(info -> info.owner().equals(method.binding()));
     if (!lexical && !bodyLiterals.isEmpty()) {
       throw new FinishedRefused("body literal pool requires lexical-info contexts");
     }
-    if (lexical && !privateInfos.isEmpty()) {
-      throw new FinishedRefused("private_infos and lexical_infos are mutually exclusive");
+    if ((lexical || algebraic) && !privateInfos.isEmpty()
+        || lexical && algebraic) {
+      throw new FinishedRefused("private, lexical, and algebraic info contexts are mutually exclusive");
     }
     if (lexical) LexicalFinishedChecks.verifyModule(
         moduleMethods, lexicalInfos, bodyLiterals, constructorLayouts);
+    if (algebraic) AlgebraicFinishedChecks.verifyModule(moduleMethods, algebraicInfos, constructorLayouts);
     String ctx = "method(" + method.owner() + "." + method.name() + ")";
     if (!isMethodOwner(method.owner())) {
       throw new FinishedRefused(
@@ -791,7 +818,9 @@ public final class FinishedModuleReplay {
       checkInfo(ctx, info);
     }
     for (Op op : method.code()) {
-      if (!(lexical && LexicalFinishedChecks.isContextualOp(method, op))) {
+      boolean contextual = lexical && LexicalFinishedChecks.isContextualOp(method, op)
+          || algebraic && AlgebraicFinishedChecks.isContextualOp(method, algebraicInfos, op);
+      if (!contextual) {
         checkOp(ctx, method.owner(), method.maxLocals(), op);
       }
     }
@@ -799,7 +828,7 @@ public final class FinishedModuleReplay {
     checkConstructorTagWindows(ctx, method.code());
     checkR2ReadWindows(ctx, method.maxLocals(), method.code());
     checkW1ReadWindows(ctx, method.maxLocals(), method.code());
-    if (lexical) {
+    if (lexical || algebraicOwnerMethod) {
       // The lexical validator checks source-sized mixed saved REF/word pop prefixes.
     } else {
       checkSavedRefPopWindows(ctx, method.maxLocals(), method.infos(), method.code());
@@ -810,7 +839,7 @@ public final class FinishedModuleReplay {
     checkModuleUnique(ctx, moduleMethods);
     checkPapOperand(ctx, method.owner(), moduleMethods, method.code());
     checkFrameDiscipline(ctx, method.code());
-    if (lexical) {
+    if (lexical || algebraicOwnerMethod) {
       // Allocation, capture-copy and pool-read windows are source-bound as one strict profile.
     } else {
       checkPrivateThunkWindows(ctx, method, moduleMethods, privateInfos);

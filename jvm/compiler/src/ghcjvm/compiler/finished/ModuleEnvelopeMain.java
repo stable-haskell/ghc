@@ -369,13 +369,21 @@ public final class ModuleEnvelopeMain {
         ? LexicalInfoContext.parse(env.get("lexical_infos")) : List.of();
     List<BodyLiteralContext> bodyLiterals = env.containsKey("body_literals")
         ? BodyLiteralContext.parse(env.get("body_literals")) : List.of();
+    List<AlgebraicInfoContext> algebraicInfos = env.containsKey("algebraic_infos")
+        ? AlgebraicInfoContext.parse(env.get("algebraic_infos")) : List.of();
+    if (env.containsKey("algebraic_infos") && algebraicInfos.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope.algebraic_infos must be omitted when empty");
+    }
     if (env.containsKey("body_literals") && bodyLiterals.isEmpty()) {
       throw new FinishedModuleReplay.FinishedRefused(
           "envelope.body_literals must be omitted when empty");
     }
-    if (!privateInfos.isEmpty() && !lexicalInfos.isEmpty()) {
+    int contextModes = (privateInfos.isEmpty() ? 0 : 1) + (lexicalInfos.isEmpty() ? 0 : 1)
+        + (algebraicInfos.isEmpty() ? 0 : 1);
+    if (contextModes > 1) {
       throw new FinishedModuleReplay.FinishedRefused(
-          "private_infos and lexical_infos are mutually exclusive");
+          "private_infos, lexical_infos, and algebraic_infos are mutually exclusive");
     }
     List<FinishedModuleReplay.Binding> bindings = new ArrayList<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
@@ -403,7 +411,7 @@ public final class ModuleEnvelopeMain {
             "statics"),
         "envelope.manifest");
     List<Map<String, Object>> bindingRows =
-        bindingRows(manifestObj.get("bindings"), methods, privateInfos, lexicalInfos);
+        bindingRows(manifestObj.get("bindings"), methods, privateInfos, lexicalInfos, algebraicInfos);
     List<FinishedModuleReplay.Binding> imports =
         identities(env.get("imports"), "envelope.imports");
     List<Map<String, Object>> importRows = importRows(manifestObj.get("imports"));
@@ -432,7 +440,7 @@ public final class ModuleEnvelopeMain {
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
         ownerBinary, methods, bindings, imports, statics, data, specLabel, module,
         constructorBindings(constructors), privateInfos, lexicalInfos, bodyLiterals,
-        constructorLayouts(constructors));
+        constructorLayouts(constructors), algebraicInfos);
     byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
@@ -453,6 +461,7 @@ public final class ModuleEnvelopeMain {
     allowed.add("private_infos");
     allowed.add("lexical_infos");
     allowed.add("body_literals");
+    allowed.add("algebraic_infos");
     return List.copyOf(allowed);
   }
 
@@ -663,7 +672,8 @@ public final class ModuleEnvelopeMain {
    */
   private static List<Map<String, Object>> bindingRows(
       Object value, List<FinishedModuleReplay.FinishedMethod> methods,
-      List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos) {
+      List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos,
+      List<AlgebraicInfoContext> algebraicInfos) {
     List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.bindings");
     List<Map<String, Object>> rows = new ArrayList<>();
     List<String> methodKeys = new ArrayList<>();
@@ -690,6 +700,7 @@ public final class ModuleEnvelopeMain {
       }
     }
     privatePositions.addAll(LexicalInfoContext.methodPositions(lexicalInfos, methods));
+    privatePositions.addAll(AlgebraicInfoContext.methodPositions(algebraicInfos, methods));
     for (int n = 0; n < methods.size(); n++) {
       if (privatePositions.contains(n)) continue;
       FinishedModuleReplay.FinishedMethod method = methods.get(n);
@@ -735,10 +746,28 @@ public final class ModuleEnvelopeMain {
           if (!methodKeys.get(n).equals(key)) continue;
           int methodPosition = publicMethods.get(n);
           owned.add(n);
-          if (methods.get(methodPosition).infos().size() != 1) {
-            throw new FinishedModuleReplay.FinishedRefused(where + " method needs exactly one info");
+          FinishedModuleReplay.FinishedMethod candidate = methods.get(methodPosition);
+          Set<Integer> ownedAlgebraicLabels = new LinkedHashSet<>();
+          for (AlgebraicInfoContext context : algebraicInfos) {
+            if (context.owner().equals(candidate.binding())) ownedAlgebraicLabels.add(context.label());
           }
-          if (methods.get(methodPosition).infos().get(0).kind()
+          List<FinishedModuleReplay.MethodInfo> executableInfos = candidate.infos().stream()
+              .filter(info -> !ownedAlgebraicLabels.contains(info.index()))
+              .filter(info -> info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT)
+              .toList();
+          if (!algebraicInfos.isEmpty() && candidate.binding().equals(algebraicInfos.getFirst().owner())) {
+            if (executableInfos.size() != 1
+                || executableInfos.getFirst().kind() != FinishedModuleReplay.InfoKind.FUNCTION) {
+              throw new FinishedModuleReplay.FinishedRefused(
+                  where + " algebraic owner lacks one public FUNCTION info");
+            }
+            if (entry >= 0) {
+              throw new FinishedModuleReplay.FinishedRefused(where + " has multiple executable entry methods");
+            }
+            entry = n;
+          } else if (candidate.infos().size() != 1) {
+            throw new FinishedModuleReplay.FinishedRefused(where + " method needs exactly one info");
+          } else if (candidate.infos().get(0).kind()
               != FinishedModuleReplay.InfoKind.RETURN_POINT) {
             if (entry >= 0) {
               throw new FinishedModuleReplay.FinishedRefused(where + " has multiple executable entry methods");
@@ -1116,24 +1145,14 @@ public final class ModuleEnvelopeMain {
     return out;
   }
 
-  /** Validates a static word: canonical digits that fit in a long. */
-  private static String staticWord(Object value, String at) {
+  /** Validates a static word as a canonical signed decimal long bit pattern. */
+  static String staticWord(Object value, String at) {
     String text = EnvelopeJson.str(value, at + ".word");
-    if (text.isEmpty()) {
-      throw new FinishedModuleReplay.FinishedRefused(at + ".word is empty");
-    }
-    for (int i = 0; i < text.length(); i++) {
-      char c = text.charAt(i);
-      if (c < '0' || c > '9') {
-        throw new FinishedModuleReplay.FinishedRefused(at + ".word is not digits");
-      }
-    }
-    if (text.length() > 1 && text.charAt(0) == '0') {
-      throw new FinishedModuleReplay.FinishedRefused(
-          at + ".word has a leading zero");
-    }
     try {
-      Long.parseLong(text);
+      if (!Long.toString(Long.parseLong(text)).equals(text)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            at + ".word is not a canonical signed decimal long");
+      }
     } catch (NumberFormatException e) {
       throw new FinishedModuleReplay.FinishedRefused(
           at + ".word is out of range");
