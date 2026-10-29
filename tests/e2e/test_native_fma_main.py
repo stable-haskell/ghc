@@ -66,6 +66,8 @@ MAIN_CASES = {
         "operation": "fmaddFloat#",
         "oracle_selector": 0,
         "capture_doc_sha256": CAPTURE_DOC_SHA256,
+        "capture_fixture": CAPTURE_FIXTURE,
+        "capture_provenance": CAPTURE_PROVENANCE,
         "capture_status": "CAPTURED",
     },
     "fmsub": {
@@ -73,24 +75,30 @@ MAIN_CASES = {
         "source_sha256": "d3d883e86876486792bf1326e2af286b5e47c5c78cf54a791881f9ca90261951",
         "operation": "fmsubFloat#",
         "oracle_selector": 24,
-        "capture_doc_sha256": None,
-        "capture_status": "UNRUN",
+        "capture_doc_sha256": "1cf271655d660e834cb3d3a75505bc6f824f011a48f0cdf57618c7d0e8d1632d",
+        "capture_fixture": ROOT / "tests/e2e/fixtures/native-fma-main-fmsub/Main.jstg.json",
+        "capture_provenance": ROOT / "tests/e2e/fixtures/native-fma-main-fmsub/capture.json",
+        "capture_status": "CAPTURED",
     },
     "fnmadd": {
         "fixture": ROOT / "tests/e2e/fixtures/native-fma-main-fnmadd/Main.hs",
         "source_sha256": "5c238dee77921f8082b979d0dc6aaf9bc9503f6526a6f1b909fe2a418aaa191c",
         "operation": "fnmaddFloat#",
         "oracle_selector": 48,
-        "capture_doc_sha256": None,
-        "capture_status": "UNRUN",
+        "capture_doc_sha256": "be4a5b0acb84e366c99f1a95e1ca94e89421260e09aa2245193de6442f26bf61",
+        "capture_fixture": ROOT / "tests/e2e/fixtures/native-fma-main-fnmadd/Main.jstg.json",
+        "capture_provenance": ROOT / "tests/e2e/fixtures/native-fma-main-fnmadd/capture.json",
+        "capture_status": "CAPTURED",
     },
     "fnmsub": {
         "fixture": ROOT / "tests/e2e/fixtures/native-fma-main-fnmsub/Main.hs",
         "source_sha256": "ad4b77f6422abd38764ad8ada7ba124f018243f314c372d37abfef6103083c52",
         "operation": "fnmsubFloat#",
         "oracle_selector": 72,
-        "capture_doc_sha256": None,
-        "capture_status": "UNRUN",
+        "capture_doc_sha256": "5b44dfd9af8a7825e6e808fbbcfd413779789fd4c88a6826bf9c920072f2ec37",
+        "capture_fixture": ROOT / "tests/e2e/fixtures/native-fma-main-fnmsub/Main.jstg.json",
+        "capture_provenance": ROOT / "tests/e2e/fixtures/native-fma-main-fnmsub/capture.json",
+        "capture_status": "CAPTURED",
     },
 }
 
@@ -119,18 +127,40 @@ def _fixture(test: unittest.TestCase, case: str = "fmadd") -> bytes:
     return data
 
 
-def _capture_fixture(test: unittest.TestCase) -> bytes:
-    test.assertTrue(CAPTURE_FIXTURE.is_file(), "missing retained pinned O1 Main JSTG capture")
-    data = CAPTURE_FIXTURE.read_bytes()
-    test.assertEqual(_sha(data), CAPTURE_DOC_SHA256, "retained Main capture changed")
-    provenance = json.loads(CAPTURE_PROVENANCE.read_bytes())
-    test.assertEqual(provenance, {
-        "document_sha256": CAPTURE_DOC_SHA256,
-        "flags": ["-O1", "-no-link", "-no-user-package-db", "-package-env", "-"],
-        "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
-        "purpose": "pinned actual frontend capture for the maintained tiny FMA Main source",
-        "source_sha256": FIXTURE_SHA256,
-    })
+def _capture_fixture(test: unittest.TestCase, case: str = "fmadd") -> bytes:
+    spec = MAIN_CASES[case]
+    path = spec["capture_fixture"]
+    provenance_path = spec["capture_provenance"]
+    test.assertIsNotNone(spec["capture_doc_sha256"], f"{case} has no pinned capture SHA")
+    test.assertEqual(spec["capture_status"], "CAPTURED")
+    test.assertTrue(path.is_file(), f"missing retained pinned O1 {case} JSTG capture")
+    data = path.read_bytes()
+    test.assertEqual(_sha(data), spec["capture_doc_sha256"], f"retained {case} capture changed")
+    provenance = json.loads(provenance_path.read_bytes())
+    if case == "fmadd":
+        test.assertEqual(provenance, {
+            "document_sha256": CAPTURE_DOC_SHA256,
+            "flags": ["-O1", "-no-link", "-no-user-package-db", "-package-env", "-"],
+            "frontend_sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5",
+            "purpose": "pinned actual frontend capture for the maintained tiny FMA Main source",
+            "source_sha256": FIXTURE_SHA256,
+        })
+    else:
+        test.assertEqual(provenance.get("document_sha256"), spec["capture_doc_sha256"])
+        test.assertEqual(provenance.get("document_bytes"), len(data))
+        test.assertEqual(provenance.get("source_sha256"), spec["source_sha256"])
+        test.assertEqual(provenance.get("source"), spec["fixture"].relative_to(ROOT).as_posix())
+        test.assertEqual(provenance.get("primitive"), spec["operation"])
+        test.assertEqual(provenance.get("oracle_selector"), spec["oracle_selector"])
+        test.assertEqual(provenance.get("flags"), ["-O1", "-no-link", "-no-user-package-db",
+                                                      "-package-env", "-"])
+        test.assertEqual(provenance.get("frontend_sha256"),
+                         "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5")
+        test.assertEqual(provenance.get("frontend_profile_sha256"),
+                         "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4")
+        test.assertEqual(provenance.get("frontend_tools_path_sha256"),
+                         "89ca76ca73f4ffc1398d1a84d6b314de906bc3a9e3d639c3bc5aad2fe9bdaa73")
+        test.assertIn("only; native and JVM program remain UNRUN", provenance.get("claim", ""))
     return data
 
 
@@ -346,8 +376,8 @@ def _run_pipeline(test: unittest.TestCase, *, native_only: bool = False,
         "cpu_shell": Path("/bin/sh"),
     }
     if spec["capture_doc_sha256"] is not None:
-        files["main_jstg_fixture"] = CAPTURE_FIXTURE
-        files["main_capture_provenance"] = CAPTURE_PROVENANCE
+        files["main_jstg_fixture"] = spec["capture_fixture"]
+        files["main_capture_provenance"] = spec["capture_provenance"]
     if not native_only:
         files["installed_source"] = work["installed"] / SOURCE_PATH
     bindings = basics._record_inputs(test, pro.logdir, files=files, commands=commands)
@@ -483,8 +513,11 @@ class FmaMainSourceControls(unittest.TestCase):
                 self.assertIn(b"fused 1.00000011920928955078125# 0.99999988079071044921875# (-1.0#)", source)
                 self.assertEqual(spec["oracle_selector"], selector)
                 self.assertEqual(rows[selector], f"{selector} {value}".encode("ascii"))
-                self.assertEqual(spec["capture_status"], "UNRUN")
-                self.assertIsNone(spec["capture_doc_sha256"])
+                self.assertEqual(spec["capture_status"], "CAPTURED")
+                self.assertIsNotNone(spec["capture_doc_sha256"])
+                document = _capture_fixture(self, case)
+                shape = _check_source_doc(self, document, source, case)
+                self.assertEqual(shape["worker_identity"]["name"], "fused")
 
     def test_compile_java_alias_notice_is_exact_and_canonical_target_bound(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -505,6 +538,15 @@ class FmaMainSourceControls(unittest.TestCase):
 class NativeFmaMainPipeline(unittest.TestCase):
     def test_tiny_main_matches_native_exact_fma_row_zero(self) -> None:
         _run_pipeline(self)
+
+    def test_fmsub_main_matches_native_exact_fma_row_24(self) -> None:
+        _run_pipeline(self, case="fmsub")
+
+    def test_fnmadd_main_matches_native_exact_fma_row_48(self) -> None:
+        _run_pipeline(self, case="fnmadd")
+
+    def test_fnmsub_main_matches_native_exact_fma_row_72(self) -> None:
+        _run_pipeline(self, case="fnmsub")
 
 
 class NativeFmaMainReference(unittest.TestCase):
