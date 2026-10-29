@@ -1,6 +1,56 @@
 {
   "events": [
     {
+      "acceptance": "official harness unexpected failure; non-zero test result (cgrun004 NativeAssets owned-dir refusal; cgrun006 runtime failure)",
+      "artifact_bindings": {
+        "compiler": "UNKNOWN: no accepted install manifest bound to this attempt",
+        "rts": "UNKNOWN: no accepted install manifest bound to this attempt"
+      },
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        "/private/tmp/jvm-ghc-upstream-cgrun004-006-official-1/result.json",
+        "/private/tmp/jvm-ghc-upstream-cgrun004-006-official-1/invocation.json",
+        "/private/tmp/jvm-ghc-upstream-cgrun004-006-official-1/stdout.log"
+      ],
+      "executed_at": "UNKNOWN: invocation lacks ISO timestamp",
+      "execution_seconds": 55.116136415992514,
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_exit_code": 1,
+      "implementation_commit": "UNKNOWN: invocation did not bind a full implementation commit",
+      "outcome": "FAIL",
+      "profile": "normal:-O0 (observed upstream command)",
+      "suite": "codeGen/should_run",
+      "test": "cgrun004",
+      "way": "normal"
+    },
+    {
+      "acceptance": "official harness unexpected failure; non-zero test result (cgrun004 NativeAssets owned-dir refusal; cgrun006 runtime failure)",
+      "artifact_bindings": {
+        "compiler": "UNKNOWN: no accepted install manifest bound to this attempt",
+        "rts": "UNKNOWN: no accepted install manifest bound to this attempt"
+      },
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        "/private/tmp/jvm-ghc-upstream-cgrun004-006-official-1/result.json",
+        "/private/tmp/jvm-ghc-upstream-cgrun004-006-official-1/invocation.json",
+        "/private/tmp/jvm-ghc-upstream-cgrun004-006-official-1/stdout.log"
+      ],
+      "executed_at": "UNKNOWN: invocation lacks ISO timestamp",
+      "execution_seconds": 55.116136415992514,
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_exit_code": 1,
+      "implementation_commit": "UNKNOWN: invocation did not bind a full implementation commit",
+      "outcome": "FAIL",
+      "profile": "normal:-O0 (observed upstream command)",
+      "suite": "codeGen/should_run",
+      "test": "cgrun006",
+      "way": "normal"
+    },
+    {
       "acceptance": "official harness: 1 expected pass; 1 g1 skipped; exit 0",
       "artifact_bindings": {
         "accepted_install_source_tip": "a2d662336",
