@@ -2223,14 +2223,15 @@ binary stand unchanged — no rerun for the env record.
 
 Root `gpt-6.1-sol` owns senior diagnosis, integration and qualification.
 `/root/luna_native_link_fix1` (`gpt-6-luna`, isolated
-`jvm-ghc-wt-luna-native-link-trial-20261029`) is ACTIVE diagnosing the
-changed-greeting acceptance timeout from retained evidence, without heavy jobs.
+`jvm-ghc-wt-luna-native-link-trial-20261029`) has DELIVERED the read-only
+changed-greeting timeout diagnosis; retained for implementation corrections.
 `/root/luna_receipt_batch_fix1` (`gpt-6-luna`, isolated
 `jvm-ghc-wt-luna-receipt-batch-20261029`) is delivered/retained for corrections.
 `/root/sol_receipt_draft_review` (`gpt-6.1-sol`) independently accepted the
 consequential integrated deltas. Root also owns Python-denial provenance/test
-design. Two occupied session slots, two available; only Root writes shared
-paths. No duplicate ready product fix is established for the spare slots.
+design. Root is active; Luna authors are delivered/retained, and Sol is reviewing the
+bounded sandbox diagnosis. No duplicate ready product fix is established for
+the spare slots; only Root writes shared paths.
 ONE heavy job globally, currently FREE. Muse session
 `01a18434-b51d-7830-bcd4-60da091e00ca` is stopped; no continuation. Original
 work/logs/export `/private/tmp/jvm-ghc-muse-final-trial.json` preserved;
@@ -2257,24 +2258,55 @@ native-only installation copy, fresh changed greeting, two copied-only JAR
 runs with exact stdout/empty stderr/0 and cleanup. Log
 `/private/tmp/jvm-ghc-luna-native-only-acceptance-1-launch-fixed.log`.
 Absence-of-assets proof is distinct from Python execution/read-denial proof;
-the latter has 13 pure controls + Sol review, actual E2E still UNRUN.
+the latter has 13 pure controls + Sol review, but actual E2E has NOT passed.
 
 LATEST INCOMPLETE: `native-installed-cli-recompile-args-check` outer390s
 expired in test02's second compilation. First compile rc0 and run1 exact
 Hello stdout/empty stderr/0; no compile2 completion, test03 unrun. Original
 log `/private/tmp/jvm-ghc-luna-installed-recompile-args-1.log` preserved.
-Luna diagnoses before another attempt; no limit increase or blind retry.
-Root next: bind strict native-only caller sandbox, retain counterfactual
-Python controls, run existing `native-no-python-pipeline-check` under one
-lease and unchanged CPU60/compiler300s/outer390s after fresh host admission.
-Nix setup is not a prerequisite when exact already-pinned tools suffice.
+Luna diagnosis: aggregate wall expired during normal reported linking;
+no compiler2 result exists. Test02 has two300s compile bounds + two120s run
+bounds inside group390; the group also queues test03. No cap was raised,
+and no compiler/runtime failure is inferred from the enclosing timeout.
+
+Python execution/read-denial E2E attempted twice before source compilation:
+`/private/tmp/jvm-ghc-luna-no-python-denial-1/result.json` (5.211s) and
+`...-2/result.json` (4.197s). Same recorded Python/code succeeded under base
+policy and was denied under derived policy in both; exact compiler-launcher
+witness exercised. First attempt failed native supervisor setup: independent
+small probe confirmed missing /dev/null read permission. Corrected caller
+profile grants literal read + same-sandbox signals; owned-child probe passed.
+Second attempt reached nested stage `sandbox_apply: Operation not permitted`.
+Small standalone probe reproduced refusal when inner profile adds kern.proc /
+fork denies; identical nested profile succeeded. No product/test assertion or
+stage policy weakened; strongest denial proof is NOT qualified. Sol reviews
+this bounded diagnosis; do not start another compiler attempt on unchanged
+policy. No Python-dependency inference follows from a sandbox setup failure.
+Resource evidence: last60s sample57 marginal intervals,43swapin pages / zero
+swapout pages (16KiB/page), disk266GiB; no sustained-swap observation. Both
+new attempts stayed below4GiB/24processes/log32MiB, normal300+cleanup90 /
+total390, childCPU60, and reaped their direct jobs/group gone. Cleanup
+telemetry retains signal PermissionErrors; do not claim a blanket cleanup
+qualification from these failed setup attempts. Heavy lease FREE.
+
+Next functional work: finish changed-source/arguments/local-module/atomicity
+CLI qualification using maintained selectors and actual resource bounds;
+stronger Python denial needs a diagnosed policy solution preserving nested
+stage controls. Prior Hello and no-assets evidence carries unchanged.
+Terminal.app computer-use getApp was explicitly denied by the tool for safety;
+no UI demo/screenshot claimed and no alternate UI-control bypass attempted.
+Pinned matching profile: GHC9.14/base4.22.0.0, Temurin25.0.3,
+JSTG jstg-2.2-draft, RTS ghc-jvm-rts-0.4-draft, jvm64/word64,
+observed macOS26.5.2 ARM64. No other-platform compatibility claim.
 
 Measured timing control: successful fresh compile ~47s; receipt3.725s,
 archive9.633s, assembly11.724s. Earlier timing parser failure was repaired by
 re-reading unchanged raw bytes, not a new compile. Earlier CPU stops and
 runtime CAF refusal remain preserved. The current grouped timeout is a
 separate incomplete acceptance, not loss of the two passes above.
-Trial first assignment01:51:04Z -> first diagnostic01:51:23Z (19s); cleanup
+Trial first assignment01:51:04Z -> first diagnostic01:51:23Z (19s); first passed installed-Hello log closed
+03:25:28.969Z (~94m25s from initial assignment, including diagnosis, source,
+review, builds and receipt refresh; not isolated author-speed measurement); cleanup
 corrected10-test result02:12:17Z. Reviews: instrumentation10s, cleanup9+30+3s
 (two returns), receipt32s, archive15+21s, CAF5s, Python-denial8s. Four earlier
 expensive E2E failures (twoCPU, stale timing parser, real CAF refusal), plus
