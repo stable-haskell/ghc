@@ -1,0 +1,135 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Source-bound method geometry checks. The small ModuleRequest below is
+-- deliberately a fixture for this unit seam; it is not producer acceptance.
+module Main (main) where
+
+import Control.Monad (unless)
+import Data.Either (isLeft)
+import qualified LinkMetadata as LM
+import FinishedMethod
+import Jstg.Ast
+import Jstg.Json (parseJson)
+import ModuleLazyListTakeMethods
+import ModuleLazyListTakePlan
+import ModulePrivateInfo (PrivateInfo (..))
+import ModuleProduce (bindingPlacement)
+import ModuleRequest
+
+main :: IO ()
+main = do
+  raw <- readFile "tests/e2e/fixtures/upstream-cgrun006/Main.jstg.json"
+  doc <- either fail pure (parseJson raw >>= readAstDoc)
+  let entry = LM.Identity "binding" "main" "Main" "main_sat" "v" (Just 0) Nothing
+      ones = LM.Identity "binding" "main" "Main" "ones" "v" (Just 0) Nothing
+      ones1 = LM.Identity "binding" "main" "Main" "ones1" "v" (Just 0) Nothing
+      lengthId = global "GHC.Internal.Data.Foldable" "length"
+      dictionaryId = global "GHC.Internal.Data.Foldable" "$fFoldableList"
+      takeId = global "GHC.Internal.List" "take"
+      constructors = lazyListTakeSourceConstructors doc
+  plan <- either fail pure (lowerLazyListTakePlan doc constructors entry)
+  (baseLabel, blockLabels, _) <- either fail pure (bindingPlacement doc entry)
+  unless (blockLabels == [baseLabel]) (fail "captured owner must have one primary block")
+  let privateLabel = baseLabel + 1
+      refs = lazyListTakeRefs plan
+      private = PrivateInfo entry (lazyListTakePrivateThunk plan)
+        (lazyListTakePrivatePath plan) privateLabel (fromInteger privateLabel)
+      alt = RefLetBodyAlt entry baseLabel Thunk 0 (fromInteger baseLabel)
+        refs [] [] ["lifted"] [private]
+      ownerBinding = ModuleBinding entry LM.KindCaf (Just baseLabel)
+        Nothing Nothing Nothing Nothing Nothing refs Nothing
+        (Just (BodyInfo ("b" ++ show baseLabel ++ ".info") [] [] Nothing))
+      cycleBinding = ModuleBinding ones1 LM.KindStatic Nothing Nothing Nothing Nothing
+        Nothing Nothing [lazyListTakeListConstructor plan, ones, ones1] Nothing Nothing
+      statics =
+        [ LM.StaticEntry lengthId "closure"
+        , LM.StaticEntry dictionaryId "closure"
+        , LM.StaticEntry takeId "closure"
+        , LM.StaticEntry ones1 "static"
+        ]
+      cycleDefinition = LM.StaticDef ones1 (lazyListTakeListConstructor plan)
+        [LM.ArgStatic ones "binding", LM.ArgStatic ones1 "binding"]
+      req = ModuleRequest "main" "Main" docHash srcHash [] Nothing [] statics
+        [cycleDefinition] constructors [] [ownerBinding, cycleBinding]
+        [entry, ones, ones1] [] [] [alt]
+  methods <- either fail pure (lowerLazyListTakeMethods doc req alt)
+  (ownerMethod, privateMethod) <- case methods of
+    [owner, privateMethod_] -> pure (owner, privateMethod_)
+    _ -> fail "method lowering must return one owner and one private method"
+  assert "primary and private source labels are consecutive"
+    (map fmName methods == ["b" ++ show baseLabel, "b" ++ show privateLabel])
+  assert "method identity, source hashes, locals, and thunk infos bind to request"
+    (all (\method -> fmBinding method == entry && fmOwner method == "hs/main/Main"
+      && fmDescriptor method == refDescriptor && fmDocHash method == docHash
+      && fmSrcHash method == srcHash && fmMaxLocals method == 3) methods
+      && map fmInfos methods ==
+        [ [MethodInfo (fromInteger baseLabel) Thunk ("b" ++ show baseLabel) 0 0 0 0 0 False]
+        , [MethodInfo (fromInteger privateLabel) Thunk ("b" ++ show privateLabel) 0 0 0 0 0 False]
+        ])
+  let ownerCode = fmCode ownerMethod
+      privateCode = fmCode privateMethod
+  assert "owner reserves exactly one pending REF frame before ordinary Thunk allocation"
+    (reserveCount ownerCode == Just 2
+      && count (FNew "ghcjvm.rts.Thunk") ownerCode == 1
+      && count (FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;") ownerCode == 1
+      && count (FInvokeVirtual "ghcjvm.rts.Fiber" "pushR" "(Ljava/lang/Object;)V") ownerCode == 1
+      && count (FInvokeSpecial "ghcjvm.rts.Thunk" "<init>" "(Lghcjvm/rts/Info;)V") ownerCode == 1)
+  assert "owner loads source length/dictionary statics then returns apply status"
+    (containsSubsequence (loadStatic "hs/main/Main" 0 ++ loadStatic "hs/main/Main" 1
+      ++ [applyRef, FIReturn]) ownerCode)
+  assert "private method charges I# only after successful construction and queues ones1"
+    (reserveCount privateCode == Just 2
+      && count (FNew "ghcjvm.rts.Con$W1") privateCode == 1
+      && count (FLdcLong 13) privateCode == 1
+      && count (FLdcLong 16) privateCode == 1
+      && count (chargeAfterSuccess) privateCode == 1
+      && containsSubsequence (loadStatic "hs/main/Main" 3 ++ [pushR, applyFrame, pushInfo]) privateCode
+      && count applyRef privateCode == 1
+      && last privateCode == FIReturn)
+  assert "private method keeps I# in a physical local through apply and never pushes it as a raw stack root"
+    (containsSubsequence [FStoreRef 2, FLoadRef 1] privateCode
+      && not (containsSubsequence [FLoadRef 1, FLoadRef 2, pushR] privateCode))
+  assert "source constructor index selects I# and methods use exact source function statics"
+    (lazyListTakeIntConstructorIndex plan == 1
+      && containsSubsequence (loadStatic "hs/main/Main" 2 ++ [FLoadRef 2, applyRef]) privateCode)
+  assert "wrong constructor request order refuses"
+    (isLeft (lowerLazyListTakeMethods doc req {mrConstructors = reverse constructors} alt))
+  assert "private path cannot be rebound to another AST local"
+    (isLeft (lowerLazyListTakeMethods doc req
+      {mrBodyAlts = [alt {rbaPrivateInfos = [private {piPath = [9]}]}]} 
+      (alt {rbaPrivateInfos = [private {piPath = [9]}]})))
+  assert "source recursive static cannot borrow a closure lifetime"
+    (isLeft (lowerLazyListTakeMethods doc req
+      {mrStatics = take 3 statics ++ [LM.StaticEntry ones1 "closure"]} alt))
+  assert "owner refs cannot omit take or the cyclic static"
+    (isLeft (lowerLazyListTakeMethods doc req
+      {mrBodyAlts = [alt {rbaRefs = take 3 refs}]} (alt {rbaRefs = take 3 refs})))
+  putStrLn "ModuleLazyListTakeMethodsCheck: source-bound method geometry passed; request fixture is not producer acceptance"
+  where
+    docHash = "cgrun006-method-check-doc"
+    srcHash = "cgrun006-method-check-source"
+    fiber = "ghcjvm.rts.Fiber"
+    applyRef = FInvokeStatic "ghcjvm.rts.Apply" "applyRef"
+      "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+    pushR = FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"
+    applyFrame = FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"
+    pushInfo = FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"
+    chargeAfterSuccess = FInvokeStatic "ghcjvm.rts.AllocationCharge" "chargeAfterSuccess"
+      "(Lghcjvm/rts/Fiber;J)V"
+    reserveCount code = case
+      [refs | FLoadRef 1 : FLdcInt 0 : FLdcInt refs : FInvokeVirtual o n d : _ <- tails code
+        , (o,n,d)==(fiber,"reserve","(II)Z")] of
+      [one] -> Just one
+      _ -> Nothing
+    count wanted = length . filter (== wanted)
+    containsSubsequence needle haystack = any (needle `prefixOf`) (tails haystack)
+    prefixOf [] _ = True
+    prefixOf _ [] = False
+    prefixOf (x:xs) (y:ys) = x == y && prefixOf xs ys
+    tails [] = [[]]
+    tails xs@(_:rest) = xs : tails rest
+    loadStatic owner slot =
+      [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt slot, FArrayLoad]
+    refDescriptor = "(Lghcjvm/rts/Fiber;)I"
+    assert label condition = unless condition (fail ("assertion failed: " ++ label))
+    global modul name = LM.Identity "binding" "ghc-internal" modul name "v" Nothing Nothing

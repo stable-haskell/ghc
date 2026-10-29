@@ -52,6 +52,7 @@ data LazyListTakePlan = LazyListTakePlan
   , lazyListTakeIntWord :: Integer
   , lazyListTakeIntConstructor :: LM.Identity
   , lazyListTakeIntConstructorIndex :: Int
+  , lazyListTakeListConstructor :: LM.Identity
   , lazyListTakeCycleHead :: LM.Identity
   , lazyListTakeCycleTail :: LM.Identity
   , lazyListTakeSpines :: [ApplySpine]
@@ -134,6 +135,7 @@ lowerLazyListTakePlan doc requestConstructors wanted = do
     , lazyListTakeIntWord = intWord
     , lazyListTakeIntConstructor = intConstructor
     , lazyListTakeIntConstructorIndex = intIndex
+    , lazyListTakeListConstructor = listConstructor
     , lazyListTakeCycleHead = cycleHead
     , lazyListTakeCycleTail = cycleTail
     , lazyListTakeSpines = [entrySpine, takeSpine]
