@@ -386,17 +386,36 @@ These are four distinct cases over separately bound recipes, not a
 ways, expected outputs and normalizers. Test flags reach the compiler or
 are explicitly refused; setup skips and unsupported requests are not passes.
 
-Record and report cumulative official attempts with
-`python3 scripts/ghc_testsuite_ledger.py add EVENT.json` and
-`python3 scripts/ghc_testsuite_ledger.py report`. The ledger is
-`state/ghc-testsuite/ledger.json`; each append preserves the attempt, while
-the report resolves the latest outcome per pinned source revision, test, way
-and profile. Include exact implementation commit, artifact hashes, effective
-flags and retained evidence in each event. Missing retained provenance is
-spelled `UNKNOWN: reason`, never inferred from current HEAD. Direct/captured
-input diagnostics do not represent official harness acceptance. Two verified
-retained normal-way passes are backfilled; their source commit and ISO
-execution timestamp remain explicitly unknown.
+Report cumulative official evidence without rebuilding:
+
+```sh
+nix develop -c make ghc-testsuite-ledger-report
+nix develop -c make ghc-testsuite-ledger-check
+```
+
+The ledger is `state/ghc-testsuite/ledger.json`. Import a retained official
+controller outcome with `python3 scripts/ghc_testsuite_ledger.py ingest RUN_DIR
+--bindings ACCEPTED_BINDINGS.json --request CASE_INPUTS.json`; then use the
+report target. `CASE_INPUTS.json` is the actual retained runner `run-request.json`
+or fixture `inputs*.json`, not a reconstructed outcome. Future official runs
+should supply `GHC_JVM_TEST_ACCEPTED_BINDINGS` for the selected installation;
+the runner binds its source commit only when prefix and component hashes match.
+An arbitrary source-tip environment variable is not verified attribution.
+
+Every result retains source/artifact/profile bindings, full implementation
+commit or explicit UNKNOWN, effective ordered arguments and hashed evidence.
+Cohort names cannot hide later failures for the same recipe. Reports distinguish
+ledger revisions from physical executions, superseded history, stale artifacts,
+setup failures, skipped ways and official versus outer-fixture results. Direct
+source/capture/Loader diagnostics are not official harness passes. Cursor state
+stays under `.build/ghc-testsuite/`; first-report imports are baseline visibility,
+not newly implemented support.
+
+Historical backfill currently has no reconciled named, pinned discovered
+selection with complete profile bindings: **upstream total unavailable**.
+The 227-declaration planning pool is never a denominator. Each future N/M names
+its actual discovered selection and preserves recipe/profile distinctions.
+Missing historical timestamps or source fingerprints remain UNKNOWN.
 
 Run the target only as the single heavy job inside the existing admitted
 complete-tree resource controller, with these caller-bound inputs:

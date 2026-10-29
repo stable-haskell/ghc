@@ -140,6 +140,17 @@ conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearr
 testsuite-exec-check: ## Upstream GHC testsuite executable-JAR route (selected T6026/T21624/cgrun003/cgrun007; needs GHC_JVM_EXEC_NATIVE_GHC + GHC_JVM_EXEC_INSTALL_HOME, otherwise loud skips)
 	@$(PYTHON) -m unittest tests.e2e.test_ghc_testsuite_exec -v
 
+GHC_TESTSUITE_LEDGER ?= state/ghc-testsuite/ledger.json
+GHC_TESTSUITE_LEDGER_CURSOR ?= $(BUILD_ROOT)/ghc-testsuite/ledger-report-cursor.json
+.PHONY: ghc-testsuite-ledger-report ghc-testsuite-ledger-check
+ghc-testsuite-ledger-report: ## Report cumulative upstream evidence and exact implementation bindings; no compiler build
+	@mkdir -p "$(dir $(GHC_TESTSUITE_LEDGER_CURSOR))"
+	@$(PYTHON) -B scripts/ghc_testsuite_ledger.py --ledger "$(GHC_TESTSUITE_LEDGER)" report --repo "$(CURDIR)" --cursor "$(GHC_TESTSUITE_LEDGER_CURSOR)"
+
+ghc-testsuite-ledger-check: ## Focused ledger provenance/counting and runner controls; no compiler build
+	@$(PYTHON) -B tests/foundation/test_ghc_testsuite_ledger.py -v
+	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_run.py -v
+
 .PHONY: ghc-testsuite-adapter-check
 ghc-testsuite-adapter-check: ## Pure controls for the official upstream harness adapters; no GHC, JVM or harness execution
 	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_compiler_adapter.py -v

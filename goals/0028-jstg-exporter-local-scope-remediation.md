@@ -2219,37 +2219,35 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-### Standing execution override: Sol supervision, concurrent Luna authors (2026-10-29)
+### Standing execution override: MUSE-FIRST (2026-10-30)
 
-ADOPTED user scheduling directives from queued messages01a186d7-e824 and
-01a187a4-5826 (read12:36Z), reaffirmed by direct user steering13:42Z.
-These supersede the fixed two-fix trial limit:
-Root gpt-6.1-sol supervises, owns integration/host resources and reviews
-consequential batches; prefer native gpt-6-luna authors on large coherent
-independent outcomes. Normally root+3 useful authors within actual4-session
-capacity; <=6 writers inclALLdescendants, one heavy job. Isolated/disjoint
-worktrees; retain existing Sol-authored semantic fixes with their author;
-refill ready slots, never count queued/idle/completed as implementation.
-Keep passing compiler/artifact bindings stable while authors prepare next
-batch; batch shared artifact/receipt refreshes, reuse valid checks. No new
-approval/review-clock/orchestration layer, changed hard caps, oracle weakening,
-Muse continuation or push. Startup work is secondary and instrument-first;
-Goal0030 research must not displace0029.
+Latest explicit user allocation supersedes Luna-primary and fixed two-fix
+routing. Sol Root remains senior supervisor, sole product integrator and owner
+of the ONE global heavy lease. Do not refill native Codex implementation or
+research lanes. Consume preserved deliveries and retire retained authors at safe
+boundaries; no lost edits, interrupted heavy jobs or standing review loops.
 
-Current execution allocation (2026-10-30 KST): ledger directive ADOPTED.
-Root Sol supervises and integrates; retained Sol semantic author continues the
-native algebraic-function compiler slice. Luna owns cumulative official-harness
-reporting independently. Four of four sessions are active: Root, native compiler, ledger, and Java
-algebraic consumer. The assembler correction author completed focused checks
-and is retained without an active slot. No heavy job is running. Completed constructor-worker authors are retained for
-corrections but are not counted as active implementation.
+Target allocation <=6 total writers: Root1; Muse runtime root+at most1child2;
+Muse compiler root+at most2 concurrent isolated children3. Count descendants,
+reduce under contention, no grandchildren. Muse receives substantial end-to-end
+outcomes and owns decomposition, child fixes and integration into ITS branch;
+Root reviews consequential semantics and integrates product. All product
+resource/ABI/oracle/no-push safeguards remain unchanged. Source-agent finite
+allowances are separate from compiler/test limits. Routine fixes need no packets.
 
-| Owner / model | Actual work | Reserved paths | Next result / dependency |
-| --- | --- | --- | --- |
-| Root / gpt-6.1-sol | Integration, consequential review, preserved qualification | Shared integration tree, Make/install, CURRENT | Preserve qualified T7689 installation; review native algebraic profile and assembled consumer before next installed-source check. |
-| sol_native_apply_finish / gpt-6.1-sol | Active compiler implementation | Isolated `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-sol-cgrun007-20261030`; native algebraic source/context/producer/envelope helpers | Complete cgrun007 native request passes source validation/closed codec/global placement (request SHA5824e17a294a421eac5fd87f9cf8214ba6b74850604653ad99bfd687f1640790). Tree Typeable external uses narrowly source-proven deferred closure resolution, without guessing CAF/static lifetime. Next: actual five-method Function/resume/private-thunk emission, Java replay, then installed-source/JAR check; full envelope/JAR remains UNRUN. |
-| luna_upstream_ledger / gpt-6-luna | Active reporting implementation | Isolated `/private/tmp/jvm-ghc-upstream-ledger-20261030`; `scripts/ghc_testsuite_ledger.py`, runner integration, focused tests, `state/ghc-testsuite/ledger.json` | Cumulative official attempt ingestion and maintained report command, verified retained backfill, named discovered denominator, per-attempt and summary implementation commit/artifact/profile bindings. No compiler rebuild. |
-| luna_upstream_next / gpt-6-luna | Active Java algebraic-profile consumer implementation | Isolated `/private/tmp/jvm-ghc-algebraic-consumer-20261030`; finished ModuleEnvelopeMain/Writer/Replay and new typed algebraic contexts/checks | Consume source-owned Function/resume/private-thunk claims through the production Loader; frozen schema is available, actual whole native envelope is the next dependency. |
+| Owner | Actual phase / owned paths | Next result / dependency |
+| --- | --- | --- |
+| Root / Sol | Integration and bounded review; shared Make/install, CURRENT, ledger | Finish ledger delivery; collect native author handoff, then launch large compiler Muse workflow. One heavy lease remains free. |
+| Codex ledger / Luna | Completed, source integrated; retained without active turn | 94 retained metadata records,23 active test-way records,71 superseded. Historical total unavailable; no named profile-bound denominator. |
+| Codex Java consumer / Luna | Completed, preserved commits7f59f378 and45d4e483; isolated algebraic-consumer WT | Actual full007 envelope production Loader/class definition PASS, shifted placement and6 refusal controls PASS. Guest Main remains UNRUN; hand to Muse compiler. |
+| Codex native compiler / Sol | Safe-handoff requested; retained author preserves native source commits/checks in sol-cgrun007 WT, no new assignment | Full native007 envelope01e832a8... PASS; collect clean commit/next command before retirement and Muse launch. |
+| Muse runtime +<=1child | Live external status shows runtime root implementing exclusive regression;0 observed children | Existing OWNERSHIP reservation below remains in force. Qualification requests via external REQUEST.md; Root lease only. |
+| Muse compiler +<=2children | Preparing large outcome; NOT launched or counted active yet | Own source-derived algebraic constructor/recursive Function/pattern-match family from delivered007 artifacts through actual installed/upstream results. Launch after Codex authors retire, preserve their work. |
+
+No speculative downstream Codex lane is launched. First consume existing
+compiler delivery and ledger evidence. The next useful downstream memory/atomic
+family or0027 readiness slice can be assigned within Muse's large outcomes only
+when ownership and a real ready dependency permit; no filler or goal activation.
 
 Integrated assembler correction `f912436dc` (with521640ad2/cf9b0ba41):
 production Loader validation precedes executable publication for all generated
@@ -2262,14 +2260,13 @@ check. The qualified T7689 installation remains unchanged.
 User-authorized external Muse coexistence (2026-10-30): RESERVED for the
 side operator to launch; implementation_allowed=true recorded in its existing
 `/Users/angerman/.local/share/jvm-ghc-hourly-progress/muse-runtime-20261030/OWNERSHIP.json`.
-Launch/worker activity must be observed before counting it as active implementation. Native
-Sol/Luna compiler ownership continues. Muse receives the substantial Goal0010/
+Launch/worker activity must be observed before counting it as active implementation. The Codex compiler authors are retiring into the new Muse compiler handoff. Muse receives the substantial Goal0010/
 0023 wait-wake/STM/NIO outcome at isolated base39b067255e25bb4ca2caecfffc1748fca9bcaca0,
 worktree `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-muse-runtime-20261030`, branch
 `agent/muse/runtime-waitwake-20261030`. Launch with
-`muse --yolo --parallel-tool-calls`; finite2h/512-step source assignment, at most
+`muse exec --yolo --parallel-tool-calls`; finite2h/512-step source assignment, at most
 ONE concurrent child in a SECOND isolated/disjoint worktree, no recursive fan-out.
-Root+3 native sessions+Muse+one child <=6 total writers; fewer under host contention.
+MUSE-FIRST target Root1+runtime2+compiler3 <=6 total writers; fewer under host contention.
 Reconcile DEFECTS.md against this CURRENT source before proposing fixes: D-028
 canonical retry groups/cancel boundaries and NIO closed rechecks are already in
 source, so their old reports are not new defects. Preserve original reproducers,
@@ -2302,10 +2299,11 @@ relevant full implementation commit and available source/artifact/profile
 bindings. Preserve all attempts, official versus component/direct outcomes,
 unknown provenance and stale snapshots. Denominators come only from a named
 pinned discovered selection; 227 is a historical planning pool, not a measured
-qualification denominator. Until reconciliation and focused ledger tests pass,
-hourly/status reports say **upstream total unavailable — ledger reconciliation
-in progress**, with current source commit, rather than promote the draft ledger
-counts. Root owns CURRENT/Make integration; authors use explicit worktree paths.
+qualification denominator. Ledger implementation and focused checks now PASS (15 ledger+28 runner controls).
+Historical selection/profile/time bindings remain incomplete: hourly/status
+reports say **upstream total unavailable — no reconciled named selection**,
+with the current full source commit. Never promote metadata revision counts
+into test execution or compatibility counts. Root owns CURRENT/Make integration; authors use explicit worktree paths.
 
 Latest functional result: T7689 original pinned source now PASSES fresh native
 GHC, fresh installed-native compilation, and TWO copied-only standalone JAR
