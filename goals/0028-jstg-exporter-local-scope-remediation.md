@@ -2239,7 +2239,14 @@ Captured original args input through same native route+new cases now copied JAR
 runs alpha/beta exact and emptyargv emptyoutput, both empty stderr/0/tmpempty;
 /full-probe43.250s. JARd18808e0... retained `.build/deliverables/native-case-batch-20261029/args/`.
 These are captured-source diagnostics, NOT fresh installed-source qualification.
-Actual fresh installed Hello/local PASS remains earlier bound evidence below.
+Latest ordinary installed command now freshly compiled Hello PASS65.518s,
+then changed greeting + args PASS164.438s (2 tests, 3 fresh compilations).
+Hello copied JAR ran twice exact Hello JVM! LF/empty stderr/0; changed source
+produced changed output; args produced exact alpha/beta lines. Current logs
+`/private/tmp/jvm-ghc-ref-case-installed-{hello,greeting-args}-1/`; tracked owned
+PIDs absent at both terminal results. Fresh Hello deliverable and exact SHA:
+`.build/deliverables/native-case-batch-20261029/fresh-hello/accepted-bindings.json`.
+Captured-source evidence above is distinct from these fresh installed results.
 
 Integrated case batch: carriers6a2febd28 + compatibilityb64810ad2; non-spilling
 resume reserve596b2dc3e; cross-gate repair1d0973b2b + testfixture2927e69de;
@@ -2262,19 +2269,27 @@ inputs, no additional primop counts claimed. Actual sourceRequestCheck still has
 preexisting parse error:232, reported separately; new strict roundtrip/refusals
 passed, no weakened old assertion.
 
-RUNNING one setup archive/install/receipt window: Root handle37352,
+Archive/install/receipt window COMPLETE PASS266.638s, handle37352 consumed:
 `/private/tmp/jvm-ghc-ref-case-install-mint-1/`, CPU600/wall1800 with90s cleanup.
-Matched case helpera0f77fd0..., compilercda6470d..., RTS66eefb32...;
-prior install/build preserved `/private/tmp/jvm-ghc-before-case-batch-20261029/`.
-No ordinary compilation while receipt pair is staged. NEXT: maintained fresh
-installed --timings Hello (existing phase instrumentation) and args, then error/
-exit-status tests and scoped remaining regressions. Each ordinary run retains
-CPU60/RSS4GiB/process24/log32MiB/work300+cleanup90/total390; no cap increase.
-Use direct pinned Make/Python for acceptance to preserve exact declared TMPDIR;
-Nix-develop's nestedTMP caused first official runtime asset denial. Original
-normal upstream compile first PASSED, but official run failed that runtimepolicy;
-corrected run then compile-timed-out at upstream120s. Do not raise that timeout;
-measure actual compile phases before optimizing/retrying broad harness.
+Matched helpera0f77fd0..., compilercda6470d..., RTS66eefb32...;
+final receipt d728c42d...; prior install/build preserved
+`/private/tmp/jvm-ghc-before-case-batch-20261029/`. Normal native CLI SHA
+2b79abd2... unchanged, uses current native helper + matched archive/receipt.
+Ordinary acceptance keeps CPU60/RSS4GiB/process24/log32MiB/
+work300+cleanup90/total390; no cap increase. Direct pinned Make/Python preserves
+TMPDIR; Nix-develop nestedTMP caused an earlier official runtime asset denial.
+Official upstream remains 0PASS: first normal compiled but runtimepolicy failed;
+corrected run compile-timed-out at upstream120s. Do not raise that timeout;
+measure actual compile phases before optimizing/retrying that harness.
+
+NEXT: retained Luna corrects exit-suite input-binding fixture; first actual
+attempt stopped before compiler at `_record_inputs` (dict supplied instead of
+Path), 0.144s test/1.034s outer, preserved
+`/private/tmp/jvm-ghc-ref-case-installed-exits-1/`. No Haskell acceptance ran in
+that attempt. Root will review harmless fixture delta and run maintained error/
+exit checks on this installed batch. Startup trace measurement can reuse exact
+accepted fresh Hello artifact and existing driver; no optimizer work before
+measurement. No new Muse continuation, packet, review clock or cap change.
 
 Installed errors suite ad3008292, Make targets3960269f7: fresh userError expects
 exit1/originalmessage, ExitFailure7 expects7/emptystreams. Real behavior UNRUN;
