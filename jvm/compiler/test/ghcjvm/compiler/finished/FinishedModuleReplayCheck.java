@@ -504,7 +504,7 @@ public final class FinishedModuleReplayCheck {
     expectVerifyAccepted("saved REF pop restores Fiber.r[0] after reserve",
         doc(reserveR + payloadR, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
     String payloadPrefix = payloadR.substring(0, payloadR.lastIndexOf(
-        ", {\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"));
+        ",{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}"));
     expectVerifyAccepted("stable saved REF resume may push ApplyFrame after restoring root",
         doc(reserveR + payloadPrefix + "," + stableApplyTail,
             "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
