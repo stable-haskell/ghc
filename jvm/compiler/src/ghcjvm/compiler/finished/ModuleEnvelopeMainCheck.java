@@ -878,6 +878,164 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
+  private static List<FinishedModuleReplay.FinishedMethod> finishedMethods(
+      Map<String, Object> envelope) throws Json.Refused {
+    List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+    for (Object row : Json.arr(envelope.get("methods"), "methods")) {
+      methods.add(FinishedModuleReplay.decode(Json.render(row)));
+    }
+    return List.copyOf(methods);
+  }
+
+  private static List<PrivateInfoContext> privateInfoContexts(
+      Map<String, Object> envelope) throws Json.Refused {
+    List<PrivateInfoContext> contexts = new ArrayList<>();
+    for (Object value : Json.arr(envelope.get("private_infos"), "private_infos")) {
+      Map<String, Object> row = Json.obj(value, "private-info row");
+      Map<String, Object> owner = Json.obj(row.get("owner"), "private-info owner");
+      FinishedModuleReplay.Binding binding = new FinishedModuleReplay.Binding(
+          Json.str(owner.get("entity"), "owner.entity"), Json.str(owner.get("unit"), "owner.unit"),
+          Json.str(owner.get("module"), "owner.module"), Json.str(owner.get("name"), "owner.name"),
+          Json.str(owner.get("ns"), "owner.ns"), Json.num(owner.get("ord"), "owner.ord"),
+          owner.containsKey("parent") ? Json.str(owner.get("parent"), "owner.parent") : null);
+      Map<String, Object> local = Json.obj(row.get("local"), "private-info local");
+      var localKey = new PrivateInfoContext.LocalKey(
+          Json.str(local.get("entity"), "local.entity"), Json.str(local.get("ns"), "local.ns"),
+          Json.str(local.get("name"), "local.name"), Json.num(local.get("ord"), "local.ord"),
+          local.containsKey("parent") ? Json.str(local.get("parent"), "local.parent") : null);
+      List<Integer> path = new ArrayList<>();
+      for (Object component : Json.arr(row.get("path"), "private-info path")) {
+        path.add(Json.num(component, "private-info path component"));
+      }
+      contexts.add(new PrivateInfoContext(binding, localKey, path,
+          Json.num(row.get("label"), "private-info label"),
+          Json.num(row.get("info_index"), "private-info info_index")));
+    }
+    return List.copyOf(contexts);
+  }
+
+  private static FinishedModuleReplay.FinishedMethod withCode(
+      FinishedModuleReplay.FinishedMethod method, List<FinishedModuleReplay.Op> code) {
+    return new FinishedModuleReplay.FinishedMethod(method.binding(), method.owner(), method.name(),
+        method.descriptor(), method.docHash(), method.srcHash(), method.maxLocals(),
+        method.infos(), code);
+  }
+
+  private static FinishedModuleReplay.FinishedMethod withInfos(
+      FinishedModuleReplay.FinishedMethod method, List<FinishedModuleReplay.MethodInfo> infos) {
+    return new FinishedModuleReplay.FinishedMethod(method.binding(), method.owner(), method.name(),
+        method.descriptor(), method.docHash(), method.srcHash(), method.maxLocals(), infos,
+        method.code());
+  }
+
+  private static void expectReplayRefused(String name,
+      FinishedModuleReplay.FinishedMethod method,
+      List<FinishedModuleReplay.FinishedMethod> scope,
+      List<PrivateInfoContext> contexts) {
+    try {
+      FinishedModuleReplay.verify(method, scope, contexts);
+      check(name, false);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      check(name, true);
+    }
+  }
+
+  private static int privateThunkTargetOperand(
+      FinishedModuleReplay.FinishedMethod method) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    for (int i = 0; i + 4 < code.size(); i++) {
+      if (code.get(i).equals(new FinishedModuleReplay.NewOp("ghcjvm.rts.Thunk"))
+          && code.get(i + 4) instanceof FinishedModuleReplay.LdcIntOp) return i + 4;
+    }
+    throw new AssertionError("no private thunk allocation in " + method.name());
+  }
+
+  private static List<FinishedModuleReplay.FinishedMethod> replaceMethod(
+      List<FinishedModuleReplay.FinishedMethod> scope, int index,
+      FinishedModuleReplay.FinishedMethod replacement) {
+    List<FinishedModuleReplay.FinishedMethod> out = new ArrayList<>(scope);
+    out.set(index, replacement);
+    return List.copyOf(out);
+  }
+
+  private static void privateThunkReplayGateChecks(
+      Map<String, Object> envelope) throws Json.Refused {
+    List<FinishedModuleReplay.FinishedMethod> scope = finishedMethods(envelope);
+    List<PrivateInfoContext> contexts = privateInfoContexts(envelope);
+    FinishedModuleReplay.FinishedMethod entry = scope.get(0);
+    try {
+      FinishedModuleReplay.verify(entry, scope, contexts);
+      check("actual private allocation passes typed-context verifier", true);
+    } catch (FinishedModuleReplay.FinishedRefused failure) {
+      System.out.println("  actual typed-context verify refused: " + failure.getMessage());
+      check("actual private allocation passes typed-context verifier", false);
+    }
+    try {
+      FinishedModuleReplay.verify(entry, scope);
+      check("actual private allocation refuses without typed context", false);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      check("actual private allocation refuses without typed context", true);
+    }
+
+    int targetOperand = privateThunkTargetOperand(entry);
+    List<FinishedModuleReplay.Op> primaryTarget = new ArrayList<>(entry.code());
+    primaryTarget.set(targetOperand, new FinishedModuleReplay.LdcIntOp(0));
+    expectReplayRefused("private allocation cannot target the public primary Info",
+        withCode(entry, primaryTarget), scope, contexts);
+
+    FinishedModuleReplay.FinishedMethod resume1 = scope.get(1);
+    List<FinishedModuleReplay.Op> currentTarget = new ArrayList<>(resume1.code());
+    currentTarget.set(privateThunkTargetOperand(resume1), new FinishedModuleReplay.LdcIntOp(1));
+    expectReplayRefused("private allocation cannot target its current Info",
+        withCode(resume1, currentTarget), scope, contexts);
+
+    FinishedModuleReplay.FinishedMethod resume2 = scope.get(2);
+    List<FinishedModuleReplay.Op> backwardTarget = new ArrayList<>(resume2.code());
+    backwardTarget.set(privateThunkTargetOperand(resume2), new FinishedModuleReplay.LdcIntOp(1));
+    expectReplayRefused("private allocation cannot target a backward private Info",
+        withCode(resume2, backwardTarget), scope, contexts);
+
+    List<FinishedModuleReplay.MethodInfo> captured = new ArrayList<>(resume1.infos());
+    FinishedModuleReplay.MethodInfo info = captured.get(0);
+    captured.set(0, new FinishedModuleReplay.MethodInfo(info.index(), info.kind(), info.name(),
+        info.formalArity(), info.incomingW(), info.incomingR(), info.savedW(), info.savedR(), true));
+    expectReplayRefused("private target must remain a closed THUNK0 without captures",
+        entry, replaceMethod(scope, 1, withInfos(resume1, captured)), contexts);
+
+    List<FinishedModuleReplay.Op> wrongConstructor = new ArrayList<>(entry.code());
+    int alloc = privateThunkTargetOperand(entry) - 4;
+    wrongConstructor.set(alloc + 6,
+        new FinishedModuleReplay.InvokeOp("invokespecial", "ghcjvm.rts.Thunk", "<init>",
+            "(Ljava/lang/Object;)V"));
+    expectReplayRefused("private allocation constructor descriptor is exact",
+        withCode(entry, wrongConstructor), scope, contexts);
+
+    List<FinishedModuleReplay.Op> wrongRoot = new ArrayList<>(entry.code());
+    wrongRoot.set(alloc + 9, new FinishedModuleReplay.LoadOp("aload", 2));
+    expectReplayRefused("private allocation immediately roots the allocated thunk",
+        withCode(entry, wrongRoot), scope, contexts);
+
+    List<FinishedModuleReplay.Op> wrongFrame = new ArrayList<>(entry.code());
+    wrongFrame.set(alloc + 12,
+        new FinishedModuleReplay.InvokeOp("invokestatic", "ghcjvm.rts.ApplyFrame", "word",
+            "()Lghcjvm/rts/Info;"));
+    expectReplayRefused("private allocation pushes the REF apply frame immediately",
+        withCode(entry, wrongFrame), scope, contexts);
+
+    List<FinishedModuleReplay.Op> insufficientReserve = new ArrayList<>(entry.code());
+    insufficientReserve.set(3, new FinishedModuleReplay.LdcIntOp(3));
+    expectReplayRefused("private allocation requires all four REF reserve slots",
+        withCode(entry, insufficientReserve), scope, contexts);
+
+    List<FinishedModuleReplay.Op> lateReserve = new ArrayList<>(entry.code());
+    List<FinishedModuleReplay.Op> reservePrefix = new ArrayList<>(lateReserve.subList(1, 10));
+    lateReserve.subList(1, 10).clear();
+    lateReserve.add(19, new FinishedModuleReplay.LabelOp("after_con_root"));
+    lateReserve.addAll(20, reservePrefix);
+    expectReplayRefused("private allocation refuses reservation after earlier allocation",
+        withCode(entry, lateReserve), scope, contexts);
+  }
+
   /** Native cgrun005 private infos stay owner-bound and non-public. */
   private static void sourcePrivateInfoChecks(Path path) throws Exception {
     byte[] source = Files.readAllBytes(path);
@@ -912,6 +1070,7 @@ public final class ModuleEnvelopeMainCheck {
     }
     check("private-info rows pin owner, local ordinals, labels and lexical paths",
         contexts.size() == 3 && exactContexts);
+    privateThunkReplayGateChecks(envelope);
     Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(source);
     String internal = ((String) envelope.get("owner"));
     byte[] classBytes = entries.get(internal + ".class");
