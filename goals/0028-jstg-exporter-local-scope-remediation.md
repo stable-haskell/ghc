@@ -2235,22 +2235,26 @@ approval/review-clock/orchestration layer, changed hard caps, oracle weakening,
 Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
-Current execution allocation (2026-10-29, replacing the delivered-only roster
-below): all four session slots are assigned to Root Sol plus three Luna workers.
+Current execution allocation (2026-10-29, updated13:40Z): Root Sol supervises;
+the retained Sol case author continues his existing semantics. Luna owns the
+disjoint Java consumer, local-let family and FP regressions. The actual session
+limit is four, so completed/blocked authors release slots for runnable work.
 These are continuing assignments; no Muse continuation or new approval cycle.
 
 | Owner | Actual work | Isolated owned paths | Next runnable result / dependency |
 | --- | --- | --- | --- |
-| Root `gpt-6.1-sol` | Integration, semantic interface review and qualification | This integration worktree; shared consumers/validators, CURRENT and receipts | Preserve passing installed candidate; review source-derived continuation/let seams before shared integration. |
-| `luna_compiler_regressions`, `gpt-6-luna` | Implementing source-derived nested boxed-Int case analysis | `/private/tmp/0029-nested-case-lower-20261029`; new `ModuleNestedCaseLower*.hs` and private family checks | First strict GHC analyzer check PASS: CAF remains Thunk, incoming boxed result R1/W0, source-derived saved W liveness. Tighten refusal checks, then deliver. Actual emission depends on Sol-reviewed word-field/word-resume contract and serialized routing; no unchecked operations. Existing Sol application work stays with its author. |
-| `luna_closure_link_finish`, `gpt-6-luna` | Tool implementation COMPLETE; independent FP edge review/qualification | Retained `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-luna-native-link-trial-20261029`; no new product write ownership | Native smoke integrated3b71c427a and executed PASS. Reviewing delivered48d722881 edge test/source before a bounded attempt; original author retains corrections. Review/qualification is not active implementation. |
-| `luna_upstream_next`, `gpt-6-luna` | Diagnosing next compiler outcome: original cgrun005 local let | Retained `jvm-ghc-wt-luna-upstream-next2-20261029` evidence; new isolated `ModuleLetBodyLower*.hs`/private family paths if the captured source supports a disjoint helper | Official attempt FAILED compile on local let. One bounded fresh frontend diagnostic assigned, then concrete narrow lowering implementation; shared Produce/Envelope/validator edits remain Root-owned. |
+| Root `gpt-6.1-sol` | Integration, validation implementation and consequential review | This integration worktree; FinishedMethod, Make, CURRENT and receipts | Structural W1 gate798bddb3c passed focused checks and independent Sol review. Integrate the assembled runnable family once source/consumer deltas agree; preserve installed candidate meanwhile. |
+| Retained `sol_native_apply_finish`, `gpt-6.1-sol` | ACTIVE implementation: boxed-Int cases, CAF routing, word resumes and shared source placement | `jvm-ghc-wt-sol-boxed-int-case-20261029`; existing RefCaseLower/Request/Produce/Collection/Envelope/Scaffold and family checks reserved to this author | Strict native check underway; one bounded minimal-source frontend capture granted after FP terminal. Incoming boxed Int R1/W0, live x saved W, stable reserve before pop. No concurrent shared-file writer. |
+| `luna_closure_link_finish`, `gpt-6-luna` | ACTIVE implementation: JVM API writer group consumer | `/private/tmp/0029-boxed-int-writer-20261029`; `jvm/compiler/src/ghcjvm/compiler/finished/ModuleCodeWriter{,Check}.java` only | Checked THUNK0/word-resume group consumption plus refusal controls; agree exact native group/pop sequence directly with retained Sol author before depending on it. |
+| `luna_upstream_next`, `gpt-6-luna` | Source plan delivered; emitter BLOCKED on genuine local-Info placement seam | `jvm-ghc-wt-luna-cgrun005-let-shape-20261029`; new ModuleLetBodyLower/Methods files and private checks only | Plan6b7a1a7f6 preserves three ordinary dynamic Thunk cells, five I# values and delayed calls. Native methods require exact source-local key→Info/label and constructor mapping from shared owner; no guessed labels or Java fallback. Not counted as active implementation while waiting. |
+| `luna_compiler_regressions`, `gpt-6-luna` | DELIVERED/retained for fixes: nested-case facts and split edge regressions; latest qualification consumed | `/private/tmp/0029-nested-case-lower-20261029` and `/private/tmp/0029-static-fp-edges-20261029` | Source analysis integratedab94fe074+dca0a9630, strict synthetic/captured checks PASS. Split one-CAF edge testsf74adff7d; native min-subnormal exact1LF, installed compile still refuses nested case. No pending child or blind retry. |
 
-No session slot is unassigned; only two authors currently own compiler source
-outcomes, while the third reviews/qualifies a ready delivery. The nested-case
-author has useful analyzer work while
-the shared word-resume interface is reviewed; heavy checks are serialized, not
-counted as extra author capacity. Batch artifact/receipt refreshes only when the
+Available slots are filled only with ready work. The local-let emitter is
+waiting for a concrete internal Info placement contract; the regression author
+has completed the granted run. Those workers are not active-implementation
+counts. The source and Java consumer writers proceed in disjoint worktrees;
+heavy checks are serialized, not counted as extra author capacity. Batch
+artifact/receipt refreshes only when the
 accepted product inputs change; these test/documentation deliveries do not
 invalidate the passing installed compiler or require a remint.
 
@@ -2284,6 +2288,21 @@ profile fails `sandbox_apply: Operation not permitted`. This narrows the fixture
 failure; it does not qualify the installed route under global Python denial.
 Integrated metadata/failure/tool/sandbox controls: eight PASS in1.635s, exit0.
 Prior failed compiler attempts remain preserved; no cap or assertion changed.
+
+FP edge follow-through: original combined fixture unexpectedly produced positive
+zero on native GHC, then installed compilation refused nested cases; no JAR.
+Original source/evidence are retained, IEEE goldens unchanged. Author corrected
+negative-zero construction to an explicitly bit-derived CAF and split the
+eight cases into independently runnable source fixtures. One Float minimum
+subnormal run: native exact1LF/empty stderr/0; installed compile still refused
+nested case, no JAR/JVM. `/private/tmp/jvm-ghc-static-float-min-subnormal-acceptance-2/`
+terminal16.365s, no tracked PIDs live. Earlier wrong-cwd setup failure is retained;
+reversible path repair used BUILD authorization, no new permission cycle.
+Next functional milestone is a fresh minimal nested-Int compiled example through
+the installed native route; source/consumer owners above, blocked by completion
+of explicit word-resume/CAF routing and checked Java group consumption. Whole
+T7689 additionally needs the source-owned local-thunk family. No new primop-count,
+edge qualification or Goal29 completion claim follows from these partial slices.
 
 Previous dispatched deliveries (historical; not active-worker counts):
 - `/root/luna_compiler_regressions`: REF/application check repairs,
