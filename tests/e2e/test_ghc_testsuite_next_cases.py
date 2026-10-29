@@ -84,11 +84,43 @@ def _argv(work):
             '--junit', str(work / 'results/junit.xml')]
 
 
-def _write_inputs(path, argv):
+def _write_inputs(path, argv, target=None, profiles=None, environ=None):
+    if target is not None and profiles is not None:
+        installed_files = {f'installed:{p.relative_to(target.prefix)}': smoke.common._file_binding(p)
+                           for p in target.prefix.rglob('*') if p.is_file()}
+        provenance = smoke._ledger_provenance(os.environ if environ is None else environ,
+                                               target, profiles, installed_files)
+    else:
+        installed_files = {}
+        provenance = {'harness': {'harness_source_commit': 'UNKNOWN: source checkout not captured',
+                                  'harness_dirty_state': 'UNKNOWN: source checkout not captured',
+                                  'harness_source_fingerprint': 'UNKNOWN: source checkout not captured'},
+                      'installation': {'installed_implementation_commit': 'UNKNOWN: installation not captured',
+                                       'installed_source_tip': 'UNKNOWN: installation not captured',
+                                       'accepted_bindings_path': '',
+                                       'accepted_bindings_sha256': 'UNKNOWN: accepted manifest not captured',
+                                       'dirty_state': 'UNKNOWN: install dirty state not captured'},
+                      'profile_bindings': {'compiler': 'UNKNOWN: profile not captured', 'runtime': 'UNKNOWN: profile not captured'},
+                      'profile_paths': {'compiler': 'UNKNOWN', 'runtime': 'UNKNOWN'}}
+    option_channels = {name: value for name, value in (os.environ if environ is None else environ).items()
+                       if name in smoke.OPTION_NAMES}
+    requested_flags = ['-O0']
+    for name in smoke.OPTION_NAMES:
+        requested_flags.extend(shlex.split(option_channels[name])) if name in option_channels else None
+    selection = smoke._named_selection('ghc-testsuite:T7689:normal', DIRECTORY,
+                                       [CASE], EXPECTED['tests/primops/should_run/all.T'],
+                                       provenance['profile_bindings'], requested_flags)
     record = {
         'upstream_revision': smoke.REVISION,
         'selected_declaration': "test('T7689', normal, compile_and_run, [''])",
         'selected_case': CASE, 'way': 'normal', 'case_bindings': EXPECTED,
+        'selected_directory': DIRECTORY, 'upstream_all_t_sha256': EXPECTED['tests/primops/should_run/all.T'],
+        'files': installed_files,
+        'implementation_provenance': provenance['harness'],
+        'installation_provenance': provenance['installation'],
+        'profile_bindings': provenance['profile_bindings'], 'profile_paths': provenance['profile_paths'],
+        'common_option_channels': option_channels, 'requested_flags': requested_flags,
+        'named_selection': selection,
         'adapter_bindings': {str(path): digest for path, digest in smoke.ADAPTER_PINS.items()},
         'argv': argv,
         'claim': 'one official normal-way upstream golden differential',
@@ -227,7 +259,7 @@ class GhcTestsuiteNextCases(unittest.TestCase):
         original_stdout = (source / 'T7689.stdout').read_bytes()
         (log / 'original.T7689.hs').write_bytes(original_source)
         (log / 'original.T7689.stdout').write_bytes((source / 'T7689.stdout').read_bytes())
-        _write_inputs(log / 'inputs.json', argv)
+        _write_inputs(log / 'inputs.json', argv, target, profiles, os.environ)
         primary = None
         try:
             result = demo.run_child(self, log, 'official-harness', smoke.common._limited(argv),
@@ -370,12 +402,44 @@ def _codegen_argv(work, case=CODEGEN_CASE):
             '--junit', str(work / 'results/junit.xml')]
 
 
-def _write_codegen_inputs(path, argv, case=CODEGEN_CASE):
+def _write_codegen_inputs(path, argv, case=CODEGEN_CASE, target=None, profiles=None, environ=None):
     pins = CODEGEN_CASE_PINS[case]
+    if target is not None and profiles is not None:
+        installed_files = {f'installed:{p.relative_to(target.prefix)}': smoke.common._file_binding(p)
+                           for p in target.prefix.rglob('*') if p.is_file()}
+        provenance = smoke._ledger_provenance(os.environ if environ is None else environ,
+                                               target, profiles, installed_files)
+    else:
+        installed_files, provenance = {}, {
+            'harness': {'harness_source_commit': 'UNKNOWN: source checkout not captured',
+                        'harness_dirty_state': 'UNKNOWN: source checkout not captured',
+                        'harness_source_fingerprint': 'UNKNOWN: source checkout not captured'},
+            'installation': {'installed_implementation_commit': 'UNKNOWN: installation not captured',
+                             'installed_source_tip': 'UNKNOWN: installation not captured',
+                             'accepted_bindings_path': '', 'accepted_bindings_sha256': 'UNKNOWN: accepted manifest not captured',
+                             'dirty_state': 'UNKNOWN: install dirty state not captured'},
+            'profile_bindings': {'compiler': 'UNKNOWN: profile not captured', 'runtime': 'UNKNOWN: profile not captured'},
+            'profile_paths': {'compiler': 'UNKNOWN', 'runtime': 'UNKNOWN'}}
+    option_channels = {name: value for name, value in (os.environ if environ is None else environ).items()
+                       if name in smoke.OPTION_NAMES}
+    requested_flags = ['-O0']
+    for name in smoke.OPTION_NAMES:
+        if name in option_channels:
+            requested_flags.extend(shlex.split(option_channels[name]))
+    selection = smoke._named_selection(f'ghc-testsuite:{case}:normal', CODEGEN_DIRECTORY,
+                                       [case], pins[CODEGEN_ALL_T], provenance['profile_bindings'], requested_flags)
     path.write_text(json.dumps({
         'upstream_revision': smoke.REVISION,
         'selected_declaration': CODEGEN_DECLARATIONS[case],
         'selected_case': case, 'directory': CODEGEN_DIRECTORY,
+        'selected_directory': CODEGEN_DIRECTORY,
+        'upstream_all_t_sha256': pins[CODEGEN_ALL_T],
+        'files': installed_files,
+        'implementation_provenance': provenance['harness'],
+        'installation_provenance': provenance['installation'],
+        'profile_bindings': provenance['profile_bindings'], 'profile_paths': provenance['profile_paths'],
+        'common_option_channels': option_channels, 'requested_flags': requested_flags,
+        'named_selection': selection,
         'way_selector': 'normal', 'all_T_extra_way': 'g1',
         'expected_normal_passes': 1, 'expected_g1_skips': 1,
         'case_bindings': pins,
@@ -431,7 +495,7 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
         original_stdout = (source_dir / f'{case}.stdout').read_bytes()
         (log / f'original-{case}.hs').write_bytes(original_source)
         (log / f'original-{case}.stdout').write_bytes(original_stdout)
-        _write_codegen_inputs(log / f'inputs-{case}.json', argv, case)
+        _write_codegen_inputs(log / f'inputs-{case}.json', argv, case, target, profiles, os.environ)
         primary = None
         module = sys.modules[__name__]
         with mock.patch.object(module, 'CASE', case), \

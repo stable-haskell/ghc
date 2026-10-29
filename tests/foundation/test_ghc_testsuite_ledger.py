@@ -1,42 +1,181 @@
 # SPDX-License-Identifier: Apache-2.0
+import contextlib
+import hashlib
 import importlib.util
+import io
+import json
 from pathlib import Path
+import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/ghc_testsuite_ledger.py'
-spec = importlib.util.spec_from_file_location('ledger', SCRIPT)
+spec = importlib.util.spec_from_file_location('ghc_testsuite_ledger', SCRIPT)
 ledger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ledger)
+REPO = SCRIPT.parents[1]
 
 
-def event(outcome='PASS', commit='abc'):
-    return {'test': 'cgrun003', 'way': 'normal', 'profile': 'normal:-O0',
-            'ghc_source_rev': '2c2ebfa8a18a017f023d3681efc98e6731281abd',
-            'artifact_bindings': {'compiler': 'sha256:abc', 'rts': 'sha256:def'},
-            'effective_flags': ['-O0'], 'outcome': outcome, 'evidence': ['/tmp/result.json'],
-            'implementation_commit': commit, 'executed_at': '2026-10-30T00:00:00Z'}
+def selection(test='cgrun003', suite='codeGen/should_run', way='normal', flags=None, profile_bytes=True):
+    flags = flags or ['-O0']
+    profiles = {'compiler': 'a' * 64, 'runtime': 'b' * 64} if profile_bytes else {'compiler': 'UNKNOWN: missing', 'runtime': 'UNKNOWN: missing'}
+    phash = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest() if profile_bytes else 'UNKNOWN: profile incomplete'
+    material = {'upstream_revision': ledger.GHC_REV, 'suite': suite, 'tests': [test], 'way': way,
+                'all_t_sha256': 'd' * 64, 'profile_bindings': profiles, 'requested_flags': flags}
+    sid = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest() if profile_bytes else 'UNKNOWN: profile incomplete'
+    member = {'test': test, 'way': way, 'requested_flags': flags, 'profile_content_sha256': phash}
+    member['id'] = hashlib.sha256(json.dumps({'selection_id': sid, **member}, sort_keys=True).encode()).hexdigest() if profile_bytes else sid
+    return {'name': f'official:{test}:{way}', 'id': sid, **material,
+            'profile_content_sha256': phash, 'members': [member]}
+
+
+def event(outcome='PASS', *, test='cgrun003', suite='codeGen/should_run', flags=None,
+          profile='p1', utc='2026-10-30T00:00:00+00:00', commit='a' * 40,
+          way='normal', discovered=True, sid=None, mid=None):
+    flags = flags or ['-O0']
+    sel = selection(test, suite, way, flags)
+    if profile != 'p1':
+        sel['profile_content_sha256'] = hashlib.sha256(profile.encode()).hexdigest()
+    selection_id = sid or sel['id']
+    member_id = mid or sel['members'][0]['id']
+    return {'test': test, 'suite': suite, 'way': way, 'effective_flags': flags,
+            'compiler_arguments': ['-o', test, test + '.hs', *flags], 'profile': profile,
+            'profile_content_sha256': sel['profile_content_sha256'], 'recipe': profile,
+            'ghc_source_rev': ledger.GHC_REV, 'artifact_bindings': {'accepted_manifest_sha256': 'c' * 64},
+            'outcome': outcome, 'failure_phase': 'NONE' if outcome == 'PASS' else 'COMPILE',
+            'evidence': [{'path': '/tmp/result.json', 'sha256': 'd' * 64}],
+            'implementation_commit': commit, 'implementation_dirty_state': 'UNKNOWN: install state not bound',
+            'implementation_source_fingerprint': 'artifact-manifest-sha256:' + 'c' * 64,
+            'harness_source_commit': 'f' * 40, 'harness_dirty_state': 'clean',
+            'harness_source_fingerprint': 'sha256:harness', 'executed_at': utc,
+            'executed_at_utc': utc, 'execution_timestamp_basis': 'UTC test fixture',
+            'attempt_id': hashlib.sha256(f'{test}{outcome}{utc}'.encode()).hexdigest(),
+            'selection_id': selection_id, 'selection_name': sel['name'], 'selection_definition': sel,
+            'selection_member_id': member_id, 'selection_denominator_id': member_id,
+            'upstream_all_t_sha256': 'd' * 64, 'source_membership': True, 'discovered': discovered,
+            'request_selected': True}
 
 
 class LedgerTest(unittest.TestCase):
-    def test_latest_event_wins_and_recipe_profile_splits(self):
-        data = {'schema': 1, 'events': [event(), event('FAIL'), {**event(), 'profile': 'normal:-O2'}]}
-        out = ledger.report(data, 'newhead')
-        self.assertEqual(out['events'], 3)
-        self.assertEqual(out['distinct_test_way_profile_count'], 2)
-        self.assertEqual(out['latest_outcomes']['FAIL'], 1)
-        self.assertEqual(out['latest_outcomes']['PASS'], 1)
+    def test_logical_identity_keeps_suite_flags_profile_recipe_and_named_selection(self):
+        base = event()
+        different = [event(suite='primops/should_run'), event(flags=['-O2']),
+                     event(profile='p2'), event(sid='e' * 64)]
+        for item in different:
+            self.assertNotEqual(ledger.identity(base), ledger.identity(item))
 
-    def test_unknown_provenance_is_explicit_and_valid(self):
-        e = event(commit='UNKNOWN: retained evidence does not bind source commit')
-        self.assertTrue(ledger.validate(e)['implementation_commit'].startswith('UNKNOWN:'))
+    def test_utc_latest_attempt_wins_even_when_appended_out_of_order(self):
+        old_pass = event('PASS', utc='2026-10-29T15:00:00+00:00')
+        later_fail = event('FAIL', utc='2026-10-30T01:00:00+00:00')
+        report = ledger.report({'schema': 2, 'events': [later_fail, old_pass]}, 'f' * 40)
+        self.assertEqual(report['latest'][0]['outcome'], 'FAIL')
+        self.assertIn('stale', report['latest'][0]['freshness'])
+        self.assertEqual(report['latest_attributable_implementation_commit'], 'a' * 40)
 
-    def test_status_and_required_provenance_are_enforced(self):
-        with self.assertRaises(ValueError):
-            ledger.validate(event('MAYBE'))
-        e = event()
-        del e['artifact_bindings']
-        with self.assertRaises(ValueError):
-            ledger.validate(e)
+    def test_unknown_timestamps_do_not_arbitrarily_rank_attempts(self):
+        first = event('PASS', utc='UNKNOWN: timestamp absent')
+        second = event('FAIL', utc='UNKNOWN: timestamp absent')
+        report = ledger.report({'schema': 2, 'events': [first, second]}, 'f' * 40)
+        self.assertEqual(report['latest'][0]['outcome'], 'BLOCKED')
+        self.assertIn('UNKNOWN:', report['latest'][0]['ordering_status'])
+
+    def test_missing_artifact_provenance_and_evidence_hash_are_rejected(self):
+        bad = event(commit='UNKNOWN: no accepted artifact source tip')
+        self.assertTrue(ledger.validate(bad)['implementation_commit'].startswith('UNKNOWN:'))
+        bad['evidence'] = ['/tmp/unhashed.log']
+        with self.assertRaisesRegex(ValueError, 'evidence entries require'):
+            ledger.validate(bad)
+
+    def test_cli_ingest_is_idempotent_and_keeps_outer_error_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); run = root / 'run'; run.mkdir()
+            (run / 'invocation.json').write_text(json.dumps({'argv': [], 'env': {}}))
+            stdout = ('=====> cgrun003(normal) 1 of 1 [0, 0, 0]\n'
+                      'ghc_testsuite_compiler_adapter.py -o cgrun003 cgrun003.hs -O0\n'
+                      'SUMMARY for test run started at Fri Oct 30 01:00:00 2026\n'
+                      '1 were skipped\n1 expected passes\n0 unexpected failures\n')
+            (run / 'stdout.log').write_text(stdout)
+            (run / 'stderr.log').write_text('ERROR: outer fixture assertion\n')
+            (run / 'result.json').write_text(json.dumps({'exit_code': 1, 'wall_seconds': 5}))
+            binds = root / 'accepted-bindings.json'
+            binds.write_text(json.dumps({'source_tip': ledger.git_commit(REPO), 'files': {}}))
+            path, cursor = root / 'ledger.json', root / 'cursor.json'
+            args = ['--ledger', str(path), 'ingest', str(run), '--bindings', str(binds),
+                    '--repo', str(REPO), '--cursor', str(cursor)]
+            with contextlib.redirect_stdout(io.StringIO()) as stdout_report:
+                self.assertEqual(ledger.main(args), 0)
+            rows = json.loads(path.read_text())['events']
+            self.assertEqual([e['outcome'] for e in rows], ['PASS', 'SKIPPED'])
+            self.assertEqual(rows[0]['outer_postcheck'], 'ERROR')
+            self.assertEqual(rows[1]['outcome'], 'SKIPPED')
+            self.assertTrue(rows[0]['discovered'])
+            self.assertEqual(rows[0]['effective_flags'], ['-O0'])
+            self.assertTrue(rows[0]['artifact_bindings']['driver'].startswith('UNKNOWN:'))
+            self.assertEqual(len(rows[0]['evidence'][0]['sha256']), 64)
+            count = len(rows)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ledger.main(args), 0)
+            self.assertEqual(len(json.loads(path.read_text())['events']), count)
+
+    def test_pre_harness_requested_case_is_recorded_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); run = root / 'run'; run.mkdir()
+            (run / 'result.json').write_text(json.dumps({'exit_code': 2, 'wall_seconds': 1}))
+            (run / 'stdout.log').write_text('')
+            (run / 'stderr.log').write_text('SETUP REFUSED\n')
+            (run / 'inputs.json').write_text(json.dumps({'upstream_revision': ledger.GHC_REV,
+                'selected_case': 'cgrun003', 'selected_directory': 'codeGen/should_run'}))
+            events = ledger.ingest(run, None, REPO)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0]['outcome'], 'BLOCKED')
+            self.assertFalse(events[0]['discovered'])
+
+    def test_mixed_official_run_classifies_each_case_from_markers_and_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); run = root / 'run'; run.mkdir()
+            (run / 'invocation.json').write_text(json.dumps({'argv': [], 'env': {}}))
+            (run / 'stdout.log').write_text(
+                '=====> cgrun004(normal) 1 of 2 [0, 0, 0]\n'
+                '*** unexpected failure for cgrun004(normal)\n'
+                '=====> cgrun006(normal) 2 of 2 [0, 0, 0]\n'
+                'SUMMARY for test run started at Fri Oct 30 01:00:00 2026\n'
+                '1 expected passes\n1 unexpected failures\n')
+            (run / 'stderr.log').write_text('')
+            (run / 'result.json').write_text(json.dumps({'exit_code': 1, 'wall_seconds': 5}))
+            request = {'ghc_revision': ledger.GHC_REV, 'selected_requests': ['cgrun004', 'cgrun006'],
+                       'selected_directory': 'codeGen/should_run'}
+            (run / 'run-request.json').write_text(json.dumps(request))
+            rows = ledger.ingest(run, None, REPO)
+            self.assertEqual([(e['test'], e['outcome']) for e in rows if e['way'] == 'normal'],
+                             [('cgrun004', 'FAIL'), ('cgrun006', 'PASS')])
+
+    def test_named_selection_is_reported_independently_of_unresolved_history(self):
+        selected = event()
+        legacy = event('FAIL', utc='UNKNOWN: timestamp missing', sid='UNKNOWN: old data', mid='UNKNOWN: old data')
+        report = ledger.report({'schema': 2, 'events': [legacy, selected]}, 'f' * 40)
+        named = report['named_pinned_discovered_selection']
+        self.assertEqual(named['selection_count'], 1)
+        self.assertEqual(named['selections'][0]['N_over_M'], '1/1')
+        self.assertEqual(len(named['unresolved_historical_attempts']), 1)
+
+    def test_report_cursor_reports_only_new_transition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); path = root / 'ledger.json'; cursor = root / 'cursor.json'
+            data = {'schema': 2, 'events': [event()]}
+            path.write_text(json.dumps(data))
+            args = ['--ledger', str(path), 'report', '--repo', 'CURRENT', '--cursor', str(cursor)]
+            first = io.StringIO()
+            with contextlib.redirect_stdout(first):
+                self.assertEqual(ledger.main(args), 0)
+            r1 = json.loads(first.getvalue())
+            self.assertEqual(len(r1['since_previous_report']['new_passes']), 1)
+            data['events'].append(event('FAIL', utc='2026-10-30T01:00:00+00:00'))
+            path.write_text(json.dumps(data))
+            second = io.StringIO()
+            with contextlib.redirect_stdout(second):
+                self.assertEqual(ledger.main(args), 0)
+            r2 = json.loads(second.getvalue())
+            self.assertEqual(len(r2['since_previous_report']['regressions']), 1)
+            self.assertEqual(r2['since_previous_report']['new_passes'], [])
 
 
 if __name__ == '__main__':

@@ -38,6 +38,7 @@ import re
 import shlex
 import shutil
 import sys
+import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -119,6 +120,78 @@ def _profile(raw):
             or path.resolve(strict=True) != path or path.stat().st_uid != os.getuid()):
         raise SmokeFailure('setup', 'profile must be an absolute canonical caller-owned regular file')
     return path
+
+
+def _ledger_provenance(environ, target, profiles, installed_files):
+    """Bind future official evidence to harness source, profiles and installed inputs."""
+    relevant = ('jvm/compiler', 'jvm/rts', 'frontend', 'compiler', 'scripts/ghc_testsuite_*',
+                'tests/ghc-testsuite', 'tests/e2e/test_ghc_testsuite_*')
+    try:
+        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+        status = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], cwd=ROOT, text=True)
+        diff = subprocess.check_output(['git', 'diff', '--binary', 'HEAD', '--', *relevant], cwd=ROOT)
+        untracked = subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '--', *relevant], cwd=ROOT, text=True).splitlines()
+        untracked_hashes = {name: common._file_binding(ROOT / name)['sha256'] for name in untracked if (ROOT / name).is_file()}
+        fingerprint = hashlib.sha256(json.dumps({'head': head, 'status': status,
+            'diff_sha256': _sha(diff), 'untracked': untracked_hashes}, sort_keys=True).encode()).hexdigest()
+        harness = {'harness_source_commit': head, 'harness_dirty_state': 'dirty' if status else 'clean',
+                   'harness_source_fingerprint': fingerprint, 'dirty_untracked_source_hashes': untracked_hashes}
+    except (OSError, subprocess.CalledProcessError) as error:
+        harness = {'harness_source_commit': f'UNKNOWN: git unavailable ({error})',
+                   'harness_dirty_state': 'UNKNOWN: git unavailable',
+                   'harness_source_fingerprint': 'UNKNOWN: source fingerprint unavailable'}
+    source_tip = environ.get('GHC_JVM_TEST_INSTALL_SOURCE_COMMIT', '')
+    accepted_path = environ.get('GHC_JVM_TEST_ACCEPTED_BINDINGS', '')
+    manifest_sha = 'UNKNOWN: accepted install manifest not provided'
+    install_commit = 'UNKNOWN: installed product source commit not provided'
+    install_dirty = 'UNKNOWN: installed build-tree dirty state not retained'
+    if accepted_path:
+        manifest_path = Path(accepted_path)
+        if manifest_path.is_file() and not manifest_path.is_symlink():
+            manifest = json.loads(manifest_path.read_text())
+            if Path(manifest.get('prefix', '')).resolve() == target.prefix.resolve():
+                manifest_sha = _sha(manifest_path.read_bytes())
+                source_tip = manifest.get('source_tip', '')
+                install_dirty = manifest.get('dirty_state', install_dirty)
+                try:
+                    install_commit = subprocess.check_output(['git', 'rev-parse', '--verify', str(source_tip) + '^{commit}'], cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
+                except (OSError, subprocess.CalledProcessError):
+                    install_commit = f'UNKNOWN: cannot resolve installed source tip {source_tip!r}'
+            else:
+                manifest_sha = 'UNKNOWN: accepted manifest prefix does not match selected target'
+    elif source_tip:
+        try:
+            install_commit = subprocess.check_output(['git', 'rev-parse', '--verify', source_tip + '^{commit}'], cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            install_commit = f'UNKNOWN: cannot resolve installed source commit {source_tip!r}'
+    install = {'installed_implementation_commit': install_commit, 'installed_source_tip': source_tip or 'UNKNOWN: no source tip',
+               'accepted_bindings_path': str(Path(accepted_path).resolve()) if accepted_path else '',
+               'accepted_bindings_sha256': manifest_sha, 'dirty_state': install_dirty,
+               'installed_files_sha256': hashlib.sha256(json.dumps(installed_files, sort_keys=True).encode()).hexdigest()}
+    profile_bindings = {'compiler': common._file_binding(profiles[0])['sha256'],
+                        'runtime': common._file_binding(profiles[1])['sha256']}
+    return {'harness': harness, 'installation': install,
+            'profile_bindings': profile_bindings,
+            'profile_paths': {'compiler': str(profiles[0]), 'runtime': str(profiles[1])}}
+
+
+def _named_selection(name, suite, tests, all_t_sha256, profile_bindings, requested_flags, way='normal'):
+    material = {'upstream_revision': REVISION, 'suite': suite, 'tests': list(tests), 'way': way,
+                'all_t_sha256': all_t_sha256, 'profile_bindings': profile_bindings,
+                'requested_flags': list(requested_flags)}
+    if any(str(value).startswith('UNKNOWN:') for value in profile_bindings.values()):
+        ident = 'UNKNOWN: profile content is not bound'
+    else:
+        ident = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+    profile_sha = hashlib.sha256(json.dumps(profile_bindings, sort_keys=True).encode()).hexdigest() if ident != 'UNKNOWN: profile content is not bound' else ident
+    members = []
+    for test in tests:
+        member = {'test': test, 'way': way, 'requested_flags': list(requested_flags),
+                  'profile_content_sha256': profile_sha}
+        member['id'] = hashlib.sha256(json.dumps({'selection_id': ident, **member}, sort_keys=True).encode()).hexdigest() if not ident.startswith('UNKNOWN:') else ident
+        members.append(member)
+    return {'name': name, 'id': ident, **material,
+            'profile_content_sha256': profile_sha, 'members': members}
 
 
 def _check_pins(test):
@@ -349,12 +422,28 @@ class GhcTestsuiteOfficialSmoke(unittest.TestCase):
         files.update({'installed:' + str(p.relative_to(target.prefix)): p
                       for p in target.prefix.rglob('*') if p.is_file()})
         bindings = {name: common._file_binding(path) for name, path in files.items()}
+        provenance = _ledger_provenance(os.environ, target, profiles,
+                    {k: v for k, v in bindings.items() if k.startswith('installed:')})
+        requested_flags = ['-O0']
+        common_option_channels = {name: env[name] for name in OPTION_NAMES if name in env}
+        for value in common_option_channels.values():
+            requested_flags.extend(shlex.split(value))
+        selection = _named_selection('ghc-testsuite:cgrun003:normal', 'codeGen/should_run',
+                                     [SELECTED], PINS['tests/codeGen/should_run/all.T'],
+                                     provenance['profile_bindings'], requested_flags)
         (log / 'inputs.json').write_text(json.dumps({'files': bindings, 'argv': argv,
             'cwd': str(work / 'discovery'), 'upstream_revision': REVISION,
-            'selected_declarations': [SELECTED], 'planning_pool_declarations': PLANNING_POOL,
+            'selected_declarations': [SELECTED], 'selected_case': SELECTED,
+            'selected_directory': 'codeGen/should_run',
+            'upstream_all_t_sha256': PINS['tests/codeGen/should_run/all.T'],
+            'implementation_provenance': provenance['harness'],
+            'installation_provenance': provenance['installation'],
+            'profile_bindings': provenance['profile_bindings'], 'profile_paths': provenance['profile_paths'],
+            'named_selection': selection,
+            'planning_pool_declarations': PLANNING_POOL,
             'planning_pool_is_not_an_execution_count': True, 'cpu_seconds': 60,
             'outer_harness_wall_seconds': HARNESS_WALL, 'upstream_timeout_seconds': 120,
-            'common_option_channels': {name: env[name] for name in OPTION_NAMES if name in env},
+            'common_option_channels': common_option_channels, 'requested_flags': requested_flags,
             'terminal_cleanup_required': True}, indent=2) + '\n')
         # Retain source/golden independently before compilation and on any RED.
         for suffix in ('hs', 'stdout'):

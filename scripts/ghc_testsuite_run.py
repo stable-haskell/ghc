@@ -50,6 +50,7 @@ from pathlib import Path
 import re
 import shlex
 import stat
+import subprocess
 import sys
 from dataclasses import dataclass
 from types import ModuleType
@@ -90,6 +91,8 @@ class RunPlan:
     env: dict[str, str]
     bindings: dict[str, str]
     selected: tuple[str, ...]
+    implementation: dict[str, str]
+    installation: dict[str, str]
 
 
 def sha_file(path: Path) -> str:
@@ -98,6 +101,64 @@ def sha_file(path: Path) -> str:
         for block in iter(lambda: stream.read(1048576), b''):
             digest.update(block)
     return digest.hexdigest()
+
+
+def implementation_state(repo: Path) -> dict[str, str]:
+    """Bind the maintained invocation to its source commit and dirty source bytes."""
+    try:
+        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
+        status = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], cwd=repo, text=True)
+        relevant = []
+        for line in status.splitlines():
+            relative = line[3:]
+            if relative.startswith(('scripts/ghc_testsuite_', 'scripts/conformance_import_ghc_testsuite.py',
+                                    'tests/ghc-testsuite/', 'jvm/compiler/', 'jvm/rts/',
+                                    'frontend/', 'compiler/')):
+                path = repo / relative
+                relevant.append((relative, sha_file(path) if path.is_file() else 'UNKNOWN: dirty path is not a regular file'))
+        payload = json.dumps({'head': head, 'workspace_status': status,
+                              'relevant_dirty_files': relevant}, sort_keys=True).encode()
+        return {'implementation_commit': head,
+                'dirty_state': 'dirty' if status else 'clean',
+                'source_fingerprint_sha256': hashlib.sha256(payload).hexdigest(),
+                'dirty_source_files': json.dumps(relevant, sort_keys=True)}
+    except (OSError, subprocess.CalledProcessError) as error:
+        reason = f'UNKNOWN: cannot bind checkout state: {error}'
+        return {'implementation_commit': reason, 'dirty_state': reason,
+                'source_fingerprint_sha256': reason, 'dirty_source_files': '[]'}
+
+
+def installation_state(target, environ: Mapping[str, str], repo: Path,
+                       bindings: Mapping[str, str]) -> dict[str, str]:
+    """Bind installed compiler inputs separately from the harness checkout."""
+    commit = 'UNKNOWN: no accepted installed source binding supplied'
+    tip = environ.get('GHC_JVM_TEST_INSTALL_SOURCE_COMMIT', 'UNKNOWN: no source tip supplied')
+    manifest_path = environ.get('GHC_JVM_TEST_ACCEPTED_BINDINGS', '')
+    manifest_hash = 'UNKNOWN: accepted-bindings.json not retained for this invocation'
+    dirty = 'UNKNOWN: install dirty state not retained'
+    if manifest_path:
+        path = Path(manifest_path)
+        if path.is_file() and not path.is_symlink():
+            try:
+                manifest = json.loads(path.read_text())
+                if Path(manifest.get('prefix', '')).resolve() == target.prefix.resolve():
+                    tip = str(manifest.get('source_tip', tip))
+                    manifest_hash = sha_file(path)
+                    dirty = str(manifest.get('dirty_state', dirty))
+            except (OSError, json.JSONDecodeError):
+                manifest_hash = 'UNKNOWN: accepted manifest could not be read'
+        else:
+            manifest_hash = 'UNKNOWN: accepted manifest path is missing or a symlink'
+    try:
+        commit = subprocess.check_output(['git', 'rev-parse', '--verify', tip + '^{commit}'], cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = f'UNKNOWN: installed source tip cannot be resolved ({tip})'
+    installed = {key: value for key, value in bindings.items()
+                 if Path(key).is_absolute() and Path(key).is_relative_to(target.prefix)}
+    return {'installed_implementation_commit': commit, 'installed_source_tip': tip,
+            'accepted_bindings_path': str(Path(manifest_path).resolve()) if manifest_path else '',
+            'accepted_bindings_sha256': manifest_hash, 'dirty_state': dirty,
+            'installed_components_sha256': hashlib.sha256(json.dumps(installed, sort_keys=True).encode()).hexdigest()}
 
 
 def observed_compiler_arguments(command: str, adapter: str) -> tuple[str, ...]:
@@ -265,7 +326,18 @@ def plan_run(args: argparse.Namespace, environ: Mapping[str, str],
                  target.prefix / 'share/ghc-jvm/bootlib.index.json',
                  target.prefix / 'libexec/ghc-jvm/jdk-home.txt', target.java_home / 'release']:
         bindings[str(path)] = sha_file(path)
-    return RunPlan(work, discovery, source, timeout, tuple(argv), clean, bindings, selected)
+    for relative in ('bin/jvm-unknown-java25-ghc-native',
+                     'libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar',
+                     'libexec/ghc-jvm/jvm/ghc-jvm-rts.jar',
+                     'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend',
+                     'libexec/ghc-jvm/module-envelope', 'libexec/ghc-jvm/metadata-planner',
+                     'libexec/ghc-jvm/supervisor', 'share/ghc-jvm/boot-archive.jar'):
+        path = target.prefix / relative
+        bindings[str(path)] = sha_file(path) if path.is_file() else 'UNKNOWN: missing installed component ' + relative
+    implementation = implementation_state(root)
+    installation = installation_state(target, environ, root, bindings)
+    return RunPlan(work, discovery, source, timeout, tuple(argv), clean, bindings, selected,
+                   implementation, installation)
 
 
 def materialize(plan: RunPlan) -> None:
@@ -279,11 +351,44 @@ def materialize(plan: RunPlan) -> None:
     with (plan.work / 'timeout').open('xb') as stream:
         stream.write(plan.timeout)
     (plan.work / 'timeout').chmod(0o700)
+    profile_bindings = {
+        'compiler': plan.bindings.get(plan.env['GHC_JVM_TEST_COMPILER_PROFILE'], 'UNKNOWN: compiler profile hash missing'),
+        'runtime': plan.bindings.get(plan.env['GHC_JVM_TEST_RUNTIME_PROFILE'], 'UNKNOWN: runtime profile hash missing')}
+    requested_flags = ['-O0']
+    for key in ('TEST_HC_OPTS', 'EXTRA_HC_OPTS'):
+        requested_flags.extend(shlex.split(plan.env.get(key, '')))
+    suite_name = str(plan.source.relative_to(PINNED_SOURCE / 'testsuite/tests'))
+    selection_material = {'upstream_revision': PINNED_REV, 'suite': suite_name,
+                          'tests': list(plan.selected), 'way': 'normal',
+                          'all_t_sha256': plan.bindings[str(plan.source / 'all.T')],
+                          'profile_bindings': profile_bindings, 'requested_flags': requested_flags}
+    selection_id = hashlib.sha256(json.dumps(selection_material, sort_keys=True).encode()).hexdigest() if all(
+        re.fullmatch(r'[0-9a-f]{64}', value) for value in profile_bindings.values()) else 'UNKNOWN: profile bytes not fully bound'
+    profile_bundle_sha = hashlib.sha256(json.dumps(profile_bindings, sort_keys=True).encode()).hexdigest() if all(
+        re.fullmatch(r'[0-9a-f]{64}', value) for value in profile_bindings.values()) else 'UNKNOWN: profile bytes not bound'
+    named_selection = {'name': 'ghc-testsuite:' + suite_name + ':' + ','.join(plan.selected) + ':normal',
+                       'id': selection_id, **selection_material,
+                       'members': []}
+    for name in plan.selected:
+        member = {'test': name, 'way': 'normal', 'requested_flags': requested_flags,
+                  'profile_content_sha256': profile_bundle_sha}
+        member['id'] = hashlib.sha256(json.dumps({'selection_id': selection_id, **member}, sort_keys=True).encode()).hexdigest() if selection_id.startswith('UNKNOWN:') is False else selection_id
+        named_selection['members'].append(member)
     request = {'request_only_not_outcome': True, 'ghc_source': str(PINNED_SOURCE),
                'ghc_revision': PINNED_REV,
                'recipe': 'JVM64/Java25 normal; supplied common/per-test options preserved; actual argv authoritative',
                'adapter_default_optimization': '-O0',
                'selected_requests': plan.selected, 'cwd': str(plan.discovery),
+               'selected_directory': suite_name, 'upstream_all_t_sha256': plan.bindings[str(plan.source / 'all.T')],
+               'implementation': plan.implementation,
+               'installation_provenance': plan.installation,
+               'installed_implementation_commit': plan.installation['installed_implementation_commit'],
+               'installed_dirty_state': plan.installation['dirty_state'],
+               'profile_bindings': profile_bindings,
+               'named_selection': named_selection,
+               'profile_paths': {'compiler': plan.env['GHC_JVM_TEST_COMPILER_PROFILE'],
+                                 'runtime': plan.env['GHC_JVM_TEST_RUNTIME_PROFILE']},
+               'requested_flags': requested_flags,
                'discovery_source': str(plan.source), 'argv': plan.argv,
                'source_tool_profile_sha256': plan.bindings,
                'timeout_sha256': hashlib.sha256(plan.timeout).hexdigest(),

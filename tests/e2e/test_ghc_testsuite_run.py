@@ -321,6 +321,9 @@ class RunEntry(unittest.TestCase):
         self.assertIn('"request_only_not_outcome": true', request)
         self.assertIn('"adapter_default_optimization": "-O0"', request)
         self.assertIn('actual argv authoritative', request)
+        self.assertIn('source_fingerprint_sha256', request)
+        self.assertIn('implementation_commit', request)
+        self.assertIn('upstream_all_t_sha256', request)
         self.assertNotIn('normal/O0', request)
         self.assertNotIn('expected_passes', request)
 
