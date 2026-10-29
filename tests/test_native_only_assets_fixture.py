@@ -40,6 +40,8 @@ class NativeOnlyAssetsFixtureTests(unittest.TestCase):
         self.write(Path("share/ghc-jvm/docs/Boot.json"), doc)
         self.write(Path("share/ghc-jvm/bootlib.index.json"), index)
         self.write(Path("share/ghc-jvm/validation-receipt.json"), json.dumps({"schema": 1, "index_sha256": hashlib.sha256(index).hexdigest()}).encode())
+        self.write(Path("share/ghc-jvm/provenance.txt"),
+                   f"install_prefix={self.source}\n".encode())
 
     def write(self, relative, data, mode=0o644):
         path = self.source / relative
@@ -107,6 +109,65 @@ class NativeOnlyAssetsFixtureTests(unittest.TestCase):
         (self.dest / self.cli).write_bytes(b"\x7fELFchanged-native-bytes")
         with self.assertRaisesRegex(ValueError, "bytes changed|bytes differ"):
             fixture.verify_native_only_fixture(record, self.dest / self.cli)
+
+    def test_historical_provenance_is_preserved_byte_for_byte(self):
+        relative = "share/ghc-jvm/provenance.txt"
+        original = self.source / relative
+        expected = f"install_prefix={self.source}\n".encode()
+        self.assertEqual(original.read_bytes(), expected)
+        original_digest = fixture._sha(original)
+
+        report = self.copy()
+
+        copied = self.dest / relative
+        self.assertEqual(copied.read_bytes(), expected)
+        self.assertEqual(fixture._sha(copied), original_digest)
+        self.assertEqual(fixture._sha(original), original_digest)
+        self.assertEqual(report["before"][relative], report["after"][relative])
+
+    def test_provenance_exception_matches_only_exact_historical_line(self):
+        relative = "share/ghc-jvm/provenance.txt"
+        path = self.source / relative
+        historical = Path("/private/tmp/jvm-ghc-install-0029-double-fma")
+        exact_line = f"install_prefix={historical}\n".encode()
+        path.write_bytes(exact_line)
+        self.assertFalse(fixture._has_disallowed_prefix_reference(path, relative, historical))
+
+        path.write_bytes(exact_line + f"runtime_config={historical}/libexec/ghc-jvm\n".encode())
+        self.assertTrue(fixture._has_disallowed_prefix_reference(path, relative, historical))
+
+        path.write_bytes(exact_line)
+        self.assertTrue(fixture._has_disallowed_prefix_reference(
+            path, "share/ghc-jvm/other-config.txt", historical))
+
+    def test_operational_original_prefix_reference_is_refused(self):
+        relative = "share/ghc-jvm/provenance.txt"
+        path = self.source / relative
+        path.write_bytes((f"install_prefix={self.source}\n"
+                          f"runtime_config={self.source}/libexec/ghc-jvm/jdk-home.txt\n").encode())
+
+        with self.assertRaisesRegex(ValueError, "copied configuration still names original prefix"):
+            self.copy()
+        self.assertTrue(self.dest.exists())
+        self.assertEqual(path.read_bytes(),
+                         (f"install_prefix={self.source}\n"
+                          f"runtime_config={self.source}/libexec/ghc-jvm/jdk-home.txt\n").encode())
+
+    def test_historical_line_in_wrong_path_is_refused(self):
+        relative = "share/ghc-jvm/runtime-config.txt"
+        self.write(Path(relative), f"install_prefix={self.source}\n".encode())
+
+        with self.assertRaisesRegex(ValueError, "copied configuration still names original prefix"):
+            self.copy()
+        self.assertTrue(self.dest.exists())
+
+    def test_jdk_home_operational_reference_is_refused(self):
+        path = self.source / self.lib / "jdk-home.txt"
+        path.write_text(f"install_prefix={self.source}\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "copied configuration still names original prefix"):
+            self.copy()
+        self.assertTrue(self.dest.exists())
 
     def test_owned_supervisor_alias_is_normalized_before_copy_and_verification(self):
         alias = self.root / "tmp-alias"

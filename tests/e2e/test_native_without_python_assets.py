@@ -78,6 +78,19 @@ def _contains(path: Path, needle: bytes) -> bool:
     return False
 
 
+def _has_disallowed_prefix_reference(path: Path, relative: str, source: Path) -> bool:
+    """Allow only the exact historical prefix line in resource provenance."""
+    prefix = str(source).encode()
+    if not _contains(path, prefix):
+        return False
+    if relative != "share/ghc-jvm/provenance.txt":
+        return True
+    allowed_line = b"install_prefix=" + prefix + b"\n"
+    matching_lines = [line for line in path.read_bytes().splitlines(keepends=True)
+                      if prefix in line]
+    return matching_lines != [allowed_line]
+
+
 def _inventory(root: Path, max_bytes: int) -> dict[str, tuple[int, str]]:
     """No symlink traversal, hardlink creation, special files or unbounded copy."""
     _real(root)
@@ -196,7 +209,7 @@ def copy_without_python_assets(source: Path, dest: Path, cli_relative: Path,
     for relative in after:
         path = dest / relative
         if path.suffix in (".txt", ".conf", ".json") or path.name == "settings":
-            if _contains(path, str(source).encode()):
+            if _has_disallowed_prefix_reference(path, relative, source):
                 raise ValueError(f"copied configuration still names original prefix: {relative}")
     if before != _inventory(source, max_bytes):
         raise ValueError("original prefix changed")
@@ -330,7 +343,8 @@ def verify_fixture(record: Path, cli: Path) -> dict:
     _native(new_tool)
     for p in after:
         path = dest / p
-        if (path.suffix in (".txt", ".conf", ".json") or path.name == "settings") and _contains(path, str(source).encode()):
+        if ((path.suffix in (".txt", ".conf", ".json") or path.name == "settings")
+                and _has_disallowed_prefix_reference(path, p, source)):
             raise ValueError("copied configuration names original prefix")
     if before[str(relative)] != after[str(relative)]:
         raise ValueError("copied native CLI bytes differ")
@@ -443,7 +457,7 @@ def copy_native_only(source: Path, dest: Path, cli_relative: Path,
     for relative in after:
         path = dest / relative
         if path.suffix in (".txt", ".conf", ".json") or path.name == "settings":
-            if _contains(path, str(source).encode()):
+            if _has_disallowed_prefix_reference(path, relative, source):
                 raise ValueError(f"copied configuration still names original prefix: {relative}")
     if before != _inventory(source, max_bytes):
         raise ValueError("original prefix changed")
@@ -526,7 +540,8 @@ def verify_native_only_fixture(record: Path, cli: Path) -> dict:
     _native(new_tool)
     for p in after:
         path = dest / p
-        if (path.suffix in (".txt", ".conf", ".json") or path.name == "settings") and _contains(path, str(source).encode()):
+        if ((path.suffix in (".txt", ".conf", ".json") or path.name == "settings")
+                and _has_disallowed_prefix_reference(path, p, source)):
             raise ValueError("copied configuration names original prefix")
     if before[str(relative)] != after[str(relative)]:
         raise ValueError("copied native CLI bytes differ")
