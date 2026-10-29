@@ -477,6 +477,17 @@ bounded controller, run `nix develop -c make compiler-envelope-long-check
 METHOD_ENVELOPE_JSON=/absolute/path/to/envelope.json`. It exercises full envelope
 assembly and signed-long boundaries while preserving RTS metadata restrictions.
 
+The subsequent Float/Double case batch (source `be88767fa`) passed three
+maintained tests in 173.436 seconds: fresh native and installed compilation of
+the Float and Double minimum-subnormal bit-observer programs, copied JARs with
+exact `1\n`, empty stderr and exit 0, plus fresh Hello launched twice. The
+separate installation is `/private/tmp/jvm-ghc-install-0029-fp-cases`; retained
+source, JARs, raw output and 667 exact installed bindings are under
+`.build/deliverables/fp-cases-batch-20261030/`. The maintained selectors are
+`NativeStaticFpEdgeAcceptance.test_static_float_min_subnormal_payload` and
+`test_static_double_min_subnormal_payload` in `tests/e2e/test_native_static_fp_edges.py`.
+This covers these source-bound case paths, not all floating-point edge fixtures.
+
 The later nested-Int candidate (source `372534b98`) passed the maintained
 value-sensitive test and fresh Hello in one 136.907-second supervised batch.
 Fresh source compiled independently with pinned native GHC and with the installed

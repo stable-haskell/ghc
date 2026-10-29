@@ -2238,21 +2238,46 @@ Goal0030 research must not displace0029.
 
 Current execution allocation (2026-10-30 KST): four session slots assigned,
 Root plus three retained authors. Completed deliveries are not active writers.
-The passing installed candidate remains `/private/tmp/jvm-ghc-install-0029-int-value`
-(source372534b98); prepare the next batch separately. This supersedes the older
+The passing installed candidate is now `/private/tmp/jvm-ghc-install-0029-fp-cases`
+(sourcebe88767fa); retain the earlier int-value prefix and prepare next batches separately. This supersedes the older
 fixed two-fix trial and the stale roster below in historical evidence.
 
 | Owner / model | Actual work | Owned paths | Next runnable result / dependency |
 | --- | --- | --- | --- |
 | Root / gpt-6.1-sol | Integration, review and qualification | Integration tree, FinishedMethod/Replay, build/install, CURRENT | Float source-bound helper747e1bfcd/fc780dc4e/d20de647a and shared routeb2845b046 integrated; build/install a separate candidate, then fresh native/installed/copied-JAR Float min-subnormal exact1LF. |
-| Retained sol_native_apply_finish / gpt-6.1-sol | Implementation: Double delivered; FMA source routing | Isolated `jvm-ghc-wt-sol-boxed-int-case-20261029`; shared native producer/placement and focused route checks | Double helper/shared route and author corrections integrated fd515cc43/effa1aab3/e286c0bb8/efba5c2b1. Next: real W3 Float/Double worker library request/methods; complete Main caller/observer remains blocked by local lets. No shared Java edits. |
-| luna_closure_link_finish / gpt-6-luna | Qualification test implementation: FMA direct methods | Isolated fma-execution branch; new NativeFmaExecutionCheck.java (Double consumer delivered e974e4468) | Double actual envelope16/16 and legacy353/353 passed. New FMA raw-word/oracle execution check compiles; waiting for actual source-produced worker methods. Waiting is not active implementation. |
-| luna_upstream_next / gpt-6-luna | Implementation/qualification: FMA admission controls | Isolated native-FMA worktree; new tests/e2e/test_native_fma.py and private fixtures | Source/check/runner commits9f8287346/26d0ce9b1/8d600e82d/5de9f50d7 delivered, not integrated. Actual O0 worker capture verified; check complete-method admission against Root exact Math.fma signatures. Main JAR execution still waits for shared caller/observer support. |
+| Retained sol_native_apply_finish / gpt-6.1-sol | Implementation: tiny compiled FMA Main caller | Isolated `jvm-ghc-wt-sol-boxed-int-case-20261029`; shared native producer/placement and focused route checks | Double qualified installed; first-two FMA route31883e754 integrated and actual library144 checks passed. Next: actual tiny NOINLINE fused Main capture and explicit word-return caller/observer; full26-row Main still declines local lets. No shared Java edits. |
+| luna_closure_link_finish / gpt-6-luna | Qualification implementation: all-eight FMA workers | Isolated fma-execution branch; new NativeFmaExecutionCheck.java (Double consumer delivered e974e4468) | Two-worker whole-envelope/class/oracle144 checks passed; prepare full192-observation all-eight mode against frozen385-row oracle, retain first-two mode. Actual run waits for the all-eight source-produced envelope. |
+| luna_upstream_next / gpt-6-luna | Implementation/qualification: six remaining native FMA variants | Isolated native-FMA worktree; new tests/e2e/test_native_fma.py and private fixtures | Source/check/runner commits9f8287346/26d0ce9b1/8d600e82d/5de9f50d7 delivered, not integrated. Actual O0 worker capture verified; check complete-method admission against Root exact Math.fma signatures. Main JAR execution still waits for shared caller/observer support. |
 
 Four assigned sessions; completed/waiting authors release capacity. At this boundary the Java FMA checker waits for actual source-produced methods; that is an interface/artifact dependency, not active implementation. No unrelated filler was added. Author checks stay narrow; one shared heavy job.
 Luna Double helper ae3a27229 and its original author are retained for corrections;
 completed source deliveries do not count as active implementation. No additional
 worker or heavy job is implied by this roster.
+
+Latest qualified batch (2026-10-30 KST): sourcebe88767fa compiler/helper build
+PASS18.510s, separate install/receipt PASS263.693s, maintained acceptance
+PASS3/3 in172.316s (outer173.436s). Float and Double minimum-subnormal fresh
+native GHC and installed-native compiles each produced a copied standalone JAR
+printing exact1LF/empty stderr/0; fresh Hello copied twice exactHello JVM!LF/empty
+stderr/0. No tracked owned PIDs live; cleanup telemetry limitation below persists.
+Results `/private/tmp/jvm-ghc-fp-case-assembled-{build,install,acceptance}-2/`.
+Retained `.build/deliverables/fp-cases-batch-20261030/` with667 installed bindings:
+Float JAR d5377a0c37050495f1200f4adb3698036206cea6c387b8258dcce2bb5033cb26;
+Double725213bcbe8d51c68fbdb229215b8fb18b1f6f47d7ea8ea9c50f255bd822f032;
+Helloe42456aff1f3867345aa0b0c565d8b8e1c0ae58cd31afbc45def4d2e21f400ed
+(byte-identical earlier Hello artifact). This is two source-bound FP case slices,
+not all IEEE edges/base/Goal0029. No new global primop names claimed: existing
+Java FMA names versus native backend coverage stay separate.
+
+First-two native FMA library: complete pinned sourcea810cc99/doc89cf3932,
+native envelopee04819de source replay passed; Java actual full-envelope build,
+class verify/load and raw-native-oracle checks PASS144 in0.34s. Check652e97076
+plus whole-envelope follow-through integrated after author delivery; maintained
+NativeFmaExecutionCheck consumes envelope+frozen385-row expected. Only8 selected
+vectors perwidth exercised; no full Main/runMainIO or installed FMA JAR claim.
+Next functional result: tiny non-constant-folded fused Main through installed
+native compiler and copied JAR, owned by retained Sol caller author and Root
+integration; actual source shape/explicit word-return continuation are pending.
 
 Next-batch diagnostic (2026-10-30 KST): corrected Float source helper121d163bb
 built7.190s/installed213.466s. Maintained Float-min-subnormal+Hello batch ran
