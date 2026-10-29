@@ -21,7 +21,7 @@ main = do
   produced <- either fail pure (produceModule doc docHash srcHash [])
   let req = pmRequest produced
   either fail pure (validateSourceModuleRequest doc req)
-  alt <- case [a | a@RefLetBodyAlt{} <- mrBodyAlts req] of
+  alt@RefLetBodyAlt{} <- case [a | a@RefLetBodyAlt{} <- mrBodyAlts req] of
     [one] -> pure one
     _ -> fail "expected exactly one closed-let body alternative"
   methods <- either fail pure (lowerClosedLetMethods doc req alt)
@@ -81,6 +81,19 @@ main = do
     , ("erased RefLetBodyAlt variant refuses", req, erased)
     , ("missing source static refuses", missingStatic, alt)
     ]
+  -- Rebind the mutated alternative into the whole request so these controls
+  -- exercise the source key/path join rather than only alt membership.
+  otherOwner<-case [mbId b | b<-mrBindings req,mbKind b==LM.KindCaf,mbId b/=rbaIdent alt] of
+    candidate:_->pure candidate
+    []->fail "actual fixture needs another public owner"
+  let ownerMismatch=alt{rbaPrivateInfos=[row{piOwner=otherOwner} | row<-privateRows]}
+      pathMismatch=case privateRows of
+        first:second:rest->alt{rbaPrivateInfos=first{piPath=piPath second}:second{piPath=piPath first}:rest}
+        _->alt
+      rebound a=req{mrBodyAlts=[if rbaIdent old==rbaIdent alt then a else old | old<-mrBodyAlts req]}
+  mapM_ (\(name,a)->assert name (isLeft (lowerClosedLetMethods doc (rebound a) a)))
+    [("private declaration cannot borrow another real public owner",ownerMismatch)
+    ,("valid lexical paths cannot be swapped between private local keys",pathMismatch)]
   putStrLn "ModuleLocalThunkMethodsCheck: cgrun005 source-bound ordinary thunk methods passed"
   where
     docHash = "01dc31e549c4740fd4206167ad89f9e165ea6e0feba4cdc19652180337d7145e"

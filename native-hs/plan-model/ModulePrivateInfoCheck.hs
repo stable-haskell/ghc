@@ -24,8 +24,38 @@ main=do
  check "incompatible duplicate owner refuses" (refuses (closedLetSource (doc{astItems=astItems doc++recursive}) owner))
  check "wrong owner refuses" (refuses (closedLetSource doc owner{LM.identOrd=Just 1}))
  check "placement overflow refuses" (refuses (closedLetPrivateInfos doc owner 2147483646))
- putStrLn "ModulePrivateInfoCheck: 8 actual-source checks passed"
+ -- The following are synthetic mutations of the captured AST, not new
+ -- frontend captures. Each changes one assumption of the bounded family.
+ let rewrite f=doc{astItems=[case item of
+       AstBindGroup rec binds->AstBindGroup rec [case binding of
+         AstBind b closure@AstClosure{} | identName (binderIdent b)=="main_sat" && identOrdinal (binderIdent b)==Just 0 && identModule (binderIdent b)==Just "Main" -> AstBind b closure{closureBody=f (closureBody closure)}
+         _->binding | binding<-binds]
+       _->item | item<-astItems doc]}
+     sourceRefuses label f=check label (refuses (closedLetSource (rewrite f) owner))
+ sourceRefuses "scope-valid capture is outside the zero-environment family" (changeFirstThunk (\capture rhs->case rhs of closure@AstClosure{}->closure{closureFree=[capture]}; _->rhs))
+ sourceRefuses "non-updatable local cell refuses" (changeFirstThunk (\_ rhs->case rhs of closure@AstClosure{}->closure{closureUpdate="reentrant"}; _->rhs))
+ sourceRefuses "allocation order must match reverse surplus arguments" (changeTail (\args->case args of [dict,left,right]->[dict,right,left]; _->args))
+ sourceRefuses "each allocation must be used exactly once" (changeTail (\args->case args of [dict,left,_]->[dict,left,left]; _->args))
+ sourceRefuses "I# literal operand retains source INT representation" changeFirstLiteralRep
+ let badDuplicates=[AstConstructor con tc tag arity (UnboxedLayout "tuple") | AstConstructor con tc tag arity _<-astConstructors doc,identName con=="I#"]
+ check "incompatible duplicate I# declaration refuses" (refuses (closedLetSource (doc{astConstructors=astConstructors doc++badDuplicates}) owner))
+ putStrLn "ModulePrivateInfoCheck: actual source placement and synthetic capture/update/allocation refusal checks passed"
  where
  check label ok=unless ok (fail label)
  refuses (Left _)=True
  refuses _=False
+
+changeFirstThunk :: (AstIdent -> AstRhs -> AstRhs) -> AstExpr -> AstExpr
+changeFirstThunk f (AstLet False [first@(AstBind firstBinder _)] (AstLet False [AstBind local closure@AstClosure{}] rest))=
+ AstLet False [first] (AstLet False [AstBind local (f (binderIdent firstBinder) closure)] rest)
+changeFirstThunk _ body=body
+
+changeTail :: ([AstArg] -> [AstArg]) -> AstExpr -> AstExpr
+changeTail f (AstLet recursive binds rest)=AstLet recursive binds (changeTail f rest)
+changeTail f (AstApp callee args)=AstApp callee (f args)
+changeTail _ body=body
+
+changeFirstLiteralRep :: AstExpr -> AstExpr
+changeFirstLiteralRep (AstLet rec [AstBind binder (AstConRhs ccs con [AstLitArg (NumberLiteral "int" value)] ticks)] rest)=
+ AstLet rec [AstBind binder (AstConRhs ccs con [AstLitArg (NumberLiteral "word" value)] ticks)] rest
+changeFirstLiteralRep body=body
