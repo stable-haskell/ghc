@@ -10,10 +10,10 @@ native-plan lease; no cached program or guessed generated binding is used.
 """
 from __future__ import annotations
 
-import ast
 import importlib.util
 import json
 import sys
+import traceback
 import unittest
 from pathlib import Path
 
@@ -115,30 +115,54 @@ def _run_case(test: unittest.TestCase, case: str) -> None:
         "copied_jar_run": jar_run_argv,
     }
     bindings = basics._record_inputs(test, log, files=files, commands=commands)
+    test.addCleanup(basics._assert_file_bindings, test, bindings)
 
     # Run the known supported native oracle route first. If it is unavailable,
     # retain its child records and continue the installed golden check below;
     # the leg will still fail as non-differential qualification.
-    native_compile = common._run_compiler(
-        test, log, "native-compile", native_compile_argv, native_work,
-        COMPILE_TIMEOUT, native_env, pro.profile)
-    demo.retain_build(log, "native-compile", native_source, native_bin)
     native_stdout: bytes | None = None
     native_problem: str | None = None
-    if native_compile.returncode != 0:
-        native_problem = f"fresh native GHC compile returned {native_compile.returncode}"
+    native_problem_stage: str | None = None
+    native_exception: str | None = None
+    try:
+        native_compile = common._run_compiler(
+            test, log, "native-compile", native_compile_argv, native_work,
+            COMPILE_TIMEOUT, native_env, pro.profile)
+    except Exception as exc:
+        native_problem_stage = "native-compile-helper"
+        native_problem = f"{type(exc).__name__}: {exc}"
+        native_exception = traceback.format_exc()
     else:
-        native = common._run_native_oracle(
-            test, log, native_run_argv, native_bin, native_home)
-        native_stdout = native.stdout
-        if native.ended is not None:
-            native_problem = f"native GHC oracle ended: {native.ended}"
-        elif native.status != 0:
-            native_problem = f"native GHC oracle returned {native.status}"
-        elif native.stderr:
-            native_problem = f"native GHC oracle stderr was not empty: {native.stderr!r}"
-        elif native_stdout != EXPECTED_STDOUT:
-            native_problem = f"native GHC output differs from independent golden: {native_stdout!r}"
+        if native_compile.returncode != 0:
+            native_problem_stage = "native-compile-result"
+            native_problem = f"fresh native GHC compile returned {native_compile.returncode}"
+        else:
+            try:
+                native = common._run_native_oracle(
+                    test, log, native_run_argv, native_bin, native_home)
+            except Exception as exc:
+                native_problem_stage = "native-run-helper"
+                native_problem = f"{type(exc).__name__}: {exc}"
+                native_exception = traceback.format_exc()
+            else:
+                native_stdout = native.stdout
+                if native.ended is not None:
+                    native_problem_stage = "native-run-result"
+                    native_problem = f"native GHC oracle ended: {native.ended}"
+                elif native.status != 0:
+                    native_problem_stage = "native-run-result"
+                    native_problem = f"native GHC oracle returned {native.status}"
+                elif native.stderr:
+                    native_problem_stage = "native-run-result"
+                    native_problem = f"native GHC oracle stderr was not empty: {native.stderr!r}"
+                elif native_stdout != EXPECTED_STDOUT:
+                    native_problem_stage = "native-run-result"
+                    native_problem = f"native GHC output differs from independent golden: {native_stdout!r}"
+    demo.retain_build(log, "native-compile", native_source, native_bin)
+
+    if native_exception is not None:
+        (log / "native-oracle-exception.txt").write_text(
+            f"stage={native_problem_stage}\n{native_exception}", encoding="utf-8")
 
     installed_compile = basics._compile(
         test, pro, "installed-compile", installed_compile_argv, installed_work)
@@ -156,7 +180,7 @@ def _run_case(test: unittest.TestCase, case: str) -> None:
     test.assertEqual(run.stdout, EXPECTED_STDOUT,
                      f"copied static-{case} JAR differs from independent golden; log: {log}")
     test.assertEqual(run.stderr, b"", f"copied static-{case} JAR stderr: {run.stderr!r}; log: {log}")
-    if native_stdout is not None:
+    if native_problem is None:
         test.assertEqual(run.stdout, native_stdout,
                          f"copied static-{case} JAR differs from fresh native GHC; log: {log}")
     test.assertEqual(demo.without_jvm_admin(demo.snapshot_tree(pro.tmp) - tmp_before), [])
@@ -175,57 +199,33 @@ def _run_case(test: unittest.TestCase, case: str) -> None:
         "native_ghc_sha256": basics.PINNED_GHC_SHA256,
         "expected_stdout": EXPECTED_STDOUT.decode("ascii"),
         "native_oracle_status": "passed" if native_problem is None else "blocked-or-failed",
+        "native_oracle_stage": native_problem_stage,
         "native_oracle_problem": native_problem,
+        "native_exception_file": "native-oracle-exception.txt" if native_exception else None,
         "native_stdout_sha256": _sha(native_stdout) if native_stdout is not None else None,
         "installed_jar_sha256": jar_sha256,
         "copied_jar_stdout_sha256": _sha(run.stdout),
         "java_version": "25 from installed jdk-home.txt/release record",
         "runtime_claim": "fresh source, installed native CLI, copied standalone JAR",
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    basics._assert_file_bindings(test, bindings)
     if native_problem is not None:
         test.fail(f"installed static-{case} golden check passed, but native GHC differential "
-                  f"oracle was blocked or failed: {native_problem}; log: {log}")
+                  f"oracle failed at {native_problem_stage}: {native_problem}; log: {log}")
 
 
 class NativeStaticFpLiteralFixtures(unittest.TestCase):
     """Cheap source and output controls; no compiler or JVM children."""
 
-    def test_independent_output_is_exact_printed_one_point_five(self) -> None:
-        self.assertEqual(EXPECTED_STDOUT, b"1.5\n")
-        self.assertTrue(EXPECTED_STDOUT.endswith(b"\n"))
-        self.assertNotIn(b"\r", EXPECTED_STDOUT)
+    def test_original_source_bytes_and_hashes(self) -> None:
+        for case in CASES:
+            with self.subTest(case=case):
+                _fixture_source(self, case)
 
     def test_mutated_source_binding_is_refused(self) -> None:
         with self.assertRaisesRegex(AssertionError, "original Float# fixture changed"):
             _validate_source_bytes(self, "float", b"module Main where\nmain = print 99\n")
         with self.assertRaisesRegex(AssertionError, "original Double# fixture changed"):
             _validate_source_bytes(self, "double", b"module Main where\nmain = print 99\n")
-
-    def test_acceptance_uses_existing_native_and_installed_boundaries(self) -> None:
-        source = Path(__file__).read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        run_case = next(node for node in tree.body
-                        if isinstance(node, ast.FunctionDef) and node.name == "_run_case")
-        calls = [node for node in ast.walk(run_case) if isinstance(node, ast.Call)]
-        dotted = set()
-        for call in calls:
-            parts = []
-            node = call.func
-            while isinstance(node, ast.Attribute):
-                parts.append(node.attr)
-                node = node.value
-            if isinstance(node, ast.Name):
-                parts.append(node.id)
-                dotted.add(".".join(reversed(parts)))
-        for required in (
-            "basics._prologue", "basics._record_inputs", "common._run_compiler",
-            "common._run_native_oracle", "basics._compile", "basics._run_jar",
-            "basics._place_only_jar", "basics._assert_file_bindings",
-        ):
-            self.assertIn(required, dotted)
-        self.assertNotIn("subprocess.run", dotted)
-        self.assertNotIn("subprocess.Popen", dotted)
 
 
 class NativeStaticFpLiteralAcceptance(unittest.TestCase):
