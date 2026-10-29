@@ -269,6 +269,56 @@ class AdapterTest(unittest.TestCase):
                                             str(self.compiler), *args]))
         self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
 
+    def test_exact_leased_installed_target_uses_one_direct_exec(self):
+        args = ['-O0', '-v0', 'cgrun003.hs', '-o', 'cgrun003', '-dcore-lint']
+        env = dict(self.env, **{adapter.LEASE_ENV: '1',
+                                adapter.INSTALLED_COMMAND_ENV: str(self.compiler)})
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr), \
+                mock.patch.object(adapter, 'restore_python_signals') as restore, \
+                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
+            with self.assertRaises(Executed):
+                adapter.main(args, env)
+        restore.assert_called_once_with()
+        execute.assert_called_once_with(str(self.compiler), [str(self.compiler), *args],
+                                        adapter.compiler_environment(env, adapter.load_target(env)))
+        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+
+    def test_leased_route_refuses_malformed_marker_or_unbound_target_before_exec(self):
+        for marker, configured in (("0", str(self.compiler)), ("true", str(self.compiler)),
+                                   ("", str(self.compiler)), ("1", ""),
+                                   ("1", "relative/compiler"),
+                                   ("1", "/other/bin/" + adapter.COMPILER_NAME),
+                                   ("1", str(self.compiler) + "\n")):
+            env = dict(self.env, **{adapter.LEASE_ENV: marker,
+                                    adapter.INSTALLED_COMMAND_ENV: configured})
+            with self.subTest(marker=marker, configured=configured):
+                rc, _out, err, execute = self.invoke(['-o', 'prog', 'Main.hs'], env)
+                self.assertEqual(rc, 2)
+                self.assertIn('ghc-testsuite compiler adapter:', err)
+                execute.assert_not_called()
+
+    def test_leased_route_still_requires_caller_bound_compiler_profile(self):
+        env = dict(self.env, **{adapter.LEASE_ENV: '1',
+                                adapter.INSTALLED_COMMAND_ENV: str(self.compiler),
+                                adapter.PROFILE_ENV: '/__jvm_harness_memory__/missing.sb'})
+        rc, _out, err, execute = self.invoke(['-o', 'prog', 'Main.hs'], env)
+        self.assertEqual(rc, 2)
+        self.assertIn('compiler sandbox profile is unavailable', err)
+        execute.assert_not_called()
+
+    def test_no_lease_preserves_single_sandbox_route_even_with_configured_target(self):
+        args = ['-O0', 'Main.hs', '-o', 'prog']
+        env = dict(self.env, **{adapter.INSTALLED_COMMAND_ENV: str(self.compiler)})
+        with mock.patch.object(adapter, 'restore_python_signals'), \
+                mock.patch.object(os, 'execve', side_effect=Executed()) as execute:
+            with self.assertRaises(Executed):
+                adapter.main(args, env)
+        execute.assert_called_once()
+        self.assertEqual(execute.call_args.args[:2],
+                         (adapter.SANDBOX, [adapter.SANDBOX, '-f', str(self.profile),
+                                            str(self.compiler), *args]))
+
     def test_original_O2_source_action_and_golden_remain_upstream_owned(self):
         source = adapter.PINNED_SOURCE / 'testsuite/tests/primops/should_run'
         for name, expected in (

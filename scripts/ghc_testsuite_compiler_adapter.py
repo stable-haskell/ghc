@@ -22,9 +22,12 @@ GHC_JVM_TEST_COMPILER selects one absolute installed bin/jvm-unknown-java25-ghc.
 Metadata checks bind that prefix's frontend/profile and recorded JDK; they do
 not prove an installation qualified, nor interrogate the host GHC. Actual runs
 still require a caller-bound complete installation and the existing admitted
-whole-tree/resource controller. That controller keeps the harness outside SB;
-this adapter execs its caller-bound compiler SB once, preserving FDs/status.
-The separate upstream target wrapper applies the guest SB once.
+whole-tree/resource controller. That controller keeps the harness outside SB.
+With no native lease request, this adapter execs the caller-bound compiler SB
+once. For the exact leased installed native command, the controller admits and
+supervises trusted native orchestration directly; generated frontend and guest
+stages retain their product-owned sandbox boundaries. The separate upstream
+target wrapper still applies the guest SB once. All routes preserve FDs/status.
 
 No executable is run by queries or configuration. Python here is a development
 test tool and is not an installed production compilation dependency.
@@ -47,6 +50,8 @@ PINNED_REV = '2c2ebfa8a18a017f023d3681efc98e6731281abd'
 GHC_CONFIG_SHA256 = 'ebcd7e709f6efe0cf149d7fd36fa8a99f4aa3763fd3b28a4015b391c6582ed08'
 COMPILER_ENV = 'GHC_JVM_TEST_COMPILER'
 PROFILE_ENV = 'GHC_JVM_TEST_COMPILER_PROFILE'
+LEASE_ENV = 'GHC_JVM_NATIVE_PLAN_LEASED'
+INSTALLED_COMMAND_ENV = 'GHC_JVM_DEMO_CMD'
 COMPILER_NAME = 'jvm-unknown-java25-ghc'
 SANDBOX = '/usr/bin/sandbox-exec'
 MAX_METADATA = 1048576
@@ -226,6 +231,37 @@ def compiler_environment(environ: Mapping[str, str], target: InstalledTarget) ->
     return result
 
 
+def compiler_exec(environ: Mapping[str, str], target: InstalledTarget,
+                  profile: Path) -> tuple[str, list[str]]:
+    """Choose the existing sandbox route or exact leased native orchestration.
+
+    The installed driver launches its own generated frontend/guest stages
+    under their product-owned policies. Wrapping that trusted orchestration
+    in the compiler trial profile would nest sandbox-exec and prevent those
+    stages from applying their distinct policies. The lease marker is only a
+    request; the caller must independently admit and supervise this process
+    tree. In its absence preserve the historical single sandbox exec exactly.
+    """
+    lease = environ.get(LEASE_ENV)
+    if lease is None:
+        return SANDBOX, [SANDBOX, '-f', str(profile), str(target.compiler)]
+    if lease != '1':
+        raise AdapterError(f'{LEASE_ENV} must be exactly 1 when present')
+    raw = environ.get(INSTALLED_COMMAND_ENV, '')
+    if not raw or '\0' in raw or any(c in raw for c in '\r\n') or not Path(raw).is_absolute():
+        raise AdapterError(f'{INSTALLED_COMMAND_ENV}: leased route needs an absolute executable path')
+    try:
+        configured = Path(raw).resolve(strict=True)
+        selected = target.compiler.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise AdapterError(f'{INSTALLED_COMMAND_ENV}: cannot resolve leased executable') from error
+    if configured != selected or not configured.is_file() or not os.access(configured, os.X_OK):
+        raise AdapterError(f'{INSTALLED_COMMAND_ENV}: leased executable differs from validated installed target')
+    # Native orchestration is admitted by the outer controller. Preserve its
+    # child policy construction and all generated-stage sandbox boundaries.
+    return str(target.compiler), [str(target.compiler)]
+
+
 def restore_python_signals() -> None:
     """Only subprocess restore_signals cases; preserve caller-custom handlers."""
     for name in ('SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):
@@ -252,9 +288,9 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # owned test root before launch. Exec preserves stdin/stdout/stderr,
         # exit and signal behavior; upstream timeout + outer guard own cleanup.
         clean = compiler_environment(env, target)
+        executable, prefix = compiler_exec(env, target, profile)
         restore_python_signals()
-        os.execve(SANDBOX, [SANDBOX, '-f', str(profile), str(target.compiler), *forwarded],
-                  clean)
+        os.execve(executable, [*prefix, *forwarded], clean)
         raise AdapterError('exec unexpectedly returned')
     except (AdapterError, OSError, UnicodeError, json.JSONDecodeError, RecursionError) as error:
         print(f'ghc-testsuite compiler adapter: {error}', file=sys.stderr)

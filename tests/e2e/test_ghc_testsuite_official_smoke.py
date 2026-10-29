@@ -10,8 +10,11 @@ UNRUN until an existing admitted complete-tree controller runs this selector.
 It compares the fresh program with upstream's protected 42-LF golden; it does
 not claim a fresh native-GHC oracle, native-plan selection or broad compatibility.
 
-The trusted official harness stays outside the guest sandbox. Its maintained
-compiler adapter and target wrapper each exec their caller-bound sandbox once.
+The trusted official harness stays outside the guest sandbox. For the exact
+leased installed native compiler, its adapter execs the trusted orchestration
+binary directly under outer admission; generated frontend stages retain their
+product-owned policies. The target wrapper still execs Java under its
+caller-bound guest sandbox.
 Required GHC_JVM_TEST_COMPILER, GHC_JVM_TEST_COMPILER_PROFILE and
 GHC_JVM_TEST_RUNTIME_PROFILE select the same installation and immutable profiles.
 GHC_JVM_NATIVE_PLAN_LEASED=1 is a prerequisite request, never admission proof.
@@ -64,7 +67,7 @@ ADAPTER_PATH = ROOT / 'scripts/ghc_testsuite_compiler_adapter.py'
 CONFIG_PATH = ROOT / 'tests/ghc-testsuite/jvm-normal-config.py'
 WRAPPER_PATH = ROOT / 'scripts/ghc_testsuite_target_wrapper.py'
 ADAPTER_PINS = {
-    ADAPTER_PATH: '51f9c6c3ab38c1b3bca61806f5cfb015b9628081339c659647e33379f6f0aa81',
+    ADAPTER_PATH: '866b32f0ace89399fd782ad7022dcf902a336ca154dce0394419fc9497c70372',
     CONFIG_PATH: '501bc4b99ffc6ea60adbb26e1c6fc40afaf91289b1055b015b7d3bb1d7a0ce65',
     WRAPPER_PATH: '56b8a39a9e071baa9a85065d5fe48e3bb36cb680f69d112f3c5a4cffd6d2ffcc',
 }
@@ -159,6 +162,13 @@ def _harness_env(environ, work, target, profiles):
                GHC_JVM_TEST_RUNTIME_PROFILE=str(profiles[1]),
                PYTHONDONTWRITEBYTECODE='1', PYTHONUNBUFFERED='1')
     for key in OPTION_NAMES:
+        if key in environ:
+            env[key] = environ[key]
+    # This existing outer lease/configuration selects the trusted native
+    # orchestration route. Never synthesize either value: the installed
+    # adapter still validates the selected executable and the outer controller
+    # remains responsible for admission and complete-tree supervision.
+    for key in ('GHC_JVM_NATIVE_PLAN_LEASED', 'GHC_JVM_DEMO_CMD'):
         if key in environ:
             env[key] = environ[key]
     env.pop('GHCRTS', None)
@@ -533,6 +543,8 @@ class OfficialSmokeControls(unittest.TestCase):
 
     def test_common_option_channels_are_preserved_for_ordered_adapter_forwarding(self):
         environment = {'TEST_HC_OPTS': "-O1 -dcore-lint", 'EXTRA_HC_OPTS': '-O0',
+                       'GHC_JVM_NATIVE_PLAN_LEASED': '1',
+                       'GHC_JVM_DEMO_CMD': '/installed/bin/jvm-unknown-java25-ghc',
                        'JAVA_HOME': '/ambient', 'GHC_JVM_HOME': '/other', 'NPM_TOKEN': 'fake-only'}
         target = mock.Mock(compiler=Path('/installed/bin/jvm-unknown-java25-ghc'))
         profiles = (Path('/owned/compiler.sb'), Path('/owned/runtime.sb'))
@@ -541,6 +553,8 @@ class OfficialSmokeControls(unittest.TestCase):
         self.assertEqual([env[k] for k in OPTION_NAMES], [environment[k] for k in OPTION_NAMES])
         self.assertEqual(env['GHC_JVM_TEST_COMPILER'], str(target.compiler))
         self.assertEqual([env[k] for k in PROFILE_NAMES], list(map(str, profiles)))
+        self.assertEqual(env['GHC_JVM_NATIVE_PLAN_LEASED'], '1')
+        self.assertEqual(env['GHC_JVM_DEMO_CMD'], environment['GHC_JVM_DEMO_CMD'])
         for key in ('JAVA_HOME', 'GHC_JVM_HOME', 'NPM_TOKEN'):
             self.assertNotIn(key, env)
         with self.assertRaises(adapter.AdapterError):
@@ -550,6 +564,20 @@ class OfficialSmokeControls(unittest.TestCase):
         self.assertEqual(adapter.compile_arguments(list(forwarded)), forwarded)
         with self.assertRaises(adapter.AdapterError):
             adapter.compile_arguments(['-O0', '-dcore-lint=yes', 'cgrun003.hs', '-o', 'cgrun003'])
+
+    def test_harness_env_does_not_synthesize_native_lease_or_target(self):
+        target = mock.Mock(compiler=Path('/installed/bin/jvm-unknown-java25-ghc'))
+        profiles = (Path('/owned/compiler.sb'), Path('/owned/runtime.sb'))
+        with mock.patch.object(demo, 'clean_env', return_value={'HOME': '/owned/home', 'TMPDIR': '/owned/tmp'}):
+            env = _harness_env({}, Path('/owned'), target, profiles)
+        self.assertNotIn('GHC_JVM_NATIVE_PLAN_LEASED', env)
+        self.assertNotIn('GHC_JVM_DEMO_CMD', env)
+        for values in ({'GHC_JVM_NATIVE_PLAN_LEASED': 'maybe'},
+                       {'GHC_JVM_DEMO_CMD': '/caller/path'}):
+            with mock.patch.object(demo, 'clean_env', return_value={}):
+                forwarded = _harness_env(values, Path('/owned'), target, profiles)
+            for key, value in values.items():
+                self.assertEqual(forwarded[key], value)
 
     def test_produced_artifact_lookup_refuses_missing_duplicate_link_and_escape(self):
         work, path = Path('/owned'), Path('/owned/tmp/test/cgrun003.run.stdout')

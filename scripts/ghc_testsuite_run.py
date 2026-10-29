@@ -19,8 +19,11 @@ the compiler and guest profiles must cover the owned tmp/home paths below.
 
 This entry creates discovery/tmp/home, an unchanged upstream timeout copy
 with only its pinned-Python shebang replaced, and run-request.json. It then
-execs official runtests.py OUTSIDE the compiler/guest sandboxes. The existing
-compiler adapter and target wrapper apply their caller-bound sandbox once.
+execs official runtests.py OUTSIDE the compiler/guest sandboxes. Without a
+native lease request, the compiler adapter applies its caller-bound compiler
+sandbox. With the exact leased installed native command, it execs trusted
+orchestration directly under outer admission; generated stages retain their
+product-owned policies. The target wrapper applies its guest sandbox once.
 No pipeline, supervisor, native oracle, result normalizer or outcome counter
 is implemented here. The harness exit/signal and raw streams pass through.
 
@@ -58,7 +61,7 @@ PINNED_PYTHON = Path('/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.1
 PYTHON_SHA256 = 'd5f14903a8b6e91546cb6928a1b92845ba30369ad37f87a7fd2297eefb457c44'
 LEASE_SELECTOR = 'GHC_JVM_NATIVE_PLAN_LEASED'
 HELPERS = {
-    'scripts/ghc_testsuite_compiler_adapter.py': '51f9c6c3ab38c1b3bca61806f5cfb015b9628081339c659647e33379f6f0aa81',
+    'scripts/ghc_testsuite_compiler_adapter.py': '866b32f0ace89399fd782ad7022dcf902a336ca154dce0394419fc9497c70372',
     'scripts/ghc_testsuite_target_wrapper.py': '56b8a39a9e071baa9a85065d5fe48e3bb36cb680f69d112f3c5a4cffd6d2ffcc',
     'scripts/agent_env.py': '9da5be44f89722592e82449b6f48022fb6ea2ea60a61d64ce0318c6248e0b97c',
     'tests/ghc-testsuite/jvm-normal-config.py': '501bc4b99ffc6ea60adbb26e1c6fc40afaf91289b1055b015b7d3bb1d7a0ce65',
