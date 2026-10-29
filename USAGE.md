@@ -386,6 +386,18 @@ These are four distinct cases over separately bound recipes, not a
 ways, expected outputs and normalizers. Test flags reach the compiler or
 are explicitly refused; setup skips and unsupported requests are not passes.
 
+Record and report cumulative official attempts with
+`python3 scripts/ghc_testsuite_ledger.py add EVENT.json` and
+`python3 scripts/ghc_testsuite_ledger.py report`. The ledger is
+`state/ghc-testsuite/ledger.json`; each append preserves the attempt, while
+the report resolves the latest outcome per pinned source revision, test, way
+and profile. Include exact implementation commit, artifact hashes, effective
+flags and retained evidence in each event. Missing retained provenance is
+spelled `UNKNOWN: reason`, never inferred from current HEAD. Direct/captured
+input diagnostics do not represent official harness acceptance. Two verified
+retained normal-way passes are backfilled; their source commit and ISO
+execution timestamp remain explicitly unknown.
+
 Run the target only as the single heavy job inside the existing admitted
 complete-tree resource controller, with these caller-bound inputs:
 

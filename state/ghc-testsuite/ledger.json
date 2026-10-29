@@ -1,0 +1,75 @@
+{
+  "events": [
+    {
+      "acceptance": "official harness: 1 expected pass; 1 g1 skipped; exit 0",
+      "artifact_bindings": {
+        "accepted_install_source_tip": "a2d662336",
+        "compiler_sha256": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "rts_sha256": "060f3652302b846d3d00786a869853bcea4e657f9c5aae2380a101b0282f0fb0"
+      },
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        "/private/tmp/jvm-ghc-upstream-cgrun004-official-2/result.json",
+        "/private/tmp/jvm-ghc-upstream-cgrun004-official-2/invocation.json",
+        "/private/tmp/jvm-ghc-upstream-cgrun004-official-2/stdout.log",
+        ".build/deliverables/list-double4-batch-20261030/accepted-bindings.json"
+      ],
+      "executed_at": "UNKNOWN: retained invocation lacks ISO timestamp",
+      "execution_seconds": 50.10261587500281,
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_argv": [
+        "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/bin/python3.12",
+        "-B",
+        "-u",
+        "tests/e2e/test_ghc_testsuite_next_cases.py",
+        "GhcTestsuiteNextCodegenCase.test_cgrun004_normal",
+        "-v"
+      ],
+      "harness_exit_code": 0,
+      "implementation_commit": "UNKNOWN: install artifact source_tip is abbreviated and no full commit binding is retained",
+      "outcome": "PASS",
+      "profile": "normal:-O0 (observed upstream command)",
+      "suite": "codeGen/should_run",
+      "test": "cgrun004",
+      "way": "normal"
+    },
+    {
+      "acceptance": "official harness: 1 expected pass; 1 g1 skipped; exit 0",
+      "artifact_bindings": {
+        "accepted_install_source_tip": "1d711a994",
+        "compiler_sha256": "2b79abd2c7e32997410f6e72a912a4c7b67fe7de7269af5bb65d684b8f949336",
+        "rts_sha256": "060f3652302b846d3d00786a869853bcea4e657f9c5aae2380a101b0282f0fb0"
+      },
+      "effective_flags": [
+        "-O0"
+      ],
+      "evidence": [
+        "/private/tmp/jvm-ghc-upstream-cgrun006-official-2/result.json",
+        "/private/tmp/jvm-ghc-upstream-cgrun006-official-2/invocation.json",
+        "/private/tmp/jvm-ghc-upstream-cgrun006-official-2/stdout.log",
+        ".build/deliverables/cgrun006-batch-20261030/accepted-bindings.json"
+      ],
+      "executed_at": "UNKNOWN: retained invocation lacks ISO timestamp",
+      "execution_seconds": 55.46063825000601,
+      "ghc_source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "harness_argv": [
+        "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/bin/python3.12",
+        "-B",
+        "-u",
+        "tests/e2e/test_ghc_testsuite_next_cases.py",
+        "GhcTestsuiteNextCodegenCase.test_cgrun006_normal",
+        "-v"
+      ],
+      "harness_exit_code": 0,
+      "implementation_commit": "UNKNOWN: install artifact source_tip is abbreviated and no full commit binding is retained",
+      "outcome": "PASS",
+      "profile": "normal:-O0 (observed upstream command)",
+      "suite": "codeGen/should_run",
+      "test": "cgrun006",
+      "way": "normal"
+    }
+  ],
+  "schema": 1
+}
