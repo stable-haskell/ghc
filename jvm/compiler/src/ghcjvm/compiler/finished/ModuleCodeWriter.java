@@ -182,7 +182,9 @@ public final class ModuleCodeWriter {
       int entryLabel,
       String ownerModule,
       List<FinishedModuleReplay.Binding> constructorBindings,
-      List<PrivateInfoContext> privateInfos) {
+      List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos,
+      List<BodyLiteralContext> bodyLiterals) {
     /** Existing internal callers have no private-info context. */
     public ModuleSpec(String ownerBinaryName,
         List<FinishedModuleReplay.FinishedMethod> methods,
@@ -192,7 +194,20 @@ public final class ModuleCodeWriter {
         List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
         String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings) {
       this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
-          entryLabel, ownerModule, constructorBindings, List.of());
+          entryLabel, ownerModule, constructorBindings, List.of(), List.of(), List.of());
+    }
+
+    /** Existing callers carrying closed thunk contexts have no lexical metadata. */
+    public ModuleSpec(String ownerBinaryName,
+        List<FinishedModuleReplay.FinishedMethod> methods,
+        List<FinishedModuleReplay.Binding> methodBindings,
+        List<FinishedModuleReplay.Binding> imports,
+        List<FinishedModuleReplay.Binding> statics,
+        List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
+        String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings,
+        List<PrivateInfoContext> privateInfos) {
+      this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
+          entryLabel, ownerModule, constructorBindings, privateInfos, List.of(), List.of());
     }
 
     /** Existing internal callers have no constructor-read context. */
@@ -230,6 +245,8 @@ public final class ModuleCodeWriter {
       Objects.requireNonNull(dataBindings, "spec.dataBindings");
       Objects.requireNonNull(constructorBindings, "spec.constructorBindings");
       Objects.requireNonNull(privateInfos, "spec.privateInfos");
+      Objects.requireNonNull(lexicalInfos, "spec.lexicalInfos");
+      Objects.requireNonNull(bodyLiterals, "spec.bodyLiterals");
       methods = List.copyOf(methods);
       methodBindings = List.copyOf(methodBindings);
       imports = List.copyOf(imports);
@@ -237,6 +254,16 @@ public final class ModuleCodeWriter {
       dataBindings = List.copyOf(dataBindings);
       constructorBindings = List.copyOf(constructorBindings);
       privateInfos = List.copyOf(privateInfos);
+      lexicalInfos = List.copyOf(lexicalInfos);
+      bodyLiterals = List.copyOf(bodyLiterals);
+      if (!privateInfos.isEmpty() && !lexicalInfos.isEmpty()) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "private-info and lexical-info contexts are mutually exclusive");
+      }
+      if (lexicalInfos.isEmpty() && !bodyLiterals.isEmpty()) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "body literal pool requires lexical-info contexts");
+      }
       Set<FinishedModuleReplay.Binding> distinctConstructors =
           new LinkedHashSet<>(constructorBindings);
       if (distinctConstructors.size() != constructorBindings.size()) {
@@ -301,7 +328,9 @@ public final class ModuleCodeWriter {
       ClassDesc thisClass,
       List<FinishedModuleReplay.FinishedMethod> methods,
       List<CafSlot> cafs, String ownerModule,
-      List<PrivateInfoContext> privateInfos) {}
+      List<PrivateInfoContext> privateInfos,
+      List<LexicalInfoContext> lexicalInfos,
+      List<BodyLiteralContext> bodyLiterals) {}
 
   /**
    * Builds the module {@code ClassFile} bytes for the given spec.
@@ -422,7 +451,8 @@ public final class ModuleCodeWriter {
       checkScaffoldAgreement(methods.get(n), n);
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods,
-        caf.map(List::of).orElseGet(List::of), spec.ownerModule(), List.of());
+        caf.map(List::of).orElseGet(List::of), spec.ownerModule(), List.of(),
+        List.of(), List.of());
   }
 
   /**
@@ -515,8 +545,11 @@ public final class ModuleCodeWriter {
             "collection method binding disagrees at position " + n);
       }
     }
+    Set<Integer> lexicalPositions = validateLexicalContexts(spec, methods);
     Set<Integer> privatePositions = checkPrivateInfoContexts(spec, methods);
-    BindingGroups groups = checkBindingIdentities(methods, spec.methodBindings(), privatePositions);
+    Set<Integer> nonPublicPositions = new LinkedHashSet<>(privatePositions);
+    nonPublicPositions.addAll(lexicalPositions);
+    BindingGroups groups = checkBindingIdentities(methods, spec.methodBindings(), nonPublicPositions);
     Set<Integer> indices = new LinkedHashSet<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       indices.add(m.infos().get(0).index());
@@ -558,14 +591,15 @@ public final class ModuleCodeWriter {
           "collection data bindings are not distinct full identities");
     }
     List<CafSlot> cafs = joinCafs(spec, methods, groups.wordCases(), groups.doubleCases(),
-        groups.wordResultCases(), privatePositions);
+        groups.wordResultCases(), nonPublicPositions);
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
-      FinishedModuleReplay.verify(m, methods, spec.privateInfos());
+      FinishedModuleReplay.verify(
+          m, methods, spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals());
     }
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
-      if (privatePositions.contains(n)) continue;
+      if (nonPublicPositions.contains(n)) continue;
       boolean wordCase = containsPosition(groups.wordCases(), n);
       boolean doubleCase = containsPosition(groups.doubleCases(), n);
       boolean wordResultCase = containsPosition(groups.wordResultCases(), n);
@@ -577,7 +611,57 @@ public final class ModuleCodeWriter {
           containsPosition(groups.refCases(), n), wordCase, doubleCase, wordResultCase);
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule(),
-        spec.privateInfos());
+        spec.privateInfos(), spec.lexicalInfos(), spec.bodyLiterals());
+  }
+
+  /** Recheck lexical placement and physical body-literal reader labels at the writer boundary. */
+  private static Set<Integer> validateLexicalContexts(
+      ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
+    if (spec.lexicalInfos().isEmpty()) {
+      if (!spec.bodyLiterals().isEmpty()) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "body literal pool requires lexical-info contexts");
+      }
+      return Set.of();
+    }
+    Map<FinishedModuleReplay.Binding, Integer> publicLabels = new LinkedHashMap<>();
+    Map<FinishedModuleReplay.Binding, Set<Integer>> physicalLabels = new LinkedHashMap<>();
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      for (FinishedModuleReplay.MethodInfo info : method.infos()) {
+        physicalLabels.computeIfAbsent(method.binding(), ignored -> new LinkedHashSet<>())
+            .add(info.index());
+        if (info.kind() == FinishedModuleReplay.InfoKind.FUNCTION) {
+          Integer previous = publicLabels.putIfAbsent(method.binding(), info.index());
+          if (previous != null && previous != info.index()) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                "lexical owner has multiple public FUNCTION entry labels");
+          }
+        }
+      }
+    }
+    LexicalInfoContext.validatePlacement(spec.lexicalInfos(), publicLabels);
+    BodyLiteralContext.validatePhysicalMethods(spec.bodyLiterals(), physicalLabels);
+    Set<Integer> lexicalPositions = new LinkedHashSet<>();
+    for (LexicalInfoContext context : spec.lexicalInfos()) {
+      int found = -1;
+      for (int position = 0; position < methods.size(); position++) {
+        FinishedModuleReplay.FinishedMethod method = methods.get(position);
+        if (!method.binding().equals(context.owner())
+            || !method.name().equals("b" + context.label())
+            || method.infos().size() != 1
+            || method.infos().get(0).index() != context.infoIndex()) continue;
+        if (found >= 0) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "lexical info method is ambiguous at label " + context.label());
+        }
+        found = position;
+      }
+      if (found < 0 || !lexicalPositions.add(found)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "lexical info method is missing or duplicated at label " + context.label());
+      }
+    }
+    return Set.copyOf(lexicalPositions);
   }
 
   private static Set<Integer> checkPrivateInfoContexts(
@@ -2118,6 +2202,10 @@ public final class ModuleCodeWriter {
     clb.withField("imports", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
     clb.withField("statics", CD_OBJECT_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
     clb.withField("cons", CD_INFO_ARR, ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    if (!parts.bodyLiterals().isEmpty()) {
+      clb.withField("bodyLiterals", CD_OBJECT_ARR,
+          ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+    }
     // One private method per finished method (Codegen line 726): the
     // descriptor travels verbatim from the recorded method, and the body
     // replays through FinishedModuleReplay with the joined methods as
@@ -2125,7 +2213,8 @@ public final class ModuleCodeWriter {
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       MethodTypeDesc mt = MethodTypeDesc.ofDescriptor(m.descriptor());
       clb.withMethodBody(m.name(), mt, ClassFile.ACC_PRIVATE,
-          cb -> FinishedModuleReplay.replay(cb, m, methods, parts.privateInfos()));
+          cb -> FinishedModuleReplay.replay(
+              cb, m, methods, parts.privateInfos(), parts.lexicalInfos(), parts.bodyLiterals()));
     }
     emitConstructor(clb, parts);
     emitRun(clb, parts);
@@ -2157,6 +2246,9 @@ public final class ModuleCodeWriter {
       cb.aload(0); // Line 771.
       cb.aload(3); // Line 772.
       cb.putfield(thisClass, "cons", CD_INFO_ARR); // Line 773.
+      if (!parts.bodyLiterals().isEmpty()) {
+        BodyLiteralPoolEmitter.emit(cb, thisClass, parts.bodyLiterals());
+      }
       cb.aload(0); // Line 774.
       // One array slot per declared info index: the exact-Hello join
       // pins indices 0..4 so this equals the method count there, while

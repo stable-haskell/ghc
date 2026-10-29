@@ -365,9 +365,43 @@ public final class ModuleEnvelopeMain {
         decodeMethods(env.get("methods"), docHash, srcHash);
     List<PrivateInfoContext> privateInfos = env.containsKey("private_infos")
         ? privateInfoContexts(env.get("private_infos")) : List.of();
+    List<LexicalInfoContext> lexicalInfos = env.containsKey("lexical_infos")
+        ? LexicalInfoContext.parse(env.get("lexical_infos")) : List.of();
+    List<BodyLiteralContext> bodyLiterals = env.containsKey("body_literals")
+        ? BodyLiteralContext.parse(env.get("body_literals")) : List.of();
+    if (env.containsKey("body_literals") && bodyLiterals.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope.body_literals must be omitted when empty");
+    }
+    if (!privateInfos.isEmpty() && !lexicalInfos.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "private_infos and lexical_infos are mutually exclusive");
+    }
     List<FinishedModuleReplay.Binding> bindings = new ArrayList<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       bindings.add(m.binding());
+    }
+    if (!lexicalInfos.isEmpty()) {
+      Map<FinishedModuleReplay.Binding, Integer> publicLabels = new LinkedHashMap<>();
+      Map<FinishedModuleReplay.Binding, Set<Integer>> allLabels = new LinkedHashMap<>();
+      for (FinishedModuleReplay.FinishedMethod method : methods) {
+        for (FinishedModuleReplay.MethodInfo info : method.infos()) {
+          allLabels.computeIfAbsent(method.binding(), ignored -> new LinkedHashSet<>())
+              .add(info.index());
+          if (info.kind() == FinishedModuleReplay.InfoKind.FUNCTION) {
+            Integer old = publicLabels.putIfAbsent(method.binding(), info.index());
+            if (old != null && old != info.index()) {
+              throw new FinishedModuleReplay.FinishedRefused(
+                  "lexical owner has multiple public FUNCTION entry labels");
+            }
+          }
+        }
+      }
+      LexicalInfoContext.validatePlacement(lexicalInfos, publicLabels);
+      BodyLiteralContext.validatePhysicalMethods(bodyLiterals, allLabels);
+    } else if (!bodyLiterals.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "body_literals require lexical_infos");
     }
     Map<String, Object> manifestObj =
         EnvelopeJson.obj(env.get("manifest"), "envelope.manifest");
@@ -404,7 +438,7 @@ public final class ModuleEnvelopeMain {
     }
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
         ownerBinary, methods, bindings, imports, statics, data, specLabel, module,
-        constructorBindings(constructors), privateInfos);
+        constructorBindings(constructors), privateInfos, lexicalInfos, bodyLiterals);
     byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
@@ -423,6 +457,8 @@ public final class ModuleEnvelopeMain {
   private static List<String> keysWithPrivateInfos(List<String> keys) {
     List<String> allowed = new ArrayList<>(keys);
     allowed.add("private_infos");
+    allowed.add("lexical_infos");
+    allowed.add("body_literals");
     return List.copyOf(allowed);
   }
 
