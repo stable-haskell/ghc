@@ -60,7 +60,14 @@ public final class AlgebraicFinishedChecksCheck {
         "jump back to algebraic resume entry is refused");
     refuseBranchMutation(methods, contexts, layouts, 1, BranchMutation.WRONG_TAG,
         "wrong source tag comparison is refused");
-    System.out.println("PASS source-owned algebraic method checks, shifted-global-base projection, and 6 negative controls");
+    refuseInfoPlacement(methods, contexts);
+    refuseDuplicateInfoIndex(methods, contexts);
+    refuseForeignOwnerBinding(methods, contexts);
+    refuseBranchArmInfo(methods, contexts);
+    refuseMutation(methods, contexts, 0, op -> op instanceof FinishedModuleReplay.LdcIntOp ldc
+        && ldc.value() == 0, new FinishedModuleReplay.LdcIntOp(9),
+        "entry static words refuse a substituted reserve word");
+    System.out.println("PASS source-owned algebraic method checks, shifted-global-base projection, and 11 negative controls");
   }
 
   private static List<ConstructorLayoutContext> constructorLayouts(Object value) {
@@ -106,6 +113,68 @@ public final class AlgebraicFinishedChecksCheck {
     changed.set(methodPosition, new FinishedModuleReplay.FinishedMethod(original.binding(),
         original.owner(), original.name(), original.descriptor(), original.docHash(),
         original.srcHash(), original.maxLocals(), original.infos(), code));
+    boolean refused = false;
+    try {
+      AlgebraicFinishedChecks.verifyModule(changed, contexts);
+    } catch (FinishedModuleReplay.FinishedRefused expected) {
+      refused = true;
+    }
+    require(refused, label);
+  }
+
+  /** Owner method name and Info index must agree with the source row. */
+  private static void refuseInfoPlacement(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<AlgebraicInfoContext> contexts) {
+    FinishedModuleReplay.FinishedMethod outer = methods.get(2);
+    FinishedModuleReplay.MethodInfo info = outer.infos().getFirst();
+    FinishedModuleReplay.MethodInfo moved = new FinishedModuleReplay.MethodInfo(9,
+        info.kind(), "b9", info.formalArity(), info.incomingW(), info.incomingR(),
+        info.savedW(), info.savedR(), info.captureWordsFullWidth());
+    List<FinishedModuleReplay.FinishedMethod> changed = new ArrayList<>(methods);
+    changed.set(2, new FinishedModuleReplay.FinishedMethod(outer.binding(),
+        outer.owner(), "b4", outer.descriptor(), outer.docHash(),
+        outer.srcHash(), outer.maxLocals(), List.of(moved), outer.code()));
+    refuseChanged(changed, contexts, "Info placement mismatch vs source table is refused");
+  }
+
+  /** One Info index belongs to exactly one physical method. */
+  private static void refuseDuplicateInfoIndex(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<AlgebraicInfoContext> contexts) {
+    List<FinishedModuleReplay.FinishedMethod> changed = new ArrayList<>(methods);
+    changed.add(methods.get(2));
+    refuseChanged(changed, contexts, "duplicate info index is refused");
+  }
+
+  /** A source Info index on a foreign binding is not source-owned. */
+  private static void refuseForeignOwnerBinding(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<AlgebraicInfoContext> contexts) {
+    FinishedModuleReplay.FinishedMethod outer = methods.get(2);
+    FinishedModuleReplay.Binding leaf = new FinishedModuleReplay.Binding(
+        "binding", "main", "Main", "Leaf", "v", null, null);
+    List<FinishedModuleReplay.FinishedMethod> changed = new ArrayList<>(methods);
+    changed.set(2, new FinishedModuleReplay.FinishedMethod(leaf,
+        outer.owner(), outer.name(), outer.descriptor(), outer.docHash(),
+        outer.srcHash(), outer.maxLocals(), outer.infos(), outer.code()));
+    refuseChanged(changed, contexts, "non-source owner binding is refused");
+  }
+
+  /** A branch-arm interior index is never a method-level Info. */
+  private static void refuseBranchArmInfo(List<FinishedModuleReplay.FinishedMethod> methods,
+      List<AlgebraicInfoContext> contexts) {
+    FinishedModuleReplay.FinishedMethod child = methods.get(3);
+    FinishedModuleReplay.MethodInfo info = child.infos().getFirst();
+    FinishedModuleReplay.MethodInfo arm = new FinishedModuleReplay.MethodInfo(7,
+        info.kind(), "b7", info.formalArity(), info.incomingW(), info.incomingR(),
+        info.savedW(), info.savedR(), info.captureWordsFullWidth());
+    List<FinishedModuleReplay.FinishedMethod> changed = new ArrayList<>(methods);
+    changed.set(3, new FinishedModuleReplay.FinishedMethod(child.binding(),
+        child.owner(), "b7", child.descriptor(), child.docHash(),
+        child.srcHash(), child.maxLocals(), List.of(arm), child.code()));
+    refuseChanged(changed, contexts, "branch-arm Info as method Info is refused");
+  }
+
+  private static void refuseChanged(List<FinishedModuleReplay.FinishedMethod> changed,
+      List<AlgebraicInfoContext> contexts, String label) {
     boolean refused = false;
     try {
       AlgebraicFinishedChecks.verifyModule(changed, contexts);
