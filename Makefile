@@ -1230,6 +1230,21 @@ native-module-envelope-build: ## Strict single-job build of the native finished-
 	  native-hs/native-jar-cli/EnvelopeMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
 
+.PHONY: native-list-constructor-envelope-check compiler-native-list-constructor-check
+.NOTPARALLEL: native-list-constructor-envelope-check compiler-native-list-constructor-check
+native-list-constructor-envelope-check: native-module-envelope-build ## Emit the source-bound upstream cgrun004 native envelope
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope" +RTS -M384m -RTS \
+	  --doc tests/e2e/fixtures/upstream-cgrun004/Main.jstg.json \
+	  --source tests/e2e/fixtures/upstream-cgrun004/cgrun004.hs \
+	  --out "$(BUILD_ROOT)/native-cli/list-constructor-envelope.json" \
+	  --sha256sum "$$(command -v sha256sum)"
+
+compiler-native-list-constructor-check: native-list-constructor-envelope-check compiler-build-fast ## Verify and execute native list construction against the unchanged source fixture
+	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 \
+	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" \
+	  ghcjvm.compiler.finished.NativeListConstructorExecutionCheck \
+	  "$(BUILD_ROOT)/native-cli/list-constructor-envelope.json"
+
 .PHONY: native-fma-worker-check-build native-fma-worker-check compiler-native-fma-worker-check
 .NOTPARALLEL: native-fma-worker-check-build
 native-fma-worker-check-build: ## Build the source-bound native FMA worker-library regression

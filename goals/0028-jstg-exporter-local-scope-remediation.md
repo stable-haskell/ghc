@@ -2237,23 +2237,62 @@ Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
 Current execution allocation (2026-10-30 KST): latest user directive ADOPTED,
-superseding the old two-fix trial. Root plus three useful author sessions occupy
+superseding the old two-fix trial. Root plus three useful author sessions fit
 actual four-session capacity; no descendants, project maximum six writers,
-exactly one heavy job. Completed, queued and blocked workers are not counted
-as active implementation. Retain Sol semantic ownership; prefer Luna for
-independent implementation. Current accepted Double prefix stays immutable.
+exactly one heavy job. Completed/queued/blocked workers are never counted as
+active implementation. Retain Sol semantic ownership; prefer Luna for independent
+implementation. Accepted installations stay immutable while the next batch is prepared.
 
 | Owner / model | Actual work | Reserved paths | Next result / dependency |
 | --- | --- | --- | --- |
-| Root / gpt-6.1-sol | Integration, consequential review and qualification | Integration tree; Java FinishedModuleReplay, build/install, CURRENT | Double Main accepted. Next no-Python-assets two-source acceptance; batch list and three other Double callers next. |
-| sol_native_apply_finish / gpt-6.1-sol | Implementation: retained native list semantic integration | New isolated WT; ModuleListConstructorLetMethods + native Produce/Envelope/Scaffold/FinishedMethod | Source-proven cgrun004 full envelope and assembly replay, exact placement/static/constructor joins; no heavy without Root. |
-| luna_upstream_next / gpt-6-luna | Implementation: real generated list execution regression | Isolated local-thunk WT; new NativeListConstructorExecutionCheck.java | Actual class verifies and constructs9..1 with correct fields/charge/tail; depends on Sol envelope and Root Java admission. Source/helper/test commits delivered, authors retained. |
-| luna_closure_link_finish / gpt-6-luna | Implementation: remaining three Double FMA callers | Isolated Double FMA WT; helper/check, native-double-fma fixtures/test | All3 O1 captures now pass; source/helper predicate and maintained installed selectors next. No new ABI/shared hooks. |
+| Root / gpt-6.1-sol | Senior supervision, integration, consequential review and qualification | Integration tree; shared Java writer/replay/envelope, Make/install, CURRENT | New list + Double3 batch and official cgrun004 passed. Integrate source-bound006 and additive captured-thunk contexts next; one leased build/test at a time. |
+| sol_native_apply_finish / gpt-6.1-sol | Implementation: retained native T7689 source/capture/codec owner | Isolated T7689 WT; ModuleLexicalThunkPlan + native Model/Request/source projection | Actual947936 AST gives136 private thunks, max4W4R and four mixed resumes. Pure source plan/check passed; additive lexical_infos codec on the frozen closed schema next. No bytecode/runtime result yet. |
+| luna_upstream_next / gpt-6-luna | Implementation: new typed Java lexical context | Isolated lexical-info WT; LexicalInfoContext.java/Check only | 42 focused controls pass after RHS-vs-tail and per-owner placement fixes. Root reviews/intakes before shared consumer wiring; no expensive run claimed. |
+| luna_stm_retry_slice / gpt-6-luna | Implementation: cgrun006 bounded source family and existing closed-thunk method emission | Isolated006 WT; new ModuleLazyListTakePlan/Methods/Checks and fixture | Original recursive static list is supported by existing Linker SCC holders. Native producer currently refuses recursive static group; source/method plan derives identities and literal values, then Root wires existing zero-capture private ABI. |
 
-No session slot is free. The no-Python test author completed and remains
-available for corrections without occupying a live slot. Source deliveries,
-focused runtime checks and full compiled-program qualification stay separate.
-No new routine approval/review-clock/orchestration framework or push.
+The completed Double/T7689-fixture author is retained for corrections without a
+live slot. Source deliveries, focused physical execution and compiled Haskell
+qualification remain separate. A slot waiting on the frozen source contract or
+single-heavy lease is reported as waiting, never active implementation. No filler,
+new approval/review-clock/orchestration layer, changed caps/oracles, or push.
+
+Latest integrated batch sourcea2d662336 built22.556s; generated-source checks
+pass52 actual list construction assertions and re-derive all three new Double
+envelopes. First fmadd envelope remains9a5ced42 exact. Separate installation
+`/private/tmp/jvm-ghc-install-0029-list-double4` passed205.026s. Two maintained
+selectors passed253.965s (outer255.576s), covering FOUR fresh native/installed
+programs: original cgrun004 and fmsub/fnmadd/fnmsub Double Main, with TWO copied
+JAR launches EACH, exact native/golden stdout, empty runtime stderr and exit0.
+All8 Float/Double FMA operations now have full-Main results across bound
+installations, plus the earlier192 worker edge observations/768 assertions.
+New global primop names:0; no broad IEEE/base/Goal0029 compatibility claim.
+Retained667 installed bindings +4 JARs under
+`.build/deliverables/list-double4-batch-20261030/`. Official cgrun004 then
+passed1 normal+1g1skip in49.979s (outer50.103s). Its preceding official runtime
+error used a stale cgrun005-only extraction policy; the preserved correction
+changes only the owned case path prefix to004, no permission/cap expansion.
+Official cgrun006 is a genuine compile failure at recursive-group scope;
+fresh O0 capture9a306449... now available, no runtime pass claimed.
+
+No-Python-assets acceptance now PASS148.554s (outer152.996s): copied native-only
+installation, fresh Hello then changed greeting at the SAME source/JAR paths,
+compiler source/JSTG/JAR receipts and actual native-envelope timing phases,
+distinct preserved JARs and four copied-only launches with exact output/empty
+stderr/exit0. Fixture preparation passed2.046s after the exact historical
+provenance-line fix; no operational original-prefix references allowed.
+Retained `.build/deliverables/no-python-assets-batch-20261030/`. This is the
+asset-free native route, NOT global Python exec/read denial, which stays open.
+
+T7689 next consumer seam is additive/frozen: RefLexicalBodyAlt selects nonempty
+lexical_infos, excludes old private_infos/resumes; role thunk/resume rows bind
+source owner, allocating-Let/case paths, labels and typed INT/REF captures or
+saved state. Logical THUNK arity0 is distinct from existing thunkBlock factory
+execution geometry. Bounded Arrays.copyOf prefixes feed existing Thunk/ConN
+constructors; no new FinishedOp vocabulary or RTS ABI. Exact code-owned
+expression bytes intern per module, distinct from top-level Addr identities
+(as legacy Codegen/Linker/Addr do); no UTF8 re-encoding/NUL append. Literal uses
+stay out of foreign-label namespace. Old families and bytes take priority.
+These are interface decisions and source-plan evidence, not executed T7689.
 
 Latest new full-program result: sourcec6603e285 built13.307s; separate compiler
 check build8.200s;353 legacy +28 actual Float +28 actual Double writer checks
@@ -2271,14 +2310,13 @@ mismatch before installed compilation; original oracle/helper unchanged.
 The new test now uses the already established immutable385 full-byte oracle.
 Acceptance2 compiled successfully but exhausted its mistakenly lower384MiB
 JVM heap before Haskell execution; test now uses established1GiB, no hard-cap
-increase. Both original failures are preserved. Three other Double full Main
-programs remain UNRUN; their O1 captures passed one1.026s bound batch.
+increase. Both original failures are preserved. The three other Double full Main programs now pass in the assembled batch above;
+their O1 captures passed one1.026s bound batch.
 
 No-Python-assets strengthened test compiles Hello and a changed greeting
 through the same copied native installation and output paths, binds each
 production source/JSTG/JAR receipt and native timing phases, preserves distinct
-JARs, and launches each twice. Source fixture controls pass; qualification
-PENDING. First setup copy refused historical install_prefix in provenance;
+JARs, and launches each twice. Source fixture controls and the two-source qualification now pass (current result above). First setup copy refused historical install_prefix in provenance;
 minimal exact-history-line guard correction ba4ff6495 preserves bytes/hashes
 and still refuses original operational paths (14+14 fixture controls pass).
 This is asset-absence qualification, not global Python exec/read denial.
