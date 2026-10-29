@@ -133,7 +133,7 @@ def _compiled_source(work):
     return smoke._unique_output(work, f'{CASE}.hs')
 
 
-def _observe_result(work, returncode):
+def _observe_result(work, returncode, expected_summary=EXPECTED_SUMMARY):
     outputs = {suffix: _optional_output(work, f'{CASE}.{suffix}')
                for suffix in ('comp.stderr', 'run.stdout', 'run.stderr')}
     summary_raw = smoke._read_report(work, 'summary.txt')
@@ -162,7 +162,7 @@ def _observe_result(work, returncode):
           or outputs['run.stdout'] != (UPSTREAM / 'tests' / DIRECTORY / f'{CASE}.stdout').read_bytes()
           or outputs['run.stderr'] != b''):
         category = 'runtime-failure'
-    elif (returncode == 0 and counters == EXPECTED_SUMMARY and suite.get('tests') == '1'
+    elif (returncode == 0 and counters == expected_summary and suite.get('tests') == '1'
           and suite.get('failures') == '0' and suite.get('errors') == '0'
           and len(suite) == 1 and testcase is not None
           and testcase.get('name') == f'{CASE}(normal)'):
@@ -378,7 +378,7 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
                                         smoke.common._limited(argv), work / 'discovery',
                                         smoke.HARNESS_WALL, env, tee_output=True)
                 classification, outputs, counters, suite, reason = _observe_result(
-                    work, result.returncode)
+                    work, result.returncode, expected_summary=smoke.SUMMARY)
                 (log / 'result-evidence-cgrun005.json').write_text(json.dumps({
                     'classification': classification, 'returncode': result.returncode,
                     'counters': counters, 'junit_reason': reason,
@@ -455,6 +455,34 @@ class GhcTestsuiteNextCodegenCase(unittest.TestCase):
             self.assertEqual(argv[argv.index('--only') + 1], 'cgrun005')
             self.assertEqual(argv[argv.index('--way') + 1], 'normal')
             self.assertNotIn('-O2', argv)
+
+    def test_observer_pass_counts_follow_each_original_way_selection(self):
+        cases = (
+            ('T7689', 'primops/should_run', EXPECTED_SUMMARY),
+            ('cgrun005', 'codeGen/should_run', smoke.SUMMARY),
+        )
+        module = sys.modules[__name__]
+        for case, directory, expected_summary in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as raw:
+                work = Path(raw).resolve()
+                (work / 'tmp').mkdir()
+                (work / 'results').mkdir()
+                expected_stdout = (UPSTREAM / 'tests' / directory / f'{case}.stdout').read_bytes()
+                (work / 'tmp' / f'{case}.comp.stderr').write_bytes(b'')
+                (work / 'tmp' / f'{case}.run.stdout').write_bytes(expected_stdout)
+                (work / 'tmp' / f'{case}.run.stderr').write_bytes(b'')
+                (work / 'results/summary.txt').write_text('\n'.join(
+                    f'{value} {label}' for label, value in expected_summary.items()) + '\n')
+                (work / 'results/junit.xml').write_text(
+                    f'<testsuites><testsuite tests="1" failures="0" errors="0">'
+                    f'<testcase name="{case}(normal)" classname="normal" />'
+                    f'</testsuite></testsuites>')
+                with mock.patch.object(module, 'CASE', case), \
+                     mock.patch.object(module, 'DIRECTORY', directory):
+                    category, _, counters, _, _ = _observe_result(
+                        work, 0, expected_summary=expected_summary)
+                self.assertEqual(category, 'pass')
+                self.assertEqual(counters, expected_summary)
 
 
 if __name__ == '__main__':
