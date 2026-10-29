@@ -223,11 +223,12 @@ public final class AssembleExecutable {
           String unit = Json.str(link.get("unit"), relative + ".unit");
           String module = Json.str(link.get("module"), relative + ".module");
           String className = Json.str(link.get("class"), relative + ".class");
-          if (unit.isEmpty() || module.isEmpty()) {
-            throw new IOException(relative + ": empty unit/module identity");
+          if (!validUnitIdentity(unit) || !validModuleIdentity(module)) {
+            throw new IOException(relative + ": invalid unit/module identity");
           }
           String prefix = "hs/" + unit + "/" + module.replace('.', '/');
-          if (!className.equals(prefix) && !className.startsWith(prefix + "$")) {
+          if (!validClassIdentity(className)
+              || (!className.equals(prefix) && !className.startsWith(prefix + "$"))) {
             throw new IOException(relative + ": class " + className
                 + " is outside unit/module namespace " + prefix);
           }
@@ -235,7 +236,8 @@ public final class AssembleExecutable {
           if (previous != null) {
             throw new IOException(relative + ": duplicate link namespace " + prefix);
           }
-          if (!Files.isRegularFile(stage.resolve(className + ".class"))) {
+          Path classPath = stage.resolve(className + ".class").normalize();
+          if (!classPath.startsWith(stage.normalize()) || !Files.isRegularFile(classPath)) {
             throw new IOException(relative + ": missing declared module class " + className + ".class");
           }
         } catch (Json.Refused | IllegalArgumentException e) {
@@ -272,6 +274,27 @@ public final class AssembleExecutable {
         throw new IOException(className + ": " + e.getMessage(), e);
       }
     }
+  }
+
+  private static boolean validUnitIdentity(String unit) {
+    return !unit.isEmpty() && !unit.contains("/") && !unit.contains("\\")
+        && !unit.equals(".") && !unit.equals("..");
+  }
+
+  private static boolean validModuleIdentity(String module) {
+    if (module.isEmpty() || module.contains("/") || module.contains("\\")) return false;
+    for (String segment : module.split("\\.", -1)) {
+      if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) return false;
+    }
+    return true;
+  }
+
+  private static boolean validClassIdentity(String name) {
+    if (name.isEmpty() || name.startsWith("/") || name.contains("\\") || name.contains(".")) return false;
+    for (String segment : name.split("/", -1)) {
+      if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) return false;
+    }
+    return true;
   }
 
   private static void deleteTree(Path root) {

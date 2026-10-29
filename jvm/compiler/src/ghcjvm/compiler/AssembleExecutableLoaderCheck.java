@@ -77,6 +77,23 @@ public final class AssembleExecutableLoaderCheck {
       require(shard.stderr().contains(MODULE + "$Shard"), "shard refusal must identify the shard");
       require(!Files.exists(freshShard), "failed shard assembly must not publish a JAR");
 
+      String[][] invalidIdentities = {
+        {"../escape", "Main", "hs/../escape/Main"},
+        {"main", "Main/../../outside", "hs/main/Main/../../outside"},
+        {"main", "Main", "/tmp/escape"},
+        {"main", "Main", "hs//main/Main"},
+        {"main", "Main", "hs/main//Main"}
+      };
+      for (int i = 0; i < invalidIdentities.length; i++) {
+        String[] identity = invalidIdentities[i];
+        Path invalid = root.resolve("invalid-identity-" + i + ".jar");
+        writeProgram(program, generated(MODULE, null, false), Map.of(),
+            identity[0], identity[1], identity[2]);
+        Result refused = assemble(program, rts, invalid);
+        require(refused.status() == 1, "invalid identity must refuse assembly: " + identity[2]);
+        require(!Files.exists(invalid), "invalid identity must not publish a JAR: " + identity[2]);
+      }
+
       writeProgram(program, generated(MODULE, "Ljava/util/Arrays;", false), Map.of());
       Result rebuild = assemble(program, rts, accepted);
       require(rebuild.status() == 1, "invalid rebuild must fail");
@@ -117,17 +134,22 @@ public final class AssembleExecutableLoaderCheck {
 
   private static void writeProgram(Path program, byte[] mainClass, Map<String, byte[]> shards)
       throws Exception {
+    writeProgram(program, mainClass, shards, "main", "Main", MODULE);
+  }
+
+  private static void writeProgram(Path program, byte[] mainClass, Map<String, byte[]> shards,
+      String unit, String module, String className) throws Exception {
     try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(program))) {
       put(zip, MODULE + ".class", mainClass);
       for (Map.Entry<String, byte[]> shard : shards.entrySet()) {
         put(zip, shard.getKey() + ".class", shard.getValue());
       }
       put(zip, MODULE + ".link.json", ghcjvm.rts.Json.render(Map.of(
-          "class", MODULE,
+          "class", className,
           "format", "ghc-jvm-link",
-          "module", "Main",
+          "module", module,
           "rts_abi", Abi.RTS_ABI,
-          "unit", "main",
+          "unit", unit,
           "version", 2)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
       put(zip, EntryRecord.ENTRY_PATH, EntryRecord.forMain("Main", true).toJsonBytes());
     }
