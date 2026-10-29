@@ -2237,20 +2237,24 @@ Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
 Current execution allocation (2026-10-30 KST): the latest user directive is
-ADOPTED. Root plus three author sessions occupy actual four-session capacity;
+ADOPTED. Root plus three Luna author sessions occupy actual four-session capacity;
 no descendants, project maximum six writers, exactly one heavy job. Completed,
 queued and blocked workers are not counted as active implementation. Retain
 existing Sol semantic authorship; prefer Luna for independent implementation.
 
 | Owner / model | Actual work | Reserved paths | Next result / dependency |
 | --- | --- | --- | --- |
-| Root / gpt-6.1-sol | Integration + live qualification | Integration tree; shared carriers, build/install, CURRENT | cgrun005 compiler built23.583s and installed190.427s; official normal-way harness running with new prefix. Next fresh-native versus copied-JAR acceptance. |
-| sol_native_apply_finish / gpt-6.1-sol | Focused regression implementation; retained native semantic author | Isolated boxed-case WT; ModulePrivateInfoCheck/ModuleLocalThunkMethodsCheck | Add actual-source owner/path/capture/updatability/allocation-assumption refusals missing from current checks. Retained for actual cgrun findings. |
-| luna_upstream_next / gpt-6-luna | Maintained acceptance delivered; next upstream case diagnosis | Isolated local-thunk WT; test_native_closed_let_pipeline.py and new independent upstream fixtures/selectors | Integrated1291c4c61; source controls2/2 pass. Full native/installed/two-launch result UNRUN pending Root heavy job. Choose next genuine source slice without altering upstream flags/goldens. |
+| Root / gpt-6.1-sol | Integration + live qualification | Integration tree; shared carriers, build/install, CURRENT | cgrun005 accepted; current heavy job is cgrun004 official normal-way diagnostic on the unchanged accepted installation. |
+| luna_stm_retry_slice / gpt-6-luna | Bounded runtime-defect investigation, not implementation | Isolated runtime WT; HaskellStack/StackSegment/new focused check only if a remaining defect is confirmed | D028 already source-fixed with existing multi-TVar regression; no duplicate edit. Reconcile D017/D040 against current fixes before implementing. |
+| luna_upstream_next / gpt-6-luna | cgrun004 next runnable outcome; awaiting actual diagnostic | Isolated local-thunk WT; new independent upstream fixtures/selectors and family helper if required | Source/selector df347207b integrated; official diagnostic running. Retain author through fixes; no flags/golden changes. |
 | luna_closure_link_finish / gpt-6-luna | Independent Double FMA Main implementation | New isolated WT; new ModuleDoubleFmaCallLower helper/check and native-double-fma-main tests/fixtures | First source-derived shape/helper result. Shared hooks remain Root-owned; actual frontend capture waits for heavy lease. |
 
-No session slot is available now. A lane waiting for a genuine source capture
-will be reported as waiting, not active implementation. The current candidate
+No session slot is available now. One Luna lane is implementation (Double FMA),
+one owns the executing upstream outcome, and one is bounded defect investigation;
+these are not three active implementation claims. The retained Sol semantic
+author completed eight missing negative controls in3d001e958 and remains available
+for corrections without occupying a live slot. A lane waiting for a source capture
+is reported as waiting, not active implementation. The current candidate
 is stable while next-batch authors work; no second heavy build/test.
 
 Latest full-program qualification: all four Float FMA variants now have
@@ -2276,11 +2280,28 @@ frame-budget/backedge gaps before the expensive batch. Native source/envelope
 checks and45 Java actual/private mutations pass. Canonical envelope is
 c3cf7cecd62dfb7700c5965e218de18d9965b86e769507a021752a3121a8ed54.
 Build PASS23.583s; install PASS190.427s into
-`/private/tmp/jvm-ghc-install-0029-cgrun005`. Actual runtime result is PENDING:
-`/private/tmp/jvm-ghc-upstream-cgrun005-official-2/` is the current heavy job.
-The original compile refusal in official-1 remains recorded. The protected
-upstream stdout is196596LF; its old65532 source comment is not the oracle.
-Next direct selector is `NativeClosedLetPipeline.test_cgrun005_matches_fresh_native_and_two_copied_jar_runs`.
+`/private/tmp/jvm-ghc-install-0029-cgrun005`. Fresh native GHC -O0 and the
+actual installed native command now PASS the maintained cgrun005 test in63.729s
+(outer67.531s), including exact captured source/receipt, only three public
+link bindings, and two copied-only JAR launches with196596LF, empty runtime
+stderr and exit0. Result `/private/tmp/jvm-ghc-cgrun005-native-installed-acceptance-3/`;
+retained `.build/deliverables/cgrun005-batch-20261030/` with667 installed bindings;
+JAR89b2fdd341f187c15d214ed110b0727883979b4dc798060031d248525114f36d.
+The actual official upstream harness also passed normal (one pass, one g1 skip,
+zero unexpected failures) in50.333s; its outer test then failed a post-run
+source-symlink inspection. Harmless source-input guard fix a54844aaf preserves
+the strict generated-output guard and passes targeted link/copy/wrong-target/
+changed-byte controls. No duplicate expensive product pass was required.
+Original official1 refusal, official2 outer error and direct1 missing-Nix/direct2
+missing-rtsopts setup failures remain preserved; none is hidden as a pass.
+
+Double FMA source O1 capture now passes1.031s using the exact previously
+qualified frontend binding. First capture selected an unallowlisted new prefix
+and failed before frontend execution; corrected invocation reused the allowed,
+byte-identical pinned frontend without changing sandbox policy. Actual AST is
+`/private/tmp/jvm-ghc-0029-admitted/shell-tmp/Double-fma-main-frontend-2/`.
+Current next heavy command is official cgrun004 through the cgrun005 installation;
+full Double Main remains UNRUN. No broad goal completion claim.
 
 Diagnostic evidence preserved: the first Float installed compile refused
 4294967295 in metadata-only Json.render. Method-only signed-int64 transport
