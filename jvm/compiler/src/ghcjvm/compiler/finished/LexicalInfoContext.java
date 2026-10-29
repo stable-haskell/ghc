@@ -71,7 +71,10 @@ public record LexicalInfoContext(
     public int captureRefs() { return count(captures, Rep.LIFTED); }
   }
 
-  /** A nested case resume entry with one lifted incoming result. */
+  /**
+   * A nested case resume entry with one lifted incoming result. Its {@code entryLabel} names the
+   * containing logical function or thunk, not necessarily this resume's physical Info label.
+   */
   public record Resume(
       int entryLabel,
       List<Rep> incoming,
@@ -284,6 +287,14 @@ public record LexicalInfoContext(
       path.add(index);
     }
     return List.copyOf(path);
+  }
+
+  static FinishedModuleReplay.Binding parseBindingIdentity(Object value, String where) {
+    return binding(value, where);
+  }
+
+  static List<Integer> parseBinaryPath(Object value, String where) {
+    return path(value, where);
   }
 
   private static FinishedModuleReplay.Binding binding(Object value, String where) {

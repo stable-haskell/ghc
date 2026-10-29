@@ -2,10 +2,17 @@
 // Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 package ghcjvm.compiler.finished;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /** Focused typed and refusal controls for additive lexical info metadata. */
 public final class LexicalInfoContextCheck {
@@ -86,7 +93,92 @@ public final class LexicalInfoContextCheck {
         null, null);
   }
 
-  public static void main(String[] args) {
+  private static String hash(byte[] bytes) throws Exception {
+    return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+  }
+
+  private static Map<String, Object> object(Object value, String where) {
+    return ModuleEnvelopeMain.EnvelopeJson.obj(value, where);
+  }
+
+  private static List<Object> array(Object value, String where) {
+    return ModuleEnvelopeMain.EnvelopeJson.arr(value, where);
+  }
+
+  private static int number(Object value, String where) {
+    return ModuleEnvelopeMain.EnvelopeJson.num(value, where);
+  }
+
+  private static String string(Object value, String where) {
+    return ModuleEnvelopeMain.EnvelopeJson.str(value, where);
+  }
+
+  private static void actualT7689(Path path) throws Exception {
+    byte[] bytes = Files.readAllBytes(path);
+    check("actual T7689 native request SHA is pinned",
+        hash(bytes).equals("67fd064bd51b0e0f62db3ce84181b15ba245dcc633b8ffa7920cc441c36784dd"));
+    Map<String, Object> request = object(ModuleEnvelopeMain.EnvelopeJson.parse(
+        new String(bytes, StandardCharsets.UTF_8)), "request");
+    check("actual native request binds T7689 source and frontend document",
+        string(request.get("source_sha256"), "request.source_sha256").equals(
+            "cc07739aba6202cb797398c249fa5f092c41c456d9b85e98ce06cbc3cfe54c5e")
+            && string(request.get("doc_sha256"), "request.doc_sha256").equals(
+                "947936e97c4be60c90c4cde5bd53b2730753ba39052667ddd962e58f3567bf42"));
+    List<Object> bodyAlts = array(request.get("body_alts"), "request.body_alts");
+    Map<FinishedModuleReplay.Binding, Integer> publicIndices = new LinkedHashMap<>();
+    for (int i = 0; i < bodyAlts.size(); i++) {
+      String where = "request.body_alts[" + i + "]";
+      Map<String, Object> alt = object(bodyAlts.get(i), where);
+      FinishedModuleReplay.Binding id = LexicalInfoContext.parseBindingIdentity(
+          alt.get("id"), where + ".id");
+      int label = number(alt.get("label"), where + ".label");
+      int infoIndex = number(alt.get("info_index"), where + ".info_index");
+      check("public body-alt label agrees with info index " + i, label == infoIndex);
+      if (publicIndices.put(id, infoIndex) != null) {
+        throw new AssertionError("duplicate public body-alt binding identity");
+      }
+    }
+    FinishedModuleReplay.Binding main = new FinishedModuleReplay.Binding(
+        "binding", "main", "Main", "main", "v", null, null);
+    FinishedModuleReplay.Binding wrapper = new FinishedModuleReplay.Binding(
+        "binding", "main", ":Main", "main", "v", null, null);
+    check("T7689 public info placement is interleaved with its lexical block",
+        publicIndices.get(main) == 0 && publicIndices.get(wrapper) == 141);
+    Map<String, Object> ownerAlt = object(bodyAlts.get(0), "request.body_alts[0]");
+    List<LexicalInfoContext> contexts = LexicalInfoContext.parse(
+        ownerAlt.get("lexical_infos"));
+    LexicalInfoContext.validatePlacement(contexts, publicIndices);
+    long thunks = contexts.stream().filter(c -> c.role() instanceof LexicalInfoContext.Thunk).count();
+    long resumes = contexts.stream().filter(c -> c.role() instanceof LexicalInfoContext.Resume).count();
+    check("actual T7689 contains 136 local thunks and four resume infos",
+        contexts.size() == 140 && thunks == 136 && resumes == 4);
+    long eightCaptureThunks = contexts.stream().filter(c -> c.role() instanceof LexicalInfoContext.Thunk t
+        && t.captureWords() == 4 && t.captureRefs() == 4).count();
+    check("actual T7689 has 24 ordered 4W/4R local thunk environments",
+        eightCaptureThunks == 24);
+    LexicalInfoContext.Thunk eightCapture = contexts.stream()
+        .filter(c -> c.label() == 23 && c.role() instanceof LexicalInfoContext.Thunk)
+        .map(c -> (LexicalInfoContext.Thunk) c.role()).findFirst()
+        .orElseThrow(() -> new AssertionError("T7689 4W/4R sample label 23 missing"));
+    check("sample capture retains exact source order and reps",
+        eightCapture.captures().stream().map(s -> s.id().name()).toList().equals(List.of(
+            "x2", "x3", "minI", "x", "maxI", "x1", "wild2", "wild3"))
+            && eightCapture.captures().stream().map(s -> s.rep().wireName()).toList().equals(List.of(
+                "int", "int", "lifted", "int", "lifted", "int", "lifted", "lifted")));
+    Set<String> savedShapes = new TreeSet<>();
+    for (LexicalInfoContext context : contexts) {
+      if (context.role() instanceof LexicalInfoContext.Resume resume) {
+        savedShapes.add(resume.savedWords() + "/" + resume.savedRefs());
+        check("T7689 resume stays under public main entry", resume.entryLabel() == 0);
+      }
+    }
+    check("actual T7689 saved vectors cover 0/0, 1/0, 2/3 and 3/3",
+        savedShapes.equals(Set.of("0/0", "1/0", "2/3", "3/3")));
+    System.out.println("PASS actual T7689 request: " + contexts.size()
+        + " typed lexical contexts (source shape only)");
+  }
+
+  public static void main(String[] args) throws Exception {
     Map<String, Object> localThunk = thunk(List.of(0), 1, "local#1", 1, fourByFour());
     List<Object> saved = List.of(slot("x#2", 2, "int"), slot("y#3", 3, "int"),
         slot("z#4", 4, "int"), slot("p#5", 5, "lifted"),
@@ -281,6 +373,12 @@ public final class LexicalInfoContextCheck {
     placementRefused("lexical labels must remain dense", labelHole, publicEntries);
     placementRefused("owner must join public entry inventory", valid, Map.of());
 
+    if (args.length == 2 && args[0].equals("--actual-request")) {
+      actualT7689(Path.of(args[1]));
+    } else if (args.length != 0) {
+      throw new IllegalArgumentException(
+          "usage: LexicalInfoContextCheck [--actual-request REQUEST.json]");
+    }
     System.out.println("PASS " + checks + " lexical-info context checks");
   }
 }
