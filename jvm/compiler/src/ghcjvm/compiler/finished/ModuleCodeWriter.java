@@ -582,22 +582,16 @@ public final class ModuleCodeWriter {
         doubleCases.add(List.copyOf(positions));
         continue;
       }
+      if (isWordResultCaseCandidate(methods, positions)) {
+        checkWordResultCaseGroup(methods, positions);
+        pairs.add(List.copyOf(positions));
+        wordResultCases.add(List.copyOf(positions));
+        continue;
+      }
       if (isWordCaseCandidate(methods, positions)) {
         checkWordCaseGroup(methods, positions);
         pairs.add(List.copyOf(positions));
         wordCases.add(List.copyOf(positions));
-        continue;
-      }
-      if (isWordResultCaseCandidate(methods, positions)) {
-        checkWordResultCaseGroup(methods, positions);
-        pairs.add(List.copyOf(positions));
-        wordResultCases.add(List.copyOf(positions));
-        continue;
-      }
-      if (isWordResultCaseCandidate(methods, positions)) {
-        checkWordResultCaseGroup(methods, positions);
-        pairs.add(List.copyOf(positions));
-        wordResultCases.add(List.copyOf(positions));
         continue;
       }
       if (isRefCaseCandidate(methods, positions)) {
@@ -695,7 +689,7 @@ public final class ModuleCodeWriter {
   /** A THUNK-headed duplicate identity is reserved for the boxed-W1 CAF case profile. */
   private static boolean isWordCaseCandidate(
       List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions) {
-    if (positions.size() != 3) return false;
+    if (positions.size() < 2) return false;
     var entry = methods.get(positions.get(0)).infos().get(0);
     return entry.kind() == FinishedModuleReplay.InfoKind.THUNK
         && entry.formalArity() == 0 && entry.incomingW() == 0 && entry.incomingR() == 0
@@ -707,11 +701,42 @@ public final class ModuleCodeWriter {
   /** The one-result-word continuation has a THUNK entry and one RETURN_POINT. */
   private static boolean isWordResultCaseCandidate(
       List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions) {
-    return positions.size() >= 2
-        && methods.get(positions.get(0)).infos().get(0).kind()
-            == FinishedModuleReplay.InfoKind.THUNK
-        && positions.subList(1, positions.size()).stream().anyMatch(n ->
-            methods.get(n).infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT);
+    if (positions.size() < 2
+        || methods.get(positions.get(0)).infos().get(0).kind()
+            != FinishedModuleReplay.InfoKind.THUNK
+        || positions.subList(1, positions.size()).stream().noneMatch(n ->
+            methods.get(n).infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT)) {
+      return false;
+    }
+    FinishedModuleReplay.FinishedMethod entry = methods.get(positions.get(0));
+    List<FinishedModuleReplay.Op> code = entry.code();
+    int literalWordStores = 0;
+    int nextStores = 0;
+    for (int i = 0; i + 4 < code.size(); i++) {
+      if (code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 1).equals(new FinishedModuleReplay.FieldOp(
+              "getfield", "ghcjvm.rts.Fiber", "w", "[J"))
+          && code.get(i + 2) instanceof FinishedModuleReplay.LdcIntOp slot
+          && slot.value() >= 0 && slot.value() < 3
+          && code.get(i + 3) instanceof FinishedModuleReplay.LdcLongOp
+          && code.get(i + 4).equals(new FinishedModuleReplay.ArrayOp("lastore"))) {
+        literalWordStores++;
+      }
+    }
+    for (FinishedModuleReplay.Op op : code) {
+      if (op.equals(new FinishedModuleReplay.FieldOp(
+          "putfield", "ghcjvm.rts.Fiber", "next", "Lghcjvm/rts/Info;"))) nextStores++;
+    }
+    // Activate this additive profile only when its physical entry and stable-resume
+    // markers are present; other THUNK/RETURN_POINT pairs retain the legacy route.
+    boolean stableResume = positions.subList(1, positions.size()).stream().anyMatch(n ->
+        methods.get(n).infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT
+            && methods.get(n).code().stream().anyMatch(op ->
+                op instanceof FinishedModuleReplay.InvokeOp call
+                    && call.owner().equals("ghcjvm.rts.Fiber")
+                    && call.name().equals("reserveCurrentSegment")
+                    && call.descriptor().equals("(II)Z")));
+    return literalWordStores == 3 && nextStores == 1 && stableResume;
   }
 
   /** Exact THUNK0 -> one incoming W1/R0 return point for the source-bound word result. */
