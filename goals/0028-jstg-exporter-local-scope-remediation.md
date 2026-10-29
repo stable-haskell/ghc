@@ -2222,19 +2222,21 @@ binary stand unchanged — no rerun for the env record.
 ### Active execution override: Codex Luna/Sol trial (2026-10-29)
 
 Root `gpt-6.1-sol` owns senior diagnosis, integration and qualification.
-`/root/luna_native_link_fix1` (`gpt-6-luna`, isolated
-`jvm-ghc-wt-luna-native-link-trial-20261029`) has DELIVERED the read-only
-changed-greeting timeout diagnosis; retained for implementation corrections.
 `/root/luna_receipt_batch_fix1` (`gpt-6-luna`, isolated
-`jvm-ghc-wt-luna-receipt-batch-20261029`) is delivered/retained for corrections.
-`/root/sol_receipt_draft_review` (`gpt-6.1-sol`) independently accepted the
-consequential integrated deltas. Root also owns Python-denial provenance/test
-design. Root is active; Luna authors and independent Sol reviewer are
-delivered/retained (1/4 session slots occupied; heavy0/1). No duplicate ready product fix is established for
-the spare slots; only Root writes shared paths.
-ONE heavy job globally, currently FREE. Muse session
-`01a18434-b51d-7830-bcd4-60da091e00ca` is stopped; no continuation. Original
-work/logs/export `/private/tmp/jvm-ghc-muse-final-trial.json` preserved;
+`jvm-ghc-wt-luna-receipt-batch-20261029`, base c12afb7ba) is ACTIVE implementing
+actual args support in ModuleEnvelope/ModuleProduce/ModuleCollection and their
+focused checks only. Retains original CAF fix; known declared zero-result
+closures and recursive singleton code follow existing contracts, not fallback.
+`/root/luna_native_link_fix1` (`gpt-6-luna`, isolated
+`jvm-ghc-wt-luna-native-link-trial-20261029`) is ACTIVE implementing NEW
+`tests/e2e/test_native_installed_cli_options.py` for actual installed help,
+version and option refusal. Shared Make/driver/status paths stay Root-owned.
+`/root/sol_receipt_draft_review` (`gpt-6.1-sol`) independently checks the args
+semantics then consequential delta before expensive qualification. Four
+occupied session slots / four capacity, three write-capable including Root;
+no other descendants. Exactly ONE heavy job globally, currently FREE.
+Muse session `01a18434-b51d-7830-bcd4-60da091e00ca` stopped, no continuation;
+original work/logs/export `/private/tmp/jvm-ghc-muse-final-trial.json` preserved.
 hello6 was switch-cancelled, not a product failure.
 
 Integrated: mint cleanup `cbed22af6` (10 controls), fresh receipt batching
@@ -2289,10 +2291,24 @@ total390, childCPU60, and reaped their direct jobs/group gone. Cleanup
 telemetry retains signal PermissionErrors; do not claim a blanket cleanup
 qualification from these failed setup attempts. Heavy lease FREE.
 
-Next functional work: finish changed-source/arguments/local-module/atomicity
-CLI qualification using maintained selectors and actual resource bounds;
-stronger Python denial needs a diagnosed policy solution preserving nested
-stage controls. Prior Hello and no-assets evidence carries unchanged.
+NEXT REAL PRODUCT BLOCKER: standalone test03 args FAIL13.794s, native
+envelope refuses singleton recursive Main.main2, followed by known zero-result
+main2/$wmain closures (`type_reps: []`). No JAR published; no args runtime yet.
+Log `/private/tmp/jvm-ghc-luna-installed-args-1/result.json` and retained source.
+One bounded capture through the SAME installed frontend/CLI reproduced refusal
+(13.798s), retained actual doc before cleanup at
+`/private/tmp/jvm-ghc-luna-args-shape-capture-1/Main.jstg.json`, SHA256
+`f19875c63e7aad2718c74b2ef65ac774a1333e5461d05119e3b42a7a42fe58cd`.
+No producer-route switch or synthetic document. Luna keeps coherent args
+outcome through downstream corrections; Sol confirmed schema/producer meaning
+of Just[] vs unknown Nothing and existing single-recursive-binding inventory.
+Next runnable: reviewed helper delta + focused checks -> helper build/install
+and required bound receipt refresh -> unchanged test03 compile/copied-JAR
+acceptance under CPU60/4GiB/24process/390total. No retry on unchanged failure.
+Other CLI selectors (changed source/local modules/output spaces/atomicity)
+remain pending; stronger Python-denial blocked separately, not on critical
+path of these useful functional checks. Preserve previous passes/failures.
+
 Terminal.app computer-use getApp was explicitly denied by the tool for safety;
 no UI demo/screenshot claimed and no alternate UI-control bypass attempted.
 Pinned matching profile: GHC9.14/base4.22.0.0, Temurin25.0.3,
