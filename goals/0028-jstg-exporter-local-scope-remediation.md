@@ -2236,7 +2236,7 @@ before the build; authors are now delivered/retained.
 Actual active: Root qualification/integration (1/4 session slots); other
 authors/researchers delivered/retained. No ready independent consumer seam yet for the
 missing lifted-case carrier; no idle/queued-as-implementation count. ONE heavy
-job Root receipt refresh session10757, setup childCPU600/wall1800, one attempt,
+job FREE after receipt refresh PASS269.246s and local consumer refusal; setup childCPU600/wall1800,
 no-output guard600s; passing mint/supervisor builds reused. Acceptance limits
 remain CPU60/RSS4GiB/process24/log32MiB/no-output120/normal300+cleanup90/total390. No push.
 
@@ -2278,9 +2278,26 @@ Combined helper build PASS15.452s, `/private/tmp/jvm-ghc-native-local-helper-bui
 New installed helper SHA583b1cfe761d30ad90c1d3488f0d750aafe63d7e0dafae344fcf785d2f6303a3;
 seed regenerated against the same pinned GHC producer root. Prior helper/seed/
 receipt/log preserved at `/private/tmp/jvm-ghc-native-before-local-batch-20261029/`.
-Receipt refresh RUNNING, `/private/tmp/jvm-ghc-native-local-receipt-mint-1/result.json`
+Receipt refresh PASS269.246s, `/private/tmp/jvm-ghc-native-local-receipt-mint-1/result.json`
 when terminal; no new installed qualification until it passes.
-NEXT functional milestone: receipt refresh -> unchanged test04 / copied local JAR.
+Latest actual test04 after helper/receipt: FAIL18.724s at mechanical Java
+consumer's mirrored one-CAF guard; `/private/tmp/jvm-ghc-native-local-import-2/`.
+Root missed this mirror before the first refresh. Retained Sol correction
+20c7f70 integrated be0ad2f60: Optional CAF, missing-THUNK-cell refusal, no fake
+registration. Focused Java checks328+51+9 PASS, actual native-produced Main /
+Greeting consumed, Hello class bytes unchanged. Root independently reviewed.
+Next: rebuild consumer, build exact-bound archive data, install matched
+artifacts, ONE final-prefix native receipt refresh, unchanged test04.
+Make data-only operation preserves full original setup/mint recipe byte-for-
+byte; no temporary validation receipt is claimed for data-only output.
+Attempted full `make -n` executed its recursive setup shell before pinned-
+sha256sum guard stopped it (no compiler/mint). It could remove the old
+`.build/boot-receipt-prefix`; prior existence was not recorded, now absent.
+Original archive evidence preserved in `.build/boot-archive-before-zero-caf-consumer-20261029`;
+installed artifact backups and immutable native-only copy remain. Do not use
+recursive make dry-run as a no-side-effect proof.
+NEXT functional milestone: matched consumer/archive -> final receipt -> actual
+local-module copied JAR result.
 Root owns this command. Do not remint each partial source commit.
 
 Args' next real dependency is source-derived lifted/VOID nested-case lowering:

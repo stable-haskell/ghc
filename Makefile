@@ -692,8 +692,30 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	  echo "prepare-demo-stage: no Nix frontend symlink (and no PROD_FRONTEND_ROOT override): snapshot has no producer record; emit explicitly with PROD_* overrides or migrate-830-producer-seeds" >&2; \
 	fi
 
-.PHONY: prepare-boot-archive
-prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-library archive from validated boot docs with the reference Java compiler, emit the installer-owned manifest + SHA records, and mint the installer-owned native validation receipt with one fresh native FullValidation pass. Ordinary compiles reuse the bound artifacts; they never rebuild them. Run after prepare-demo-stage.
+.PHONY: prepare-boot-archive prepare-boot-archive-data
+prepare-boot-archive: prepare-boot-archive-data ## SETUP ONLY (heavy, Root window): build boot archive data and mint its temporary setup validation receipt; ordinary compiles reuse installed artifacts.
+	@set -eu; \
+	OUT="$(BUILD_ROOT)/boot-archive"; \
+	RECEIPT_SHA=$$(cat "$$OUT/boot-archive-producer-receipt.sha256"); \
+	MINT_TMP="$(BUILD_ROOT)/boot-receipt-prefix"; if [ -d "$$MINT_TMP" ]; then chmod -R u+w "$$MINT_TMP"; rm -rf "$$MINT_TMP"; fi; \
+	$(MAKE) install-demo-resources PREFIX="$$MINT_TMP"; \
+	$(MAKE) supervisor-build; \
+	SHA_BIN=$$(command -v sha256sum); \
+	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "prepare-boot-archive: sha256sum is not the pinned Nix coreutils: $$SHA_BIN" >&2; exit 2;; esac; \
+	install -m 755 "$(SUPERVISOR_BIN_DEFAULT)" "$$MINT_TMP/libexec/ghc-jvm/supervisor"; \
+	printf '%s\n' "$$MINT_TMP/libexec/ghc-jvm/supervisor" > "$$MINT_TMP/libexec/ghc-jvm/supervisor-path.txt"; \
+	printf '%s\n' "$$SHA_BIN" > "$$MINT_TMP/libexec/ghc-jvm/sha256sum-path.txt"; \
+	$(MAKE) install-tool-runtime-roots PREFIX="$$MINT_TMP"; \
+	$(MAKE) boot-native-mint-build; \
+	timeout -k 60 1800 "$(BUILD_ROOT)/native-cli/bin/boot-native-mint" +RTS -A32M -RTS --home "$$MINT_TMP" --java "$$JAVA_HOME/bin/java" --supervisor "$(SUPERVISOR_BIN_DEFAULT)" --sha256sum "$$SHA_BIN" --out "$$OUT"; \
+	if [ ! -f "$$OUT/boot-native-receipt.json" ] || [ ! -f "$$OUT/boot-native-receipt.json.sha256" ]; then echo "prepare-boot-archive: native receipt mint left no receipt; refusing" >&2; exit 2; fi; \
+	if [ -d "$$MINT_TMP" ]; then chmod -R u+w "$$MINT_TMP"; rm -rf "$$MINT_TMP"; fi; \
+	echo "prepare-boot-archive: wrote $$OUT (archive + manifest + sha records; producer receipt $$RECEIPT_SHA; native receipt + sha)"
+
+# Refreshing a final native installation uses this data-only operation, then
+# install-native-command-mint-receipt against that final prefix. No temporary
+# prefix's validation receipt is claimed or substituted for final validation.
+prepare-boot-archive-data: ## SETUP ONLY (heavy, Root window): build the boot archive, manifest and exact producer records; leaves native validation to the final installation.
 	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "prepare-boot-archive: run make prepare-demo-stage first (missing demo-bootlib/bootlib.index.json)" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-boot-archive: missing compiler/rts jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "prepare-boot-archive: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
@@ -749,21 +771,8 @@ prepare-boot-archive: ## SETUP ONLY (heavy, Root window): build the bound boot-l
 	  --out boot-archive-manifest.json; \
 	printf '%s\n' "$$ARCH_SHA" > "$$OUT/boot-archive.jar.sha256"; \
 	printf '%s\n' "$$RECEIPT_SHA" > "$$OUT/boot-archive-producer-receipt.sha256"; \
-	cd "$(CURDIR)"; \
-	MINT_TMP="$(BUILD_ROOT)/boot-receipt-prefix"; if [ -d "$$MINT_TMP" ]; then chmod -R u+w "$$MINT_TMP"; rm -rf "$$MINT_TMP"; fi; \
-	$(MAKE) install-demo-resources PREFIX="$$MINT_TMP"; \
-	$(MAKE) supervisor-build; \
-	SHA_BIN=$$(command -v sha256sum); \
-	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "prepare-boot-archive: sha256sum is not the pinned Nix coreutils: $$SHA_BIN" >&2; exit 2;; esac; \
-	install -m 755 "$(SUPERVISOR_BIN_DEFAULT)" "$$MINT_TMP/libexec/ghc-jvm/supervisor"; \
-	printf '%s\n' "$$MINT_TMP/libexec/ghc-jvm/supervisor" > "$$MINT_TMP/libexec/ghc-jvm/supervisor-path.txt"; \
-	printf '%s\n' "$$SHA_BIN" > "$$MINT_TMP/libexec/ghc-jvm/sha256sum-path.txt"; \
-	$(MAKE) install-tool-runtime-roots PREFIX="$$MINT_TMP"; \
-	$(MAKE) boot-native-mint-build; \
-	timeout -k 60 1800 "$(BUILD_ROOT)/native-cli/bin/boot-native-mint" +RTS -A32M -RTS --home "$$MINT_TMP" --java "$$JAVA_HOME/bin/java" --supervisor "$(SUPERVISOR_BIN_DEFAULT)" --sha256sum "$$SHA_BIN" --out "$$OUT"; \
-	if [ ! -f "$$OUT/boot-native-receipt.json" ] || [ ! -f "$$OUT/boot-native-receipt.json.sha256" ]; then echo "prepare-boot-archive: native receipt mint left no receipt; refusing" >&2; exit 2; fi; \
-	if [ -d "$$MINT_TMP" ]; then chmod -R u+w "$$MINT_TMP"; rm -rf "$$MINT_TMP"; fi; \
-	echo "prepare-boot-archive: wrote $$OUT (archive + manifest + sha records; producer receipt $$RECEIPT_SHA; native receipt + sha)"
+	echo "prepare-boot-archive-data: wrote $$OUT (archive + manifest + producer SHA records; no native validation receipt)"
+
 .PHONY: native-install-resource-layout-check
 native-install-resource-layout-check: ## Test public installer recipes with tiny version-only fixtures (no compiler/JVM or real runtime-root query)
 	@timeout -k 5 30 "$(PYTHON)" -B tests/test_native_install_resource_layout.py -v

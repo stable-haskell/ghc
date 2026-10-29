@@ -545,6 +545,14 @@ any selected-but-inconsistent archive refuses with no fallback. Check
 with `make boot-archive-setup-check` (stdlib Python only) and the
 installed-resource, reuse, driver and live checks in a Root window.
 
+When refreshing a prepared native installation, `make prepare-boot-archive-data`
+builds the archive, manifest and exact producer records without creating a
+temporary installation's native validation receipt. Install those artifacts
+and run `make install-native-command-mint-receipt PREFIX=<final-prefix>` against
+the final installation before compilation acceptance. The data target alone
+does not qualify native validation. `prepare-boot-archive` retains its complete
+setup operation, including the temporary receipt.
+
 Run `nix develop -c make native-install-resource-layout-check` for the bounded
 installer fixture checks. They exercise the public recipes with version-only
 fixtures and a mocked runtime-root recorder; they do not qualify a real compiler
