@@ -718,6 +718,8 @@ validateFinishedMethod provided labelMap moduleMethods m = do
   mapM_ (checkOp ctx (fmOwner m) (fmMaxLocals m)) (fmCode m)
   checkTableWindows ctx (fmOwner m) (fmCode m)
   checkConstructorTagWindows ctx (fmCode m)
+  checkR2ReadWindows ctx (fmMaxLocals m) (fmCode m)
+  checkSavedRefPopWindows ctx (fmMaxLocals m) (fmInfos m) (fmCode m)
   checkApplyStatusWindows ctx (fmCode m)
   checkApplyFrameWindows ctx (fmCode m)
   checkTakeRWindows ctx (fmMaxLocals m) (fmCode m)
@@ -754,23 +756,23 @@ checkTableWindows ctx owner = go
               || (n, d) `elem` admittedModuleFields
            )
 
--- | Bounded JVM stack typing for the only admitted constructor
--- inspection window. The Fiber reference bank yields Object; only its
--- immediately loaded element may be cast to Con, followed by the exact
--- Con.info and Info.tag reads. The resulting int must be consumed by
--- ireturn or istore in the same physical stream. This pins the stack
--- types locally without admitting arbitrary field/cast dataflow. The
--- literal bank index must fit the current 64-entry Fiber.r ABI bank.
--- FinishedMethod does not carry a unique code-label-to-MethodInfo link,
--- so this slice does not infer a narrower bound from incoming_r.
+-- | Bounded JVM stack typing for constructor-tag inspection. The Fiber reference
+-- bank yields Object; only its immediately loaded element may be cast to Con,
+-- followed by the exact Con.info and Info.tag reads. The resulting int must be
+-- consumed by ireturn or istore in the same physical window. The literal bank
+-- index must fit the current 64-entry Fiber.r ABI bank. FinishedMethod does not
+-- carry a unique code-label-to-MethodInfo link, so this slice does not infer a
+-- narrower bound from incoming_r.
 checkConstructorTagWindows :: String -> [FinishedOp] -> Either String ()
 checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
   where
     rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
     castOwner = "ghcjvm.rts.Con"
+    r2Owner = "ghcjvm.rts.Con$R2"
     conInfo = FGetField castOwner "info" "Lghcjvm/rts/Info;"
     infoTag = FGetField "ghcjvm.rts.Info" "tag" "I"
     checkAt i = case drop i code of
+      FCheckCast cls : _ | cls == r2Owner -> Right ()
       FCheckCast cls : rest -> do
         unless (cls == castOwner)
           (Left ("checkcast target is not ghcjvm.rts.Con at " ++ ctx))
@@ -782,7 +784,7 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
               (Left ("constructor tag int is not consumed by ireturn or istore at " ++ ctx))
           _ -> Left ("constructor cast lacks the exact Con.info/Info.tag read window at " ++ ctx)
       FGetField o n d : _
-        | (o, n, d) == ("ghcjvm.rts.Con", "info", "Lghcjvm/rts/Info;") ->
+        | (o, n, d) == (castOwner, "info", "Lghcjvm/rts/Info;") ->
             unless (i > 0 && code !! (i - 1) == FCheckCast castOwner)
               (Left ("Con.info read is not immediately preceded by checkcast Con at " ++ ctx))
         | (o, n, d) == ("ghcjvm.rts.Info", "tag", "I") ->
@@ -795,6 +797,93 @@ checkConstructorTagWindows ctx code = mapM_ checkAt [0 .. length code - 1]
       FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
         field == rBank && 0 <= index && index < fiberRegisterCapacity
       _ -> False
+
+-- | Bounded R2-field extraction from Fiber.r: only the literal bank
+-- element may be cast to Con.R2, then exactly r0/r1:Object is stored
+-- in an ordinary reference local. No reference from the carrier can
+-- escape through an arbitrary cast or field read.
+checkR2ReadWindows :: String -> Int -> [FinishedOp] -> Either String ()
+checkR2ReadWindows ctx maxLocals code = mapM_ checkAt [0 .. length code - 1]
+  where
+    rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+    r2Owner = "ghcjvm.rts.Con$R2"
+    checkAt i = case drop i code of
+      FCheckCast cls : _ | cls == r2Owner -> do
+        unless (i >= 4 && isRefArrayLoad (i - 4))
+          (Left ("R2 cast is not fed by a bounded Fiber.r array load at " ++ ctx))
+        case drop (i + 1) code of
+          FGetField o n "Ljava/lang/Object;" : FStoreRef slot : _
+            | o == r2Owner && n `elem` ["r0", "r1"] ->
+                unless (2 <= slot && slot < maxLocals)
+                  (Left ("R2 field is not stored to a bounded reference local at " ++ ctx))
+          _ -> Left ("R2 cast lacks the exact r0/r1 reference-local window at " ++ ctx)
+      FGetField o n d : _
+        | o == r2Owner && n `elem` ["r0", "r1"] && d == "Ljava/lang/Object;" ->
+            unless (i > 0 && code !! (i - 1) == FCheckCast r2Owner
+                && case drop (i + 1) code of
+                  FStoreRef slot : _ -> 2 <= slot && slot < maxLocals
+                  _ -> False)
+              (Left ("R2 field read is outside the exact reference-local window at " ++ ctx))
+      _ -> Right ()
+    isRefArrayLoad start = case drop start code of
+      FLoadRef 1 : field : FLdcInt index : FArrayLoad : _ ->
+        field == rBank && 0 <= index && index < fiberRegisterCapacity
+      _ -> False
+
+-- | One saved REF may be popped only after the resume has first popped
+-- its own Info. The payload is immediately copied into its source local
+-- and restored to Fiber.r[0] before any other operation or call can
+-- expose it as the sole Java-local root.
+checkSavedRefPopWindows :: String -> Int -> [MethodInfo] -> [FinishedOp] -> Either String ()
+checkSavedRefPopWindows ctx maxLocals infos code =
+  let popTriple = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      popAt = [i | (i, op) <- zip [0 :: Int ..] code, op == popTriple]
+      savedAt = [i | i <- popAt, case drop (i + 1) code of FStoreRef _ : _ -> True; _ -> False]
+      hasReserve = any (== FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z") code
+      reserveAt = [i | (i, op) <- zip [0 :: Int ..] code,
+        op == FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"]
+  in if null savedAt
+      then unless (not (any ((> 0) . miSavedR) infos))
+        (Left ("saved REF resume does not store its payload at " ++ ctx))
+      else do
+    info <- case infos of
+      [one] -> Right one
+      _ -> Left ("saved REF resume does not have exactly one info at " ++ ctx)
+    unless (miKind info == ReturnPoint && miSavedR info == 1
+        && miSavedW info == 0 && miIncomingR info == 1)
+      (Left ("saved REF pop is not the exact one-REF resume info at " ++ ctx))
+    unless (length popAt == 2 && length savedAt == 1)
+      (Left ("saved REF resume does not have one Info pop and one payload pop at " ++ ctx))
+    (infoPop, payloadPop) <- case (popAt, savedAt) of
+      ([firstPop, payload], [stored]) | payload == stored -> Right (firstPop, payload)
+      _ -> Left ("saved REF resume pop order is invalid at " ++ ctx)
+    unless (infoPop > 0 && infoPop + 1 < length code
+        && code !! (infoPop - 1) == FLoadRef 1
+        && code !! (infoPop + 1) == FPop)
+      (Left ("saved REF resume does not begin with its exact Info pop at " ++ ctx))
+    case drop payloadPop code of
+      FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;" : FStoreRef local
+        : FLoadRef 1
+        : FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        : FLdcInt 0 : FLoadRef root : FArrayStore : _ -> do
+          unless (payloadPop == infoPop + 3 && code !! (payloadPop - 1) == FLoadRef 1)
+            (Left ("saved REF payload pop lacks the Fiber receiver at " ++ ctx))
+          unless (2 <= local && local < maxLocals && root == local)
+            (Left ("saved REF payload is not restored from its bounded local root at " ++ ctx))
+      _ -> Left ("saved REF payload pop is outside the immediate local-root window at " ++ ctx)
+    when hasReserve $ case reserveAt of
+      [reserveIndex] -> do
+        unless (reserveIndex < infoPop - 1)
+          (Left ("saved REF pop is not after its single reserve at " ++ ctx))
+        case drop reserveIndex code of
+          FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+            : FIfNe target : FLoadRef 1
+            : FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+            : FIReturn : FLabel label : _ ->
+              unless (target == label)
+                (Left ("saved REF reserve failure path is not untouched at " ++ ctx))
+          _ -> Left ("saved REF reserve lacks its immediate failure return at " ++ ctx)
+      _ -> Left ("saved REF pop is not after its single reserve at " ++ ctx)
 
 -- | Apply statuses are RTS transfer codes. They must leave the method
 -- unchanged and be returned immediately, exactly as generated callers do.
@@ -965,6 +1054,7 @@ checkFrameDiscipline ctx code
       _ -> Left ("frame reserve_failed is not returned untouched at " ++ ctx)
     checkPop i = case drop (i + 1) code of
       (FPop : _) -> Right ()
+      (FStoreRef _ : _) -> Right ()
       _ -> Left ("frame popR is not discarded with pop at " ++ ctx)
 
 -- | Owner shape mirroring the scalar plan gate: @hs/@ prefix, no
@@ -1017,8 +1107,8 @@ checkOp ctx owner maxLocals op = case op of
   FLdcLong _ -> Right ()
   FGetField o n d -> checkField False o n d
   FPutField o n d -> checkField True o n d
-  FCheckCast cls -> unless (cls == "ghcjvm.rts.Con")
-    (Left ("checkcast target is not ghcjvm.rts.Con at " ++ ctx))
+  FCheckCast cls -> unless (cls `elem` ["ghcjvm.rts.Con", "ghcjvm.rts.Con$R2"])
+    (Left ("checkcast target is not an admitted constructor at " ++ ctx))
   FArrayLoad -> Right ()
   FArrayLoadLong -> Right ()
   FArrayStore -> Right ()
@@ -1080,6 +1170,8 @@ checkOp ctx owner maxLocals op = case op of
       | isPut = Left ("putfield to a generated table is refused at " ++ ctx ++ ": " ++ o ++ "." ++ n)
       | (o, n, d) == ("ghcjvm.rts.Con", "info", "Lghcjvm/rts/Info;") = Right ()
       | (o, n, d) == ("ghcjvm.rts.Info", "tag", "I") = Right ()
+      | o == "ghcjvm.rts.Con$R2"
+          && (n, d) `elem` [("r0", "Ljava/lang/Object;"), ("r1", "Ljava/lang/Object;")] = Right ()
       | o == owner && n == "infos" && d == "[Lghcjvm/rts/Info;" = Right ()
       | o == owner && (n, d) `elem` admittedModuleFields = Right ()
       | otherwise = Left ("unlisted field at " ++ ctx ++ ": " ++ o ++ "." ++ n)

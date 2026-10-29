@@ -72,6 +72,10 @@ public final class FinishedModuleReplayCheck {
           + "\"name\":\"f\",\"saved_r\":0,\"saved_w\":0}";
   private static final String INFO2_FORMAL0 = INFO2.replace(
       "\"formal_arity\":1", "\"formal_arity\":0");
+  private static final String INFO_REF_RESUME =
+      "{\"capture_words_full_width\":false,\"formal_arity\":0,"
+          + "\"incoming_r\":1,\"incoming_w\":0,\"index\":0,\"kind\":\"return-point\","
+          + "\"name\":\"r\",\"saved_r\":1,\"saved_w\":0}";
 
   private static final String LE = "{\"name\":\"e\",\"op\":\"label\"}";
   private static final String ALOAD0 = "{\"op\":\"aload\",\"slot\":0}";
@@ -440,6 +444,56 @@ public final class FinishedModuleReplayCheck {
             && tagOps.get(tagOps.size() - 2) instanceof FinishedModuleReplay.LdcIntOp status
             && status.value() == 2
             && tagOps.get(tagOps.size() - 1) instanceof FinishedModuleReplay.IReturnOp);
+
+    String r2Code = ALOAD1 + "," + R_GET
+        + ",{\"op\":\"ldc_int\",\"value\":63},{\"op\":\"aaload\"},"
+        + "{\"class\":\"ghcjvm.rts.Con$R2\",\"op\":\"checkcast\"},"
+        + "{\"descriptor\":\"Ljava/lang/Object;\",\"name\":\"r1\",\"op\":\"getfield\","
+        + "\"owner\":\"ghcjvm.rts.Con$R2\"},{\"op\":\"astore\",\"slot\":2},"
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("R2 r1 extraction from final Fiber.r slot verifies",
+        doc(r2Code, "%%LOCALS%%", "3"));
+    expectVerifyRefused("R2 extraction rejects out-of-range Fiber.r slot",
+        doc(r2Code.replace("\"value\":63", "\"value\":64"), "%%LOCALS%%", "3"));
+    expectVerifyRefused("R2 extraction rejects non-r0/r1 field",
+        doc(r2Code.replace("\"name\":\"r1\"", "\"name\":\"r2\""), "%%LOCALS%%", "3"));
+
+    String reserveR = ALOAD1 + "," + "{\"op\":\"ldc_int\",\"value\":1},"
+        + "{\"op\":\"ldc_int\",\"value\":0},"
+        + virtualCall("ghcjvm.rts.Fiber", "reserve", "(II)Z") + ","
+        + "{\"op\":\"ifne\",\"target\":\"resume\"}," + ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "reserveFailed", "()I") + ","
+        + "{\"op\":\"ireturn\"},{\"name\":\"resume\",\"op\":\"label\"},"
+        + ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;") + ","
+        + "{\"op\":\"pop\"},";
+    String payloadR = ALOAD1 + ","
+        + virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;") + ","
+        + "{\"op\":\"astore\",\"slot\":2}," + ALOAD1 + "," + R_GET + ","
+        + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+        + "{\"op\":\"aastore\"},{\"op\":\"ldc_int\",\"value\":0},"
+        + "{\"op\":\"ireturn\"}";
+    expectVerifyAccepted("saved REF pop restores Fiber.r[0] after reserve",
+        doc(reserveR + payloadR, "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    expectVerifyRefused("saved REF pop rejects a non-rooted local window",
+        doc(reserveR + payloadR.replace("\"slot\":2", "\"slot\":3"),
+            "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    expectVerifyRefused("saved REF payload pop cannot precede reserve",
+        doc(reserveR.substring(reserveR.indexOf(ALOAD1 + "," + virtualCall(
+                "ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;"))) + payloadR
+                + reserveR.substring(0, reserveR.indexOf(ALOAD1 + "," + virtualCall(
+                    "ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;"))),
+            "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    expectVerifyRefused("saved REF pop at method start refuses cleanly",
+        doc(virtualCall("ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;") + ","
+                + "{\"op\":\"astore\",\"slot\":2}," + ALOAD1 + "," + R_GET + ","
+                + "{\"op\":\"ldc_int\",\"value\":0},{\"op\":\"aload\",\"slot\":2},"
+                + "{\"op\":\"aastore\"},{\"op\":\"ldc_int\",\"value\":0},"
+                + "{\"op\":\"ireturn\"}",
+            "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
+    expectVerifyRefused("saved REF reserve keeps the immediate untouched failure return",
+        doc(reserveR.replace("{\"op\":\"ireturn\"}", "{\"op\":\"pop\"}") + payloadR,
+            "%%INFOS%%", INFO_REF_RESUME, "%%LOCALS%%", "3"));
 
     // The seven-field binding identity maps positionally: entity,
     // unit, module, name, ns, ord, parent. All seven values are

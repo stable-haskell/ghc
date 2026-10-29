@@ -20,6 +20,8 @@ main :: IO ()
 main = do
   positiveRoundTrip
   constructorTagRoundTrip
+  r2ReadWindows
+  savedRefPopWindows
   moduleTablesAdmit
   refusalRows
   validationRows
@@ -419,6 +421,97 @@ applicationCarrierControls = do
   assert "takeR negative index refuses" (refused (takeRCode (-1) 2) 3)
   assert "takeR requires reference local store" (refused (takeRCode 0 2) 2)
   assert "takeR cannot store over receiver or Fiber locals" (refused (takeRCode 0 1) 3)
+
+r2ReadWindows :: IO ()
+r2ReadWindows = do
+  let (provided, labelMap) = pools
+      r2 = "ghcjvm.rts.Con$R2"
+      bank index =
+        [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        , FLdcInt index, FArrayLoad, FCheckCast r2
+        ]
+      extraction index field slot =
+        bank index ++ [FGetField r2 field "Ljava/lang/Object;", FStoreRef slot]
+      valid code locals =
+        let method = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [method] method == Right ()
+      refused code locals =
+        let method = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in isLeft (validateFinishedMethod provided labelMap [method] method)
+      finish = [FLdcInt 0, FIReturn]
+  assert "R2 r0 at register 0 validates"
+    (valid (extraction 0 "r0" 2 ++ finish) 3)
+  assert "R2 r1 at final register 63 validates"
+    (valid (extraction 63 "r1" 2 ++ finish) 3)
+  assert "R2 register 64 refuses" (refused (extraction 64 "r0" 2 ++ finish) 3)
+  assert "R2 negative register refuses" (refused (extraction (-1) "r0" 2 ++ finish) 3)
+  assert "R2 extraction requires the Fiber receiver"
+    (refused (FLoadRef 0 : drop 1 (extraction 0 "r0" 2) ++ finish) 3)
+  assert "R2 extraction requires its bounded local store"
+    (refused (extraction 0 "r0" 3 ++ finish) 3)
+  assert "R2 extraction cannot store to Fiber local"
+    (refused (extraction 0 "r0" 1 ++ finish) 3)
+  assert "R2 extraction accepts only r0 or r1"
+    (refused (extraction 0 "r2" 2 ++ finish) 3)
+  assert "R2 field read must immediately follow its cast and store"
+    (refused (bank 0 ++ [FGetField r2 "r0" "Ljava/lang/Object;", FPop] ++ finish) 3)
+  assert "R2 cast cannot read a non-Fiber reference array"
+    (refused ([FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "w" "[J", FLdcInt 0,
+      FArrayLoad, FCheckCast r2, FGetField r2 "r0" "Ljava/lang/Object;",
+      FStoreRef 2] ++ finish) 3)
+  assert "R2 does not admit arbitrary constructor subclasses"
+    (refused ([FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;",
+      FLdcInt 0, FArrayLoad, FCheckCast "ghcjvm.rts.ConN",
+      FGetField "ghcjvm.rts.ConN" "r0" "Ljava/lang/Object;", FStoreRef 2] ++ finish) 3)
+
+savedRefPopWindows :: IO ()
+savedRefPopWindows = do
+  let (provided, labelMap) = pools
+      popR = FInvokeVirtual "ghcjvm.rts.Fiber" "popR" "()Ljava/lang/Object;"
+      reserve = FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z"
+      reserveFailed = FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+      savedInfo = resumeInfo { miIncomingW = 0, miIncomingR = 1, miSavedR = 1 }
+      prefix = [ FLoadRef 1, FLdcInt 1, FLdcInt 0, reserve, FIfNe "resume"
+               , FLoadRef 1, reserveFailed, FIReturn, FLabel "resume"
+               , FLoadRef 1, popR, FPop
+               ]
+      payload local root =
+        [ FLoadRef 1, popR, FStoreRef local
+        , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+        , FLdcInt root, FLoadRef local, FArrayStore
+        ]
+      valid code locals =
+        let method = sampleMethod
+              { fmInfos = [savedInfo], fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [method] method == Right ()
+      refused code locals =
+        let method = sampleMethod
+              { fmInfos = [savedInfo], fmCode = code, fmMaxLocals = locals }
+        in isLeft (validateFinishedMethod provided labelMap [method] method)
+  assert "one saved REF pops after reserve and restores Fiber.r[0]"
+    (valid (prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn]) 3)
+  assert "saved REF local is bounded"
+    (refused (prefix ++ payload 3 0 ++ [FLdcInt 0, FIReturn]) 3)
+  assert "saved REF must restore to incoming Fiber.r[0]"
+    (refused (prefix ++ payload 2 1 ++ [FLdcInt 0, FIReturn]) 3)
+  assert "saved REF pop cannot precede its reserve"
+    (refused ([FLoadRef 1, popR, FPop] ++ payload 2 0
+      ++ [FLoadRef 1, FLdcInt 0, FLdcInt 1, reserve, FPop,
+          FLoadRef 1, reserveFailed, FIReturn]) 3)
+  assert "saved REF reserve keeps the immediate untouched failure return"
+    (refused (replaceOp FIReturn FPop prefix ++ payload 2 0
+      ++ [FLdcInt 0, FIReturn]) 3)
+  assert "saved REF pop requires the own Info discard"
+    (refused ([FLoadRef 1, popR, FStoreRef 2] ++ payload 2 0
+      ++ [FLdcInt 0, FIReturn]) 3)
+  assert "saved REF pop count agrees with saved_r"
+    (let twoSaved = savedInfo { miSavedR = 2 }
+         method = sampleMethod { fmInfos = [twoSaved], fmCode = prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn], fmMaxLocals = 3 }
+     in isLeft (validateFinishedMethod provided labelMap [method] method))
+  assert "saved REF lane refuses saved words"
+    (let wordsSaved = savedInfo { miSavedW = 1 }
+         method = sampleMethod { fmInfos = [wordsSaved], fmCode = prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn], fmMaxLocals = 3 }
+     in isLeft (validateFinishedMethod provided labelMap [method] method))
 
 -- | Single textual substitution; the test inputs are fixed strings,
 -- so a missing needle is a test bug, not a refusal case.

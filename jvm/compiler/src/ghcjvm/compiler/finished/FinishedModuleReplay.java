@@ -734,6 +734,8 @@ public final class FinishedModuleReplay {
     }
     checkTableWindows(ctx, method.owner(), method.code());
     checkConstructorTagWindows(ctx, method.code());
+    checkR2ReadWindows(ctx, method.maxLocals(), method.code());
+    checkSavedRefPopWindows(ctx, method.maxLocals(), method.infos(), method.code());
     checkApplyStatusWindows(ctx, method.code());
     checkApplyFrameWindows(ctx, method.code());
     checkTakeRWindows(ctx, method.maxLocals(), method.code());
@@ -865,6 +867,9 @@ public final class FinishedModuleReplay {
     for (int i = 0; i < code.size(); i++) {
       Op op = code.get(i);
       if (op instanceof CheckCastOp cast) {
+        if (cast.cls().equals("ghcjvm.rts.Con$R2")) {
+          continue;
+        }
         if (!cast.cls().equals("ghcjvm.rts.Con")) {
           throw new FinishedRefused(
               "checkcast target is not ghcjvm.rts.Con at " + ctx);
@@ -917,6 +922,130 @@ public final class FinishedModuleReplay {
           throw new FinishedRefused(
               "Info.tag read is not immediately preceded by Con.info at " + ctx);
         }
+      }
+    }
+  }
+
+  /** Fiber.r R2 elements may expose only one exact reference field to a local. */
+  private static void checkR2ReadWindows(
+      String ctx, int maxLocals, List<Op> code) {
+    String r2Owner = "ghcjvm.rts.Con$R2";
+    for (int i = 0; i < code.size(); i++) {
+      Op op = code.get(i);
+      if (op instanceof CheckCastOp cast && cast.cls().equals(r2Owner)) {
+        boolean bankElement = i >= 4
+            && code.get(i - 4) instanceof LoadOp load
+            && load.op().equals("aload") && load.slot() == 1
+            && code.get(i - 3) instanceof FieldOp bank
+            && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r",
+                "[Ljava/lang/Object;")
+            && code.get(i - 2) instanceof LdcIntOp index
+            && index.value() >= 0 && index.value() < FIBER_REGISTER_CAPACITY
+            && code.get(i - 1) instanceof ArrayOp array
+            && array.op().equals("aaload");
+        boolean fieldRead = i + 2 < code.size()
+            && code.get(i + 1) instanceof FieldOp field
+            && field.op().equals("getfield")
+            && field.owner().equals(r2Owner)
+            && (field.name().equals("r0") || field.name().equals("r1"))
+            && field.descriptor().equals("Ljava/lang/Object;")
+            && code.get(i + 2) instanceof StoreOp store
+            && store.op().equals("astore")
+            && store.slot() >= 2 && store.slot() < maxLocals;
+        if (!bankElement) {
+          throw new FinishedRefused(
+              "R2 cast is not fed by a bounded Fiber.r array load at " + ctx);
+        }
+        if (!fieldRead) {
+          throw new FinishedRefused(
+              "R2 cast lacks the exact r0/r1 reference-local window at " + ctx);
+        }
+      } else if (op instanceof FieldOp field
+          && field.owner().equals(r2Owner)
+          && (field.name().equals("r0") || field.name().equals("r1"))
+          && field.descriptor().equals("Ljava/lang/Object;")) {
+        boolean exact = i > 0 && code.get(i - 1) instanceof CheckCastOp cast
+            && cast.cls().equals(r2Owner)
+            && i + 1 < code.size() && code.get(i + 1) instanceof StoreOp store
+            && store.op().equals("astore")
+            && store.slot() >= 2 && store.slot() < maxLocals;
+        if (!exact) {
+          throw new FinishedRefused(
+              "R2 field read is outside the exact reference-local window at " + ctx);
+        }
+      }
+    }
+  }
+
+  /** A single saved REF resume pop is stored and immediately restored to Fiber.r[0]. */
+  private static void checkSavedRefPopWindows(
+      String ctx, int maxLocals, List<MethodInfo> infos, List<Op> code) {
+    List<Integer> pops = new ArrayList<>();
+    List<Integer> reserves = new ArrayList<>();
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof InvokeOp call) {
+        if (isTriple(new String[] {"ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;"},
+            call.owner(), call.name(), call.descriptor())) pops.add(i);
+        if (isTriple(new String[] {"ghcjvm.rts.Fiber", "reserve", "(II)Z"},
+            call.owner(), call.name(), call.descriptor())) reserves.add(i);
+      }
+    }
+    List<Integer> stored = pops.stream().filter(i -> i + 1 < code.size()
+        && code.get(i + 1) instanceof StoreOp s && s.op().equals("astore")).toList();
+    if (stored.isEmpty()) {
+      if (infos.stream().anyMatch(info -> info.savedR() > 0)) {
+        throw new FinishedRefused("saved REF resume does not store its payload at " + ctx);
+      }
+      return; // the established discard-only popR lane
+    }
+    if (stored.size() != 1 || pops.size() != 2 || infos.size() != 1) {
+      throw new FinishedRefused("saved REF resume has the wrong pop/info count at " + ctx);
+    }
+    MethodInfo info = infos.get(0);
+    if (info.kind() != InfoKind.RETURN_POINT || info.savedR() != 1
+        || info.savedW() != 0 || info.incomingR() != 1) {
+      throw new FinishedRefused("saved REF pop is not the exact one-REF resume info at " + ctx);
+    }
+    int infoPop = pops.get(0);
+    int payloadPop = stored.get(0);
+    if (infoPop <= 0 || infoPop + 1 >= code.size()
+        || !(code.get(infoPop - 1) instanceof LoadOp load && load.op().equals("aload")
+            && load.slot() == 1)
+        || !(code.get(infoPop + 1) instanceof PopOp)) {
+      throw new FinishedRefused("saved REF resume does not begin with its Info pop at " + ctx);
+    }
+    int local = ((StoreOp) code.get(payloadPop + 1)).slot();
+    boolean exact = payloadPop == infoPop + 3 && payloadPop > 0
+        && code.get(payloadPop - 1) instanceof LoadOp recv
+        && recv.op().equals("aload") && recv.slot() == 1
+        && payloadPop + 6 < code.size()
+        && code.get(payloadPop + 2) instanceof LoadOp fiber
+        && fiber.op().equals("aload") && fiber.slot() == 1
+        && code.get(payloadPop + 3) instanceof FieldOp bank
+        && isField(bank, "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;")
+        && code.get(payloadPop + 4) instanceof LdcIntOp zero && zero.value() == 0
+        && code.get(payloadPop + 5) instanceof LoadOp root
+        && root.op().equals("aload") && root.slot() == local
+        && code.get(payloadPop + 6) instanceof ArrayOp store && store.op().equals("aastore");
+    if (!exact || local < 2 || local >= maxLocals) {
+      throw new FinishedRefused("saved REF payload lacks its bounded immediate local-root window at " + ctx);
+    }
+    if (!reserves.isEmpty()) {
+      if (reserves.size() != 1 || reserves.get(0) >= infoPop - 1) {
+        throw new FinishedRefused("saved REF pop is not after its single reserve at " + ctx);
+      }
+      int reserve = reserves.get(0);
+      if (reserve + 5 >= code.size()
+          || !(code.get(reserve + 1) instanceof IfNeOp branch)
+          || !(code.get(reserve + 2) instanceof LoadOp receiver
+              && receiver.op().equals("aload") && receiver.slot() == 1)
+          || !(code.get(reserve + 3) instanceof InvokeOp failed
+              && isTriple(new String[] {"ghcjvm.rts.Fiber", "reserveFailed", "()I"},
+                  failed.owner(), failed.name(), failed.descriptor()))
+          || !(code.get(reserve + 4) instanceof IReturnOp)
+          || !(code.get(reserve + 5) instanceof LabelOp label)
+          || !label.name().equals(branch.target())) {
+        throw new FinishedRefused("saved REF reserve lacks its immediate failure return at " + ctx);
       }
     }
   }
@@ -1072,7 +1201,10 @@ public final class FinishedModuleReplay {
       }
     }
     for (int index : popR) {
-      if (index + 1 >= code.size() || !(code.get(index + 1) instanceof PopOp)) {
+      if (index + 1 >= code.size()
+          || (!(code.get(index + 1) instanceof PopOp)
+              && !(code.get(index + 1) instanceof StoreOp store
+                  && store.op().equals("astore")))) {
         throw new FinishedRefused("frame popR is not discarded with pop at " + ctx);
       }
     }
@@ -1218,9 +1350,10 @@ public final class FinishedModuleReplay {
         default -> throw new FinishedRefused("unknown field at " + ctx + ": " + f.op());
       }
     } else if (op instanceof CheckCastOp cast) {
-      if (!cast.cls().equals("ghcjvm.rts.Con")) {
+      if (!cast.cls().equals("ghcjvm.rts.Con")
+          && !cast.cls().equals("ghcjvm.rts.Con$R2")) {
         throw new FinishedRefused(
-            "checkcast target is not ghcjvm.rts.Con at " + ctx);
+            "checkcast target is not an admitted constructor at " + ctx);
       }
     } else if (op instanceof NewOp n) {
       checkRtsClass(ctx, n.cls(), owner);
@@ -1300,7 +1433,10 @@ public final class FinishedModuleReplay {
     }
     if ((o.equals("ghcjvm.rts.Con") && n.equals("info")
             && d.equals("Lghcjvm/rts/Info;"))
-        || (o.equals("ghcjvm.rts.Info") && n.equals("tag") && d.equals("I"))) {
+        || (o.equals("ghcjvm.rts.Info") && n.equals("tag") && d.equals("I"))
+        || (o.equals("ghcjvm.rts.Con$R2")
+            && (n.equals("r0") || n.equals("r1"))
+            && d.equals("Ljava/lang/Object;"))) {
       return;
     }
     if (o.equals(owner)) {
