@@ -59,6 +59,7 @@ import ModuleScaffold
   , expectedStatics
   , main2Identity
   , main3Identity
+  , joinCafRegistration
   , moduleIdentity
   , sfDataOrder
   , sfMain2Caf
@@ -92,6 +93,7 @@ main = do
     Left why -> ioError (userError ("hello fixture refused: " ++ why))
     Right parsed -> pure parsed
   asm <- positiveAssembly doc
+  cafRegistrationControls asm
   consistentPermuted doc
   mixedContext doc
   refusalRows doc asm
@@ -104,6 +106,34 @@ assert label condition = unless condition (ioError (userError label))
 isLeft :: Either a b -> Bool
 isLeft (Left _) = True
 isLeft _ = False
+
+-- | Zero-own-CAF collections are valid, but removing a real CAF's
+-- table slot must not manufacture that case. Exercise the shared gate
+-- with methods already derived and validated by the unchanged Hello join.
+cafRegistrationControls :: ModuleAssembly -> IO ()
+cafRegistrationControls asm = do
+  let methods = asmMethods asm
+      functions = [m | m <- methods, all ((/= Thunk) . miKind) (fmInfos m)]
+      cafs = [m | m <- methods, fmBinding m == main2Identity]
+  assert "zero CAF registration carries no invented cell"
+    (joinCafRegistration [] functions == Right Nothing)
+  assert "missing CAF static cell refuses instead of becoming zero CAF"
+    (joinCafRegistration (filter (/= main2Identity) testStatics) methods
+      == Left "collection THUNK method is missing its static CAF cell")
+  case cafs of
+    [caf] -> case fmInfos caf of
+      [info] -> do
+        assert "one CAF retains exact binding, statics slot and info slot"
+          (joinCafRegistration testStatics methods
+            == Right (Just (main2Identity, 2, miIndex info)))
+        assert "multiple static-bound CAF methods still refuse"
+          (isLeft (joinCafRegistration testStatics [caf, caf]))
+      _ -> ioError (userError "CAF control lacks exactly one info")
+    _ -> ioError (userError "CAF control lacks exactly one method")
+  case functions of
+    first : _ -> assert "a static-bound FUNCTION still fails the THUNK gate"
+      (isLeft (joinCafRegistration [fmBinding first] [first]))
+    _ -> ioError (userError "CAF control lacks a function")
 
 docHash :: String
 docHash = replicate 64 'a'

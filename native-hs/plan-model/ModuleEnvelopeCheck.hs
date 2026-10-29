@@ -39,6 +39,7 @@ import Data.List (intercalate, isInfixOf, isPrefixOf)
 import qualified LinkMetadata as LM
 import FinishedMethod
   ( FinishedMethod
+  , InfoKind (Function, Thunk)
   , encodeFinishedMethod
   , fmBinding
   , fmCode
@@ -49,6 +50,7 @@ import FinishedMethod
   , fmName
   , fmOwner
   , fmSrcHash
+  , miKind
   , parseFinishedMethod
   )
 import GHC.Clock (getMonotonicTime)
@@ -147,6 +149,7 @@ main = do
   refusalRows doc docText docDigest srcDigest
   multiProducerRows tool doc raw docDigest srcDigest
   nativeArgsModuleControls tool
+  nativeLocalImportControls tool
   codecControls tool docText
   digestFailureControls
   case mOut of
@@ -210,6 +213,60 @@ defaultDoc = "tests/e2e/fixtures-finished-method/hello-main.jstg.json"
 
 defaultVectorDir :: FilePath
 defaultVectorDir = "tests/e2e/fixtures-finished-method/hello-tail-methods"
+
+-- | The actual installed local-module acceptance sources and their pinned
+-- frontend snapshots. Main owns no CAF; Greeting owns its string CAF. Both
+-- travel through the native producer, with exact cross-module identities.
+nativeLocalImportControls :: FilePath -> IO ()
+nativeLocalImportControls tool = do
+  (entryRaw, entryDoc, entryDigest, entrySource) <- load "Main"
+  (helperRaw, helperDoc, helperDigest, helperSource) <- load "Greeting"
+  entry <- case produceEnvelopeNative entryDigest entrySource entryRaw entryDoc of
+    Left refusal -> ioError (userError ("local Main refused: " ++ refusalMessage refusal))
+    Right env -> pure env
+  helper <- case produceHelperEnvelope helperDigest helperSource helperRaw helperDoc of
+    Left refusal -> ioError (userError ("local Greeting refused: " ++ refusalMessage refusal))
+    Right env -> pure env
+  let greeting = LM.Identity "binding" "main" "Greeting" "greeting" "v" Nothing Nothing
+      main1 = LM.Identity "binding" "main" "Main" "main1" "v" Nothing Nothing
+      entryMethods = envMethods entry
+      helperMethods = libMethods helper
+  assert "local Main has a validated function-only method population"
+    (not (null entryMethods) && all functionInfo entryMethods)
+  assert "local Main carries no fake own CAF binding"
+    (all ((/= LM.KindCaf) . LM.bindingKind) (envBindings entry))
+  assert "local Main binds the actual imported Greeting CAF"
+    (LM.StaticEntry greeting "caf" `elem` envStaticRows entry)
+  assert "local Main main1 retains Greeting reachability"
+    (case [row | row <- envBindings entry, LM.bindingId row == main1] of
+      [row] -> greeting `elem` LM.bindingRefs row
+      _ -> False)
+  assert "local Main erases void# from imports and statics"
+    (voidIdentity `notElem` envImports entry && voidIdentity `notElem` envStatics entry)
+  assert "local Greeting retains exactly its real CAF"
+    (case [row | row <- libBindings helper, LM.bindingKind row == LM.KindCaf] of
+      [row] -> LM.bindingId row == greeting
+      _ -> False)
+  assert "local Greeting has one THUNK method"
+    (length [info | method <- helperMethods, info <- fmInfos method, miKind info == Thunk] == 1)
+  assert "local method provenance binds each exact document and source"
+    (all (\m -> fmDocHash m == entryDigest && fmSrcHash m == entrySource) entryMethods
+      && all (\m -> fmDocHash m == helperDigest && fmSrcHash m == helperSource) helperMethods)
+  where
+    functionInfo method = case fmInfos method of
+      [info] -> miKind info == Function
+      _ -> False
+    load name = do
+      let base = "tests/e2e/fixtures-finished-method/native-local-import/" ++ name
+      (text, digest) <- readAndHash tool (base ++ ".jstg.json") ("local " ++ name ++ " document")
+      (_, sourceDigest) <- readAndHash tool (base ++ ".hs") ("local " ++ name ++ " source")
+      raw <- case parseJson text of
+        Left why -> ioError (userError why)
+        Right value -> pure value
+      doc <- case readAstDoc raw of
+        Left why -> ioError (userError why)
+        Right value -> pure value
+      pure (raw, doc, digest, sourceDigest)
 
 -- | Preserve the installed CLI's actual generated program-arguments
 -- document as an envelope regression. Its source contains one

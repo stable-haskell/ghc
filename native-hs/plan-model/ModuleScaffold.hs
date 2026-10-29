@@ -74,6 +74,7 @@ module ModuleScaffold
   , assembleModule
   , CollectionAssembly (..)
   , assembleCollection
+  , joinCafRegistration
   , continueOrRefuse
   , lowerContinue
   ) where
@@ -444,7 +445,7 @@ checkHex ctx text =
 -- | One joined generic collection: the module owner, the carried hash
 -- provenance, the shared geometry the join agreed against the
 -- validated request, the entry methods in module-global order, and the
--- single joined CAF registration (registry binding, statics slot and
+-- optional joined CAF registration (registry binding, statics slot and
 -- info slot). The canonical CAF key itself renders Java-side from the
 -- binding; Haskell records the placement the Loader cells.
 data CollectionAssembly = CollectionAssembly
@@ -453,9 +454,7 @@ data CollectionAssembly = CollectionAssembly
   , cAsmSrcHash :: String
   , cAsmGeometry :: CollectionGeometry
   , cAsmMethods :: [FinishedMethod]
-  , cAsmCafBinding :: LM.Identity
-  , cAsmCafStatics :: Int
-  , cAsmCafInfo :: Int
+  , cAsmCafRegistration :: Maybe (LM.Identity, Int, Int)
   } deriving (Eq, Show)
 
 -- | Join one generic collection beyond the Hello shape: the bound
@@ -512,7 +511,7 @@ assembleCollection doc geo req methods = do
   checkDuplicateDecls methods
   checkCollectionTables geo
   checkCollectionEntry geo
-  (cafBinding, cafStatics, cafInfo) <- joinCollectionCaf geo methods
+  caf <- joinCollectionCaf geo methods
   grouped <- groupPlacementMethods geo placed placements methods
   mapM_ (checkPlacedMethod (cgStatics geo) doc geo placed) grouped
   let provided = map cmBinding placements
@@ -520,7 +519,7 @@ assembleCollection doc geo req methods = do
   mapM_ (validateFinishedMethod provided labelMap methods) methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
-  pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods cafBinding cafStatics cafInfo)
+  pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
 
 -- | Module-global labels dispatched by one placement: the entry label
 -- plus, for frame continuations, the allocated resume label. Derived
@@ -1035,23 +1034,33 @@ checkCollectionEntry geo =
     (Left "collection entry label is not a placed method label")
 
 -- | The single CAF join, mirroring the Hello join and the Loader
--- contract: exactly one method binding lives in the statics table, and
--- it declares a THUNK info. The statics slot is the identity position
--- and the info slot is the method's recorded global index.
-joinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String (LM.Identity, Int, Int)
-joinCollectionCaf geo methods = do
-  let owners = [m | m <- methods, fmBinding m `elem` cgStatics geo]
+-- contract: zero own CAFs carry no registration; one keeps the exact
+-- THUNK/static-slot join. This metadata is internal to the assembly.
+joinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String (Maybe (LM.Identity, Int, Int))
+joinCollectionCaf geo = joinCafRegistration (cgStatics geo)
+
+-- | Shared entry/library CAF gate. Absence of a static-bound method is
+-- valid only when no method declares a THUNK: dropping a CAF's static
+-- cell must not turn a broken one-CAF collection into a zero-CAF one.
+-- More than one owner remains outside this assembly's existing scope.
+joinCafRegistration :: [LM.Identity] -> [FinishedMethod] -> Either String (Maybe (LM.Identity, Int, Int))
+joinCafRegistration statics methods = do
+  let owners = [m | m <- methods, fmBinding m `elem` statics]
   case owners of
+    [] -> do
+      unless (all (all ((/= Thunk) . miKind) . fmInfos) methods)
+        (Left "collection THUNK method is missing its static CAF cell")
+      pure Nothing
     [caf] -> do
       info <- case fmInfos caf of
         [single] -> Right single
         _ -> Left "collection CAF method does not declare exactly one info"
       unless (miKind info == Thunk)
         (Left "collection CAF method does not declare a THUNK info (declared-THUNK requirement)")
-      slot <- case [n | (n, ident) <- zip [0 :: Int ..] (cgStatics geo), ident == fmBinding caf] of
+      slot <- case [n | (n, ident) <- zip [0 :: Int ..] statics, ident == fmBinding caf] of
         [found] -> Right found
         _ -> Left "collection CAF binding is not exactly one statics position"
-      pure (fmBinding caf, slot, miIndex info)
+      pure (Just (fmBinding caf, slot, miIndex info))
     _ -> Left "collection CAF join is not exactly one static-bound method"
 
 -- | One placed method agrees with its geometry: exactly one info whose

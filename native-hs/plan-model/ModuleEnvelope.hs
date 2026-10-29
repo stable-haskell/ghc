@@ -170,6 +170,7 @@ import ModuleScaffold
   , expectedBindings
   , expectedImports
   , expectedStatics
+  , joinCafRegistration
   , lowerContinue
   , sfDataOrder
   , voidIdentity
@@ -763,24 +764,10 @@ libraryCheckTables req = do
       unless (nub ids == ids)
         (Left ("library " ++ what ++ " table is not distinct full identities"))
 
--- | The single CAF join for the library join, mirroring the entry
--- joins: exactly one method binding lives in the statics table, and
--- it declares a THUNK info. The triple is a validation gate only: the
--- entryless consumer records no CAF registration beyond the tables.
+-- | The shared zero-or-one CAF gate is validation only for a library:
+-- the entryless consumer records registration through its tables.
 libraryJoinCaf :: [LM.Identity] -> [FinishedMethod] -> Either String ()
-libraryJoinCaf statics methods = do
-  let owners = [m | m <- methods, fmBinding m `elem` statics]
-  case owners of
-    [caf] -> do
-      info <- case fmInfos caf of
-        [single] -> Right single
-        _ -> Left "collection CAF method does not declare exactly one info"
-      unless (miKind info == Thunk)
-        (Left "collection CAF method does not declare a THUNK info (declared-THUNK requirement)")
-      case [n | (n, ident) <- zip [0 :: Int ..] statics, ident == fmBinding caf] of
-        [_] -> pure ()
-        _ -> Left "collection CAF binding is not exactly one statics position"
-    _ -> Left "collection CAF join is not exactly one static-bound method"
+libraryJoinCaf statics methods = () <$ joinCafRegistration statics methods
 
 -- | Data bindings for the entryless consumer, mirroring the shared
 -- geometry derivation: the request's address and static rows in
@@ -1042,7 +1029,7 @@ assemblePairCollection doc req pairs methods = do
   pairCheckDuplicateDecls methods
   pairCheckCollectionTables geo
   pairCheckCollectionEntry geo
-  (cafBinding, cafStatics, cafInfo) <- pairJoinCollectionCaf geo methods
+  caf <- pairJoinCollectionCaf geo methods
   grouped <- pairGroupMethods pairs (cgMethods geo) methods
   mapM_ (checkPairPlacedMethod doc geo placed pairs) grouped
   let provided = map cmBinding (cgMethods geo)
@@ -1050,7 +1037,7 @@ assemblePairCollection doc req pairs methods = do
   mapM_ (validateFinishedMethod provided labelMap methods) methods
   unless (freshMethods == methods)
     (Left "collection methods are not the adaptation of the bound entry plans")
-  pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods cafBinding cafStatics cafInfo)
+  pure (CollectionAssembly (cgOwner geo) docHash srcHash geo methods caf)
 
 -- | Authoritative per-binding method labels: the entry global, plus
 -- the resume global for pair bindings.
@@ -1155,25 +1142,9 @@ pairCheckCollectionEntry geo =
   unless (cgEntryLabel geo `elem` map cmLabel (cgMethods geo))
     (Left "collection entry label is not a placed method label")
 
--- | The single CAF join: exactly one method binding lives in the
--- statics table, and it declares a THUNK info. The statics slot is
--- the identity position and the info slot is the method's recorded
--- global index.
-pairJoinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String (LM.Identity, Int, Int)
-pairJoinCollectionCaf geo methods = do
-  let owners = [m | m <- methods, fmBinding m `elem` cgStatics geo]
-  case owners of
-    [caf] -> do
-      info <- case fmInfos caf of
-        [single] -> Right single
-        _ -> Left "collection CAF method does not declare exactly one info"
-      unless (miKind info == Thunk)
-        (Left "collection CAF method does not declare a THUNK info (declared-THUNK requirement)")
-      slot <- case [n | (n, ident) <- zip [0 :: Int ..] (cgStatics geo), ident == fmBinding caf] of
-        [found] -> Right found
-        _ -> Left "collection CAF binding is not exactly one statics position"
-      pure (fmBinding caf, slot, miIndex info)
-    _ -> Left "collection CAF join is not exactly one static-bound method"
+-- | Pair collections share the same optional own-CAF registration gate.
+pairJoinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String (Maybe (LM.Identity, Int, Int))
+pairJoinCollectionCaf geo = joinCafRegistration (cgStatics geo)
 
 -- | One placed method agrees with its geometry: single dispatched
 -- entries carry exactly one info with placement geometry, while pair
