@@ -382,22 +382,15 @@ public final class ModuleEnvelopeMain {
       bindings.add(m.binding());
     }
     if (!lexicalInfos.isEmpty()) {
-      Map<FinishedModuleReplay.Binding, Integer> publicLabels = new LinkedHashMap<>();
       Map<FinishedModuleReplay.Binding, Set<Integer>> allLabels = new LinkedHashMap<>();
       for (FinishedModuleReplay.FinishedMethod method : methods) {
         for (FinishedModuleReplay.MethodInfo info : method.infos()) {
           allLabels.computeIfAbsent(method.binding(), ignored -> new LinkedHashSet<>())
               .add(info.index());
-          if (info.kind() == FinishedModuleReplay.InfoKind.FUNCTION) {
-            Integer old = publicLabels.putIfAbsent(method.binding(), info.index());
-            if (old != null && old != info.index()) {
-              throw new FinishedModuleReplay.FinishedRefused(
-                  "lexical owner has multiple public FUNCTION entry labels");
-            }
-          }
         }
       }
-      LexicalInfoContext.validatePlacement(lexicalInfos, publicLabels);
+      LexicalInfoContext.validatePlacement(
+          lexicalInfos, LexicalInfoContext.publicEntryIndices(lexicalInfos, methods));
       BodyLiteralContext.validatePhysicalMethods(bodyLiterals, allLabels);
     } else if (!bodyLiterals.isEmpty()) {
       throw new FinishedModuleReplay.FinishedRefused(
@@ -410,7 +403,7 @@ public final class ModuleEnvelopeMain {
             "statics"),
         "envelope.manifest");
     List<Map<String, Object>> bindingRows =
-        bindingRows(manifestObj.get("bindings"), methods, privateInfos);
+        bindingRows(manifestObj.get("bindings"), methods, privateInfos, lexicalInfos);
     List<FinishedModuleReplay.Binding> imports =
         identities(env.get("imports"), "envelope.imports");
     List<Map<String, Object>> importRows = importRows(manifestObj.get("imports"));
@@ -669,7 +662,7 @@ public final class ModuleEnvelopeMain {
    */
   private static List<Map<String, Object>> bindingRows(
       Object value, List<FinishedModuleReplay.FinishedMethod> methods,
-      List<PrivateInfoContext> privateInfos) {
+      List<PrivateInfoContext> privateInfos, List<LexicalInfoContext> lexicalInfos) {
     List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.bindings");
     List<Map<String, Object>> rows = new ArrayList<>();
     List<String> methodKeys = new ArrayList<>();
@@ -695,6 +688,7 @@ public final class ModuleEnvelopeMain {
             "private-info local method is missing or duplicated in the envelope");
       }
     }
+    privatePositions.addAll(LexicalInfoContext.methodPositions(lexicalInfos, methods));
     for (int n = 0; n < methods.size(); n++) {
       if (privatePositions.contains(n)) continue;
       FinishedModuleReplay.FinishedMethod method = methods.get(n);

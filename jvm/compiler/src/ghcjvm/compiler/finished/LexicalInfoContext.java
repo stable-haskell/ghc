@@ -243,6 +243,64 @@ public record LexicalInfoContext(
     }
   }
 
+  /** Locate exact lexical methods and derive each owner's remaining public entry method. */
+  public static Map<FinishedModuleReplay.Binding, Integer> publicEntryIndices(
+      List<LexicalInfoContext> contexts,
+      List<FinishedModuleReplay.FinishedMethod> methods) {
+    Map<FinishedModuleReplay.Binding, Set<Integer>> privateByOwner = new LinkedHashMap<>();
+    for (LexicalInfoContext context : contexts) {
+      privateByOwner.computeIfAbsent(context.owner(), ignored -> new HashSet<>())
+          .add(context.label());
+    }
+    methodPositions(contexts, methods);
+    Map<FinishedModuleReplay.Binding, Integer> publicEntries = new LinkedHashMap<>();
+    for (FinishedModuleReplay.Binding owner : privateByOwner.keySet()) {
+      Integer entry = null;
+      for (FinishedModuleReplay.FinishedMethod method : methods) {
+        if (!method.binding().equals(owner) || method.infos().size() != 1) continue;
+        FinishedModuleReplay.MethodInfo info = method.infos().get(0);
+        if (privateByOwner.get(owner).contains(info.index())) continue;
+        if (info.kind() != FinishedModuleReplay.InfoKind.FUNCTION
+            && info.kind() != FinishedModuleReplay.InfoKind.THUNK) continue;
+        if (entry != null) {
+          throw refused("lexical owner does not have one unambiguous public entry method");
+        }
+        entry = info.index();
+      }
+      if (entry == null) throw refused("lexical owner has no public entry method");
+      publicEntries.put(owner, entry);
+    }
+    return Map.copyOf(publicEntries);
+  }
+
+  /** Resolve every lexical row to exactly one method position in envelope order. */
+  public static Set<Integer> methodPositions(
+      List<LexicalInfoContext> contexts,
+      List<FinishedModuleReplay.FinishedMethod> methods) {
+    Set<Integer> positions = new HashSet<>();
+    Set<Integer> lexicalLabels = new HashSet<>();
+    for (LexicalInfoContext context : contexts) {
+      if (!lexicalLabels.add(context.label())) {
+        throw refused("lexical method labels are duplicated");
+      }
+      int found = -1;
+      for (int i = 0; i < methods.size(); i++) {
+        FinishedModuleReplay.FinishedMethod method = methods.get(i);
+        if (method.binding().equals(context.owner())
+            && method.name().equals("b" + context.label())
+            && method.infos().size() == 1
+            && method.infos().get(0).index() == context.infoIndex()) {
+          if (found >= 0) throw refused("lexical method placement is ambiguous");
+          found = i;
+        }
+      }
+      if (found < 0 || !positions.add(found)) {
+        throw refused("lexical method placement is missing or duplicated");
+      }
+    }
+    return Set.copyOf(positions);
+  }
+
   private static int comparePaths(List<Integer> left, List<Integer> right) {
     int common = Math.min(left.size(), right.size());
     for (int i = 0; i < common; i++) {

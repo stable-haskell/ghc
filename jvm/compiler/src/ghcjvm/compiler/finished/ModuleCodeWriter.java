@@ -624,22 +624,15 @@ public final class ModuleCodeWriter {
       }
       return Set.of();
     }
-    Map<FinishedModuleReplay.Binding, Integer> publicLabels = new LinkedHashMap<>();
     Map<FinishedModuleReplay.Binding, Set<Integer>> physicalLabels = new LinkedHashMap<>();
     for (FinishedModuleReplay.FinishedMethod method : methods) {
       for (FinishedModuleReplay.MethodInfo info : method.infos()) {
         physicalLabels.computeIfAbsent(method.binding(), ignored -> new LinkedHashSet<>())
             .add(info.index());
-        if (info.kind() == FinishedModuleReplay.InfoKind.FUNCTION) {
-          Integer previous = publicLabels.putIfAbsent(method.binding(), info.index());
-          if (previous != null && previous != info.index()) {
-            throw new FinishedModuleReplay.FinishedRefused(
-                "lexical owner has multiple public FUNCTION entry labels");
-          }
-        }
       }
     }
-    LexicalInfoContext.validatePlacement(spec.lexicalInfos(), publicLabels);
+    LexicalInfoContext.validatePlacement(spec.lexicalInfos(),
+        LexicalInfoContext.publicEntryIndices(spec.lexicalInfos(), methods));
     BodyLiteralContext.validatePhysicalMethods(spec.bodyLiterals(), physicalLabels);
     Set<Integer> lexicalPositions = new LinkedHashSet<>();
     for (LexicalInfoContext context : spec.lexicalInfos()) {
@@ -654,6 +647,7 @@ public final class ModuleCodeWriter {
           throw new FinishedModuleReplay.FinishedRefused(
               "lexical info method is ambiguous at label " + context.label());
         }
+        validateLexicalMethodGeometry(context, method.infos().get(0));
         found = position;
       }
       if (found < 0 || !lexicalPositions.add(found)) {
@@ -662,6 +656,35 @@ public final class ModuleCodeWriter {
       }
     }
     return Set.copyOf(lexicalPositions);
+  }
+
+  /** Checks source capture/saved bank counts against the physical Info ABI fields. */
+  static void validateLexicalMethodGeometry(
+      LexicalInfoContext context, FinishedModuleReplay.MethodInfo info) {
+    boolean agrees;
+    if (context.role() instanceof LexicalInfoContext.Thunk thunk) {
+      agrees = info.kind() == FinishedModuleReplay.InfoKind.THUNK
+          && info.formalArity() == thunk.factoryFormalArity()
+          && info.incomingW() == thunk.captureWords()
+          && info.incomingR() == thunk.captureRefs()
+          && info.savedW() == thunk.captureWords()
+          && info.savedR() == thunk.captureRefs()
+          && info.captureWordsFullWidth() == (thunk.captureWords() > 0);
+    } else if (context.role() instanceof LexicalInfoContext.Resume resume) {
+      agrees = info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT
+          && info.formalArity() == 1
+          && info.incomingW() == resume.incomingWords()
+          && info.incomingR() == resume.incomingRefs()
+          && info.savedW() == resume.savedWords()
+          && info.savedR() == resume.savedRefs()
+          && !info.captureWordsFullWidth();
+    } else {
+      agrees = false;
+    }
+    if (!agrees) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "lexical source role and physical Info geometry disagree at label " + context.label());
+    }
   }
 
   private static Set<Integer> checkPrivateInfoContexts(
