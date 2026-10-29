@@ -140,6 +140,7 @@ import IntNonTailCallFrame
   )
 import Jstg.Json (JVal, parseJson)
 import ModuleBody (decodeIdentity, encodeIdentity)
+import ModuleLexicalInfo
 import ModulePrivateInfo
 import ModuleRefCaseLower (caseMethodInfos)
 import ModuleRequest
@@ -181,6 +182,7 @@ import ModuleRequest
   , CaseResume (..)
   , crSavedW
   , crIncomingW
+  , bodyAltLexicalInfos
   , bodyAltPrivateInfos
   , bodyAltResumes
   , rbaArity
@@ -515,7 +517,10 @@ collectEntryMethods doc req = do
             unless (rbaKind alt == cmKind cm && rbaArity alt == bgFormalArity (cmGeometry cm))
               (Left ("collection body alternative disagrees with the placed entry: "
                 ++ LM.prettyIdentity (cmBinding cm)))
-            let claims = collectionInfo cm : map privateInfoMethodInfo (bodyAltPrivateInfos alt) ++ [MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r)) (crIncomingW r+crIncomingR r) (crIncomingW r) (crIncomingR r) (crSavedW r) (crSavedR r) False | r <- bodyAltResumes alt]
+            let claims = collectionInfo cm : map lexicalMethodInfo (bodyAltLexicalInfos alt) ++ map privateInfoMethodInfo (bodyAltPrivateInfos alt) ++ [MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r)) (crIncomingW r+crIncomingR r) (crIncomingW r) (crIncomingR r) (crSavedW r) (crSavedR r) False | r <- bodyAltResumes alt]
+            unless (null (bodyAltLexicalInfos alt)) $ do
+              expected<-deriveLexicalInfos doc (cmBinding cm) (cmLabel cm)
+              unless (bodyAltLexicalInfos alt==expected) (Left "collection lexical Info claims disagree with source")
             unless (null (bodyAltPrivateInfos alt)) $ do
               expected<-closedLetPrivateInfos doc (cmBinding cm) (cmLabel cm)
               unless (bodyAltPrivateInfos alt==expected) (Left "collection private Info claims disagree with source")

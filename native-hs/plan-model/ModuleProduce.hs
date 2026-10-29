@@ -105,8 +105,9 @@ import ModuleCollection
 import StaticImportSource
 import ModuleRequest
 import ModuleListConstructorLetLower
+import ModuleLexicalInfo
 import ModulePrivateInfo
-import ModuleRefCaseLower (caseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
+import ModuleRefCaseLower (caseShape, supportedCaseShape, caseResumeLayout, caseGlobalRefs, unboxedCaseConstructor)
 import ModuleFpFmaCallLower (fpFmaCallShape)
 import ModuleDoubleFmaCallLower (doubleFmaCallShape)
 import ModuleFpFmaLower (fpFmaShape)
@@ -236,9 +237,12 @@ skeletonPlacement tops doc = do
     else if closedLetShape doc ident then do
     plan <- closedLetSource doc ident
     pure (ident, [SkBlock EntryBlock [] [] [] | _ <- closedLetMethods plan])
-    else if caseShape doc ident then do
+    else if supportedCaseShape doc ident then do
     rs <- caseResumeLayout doc ident
     pure (ident, SkBlock EntryBlock [] [] [] : [SkBlock ResumeBlock [] [] [] | _ <- rs])
+    else if lexicalShape doc ident then do
+      infos<-deriveLexicalInfos doc ident 0
+      pure (ident,SkBlock EntryBlock [] [] []:[SkBlock (case row of LexicalThunkInfo{}->EntryBlock;LexicalResumeInfo{}->ResumeBlock) [] [] [] | row<-infos])
     else skeletonOf sib val (extReps extDecl) pair) plannedPairs
   -- Only the closed tail alternative owns generic value calls. Scalar
   -- skeletons retain their direct-call admission and import checks.
@@ -964,6 +968,7 @@ refValueStatics doc tops = do
   used <- fmap nub (concat <$> mapM bodyOperands refBodies)
   let letUsed=concat [closedLetRefs plan | (ident,_)<-refBodies,Right plan<-[closedLetSource doc ident]]
         ++concat [refs | (ident,_)<-refBodies,Right refs<-[listConstructorLetRefs doc ident]]
+        ++concat [refs | (ident,_)<-refBodies,Right refs<-[lexicalGlobalRefs doc ident]]
   pure [ LM.StaticEntry ident kind
        | (ident, arity, lf, reps) <- exts
        , ident `elem` (used++letUsed)
@@ -1192,6 +1197,8 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
       -- agree by construction instead of by duplicated shape tests.
       if listConstructorLetShape doc ident then assembleListAlt ident entryGlobal blockGlobals
       else if closedLetShape doc ident then assembleLetAlt ident entryGlobal blockGlobals
+      else if supportedCaseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
+      else if lexicalShape doc ident then assembleLexicalAlt ident entryGlobal blockGlobals
       else if caseShape doc ident then assembleCaseAlt ident entryGlobal blockGlobals cls rhs
       else case refBodyShape doc ident of
         Just (RefBodyShape _ kind arity) -> assembleRefAlt ident entryGlobal cls rhs kind arity
@@ -1272,6 +1279,15 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
             (if fun_ then argSpells else [])
             resultReps
       pure (ident_, binding, Nothing, Just alt)
+    assembleLexicalAlt ident_ label labels = do
+      infos<-deriveLexicalInfos doc ident_ label
+      uses<-deriveLiteralUses doc ident_ label
+      refs<-lexicalGlobalRefs doc ident_
+      unless (labels==label:map lexicalInfoLabel infos) (Left "lexical global placement disagrees with source")
+      let binding=ModuleBinding ident_ LM.KindCaf (Just label) Nothing Nothing Nothing Nothing Nothing refs Nothing
+            (Just (BodyInfo ("b"++show label++".info") [] [] Nothing))
+          alt=RefLexicalBodyAlt ident_ label Thunk 0 (fromInteger label) refs [] [] ["lifted"] infos uses
+      pure (ident_,binding,Nothing,Just alt)
     assembleListAlt ident_ label labels = do
       refs<-listConstructorLetRefs doc ident_
       unless (labels==[label]) (Left "list-let global placement disagrees with source")
@@ -1370,3 +1386,6 @@ assemblePlanned doc docHash srcHash plans inventory imports ctors sib extDecl sk
           Right (BodyBlock blockLabel role plan callSites conUses)
         contractBlock (blockLabel, _, _, _, _, Nothing) =
           Left ("internal: block without a plan: " ++ LM.identityKey binding ++ " " ++ blockLabel)
+
+lexicalShape :: AstDoc -> LM.Identity -> Bool
+lexicalShape doc ident=either (const False) (const True) (deriveLexicalInfos doc ident 0)

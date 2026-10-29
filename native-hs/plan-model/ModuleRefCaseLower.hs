@@ -6,8 +6,9 @@
 -- stack payloads. External callable shapes are never guessed: Apply consumes
 -- source-proven lifted values and the source case proves its result lanes.
 module ModuleRefCaseLower
-  ( unboxedCaseConstructor, caseShape, caseMethodInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods ) where
+  ( unboxedCaseConstructor, caseShape, supportedCaseShape, caseMethodInfos, caseResumeLayout, caseGlobalRefs, lowerRefCaseMethods ) where
 
+import ModuleLexicalInfo (deriveLexicalInfos)
 import ModulePrivateInfo (closedLetSource, closedLetMethods)
 import Control.Monad (unless)
 import Data.List (elemIndex, nub)
@@ -58,6 +59,12 @@ caseShape doc ident = case source doc ident of
   where
     intCase (AstCase _ _ (AlgAlt tc) _) = canonical TyconEntity "Int" tc
     intCase _ = False
+
+-- A broad syntactic case probe is not a claim that its entire body is
+-- supported. New lexical lowering may engage only after this exact old-family
+-- source/liveness check fails; accepted established cases retain priority.
+supportedCaseShape :: AstDoc -> LM.Identity -> Bool
+supportedCaseShape doc ident=either (const False) (const True) (caseResumeLayout doc ident)
 
 constructorPlan :: AstDoc -> LM.Identity -> Either String IntConstructorLet
 constructorPlan doc ident = do
@@ -225,8 +232,11 @@ sourceLabel doc wanted = go 0 (astItems doc)
         ident <- maybe (Left "REF source placement lacks full identity") Right (key (binderIdent b))
         count <- case closedLetSource doc ident of
           Right plan -> pure (length (closedLetMethods plan))
-          Left _ -> if caseShape doc ident then (1+) . length <$> caseResumeLayout doc ident
-            else pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
+          Left _ -> case caseResumeLayout doc ident of
+            Right resumes->pure (1+length resumes)
+            Left _->case deriveLexicalInfos doc ident 0 of
+              Right infos->pure (1+length infos)
+              Left _->pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
         if ident == wanted then Right next else go (next+toInteger count) rest
       AstString{} -> go next rest
       AstBindGroup _ [AstBind _ AstConRhs{}] -> go next rest
