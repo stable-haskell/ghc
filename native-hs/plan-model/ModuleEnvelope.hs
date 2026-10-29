@@ -171,7 +171,7 @@ import ModuleScaffold
   , expectedBindings
   , expectedImports
   , expectedStatics
-  , joinCafRegistration
+  , joinCafRegistrations
   , lowerContinue
   , sfDataOrder
   , voidIdentity
@@ -765,10 +765,10 @@ libraryCheckTables req = do
       unless (nub ids == ids)
         (Left ("library " ++ what ++ " table is not distinct full identities"))
 
--- | The shared zero-or-one CAF gate is validation only for a library:
+-- | The complete CAF registration join validates each library cell:
 -- the entryless consumer records registration through its tables.
 libraryJoinCaf :: [LM.Identity] -> [FinishedMethod] -> Either String ()
-libraryJoinCaf statics methods = () <$ joinCafRegistration statics methods
+libraryJoinCaf statics methods = () <$ joinCafRegistrations statics methods
 
 -- | Data bindings for the entryless consumer, mirroring the shared
 -- geometry derivation: the request's address and static rows in
@@ -1152,9 +1152,9 @@ pairCheckCollectionEntry geo =
   unless (cgEntryLabel geo `elem` map cmLabel (cgMethods geo))
     (Left "collection entry label is not a placed method label")
 
--- | Pair collections share the same optional own-CAF registration gate.
-pairJoinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String (Maybe (LM.Identity, Int, Int))
-pairJoinCollectionCaf geo = joinCafRegistration (cgStatics geo)
+-- | Pair collections retain every checked own-CAF registration.
+pairJoinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String [(LM.Identity, Int, Int)]
+pairJoinCollectionCaf geo = joinCafRegistrations (cgStatics geo)
 
 -- | One placed method agrees with its geometry: single dispatched
 -- entries carry exactly one info with placement geometry, while pair

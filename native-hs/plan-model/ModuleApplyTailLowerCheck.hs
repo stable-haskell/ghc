@@ -14,6 +14,8 @@ import FinishedMethod
 import Jstg.Ast
 import Jstg.Json (parseJson)
 import ModuleApplyTailLower
+import ModuleEnvelope (produceEnvelopeNative)
+import ModuleScaffold (joinCafRegistration, joinCafRegistrations)
 import ModuleProduce
 import ModuleRefTailJoin
 import ModuleRefTailLower
@@ -22,7 +24,8 @@ import ModuleRequest
 main :: IO ()
 main = do
   raw <- readFile "tests/e2e/fixtures-finished-method/cgrun003-normal-O0.jstg.json"
-  doc <- right "actual producer AST" (parseJson raw >>= readAstDoc)
+  rawDoc <- right "actual raw document" (parseJson raw)
+  doc <- right "actual producer AST" (readAstDoc rawDoc)
   produced <- right "actual whole-module producer" (produceModule doc docHash srcHash [])
   let req = pmRequest produced
       alts = mrBodyAlts req
@@ -41,6 +44,26 @@ main = do
   assert "every tail returns Apply status" (all (isInfixOf [FIReturn] . fmCode) methods)
   assert "single aggregate reserve on two-argument print" (length
     [() | m <- methods, FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z" <- fmCode m] == 1)
+  _ <- right "actual terminal native envelope" (either (Left . show) Right
+    (produceEnvelopeNative docHash srcHash rawDoc doc))
+  assert "terminal envelope refuses duplicate external source proofs" (isLeft
+    (produceEnvelopeNative docHash srcHash rawDoc
+      (doc { astExternals = astExternals doc ++ astExternals doc })))
+  registrations <- right "complete two-CAF registration" (joinCafRegistrations (map LM.staticEntryId (mrStatics req)) methods)
+  assert "both source CAFs retain registration evidence" (length registrations == 2)
+  assert "legacy zero/one CAF gate still refuses two" (isLeft
+    (joinCafRegistration (map LM.staticEntryId (mrStatics req)) methods))
+  assert "missing CAF static refuses plural join" (isLeft (joinCafRegistrations [] methods))
+  assert "duplicate CAF owner refuses plural join" (isLeft
+    (joinCafRegistrations (map LM.staticEntryId (mrStatics req)) (methods ++ take 1 methods)))
+  assert "duplicate CAF static refuses plural join" (isLeft
+    (joinCafRegistrations (map LM.staticEntryId (mrStatics req) ++ map fmBinding (take 1 methods)) methods))
+  let sameInfoIndex = [m { fmInfos = [i { miIndex = 0 } | i <- fmInfos m] } | m <- methods]
+  assert "duplicate CAF info slot refuses plural join" (isLeft
+    (joinCafRegistrations (map LM.staticEntryId (mrStatics req)) sameInfoIndex))
+  assert "CAF info must stay THUNK" (isLeft
+    (joinCafRegistrations (map LM.staticEntryId (mrStatics req))
+      [m { fmInfos = [i { miKind = Function } | i <- fmInfos m] } | m <- methods]))
   mixedFrames doc ctx
   assert "signed word minimum" (staticWordLiteral (NumberLiteral "int" "-9223372036854775808") == Right (-9223372036854775808))
   assert "unsigned word pattern" (staticWordLiteral (NumberLiteral "word" "18446744073709551615") == Right (-1))
@@ -69,7 +92,7 @@ main = do
     (astExternals numberedExternals)))
   assert "ordinal external closure statics refuse source agreement"
     (isLeft (agreeStaticKinds numberedExternals [] numberedRows))
-  putStrLn "ModuleApplyTailLowerCheck: actual cgrun003 producer/replay and refusal checks passed"
+  putStrLn "ModuleApplyTailLowerCheck: actual cgrun003 native envelope/producer/replay and refusal checks passed"
   where
     docHash = "3c260d0dc1a50513cfedc06547a73762a7d77bff6d29eabfaa6119a49555055a"
     srcHash = "834eeb271912e92e4c018eb8d6e3467f93b497016878193ad8fec3db6224e02e"

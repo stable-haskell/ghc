@@ -75,6 +75,7 @@ module ModuleScaffold
   , CollectionAssembly (..)
   , assembleCollection
   , joinCafRegistration
+  , joinCafRegistrations
   , continueOrRefuse
   , lowerContinue
   ) where
@@ -445,7 +446,7 @@ checkHex ctx text =
 -- | One joined generic collection: the module owner, the carried hash
 -- provenance, the shared geometry the join agreed against the
 -- validated request, the entry methods in module-global order, and the
--- optional joined CAF registration (registry binding, statics slot and
+-- complete joined CAF registrations (registry binding, statics slot and
 -- info slot). The canonical CAF key itself renders Java-side from the
 -- binding; Haskell records the placement the Loader cells.
 data CollectionAssembly = CollectionAssembly
@@ -454,7 +455,7 @@ data CollectionAssembly = CollectionAssembly
   , cAsmSrcHash :: String
   , cAsmGeometry :: CollectionGeometry
   , cAsmMethods :: [FinishedMethod]
-  , cAsmCafRegistration :: Maybe (LM.Identity, Int, Int)
+  , cAsmCafRegistrations :: [(LM.Identity, Int, Int)]
   } deriving (Eq, Show)
 
 -- | Join one generic collection beyond the Hello shape: the bound
@@ -1033,11 +1034,11 @@ checkCollectionEntry geo =
   unless (cgEntryLabel geo `elem` map cmLabel (cgMethods geo))
     (Left "collection entry label is not a placed method label")
 
--- | The single CAF join, mirroring the Hello join and the Loader
--- contract: zero own CAFs carry no registration; one keeps the exact
--- THUNK/static-slot join. This metadata is internal to the assembly.
-joinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String (Maybe (LM.Identity, Int, Int))
-joinCollectionCaf geo = joinCafRegistration (cgStatics geo)
+-- | The complete source-replayed collection CAF registrations. Each
+-- owned THUNK keeps its exact static-slot/info-slot join; this evidence
+-- is internal to the assembly.
+joinCollectionCaf :: CollectionGeometry -> [FinishedMethod] -> Either String [(LM.Identity, Int, Int)]
+joinCollectionCaf geo = joinCafRegistrations (cgStatics geo)
 
 -- | Shared entry/library CAF gate. Absence of a static-bound method is
 -- valid only when no method declares a THUNK: dropping a CAF's static
@@ -1062,6 +1063,31 @@ joinCafRegistration statics methods = do
         _ -> Left "collection CAF binding is not exactly one statics position"
       pure (Just (fmBinding caf, slot, miIndex info))
     _ -> Left "collection CAF join is not exactly one static-bound method"
+
+-- | Generic collection/library registration evidence. Every owned THUNK
+-- needs exactly one static cell; every static-bound method must be a THUNK.
+-- The legacy zero/one gate above remains unchanged for exact-profile callers.
+joinCafRegistrations :: [LM.Identity] -> [FinishedMethod] -> Either String [(LM.Identity, Int, Int)]
+joinCafRegistrations statics methods = do
+  let owners = [m | m <- methods, fmBinding m `elem` statics]
+      thunks = [m | m <- methods, any ((== Thunk) . miKind) (fmInfos m)]
+  unless (all (\m -> fmBinding m `elem` statics) thunks)
+    (Left "collection THUNK method is missing its static CAF cell")
+  unless (nub (map fmBinding owners) == map fmBinding owners)
+    (Left "collection CAF owners are not distinct")
+  registrations <- mapM one owners
+  unless (nub [i | (_, _, i) <- registrations] == [i | (_, _, i) <- registrations])
+    (Left "collection CAF info slots are not distinct")
+  pure registrations
+  where
+    one caf = do
+      info <- case fmInfos caf of
+        [single] | miKind single == Thunk -> Right single
+        _ -> Left "collection CAF method does not declare exactly one THUNK info"
+      slot <- case [n | (n, ident) <- zip [0 :: Int ..] statics, ident == fmBinding caf] of
+        [found] -> Right found
+        _ -> Left "collection CAF binding is not exactly one statics position"
+      pure (fmBinding caf, slot, miIndex info)
 
 -- | One placed method agrees with its geometry: exactly one info whose
 -- index is the module-global label, whose kind, formal arity and
