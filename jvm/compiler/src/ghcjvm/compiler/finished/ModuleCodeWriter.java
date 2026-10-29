@@ -181,7 +181,20 @@ public final class ModuleCodeWriter {
       List<FinishedModuleReplay.Binding> dataBindings,
       int entryLabel,
       String ownerModule,
-      List<FinishedModuleReplay.Binding> constructorBindings) {
+      List<FinishedModuleReplay.Binding> constructorBindings,
+      List<PrivateInfoContext> privateInfos) {
+    /** Existing internal callers have no private-info context. */
+    public ModuleSpec(String ownerBinaryName,
+        List<FinishedModuleReplay.FinishedMethod> methods,
+        List<FinishedModuleReplay.Binding> methodBindings,
+        List<FinishedModuleReplay.Binding> imports,
+        List<FinishedModuleReplay.Binding> statics,
+        List<FinishedModuleReplay.Binding> dataBindings, int entryLabel,
+        String ownerModule, List<FinishedModuleReplay.Binding> constructorBindings) {
+      this(ownerBinaryName, methods, methodBindings, imports, statics, dataBindings,
+          entryLabel, ownerModule, constructorBindings, List.of());
+    }
+
     /** Existing internal callers have no constructor-read context. */
     public ModuleSpec(String ownerBinaryName,
         List<FinishedModuleReplay.FinishedMethod> methods,
@@ -216,12 +229,14 @@ public final class ModuleCodeWriter {
       Objects.requireNonNull(statics, "spec.statics");
       Objects.requireNonNull(dataBindings, "spec.dataBindings");
       Objects.requireNonNull(constructorBindings, "spec.constructorBindings");
+      Objects.requireNonNull(privateInfos, "spec.privateInfos");
       methods = List.copyOf(methods);
       methodBindings = List.copyOf(methodBindings);
       imports = List.copyOf(imports);
       statics = List.copyOf(statics);
       dataBindings = List.copyOf(dataBindings);
       constructorBindings = List.copyOf(constructorBindings);
+      privateInfos = List.copyOf(privateInfos);
       Set<FinishedModuleReplay.Binding> distinctConstructors =
           new LinkedHashSet<>(constructorBindings);
       if (distinctConstructors.size() != constructorBindings.size()) {
@@ -234,6 +249,16 @@ public final class ModuleCodeWriter {
           throw new FinishedModuleReplay.FinishedRefused(
               "constructor binding is not a data-constructor identity: "
                   + constructor.name());
+        }
+      }
+      Set<String> privatePaths = new LinkedHashSet<>();
+      Set<Integer> privateLabels = new LinkedHashSet<>();
+      for (PrivateInfoContext context : privateInfos) {
+        if (!privatePaths.add(context.owner() + ":" + context.path())
+            || !privateLabels.add(context.label())
+            || !methodBindings.contains(context.owner())) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "private-info context is duplicated or has no public owner method");
         }
       }
     }
@@ -275,7 +300,8 @@ public final class ModuleCodeWriter {
   private record Parts(
       ClassDesc thisClass,
       List<FinishedModuleReplay.FinishedMethod> methods,
-      List<CafSlot> cafs, String ownerModule) {}
+      List<CafSlot> cafs, String ownerModule,
+      List<PrivateInfoContext> privateInfos) {}
 
   /**
    * Builds the module {@code ClassFile} bytes for the given spec.
@@ -308,6 +334,10 @@ public final class ModuleCodeWriter {
    * own module context, and per-position info agreement.
    */
   private static Parts join(ModuleSpec spec) {
+    if (!spec.privateInfos().isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "private-info contexts require the collection writer");
+    }
     if (spec.ownerBinaryName().isBlank()
         || spec.ownerBinaryName().contains("/")
         || spec.ownerBinaryName().contains(";")
@@ -391,7 +421,8 @@ public final class ModuleCodeWriter {
     for (int n = 0; n < 5; n++) {
       checkScaffoldAgreement(methods.get(n), n);
     }
-    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, caf.map(List::of).orElseGet(List::of), spec.ownerModule());
+    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods,
+        caf.map(List::of).orElseGet(List::of), spec.ownerModule(), List.of());
   }
 
   /**
@@ -484,7 +515,8 @@ public final class ModuleCodeWriter {
             "collection method binding disagrees at position " + n);
       }
     }
-    BindingGroups groups = checkBindingIdentities(methods, spec.methodBindings());
+    Set<Integer> privatePositions = checkPrivateInfoContexts(spec, methods);
+    BindingGroups groups = checkBindingIdentities(methods, spec.methodBindings(), privatePositions);
     Set<Integer> indices = new LinkedHashSet<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       indices.add(m.infos().get(0).index());
@@ -526,13 +558,14 @@ public final class ModuleCodeWriter {
           "collection data bindings are not distinct full identities");
     }
     List<CafSlot> cafs = joinCafs(spec, methods, groups.wordCases(), groups.doubleCases(),
-        groups.wordResultCases());
+        groups.wordResultCases(), privatePositions);
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
-      FinishedModuleReplay.verify(m, methods);
+      FinishedModuleReplay.verify(m, methods, spec.privateInfos());
     }
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
+      if (privatePositions.contains(n)) continue;
       boolean wordCase = containsPosition(groups.wordCases(), n);
       boolean doubleCase = containsPosition(groups.doubleCases(), n);
       boolean wordResultCase = containsPosition(groups.wordResultCases(), n);
@@ -543,7 +576,100 @@ public final class ModuleCodeWriter {
           pairEntryInfo(methods, groups.all(), n),
           containsPosition(groups.refCases(), n), wordCase, doubleCase, wordResultCase);
     }
-    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule());
+    return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule(),
+        spec.privateInfos());
+  }
+
+  private static Set<Integer> checkPrivateInfoContexts(
+      ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods) {
+    if (spec.privateInfos().isEmpty()) return Set.of();
+    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByBinding = new LinkedHashMap<>();
+    for (int i = 0; i < methods.size(); i++) {
+      positionsByBinding.computeIfAbsent(methods.get(i).binding(), ignored -> new ArrayList<>())
+          .add(i);
+    }
+    Map<FinishedModuleReplay.Binding, Set<Integer>> privateLabelsByOwner = new LinkedHashMap<>();
+    for (PrivateInfoContext context : spec.privateInfos()) {
+      if (!privateLabelsByOwner.computeIfAbsent(context.owner(), ignored -> new LinkedHashSet<>())
+          .add(context.label())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "private-info label is duplicated for its owner");
+      }
+    }
+    Set<Integer> privatePositions = new LinkedHashSet<>();
+    Map<FinishedModuleReplay.Binding, List<Integer>> positionsByPrivateOwner =
+        new LinkedHashMap<>();
+    int previousPosition = -1;
+    for (PrivateInfoContext context : spec.privateInfos()) {
+      List<Integer> ownerPositions = positionsByBinding.get(context.owner());
+      if (ownerPositions == null) {
+        throw new FinishedModuleReplay.FinishedRefused("private-info owner method is missing");
+      }
+      int privatePosition = -1;
+      for (int position : ownerPositions) {
+        FinishedModuleReplay.FinishedMethod candidate = methods.get(position);
+        if (candidate.name().equals("b" + context.label())
+            && candidate.infos().size() == 1
+            && candidate.infos().get(0).index() == context.infoIndex()) {
+          if (privatePosition >= 0) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                "private-info local method is ambiguous");
+          }
+          privatePosition = position;
+        }
+      }
+      if (privatePosition < 0) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "private-info local method is missing");
+      }
+      FinishedModuleReplay.FinishedMethod method = methods.get(privatePosition);
+      FinishedModuleReplay.MethodInfo info = method.infos().get(0);
+      if (privatePosition <= previousPosition || !privatePositions.add(privatePosition)
+          || info.kind() != FinishedModuleReplay.InfoKind.THUNK
+          || info.formalArity() != 0 || info.incomingW() != 0 || info.incomingR() != 0
+          || info.savedW() != 0 || info.savedR() != 0 || info.captureWordsFullWidth()) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "private-info method placement or THUNK0 metadata disagrees at label "
+                + context.label());
+      }
+      previousPosition = privatePosition;
+      positionsByPrivateOwner.computeIfAbsent(context.owner(), ignored -> new ArrayList<>())
+          .add(privatePosition);
+    }
+    for (Map.Entry<FinishedModuleReplay.Binding, List<Integer>> entry
+        : positionsByPrivateOwner.entrySet()) {
+      FinishedModuleReplay.Binding owner = entry.getKey();
+      List<Integer> ownerPositions = positionsByBinding.get(owner);
+      Set<Integer> privateLabels = privateLabelsByOwner.get(owner);
+      int ownerPosition = -1;
+      for (int position : ownerPositions) {
+        FinishedModuleReplay.FinishedMethod method = methods.get(position);
+        int index = method.infos().size() == 1 ? method.infos().get(0).index() : -1;
+        if (!privateLabels.contains(index)) {
+          if (ownerPosition >= 0) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                "private-info public owner method is ambiguous");
+          }
+          ownerPosition = position;
+        }
+      }
+      if (ownerPosition < 0) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "private-info public owner method is missing");
+      }
+      List<Integer> privateOwnerPositions = entry.getValue();
+      if (ownerPosition >= privateOwnerPositions.get(0)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "private-info methods precede their public owner");
+      }
+      for (int n = 0; n < privateOwnerPositions.size(); n++) {
+        if (privateOwnerPositions.get(n) != ownerPosition + n + 1) {
+          throw new FinishedModuleReplay.FinishedRefused(
+              "private-info methods are not contiguous after their owner " + owner.name());
+        }
+      }
+    }
+    return Set.copyOf(privatePositions);
   }
 
   /**
@@ -565,9 +691,11 @@ public final class ModuleCodeWriter {
    */
   private static BindingGroups checkBindingIdentities(
       List<FinishedModuleReplay.FinishedMethod> methods,
-      List<FinishedModuleReplay.Binding> bindings) {
+      List<FinishedModuleReplay.Binding> bindings,
+      Set<Integer> privatePositions) {
     Map<FinishedModuleReplay.Binding, List<Integer>> byBinding = new LinkedHashMap<>();
     for (int n = 0; n < bindings.size(); n++) {
+      if (privatePositions.contains(n)) continue;
       byBinding.computeIfAbsent(bindings.get(n), k -> new ArrayList<>()).add(n);
     }
     List<List<Integer>> pairs = new ArrayList<>();
@@ -1821,10 +1949,11 @@ public final class ModuleCodeWriter {
   private static List<CafSlot> joinCafs(
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods,
       List<List<Integer>> wordCases, List<List<Integer>> doubleCases,
-      List<List<Integer>> wordResultCases) {
+      List<List<Integer>> wordResultCases, Set<Integer> privatePositions) {
     List<CafSlot> cafs = new ArrayList<>();
     Set<FinishedModuleReplay.Binding> owners = new LinkedHashSet<>();
     for (int position = 0; position < methods.size(); position++) {
+      if (privatePositions.contains(position)) continue;
       FinishedModuleReplay.FinishedMethod method = methods.get(position);
       boolean isStatic = spec.statics().contains(method.binding());
       FinishedModuleReplay.MethodInfo info = method.infos().get(0);
@@ -1978,7 +2107,7 @@ public final class ModuleCodeWriter {
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       MethodTypeDesc mt = MethodTypeDesc.ofDescriptor(m.descriptor());
       clb.withMethodBody(m.name(), mt, ClassFile.ACC_PRIVATE,
-          cb -> FinishedModuleReplay.replay(cb, m, methods));
+          cb -> FinishedModuleReplay.replay(cb, m, methods, parts.privateInfos()));
     }
     emitConstructor(clb, parts);
     emitRun(clb, parts);

@@ -16,8 +16,10 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.zip.ZipEntry;
@@ -291,9 +293,11 @@ public final class ModuleEnvelopeMain {
               : "envelope carries \"entry_label\" without \"entry\"");
     }
     if (hasEntry) {
-      EnvelopeJson.exactKeys(env, EXECUTABLE_KEYS, "envelope");
+      EnvelopeJson.exactKeys(env, EXECUTABLE_KEYS, "envelope",
+          keysWithPrivateInfos(EXECUTABLE_KEYS));
     } else {
-      EnvelopeJson.exactKeys(env, LIBRARY_KEYS, "envelope");
+      EnvelopeJson.exactKeys(env, LIBRARY_KEYS, "envelope",
+          keysWithPrivateInfos(LIBRARY_KEYS));
     }
     if (EnvelopeJson.num(env.get("envelope_schema"), "envelope.envelope_schema")
         != ENVELOPE_SCHEMA) {
@@ -359,6 +363,8 @@ public final class ModuleEnvelopeMain {
     }
     List<FinishedModuleReplay.FinishedMethod> methods =
         decodeMethods(env.get("methods"), docHash, srcHash);
+    List<PrivateInfoContext> privateInfos = env.containsKey("private_infos")
+        ? privateInfoContexts(env.get("private_infos")) : List.of();
     List<FinishedModuleReplay.Binding> bindings = new ArrayList<>();
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       bindings.add(m.binding());
@@ -370,7 +376,7 @@ public final class ModuleEnvelopeMain {
             "statics"),
         "envelope.manifest");
     List<Map<String, Object>> bindingRows =
-        bindingRows(manifestObj.get("bindings"), methods);
+        bindingRows(manifestObj.get("bindings"), methods, privateInfos);
     List<FinishedModuleReplay.Binding> imports =
         identities(env.get("imports"), "envelope.imports");
     List<Map<String, Object>> importRows = importRows(manifestObj.get("imports"));
@@ -398,7 +404,7 @@ public final class ModuleEnvelopeMain {
     }
     ModuleCodeWriter.ModuleSpec spec = new ModuleCodeWriter.ModuleSpec(
         ownerBinary, methods, bindings, imports, statics, data, specLabel, module,
-        constructorBindings(constructors));
+        constructorBindings(constructors), privateInfos);
     byte[] cls = ModuleCodeWriter.buildCollection(spec);
     String manifest = renderManifest(
         unit, module, className, bindingRows, importRows, staticRows,
@@ -412,6 +418,57 @@ public final class ModuleEnvelopeMain {
       entries.put(ENTRY_RESOURCE, entry.getBytes(StandardCharsets.UTF_8));
     }
     return entries;
+  }
+
+  private static List<String> keysWithPrivateInfos(List<String> keys) {
+    List<String> allowed = new ArrayList<>(keys);
+    allowed.add("private_infos");
+    return List.copyOf(allowed);
+  }
+
+  /** Optional source metadata for allocated, non-public thunk infos. */
+  private static List<PrivateInfoContext> privateInfoContexts(Object value) {
+    List<Object> rows = EnvelopeJson.arr(value, "envelope.private_infos");
+    if (rows.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "envelope.private_infos must be omitted when empty");
+    }
+    List<PrivateInfoContext> contexts = new ArrayList<>();
+    for (int i = 0; i < rows.size(); i++) {
+      String where = "envelope.private_infos[" + i + "]";
+      Map<String, Object> row = EnvelopeJson.obj(rows.get(i), where);
+      EnvelopeJson.exactKeys(row,
+          List.of("info_index", "label", "local", "owner", "path"), where);
+      FinishedModuleReplay.Binding owner = identity(row.get("owner"), where + ".owner");
+      Map<String, Object> local = EnvelopeJson.obj(row.get("local"), where + ".local");
+      EnvelopeJson.exactKeys(local, List.of("entity", "name", "ns", "ord"),
+          where + ".local", List.of("entity", "name", "ns", "ord", "parent"));
+      String parent = local.containsKey("parent")
+          ? EnvelopeJson.nonEmpty(EnvelopeJson.str(local.get("parent"), where + ".local.parent"),
+              where + ".local.parent")
+          : null;
+      PrivateInfoContext.LocalKey localKey = new PrivateInfoContext.LocalKey(
+          EnvelopeJson.nonEmpty(EnvelopeJson.str(local.get("entity"), where + ".local.entity"),
+              where + ".local.entity"),
+          EnvelopeJson.nonEmpty(EnvelopeJson.str(local.get("ns"), where + ".local.ns"),
+              where + ".local.ns"),
+          EnvelopeJson.nonEmpty(EnvelopeJson.str(local.get("name"), where + ".local.name"),
+              where + ".local.name"),
+          EnvelopeJson.num(local.get("ord"), where + ".local.ord"), parent);
+      List<Object> rawPath = EnvelopeJson.arr(row.get("path"), where + ".path");
+      List<Integer> path = new ArrayList<>();
+      for (int n = 0; n < rawPath.size(); n++) {
+        int index = EnvelopeJson.num(rawPath.get(n), where + ".path[" + n + "]");
+        if (index < 0) {
+          throw new FinishedModuleReplay.FinishedRefused(where + ".path contains a negative index");
+        }
+        path.add(index);
+      }
+      int label = rowInt(row, "label", where);
+      int infoIndex = rowInt(row, "info_index", where);
+      contexts.add(new PrivateInfoContext(owner, localKey, path, label, infoIndex));
+    }
+    return List.copyOf(contexts);
   }
 
   /** Decodes UTF-8 bytes, refusing malformed input instead of replacing. */
@@ -575,12 +632,38 @@ public final class ModuleEnvelopeMain {
    * envelope: this lane ships full coverage only.
    */
   private static List<Map<String, Object>> bindingRows(
-      Object value, List<FinishedModuleReplay.FinishedMethod> methods) {
+      Object value, List<FinishedModuleReplay.FinishedMethod> methods,
+      List<PrivateInfoContext> privateInfos) {
     List<Object> raw = EnvelopeJson.arr(value, "envelope.manifest.bindings");
     List<Map<String, Object>> rows = new ArrayList<>();
     List<String> methodKeys = new ArrayList<>();
-    for (FinishedModuleReplay.FinishedMethod m : methods) {
-      methodKeys.add(renderBinding(m.binding()));
+    List<Integer> publicMethods = new ArrayList<>();
+    Set<Integer> privatePositions = new LinkedHashSet<>();
+    for (PrivateInfoContext context : privateInfos) {
+      int found = -1;
+      for (int n = 0; n < methods.size(); n++) {
+        FinishedModuleReplay.FinishedMethod method = methods.get(n);
+        if (method.binding().equals(context.owner())
+            && method.name().equals("b" + context.label())
+            && method.infos().size() == 1
+            && method.infos().get(0).index() == context.infoIndex()) {
+          if (found >= 0) {
+            throw new FinishedModuleReplay.FinishedRefused(
+                "private-info local method is ambiguous in the envelope");
+          }
+          found = n;
+        }
+      }
+      if (found < 0 || !privatePositions.add(found)) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "private-info local method is missing or duplicated in the envelope");
+      }
+    }
+    for (int n = 0; n < methods.size(); n++) {
+      if (privatePositions.contains(n)) continue;
+      FinishedModuleReplay.FinishedMethod method = methods.get(n);
+      publicMethods.add(n);
+      methodKeys.add(renderBinding(method.binding()));
     }
     List<Boolean> seen = new ArrayList<>();
     for (int n = 0; n < methodKeys.size(); n++) {
@@ -619,11 +702,13 @@ public final class ModuleEnvelopeMain {
         int entry = -1;
         for (int n = 0; n < methodKeys.size(); n++) {
           if (!methodKeys.get(n).equals(key)) continue;
+          int methodPosition = publicMethods.get(n);
           owned.add(n);
-          if (methods.get(n).infos().size() != 1) {
+          if (methods.get(methodPosition).infos().size() != 1) {
             throw new FinishedModuleReplay.FinishedRefused(where + " method needs exactly one info");
           }
-          if (methods.get(n).infos().get(0).kind() != FinishedModuleReplay.InfoKind.RETURN_POINT) {
+          if (methods.get(methodPosition).infos().get(0).kind()
+              != FinishedModuleReplay.InfoKind.RETURN_POINT) {
             if (entry >= 0) {
               throw new FinishedModuleReplay.FinishedRefused(where + " has multiple executable entry methods");
             }
@@ -639,7 +724,7 @@ public final class ModuleEnvelopeMain {
               where + " repeats a method binding");
         }
         for (int n : owned) seen.set(n, true);
-        FinishedModuleReplay.FinishedMethod m = methods.get(method);
+        FinishedModuleReplay.FinishedMethod m = methods.get(publicMethods.get(method));
         if (m.infos().isEmpty()) {
           throw new FinishedModuleReplay.FinishedRefused(
               where + " method declares no info");
@@ -669,7 +754,8 @@ public final class ModuleEnvelopeMain {
           out.put("arity", arity);
           List<Object> args = repList(row, "arg_reps", where);
           boolean refCase = owned.size() > 1 && m.infos().get(0).incomingW() == 0
-              && owned.stream().allMatch(n -> methods.get(n).infos().get(0).incomingW() == 0);
+              && owned.stream().allMatch(n ->
+                  methods.get(publicMethods.get(n)).infos().get(0).incomingW() == 0);
           if (refCase && (args.size() != m.infos().get(0).incomingR()
               || !args.stream().allMatch("lifted"::equals)
               || !row.containsKey("result_reps")
@@ -706,7 +792,7 @@ public final class ModuleEnvelopeMain {
       if (!seen.get(n)) {
         throw new FinishedModuleReplay.FinishedRefused(
             "envelope.manifest.bindings is missing the method binding "
-                + methods.get(n).name());
+                + methods.get(publicMethods.get(n)).name());
       }
     }
     return rows;

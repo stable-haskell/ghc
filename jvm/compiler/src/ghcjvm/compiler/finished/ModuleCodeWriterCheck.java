@@ -3350,11 +3350,42 @@ public final class ModuleCodeWriterCheck {
   }
 
 
+  private static void privateInfoContextChecks() {
+    var owner = id("main", "Main", "main_sat");
+    var local = new PrivateInfoContext.LocalKey("binding", "v", "main_sat#1", 1, null);
+    var path = new ArrayList<>(List.of(1, 0, 1));
+    var context = new PrivateInfoContext(owner, local, path, 2, 2);
+    path.set(0, 0);
+    check("private-info context copies its lexical path",
+        context.path().equals(List.of(1, 0, 1)));
+    check("private-info context retains owner binding without synthesizing a local binding",
+        context.owner().equals(owner) && context.label() == 2 && context.infoIndex() == 2);
+    expectRefused("private-info context rejects path component outside binary source path",
+        () -> new PrivateInfoContext(owner, local, List.of(2), 2, 2));
+    expectRefused("private-info context rejects mismatched label and info index",
+        () -> new PrivateInfoContext(owner, local, List.of(1), 2, 3));
+    expectRefused("private-info context rejects non-value local identity",
+        () -> new PrivateInfoContext(owner,
+            new PrivateInfoContext.LocalKey("constructor", "d", "main_sat#1", 1, null),
+            List.of(1), 1, 1));
+    // An empty path is valid when the local closure is the owner's RHS.
+    check("private-info context admits owner-RHS empty path",
+        new PrivateInfoContext(owner, local, List.of(), 1, 1).path().isEmpty());
+  }
+
   /**
    * Run only under the caller's admitted bounded native/JVM test
    * controller.
    */
   public static void main(String[] args) throws ReflectiveOperationException {
+    if (args.length == 1 && args[0].equals("--private-info-context-only")) {
+      privateInfoContextChecks();
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " private-info context checks failed");
+      }
+      System.out.println("ModuleCodeWriterCheck: " + checks + " private-info context checks passed");
+      return;
+    }
     if (args.length == 2 && args[0].equals("--native-ref-case-envelope")) {
       nativeRefCaseChecks(Path.of(args[1]));
       if (failures != 0) {

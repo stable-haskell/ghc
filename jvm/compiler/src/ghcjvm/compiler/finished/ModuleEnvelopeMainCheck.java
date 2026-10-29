@@ -14,6 +14,8 @@ import java.lang.classfile.instruction.InvokeInstruction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -876,6 +878,178 @@ public final class ModuleEnvelopeMainCheck {
     }
   }
 
+  /** Native cgrun005 private infos stay owner-bound and non-public. */
+  private static void sourcePrivateInfoChecks(Path path) throws Exception {
+    byte[] source = Files.readAllBytes(path);
+    Map<String, Object> envelope = sourceEnvelope(source);
+    check("private-info actual envelope bytes are pinned",
+        sha256(source).equals("c3cf7cecd62dfb7700c5965e218de18d9965b86e769507a021752a3121a8ed54"));
+    check("private-info fixture source hash is pinned",
+        "19c9379d2a97451a1d04023a41365341444bfb9f362ab2361bdd310be271d401"
+            .equals(envelope.get("source_sha256")));
+    check("private-info fixture document hash is pinned",
+        "01dc31e549c4740fd4206167ad89f9e165ea6e0feba4cdc19652180337d7145e"
+            .equals(envelope.get("doc_sha256")));
+    List<Object> contexts = Json.arr(envelope.get("private_infos"), "private_infos");
+    check("cgrun005 envelope carries three private-info contexts", contexts.size() == 3);
+    Map<String, Object> first = Json.obj(contexts.get(0), "private_infos[0]");
+    Map<String, Object> firstOwner = Json.obj(first.get("owner"), "private_infos[0].owner");
+    check("private-info owner is the public main_sat binding",
+        "main_sat".equals(firstOwner.get("name")) && Integer.valueOf(0).equals(firstOwner.get("ord")));
+    boolean exactContexts = contexts.size() == 3;
+    List<List<Integer>> expectedPaths = List.of(
+        List.of(1), List.of(1, 0, 1), List.of(1, 0, 1, 0, 1));
+    List<Integer> expectedOrdinals = List.of(1, 3, 5);
+    for (int n = 0; n < Math.min(contexts.size(), expectedPaths.size()); n++) {
+      Map<String, Object> row = Json.obj(contexts.get(n), "private-info row");
+      Map<String, Object> local = Json.obj(row.get("local"), "private-info local");
+      exactContexts &= firstOwner.equals(row.get("owner"))
+          && Integer.valueOf(n + 1).equals(row.get("label"))
+          && Integer.valueOf(n + 1).equals(row.get("info_index"))
+          && "main_sat".equals(local.get("name"))
+          && expectedOrdinals.get(n).equals(local.get("ord"))
+          && expectedPaths.get(n).equals(row.get("path"));
+    }
+    check("private-info rows pin owner, local ordinals, labels and lexical paths",
+        contexts.size() == 3 && exactContexts);
+    Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(source);
+    String internal = ((String) envelope.get("owner"));
+    byte[] classBytes = entries.get(internal + ".class");
+    check("private-info consumer emits a class and public link",
+        entries.containsKey(internal + ".class") && entries.containsKey(internal + ".link.json"));
+    java.lang.classfile.ClassModel model = ClassFile.of().parse(classBytes);
+    var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+        ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
+            model.superclass().orElseThrow().asSymbol()))
+            .orElse(ClassHierarchyResolver.defaultResolver())));
+    var errors = verifier.verify(model);
+    if (!errors.isEmpty()) System.out.println("  private-info class verification: " + errors);
+    check("private-info consumer class verifies", errors.isEmpty());
+    class GeneratedLoader extends ClassLoader {
+      GeneratedLoader() { super(ModuleEnvelopeMainCheck.class.getClassLoader()); }
+      Class<?> define() { return defineClass(internal.replace('/', '.'), classBytes, 0, classBytes.length); }
+    }
+    Class<?> generated = new GeneratedLoader().define();
+    Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)
+        .newInstance(new Info[Json.arr(envelope.get("imports"), "imports").size()],
+            new Object[Json.arr(envelope.get("statics"), "statics").size()],
+            new Info[Json.arr(Json.obj(envelope.get("manifest"), "manifest").get("constructors"),
+                "manifest.constructors").size()]);
+    var infoLookup = generated.getMethod("info", int.class);
+    List<Object> staticRows = Json.arr(envelope.get("statics"), "statics");
+    int ownerSlot = staticRows.indexOf(firstOwner);
+    long ownerStaticRows = staticRows.stream().filter(firstOwner::equals).count();
+    var staticsField = generated.getDeclaredField("statics");
+    staticsField.setAccessible(true);
+    Object[] staticCells = (Object[]) staticsField.get(instance);
+    Info ownerInfo = (Info) infoLookup.invoke(instance, 0);
+    check("private methods share one public owner static slot",
+        ownerStaticRows == 1 && ownerSlot >= 0 && ownerSlot < staticCells.length
+            && staticCells[ownerSlot] instanceof ghcjvm.rts.Thunk thunk
+            && thunk.info == ownerInfo);
+    List<Integer> privateLabels = new ArrayList<>();
+    for (Object value : contexts) {
+      Map<String, Object> context = Json.obj(value, "private-info row");
+      int label = Json.num(context.get("label"), "private-info.label");
+      Info info = (Info) infoLookup.invoke(instance, label);
+      check("private-info label " + label + " is allocated as a thunk Info",
+          info.kind == Abi.THUNK && info.label == label);
+      privateLabels.add(label);
+    }
+    Map<String, Object> link = Json.obj(Json.parse(entries.get(internal + ".link.json")), "link");
+    int ownerCafRows = 0;
+    for (Object value : Json.arr(link.get("bindings"), "link.bindings")) {
+      Map<String, Object> row = Json.obj(value, "public binding row");
+      if ("caf".equals(row.get("kind"))
+          && firstOwner.equals(row.get("id"))) {
+        ownerCafRows++;
+        check("public CAF row points to its owner entry, not a private info",
+            Integer.valueOf(0).equals(row.get("label")));
+      }
+      check("private labels do not appear as public entry labels",
+          row.get("label") == null || !privateLabels.contains(row.get("label")));
+    }
+    check("private infos do not create public CAF rows", ownerCafRows == 1);
+
+    Map<String, Object> badPath = sourceEnvelope(source);
+    Json.obj(Json.arr(badPath.get("private_infos"), "private_infos").get(0), "private row")
+        .put("path", List.of(2));
+    expectSourceEnvelopeRefused("private-info rejects non-binary path components", badPath);
+
+    Map<String, Object> duplicate = sourceEnvelope(source);
+    List<Object> duplicateRows = Json.arr(duplicate.get("private_infos"), "private_infos");
+    duplicateRows.add(mutableJson(duplicateRows.get(0)));
+    expectSourceEnvelopeRefused("private-info rejects duplicated local context", duplicate);
+
+    Map<String, Object> foreignOwner = sourceEnvelope(source);
+    Map<String, Object> foreignRow = Json.obj(
+        Json.arr(foreignOwner.get("private_infos"), "private_infos").get(0), "private row");
+    Json.obj(foreignRow.get("owner"), "private owner").put("unit", "foreign-unit");
+    expectSourceEnvelopeRefused("private-info rejects foreign owner identity", foreignOwner);
+
+    Map<String, Object> mismatch = sourceEnvelope(source);
+    Json.obj(Json.arr(mismatch.get("private_infos"), "private_infos").get(0), "private row")
+        .put("info_index", 17);
+    expectSourceEnvelopeRefused("private-info rejects label/index disagreement", mismatch);
+
+    Map<String, Object> unknownContextField = sourceEnvelope(source);
+    Json.obj(Json.arr(unknownContextField.get("private_infos"), "private_infos").get(0),
+        "private row").put("module", "Main");
+    expectSourceEnvelopeRefused("private-info row rejects unrecognized identity fields",
+        unknownContextField);
+
+    Map<String, Object> badKind = sourceEnvelope(source);
+    List<Object> badMethods = Json.arr(badKind.get("methods"), "methods");
+    Map<String, Object> privateMethod = Json.obj(badMethods.get(1), "private method");
+    Json.obj(Json.arr(privateMethod.get("infos"), "private infos").get(0), "private info")
+        .put("kind", "function");
+    expectSourceEnvelopeRefused("private-info method must retain THUNK0 runtime kind", badKind);
+
+    Map<String, Object> missing = sourceEnvelope(source);
+    Json.arr(missing.get("private_infos"), "private_infos").remove(1);
+    expectSourceEnvelopeRefused("private-info refuses missing private allocation context", missing);
+
+    Map<String, Object> interleaved = sourceEnvelope(source);
+    List<Object> methodRows = Json.arr(interleaved.get("methods"), "methods");
+    Object publicRow = methodRows.get(4);
+    methodRows.remove(4);
+    methodRows.add(2, publicRow);
+    expectSourceEnvelopeRefused("private-info methods must remain contiguous after owner", interleaved);
+
+    Map<String, Object> empty = sourceEnvelope(source);
+    empty.put("private_infos", List.of());
+    expectSourceEnvelopeRefused("empty private-info field must be omitted", empty);
+
+    Map<String, Object> publicLeak = sourceEnvelope(source);
+    Map<String, Object> publicManifest = Json.obj(publicLeak.get("manifest"), "manifest");
+    List<Object> publicRows = Json.arr(publicManifest.get("bindings"), "bindings");
+    Map<String, Object> ownerRow = null;
+    for (Object row : publicRows) {
+      Map<String, Object> binding = Json.obj(row, "binding row");
+      if ("caf".equals(binding.get("kind"))
+          && "main_sat".equals(Json.obj(binding.get("id"), "binding id").get("name"))) {
+        ownerRow = Json.obj(mutableJson(binding), "owner row copy");
+        break;
+      }
+    }
+    if (ownerRow == null) {
+      check("private-info public leak mutation has an owner manifest row", false);
+    } else {
+      ownerRow.put("label", 1);
+      publicRows.add(ownerRow);
+      expectSourceEnvelopeRefused("private-info label cannot be published as a second CAF row",
+          publicLeak);
+    }
+  }
+
+  private static String sha256(byte[] bytes) {
+    try {
+      return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (NoSuchAlgorithmException e) {
+      throw new AssertionError("SHA-256 is required by the JDK", e);
+    }
+  }
+
   /** Original native cgrun constructor against the independent Linker key. */
   private static void sourceCafOwnerChecks(Path path) throws Exception {
     byte[] source = Files.readAllBytes(path);
@@ -1181,6 +1355,14 @@ public final class ModuleEnvelopeMainCheck {
    * controller.
    */
   public static void main(String[] args) throws Exception {
+    if (args.length == 2 && args[0].equals("--native-private-info-envelope")) {
+      sourcePrivateInfoChecks(Path.of(args[1]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " native private-info checks failed");
+      }
+      System.out.println("ModuleEnvelopeMainCheck: " + checks + " native private-info checks passed");
+      return;
+    }
     if (args.length == 2 && args[0].equals("--native-ref-case-envelope")) {
       sourceRefCaseEnvelopeChecks(Path.of(args[1]));
       if (failures != 0) throw new AssertionError(failures + " of " + checks + " native REF case envelope checks failed");
