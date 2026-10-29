@@ -150,6 +150,7 @@ ghc-testsuite-ledger-report: ## Report cumulative upstream evidence and exact im
 ghc-testsuite-ledger-check: ## Focused ledger provenance/counting and runner controls; no compiler build
 	@$(PYTHON) -B tests/foundation/test_ghc_testsuite_ledger.py -v
 	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_run.py -v
+	@$(PYTHON) -B tests/e2e/test_ghc_testsuite_official_smoke.py LedgerProvenanceControls -v
 
 .PHONY: ghc-testsuite-adapter-check
 ghc-testsuite-adapter-check: ## Pure controls for the official upstream harness adapters; no GHC, JVM or harness execution

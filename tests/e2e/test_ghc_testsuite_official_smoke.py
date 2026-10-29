@@ -751,7 +751,12 @@ class LedgerProvenanceControls(unittest.TestCase):
             compiler_profile = root / 'compiler.sb'; compiler_profile.write_bytes(b'compiler profile')
             runtime_profile = root / 'runtime.sb'; runtime_profile.write_bytes(b'runtime profile')
             tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-            components = {'bin/jvm-unknown-java25-ghc': 'a' * 64}
+            components = {name: 'a' * 64 for name in (
+                'bin/jvm-unknown-java25-ghc', 'bin/jvm-unknown-java25-ghc-native',
+                'libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar', 'libexec/ghc-jvm/jvm/ghc-jvm-rts.jar',
+                'libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend', 'libexec/ghc-jvm/module-envelope',
+                'libexec/ghc-jvm/metadata-planner', 'libexec/ghc-jvm/supervisor',
+                'share/ghc-jvm/boot-archive.jar')}
             manifest = root / 'accepted.json'
             manifest.write_text(json.dumps({'prefix': str(root), 'source_tip': tip, 'files': components}))
             result = _ledger_provenance({'GHC_JVM_TEST_ACCEPTED_BINDINGS': str(manifest)},
