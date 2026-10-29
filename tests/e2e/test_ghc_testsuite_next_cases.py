@@ -289,7 +289,8 @@ class GhcTestsuiteNextCases(unittest.TestCase):
             self.assertTrue(outputs['comp.stderr'] is not None)
             jar = smoke._unique_output(work, CASE)
             smoke.wrapper.check_target(str(jar))
-            compiled_source = _compiled_source(work).read_bytes()
+            compiled_source = _compiled_source(work, case=CASE,
+                pinned_source=source / 'T7689.hs', expected_bytes=original_source).read_bytes()
             self.assertEqual(compiled_source, original_source)
             (log / 'outcome.json').write_text(json.dumps({
                 'result': 'PASS', 'official_normal_passes': 1,
@@ -327,6 +328,22 @@ class GhcTestsuiteNextCases(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_bytes(b'original source')
             self.assertEqual(_compiled_source(work).read_bytes(), b'original source')
+
+    def test_T7689_source_input_accepts_exact_pinned_link_only(self):
+        pinned = UPSTREAM / 'tests' / DIRECTORY / 'T7689.hs'
+        original = pinned.read_bytes()
+        with tempfile.TemporaryDirectory() as raw:
+            work = Path(raw).resolve()
+            path = work / 'tmp' / 'test spaces' / 'T7689.run' / 'T7689.hs'
+            path.parent.mkdir(parents=True)
+            path.symlink_to(pinned)
+            self.assertEqual(_compiled_source(work, case=CASE, pinned_source=pinned,
+                expected_bytes=original).read_bytes(), original)
+            path.unlink()
+            other = work / 'other.hs'; other.write_bytes(original)
+            path.symlink_to(other)
+            with self.assertRaisesRegex(smoke.SmokeFailure, 'does not target the pinned upstream source'):
+                _compiled_source(work, case=CASE, pinned_source=pinned, expected_bytes=original)
 
     def test_inputs_record_serializes_bound_adapter_paths(self):
         with tempfile.TemporaryDirectory() as raw:
