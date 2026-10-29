@@ -38,16 +38,11 @@ public record PrivateInfoContext(
           "private-info owner is not a full public value-binding identity");
     }
     path = List.copyOf(path);
-    if (path.isEmpty() || path.stream().anyMatch(index -> index == null || index < 0)
+    if (path.stream().anyMatch(index -> index == null || (index != 0 && index != 1))
         || label < 0 || infoIndex < 0 || label != infoIndex) {
       throw new FinishedModuleReplay.FinishedRefused(
           "private-info path or label/index is invalid");
     }
   }
 
-  /** The full method identity recorded on the finished private method. */
-  public FinishedModuleReplay.Binding methodBinding() {
-    return new FinishedModuleReplay.Binding(local.entity(), owner.unit(), owner.module(),
-        local.name(), local.ns(), local.ord(), local.parent());
-  }
 }
