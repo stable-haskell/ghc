@@ -60,6 +60,7 @@ import Jstg.Ast
   , AstExternal (..)
   , AstIdent (..)
   , AstItem (..)
+  , AstRhs (..)
   , AstRep (..)
   , ConstructorLayout (..)
   , Entity (..)
@@ -230,7 +231,8 @@ nativeArgsModuleControls tool = do
   let recursiveGroups = [binds | AstBindGroup True binds <- astItems doc]
   assert "args fixture retains exactly one recursive singleton group"
     (case recursiveGroups of
-      [[AstBind binder _]] -> topName binder == "main2"
+      [[AstBind binder (AstClosure "reentrant" _ _ (_ : _) _ (Just []) Nothing)]] ->
+        topName binder == "main2"
       _ -> False)
   case produceEnvelopeNative docDigest srcDigest raw doc of
     Left refusal -> assert "args metadata reaches the distinct nested-case producer boundary"
@@ -658,6 +660,12 @@ refusalRows doc docText docDigest srcDigest = do
   assert "fixture carries eleven items" (length items == 11)
   assert "non-Hello inventory refuses"
     (isLeft (produceEnvelope docDigest srcDigest (doc { astItems = items ++ items })))
+  assert "recursive constructor statics remain outside the envelope scope"
+    (isUnsupported (produceEnvelope docDigest srcDigest recursiveStaticDoc))
+  assert "recursive CAFs remain outside the envelope scope"
+    (isUnsupported (produceEnvelope docDigest srcDigest recursiveCafDoc))
+  assert "multi-binding recursive groups remain outside the envelope scope"
+    (isUnsupported (produceEnvelope docDigest srcDigest recursiveMultiDoc))
   assert "duplicated inventory refuses at the admission gate as an invalid document"
     (isInvalid (produceEnvelope docDigest srcDigest (doc { astItems = items ++ items })))
   assert "off-triple operators select the collection route, not the Hello path"
@@ -728,6 +736,21 @@ refusalRows doc docText docDigest srcDigest = do
   where
     main3Bytes = "\"bytes\":\"48656c6c6f204a564d21\""
     main3BytesTampered = "\"bytes\":\"48656c6c6f204a564d22\""
+    recursiveStaticDoc = doc { astItems = map markStaticRecursive (astItems doc) }
+    markStaticRecursive (AstBindGroup False [AstBind binder rhs@AstConRhs{}]) =
+      AstBindGroup True [AstBind binder rhs]
+    markStaticRecursive item = item
+    recursiveCafDoc = doc { astItems = map markCafRecursive (astItems doc) }
+    markCafRecursive (AstBindGroup False [AstBind binder rhs@AstClosure{}])
+      | closureUpdate rhs == "updatable" = AstBindGroup True [AstBind binder rhs]
+    markCafRecursive item = item
+    recursiveMultiDoc = case mergeSingletons (astItems doc) of
+      Just changed -> doc { astItems = changed }
+      Nothing -> doc
+    mergeSingletons (AstBindGroup False [first] : AstBindGroup False [second] : rest) =
+      Just (AstBindGroup True [first, second] : rest)
+    mergeSingletons (item : rest) = (item :) <$> mergeSingletons rest
+    mergeSingletons [] = Nothing
     -- One fewer declared external than the admitted triple: the
     -- document's actual operators no longer select the exact join,
     -- so the envelope must take the generic collection route and

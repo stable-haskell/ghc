@@ -1567,12 +1567,13 @@ data DocBinding
   | DocStatic LM.Identity AstIdent [AstArg]
   deriving (Eq, Show)
 
--- | Classify every top-level item. Singleton groups only; recursive
--- singleton groups keep their bound source semantics in 'AstDoc'
--- while this projection records the same individual binder and RHS.
--- Strings keep their validated bytes. A missing closure result
--- declaration refuses, while an explicitly empty list means VOID
--- (zero result words) and is retained as such.
+-- | Classify every top-level item. Recursive singleton groups are
+-- admitted only for reentrant closures with formals; their bound
+-- source semantics stay in 'AstDoc' while this projection records
+-- the individual binder and RHS. Strings keep their validated bytes.
+-- A missing closure result declaration refuses, while an explicitly
+-- empty list means VOID (zero result words) for functions with
+-- formals and is retained as such.
 classifyItems :: AstDoc -> Either String [DocBinding]
 classifyItems doc = mapM classify (astItems doc)
   where
@@ -1580,7 +1581,9 @@ classifyItems doc = mapM classify (astItems doc)
       AstString binder bytes -> do
         (ident, _) <- topIdent binder
         Right (DocString ident bytes)
-      AstBindGroup _ [AstBind binder rhs] -> do
+      AstBindGroup recursive [AstBind binder rhs] -> do
+        unless (not recursive || isRecursiveFunction rhs)
+          (Left "envelope recursive group is outside the producer scope")
         (ident, _) <- topIdent binder
         case rhs of
           AstClosure update _ _ args body typeReps deadEnd -> do
@@ -1594,6 +1597,8 @@ classifyItems doc = mapM classify (astItems doc)
                 ++ LM.identityKey ident)
           AstConRhs _ con args _ -> Right (DocStatic ident con args)
       _ -> Left "envelope expects singleton bind groups and string items only"
+    isRecursiveFunction (AstClosure "reentrant" _ _ (_ : _) _ _ _) = True
+    isRecursiveFunction _ = False
 
 -- | Full identity plus declared representation spellings for one
 -- top-level binder. Only named global value binders can be named in
