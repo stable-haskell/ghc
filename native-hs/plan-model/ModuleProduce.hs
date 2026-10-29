@@ -984,6 +984,7 @@ refValueStatics doc tops = do
       AstOp _ args _ _ -> argKeys args
       AstCon _ args _ -> argKeys args
       AstCase scrut _ _ alts -> operands scrut ++ concat [operands rhs | AstAlt _ _ rhs <- alts]
+      AstLet False binds rest -> concat [argKeys args | AstBind _ (AstConRhs _ _ args _) <- binds] ++ operands rest
       _ -> [] -- Other body shapes are refused by skeleton extraction.
     argKeys args = [key | AstVar v <- args, Just key <- [toKey v]]
     toKey v = case refIdent "REF value operand" v of

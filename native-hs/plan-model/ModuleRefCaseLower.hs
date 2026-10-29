@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Bounded source-derived REF cases. Every suspension owns an explicit
+-- | Bounded source-derived REF/boxed-Int cases and constructor-only lets.
+-- Every suspension owns an explicit
 -- return point; Java locals are reconstructed from incoming banks and saved
 -- stack payloads. External callable shapes are never guessed: Apply consumes
 -- source-proven lifted values and the source case proves its result lanes.
@@ -15,6 +16,7 @@ import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral, applyValueCallee)
 import ModuleRefTailLower (voidPrimIdentity, externalFunctionValue)
 import ModuleRequest
+import ModuleIntConstructorLetLower
 
 key :: AstIdent -> Maybe LM.Identity
 key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
@@ -40,11 +42,28 @@ caseShape doc ident = case source doc ident of
     , [()] == [() | AstExternal target _ _ _ _ _ <- astExternals doc,target==fun]
     , externalFunctionValue doc fun || (not (null actuals) && applyValueCallee doc fun (length actuals))
     , all (\arg -> case arg of AstVar v -> key v /= Nothing || v == voidPrimIdentity; AstLitArg _ -> False) actuals -> True
+  Just (_,AstClosure _ _ _ _ AstLet{} _ _) -> either (const False) (const True) (constructorPlan doc ident)
   Just (_,AstClosure "updatable" "caf" [] [] body@AstCase{} (Just [AstRep "lifted"]) Nothing) -> intCase body
   _ -> False
   where
     intCase (AstCase _ _ (AlgAlt tc) _) = canonical TyconEntity "Int" tc
     intCase _ = False
+
+constructorPlan :: AstDoc -> LM.Identity -> Either String IntConstructorLet
+constructorPlan doc ident = do
+  ctors <- mapM row (astConstructors doc)
+  lowerIntConstructorLet doc ctors ident
+  where
+    row (AstConstructor con _ tag _ (FieldReps reps)) = do
+      ci <- case con of
+        AstIdent ConstructorEntity (Just u) (Just m) "d" n parent ordinal
+          | not (null u), not (null m), not (null n)
+          , maybe True (\o -> o >= 0 && o <= 2147483647) ordinal ->
+            Right (LM.Identity "constructor" u m n "d" (fmap fromInteger ordinal) parent)
+        _ -> Left "constructor-let source constructor lacks a full identity"
+      unless (tag >= 0 && tag <= 2147483647) (Left "constructor-let source tag out of range")
+      pure (LM.Constructor ci (fromInteger tag) (map repSpelling reps))
+    row _ = Left "constructor-let source constructor table contains an unboxed layout"
 
 entryKind :: AstRhs -> InfoKind
 entryKind (AstClosure "updatable" _ _ _ _ _ _) = Thunk
@@ -91,6 +110,7 @@ caseGlobalRefs e = nub $ case e of
   AstApp f as -> [k | v <- f : [a | AstVar a <- as], v /= voidPrimIdentity, Just k <- [key v]]
   AstCon _ as _ -> [k | AstVar v <- as, Just k <- [key v]]
   AstCase s _ _ as -> caseGlobalRefs s ++ concat [caseGlobalRefs r | AstAlt _ _ r <- as]
+  AstLet False bindings body -> concat [caseGlobalRefs (AstCon con args []) | AstBind _ (AstConRhs _ con args _) <- bindings] ++ caseGlobalRefs body
   _ -> []
 
 -- Unboxed products are bank contracts, never boxed constructor-table rows.
@@ -148,6 +168,7 @@ isInt (AlgAlt tc) = canonical TyconEntity "Int" tc
 isInt _ = False
 
 caseResumeLayout :: AstDoc -> LM.Identity -> Either String [(Int,Int,Int)]
+caseResumeLayout doc ident | Right _ <- constructorPlan doc ident = Right []
 caseResumeLayout doc ident = do
   (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
   unless (caseShape doc ident) (Left "REF case source shape does not engage")
@@ -181,7 +202,7 @@ sourceLabel doc wanted = go 0 (astItems doc)
     go next (item:rest) = case item of
       AstBindGroup _ [AstBind b rhs@AstClosure{}] -> do
         ident <- maybe (Left "REF source placement lacks full identity") Right (key (binderIdent b))
-        count <- if caseShape doc ident then (1+) . length <$> points (bodyOf rhs)
+        count <- if caseShape doc ident then (1+) . length <$> caseResumeLayout doc ident
           else pure (case bodyOf rhs of AstCase _ _ _ as -> 1+length as; _ -> 1)
         if ident == wanted then Right next else go (next+toInteger count) rest
       AstString{} -> go next rest
@@ -271,6 +292,9 @@ validateSource doc rhs = walk (argsOf rhs) (maybe [] id (repsOf rhs)) (bodyOf rh
 -- | The wire's labels/counts are placement claims only. Re-derive every
 -- result/saved lane and all emitted operations from the complete source.
 lowerRefCaseMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
+lowerRefCaseMethods doc req alt
+  | Just (_,AstClosure _ _ _ _ AstLet{} _ _) <- source doc (rbaIdent alt) =
+      lowerConstructorLetMethod doc req alt
 lowerRefCaseMethods doc req alt = do
   (_,rhs) <- maybe (Left "REF case binding is not unique") Right (source doc ident)
   unless (caseShape doc ident) (Left "REF case alternative disagrees with source")
@@ -479,6 +503,53 @@ lowerRefCaseMethods doc req alt = do
           length (drop 1 args) + length [() | AstVar v <- drop 1 args,v/=voidPrimIdentity,v `notElem` wordIds])
     callBudget _ = (0,0)
     ownInfo label = [FLoadRef 0,FGetField owner "infos" "[Lghcjvm/rts/Info;",FLdcInt (fromInteger label),FArrayLoad]
+
+-- One source-checked constructor-only let is an ordinary function body,
+-- not a local thunk or a new continuation kind. Reserve all outgoing frame
+-- space before allocation, while incoming words remain in Fiber.w. The new
+-- object is rooted by the allocation helper before Apply reaches a safe point.
+lowerConstructorLetMethod :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
+lowerConstructorLetMethod doc req alt = do
+  plan <- lowerIntConstructorLet doc (mrConstructors req) (rbaIdent alt)
+  (_,rhs) <- maybe (Left "constructor-let source entry missing") Right (source doc (rbaIdent alt))
+  label <- sourceLabel doc (rbaIdent alt)
+  unless (case alt of RefBodyAlt{} -> True; _ -> False)
+    (Left "constructor-let body must not carry return points")
+  let count = length (argsOf rhs)
+      owner = iclOwner plan
+      info = MethodInfo (fromInteger label) Function ("b"++show label) count count 0 0 0 False
+  unless (rbaKind alt == Function && rbaArity alt == count && rbaArgSpells alt == replicate count "int"
+      && rbaResultReps alt == ["lifted"] && null (rbaCaptures alt)
+      && rbaLabel alt == label && rbaInfoIndex alt == fromInteger label
+      && rbaRefs alt == caseGlobalRefs (bodyOf rhs))
+    (Left "constructor-let body alternative disagrees with source")
+  callee <- closureStatic owner (iclTailCallee plan)
+  dictionary <- maybe (Left "constructor-let dictionary is not a full binding") (closureStatic owner) (key (iclTailDictionary plan))
+  let loads = concat [ [FLoadRef 1,FGetField fiber "w" "[J",FLdcInt n,FArrayLoadLong,FStoreWord (2+2*n)] | n <- [0..count-1]]
+      publish = [FLoadRef 1,FLoadRef (iclReferenceLocal plan),FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"
+        ,FLoadRef 1,FInvokeStatic "ghcjvm.rts.ApplyFrame" "ref" "()Lghcjvm/rts/Info;"
+        ,FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]
+      apply = [FLoadRef 1] ++ callee ++ dictionary ++
+        [FInvokeStatic "ghcjvm.rts.Apply" "applyRef" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I",FIReturn]
+      code = FLabel ("b"++show label) : reserveWR "reserve" 0 2 "constructor_reserved"
+        ++ loads ++ emitIntConstructorAllocation plan ++ publish ++ apply
+  pure [FinishedMethod (rbaIdent alt) owner ("b"++show label) "(Lghcjvm/rts/Fiber;)I"
+    (mrDocHash req) (mrSrcHash req) (iclMaxLocals plan) [info] code]
+  where
+    closureStatic owner ident = do
+      declaration <- case [e | e@(AstExternal i _ _ _ _ _) <- astExternals doc,key i == Just ident] of
+        [e@(AstExternal _ _ _ _ (Just [AstRep "lifted"]) dead)] | dead /= Just True -> Right e
+        _ -> Left "constructor-let tail value lacks a unique lifted external declaration"
+      let expectedKind = case declaration of
+            AstExternal _ 0 "thunk" _ _ _ -> "caf"
+            AstExternal _ 0 "constructor" _ _ _ -> "static"
+            _ -> "closure"
+      unless (LM.identOrd ident == Nothing && [LM.staticEntryKind row | row <- mrStatics req,LM.staticEntryId row==ident] == [expectedKind])
+        (Left "constructor-let static value lifecycle disagrees with source")
+      slot <- case [n | (n,row)<-zip [0..] (mrStatics req),LM.staticEntryId row==ident] of
+        [n] -> Right n
+        _ -> Left "constructor-let tail value lacks one static slot"
+      pure [FLoadRef 0,FGetField owner "statics" "[Ljava/lang/Object;",FLdcInt slot,FArrayLoad]
 
 fiber :: String
 fiber = "ghcjvm.rts.Fiber"
