@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+package ghcjvm.compiler.finished;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/** Typed source identity, placement, and stack geometry for lexical finished infos. */
+public record LexicalInfoContext(
+    FinishedModuleReplay.Binding owner,
+    List<Integer> path,
+    int label,
+    int infoIndex,
+    Role role) {
+
+  /** Exact local representation vocabulary carried by lexical context rows. */
+  public enum Rep {
+    INT("int"), LIFTED("lifted");
+
+    private final String wireName;
+
+    Rep(String wireName) { this.wireName = wireName; }
+
+    public String wireName() { return wireName; }
+
+    static Rep parse(Object value, String where) {
+      String name = ModuleEnvelopeMain.EnvelopeJson.str(value, where);
+      return switch (name) {
+        case "int" -> INT;
+        case "lifted" -> LIFTED;
+        default -> throw refused(where + " has unsupported representation " + name);
+      };
+    }
+  }
+
+  /** One source local and its compiler-recorded representation. */
+  public record Slot(PrivateInfoContext.LocalKey id, Rep rep) {
+    public Slot {
+      Objects.requireNonNull(id, "lexicalInfo.slot.id");
+      Objects.requireNonNull(rep, "lexicalInfo.slot.rep");
+    }
+  }
+
+  /** Role-specific validated geometry. */
+  public sealed interface Role permits Thunk, Resume {}
+
+  /** A local thunk entry; source arity is zero, factory arity comes from its captures. */
+  public record Thunk(
+      PrivateInfoContext.LocalKey local,
+      int sourceArity,
+      List<Slot> captures) implements Role {
+    public Thunk {
+      Objects.requireNonNull(local, "lexicalInfo.thunk.local");
+      Objects.requireNonNull(captures, "lexicalInfo.thunk.captures");
+      captures = List.copyOf(captures);
+      if (sourceArity != 0) throw refused("lexical thunk source_arity must be zero");
+      checkSlots(captures, "lexical thunk captures");
+    }
+
+    /** Runtime thunk factory formal arity is the number of captured lanes. */
+    public int factoryFormalArity() { return captures.size(); }
+
+    public int captureWords() { return count(captures, Rep.INT); }
+
+    public int captureRefs() { return count(captures, Rep.LIFTED); }
+  }
+
+  /** A nested case resume entry with one lifted incoming result. */
+  public record Resume(
+      int entryLabel,
+      List<Rep> incoming,
+      List<Slot> saved) implements Role {
+    public Resume {
+      Objects.requireNonNull(incoming, "lexicalInfo.resume.incoming");
+      Objects.requireNonNull(saved, "lexicalInfo.resume.saved");
+      incoming = List.copyOf(incoming);
+      saved = List.copyOf(saved);
+      if (entryLabel < 0) throw refused("lexical resume entry_label is negative");
+      if (!incoming.equals(List.of(Rep.LIFTED))) {
+        throw refused("lexical resume incoming must be exactly one lifted value");
+      }
+      checkSlots(saved, "lexical resume saved values");
+    }
+
+    public int incomingWords() { return 0; }
+
+    public int incomingRefs() { return 1; }
+
+    public int savedWords() { return count(saved, Rep.INT); }
+
+    public int savedRefs() { return count(saved, Rep.LIFTED); }
+  }
+
+  public LexicalInfoContext {
+    Objects.requireNonNull(owner, "lexicalInfo.owner");
+    Objects.requireNonNull(path, "lexicalInfo.path");
+    Objects.requireNonNull(role, "lexicalInfo.role");
+    if (!owner.entity().equals("binding") || !owner.ns().equals("v")
+        || owner.unit().isBlank() || owner.module().isBlank() || owner.name().isBlank()
+        || (owner.ord() != null && owner.ord() < 0)
+        || (owner.parent() != null && owner.parent().isBlank())) {
+      throw refused("lexical info owner is not a full public value-binding identity");
+    }
+    path = List.copyOf(path);
+    if (path.stream().anyMatch(index -> index == null || (index != 0 && index != 1))) {
+      throw refused("lexical info path must contain only binary child indices");
+    }
+    if (label < 0 || infoIndex < 0 || label != infoIndex) {
+      throw refused("lexical info label and info_index must be equal nonnegative integers");
+    }
+  }
+
+  /** Parse nonempty role-tagged lexical_infos using the native codec's exact key sets. */
+  public static List<LexicalInfoContext> parse(Object value) {
+    List<Object> rows = ModuleEnvelopeMain.EnvelopeJson.arr(value, "lexical_infos");
+    if (rows.isEmpty()) throw refused("lexical_infos must be nonempty when selected");
+    List<LexicalInfoContext> contexts = new ArrayList<>(rows.size());
+    Set<Integer> labels = new HashSet<>();
+    Set<SourcePath> sourcePaths = new HashSet<>();
+    Set<OwnerLocal> localBinders = new HashSet<>();
+    for (int i = 0; i < rows.size(); i++) {
+      String where = "lexical_infos[" + i + "]";
+      Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(rows.get(i), where);
+      String roleName = ModuleEnvelopeMain.EnvelopeJson.str(
+          ModuleEnvelopeMain.EnvelopeJson.req(row, "role", where), where + ".role");
+      Role role;
+      switch (roleName) {
+        case "thunk" -> {
+          exactKeys(row,
+              List.of("owner", "label", "info_index", "path", "role", "local",
+                  "source_arity", "captures"), where);
+          PrivateInfoContext.LocalKey local = localKey(row.get("local"), where + ".local");
+          int sourceArity = ModuleEnvelopeMain.EnvelopeJson.num(row.get("source_arity"),
+              where + ".source_arity");
+          List<Slot> captures = slots(row.get("captures"), where + ".captures");
+          role = new Thunk(local, sourceArity, captures);
+        }
+        case "resume" -> {
+          exactKeys(row,
+              List.of("owner", "label", "info_index", "path", "role", "entry_label",
+                  "incoming", "saved"), where);
+          int entryLabel = ModuleEnvelopeMain.EnvelopeJson.num(row.get("entry_label"),
+              where + ".entry_label");
+          List<Rep> incoming = reps(row.get("incoming"), where + ".incoming");
+          List<Slot> saved = slots(row.get("saved"), where + ".saved");
+          role = new Resume(entryLabel, incoming, saved);
+        }
+        default -> throw refused(where + ".role is unsupported: " + roleName);
+      }
+      FinishedModuleReplay.Binding owner = binding(row.get("owner"), where + ".owner");
+      List<Integer> path = path(row.get("path"), where + ".path");
+      int label = ModuleEnvelopeMain.EnvelopeJson.num(row.get("label"), where + ".label");
+      int infoIndex = ModuleEnvelopeMain.EnvelopeJson.num(
+          row.get("info_index"), where + ".info_index");
+      LexicalInfoContext context = new LexicalInfoContext(owner, path, label, infoIndex, role);
+      if (!labels.add(label)) throw refused("lexical info labels are duplicated");
+      if (!sourcePaths.add(new SourcePath(owner, path))) {
+        throw refused("lexical info source owner/path is duplicated");
+      }
+      if (role instanceof Thunk thunk && !localBinders.add(new OwnerLocal(owner, thunk.local()))) {
+        throw refused("lexical thunk local binder is duplicated for its owner");
+      }
+      contexts.add(context);
+    }
+    return List.copyOf(contexts);
+  }
+
+  /** Cross-check source preorder, dense placement, and each resume's owning entry. */
+  public static void validatePlacement(
+      List<LexicalInfoContext> contexts,
+      Map<FinishedModuleReplay.Binding, Integer> publicEntryIndices) {
+    Objects.requireNonNull(contexts, "lexicalInfo.contexts");
+    Objects.requireNonNull(publicEntryIndices, "lexicalInfo.publicEntryIndices");
+    if (contexts.isEmpty()) throw refused("lexical_infos must be nonempty when selected");
+    Map<FinishedModuleReplay.Binding, Integer> ownerOrder = new LinkedHashMap<>();
+    Set<Integer> publicLabels = new HashSet<>();
+    for (var entry : publicEntryIndices.entrySet()) {
+      FinishedModuleReplay.Binding owner = Objects.requireNonNull(entry.getKey(), "public owner");
+      Integer index = Objects.requireNonNull(entry.getValue(), "public info index");
+      if (index < 0 || !publicLabels.add(index)) {
+        throw refused("public entry labels are negative or duplicated");
+      }
+      ownerOrder.put(owner, index);
+    }
+    for (LexicalInfoContext context : contexts) {
+      if (!ownerOrder.containsKey(context.owner())) {
+        throw refused("lexical info owner is absent from public entry inventory");
+      }
+    }
+    List<Integer> orderedPublicLabels = publicLabels.stream().sorted().toList();
+    for (int i = 0; i < orderedPublicLabels.size(); i++) {
+      if (orderedPublicLabels.get(i) != i) {
+        throw refused("public entry labels are not dense from zero");
+      }
+    }
+    List<LexicalInfoContext> expectedOrder = contexts.stream()
+        .sorted(Comparator.comparingInt((LexicalInfoContext c) -> ownerOrder.get(c.owner()))
+            .thenComparing(LexicalInfoContext::path, LexicalInfoContext::comparePaths))
+        .toList();
+    if (!contexts.equals(expectedOrder)) {
+      throw refused("lexical infos are not in public-owner source preorder");
+    }
+    int nextLabel = publicLabels.size();
+    for (LexicalInfoContext context : contexts) {
+      if (context.label() != nextLabel++) {
+        throw refused("lexical info labels are not dense after public entries");
+      }
+      if (context.role() instanceof Resume resume) {
+        int parentLabel = ownerOrder.get(context.owner());
+        int parentPathLength = -1;
+        for (LexicalInfoContext candidate : contexts) {
+          if (candidate.owner().equals(context.owner())
+              && candidate.role() instanceof Thunk
+              && isStrictPrefix(candidate.path(), context.path())
+              && candidate.path().size() > parentPathLength) {
+            parentPathLength = candidate.path().size();
+            parentLabel = candidate.infoIndex();
+          }
+        }
+        if (resume.entryLabel() != parentLabel) {
+          throw refused("lexical resume entry_label does not name its containing entry");
+        }
+      }
+    }
+  }
+
+  private static int comparePaths(List<Integer> left, List<Integer> right) {
+    int common = Math.min(left.size(), right.size());
+    for (int i = 0; i < common; i++) {
+      int order = Integer.compare(left.get(i), right.get(i));
+      if (order != 0) return order;
+    }
+    return Integer.compare(left.size(), right.size());
+  }
+
+  private static boolean isStrictPrefix(List<Integer> prefix, List<Integer> path) {
+    return prefix.size() < path.size() && path.subList(0, prefix.size()).equals(prefix);
+  }
+
+  private static List<Slot> slots(Object value, String where) {
+    List<Object> raw = ModuleEnvelopeMain.EnvelopeJson.arr(value, where);
+    List<Slot> slots = new ArrayList<>(raw.size());
+    for (int i = 0; i < raw.size(); i++) {
+      String at = where + "[" + i + "]";
+      Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(raw.get(i), at);
+      exactKeys(row, List.of("id", "rep"), at);
+      slots.add(new Slot(localKey(row.get("id"), at + ".id"),
+          Rep.parse(row.get("rep"), at + ".rep")));
+    }
+    return List.copyOf(slots);
+  }
+
+  private static List<Rep> reps(Object value, String where) {
+    List<Object> raw = ModuleEnvelopeMain.EnvelopeJson.arr(value, where);
+    List<Rep> reps = new ArrayList<>(raw.size());
+    for (int i = 0; i < raw.size(); i++) reps.add(Rep.parse(raw.get(i), where + "[" + i + "]"));
+    return List.copyOf(reps);
+  }
+
+  private static List<Integer> path(Object value, String where) {
+    List<Object> raw = ModuleEnvelopeMain.EnvelopeJson.arr(value, where);
+    List<Integer> path = new ArrayList<>(raw.size());
+    for (int i = 0; i < raw.size(); i++) {
+      int index = ModuleEnvelopeMain.EnvelopeJson.num(raw.get(i), where + "[" + i + "]");
+      if (index < 0 || index > 1) throw refused(where + " entries must be 0 or 1");
+      path.add(index);
+    }
+    return List.copyOf(path);
+  }
+
+  private static FinishedModuleReplay.Binding binding(Object value, String where) {
+    Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(value, where);
+    exactKeys(row, List.of("entity", "unit", "module", "name", "ns"), where,
+        List.of("entity", "unit", "module", "name", "ns", "ord", "parent"));
+    String entity = nonEmpty(row, "entity", where);
+    String unit = nonEmpty(row, "unit", where);
+    String module = nonEmpty(row, "module", where);
+    String name = nonEmpty(row, "name", where);
+    String ns = nonEmpty(row, "ns", where);
+    Integer ord = row.containsKey("ord") ? nonnegative(row.get("ord"), where + ".ord") : null;
+    String parent = row.containsKey("parent") ? nonEmpty(row, "parent", where) : null;
+    return new FinishedModuleReplay.Binding(entity, unit, module, name, ns, ord, parent);
+  }
+
+  private static PrivateInfoContext.LocalKey localKey(Object value, String where) {
+    Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(value, where);
+    exactKeys(row, List.of("entity", "name", "ns", "ord"), where,
+        List.of("entity", "name", "ns", "ord", "parent"));
+    String entity = nonEmpty(row, "entity", where);
+    String name = nonEmpty(row, "name", where);
+    String ns = nonEmpty(row, "ns", where);
+    int ord = nonnegative(row.get("ord"), where + ".ord");
+    String parent = row.containsKey("parent") ? nonEmpty(row, "parent", where) : null;
+    return new PrivateInfoContext.LocalKey(entity, ns, name, ord, parent);
+  }
+
+  private static String nonEmpty(Map<String, Object> row, String key, String where) {
+    return ModuleEnvelopeMain.EnvelopeJson.nonEmpty(
+        ModuleEnvelopeMain.EnvelopeJson.str(row.get(key), where + "." + key), where + "." + key);
+  }
+
+  private static int nonnegative(Object value, String where) {
+    int number = ModuleEnvelopeMain.EnvelopeJson.num(value, where);
+    if (number < 0) throw refused(where + " is negative");
+    return number;
+  }
+
+  private static void exactKeys(
+      Map<String, Object> map, List<String> required, String where) {
+    ModuleEnvelopeMain.EnvelopeJson.exactKeys(map, required, where);
+  }
+
+  private static void exactKeys(
+      Map<String, Object> map, List<String> required, String where, List<String> allowed) {
+    ModuleEnvelopeMain.EnvelopeJson.exactKeys(map, required, where, allowed);
+  }
+
+  private static void checkSlots(List<Slot> slots, String where) {
+    int words = 0;
+    int refs = 0;
+    Set<PrivateInfoContext.LocalKey> seen = new HashSet<>();
+    for (Slot slot : slots) {
+      if (!seen.add(slot.id())) throw refused(where + " duplicates a source local");
+      if (slot.rep() == Rep.INT) words++;
+      else refs++;
+    }
+    if (words > 64 || refs > 64) throw refused(where + " exceeds a 64-slot source bank");
+  }
+
+  private static int count(List<Slot> slots, Rep rep) {
+    return (int) slots.stream().filter(slot -> slot.rep() == rep).count();
+  }
+
+  private record SourcePath(FinishedModuleReplay.Binding owner, List<Integer> path) {}
+
+  private record OwnerLocal(
+      FinishedModuleReplay.Binding owner, PrivateInfoContext.LocalKey local) {}
+
+  private static FinishedModuleReplay.FinishedRefused refused(String message) {
+    return new FinishedModuleReplay.FinishedRefused(message);
+  }
+}
