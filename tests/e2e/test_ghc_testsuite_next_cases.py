@@ -45,6 +45,9 @@ def _load(name, path):
 
 smoke = _load('official_smoke_for_next_case', ROOT / 'tests/e2e/test_ghc_testsuite_official_smoke.py')
 demo = smoke.demo
+EXPECTED_SUMMARY = dict(smoke.SUMMARY)
+EXPECTED_SUMMARY['test cases, of which'] = 1
+EXPECTED_SUMMARY['were skipped'] = 0
 
 
 def _sha(data: bytes) -> str:
@@ -158,7 +161,7 @@ def _observe_result(work, returncode):
           or outputs['run.stdout'] != (UPSTREAM / 'tests' / DIRECTORY / f'{CASE}.stdout').read_bytes()
           or outputs['run.stderr'] != b''):
         category = 'runtime-failure'
-    elif (returncode == 0 and counters == smoke.SUMMARY and suite.get('tests') == '1'
+    elif (returncode == 0 and counters == EXPECTED_SUMMARY and suite.get('tests') == '1'
           and suite.get('failures') == '0' and suite.get('errors') == '0'
           and len(suite) == 1 and testcase is not None
           and testcase.get('name') == f'{CASE}(normal)'):
@@ -209,7 +212,7 @@ class GhcTestsuiteNextCases(unittest.TestCase):
             if classification != 'pass':
                 raise smoke.SmokeFailure(classification, f'official {CASE} result: {reason or classification}')
             self.assertEqual(result.returncode, 0)
-            self.assertEqual(counters, smoke.SUMMARY)
+            self.assertEqual(counters, EXPECTED_SUMMARY)
             self.assertEqual(suite.get('tests'), '1')
             self.assertEqual(suite.get('failures'), '0')
             self.assertEqual(suite.get('errors'), '0')
@@ -224,7 +227,8 @@ class GhcTestsuiteNextCases(unittest.TestCase):
             self.assertEqual(compiled_source, original_source)
             (log / 'outcome.json').write_text(json.dumps({
                 'result': 'PASS', 'official_normal_passes': 1,
-                'official_g1_skip': True, 'stdout_sha256': _sha(outputs['run.stdout']),
+                'official_normal_cases': 1, 'official_skips': 0,
+                'stdout_sha256': _sha(outputs['run.stdout']),
                 'jar_sha256': _sha(jar.read_bytes()),
                 'claim': 'one normal-way differential only; no broader qualification',
             }, indent=2) + '\n')
@@ -273,7 +277,7 @@ class GhcTestsuiteNextCases(unittest.TestCase):
             (work / 'tmp').mkdir()
             (work / 'results').mkdir()
             (work / 'tmp/T7689.comp.stderr').write_bytes(b'compile diagnostic\n')
-            counters = dict(smoke.SUMMARY)
+            counters = dict(EXPECTED_SUMMARY)
             counters['expected passes'] = 0
             counters['unexpected failures'] = 1
             labels = [f'{value} {label}' for label, value in counters.items()]
