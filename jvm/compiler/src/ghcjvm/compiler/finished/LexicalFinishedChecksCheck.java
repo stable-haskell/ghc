@@ -47,7 +47,7 @@ public final class LexicalFinishedChecksCheck {
     checkActualRefusals(methods, contexts, literals, layouts);
     System.out.println("PASS actual source and " + methods.size() + " physical methods join "
         + contexts.size() + " lexical contexts and " + literals.size() + " body literals");
-    System.out.println("PASS 6 actual-method lexical refusal controls");
+    System.out.println("PASS 12 actual-method lexical refusal controls");
   }
 
   private static void defineReplayedClass(List<FinishedModuleReplay.FinishedMethod> methods,
@@ -167,6 +167,71 @@ public final class LexicalFinishedChecksCheck {
     int layoutlessConstructorMethod = constructorMethod;
     expectRefusal(() -> FinishedModuleReplay.verify(methods.get(layoutlessConstructorMethod), methods,
         List.of(), contexts, literals), "ConN refuses without source constructor layouts");
+
+    int resumeMethod = methodPosition(methods, resumeLabel);
+    List<FinishedModuleReplay.FinishedMethod> badResumeReserve = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> resumeReserveCode =
+        new ArrayList<>(methods.get(resumeMethod).code());
+    resumeReserveCode.set(2, new FinishedModuleReplay.LdcIntOp(0));
+    badResumeReserve.set(resumeMethod, withCode(methods.get(resumeMethod), resumeReserveCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badResumeReserve, contexts, literals, layouts), "actual RP zero reserve refuses");
+
+    FinishedModuleReplay.Binding publicOwner = contexts.get(0).owner();
+    int publicLabel = LexicalInfoContext.publicEntryIndices(contexts, methods).get(publicOwner);
+    int publicMethod = methodPosition(methods, publicLabel);
+    List<FinishedModuleReplay.FinishedMethod> badPublicReserve = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> publicReserveCode =
+        new ArrayList<>(methods.get(publicMethod).code());
+    publicReserveCode.set(3, new FinishedModuleReplay.LdcIntOp(0));
+    badPublicReserve.set(publicMethod, withCode(methods.get(publicMethod), publicReserveCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badPublicReserve, contexts, literals, layouts), "actual non-RP zero reserve refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badResumePush = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> resumePushCode =
+        new ArrayList<>(methods.get(resumeMethod).code());
+    resumePushCode.add(new FinishedModuleReplay.InvokeOp(
+        "invokevirtual", "ghcjvm.rts.Fiber", "pushW", "(J)V"));
+    badResumePush.set(resumeMethod, withCode(methods.get(resumeMethod), resumePushCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badResumePush, contexts, literals, layouts), "actual RP extra push refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badPublicPush = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> publicPushCode =
+        new ArrayList<>(methods.get(publicMethod).code());
+    publicPushCode.add(new FinishedModuleReplay.InvokeOp(
+        "invokevirtual", "ghcjvm.rts.Fiber", "pushW", "(J)V"));
+    badPublicPush.set(publicMethod, withCode(methods.get(publicMethod), publicPushCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badPublicPush, contexts, literals, layouts), "actual non-RP extra push refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badBackedge = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> backedgeCode =
+        new ArrayList<>(methods.get(resumeMethod).code());
+    backedgeCode.add(new FinishedModuleReplay.GotoOp("lexical_reserved"));
+    badBackedge.set(resumeMethod, withCode(methods.get(resumeMethod), backedgeCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badBackedge, contexts, literals, layouts), "actual post-ready backedge refuses");
+
+    List<FinishedModuleReplay.FinishedMethod> badSemanticCall = new ArrayList<>(methods);
+    List<FinishedModuleReplay.Op> semanticCallCode =
+        new ArrayList<>(methods.get(publicMethod).code());
+    semanticCallCode.add(10, new FinishedModuleReplay.InvokeOp(
+        "invokestatic", "java.lang.Long", "reverse", "(J)J"));
+    badSemanticCall.set(publicMethod, withCode(methods.get(publicMethod), semanticCallCode));
+    expectRefusal(() -> LexicalFinishedChecks.verifyModule(
+        badSemanticCall, contexts, literals, layouts),
+        "otherwise-admitted semantic call inside lexical frame refuses");
+  }
+
+  private static int methodPosition(List<FinishedModuleReplay.FinishedMethod> methods, int label) {
+    for (int i = 0; i < methods.size(); i++) {
+      if (methods.get(i).infos().size() == 1 && methods.get(i).infos().get(0).index() == label) {
+        return i;
+      }
+    }
+    throw new AssertionError("missing actual method at label " + label);
   }
 
   private static FinishedModuleReplay.FinishedMethod withCode(

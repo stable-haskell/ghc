@@ -42,6 +42,11 @@ final class LexicalFinishedChecks {
         throw refused("module lexical Info index is duplicated");
       }
     }
+    Set<FinishedModuleReplay.Binding> contextualOwners = new HashSet<>();
+    for (LexicalInfoContext context : contexts) contextualOwners.add(context.owner());
+    for (FinishedModuleReplay.FinishedMethod method : methods) {
+      if (contextualOwners.contains(method.binding())) checkExactFrameReservation(method);
+    }
     for (LexicalInfoContext context : contexts) {
       FinishedModuleReplay.FinishedMethod method = methodByLabel.get(context.label());
       if (method == null || !method.binding().equals(context.owner())
@@ -148,14 +153,156 @@ final class LexicalFinishedChecks {
       }
     }
     for (int word : localWords) {
+      for (int other : localWords) {
+        if (word != other && (word == other + 1 || other == word + 1)) {
+          throw refused("resume saved word locals overlap their two-slot lanes");
+        }
+      }
       if (localRefs.contains(word) || localRefs.contains(word + 1)) {
         throw refused("resume saved word and REF locals overlap");
+      }
+      for (int i = 0; i < code.size(); i++) {
+        FinishedModuleReplay.Op op = code.get(i);
+        if (op instanceof FinishedModuleReplay.InvokeOp call && call.owner().equals(ARRAYS)
+            && call.name().equals("copyOf")) {
+          if (i + 1 < code.size() && code.get(i + 1) instanceof FinishedModuleReplay.StoreOp store
+              && store.op().equals("astore")
+              && (store.slot() == word || store.slot() == word + 1)) {
+            throw refused("copied array local overlaps a saved two-slot word");
+          }
+        }
+      }
+    }
+    for (int ref : localRefs) {
+      for (int i = 0; i < code.size(); i++) {
+        FinishedModuleReplay.Op op = code.get(i);
+        if (op instanceof FinishedModuleReplay.InvokeOp call && call.owner().equals(ARRAYS)
+            && call.name().equals("copyOf")) {
+          if (i + 1 < code.size() && code.get(i + 1) instanceof FinishedModuleReplay.StoreOp store
+              && store.op().equals("astore") && store.slot() == ref) {
+            throw refused("copied array local aliases a saved REF local");
+          }
+        }
+      }
+    }
+    for (int i = 0; i < code.size(); i++) {
+      if (!(code.get(i) instanceof FinishedModuleReplay.InvokeOp call)
+          || !call.owner().equals(ARRAYS) || !call.name().equals("copyOf")
+          || i + 1 >= code.size()
+          || !(code.get(i + 1) instanceof FinishedModuleReplay.StoreOp store)
+          || !store.op().equals("astore")) continue;
+      if (localRefs.contains(store.slot()) || localWords.contains(store.slot())
+          || localWords.contains(store.slot() - 1)) {
+        throw refused("copied bank local overlaps a saved resume local");
       }
     }
     if (countCall(method, FIBER, "popR") != resume.savedRefs() + 1
         || countCall(method, FIBER, "popW") != resume.savedWords()) {
       throw refused("resume physical pop counts disagree with source saved banks");
     }
+  }
+
+  /** Exact source-owner frame budget, with only the initial reservation branch permitted. */
+  private static void checkExactFrameReservation(FinishedModuleReplay.FinishedMethod method) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    if (method.infos().size() != 1) throw refused("contextual owner method needs one Info");
+    FinishedModuleReplay.InfoKind kind = method.infos().get(0).kind();
+    String reserveName = kind == FinishedModuleReplay.InfoKind.RETURN_POINT
+        ? "reserveCurrentSegment" : "reserve";
+    String otherReserve = reserveName.equals("reserve") ? "reserveCurrentSegment" : "reserve";
+    if (code.size() < 11 || !(code.get(0) instanceof FinishedModuleReplay.LabelOp entry)
+        || !entry.name().equals(method.name())
+        || !code.get(1).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || !(code.get(2) instanceof FinishedModuleReplay.LdcIntOp reserveW)
+        || !(code.get(3) instanceof FinishedModuleReplay.LdcIntOp reserveR)
+        || reserveW.value() < 0 || reserveW.value() > 64
+        || reserveR.value() < 0 || reserveR.value() > 64
+        || !code.get(4).equals(new FinishedModuleReplay.InvokeOp(
+            "invokevirtual", FIBER, reserveName, "(II)Z"))
+        || !(code.get(5) instanceof FinishedModuleReplay.IfNeOp branch)
+        || !code.get(6).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || !code.get(7).equals(new FinishedModuleReplay.InvokeOp(
+            "invokevirtual", FIBER, "reserveFailed", "()I"))
+        || !(code.get(8) instanceof FinishedModuleReplay.IReturnOp)
+        || !(code.get(9) instanceof FinishedModuleReplay.LabelOp ready)
+        || !ready.name().equals(branch.target())
+        || countCall(method, FIBER, reserveName) != 1
+        || countCall(method, FIBER, otherReserve) != 0
+        || countCall(method, FIBER, "reserveFailed") != 1) {
+      throw refused("contextual owner lacks its one role-correct reservation failure prefix");
+    }
+    long pushW = countCall(method, FIBER, "pushW");
+    long pushR = countCall(method, FIBER, "pushR");
+    long pushInfo = countCall(method, FIBER, "pushInfo");
+    if (pushW > 64 || pushR + pushInfo > 64
+        || reserveW.value() != pushW || reserveR.value() != pushR + pushInfo) {
+      throw refused("contextual owner reserve operands do not equal its complete push budget");
+    }
+    long labels = code.stream().filter(op -> op instanceof FinishedModuleReplay.LabelOp).count();
+    long ifNe = code.stream().filter(op -> op instanceof FinishedModuleReplay.IfNeOp).count();
+    long otherBranches = code.stream().filter(op -> op instanceof FinishedModuleReplay.GotoOp
+        || op instanceof FinishedModuleReplay.IfEqOp || op instanceof FinishedModuleReplay.IfLtOp).count();
+    long returns = code.stream().filter(op -> op instanceof FinishedModuleReplay.IReturnOp).count();
+    long otherReturns = code.stream().filter(op -> op instanceof FinishedModuleReplay.AReturnOp
+        || op instanceof FinishedModuleReplay.ReturnOp).count();
+    if (labels != 2 || ifNe != 1 || otherBranches != 0 || returns != 2 || otherReturns != 0
+        || !(code.get(code.size() - 1) instanceof FinishedModuleReplay.IReturnOp)) {
+      throw refused("contextual owner frame budget contains an internal branch or return");
+    }
+    for (int i = 10; i < code.size(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && !allowedContextualInvoke(call, i, code.size())) {
+        throw refused("contextual owner invokes an operation outside its bounded frame window");
+      }
+    }
+  }
+
+  private static boolean allowedContextualInvoke(FinishedModuleReplay.InvokeOp call,
+      int index, int size) {
+    if (call.owner().equals(FIBER) && call.op().equals("invokevirtual")) {
+      return switch (call.name()) {
+        case "reserve", "reserveCurrentSegment" -> call.descriptor().equals("(II)Z");
+        case "reserveFailed" -> call.descriptor().equals("()I");
+        case "pushInfo" -> call.descriptor().equals("(Lghcjvm/rts/Info;)V");
+        case "pushW" -> call.descriptor().equals("(J)V");
+        case "pushR" -> call.descriptor().equals("(Ljava/lang/Object;)V");
+        case "popW" -> call.descriptor().equals("()J");
+        case "popR" -> call.descriptor().equals("()Ljava/lang/Object;");
+        case "takeR" -> call.descriptor().equals("(I)Ljava/lang/Object;");
+        default -> false;
+      };
+    }
+    if (call.owner().equals("java.util.Arrays") && call.op().equals("invokestatic")) {
+      return call.name().equals("copyOf")
+          && (call.descriptor().equals(WORD_COPY) || call.descriptor().equals(REF_COPY));
+    }
+    if (call.owner().equals("ghcjvm.rts.HeapClosureOps") && call.op().equals("invokestatic")) {
+      return call.name().equals("constructorSizeWords")
+          && call.descriptor().equals("(Lghcjvm/rts/Info;)I");
+    }
+    if (call.owner().equals("ghcjvm.rts.AllocationCharge") && call.op().equals("invokestatic")) {
+      return call.name().equals("chargeAfterSuccess")
+          && call.descriptor().equals("(Lghcjvm/rts/Fiber;J)V");
+    }
+    if (call.owner().equals("ghcjvm.rts.ApplyFrame") && call.op().equals("invokestatic")) {
+      return switch (call.name()) {
+        case "ref" -> call.descriptor().equals("()Lghcjvm/rts/Info;");
+        case "word" -> call.descriptor().equals("()Lghcjvm/rts/Info;");
+        case "voidFrame" -> call.descriptor().equals("()Lghcjvm/rts/Info;");
+        default -> false;
+      };
+    }
+    if (call.owner().equals("ghcjvm.rts.Apply") && call.op().equals("invokestatic")) {
+      return index == size - 2 && switch (call.name()) {
+        case "applyRef" -> call.descriptor().equals(
+            "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I");
+        case "applyWord" -> call.descriptor().equals(
+            "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I");
+        case "applyVoid" -> call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I");
+        default -> false;
+      };
+    }
+    return allowedConstructor(call);
   }
 
   private static void expect(FinishedModuleReplay.FinishedMethod method, int index,
@@ -282,6 +429,8 @@ final class LexicalFinishedChecks {
         CopyResult refs = copies.get(refIndex);
         if (word == null || refs == null || word.method() != method || refs.method() != method
             || word.local() != wordLoad.slot() || refs.local() != refLoad.slot()
+            || word.local() == refs.local() || stored.slot() == word.local()
+            || stored.slot() == refs.local()
             || !consumedCopies.add(wordIndex) || !consumedCopies.add(refIndex)) {
           throw refused("captured closure arrays are not freshly copied and consumed once");
         }
