@@ -2235,7 +2235,40 @@ approval/review-clock/orchestration layer, changed hard caps, oracle weakening,
 Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
-Actual dispatched lanes and paths:
+Current execution allocation (2026-10-29, replacing the delivered-only roster
+below): all four session slots are occupied by Root Sol plus three Luna authors.
+These are continuing assignments; no Muse continuation or new approval cycle.
+
+| Owner | Actual work | Isolated owned paths | Next runnable result / dependency |
+| --- | --- | --- | --- |
+| Root `gpt-6.1-sol` | Integration, semantic interface review and qualification | This integration worktree; shared consumers/validators, CURRENT and receipts | One fresh Double native/JVM differential using the maintained tool-binding helper is running under the single heavy lease; keep installed candidate unchanged. |
+| `luna_compiler_regressions`, `gpt-6-luna` | Implementing source-derived nested boxed-Int case analysis | New `ModuleNestedCaseLower*.hs` and private family fixtures/checks in an isolated worktree | Narrow CAF/two-`I#` liveness/continuation analysis with positive/refusal checks. Actual method emission depends on Sol-reviewed word-field/word-resume contract and serialized routing; no unchecked JVM operations. Existing Sol application work remains with its author. |
+| `luna_closure_link_finish`, `gpt-6-luna` | Implementing native-GHC reference smoke coverage | New `tests/e2e/test_native_reference_pipeline.py` and private fixture directory | Fresh local-module compile/link/run with exact GHC/tool/otool bindings; actual run waits for Root's one-heavy lease. Native-only result, not JVM compatibility. |
+| `luna_upstream_next`, `gpt-6-luna` | Selecting and preparing the next original upstream case | `test_ghc_testsuite_next_cases.py` and new case fixture/evidence only | One pinned codeGen/should_run case through the official harness, preserving actions/flags/goldens/ways; actual attempt waits for the one-heavy lease. Selection is preparation, not active implementation or qualification. |
+
+No session slot is unused. The nested-case author has useful analyzer work while
+the shared word-resume interface is reviewed; heavy checks are serialized, not
+counted as extra author capacity. Batch artifact/receipt refreshes only when the
+accepted product inputs change; these test/documentation deliveries do not
+invalidate the passing installed compiler or require a remint.
+
+New actual diagnostic: official T7689(normal), one case/zero skips, FAILED
+compilation in17.580s at `nested case is outside the producer scope`, with no
+JAR/runtime result. The bounded frontend capture reproduced the decline and
+identified `Main.main`'s nested `maxBound`/`minBound` `I#` alternatives; the
+source-derived fixture and original GHC license are maintained under
+`tests/e2e/fixtures/upstream-T7689/`. This is the next compiler-family blocker,
+not a failure of the already passing Hello/FP examples. Controller results:
+`/private/tmp/jvm-ghc-upstream-T7689-{official-2,shape-1}/result.json`.
+
+No-Python diagnostic delivery12802e529 (integrated de0eed048): six trusted-tool
+controls show identical nested profiles succeed, while a differing child
+profile fails `sandbox_apply: Operation not permitted`. This narrows the fixture
+failure; it does not qualify the installed route under global Python denial.
+Integrated metadata/failure/tool/sandbox controls: eight PASS in1.635s, exit0.
+Prior failed compiler attempts remain preserved; no cap or assertion changed.
+
+Previous dispatched deliveries (historical; not active-worker counts):
 - `/root/luna_compiler_regressions`: REF/application check repairs,
   ModuleRefTailLowerCheck.hs +private ref-tail-check fixture; DELIVERED873609970,
   integratede1496070b, strict GHC/runtime check PASS. Ready for next source-family
