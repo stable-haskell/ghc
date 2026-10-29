@@ -2219,6 +2219,26 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
+### Active execution override: two-fix Codex trial (2026-10-29)
+
+User-directed trial supersedes Muse dispatch for the next TWO coherent fixes.
+Root is `gpt-6.1-sol`, senior diagnosis/integration owner; implementation author
+`/root/luna_native_link_fix1` uses `gpt-6-luna` in isolated worktree
+`jvm-ghc-wt-luna-native-link-trial-20261029` (draft checkpoint `90a64f4c1`).
+Muse session `01a18434-b51d-7830-bcd4-60da091e00ca` stopped by owned SIGTERM;
+its final sampling compile hello6 was cancelled during the stop, not a semantic
+failure. Export `/private/tmp/jvm-ghc-muse-final-trial.json`, original edits and
+hello4/5/6 logs preserved. No further Muse continuation during this trial.
+First outcome: diagnose link/no-final-JAR and repair installed archive/receipt
+path. Next command: affected focused regression, then Sol review before a
+bounded build/install and unchanged `make native-installed-hello-check`.
+Second fix follows the first actual diagnostic; not dispatched speculatively.
+Receipt/provenance design beyond a defined implementation stays with Sol.
+One heavy job, existing hard limits and independent oracles remain. Measure
+assignment→first check, assignment→verified result, review time and expensive
+failed runs here; no speed claim yet. Fix1 assigned UTC: 2026-10-29T01:51:12.060093+00:00; results pending.
+
+
 | Owner | Paths | Result / next |
 |---|---|---|
 | Official harness compiler/config (DELIVERED + INTEGRATED, author retained for fixes) | scripts/ghc_testsuite_compiler_adapter.py (319L), tests/e2e/test_ghc_testsuite_compiler_adapter.py (386L), tests/ghc-testsuite/jvm-normal-config.py (48L); chain 130952d1->c250cb75->3e64f47e->71263ecb, merges 08c5c0fec | Integrated aa1ceaaa; 24 pure controls fresh PASS 0.055s. Next: cgrun003 smoke via NEW smoke-test path (Upstream author ACTIVE, isolated). |
