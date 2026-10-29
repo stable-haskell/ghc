@@ -8,6 +8,7 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -17,9 +18,13 @@ public final class LexicalFinishedChecksCheck {
   private LexicalFinishedChecksCheck() {}
 
   public static void main(String[] args) throws Exception {
+    if (args.length == 2 && args[0].equals("--actual-envelope")) {
+      checkActualEnvelope(Path.of(args[1]));
+      return;
+    }
     if (args.length != 3 || !args[0].equals("--actual-source-methods")) {
-      throw new IllegalArgumentException(
-          "usage: LexicalFinishedChecksCheck --actual-source-methods REQUEST METHODS.json");
+      throw new IllegalArgumentException("usage: LexicalFinishedChecksCheck "
+          + "--actual-source-methods REQUEST METHODS.json | --actual-envelope ENVELOPE.json");
     }
     Map<String, Object> request = ModuleEnvelopeMain.EnvelopeJson.obj(
         Json.parse(Files.readAllBytes(Path.of(args[1]))), "request");
@@ -48,6 +53,55 @@ public final class LexicalFinishedChecksCheck {
     System.out.println("PASS actual source and " + methods.size() + " physical methods join "
         + contexts.size() + " lexical contexts and " + literals.size() + " body literals");
     System.out.println("PASS 12 actual-method lexical refusal controls");
+  }
+
+  private static void checkActualEnvelope(Path path) throws Exception {
+    byte[] bytes = Files.readAllBytes(path);
+    String hash = java.util.HexFormat.of().formatHex(
+        MessageDigest.getInstance("SHA-256").digest(bytes));
+    if (!hash.equals("7304f66832b99814793e4d39a34d6d92f9b7e56b887ae6f5ba37236523e79595")) {
+      throw new AssertionError("T7689 envelope bytes differ from the captured native envelope");
+    }
+    Map<String, Object> env = ModuleEnvelopeMain.EnvelopeJson.obj(
+        ModuleEnvelopeMain.EnvelopeJson.parse(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)),
+        "envelope");
+    if (!env.get("doc_sha256").equals("947936e97c4be60c90c4cde5bd53b2730753ba39052667ddd962e58f3567bf42")
+        || !env.get("source_sha256").equals("cc07739aba6202cb797398c249fa5f092c41c456d9b85e98ce06cbc3cfe54c5e")
+        || !env.get("owner").equals("hs/main/Main") || !env.get("class").equals("hs/main/Main")
+        || ModuleEnvelopeMain.EnvelopeJson.num(env.get("entry_label"), "entry_label") != 141) {
+      throw new AssertionError("T7689 envelope source or public entry binding changed");
+    }
+    List<Object> rawMethods = ModuleEnvelopeMain.EnvelopeJson.arr(env.get("methods"), "methods");
+    List<Object> rawContexts = ModuleEnvelopeMain.EnvelopeJson.arr(env.get("lexical_infos"),
+        "lexical_infos");
+    List<Object> rawLiterals = ModuleEnvelopeMain.EnvelopeJson.arr(env.get("body_literals"),
+        "body_literals");
+    List<Object> rawImports = ModuleEnvelopeMain.EnvelopeJson.arr(env.get("imports"), "imports");
+    List<Object> rawStatics = ModuleEnvelopeMain.EnvelopeJson.arr(env.get("statics"), "statics");
+    if (rawMethods.size() != 142 || rawContexts.size() != 140 || rawLiterals.size() != 4
+        || !rawImports.isEmpty() || rawStatics.size() != 33) {
+      throw new AssertionError("T7689 envelope inventory counts changed");
+    }
+    List<LexicalInfoContext> contexts = LexicalInfoContext.parse(rawContexts);
+    List<BodyLiteralContext> literals = BodyLiteralContext.parse(rawLiterals);
+    Map<String, Object> manifest = ModuleEnvelopeMain.EnvelopeJson.obj(env.get("manifest"),
+        "manifest");
+    List<ConstructorLayoutContext> layouts = constructorLayouts(manifest.get("constructors"));
+    // This is the same full envelope validation and collection/writer path used by the CLI.
+    Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(bytes);
+    byte[] classBytes = entries.get("hs/main/Main.class");
+    if (classBytes == null || !entries.containsKey("hs/main/Main.link.json")
+        || !entries.containsKey(ModuleEnvelopeMain.ENTRY_RESOURCE)) {
+      throw new AssertionError("full T7689 envelope did not produce all executable outputs");
+    }
+    ClassFile.of().parse(classBytes);
+    try {
+      new Loader().define("hs.main.Main", classBytes);
+    } catch (LinkageError error) {
+      throw new AssertionError("full T7689 generated class failed JVM verification", error);
+    }
+    System.out.println("PASS native T7689 envelope " + hash + ": 142 methods, 140 lexical "
+        + "contexts, 4 body literals, 33 statics, 0 imports; generated executable class verified");
   }
 
   private static void defineReplayedClass(List<FinishedModuleReplay.FinishedMethod> methods,
