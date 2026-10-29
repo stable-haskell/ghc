@@ -1230,6 +1230,24 @@ native-module-envelope-build: ## Strict single-job build of the native finished-
 	  native-hs/native-jar-cli/EnvelopeMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
 
+.PHONY: native-fma-worker-check-build native-fma-worker-check compiler-native-fma-worker-check
+.NOTPARALLEL: native-fma-worker-check-build
+native-fma-worker-check-build: ## Build the source-bound native FMA worker-library regression
+	@mkdir -p "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
+	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan-model/ModuleFmaWorkerRouteCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" -o "$(BUILD_ROOT)/native-cli/bin/fma-worker-check"
+
+native-fma-worker-check: native-fma-worker-check-build ## Produce the complete eight-worker envelope from maintained source-bound JSTG
+	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/fma-worker-check" --all8 "$(BUILD_ROOT)/native-cli/fma-worker-library-envelope.json"
+
+compiler-native-fma-worker-check: native-fma-worker-check compiler-build-fast ## Verify/execute eight native FMA workers against the frozen native-GHC oracle
+	@timeout -k 5 60 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" \
+	  ghcjvm.compiler.finished.NativeFmaExecutionCheck --all8 "$(BUILD_ROOT)/native-cli/fma-worker-library-envelope.json" \
+	  tests/primops/fixtures/fma-exact-oracle/native-exact385.expected tests/e2e/fixtures/native-fma-workers/NativeFma.hs
+
 .PHONY: native-module-envelope-check-build
 .NOTPARALLEL: native-module-envelope-check-build
 native-module-envelope-check-build: ## Strict envelope producer checks (exact -i closure plan-model, link-metadata, jstg-ast, jstg-reader, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs plus fixture hashing, no tools needed)
