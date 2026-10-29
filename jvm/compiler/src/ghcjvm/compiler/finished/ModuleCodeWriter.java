@@ -525,7 +525,7 @@ public final class ModuleCodeWriter {
       throw new FinishedModuleReplay.FinishedRefused(
           "collection data bindings are not distinct full identities");
     }
-    List<CafSlot> cafs = joinCafs(spec, methods, groups.wordCases());
+    List<CafSlot> cafs = joinCafs(spec, methods, groups.wordCases(), groups.doubleCases());
     checkOperandBounds(spec, methods);
     for (FinishedModuleReplay.FinishedMethod m : methods) {
       FinishedModuleReplay.verify(m, methods);
@@ -533,11 +533,13 @@ public final class ModuleCodeWriter {
     for (int n = 0; n < methods.size(); n++) {
       FinishedModuleReplay.FinishedMethod m = methods.get(n);
       boolean wordCase = containsPosition(groups.wordCases(), n);
+      boolean doubleCase = containsPosition(groups.doubleCases(), n);
       checkCollectionAgreement(
           m, spec.statics().contains(m.binding())
-              && !(wordCase && m.infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT),
+              && !((wordCase || doubleCase)
+                  && m.infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT),
           pairEntryInfo(methods, groups.all(), n),
-          containsPosition(groups.refCases(), n), wordCase);
+          containsPosition(groups.refCases(), n), wordCase, doubleCase);
     }
     return new Parts(ClassDesc.of(spec.ownerBinaryName()), methods, cafs, spec.ownerModule());
   }
@@ -547,12 +549,12 @@ public final class ModuleCodeWriter {
    * {@code ModuleScaffold.groupPlacementMethods} split: one entry
    * method per placed binding, plus one resume method per continuation.
    * Source REF case groups use one first entry plus their complete
-   * owned frame-edge label set. The boxed-W1 CAF case is a separate
-   * exact entry-to-two-resume chain; the legacy pair contract remains
-   * separate.
+   * owned frame-edge label set. Boxed W1 and boxed Double CAF cases are
+   * separate exact chains; the legacy pair contract remains separate.
    * Every other binding occurs once, except for two closed shapes: a
    * pair of distinct FUNCTION/RETURN_POINT labels with one info per
-   * method, or a three-method THUNK/RETURN_POINT/RETURN_POINT chain.
+   * method, a three-method boxed-W1 chain, or a two-method boxed-Double
+   * chain.
    * Any other duplication shape (shared info, repeated label, extra
    * occurrence or multiple entry roles) refuses.
    *
@@ -569,7 +571,14 @@ public final class ModuleCodeWriter {
     List<List<Integer>> pairs = new ArrayList<>();
     List<List<Integer>> refCases = new ArrayList<>();
     List<List<Integer>> wordCases = new ArrayList<>();
+    List<List<Integer>> doubleCases = new ArrayList<>();
     for (List<Integer> positions : byBinding.values()) {
+      if (isDoubleCaseCandidate(methods, positions)) {
+        checkDoubleCaseGroup(methods, positions);
+        pairs.add(List.copyOf(positions));
+        doubleCases.add(List.copyOf(positions));
+        continue;
+      }
       if (isWordCaseCandidate(methods, positions)) {
         checkWordCaseGroup(methods, positions);
         pairs.add(List.copyOf(positions));
@@ -595,11 +604,13 @@ public final class ModuleCodeWriter {
       pairs.add(List.of(first, second));
     }
     return new BindingGroups(
-        List.copyOf(pairs), List.copyOf(refCases), List.copyOf(wordCases));
+        List.copyOf(pairs), List.copyOf(refCases), List.copyOf(wordCases),
+        List.copyOf(doubleCases));
   }
 
   private record BindingGroups(
-      List<List<Integer>> all, List<List<Integer>> refCases, List<List<Integer>> wordCases) {}
+      List<List<Integer>> all, List<List<Integer>> refCases, List<List<Integer>> wordCases,
+      List<List<Integer>> doubleCases) {}
 
   private static boolean containsPosition(List<List<Integer>> groups, int position) {
     return groups.stream().anyMatch(group -> group.contains(position));
@@ -676,6 +687,205 @@ public final class ModuleCodeWriter {
         && entry.savedW() == 0 && entry.savedR() == 0 && !entry.captureWordsFullWidth()
         && positions.subList(1, positions.size()).stream().anyMatch(n ->
             methods.get(n).infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT);
+  }
+
+  /** Exact two-method boxed-Double CAF shape; other THUNK groups stay closed. */
+  private static boolean isDoubleCaseCandidate(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions) {
+    if (positions.size() != 2) return false;
+    FinishedModuleReplay.FinishedMethod entry = methods.get(positions.get(0));
+    FinishedModuleReplay.FinishedMethod resume = methods.get(positions.get(1));
+    boolean entrySpine = entry.code().stream().anyMatch(op -> op instanceof FinishedModuleReplay.InvokeOp call
+        && call.owner().equals("ghcjvm.rts.Apply") && call.name().equals("applyWord")
+        && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I"))
+        && entry.code().stream().anyMatch(op -> op instanceof FinishedModuleReplay.CheckCastOp cast
+            && cast.cls().equals("ghcjvm.rts.Con$W1"));
+    boolean resumeFrame = resume.code().stream().anyMatch(op -> op instanceof FinishedModuleReplay.InvokeOp call
+        && call.owner().equals("ghcjvm.rts.Fiber")
+        && call.name().equals("reserveCurrentSegment") && call.descriptor().equals("(II)Z"));
+    return entrySpine && resumeFrame
+        && entry.infos().get(0).kind()
+            == FinishedModuleReplay.InfoKind.THUNK
+        && resume.infos().get(0).kind()
+            == FinishedModuleReplay.InfoKind.RETURN_POINT;
+  }
+
+  /** Narrow D# CAF → one R1 continuation for integerFromWord64# formatting. */
+  private static void checkDoubleCaseGroup(
+      List<FinishedModuleReplay.FinishedMethod> methods, List<Integer> positions) {
+    var entry = methods.get(positions.get(0)).infos().get(0);
+    var resume = methods.get(positions.get(1)).infos().get(0);
+    String ctx = "collection boxed-Double case " + methods.get(positions.get(0)).name();
+    if (entry.kind() != FinishedModuleReplay.InfoKind.THUNK
+        || entry.formalArity() != 0 || entry.incomingW() != 0 || entry.incomingR() != 0
+        || entry.savedW() != 0 || entry.savedR() != 0 || entry.captureWordsFullWidth()
+        || positions.get(1) != positions.get(0) + 1
+        || resume.index() != entry.index() + 1) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-Double case entry/resume placement disagrees at " + ctx);
+    }
+    checkDoubleCaseResumeGeometry(resume, ctx);
+    FinishedModuleReplay.FinishedMethod entryMethod = methods.get(positions.get(0));
+    FinishedModuleReplay.FinishedMethod resumeMethod = methods.get(positions.get(1));
+    if (entryMethod.code().stream().anyMatch(op -> op instanceof FinishedModuleReplay.InvokeOp call
+        && call.owner().equals("ghcjvm.rts.Fiber")
+        && (call.name().equals("popR") || call.name().equals("popW")))) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-Double case entry pops a continuation value at " + ctx);
+    }
+    checkDoubleCaseEntryWindow(entryMethod, ctx);
+    checkDoubleCaseResumeWindow(resumeMethod, ctx);
+    List<Integer> entryEdges = ownedResumeReferences(entryMethod);
+    List<Integer> resumeEdges = ownedResumeReferences(resumeMethod);
+    if (!entryEdges.equals(List.of(resume.index())) || !resumeEdges.isEmpty()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-Double case edges are not one entry-to-resume edge at " + ctx
+              + ": entry=" + entryEdges + " resume=" + resumeEdges);
+    }
+    for (int n = 0; n < methods.size(); n++) {
+      if (!positions.contains(n)
+          && ownedResumeReferences(methods.get(n)).contains(resume.index())) {
+        throw new FinishedModuleReplay.FinishedRefused(
+            "boxed-Double resume has a foreign frame owner at " + ctx);
+      }
+    }
+  }
+
+  private static void checkDoubleCaseResumeGeometry(
+      FinishedModuleReplay.MethodInfo info, String ctx) {
+    if (info.kind() != FinishedModuleReplay.InfoKind.RETURN_POINT
+        || info.formalArity() != 1 || info.incomingW() != 0 || info.incomingR() != 1
+        || info.savedW() != 0 || info.savedR() != 0 || info.captureWordsFullWidth()) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-Double resume geometry disagrees at " + ctx);
+    }
+  }
+
+  private static void checkDoubleCaseEntryWindow(
+      FinishedModuleReplay.FinishedMethod method, String ctx) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    int w1Reads = 0;
+    int reserves = 0;
+    int stableReserves = 0;
+    int applyWords = 0;
+    int ownEdges = ownedResumeReferences(method).size();
+    for (int i = 0; i + 6 < code.size(); i++) {
+      if (code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 1).equals(new FinishedModuleReplay.FieldOp(
+              "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+          && code.get(i + 2).equals(new FinishedModuleReplay.LdcIntOp(0))
+          && code.get(i + 3).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+          && code.get(i + 4).equals(new FinishedModuleReplay.CheckCastOp("ghcjvm.rts.Con$W1"))
+          && code.get(i + 5).equals(new FinishedModuleReplay.FieldOp(
+              "getfield", "ghcjvm.rts.Con$W1", "w0", "J"))
+          && code.get(i + 6) instanceof FinishedModuleReplay.StoreOp store
+          && store.op().equals("lstore") && store.slot() >= 2
+          && store.slot() < method.maxLocals() - 1) {
+        w1Reads++;
+      }
+    }
+    for (FinishedModuleReplay.Op op : code) {
+      if (op instanceof FinishedModuleReplay.InvokeOp call) {
+        if (call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals("reserve")) reserves++;
+        if (call.owner().equals("ghcjvm.rts.Fiber")
+            && call.name().equals("reserveCurrentSegment")) stableReserves++;
+        if (call.owner().equals("ghcjvm.rts.Apply") && call.name().equals("applyWord")
+            && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")) applyWords++;
+      }
+    }
+    if (w1Reads != 1 || reserves != 1 || stableReserves != 0
+        || !hasReserveWindow(code, "reserve", 0, 1)
+        || applyWords != 1 || ownEdges != 1) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-Double entry lacks one D# word read, reserve, continuation edge, or word apply at " + ctx);
+    }
+  }
+
+  private static void checkDoubleCaseResumeWindow(
+      FinishedModuleReplay.FinishedMethod method, String ctx) {
+    List<FinishedModuleReplay.Op> code = method.code();
+    var infoPop = new FinishedModuleReplay.InvokeOp(
+        "invokevirtual", "ghcjvm.rts.Fiber", "popR", "()Ljava/lang/Object;");
+    List<Integer> infoPops = new ArrayList<>();
+    int ordinaryReserves = 0;
+    int stableReserves = 0;
+    int applyFrames = 0;
+    int pushRefs = 0;
+    int applyWords = 0;
+    int wordPops = 0;
+    boolean pushIncomingR0 = false;
+    for (int i = 0; i < code.size(); i++) {
+      FinishedModuleReplay.Op op = code.get(i);
+      if (op.equals(infoPop)) infoPops.add(i);
+      if (op instanceof FinishedModuleReplay.InvokeOp call) {
+        if (call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals("reserve")) ordinaryReserves++;
+        if (call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals("reserveCurrentSegment")) stableReserves++;
+        if (call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals("popW")) wordPops++;
+        if (call.owner().equals("ghcjvm.rts.Fiber") && call.name().equals("pushR")
+            && call.descriptor().equals("(Ljava/lang/Object;)V")) pushRefs++;
+        if (call.owner().equals("ghcjvm.rts.ApplyFrame") && call.name().equals("ref")
+            && call.descriptor().equals("()Lghcjvm/rts/Info;")) applyFrames++;
+        if (call.owner().equals("ghcjvm.rts.Apply") && call.name().equals("applyWord")
+            && call.descriptor().equals("(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")) applyWords++;
+      }
+      if (i + 5 < code.size()
+          && code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 1).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 2).equals(new FinishedModuleReplay.FieldOp(
+              "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+          && code.get(i + 3).equals(new FinishedModuleReplay.LdcIntOp(0))
+          && code.get(i + 4).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+          && code.get(i + 5).equals(new FinishedModuleReplay.InvokeOp(
+              "invokevirtual", "ghcjvm.rts.Fiber", "pushR", "(Ljava/lang/Object;)V"))) {
+        pushIncomingR0 = true;
+      }
+    }
+    if (infoPops.size() != 1 || infoPops.get(0) < 1
+        || !code.get(infoPops.get(0) - 1).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+        || infoPops.get(0) + 1 >= code.size()
+        || !(code.get(infoPops.get(0) + 1) instanceof FinishedModuleReplay.PopOp)
+        || ordinaryReserves != 0 || stableReserves != 1 || wordPops != 0
+        || !hasReserveWindow(code, "reserveCurrentSegment", 0, 4)
+        || applyFrames != 2 || pushRefs != 2 || applyWords != 1 || !pushIncomingR0
+        || stableReservesBefore(code, infoPops.get(0)) != 1) {
+      throw new FinishedModuleReplay.FinishedRefused(
+          "boxed-Double resume does not preserve its stable reserved R1 transfer at " + ctx);
+    }
+    int reserve = findInvoke(code, "ghcjvm.rts.Fiber", "reserveCurrentSegment");
+    checkStableReserveFailureWindow(code, reserve, ctx);
+  }
+
+  private static int stableReservesBefore(List<FinishedModuleReplay.Op> code, int before) {
+    int count = 0;
+    for (int i = 0; i < before; i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals("ghcjvm.rts.Fiber")
+          && call.name().equals("reserveCurrentSegment")) count++;
+    }
+    return count;
+  }
+
+  private static int findInvoke(
+      List<FinishedModuleReplay.Op> code, String owner, String name) {
+    for (int i = 0; i < code.size(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.InvokeOp call
+          && call.owner().equals(owner) && call.name().equals(name)) return i;
+    }
+    return -1;
+  }
+
+  private static boolean hasReserveWindow(
+      List<FinishedModuleReplay.Op> code, String name, int words, int refs) {
+    for (int i = 3; i < code.size(); i++) {
+      if (code.get(i).equals(new FinishedModuleReplay.InvokeOp(
+              "invokevirtual", "ghcjvm.rts.Fiber", name, "(II)Z"))
+          && code.get(i - 3).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i - 2).equals(new FinishedModuleReplay.LdcIntOp(words))
+          && code.get(i - 1).equals(new FinishedModuleReplay.LdcIntOp(refs))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -996,11 +1206,12 @@ public final class ModuleCodeWriter {
    */
   private static void checkCollectionAgreement(
       FinishedModuleReplay.FinishedMethod method, boolean isCafStatic,
-      FinishedModuleReplay.MethodInfo entryInfo, boolean refCase, boolean wordCase) {
+      FinishedModuleReplay.MethodInfo entryInfo, boolean refCase, boolean wordCase,
+      boolean doubleCase) {
     String ctx = "collection." + method.name();
     FinishedModuleReplay.MethodInfo info = method.infos().get(0);
     if (info.kind().equals(FinishedModuleReplay.InfoKind.RETURN_POINT)) {
-      if (entryInfo == null && !wordCase) {
+      if (entryInfo == null && !wordCase && !doubleCase) {
         throw new FinishedModuleReplay.FinishedRefused(
             "info kind is a frame resume at " + ctx
                 + ": v1.11 reserve/resume frames join on a later seam");
@@ -1009,6 +1220,8 @@ public final class ModuleCodeWriter {
         checkRefCaseResumeGeometry(info, ctx);
       } else if (wordCase) {
         checkWordCaseResumeGeometry(info, ctx);
+      } else if (doubleCase) {
+        checkDoubleCaseResumeGeometry(info, ctx);
       } else {
         checkResumeGeometry(info, entryInfo, ctx);
       }
@@ -1287,7 +1500,7 @@ public final class ModuleCodeWriter {
    */
   private static List<CafSlot> joinCafs(
       ModuleSpec spec, List<FinishedModuleReplay.FinishedMethod> methods,
-      List<List<Integer>> wordCases) {
+      List<List<Integer>> wordCases, List<List<Integer>> doubleCases) {
     List<CafSlot> cafs = new ArrayList<>();
     Set<FinishedModuleReplay.Binding> owners = new LinkedHashSet<>();
     for (int position = 0; position < methods.size(); position++) {
@@ -1302,9 +1515,10 @@ public final class ModuleCodeWriter {
       if (!isStatic) {
         continue;
       }
-      boolean wordCaseResume = containsPosition(wordCases, position)
+      boolean caseResume = (containsPosition(wordCases, position)
+          || containsPosition(doubleCases, position))
           && info.kind() == FinishedModuleReplay.InfoKind.RETURN_POINT;
-      if (!isThunk && wordCaseResume) {
+      if (!isThunk && caseResume) {
         continue;
       }
       if (!owners.add(method.binding())) {

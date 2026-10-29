@@ -2261,6 +2261,285 @@ public final class ModuleCodeWriterCheck {
     }
   }
 
+  /** Source-produced boxed-Double CAF entry and its sole R1 formatter resume. */
+  private static void nativeDoubleEnvelopeChecks(Path envelopePath) {
+    try {
+      byte[] envelope = Files.readAllBytes(envelopePath);
+      Map<String, Object> root = ModuleEnvelopeMain.EnvelopeJson.obj(
+          ModuleEnvelopeMain.EnvelopeJson.parse(new String(envelope, StandardCharsets.UTF_8)),
+          "envelope");
+      check("native boxed-Double source hash is pinned",
+          "8cb818c1bd39b2dc6ed4cbcfb1bc24b4928e28c5d02d589600927bbb3af5f984"
+              .equals(root.get("source_sha256")));
+      check("native boxed-Double document hash is pinned",
+          "ff4fba22afa96ce753e558c4e4e73178c3360e4f98f9e1be516734ddc8f761fe"
+              .equals(root.get("doc_sha256")));
+      List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+      for (Object item : ModuleEnvelopeMain.EnvelopeJson.arr(root.get("methods"), "methods")) {
+        methods.add(FinishedModuleReplay.decode(Json.render(item)));
+      }
+      ModuleCodeWriter.ModuleSpec spec = doubleCaseSpec(root, methods, caseIds(root.get("statics")));
+      check("native boxed-Double envelope has six source methods", methods.size() == 6);
+      check("native boxed-Double entry and resume share one full binding",
+          methods.size() >= 2 && methods.get(0).binding().equals(methods.get(1).binding())
+              && methods.get(0).infos().get(0).kind() == FinishedModuleReplay.InfoKind.THUNK
+              && methods.get(1).infos().get(0).kind() == FinishedModuleReplay.InfoKind.RETURN_POINT
+              && methods.stream().filter(method -> method.binding().equals(
+                  methods.get(0).binding())).count() == 2);
+      byte[] direct = ModuleCodeWriter.buildCollection(spec);
+      check("native boxed-Double CAF builds through collection writer", direct.length > 0);
+      ClassModel model = ClassFile.of().parse(direct);
+      var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+          ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
+              model.superclass().orElseThrow().asSymbol()))
+              .orElse(ClassHierarchyResolver.defaultResolver())));
+      var errors = verifier.verify(model);
+      if (!errors.isEmpty()) {
+        System.out.println("  boxed-Double class verification: " + errors);
+      }
+      check("native boxed-Double generated class verifies", errors.isEmpty());
+      List<FinishedModuleReplay.FinishedMethod> oldStoreMethods = new ArrayList<>(methods);
+      FinishedModuleReplay.FinishedMethod oldStoreEntry = oldStoreMethods.get(0);
+      List<FinishedModuleReplay.Op> oldStoreCode = new ArrayList<>(oldStoreEntry.code());
+      boolean oldStoreChanged = replaceStaticRootStoreWithOldOrder(oldStoreCode);
+      check("boxed-Double old static root store mutant is located", oldStoreChanged);
+      oldStoreMethods.set(0, new FinishedModuleReplay.FinishedMethod(
+          oldStoreEntry.binding(), oldStoreEntry.owner(), oldStoreEntry.name(),
+          oldStoreEntry.descriptor(), oldStoreEntry.docHash(), oldStoreEntry.srcHash(),
+          oldStoreEntry.maxLocals(), oldStoreEntry.infos(), oldStoreCode));
+      boolean oldStoreRejected = false;
+      try {
+        byte[] invalid = ModuleCodeWriter.buildCollection(doubleCaseSpec(
+            root, oldStoreMethods, caseIds(root.get("statics"))));
+        ClassModel invalidModel = ClassFile.of().parse(invalid);
+        oldStoreRejected = !verifier.verify(invalidModel).isEmpty();
+      } catch (FinishedModuleReplay.FinishedRefused refused) {
+        oldStoreRejected = true;
+      }
+      check("boxed-Double old object,array,index root store refuses", oldStoreRejected);
+      try {
+        Class<?> generated = defineGenerated(direct);
+        Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)
+            .newInstance(new Info[spec.imports().size()], new Object[spec.statics().size()],
+                new Info[spec.constructorBindings().size()]);
+        Info entryInfo = (Info) generated.getMethod("info", int.class)
+            .invoke(instance, methods.get(0).infos().get(0).index());
+        Info resumeInfo = (Info) generated.getMethod("info", int.class)
+            .invoke(instance, methods.get(1).infos().get(0).index());
+        check("native boxed-Double generated constructor loads both infos",
+            entryInfo.kind == ghcjvm.rts.Abi.THUNK
+                && resumeInfo.kind == ghcjvm.rts.Abi.RETURN_POINT);
+        int cafSlot = spec.statics().indexOf(methods.get(0).binding());
+        var staticsField = generated.getDeclaredField("statics");
+        staticsField.setAccessible(true);
+        Object[] staticResidents = (Object[]) staticsField.get(instance);
+        check("native boxed-Double generated constructor registers the CAF",
+            cafSlot >= 0 && staticResidents[cafSlot] instanceof Thunk);
+      } catch (ReflectiveOperationException | LinkageError failure) {
+        check("native boxed-Double generated class loads and constructs", false);
+        System.out.println("  generated class failed: " + failure);
+      }
+      Map<String, byte[]> entries = ModuleEnvelopeMain.buildEntries(List.of(envelope));
+      byte[] consumed = entries.get("hs/main/Main.class");
+      check("native boxed-Double envelope consumer retains class",
+          consumed != null && java.util.Arrays.equals(consumed,
+              ModuleCodeWriter.buildCollection(spec)));
+
+      List<FinishedModuleReplay.FinishedMethod> missing = new ArrayList<>(methods);
+      missing.remove(1);
+      expectRefused("boxed-Double entry cannot lose its owned resume",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, missing, caseIds(root.get("statics")))));
+      List<FinishedModuleReplay.FinishedMethod> savedWordMutant = new ArrayList<>(methods);
+      FinishedModuleReplay.FinishedMethod resume = savedWordMutant.get(1);
+      FinishedModuleReplay.MethodInfo resumeInfo = resume.infos().get(0);
+      savedWordMutant.set(1, new FinishedModuleReplay.FinishedMethod(resume.binding(),
+          resume.owner(), resume.name(), resume.descriptor(), resume.docHash(), resume.srcHash(),
+          resume.maxLocals(), List.of(new FinishedModuleReplay.MethodInfo(
+              resumeInfo.index(), resumeInfo.kind(), resumeInfo.name(),
+              resumeInfo.formalArity(), resumeInfo.incomingW(), resumeInfo.incomingR(),
+              1, resumeInfo.savedR(), resumeInfo.captureWordsFullWidth())), resume.code()));
+      expectRefusedContaining("boxed-Double resume cannot carry saved words",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, savedWordMutant, caseIds(root.get("statics")))),
+          "boxed-Double resume geometry");
+      List<FinishedModuleReplay.FinishedMethod> selfEdge = new ArrayList<>(methods);
+      FinishedModuleReplay.FinishedMethod entry = selfEdge.get(0);
+      List<FinishedModuleReplay.Op> selfCode = new ArrayList<>(entry.code());
+      boolean changed = replaceOwnResumeTarget(selfCode, methods.get(0).infos().get(0).index());
+      check("boxed-Double self-edge mutant targets its entry", changed);
+      selfEdge.set(0, new FinishedModuleReplay.FinishedMethod(entry.binding(), entry.owner(),
+          entry.name(), entry.descriptor(), entry.docHash(), entry.srcHash(), entry.maxLocals(),
+          entry.infos(), selfCode));
+      expectRefused("boxed-Double self-loop refuses",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(
+              root, selfEdge, caseIds(root.get("statics")))));
+      List<FinishedModuleReplay.Binding> noCaf = new ArrayList<>(caseIds(root.get("statics")));
+      noCaf.remove(methods.get(0).binding());
+      expectRefusedContaining("boxed-Double entry without its CAF cell refuses",
+          () -> ModuleCodeWriter.buildCollection(doubleCaseSpec(root, methods, noCaf)),
+          "missing its static CAF cell");
+    } catch (java.io.IOException e) {
+      throw new AssertionError("cannot read native boxed-Double envelope", e);
+    }
+  }
+
+  /** Actual boxed-Float envelope and the old, invalid static-root store order. */
+  private static void nativeFloatStoreEnvelopeChecks(Path envelopePath) {
+    try {
+      byte[] envelope = Files.readAllBytes(envelopePath);
+      String rawEnvelope = new String(envelope, StandardCharsets.UTF_8);
+      Map<String, Object> root = ModuleEnvelopeMain.EnvelopeJson.obj(
+          ModuleEnvelopeMain.EnvelopeJson.parse(rawEnvelope),
+          "envelope");
+      List<FinishedModuleReplay.FinishedMethod> methods = new ArrayList<>();
+      for (String methodJson : rawObjectArray(rawEnvelope, "methods")) {
+        methods.add(FinishedModuleReplay.decode(methodJson));
+      }
+      ModuleCodeWriter.ModuleSpec spec = doubleCaseSpec(
+          root, methods, caseIds(root.get("statics")));
+      byte[] valid = ModuleCodeWriter.buildCollection(spec);
+      check("actual boxed-Float envelope builds through collection writer", valid.length > 0);
+      ClassModel model = ClassFile.of().parse(valid);
+      var verifier = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+          ClassHierarchyResolver.of(List.of(), Map.of(model.thisClass().asSymbol(),
+              model.superclass().orElseThrow().asSymbol()))
+              .orElse(ClassHierarchyResolver.defaultResolver())));
+      check("actual boxed-Float emitted class verifies", verifier.verify(model).isEmpty());
+      try {
+        Class<?> generated = defineGenerated(valid);
+        Object instance = generated.getConstructor(Info[].class, Object[].class, Info[].class)
+            .newInstance(new Info[spec.imports().size()],
+                new Object[spec.statics().size()], new Info[spec.constructorBindings().size()]);
+        check("actual boxed-Float class loads and constructs", instance != null);
+      } catch (ReflectiveOperationException | LinkageError failure) {
+        check("actual boxed-Float class loads and constructs", false);
+        System.out.println("  generated class failed: " + failure);
+      }
+      List<FinishedModuleReplay.FinishedMethod> mutant = new ArrayList<>(methods);
+      FinishedModuleReplay.FinishedMethod original = mutant.get(0);
+      List<FinishedModuleReplay.Op> badOrder = new ArrayList<>(original.code());
+      boolean changed = replaceStaticRootStoreWithOldOrder(badOrder);
+      check("actual Float static root store sequence is uniquely locatable", changed);
+      mutant.set(0, new FinishedModuleReplay.FinishedMethod(original.binding(), original.owner(),
+          original.name(), original.descriptor(), original.docHash(), original.srcHash(),
+          original.maxLocals(), original.infos(), badOrder));
+      boolean rejected = false;
+      try {
+        byte[] invalid = ModuleCodeWriter.buildCollection(doubleCaseSpec(
+            root, mutant, caseIds(root.get("statics"))));
+        ClassModel invalidModel = ClassFile.of().parse(invalid);
+        rejected = !verifier.verify(invalidModel).isEmpty();
+      } catch (FinishedModuleReplay.FinishedRefused expected) {
+        rejected = true;
+      }
+      check("old object,array,index static root order is refused or verifier-invalid", rejected);
+    } catch (java.io.IOException e) {
+      throw new AssertionError("cannot read actual boxed-Float envelope", e);
+    }
+  }
+
+  /** Extracts raw object values from one top-level array without narrowing integer payloads. */
+  private static List<String> rawObjectArray(String json, String key) {
+    int keyAt = json.indexOf("\"" + key + "\"");
+    int arrayAt = keyAt < 0 ? -1 : json.indexOf('[', keyAt + key.length() + 2);
+    if (arrayAt < 0) throw new IllegalArgumentException("missing array " + key);
+    List<String> objects = new ArrayList<>();
+    int pos = arrayAt + 1;
+    while (pos < json.length()) {
+      while (pos < json.length()
+          && (Character.isWhitespace(json.charAt(pos)) || json.charAt(pos) == ',')) pos++;
+      if (pos < json.length() && json.charAt(pos) == ']') return objects;
+      if (pos >= json.length() || json.charAt(pos) != '{') {
+        throw new IllegalArgumentException("expected object in array " + key);
+      }
+      int start = pos;
+      int depth = 0;
+      boolean inString = false;
+      boolean escaped = false;
+      for (; pos < json.length(); pos++) {
+        char c = json.charAt(pos);
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (c == '\\') escaped = true;
+          else if (c == '"') inString = false;
+          continue;
+        }
+        if (c == '"') inString = true;
+        else if (c == '{') depth++;
+        else if (c == '}' && --depth == 0) {
+          objects.add(json.substring(start, pos + 1));
+          pos++;
+          break;
+        }
+      }
+      if (depth != 0) throw new IllegalArgumentException("unterminated object in " + key);
+    }
+    throw new IllegalArgumentException("unterminated array " + key);
+  }
+
+  private static boolean replaceStaticRootStoreWithOldOrder(
+      List<FinishedModuleReplay.Op> code) {
+    for (int i = 7; i < code.size(); i++) {
+      if (code.get(i) instanceof FinishedModuleReplay.ArrayOp array
+          && array.op().equals("aastore")
+          && code.get(i - 7).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i - 6).equals(new FinishedModuleReplay.FieldOp(
+              "getfield", "ghcjvm.rts.Fiber", "r", "[Ljava/lang/Object;"))
+          && code.get(i - 5) instanceof FinishedModuleReplay.LdcIntOp
+          && code.get(i - 4).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+          && code.get(i - 3) instanceof FinishedModuleReplay.FieldOp field
+          && field.name().equals("statics")
+          && code.get(i - 2) instanceof FinishedModuleReplay.LdcIntOp
+          && code.get(i - 1) instanceof FinishedModuleReplay.ArrayOp load
+          && load.op().equals("aaload")) {
+        List<FinishedModuleReplay.Op> oldOrder = List.of(
+            code.get(i - 4), code.get(i - 3), code.get(i - 2), code.get(i - 1),
+            code.get(i - 7), code.get(i - 6), code.get(i - 5), code.get(i));
+        code.subList(i - 7, i + 1).clear();
+        code.addAll(i - 7, oldOrder);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static ModuleCodeWriter.ModuleSpec doubleCaseSpec(
+      Map<String, Object> root, List<FinishedModuleReplay.FinishedMethod> methods,
+      List<FinishedModuleReplay.Binding> statics) {
+    Map<String, Object> manifest = ModuleEnvelopeMain.EnvelopeJson.obj(
+        root.get("manifest"), "manifest");
+    List<FinishedModuleReplay.Binding> constructors = new ArrayList<>();
+    List<Object> rows = ModuleEnvelopeMain.EnvelopeJson.arr(
+        manifest.get("constructors"), "constructors");
+    for (Object item : rows) {
+      Map<String, Object> row = ModuleEnvelopeMain.EnvelopeJson.obj(item, "constructor row");
+      constructors.add(caseIds(List.of(row.get("id"))).get(0));
+    }
+    return new ModuleCodeWriter.ModuleSpec(root.get("owner").toString().replace('/', '.'),
+        methods, methods.stream().map(FinishedModuleReplay.FinishedMethod::binding).toList(),
+        caseIds(root.get("imports")), statics, caseIds(root.get("data_bindings")),
+        (Integer) root.get("entry_label"), (String) root.get("module"), constructors);
+  }
+
+  private static boolean replaceOwnResumeTarget(
+      List<FinishedModuleReplay.Op> code, int target) {
+    for (int i = 0; i + 5 < code.size(); i++) {
+      if (code.get(i).equals(new FinishedModuleReplay.LoadOp("aload", 1))
+          && code.get(i + 1).equals(new FinishedModuleReplay.LoadOp("aload", 0))
+          && code.get(i + 2) instanceof FinishedModuleReplay.FieldOp field
+          && field.name().equals("infos")
+          && code.get(i + 3) instanceof FinishedModuleReplay.LdcIntOp
+          && code.get(i + 4).equals(new FinishedModuleReplay.ArrayOp("aaload"))
+          && code.get(i + 5) instanceof FinishedModuleReplay.InvokeOp call
+          && call.name().equals("pushInfo")) {
+        code.set(i + 3, new FinishedModuleReplay.LdcIntOp(target));
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Fidelity mutants without name changes: the info-name mutant must
    * appear verbatim in the emission with exactly one token of
@@ -2859,6 +3138,22 @@ public final class ModuleCodeWriterCheck {
         throw new AssertionError(failures + " of " + checks + " native cons envelope checks failed");
       }
       System.out.println("ModuleCodeWriterCheck: " + checks + " native cons envelope checks passed");
+      return;
+    }
+    if (args.length == 2 && args[0].equals("--native-double-envelope")) {
+      nativeDoubleEnvelopeChecks(Path.of(args[1]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " native Double CAF checks failed");
+      }
+      System.out.println("ModuleCodeWriterCheck: " + checks + " native Double CAF checks passed");
+      return;
+    }
+    if (args.length == 2 && args[0].equals("--native-float-store-envelope")) {
+      nativeFloatStoreEnvelopeChecks(Path.of(args[1]));
+      if (failures != 0) {
+        throw new AssertionError(failures + " of " + checks + " native Float store checks failed");
+      }
+      System.out.println("ModuleCodeWriterCheck: " + checks + " native Float store checks passed");
       return;
     }
     Path dir = Path.of(args.length > 0 && !args[0].startsWith("--")
