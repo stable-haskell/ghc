@@ -13,9 +13,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -52,6 +54,9 @@ def _sha(data: bytes) -> str:
 def _check_bindings(test, check_python=False):
     if check_python:
         test.assertEqual(Path(sys.executable).resolve(), PYTHON.resolve())
+    # This also rehashes the exact pinned official runner, config, timeout,
+    # and all three protected local adapter/config files used by this route.
+    smoke._check_pins(test)
     for relative, digest in EXPECTED.items():
         test.assertEqual(_sha((UPSTREAM / relative).read_bytes()), digest, relative)
     declaration = (UPSTREAM / 'tests/primops/should_run/all.T').read_text()
@@ -99,6 +104,57 @@ def _retain_case(work, log):
     (log / 'retained-artifacts.json').write_text(json.dumps(retained, indent=2) + '\n')
 
 
+def _optional_output(work, name):
+    try:
+        return smoke._unique_output(work, name).read_bytes()
+    except smoke.SmokeFailure:
+        return None
+
+
+def _compiled_source(work):
+    # Upstream nests source copies below its generated test working directory.
+    return smoke._unique_output(work, f'{CASE}.hs')
+
+
+def _observe_result(work, returncode):
+    outputs = {suffix: _optional_output(work, f'{CASE}.{suffix}')
+               for suffix in ('comp.stderr', 'run.stdout', 'run.stderr')}
+    summary_raw = smoke._read_report(work, 'summary.txt')
+    junit_raw = smoke._read_report(work, 'junit.xml')
+    counters = smoke._summary(summary_raw) if summary_raw is not None else None
+    suite = smoke._junit(junit_raw) if junit_raw is not None else None
+    testcase = suite[0] if suite is not None and len(suite) == 1 else None
+    reason = (testcase.find('failure').get('message', '')
+              if testcase is not None and testcase.find('failure') is not None else '')
+    compile_output = outputs['comp.stderr'] or b''
+    runtime_output = outputs['run.stderr'] or b''
+    unsupported = any(re.search(rb'(?m)^(?:ghc-testsuite compiler adapter:|ghc-testsuite-target-wrapper: UNSUPPORTED:)', data)
+                      for data in (compile_output, runtime_output))
+    if unsupported:
+        category = 'unsupported'
+    elif counters is None or suite is None:
+        category = 'setup-failure'
+    elif (counters['caused framework failures'] or counters['caused framework warnings']
+          or suite.get('errors') != '0' or list(suite.iter('error'))):
+        category = 'framework-failure'
+    elif reason == 'exit code non-0' and outputs['comp.stderr'] is not None:
+        category = 'compile-failure'
+    elif (reason in ('bad stdout', 'bad stderr')
+          or re.fullmatch(r'bad exit code \((?:0|[1-9][0-9]*|-[1-9][0-9]*)\)', reason)
+          or reason == 'bad exit code (99): test timeout'
+          or outputs['run.stdout'] != (UPSTREAM / 'tests' / DIRECTORY / f'{CASE}.stdout').read_bytes()
+          or outputs['run.stderr'] != b''):
+        category = 'runtime-failure'
+    elif (returncode == 0 and counters == smoke.SUMMARY and suite.get('tests') == '1'
+          and suite.get('failures') == '0' and suite.get('errors') == '0'
+          and len(suite) == 1 and testcase is not None
+          and testcase.get('name') == f'{CASE}(normal)'):
+        category = 'pass'
+    else:
+        category = 'framework-failure'
+    return category, outputs, counters, suite, reason
+
+
 class GhcTestsuiteNextCases(unittest.TestCase):
     def test_T7689_normal(self):
         smoke._required(os.environ)
@@ -118,7 +174,9 @@ class GhcTestsuiteNextCases(unittest.TestCase):
         argv = _argv(work)
         env = smoke._harness_env(os.environ, work, target, profiles)
         source = UPSTREAM / 'tests' / DIRECTORY
-        (log / 'original.T7689.hs').write_bytes((source / 'T7689.hs').read_bytes())
+        original_source = (source / 'T7689.hs').read_bytes()
+        original_stdout = (source / 'T7689.stdout').read_bytes()
+        (log / 'original.T7689.hs').write_bytes(original_source)
         (log / 'original.T7689.stdout').write_bytes((source / 'T7689.stdout').read_bytes())
         (log / 'inputs.json').write_text(json.dumps({
             'upstream_revision': smoke.REVISION,
@@ -132,15 +190,18 @@ class GhcTestsuiteNextCases(unittest.TestCase):
         try:
             result = demo.run_child(self, log, 'official-harness', smoke.common._limited(argv),
                                     work / 'discovery', smoke.HARNESS_WALL, env, tee_output=True)
-            outputs = {}
-            for suffix in ('comp.stderr', 'run.stdout', 'run.stderr'):
-                path = smoke._unique_output(work, f'{CASE}.{suffix}')
-                outputs[suffix] = path.read_bytes()
-                shutil.copy2(path, log / f'retained-T7689.{suffix}')
-            report = smoke._read_report(work, 'summary.txt')
-            junit = smoke._read_report(work, 'junit.xml')
-            counters = smoke._summary(report)
-            suite = smoke._junit(junit)
+            classification, outputs, counters, suite, reason = _observe_result(work, result.returncode)
+            (log / 'result-evidence.json').write_text(json.dumps({
+                'classification': classification, 'returncode': result.returncode,
+                'counters': counters, 'junit_reason': reason,
+                'junit_tests': suite.get('tests') if suite is not None else None,
+                'junit_failures': suite.get('failures') if suite is not None else None,
+                'junit_errors': suite.get('errors') if suite is not None else None,
+                'raw_output_sha256': {key: _sha(value) if value is not None else None
+                                      for key, value in outputs.items()},
+            }, indent=2) + '\n')
+            if classification != 'pass':
+                raise smoke.SmokeFailure(classification, f'official {CASE} result: {reason or classification}')
             self.assertEqual(result.returncode, 0)
             self.assertEqual(counters, smoke.SUMMARY)
             self.assertEqual(suite.get('tests'), '1')
@@ -148,12 +209,13 @@ class GhcTestsuiteNextCases(unittest.TestCase):
             self.assertEqual(suite.get('errors'), '0')
             self.assertEqual(len(suite), 1)
             self.assertEqual(suite[0].get('name'), 'T7689(normal)')
-            self.assertEqual(outputs['run.stdout'], (source / 'T7689.stdout').read_bytes())
+            self.assertEqual(outputs['run.stdout'], original_stdout)
             self.assertEqual(outputs['run.stderr'], b'')
             self.assertTrue(outputs['comp.stderr'] is not None)
             jar = smoke._unique_output(work, CASE)
             smoke.wrapper.check_target(str(jar))
-            self.assertEqual(_sha((work / 'tmp/T7689.hs').read_bytes()), EXPECTED['tests/primops/should_run/T7689.hs'])
+            compiled_source = _compiled_source(work).read_bytes()
+            self.assertEqual(compiled_source, original_source)
             (log / 'outcome.json').write_text(json.dumps({
                 'result': 'PASS', 'official_normal_passes': 1,
                 'official_g1_skip': True, 'stdout_sha256': _sha(outputs['run.stdout']),
@@ -164,6 +226,7 @@ class GhcTestsuiteNextCases(unittest.TestCase):
             primary = error
             (log / 'failure.json').write_text(json.dumps({
                 'phase': getattr(error, 'phase', 'harness-or-assertion'),
+                'classification': locals().get('classification'),
                 'error': repr(error), 'original_harness_status': locals().get('result', None).returncode
                 if 'result' in locals() else None,
                 'claim': 'NOT ACCEPTANCE; preserved original sources and harness log',
@@ -180,6 +243,37 @@ class GhcTestsuiteNextCases(unittest.TestCase):
     def test_pinned_case_action_and_inputs(self):
         _check_bindings(self)
         self.assertEqual((UPSTREAM / 'tests/primops/should_run/T7689.stdout').read_bytes()[-1:], b'\n')
+
+    def test_compiled_source_is_found_under_upstream_work_directory(self):
+        with tempfile.TemporaryDirectory() as raw:
+            work = Path(raw).resolve()
+            path = work / 'tmp/test spaces/T7689.run/T7689.hs'
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b'original source')
+            self.assertEqual(_compiled_source(work).read_bytes(), b'original source')
+
+    def test_compile_failure_is_classified_without_run_streams(self):
+        with tempfile.TemporaryDirectory() as raw:
+            work = Path(raw).resolve()
+            (work / 'tmp').mkdir()
+            (work / 'results').mkdir()
+            (work / 'tmp/T7689.comp.stderr').write_bytes(b'compile diagnostic\n')
+            counters = dict(smoke.SUMMARY)
+            counters['expected passes'] = 0
+            counters['unexpected failures'] = 1
+            labels = [f'{value} {label}' for label, value in counters.items()]
+            (work / 'results/summary.txt').write_text('\n'.join(labels) + '\n')
+            (work / 'results/junit.xml').write_text(
+                '<testsuites><testsuite tests="1" failures="1" errors="0">'
+                '<testcase name="T7689(normal)" classname="normal">'
+                '<failure type="unexpected failure" message="exit code non-0" />'
+                '</testcase></testsuite></testsuites>')
+            category, outputs, observed, suite, reason = _observe_result(work, 1)
+            self.assertEqual(category, 'compile-failure')
+            self.assertIsNone(outputs['run.stdout'])
+            self.assertIsNone(outputs['run.stderr'])
+            self.assertEqual(observed, counters)
+            self.assertEqual(reason, 'exit code non-0')
 
 
 if __name__ == '__main__':
