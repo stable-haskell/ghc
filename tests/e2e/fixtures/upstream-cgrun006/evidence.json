@@ -1,0 +1,34 @@
+{
+  "upstream_revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "directory": "tests/codeGen/should_run",
+  "case": "cgrun006",
+  "declaration": "test('cgrun006', normal, compile_and_run, [''])",
+  "all_T_sha256": "27a623581b97cc2a8650293127ee76db78629b575c25d25b7a207b1e252b5352",
+  "source_sha256": "8ebf6f7f55e1a67a8c5694ac73b5498c8d16ebc804b2000810850ed9fe5aea82",
+  "stdout_sha256": "1a252402972f6057fa53cc172b52b9ffca698e18311facd0f3b06ecaaef79e17",
+  "ghc_license_sha256": "e06c13b8a117652621781c15d622bd4c62c568307954f7136955b4b656d14ec1",
+  "source_binding": "tests/e2e/fixtures/upstream-cgrun006/cgrun006.hs",
+  "stdout_binding": "tests/e2e/fixtures/upstream-cgrun006/cgrun006.stdout",
+  "action": "normal",
+  "compiler_action": "compile_and_run",
+  "test_options": [],
+  "adapter_flags": ["-O0"],
+  "ways": {
+    "selected": ["normal"],
+    "all_T_extra_way": "g1",
+    "expected_normal_passes": 1,
+    "expected_g1_skips": 1
+  },
+  "source_semantics": {
+    "description": "length (take (13::Int) ones), with ones = 1 : ones",
+    "expected_stdout": "13\n",
+    "basis": "pinned original source and golden only; no AST/JSTG inference"
+  },
+  "frontend_capture": {
+    "status": "NOT_CAPTURED_IN_FIXTURE_PREPARATION"
+  },
+  "official_run": {
+    "status": "UNRUN_BY_FIXTURE_AUTHOR",
+    "claim": "no compiler pass or runtime differential claimed"
+  }
+}
