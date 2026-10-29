@@ -2236,29 +2236,42 @@ approval/review-clock/orchestration layer, changed hard caps, oracle weakening,
 Muse continuation or push. Startup work is secondary and instrument-first;
 Goal0030 research must not displace0029.
 
-Current execution allocation (2026-10-30 KST): latest user directive ADOPTED,
-superseding the old two-fix trial. Root plus three useful author sessions fit
-actual four-session capacity; no descendants, project maximum six writers,
-exactly one heavy job. Completed/queued/blocked workers are never counted as
-active implementation. Retain Sol semantic ownership; prefer Luna for independent
-implementation. Accepted installations stay immutable while the next batch is prepared.
+Current execution allocation (2026-10-30 KST): ledger directive ADOPTED.
+Root Sol supervises and integrates; retained Sol semantic author continues the
+native algebraic-function compiler slice. Luna owns cumulative official-harness
+reporting independently. Three of four sessions are active; the fourth is
+available for the next disjoint consumer once its source/schema seam is fixed.
+No heavy job is running. Completed constructor-worker authors are retained for
+corrections but are not counted as active implementation.
 
 | Owner / model | Actual work | Reserved paths | Next result / dependency |
 | --- | --- | --- | --- |
-| Root / gpt-6.1-sol | Senior supervision, integration, consequential review and qualification | Integration tree; shared Java writer/replay/envelope, Make/install, CURRENT | Qualified006 fresh-source/JAR and official normal harness PASS; guard fix0ecc narrow/native/JVM PASS. Keep passing prefixes immutable. Wire source-bound T7689 full envelope, review contextual carriers, then one assembled install/acceptance. |
-| sol_native_apply_finish / gpt-6.1-sol | Implementation: retained native T7689 source/capture/codec owner | Isolated T7689 WT; lexical source/codec/method helpers and proposed native FinishedMethod contextual gate | Actual947936 AST gives136 private thunks, max4W4R and four mixed resumes. Pure plan and actual codec/source projection PASS142 Info claims (136 private thunks+4 resumes+2 public). Actual141 lexical methods b0..140 emitted (maxlocals26/maxops453); native contextual gate under focused execution. Full142-method envelope/installed JVM UNRUN. |
-| luna_upstream_next / gpt-6-luna | Implementation: retained Java lexical consumer/carrier owner | Isolated /private/tmp/jvm-ghc-lexical-consumer-20261030; typed contexts, pool helper, proposed Main/Writer/Replay contextual gate; Root serializes intake | Actual native request parity PASS55 lexical+24 literal controls. Actual141 source methods verify/replay; pure pool8 and geometry12 controls pass. Retained author fixes exact reservation/array-local review findings before Root consequential intake. Full runtime waits for complete native envelope. |
-| luna_stm_retry_slice / gpt-6-luna | Implementation: next independent user-data/recursive-function source family; retained006 correction owner | New /private/tmp/0029-upstream-cgrun007-20261030; NEW ModuleAlgebraicTreePlan/Methods/Checks +007 fixture/E2E; no shared edits | 006 accepted and leaf refusal fixed. Actual007 O0 capture6fdc9b81; current native decline: let outside producer scope. Prove source-derived constructor chain and recursive height function using explicit-stack calls; shared integration later. |
+| Root / gpt-6.1-sol | Integration, consequential review, preserved qualification | Shared integration tree, Make/install, CURRENT | Preserve qualified T7689 installation; review native algebraic profile and assembled consumer before next installed-source check. |
+| sol_native_apply_finish / gpt-6.1-sol | Active compiler implementation | Isolated `/Users/angerman/Projects/zw3rk/jvm-ghc-wt-sol-cgrun007-20261030`; native algebraic source/context/producer/envelope helpers | Full cgrun007 native envelope from fresh source; current producer declines `let is outside the producer scope`. Source-derived components pass, whole pipeline remains UNRUN. |
+| luna_upstream_ledger / gpt-6-luna | Active reporting implementation | Isolated `/private/tmp/jvm-ghc-upstream-ledger-20261030`; `scripts/ghc_testsuite_ledger.py`, runner integration, focused tests, `state/ghc-testsuite/ledger.json` | Cumulative official attempt ingestion and maintained report command, verified retained backfill, named discovered denominator, per-attempt and summary implementation commit/artifact/profile bindings. No compiler rebuild. |
 
-Latest direct user supervision directive ADOPTED: root Sol plus three retained
-authors are active (native captured-thunk emission, Java lexical consumer, and
-007 constructor/function implementation). Occupied4/4 sessions; available0. No duplicate author
-or extra manager. Source-only deliveries remain separate from qualification.
-The completed Double/T7689-fixture author is retained for corrections without a
-live slot. Source deliveries, focused physical execution and compiled Haskell
-qualification remain separate. A slot waiting on the frozen source contract or
-single-heavy lease is reported as waiting, never active implementation. No filler,
-new approval/review-clock/orchestration layer, changed caps/oracles, or push.
+Standing reporting requirement: EVERY upstream attempt and summary carries its
+relevant full implementation commit and available source/artifact/profile
+bindings. Preserve all attempts, official versus component/direct outcomes,
+unknown provenance and stale snapshots. Denominators come only from a named
+pinned discovered selection; 227 is a historical planning pool, not a measured
+qualification denominator. Until reconciliation and focused ledger tests pass,
+hourly/status reports say **upstream total unavailable — ledger reconciliation
+in progress**, with current source commit, rather than promote the draft ledger
+counts. Root owns CURRENT/Make integration; authors use explicit worktree paths.
+
+Latest functional result: T7689 original pinned source now PASSES fresh native
+GHC, fresh installed-native compilation, and TWO copied-only standalone JAR
+launches with the exact 37-line True output, empty runtime stderr and exit0.
+Qualified implementation source `e8e7c6730`; immutable installation
+`/private/tmp/jvm-ghc-install-0029-T7689-capture`. Build17.452s,
+maintained checks41.921s, install171.932s, acceptance2 tests78.826s
+(outer83.104s), retained attempt
+`/private/tmp/jvm-ghc-T7689-native-installed-acceptance-2`.
+This is DIRECT acceptance, not an official upstream-harness pass. The earlier
+Loader refusal of java.util.Arrays remains preserved; the corrected compiler
+uses bounded RTS capture helpers and canonical Con$ConN, without weakening the
+Loader allowlist. No new globally registered primops or full Goal0029 claim.
 
 Latest functional result: cgrun006 source1d711a994 now PASSES fresh native
 GHC and actual installed-native compilation, source/JSTG/JAR receipts, two
