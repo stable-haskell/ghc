@@ -108,6 +108,41 @@ class NativeOnlyAssetsFixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bytes changed|bytes differ"):
             fixture.verify_native_only_fixture(record, self.dest / self.cli)
 
+    def test_owned_supervisor_alias_is_normalized_before_copy_and_verification(self):
+        alias = self.root / "tmp-alias"
+        alias.symlink_to(self.source, target_is_directory=True)
+        declared = alias / self.lib / "supervisor"
+        record_path = self.source / self.lib / "supervisor-path.txt"
+        record_path.write_text(str(declared) + "\n", encoding="utf-8")
+
+        report = self.copy()
+        key = str(self.lib / "supervisor-path.txt")
+        target = self.source / self.lib / "supervisor"
+        self.assertEqual(report["relocations"][key], {
+            "from": str(target), "to": str(self.dest / self.lib / "supervisor")})
+        self.assertEqual((self.dest / key).read_text().strip(), str(self.dest / self.lib / "supervisor"))
+
+        shutil.rmtree(self.dest)
+        record = self.prepare()
+        verified = fixture.verify_native_only_fixture(record, self.dest / self.cli)
+        self.assertEqual(verified["relocations"][key], {
+            "from": str(target), "to": str(self.dest / self.lib / "supervisor")})
+
+    def test_supervisor_alias_resolving_outside_source_is_refused(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        external_tool = outside / "supervisor"
+        external_tool.write_bytes(b"\xcf\xfa\xed\xfeexternal-supervisor")
+        external_tool.chmod(0o755)
+        alias = self.root / "outside-alias"
+        alias.symlink_to(outside, target_is_directory=True)
+        (self.source / self.lib / "supervisor-path.txt").write_text(
+            str(alias / "supervisor") + "\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "supervisor must name a copied installed native tool"):
+            self.copy()
+        self.assertFalse(self.dest.exists())
+
     def test_removed_must_be_exact_empty_object(self):
         cases = ([], None, False, {"libexec/ghc-jvm/ghc_jvm.py": [1, "abc"]})
         for position, forged in enumerate(cases):

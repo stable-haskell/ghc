@@ -310,6 +310,27 @@ def require_native_only_prefix(before: dict) -> None:
         raise ValueError(f"legacy Python assets present: {sorted(present)}")
 
 
+def _native_only_supervisor(source: Path, declared: Path,
+                            inventory: dict[str, tuple[int, str]]) -> tuple[Path, Path]:
+    """Resolve the recorded owned supervisor and bind its canonical copy key.
+
+    On macOS, an install below /private/tmp can record the equivalent /tmp
+    spelling. Resolve that owned path before the containment and inventory
+    checks; external Nix tools remain external and are not rewritten.
+    """
+    if not declared.is_absolute():
+        raise ValueError("supervisor must name a copied installed native tool")
+    try:
+        target = declared.resolve(strict=True)
+        relative = target.relative_to(source)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError("supervisor must name a copied installed native tool") from exc
+    key = str(relative)
+    if key not in inventory or not stat.S_ISREG(target.lstat().st_mode):
+        raise ValueError("supervisor must name a copied installed native tool")
+    return target, relative
+
+
 def copy_native_only(source: Path, dest: Path, cli_relative: Path,
                      *, max_bytes: int = COPY_MAX_BYTES) -> dict:
     """Copy a native-only prefix that already omits legacy Python assets.
@@ -351,30 +372,26 @@ def copy_native_only(source: Path, dest: Path, cli_relative: Path,
     cli_key = str(cli_relative)
     _native(source / cli_relative)
     original_supervisor = source / lib / "supervisor-path.txt"
-    old_tool = Path(original_supervisor.read_text(encoding="utf-8").strip())
-    if not old_tool.is_relative_to(source) or str(old_tool.relative_to(source)) not in before:
-        raise ValueError("supervisor must name a copied installed native tool")
+    declared_supervisor = Path(original_supervisor.read_text(encoding="utf-8").strip())
+    old_tool, supervisor_relative = _native_only_supervisor(source, declared_supervisor, before)
     _native(old_tool)
     shutil.copytree(source, dest, symlinks=True)
     dest.chmod(0o700)
     copied = _inventory(dest, max_bytes)
     if copied != before:
         raise ValueError("copied installation bytes differ")
-    for relative in before:
-        a, b = (source / relative).stat(), (dest / relative).stat()
+    for file_relative in before:
+        a, b = (source / file_relative).stat(), (dest / file_relative).stat()
         if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino) or b.st_nlink != 1:
             raise ValueError("copy shares a mutable file inode")
     supervisor = dest / lib / "supervisor-path.txt"
     relocations = {}
-    if old_tool.is_relative_to(source):
-        relative = old_tool.relative_to(source)
-        if str(relative) not in before:
-            raise ValueError("supervisor record does not name a copied file")
-        mode = stat.S_IMODE(supervisor.stat().st_mode)
-        supervisor.chmod(mode | 0o200)
-        supervisor.write_text(str(dest / relative) + "\n", encoding="utf-8")
-        supervisor.chmod(mode)
-        relocations[str(lib / "supervisor-path.txt")] = {"from": str(old_tool), "to": str(dest / relative)}
+    mode = stat.S_IMODE(supervisor.stat().st_mode)
+    supervisor.chmod(mode | 0o200)
+    supervisor.write_text(str(dest / supervisor_relative) + "\n", encoding="utf-8")
+    supervisor.chmod(mode)
+    relocations[str(lib / "supervisor-path.txt")] = {
+        "from": str(old_tool), "to": str(dest / supervisor_relative)}
     after = _inventory(dest, max_bytes)
     for relative in after:
         path = dest / relative
@@ -434,10 +451,9 @@ def verify_native_only_fixture(record: Path, cli: Path) -> dict:
         raise ValueError("native-only copy must retain every original file")
     lib = Path("libexec/ghc-jvm")
     supervisor_key = str(lib / "supervisor-path.txt")
-    old_tool = Path((source / supervisor_key).read_text(encoding="utf-8").strip())
-    if not old_tool.is_relative_to(source) or str(old_tool.relative_to(source)) not in before:
-        raise ValueError("supervisor must name a copied installed native tool")
-    new_tool = dest / old_tool.relative_to(source)
+    declared_supervisor = Path((source / supervisor_key).read_text(encoding="utf-8").strip())
+    old_tool, relative = _native_only_supervisor(source, declared_supervisor, before)
+    new_tool = dest / relative
     expected_relocations = {supervisor_key: {"from": str(old_tool), "to": str(new_tool)}}
     if snapshot["relocations"] != expected_relocations or (dest / supervisor_key).read_bytes() != (str(new_tool) + "\n").encode():
         raise ValueError("unexpected supervisor relocation")
