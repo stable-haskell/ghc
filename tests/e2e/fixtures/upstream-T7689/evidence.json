@@ -1,0 +1,66 @@
+{
+  "status": "verified frontend capture; verified native envelope decline; unverified minimal reduction",
+  "upstream": {
+    "revision": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "source": "tests/primops/should_run/T7689.hs",
+    "declaration": "test('T7689', normal, compile_and_run, [''])",
+    "source_sha256": "cc07739aba6202cb797398c249fa5f092c41c456d9b85e98ce06cbc3cfe54c5e",
+    "stdout_sha256": "5a739d86002a7da226f1b8d5201d49cffab598cad77b77171a80f5e8bffa9d44",
+    "license": "upstream GHC License, copied as LICENSE"
+  },
+  "installed_tools": {
+    "frontend": {
+      "path": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/frontend/bin/ghc-jvm-frontend",
+      "sha256": "2cde7f1433a471f243ed179573a1c61fd635cdec5409ae047a80a7d17b70e2e5"
+    },
+    "module_envelope": {
+      "path": "/private/tmp/jvm-ghc-install-0029-native-cmd/libexec/ghc-jvm/module-envelope",
+      "sha256": "5568588cca514773c9c1cfd35e09cc31cd0891bf9f00c7eb70bd6984bd15ac0c"
+    },
+    "frontend_profile": {
+      "path": "/private/tmp/jvm-ghc-0029-admitted/compiler-usererror-capture-frontend.sb",
+      "sha256": "cb25088d1bb6437db086ec7e1d270bac651225159dedc1c9c7854559476e3ac4"
+    },
+    "sha256sum": {
+      "path": "/nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/sha256sum",
+      "sha256": "b7cbe67774f9d0134630288077287782a2683613fc99244eac7ce34af2a1c8d9"
+    }
+  },
+  "capture": {
+    "work": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/T7689-frontend-shape-1",
+    "jstg_path": "jstg/Main.jstg.json",
+    "jstg_sha256": "947936e97c4be60c90c4cde5bd53b2730753ba39052667ddd962e58f3567bf42",
+    "frontend_exit": 0,
+    "envelope_exit": 1,
+    "frontend_stderr": "ghc-jvm-frontend: wrote 1 documents: Main\n",
+    "envelope_stderr": "module-envelope: declined: unsupported shape: nested case is outside the producer scope\n",
+    "diagnostic_only": true
+  },
+  "rejected_ast": {
+    "top_level_binding": "main",
+    "path": "bindings[5].binds[0].rhs.body.alts[0].rhs",
+    "node": "case",
+    "outer_case": {
+      "path": "bindings[5].binds[0].rhs.body",
+      "scrutinee": "app GHC.Internal.Enum.maxBound $fBoundedInt",
+      "alternative": "GHC.Internal.Types.I#; binder x : int"
+    },
+    "nested_case": {
+      "scrutinee": "app GHC.Internal.Enum.minBound $fBoundedInt",
+      "alternative": "GHC.Internal.Types.I#; binder x1 : int"
+    },
+    "producer_source": {
+      "file": "native-hs/plan-model/ModuleProduce.hs",
+      "sha256": "803a1f3e80dd2ff158ee63fe4b79ab5b8711ac5dbbf007cbb448f3dc05336b97",
+      "function": "headParts",
+      "branch": "AstCase _ _ _ _ -> Left \"nested case is outside the producer scope\"",
+      "source_text_binding_is_not_proof_of_installed_binary_build": true
+    },
+    "source_correlation": "T7689.hs lines 69-72 define minI# via strict I# minBound and maxI# via strict I# maxBound; main first uses maxI# then minI#. The captured main AST cases on maxBound then minBound in that order.",
+    "minimal_reproducer": {
+      "path": "nested-case-minimal.hs",
+      "sha256": "7b662411cbdf4fe935712de8ed788f1f7f445d47d912c3c6e50ccd87c9bf76e3",
+      "status": "unverified source-level reduction"
+    }
+  }
+}
