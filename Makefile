@@ -1121,6 +1121,16 @@ native-without-python-assets-check: ## Run the native-only/legacy Python-asset i
 	  { echo "native-without-python-assets-check: requires exactly one controller-bound fixture record" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_without_python_assets.py -v
 
+.PHONY: native-prune-without-python-assets-check
+native-prune-without-python-assets-check: ## Run maintained installed --prune fresh/changed-source and publication regressions on a controller-bound native-only installation
+	@set -eu; \
+	  test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && \
+	  test -n "$${GHC_JVM_DEMO_CMD:-}" && \
+	  test -n "$${GHC_JVM_NATIVE_ONLY_FIXTURE:-}" && \
+	  test -z "$${GHC_JVM_PYTHON_ASSETS_FIXTURE:-}" || \
+	  { echo "native-prune-without-python-assets-check: requires an admitted controller, installed native command and native-only fixture record" >&2; exit 2; }
+	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_prune_without_python_assets.py -f -v
+
 .PHONY: native-tool-runtime-roots-pipeline-check
 native-tool-runtime-roots-pipeline-check: ## Run the missing-root negative E2E (resource clone minus one declared store root refuses pre-JAR) inside an admitted controller
 	@set -eu; \
