@@ -444,13 +444,38 @@ renderLinkBytes path metadata = do
 -- of its text. Paths and skeletons are evaluated eagerly so they never
 -- pin the decoded text they were decoded from; the owned copies sever
 -- the outer buffer, which the caller drops before reachability runs.
+--
+-- Measured fix (209-link 56 MB export OOM at link124 under -M384m with
+-- last-GC live 381 MB before reachability): the outer envelope Text array
+-- stays pinned by 'EnvelopeString' slices in the retained 'rawLinks' list
+-- while interleaved parsing accumulates skeletons, copies and per-link
+-- parse temporaries. This pass therefore extracts all decoded link texts
+-- first (no compact parsing, minimal transient), letting the caller drop
+-- the outer envelope before any compact value is built; the build phase
+-- then validates size/parse/round-trip per link in archive order from the
+-- stored size-step results, preserving exact refusal precedence (including
+-- multiply-invalid inputs) while peak drops from
+-- outer+decoded+skeletons+transient to max(outer+decoded,
+-- decoded+skeletons+transient). No JSON/plan/root/CAF/BC semantics, caps,
+-- or accepted limits change; instrumentation stays default-off.
 indexPass :: [EnvelopeValue] -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
-indexPass values = do
-  (paths, skeletons, copies, sizes) <- foldM add ([], [], [], []) values
-  pure (reverse paths, reverse skeletons, reverse copies, reverse sizes)
+indexPass values = buildIndex (extractLinkCopies values)
   where
-    add (!paths, !skeletons, !copies, !sizes) value = do
-      (path, metadataText, size) <- transportLinkSized value
+    -- Decode-only extraction: never fails fast, so the build phase reports
+    -- stored size-step errors in archive order exactly as the legacy
+    -- interleaved pass did. Each stored decoded text is fresh from
+    -- 'decodeEnvelopeString' (builder-allocated); the build-phase 'Text.copy'
+    -- below severs any residual sharing for escape-free edge inputs.
+    extractLinkCopies :: [EnvelopeValue] -> [Either String (String, Text.Text, Integer)]
+    extractLinkCopies valuesInput = map transportLinkSized valuesInput
+    buildIndex
+      :: [Either String (String, Text.Text, Integer)]
+      -> Either String ([String], [CompactValue], [(String, Text.Text)], [Integer])
+    buildIndex stored = do
+      (paths, skeletons, copies, sizes) <- foldM add ([], [], [], []) stored
+      pure (reverse paths, reverse skeletons, reverse copies, reverse sizes)
+    add (!paths, !skeletons, !copies, !sizes) item = do
+      (path, metadataText, size) <- item
       let !owned = Text.copy metadataText
       metadataParsed <- parseCompactDocument ("link " ++ path) owned
       metadata <- checkCompactRoundTrip ("link " ++ path) owned metadataParsed

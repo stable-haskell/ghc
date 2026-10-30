@@ -119,6 +119,18 @@ runTimedPlan timing bytes = do
   case outer of
     Left why -> pure (Left why)
     Right outerValue -> do
+      -- Detach the small digest before indexing allocates: the selector
+      -- thunk retains the whole outer envelope until forced. Forcing it
+      -- here (before the timed inner pass) lets the outer wrapper go dead
+      -- across indexing; the inner pass retains only decoded copies (fresh
+      -- builder allocations, never outer slices) plus skeletons. Measured
+      -- fix: 209-link 56 MB export OOM at link124 under -M384m with last-GC
+      -- live 381 MB before reachability; freeing the outer array before
+      -- compact parsing drops peak from outer+decoded+skeletons+transient
+      -- to max(outer+decoded, decoded+skeletons+transient). No semantics,
+      -- caps or limits change; instrumentation stays default-off.
+      let programShaEarly = programShaOf outerValue
+      _ <- evaluate (forceStringDeep programShaEarly)
       indexed <- runTimedInner timing inputSize outerValue memdiagOn phaseAllocRef
       case indexed of
         Left why -> pure (Left why)
@@ -132,9 +144,7 @@ runTimedPlan timing bytes = do
           case validateDecodedDocumentSizes (entrySize : sizes) >> ensureUniquePaths paths of
             Left why -> pure (Left why)
             Right () -> do
-              -- Detach the small digest before reachability allocates: the
-              -- selector thunk retains the whole outer envelope until forced.
-              let programSha = programShaOf outerValue
+              let programSha = programShaEarly
               _ <- evaluate (forceStringDeep programSha)
               keyed <- timedPhase (Just timing) "reachability_filter" inputSize classifyPlanned
                 (forceStage forceKeySet
@@ -196,70 +206,85 @@ runTimedInner timing archiveBytes outer memdiagOn phaseAllocRef = do
                   Left why -> pure (Left why)
                   Right rawLinks -> processLinks entrySize validEntry rawLinks 0 1 [] [] [] [] []
   where
+    -- Measured two-phase indexing (same OOM as the pure route): extract all
+    -- decoded link texts first with per-link decode_size timing (no compact
+    -- parsing, minimal transient), drop the outer envelope, then parse and
+    -- round-trip each owned copy with per-link parse/roundtrip timing in
+    -- archive order. Stored size-step results preserve exact refusal
+    -- precedence (including multiply-invalid inputs) exactly as the legacy
+    -- interleaved pass; the emitted timing/memdiag event SET is unchanged
+    -- (decode_size during extraction, parse/roundtrip plus link accounts
+    -- during the build, all COMPLETE on success), only grouped instead of
+    -- interleaved. Traversal completeness assertions are unaffected; timing
+    -- completion still never proves the lowering backend.
     processLinks
       :: Integer -> CompactValue -> [EnvelopeValue] -> Integer -> Integer
       -> [String] -> [CompactValue] -> [(String, Text.Text)] -> [Integer] -> [DocAccount]
       -> IO (Either String (CompactValue, [String], [CompactValue], [(String, Text.Text)], [Integer], Integer))
-    processLinks entrySize entry rawLinks ordinal completed paths skeletons copies sizes accounts = case rawLinks of
-      [] -> do
-        -- Default-off rollup: honest logical size counters plus one
-        -- cumulative RTS sample. No residency claim; any failure cause
-        -- remains unproven.
-        if memdiagOn
-          then do
-            let (copiesBytes, skelBytes) = sumDocAccounts accounts
-            writeMemDiagLine (renderMemDiagLine "index_retained" copiesBytes skelBytes)
-            writeMemDiagLine
-              (renderBoundaryLine
-                (BoundaryObservation "index_retained" archiveBytes copiesBytes copiesBytes skelBytes))
-            -- Final indexing boundary: the existing boundary token labels
-            -- the interval endpoint (no timed phase of that name exists);
-            -- the gap spans the interval since the previous sample.
-            emitCumulativeAlloc "index_retained" "index_retained" (-1)
-          else pure ()
-        pure (Right (entry, reverse paths, reverse skeletons, reverse copies, reverse sizes, entrySize))
-      rawLink : rest -> do
-        let label = "link" ++ show ordinal
-            linkCompleted = completed
-        _ <- if memdiagOn
-          then do
-            writeMemDiagLine
-              (renderBoundaryLine (BoundaryObservation ("pre_decode:" ++ label) archiveBytes 0 0 0))
-            -- Single RTS sample BEFORE the failing decode: if decode_size
-            -- dies here, this is the last RTS observation on stderr. The
-            -- same sample steps the allocation-delta tracker against the
-            -- upcoming decode_size boundary; the reported gap is the
-            -- interval since the previous sample, never attribution to
-            -- the named phase.
-            emitCumulativeAlloc ("pre_decode:" ++ label) ("inner_doc_" ++ label ++ "_decode_size") ordinal
-          else pure ()
-        sized <- timedDocumentStage timing archiveBytes label "decode_size"
-          linkCompleted linkCompleted (\(_, _, size) -> size)
-          (pure (transportLinkSized rawLink))
-        case sized of
-          Left why -> pure (Left why)
-          Right (path, linkText, linkSize) -> do
-            -- Own the per-link text before parsing so the retained copy
-            -- and skeleton never pin the outer buffer (as indexPass does).
-            let !owned = Text.copy linkText
-            parsed <- timedDocumentStage timing linkSize label "unpack_parse"
-              linkCompleted linkCompleted forceCompactParsed
-              (pure (parseCompactDocument ("link " ++ path) owned))
-            case parsed of
+    processLinks entrySize entry rawLinks ordinal completed _paths _skeletons _copies _sizes _accounts = do
+      storedReversed <- extractLinks rawLinks ordinal completed []
+      let stored = reverse storedReversed
+      buildLinks stored 0 1 [] [] [] [] []
+      where
+        -- Decode-only extraction: per-link pre_decode memdiag plus
+        -- decode_size timing in archive order; never fails fast so the
+        -- build phase reports stored size-step errors in archive order.
+        extractLinks links linkOrdinal linkCompleted acc = case links of
+          [] -> pure acc
+          rawLink : rest -> do
+            let label = "link" ++ show linkOrdinal
+            _ <- if memdiagOn
+              then do
+                writeMemDiagLine
+                  (renderBoundaryLine (BoundaryObservation ("pre_decode:" ++ label) archiveBytes 0 0 0))
+                emitCumulativeAlloc ("pre_decode:" ++ label) ("inner_doc_" ++ label ++ "_decode_size") linkOrdinal
+              else pure ()
+            sized <- timedDocumentStage timing archiveBytes label "decode_size"
+              linkCompleted linkCompleted storedSize
+              (pure (transportLinkSized rawLink))
+            extractLinks rest (linkOrdinal + 1) (linkCompleted + 1) (sized : acc)
+        storedSize result = case result of
+          Left why -> toInteger (length why)
+          Right (_, _, size) -> size
+        -- Build phase: per-link parse/roundtrip timing plus link accounts
+        -- in archive order, failing fast at the first stored size-step or
+        -- parse/roundtrip error exactly as the legacy pass did.
+        buildLinks stored linkOrdinal linkCompleted bPaths bSkeletons bCopies bSizes bAccounts = case stored of
+          [] -> do
+            if memdiagOn
+              then do
+                let (copiesBytes, skelBytes) = sumDocAccounts bAccounts
+                writeMemDiagLine (renderMemDiagLine "index_retained" copiesBytes skelBytes)
+                writeMemDiagLine
+                  (renderBoundaryLine
+                    (BoundaryObservation "index_retained" archiveBytes copiesBytes copiesBytes skelBytes))
+                emitCumulativeAlloc "index_retained" "index_retained" (-1)
+              else pure ()
+            pure (Right (entry, reverse bPaths, reverse bSkeletons, reverse bCopies, reverse bSizes, entrySize))
+          item : rest -> do
+            let label = "link" ++ show linkOrdinal
+            case item of
               Left why -> pure (Left why)
-              Right linkParsed -> do
-                checked <- timedDocumentStage timing linkSize label "roundtrip"
-                  linkCompleted (linkCompleted + 1) forceCompactParsed
-                  (pure (checkCompactRoundTrip ("link " ++ path) owned linkParsed))
-                case checked of
+              Right (path, linkText, linkSize) -> do
+                let !owned = Text.copy linkText
+                parsed <- timedDocumentStage timing linkSize label "unpack_parse"
+                  linkCompleted linkCompleted forceCompactParsed
+                  (pure (parseCompactDocument ("link " ++ path) owned))
+                case parsed of
                   Left why -> pure (Left why)
-                  Right link -> do
-                    let skeleton = slimCompactForIndex link
-                    _ <- evaluate (forceCompactDeep skeleton `seq` forceStringDeep path)
-                    accounts' <- accountDiag label ordinal linkSize skeleton accounts
-                    processLinks entrySize entry rest (ordinal + 1)
-                      (linkCompleted + 1) (path : paths) (skeleton : skeletons)
-                      ((path, owned) : copies) (linkSize : sizes) accounts'
+                  Right linkParsed -> do
+                    checked <- timedDocumentStage timing linkSize label "roundtrip"
+                      linkCompleted (linkCompleted + 1) forceCompactParsed
+                      (pure (checkCompactRoundTrip ("link " ++ path) owned linkParsed))
+                    case checked of
+                      Left why -> pure (Left why)
+                      Right link -> do
+                        let skeleton = slimCompactForIndex link
+                        _ <- evaluate (forceCompactDeep skeleton `seq` forceStringDeep path)
+                        accounts' <- accountDiag label linkOrdinal linkSize skeleton bAccounts
+                        buildLinks rest (linkOrdinal + 1)
+                          (linkCompleted + 1) (path : bPaths) (skeleton : bSkeletons)
+                          ((path, owned) : bCopies) (linkSize : bSizes) accounts'
     -- Default-off per-link account: skeleton bytes are measured exactly
     -- from the retained skeleton, so the rollup needs no estimates.
     accountDiag _ _ _ _ prior

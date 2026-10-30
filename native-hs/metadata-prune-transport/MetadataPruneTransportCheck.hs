@@ -40,6 +40,7 @@ main = do
   compactParityRows
   stagedValidationOrder
   documentStageParityAndOrdering
+  twoPhaseIndexOrder
   utf8SizeBoundaries
   outerParserParity
   exactSizeBoundaries
@@ -246,6 +247,39 @@ documentStageParityAndOrdering = do
     replaceField name replacement (JObj fields) =
       JObj [(key, if key == name then replacement else value) | (key, value) <- fields]
     replaceField _ _ value = value
+
+-- | Two-phase indexing regression for the measured 384 MiB fix: the
+-- decode-only extraction plus ordered build must preserve the legacy
+-- single-pass plan bytes on valid multi-link input and exact archive-order
+-- refusal precedence on multiply-invalid input (earlier-link parse vs
+-- later-link path errors, both directions). No caps, roots, oracle or
+-- timing-completeness semantics change; timing completion still never
+-- proves the lowering backend.
+twoPhaseIndexOrder :: IO ()
+twoPhaseIndexOrder = do
+  let links =
+        [ ("hs/z/Unused.link.json", renderCanonical unusedLink)
+        , ("hs/a/Main.link.json", renderCanonical mainLink)
+        ]
+      bytes = encode (validExport defaultEntry links)
+  outer <- case decodeTransportOuter bytes of
+    Left why -> ioError (userError ("valid two-link outer refused: " ++ why))
+    Right value -> pure value
+  let legacy = decodeTransportInner outer
+        >>= planTransportReachability >>= renderTransportPlan
+      twoPhase = planMetadataTransport bytes
+  assert "two-phase indexing preserves legacy plan bytes"
+    (legacy == twoPhase && isLeft legacy == False)
+  let parseBad = ("hs/a/First.link.json", " ")
+      pathBad = ("hs/main/../Evil.link.json", renderCanonical unusedLink)
+  case planMetadataTransport (encode (validExport defaultEntry [parseBad, pathBad])) of
+    Left why -> assert "earlier parse refusal precedes later path refusal"
+      ("link hs/a/First.link.json:" `isPrefixOf` why)
+    Right _ -> ioError (userError "earlier parse error was not reported first")
+  case planMetadataTransport (encode (validExport defaultEntry [pathBad, parseBad])) of
+    Left why -> assert "earlier path refusal precedes later parse refusal"
+      (why == "export link path is unsafe or not a .link.json name")
+    Right _ -> ioError (userError "earlier path error was not reported first")
 
 utf8SizeBoundaries :: IO ()
 utf8SizeBoundaries = do
