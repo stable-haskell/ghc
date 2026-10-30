@@ -27,6 +27,7 @@ main = do
   refusalRows
   validationRows
   applicationCarrierControls
+  mvarForkAdmission
   putStrLn "FinishedMethodCheck: focused checks passed"
 
 assert :: String -> Bool -> IO ()
@@ -609,6 +610,134 @@ savedRefPopWindows = do
          method = sampleMethod { fmInfos = [wrongKind], fmCode = prefix ++ payload 2 0 ++ [FLdcInt 0, FIReturn], fmMaxLocals = 3 }
      in isLeft (validateFinishedMethod provided labelMap [method] method))
 
+-- | MVar/fork scheduling admission: the five exact spine sequences
+-- from the read-only @ModuleRuntimeMVar@ consumer contract validate
+-- (allocation, single-reference enter, blocking put/take, spawn), each
+-- refusal flips exactly one window rule (receiver, descriptor, bank,
+-- local, constructor shape, order, status use), and unlisted MVar/ForkOps
+-- entries keep refusing. Methods carry no saved-pop frame: complete
+-- scheduling still waits for the Root-owned resume seam, and frame
+-- validation is not weakened to manufacture that pass.
+mvarForkAdmission :: IO ()
+mvarForkAdmission = do
+  let (provided, labelMap) = pools
+      mvar = "ghcjvm.rts.MVar"
+      r1 = "ghcjvm.rts.Con$R1"
+      rBank = FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;"
+      putCall = FInvokeVirtual mvar "put" "(Lghcjvm/rts/Fiber;)I"
+      takeCall = FInvokeVirtual mvar "take" "(Lghcjvm/rts/Fiber;)I"
+      forkCall = FInvokeStatic "ghcjvm.rts.ForkOps" "fork"
+        "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;"
+      valid code locals =
+        let method = sampleMethod { fmCode = code, fmMaxLocals = locals }
+        in validateFinishedMethod provided labelMap [method] method == Right ()
+      refused code locals = not (valid code locals)
+      alloc =
+        [ FNew mvar, FDup
+        , FInvokeSpecial mvar "<init>" "()V"
+        , FStoreRef 2
+        , FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 2, FArrayStore
+        , FLdcInt 0, FIReturn
+        ]
+      field =
+        [ FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 2, FArrayStore
+        , FLoadRef 1, rBank, FLdcInt 0
+        , FArrayLoad
+        , FCheckCast r1
+        , FGetField r1 "r0" "Ljava/lang/Object;"
+        , FStoreRef 3
+        , FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 3, FArrayStore
+        , FLdcInt 0, FIReturn
+        ]
+      put =
+        [ FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 2, FArrayStore
+        , FLoadRef 1, rBank, FLdcInt 1
+        , FLoadRef 3, FArrayStore
+        , FLoadRef 2
+        , FCheckCast mvar, FLoadRef 1
+        , putCall, FIReturn
+        ]
+      takeM =
+        [ FLoadRef 2
+        , FCheckCast mvar, FLoadRef 1
+        , takeCall, FIReturn
+        ]
+      fork =
+        [ FLoadRef 1, FLoadRef 2
+        , forkCall
+        , FStoreRef 3
+        , FLoadRef 1, rBank, FLdcInt 0
+        , FLoadRef 3, FArrayStore
+        , FLdcInt 0, FIReturn
+        ]
+      prefixedPut =
+        [ FLabel "b0", FLoadRef 1, FLdcInt 0, FLdcInt 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserve" "(II)Z", FIfNe "go"
+        , FLoadRef 1
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "reserveFailed" "()I"
+        , FIReturn, FLabel "go"
+        , FLoadRef 1
+        , FInvokeStatic "ghcjvm.rts.ApplyFrame" "voidFrame" "()Lghcjvm/rts/Info;"
+        , FInvokeVirtual "ghcjvm.rts.Fiber" "pushInfo" "(Lghcjvm/rts/Info;)V"
+        ] ++ put
+  assert "MVar allocation window validates" (valid alloc 3)
+  assert "R1 single-reference enter window validates" (valid field 4)
+  assert "R1 enter at final register validates"
+    (valid (replaceAt 2 (FLdcInt 63) (replaceAt 7 (FLdcInt 63) field)) 4)
+  assert "MVar put bank-stage window validates" (valid put 4)
+  assert "MVar take receiver window validates" (valid takeM 3)
+  assert "fork spawn window validates" (valid fork 4)
+  assert "put coexists with caller reserve and resume push" (valid prefixedPut 4)
+  assert "put with wrong Fiber receiver refuses"
+    (refused (replaceAt 12 (FLoadRef 0) put) 4)
+  assert "take with forged status descriptor refuses"
+    (refused (replaceAt 3 (FInvokeVirtual mvar "take" "(Lghcjvm/rts/Fiber;)J") takeM) 3)
+  assert "put with unconsumed status refuses"
+    (refused (replaceAt 14 FPop put) 4)
+  assert "put with unbounded bank index refuses"
+    (refused (replaceAt 2 (FLdcInt 64) put) 4)
+  assert "put cannot overwrite the Fiber local"
+    (refused (replaceAt 10 (FLoadRef 1) put) 4)
+  assert "take with wrong constructor cast refuses"
+    (refused (replaceAt 1 (FCheckCast "ghcjvm.rts.Con$R2") takeM) 3)
+  assert "R1 enter with wrong bank receiver refuses"
+    (refused (replaceAt 5 (FLoadRef 0) field) 4)
+  assert "R1 enter without its local store refuses"
+    (refused (replaceAt 11 FPop field) 4)
+  assert "R1 enter with unbounded bank index refuses"
+    (refused (replaceAt 7 (FLdcInt 64) field) 4)
+  assert "R1 admits only the r0 field"
+    (refused (replaceAt 10 (FGetField r1 "r1" "Ljava/lang/Object;") field) 4)
+  assert "MVar allocation without dup refuses"
+    (refused (take 1 alloc ++ drop 2 alloc) 3)
+  assert "MVar allocation with forged init descriptor refuses"
+    (refused (replaceAt 2 (FInvokeSpecial mvar "<init>" "(I)V") alloc) 3)
+  assert "MVar allocation cannot overwrite the Fiber local"
+    (refused (replaceAt 3 (FStoreRef 1) alloc) 3)
+  assert "MVar allocation must publish its stored local"
+    (valid alloc 3 && refused (replaceAt 7 (FLoadRef 3) alloc) 4)
+  assert "fork with wrong Fiber receiver refuses"
+    (refused (replaceAt 0 (FLoadRef 0) fork) 4)
+  assert "fork with forged handle descriptor refuses"
+    (refused (replaceAt 2 (FInvokeStatic "ghcjvm.rts.ForkOps" "fork"
+      "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Ljava/lang/Object;") fork) 4)
+  assert "fork cannot overwrite the Fiber local"
+    (refused (replaceAt 3 (FStoreRef 1) fork) 4)
+  assert "MVar cast outside a transfer window refuses"
+    (refused [FLoadRef 2, FCheckCast mvar, FPop, FLdcInt 0, FIReturn] 3)
+  assert "unlisted MVar read refuses"
+    (refused [FLoadRef 2, FCheckCast mvar, FLoadRef 1,
+      FInvokeVirtual mvar "read" "(Lghcjvm/rts/Fiber;)I", FIReturn] 3)
+  assert "unlisted forkOn refuses"
+    (refused [FLoadRef 1, FLdcLong 0, FLoadRef 2,
+      FInvokeStatic "ghcjvm.rts.ForkOps" "forkOn"
+        "(Lghcjvm/rts/Fiber;JLjava/lang/Object;)Lghcjvm/rts/ThreadId;",
+      FStoreRef 3, FLdcInt 0, FIReturn] 4)
+
 -- | Single textual substitution; the test inputs are fixed strings,
 -- so a missing needle is a test bug, not a refusal case.
 swap :: String -> String -> String -> String
@@ -619,3 +748,8 @@ swap needle replacement hay@(c : cs)
 
 replaceOp :: FinishedOp -> FinishedOp -> [FinishedOp] -> [FinishedOp]
 replaceOp before after = map (\op -> if op == before then after else op)
+
+-- | Single-position substitution; indices count into the fixed fixture
+-- lists above, so an out-of-range index is a test bug.
+replaceAt :: Int -> FinishedOp -> [FinishedOp] -> [FinishedOp]
+replaceAt n op code = take n code ++ [op] ++ drop (n + 1) code
