@@ -1,0 +1,299 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Source-derived MVar-sequencing spine facts and refusal controls.
+module Main (main) where
+
+import Control.Monad (unless)
+import qualified LinkMetadata as LM
+import FinishedMethod
+import Jstg.Ast
+import Jstg.Json (parseJson)
+import ModuleSchedSeq
+import ModuleRuntimeMVar
+import System.Environment (getArgs)
+
+main :: IO ()
+main = do
+  argv <- getArgs
+  case argv of
+    [] -> pure ()
+    [capturePath] -> checkCaptured capturePath
+    _ -> fail "usage: ModuleSchedSeqCheck [captured-scheduling-Main.jstg.json]"
+  sites <- right "scheduling spine sites" (schedSeqSites miniDoc miniIdentity)
+  assert "five spine sites" (length sites == 5)
+  assert "incoming lanes are REF,REF,VOID,REF,VOID"
+    (map schedIncomingR sites == [1, 1, 0, 1, 0])
+  assert "first suspension saves both MVars"
+    (map schedSaved sites == [[printedIdent, doneIdent], [doneIdent], [doneIdent], [], []])
+  layout <- right "scheduling spine layout" (schedSeqLayout miniDoc miniIdentity)
+  assert "layout carries multi-save physical lanes"
+    (layout == [(1, 2, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (0, 0, 0)])
+  refs <- right "scheduling spine refs" (schedSeqRefs miniDoc miniIdentity)
+  assert "refs are exactly the print call globals"
+    (refs == [printIdentity, stdoutIdentity])
+  tailV <- right "scheduling spine tail" (schedSeqTail miniDoc miniIdentity)
+  assert "spine closes by void return" (tailV == TailCon)
+  assert "shape gate admits the miniature" (schedSeqShape miniDoc miniIdentity)
+  refuses "two alternatives refuse"
+    "scheduling spine allows only single-alternative cases and one sat let"
+    (miniDocWithBody twoAltBody)
+  refuses "tick scrutinee refuses"
+    "scheduling scrutinee is outside the admitted vocabulary"
+    (miniDocWithBody tickBody)
+  refuses "putMVar# arity refuses"
+    "putMVar# takes one MVar#, the unit constructor and the void token"
+    (miniDocWithBody badPutBody)
+  refuses "unknown primop refuses"
+    "scheduling primop is outside the admitted set"
+    (miniDocWithBody badPrimBody)
+  refuses "fork# of a non-sat local refuses"
+    "scheduling fork# action is not a sat binder of this spine"
+    (miniDocWithBody forkBody)
+  refuses "unproven MVar constructor refuses"
+    "scheduling MVar lacks a unique single-MVar# source layout"
+    (miniDoc { astConstructors = filter (/= mvarConstructor) (astConstructors miniDoc) })
+  refuses "MVar tycon tag drift refuses"
+    "scheduling MVar tag disagrees with the unique source MVar tycon"
+    (miniDoc { astTycons = [AstTycon mvarTyconIdent [(mvarConIdent, 2)]] })
+  refuses "call to an undeclared target refuses"
+    "scheduling call target lacks a unique lifted external function declaration"
+    (miniDoc { astExternals = filter ((/= printIdent) . externalId) (astExternals miniDoc) })
+  assert "newMVar# builder emits the allocation window"
+    (mvarAllocOps 5 ==
+      [ FNew "ghcjvm.rts.MVar", FDup
+      , FInvokeSpecial "ghcjvm.rts.MVar" "<init>" "()V"
+      , FStoreRef 5
+      , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+      , FLoadRef 5, FArrayStore
+      , FLdcInt 0, FIReturn
+      ])
+  assert "takeMVar# builder stages nothing and returns the status"
+    (mvarTakeOps [FLoadRef 7] ==
+      [ FLoadRef 7
+      , FCheckCast "ghcjvm.rts.MVar", FLoadRef 1
+      , FInvokeVirtual "ghcjvm.rts.MVar" "take" "(Lghcjvm/rts/Fiber;)I"
+      , FIReturn
+      ])
+  assert "putMVar# builder stages value and MVar then returns the status"
+    (mvarPutOps [FLoadRef 3] [FLoadRef 4] ==
+      [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+      , FLoadRef 3, FArrayStore
+      , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 1
+      , FLoadRef 4, FArrayStore
+      , FLoadRef 3
+      , FCheckCast "ghcjvm.rts.MVar", FLoadRef 1
+      , FInvokeVirtual "ghcjvm.rts.MVar" "put" "(Lghcjvm/rts/Fiber;)I"
+      , FIReturn
+      ])
+  assert "fork# builder spawns on the current fiber"
+    (forkOps [FLoadRef 6] 8 ==
+      [ FLoadRef 1, FLoadRef 6
+      , FInvokeStatic "ghcjvm.rts.ForkOps" "fork"
+          "(Lghcjvm/rts.Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;"
+      , FStoreRef 8
+      , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+      , FLoadRef 8, FArrayStore
+      , FLdcInt 0, FIReturn
+      ])
+  assert "MVar field read is bank-fed through Con$R1"
+    (mvarFieldOps [FLoadRef 9] 10 ==
+      [ FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+      , FLoadRef 9, FArrayStore
+      , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+      , FArrayLoad
+      , FCheckCast "ghcjvm.rts.Con$R1"
+      , FGetField "ghcjvm.rts.Con$R1" "r0" "Ljava/lang/Object;"
+      , FStoreRef 10
+      , FLoadRef 1, FGetField "ghcjvm.rts.Fiber" "r" "[Ljava/lang/Object;", FLdcInt 0
+      , FLoadRef 10, FArrayStore
+      , FLdcInt 0, FIReturn
+      ])
+  assert "admission proposal names the five runtime triples"
+    (proposedAdmissions ==
+      [ ("ghcjvm.rts.MVar", "<init>", "()V")
+      , ("ghcjvm.rts.MVar", "put", "(Lghcjvm/rts/Fiber;)I")
+      , ("ghcjvm.rts.MVar", "take", "(Lghcjvm/rts/Fiber;)I")
+      , ("ghcjvm.rts.ForkOps", "fork", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)Lghcjvm/rts/ThreadId;")
+      , ("ghcjvm.rts.Con$R1", "r0", "Ljava/lang/Object;")
+      ])
+  putStrLn "ModuleSchedSeqCheck: scheduling spine facts, refusals and emission windows passed"
+  where
+    refuses label expected doc = case schedSeqSites doc miniIdentity of
+      Left got -> assert (label ++ " (got: " ++ got ++ ")") (got == expected)
+      Right _ -> fail (label ++ ": unexpectedly admitted")
+
+-- | The admitted production capture: the installed scheduling
+-- @Main.jstg.json@ proves the exact @child1@\/@main1@ shapes the
+-- synthetic miniature mirrors.
+checkCaptured :: FilePath -> IO ()
+checkCaptured path = do
+  raw <- readFile path
+  value <- right "captured scheduling JSON" (parseJson raw)
+  doc <- right "captured scheduling JSTG" (readAstDoc value)
+  let child = LM.Identity "binding" "main" "Main" "child1" "v" Nothing Nothing
+      mainI = LM.Identity "binding" "main" "Main" "main" "v" Nothing Nothing
+      main1 = LM.Identity "binding" "main" "Main" "main1" "v" Nothing Nothing
+  childSites <- right "captured child1 sites" (schedSeqSites doc child)
+  assert "captured child1 has five sites"
+    (length childSites == 5)
+  childLayout <- right "captured child1 layout" (schedSeqLayout doc child)
+  assert "captured child1 layout matches the miniature"
+    (childLayout == [(1, 2, 0), (1, 1, 0), (0, 1, 0), (1, 0, 0), (0, 0, 0)])
+  childTail <- right "captured child1 tail" (schedSeqTail doc child)
+  assert "captured child1 closes by void return" (childTail == TailCon)
+  childRefs <- right "captured child1 refs" (schedSeqRefs doc child)
+  assert "captured child1 refs cover the print call globals"
+    (length childRefs == 3
+      && all (`elem` childRefs) [hPutStrIdentity, stdoutFdIdentity, child2Identity])
+  mainSites <- right "captured main1 sites" (schedSeqSites doc main1)
+  assert "captured main1 has eight parent sites"
+    (length mainSites == 8)
+  assert "captured main1 binds its fork action by sat let"
+    (any isSat mainSites)
+  mainTail <- right "captured main1 tail" (schedSeqTail doc main1)
+  assert "captured main1 closes by tail call" (isCall mainTail)
+  assert "captured wrappers stay outside the spine family"
+    (not (schedSeqShape doc mainI))
+  putStrLn "ModuleSchedSeqCheck: captured scheduling AST spine and liveness passed"
+  where
+    isSat site = case schedScrut site of ScrutLetSat{} -> True; _ -> False
+    isCall t = case t of TailCall{} -> True; _ -> False
+    hPutStrIdentity = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.Text"
+      "hPutStr2" "v" Nothing Nothing
+    stdoutFdIdentity = LM.Identity "binding" "ghc-internal" "GHC.Internal.IO.Handle.FD"
+      "stdout" "v" Nothing Nothing
+    child2Identity = LM.Identity "binding" "main" "Main" "child2" "v" Nothing Nothing
+
+unit, modul :: String
+unit = "schedsynth"
+modul = "SchedMini"
+
+miniIdentity :: LM.Identity
+miniIdentity = LM.Identity "binding" unit modul "child1" "v" Nothing Nothing
+
+miniIdent :: AstIdent
+miniIdent = AstIdent BindingEntity (Just unit) (Just modul) "v" "child1" Nothing Nothing
+
+printIdent, stdoutIdent :: AstIdent
+printIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "SchedMini.IO")
+  "v" "printLine" Nothing Nothing
+stdoutIdent = AstIdent BindingEntity (Just "ghc-internal") (Just "SchedMini.IO")
+  "v" "stdout" Nothing Nothing
+
+printIdentity, stdoutIdentity :: LM.Identity
+printIdentity = LM.Identity "binding" "ghc-internal" "SchedMini.IO" "printLine" "v" Nothing Nothing
+stdoutIdentity = LM.Identity "binding" "ghc-internal" "SchedMini.IO" "stdout" "v" Nothing Nothing
+
+mvarTyconIdent, mvarConIdent, soloTyconIdent, soloConIdent, unitConIdent, unitTupleIdent :: AstIdent
+mvarTyconIdent = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.MVar")
+  "t" "MVar" Nothing Nothing
+mvarConIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.MVar")
+  "d" "MVar" Nothing Nothing
+soloTyconIdent = AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
+  "t" "Solo#" Nothing Nothing
+soloConIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
+  "d" "MkSolo#" Nothing Nothing
+unitConIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Types")
+  "d" "(##)" Nothing Nothing
+unitTupleIdent = AstIdent ConstructorEntity (Just "ghc-internal") (Just "GHC.Internal.Tuple")
+  "d" "()" Nothing Nothing
+
+mvarConstructor :: AstConstructor
+mvarConstructor = AstConstructor mvarConIdent mvarTyconIdent 1 1 (FieldReps [AstRep "unlifted"])
+
+printedIdent, doneIdent, voidFormalIdent :: AstIdent
+printedIdent = AstIdent BindingEntity Nothing Nothing "v" "printed" Nothing (Just 0)
+doneIdent = AstIdent BindingEntity Nothing Nothing "v" "done" Nothing (Just 0)
+voidFormalIdent = AstIdent BindingEntity Nothing Nothing "v" "void" Nothing (Just 0)
+
+voidTok :: AstIdent
+voidTok = AstIdent BindingEntity (Just "ghc-internal") (Just "GHC.Internal.Prim")
+  "v" "void#" Nothing Nothing
+
+lifted, unlifted :: AstRep
+lifted = AstRep "lifted"
+unlifted = AstRep "unlifted"
+
+liftedBinder, unliftedBinder, voidBinder :: String -> Integer -> AstBinder
+liftedBinder name ord = AstBinder (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)) [lifted] Nothing
+unliftedBinder name ord = AstBinder (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)) [unlifted] Nothing
+voidBinder name ord = AstBinder (AstIdent BindingEntity Nothing Nothing "v" name Nothing (Just ord)) [] Nothing
+
+printCall :: AstExpr
+printCall = AstApp printIdent [AstVar stdoutIdent, AstVar voidTok]
+
+putCall :: AstIdent -> AstExpr
+putCall mvar = AstOp (PrimOp "putMVar#")
+  [AstVar mvar, AstVar unitTupleIdent, AstVar voidTok] [] Nothing
+
+enterBody :: AstIdent -> String -> AstExpr -> AstExpr
+enterBody entered field cont = AstCase (AstApp entered []) (liftedBinder "wildE" 9)
+  (AlgAlt mvarTyconIdent) [AstAlt (DataAlt mvarConIdent) [unliftedBinder field 0] cont]
+
+putBody :: AstIdent -> AstIdent -> AstExpr -> AstExpr
+putBody mvar binder cont = AstCase (putCall mvar) (voidBinder binder 0)
+  (MultiAlt 0) [AstAlt (DataAlt unitConIdent) [] cont]
+
+printBody :: AstBinder -> AstBinder -> AstExpr -> AstExpr
+printBody binder field cont = AstCase printCall binder
+  (MultiAlt 1) [AstAlt (DataAlt soloConIdent) [field] cont]
+
+miniBody :: AstExpr
+miniBody = printBody (liftedBinder "ds1" 0) (liftedBinder "ipv1" 0)
+  (enterBody printedIdent "mvar#" (putBody (AstIdent BindingEntity Nothing Nothing "v" "mvar#" Nothing (Just 0)) "s2"
+    (enterBody doneIdent "mvar#1" (putBody (AstIdent BindingEntity Nothing Nothing "v" "mvar#1" Nothing (Just 0)) "s2a"
+      (AstCon soloConIdent [AstVar unitTupleIdent] [[]])))))
+
+twoAltBody, tickBody, badPutBody, badPrimBody, forkBody :: AstExpr
+twoAltBody = AstCase printCall (liftedBinder "ds1" 0)
+  (MultiAlt 1) [ AstAlt (DataAlt soloConIdent) [liftedBinder "ipv1" 0] miniTail
+               , AstAlt (DataAlt soloConIdent) [liftedBinder "ipv2" 0] miniTail ]
+  where miniTail = AstCon soloConIdent [AstVar unitTupleIdent] [[]]
+tickBody = AstCase (AstTick "tick" printCall) (liftedBinder "ds1" 0)
+  (MultiAlt 1) [AstAlt (DataAlt soloConIdent) [liftedBinder "ipv1" 0] miniBody]
+badPutBody = AstCase (AstOp (PrimOp "putMVar#") [AstVar voidTok] [] Nothing) (voidBinder "s2" 0)
+  (MultiAlt 0) [AstAlt (DataAlt unitConIdent) [] (AstCon soloConIdent [AstVar unitTupleIdent] [[]])]
+badPrimBody = AstCase (AstOp (PrimOp "zapMVar#") [AstVar voidTok] [] Nothing) (voidBinder "s2" 0)
+  (MultiAlt 0) [AstAlt (DataAlt unitConIdent) [] (AstCon soloConIdent [AstVar unitTupleIdent] [[]])]
+forkBody = AstCase (AstOp (PrimOp "fork#")
+  [AstVar (AstIdent BindingEntity Nothing Nothing "v" "action" Nothing (Just 0)), AstVar voidTok] [unlifted] Nothing)
+  (unliftedBinder "ds3" 0)
+  (MultiAlt 1) [AstAlt (DataAlt soloConIdent) [unliftedBinder "tid" 0]
+    (AstCon soloConIdent [AstVar unitTupleIdent] [[]])]
+
+miniRhs :: AstExpr -> AstRhs
+miniRhs body = AstClosure "reentrant" "dont-care" [] miniFormals body (Just [lifted]) Nothing
+  where miniFormals = [ AstBinder printedIdent [lifted] Nothing
+                      , AstBinder doneIdent [lifted] Nothing
+                      , AstBinder voidFormalIdent [] Nothing ]
+
+baseDoc :: AstDoc
+baseDoc = AstDoc "2.2-draft" unit modul [] []
+  [ mvarConstructor
+  , AstConstructor soloConIdent soloTyconIdent 1 1 (FieldReps [lifted])
+  , AstConstructor unitConIdent
+      (AstIdent TyconEntity (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Unit#" Nothing Nothing)
+      1 0 (FieldReps [])
+  ]
+  [ AstTycon mvarTyconIdent [(mvarConIdent, 1)]
+  , AstTycon soloTyconIdent [(soloConIdent, 1)]
+  ]
+  [ AstExternal printIdent 2 "function" "other" (Just [lifted]) Nothing
+  , AstExternal stdoutIdent 0 "thunk" "other" (Just [lifted]) Nothing
+  ]
+
+miniDoc :: AstDoc
+miniDoc = miniDocWithBody miniBody
+
+miniDocWithBody :: AstExpr -> AstDoc
+miniDocWithBody body = baseDoc
+  { astItems = [AstBindGroup False [AstBind (AstBinder miniIdent [lifted] (Just True)) (miniRhs body)]] }
+
+assert :: String -> Bool -> IO ()
+assert label condition = unless condition (fail label)
+
+right :: String -> Either String a -> IO a
+right label = either (fail . ((label ++ ": ") ++)) pure
+
+externalId :: AstExternal -> AstIdent
+externalId (AstExternal ident _ _ _ _ _) = ident

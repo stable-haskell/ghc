@@ -26,6 +26,12 @@ import ModuleDoubleFmaCallLower
 import ModuleFpFmaLower (fpFmaShape, lowerFpFmaMethod)
 import ModuleClosedLiteralCafPlan
   (closedLiteralCafEntryInfo, closedLiteralCafPlan, closedLiteralCafShape, lowerClosedLiteralCafMethods)
+import ModuleSchedSeq
+  (SchedScrut (..), SchedSite (..), SchedTail (..)
+  , schedSeqShape, schedSeqLayout
+  , schedCase, schedScrut, schedSaved, schedIncomingR
+  , unitTupleCon, walkSites)
+import ModuleRuntimeMVar (mvarAllocOps, mvarFieldOps, mvarPutOps, mvarTakeOps)
 
 key :: AstIdent -> Maybe LM.Identity
 key (AstIdent BindingEntity (Just u) (Just m) "v" n p o)
@@ -58,7 +64,9 @@ caseShape doc ident = case source doc ident of
   Just _ | closedLiteralCafShape doc ident -> True
   Just (_,AstClosure _ _ _ _ AstLet{} _ _) -> either (const False) (const True) (constructorPlan doc ident)
   Just (_,AstClosure "updatable" "caf" [] [] body@AstCase{} (Just [AstRep "lifted"]) Nothing) -> intCase body
-  _ -> False
+  -- The sequencing spine engages only after every established family
+  -- declines, so retained behavior keeps priority on overlap.
+  _ -> schedSeqShape doc ident
   where
     intCase (AstCase _ _ (AlgAlt tc) _) = canonical TyconEntity "Int" tc
     intCase _ = False
@@ -129,8 +137,13 @@ caseGlobalRefs :: AstExpr -> [LM.Identity]
 caseGlobalRefs e = nub $ case e of
   AstApp f as -> [k | v <- f : [a | AstVar a <- as], v /= voidPrimIdentity, Just k <- [key v]]
   AstCon _ as _ -> [k | AstVar v <- as, Just k <- [key v]]
+  AstOp _ args _ _ -> [k | AstVar v <- args, v /= voidPrimIdentity, Just k <- [key v]]
   AstCase s _ _ as -> caseGlobalRefs s ++ concat [caseGlobalRefs r | AstAlt _ _ r <- as]
-  AstLet False bindings body -> concat [caseGlobalRefs (AstCon con args []) | AstBind _ (AstConRhs _ con args _) <- bindings] ++ caseGlobalRefs body
+  AstLet False bindings body -> concat [caseGlobalRefs (AstCon con args []) | AstBind _ (AstConRhs _ con args _) <- bindings]
+    ++ concat [caseGlobalRefs (bodyOf rhs) | AstBind _ rhs@AstClosure{} <- bindings]
+    ++ caseGlobalRefs body
+  AstLetNoEscape False bindings body -> concat [caseGlobalRefs (bodyOf rhs) | AstBind _ rhs@AstClosure{} <- bindings]
+    ++ caseGlobalRefs body
   _ -> []
 
 -- Unboxed products are bank contracts, never boxed constructor-table rows.
@@ -194,6 +207,10 @@ caseResumeLayout doc ident | boxedDoubleCaseShape doc ident = Right [(1,0,0)]
 caseResumeLayout doc ident | boxedFpCaseShape doc ident = Right []
 caseResumeLayout doc ident | closedLiteralCafShape doc ident = Right []
 caseResumeLayout doc ident | Right _ <- constructorPlan doc ident = Right []
+-- The sequencing spine lays out one triple per site in depth-first
+-- order (parent sites inline with their sat sub-spines). Established
+-- families keep priority: this branch runs only when none engaged.
+caseResumeLayout doc ident | schedSeqShape doc ident = schedSeqLayout doc ident
 caseResumeLayout doc ident = do
   (_,rhs) <- maybe (Left "REF case source binding missing") Right (source doc ident)
   unless (caseShape doc ident) (Left "REF case source shape does not engage")
@@ -376,6 +393,13 @@ lowerRefCaseMethods doc req alt
       lowerBoxedFpCaseMethods doc req alt
   | Just (_,AstClosure _ _ _ _ AstLet{} _ _) <- source doc (rbaIdent alt) =
       lowerConstructorLetMethod doc req alt
+-- The sequencing spine lowers through the same entry\/resume method
+-- shape, banks and placement as the established case family; only the
+-- scrutinee vocabulary and single-alternative binding differ. Sat
+-- actions stay staged: their Pap-capture vehicle and the @catch#@
+-- handler frame are separate shared-owned slices.
+lowerRefCaseMethods doc req alt
+  | schedSeqShape doc (rbaIdent alt) = lowerSchedSpineMethods doc req alt
 lowerRefCaseMethods doc req alt = do
   (_,rhs) <- maybe (Left "REF case binding is not unique") Right (source doc ident)
   unless (caseShape doc ident) (Left "REF case alternative disagrees with source")
@@ -584,6 +608,239 @@ lowerRefCaseMethods doc req alt = do
           length (drop 1 args) + length [() | AstVar v <- drop 1 args,v/=voidPrimIdentity,v `notElem` wordIds])
     callBudget _ = (0,0)
     ownInfo label = [FLoadRef 0,FGetField owner "infos" "[Lghcjvm/rts/Info;",FLdcInt (fromInteger label),FArrayLoad]
+
+-- | Sequencing-spine method emission. Entry plus one resume per site,
+-- mirroring the established method shape, banks and placement: the
+-- entry loads lifted formals, each method reserves, pushes its live
+-- set, installs its own resume info and returns the transfer status;
+-- each resume pops, binds from @f.r[0]@ and emits the continuation.
+-- Sat lets, @fork#@ and @catch#@ stay staged: the sat action needs the
+-- Pap-capture vehicle plus the exception-family handler frame, both
+-- shared-owned slices with their own validator windows.
+schedBinders :: SchedSite -> [AstIdent]
+schedBinders site = case schedCase site of
+  AstCase _ b _ [AstAlt _ bs _] -> binderIdent b : map binderIdent bs
+  _ -> []
+
+siteHasSat :: SchedSite -> Bool
+siteHasSat site = case schedScrut site of
+  ScrutLetSat{} -> True
+  _ -> False
+
+lowerSchedSpineMethods :: AstDoc -> ModuleRequest -> RefBodyAlt -> Either String [FinishedMethod]
+lowerSchedSpineMethods doc req alt = do
+  (_, rhs) <- maybe (Left "scheduling spine source binding missing") Right (source doc ident)
+  (sites, tailV) <- walkSites doc 0 (map binderIdent (argsOf rhs)) (argsOf rhs) (bodyOf rhs)
+  when (any siteHasSat sites) (Left "scheduling sat action needs the Pap-capture vehicle and catch# family (staged)")
+  let resumes = bodyAltResumes alt
+      formals = argsOf rhs
+      spells = [case binderReps b of [] -> "void"; _ -> "lifted" | b <- formals]
+      allIds = nub (map binderIdent formals ++ concatMap schedBinders sites)
+      schedEnv = zip allIds [2..]
+      schedMaxLocals = 2 + length allIds
+  unless (case alt of RefCaseBodyAlt{} -> True; _ -> False)
+    (Left "scheduling spine alternative disagrees with source suspension count")
+  unless (all (\r -> case r of CaseResume{} -> True; _ -> False) resumes)
+    (Left "scheduling spine resume variant must be a plain case resume")
+  unless (rbaLabel alt == expectedLabel && rbaInfoIndex alt == fromInteger expectedLabel
+      && map crLabel resumes == [expectedLabel+1 .. expectedLabel+toInteger (length sites)])
+    (Left "scheduling spine labels disagree with source block allocation")
+  unless (length resumes == length sites && not (null sites))
+    (Left "scheduling spine resume count disagrees with source")
+  layout <- schedSeqLayout doc ident
+  unless ([(crIncomingR r,crSavedR r,crSavedW r) | r <- resumes] == layout)
+    (Left "scheduling spine resume liveness disagrees with source")
+  unless (all (\b -> binderReps b `elem` [[],[AstRep "lifted"]]) formals
+      && rbaKind alt == entryKind rhs && rbaArity alt == length formals
+      && rbaArgSpells alt == spells
+      && rbaResultReps alt == map repSpelling (maybe [] id (repsOf rhs))
+      && rbaRefs alt == caseGlobalRefs (bodyOf rhs) && null (rbaCaptures alt))
+    (Left "scheduling spine entry metadata disagrees with source")
+  unless (length allIds <= 62)
+    (Left "scheduling spine local bank exceeds bounded slot count")
+  entryLoads <- concat <$> mapM (\(n,b) -> do
+    slot <- schedLocal schedEnv (binderIdent b)
+    pure (bankRef n ++ [FStoreRef slot]))
+    (zip [0..] [b | b <- formals, binderReps b == [AstRep "lifted"]])
+  entry <- schedMethod schedEnv schedMaxLocals (rbaLabel alt)
+    (MethodInfo (rbaInfoIndex alt) (rbaKind alt) ("b"++show (rbaLabel alt)) (length formals)
+      0 (length [() | b <- formals,binderReps b == [AstRep "lifted"]]) 0 0 False)
+    entryLoads (head sites)
+  rest <- mapM (\(site, r, mnext) -> schedResume schedEnv schedMaxLocals site r mnext tailV)
+    (zip3 sites resumes (map Just (drop 1 sites) ++ [Nothing]))
+  expectedInfos <- caseMethodInfos doc ident
+  unless (concatMap fmInfos (entry:rest) == expectedInfos) (Left "scheduling spine emitted infos disagree with source")
+  pure (entry : rest)
+  where
+    ident = rbaIdent alt
+    owner = "hs/" ++ astUnit doc ++ "/" ++ map (\c -> if c == '.' then '/' else c) (astModule doc)
+    descriptor = "(Lghcjvm/rts/Fiber;)I"
+    expectedLabel = case sourceLabel doc ident of Right l -> l; _ -> -1
+    schedLocal env v = maybe (Left "scheduling spine local has no source slot") Right (lookup v env)
+    -- One method: reserve, push the live set, install the resume info,
+    -- run the scrutinee transfer. Pure scrutinee results publish
+    -- through @f.r[0]@ so the resume binds uniformly.
+    schedMethod env maxLocals label info prefix site = do
+      let saved = schedSaved site
+      pushes <- concat <$> mapM (\v -> do
+        c <- schedLoad env v
+        pure ([FLoadRef 1] ++ c ++ [FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"])) saved
+      let nextLabel = label + 1
+      ops <- schedScrutinee env site
+      let (cw, cr) = schedCallBudget site
+      pure (FinishedMethod ident owner ("b"++show label) descriptor
+        (mrDocHash req) (mrSrcHash req) maxLocals [info]
+        (FLabel ("b"++show label) : reserveWR "reserve" cw (length saved + 1 + cr) "case_reserved" ++ prefix ++ pushes
+          ++ [FLoadRef 1] ++ schedInfo nextLabel ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops))
+    -- One resume: pop the return info, restore the saved set, bind the
+    -- case and alternative result from @f.r[0]@ (or alias the entered
+    -- local), then emit the continuation.
+    schedResume env maxLocals site r mnext tailV = do
+      pops <- concat <$> mapM (\v -> do
+        s <- schedLocal env v
+        pure ([FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FStoreRef s] ++ storeRef 0 [FLoadRef s])) (reverse (schedSaved site))
+      let prefix = [FLoadRef 1,FInvokeVirtual fiber "popR" "()Ljava/lang/Object;",FPop] ++ pops
+          info = MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r))
+            (schedIncomingR site) 0 (schedIncomingR site) 0 (length (schedSaved site)) False
+      binds <- schedBinds env site
+      (needW, needR, cont) <- case mnext of
+        Just nextSite -> do
+          let saved = schedSaved nextSite
+          pushes <- concat <$> mapM (\v -> do
+            c <- schedLoad env v
+            pure ([FLoadRef 1] ++ c ++ [FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"])) saved
+          ops <- schedScrutinee env nextSite
+          let (cw, cr) = schedCallBudget nextSite
+          pure (cw, length saved + 1 + cr, pushes
+            ++ [FLoadRef 1] ++ schedInfo (crLabel r + 1) ++ [FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"] ++ ops)
+        Nothing -> do
+          ops <- schedTailOps env tailV
+          pure (0, tailReserve tailV, ops)
+      pure (FinishedMethod ident owner ("b"++show (crLabel r)) descriptor
+        (mrDocHash req) (mrSrcHash req) maxLocals [info]
+        (FLabel ("b"++show (crLabel r)) : reserveWR "reserveCurrentSegment" needW needR "case_reserved" ++ prefix ++ binds ++ cont))
+    tailReserve (TailCall fun args) = snd (callBudgetOf fun args)
+    tailReserve _ = 0
+    -- Bind the case result: every non-VOID binder reads @f.r[0]@,
+    -- except the MVar enter whose case binder aliases the entered
+    -- local while only the field comes from the bank.
+    schedBinds env site = case (schedScrut site, schedCase site) of
+      (ScrutMVarEnter v, AstCase _ b _ [AstAlt _ [field] _]) -> do
+        vs <- schedLocal env v
+        cb <- schedLocal env (binderIdent b)
+        fs <- schedLocal env (binderIdent field)
+        pure ([FLoadRef vs, FStoreRef cb | binderReps b /= []] ++ bankRef 0 ++ [FStoreRef fs])
+      (_, AstCase _ b _ [AstAlt _ bs _]) -> concat <$> mapM (\x -> do
+        s <- schedLocal env (binderIdent x)
+        pure (bankRef 0 ++ [FStoreRef s])) [x | x <- b : bs, binderReps x /= []]
+      _ -> Left "scheduling spine resume source is not a single-alternative case"
+    -- Spine tail: a full external\/sibling call stages Apply frames and
+    -- returns the status; the void unboxed return publishes through the
+    -- bank; @catch#@ stays staged with the exception family.
+    schedTailOps env t = case t of
+      TailCall fun args -> schedApply env fun args
+      TailCon -> do
+        uc <- schedLoad env unitTupleCon
+        pure (storeRef 0 uc ++ [FLdcInt 2, FIReturn])
+      TailCatch _ _ -> Left "scheduling catch# terminal needs the exception-family handler frame (staged)"
+    -- Scrutinee transfers. External and tail calls stage Apply frames
+    -- over source-proven lifted values; primops use the runtime
+    -- builders; sat, fork and catch stay staged.
+    schedScrutinee env site = case (schedScrut site, schedCase site) of
+      (ScrutExtCall fun args, _) -> schedApply env fun args
+      (ScrutMVarEnter v, AstCase _ _ _ [AstAlt _ [field] _]) -> do
+        vc <- schedLoad env v
+        fs <- schedLocal env (binderIdent field)
+        pure (mvarFieldOps vc fs)
+      (ScrutPrimop "newMVar#" _ _, AstCase _ _ _ [AstAlt _ [field] _]) -> do
+        fs <- schedLocal env (binderIdent field)
+        pure (mvarAllocOps fs)
+      (ScrutPrimop "takeMVar#" [AstVar mvar, _] _, _) -> do
+        mc <- schedLoad env mvar
+        pure (mvarTakeOps mc)
+      (ScrutPrimop "putMVar#" [AstVar mvar, AstVar unit, _] _, _) -> do
+        mc <- schedLoad env mvar
+        uc <- schedLoad env unit
+        pure (mvarPutOps mc uc)
+      (ScrutPrimop "fork#" _ _, _) -> Left "scheduling fork# needs its sat action (staged)"
+      (ScrutPrimop name _ _, _) -> Left ("scheduling primop is outside the admitted set: " ++ name)
+      (ScrutLetSat{}, _) -> Left "scheduling sat action needs the Pap-capture vehicle and catch# family (staged)"
+      _ -> Left "scheduling spine scrutinee disagrees with source"
+    schedCallBudget site = case schedScrut site of
+      ScrutExtCall fun args -> callBudgetOf fun args
+      _ -> (0, 0)
+    callBudgetOf fun args
+      | Just k <- key fun, k `elem` map mbId (mrBindings req) = (0, 0)
+      | otherwise = (length [() | arg <- drop 1 args, case arg of AstLitArg _ -> True; AstVar v -> v `elem` wordIds],
+          length (drop 1 args) + length [() | AstVar v <- drop 1 args, v /= voidPrimIdentity, v `notElem` wordIds])
+    -- Apply staging over lifted\/void actuals, mirroring the
+    -- established external-call shape: frames for the trailing
+    -- actuals, the first actual staged directly, status returned.
+    schedApply env fun args = do
+      vals <- mapM (schedValue env) args
+      callee <- schedLoad env fun
+      case vals of
+        [] -> pure (storeRef 0 callee ++ [FLdcInt 1, FIReturn])
+        (t, c) : rest -> do
+          let push (typ, code) = (if typ == "void" then [] else [FLoadRef 1] ++ code ++
+                [FInvokeVirtual fiber "pushR" "(Ljava/lang/Object;)V"])
+                ++ [FLoadRef 1, FInvokeStatic "ghcjvm.rts.ApplyFrame"
+                      (case typ of "ref" -> "ref"; "word" -> "word"; _ -> "voidFrame") "()Lghcjvm/rts/Info;",
+                    FInvokeVirtual fiber "pushInfo" "(Lghcjvm/rts/Info;)V"]
+          pure (concatMap push (reverse rest) ++ [FLoadRef 1] ++ callee ++ c ++
+            [FInvokeStatic "ghcjvm.rts.Apply" (case t of "ref" -> "applyRef"; "word" -> "applyWord"; _ -> "applyVoid")
+              (case t of "ref" -> "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I";
+                "word" -> "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I";
+                _ -> "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"), FIReturn])
+    schedValue env (AstVar v) | v == voidPrimIdentity = Right ("void", [])
+    schedValue env (AstVar v) = do
+      c <- schedLoad env v
+      pure (if v `elem` wordIds then "word" else "ref", c)
+    schedValue _ (AstLitArg _) = Left "scheduling spine literal argument is outside the family"
+    schedLoad env v = case key v of
+      Nothing -> case conKey v of
+        Just k -> conStatic v k
+        Nothing -> do
+          s <- schedLocal env v
+          pure [FLoadRef s]
+      Just k -> do
+        unless (case [() | AstExternal i _ _ _ (Just [AstRep "lifted"]) dead <- astExternals doc, i == v, dead /= Just True] of
+            [_] -> True; _ -> k `elem` map mbId (mrBindings req))
+          (Left "scheduling spine value lacks a unique lifted source declaration")
+        n <- maybe (Left "scheduling spine global value has no static slot") Right (elemIndex k (map LM.staticEntryId (mrStatics req)))
+        expectedKind <- case source doc k of
+          Just (_, AstClosure "updatable" "caf" [] [] _ _ Nothing) -> Right "caf"
+          Just (_, AstConRhs{}) -> Right "static"
+          Just _ -> Left "scheduling spine global source value has no supported static lifecycle"
+          Nothing -> case [(arity, lf) | AstExternal i arity lf _ (Just [AstRep "lifted"]) dead <- astExternals doc,
+              i == v, dead /= Just True, identOrdinal i == Nothing] of
+            [(0, "thunk")] -> Right "caf"
+            [(0, "constructor")] -> Right "static"
+            [(0, "con-worker")] -> Right "static"
+            [_] -> Right "closure"
+            _ -> Left "scheduling spine global static lacks unique lifted external proof"
+        unless ([LM.staticEntryKind row | row <- mrStatics req, LM.staticEntryId row == k] == [expectedKind])
+          (Left "scheduling spine global static lifecycle disagrees with source")
+        pure [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt n, FArrayLoad]
+    -- Nullary constructor values (the @True@\/@()@ actuals) ride the
+    -- module statics as static definitions, proven by their unique
+    -- lifted external declaration exactly like binding values.
+    conKey (AstIdent ConstructorEntity (Just u) (Just m) "d" n p o)
+      | not (null u), not (null m), not (null n)
+      , maybe True (\x -> x >= 0 && x <= 2147483647) o =
+          Just (LM.Identity "constructor" u m n "d" (fmap fromInteger o) p)
+    conKey _ = Nothing
+    conStatic v k = do
+      unless (case [lf | AstExternal i _ lf _ (Just [AstRep "lifted"]) dead <- astExternals doc, i == v, dead /= Just True] of
+          [lf] -> lf `elem` ["constructor", "con-worker"]
+          _ -> False)
+        (Left "scheduling spine constructor value lacks a unique lifted static declaration")
+      n <- maybe (Left "scheduling spine constructor value has no static slot") Right (elemIndex k (map LM.staticEntryId (mrStatics req)))
+      unless ([LM.staticEntryKind row | row <- mrStatics req, LM.staticEntryId row == k] == ["static"])
+        (Left "scheduling spine constructor static lifecycle disagrees with source")
+      pure [FLoadRef 0, FGetField owner "statics" "[Ljava/lang/Object;", FLdcInt n, FArrayLoad]
+    schedInfo label = [FLoadRef 0, FGetField owner "infos" "[Lghcjvm/rts/Info;", FLdcInt (fromInteger label), FArrayLoad]
+    wordIds = [] :: [AstIdent]
 
 -- One source-checked constructor-only let is an ordinary function body,
 -- not a local thunk or a new continuation kind. Reserve all outgoing frame
