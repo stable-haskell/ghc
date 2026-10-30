@@ -16,7 +16,7 @@ import qualified LinkMetadata as LM
 import FinishedMethod
 import Jstg.Ast
 import ModuleApplyTailLower (staticWordLiteral)
-import ModuleLexicalThunkPlan
+import ModuleLexicalThunkPlan hiding (capture, word)
 import ModuleLexicalInfo
 import ModuleLocalFunctionInfo (LocalFunctionInfo, lfiIdentity, lfiLabel, lfiPhysicalCaptures, localFunctionMethodInfo)
 import ModuleProduce (bindingPlacement)
@@ -33,16 +33,16 @@ data Context=Context AstDoc ModuleRequest RefBodyAlt AstExpr [LexicalInfo]
 memberDetails :: Context -> Either String [(AstIdent, LocalFunctionInfo, [AstBinder], AstExpr)]
 memberDetails ctx = do
   let doc = document ctx
-      owner = rbaIdent (alternative ctx)
-  body <- case [b | AstBindGroup _ bs<-astItems doc,AstBind binder AstClosure{closureBody=b}<-bs,key (binderIdent binder)==Just owner] of
+      wantedOwner = rbaIdent (alternative ctx)
+  body <- case [b | AstBindGroup _ bs<-astItems doc,AstBind binder AstClosure{closureBody=b}<-bs,key (binderIdent binder)==Just wantedOwner] of
     [b]->Right b
     _->Left "member method owner body is missing or ambiguous"
   (groups, _) <- deriveLocalClosureEnvironments body
   let rows = bodyAltLocalFunctionInfos (alternative ctx)
       fns = [fn | group<-groups, fn<-localFunctionGroupMembers group]
-  mapM (one fns) rows
+  mapM (joinMember fns) rows
  where
-  one fns row = case [fn | fn<-fns, localFunctionIdentity fn==lfiIdentity row] of
+  joinMember fns row = case [fn | fn<-fns, localFunctionIdentity fn==lfiIdentity row] of
     [fn]->Right (lfiIdentity row, row, localFunctionArgs fn, localFunctionBody fn)
     _->Left "member method lacks a unique local-function row"
 
