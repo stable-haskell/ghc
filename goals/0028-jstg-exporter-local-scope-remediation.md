@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 07:28 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 07:40 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2234,7 +2234,13 @@ and668-file bindings: `.build/deliverables/pinned-lifecycle-public-info-20261031
 Setup480.872s rebuilt the mint helper. Do not rebuild or requalify unchanged
 baseline inputs. Whole Goal0029/project remains active.
 
-**Integrated product:** 9717317ff includes the maintained cross-entrypoint
+**Integrated product:** 9dd7bd7f2 adds the retained a85c0fb70 bounded byte-store
+carrier/Java replay prerequisite for capture tags. Native carrier checks PASS
+within the original27.143s cohort (laterJava fixture compile failed: missing
+localldc helper); repaired fixture then strictJava array32/0 PASS4.178s.
+No oracle assertions or runtime semantics changed; original failure retained.
+Native/Java scope and complete scheduler family remain source-only.
+Earlier9717317ff includes the maintained cross-entrypoint
 narrow-CAS regression (45 Java checks, independent native16-row reference),
 Make selector and USAGE. No RTS production change/new registered primop.
 Native compiled source355d1af7b; comment/handtable correction3a7d9ca00;
@@ -2248,12 +2254,14 @@ results; they do not qualify actual scheduling Haskell execution.
 | Root | Active integration/qualification; shared files and sole heavy executor | Check corrected final native scheduling snapshot, production request/lowering, then installed/copied-JAR scheduling acceptance. Preserve passing fd1 installation. |
 | Muse630b1d58 | Active source-only retained outcome in `jvm-ghc-wt-muse-local-functions-20261030`; native producer/collection/lowering plus retained mechanical Java/catch/sat drafts | Correct final compile errors and full-identity private-row matching; then complete source-derived Java resume context and producer/consumer wiring. Current source has real sat/fork/catch glue, uncommitted/UNQUALIFIED. Root runs checks. |
 | Prior915 child authors (3) | Cancelled/uncertain cleanup reservations; drafts preserved in parent and `source-safety-checkpoint-064917`; NOT active implementation | Retained JavaReplay/Spine/Array, ModuleSchedCatch/Check, ModuleSchedSat/Check changes need coherent parent correction/review. No new children until reservations reconciled. |
-| Memory/runtime/ledger/oracle authors | Completed/retained; no active source turn or child | Memory source integrated9717317ff; actual compiled scheduling/parked-input qualification remains separate. No duplicate owner or filler audit. |
+| Muse STM acceptance03532b6f | Active source-only native-installed catchSTM acceptance author, isolated `jvm-ghc-wt-muse-native-stm-acceptance-20261031` based9dd7bd7f2; exclusive packaged/native catchSTM acceptance/control paths | Replace old Python-driver setup with actual native installed route, preserve original four-row protected Haskell fixtures and native flags, submit runnable reference/installed/two-copied-JAR selectors. Root executes all checks. Deadline08:36:56,192steps,2GiB/process12; no children. |
+| Memory/runtime component/ledger/oracle authors | Completed/retained | Runtime defects/component work already integrated and packaged92b/fd1; old runtime worktree/untracked reports preserved. Only new acceptance author above is active. |
 
-Allocation: Root1 + active sourceMuse1 + three old reserved positions =5
-positions, **two active owners**, zero observed active children. One slot is
-unallocated; source/consumer seams and unresolved old child ownership limit
-useful new fan-out. No new native Codex lanes.
+Allocation: Root1 + compiler sourceMuse1 + STM acceptance sourceMuse1 +
+three old reserved compiler-child positions =6 positions, **three active
+owners**, zero observed active children. No new writer/child while old
+reservations remain; no native Codex source lanes. New STM acceptance path
+is disjoint from current compiler/scheduler work and all runtime product files.
 
 **Current diagnostics:** retained Muse typing/hygiene correction strict compile
 and native33-module helper/captured-AST controls PASS7.283s
@@ -2278,6 +2286,15 @@ physical0W2R, applying child1 with both source refs and void#. Do not relax
 the scalar bank contract. Muse owns truthful source-tail support, classifier
 fix, maintained regressions, exact validator triples and mechanical Java
 source-context wiring. No Root experimental classifier patch integrated.
+
+**Consequential review:** current scope fixtures assume dense saved locals
+2.. and mandatory incoming/result-bank restore; actual source lowering uses
+source-local slots/reverse saved-set pops and may discard dead/VOID results.
+Root returned the mismatch to retained compiler author. Correct the small
+source-owned native/Java context contract or normalize emission consistently;
+keep generic malformed/missing-context refusal, exact owner/Info/input binding,
+ordered payload preservation and no-safe-point invariants. Do not infer a
+universal language guarantee from miniature helper tests.
 
 **Next functional milestone:** original fresh scheduling Haskell through
 native installed compiler and two copied standalone JAR launches exact48B
