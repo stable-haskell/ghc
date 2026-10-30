@@ -2,19 +2,24 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Fresh native differential and copied-JAR acceptance for the pinned lifecycle.
 
-Full case status: BLOCKED (runtime qualification remains outstanding).
+Full case status: PASS for the original pinned program at fd1fc2f01.
 
-Current evidence (2026-10-31): the installed native compiler at e3ef3dcd1
-now compiles both original sources into PinnedLifecycle.jar. Fresh native
--O0 and -O1 references pass the original golden. The first copied-JAR run
-fails at the preserved runtime linker gate: "closure slot PinnedLifecycle.entry
-label resolves to b0" (exit 3, empty stdout). Evidence:
+Current evidence (2026-10-31): fresh independent native -O0 and -O1
+references, fresh installed original two-source -O0 compilation, and two
+copied standalone-JAR launches all pass. Exact stdout is 122097059465 LF,
+empty runtime stderr, exit 0, with maintained cleanup assertions. Evidence:
+/private/tmp/jvm-ghc-pinned-lifecycle-installed-acceptance-4 (92.266 s).
+The bound installation is /private/tmp/jvm-ghc-install-0029-public-info.
+The public runtime Info name correction preserves strict Linker admission;
+no source, optimization flag, golden or runtime sandbox was weakened.
+
+Historical runtime blocker at e3ef3dcd1: both original sources compiled,
+but the first copied-JAR run refused "closure slot PinnedLifecycle.entry
+label resolves to b0" (exit 3, empty stdout). Preserved evidence:
 /private/tmp/jvm-ghc-pinned-lifecycle-installed-acceptance-3.
-The native-reference libiconv and otool bindings were repaired in the maintained
-fixture; source, optimization flags, goldens and runtime sandbox are unchanged.
-The depth/parser and native-lowering failures below are historical evidence,
-not the current blocker. The compiler author retains the public Info identity
-correction; this test still requires the entire original program to pass.
+The maintained native-reference fixture now binds libiconv and otool from
+the exact pinned toolchain. Earlier parser/lowering failures below remain
+historical evidence, not current blockers or additional qualified families.
 
 Historical diagnosis: The original two-file program
 (conformance/bytearray/PinnedLifecycle/Main.hs +
@@ -29,8 +34,8 @@ diagnostic at -O0 (11.275s, returncode 1, no JAR) refuses before codegen::
 That historical refusal was a producer/validator restriction on the
 captured source shape, NOT a proven ByteArray behavior bug. No bound
 is raised and no oracle is weakened here: this file keeps the full
-lifecycle claim BLOCKED until a real installed -O0 compile + two
-copied-JAR runs agree exactly with the independent native oracle.
+historical lifecycle claim BLOCKED pending a real installed -O0 compile +
+two copied-JAR runs. That acceptance now passes against the native oracle.
 Only -O0 is the observed refusal recipe; installed -O1 is unobserved
 here and is not claimed. Observed bindings: frontend capture PASS
 (3.217s) at /private/tmp/jvm-ghc-pinned-lifecycle-frontend-capture-1,
@@ -55,9 +60,8 @@ tests/e2e/test_native_pinned_lifecycle_pipeline.py; no child used):
          elsewhere (hash equality, single-entry run dir); two
          deny-default sandboxed copied-JAR launches with exact output,
          empty stderr, rc 0, native/JVM agreement, and owned-dir
-         cleanup. UNRUN until Root grants the normal resource
-         admission; a missing prerequisite is a failure, never
-         acceptance.
+         cleanup. Run under the exclusive normal resource admission;
+         a missing prerequisite is a failure, never acceptance.
   pure   PinnedLifecyclePureControls -- fast source-only checks that run
          here: fixture/golden hashes intact, fingerprint decomposition,
          recorded capture classification (depth NOT token, exact
@@ -270,7 +274,7 @@ def _installed_argv(cli: Path, jar: Path) -> list[str]:
 
 
 class NativePinnedLifecyclePipeline(unittest.TestCase):
-    """Full lifecycle E2E. BLOCKED until the installed compile succeeds."""
+    """Full lifecycle E2E: fresh native references and installed copied JARs."""
 
     def test_pinned_lifecycle(self) -> None:
         main_src, module_src = _read_fixtures(self)
@@ -359,8 +363,8 @@ class NativePinnedLifecyclePipeline(unittest.TestCase):
             "observed_frontend_capture": OBSERVED_FRONTEND_CAPTURE,
             "observed_installed_diagnostic": OBSERVED_INSTALLED_DIAGNOSTIC,
             "observed_native_reference": OBSERVED_NATIVE_REFERENCE,
-            "known_blocker": f"installed -O0 source-to-jar refused: canonical: Uncovered {REFUSAL_NEEDLE!r}; "
-                             "full case BLOCKED until the installed -O0 compile succeeds",
+            "historical_blocker": f"installed -O0 source-to-jar refused: canonical: Uncovered {REFUSAL_NEEDLE!r}; "
+                                  "fixed before fd1fc2f01 acceptance; original evidence retained",
             "jar_copy_rule": "only the compiled jar is copied to the isolated run area",
         }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
@@ -441,10 +445,10 @@ class NativePinnedLifecyclePipeline(unittest.TestCase):
 class PinnedLifecyclePureControls(unittest.TestCase):
     """Fast source-only checks. No compiler, JVM, sandbox, or capture runs."""
 
-    def test_full_case_is_recorded_blocked(self) -> None:
+    def test_current_result_and_historical_refusal_are_distinct(self) -> None:
         doc = ast.get_docstring(ast.parse(Path(__file__).read_text(encoding="utf-8")))
         assert doc is not None
-        for marker in ("BLOCKED", REFUSAL_NEEDLE, "NOT a proven ByteArray",
+        for marker in ("Full case status: PASS", "Historical", "BLOCKED", REFUSAL_NEEDLE, "NOT a proven ByteArray",
                        "No bound", "no oracle is weakened"):
             self.assertIn(marker, doc)
 
