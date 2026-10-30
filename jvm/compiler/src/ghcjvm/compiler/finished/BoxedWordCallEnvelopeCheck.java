@@ -186,14 +186,15 @@ public final class BoxedWordCallEnvelopeCheck {
       throw new AssertionError(failures + " of " + checks + " boxed-word-call checks failed");
     }
 
-    // A FUNCTION entry leaves this lane for the REF-case lane, which
-    // refuses its nullary form; W1 lane-leavers fall into the loose
+    // A FUNCTION entry never reaches any method lane: the manifest
+    // binding row still declares the source THUNK, so manifest/info
+    // agreement refuses first. W1 lane-leavers fall into the loose
     // word-case fallback, which refuses the two-method shape.
     refuses("entry kind function refuses", fresh(root), (tree) -> {
       int[] g = group(methodsOf(tree));
       Json.obj(Json.arr(Json.get(method(methodsOf(tree), g[0]), "infos", "infos"), "infos").get(0),
           "info").put("kind", "function");
-    }, "REF case entry geometry disagrees");
+    }, "kind disagrees with the decoded info kind");
     refuses("resume incoming_w zero refuses", fresh(root), (tree) -> {
       int[] g = group(methodsOf(tree));
       Json.obj(Json.arr(Json.get(method(methodsOf(tree), g[1]), "infos", "infos"), "infos").get(0),
