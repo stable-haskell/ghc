@@ -2219,7 +2219,7 @@ binary stand unchanged — no rerun for the env record.
 
 ## CURRENT roster (one table; no new framework)
 
-Updated 2026-10-31 07:21 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
+Updated 2026-10-31 07:28 KST. BUILD/ITERATE_FAST; **MUSE-FIRST** supersedes
 older Luna-primary routing. Practical policy af5c1feb4 adopted as fd0685a92;
 docs reservation released. No new approval cycle or semantic rerun for docs.
 Root integrates and executes all compiler/test commands through the existing
@@ -2255,16 +2255,29 @@ positions, **two active owners**, zero observed active children. One slot is
 unallocated; source/consumer seams and unresolved old child ownership limit
 useful new fan-out. No new native Codex lanes.
 
-**Current diagnostics:** strict native33-module helper build passed5.150s
-on the earlier snapshot plus Root typing/hygiene delta. Final delivered
-snapshot (`scheduler-630-native-final-check-1`) FAILED2.063s: missing
-`schedSatBinder` import and two Int/Integer mismatches. Retained Muse author
-resumed07:16:52 with full diagnostic; no duplicate author. Captured direct
-lowering (`scheduler-captured-direct-1`) compiled/ran5.137s but semantically
-REFUSED `scheduling sat action names an ambiguous private row`; process0
-is NOT an acceptance PASS. Probe uses minimal request metadata, so production
-collection needs checking. Full-identity/placement matching must resolve
-same-spelling local actions; taking the first ambiguous match is invalid.
+**Current diagnostics:** retained Muse typing/hygiene correction strict compile
+and native33-module helper/captured-AST controls PASS7.283s
+(`scheduler-630-correction-check-1`). Actual private-action identity bug
+fixed in author WIP: ordinal-distinct same-name actions are paired by full
+source identity with deterministic private rows. Captured `main1` now
+LOWERS17 methods b11–b27 (two action FUNCTIONs, catch trampoline/pop),
+strict build/direct lowering PASS7.280s (`scheduler-private-identity-check-1`).
+This is NOT finished-method validation, class emission or installed/JAR
+qualification; original ambiguous-row refusal remains in prior cohorts.
+Native sat/catch helper checks PASS5.200s (`scheduler-sat-catch-630-check-1`).
+Java strict build + Array44/0, Spine23/0, Replay228/0 PASS5.215s
+(`scheduler-java-630-check-1`); new context callers remain unintegrated.
+
+Actual production envelope entry compiled/linked and REFUSED Main.child1
+at the scalar at-most-two-formals gate (`scheduler-captured-envelope-1`).
+Root diagnosed the generic AstCase classifier returning False without
+trying source-proven scheduling fallback. Disposable snapshot-only change
+advances to the next actual REFUSAL, Main.child forwarding wrapper
+(`scheduler-captured-envelope-diagnostic-2`). child is REF/REF/VOID formal3,
+physical0W2R, applying child1 with both source refs and void#. Do not relax
+the scalar bank contract. Muse owns truthful source-tail support, classifier
+fix, maintained regressions, exact validator triples and mechanical Java
+source-context wiring. No Root experimental classifier patch integrated.
 
 **Next functional milestone:** original fresh scheduling Haskell through
 native installed compiler and two copied standalone JAR launches exact48B
@@ -2273,15 +2286,23 @@ Implementation owner Muse; integration/execution owner Root. Still UNRUN.
 Then genuine parked-input wakeup BEFORE EOF. No official-harness pass from
 component/direct probes, no new registered primop names.
 
-**Source execution boundary:** original deadline07:27:46.959256 KST;
-current continuation128 steps, sourceRSS4GiB/process24/journal2GiB/growth25GiB/
-no-output1200, distinct from product limits. Muse runs `exec --yolo
---parallel-tool-calls --disable-shell`; Root alone executes checks/commits.
+**Source execution boundary:** prior bounded source window ended07:27:50,
+wallstop143; full patch/logs retained, not product failure/qualification.
+Next retained large source block began07:28:29, finite deadline08:28:29 KST,
+256steps; sourceRSS4GiB/process24/cumulativejournal2GiB/growth25GiB/
+no-output1200 unchanged, distinct from unchanged product limits. Context
+630b1d58 continues, no new owner/children. Prior window's deadline/evidence
+not reset. Muse runs `exec --yolo --parallel-tool-calls --disable-shell`;
+Root alone executes checks/commits. Next Root command is guarded production
+probe on the next immutable author snapshot, reusing current object cache,
+then the maintained installed scheduling acceptance once envelope generation
+and consumer wiring work. Read external ROOT-CHECK-SLOT.json/REQUEST first.
+
 Prior raw javac/tail masked753errors and raw GHC/head bypassed the guard;
-no output qualified. Root stopped only verified owned compilerPID81035 and
-source915 after preserving all drafts. Root's existing guard now holds an
-atomic heavy lock; second caller refusal tested, caps unchanged. Cleanup
-telemetry still records signal permission errors/group_cleanup_proven:null;
+no invalid output qualified. Root stopped only verified owned compiler
+PID81035 and source915 after preserving all drafts. Existing guard now holds
+an atomic heavy lock; second-caller refusal tested, caps unchanged. Cleanup
+telemetry records signal permission errors/group_cleanup_proven:null;
 no tracked owned pids live is not global detached-process absence proof.
 Old startup hydration UncertainLeaseState and original failures remain.
 
