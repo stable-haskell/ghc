@@ -83,13 +83,16 @@ data ChainAlt = AltSolo | AltUnit | AltDefault
 
 -- | One admitted chain level: the scrutinee primop with its arguments and
 -- result representation spellings (replayed downstream, never interpreted
--- here), the alternative kind, and the alternative binders (scoped
--- downstream by the existing machinery).
+-- here), the alternative kind, the level's case binder (whose spells are
+-- the downstream use-site check and scope entry, exactly as in the existing
+-- single-level path), and the alternative binders (scoped downstream by the
+-- existing machinery).
 data ChainLevel = ChainLevel
   { clPrim :: String
   , clArgs :: [AstArg]
   , clResultReps :: [String]
   , clAlt :: ChainAlt
+  , clCaseBinder :: AstBinder
   , clBinders :: [AstBinder]
   } deriving (Eq, Show)
 
@@ -112,11 +115,11 @@ classifyLifecycleChain = go 1
       | depth > maxChainLevels =
           Left "lifecycle chain exceeds 128 linear levels"
       | otherwise = case expr of
-          AstCase scrut _ _ [AstAlt con binders rhs] -> do
+          AstCase scrut caseBinder _ [AstAlt con binders rhs] -> do
             (name, args, reps) <- chainScrutinee depth scrut
             alt <- chainAlt depth con
             (rest, terminal) <- go (depth + 1) rhs
-            Right (ChainLevel name args (map repSpelling reps) alt binders : rest, terminal)
+            Right (ChainLevel name args (map repSpelling reps) alt caseBinder binders : rest, terminal)
           AstCase _ _ _ _ ->
             Left ("lifecycle chain level " ++ show depth ++ " is not a single-alternative case")
           _ | depth == 1 -> Left "lifecycle body is not a primop case chain"
