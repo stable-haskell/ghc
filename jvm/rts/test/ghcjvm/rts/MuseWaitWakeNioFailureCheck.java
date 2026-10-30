@@ -203,6 +203,22 @@ public final class MuseWaitWakeNioFailureCheck {
     }
   }
 
+  /** Compact runq rendering for failure detail: [id:STATE,...] in queue order. */
+  private static String runqIds(Capability owner) {
+    synchronized (RtsLock.LOCK) {
+      StringBuilder sb = new StringBuilder("[");
+      boolean first = true;
+      for (Fiber f : owner.runq) {
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        sb.append(f.id).append(':').append(f.state);
+      }
+      return sb.append(']').toString();
+    }
+  }
+
   private static boolean parked(Fiber fiber, Object blocker, Object token) {
     return fiber.state == FiberState.BLOCKED && fiber.blockedOn == blocker
         && fiber.waitToken == token && fiber.pendingAsyncCount() == 0;
@@ -301,13 +317,21 @@ public final class MuseWaitWakeNioFailureCheck {
       // The service is closed: repeated poll reports no events, a fresh park
       // is refused, and a late cancel of a settled wait reports LOST.
       check("muse-niofault-repeat-poll-zero", nio.poll() == 0, "repeat poll");
+      Fiber refusedProbe = newWaiter(scheduler);
       boolean refused = false;
       try {
-        nio.waitReadable(newWaiter(scheduler));
+        nio.waitReadable(refusedProbe);
       } catch (ClosedChannelException expected) {
         refused = true;
       }
       check("muse-niofault-fresh-park-refused", refused, "park after failure");
+      // Fixture hygiene (NioStaleCloseRegressionCheck precedent): the refused
+      // probe never parks (stays RUNNING) but newFiber enqueued it at
+      // creation. Dequeue it so the exact runq assertions below observe only
+      // the two real waiters; the refusal itself stays asserted above.
+      synchronized (RtsLock.LOCK) {
+        owner.runq.remove(refusedProbe);
+      }
       check(
           "muse-niofault-late-cancel-lost",
           regFirst.cancel(first, tokenFirst) == CancelResult.LOST,
@@ -337,7 +361,9 @@ public final class MuseWaitWakeNioFailureCheck {
               && asyncSecond.size() == 1
               && HsException.RESOURCE_CLOSED.equals(asyncSecond.get(0).exception.tag())
               && runQueue(owner).equals(List.of(first, second)),
-          "first=" + first.state + " second=" + second.state);
+          "first=" + first.state + " second=" + second.state
+              + " runq=" + runqIds(owner)
+              + " async=" + asyncFirst.size() + "/" + asyncSecond.size());
       check(
           "muse-niofault-no-leak",
           nio.waitEdges().isEmpty(),
@@ -358,7 +384,10 @@ public final class MuseWaitWakeNioFailureCheck {
               && first.pendingAsyncSnapshot().size() == 1
               && second.pendingAsyncSnapshot().size() == 1
               && runQueue(owner).equals(List.of(first, second)),
-          "inbox=" + after);
+          "inbox=" + after
+              + " runq=" + runqIds(owner)
+              + " async=" + first.pendingAsyncSnapshot().size()
+              + "/" + second.pendingAsyncSnapshot().size());
     } finally {
       try {
         if (nio != null) {
@@ -440,13 +469,19 @@ public final class MuseWaitWakeNioFailureCheck {
       check("muse-niofault-teardown-fatal-closes-posted", inboxExact, "inbox=" + inbox);
 
       check("muse-niofault-teardown-fatal-repeat-poll-zero", nio.poll() == 0, "repeat poll");
+      Fiber refusedProbe = newWaiter(scheduler);
       boolean refused = false;
       try {
-        nio.waitReadable(newWaiter(scheduler));
+        nio.waitReadable(refusedProbe);
       } catch (ClosedChannelException expected) {
         refused = true;
       }
       check("muse-niofault-teardown-fatal-fresh-park-refused", refused, "park after failure");
+      // Same fixture hygiene as the transport-failure leg: the refused probe
+      // stays RUNNING on the runq until dequeued here.
+      synchronized (RtsLock.LOCK) {
+        owner.runq.remove(refusedProbe);
+      }
 
       Message closeFirst;
       Message closeSecond;
@@ -464,7 +499,10 @@ public final class MuseWaitWakeNioFailureCheck {
               && second.state == FiberState.READY && second.blockedOn == null
               && second.waitToken == null
               && runQueue(owner).equals(List.of(first, second)),
-          "first=" + first.state + " second=" + second.state);
+          "first=" + first.state + " second=" + second.state
+              + " runq=" + runqIds(owner)
+              + " async=" + first.pendingAsyncSnapshot().size()
+              + "/" + second.pendingAsyncSnapshot().size());
       check(
           "muse-niofault-teardown-fatal-no-leak",
           nio.waitEdges().isEmpty(),
@@ -478,7 +516,7 @@ public final class MuseWaitWakeNioFailureCheck {
       check(
           "muse-niofault-teardown-fatal-repeat-closes-nothing",
           after.isEmpty() && runQueue(owner).equals(List.of(first, second)),
-          "inbox=" + after);
+          "inbox=" + after + " runq=" + runqIds(owner));
     } finally {
       try {
         if (nio != null) {
