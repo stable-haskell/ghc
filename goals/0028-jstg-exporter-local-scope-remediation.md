@@ -2344,6 +2344,26 @@ these are per-phase cumulative deltas, not rates or startup qualification.
 Evidence `/private/tmp/jvm-ghc-prune-o1-{build,profile}-1`. Retained Muse parent
 currently diagnoses the large-document seam; no new follow-on source edits or
 active children observed as of11:51KST. It is not counted as implementing yet.
+Bounded decoder slice35af612de intaken382e5649b, integration strictness/
+Text-ownership/test typing fixed85870df03+a22b7766d. Helper compile PASS;
+check build initially -Wtype-defaults FAIL, annotation correction PASS12.487s.
+Default-O0 expanded check OOM384 before fullprobe (preserved). Separate REAL
+full probe `/private/tmp/jvm-ghc-prune-bounded-product-profile-1` completes
+all209decodes, then OOM at index157roundtrip,28.217s. Decoder traversal issue
+localized; full planner requirement remains UNMET. Same bounded source with
+explicit-O1 build PASS21.653s, original6MiB regression suite PASS at384MiB;
+full fixed input stillOOM at index159unpack_parse, outer13.467s for both.
+Evidence `/private/tmp/jvm-ghc-prune-bounded-o1-{build,profile}-1`. No cap
+increase/default-O1 promotion, no full plan/payload parity yet. Retained Muse
+parent owns next compact-index memory outcome; no unchanged rerun requested.
+Current probe binaries retained at `/private/tmp/jvm-ghc-prune-artifacts/`
+under individual SHA256 paths. Original earlier experimental-O1 binary was
+overwritten by rebuild before preservation: source/flags/hash/failure logs
+remain, executable unavailable; explicitly annotated artifact-staleness.json.
+Original real input, original qualified planner and all failures preserved.
+Two earlier failed probe profile receipts were captured before check-rule
+append; exact suffix reconstruction correction retained beside originals,
+not represented as contemporaneous capture. No rerun to rewrite history.
 Independent unchanged Python oracle PASS9.280s:209modules/55858original
 bindings/2013kept/34797originalstatics/520kept; full payload parity pending.
 Evidence `/private/tmp/jvm-ghc-prune-two-phase-{build,profile}-1`,
