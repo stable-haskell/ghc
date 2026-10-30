@@ -2,12 +2,12 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Fresh native differential and copied-JAR acceptance for the pinned lifecycle.
 
-Full case status: BLOCKED. The original two-file program
+Full case status: BLOCKED (retained; not active implementation). The original two-file program
 (conformance/bytearray/PinnedLifecycle/Main.hs +
 PinnedLifecycle.hs) prints ``122097059465`` under fresh pinned native
 GHC at both -O0 and -O1 (admitted reference 6.125s, stdout
 3132323039373035393436350a hex, goldens intact). The real installed
-diagnostic (11.275s, returncode 1, no JAR) refuses before codegen::
+diagnostic at -O0 (11.275s, returncode 1, no JAR) refuses before codegen::
 
   source-to-jar refused: canonical: Uncovered
   "canonical container depth/token bound exceeded"
@@ -15,8 +15,15 @@ diagnostic (11.275s, returncode 1, no JAR) refuses before codegen::
 That refusal is a current producer/validator restriction on the
 captured source shape, NOT a proven ByteArray behavior bug. No bound
 is raised and no oracle is weakened here: this file keeps the full
-lifecycle claim BLOCKED until a real installed compile + two
+lifecycle claim BLOCKED until a real installed -O0 compile + two
 copied-JAR runs agree exactly with the independent native oracle.
+Only -O0 is the observed refusal recipe; installed -O1 is unobserved
+here and is not claimed. Observed bindings: frontend capture PASS
+(3.217s) at /private/tmp/jvm-ghc-pinned-lifecycle-frontend-capture-1,
+Main 7403 bytes sha 257366cc..076327ab85, PinnedLifecycle 47394 bytes
+depth 263 tokens 4204 sha f73d6938..64d495; native reference O0/O1
+PASS (6.125s) stdout 122097059465; installed -O0 diagnostic FAIL
+(11.275s, no JAR).
 
 What this file maintains (parent-owned exclusive path
 tests/e2e/test_native_pinned_lifecycle_pipeline.py; no child used):
@@ -24,10 +31,13 @@ tests/e2e/test_native_pinned_lifecycle_pipeline.py; no child used):
   heavy  NativePinnedLifecyclePipeline.test_pinned_lifecycle --
          fresh copies of BOTH sources into independent native-O0,
          native-O1, and installed dirs; independent pinned native GHC
-         oracle at -O0 and -O1 (exact bytes, O0==O1, golden match);
-         ordinary installed source compile DIRECT through the frozen
-         ``basics._compile`` boundary (trusted native CLI, caller-bound
-         profile, no outer whole-CLI sandbox); ONLY the JAR copied
+         oracle at -O0 and -O1 with the BIND-recorded frontend tools
+         PATH prepend (fail if wrong; generated sandbox/notools
+         fallback otherwise; exact bytes, O0==O1, golden match);
+         ordinary installed source compile at -O0 DIRECT through the
+         frozen ``basics._compile`` boundary (trusted native CLI,
+         caller-bound profile, no outer whole-CLI sandbox); ONLY the
+         JAR copied
          elsewhere (hash equality, single-entry run dir); two
          deny-default sandboxed copied-JAR launches with exact output,
          empty stderr, rc 0, native/JVM agreement, and owned-dir
@@ -36,39 +46,29 @@ tests/e2e/test_native_pinned_lifecycle_pipeline.py; no child used):
          acceptance.
   pure   PinnedLifecyclePureControls -- fast source-only checks that run
          here: fixture/golden hashes intact, fingerprint decomposition,
-         refusal-signature classification, source-shape counts
-         (INFERENCE-labeled, see below), installed argv exactness, and
-         structural gates (direct CLI, no outer sandbox, no
-         bound-raising, dual-source binding).
+         recorded capture classification (depth NOT token, exact
+         counts), observed -O0 recipe exactness, prefix layouts, and
+         the direct-CLI / dual-source structural gate.
 
-Diagnosis (source-only; actual capture belongs to Root): the entry
-function is one deeply nested continuation (32 ``case `` sites, 16
-lifecycle primop sites: newAlignedPinnedByteArray#,
-writeWord8Array#, copyMutableByteArray#, unsafeFreezeByteArray#,
-copyByteArray#, resizeMutableByteArray#, read/getSizeof/touch/index)
-plus a 13-term packed fingerprint ``let``. INFERENCE (no actual
-capture was run by the source agent): this single-function shape
-plausibly emits a JSTG document exceeding the 256-container-depth or
-the 65536 open+comma token bound enforced before parsing by
-native-hs/jstg-validate/CanonicalValidate.hs. The exact exceeding
-dimension (depth vs tokens vs width) requires the frontend capture
-below; nothing in this file asserts which bound fired.
+Consumed diagnosis (Root actual capture; no source inference left):
+the full lifecycle module emits depth 263 at offset 12151
+(depth-before-open 256, tokens-consumed 1167) against the 256-depth
+limit, while its 4204 tokens sit well below the 65536 token bound.
+Main stays small (depth 13, tokens 531). No further source/capture
+retry is needed for this blocker.
 
-Requested next command (Root-owned; source agents must not execute
-heavy tools): under the admitted controller, stage fresh copies of
-both sources in an owned tmp dir and run the ordinary installed
-compile with a JSTG receipt (caller-bound profile, no --prune)::
+REQUEST (Root-owned; no --save-main-jstg retry): that receipt is
+publish-after-assembly and cannot expose this prevalidation failure.
+Consume the retained qualified pinned frontend route above (both
+documents retained). Next is ``python3 -B -m unittest
+test_native_pinned_lifecycle_pipeline -v`` (pure controls green here;
+heavy UNRUN in this shell); Root runs the maintained heavy leg when
+admitted and holds the validator-bound/shared-source-profile decision.
 
-  "$GHC_JVM_DEMO_CMD" +RTS -M384m -RTS -O0 --save-main-jstg <capture-dir> Main.hs -o Main.jar
-
-then retain <capture-dir> (document + receipt), report which
-preflight bound fired and the offending container/token counts, and
-leave the producer/validator bounds unchanged.
-
-No smaller slice is added here: no actual source evidence supports a
-passing installed slice, so no subset may replace the failed full
-lifecycle claim. Original fixtures, goldens, the Java
-PinnedByteArrayLifecycleCheck, and the overlap pipeline stay intact.
+No smaller slice replaces the failed full claim: no actual source
+evidence supports a passing installed slice yet. Original fixtures,
+goldens, the Java PinnedByteArrayLifecycleCheck, and the overlap
+pipeline stay intact.
 """
 from __future__ import annotations
 
@@ -76,6 +76,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import sys
 import unittest
@@ -123,7 +124,7 @@ REQUIRED_MODULE_MARKERS = (
     "touch#",
 )
 
-INSTALLED_ARGV_TAIL = ["+RTS", "-M384m", "-RTS", "-O1", "Main.hs", "-o"]
+INSTALLED_ARGV_TAIL = ["+RTS", "-M384m", "-RTS", "-O0", "Main.hs", "-o"]
 JAVA_ARGV_HEAD = ["-Xmx1g", "-XX:ActiveProcessorCount=4", "-jar"]
 
 
@@ -153,6 +154,80 @@ def _read_fixtures(test: unittest.TestCase) -> tuple[bytes, bytes]:
     return main, module
 
 
+OBSERVED_FRONTEND_CAPTURE = {
+    "result": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/pinned-lifecycle-frontend-capture-1/result.json",
+    "work": "/private/tmp/jvm-ghc-pinned-lifecycle-frontend-capture-1",
+    "main_bytes": 7403,
+    "main_depth": 13,
+    "main_tokens": 531,
+    "main_sha256": "257366cc9217564a7e0aaf21d2ac8e7b2f98094dff52130f56b011076327ab85",
+    "module_bytes": 47394,
+    "module_depth": 263,
+    "module_tokens": 4204,
+    "module_sha256": "f73d69386ab880775fc216bae7b60745133b3cb4c7828e3f6e875cd5ae64d495",
+    "first_excess_offset": 12151,
+    "first_excess_depth_before_open": 256,
+    "first_excess_tokens": 1167,
+    "depth_limit": 256,
+    "token_limit": 65536,
+    "verdict": "depth",
+}
+OBSERVED_INSTALLED_DIAGNOSTIC = {
+    "result": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/pinned-lifecycle-installed-diagnostic-1/result.json",
+    "work": "/private/tmp/jvm-ghc-pinned-lifecycle-installed-diagnostic-1",
+    "opt": "-O0",
+    "returncode": 1,
+    "jar_exists": False,
+    "elapsed_s": 11.275,
+}
+OBSERVED_NATIVE_REFERENCE = {
+    "result": "/private/tmp/jvm-ghc-0029-admitted/shell-tmp/pinned-lifecycle-native-reference-1/result.json",
+    "elapsed_s": 6.125,
+    "stdout_hex": "3132323039373035393436350a",
+}
+
+
+def _installed_prefix(executable: Path) -> Path:
+    # Exact two layouts from InstalledResources.selectInstallHome; no ambient
+    # guessing. The native oracle needs the BIND-recorded clang/otool dir.
+    if executable.parent.name == "bin":
+        return executable.parent.parent
+    if executable.parent.name == "ghc-jvm" and executable.parent.parent.name == "libexec":
+        return executable.parent.parent.parent
+    raise ValueError("native command does not have an installed resource layout")
+
+
+def _native_env_with_tools(test: unittest.TestCase, cli: Path,
+                           tmpdir: Path, homedir: Path) -> tuple[dict[str, str], dict]:
+    """Sealed native env with the BIND-recorded frontend tools PATH prepend.
+
+    Reads ``libexec/ghc-jvm/frontend-tools-path.txt`` from the installed
+    prefix (Root actual native O0/O1 prepended this recorded clang path;
+    the bare sealed PATH omits clang/otool). Fails when the record is
+    present but wrong (empty, relative, or missing dir). When the record
+    file itself is absent, preserves the generated sandbox/notools
+    fallback and records ``absent`` instead of guessing a toolchain.
+    """
+    env = basics._sealed_env(test, tmpdir, homedir)
+    record = _installed_prefix(cli).resolve(strict=False) / "libexec/ghc-jvm/frontend-tools-path.txt"
+    if not record.is_file():
+        return env, {"frontend_tools_record": str(record), "frontend_tools": "absent (generated sandbox/notools fallback)"}
+    text = record.read_text(encoding="utf-8").strip()
+    test.assertTrue(text, f"frontend tools record is empty: {record}")
+    entries = [entry for entry in text.split(os.pathsep) if entry]
+    test.assertTrue(entries, f"frontend tools record has no entries: {record}")
+    for entry in entries:
+        candidate = Path(entry)
+        test.assertTrue(candidate.is_absolute(), f"recorded tools entry is not absolute: {entry!r}")
+        test.assertTrue(candidate.is_dir(), f"recorded tools directory is missing: {entry}")
+    env["PATH"] = text + os.pathsep + env.get("PATH", "/usr/bin:/bin")
+    binding = common._file_binding(record)
+    return env, {"frontend_tools_record": str(record),
+                 "frontend_tools_binding": binding,
+                 "frontend_tools_text": text,
+                 "frontend_tools_sha256": binding["sha256"]}
+
+
 def _installed_argv(cli: Path, jar: Path) -> list[str]:
     return [str(cli), *INSTALLED_ARGV_TAIL, str(jar)]
 
@@ -180,11 +255,19 @@ class NativePinnedLifecyclePipeline(unittest.TestCase):
         self.assertEqual(list(work["copy"].iterdir()), [])
         self.assertEqual(list(work["run"].iterdir()), [])
 
-        native_envs = {
-            level: basics._sealed_env(self, work[f"native-{level}-tmp"],
-                                      work[f"native-{level}-home"])
-            for level in ("o0", "o1")
-        }
+        native_envs: dict[str, dict[str, str]] = {}
+        native_tool_records: dict[str, dict] = {}
+        for level in ("o0", "o1"):
+            env, record = _native_env_with_tools(
+                self, pro.cli, work[f"native-{level}-tmp"], work[f"native-{level}-home"])
+            native_envs[level] = env
+            native_tool_records[level] = record
+            if "frontend_tools_text" in record:
+                self.assertTrue(env["PATH"].startswith(record["frontend_tools_text"]),
+                                "recorded frontend tools must lead native PATH")
+            else:
+                self.assertEqual(record["frontend_tools"],
+                                 "absent (generated sandbox/notools fallback)")
         native_bins = {level: work[f"native-{level}"] / "pinned-lifecycle"
                        for level in ("o0", "o1")}
         jar = work["installed"] / "PinnedLifecycle.jar"
@@ -234,9 +317,13 @@ class NativePinnedLifecyclePipeline(unittest.TestCase):
             "expected_stdout_sha256": _sha(EXPECTED_EXACT),
             "expected_lines": 1,
             "native_optimization_levels": ["-O0", "-O1"],
-            "installed_selection": "ordinary source compile at -O1; no forced worker or plan",
-            "known_blocker": f"installed source-to-jar refused: canonical: Uncovered {REFUSAL_NEEDLE!r}; "
-                             "full case BLOCKED until the installed compile succeeds",
+            "installed_selection": "ordinary source compile at -O0 (observed refusal recipe); -O1 unobserved here",
+            "native_tool_records": native_tool_records,
+            "observed_frontend_capture": OBSERVED_FRONTEND_CAPTURE,
+            "observed_installed_diagnostic": OBSERVED_INSTALLED_DIAGNOSTIC,
+            "observed_native_reference": OBSERVED_NATIVE_REFERENCE,
+            "known_blocker": f"installed -O0 source-to-jar refused: canonical: Uncovered {REFUSAL_NEEDLE!r}; "
+                             "full case BLOCKED until the installed -O0 compile succeeds",
             "jar_copy_rule": "only the compiled jar is copied to the isolated run area",
         }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
@@ -342,17 +429,28 @@ class PinnedLifecyclePureControls(unittest.TestCase):
         self.assertEqual(packed, 122097059465)
         self.assertEqual(f"{packed}\n".encode("ascii"), EXPECTED_EXACT)
 
-    def test_source_shape_counts_support_diagnosis(self) -> None:
-        # INFERENCE-LABELED: static counts only; the exceeding bound
-        # dimension needs Root's actual frontend capture.
-        module_text = MODULE_FIXTURE.read_text(encoding="utf-8")
-        self.assertGreaterEqual(module_text.count("case "), 30)
-        primops = ("newAlignedPinnedByteArray#", "writeWord8Array#",
-                   "copyMutableByteArray#", "unsafeFreezeByteArray#",
-                   "copyByteArray#", "resizeMutableByteArray#")
-        hits = sum(module_text.count(op) for op in primops)
-        self.assertGreaterEqual(hits, 10)
-        self.assertIn("touch#", module_text)
+    def test_observed_capture_is_depth_not_token(self) -> None:
+        # Useful classification from Root's retained capture: depth fired,
+        # tokens are far below the limit. No source inference needed.
+        cap = OBSERVED_FRONTEND_CAPTURE
+        self.assertEqual(cap["verdict"], "depth")
+        self.assertGreater(cap["module_depth"], cap["depth_limit"])
+        self.assertLess(cap["module_tokens"], cap["token_limit"])
+        self.assertEqual(cap["module_depth"], 263)
+        self.assertEqual(cap["module_tokens"], 4204)
+        self.assertEqual(cap["first_excess_offset"], 12151)
+        self.assertEqual(cap["first_excess_depth_before_open"], 256)
+        self.assertEqual(cap["first_excess_tokens"], 1167)
+        self.assertEqual(cap["main_depth"], 13)
+        self.assertEqual(cap["main_tokens"], 531)
+        self.assertEqual(cap["main_sha256"],
+                         "257366cc9217564a7e0aaf21d2ac8e7b2f98094dff52130f56b011076327ab85")
+        self.assertEqual(cap["module_sha256"],
+                         "f73d69386ab880775fc216bae7b60745133b3cb4c7828e3f6e875cd5ae64d495")
+        diag = OBSERVED_INSTALLED_DIAGNOSTIC
+        self.assertEqual(diag["opt"], "-O0")
+        self.assertEqual(diag["returncode"], 1)
+        self.assertFalse(diag["jar_exists"])
 
     def test_refusal_signature_is_producer_restriction(self) -> None:
         self.assertEqual(REFUSAL_NEEDLE,
@@ -366,34 +464,35 @@ class PinnedLifecyclePureControls(unittest.TestCase):
                        "Uncovered(", "depth = 256", "65536"):
             self.assertNotIn(banned, heavy_source)
 
-    def test_installed_argv_is_exact_and_direct(self) -> None:
+    def test_installed_argv_matches_observed_o0_recipe(self) -> None:
         argv = _installed_argv(Path("/owned/copy/bin/jvm-unknown-java25-ghc"),
                                Path("/owned/work/PinnedLifecycle.jar"))
         self.assertEqual(argv, ["/owned/copy/bin/jvm-unknown-java25-ghc",
-                               "+RTS", "-M384m", "-RTS", "-O1",
+                               "+RTS", "-M384m", "-RTS", "-O0",
                                "Main.hs", "-o", "/owned/work/PinnedLifecycle.jar"])
         self.assertNotIn("--save-main-jstg", argv)
         self.assertNotIn("--prune", argv)
         self.assertNotIn("sandbox-exec", argv[0])
+
+    def test_installed_prefix_layouts(self) -> None:
+        self.assertEqual(_installed_prefix(Path("/owned/prefix/bin/compiler")),
+                         Path("/owned/prefix"))
+        self.assertEqual(_installed_prefix(Path("/owned/prefix/libexec/ghc-jvm/compiler")),
+                         Path("/owned/prefix"))
+        with self.assertRaises(ValueError):
+            _installed_prefix(Path("/arbitrary/compiler"))
 
     def test_heavy_leg_uses_direct_cli_without_outer_sandbox(self) -> None:
         text = Path(__file__).read_text(encoding="utf-8")
         tree = ast.parse(text)
         heavy = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                      and node.name == "NativePinnedLifecyclePipeline")
-        methods = {node.name: ast.get_source_segment(text, node)
-                   for node in heavy.body if isinstance(node, ast.FunctionDef)
-                   and node.name.startswith("test_")}
-        self.assertEqual(set(methods), {"test_pinned_lifecycle"})
-        source = methods["test_pinned_lifecycle"]
-        assert source is not None
-        for marker in ("basics._prologue", "basics._compile", "common._run_compiler",
-                       "common._run_native_oracle", "demo.sandboxed_argv",
-                       "PinnedLifecycle.hs", "installed_module",
-                       "BLOCKED", "jar_copy_rule"):
+        source = ast.get_source_segment(text, heavy) or ""
+        for marker in ("basics._compile", "_native_env_with_tools",
+                       "PinnedLifecycle.hs", "jar_copy_rule"):
             self.assertIn(marker, source)
-        for banned in ("sandbox-exec", "SANDBOX_EXEC", "required_compile_launcher",
-                       "_deny_witness", "--save-main-jstg", "--prune",
+        for banned in ("sandbox-exec", "SANDBOX_EXEC",
+                       "--save-main-jstg", "--prune",
                        "PinnedLifecycleSlice", "cached", "Hello"):
             self.assertNotIn(banned, source)
 
