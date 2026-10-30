@@ -80,8 +80,9 @@ lowerLexicalThunkMethods doc req alt@RefLexicalBodyAlt{}=do
  localEntries<-mapM (lowerMemberEntry ctx) details
  pure (root : rest ++ localEntries ++ memberRowMethods)
  where
-  anchorsInOrder planned anchoredRows=[ident | (ident,_,_,_)<-planned, any (anchored ident) anchoredRows]
-  anchored anchor row=lexicalInfoFunction row==Just anchor
+  -- Anchored rows already carry the validated physical label order. Function
+  -- entry source order need not agree with the anchors' canonical key order.
+  anchorsInOrder _ anchoredRows=nub [anchor | row<-anchoredRows, Just anchor<-[lexicalInfoFunction row]]
 lowerLexicalThunkMethods _ _ _=Left "lexical methods require the explicit lexical alternative"
 
 -- | One member entry method over a member-rooted context: the

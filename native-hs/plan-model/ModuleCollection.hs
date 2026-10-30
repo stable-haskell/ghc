@@ -521,9 +521,12 @@ collectEntryMethods doc req = do
             unless (rbaKind alt == cmKind cm && rbaArity alt == bgFormalArity (cmGeometry cm))
               (Left ("collection body alternative disagrees with the placed entry: "
                 ++ LM.prettyIdentity (cmBinding cm)))
-            let claims = collectionInfo cm : map algebraicMethodInfo (bodyAltAlgebraicInfos alt)
-                  ++ map lexicalMethodInfo (bodyAltLexicalInfos alt)
+            let publicLexicalClaims = [row | row <- bodyAltLexicalInfos alt, lexicalInfoFunction row == Nothing]
+                memberLexicalClaims = [row | row <- bodyAltLexicalInfos alt, lexicalInfoFunction row /= Nothing]
+                claims = collectionInfo cm : map algebraicMethodInfo (bodyAltAlgebraicInfos alt)
+                  ++ map lexicalMethodInfo publicLexicalClaims
                   ++ map localFunctionMethodInfo (bodyAltLocalFunctionInfos alt)
+                  ++ map lexicalMethodInfo memberLexicalClaims
                   ++ map privateInfoMethodInfo (bodyAltPrivateInfos alt)
                   ++ [MethodInfo (fromInteger (crLabel r)) ReturnPoint ("b"++show (crLabel r))
                      (crIncomingW r+crIncomingR r) (crIncomingW r) (crIncomingR r)
